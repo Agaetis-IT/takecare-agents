@@ -1,0 +1,121 @@
+{{- if and .Values.demo.enabled .Values.demo.mecano.enabled }}
+{{- $image := printf "%s/%s:%s" (.Values.global.imageRegistry | default .Values.demo.app.image.registry) .Values.demo.app.image.repository (.Values.demo.app.image.tag | default .Chart.AppVersion) }}
+{{- $url := printf "https://takecare-fake-forge.%s.svc" .Release.Namespace }}
+# The demo's fake forge (spec 12 §16): the demo application's image in
+# forge mode. It serves the demo repository read-only over Git's smart HTTP
+# to the code server, and the GitHub and GitLab endpoints the propose
+# server calls, over HTTPS only, with the certificate and the tokens make
+# demo-up makes at run time (Secrets takecare-fake-forge-tls and
+# takecare-fake-forge-tokens; the CA is the chart's global.caBundle).
+# Demo only: nothing reaches a real forge.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: takecare-fake-forge
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: demo-forge
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: takecare-fake-forge
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: takecare-fake-forge
+        app.kubernetes.io/part-of: takecare
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+        # Port 443 without a capability: a safe sysctl (Kubernetes,
+        # "Using sysctls in a Kubernetes Cluster").
+        sysctls:
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "0"
+      containers:
+        - name: forge
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: MODE, value: forge }
+            - { name: FORGE_URL, value: {{ $url | quote }} }
+            - { name: PORT, value: "443" }
+            - { name: TLS_CERT_FILE, value: /etc/takecare/forge/tls/tls.crt }
+            - { name: TLS_KEY_FILE, value: /etc/takecare/forge/tls/tls.key }
+            - { name: TOKENS_DIR, value: /etc/takecare/forge/tokens }
+          ports:
+            - { name: https, containerPort: 443 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: https, scheme: HTTPS }
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: tls, mountPath: /etc/takecare/forge/tls, readOnly: true }
+            - { name: tokens, mountPath: /etc/takecare/forge/tokens, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: takecare-fake-forge-tls
+        - name: tokens
+          secret:
+            secretName: takecare-fake-forge-tokens
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: takecare-fake-forge
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: demo-forge
+spec:
+  selector:
+    app.kubernetes.io/name: takecare-fake-forge
+  ports:
+    - { name: https, port: 443, targetPort: https }
+{{- if .Values.networkPolicies.enabled }}
+---
+# Only the code and propose servers reach the fake forge, on 443; it
+# reaches nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: takecare-fake-forge
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: demo-forge
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: takecare-fake-forge
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range list "code" "code-propose" }}
+        - podSelector:
+            matchLabels:
+              {{- include "takecare.addon.selectorLabels" (dict "root" $ "name" .) | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+  egress: []
+{{- end }}
+{{- end }}

@@ -72,6 +72,40 @@ addons:
   # real Role.
   history:
     enabled: true
+  # The Mécano's demo (spec 12 §16): the code server reads the demo
+  # repository from the fake forge (demo.mecano), and the propose server
+  # opens draft pull requests there, on GitHub's side (the e2e adds its
+  # GitLab side). Both reach the fake forge's pods only, over HTTPS with
+  # the CA make demo-up passes as global.caBundle; the tokens are run-time
+  # placeholders in takecare-fake-forge-tokens, made by make demo-up.
+  code:
+    enabled: true
+    repositories:
+      - name: platform
+        url: https://takecare-fake-forge.takecare-system.svc/git/takecare-demo/platform.git
+        ref: main
+        pollInterval: 1m
+    egress:
+      proxy:
+        namespace: takecare-system
+        podSelector:
+          app.kubernetes.io/name: takecare-fake-forge
+        port: 443
+  codePropose:
+    enabled: true
+    tokenSecret:
+      name: takecare-fake-forge-tokens
+    repositories:
+      - forge: github
+        apiURL: https://takecare-fake-forge.takecare-system.svc/api/v3
+        repository: takecare-demo/platform
+        tokenKey: github-platform
+    egress:
+      proxy:
+        namespace: takecare-system
+        podSelector:
+          app.kubernetes.io/name: takecare-fake-forge
+        port: 443
   prometheus:
     enabled: true
     url: http://prometheus-server.takecare-system.svc
@@ -131,6 +165,9 @@ ranger:
 
 demo:
   enabled: true
+  # The fake forge and the demo Mécano (spec 12 §16).
+  mecano:
+    enabled: true
 
 # ---------------------------------------------------------------------------
 # Demo infrastructure: in production these are the customer's.

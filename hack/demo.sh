@@ -9,7 +9,7 @@
 # explicitly to every command. Secrets come from the environment, or from an
 # optional .env (git-ignored) sourced here and never printed.
 # DEMO_VALUES names an extra values file (the end-to-end tests' fakes).
-# Usage: hack/demo.sh cluster|up|scenario ID|incident|verdict|screens|screens-stop|reset|down
+# Usage: hack/demo.sh cluster|up|scenario ID|incident|verdict|maintenance|screens|screens-stop|reset|down
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -39,6 +39,12 @@ USAGE_WAIT_SECONDS="${USAGE_WAIT_SECONDS:-120}"
 # then the review's run (spec 11 §12).
 REVIEW_WAIT_SECONDS="${REVIEW_WAIT_SECONDS:-600}"
 KINE=kine
+# The demo Mécano (spec 12 §16), its CA ConfigMap (the chart's
+# global.caBundle, made at run time with the fake forge's certificate) and
+# how long demo-maintenance waits for its maintenance.
+MECANO=mecano
+DEMO_CA=takecare-demo-ca
+MAINTENANCE_WAIT_SECONDS="${MAINTENANCE_WAIT_SECONDS:-900}"
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -140,13 +146,16 @@ secrets() {
     printf '%s' "$TAKECARE_SLACK_BOT_TOKEN" | kubectl -n "$NS" create secret generic takecare-slack \
       --from-file=token=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   fi
+  # The fake forge's CA, certificate and placeholder tokens, made here
+  # (spec 12 §16): the code and propose servers accept https only.
+  hack/demo-forge.sh "${STATE}/forge" "$NS" "$DEMO_CA"
 }
 
 # install installs or upgrades both charts, unless a stamp of what they are
 # made of (the charts, the values, the flags, the image tag) matches the
 # release in place: a second make demo-up changes nothing.
 install() {
-  local tag="$1" sets=() crds=(--set demo.enabled=true) values=(-f charts/takecare/values-demo.yaml)
+  local tag="$1" sets=(--set "global.caBundle.configMapName=${DEMO_CA}") crds=(--set demo.enabled=true) values=(-f charts/takecare/values-demo.yaml)
   if [[ -n "${DEMO_VALUES:-}" ]]; then
     values+=(-f "$DEMO_VALUES")
   fi
@@ -154,7 +163,8 @@ install() {
     # The CRD chart's hook job runs the operator's image too.
     crds+=(--set "image.tag=${tag}")
     sets+=(--set "operator.image.tag=${tag}" --set "addons.report.image.tag=${tag}"
-      --set "addons.demoCorpus.image.tag=${tag}" --set "addons.map.image.tag=${tag}" --set "addons.history.image.tag=${tag}" --set "demo.app.image.tag=${tag}")
+      --set "addons.demoCorpus.image.tag=${tag}" --set "addons.map.image.tag=${tag}" --set "addons.history.image.tag=${tag}" --set "demo.app.image.tag=${tag}"
+      --set "addons.code.image.tag=${tag}" --set "addons.codePropose.image.tag=${tag}")
   fi
   if [[ -n "${TAKECARE_SLACK_BOT_TOKEN:-}" ]]; then
     sets+=(--set addons.reportSlack.enabled=true --set addons.reportLog.enabled=false
@@ -209,13 +219,14 @@ up() {
   log "applying the Doc, the Intendant, the Kiné and the TakeCareDemo (demo/manifests)"
   kubectl apply -f demo/manifests/ >/dev/null
   wait_ready takecareplatform main 300
-  for c in kubernetes prometheus report incidents runbooks deployments vendor support history; do
+  for c in kubernetes prometheus report incidents runbooks deployments vendor support history code code-propose; do
     wait_ready takecareconnector "$c" 300
   done
   wait_ready takecaredemo demo 300
   wait_ready takecaredoc doc 300
   wait_ready takecarekine kine 300
-  log "the demo is ready: make demo-incident, then make demo-verdict (KUBECONFIG=${KUBECONFIG})"
+  wait_ready takecaremecano "$MECANO" 300
+  log "the demo is ready: make demo-incident, then make demo-verdict; make demo-maintenance for the Mécano (KUBECONFIG=${KUBECONFIG})"
 }
 
 incident() {
@@ -304,6 +315,76 @@ published: {.status.published}
   esac
   scenario_verdict "$inv"
   review_verdict "$inv"
+  maintenance_verdict "$(latest_maintenance)"
+}
+
+# latest_maintenance prints the demo Mécano's newest maintenance, if any.
+latest_maintenance() {
+  kubectl -n "$NS" get takecaremaintenances -o json 2>/dev/null | jq -r --arg m "$MECANO" '
+    [.items[] | select(.spec.mecanoRef.name == $m)] | sort_by(.metadata.creationTimestamp) | last // empty | .metadata.name'
+}
+
+# maintenance asks the demo Mécano for an on-demand maintenance (spec 12
+# §3, §16), waits for its end and its publication, and prints its verdict.
+maintenance() {
+  kubectl -n "$NS" get takecaremecano "$MECANO" >/dev/null 2>&1 || die "no Mécano ${MECANO} in ${NS}: make demo-up"
+  local name phase=""
+  name="$(kubectl create -o jsonpath='{.metadata.name}' -f - <<YAML
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareMaintenance
+metadata: {generateName: demo-, namespace: ${NS}}
+spec:
+  mecanoRef: {kind: TakeCareMecano, name: ${MECANO}}
+  trigger: OnDemand
+YAML
+)" || die "the maintenance was refused"
+  log "maintenance ${name} asked of the Mécano ${MECANO}: waiting for its end (Ctrl-C to stop)"
+  for _ in $(seq "$((MAINTENANCE_WAIT_SECONDS / 5))"); do
+    phase="$(kubectl -n "$NS" get takecaremaintenance "$name" -o jsonpath='{.status.phase}')"
+    [[ "$phase" =~ ^(Completed|Failed|Dropped)$ ]] && break
+    sleep 5
+  done
+  [[ "$phase" =~ ^(Completed|Failed|Dropped)$ ]] || die "maintenance ${name} is ${phase:-not started} after ${MAINTENANCE_WAIT_SECONDS} s (kubectl -n ${NS} get takecaremaintenance ${name} -o yaml)"
+  # Its usage is read one scrape wait after the end, then it is published.
+  for _ in $(seq "$((USAGE_WAIT_SECONDS / 5))"); do
+    [[ -n "$(kubectl -n "$NS" get takecaremaintenance "$name" -o jsonpath='{.status.conditions[?(@.type=="UsageAttributed")].status}')" ]] && break
+    sleep 5
+  done
+  maintenance_verdict "$name"
+}
+
+# maintenance_verdict NAME prints a maintenance: its outcome, findings,
+# plan, pull requests, blind spots, publication and usage, then its score
+# on the scenario removed-api-upgrade (spec 14) when Go is there, and the
+# fake forge's log of what was opened.
+maintenance_verdict() {
+  local name="$1" tmp
+  echo
+  if [[ -z "$name" ]]; then
+    echo "maintenance: none (make demo-maintenance asks the Mécano for one)"
+    return 0
+  fi
+  kubectl -n "$NS" get takecaremaintenance "$name" -o json | jq -r '
+    .status as $s | ($s.usage // {}) as $u
+    | "maintenance \(.metadata.name): \($s.phase // "") \($s.reason // "") · level \(.spec.level // "the Mécano'"'"'s") · trace \($s.traceID // "-")",
+      "findings: \(($s.findings // []) | length)\(if ($s.findingsOmitted // 0) > 0 then " (+\($s.findingsOmitted) more)" else "" end)",
+      ($s.findings // [] | .[] | "  \(.severity) \(.id)"),
+      (if $s.plan then "plan (\($s.plan.tested)): \($s.plan.steps // [] | length) step(s)" else "plan: none" end),
+      ($s.plan.steps // [] | .[] | "  \(.id). [\(.class)] \(.text)"),
+      ($s.plan.pullRequests // [] | .[] | "  pull request \(.repository): \(.url)"),
+      "blind spots:", ($s.blindSpots // [] | .[] | "  \(.ref): \(.reason)"),
+      "published: \(if $s.published then ($s.published | tojson) else "no" end)",
+      (if $u.modelCalls then "usage: \($u.inputTokens) input tokens, \($u.outputTokens) output, \($u.modelCalls) model calls, \($u.estimatedCost // "no cost")" else "usage: not recorded" end)'
+  echo "fake forge: $(kubectl -n "$NS" logs deploy/takecare-fake-forge 2>/dev/null | grep -c '"msg":"pull request opened"' || true) pull request(s) opened since it started"
+  if ! command -v go >/dev/null; then
+    echo "verdict: not scored, the scenario player needs Go"
+    return 0
+  fi
+  tmp="$(mktemp)"
+  kubectl -n "$NS" get takecaremaintenance "$name" -o json >"$tmp"
+  go run ./test/scenarios/player score -scenario test/scenarios/removed-api-upgrade.yaml -maintenance "$tmp" -format text ||
+    echo "verdict: the scenario player failed (above)"
+  rm -f "$tmp"
 }
 
 # scenario_verdict INV prints the verdict lines of the demo's scenario on
@@ -439,9 +520,10 @@ case "${1:-}" in
   scenario) scenario "${2:-}" ;;
   incident) incident ;;
   verdict) verdict ;;
+  maintenance) maintenance ;;
   screens) screens ;;
   screens-stop) screens_stop ;;
   reset) reset ;;
   down) down ;;
-  *) die "usage: $0 cluster|up|scenario ID|incident|verdict|screens|screens-stop|reset|down" ;;
+  *) die "usage: $0 cluster|up|scenario ID|incident|verdict|maintenance|screens|screens-stop|reset|down" ;;
 esac

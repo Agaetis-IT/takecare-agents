@@ -1,0 +1,25 @@
+{{- if and .Values.demo.enabled .Values.demo.mecano.enabled }}
+# The demo's Mécano (spec 12 §16): it takes stock of the scenery of the app
+# namespace at Apprentice, reading what runs through the kubernetes
+# connector and what the demo repository declares through the code
+# connector, file contents included. No releases connector: the demo shows
+# the offline watch. No schedule: make demo-maintenance asks for one.
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareMecano
+metadata:
+  name: mecano
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: demo-scenery
+spec:
+  level: Apprentice
+  scope:
+    namespaces: [{{ .Values.demo.appNamespace }}]
+  contentTools: [file_get]
+  connectors:
+    cluster: [kubernetes]
+    code: [code]
+    report: report
+  schedule: none
+{{- end }}

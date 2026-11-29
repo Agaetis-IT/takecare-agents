@@ -303,3 +303,85 @@ func TestDemoRulesConfigMapIsPrometheusRules(t *testing.T) {
 		}
 	}
 }
+
+// The Mécano's demo (spec 12 §16): the fake forge runs the demo
+// application's image in forge mode on 443, with the run-time Secrets;
+// only the code and propose servers reach it, each egress going to its
+// pods on 443 only, and it reaches nothing; the code server reads the demo
+// repository from it, and the propose server lists GitHub's side there. The
+// demo Mécano is at Apprentice with file_get, on the app namespace. Off in
+// production.
+func TestDemoMecano(t *testing.T) {
+	demo := render(t, releaseName, profileArgs("demo")...)
+	const host = "https://takecare-fake-forge.takecare-system.svc"
+	dep := byName(demo, "Deployment", "takecare-fake-forge")
+	if dep == nil {
+		t.Fatal("no fake forge Deployment")
+	}
+	ctr, _, _ := unstructured.NestedSlice(dep.Object, "spec", "template", "spec", "containers")
+	c := ctr[0].(map[string]any)
+	env := map[string]string{}
+	for _, e := range c["env"].([]any) {
+		m := e.(map[string]any)
+		env[m["name"].(string)], _ = m["value"].(string)
+	}
+	if env["MODE"] != "forge" || env["PORT"] != "443" || env["FORGE_URL"] != host || !strings.Contains(c["image"].(string), "/takecare-agents-demo-app:") {
+		t.Errorf("fake forge container: image %v, env %v", c["image"], env)
+	}
+	volumes, _, _ := unstructured.NestedSlice(dep.Object, "spec", "template", "spec", "volumes")
+	var secrets []string
+	for _, v := range volumes {
+		name, _, _ := unstructured.NestedString(v.(map[string]any), "secret", "secretName")
+		secrets = append(secrets, name)
+	}
+	if !reflect.DeepEqual(secrets, []string{"takecare-fake-forge-tls", "takecare-fake-forge-tokens"}) {
+		t.Errorf("fake forge Secrets %v", secrets)
+	}
+	np := byName(demo, "NetworkPolicy", "takecare-fake-forge")
+	if np == nil {
+		t.Fatal("no fake forge NetworkPolicy")
+	}
+	egress, found, _ := unstructured.NestedSlice(np.Object, "spec", "egress")
+	from, _, _ := unstructured.NestedSlice(np.Object, "spec", "ingress")
+	raw, _ := sigsyaml.Marshal(from)
+	if !found || len(egress) != 0 || len(from) != 1 || strings.Count(string(raw), "takecare.agaetis.fr/addon:") != 2 ||
+		!strings.Contains(string(raw), "addon: code\n") || !strings.Contains(string(raw), "addon: code-propose\n") || !strings.Contains(string(raw), "port: 443") {
+		t.Errorf("fake forge policy: egress %v (found %v), ingress %s", egress, found, raw)
+	}
+	for _, addon := range []string{"code", "code-propose"} {
+		p := byName(demo, "NetworkPolicy", "takecare-addon-"+addon+"-egress")
+		rules, _, _ := unstructured.NestedSlice(p.Object, "spec", "egress")
+		raw, _ := sigsyaml.Marshal(rules[1:])
+		if len(rules) != 2 || !strings.Contains(string(raw), "app.kubernetes.io/name: takecare-fake-forge") || !strings.Contains(string(raw), "port: 443") || strings.Contains(string(raw), "ipBlock") {
+			t.Errorf("%s egress beyond DNS: %s", addon, raw)
+		}
+	}
+	for cm, want := range map[string]string{
+		"takecare-addon-code":         host + "/git/takecare-demo/platform.git",
+		"takecare-addon-code-propose": host + "/api/v3",
+	} {
+		o := byName(demo, "ConfigMap", cm)
+		data, _, _ := unstructured.NestedStringMap(o.Object, "data")
+		if !strings.Contains(data["repositories.json"], want) {
+			t.Errorf("%s: %v lacks %s", cm, data, want)
+		}
+	}
+	m := byName(demo, "TakeCareMecano", "mecano")
+	if m == nil {
+		t.Fatal("no demo Mécano")
+	}
+	spec, _, _ := unstructured.NestedMap(m.Object, "spec")
+	raw, _ = sigsyaml.Marshal(spec)
+	for _, want := range []string{"level: Apprentice", "- file_get", "- demo-apps", "schedule: none", "cluster:\n  - kubernetes", "code:\n  - code"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the demo Mécano's spec lacks %q:\n%s", want, raw)
+		}
+	}
+	if strings.Contains(string(raw), "propose") || strings.Contains(string(raw), "copy") {
+		t.Errorf("the demo Mécano binds a propose or copy connector:\n%s", raw)
+	}
+	prod := render(t, releaseName, append(profileArgs("prod"), prodSets...)...)
+	if byName(prod, "Deployment", "takecare-fake-forge") != nil || byName(prod, "TakeCareMecano", "mecano") != nil {
+		t.Error("prod renders the fake forge or the demo Mécano")
+	}
+}
