@@ -159,6 +159,34 @@ func TestRecordDropsUnknownFacts(t *testing.T) {
 	}
 }
 
+// A certificate or a GitOps object named by its name or by namespace/name
+// gets one id, namespace/name, so that "changed since" compares the same
+// finding across maintenances; a bare name two namespaces hold is dropped.
+func TestFindingIDPlaced(t *testing.T) {
+	inv := demoInventory
+	inv.Certificates = append(slices.Clone(inv.Certificates), v1alpha1.CertificateState{Namespace: "shop", Name: "shared-tls"},
+		v1alpha1.CertificateState{Namespace: "billing", Name: "shared-tls"})
+	inv.GitOps = []v1alpha1.GitOpsState{{Namespace: "argocd", Name: "billing"}}
+	for _, tc := range []struct {
+		name, kind, component, want string
+	}{
+		{"a certificate by name", "Certificate", "billing-tls", "Certificate/demo-apps/billing-tls"},
+		{"a certificate by namespace/name", "Certificate", "demo-apps/billing-tls", "Certificate/demo-apps/billing-tls"},
+		{"a bare name in two namespaces", "Certificate", "shared-tls", ""},
+		{"one of them by namespace/name", "Certificate", "shop/shared-tls", "Certificate/shop/shared-tls"},
+		{"a GitOps object by name", "Drift", "billing", "Drift/argocd/billing"},
+		{"a GitOps object by namespace/name", "Drift", "argocd/billing", "Drift/argocd/billing"},
+		{"a component's drift", "Drift", demoApp, "Drift/" + demoApp},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, ok := findingID(AnswerFinding{Kind: v1alpha1.FindingKind(tc.kind), Component: tc.component, Text: "t"}, inv, knownFacts(facts()))
+			if ok != (tc.want != "") || id != tc.want {
+				t.Errorf("findingID = %q, %v; want %q", id, ok, tc.want)
+			}
+		})
+	}
+}
+
 // TestRecordPullRequests keeps a pull request only on a repository of the
 // maintenance and on its branch, never in a silent maintenance, and keeps
 // a valid one opened while the rule was unproven with a blind spot.

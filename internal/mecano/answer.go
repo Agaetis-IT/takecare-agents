@@ -394,23 +394,48 @@ func findingID(x AnswerFinding, inv v1alpha1.MaintenanceInventory, known map[str
 		}
 		return bounded(x.ID)
 	case v1alpha1.FindingCertificate:
-		if !slices.ContainsFunc(inv.Certificates, func(c v1alpha1.CertificateState) bool {
-			return x.Component == c.Name || x.Component == c.Namespace+"/"+c.Name
-		}) {
+		// The id names the certificate as namespace/name whichever form the
+		// agent wrote, so that it stays the same from one maintenance to the
+		// next; a bare name shared by two namespaces names neither.
+		key, ok := placed(x.Component, inv.Certificates, func(c v1alpha1.CertificateState) (string, string) { return c.Namespace, c.Name })
+		if !ok {
 			return "", false
 		}
+		return bounded(string(x.Kind) + "/" + key)
 	case v1alpha1.FindingDrift:
-		if !hasComponent(inv, x.Component) && !slices.ContainsFunc(inv.GitOps, func(g v1alpha1.GitOpsState) bool {
-			return x.Component == g.Name || x.Component == g.Namespace+"/"+g.Name
-		}) {
+		if hasComponent(inv, x.Component) {
+			break
+		}
+		key, ok := placed(x.Component, inv.GitOps, func(g v1alpha1.GitOpsState) (string, string) { return g.Namespace, g.Name })
+		if !ok {
 			return "", false
 		}
+		return bounded(string(x.Kind) + "/" + key)
 	default:
 		if !hasComponent(inv, x.Component) {
 			return "", false
 		}
 	}
 	return bounded(string(x.Kind) + "/" + x.Component)
+}
+
+// placed finds the one object of the inventory the agent's component names,
+// as name or namespace/name, and returns its namespace/name: false when it
+// names none, or a bare name several namespaces hold.
+func placed[T any](component string, items []T, place func(T) (string, string)) (string, bool) {
+	var key string
+	for _, it := range items {
+		ns, name := place(it)
+		full := ns + "/" + name
+		if component != full && component != name {
+			continue
+		}
+		if key != "" && key != full {
+			return "", false
+		}
+		key = full
+	}
+	return key, key != ""
 }
 
 func bounded(id string) (string, bool) { return id, len(id) <= maxFindingID }
