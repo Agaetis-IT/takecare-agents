@@ -104,6 +104,13 @@ func TestCollectorAllowed(t *testing.T) {
 		{"a source too long", releases, collectorCycles, map[string]any{kSource: strings.Repeat("s", 254), "product": "x"}, false},
 		{"versions on a code connector", code, collectorVersions, map[string]any{kSource: sGHCR, kName: "x"}, false},
 		{"a report connector's post", collectorEndpoint(v1alpha1.ConnectorReport), "post_message", map[string]any{}, false},
+		// resources_get reads cert-manager's Certificate only, on a cluster
+		// connector; sources_list is the releases connector's.
+		{"an issuer by name", cluster, collectorGet, get(vCert, "Issuer", scoped, "x"), false},
+		{"a certificate request by name", cluster, collectorGet, get(vCert, "CertificateRequest", scoped, "x"), false},
+		{"a certificate of another apiVersion", cluster, collectorGet, get("cert-manager.io/v1beta1", kCert, scoped, "x"), false},
+		{"a certificate on a code connector", code, collectorGet, get(vCert, kCert, scoped, "x"), false},
+		{"sources on a cluster connector", cluster, collectorSources, map[string]any{}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
