@@ -1,0 +1,166 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package fakeforge
+
+import (
+	"crypto/sha1" //nolint:gosec // G505: names a fake Git object, as Git does; no security use
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+)
+
+// maxWrite bounds a write's body: the propose server sends at most 256 KiB
+// of files.
+const maxWrite = 1 << 20
+
+// github serves GitHub Enterprise Server's REST API below /api/v3, the
+// calls of the propose server only (spec 12 §6.1): the repository, its
+// default branch and rules, a branch's ref, the trees, the Git data
+// writes, and the pull requests.
+func (s *Server) github(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/v3/repos/")
+	owner, rest, _ := strings.Cut(rest, "/")
+	name, rest, _ := strings.Cut(rest, "/")
+	if rest != "" {
+		rest = "/" + rest
+	}
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.repo(w, GitHub, owner+"/"+name, token)
+	if st == nil {
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet && rest == "":
+		writeJSON(w, http.StatusOK, map[string]any{"full_name": st.Path, "default_branch": Branch})
+	case r.Method == http.MethodGet && rest == "/branches/"+Branch:
+		writeJSON(w, http.StatusOK, map[string]any{
+			"name": Branch, "protected": st.Protected,
+			"commit": map[string]any{"sha": s.head.String(), "commit": map[string]any{"tree": map[string]any{"sha": s.tree.String()}}},
+		})
+	case r.Method == http.MethodGet && rest == "/rules/branches/"+Branch:
+		rules := []map[string]any{}
+		if st.Protected {
+			rules = append(rules, map[string]any{"type": "pull_request", "ruleset_id": 1})
+		}
+		writeJSON(w, http.StatusOK, rules)
+	case r.Method == http.MethodGet && strings.HasPrefix(rest, "/git/ref/heads/"):
+		b := strings.TrimPrefix(rest, "/git/ref/heads/")
+		if !st.branches[b] {
+			writeJSON(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ref": "refs/heads/" + b})
+	case r.Method == http.MethodGet && strings.HasPrefix(rest, "/git/trees/"):
+		entries, ok := s.treeByHash(strings.TrimPrefix(rest, "/git/trees/"))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
+			return
+		}
+		tree := make([]map[string]any, 0, len(entries))
+		for _, e := range entries {
+			tree = append(tree, map[string]any{"path": e.path, "mode": e.mode, "sha": e.sha})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"sha": strings.TrimPrefix(rest, "/git/trees/"), "tree": tree, "truncated": false})
+	case r.Method == http.MethodGet && rest == "/pulls":
+		q := r.URL.Query()
+		out := []map[string]any{}
+		if q.Get("state") == "open" {
+			if b, ok := strings.CutPrefix(q.Get("head"), owner+":"); ok {
+				for _, p := range st.openOn(b) {
+					out = append(out, map[string]any{"number": p.number, "html_url": p.url, "body": p.body, "draft": p.draft, "head": map[string]any{"ref": p.branch}})
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
+	case r.Method == http.MethodPost:
+		s.githubWrite(w, r, st, rest)
+	default:
+		s.unknown(w, r, GitHub)
+	}
+}
+
+// githubWrite serves the Git data API's writes and the pull request.
+func (s *Server) githubWrite(w http.ResponseWriter, r *http.Request, st *state, rest string) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxWrite))
+	var body struct {
+		BaseTree string `json:"base_tree"`
+		Tree     any    `json:"tree"`
+		Parents  []string
+		Ref      string `json:"ref"`
+		SHA      string `json:"sha"`
+		Title    string `json:"title"`
+		Body     string `json:"body"`
+		Head     string `json:"head"`
+		Base     string `json:"base"`
+		Draft    *bool  `json:"draft"`
+	}
+	if err != nil || json.Unmarshal(raw, &body) != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"message": "Problems parsing JSON"})
+		return
+	}
+	sha := fakeSHA(raw)
+	switch rest {
+	case "/git/trees":
+		var tree struct {
+			Tree []struct {
+				Path string `json:"path"`
+			} `json:"tree"`
+		}
+		_ = json.Unmarshal(raw, &tree)
+		paths := make([]string, 0, len(tree.Tree))
+		for _, e := range tree.Tree {
+			paths = append(paths, e.Path)
+		}
+		if body.BaseTree != s.tree.String() {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "base_tree is not the default branch's tree"})
+			return
+		}
+		st.trees[sha] = paths
+		writeJSON(w, http.StatusCreated, map[string]any{"sha": sha})
+	case "/git/commits":
+		t, _ := body.Tree.(string)
+		if _, ok := st.trees[t]; !ok || len(body.Parents) != 1 || body.Parents[0] != s.head.String() {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "the tree or the parent is not known"})
+			return
+		}
+		st.commits[sha] = t
+		writeJSON(w, http.StatusCreated, map[string]any{"sha": sha})
+	case "/git/refs":
+		b, ok := strings.CutPrefix(body.Ref, "refs/heads/")
+		t, known := st.commits[body.SHA]
+		switch {
+		case !ok || !known:
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "Invalid request"})
+		case st.branches[b]:
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "Reference already exists"})
+		default:
+			s.writeBranch(st, b, st.trees[t])
+			writeJSON(w, http.StatusCreated, map[string]any{"ref": body.Ref, "object": map[string]any{"sha": body.SHA}})
+		}
+	case "/pulls":
+		switch {
+		case !st.branches[body.Head] || body.Head == Branch || body.Base != Branch:
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "Validation Failed"})
+		case len(st.openOn(body.Head)) > 0:
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "A pull request already exists for " + body.Head})
+		default:
+			draft := body.Draft != nil && *body.Draft
+			p := s.open(st, body.Head, body.Title, body.Body, draft, len(st.changed[body.Head]))
+			writeJSON(w, http.StatusCreated, map[string]any{"number": p.number, "html_url": p.url, "draft": p.draft})
+		}
+	default:
+		s.unknown(w, r, GitHub)
+	}
+}
+
+// fakeSHA names a written object after its request, as Git names objects
+// after their content.
+func fakeSHA(raw []byte) string {
+	sum := sha1.Sum(raw) //nolint:gosec // as above
+	return hex.EncodeToString(sum[:])
+}

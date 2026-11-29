@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-api
+  namespace: demo-apps
+  labels:
+    app: billing-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: billing-api
+  template:
+    metadata:
+      labels:
+        app: billing-api
+    spec:
+      containers:
+        - name: app
+          image: ghcr.io/agaetis-it/takecare-agents-demo-app:0.5.0
+          ports:
+            - containerPort: 8080
