@@ -1,4 +1,4 @@
-Robin · Kiné · HighErrorRate on service/billing-api
+Rescue One · Kiné · HighErrorRate on service/billing-api
 The proxy's idle timeout (600 s) is shorter than the pool's (900 s): the proxy closes idle connections first.
 Recurrences:
 • INC-2024-0312 (2024-03-12)

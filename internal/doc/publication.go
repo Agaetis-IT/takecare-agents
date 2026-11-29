@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/report"
@@ -94,10 +95,21 @@ func Sent(inv *v1alpha1.TakeCareInvestigation) map[string]bool {
 	return sent
 }
 
-// header names the alert, after the Doc's byline; nickname is
-// p.Nickname as the text being rendered needs it (escaped or not).
-func (p Publication) header(nickname string) string {
-	return fmt.Sprintf("%s · %s on %s", v1alpha1.DisplayName(nickname).Byline("Doc"), p.Alert, p.Service)
+// headerLimit is Block Kit's limit on a header's plain_text, in
+// characters (docs.slack.dev, header block): beyond it Slack refuses the
+// whole message (invalid_blocks).
+const headerLimit = 150
+
+// header names the alert, after the Doc's byline, cut to headerLimit
+// characters. It is raw: Text escapes it, the plain_text header does not
+// need it.
+func (p Publication) header() string {
+	h := fmt.Sprintf("%s · %s on %s", v1alpha1.DisplayName(p.Nickname).Byline("Doc"), p.Alert, p.Service)
+	if utf8.RuneCountInString(h) > headerLimit {
+		r := []rune(h)
+		h = string(r[:headerLimit-1]) + "…"
+	}
+	return h
 }
 
 // context is the line under the diagnosis: time, usage, trace.
@@ -145,7 +157,7 @@ func (p Publication) Blocks() []any {
 	// (docs.slack.dev, text object); markup characters are escaped.
 	mrkdwnText := func(s string) map[string]any { return map[string]any{keyType: "mrkdwn", keyText: s, "verbatim": true} }
 	var blocks []any
-	blocks = append(blocks, map[string]any{keyType: "header", keyText: text("plain_text", p.header(p.Nickname))})
+	blocks = append(blocks, map[string]any{keyType: "header", keyText: text("plain_text", p.header())})
 	if p.Apprentice {
 		blocks = append(blocks, map[string]any{keyType: "context", "elements": []any{mrkdwnText(":warning: *" + ApprenticeBanner + "*")}})
 	}
@@ -166,9 +178,11 @@ func (p Publication) Blocks() []any {
 // and Slack's notification fallback.
 func (p Publication) Text() string {
 	var b strings.Builder
-	// Slack reads the notification text as mrkdwn: the nickname is
-	// escaped there, not in the plain_text header.
-	b.WriteString(p.header(report.Escape(p.Nickname)) + "\n")
+	// Slack reads the notification text as mrkdwn: the header line, its
+	// nickname and the alert's labels, is escaped there (cut first, so
+	// that the cut never lands inside an entity), not in the plain_text
+	// header.
+	b.WriteString(report.Escape(p.header()) + "\n")
 	if p.Apprentice {
 		b.WriteString(ApprenticeBanner + "\n")
 	}

@@ -9,11 +9,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/golden"
+	"github.com/agaetis-it/takecare-agents/internal/report"
 )
 
 func completed(level v1alpha1.Level) *v1alpha1.TakeCareInvestigation {
@@ -54,7 +56,7 @@ func TestPublication(t *testing.T) {
 		"publication-grouped":      {inv: grouped, sent: map[string]bool{"before": true}},
 		"publication-no-usage":     {inv: noUsage, reason: "Prometheus at http://prometheus is unreachable"},
 		"publication-markdown":     {inv: markdown},
-		"publication-nickname":     {inv: completed(v1alpha1.LevelPractitioner), nickname: "Robin"},
+		"publication-nickname":     {inv: completed(v1alpha1.LevelPractitioner), nickname: "Rescue One"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := NewPublication(tc.inv, now, tc.reason, tc.sent)
@@ -171,4 +173,47 @@ func TestPublicationNickname(t *testing.T) {
 	if first, want := strings.SplitN(p.Text(), "\n", 2)[0], "&lt;!here&gt; &amp; co · Doc · a on b"; first != want {
 		t.Errorf("text's first line %q, want %q", first, want)
 	}
+}
+
+// The header fits Block Kit's 150 characters with the longest nickname
+// and a long alert, else Slack refuses the post (invalid_blocks) and the
+// diagnosis is never posted; the notification text escapes the whole
+// header line, the alert's labels as much as the nickname, after the cut,
+// so that the cut never lands inside an entity.
+func TestPublicationHeader(t *testing.T) {
+	long := Publication{Nickname: strings.Repeat("&", 32), Alert: "KubePodCrashLooping<!channel>" + strings.Repeat("a", 120), Service: "payments", Diagnosis: "ok"}
+	header := headerText(t, long.Blocks())
+	if n := utf8.RuneCountInString(header); n > 150 || !strings.HasSuffix(header, "…") {
+		t.Errorf("header of %d characters, want at most 150 and cut: %q", n, header)
+	}
+	first := strings.SplitN(long.Text(), "\n", 2)[0]
+	if first != report.Escape(header) {
+		t.Errorf("text's first line %q, want the header escaped", first)
+	}
+	if rest := strings.NewReplacer("&amp;", "", "&lt;", "", "&gt;", "").Replace(first); strings.ContainsAny(rest, "&<>") {
+		t.Errorf("text's first line has a cut entity or markup: %q", first)
+	}
+
+	labels := Publication{Alert: "Disk<!channel>", Service: "pay<@U123>", Diagnosis: "ok"}
+	if got, want := strings.SplitN(labels.Text(), "\n", 2)[0], "Doc · Disk&lt;!channel&gt; on pay&lt;@U123&gt;"; got != want {
+		t.Errorf("text's first line %q, want %q", got, want)
+	}
+	if got, want := headerText(t, labels.Blocks()), "Doc · Disk<!channel> on pay<@U123>"; got != want {
+		t.Errorf("header %q, want %q", got, want)
+	}
+
+	// A nickname of spaces only counts as none.
+	spaces := Publication{Nickname: "   ", Alert: "a", Service: "b", Diagnosis: "ok"}
+	if got, want := headerText(t, spaces.Blocks()), "Doc · a on b"; got != want {
+		t.Errorf("spaces only: header %q, want %q", got, want)
+	}
+}
+
+func headerText(t *testing.T, blocks []any) string {
+	t.Helper()
+	h, ok := blocks[0].(map[string]any)[keyText].(map[string]any)[keyText].(string)
+	if !ok {
+		t.Fatalf("first block %v has no header text", blocks[0])
+	}
+	return h
 }

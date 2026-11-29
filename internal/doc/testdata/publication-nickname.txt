@@ -1,4 +1,4 @@
-Robin · Doc · HighErrorRate on billing-api
+Rescue One · Doc · HighErrorRate on billing-api
 Observed: billing-api pod log, 504 from db-proxy at 03:00:05.
 Root cause: the proxy's idle timeout is shorter than the pool's.
 Action: the platform team aligns the proxy's idle timeout with the pool's.

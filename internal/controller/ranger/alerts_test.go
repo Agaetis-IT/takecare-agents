@@ -124,9 +124,9 @@ func TestAlerts(t *testing.T) {
 	}
 
 	// With a nickname, the alert is signed "nickname · Ranger" (concept C21).
-	h.update(func(rg *v1alpha1.TakeCareRanger) { rg.Spec.DisplayName = "Robin" })
+	h.update(func(rg *v1alpha1.TakeCareRanger) { rg.Spec.DisplayName = "Rescue One" })
 	prom.set("Mask", "", 6)
-	want := corev1.EventTypeNormal + ": Robin · Ranger: 1 request(s) masked since the last read"
+	want := corev1.EventTypeNormal + ": Rescue One · Ranger: 1 request(s) masked since the last read"
 	h.eventually("a signed "+ReasonRequestsMasked+" event", func() (bool, string) {
 		e := h.typedEvents(ReasonRequestsMasked)
 		return slices.Contains(e, want), strings.Join(e, " | ")

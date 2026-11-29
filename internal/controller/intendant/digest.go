@@ -115,9 +115,9 @@ func (d Digest) Total() int { return d.Add + d.Update + d.Remove }
 // escaped or not as the text needs it), else by its name unless that only
 // repeats the kind (the chart's "intendant", Kind); either is left out when
 // too long for the header, whose count stays.
-func (d Digest) header(nickname string) string {
+func (d Digest) header() string {
 	count := plural(d.Total(), "proposal") + " to review"
-	who := v1alpha1.DisplayName(nickname).Byline("Intendant")
+	who := v1alpha1.DisplayName(d.Nickname).Byline("Intendant")
 	if who == "Intendant" && d.Intendant != Kind {
 		who += " " + d.Intendant
 	}
@@ -167,10 +167,10 @@ func (d Digest) Message() report.Message {
 	// get as markup (docs.slack.dev, text object).
 	mrkdwn := func(s string) map[string]any { return map[string]any{kType: "mrkdwn", kText: s, "verbatim": true} }
 	blocks := []any{
-		map[string]any{kType: "header", kText: text("plain_text", d.header(d.Nickname))},
+		map[string]any{kType: "header", kText: text("plain_text", d.header())},
 		map[string]any{kType: "section", kText: mrkdwn(d.counts())},
 		map[string]any{kType: "section", kText: mrkdwn("```\n" + d.keys() + "\n```")},
 		map[string]any{kType: "context", "elements": []any{mrkdwn(d.context())}},
 	}
-	return report.Message{Blocks: blocks, Text: d.header(report.Escape(d.Nickname)) + "\n" + d.counts() + "\n" + d.keys() + "\n" + d.context() + "\n"}
+	return report.Message{Blocks: blocks, Text: report.Escape(d.header()) + "\n" + d.counts() + "\n" + d.keys() + "\n" + d.context() + "\n"}
 }

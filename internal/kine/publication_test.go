@@ -9,11 +9,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/golden"
+	"github.com/agaetis-it/takecare-agents/internal/report"
 )
 
 // completedReview is a review of the proxy-timeout incident, as the
@@ -81,7 +83,7 @@ func TestPublicationGolden(t *testing.T) {
 		"publication-periodic":     {rv: periodic, level: v1alpha1.LevelPractitioner, reason: "the platform declares no Prometheus (observability.metrics.prometheusURL)"},
 		"publication-many-actions": {rv: many, level: v1alpha1.LevelPractitioner, inv: investigationOf()},
 		"publication-gone":         {rv: gone, level: v1alpha1.LevelPractitioner},
-		"publication-nickname":     {rv: completedReview(), level: v1alpha1.LevelPractitioner, inv: investigationOf(), nickname: "Robin"},
+		"publication-nickname":     {rv: completedReview(), level: v1alpha1.LevelPractitioner, inv: investigationOf(), nickname: "Rescue One"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := NewPublication(tc.rv, tc.level, tc.inv, tc.reason)
@@ -165,7 +167,7 @@ func TestPublicationNickname(t *testing.T) {
 	const here = "<!here>"
 	p := Publication{Kine: "payments", Nickname: here, Target: "billing"}
 	for _, tc := range []struct{ got, want string }{
-		{p.header(p.Nickname), here + " · Kiné · review of billing"},
+		{p.header(), here + " · Kiné · review of billing"},
 		{strings.SplitN(p.Message().Text, "\n", 2)[0], "&lt;!here&gt; · Kiné · review of billing"},
 	} {
 		if tc.got != tc.want {
@@ -173,7 +175,36 @@ func TestPublicationNickname(t *testing.T) {
 		}
 	}
 	p.Nickname = ""
-	if got, want := p.header(""), "Kiné payments · review of billing"; got != want {
+	if got, want := p.header(), "Kiné payments · review of billing"; got != want {
 		t.Errorf("without a nickname: %q, want %q", got, want)
+	}
+}
+
+// The header stays within 150 characters with the longest nickname, and
+// the notification text escapes the whole header line, the alert's labels
+// as much as the nickname, after the cut, so that the cut never lands
+// inside an entity. A nickname of spaces only counts as none.
+func TestPublicationHeaderEscape(t *testing.T) {
+	long := Publication{Kine: "payments", Nickname: strings.Repeat("&", 32), Alert: "KubePodCrashLooping" + strings.Repeat("a", 120), Target: "billing"}
+	h := long.header()
+	if n := utf8.RuneCountInString(h); n > headerLimit || !strings.HasSuffix(h, "…") {
+		t.Errorf("header of %d characters, want at most %d and cut: %q", n, headerLimit, h)
+	}
+	first := strings.SplitN(long.Message().Text, "\n", 2)[0]
+	if first != report.Escape(h) {
+		t.Errorf("text's first line %q, want the header escaped", first)
+	}
+	if rest := strings.NewReplacer("&amp;", "", "&lt;", "", "&gt;", "").Replace(first); strings.ContainsAny(rest, "&<>") {
+		t.Errorf("text's first line has a cut entity or markup: %q", first)
+	}
+
+	labels := Publication{Kine: Kind, Alert: "Disk<!channel>", Target: "pay<@U123>"}
+	if got, want := strings.SplitN(labels.Message().Text, "\n", 2)[0], "Kiné · Disk&lt;!channel&gt; on pay&lt;@U123&gt;"; got != want {
+		t.Errorf("text's first line %q, want %q", got, want)
+	}
+
+	spaces := Publication{Kine: "payments", Nickname: "   ", Target: "billing"}
+	if got, want := spaces.header(), "Kiné payments · review of billing"; got != want {
+		t.Errorf("spaces only: header %q, want %q", got, want)
 	}
 }

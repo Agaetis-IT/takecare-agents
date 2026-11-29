@@ -94,7 +94,7 @@ func TestDigestBound(t *testing.T) {
 	}
 	// A long Intendant name: the header stays within 150 characters.
 	s.Spec.IntendantRef.Name = strings.Repeat("i", 200)
-	if h := NewDigest(s, nil).header(""); len(h) > headerLimit {
+	if h := NewDigest(s, nil).header(); len(h) > headerLimit {
 		t.Errorf("header of %d characters", len(h))
 	}
 }
@@ -171,14 +171,14 @@ func TestDigestWording(t *testing.T) {
 		{Kind, "", "Intendant: 3 proposals to review"},
 		{platform, "", "Intendant platform: 3 proposals to review"},
 		{"Bad*Name", "", "Intendant ?: 3 proposals to review"},
-		{platform, "Robin", "Robin · Intendant: 3 proposals to review"},
-		{Kind, "Robin", "Robin · Intendant: 3 proposals to review"},
+		{platform, "Rescue One", "Rescue One · Intendant: 3 proposals to review"},
+		{Kind, "Rescue One", "Rescue One · Intendant: 3 proposals to review"},
 		{platform, "  ", "Intendant platform: 3 proposals to review"},
 	} {
 		s.Spec.IntendantRef.Name = c.name
 		d := NewDigest(s, ps)
 		d.Nickname = c.nickname
-		if h := d.header(c.nickname); h != c.header {
+		if h := d.header(); h != c.header {
 			t.Errorf("%s %q: header %q, want %q", c.name, c.nickname, h, c.header)
 		}
 	}
@@ -194,7 +194,7 @@ func TestDigestWording(t *testing.T) {
 		t.Errorf("header %q, want %q", got, want)
 	}
 	s.Status.ProposalCounts = &v1alpha1.ProposalCounts{Add: 1, Total: 1}
-	if h := NewDigest(s, ps).header(""); !strings.HasSuffix(h, ": 1 proposal to review") {
+	if h := NewDigest(s, ps).header(); !strings.HasSuffix(h, ": 1 proposal to review") {
 		t.Errorf("one proposal: %q", h)
 	}
 	s.Status.Layers = []v1alpha1.SurveyLayer{

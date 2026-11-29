@@ -105,8 +105,8 @@ func (p Publication) Empty() bool {
 // by its nickname (nickname, p.Nickname escaped or not as the text needs
 // it), else by its name unless that only repeats the kind (the chart's
 // "kine").
-func (p Publication) header(nickname string) string {
-	who := v1alpha1.DisplayName(nickname).Byline("Kiné")
+func (p Publication) header() string {
+	who := v1alpha1.DisplayName(p.Nickname).Byline("Kiné")
 	if who == "Kiné" && p.Kine != Kind {
 		who += " " + p.Kine
 	}
@@ -212,7 +212,7 @@ func (p Publication) blocks() []any {
 	context := func(s string) map[string]any {
 		return map[string]any{kType: "context", "elements": []any{mrkdwn(report.Section(s))}}
 	}
-	blocks := []any{map[string]any{kType: "header", kText: map[string]any{kType: "plain_text", kText: p.header(p.Nickname)}}}
+	blocks := []any{map[string]any{kType: "header", kText: map[string]any{kType: "plain_text", kText: p.header()}}}
 	if p.Apprentice {
 		blocks = append(blocks, context(":warning: *"+ApprenticeBanner+"*"))
 	}
@@ -241,9 +241,10 @@ func (p Publication) blocks() []any {
 
 func (p Publication) text() string {
 	var b strings.Builder
-	// Slack reads the notification text as mrkdwn: the nickname is
-	// escaped there, not in the plain_text header.
-	b.WriteString(p.header(report.Escape(p.Nickname)) + "\n")
+	// Slack reads the notification text as mrkdwn: the header line is
+	// escaped there (cut first, so that the cut never lands inside an
+	// entity), not in the plain_text header.
+	b.WriteString(report.Escape(p.header()) + "\n")
 	if p.Apprentice {
 		b.WriteString(ApprenticeBanner + "\n")
 	}

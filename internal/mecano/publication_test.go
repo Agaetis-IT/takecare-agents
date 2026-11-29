@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/golden"
+	"github.com/agaetis-it/takecare-agents/internal/report"
 )
 
 const (
@@ -81,7 +83,7 @@ func TestPublicationGolden(t *testing.T) {
 		"publication-ondemand":     {mt: onDemand, level: v1alpha1.LevelPractitioner},
 		"publication-many":         {mt: many, level: v1alpha1.LevelPractitioner, added: []string{"Behind/component-05", "Behind/component-13"}},
 		"publication-empty":        {mt: empty, level: v1alpha1.LevelPractitioner},
-		"publication-nickname":     {mt: completedMaintenance(), level: v1alpha1.LevelPractitioner, added: []string{idRemoved}, nickname: "Robin"},
+		"publication-nickname":     {mt: completedMaintenance(), level: v1alpha1.LevelPractitioner, added: []string{idRemoved}, nickname: "Rescue One"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := NewPublication(tc.mt, tc.level, tc.added, tc.reason)
@@ -156,7 +158,7 @@ func TestPublicationNickname(t *testing.T) {
 	const here = "<!here>"
 	p := Publication{Mecano: "payments", Nickname: here, Scheduled: true}
 	for _, tc := range []struct{ got, want string }{
-		{p.header(p.Nickname), here + " · Mécano · scheduled maintenance"},
+		{p.header(), here + " · Mécano · scheduled maintenance"},
 		{strings.SplitN(p.Message().Text, "\n", 2)[0], "&lt;!here&gt; · Mécano · scheduled maintenance"},
 	} {
 		if tc.got != tc.want {
@@ -164,7 +166,31 @@ func TestPublicationNickname(t *testing.T) {
 		}
 	}
 	p.Nickname = ""
-	if got, want := p.header(""), "Mécano payments · scheduled maintenance"; got != want {
+	if got, want := p.header(), "Mécano payments · scheduled maintenance"; got != want {
 		t.Errorf("without a nickname: %q, want %q", got, want)
+	}
+}
+
+// The header stays within 150 characters with the longest nickname, and
+// the notification text escapes the header line after any cut, so that a
+// cut never lands inside an entity. A nickname of spaces only counts as
+// none.
+func TestPublicationHeaderEscape(t *testing.T) {
+	long := Publication{Mecano: "payments", Nickname: strings.Repeat("&", 32), Scheduled: true}
+	h := long.header()
+	if n := utf8.RuneCountInString(h); n > headerLimit {
+		t.Errorf("header of %d characters, want at most %d: %q", n, headerLimit, h)
+	}
+	first := strings.SplitN(long.Message().Text, "\n", 2)[0]
+	if first != report.Escape(h) {
+		t.Errorf("text's first line %q, want the header escaped", first)
+	}
+	if rest := strings.NewReplacer("&amp;", "", "&lt;", "", "&gt;", "").Replace(first); strings.ContainsAny(rest, "&<>") {
+		t.Errorf("text's first line has a cut entity or markup: %q", first)
+	}
+
+	spaces := Publication{Mecano: "payments", Nickname: "   ", Scheduled: true}
+	if got, want := spaces.header(), "Mécano payments · scheduled maintenance"; got != want {
+		t.Errorf("spaces only: header %q, want %q", got, want)
 	}
 }

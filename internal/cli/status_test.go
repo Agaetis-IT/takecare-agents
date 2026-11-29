@@ -71,7 +71,7 @@ func fixtures() []client.Object {
 		}}},
 		// Another namespace's role is not shown.
 		&v1alpha1.TakeCareDoc{ObjectMeta: meta("elsewhere", "other", time.Hour)},
-		&v1alpha1.TakeCareRanger{ObjectMeta: meta("main", "", time.Hour), Spec: v1alpha1.TakeCareRangerSpec{GuardrailCommonSpec: v1alpha1.GuardrailCommonSpec{Level: v1alpha1.LevelApprentice, DisplayName: "Robin"}},
+		&v1alpha1.TakeCareRanger{ObjectMeta: meta("main", "", time.Hour), Spec: v1alpha1.TakeCareRangerSpec{GuardrailCommonSpec: v1alpha1.GuardrailCommonSpec{Level: v1alpha1.LevelApprentice, DisplayName: "Rescue One"}},
 			Status: v1alpha1.TakeCareRangerStatus{Conditions: []metav1.Condition{readyTrue}}},
 		&v1alpha1.TakeCareConnector{ObjectMeta: meta("kubernetes", testNS, time.Hour),
 			Spec: v1alpha1.TakeCareConnectorSpec{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster, v1alpha1.ConnectorLogs}},
