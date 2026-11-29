@@ -90,7 +90,7 @@ func (s *Sweeper) Sweep(ctx context.Context) (int, error) {
 		if n := newest[mecano]; n == nil || endedAt(mt).After(endedAt(n)) {
 			newest[mecano] = mt
 		}
-		if p := mt.Status.Published; p != nil && p.OK {
+		if posted(mt) {
 			if n := published[mecano]; n == nil || endedAt(mt).After(endedAt(n)) {
 				published[mecano] = mt
 			}

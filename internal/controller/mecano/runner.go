@@ -27,6 +27,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/mecano/collect"
 	"github.com/agaetis-it/takecare-agents/internal/mecano/eos"
+	"github.com/agaetis-it/takecare-agents/internal/report"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 	"github.com/agaetis-it/takecare-agents/internal/usage"
@@ -74,6 +75,18 @@ type Runner struct {
 	Recorder recorder.EventRecorder
 	// Dataset is the end-of-support dataset; the embedded one when nil.
 	Dataset *eos.Dataset
+	// Poster posts a completed maintenance through its Mécano's report
+	// connector (spec 12 §11); nil publishes nothing. Backoff is
+	// report.Post's first wait (report.Backoff when zero), PublishTimeout
+	// bounds one publication (publishTimeout when zero), After waits
+	// (time.After when nil).
+	Poster         report.Poster
+	Backoff        time.Duration
+	PublishTimeout time.Duration
+	After          func(time.Duration) <-chan time.Time
+	// Metrics counts the maintenances ended and holds the fleet's state
+	// (spec 12 §15); nil counts nothing.
+	Metrics *MaintenanceMetrics
 
 	mu sync.Mutex
 	// running holds each Mécano's running maintenance; held the
@@ -118,9 +131,12 @@ func (w *Runner) Start(ctx context.Context) error {
 		w.Dataset = ds
 	}
 	defer w.wg.Wait()
-	if err := w.resume(ctx); err != nil {
+	if maintenances, err := w.resume(ctx); err != nil {
 		// Not retried: a maintenance left Running is ended by the backstop.
 		log.FromContext(ctx).Error(err, "resume the maintenances left running")
+	} else {
+		w.Metrics.Seed(maintenances)
+		w.resumePublish(ctx, maintenances)
 	}
 	w.resumed.Store(true)
 	ownerOf := map[types.NamespacedName]types.NamespacedName{}
@@ -153,11 +169,11 @@ func (w *Runner) Start(ctx context.Context) error {
 
 // resume puts back in the queue every maintenance a stopped operator left
 // Running, its task and start kept: the run follows that task again, to
-// the same deadline.
-func (w *Runner) resume(ctx context.Context) error {
+// the same deadline. It returns the maintenances it listed.
+func (w *Runner) resume(ctx context.Context) ([]v1alpha1.TakeCareMaintenance, error) {
 	var list v1alpha1.TakeCareMaintenanceList
 	if err := w.Client.List(ctx, &list); err != nil {
-		return fmt.Errorf("list maintenances: %w", err)
+		return nil, fmt.Errorf("list maintenances: %w", err)
 	}
 	for i := range list.Items {
 		mt := &list.Items[i]
@@ -165,11 +181,11 @@ func (w *Runner) resume(ctx context.Context) error {
 			continue
 		}
 		if _, err := w.patch(ctx, mt, requeueResumed); err != nil {
-			return fmt.Errorf("put maintenance %s back in the queue: %w", mt.Name, err)
+			return nil, fmt.Errorf("put maintenance %s back in the queue: %w", mt.Name, err)
 		}
 		w.Queue.Add(client.ObjectKeyFromObject(mt), mt.CreationTimestamp.Time)
 	}
-	return nil
+	return list.Items, nil
 }
 
 // admit starts a queued maintenance unless its Mécano already runs one;
@@ -235,16 +251,20 @@ func (w *Runner) adopt(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, ow
 	}
 	if reason != "" {
 		done := metav1.NewTime(w.now())
-		if _, err := w.patch(ctx, mt, func(st *v1alpha1.TakeCareMaintenanceStatus) bool {
+		failed, err := w.patch(ctx, mt, func(st *v1alpha1.TakeCareMaintenanceStatus) bool {
 			if st.Phase != v1alpha1.RunQueued {
 				return false
 			}
 			st.Phase, st.Reason, st.CompletedAt = v1alpha1.RunFailed, reason[:min(len(reason), maxReason)], &done
 			sayUsage(&st.Conditions, nil, usageNotRun, mt.Generation)
 			return true
-		}); err != nil {
+		})
+		if err != nil {
 			logger.Error(err, "fail the maintenance")
 			return nil, false, true
+		}
+		if failed {
+			w.Metrics.End(mt, resultFailed)
 		}
 		return nil, false, false
 	}
@@ -340,8 +360,19 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 		span.SetAttributes(attribute.Int(semconv.MaintenanceFindings, int(out.Counts.Findings)),
 			attribute.Int(semconv.MaintenancePullRequests, int(out.Counts.PullRequests)))
 	}
-	if _, err := w.patch(ctx, mt, recordOutcome(out, metav1.NewTime(w.now()), traceID)); err != nil {
+	recorded, err := w.patch(ctx, mt, recordOutcome(out, metav1.NewTime(w.now()), traceID))
+	if err != nil {
 		logger.Error(err, "record the maintenance's outcome")
+	}
+	if !recorded {
+		return // an end written meanwhile (the backstop) stands, and counted
+	}
+	w.Metrics.End(mt, resultOf(&out))
+	if out.Phase == v1alpha1.RunCompleted {
+		ended := mt.DeepCopy()
+		ended.Status = out
+		w.Metrics.Record(ended)
+		w.startPublish(ctx, client.ObjectKeyFromObject(mt), span.SpanContext())
 	}
 }
 

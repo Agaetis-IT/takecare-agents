@@ -78,6 +78,9 @@ type Reconciler struct {
 	Lookup *coverage.Lookup
 	// Now is time.Now when nil; tests inject a clock.
 	Now func() time.Time
+	// Metrics are the Mécano's metrics, whose series go with it; nil
+	// holds none.
+	Metrics *MaintenanceMetrics
 
 	mu sync.Mutex
 	// said holds, per Mécano and event reason, what an event last said: a
@@ -270,6 +273,7 @@ func (r *Reconciler) remove(ctx context.Context, m *v1alpha1.TakeCareMecano) err
 		return err
 	}
 	r.unsay(m, ReasonLevelChanged, v1alpha1.ReasonScopeOverlap, ReasonContentToolUnknown)
+	r.Metrics.Forget(m.Name)
 	controllerutil.RemoveFinalizer(m, Finalizer)
 	if err := r.Update(ctx, m); err != nil {
 		return fmt.Errorf("remove the finalizer of %s: %w", m.Name, err)
