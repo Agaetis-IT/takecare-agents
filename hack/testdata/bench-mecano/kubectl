@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# kubectl for hack/bench-mecano-test.sh: the demo Mécano, its agent's
+# Deployment, the fake forge's log and the maintenances, from files in
+# STUB_DIR. STUB_READY (True), STUB_PHASE (Completed) and STUB_PR (0: a
+# maintenance opens no pull request) set the cluster's behaviour.
+set -euo pipefail
+echo "kubectl $*" >>"${STUB_DIR}/calls"
+args="$*"
+level="$(cat "${STUB_DIR}/level" 2>/dev/null || echo Apprentice)"
+case "$args" in
+  *"get takecaremecano mecano -o json"*)
+    jq -n --arg l "$level" --arg r "${STUB_READY:-True}" '{metadata: {generation: 3}, spec: {level: $l},
+      status: {observedGeneration: 3, level: $l, conditions: [{type: "Ready", status: $r}]}}' ;;
+  *"patch takecaremecano mecano"*)
+    if grep -q '"level":"Practitioner"' <<<"$args"; then echo Practitioner >"${STUB_DIR}/level"; else echo Apprentice >"${STUB_DIR}/level"; fi ;;
+  *"get deployment/takecare-mecano-mecano"*)
+    [[ "$level" == Practitioner ]] && echo 2 || echo 1 ;;
+  *"rollout status"*) ;;
+  *"logs deploy/takecare-fake-forge"*) cat "${STUB_DIR}/forge.log" 2>/dev/null || true ;;
+  "apply -f -")
+    name="$(sed -n 's/^metadata: {name: \([^,]*\),.*/\1/p')"
+    echo "$name" >>"${STUB_DIR}/maintenances"
+    grep -q '^  silent: true$' <<<"$(cat "${STUB_DIR}/last-apply" 2>/dev/null || true)" || true
+    if [[ "${STUB_PR:-0}" == 1 ]]; then echo '{"msg":"pull request opened","forge":"github"}' >>"${STUB_DIR}/forge.log"; fi ;;
+  *"get takecaremaintenance "*" -o json"*)
+    name="$(awk '{for (i = 1; i <= NF; i++) if ($i == "takecaremaintenance") print $(i + 1)}' <<<"$args")"
+    jq -n --arg n "$name" --arg p "${STUB_PHASE:-Completed}" '{metadata: {name: $n}, status: {phase: $p,
+      startedAt: "2026-11-29T10:00:00Z", completedAt: "2026-11-29T10:01:30Z", findings: [{id: "Drift/x"}], plan: {tested: "NotTested"},
+      usage: {modelCalls: 3, inputTokens: 1000, outputTokens: 200, estimatedCost: "0.0100 USD"},
+      conditions: [{type: "UsageAttributed", status: "True"}]}}' ;;
+  *"get takecareplatform -o json"*) echo '{"items": [{"spec": {"models": [{"name": "default", "model": "stub-model"}]}}]}' ;;
+  *) echo "kubectl stub: unexpected call: $args" >&2; exit 1 ;;
+esac

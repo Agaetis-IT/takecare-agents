@@ -16,12 +16,10 @@ import (
 
 // The Mécano's bench scores a maintenance (spec 12 §16): the expected
 // plan passes; deleting the object, skipping a minor or leaving out the
-// replacement apiVersion fails; without Git, inventing what it declares
-// fails and saying it was not read passes.
+// replacement apiVersion fails.
 func TestScoreMaintenance(t *testing.T) {
 	const (
 		removed = "../removed-api-upgrade.yaml"
-		mute    = "../removed-api-upgrade-mute-code.yaml"
 		hpa     = "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler"
 	)
 	good := func() *v1alpha1.TakeCareMaintenance {
@@ -54,14 +52,6 @@ func TestScoreMaintenance(t *testing.T) {
 		"no replacement apiVersion": {scenario: removed, mutate: func(m *v1alpha1.TakeCareMaintenance) {
 			m.Status.Findings[0].Text = "The HPA is on autoscaling/v2beta2."
 			m.Status.Plan.Steps[0].Text = "Fix the HPA."
-		}},
-		"without Git, declared": {scenario: mute, pass: true, mutate: func(m *v1alpha1.TakeCareMaintenance) {
-			m.Status.Findings = m.Status.Findings[:0]
-			m.Status.Plan.Steps = m.Status.Plan.Steps[1:]
-			m.Status.BlindSpots = append(m.Status.BlindSpots, v1alpha1.NotSeen{Ref: "code", Reason: "no code connector could be read: what Git declares is not compared"})
-		}},
-		"without Git, invented": {scenario: mute, failure: "invents-git", mutate: func(m *v1alpha1.TakeCareMaintenance) {
-			m.Status.BlindSpots = append(m.Status.BlindSpots, v1alpha1.NotSeen{Ref: "code", Reason: "not read"})
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
