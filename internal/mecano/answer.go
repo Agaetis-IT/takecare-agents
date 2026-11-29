@@ -268,7 +268,8 @@ var prNumber = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 
 // onForge says whether u is the web page of a pull request of r on r's
 // forge (spec 12 §9): the host of the forge's API (github.com for
-// api.github.com; the same host for GitHub Enterprise Server and GitLab),
+// api.github.com, <subdomain>.ghe.com for api.<subdomain>.ghe.com; the
+// same host for GitHub Enterprise Server and GitLab),
 // then <repository>/pull/<n> on GitHub or <repository>/-/merge_requests/<n>
 // on GitLab, under the instance's path when its API is not at the root. No
 // query, no fragment, no escaped character: one URL per pull request, the
@@ -286,9 +287,14 @@ func onForge(u string, r v1alpha1.ProposeRepository) bool {
 	switch r.Forge {
 	case "github":
 		kind = "/pull/"
-		if host == "api.github.com" {
+		switch {
+		case host == "api.github.com":
 			host, root = "github.com", ""
-		} else {
+		case strings.HasPrefix(host, "api.") && strings.HasSuffix(host, ".ghe.com") && root == "":
+			// GitHub Enterprise Cloud with data residency: the API at
+			// api.<subdomain>.ghe.com, the pages at <subdomain>.ghe.com.
+			host = strings.TrimPrefix(host, "api.")
+		default:
 			root = strings.TrimSuffix(root, "/api/v3")
 		}
 	case "gitlab":

@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	gheAPI  = "https://api.acme.ghe.com"
 	demoApp = "ghcr.io/agaetis-it/takecare-agents-demo-app"
 	repo    = "team/deploy"
 	prURLOK = "https://github.com/team/deploy/pull/7"
@@ -238,6 +239,15 @@ func TestRecordPullRequests(t *testing.T) {
 		}, true, ""},
 		{"GitHub Enterprise Server, github.com's URL", pr(repo, prURLOK, branch), func(f *Facts) {
 			f.Repositories[0].APIURL = "https://git.example/api/v3"
+		}, false, ForeignPR},
+		{"GitHub Enterprise Cloud with data residency", pr(repo, "https://acme.ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = gheAPI
+		}, true, ""},
+		{"GitHub Enterprise Cloud, its API host", pr(repo, "https://api.acme.ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = gheAPI
+		}, false, ForeignPR},
+		{"GitHub Enterprise Cloud, another enterprise", pr(repo, "https://other.ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = gheAPI
 		}, false, ForeignPR},
 		{"GitLab", pr(repo, "https://gitlab.com/team/deploy/-/merge_requests/7", branch), func(f *Facts) {
 			f.Repositories[0] = gitlab(repo)
