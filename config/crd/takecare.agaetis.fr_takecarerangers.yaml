@@ -23,6 +23,10 @@ spec:
     - jsonPath: .spec.level
       name: Level
       type: string
+    - jsonPath: .spec.displayName
+      name: Nickname
+      priority: 1
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Enforcing")].status
       name: Enforcing
       type: string
@@ -123,6 +127,17 @@ spec:
                     - name
                     x-kubernetes-list-type: map
                 type: object
+              displayName:
+                description: |-
+                  A nickname for the guardrail, shown as "nickname · Ranger" in its
+                  alerts and the takecare status; its name, labels and identity stay
+                  the resource's. Never a real colleague's first name (not enforced).
+                maxLength: 32
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: displayName must be printable, on one line
+                  rule: '!self.matches(r''[\p{C}\p{Zl}\p{Zp}]'')'
               extra:
                 description: The customer's additional Markers, at Expert only.
                 properties:

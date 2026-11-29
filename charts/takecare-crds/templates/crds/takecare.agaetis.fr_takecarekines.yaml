@@ -23,6 +23,10 @@ spec:
     - jsonPath: .status.level
       name: Level
       type: string
+    - jsonPath: .spec.displayName
+      name: Nickname
+      priority: 1
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -128,6 +132,19 @@ spec:
                 maxItems: 50
                 type: array
                 x-kubernetes-list-type: set
+              displayName:
+                description: |-
+                  A nickname for the role, shown as "nickname · role" in its posts,
+                  its reports and the takecare status; its name, labels, trace
+                  attributes and identity stay the resource's. Never a real
+                  colleague's first name (not enforced). Escaped where a message
+                  would read markup.
+                maxLength: 32
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: displayName must be printable, on one line
+                  rule: '!self.matches(r''[\p{C}\p{Zl}\p{Zp}]'')'
               level:
                 default: Apprentice
                 description: Intervention level. Defaults to Apprentice.
