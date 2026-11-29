@@ -12,6 +12,16 @@ import (
 	"strings"
 )
 
+// Releases are what every GitHub repository of the forge publishes, as
+// GitHub's "List releases" answers: a pre-release, a final release and a
+// draft, which a reader skips.
+var Releases = []map[string]any{
+	{"tag_name": "v0.6.1-rc.1", "name": "v0.6.1-rc.1", "draft": false, "prerelease": true, "published_at": "2026-11-25T09:00:00Z"},
+	{"tag_name": "v0.6.0", "name": "v0.6.0", "draft": false, "prerelease": false, "published_at": "2026-11-20T09:00:00Z"},
+	{"tag_name": "v0.7.0", "name": "v0.7.0", "draft": true, "prerelease": false, "published_at": nil},
+	{"tag_name": "v0.5.0", "name": "v0.5.0", "draft": false, "prerelease": false, "published_at": "2026-11-01T09:00:00Z"},
+}
+
 // maxWrite bounds a write's body: the propose server sends at most 256 KiB
 // of files.
 const maxWrite = 1 << 20
@@ -27,9 +37,15 @@ func (s *Server) github(w http.ResponseWriter, r *http.Request) {
 	if rest != "" {
 		rest = "/" + rest
 	}
-	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if r.Method == http.MethodGet && rest == "/releases" && s.repos[GitHub+" "+owner+"/"+name] != nil {
+		// A repository's published releases are public on GitHub: the
+		// releases server reads them without a token (spec 12 §7.1).
+		writeJSON(w, http.StatusOK, Releases)
+		return
+	}
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	st := s.repo(w, GitHub, owner+"/"+name, token)
 	if st == nil {
 		return

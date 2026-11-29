@@ -91,8 +91,8 @@ spec:
     - { name: https, port: 443, targetPort: https }
 {{- if .Values.networkPolicies.enabled }}
 ---
-# Only the code and propose servers reach the fake forge, on 443; it
-# reaches nothing.
+# Only the code, propose and releases servers reach the fake forge, on
+# 443; it reaches nothing.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -108,7 +108,7 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
-        {{- range list "code" "code-propose" }}
+        {{- range list "code" "code-propose" "releases" }}
         - podSelector:
             matchLabels:
               {{- include "takecare.addon.selectorLabels" (dict "root" $ "name" .) | nindent 14 }}

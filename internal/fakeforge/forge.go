@@ -5,7 +5,8 @@
 // demo application's image: it serves the demo repository read-only over
 // Git's smart HTTP protocol, for the code server, and the GitHub and
 // GitLab REST endpoints the propose server calls (spec 12 §6.1), for the
-// propose server. Demo and tests only: nothing of a real forge's
+// propose server, and the GitHub releases a releases connector reads
+// (spec 12 §7.1). Demo and tests only: nothing of a real forge's
 // permissions is modelled beyond what the propose server checks.
 //
 // Its three repositories hold the same files, embedded from repository/:

@@ -306,7 +306,7 @@ func TestDemoRulesConfigMapIsPrometheusRules(t *testing.T) {
 
 // The Mécano's demo (spec 12 §16): the fake forge runs the demo
 // application's image in forge mode on 443, with the run-time Secrets;
-// only the code and propose servers reach it, each egress going to its
+// only the code, propose and releases servers reach it, each egress going to its
 // pods on 443 only, and it reaches nothing; the code server reads the demo
 // repository from it, and the propose server lists GitHub's side there. The
 // demo Mécano is at Apprentice with file_get, on the app namespace. Off in
@@ -344,7 +344,7 @@ func TestDemoMecano(t *testing.T) {
 	egress, found, _ := unstructured.NestedSlice(np.Object, "spec", "egress")
 	from, _, _ := unstructured.NestedSlice(np.Object, "spec", "ingress")
 	raw, _ := sigsyaml.Marshal(from)
-	if !found || len(egress) != 0 || len(from) != 1 || strings.Count(string(raw), "takecare.agaetis.fr/addon:") != 2 ||
+	if !found || len(egress) != 0 || len(from) != 1 || strings.Count(string(raw), "takecare.agaetis.fr/addon:") != 3 || !strings.Contains(string(raw), "addon: releases\n") ||
 		!strings.Contains(string(raw), "addon: code\n") || !strings.Contains(string(raw), "addon: code-propose\n") || !strings.Contains(string(raw), "port: 443") {
 		t.Errorf("fake forge policy: egress %v (found %v), ingress %s", egress, found, raw)
 	}

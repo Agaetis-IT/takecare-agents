@@ -173,12 +173,17 @@ install_charts() {
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   empty_corpora
   propose_token
+  # The demo profile's fake forge (spec 12 §16): its certificate signed by
+  # the smoke's CA, which the code, propose and releases servers trust
+  # through global.caBundle, and its placeholder tokens.
+  smoke_ca
+  hack/demo-forge.sh "$CA_DIR" "$NS"
   # An image that cannot be pulled stops the install with its pod's events
   # instead of the ten minutes of --wait (hack/preload-images.sh watch);
   # either one failing fails the install.
   "$HELM" upgrade --install takecare charts/takecare -n "$NS" \
     -f charts/takecare/values-demo.yaml \
-    --set operator.image.tag="$IMAGE_TAG" --set addons.report.image.tag="$IMAGE_TAG" --set addons.demoCorpus.image.tag="$IMAGE_TAG" --set addons.map.image.tag="$IMAGE_TAG" --set addons.history.image.tag="$IMAGE_TAG" --set demo.app.image.tag="$IMAGE_TAG" "${PROPOSE_VALUES[@]}" --set ranger.caps.gateway.requestsPerMinute=600 --set-json 'ranger.caps.models=[{"name":"default","requestsPerMinute":2,"burst":1}]' --wait --timeout 10m &
+    --set operator.image.tag="$IMAGE_TAG" --set addons.report.image.tag="$IMAGE_TAG" --set addons.demoCorpus.image.tag="$IMAGE_TAG" --set addons.map.image.tag="$IMAGE_TAG" --set addons.history.image.tag="$IMAGE_TAG" --set demo.app.image.tag="$IMAGE_TAG" "${PROPOSE_VALUES[@]}" "${FORGE_VALUES[@]}" --set ranger.caps.gateway.requestsPerMinute=600 --set-json 'ranger.caps.models=[{"name":"default","requestsPerMinute":2,"burst":1}]' --wait --timeout 10m &
   local helm_pid=$! watch_pid helm_rc=0 watch_rc=0
   hack/preload-images.sh watch "$helm_pid" &
   watch_pid=$!
@@ -245,6 +250,15 @@ empty_corpora() {
 PROPOSE_VALUES=(--set addons.codePropose.enabled=true --set addons.codePropose.image.tag="$IMAGE_TAG"
   --set addons.codePropose.tokenSecret.name=smoke-propose-token
   --set-json 'addons.codePropose.repositories=[{"forge":"github","apiURL":"https://forge.smoke.invalid","repository":"smoke/listed","tokenKey":"token"}]')
+
+# The demo profile's code server reads the demo repository from the fake
+# forge (values-demo.yaml), over the smoke's CA; the releases add-on, off
+# in the demo, reads the fake forge's GitHub releases, so that the
+# Mécano's releases route has a server and an upstream (spec 12 §7.1).
+FORGE_VALUES=(--set global.caBundle.configMapName=smoke-ca --set addons.code.image.tag="$IMAGE_TAG"
+  --set addons.releases.enabled=true --set addons.releases.image.tag="$IMAGE_TAG"
+  --set-json 'addons.releases.sources=[{"name":"forge","kind":"github","url":"https://takecare-fake-forge.takecare-system.svc/api/v3","components":[{"match":"ghcr.io/agaetis-it/takecare-agents-demo-app","name":"takecare-demo/platform"}]}]'
+  --set-json 'addons.releases.egress.proxy={"namespace":"takecare-system","podSelector":{"app.kubernetes.io/name":"takecare-fake-forge"},"port":443}')
 
 # propose_token writes the propose add-on's token Secret, a placeholder.
 propose_token() {
@@ -621,15 +635,15 @@ platform_ready() {
 
 upgrade() {
   checks=0 failed=0
-  log "upgrade with a changed value (server-side apply under Helm 4), and a CA bundle added"
-  # The install kept the chart's default (no bundle): the bundle added here
-  # must reach the operator and, in the url phase, the gateway's backend.
+  log "upgrade with a changed value (server-side apply under Helm 4), the CA bundle kept"
+  # The install set the bundle for the demo's fake forge: it must stay on
+  # the operator and, in the url phase, reach the gateway's backend.
   smoke_ca
   "$HELM" upgrade takecare-crds charts/takecare-crds -n "$NS" \
     --set image.tag="$IMAGE_TAG" --set demo.enabled=true --wait --timeout 5m
   "$HELM" upgrade takecare charts/takecare -n "$NS" \
     -f charts/takecare/values-demo.yaml \
-    --set operator.image.tag="$IMAGE_TAG" --set addons.report.image.tag="$IMAGE_TAG" --set addons.demoCorpus.image.tag="$IMAGE_TAG" --set addons.map.image.tag="$IMAGE_TAG" --set addons.history.image.tag="$IMAGE_TAG" --set demo.app.image.tag="$IMAGE_TAG" "${PROPOSE_VALUES[@]}" --set operator.extraArgs[0]=--zap-log-level=debug --set global.caBundle.configMapName=smoke-ca --set ranger.caps.gateway.requestsPerMinute=600 --set-json 'ranger.caps.models=[{"name":"default","requestsPerMinute":2,"burst":1}]' --wait --timeout 10m
+    --set operator.image.tag="$IMAGE_TAG" --set addons.report.image.tag="$IMAGE_TAG" --set addons.demoCorpus.image.tag="$IMAGE_TAG" --set addons.map.image.tag="$IMAGE_TAG" --set addons.history.image.tag="$IMAGE_TAG" --set demo.app.image.tag="$IMAGE_TAG" "${PROPOSE_VALUES[@]}" "${FORGE_VALUES[@]}" --set operator.extraArgs[0]=--zap-log-level=debug --set ranger.caps.gateway.requestsPerMinute=600 --set-json 'ranger.caps.models=[{"name":"default","requestsPerMinute":2,"burst":1}]' --wait --timeout 10m
   check "helm upgrade of both charts succeeded without a field manager conflict" true
   check "operator rolled out with the new argument" \
     kubectl -n "$NS" rollout status deploy/takecare-operator --timeout=120s
@@ -1269,8 +1283,10 @@ EOF
   # other tool; a listed repository on a good branch reaches the propose
   # server, which answers ProtectionUnknown. Its cluster route lets the
   # collector's lists through and refuses the rest at the route or the
-  # server. No code add-on runs here (no Git host): its code connector is
-  # missing, so the Mécano is not Ready, and its routes render all the same.
+  # server. Its code route reads the demo repository from the fake forge,
+  # its releases route the fake forge's releases, each refusing the tools
+  # it does not allow. Its scope is ack-system: the demo Mécano holds
+  # demo-apps (ScopeOverlap).
   log "the Mécano's routes (spec 12 §6.4)"
   kubectl -n "$NS" apply -f - >/dev/null <<EOF
 apiVersion: takecare.agaetis.fr/v1alpha1
@@ -1278,9 +1294,9 @@ kind: TakeCareMecano
 metadata: { name: smoke-mecano, namespace: ${NS} }
 spec:
   level: Practitioner
-  scope: { namespaces: [demo-apps] }
+  scope: { namespaces: [ack-system] }
   schedule: none
-  connectors: { cluster: [kubernetes], code: [code], propose: [code-propose], report: report }
+  connectors: { cluster: [kubernetes], code: [code], propose: [code-propose], releases: [releases], report: report }
   maintenance: { repositories: [{ connector: code-propose, repository: smoke/listed }] }
 EOF
   check "the code-propose connector is Ready, propose_change classed propose" \
@@ -1308,7 +1324,7 @@ EOF
   check "a listed repository on a good branch reaches the propose server, which answers ProtectionUnknown" \
     mcp_protection_unknown kagent smoke-a2a "${mroute}/code-propose" propose_change "$good"
   check "the collector's list of Deployments through the Mécano's cluster route is let through" \
-    mcp_allowed kagent smoke-a2a "${mroute}/kubernetes" resources_list '{"apiVersion":"apps/v1","kind":"Deployment","namespace":"demo-apps"}'
+    mcp_allowed kagent smoke-a2a "${mroute}/kubernetes" resources_list '{"apiVersion":"apps/v1","kind":"Deployment","namespace":"ack-system"}'
   local out
   out="$(mcp_call kagent smoke-a2a "${mroute}/kubernetes" resources_list '{"apiVersion":"v1","kind":"Node"}')"
   # A real read: a node of the cluster is named in the answer, and the
@@ -1317,11 +1333,38 @@ EOF
   node="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
   check "the collector's list of Nodes is let through and read (readNodes)" \
     bash -c "[[ -n \$2 ]] && grep -q '\"result\"' <<<\"\$1\" && grep -qF -- \"\$2\" <<<\"\$1\" && ! grep -q -i -e forbidden -e 'resource not allowed' <<<\"\$1\" && ! grep -q '\"isError\": *true' <<<\"\$1\"" _ "$out" "$node"
-  out="$(mcp_call kagent smoke-a2a "${mroute}/kubernetes" resources_list '{"apiVersion":"v1","kind":"Secret","namespace":"demo-apps"}')"
+  out="$(mcp_call kagent smoke-a2a "${mroute}/kubernetes" resources_list '{"apiVersion":"v1","kind":"Secret","namespace":"ack-system"}')"
   check "Secrets through the Mécano's cluster route are refused by the server (resource not allowed)" \
     bash -c "grep -q 'resource not allowed' <<<\"\$1\"" _ "$out"
   check "pods_log, a content tool the Mécano does not list, is refused by the gateway" \
-    mcp_unknown_tool kagent smoke-a2a "${mroute}/kubernetes" pods_log '{"namespace":"demo-apps","name":"x"}'
+    mcp_unknown_tool kagent smoke-a2a "${mroute}/kubernetes" pods_log '{"namespace":"ack-system","name":"x"}'
+  # The code route (spec 12 §5, §12): the index of the demo repository the
+  # code server cloned from the fake forge over the smoke's CA.
+  out=""
+  for _ in $(seq 30); do
+    out="$(mcp_call kagent smoke-a2a "${mroute}/code" manifests_index '{"repository":"platform"}')"
+    grep -q 'autoscaling/v2beta2' <<<"$out" && break
+    sleep 4
+  done
+  check "manifests_index through the Mécano's code route reads the demo repository from the fake forge" \
+    bash -c "grep -q '\"result\"' <<<\"\$1\" && grep -q 'autoscaling/v2beta2' <<<\"\$1\" && grep -q 'apps/billing-api/hpa.yaml' <<<\"\$1\" && ! grep -q '\"isError\": *true' <<<\"\$1\"" _ "$out"
+  check "file_get, a content tool the Mécano does not list, is refused by the gateway on its code route" \
+    mcp_unknown_tool kagent smoke-a2a "${mroute}/code" file_get '{"repository":"platform","path":"apps/billing-api/hpa.yaml"}'
+  # The releases route (spec 12 §7.1): the collector's, never the agent's.
+  check "the collector's sources_list through the Mécano's releases route is let through" \
+    mcp_allowed kagent smoke-a2a "${mroute}/releases" sources_list '{}'
+  out=""
+  for _ in $(seq 30); do
+    out="$(mcp_call kagent smoke-a2a "${mroute}/releases" versions_list '{"source":"forge","name":"takecare-demo/platform"}')"
+    grep -q '0\.6\.0' <<<"$out" && break
+    sleep 4
+  done
+  check "versions_list through the releases route reads the fake forge's releases: 0.6.0 and 0.5.0, the draft skipped" \
+    bash -c "grep -q '\"result\"' <<<\"\$1\" && grep -q '0\.6\.0' <<<\"\$1\" && grep -q '0\.5\.0' <<<\"\$1\" && ! grep -q '0\.7\.0' <<<\"\$1\"" _ "$out"
+  check "a tool the releases route does not allow is refused by the gateway" \
+    mcp_unknown_tool kagent smoke-a2a "${mroute}/releases" smoke_invented '{}'
+  check "the Mécano's agent is given no releases tool (spec 12 §7.1, AC 6)" \
+    bash -c "a=\$(kubectl -n kagent get agents.kagent.dev takecare-mecano-smoke-mecano -o json) && [[ -n \$a ]] && ! grep -q -e 'versions_list' -e 'sources_list' -e 'cycles_get' <<<\"\$a\""
   kubectl -n "$NS" delete takecaremecano smoke-mecano --timeout=60s >/dev/null
   check "deleting the Mécano removed its agent and model configuration in kagent, and its routes and policies" \
     bash -c "[[ -z \$(kubectl -n kagent get agents,modelconfigs,remotemcpservers,configmaps -l takecare.agaetis.fr/owner=smoke-mecano -o name) && -z \$(kubectl -n ${NS} get httproutes,agentgatewaypolicies,agentgatewaybackends -l takecare.agaetis.fr/role-instance=mecano.smoke-mecano -o name) ]]"
@@ -1785,7 +1828,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=240 CHECKS_UPGRADE=240 CHECKS_URL=8 CHECKS_CLUSTER=5
+CHECKS_INSTALL=246 CHECKS_UPGRADE=246 CHECKS_URL=8 CHECKS_CLUSTER=5
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER))

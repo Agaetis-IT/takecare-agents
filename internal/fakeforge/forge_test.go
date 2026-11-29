@@ -206,3 +206,26 @@ func clientTrusting(t *testing.T, ca []byte) *http.Client {
 	}
 	return c
 }
+
+// A GitHub repository's releases are public, as on GitHub: the releases
+// server reads them without a token; an unknown repository has none.
+func TestPublicReleases(t *testing.T) {
+	url, ca, _, _ := forge(t)
+	pem, err := os.ReadFile(ca) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := clientTrusting(t, pem)
+	for path, want := range map[string]int{"takecare-demo/platform": http.StatusOK, "takecare-demo/unknown": http.StatusNotFound} {
+		resp, err := c.Get(url + "/api/v3/repos/" + path + "/releases")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&got)
+		_ = resp.Body.Close()
+		if resp.StatusCode != want || (want == http.StatusOK && len(got) != len(fakeforge.Releases)) {
+			t.Errorf("%s: %d with %d releases, want %d", path, resp.StatusCode, len(got), want)
+		}
+	}
+}
