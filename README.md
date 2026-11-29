@@ -35,7 +35,7 @@ helm install takecare-crds oci://ghcr.io/agaetis-it/charts/takecare-crds -n take
 helm install takecare      oci://ghcr.io/agaetis-it/charts/takecare      -n takecare-system -f my-values.yaml
 ```
 
-From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest:
+From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest, with cosign v3 (or v2.6+ with `--new-bundle-format`):
 
 ```bash
 cosign verify --certificate-identity-regexp '^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v' \
@@ -64,7 +64,7 @@ Or with Go (the module path is lower case):
 go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.5.0
 ```
 
-From 0.6.0, the checksums file is signed too, keyless with cosign, and its signature is attached as `takecare-<version>-checksums.txt.sigstore.json`. Download it with the checksums file, check the signature, then the archive against the checksums file:
+From 0.6.0, the checksums file is signed too, keyless with cosign, and its signature is attached as `takecare-<version>-checksums.txt.sigstore.json`. Download it with the checksums file, check the signature with cosign v3 (or v2.6+ with `--new-bundle-format`), then the archive against the checksums file:
 
 ```bash
 cosign verify-blob --bundle takecare-0.6.0-checksums.txt.sigstore.json \

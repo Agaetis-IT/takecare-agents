@@ -27,6 +27,8 @@ on:
       - .github/workflows/release.yaml
       - hack/ci-changes.sh
       - hack/ci-changes-test.sh
+      - hack/fetch-tool.sh
+      - hack/fetch-tool-test.sh
       - hack/release-notes.sh
       - hack/release-notes-test.sh
       - hack/sbom.sh
@@ -261,7 +263,10 @@ jobs:
           make chart-package RELEASE_VERSION="$VERSION"
           source hack/versions.env
           for chart in takecare-crds takecare takecare-cluster; do
-            out="$("bin/helm-${HELM_VERSION}" push "bin/charts/${chart}-${VERSION}.tgz" "oci://${REGISTRY}/charts" 2>&1)"
+            if ! out="$("bin/helm-${HELM_VERSION}" push "bin/charts/${chart}-${VERSION}.tgz" "oci://${REGISTRY}/charts" 2>&1)"; then
+              printf '%s\n' "$out" >&2
+              exit 1
+            fi
             printf '%s\n' "$out"
             # helm push prints "Digest: sha256:…" (Helm 4.3, pkg/registry).
             digest="$(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' <<<"$out")"
@@ -362,7 +367,7 @@ jobs:
 
           ### Verify
 
-          The images, the charts and \`takecare-${VERSION}-checksums.txt\` are signed keyless with cosign by this repository's release workflow; the checksums file's signature is the attached \`takecare-${VERSION}-checksums.txt.sigstore.json\`. Check the checksums file, then the archives against it:
+          The images, the charts and \`takecare-${VERSION}-checksums.txt\` are signed keyless with cosign by this repository's release workflow; the checksums file's signature is the attached \`takecare-${VERSION}-checksums.txt.sigstore.json\`. Verify with cosign v3 (or v2.6+ with \`--new-bundle-format\`). Check the checksums file, then the archives against it:
 
           \`\`\`sh
           cosign verify-blob --bundle takecare-${VERSION}-checksums.txt.sigstore.json \\
