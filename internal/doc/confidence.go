@@ -13,14 +13,16 @@ import (
 
 // confidenceLine is the last line the message asks for: "Confidence:",
 // one of three fixed English tokens, then the reason. Markdown emphasis
-// around the label or the token is tolerated, a translated token is not.
-var confidenceLine = regexp.MustCompile(`(?i)^confidence[*_]*\s*:[*_\s]*(high|medium|low)\b`)
+// and code spans around the label or the token are tolerated (the message
+// quotes the line in backticks, so the Doc may echo them), a translated
+// token is not.
+var confidenceLine = regexp.MustCompile("(?i)^confidence[*_`]*\\s*:[*_`\\s]*(high|medium|low)\\b")
 
 // StatedConfidence reads the confidence the Doc stated on the last
 // non-empty line of its answer; Unstated when that line states none.
 func StatedConfidence(answer string) v1alpha1.Confidence {
 	lines := strings.Split(strings.TrimSpace(answer), "\n")
-	last := strings.TrimLeft(strings.TrimSpace(lines[len(lines)-1]), "*_>-•· ")
+	last := strings.TrimLeft(strings.TrimSpace(lines[len(lines)-1]), "*_`>-•· ")
 	m := confidenceLine.FindStringSubmatch(last)
 	if m == nil {
 		return v1alpha1.ConfidenceUnstated
