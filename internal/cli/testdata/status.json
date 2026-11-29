@@ -73,6 +73,7 @@
     {
       "kind": "TakeCareRanger",
       "name": "main",
+      "displayName": "Robin",
       "level": "Apprentice",
       "ready": {
         "type": "Ready",

@@ -11,7 +11,7 @@ ROLES
     blind spot service/billing-api: NotValidated: the entry is proposed
   TakeCareIntendant intendant, level Apprentice: False (ConnectorsNotReady): map is not Ready
     ConnectorsReady False (NotReady): map
-  TakeCareRanger main, level Apprentice: True (Ready)
+  Robin · TakeCareRanger main, level Apprentice: True (Ready)
 
 CONNECTORS
   NAME        TYPES         READY                                    READ  PROPOSE  ACT  CONTENT  MAP REVISION

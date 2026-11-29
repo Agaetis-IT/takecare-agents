@@ -44,18 +44,21 @@ func TestPublication(t *testing.T) {
 	markdown := completed(v1alpha1.LevelPractitioner)
 	markdown.Status.Diagnosis = markdownDiagnosis
 	for name, tc := range map[string]struct {
-		inv    *v1alpha1.TakeCareInvestigation
-		reason string
-		sent   map[string]bool
+		inv      *v1alpha1.TakeCareInvestigation
+		reason   string
+		sent     map[string]bool
+		nickname string
 	}{
 		"publication-practitioner": {inv: completed(v1alpha1.LevelPractitioner)},
 		"publication-apprentice":   {inv: apprentice},
 		"publication-grouped":      {inv: grouped, sent: map[string]bool{"before": true}},
 		"publication-no-usage":     {inv: noUsage, reason: "Prometheus at http://prometheus is unreachable"},
 		"publication-markdown":     {inv: markdown},
+		"publication-nickname":     {inv: completed(v1alpha1.LevelPractitioner), nickname: "Robin"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := NewPublication(tc.inv, now, tc.reason, tc.sent)
+			p.Nickname = tc.nickname
 			blocks, err := json.MarshalIndent(p.Blocks(), "", "  ")
 			if err != nil {
 				t.Fatal(err)
@@ -150,5 +153,22 @@ func TestBlocksNamesCannotInject(t *testing.T) {
 	}
 	if n, v := strings.Count(got, `"type":"mrkdwn"`), strings.Count(got, `"verbatim":true`); n == 0 || n != v {
 		t.Errorf("%d mrkdwn texts, %d verbatim", n, v)
+	}
+}
+
+// The nickname signs the header, "nickname · Doc" (concept C21): as typed
+// in the plain_text header, which Slack does not parse, and escaped in the
+// notification text, which Slack reads as mrkdwn.
+func TestPublicationNickname(t *testing.T) {
+	p := Publication{Nickname: "<!here> & co", Alert: "a", Service: "b", Diagnosis: "ok"}
+	header := p.Blocks()[0].(map[string]any)[keyText].(map[string]any)
+	if got, want := header[keyType], "plain_text"; got != want {
+		t.Errorf("header type %v, want %s", got, want)
+	}
+	if got, want := header[keyText], "<!here> & co · Doc · a on b"; got != want {
+		t.Errorf("header %q, want %q", got, want)
+	}
+	if first, want := strings.SplitN(p.Text(), "\n", 2)[0], "&lt;!here&gt; &amp; co · Doc · a on b"; first != want {
+		t.Errorf("text's first line %q, want %q", first, want)
 	}
 }

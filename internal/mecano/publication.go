@@ -29,6 +29,8 @@ const headerLimit = 150
 // Publication is the message of one completed maintenance (spec 12 §11):
 // what the maintenance recorded, at the level it is published at.
 type Publication struct {
+	// Nickname is the Mécano's spec.displayName, empty without one.
+	Nickname string
 	// Mecano is the Mécano's name, Namespace and Maintenance the record's.
 	Mecano, Namespace, Maintenance string
 	Scheduled, Apprentice          bool
@@ -93,11 +95,12 @@ func NewPublication(mt *v1alpha1.TakeCareMaintenance, level v1alpha1.Level, adde
 	return p
 }
 
-// header names the trigger, and the Mécano unless its name only repeats
-// the kind (the chart's "mecano").
-func (p Publication) header() string {
-	who := "Mécano"
-	if p.Mecano != Kind {
+// header names the trigger, and the Mécano: by its nickname (nickname,
+// p.Nickname escaped or not as the text needs it), else by its name
+// unless that only repeats the kind (the chart's "mecano").
+func (p Publication) header(nickname string) string {
+	who := v1alpha1.DisplayName(nickname).Byline("Mécano")
+	if who == "Mécano" && p.Mecano != Kind {
 		who += " " + p.Mecano
 	}
 	h := who + " · maintenance on demand"
@@ -240,7 +243,7 @@ func (p Publication) blocks() []any {
 		}
 		return out
 	}
-	blocks := []any{map[string]any{kType: "header", kText: map[string]any{kType: "plain_text", kText: p.header()}}}
+	blocks := []any{map[string]any{kType: "header", kText: map[string]any{kType: "plain_text", kText: p.header(p.Nickname)}}}
 	if p.Apprentice {
 		blocks = append(blocks, context(":warning: *"+ApprenticeBanner+"*"))
 	}
@@ -252,7 +255,9 @@ func (p Publication) blocks() []any {
 
 func (p Publication) text() string {
 	var b strings.Builder
-	b.WriteString(p.header() + "\n")
+	// Slack reads the notification text as mrkdwn: the nickname is
+	// escaped there, not in the plain_text header.
+	b.WriteString(p.header(report.Escape(p.Nickname)) + "\n")
 	if p.Apprentice {
 		b.WriteString(ApprenticeBanner + "\n")
 	}

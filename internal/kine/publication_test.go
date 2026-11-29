@@ -70,19 +70,23 @@ func TestPublicationGolden(t *testing.T) {
 	many.Status.Usage.Approximate = true
 	gone := completedReview()
 	for name, tc := range map[string]struct {
-		rv     *v1alpha1.TakeCareReview
-		level  v1alpha1.Level
-		inv    *v1alpha1.TakeCareInvestigation
-		reason string
+		rv       *v1alpha1.TakeCareReview
+		level    v1alpha1.Level
+		inv      *v1alpha1.TakeCareInvestigation
+		reason   string
+		nickname string
 	}{
 		"publication-practitioner": {rv: completedReview(), level: v1alpha1.LevelPractitioner, inv: investigationOf()},
 		"publication-apprentice":   {rv: apprentice, level: v1alpha1.LevelApprentice, inv: investigationOf()},
 		"publication-periodic":     {rv: periodic, level: v1alpha1.LevelPractitioner, reason: "the platform declares no Prometheus (observability.metrics.prometheusURL)"},
 		"publication-many-actions": {rv: many, level: v1alpha1.LevelPractitioner, inv: investigationOf()},
 		"publication-gone":         {rv: gone, level: v1alpha1.LevelPractitioner},
+		"publication-nickname":     {rv: completedReview(), level: v1alpha1.LevelPractitioner, inv: investigationOf(), nickname: "Robin"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := NewPublication(tc.rv, tc.level, tc.inv, tc.reason).Message()
+			p := NewPublication(tc.rv, tc.level, tc.inv, tc.reason)
+			p.Nickname = tc.nickname
+			m := p.Message()
 			blocks, err := json.MarshalIndent(m.Blocks, "", "  ")
 			if err != nil {
 				t.Fatal(err)
@@ -151,5 +155,25 @@ func TestPublicationApprenticeHidesThePostMortem(t *testing.T) {
 	p := NewPublication(completedReview(), v1alpha1.LevelApprentice, nil, "")
 	if p.PostMortem || strings.Contains(p.Message().Text, "postMortem") || !strings.Contains(p.Message().Text, ApprenticeBanner) {
 		t.Errorf("apprentice message:\n%s", p.Message().Text)
+	}
+}
+
+// The nickname takes the name's place in the header, "nickname · Kiné"
+// (concept C21): as typed in the plain_text header, escaped in the
+// notification text, which Slack reads as mrkdwn.
+func TestPublicationNickname(t *testing.T) {
+	const here = "<!here>"
+	p := Publication{Kine: "payments", Nickname: here, Target: "billing"}
+	for _, tc := range []struct{ got, want string }{
+		{p.header(p.Nickname), here + " · Kiné · review of billing"},
+		{strings.SplitN(p.Message().Text, "\n", 2)[0], "&lt;!here&gt; · Kiné · review of billing"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q, want %q", tc.got, tc.want)
+		}
+	}
+	p.Nickname = ""
+	if got, want := p.header(""), "Kiné payments · review of billing"; got != want {
+		t.Errorf("without a nickname: %q, want %q", got, want)
 	}
 }

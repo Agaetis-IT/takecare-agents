@@ -38,6 +38,8 @@ func Destination(d *v1alpha1.TakeCareDoc, inv *v1alpha1.TakeCareInvestigation) (
 
 // Publication is the message of one completed investigation.
 type Publication struct {
+	// Nickname is the Doc's spec.displayName, empty without one.
+	Nickname       string
 	Alert, Service string
 	Apprentice     bool
 	Diagnosis      string
@@ -92,8 +94,10 @@ func Sent(inv *v1alpha1.TakeCareInvestigation) map[string]bool {
 	return sent
 }
 
-func (p Publication) header() string {
-	return fmt.Sprintf("Doc · %s on %s", p.Alert, p.Service)
+// header names the alert, after the Doc's byline; nickname is
+// p.Nickname as the text being rendered needs it (escaped or not).
+func (p Publication) header(nickname string) string {
+	return fmt.Sprintf("%s · %s on %s", v1alpha1.DisplayName(nickname).Byline("Doc"), p.Alert, p.Service)
 }
 
 // context is the line under the diagnosis: time, usage, trace.
@@ -141,7 +145,7 @@ func (p Publication) Blocks() []any {
 	// (docs.slack.dev, text object); markup characters are escaped.
 	mrkdwnText := func(s string) map[string]any { return map[string]any{keyType: "mrkdwn", keyText: s, "verbatim": true} }
 	var blocks []any
-	blocks = append(blocks, map[string]any{keyType: "header", keyText: text("plain_text", p.header())})
+	blocks = append(blocks, map[string]any{keyType: "header", keyText: text("plain_text", p.header(p.Nickname))})
 	if p.Apprentice {
 		blocks = append(blocks, map[string]any{keyType: "context", "elements": []any{mrkdwnText(":warning: *" + ApprenticeBanner + "*")}})
 	}
@@ -162,7 +166,9 @@ func (p Publication) Blocks() []any {
 // and Slack's notification fallback.
 func (p Publication) Text() string {
 	var b strings.Builder
-	b.WriteString(p.header() + "\n")
+	// Slack reads the notification text as mrkdwn: the nickname is
+	// escaped there, not in the plain_text header.
+	b.WriteString(p.header(report.Escape(p.Nickname)) + "\n")
 	if p.Apprentice {
 		b.WriteString(ApprenticeBanner + "\n")
 	}

@@ -222,6 +222,9 @@ kind: TakeCareDoc
 {{template "metadata" (dict "name" "doc" "v" .)}}
 spec:
   level: Apprentice
+  # displayName: a nickname, shown "nickname · Doc" in its posts and in
+  # takecare status (optional, at most 32 characters). Never a real
+  # colleague's first name.
 {{template "scope" .}}
 {{template "connectors" .}}
 {{- if or .Log (.Has "apprentice") (.Has "practitioner")}}
@@ -244,6 +247,9 @@ kind: TakeCareIntendant
 {{template "metadata" (dict "name" "intendant" "v" .)}}
 spec:
   level: Apprentice
+  # displayName: a nickname, shown "nickname · Intendant" in its posts and in
+  # takecare status (optional, at most 32 characters). Never a real
+  # colleague's first name.
 {{template "scope" .}}
 {{template "connectors" .}}
 {{- if or .Log (.Has "review")}}

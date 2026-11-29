@@ -70,19 +70,23 @@ func TestPublicationGolden(t *testing.T) {
 	empty := completedMaintenance()
 	empty.Status.Findings, empty.Status.Plan.Steps, empty.Status.Plan.PullRequests = nil, nil, nil
 	for name, tc := range map[string]struct {
-		mt     *v1alpha1.TakeCareMaintenance
-		level  v1alpha1.Level
-		added  []string
-		reason string
+		mt       *v1alpha1.TakeCareMaintenance
+		level    v1alpha1.Level
+		added    []string
+		reason   string
+		nickname string
 	}{
 		"publication-practitioner": {mt: completedMaintenance(), level: v1alpha1.LevelPractitioner, added: []string{idRemoved}},
 		"publication-apprentice":   {mt: apprentice, level: v1alpha1.LevelApprentice, reason: "the platform declares no Prometheus (observability.metrics.prometheusURL)"},
 		"publication-ondemand":     {mt: onDemand, level: v1alpha1.LevelPractitioner},
 		"publication-many":         {mt: many, level: v1alpha1.LevelPractitioner, added: []string{"Behind/component-05", "Behind/component-13"}},
 		"publication-empty":        {mt: empty, level: v1alpha1.LevelPractitioner},
+		"publication-nickname":     {mt: completedMaintenance(), level: v1alpha1.LevelPractitioner, added: []string{idRemoved}, nickname: "Robin"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := NewPublication(tc.mt, tc.level, tc.added, tc.reason).Message()
+			p := NewPublication(tc.mt, tc.level, tc.added, tc.reason)
+			p.Nickname = tc.nickname
+			m := p.Message()
 			blocks, err := json.MarshalIndent(m.Blocks, "", "  ")
 			if err != nil {
 				t.Fatal(err)
@@ -142,5 +146,25 @@ func TestPublicationCannotInject(t *testing.T) {
 				t.Errorf("a %s block of %d bytes", b.(map[string]any)["type"], len(s))
 			}
 		}
+	}
+}
+
+// The nickname takes the name's place in the header, "nickname · Mécano"
+// (concept C21): as typed in the plain_text header, escaped in the
+// notification text, which Slack reads as mrkdwn.
+func TestPublicationNickname(t *testing.T) {
+	const here = "<!here>"
+	p := Publication{Mecano: "payments", Nickname: here, Scheduled: true}
+	for _, tc := range []struct{ got, want string }{
+		{p.header(p.Nickname), here + " · Mécano · scheduled maintenance"},
+		{strings.SplitN(p.Message().Text, "\n", 2)[0], "&lt;!here&gt; · Mécano · scheduled maintenance"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q, want %q", tc.got, tc.want)
+		}
+	}
+	p.Nickname = ""
+	if got, want := p.header(""), "Mécano payments · scheduled maintenance"; got != want {
+		t.Errorf("without a nickname: %q, want %q", got, want)
 	}
 }
