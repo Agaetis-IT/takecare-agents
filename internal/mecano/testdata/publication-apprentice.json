@@ -1,0 +1,37 @@
+[
+  {
+    "text": {
+      "text": "Mécano payments · scheduled maintenance",
+      "type": "plain_text"
+    },
+    "type": "header"
+  },
+  {
+    "elements": [
+      {
+        "text": ":warning: *Apprentice: inventory only, nothing was changed or proposed.*",
+        "type": "mrkdwn",
+        "verbatim": true
+      }
+    ],
+    "type": "context"
+  },
+  {
+    "text": {
+      "text": "Findings: 1 now, 3 in all\n• Now · RemovedAPI/batch/v1beta1/CronJob · batch/v1beta1 CronJob nightly-export is removed in 1.25: move it to batch/v1.\n• Soon · Certificate/demo-apps/billing-tls · Expires in 9 days; renewal not seen.\n• Later · Drift/ghcr.io/agaetis-it/takecare-agents-demo-app · Runs 0.2.0, Git declares 0.3.0.",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "elements": [
+      {
+        "text": "maintenance maintenance-0a1b2c3d4e · usage unknown: the platform declares no Prometheus (observability.metrics.prometheusURL) · trace 4bf92f3577b34da6a3ce929d0e0e4736",
+        "type": "mrkdwn",
+        "verbatim": true
+      }
+    ],
+    "type": "context"
+  }
+]

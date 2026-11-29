@@ -178,7 +178,8 @@ func TestBackstop(t *testing.T) {
 
 // Retention keeps each Mécano's newest ended and newest published
 // maintenances however old, and never a Queued or Running one (spec 12
-// §14).
+// §14). Published means posted: a newer status-only record ("unchanged
+// since…") is not the reference "changed since" compares with.
 func TestSweep(t *testing.T) {
 	old := func(name string, days int, phase v1alpha1.RunPhase, published bool, mecano string) *v1alpha1.TakeCareMaintenance {
 		return unitMaintenance(name, phase, func(mt *v1alpha1.TakeCareMaintenance) {
@@ -189,11 +190,13 @@ func TestSweep(t *testing.T) {
 				mt.Status.CompletedAt = &at
 			}
 			if published {
-				mt.Status.Published = &v1alpha1.Publication{OK: true}
+				mt.Status.Published = &v1alpha1.Publication{OK: true, Connector: connRep, Destination: "platform-team"}
 			}
 		})
 	}
-	c := fakeAPI(t,
+	unchanged := old("unchanged-old", 470, v1alpha1.RunCompleted, false, mecanoName)
+	unchanged.Status.Published = &v1alpha1.Publication{OK: true, Reason: reasonUnchanged + "published-old"}
+	c := fakeAPI(t, unchanged,
 		old("published-old", 500, v1alpha1.RunCompleted, true, mecanoName),
 		old("ended-older", 450, v1alpha1.RunCompleted, false, mecanoName),
 		old("ended-newest", 400, v1alpha1.RunFailed, false, mecanoName),
@@ -215,7 +218,7 @@ func TestSweep(t *testing.T) {
 		kept = append(kept, mt.Name)
 	}
 	want := "ended-newest other-newest other-old published-old recent running-old"
-	if n != 2 || strings.Join(kept, " ") != want {
+	if n != 3 || strings.Join(kept, " ") != want {
 		t.Errorf("deleted %d, kept %v, want %s", n, kept, want)
 	}
 }

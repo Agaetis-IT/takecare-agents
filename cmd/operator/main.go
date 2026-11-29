@@ -266,11 +266,15 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 // per Mécano at a time; the collector reads through the Mécano's routes on
 // the gateway (spec 12 §4).
 func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Client, rr roleRuns) error {
+	metrics, err := mecano.NewMaintenanceMetrics(crmetrics.Registry)
+	if err != nil {
+		return err
+	}
 	if err := (&mecano.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
-		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
+		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}}, Metrics: metrics,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Mécano controller: %w", err)
 	}
@@ -286,12 +290,15 @@ func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cl
 		RunMetrics: rr.metrics, Tracer: rr.tracer, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait,
 		Caller: &mcp.Client{HTTP: mcpClient}, Canary: &mcp.Client{HTTP: gatewayClient},
 		Recorder: mgr.GetEventRecorder("takecare-operator"),
+		// The publication on change (spec 12 §11), posted as the Kiné's
+		// reviews are.
+		Poster: &mcp.Client{HTTP: mcpClient}, Metrics: metrics,
 	}
 	// The queuer ends a Running maintenance the runner does not hold at
 	// its bound.
 	if err := (&mecano.MaintenanceQueuer{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: maintenances,
-		Recorder: mgr.GetEventRecorder("takecare-operator"), Runs: runner, ScrapeWait: cfg.usageScrapeWait,
+		Recorder: mgr.GetEventRecorder("takecare-operator"), Runs: runner, ScrapeWait: cfg.usageScrapeWait, Metrics: metrics,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the maintenance queue: %w", err)
 	}
