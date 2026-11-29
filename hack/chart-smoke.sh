@@ -1309,8 +1309,12 @@ EOF
     mcp_allowed kagent smoke-a2a "${mroute}/kubernetes" resources_list '{"apiVersion":"apps/v1","kind":"Deployment","namespace":"demo-apps"}'
   local out
   out="$(mcp_call kagent smoke-a2a "${mroute}/kubernetes" resources_list '{"apiVersion":"v1","kind":"Node"}')"
+  # A real read: a node of the cluster is named in the answer, and the
+  # server refused nothing (no "resource not allowed", no isError result).
+  local node
+  node="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
   check "the collector's list of Nodes is let through and read (readNodes)" \
-    bash -c "grep -q '\"result\"' <<<\"\$1\" && ! grep -q -i forbidden <<<\"\$1\"" _ "$out"
+    bash -c "[[ -n \$2 ]] && grep -q '\"result\"' <<<\"\$1\" && grep -qF -- \"\$2\" <<<\"\$1\" && ! grep -q -i -e forbidden -e 'resource not allowed' <<<\"\$1\" && ! grep -q '\"isError\": *true' <<<\"\$1\"" _ "$out" "$node"
   out="$(mcp_call kagent smoke-a2a "${mroute}/kubernetes" resources_list '{"apiVersion":"v1","kind":"Secret","namespace":"demo-apps"}')"
   check "Secrets through the Mécano's cluster route are refused by the server (resource not allowed)" \
     bash -c "grep -q 'resource not allowed' <<<\"\$1\"" _ "$out"
