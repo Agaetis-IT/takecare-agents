@@ -38,7 +38,7 @@ REAL_MODEL_API_KEY="${TAKECARE_MODEL_API_KEY:-}"
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=62
+CHECKS_EXPECTED=73
 FIXTURES=test/fakellm/testdata/e2e
 
 log() { printf '\033[1;34m==>\033[0m %s %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -560,8 +560,10 @@ run() {
   check "each Registration survey says what changed: the install's additions, then the Doc east's agent removed (spec 10 §3)" survey_reasons
   # The bench's cooldown patch and restore touch the demo Doc.
   check "a bench run that does not settle stops after a dump with every file, and no content in any (spec 04)" bench_dump
-  # Last: the Kiné's reviews call the fake model.
+  # Last: the Kiné's reviews, then the Mécano's maintenances, call the
+  # fake model.
   kine_review "$inv"
+  mecano_maintenance
   if [[ "$checks" -ne "$CHECKS_EXPECTED" || "$failed" -ne 0 ]]; then
     echo "checks: ${checks} run (expected ${CHECKS_EXPECTED}), ${failed} failed"
     local d
@@ -641,6 +643,112 @@ kine_review() {
   fake_get fake-llm /last | jq -c '{model, roles: [.messages[]?.role], tools: ([.tools[]?.function.name] | sort)}' || true
   echo "--- the fake model's unknown requests"
   kubectl -n "$E2E_NS" logs deployment/fake-llm | grep 'unknown request' | tail -5 || true
+}
+
+# mecano_maintenance plays the Mécano's e2e step (spec 12 §17): the demo
+# Mécano raised to Practitioner, bound to the propose connector on the
+# fake forge's three repositories (GitHub and GitLab, protected, and the
+# unprotected sandbox) and to the report connector's review destination;
+# one on-demand maintenance, Completed with a draft pull request on the
+# GitHub side and a draft merge request on the GitLab side on its branch,
+# the sandbox named DefaultBranchUnprotected with no write on it, the
+# inventory read from the cluster and the demo repository, published once
+# to the fake Slack. Then, its repositories removed (no propose route),
+# the next maintenance finds the same and posts nothing, as the weekly one
+# would after a quiet week. On a failure it prints the maintenances, the
+# fake forge's log lines and the fake model's unknown requests.
+mecano_maintenance() {
+  local before="$failed" mt="kubectl -n $NS get takecaremaintenance" forge
+  local m="kubectl -n $NS get takecaremecano mecano -o jsonpath" agent="deployment/takecare-mecano-mecano" gen
+  log "the demo Mécano at Practitioner, on the fake forge"
+  check "the code connector reads the demo repository from the fake forge, the code-propose connector is Ready with propose_change classed propose (spec 12 §16)" \
+    bash -c "for _ in \$(seq 60); do [[ \$(kubectl -n $NS get takecareconnector code -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}') == True && \$(kubectl -n $NS get takecareconnector code-propose -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status} {.status.tools[?(@.name==\"propose_change\")].class}') == 'True propose' ]] && exit 0; sleep 5; done; exit 1"
+  gen="$(kubectl -n kagent get "$agent" -o jsonpath='{.metadata.generation}' 2>/dev/null || echo 0)"
+  kubectl -n "$NS" patch takecaremecano mecano --type=merge -p '{"spec":{"level":"Practitioner","report":{"practitioner":"review"},
+    "connectors":{"propose":["code-propose"]},"maintenance":{"repositories":[
+      {"connector":"code-propose","repository":"takecare-demo/platform"},
+      {"connector":"code-propose","repository":"takecare-demo/infra/platform"},
+      {"connector":"code-propose","repository":"takecare-demo/sandbox"}]}}}' >/dev/null
+  check "the demo Mécano is Ready at Practitioner, its propose route enforced by the gateway (spec 12 §6.4)" \
+    bash -c "for _ in \$(seq 60); do [[ \$($m='{.status.level} {.status.conditions[?(@.type==\"Ready\")].status} {.status.conditions[?(@.type==\"ConnectorsReady\")].status}') == 'Practitioner True True' ]] && exit 0; sleep 5; done; exit 1"
+  mecano_agent_rolled "$agent" "$gen"
+  mecano_new e2e-maintenance
+  check "the maintenance is Completed at Practitioner, on demand, its answer read with its two findings (spec 12 §9)" \
+    bash -c "[[ \$($mt e2e-maintenance -o jsonpath='{.spec.trigger} {.status.phase} {.status.reason} {.status.counts.findings}') == 'OnDemand Completed  2' ]]"
+  check "its inventory holds the demo repository's HPA on autoscaling/v2beta2 and the drift of the demo application (spec 12 §4, AC 2)" \
+    bash -c "$mt e2e-maintenance -o json | jq -e '[.status.inventory.apis[]? | select(.apiVersion == \"autoscaling/v2beta2\" and .kind == \"HorizontalPodAutoscaler\")] | length == 1' >/dev/null && $mt e2e-maintenance -o json | jq -e '[.status.inventory.components[]? | select(.key == \"ghcr.io/agaetis-it/takecare-agents-demo-app\" and .declared == \"0.5.0\" and .drift == \"Version\")] | length == 1' >/dev/null"
+  forge="$(kubectl -n "$NS" logs deploy/takecare-fake-forge)"
+  check "a draft pull request on the fake forge's GitHub side and a draft merge request on its GitLab side, on the maintenance's branch (spec 12 §6, AC 4)" \
+    bash -c "[[ \$($mt e2e-maintenance -o json | jq -r '[.status.plan.pullRequests[]? | \"\(.repository) \(.branch) \(.url)\"] | sort | join(\";\")') == 'takecare-demo/infra/platform takecare/mecano/e2e-maintenance https://takecare-fake-forge.takecare-system.svc/takecare-demo/infra/platform/-/merge_requests/1;takecare-demo/platform takecare/mecano/e2e-maintenance https://takecare-fake-forge.takecare-system.svc/takecare-demo/platform/pull/1' ]] && [[ \$(grep '\"msg\":\"pull request opened\"' <<<\"\$1\" | grep -c '\"draft\":true') == 2 ]] && ! grep '\"msg\":\"pull request opened\"' <<<\"\$1\" | grep -q '\"draft\":false'" _ "$forge"
+  check "the unprotected sandbox got no branch and no pull request, and is named DefaultBranchUnprotected in the blind spots (spec 12 §6.3.3, AC 7)" \
+    bash -c "$mt e2e-maintenance -o json | jq -e '[.status.blindSpots[]? | select(.ref == \"takecare-demo/sandbox\" and (.reason | startswith(\"DefaultBranchUnprotected:\")))] | length == 1' >/dev/null && ! grep -q 'takecare-demo/sandbox' <<<\"\$1\"" _ "$forge"
+  check "the fake forge saw no refused credential and no call the propose server never makes (spec 12 §6.2, AC 4)" \
+    bash -c "! grep -q -e '\"msg\":\"unexpected call\"' -e '\"msg\":\"refused credential\"' -e '\"msg\":\"refused forced commit\"' <<<\"\$1\"" _ "$forge"
+  check "its usage is attributed and measured (spec 12 AC 10)" \
+    bash -c "for _ in \$(seq 24); do s=\$($mt e2e-maintenance -o jsonpath='{.status.conditions[?(@.type==\"UsageAttributed\")].status}'); [[ -n \$s ]] && { [[ \$s == True && \$($mt e2e-maintenance -o jsonpath='{.status.usage.modelCalls}') -ge 2 ]]; exit; }; sleep 5; done; exit 1"
+  mecano_published e2e-maintenance
+  fake_get fake-slack /messages >bin/demo/slack-mecano.json
+  check "published once, to the review destination (spec 12 §11, AC 9)" \
+    bash -c "[[ \$($mt e2e-maintenance -o jsonpath='{.status.published.ok} {.status.published.destination}') == 'true review' ]] && [[ \$(jq '[.[] | select(tostring | contains(\"Mécano · maintenance on demand\"))] | length' bin/demo/slack-mecano.json) == 1 ]] && [[ \$(jq -r '[.[] | select(tostring | contains(\"Mécano · maintenance on demand\"))][0].channel' bin/demo/slack-mecano.json) == '$TAKECARE_SLACK_REVIEW_CHANNEL' ]]"
+  # The next maintenance, nothing changed: its repositories removed, the
+  # agent is offered no propose_change (another fixture), and it finds the
+  # same.
+  gen="$(kubectl -n kagent get "$agent" -o jsonpath='{.metadata.generation}')"
+  kubectl -n "$NS" patch takecaremecano mecano --type=json -p '[{"op":"remove","path":"/spec/maintenance/repositories"},{"op":"remove","path":"/spec/connectors/propose"}]' >/dev/null
+  mecano_agent_rolled "$agent" "$gen"
+  mecano_new e2e-next
+  mecano_published e2e-next
+  fake_get fake-slack /messages >bin/demo/slack-mecano-next.json
+  check "the next maintenance finds the same and posts nothing: unchanged since the first (spec 12 §11, AC 9)" \
+    bash -c "[[ \$($mt e2e-next -o jsonpath='{.status.phase} {.status.counts.findings} {.status.published.ok} {.status.published.reason}') == 'Completed 2 false status only: findings unchanged since maintenance e2e-maintenance' ]] && [[ \$(jq '[.[] | select(tostring | contains(\"Mécano · maintenance on demand\"))] | length' bin/demo/slack-mecano-next.json) == 1 ]]"
+  check "the operator's log has no forbidden line after the Mécano's maintenances" operator_not_forbidden
+  [[ "$failed" -eq "$before" ]] && return
+  echo "--- the Mécano's maintenances"
+  kubectl -n "$NS" get takecaremaintenances -o json | jq -c '.items[] | {name: .metadata.name, phase: .status.phase, reason: .status.reason,
+    counts: .status.counts, prs: [.status.plan.pullRequests[]?.url], blindSpots: .status.blindSpots, published: .status.published}' || true
+  echo "--- the Mécano"
+  $m='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
+  echo "--- the fake forge's log"
+  kubectl -n "$NS" logs deploy/takecare-fake-forge --tail=40 || true
+  echo "--- the fake model's unknown requests"
+  kubectl -n "$E2E_NS" logs deployment/fake-llm | grep 'unknown request' | tail -5 || true
+}
+
+# mecano_agent_rolled DEPLOYMENT GENERATION waits for the Mécano's agent
+# Deployment to change from GENERATION and roll out: a maintenance sent
+# meanwhile would reach the old agent, with its old tools.
+mecano_agent_rolled() {
+  for _ in $(seq 60); do
+    (($(kubectl -n kagent get "$1" -o jsonpath='{.metadata.generation}' 2>/dev/null || echo 0) > $2)) && break
+    sleep 2
+  done
+  kubectl -n kagent rollout status "$1" --timeout=300s >/dev/null || log "the Mécano's agent did not roll out"
+}
+
+# mecano_new NAME creates an on-demand maintenance of the demo Mécano and
+# waits for its end.
+mecano_new() {
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareMaintenance
+metadata: {name: $1, namespace: $NS}
+spec:
+  mecanoRef: {kind: TakeCareMecano, name: mecano}
+  trigger: OnDemand
+YAML
+  for _ in $(seq 120); do
+    [[ "$(kubectl -n "$NS" get takecaremaintenance "$1" -o jsonpath='{.status.phase}')" =~ ^(Completed|Failed|Dropped)$ ]] && return 0
+    sleep 5
+  done
+}
+
+# mecano_published NAME waits for a completed maintenance's publication
+# record, posted or status only.
+mecano_published() {
+  for _ in $(seq 60); do
+    [[ -n "$(kubectl -n "$NS" get takecaremaintenance "$1" -o jsonpath='{.status.published}')" ]] && return 0
+    sleep 3
+  done
 }
 
 # survey_reasons: the operator says why it created each Registration
