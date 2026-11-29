@@ -36,6 +36,7 @@ GO_LICENSES ?= $(LOCALBIN)/go-licenses-$(GO_LICENSES_VERSION)
 HELM ?= $(LOCALBIN)/helm-$(HELM_VERSION)
 KUBECONFORM ?= $(LOCALBIN)/kubeconform-$(KUBECONFORM_VERSION)
 SYFT ?= $(LOCALBIN)/syft-$(SYFT_VERSION)
+COSIGN ?= $(LOCALBIN)/cosign-$(COSIGN_VERSION)
 # Host platform, for the binaries downloaded from GitHub releases.
 HOST_OS := $(shell go env GOOS)
 HOST_ARCH := $(shell go env GOARCH)
@@ -103,6 +104,7 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/bench-score-run-test.sh
 	hack/bench-scenarios-test.sh
 	hack/changelog-assemble-test.sh
+	hack/fetch-tool-test.sh
 	@# setup-envtest installs its binaries read-only: writable, a worktree's bin/ can be removed.
 	"$(SETUP_ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(abspath $(LOCALBIN))" >/dev/null && chmod -R u+w "$(LOCALBIN)/k8s"
 	@# The path is captured on its own, so that a failed setup-envtest stops
@@ -238,6 +240,10 @@ changelog-assemble-test: ## Check hack/changelog-assemble.sh and hack/changelog-
 .PHONY: release-notes-test
 release-notes-test: ## Check hack/release-notes.sh against its fixture.
 	hack/release-notes-test.sh
+
+.PHONY: fetch-tool-test
+fetch-tool-test: ## Check that hack/fetch-tool.sh installs a download only when its sha256 matches the pin, archive or bare binary.
+	hack/fetch-tool-test.sh
 
 .PHONY: sbom-test
 sbom-test: ## Check that hack/sbom.sh refuses an empty, Go-less or wrong-architecture SBOM.
@@ -439,6 +445,7 @@ go-licenses: $(GO_LICENSES)
 helm: $(HELM)
 kubeconform: $(KUBECONFORM)
 syft: $(SYFT)
+cosign: $(COSIGN)
 
 $(CONTROLLER_GEN):
 	$(call go-install-tool,$@,sigs.k8s.io/controller-tools/cmd/controller-gen,$(CONTROLLER_TOOLS_VERSION))
@@ -474,3 +481,9 @@ $(SYFT):
 	hack/fetch-tool.sh syft $(SYFT_VERSION) \
 		"https://github.com/anchore/syft/releases/download/$(SYFT_VERSION)/syft_$(SYFT_VERSION:v%=%)_$(HOST_OS)_$(HOST_ARCH).tar.gz" \
 		"$(SYFT_SHA256_$(HOST_KEY))" "syft" "$@"
+
+# A bare binary, not an archive: no path inside it.
+$(COSIGN):
+	hack/fetch-tool.sh cosign $(COSIGN_VERSION) \
+		"https://github.com/sigstore/cosign/releases/download/$(COSIGN_VERSION)/cosign-$(HOST_OS)-$(HOST_ARCH)" \
+		"$(COSIGN_SHA256_$(HOST_KEY))" "" "$@"

@@ -35,6 +35,15 @@ helm install takecare-crds oci://ghcr.io/agaetis-it/charts/takecare-crds -n take
 helm install takecare      oci://ghcr.io/agaetis-it/charts/takecare      -n takecare-system -f my-values.yaml
 ```
 
+From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest:
+
+```bash
+cosign verify --certificate-identity-regexp '^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.6.0
+cosign verify --certificate-identity-regexp '^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.6.0
+```
+
 A cluster that an administration cluster supervises installs [`takecare-cluster`](charts/takecare-cluster/README.md) instead: the read-only `kubernetes` MCP server behind its mTLS front, with no operator and no CRD ([ADR 0016](docs/adr/0016-workload-cluster-front-and-registration.md)). Read each chart's README before installing: the prerequisites on your side (a model provider, a PostgreSQL database for kagent, Prometheus, Slack), the security requirements and every value are there, not here.
 
 ### The `takecare` command
@@ -53,6 +62,16 @@ Or with Go (the module path is lower case):
 
 ```bash
 go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.5.0
+```
+
+From 0.6.0, the checksums file is signed too, keyless with cosign, and its signature is attached as `takecare-<version>-checksums.txt.sigstore.json`. Download it with the checksums file, check the signature, then the archive against the checksums file:
+
+```bash
+cosign verify-blob --bundle takecare-0.6.0-checksums.txt.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  takecare-0.6.0-checksums.txt
+sha256sum -c --ignore-missing takecare-0.6.0-checksums.txt
 ```
 
 **macOS**: the binaries are not notarized by Apple yet. When macOS blocks `takecare` with a warning that it cannot verify it, check the archive against the checksums file first, then allow it as Apple documents for an app from an unknown developer: in System Settings, Privacy & Security, click Open Anyway for `takecare`, and confirm with your password ([Apple's guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). A Homebrew tap and a krew plugin are planned, not available yet.
