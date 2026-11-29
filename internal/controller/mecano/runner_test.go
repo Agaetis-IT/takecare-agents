@@ -6,6 +6,7 @@ package mecano
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	kevents "k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/codeserver"
@@ -443,6 +445,29 @@ func TestRunnerUnreadable(t *testing.T) {
 	st := f.wait(t, mtName, "ended", isEnded).Status
 	if st.Phase != v1alpha1.RunCompleted || st.Reason != mecanoagent.ErrUnreadable.Error() || st.Inventory == nil || len(st.Findings) != 0 {
 		t.Errorf("status %+v findings %+v", st.RunStatus, st.Findings)
+	}
+}
+
+// A maintenance whose connectors cannot be read from the API server ends
+// Failed saying so, not with the collector's timeout, and runs no agent.
+func TestRunnerConnectorsUnreadable(t *testing.T) {
+	mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+	f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, unitMecano(v1alpha1.LevelApprentice, nil), mt)
+	f.w.Client = interceptor.NewClient(f.c, interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*v1alpha1.TakeCareConnector); ok {
+				return errors.New("the API server is unreachable")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	f.start(t, mt)
+	st := f.wait(t, mtName, "ended", isEnded).Status
+	if st.Phase != v1alpha1.RunFailed || st.Reason != failConnectors {
+		t.Errorf("status %+v", st.RunStatus)
+	}
+	if starts, _, _ := f.runs.seen(); starts != 0 || len(f.caller.seen()) != 0 {
+		t.Errorf("%d runs started, collector calls %v", starts, f.caller.seen())
 	}
 }
 

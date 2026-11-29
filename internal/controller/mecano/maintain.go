@@ -37,6 +37,7 @@ const (
 	failNotReady    = "the Mécano is not ready to maintain"
 	failGateway     = "the gateway is not ready"
 	failCollector   = "the collector did not finish within half the maintenance's timeout"
+	failConnectors  = "the Mécano's connectors could not be read from the API server"
 	failNotFinished = "the maintenance did not finish"
 	failQuestion    = "the maintenance asked a question, which no one answers during a maintenance; the question is not kept"
 )
@@ -87,7 +88,14 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 	role := RoleOf(m)
 	route := func(name string) string { return p.Status.GatewayURL + routes.MCPPath(role, name) }
 	timeout := timeoutOf(m)
-	res, err := w.collect(ctx, mt, m, route, timeout)
+	in, err := w.input(ctx, m, route)
+	if err != nil {
+		if ctx.Err() != nil {
+			return v1alpha1.TakeCareMaintenanceStatus{}, ctx.Err()
+		}
+		return failed(failConnectors), err
+	}
+	res, err := w.collect(ctx, mt, in, timeout)
 	if err != nil {
 		if ctx.Err() != nil {
 			return v1alpha1.TakeCareMaintenanceStatus{}, ctx.Err()
@@ -163,13 +171,9 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 
 // collect reads the inventory through the Mécano's routes, within half
 // the maintenance's timeout from its start (spec 12 §4), in its own span.
-func (w *Runner) collect(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v1alpha1.TakeCareMecano, route func(string) string, timeout time.Duration) (collect.Result, error) {
+func (w *Runner) collect(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, in collect.Input, timeout time.Duration) (collect.Result, error) {
 	ctx, span := w.tracer().Start(ctx, "collect")
 	defer span.End()
-	in, err := w.input(ctx, m, route)
-	if err != nil {
-		return collect.Result{}, err
-	}
 	in.Components, in.Dataset, in.Now = mt.Spec.Components, w.Dataset, w.now()
 	// Half the timeout from the start; a maintenance resumed with its task
 	// after a leader change collects again, from the resume: its task's
@@ -190,10 +194,11 @@ func (w *Runner) collect(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 	return res, nil
 }
 
-// input binds the collector to the Mécano's connectors: each one usable
-// through its route, a cluster connector with the scope's namespaces it
-// reads. A connector that cannot be used is left out; connectorSpots says
-// so.
+// input binds the collector to the Mécano's connectors, each through its
+// route, a cluster connector with the scope's namespaces it reads. A
+// connector that does not exist, lacks the slot's type or reads none of
+// the scope's namespaces is left out; one that is not Ready is still read,
+// since a blip does not remove its route, and connectorSpots names both.
 func (w *Runner) input(ctx context.Context, m *v1alpha1.TakeCareMecano, route func(string) string) (collect.Input, error) {
 	in := collect.Input{CertificateWarning: 30 * 24 * time.Hour}
 	if cw := m.Spec.Maintenance.CertificateWarning; cw != nil && cw.Duration > 0 {
