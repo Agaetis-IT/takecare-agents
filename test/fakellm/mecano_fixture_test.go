@@ -13,6 +13,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mecano"
 )
 
+// toolPodsList is the kubernetes add-on's list of pods.
+const toolPodsList = "pods_list"
+
 // mecanoTools are the tools the demo Mécano's agent is offered in the
 // e2e (charts/takecare/templates/demo/mecano.yaml, patched by
 // hack/e2e.sh): the code connector's four, file_get listed in
@@ -22,7 +25,7 @@ import (
 // propose_change.
 var mecanoTools = []string{
 	"file_get", "files_list", "manifests_index", "repositories_list",
-	"events_list", "namespaces_list", "pods_get", "pods_list", "pods_list_in_namespace", "pods_top", "resources_get", "resources_list",
+	"events_list", "namespaces_list", "pods_get", toolPodsList, "pods_list_in_namespace", "pods_top", "resources_get", "resources_list",
 	"ask_user",
 }
 
@@ -81,7 +84,7 @@ func TestMecanoMaintenanceFixture(t *testing.T) {
 	facts := mecano.Facts{
 		Inventory: v1alpha1.MaintenanceInventory{
 			Components: []v1alpha1.InventoryComponent{{Key: "ghcr.io/agaetis-it/takecare-agents-demo-app", Live: "local-0123abcd", Declared: "0.5.0", Drift: v1alpha1.DriftVersion}},
-			APIs: []v1alpha1.DeprecatedAPIUse{{APIVersion: "autoscaling/v2beta2", Kind: "HorizontalPodAutoscaler", Namespace: "demo-apps", Name: "billing-api", RemovedIn: "1.26", Replacement: "autoscaling/v2"}},
+			APIs:       []v1alpha1.DeprecatedAPIUse{{APIVersion: "autoscaling/v2beta2", Kind: "HorizontalPodAutoscaler", Namespace: "demo-apps", Name: "billing-api", RemovedIn: "1.26", Replacement: "autoscaling/v2"}},
 		},
 		Repositories: []v1alpha1.ProposeRepository{
 			{Forge: "github", APIURL: forge + "/api/v3", Repository: "takecare-demo/platform"},

@@ -43,26 +43,26 @@ func (s *Server) gitlab(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case b == Branch:
 			writeJSON(w, http.StatusOK, map[string]any{
-				"name": Branch, "default": true, "protected": st.Protected,
+				kName: Branch, "default": true, kProtected: st.Protected,
 				"developers_can_push": !st.Protected, "developers_can_merge": !st.Protected, "can_push": !st.Protected,
-				"commit": map[string]any{"id": s.head.String()},
+				kCommit: map[string]any{"id": s.head.String()},
 			})
 		case st.branches[b]:
-			writeJSON(w, http.StatusOK, map[string]any{"name": b, "protected": false})
+			writeJSON(w, http.StatusOK, map[string]any{kName: b, kProtected: false})
 		default:
-			writeJSON(w, http.StatusNotFound, map[string]any{"message": "404 Branch Not Found"})
+			writeJSON(w, http.StatusNotFound, map[string]any{kMessage: "404 Branch Not Found"})
 		}
 	case r.Method == http.MethodGet && strings.HasPrefix(rest, "/repository/files/") && strings.HasSuffix(rest, "/raw"):
 		p, _ := url.PathUnescape(strings.TrimSuffix(strings.TrimPrefix(rest, "/repository/files/"), "/raw"))
 		content, ok := s.file(p)
 		switch {
 		case q.Get("ref") != s.head.String() && q.Get("ref") != Branch:
-			writeJSON(w, http.StatusNotFound, map[string]any{"message": "404 Commit Not Found"})
+			writeJSON(w, http.StatusNotFound, map[string]any{kMessage: "404 Commit Not Found"})
 		case !ok:
-			writeJSON(w, http.StatusNotFound, map[string]any{"message": "404 File Not Found"})
+			writeJSON(w, http.StatusNotFound, map[string]any{kMessage: "404 File Not Found"})
 		default:
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			_, _ = w.Write(content)
+			_, _ = w.Write(content) //nolint:gosec // G705: a demo file served as text/plain, as GitLab's raw endpoint does
 		}
 	case r.Method == http.MethodGet && rest == "/repository/tree":
 		s.gitlabTree(w, q)
@@ -70,7 +70,7 @@ func (s *Server) gitlab(w http.ResponseWriter, r *http.Request) {
 		out := []map[string]any{}
 		if q.Get("state") == "opened" {
 			for _, p := range st.openOn(q.Get("source_branch")) {
-				out = append(out, map[string]any{"iid": p.number, "web_url": p.url, "description": p.body, "source_branch": p.branch, "title": p.title, "draft": p.draft})
+				out = append(out, map[string]any{"iid": p.number, "web_url": p.url, "description": p.body, "source_branch": p.branch, "title": p.title, kDraft: p.draft})
 			}
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -86,12 +86,12 @@ func (s *Server) gitlab(w http.ResponseWriter, r *http.Request) {
 // while more remain, 404 for a path that is not a directory.
 func (s *Server) gitlabTree(w http.ResponseWriter, q url.Values) {
 	if q.Get("ref") != s.head.String() && q.Get("ref") != Branch {
-		writeJSON(w, http.StatusNotFound, map[string]any{"message": "404 Tree Not Found"})
+		writeJSON(w, http.StatusNotFound, map[string]any{kMessage: "404 Tree Not Found"})
 		return
 	}
 	entries, found, err := s.list(q.Get("path"), q.Get("recursive") == "true")
 	if err != nil || !found {
-		writeJSON(w, http.StatusNotFound, map[string]any{"message": "404 Tree Not Found"})
+		writeJSON(w, http.StatusNotFound, map[string]any{kMessage: "404 Tree Not Found"})
 		return
 	}
 	per, _ := strconv.Atoi(q.Get("per_page"))
@@ -108,7 +108,7 @@ func (s *Server) gitlabTree(w http.ResponseWriter, q url.Values) {
 	}
 	out := make([]map[string]any, 0, to-from)
 	for _, e := range entries[from:to] {
-		out = append(out, map[string]any{"id": e.sha, "name": e.name, "type": e.kind, "path": e.path, "mode": e.mode})
+		out = append(out, map[string]any{"id": e.sha, kName: e.name, "type": e.kind, "path": e.path, "mode": e.mode})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -121,7 +121,7 @@ func (s *Server) gitlabWrite(w http.ResponseWriter, r *http.Request, st *state, 
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxWrite))
 	var body map[string]json.RawMessage
 	if err != nil || json.Unmarshal(raw, &body) != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"message": "400 Bad request"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{kMessage: "400 Bad request"})
 		return
 	}
 	str := func(k string) string {
@@ -144,11 +144,11 @@ func (s *Server) gitlabWrite(w http.ResponseWriter, r *http.Request, st *state, 
 		switch {
 		case force:
 			s.cfg.Log.Warn("refused forced commit", "forge", GitLab, "repository", st.Path, "branch", b)
-			writeJSON(w, http.StatusBadRequest, map[string]any{"message": "force is refused"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{kMessage: "force is refused"})
 		case st.branches[b]:
-			writeJSON(w, http.StatusBadRequest, map[string]any{"message": "A branch called '" + b + "' already exists."})
+			writeJSON(w, http.StatusBadRequest, map[string]any{kMessage: "A branch called '" + b + "' already exists."})
 		case str("start_sha") != s.head.String():
-			writeJSON(w, http.StatusBadRequest, map[string]any{"message": "start_sha is not the default branch's head"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{kMessage: "start_sha is not the default branch's head"})
 		default:
 			s.writeBranch(st, b, paths)
 			writeJSON(w, http.StatusCreated, map[string]any{"id": fakeSHA(raw)})
@@ -157,13 +157,13 @@ func (s *Server) gitlabWrite(w http.ResponseWriter, r *http.Request, st *state, 
 		b, title := str("source_branch"), str("title")
 		switch {
 		case !st.branches[b] || b == Branch || str("target_branch") != Branch:
-			writeJSON(w, http.StatusBadRequest, map[string]any{"message": "400 Bad request"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{kMessage: "400 Bad request"})
 		case len(st.openOn(b)) > 0:
-			writeJSON(w, http.StatusConflict, map[string]any{"message": []string{"Another open merge request already exists for this source branch"}})
+			writeJSON(w, http.StatusConflict, map[string]any{kMessage: []string{"Another open merge request already exists for this source branch"}})
 		default:
 			draft := strings.HasPrefix(strings.ToLower(title), "draft:")
 			p := s.open(st, b, title, str("description"), draft, len(st.changed[b]))
-			writeJSON(w, http.StatusCreated, map[string]any{"iid": p.number, "web_url": p.url, "draft": p.draft, "work_in_progress": p.draft})
+			writeJSON(w, http.StatusCreated, map[string]any{"iid": p.number, "web_url": p.url, kDraft: p.draft, "work_in_progress": p.draft})
 		}
 	default:
 		s.unknown(w, r, GitLab)

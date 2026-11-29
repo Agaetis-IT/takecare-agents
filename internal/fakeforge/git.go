@@ -65,7 +65,7 @@ func (s *Server) infoRefs(w http.ResponseWriter, r *http.Request) {
 // ignored.
 func (s *Server) uploadPack(w http.ResponseWriter, r *http.Request) {
 	req := packp.NewUploadPackRequest()
-	if err := req.UploadRequest.Decode(io.LimitReader(r.Body, maxUploadRequest)); err != nil {
+	if err := req.Decode(io.LimitReader(r.Body, maxUploadRequest)); err != nil {
 		http.Error(w, "bad upload-pack request: "+err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -87,7 +87,7 @@ func (s *Server) uploadPack(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := packp.NewUploadPackResponseWithPackfile(req, io.NopCloser(&pack))
 	if !req.Depth.IsZero() {
-		resp.ShallowUpdate.Shallows = []plumbing.Hash{s.head}
+		resp.Shallows = []plumbing.Hash{s.head}
 	}
 	var out bytes.Buffer
 	if err := resp.Encode(&out); err != nil {

@@ -69,9 +69,11 @@ dump_armed=true
 RESTORE=""
 restore() {
   if [[ -n "$RESTORE" ]]; then
-    kubectl -n "$NS" patch takecaremecano "$MECANO" --type=merge -p "$RESTORE" >/dev/null &&
-      log "the demo Mécano is restored" ||
+    if kubectl -n "$NS" patch takecaremecano "$MECANO" --type=merge -p "$RESTORE" >/dev/null; then
+      log "the demo Mécano is restored"
+    else
       log "could not restore the demo Mécano: kubectl -n ${NS} patch takecaremecano ${MECANO} --type=merge -p '${RESTORE}'"
+    fi
   fi
 }
 finish() {

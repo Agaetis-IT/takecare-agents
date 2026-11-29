@@ -27,6 +27,8 @@ const (
 	typeCall         = "function_call"
 	typeResponse     = "function_response"
 	historyUnreadMsg = "the run's tool calls could not be read from the engine's task history"
+	// partText is an MCP text content's type and field.
+	partText = "text"
 )
 
 // calls reads the calls of the named tools from a task's history, pairing
@@ -101,8 +103,8 @@ func responseText(v any) (string, bool) {
 	var b strings.Builder
 	content, _ := r["content"].([]any)
 	for _, c := range content {
-		if m, ok := c.(map[string]any); ok && m["type"] == "text" {
-			s, _ := m["text"].(string)
+		if m, ok := c.(map[string]any); ok && m["type"] == partText {
+			s, _ := m[partText].(string)
 			b.WriteString(s)
 		}
 	}

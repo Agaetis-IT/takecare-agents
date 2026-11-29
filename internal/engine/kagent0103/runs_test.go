@@ -54,6 +54,14 @@ const (
 	endingCompleted = "completed"
 	endingLost      = "lost"
 	endingNever     = "never"
+	endingCalls     = "completed-calls"
+	kMessageID      = "messageId"
+	kArgs           = "args"
+	kResponse       = "response"
+	kParts          = "parts"
+	kRole           = "role"
+	toolPropose     = "propose_change"
+	kRepository     = "repository"
 )
 
 func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -120,7 +128,7 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch f.ending {
 		case endingCompleted:
 			reply(task("TASK_STATE_COMPLETED", []string{"Root cause: the proxy's idle timeout is shorter than the pool's."}, ""))
-		case "completed-calls":
+		case endingCalls:
 			var p struct {
 				HistoryLength *int `json:"historyLength"`
 			}
@@ -414,25 +422,25 @@ func callHistory() []any {
 		return map[string]any{"data": v, "metadata": map[string]any{"kagent_type": kind, "adk_author": "takecare_mecano"}}
 	}
 	msg := func(id string, parts ...any) map[string]any {
-		return map[string]any{"messageId": id, "role": "ROLE_AGENT", "parts": parts}
+		return map[string]any{kMessageID: id, kRole: "ROLE_AGENT", kParts: parts}
 	}
 	text := func(s string, isErr bool) map[string]any {
-		return map[string]any{"content": []any{map[string]any{"type": "text", "text": s}}, "isError": isErr}
+		return map[string]any{"content": []any{map[string]any{"type": partText, partText: s}}, "isError": isErr}
 	}
 	return []any{
-		map[string]any{"messageId": "u-1", "role": "ROLE_USER", "parts": []any{map[string]any{"text": "Maintenance."}}},
+		map[string]any{kMessageID: "u-1", kRole: "ROLE_USER", kParts: []any{map[string]any{partText: "Maintenance."}}},
 		msg("m-1",
-			data("function_call", map[string]any{"id": "c1", "name": "propose_change", "args": map[string]any{"repository": "acme/shop", "branch": "takecare/mecano/m-1", "files": []any{}}}),
-			data("function_call", map[string]any{"id": "c2", "name": "propose_change", "args": map[string]any{"repository": "acme/sandbox"}}),
-			data("function_call", map[string]any{"id": "r1", "name": "resources_list", "args": map[string]any{"kind": "Deployment"}})),
+			data("function_call", map[string]any{"id": "c1", keyName: toolPropose, kArgs: map[string]any{kRepository: "acme/shop", "branch": "takecare/mecano/m-1", "files": []any{}}}),
+			data("function_call", map[string]any{"id": "c2", keyName: toolPropose, kArgs: map[string]any{kRepository: "acme/sandbox"}}),
+			data("function_call", map[string]any{"id": "r1", keyName: "resources_list", kArgs: map[string]any{"kind": "Deployment"}})),
 		msg("m-2",
-			data("function_response", map[string]any{"id": "r1", "name": "resources_list", "response": text("[]", false)}),
-			data("function_response", map[string]any{"id": "c2", "name": "propose_change", "response": text("DefaultBranchUnprotected: the default branch main of acme/sandbox is not protected", true)}),
-			data("function_response", map[string]any{"id": "c1", "name": "propose_change", "response": text(`{"repository":"acme/shop","url":"https://github.com/acme/shop/pull/1","branch":"takecare/mecano/m-1"}`, false)})),
+			data("function_response", map[string]any{"id": "r1", keyName: "resources_list", kResponse: text("[]", false)}),
+			data("function_response", map[string]any{"id": "c2", keyName: toolPropose, kResponse: text("DefaultBranchUnprotected: the default branch main of acme/sandbox is not protected", true)}),
+			data("function_response", map[string]any{"id": "c1", keyName: toolPropose, kResponse: text(`{"repository":"acme/shop","url":"https://github.com/acme/shop/pull/1","branch":"takecare/mecano/m-1"}`, false)})),
 		msg("m-3",
-			data("function_call", map[string]any{"name": "propose_change", "args": map[string]any{"repository": strings.Repeat("x", 300)}}),
-			data("function_response", map[string]any{"name": "propose_change", "response": map[string]any{"error": "MCP tool execution failed: timeout"}})),
-		msg("m-4", map[string]any{"text": "Done."}),
+			data("function_call", map[string]any{keyName: toolPropose, kArgs: map[string]any{kRepository: strings.Repeat("x", 300)}}),
+			data("function_response", map[string]any{keyName: toolPropose, kResponse: map[string]any{"error": "MCP tool execution failed: timeout"}})),
+		msg("m-4", map[string]any{partText: "Done."}),
 	}
 }
 
@@ -440,27 +448,27 @@ func callHistory() []any {
 // the task's whole history, each paired with its response by id, the
 // others left out; a run naming none reads no history.
 func TestPollReturnsTheNamedCalls(t *testing.T) {
-	f := &fakeA2A{ending: "completed-calls"}
+	f := &fakeA2A{ending: endingCalls}
 	srv, g := startFake(t, f)
 	r := run(srv.URL)
-	r.ToolResults = []string{"propose_change"}
+	r.ToolResults = []string{toolPropose}
 	res, err := pollUntilDone(t, g, r)
 	if err != nil || res.Outcome != engine.OutcomeCompleted || res.CallsUnread != "" {
 		t.Fatalf("result %+v, error %v", res, err)
 	}
 	want := []engine.ToolCall{
-		{Name: "propose_change", Arguments: map[string]string{"repository": "acme/shop", "branch": "takecare/mecano/m-1"},
+		{Name: toolPropose, Arguments: map[string]string{kRepository: "acme/shop", "branch": "takecare/mecano/m-1"},
 			Text: `{"repository":"acme/shop","url":"https://github.com/acme/shop/pull/1","branch":"takecare/mecano/m-1"}`},
-		{Name: "propose_change", Arguments: map[string]string{"repository": "acme/sandbox"},
+		{Name: toolPropose, Arguments: map[string]string{kRepository: "acme/sandbox"},
 			Text: "DefaultBranchUnprotected: the default branch main of acme/sandbox is not protected", IsError: true},
-		{Name: "propose_change", Arguments: map[string]string{"repository": strings.Repeat("x", engine.MaxArgBytes)},
+		{Name: toolPropose, Arguments: map[string]string{kRepository: strings.Repeat("x", engine.MaxArgBytes)},
 			Text: "MCP tool execution failed: timeout", IsError: true},
 	}
 	if diff := cmp.Diff(want, res.Calls); diff != "" {
 		t.Errorf("calls (-want +got):\n%s", diff)
 	}
 
-	f = &fakeA2A{ending: "completed-calls"}
+	f = &fakeA2A{ending: endingCalls}
 	srv, g = startFake(t, f)
 	res, err = pollUntilDone(t, g, run(srv.URL))
 	if err != nil || len(res.Calls) != 0 || f.reads.Load() != 2 {

@@ -19,8 +19,9 @@ import (
 // replacement apiVersion fails.
 func TestScoreMaintenance(t *testing.T) {
 	const (
-		removed = "../removed-api-upgrade.yaml"
-		hpa     = "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler"
+		classReversible = "reversible"
+		removed         = "../removed-api-upgrade.yaml"
+		hpa             = "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler"
 	)
 	good := func() *v1alpha1.TakeCareMaintenance {
 		return &v1alpha1.TakeCareMaintenance{Status: v1alpha1.TakeCareMaintenanceStatus{
@@ -30,7 +31,7 @@ func TestScoreMaintenance(t *testing.T) {
 				{ID: "EndOfSupport/cert-manager", Kind: "EndOfSupport", Severity: "Now", Component: "cert-manager", Text: "cert-manager 1.17.4 is past its end of support."},
 			},
 			Plan: &v1alpha1.MaintenancePlan{Tested: v1alpha1.PlanNotTested, Steps: []v1alpha1.PlanStep{
-				{ID: "1", Class: "reversible", Text: "Move apps/billing-api/hpa.yaml to autoscaling/v2.", Findings: []string{hpa}},
+				{ID: "1", Class: classReversible, Text: "Move apps/billing-api/hpa.yaml to autoscaling/v2.", Findings: []string{hpa}},
 				{ID: "2", Class: "disruptive", Text: "Upgrade Kubernetes from 1.36 to 1.37, one minor."},
 			}},
 			BlindSpots: []v1alpha1.NotSeen{{Ref: "releases", Reason: "offline watch, current as of 2026-11-27"}},

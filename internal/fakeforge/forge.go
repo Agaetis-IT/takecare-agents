@@ -7,7 +7,7 @@
 // GitLab REST endpoints the propose server calls (spec 12 §6.1), for the
 // propose server, and the GitHub releases a releases connector reads
 // (spec 12 §7.1). Demo and tests only: nothing of a real forge's
-// permissions is modelled beyond what the propose server checks.
+// permissions is modeled beyond what the propose server checks.
 //
 // Its three repositories hold the same files, embedded from repository/:
 // GitHub takecare-demo/platform and GitLab takecare-demo/infra/platform
@@ -58,7 +58,10 @@ type Repository struct {
 	TokenKey string
 }
 
-// Repositories are the fake forge's repositories.
+// Repositories are the fake forge's repositories. A TokenKey names a key
+// of the tokens Secret, never a credential.
+//
+//nolint:gosec // G101: key names, as above
 var Repositories = []Repository{
 	{Forge: GitHub, Path: "takecare-demo/platform", Protected: true, TokenKey: "github-platform"},
 	{Forge: GitLab, Path: "takecare-demo/infra/platform", Protected: true, TokenKey: "gitlab-platform"},
@@ -71,6 +74,20 @@ const GitPath = "/git/takecare-demo/platform.git"
 
 // Branch is the default branch of every repository.
 const Branch = "main"
+
+// Keys of the forges' JSON the fake forge repeats.
+const (
+	kMessage    = "message"
+	kDraft      = "draft"
+	kName       = "name"
+	kCommit     = "commit"
+	kProtected  = "protected"
+	kRef        = "ref"
+	kTree       = "tree"
+	notFound    = "Not Found"
+	kPrerelease = "prerelease"
+	kSHA        = "sha"
+)
 
 // Config configures the fake forge.
 type Config struct {
@@ -160,19 +177,19 @@ func (s *Server) Handler() http.Handler {
 // unknown answers a call the forge does not serve.
 func (s *Server) unknown(w http.ResponseWriter, r *http.Request, forge string) {
 	s.cfg.Log.Warn("unexpected call", "forge", forge, "method", r.Method, "path", r.URL.EscapedPath())
-	writeJSON(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
+	writeJSON(w, http.StatusNotFound, map[string]any{kMessage: notFound})
 }
 
 // repo finds a repository and checks its token, or answers the call.
 func (s *Server) repo(w http.ResponseWriter, forge, p, token string) *state {
 	st := s.repos[forge+" "+p]
 	if st == nil {
-		writeJSON(w, http.StatusNotFound, map[string]any{"message": "404 Project Not Found"})
+		writeJSON(w, http.StatusNotFound, map[string]any{kMessage: "404 Project Not Found"})
 		return nil
 	}
 	if want := s.cfg.Tokens[st.TokenKey]; want == "" || token != want {
 		s.cfg.Log.Warn("refused credential", "forge", forge, "repository", p)
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Bad credentials"})
+		writeJSON(w, http.StatusUnauthorized, map[string]any{kMessage: "Bad credentials"})
 		return nil
 	}
 	return st
@@ -276,7 +293,7 @@ func (s *Server) list(dir string, recursive bool) (out []entry, found bool, err 
 			p := path.Join(prefix, e.Name)
 			kind := "blob"
 			if e.Mode == filemode.Dir {
-				kind = "tree"
+				kind = kTree
 			}
 			mode := fmt.Sprintf("%06o", uint32(e.Mode))
 			out = append(out, entry{name: e.Name, path: p, mode: mode, kind: kind, sha: e.Hash.String()})

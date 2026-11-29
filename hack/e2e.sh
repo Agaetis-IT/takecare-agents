@@ -707,7 +707,7 @@ mecano_maintenance() {
   kubectl -n "$NS" get takecaremaintenances -o json | jq -c '.items[] | {name: .metadata.name, phase: .status.phase, reason: .status.reason,
     counts: .status.counts, prs: [.status.plan.pullRequests[]?.url], blindSpots: .status.blindSpots, published: .status.published}' || true
   echo "--- the Mécano"
-  $m='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
+  kubectl -n "$NS" get takecaremecano mecano -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
   echo "--- the fake forge's log"
   kubectl -n "$NS" logs deploy/takecare-fake-forge --tail=40 || true
   echo "--- the fake model's unknown requests"

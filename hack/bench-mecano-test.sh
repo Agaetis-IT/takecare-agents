@@ -36,6 +36,7 @@ play() {
   cp "$fixtures/kubectl" "$dir/stub/"
   cp "$fixtures/player" "$dir/player"
   printf '%s\n' 'power_guard() { :; }' >"$dir/repo/hack/run-window.sh"
+  # shellcheck disable=SC2016 # the stub's script, expanded when it runs
   printf '%s\n' '#!/usr/bin/env bash' 'echo "dump $*" >>"${STUB_DIR}/calls"' 'echo /tmp/dump-stub' >"$dir/repo/hack/dump.sh"
   chmod +x "$dir/repo/hack/dump.sh"
   printf 'id: removed-api-upgrade\nversion: 1\n' >"$dir/repo/test/scenarios/removed-api-upgrade.yaml"

@@ -121,11 +121,11 @@ func TestCodeServerReadsTheDemoRepository(t *testing.T) {
 // The repository is read-only: the push service is refused.
 func TestNoPush(t *testing.T) {
 	url, ca, log, _ := forge(t)
-	pem, err := os.ReadFile(ca) //nolint:gosec // the test's own file
+	caPEM, err := os.ReadFile(ca) //nolint:gosec // the test's own file
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := clientTrusting(t, pem).Get(url + fakeforge.GitPath + "/info/refs?service=git-receive-pack")
+	resp, err := clientTrusting(t, caPEM).Get(url + fakeforge.GitPath + "/info/refs?service=git-receive-pack")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestNoPush(t *testing.T) {
 func TestProposeServerOnTheForge(t *testing.T) {
 	url, ca, log, tokens := forge(t)
 	dir := t.TempDir()
-	var repos []proposeserver.Repository
+	repos := make([]proposeserver.Repository, 0, len(fakeforge.Repositories))
 	for _, r := range fakeforge.Repositories {
 		p := filepath.Join(dir, r.TokenKey)
 		if err := os.WriteFile(p, []byte(tokens[r.TokenKey]+"\n"), 0o600); err != nil {
@@ -211,11 +211,11 @@ func clientTrusting(t *testing.T, ca []byte) *http.Client {
 // server reads them without a token; an unknown repository has none.
 func TestPublicReleases(t *testing.T) {
 	url, ca, _, _ := forge(t)
-	pem, err := os.ReadFile(ca) //nolint:gosec // the test's own file
+	caPEM, err := os.ReadFile(ca) //nolint:gosec // the test's own file
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := clientTrusting(t, pem)
+	c := clientTrusting(t, caPEM)
 	for path, want := range map[string]int{"takecare-demo/platform": http.StatusOK, "takecare-demo/unknown": http.StatusNotFound} {
 		resp, err := c.Get(url + "/api/v3/repos/" + path + "/releases")
 		if err != nil {
