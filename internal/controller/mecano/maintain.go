@@ -59,7 +59,10 @@ type proposal struct {
 	// listed are the repositories a pull request may be on; offered are
 	// the ones the message names, empty unless the rule is proven.
 	listed, offered []string
-	spot            *v1alpha1.NotSeen
+	// forges are the listed repositories with their forge, which a pull
+	// request's URL must be on (spec 12 §9).
+	forges []v1alpha1.ProposeRepository
+	spot   *v1alpha1.NotSeen
 }
 
 // maintain collects, runs the agent on the facts and reads its answer.
@@ -139,7 +142,7 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 			break
 		}
 		rec := mecanoagent.Record(a, lvl, mecanoagent.Facts{
-			Inventory: inv, Copy: copyFacts(res.Copy), Repositories: prop.listed, Branch: mecanoagent.Branch(mt.Name),
+			Inventory: inv, Copy: copyFacts(res.Copy), Repositories: prop.forges, Branch: mecanoagent.Branch(mt.Name),
 			Silent: mt.Spec.Silent, Unproven: prop.spot != nil, ClusterVersion: res.ClusterVersion,
 			Known: mecanoagent.DatasetVersions(w.Dataset),
 		})
@@ -302,16 +305,21 @@ func (w *Runner) propose(ctx context.Context, m *v1alpha1.TakeCareMecano, role r
 		return proposal{}, err
 	}
 	var listed []string
+	var forges []v1alpha1.ProposeRepository
 	for _, r := range m.Spec.Maintenance.Repositories {
-		if r.Connector == name && slices.ContainsFunc(c.Spec.Propose.Repositories, func(p v1alpha1.ProposeRepository) bool { return p.Repository == r.Repository }) {
+		if r.Connector != name {
+			continue
+		}
+		if i := slices.IndexFunc(c.Spec.Propose.Repositories, func(p v1alpha1.ProposeRepository) bool { return p.Repository == r.Repository }); i >= 0 {
 			listed = append(listed, r.Repository)
+			forges = append(forges, c.Spec.Propose.Repositories[i])
 		}
 	}
 	if len(listed) == 0 {
 		return proposal{}, nil
 	}
 	slices.Sort(listed)
-	out := proposal{listed: listed}
+	out := proposal{listed: listed, forges: forges}
 	enforced, _, err := routes.CallRuleEnforced(ctx, w.Reader, role, name, ProposeCallRule(listed))
 	if err != nil {
 		return out, err

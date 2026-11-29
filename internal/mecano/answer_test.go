@@ -39,7 +39,11 @@ const validAnswer = `{"findings": [
  "pullRequests": [{"repository": "` + repo + `", "url": "` + prURLOK + `", "branch": "takecare/mecano/maintenance-0a1b2c3d4e"}]}`
 
 func facts() Facts {
-	return Facts{Inventory: demoInventory, Repositories: []string{repo}, Branch: branch, ClusterVersion: v1328, Known: []string{"1.33", "1.33.6"}}
+	return Facts{Inventory: demoInventory, Repositories: []v1alpha1.ProposeRepository{github(repo)}, Branch: branch, ClusterVersion: v1328, Known: []string{"1.33", "1.33.6"}}
+}
+
+func github(repository string) v1alpha1.ProposeRepository {
+	return v1alpha1.ProposeRepository{Forge: "github", APIURL: "https://api.github.com", Repository: repository}
 }
 
 func TestParse(t *testing.T) {
@@ -175,6 +179,34 @@ func TestRecordPullRequests(t *testing.T) {
 		{"an http URL", pr(repo, "http://github.com/team/deploy/pull/7", branch), nil, false, ForeignPR},
 		{"a URL with user information", pr(repo, "https://user:pw@github.com/x", branch), nil, false, ForeignPR},
 		{"no repositories allowed", pr(repo, prURLOK, branch), func(f *Facts) { f.Repositories = nil }, false, ForeignPR},
+		// The URL is the repository's pull request on its forge (spec 12 §9).
+		{"another host", pr(repo, "https://evil.example/team/deploy/pull/7", branch), nil, false, ForeignPR},
+		{"the API host", pr(repo, "https://api.github.com/team/deploy/pull/7", branch), nil, false, ForeignPR},
+		{"another repository's URL", pr(repo, "https://github.com/team/other/pull/7", branch), nil, false, ForeignPR},
+		{"a repository's prefix", pr(repo, "https://github.com/team/deploy-x/pull/7", branch), nil, false, ForeignPR},
+		{"an issue, not a pull request", pr(repo, "https://github.com/team/deploy/issues/7", branch), nil, false, ForeignPR},
+		{"a merge request path on GitHub", pr(repo, "https://github.com/team/deploy/-/merge_requests/7", branch), nil, false, ForeignPR},
+		{"a path past the number", pr(repo, "https://github.com/team/deploy/pull/7/files", branch), nil, false, ForeignPR},
+		{"no number", pr(repo, "https://github.com/team/deploy/pull/", branch), nil, false, ForeignPR},
+		{"a query", pr(repo, prURLOK+"?x=1", branch), nil, false, ForeignPR},
+		{"a fragment", pr(repo, prURLOK+"#x", branch), nil, false, ForeignPR},
+		{"an escaped path", pr(repo, "https://github.com/team%2Fdeploy/pull/7", branch), nil, false, ForeignPR},
+		{"a dot segment", pr(repo, "https://github.com/team/deploy/pull/../../evil/x/pull/7", branch), nil, false, ForeignPR},
+		{"GitHub Enterprise Server", pr(repo, "https://git.example/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = "https://git.example/api/v3"
+		}, true, ""},
+		{"GitHub Enterprise Server, github.com's URL", pr(repo, prURLOK, branch), func(f *Facts) {
+			f.Repositories[0].APIURL = "https://git.example/api/v3"
+		}, false, ForeignPR},
+		{"GitLab", pr(repo, "https://gitlab.com/team/deploy/-/merge_requests/7", branch), func(f *Facts) {
+			f.Repositories[0] = v1alpha1.ProposeRepository{Forge: "gitlab", APIURL: "https://gitlab.com/api/v4", Repository: repo}
+		}, true, ""},
+		{"GitLab under a path", pr(repo, "https://git.example/gitlab/team/deploy/-/merge_requests/7", branch), func(f *Facts) {
+			f.Repositories[0] = v1alpha1.ProposeRepository{Forge: "gitlab", APIURL: "https://git.example/gitlab/api/v4", Repository: repo}
+		}, true, ""},
+		{"GitLab, GitHub's path shape", pr(repo, "https://gitlab.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0] = v1alpha1.ProposeRepository{Forge: "gitlab", APIURL: "https://gitlab.com/api/v4", Repository: repo}
+		}, false, ForeignPR},
 		{"silent", pr(repo, prURLOK, branch), func(f *Facts) { f.Silent = true }, false, SilentPR},
 		{"unproven", pr(repo, prURLOK, branch), func(f *Facts) { f.Unproven = true }, true, UnprovenPR},
 	} {

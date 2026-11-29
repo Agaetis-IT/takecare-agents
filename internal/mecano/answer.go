@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -133,7 +134,8 @@ const (
 	// the inventory does not hold (spec 12 §9).
 	UnknownFact = "a finding named a version the inventory did not read: it was dropped"
 	// ForeignPR: a pull request on a repository the maintenance may not
-	// target, or on another branch than its own.
+	// target, on another branch than its own, or whose URL is not that
+	// repository's pull request on its forge.
 	ForeignPR = "a pull request outside the maintenance's repositories or branch: it was dropped"
 	// SilentPR: a silent maintenance opened a pull request (spec 12 §6.5).
 	SilentPR = "a silent maintenance opened a pull request: it was dropped, and the pass fails"
@@ -149,9 +151,10 @@ type Facts struct {
 	// Copy is what the team's copy runs, by component key: its version,
 	// whether it is ready, and the evidence read.
 	Copy map[string]CopyFact
-	// Repositories may carry the maintenance's pull requests; Branch is
-	// the one branch they use.
-	Repositories []string
+	// Repositories may carry the maintenance's pull requests, each with
+	// its forge, which the pull request's URL must be on; Branch is the one
+	// branch they use.
+	Repositories []v1alpha1.ProposeRepository
 	Branch       string
 	// Silent drops every pull request (the bench); Unproven keeps the
 	// valid ones with a blind spot each (spec 12 §6.4).
@@ -239,11 +242,12 @@ func (out *Recorded) spot(ref, reason string) {
 // a blind spot (spec 12 §6.5, §9).
 func (out *Recorded) pullRequest(pr AnswerPR, f Facts) {
 	ref := cut(pr.Repository, maxRef)
+	i := slices.IndexFunc(f.Repositories, func(r v1alpha1.ProposeRepository) bool { return r.Repository == pr.Repository })
 	switch {
 	case f.Silent:
 		out.spot(ref, SilentPR)
 		return
-	case !slices.Contains(f.Repositories, pr.Repository) || pr.Branch != f.Branch || !validURL(pr.URL):
+	case i < 0 || pr.Branch != f.Branch || !onForge(pr.URL, f.Repositories[i]):
 		out.spot(ref, ForeignPR)
 		return
 	case slices.ContainsFunc(out.Plan.PullRequests, func(p v1alpha1.PullRequestRef) bool { return p.Repository == pr.Repository }):
@@ -259,7 +263,42 @@ func (out *Recorded) pullRequest(pr AnswerPR, f Facts) {
 // information.
 var prURL = regexp.MustCompile(`^https://[^\s/?#@]+([/?#][^\s]*)?$`)
 
-func validURL(u string) bool { return len(u) <= maxURL && prURL.MatchString(u) }
+// prNumber is the end of a pull request's path: its number, alone.
+var prNumber = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+
+// onForge says whether u is the web page of a pull request of r on r's
+// forge (spec 12 §9): the host of the forge's API (github.com for
+// api.github.com; the same host for GitHub Enterprise Server and GitLab),
+// then <repository>/pull/<n> on GitHub or <repository>/-/merge_requests/<n>
+// on GitLab, under the instance's path when its API is not at the root. No
+// query, no fragment, no escaped character: one URL per pull request, the
+// one the forge returns.
+func onForge(u string, r v1alpha1.ProposeRepository) bool {
+	if len(u) > maxURL || !prURL.MatchString(u) {
+		return false
+	}
+	pu, err := url.Parse(u)
+	api, aerr := url.Parse(r.APIURL)
+	if err != nil || aerr != nil || pu.User != nil || pu.RawQuery != "" || pu.ForceQuery || pu.Fragment != "" || pu.RawPath != "" {
+		return false
+	}
+	host, root, kind := strings.ToLower(api.Host), strings.TrimSuffix(api.Path, "/"), ""
+	switch r.Forge {
+	case "github":
+		kind = "/pull/"
+		if host == "api.github.com" {
+			host, root = "github.com", ""
+		} else {
+			root = strings.TrimSuffix(root, "/api/v3")
+		}
+	case "gitlab":
+		kind, root = "/-/merge_requests/", strings.TrimSuffix(root, "/api/v4")
+	default:
+		return false
+	}
+	n, ok := strings.CutPrefix(pu.Path, root+"/"+r.Repository+kind)
+	return ok && strings.ToLower(pu.Host) == host && prNumber.MatchString(n)
+}
 
 // plan records the plan's steps, each with the kept findings it answers,
 // and whether the copy shows it working.
