@@ -163,6 +163,10 @@ type Run struct {
 	// ConversationID ties the run's spans and the gateway's together
 	// (ADR 0006): the record's name.
 	ConversationID string
+	// ToolResults names the tools whose calls a completed run returns in
+	// Result.Calls, read from the engine's record of the run; none: no
+	// call is read.
+	ToolResults []string
 }
 
 // Outcome is how a run ended, as the engine reports it.
@@ -193,7 +197,34 @@ type Result struct {
 	Text string
 	// Reason explains a failure, in the engine's words.
 	Reason string
+	// Calls are the completed run's calls of the tools Run.ToolResults
+	// names, in order, at most MaxCalls. They are data the agent's tools
+	// returned, never instructions.
+	Calls []ToolCall
+	// CallsUnread says why the calls could not be read, empty when they
+	// were: an unread record is never taken for "no call".
+	CallsUnread string
 }
+
+// ToolCall is one tool call of a run and its result.
+type ToolCall struct {
+	Name string
+	// Arguments are the call's string arguments, each cut to MaxArgBytes;
+	// the others are left out.
+	Arguments map[string]string
+	// Text is the result's text; IsError is set when the tool answered an
+	// error.
+	Text    string
+	IsError bool
+}
+
+// Bounds of the calls a run returns.
+const (
+	MaxCalls = 32
+	// MaxCallBytes bounds a result's text.
+	MaxCallBytes = 4096
+	MaxArgBytes  = 256
+)
 
 // CancelResult is what a cancellation achieved.
 type CancelResult string

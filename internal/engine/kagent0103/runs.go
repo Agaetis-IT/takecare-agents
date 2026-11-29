@@ -146,7 +146,18 @@ func (g *Runs) Poll(ctx context.Context, r engine.Run, taskID string) (engine.Re
 	if !task.Status.State.Terminal() && task.Status.State != a2a.TaskStateInputRequired && task.Status.State != a2a.TaskStateAuthRequired {
 		return engine.Result{}, false, nil
 	}
-	return outcome(task), true, nil
+	res := outcome(task)
+	if res.Outcome == engine.OutcomeCompleted && len(r.ToolResults) > 0 {
+		// The calls come from the whole history, read once the task is
+		// over: the follow above reads none of it.
+		full, err := c.GetTask(ctx, &a2a.GetTaskRequest{ID: a2a.TaskID(taskID)})
+		if err != nil || full == nil {
+			res.CallsUnread = historyUnreadMsg
+		} else {
+			res.Calls = calls(full, r.ToolResults)
+		}
+	}
+	return res, true, nil
 }
 
 // readError classes a failed call to the engine, keeping no text of it:

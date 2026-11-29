@@ -121,6 +121,11 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 		return failed(failNotFinished), err
 	}
 	run := engine.Run{Namespace: w.EngineNamespace, Agent: mecanoagent.AgentName(m), GatewayURL: p.Status.GatewayURL, Message: msg, ConversationID: mt.Name}
+	if len(prop.offered) > 0 {
+		// The propose server's refusals are read from the run's calls,
+		// never from the agent's answer (spec 12 §6.3.3).
+		run.ToolResults = []string{mecanoagent.ProposeTool}
+	}
 	var meter *usage.Meter
 	unknown := "the operator restarted during the maintenance: its start was not measured"
 	if e := mt.Status.Engine; e == nil || e.TaskID == "" {
@@ -148,6 +153,9 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 	default:
 		out.Phase = v1alpha1.RunCompleted
 		out.Counts = &v1alpha1.MaintenanceCounts{}
+		if len(run.ToolResults) > 0 {
+			spots = append(spots, mecanoagent.Refusals(ran.Calls, prop.listed, ran.CallsUnread)...)
+		}
 		a, perr := mecanoagent.Parse(ran.Text)
 		if perr != nil {
 			out.Reason = mecanoagent.ErrUnreadable.Error() // the phrase only: never an excerpt

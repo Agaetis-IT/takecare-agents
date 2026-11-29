@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/agaetis-it/takecare-agents/internal/engine"
@@ -119,6 +120,16 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch f.ending {
 		case endingCompleted:
 			reply(task("TASK_STATE_COMPLETED", []string{"Root cause: the proxy's idle timeout is shorter than the pool's."}, ""))
+		case "completed-calls":
+			var p struct {
+				HistoryLength *int `json:"historyLength"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			t := task("TASK_STATE_COMPLETED", []string{"{}"}, "")
+			if p.HistoryLength == nil {
+				t["history"] = callHistory()
+			}
+			reply(t)
 		case "completed-empty":
 			reply(task("TASK_STATE_COMPLETED", nil, ""))
 		case "failed-after-answer":
@@ -391,5 +402,68 @@ func TestReadErrorStatus(t *testing.T) {
 		if got := readError(tc.err, tc.status).Label(); got != tc.want {
 			t.Errorf("%q at %d: %s, want %s", tc.err, tc.status, got, tc.want)
 		}
+	}
+}
+
+// callHistory is a task history as kagent-adk 0.10.6 writes it: the user's
+// message, then for each tool call a data part kagent_type function_call
+// and one function_response holding the MCP result (google-adk 1.38.0's
+// McpTool), interleaved with another tool's, and ADK's own {error}.
+func callHistory() []any {
+	data := func(kind string, v map[string]any) map[string]any {
+		return map[string]any{"data": v, "metadata": map[string]any{"kagent_type": kind, "adk_author": "takecare_mecano"}}
+	}
+	msg := func(id string, parts ...any) map[string]any {
+		return map[string]any{"messageId": id, "role": "ROLE_AGENT", "parts": parts}
+	}
+	text := func(s string, isErr bool) map[string]any {
+		return map[string]any{"content": []any{map[string]any{"type": "text", "text": s}}, "isError": isErr}
+	}
+	return []any{
+		map[string]any{"messageId": "u-1", "role": "ROLE_USER", "parts": []any{map[string]any{"text": "Maintenance."}}},
+		msg("m-1",
+			data("function_call", map[string]any{"id": "c1", "name": "propose_change", "args": map[string]any{"repository": "acme/shop", "branch": "takecare/mecano/m-1", "files": []any{}}}),
+			data("function_call", map[string]any{"id": "c2", "name": "propose_change", "args": map[string]any{"repository": "acme/sandbox"}}),
+			data("function_call", map[string]any{"id": "r1", "name": "resources_list", "args": map[string]any{"kind": "Deployment"}})),
+		msg("m-2",
+			data("function_response", map[string]any{"id": "r1", "name": "resources_list", "response": text("[]", false)}),
+			data("function_response", map[string]any{"id": "c2", "name": "propose_change", "response": text("DefaultBranchUnprotected: the default branch main of acme/sandbox is not protected", true)}),
+			data("function_response", map[string]any{"id": "c1", "name": "propose_change", "response": text(`{"repository":"acme/shop","url":"https://github.com/acme/shop/pull/1","branch":"takecare/mecano/m-1"}`, false)})),
+		msg("m-3",
+			data("function_call", map[string]any{"name": "propose_change", "args": map[string]any{"repository": strings.Repeat("x", 300)}}),
+			data("function_response", map[string]any{"name": "propose_change", "response": map[string]any{"error": "MCP tool execution failed: timeout"}})),
+		msg("m-4", map[string]any{"text": "Done."}),
+	}
+}
+
+// A completed run returns the calls of the tools it names, read once from
+// the task's whole history, each paired with its response by id, the
+// others left out; a run naming none reads no history.
+func TestPollReturnsTheNamedCalls(t *testing.T) {
+	f := &fakeA2A{ending: "completed-calls"}
+	srv, g := startFake(t, f)
+	r := run(srv.URL)
+	r.ToolResults = []string{"propose_change"}
+	res, err := pollUntilDone(t, g, r)
+	if err != nil || res.Outcome != engine.OutcomeCompleted || res.CallsUnread != "" {
+		t.Fatalf("result %+v, error %v", res, err)
+	}
+	want := []engine.ToolCall{
+		{Name: "propose_change", Arguments: map[string]string{"repository": "acme/shop", "branch": "takecare/mecano/m-1"},
+			Text: `{"repository":"acme/shop","url":"https://github.com/acme/shop/pull/1","branch":"takecare/mecano/m-1"}`},
+		{Name: "propose_change", Arguments: map[string]string{"repository": "acme/sandbox"},
+			Text: "DefaultBranchUnprotected: the default branch main of acme/sandbox is not protected", IsError: true},
+		{Name: "propose_change", Arguments: map[string]string{"repository": strings.Repeat("x", engine.MaxArgBytes)},
+			Text: "MCP tool execution failed: timeout", IsError: true},
+	}
+	if diff := cmp.Diff(want, res.Calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+
+	f = &fakeA2A{ending: "completed-calls"}
+	srv, g = startFake(t, f)
+	res, err = pollUntilDone(t, g, run(srv.URL))
+	if err != nil || len(res.Calls) != 0 || f.reads.Load() != 2 {
+		t.Errorf("without ToolResults: %d calls, %d reads, error %v; want none and the follow's 2 reads", len(res.Calls), f.reads.Load(), err)
 	}
 }
