@@ -15,8 +15,9 @@ import (
 // one of three fixed English tokens, then the reason. Markdown emphasis
 // and code spans around the label or the token are tolerated (the message
 // quotes the line in backticks, so the Doc may echo them), a translated
-// token is not.
-var confidenceLine = regexp.MustCompile("(?i)^confidence[*_`]*\\s*:[*_`\\s]*(high|medium|low)\\b")
+// token is not. The token ends the line, or is followed by a period or
+// by whitespace and a dash, so "high-ish" or "high, but" state nothing.
+var confidenceLine = regexp.MustCompile("(?i)^confidence[*_`]*\\s*:[*_`\\s]*(high|medium|low)[*_`]*(?:$|\\.|\\s+[-–—])")
 
 // StatedConfidence reads the confidence the Doc stated on the last
 // non-empty line of its answer; Unstated when that line states none.
