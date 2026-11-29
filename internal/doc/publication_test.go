@@ -170,7 +170,7 @@ func TestPublicationNickname(t *testing.T) {
 	if got, want := header[keyText], "<!here> & co · Doc · a on b"; got != want {
 		t.Errorf("header %q, want %q", got, want)
 	}
-	if first, want := strings.SplitN(p.Text(), "\n", 2)[0], "&lt;!here&gt; &amp; co · Doc · a on b"; first != want {
+	if first, want := firstLine(p.Text()), "&lt;!here&gt; &amp; co · Doc · a on b"; first != want {
 		t.Errorf("text's first line %q, want %q", first, want)
 	}
 }
@@ -186,7 +186,7 @@ func TestPublicationHeader(t *testing.T) {
 	if n := utf8.RuneCountInString(header); n > 150 || !strings.HasSuffix(header, "…") {
 		t.Errorf("header of %d characters, want at most 150 and cut: %q", n, header)
 	}
-	first := strings.SplitN(long.Text(), "\n", 2)[0]
+	first := firstLine(long.Text())
 	if first != report.Escape(header) {
 		t.Errorf("text's first line %q, want the header escaped", first)
 	}
@@ -195,7 +195,7 @@ func TestPublicationHeader(t *testing.T) {
 	}
 
 	labels := Publication{Alert: "Disk<!channel>", Service: "pay<@U123>", Diagnosis: "ok"}
-	if got, want := strings.SplitN(labels.Text(), "\n", 2)[0], "Doc · Disk&lt;!channel&gt; on pay&lt;@U123&gt;"; got != want {
+	if got, want := firstLine(labels.Text()), "Doc · Disk&lt;!channel&gt; on pay&lt;@U123&gt;"; got != want {
 		t.Errorf("text's first line %q, want %q", got, want)
 	}
 	if got, want := headerText(t, labels.Blocks()), "Doc · Disk<!channel> on pay<@U123>"; got != want {
@@ -216,4 +216,10 @@ func headerText(t *testing.T, blocks []any) string {
 		t.Fatalf("first block %v has no header text", blocks[0])
 	}
 	return h
+}
+
+// firstLine is a text's first line, its header.
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
 }

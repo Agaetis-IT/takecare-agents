@@ -165,10 +165,10 @@ func TestPublicationApprenticeHidesThePostMortem(t *testing.T) {
 // notification text, which Slack reads as mrkdwn.
 func TestPublicationNickname(t *testing.T) {
 	const here = "<!here>"
-	p := Publication{Kine: "payments", Nickname: here, Target: "billing"}
+	p := Publication{Kine: kineName, Nickname: here, Target: target}
 	for _, tc := range []struct{ got, want string }{
 		{p.header(), here + " · Kiné · review of billing"},
-		{strings.SplitN(p.Message().Text, "\n", 2)[0], "&lt;!here&gt; · Kiné · review of billing"},
+		{firstLine(p.Message().Text), "&lt;!here&gt; · Kiné · review of billing"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("got %q, want %q", tc.got, tc.want)
@@ -185,12 +185,12 @@ func TestPublicationNickname(t *testing.T) {
 // as much as the nickname, after the cut, so that the cut never lands
 // inside an entity. A nickname of spaces only counts as none.
 func TestPublicationHeaderEscape(t *testing.T) {
-	long := Publication{Kine: "payments", Nickname: strings.Repeat("&", 32), Alert: "KubePodCrashLooping" + strings.Repeat("a", 120), Target: "billing"}
+	long := Publication{Kine: kineName, Nickname: strings.Repeat("&", 32), Alert: "KubePodCrashLooping" + strings.Repeat("a", 120), Target: target}
 	h := long.header()
 	if n := utf8.RuneCountInString(h); n > headerLimit || !strings.HasSuffix(h, "…") {
 		t.Errorf("header of %d characters, want at most %d and cut: %q", n, headerLimit, h)
 	}
-	first := strings.SplitN(long.Message().Text, "\n", 2)[0]
+	first := firstLine(long.Message().Text)
 	if first != report.Escape(h) {
 		t.Errorf("text's first line %q, want the header escaped", first)
 	}
@@ -199,12 +199,21 @@ func TestPublicationHeaderEscape(t *testing.T) {
 	}
 
 	labels := Publication{Kine: Kind, Alert: "Disk<!channel>", Target: "pay<@U123>"}
-	if got, want := strings.SplitN(labels.Message().Text, "\n", 2)[0], "Kiné · Disk&lt;!channel&gt; on pay&lt;@U123&gt;"; got != want {
+	if got, want := firstLine(labels.Message().Text), "Kiné · Disk&lt;!channel&gt; on pay&lt;@U123&gt;"; got != want {
 		t.Errorf("text's first line %q, want %q", got, want)
 	}
 
-	spaces := Publication{Kine: "payments", Nickname: "   ", Target: "billing"}
+	spaces := Publication{Kine: kineName, Nickname: "   ", Target: target}
 	if got, want := spaces.header(), "Kiné payments · review of billing"; got != want {
 		t.Errorf("spaces only: header %q, want %q", got, want)
 	}
 }
+
+// firstLine is a text's first line, its header.
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+// Names of the hand-built publications.
+const kineName, target = "payments", "billing"

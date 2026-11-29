@@ -156,10 +156,10 @@ func TestPublicationCannotInject(t *testing.T) {
 // notification text, which Slack reads as mrkdwn.
 func TestPublicationNickname(t *testing.T) {
 	const here = "<!here>"
-	p := Publication{Mecano: "payments", Nickname: here, Scheduled: true}
+	p := Publication{Mecano: mecanoName, Nickname: here, Scheduled: true}
 	for _, tc := range []struct{ got, want string }{
 		{p.header(), here + " · Mécano · scheduled maintenance"},
-		{strings.SplitN(p.Message().Text, "\n", 2)[0], "&lt;!here&gt; · Mécano · scheduled maintenance"},
+		{firstLine(p.Message().Text), "&lt;!here&gt; · Mécano · scheduled maintenance"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("got %q, want %q", tc.got, tc.want)
@@ -176,12 +176,12 @@ func TestPublicationNickname(t *testing.T) {
 // cut never lands inside an entity. A nickname of spaces only counts as
 // none.
 func TestPublicationHeaderEscape(t *testing.T) {
-	long := Publication{Mecano: "payments", Nickname: strings.Repeat("&", 32), Scheduled: true}
+	long := Publication{Mecano: mecanoName, Nickname: strings.Repeat("&", 32), Scheduled: true}
 	h := long.header()
 	if n := utf8.RuneCountInString(h); n > headerLimit {
 		t.Errorf("header of %d characters, want at most %d: %q", n, headerLimit, h)
 	}
-	first := strings.SplitN(long.Message().Text, "\n", 2)[0]
+	first := firstLine(long.Message().Text)
 	if first != report.Escape(h) {
 		t.Errorf("text's first line %q, want the header escaped", first)
 	}
@@ -189,8 +189,17 @@ func TestPublicationHeaderEscape(t *testing.T) {
 		t.Errorf("text's first line has a cut entity or markup: %q", first)
 	}
 
-	spaces := Publication{Mecano: "payments", Nickname: "   ", Scheduled: true}
+	spaces := Publication{Mecano: mecanoName, Nickname: "   ", Scheduled: true}
 	if got, want := spaces.header(), "Mécano payments · scheduled maintenance"; got != want {
 		t.Errorf("spaces only: header %q, want %q", got, want)
 	}
 }
+
+// firstLine is a text's first line, its header.
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+// Names of the hand-built publications.
+const mecanoName = "payments"
