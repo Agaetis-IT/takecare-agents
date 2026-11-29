@@ -23,6 +23,8 @@ MCP_FRONT_IMG ?= $(IMAGE_REGISTRY)/takecare-agents-mcp-front:$(VERSION)
 MCP_HISTORY_IMG ?= $(IMAGE_REGISTRY)/takecare-agents-mcp-history:$(VERSION)
 # The code server (spec 12).
 MCP_CODE_IMG ?= $(IMAGE_REGISTRY)/takecare-agents-mcp-code:$(VERSION)
+# The releases server, the Mécano's version watch (spec 12 §7.1).
+MCP_RELEASES_IMG ?= $(IMAGE_REGISTRY)/takecare-agents-mcp-releases:$(VERSION)
 # docker-buildx pushes only when PUSH=true (the release workflow, from PR 6).
 PUSH ?= false
 
@@ -98,6 +100,9 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/power-window-test.sh
 	hack/demo-images-test.sh
 	hack/ci-changes-test.sh
+	hack/bench-score-run-test.sh
+	hack/bench-scenarios-test.sh
+	hack/changelog-assemble-test.sh
 	@# setup-envtest installs its binaries read-only: writable, a worktree's bin/ can be removed.
 	"$(SETUP_ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(abspath $(LOCALBIN))" >/dev/null && chmod -R u+w "$(LOCALBIN)/k8s"
 	@# The path is captured on its own, so that a failed setup-envtest stops
@@ -221,6 +226,15 @@ demo-images-test: ## Check that make demo-up stops when building or importing it
 ci-changes-test: ## Check which pull requests skip CI's heavy jobs (hack/ci-changes.sh).
 	hack/ci-changes-test.sh
 
+.PHONY: bench-score-run-test
+bench-score-run-test: ## Check the line the accuracy bench writes for each run (hack/bench-score-run.sh), stdin closed as when unattended.
+	hack/bench-score-run-test.sh
+	hack/bench-scenarios-test.sh
+
+.PHONY: changelog-assemble-test
+changelog-assemble-test: ## Check hack/changelog-assemble.sh and hack/changelog-check.sh against their fixture.
+	hack/changelog-assemble-test.sh
+
 .PHONY: release-notes-test
 release-notes-test: ## Check hack/release-notes.sh against its fixture.
 	hack/release-notes-test.sh
@@ -241,7 +255,7 @@ site-deploy-test: ## Check which runs publish the site (hack/site-deploy.sh): a 
 ##@ Lint
 
 .PHONY: lint
-lint: lint-go lint-sh lint-md lint-spdx scenarios-check ## Run every linter.
+lint: lint-go lint-sh lint-md lint-spdx scenarios-check changelog-check ## Run every linter.
 
 .PHONY: lint-go
 lint-go: golangci-lint ## Run golangci-lint.
@@ -263,6 +277,10 @@ lint-spdx: ## Check the SPDX header of our source files.
 .PHONY: scenarios-check
 scenarios-check: ## Check the scenario files of test/scenarios: schema, Map keys, corpus records, regular expressions (spec 14).
 	go run ./test/scenarios/player check test/scenarios
+
+.PHONY: changelog-check
+changelog-check: ## Check the changelog fragments, and that a change of api/, internal/, cmd/, charts/, config/ or demo/ adds one (changes/unreleased/README.md).
+	hack/changelog-check.sh
 
 .PHONY: dco
 dco: ## Check the DCO sign-off of every commit of DCO_BASE..DCO_HEAD (default origin/main..HEAD; merges excepted).
@@ -321,7 +339,7 @@ LOCAL_LABELS ?=
 DOCKER_BUILD = $(if $(ACTIONS_RUNTIME_TOKEN),docker buildx build --load $(call BUILDX_CACHE,$(1)),docker build)
 
 .PHONY: docker-build
-docker-build: ## Build every image (operator, report server, demo app, corpus server, Map server, front, history server, code server) for the local platform.
+docker-build: ## Build every image (operator, report server, demo app, corpus server, Map server, front, history server, code server, releases server) for the local platform.
 	$(call DOCKER_BUILD,operator) $(DOCKER_BUILD_ARGS) $(LOCAL_LABELS) --build-arg COMPONENT=operator -t $(OPERATOR_IMG) .
 	$(call DOCKER_BUILD,mcp-report-slack) $(DOCKER_BUILD_ARGS) $(LOCAL_LABELS) --build-arg COMPONENT=mcp-report-slack -t $(REPORT_SLACK_IMG) .
 	$(call DOCKER_BUILD,demo-app) $(DOCKER_BUILD_ARGS) $(LOCAL_LABELS) --build-arg COMPONENT=demo-app -t $(DEMO_APP_IMG) .
@@ -330,6 +348,7 @@ docker-build: ## Build every image (operator, report server, demo app, corpus se
 	$(call DOCKER_BUILD,mcp-front) $(DOCKER_BUILD_ARGS) $(LOCAL_LABELS) --build-arg COMPONENT=mcp-front -t $(MCP_FRONT_IMG) .
 	$(call DOCKER_BUILD,mcp-history) $(DOCKER_BUILD_ARGS) $(LOCAL_LABELS) --build-arg COMPONENT=mcp-history -t $(MCP_HISTORY_IMG) .
 	$(call DOCKER_BUILD,mcp-code) $(DOCKER_BUILD_ARGS) $(LOCAL_LABELS) --build-arg COMPONENT=mcp-code -t $(MCP_CODE_IMG) .
+	$(call DOCKER_BUILD,mcp-releases) $(DOCKER_BUILD_ARGS) $(LOCAL_LABELS) --build-arg COMPONENT=mcp-releases -t $(MCP_RELEASES_IMG) .
 
 .PHONY: clean-local
 clean-local: ## List the images the demo, the e2e and the smoke built here; CLEAN_LOCAL=remove removes them (never the current tree's).
@@ -363,6 +382,8 @@ docker-buildx: ## Build every image for IMAGE_PLATFORMS (amd64 and arm64; pushed
 		$(if $(filter true,$(PUSH)),--push,) .
 	docker buildx build --platform $(IMAGE_PLATFORMS) $(DOCKER_BUILD_ARGS) --build-arg COMPONENT=mcp-code $(call BUILDX_CACHE,mcp-code) -t $(MCP_CODE_IMG) \
 		$(if $(filter true,$(PUSH)),--push,) .
+	docker buildx build --platform $(IMAGE_PLATFORMS) $(DOCKER_BUILD_ARGS) --build-arg COMPONENT=mcp-releases $(call BUILDX_CACHE,mcp-releases) -t $(MCP_RELEASES_IMG) \
+		$(if $(filter true,$(PUSH)),--push,) .
 
 
 ##@ End-to-end (spec 04; never changes your kube context)
@@ -381,16 +402,20 @@ fakellm-record: ## Replace the fake model's fixtures with a real model's convers
 
 ##@ Demo (spec 03; never changes your kube context)
 
-.PHONY: demo-up demo-incident demo-verdict demo-bench demo-bench-intendant demo-bench-kine demo-screens demo-screens-stop demo-reset demo-down
+.PHONY: demo-up demo-scenario demo-incident demo-verdict demo-bench demo-bench-scenarios demo-bench-intendant demo-bench-kine demo-screens demo-screens-stop demo-reset demo-down
 demo-up: ## Create the k3d demo and install everything (TAKECARE_MODEL_API_KEY; DEMO_IMAGES=build until the first release).
 	hack/demo.sh up
-demo-incident: ## Start the proxy-timeout incident and print the expected alert window.
+demo-scenario: ## Play another scenario from a healthy scenery: SCENARIO=proxy-timeout|bad-config-rollout|missing-secret-key.
+	hack/demo.sh scenario $(SCENARIO)
+demo-incident: ## Start the incident of the demo's scenario and print the expected alert window.
 	hack/demo.sh incident
 demo-verdict: ## Wait for the Doc's diagnosis of the incident and its usage (read one scrape wait after the end), print them with the scenario's verdict lines, then the Kiné's review.
 	hack/demo.sh verdict
 N ?= 5
 demo-bench: ## Accuracy bench: N silent investigations of the ongoing incident, scored against test/scenarios/<scenario>.yaml (the Doc's cooldown is 1 s meanwhile; BENCH_MIN=k fails under k; BENCH_BASELINE=report compares).
 	hack/bench.sh $(N)
+demo-bench-scenarios: ## Multi-scenario bench: N passes of each of SCENARIOS, a report each and a run summary (BENCH_BARS="id=k/5 ..." judged per scenario, never pooled; BENCH_MAX_COST=usd caps the run).
+	hack/bench-scenarios.sh $(N)
 demo-bench-intendant: ## Intendant bench: N surveys of the demo against the bench's Map, scored against test/bench/intendant/expected.yaml (BENCH_MIN=k fails under k).
 	hack/bench-intendant.sh $(N)
 demo-bench-kine: ## Kiné bench: N silent reviews at Practitioner of a fixed investigation, scored against test/bench/kine/expected.yaml (BENCH_MIN=k fails under k; BENCH_CHAIN=1 reviews live Doc runs, not counted; BENCH_MAX_COST=usd stops before the cap).
