@@ -1,0 +1,43 @@
+[
+  {
+    "text": {
+      "text": "Mécano · scheduled maintenance",
+      "type": "plain_text"
+    },
+    "type": "header"
+  },
+  {
+    "text": {
+      "text": "Findings: 1 now, 3 in all\n• Now · RemovedAPI/batch/v1beta1/CronJob · batch/v1beta1 CronJob nightly-export is removed in 1.25: move it to batch/v1. (new)\n• Soon · Certificate/demo-apps/billing-tls · Expires in 9 days; renewal not seen.\n• Later · Drift/ghcr.io/agaetis-it/takecare-agents-demo-app · Runs 0.2.0, Git declares 0.3.0.",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "text": {
+      "text": "Plan, not tested on a copy:\n1. Move nightly-export to batch/v1 in Git. (reversible)\n2. Upgrade the demo app to 0.3.0. (disruptive)",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "text": {
+      "text": "Draft pull requests:\n• \u003chttps://github.com/team/deploy/pull/7|team/deploy\u003e",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "elements": [
+      {
+        "text": "maintenance maintenance-0a1b2c3d4e · 6 model calls · 50,114 tokens · 0.0318 USD · trace 4bf92f3577b34da6a3ce929d0e0e4736",
+        "type": "mrkdwn",
+        "verbatim": true
+      }
+    ],
+    "type": "context"
+  }
+]

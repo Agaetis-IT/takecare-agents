@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -366,11 +368,27 @@ func TestRunnerPropose(t *testing.T) {
 				objs = append(objs, tc.policy.DeepCopyObject().(client.Object))
 			}
 			f := newRunnerFixture(t, modeDone, tc.verdict, objs...)
+			metrics, err := NewMaintenanceMetrics(prometheus.NewRegistry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.w.Metrics = metrics
 			f.start(t, mt)
 			st := f.wait(t, mtName, "ended", isEnded).Status
 			if st.Phase != v1alpha1.RunCompleted || st.Plan == nil {
 				t.Fatalf("status %+v plan %+v", st.RunStatus, st.Plan)
 			}
+			// The answer's one pull request is counted once (spec 12 §15):
+			// opened when the plan kept it, dropped otherwise.
+			want := map[string]float64{proposalOpened: 0, proposalDropped: 1}
+			if tc.kept {
+				want = map[string]float64{proposalOpened: 1, proposalDropped: 0}
+			}
+			eventually(t, "the proposals counted", func() (bool, string) {
+				opened := testutil.ToFloat64(metrics.Proposals.WithLabelValues(mecanoName, proposalOpened))
+				dropped := testutil.ToFloat64(metrics.Proposals.WithLabelValues(mecanoName, proposalDropped))
+				return opened == want[proposalOpened] && dropped == want[proposalDropped], fmt.Sprintf("opened %v, dropped %v", opened, dropped)
+			})
 			_, _, msgs := f.runs.seen()
 			if offered := strings.Contains(msgs[0], "- "+repoDeploy); offered != tc.offered {
 				t.Errorf("message names the repository: %v, want %v", offered, tc.offered)

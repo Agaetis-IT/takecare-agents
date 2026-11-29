@@ -1,0 +1,35 @@
+[
+  {
+    "text": {
+      "text": "Mécano · scheduled maintenance",
+      "type": "plain_text"
+    },
+    "type": "header"
+  },
+  {
+    "text": {
+      "text": "No finding.",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "text": {
+      "text": "No plan, not tested on a copy.",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "elements": [
+      {
+        "text": "maintenance maintenance-0a1b2c3d4e · 6 model calls · 50,114 tokens · 0.0318 USD · trace 4bf92f3577b34da6a3ce929d0e0e4736",
+        "type": "mrkdwn",
+        "verbatim": true
+      }
+    ],
+    "type": "context"
+  }
+]

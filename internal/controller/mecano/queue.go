@@ -62,6 +62,8 @@ type MaintenanceQueuer struct {
 	// ScrapeWait is the runner's; the backstop's bound counts it.
 	ScrapeWait time.Duration
 	Now        func() time.Time
+	// Metrics counts the maintenances the backstop ends; nil counts none.
+	Metrics *MaintenanceMetrics
 
 	mu sync.Mutex
 	// full holds the Mécanos told that the queue is full: said once, until
@@ -152,6 +154,7 @@ func (q *MaintenanceQueuer) backstop(ctx context.Context, mt *v1alpha1.TakeCareM
 	if err != nil || !ended {
 		return ctrl.Result{}, err
 	}
+	q.Metrics.End(mt, resultAbandoned)
 	if q.Recorder != nil {
 		q.Recorder.Eventf(mt, nil, corev1.EventTypeWarning, v1alpha1.ReasonAbandoned, "Run", "%s", reason)
 	}
