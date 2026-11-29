@@ -116,7 +116,7 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 	var meter *usage.Meter
 	unknown := "the operator restarted during the maintenance: its start was not measured"
 	if e := mt.Status.Engine; e == nil || e.TaskID == "" {
-		meter, unknown = w.meter(ctx, m, p)
+		meter, unknown = w.meter(ctx, mt, m, p)
 	}
 	ran, err := w.execute(ctx, mt, run, timeout)
 	if ctx.Err() != nil {
@@ -377,8 +377,10 @@ func (w *Runner) canary(ctx context.Context, m *v1alpha1.TakeCareMecano, name, u
 }
 
 // meter measures a maintenance on the Mécano's own model route: one
-// maintenance runs at a time per Mécano.
-func (w *Runner) meter(ctx context.Context, m *v1alpha1.TakeCareMecano, p *v1alpha1.TakeCarePlatform) (*usage.Meter, string) {
+// maintenance runs at a time per Mécano. The usage is approximate when the
+// Mécano's last maintenance did not finish: the engine may still run it on
+// the same route.
+func (w *Runner) meter(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v1alpha1.TakeCareMecano, p *v1alpha1.TakeCarePlatform) (*usage.Meter, string) {
 	if w.Usage == nil {
 		return nil, "the operator measures no usage"
 	}
@@ -396,7 +398,26 @@ func (w *Runner) meter(ctx context.Context, m *v1alpha1.TakeCareMecano, p *v1alp
 			pricing = spec.Pricing
 		}
 	}
-	return usage.StartMeter(ctx, usage.ForRoute(src, routes.ModelRoute(RoleOf(m), name)), pricing, false)
+	return usage.StartMeter(ctx, usage.ForRoute(src, routes.ModelRoute(RoleOf(m), name)), pricing, w.previousUnfinished(ctx, mt))
+}
+
+// previousUnfinished says whether the Mécano's last ended maintenance did
+// not finish (it timed out, or the operator abandoned it): the engine may
+// still run it on the same route, so the usage is not claimed exact.
+func (w *Runner) previousUnfinished(ctx context.Context, mt *v1alpha1.TakeCareMaintenance) bool {
+	var list v1alpha1.TakeCareMaintenanceList
+	if err := w.Client.List(ctx, &list, client.InNamespace(mt.Namespace)); err != nil {
+		return true // unknown: not claimed exact
+	}
+	var last *v1alpha1.TakeCareMaintenance
+	for i := range list.Items {
+		o := &list.Items[i]
+		if o.Name != mt.Name && o.Spec.MecanoRef.Name == mt.Spec.MecanoRef.Name && o.Status.CompletedAt != nil &&
+			(last == nil || o.Status.CompletedAt.After(last.Status.CompletedAt.Time)) {
+			last = o
+		}
+	}
+	return last != nil && (strings.HasPrefix(last.Status.Reason, failNotFinished) || strings.HasPrefix(last.Status.Reason, v1alpha1.ReasonAbandoned))
 }
 
 // connector reads one connector of the Mécano's namespace, nil when there

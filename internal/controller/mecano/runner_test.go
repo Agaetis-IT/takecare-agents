@@ -479,3 +479,38 @@ func TestRunnerResumes(t *testing.T) {
 		t.Errorf("status %+v, starts %d, polled %v", st.RunStatus, starts, polled)
 	}
 }
+
+// The usage of a maintenance is approximate when its Mécano's last ended
+// maintenance did not finish, timed out or abandoned: the engine may still
+// run it on the same route. Another Mécano's maintenances do not count.
+func TestPreviousUnfinished(t *testing.T) {
+	ended := func(name, mecano, reason string, at time.Duration) *v1alpha1.TakeCareMaintenance {
+		return unitMaintenance(name, v1alpha1.RunFailed, func(mt *v1alpha1.TakeCareMaintenance) {
+			mt.Spec.MecanoRef.Name = mecano
+			done := metav1.NewTime(unitStart.Add(at))
+			mt.Status.CompletedAt, mt.Status.Reason = &done, reason
+		})
+	}
+	abandoned := v1alpha1.ReasonAbandoned + ": " + v1alpha1.MessageEndNotRecorded
+	for _, tc := range []struct {
+		name  string
+		prior []client.Object
+		want  bool
+	}{
+		{"none", nil, false},
+		{"finished", []client.Object{ended("m-1", mecanoName, "", time.Minute)}, false},
+		{"timed out", []client.Object{ended("m-1", mecanoName, failNotFinished+": deadline", time.Minute)}, true},
+		{"abandoned", []client.Object{ended("m-1", mecanoName, abandoned, time.Minute)}, true},
+		{"a later one finished", []client.Object{ended("m-1", mecanoName, abandoned, time.Minute), ended("m-2", mecanoName, "", 2*time.Minute)}, false},
+		{"another Mécano's", []client.Object{ended("m-1", "other", abandoned, time.Minute)}, false},
+		{"the collector failed", []client.Object{ended("m-1", mecanoName, failCollector, time.Minute)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mt := unitMaintenance(mtName, v1alpha1.RunRunning, nil)
+			w := &Runner{Client: fakeAPI(t, append(tc.prior, mt)...)}
+			if got := w.previousUnfinished(context.Background(), mt); got != tc.want {
+				t.Errorf("previousUnfinished = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
