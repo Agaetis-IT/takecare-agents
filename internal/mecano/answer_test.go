@@ -42,6 +42,16 @@ func facts() Facts {
 	return Facts{Inventory: demoInventory, Repositories: []v1alpha1.ProposeRepository{github(repo)}, Branch: branch, ClusterVersion: v1328, Known: []string{"1.33", "1.33.6"}}
 }
 
+const (
+	sharedTLS = "shared-tls"
+	argoApp   = "billing"
+)
+
+// gitlab is repository on gitlab.com.
+func gitlab(repository string) v1alpha1.ProposeRepository {
+	return v1alpha1.ProposeRepository{Forge: "gitlab", APIURL: "https://gitlab.com/api/v4", Repository: repository}
+}
+
 func github(repository string) v1alpha1.ProposeRepository {
 	return v1alpha1.ProposeRepository{Forge: "github", APIURL: "https://api.github.com", Repository: repository}
 }
@@ -164,22 +174,25 @@ func TestRecordDropsUnknownFacts(t *testing.T) {
 // finding across maintenances; a bare name two namespaces hold is dropped.
 func TestFindingIDPlaced(t *testing.T) {
 	inv := demoInventory
-	inv.Certificates = append(slices.Clone(inv.Certificates), v1alpha1.CertificateState{Namespace: "shop", Name: "shared-tls"},
-		v1alpha1.CertificateState{Namespace: "billing", Name: "shared-tls"})
-	inv.GitOps = []v1alpha1.GitOpsState{{Namespace: "argocd", Name: "billing"}}
+	inv.Certificates = append(slices.Clone(inv.Certificates), v1alpha1.CertificateState{Namespace: "shop", Name: sharedTLS},
+		v1alpha1.CertificateState{Namespace: "billing", Name: sharedTLS})
+	inv.GitOps = []v1alpha1.GitOpsState{{Namespace: "argocd", Name: argoApp}}
 	for _, tc := range []struct {
-		name, kind, component, want string
+		name      string
+		kind      v1alpha1.FindingKind
+		component string
+		want      string
 	}{
-		{"a certificate by name", "Certificate", "billing-tls", "Certificate/demo-apps/billing-tls"},
-		{"a certificate by namespace/name", "Certificate", "demo-apps/billing-tls", "Certificate/demo-apps/billing-tls"},
-		{"a bare name in two namespaces", "Certificate", "shared-tls", ""},
-		{"one of them by namespace/name", "Certificate", "shop/shared-tls", "Certificate/shop/shared-tls"},
-		{"a GitOps object by name", "Drift", "billing", "Drift/argocd/billing"},
-		{"a GitOps object by namespace/name", "Drift", "argocd/billing", "Drift/argocd/billing"},
-		{"a component's drift", "Drift", demoApp, "Drift/" + demoApp},
+		{"a certificate by name", v1alpha1.FindingCertificate, "billing-tls", "Certificate/demo-apps/billing-tls"},
+		{"a certificate by namespace/name", v1alpha1.FindingCertificate, "demo-apps/billing-tls", "Certificate/demo-apps/billing-tls"},
+		{"a bare name in two namespaces", v1alpha1.FindingCertificate, sharedTLS, ""},
+		{"one of them by namespace/name", v1alpha1.FindingCertificate, "shop/" + sharedTLS, "Certificate/shop/shared-tls"},
+		{"a GitOps object by name", v1alpha1.FindingDrift, argoApp, "Drift/argocd/billing"},
+		{"a GitOps object by namespace/name", v1alpha1.FindingDrift, "argocd/billing", "Drift/argocd/billing"},
+		{"a component's drift", v1alpha1.FindingDrift, demoApp, "Drift/" + demoApp},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			id, ok := findingID(AnswerFinding{Kind: v1alpha1.FindingKind(tc.kind), Component: tc.component, Text: "t"}, inv, knownFacts(facts()))
+			id, ok := findingID(AnswerFinding{Kind: tc.kind, Component: tc.component, Text: "t"}, inv, knownFacts(facts()))
 			if ok != (tc.want != "") || id != tc.want {
 				t.Errorf("findingID = %q, %v; want %q", id, ok, tc.want)
 			}
@@ -227,13 +240,14 @@ func TestRecordPullRequests(t *testing.T) {
 			f.Repositories[0].APIURL = "https://git.example/api/v3"
 		}, false, ForeignPR},
 		{"GitLab", pr(repo, "https://gitlab.com/team/deploy/-/merge_requests/7", branch), func(f *Facts) {
-			f.Repositories[0] = v1alpha1.ProposeRepository{Forge: "gitlab", APIURL: "https://gitlab.com/api/v4", Repository: repo}
+			f.Repositories[0] = gitlab(repo)
 		}, true, ""},
 		{"GitLab under a path", pr(repo, "https://git.example/gitlab/team/deploy/-/merge_requests/7", branch), func(f *Facts) {
-			f.Repositories[0] = v1alpha1.ProposeRepository{Forge: "gitlab", APIURL: "https://git.example/gitlab/api/v4", Repository: repo}
+			f.Repositories[0] = gitlab(repo)
+			f.Repositories[0].APIURL = "https://git.example/gitlab/api/v4"
 		}, true, ""},
 		{"GitLab, GitHub's path shape", pr(repo, "https://gitlab.com/team/deploy/pull/7", branch), func(f *Facts) {
-			f.Repositories[0] = v1alpha1.ProposeRepository{Forge: "gitlab", APIURL: "https://gitlab.com/api/v4", Repository: repo}
+			f.Repositories[0] = gitlab(repo)
 		}, false, ForeignPR},
 		{"silent", pr(repo, prURLOK, branch), func(f *Facts) { f.Silent = true }, false, SilentPR},
 		{"unproven", pr(repo, prURLOK, branch), func(f *Facts) { f.Unproven = true }, true, UnprovenPR},
