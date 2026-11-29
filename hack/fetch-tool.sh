@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Downloads a release archive, checks its sha256 against the pin in
-# hack/versions.env and extracts one binary into ./bin.
+# hack/versions.env and extracts one binary into ./bin. An empty
+# PATH_IN_ARCHIVE means the download is the binary itself (cosign).
 # Usage: fetch-tool.sh NAME VERSION URL SHA256 PATH_IN_ARCHIVE DEST
 set -euo pipefail
 
@@ -19,6 +20,10 @@ if [[ "$got" != "$sha" ]]; then
   echo "checksum mismatch for $name $version: got $got, want $sha"
   exit 1
 fi
-tar -xzf "$tmp/archive" -C "$tmp"
 mkdir -p "$(dirname "$dest")"
-install -m 0755 "$tmp/$inner" "$dest"
+if [[ -z "$inner" ]]; then
+  install -m 0755 "$tmp/archive" "$dest"
+else
+  tar -xzf "$tmp/archive" -C "$tmp"
+  install -m 0755 "$tmp/$inner" "$dest"
+fi
