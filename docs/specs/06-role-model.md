@@ -66,11 +66,11 @@ Everything an agent touches is a connector (ADR 0008). The seven types of spec 0
 
 | Type | Classes of tools | First role | Notes |
 |---|---|---|---|
-| `code` | `read` at `Apprentice` (repositories, manifests, IaC), `propose` at `Practitioner` (open a pull request), `act` at `Expert` (merge is **never** an agent's: a human merges) | Mécano, then Kiné | The first writing role writes **a pull request**, which is a `propose` tool: the three-layer guarantee of ADR 0008 holds unchanged |
+| `code` | `read` at `Apprentice` (repositories, manifests, IaC), `propose` at `Practitioner` (open a pull request), `act` at `Expert` (merge is **never** an agent's: a human merges) | Mécano, then Kiné | The first writing role writes **a pull request**, which is a `propose` tool: the three-layer guarantee of ADR 0008 holds unchanged. The `propose` tool is its own connector in the role's `propose` slot (spec 12 §6), a `code` connector with `spec.propose`, rendered only at `Practitioner` with its argument rule at the gateway; the read connectors stay in the `code` slot |
 | `releases` | `read` (published versions and release cycles: registries, Helm repositories, forges' releases, endoflife.date) | Mécano | Read by the Mécano's collector, never rendered on an agent (spec 12 §7.1); a role does without it on the end-of-support dataset |
 | `billing` | `read` (cloud and Kubernetes cost exports, quotas) | Nutri | Scope is cloud accounts, not namespaces |
 | `chat` | `read` (receive messages), `propose` (reply) | Guide | The `report` connector posts; a `chat` connector converses. Same Slack server, two surfaces |
-| `history` | `read` | Kiné | **TakeCare's own records** (investigations, reviews) exposed as an MCP server, an add-on with its own read-only ServiceAccount (spec 11 §4), so a role reads another role's history through the gateway with an allow-list, like any other source. No role reads the Kubernetes API for TakeCare objects |
+| `history` | `read` | Kiné | **TakeCare's own records** (investigations, reviews, maintenances) exposed as an MCP server, an add-on with its own read-only ServiceAccount (spec 11 §4), so a role reads another role's history through the gateway with an allow-list, like any other source. No role reads the Kubernetes API for TakeCare objects |
 
 `report` stays the only connector whose tools agents never get: publishing is the operator's (spec 02 §4), for every role.
 

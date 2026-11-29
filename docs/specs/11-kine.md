@@ -120,7 +120,7 @@ A `TakeCareReview` created by hand (or later by a `takecare` command), naming it
 
 The connector type `history` joins the enum (spec 06 §4) with its first role. Its server is an add-on, `takecare-agents-mcp-history` (ours, Go: `cmd/mcp-history`, `internal/historyserver`), rendered by the chart when `addons.history.enabled` is set (off by default; on in the demo profile).
 
-It reads TakeCare's records with its own ServiceAccount, never the operator's: `get`, `list` and `watch` on `takecareinvestigations` and `takecarereviews`, in the release namespace only (§10). It reads nothing else and writes nothing.
+It reads TakeCare's records with its own ServiceAccount, never the operator's: `get`, `list` and `watch` on `takecareinvestigations`, `takecarereviews` and, since the Mécano, `takecaremaintenances` (spec 12 §3), in the release namespace only (§10). It reads nothing else and writes nothing.
 
 Tools, all `read`, none taking a free text argument:
 
@@ -130,10 +130,12 @@ Tools, all `read`, none taking a free text argument:
 | `investigation_get` | `name` | the same, plus the diagnosis and the grouped alerts' names | read, **content** |
 | `reviews_list` | `since`, `until`, optional `kine`, `limit` (at most 100) | per review: name, Kiné, trigger, incident, phase, the action ids and their states | read, state |
 | `review_get` | `name` | the review's problem, actions and post-mortem | read, **content** |
+| `maintenances_list` | `since`, `until`, optional `mecano`, `limit` (at most 100) | per maintenance (spec 12 §2): name, Mécano, trigger, phase, the ids and severities of its findings, its counts, whether it was published; newest first. **Never the findings' text nor the plan** | read, state |
+| `maintenance_get` | `name` | the same, plus the components it narrowed to, its inventory, its findings with their text and evidence, its plan with its pull requests, and its blind spots | read, **content** |
 
-The lists leave `silent` records out: a bench's runs never show as earlier incidents or reviews. `investigation_get` and `review_get` serve a record by name, `silent` or not, as an on-demand review may name one (§3). The server reads through an informer cache of the release namespace and is ready once it holds the records.
+The lists leave `silent` records out: a bench's runs never show as earlier incidents, reviews or maintenances. `investigation_get`, `review_get` and `maintenance_get` serve a record by name, `silent` or not, as an on-demand review may name one (§3). The server reads through an informer cache of the release namespace and is ready once it holds the records.
 
-`investigation_get` and `review_get` return model text that may quote logs and configuration. They are content tools (ADR 0014 §5): a Kiné gets them only when `spec.contentTools` lists them, and the chart's Kiné example lists both. A Kiné without them reviews from the lists and the knowledge connectors only, and each review says so in `blindSpots`.
+`investigation_get`, `review_get` and `maintenance_get` return model text that may quote logs and configuration. They are content tools (ADR 0014 §5): a role gets them only when its `spec.contentTools` lists them, and the chart's `addons.history.contentTools` names the three. A Kiné without them reviews from the lists and the knowledge connectors only, and each review says so in `blindSpots`.
 
 The Kiné's agent reaches the server only through the gateway, on the Kiné's history route with the tool allow-list (ADR 0008). The server's NetworkPolicy admits the gateway, and the operator for discovery (the shared add-on ingress, spec 05); its egress is the API server only, TCP 443 and 6443, without DNS (the in-cluster configuration names the API server by its IP). The answers pass the Ranger's guards like every tool output (spec 09 §4): a diagnosis read again is masked and filtered again.
 
