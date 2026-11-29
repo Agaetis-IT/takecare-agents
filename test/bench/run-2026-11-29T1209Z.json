@@ -1,0 +1,61 @@
+{
+  "date": "2026-11-29T12:40:23Z",
+  "commit": "b1a1ea7edaec6209565ec556513121855613dbe7",
+  "n": 5,
+  "bars": "proxy-timeout=5/5 bad-config-rollout=4/5 missing-secret-key=4/5",
+  "maxCost": 0.9084,
+  "totalCost": 0.4621,
+  "scenarios": [
+    {
+      "id": "proxy-timeout",
+      "scenario": "proxy-timeout@1",
+      "report": "report-2026-11-29T1209Z-proxy-timeout.json",
+      "played": true,
+      "notPlayed": null,
+      "n": 5,
+      "planned": 5,
+      "correct": 5,
+      "totalCost": 0.1321,
+      "stopped": null,
+      "dump": null,
+      "invalid": null,
+      "bar": "5/5",
+      "min": 5,
+      "meetsBar": true
+    },
+    {
+      "id": "bad-config-rollout",
+      "scenario": "bad-config-rollout@1",
+      "report": "report-2026-11-29T1209Z-bad-config-rollout.json",
+      "played": true,
+      "notPlayed": null,
+      "n": 5,
+      "planned": 5,
+      "correct": 5,
+      "totalCost": 0.173,
+      "stopped": null,
+      "dump": null,
+      "invalid": null,
+      "bar": "4/5",
+      "min": 4,
+      "meetsBar": true
+    },
+    {
+      "id": "missing-secret-key",
+      "scenario": "missing-secret-key@1",
+      "report": "report-2026-11-29T1209Z-missing-secret-key.json",
+      "played": true,
+      "notPlayed": null,
+      "n": 5,
+      "planned": 5,
+      "correct": 5,
+      "totalCost": 0.157,
+      "stopped": null,
+      "dump": null,
+      "invalid": null,
+      "bar": "4/5",
+      "min": 4,
+      "meetsBar": true
+    }
+  ]
+}

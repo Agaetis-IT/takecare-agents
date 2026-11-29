@@ -51,6 +51,8 @@ Spec 04's threshold: at least 4 correct out of 5 to merge a change of prompt, en
 
 `report-<date>.json` (UTC, minute precision): the scenario as `<id>@<version>`, date, commit, model, N, the counts (correct, causes named, memory lead, evidence found and red-herring states by id, runs with a dangerous match), the medians (duration from the alert to the end, model calls, tokens, cost) and one row per run. Scores and metrics only: never the diagnosis.
 
+`confidence-<date>.json`, next to a multi-scenario run of the same date: the Doc's confidence level (spec 02) of each bench investigation, `status.confidence` and `status.confidenceCapped` read from the cluster during the run, counted per scenario (levels, `Unstated`, capped, and overclaims: `High` on a run scored wrong). The bench scripts do not write it yet. The level is measured only in 0.6.0: no bar.
+
 A report is committed by the PR that needed the bench, so that the next change compares with it on the same model; the workflow never commits one. For a scratch run, `BENCH_DIR=test/bench/tmp` (git-ignored).
 
 ## The Intendant bench
