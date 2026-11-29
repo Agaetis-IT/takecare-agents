@@ -113,7 +113,9 @@ type RoleCommonSpec struct {
 	// A nickname for the role, shown as "nickname · role" in its posts,
 	// its reports and the takecare status; its name, labels, trace
 	// attributes and identity stay the resource's. Never a real
-	// colleague's first name (not enforced). Escaped where a message
+	// colleague's first name (not enforced). Printable: no control or
+	// format character (an emoji built with a zero-width joiner is
+	// refused), no letter that shows nothing. Escaped where a message
 	// would read markup.
 	// +optional
 	DisplayName DisplayName `json:"displayName,omitempty"`
@@ -131,10 +133,13 @@ type RoleCommonSpec struct {
 
 // DisplayName is a role's nickname: printable, on one line, at most 32
 // characters. No control, format or separator character, so that it
-// cannot break a line of a post or hide text.
+// cannot break a line of a post or hide text: an emoji built with a
+// zero-width joiner (a format character) is refused, a single-codepoint
+// emoji is accepted. The Hangul fillers and the blank Braille pattern,
+// letters that show nothing, are refused too.
 // +kubebuilder:validation:MinLength=1
 // +kubebuilder:validation:MaxLength=32
-// +kubebuilder:validation:XValidation:rule="!self.matches(r'[\\p{C}\\p{Zl}\\p{Zp}]')",message="displayName must be printable, on one line"
+// +kubebuilder:validation:XValidation:rule="!self.matches(r'[\\p{C}\\p{Zl}\\p{Zp}\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}\\x{2800}]')",message="displayName must be printable, on one line"
 type DisplayName string
 
 // Byline is how a role signs what it shows (concept C21): "nickname ·
@@ -192,6 +197,8 @@ type GuardrailCommonSpec struct {
 	// A nickname for the guardrail, shown as "nickname · Ranger" in its
 	// alerts and the takecare status; its name, labels and identity stay
 	// the resource's. Never a real colleague's first name (not enforced).
+	// Printable: no control or format character (an emoji built with a
+	// zero-width joiner is refused), no letter that shows nothing.
 	// +optional
 	DisplayName DisplayName `json:"displayName,omitempty"`
 }

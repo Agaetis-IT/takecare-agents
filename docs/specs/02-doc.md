@@ -199,7 +199,7 @@ The Doc has no RBAC of its own: it reads the cluster through its `cluster` conne
   | `Expert` | treated as `Practitioner` (see 7) |
 
 - **Message** (the `slack` adapter renders Block Kit; the `log` adapter renders the same content as text), in English:
-  - header: `Doc · {alertname} on {service}`;
+  - header: `Doc · {alertname} on {service}`, or `{nickname} · Doc · {alertname} on {service}` when the Doc has a `displayName` (spec 06 §1), cut to Slack's 150 characters;
   - body: the diagnosis, unchanged;
   - context line: time since the alert, model calls, tokens, estimated cost, trace ID;
   - when alerts of the same incident were folded into the investigation after its run started, one line says so: `2 other alerts of the same incident, not passed to the investigation: PodNotReady, …`, so that the on-call reader is not left wondering about an alert they saw;

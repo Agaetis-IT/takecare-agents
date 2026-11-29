@@ -343,7 +343,7 @@ The operator publishes, never the model (spec 02 §4), through the `report` conn
 
 The level and destination rule is the Kiné's (spec 11 §8). The message, in English, golden-tested:
 
-- header: `Mécano · scheduled maintenance` or `Mécano · maintenance on demand`, with the Mécano's name unless it is `mecano` (a schedule is any cron expression, not only weekly);
+- header: `Mécano · scheduled maintenance` or `Mécano · maintenance on demand`, with the Mécano's name unless it is `mecano`, and a `displayName` in the name's place (spec 06 §1) (a schedule is any cron expression, not only weekly);
 - the findings, `Now` first, at most 10, then how many more; the new ones since the last publication marked;
 - at `Practitioner`, the plan's steps, `tested on a copy` or `not tested on a copy`, and the pull requests' links;
 - a context line: model calls, tokens, estimated cost, trace ID;

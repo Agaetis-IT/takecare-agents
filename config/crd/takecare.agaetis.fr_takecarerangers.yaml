@@ -132,12 +132,14 @@ spec:
                   A nickname for the guardrail, shown as "nickname · Ranger" in its
                   alerts and the takecare status; its name, labels and identity stay
                   the resource's. Never a real colleague's first name (not enforced).
+                  Printable: no control or format character (an emoji built with a
+                  zero-width joiner is refused), no letter that shows nothing.
                 maxLength: 32
                 minLength: 1
                 type: string
                 x-kubernetes-validations:
                 - message: displayName must be printable, on one line
-                  rule: '!self.matches(r''[\p{C}\p{Zl}\p{Zp}]'')'
+                  rule: '!self.matches(r''[\p{C}\p{Zl}\p{Zp}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}]'')'
               extra:
                 description: The customer's additional Markers, at Expert only.
                 properties:
