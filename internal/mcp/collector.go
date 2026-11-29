@@ -44,9 +44,13 @@ var collectorKinds = [][2]string{
 // nodeKind is the one cluster-scoped kind the collector lists.
 var nodeKind = [2]string{"v1", "Node"}
 
-// removedPairs are the dataset's removed apiVersions and their
+// removedPairs are the dataset's removed namespaced apiVersions and their
 // replacements, with their kinds: loaded once from the embedded dataset,
 // nil when it does not load (the collector then fails before any call).
+// The collector probes only the namespaced ones (spec 12 §4). A
+// cluster-scoped kind of the dataset (ClusterRole, CustomResourceDefinition,
+// the webhook configurations…) is left out: the kubernetes add-on would
+// list it cluster-wide whatever namespace the call names, past the scope.
 var removedPairs = sync.OnceValue(func() [][2]string {
 	ds, err := eos.Load()
 	if err != nil {
@@ -54,6 +58,9 @@ var removedPairs = sync.OnceValue(func() [][2]string {
 	}
 	var out [][2]string
 	for _, r := range ds.Kubernetes.RemovedAPIs.Entries {
+		if !r.Namespaced {
+			continue
+		}
 		out = append(out, [2]string{r.APIVersion, r.Kind})
 		if r.Replacement != "" {
 			out = append(out, [2]string{r.Replacement, r.Kind})

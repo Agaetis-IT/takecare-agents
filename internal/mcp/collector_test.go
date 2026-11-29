@@ -111,6 +111,13 @@ func TestCollectorAllowed(t *testing.T) {
 		{"a certificate of another apiVersion", cluster, collectorGet, get("cert-manager.io/v1beta1", kCert, scoped, "x"), false},
 		{"a certificate on a code connector", code, collectorGet, get(vCert, kCert, scoped, "x"), false},
 		{"sources on a cluster connector", cluster, collectorSources, map[string]any{}, false},
+		// A cluster-scoped kind of the dataset is listed cluster-wide by the
+		// add-on whatever the namespace: never admitted, nor its
+		// replacement.
+		{"a removed cluster-scoped kind", cluster, collectorList, list("rbac.authorization.k8s.io/v1beta1", "ClusterRole", scoped), false},
+		{"a cluster-scoped kind's replacement", cluster, collectorList, list("rbac.authorization.k8s.io/v1", "ClusterRole", scoped), false},
+		{"a removed CRD", cluster, collectorList, list("apiextensions.k8s.io/v1beta1", "CustomResourceDefinition", scoped), false},
+		{"a removed namespaced kind with a cluster-scoped kind's apiVersion", cluster, collectorList, list("rbac.authorization.k8s.io/v1beta1", "Role", scoped), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
