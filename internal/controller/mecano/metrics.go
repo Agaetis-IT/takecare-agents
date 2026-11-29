@@ -23,6 +23,17 @@ const (
 	resultAbandoned  = "abandoned"
 )
 
+// The results of takecare_proposals_total (spec 12 §15), what the
+// operator sees of a pull request: the agent calls propose_change through
+// the gateway, so whether the server opened, reused or refused one is
+// not the operator's to see.
+const (
+	// proposalOpened: kept in the plan, opened or reused by the server.
+	proposalOpened = "opened"
+	// proposalDropped: reported by the answer and dropped by the operator.
+	proposalDropped = "dropped"
+)
+
 // labelMecano is every metric's Mécano label: its name, never an id.
 const labelMecano = "mecano"
 
@@ -43,8 +54,9 @@ var fleetKinds = map[v1alpha1.FindingKind]string{
 // each Mécano's last completed maintenance. Every label is a name or a
 // closed set: a few series per Mécano, removed when it goes.
 type MaintenanceMetrics struct {
-	Ended    *prometheus.CounterVec
-	Findings *prometheus.GaugeVec
+	Ended     *prometheus.CounterVec
+	Findings  *prometheus.GaugeVec
+	Proposals *prometheus.CounterVec
 }
 
 // NewMaintenanceMetrics registers the Mécano's metrics, or returns the
@@ -62,7 +74,13 @@ func NewMaintenanceMetrics(reg prometheus.Registerer) (*MaintenanceMetrics, erro
 	if err != nil {
 		return nil, err
 	}
-	return &MaintenanceMetrics{Ended: ended, Findings: findings}, nil
+	proposals, err := register(reg, prometheus.NewCounterVec(prometheus.CounterOpts{Name: semconv.MetricProposals,
+		Help: "Pull requests of the Mécano's answers, per Mécano, by result: opened (kept in the plan, opened or reused by the propose server), dropped (off the maintenance's repositories, branch or forge, or in a silent maintenance)."},
+		[]string{labelMecano, "result"}), semconv.MetricProposals)
+	if err != nil {
+		return nil, err
+	}
+	return &MaintenanceMetrics{Ended: ended, Findings: findings, Proposals: proposals}, nil
 }
 
 // register registers c, or returns the collector of the same kind
@@ -91,6 +109,21 @@ func (m *MaintenanceMetrics) End(mt *v1alpha1.TakeCareMaintenance, result string
 		trigger = v1alpha1.MaintenanceTriggerOnDemand
 	}
 	m.Ended.WithLabelValues(mt.Spec.MecanoRef.Name, string(trigger), result).Inc()
+}
+
+// Propose counts a maintenance's pull requests, once, with its end:
+// the ones its plan kept, and dropped, the ones its answer reported that
+// the operator dropped.
+func (m *MaintenanceMetrics) Propose(mt *v1alpha1.TakeCareMaintenance, st *v1alpha1.TakeCareMaintenanceStatus, dropped int) {
+	if m == nil {
+		return
+	}
+	if st.Plan != nil && len(st.Plan.PullRequests) > 0 {
+		m.Proposals.WithLabelValues(mt.Spec.MecanoRef.Name, proposalOpened).Add(float64(len(st.Plan.PullRequests)))
+	}
+	if dropped > 0 {
+		m.Proposals.WithLabelValues(mt.Spec.MecanoRef.Name, proposalDropped).Add(float64(dropped))
+	}
 }
 
 // resultOf is the result of an outcome the runner wrote.
@@ -157,4 +190,5 @@ func (m *MaintenanceMetrics) Forget(mecano string) {
 	}
 	m.Ended.DeletePartialMatch(prometheus.Labels{labelMecano: mecano})
 	m.Findings.DeletePartialMatch(prometheus.Labels{labelMecano: mecano})
+	m.Proposals.DeletePartialMatch(prometheus.Labels{labelMecano: mecano})
 }

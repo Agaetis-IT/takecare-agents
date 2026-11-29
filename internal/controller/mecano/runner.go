@@ -347,7 +347,8 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 		logger.Error(err, "read the maintenance")
 		return
 	}
-	out, err := w.maintain(ctx, mt, m, lvl)
+	dropped := 0
+	out, err := w.maintain(ctx, mt, m, lvl, &dropped)
 	if ctx.Err() != nil {
 		return // the operator is stopping: the next leader follows the task
 	}
@@ -368,6 +369,7 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 		return // an end written meanwhile (the backstop) stands, and counted
 	}
 	w.Metrics.End(mt, resultOf(&out))
+	w.Metrics.Propose(mt, &out, dropped)
 	if out.Phase == v1alpha1.RunCompleted {
 		ended := mt.DeepCopy()
 		ended.Status = out

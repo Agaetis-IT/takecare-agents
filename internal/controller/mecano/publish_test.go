@@ -345,8 +345,15 @@ func TestMaintenanceMetrics(t *testing.T) {
 		}
 	}
 	m.End(newest, resultCompleted)
+	withPR := newest.Status.DeepCopy()
+	withPR.Plan = &v1alpha1.MaintenancePlan{PullRequests: []v1alpha1.PullRequestRef{{Repository: repoDeploy}, {Repository: repoOther}}}
+	m.Propose(newest, withPR, 1)
+	m.Propose(newest, &newest.Status, 0) // nothing to count: no series
+	if o, d := testutil.ToFloat64(m.Proposals.WithLabelValues(mecanoName, proposalOpened)), testutil.ToFloat64(m.Proposals.WithLabelValues(mecanoName, proposalDropped)); o != 2 || d != 1 {
+		t.Errorf("proposals opened %v, dropped %v", o, d)
+	}
 	m.Forget(mecanoName)
-	if n := testutil.CollectAndCount(m.Ended) + testutil.CollectAndCount(m.Findings); n != 0 {
+	if n := testutil.CollectAndCount(m.Ended) + testutil.CollectAndCount(m.Findings) + testutil.CollectAndCount(m.Proposals); n != 0 {
 		t.Errorf("%d series left after Forget", n)
 	}
 }

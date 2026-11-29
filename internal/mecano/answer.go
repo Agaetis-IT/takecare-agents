@@ -181,6 +181,11 @@ type Recorded struct {
 	Plan            *v1alpha1.MaintenancePlan
 	Counts          v1alpha1.MaintenanceCounts
 	BlindSpots      []v1alpha1.NotSeen
+	// DroppedPRs counts the pull requests the answer reported and the
+	// operator dropped: in a silent maintenance, or off the maintenance's
+	// repositories, branch or forge (takecare_proposals_total, spec 12
+	// §15).
+	DroppedPRs int
 }
 
 // Record turns an answer into the maintenance's status (spec 12 §2, §9,
@@ -246,9 +251,11 @@ func (out *Recorded) pullRequest(pr AnswerPR, f Facts) {
 	switch {
 	case f.Silent:
 		out.spot(ref, SilentPR)
+		out.DroppedPRs++
 		return
 	case i < 0 || pr.Branch != f.Branch || !onForge(pr.URL, f.Repositories[i]):
 		out.spot(ref, ForeignPR)
+		out.DroppedPRs++
 		return
 	case slices.ContainsFunc(out.Plan.PullRequests, func(p v1alpha1.PullRequestRef) bool { return p.Repository == pr.Repository }):
 		return // one per repository: the first stands

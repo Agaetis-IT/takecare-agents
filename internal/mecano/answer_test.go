@@ -275,6 +275,9 @@ func TestRecordPullRequests(t *testing.T) {
 			if kept := len(got.Plan.PullRequests) == 1; kept != tc.kept || int(got.Counts.PullRequests) != len(got.Plan.PullRequests) {
 				t.Errorf("kept %v, want %v: %+v", kept, tc.kept, got.Plan)
 			}
+			if wantDropped := map[bool]int{true: 0, false: 1}[tc.kept]; got.DroppedPRs != wantDropped {
+				t.Errorf("dropped %d, want %d", got.DroppedPRs, wantDropped)
+			}
 			if tc.reason == "" && len(got.BlindSpots) != 0 || tc.reason != "" && (len(got.BlindSpots) != 1 || got.BlindSpots[0].Reason != tc.reason) {
 				t.Errorf("blind spots %+v, want %q", got.BlindSpots, tc.reason)
 			}

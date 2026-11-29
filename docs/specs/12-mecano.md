@@ -380,7 +380,7 @@ Metrics:
 
 - `takecare_maintenances_total{mecano,trigger,result}` (`completed`, `unreadable`, `failed`, `abandoned`);
 - `takecare_fleet_findings{mecano,kind}`, a gauge from the last completed, non-silent maintenance, `kind` being `behind`, `eos`, `removedApi`, `cert` or `drift`;
-- `takecare_proposals_total{mecano,result}` (`opened`, `reused`, `refused`).
+- `takecare_proposals_total{mecano,result}` (`opened`, `dropped`): the pull requests of the answers, `opened` when the plan kept one (the propose server opened or reused it), `dropped` when the operator dropped one (off the maintenance's repositories, branch or forge, or in a silent maintenance, §9). The agent calls `propose_change` through the gateway and the operator reads only its answer, so whether the server opened, reused or refused a pull request is not the operator's to count; the server logs it.
 
 No label holds an id.
 

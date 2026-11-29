@@ -127,6 +127,9 @@ const (
 	// MetricFleetFindings is the findings of each Mécano's last completed
 	// maintenance, per kind.
 	MetricFleetFindings = "takecare_fleet_findings"
+	// MetricProposals counts the pull requests of the Mécano's answers,
+	// per Mécano and result: opened (kept) or dropped.
+	MetricProposals = "takecare_proposals_total"
 )
 
 // ServiceName is the operator's OpenTelemetry resource service.name.
