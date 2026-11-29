@@ -19,7 +19,7 @@ TakeCare Agents is a collection of specialised roles (AI agents and guardrails) 
 > - the **Intendant** (infra inventory and mapping): it surveys the ground and proposes what the Map lacks;
 > - the **Kiné** (problem management): after each incident, it finds the recurrences and the corrective actions still undone, and at `Practitioner` drafts the post-mortem.
 >
-> The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster. The **Mécano** (lifecycle management) is specified for 0.6.0 ([spec 12](docs/specs/12-mecano.md)); the other roles are not built yet. The seven images (the operator; the report, Map, front, history and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
+> The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster. The **Mécano** (lifecycle management) is being built for 0.6.0 ([spec 12](docs/specs/12-mecano.md)): its maintenances run on a schedule or on demand, and post to Slack only when their findings change or a pull request was opened; the other roles are not built yet. The seven images (the operator; the report, Map, front, history and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
 
 ## Installation
 
@@ -212,7 +212,7 @@ The demo caps each role's route to its model at 2,000,000 tokens an hour (`range
 | [`docs/specs/09-ranger.md`](docs/specs/09-ranger.md) | The Ranger: the same rules for every agent through the gateway (masking, filtering, budgets, allowed models), its Markers by level |
 | [`docs/specs/10-intendant.md`](docs/specs/10-intendant.md) | The Intendant: the survey, discovery through the connectors, proposals for the Map, the inventory of agents and connectors |
 | [`docs/specs/11-kine.md`](docs/specs/11-kine.md) | The Kiné (shipped in 0.5.0): reviews after each incident, recurrences and corrective actions tracked across reviews, the `history` connector |
-| [`docs/specs/12-mecano.md`](docs/specs/12-mecano.md) | The Mécano (draft, planned for 0.6.0): the inventory of what runs live and what Git declares, drift, end of support, and at `Practitioner` the upgrade plan as a draft pull request, the product's first write |
+| [`docs/specs/12-mecano.md`](docs/specs/12-mecano.md) | The Mécano (being built for 0.6.0): the inventory of what runs live and what Git declares, drift, end of support, and at `Practitioner` the upgrade plan as a draft pull request, the product's first write |
 | [`docs/specs/13-tui.md`](docs/specs/13-tui.md) | The TUI: the `takecare` command (init, status, review, discover, validate), read-only on the cluster, files and a local commit in the user's Git |
 | [`docs/specs/14-scenarios.md`](docs/specs/14-scenarios.md) | Scenarios (draft): one format for the demo, the benches and the training ground |
 | [`docs/how-to/takecare-command.md`](docs/how-to/takecare-command.md) | The `takecare` command: install, the rights it reads with, `init`, `status`, `discover`, `review`, `validate` and `version` |
