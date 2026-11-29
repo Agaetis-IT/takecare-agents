@@ -330,6 +330,24 @@ func setupAlerts(mgr ctrl.Manager, cfg config, mcpClient *http.Client) error {
 	return nil
 }
 
+// setupRanger wires the Ranger's Markers on the platform's Gateway (spec 09).
+func setupRanger(mgr ctrl.Manager, cfg config, promClient *http.Client) error {
+	rangerAlerts, err := ranger.NewAlertsMetric(crmetrics.Registry)
+	if err != nil {
+		return err
+	}
+	if err := (&ranger.Reconciler{
+		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("takecare-operator"),
+		OperatorNamespace: cfg.operatorNamespace,
+		Alerts: &ranger.Alerts{Total: rangerAlerts, Source: func(url string) ranger.Querier {
+			return usage.Prometheus{HTTP: promClient, URL: url}
+		}},
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Ranger controller: %w", err)
+	}
+	return nil
+}
+
 // setupControllers wires every controller and runnable on the manager, in
 // production and in the startup test alike: a type a controller watches
 // that the scheme does not know fails here, not on the cluster.
@@ -362,19 +380,8 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	if err := platformReconciler.SetupWithManager(mgr); err != nil {
 		return nil, fmt.Errorf("set up the platform controller: %w", err)
 	}
-	// The Ranger's Markers on the platform's Gateway (spec 09).
-	rangerAlerts, err := ranger.NewAlertsMetric(crmetrics.Registry)
-	if err != nil {
+	if err := setupRanger(mgr, cfg, promClient); err != nil {
 		return nil, err
-	}
-	if err := (&ranger.Reconciler{
-		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("takecare-operator"),
-		OperatorNamespace: cfg.operatorNamespace,
-		Alerts: &ranger.Alerts{Total: rangerAlerts, Source: func(url string) ranger.Querier {
-			return usage.Prometheus{HTTP: promClient, URL: url}
-		}},
-	}).SetupWithManager(mgr); err != nil {
-		return nil, fmt.Errorf("set up the Ranger controller: %w", err)
 	}
 	mcpClient, err := httpclient.FromEnv(30 * time.Second).New()
 	if err != nil {
@@ -384,6 +391,10 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		return nil, err
 	}
 	phases, err := investigation.NewPhaseMetric(crmetrics.Registry)
+	if err != nil {
+		return nil, err
+	}
+	confidences, err := investigation.NewConfidenceMetric(crmetrics.Registry)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +433,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"), Queue: queue,
 		Executor:   &runs.Executor{Engine: &kagent0103.Runs{HTTP: a2aClient}, Role: "doc", Metrics: runMetrics},
 		Tracer:     traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/investigation"),
-		EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace, Phases: phases,
+		EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace, Phases: phases, Confidences: confidences,
 		Accounting: investigation.Accounting{
 			Usage: usageSource, ScrapeWait: cfg.usageScrapeWait,
 			Poster: &mcp.Client{HTTP: mcpClient}, Duration: duration,
