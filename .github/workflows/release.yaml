@@ -6,12 +6,16 @@
 # OCI artifacts, the takecare command's binaries for linux, darwin and
 # windows on amd64 and arm64, with their checksums and one SBOM per binary
 # (spec 13), and the GitHub release with the tag's CHANGELOG section and
-# one SBOM per image and architecture (never committed). A
+# one SBOM per image and architecture (never committed). The images, the
+# charts and the takecare checksums file are signed keyless with cosign,
+# through the job's GitHub OIDC token (no key stored), and verified before
+# the release page exists. A
 # prerelease tag (v0.1.0-rc.1) runs the same chain, marked prerelease.
 # Nothing published is ever replaced: a version already in the registry
 # stops the release. On pull requests, a dry run packages and lints the
 # charts, reads the Unreleased notes, writes the SBOM of a built binary and
-# builds the takecare binaries, their checksums and SBOMs, with no login
+# builds the takecare binaries, their checksums and SBOMs, and fetches
+# cosign (a pull request has no OIDC token to sign with), with no login
 # and no push.
 name: release
 
@@ -23,6 +27,8 @@ on:
       - .github/workflows/release.yaml
       - hack/ci-changes.sh
       - hack/ci-changes-test.sh
+      - hack/fetch-tool.sh
+      - hack/fetch-tool-test.sh
       - hack/release-notes.sh
       - hack/release-notes-test.sh
       - hack/sbom.sh
@@ -125,14 +131,26 @@ jobs:
           test "$(go list -m)" = github.com/agaetis-it/takecare-agents
           make takecare-dist RELEASE_VERSION=0.0.0-dryrun
           ls -l bin/dist
+      # Fetched and checked against its pinned sha256 as the release does;
+      # nothing is signed (no OIDC token on a pull request).
+      - if: steps.changes.outputs.heavy == 'true'
+        name: cosign
+        run: |
+          set -euo pipefail
+          make cosign
+          source hack/versions.env
+          "bin/cosign-${COSIGN_VERSION}" version
 
   release:
     name: publish the release
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
+    # id-token: write lets cosign sign keyless: GitHub's OIDC token names
+    # this workflow and the tag, Fulcio certifies it, Rekor logs it.
     permissions:
       contents: write
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -212,6 +230,9 @@ jobs:
       # so a failed download stops the release with nothing published.
       - name: syft
         run: make syft
+      # Fetched (and its checksum checked) before anything is pushed too.
+      - name: cosign
+        run: make cosign
       # No Go cache on a tag (cache poisoning, zizmor).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -221,13 +242,47 @@ jobs:
         run: make takecare-dist RELEASE_VERSION="$VERSION"
       - name: images (amd64 + arm64)
         run: make docker-buildx PUSH=true VERSION="$VERSION"
+      # Each image's index digest, signed keyless; the signature is stored
+      # next to the image in the registry (an OCI 1.1 referrer). A signature
+      # failing after the push is fixed forward with a new version, never by
+      # replacing what was published (docs/release.md).
+      - name: sign the images
+        run: |
+          set -euo pipefail
+          source hack/versions.env
+          for image in operator mcp-report-slack demo-app mcp-corpus mcp-map mcp-front mcp-history mcp-code mcp-releases; do
+            ref="${REGISTRY}/takecare-agents-${image}:${VERSION}"
+            digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er .digest)"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for ${ref}" >&2; exit 1; }
+            "bin/cosign-${COSIGN_VERSION}" sign --yes "${REGISTRY}/takecare-agents-${image}@${digest}"
+            echo "${REGISTRY}/takecare-agents-${image}@${digest}" >>"$RUNNER_TEMP/signed-refs.txt"
+          done
       - name: charts
         run: |
           set -euo pipefail
           make chart-package RELEASE_VERSION="$VERSION"
           source hack/versions.env
           for chart in takecare-crds takecare takecare-cluster; do
-            "bin/helm-${HELM_VERSION}" push "bin/charts/${chart}-${VERSION}.tgz" "oci://${REGISTRY}/charts"
+            if ! out="$("bin/helm-${HELM_VERSION}" push "bin/charts/${chart}-${VERSION}.tgz" "oci://${REGISTRY}/charts" 2>&1)"; then
+              printf '%s\n' "$out" >&2
+              exit 1
+            fi
+            printf '%s\n' "$out"
+            # helm push prints "Digest: sha256:…" (Helm 4.3, pkg/registry).
+            digest="$(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' <<<"$out")"
+            [[ -n "$digest" ]] || { echo "helm push printed no digest for ${chart}" >&2; exit 1; }
+            echo "${chart}=${digest}" >>"$RUNNER_TEMP/chart-digests.txt"
+          done
+      # The charts' OCI digests, signed keyless like the images.
+      - name: sign the charts
+        run: |
+          set -euo pipefail
+          source hack/versions.env
+          for chart in takecare-crds takecare takecare-cluster; do
+            digest="$(sed -nE "s/^${chart}=//p" "$RUNNER_TEMP/chart-digests.txt")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest recorded for chart ${chart}" >&2; exit 1; }
+            "bin/cosign-${COSIGN_VERSION}" sign --yes "${REGISTRY}/charts/${chart}@${digest}"
+            echo "${REGISTRY}/charts/${chart}@${digest}" >>"$RUNNER_TEMP/signed-refs.txt"
           done
       # One SBOM per image and architecture (SPDX 2.3 JSON), read from the
       # images just pushed, by digest: the binary's Go modules and the base's
@@ -248,6 +303,43 @@ jobs:
             done
           done
           test "$(find bin/sbom -name '*.spdx.json' | wc -l)" -eq 18
+      # The checksums file covers the six takecare archives and their SBOMs:
+      # its signature (a Sigstore bundle, attached to the release) vouches
+      # for all twelve.
+      - name: sign the takecare checksums
+        run: |
+          set -euo pipefail
+          source hack/versions.env
+          mkdir -p bin/sigstore
+          "bin/cosign-${COSIGN_VERSION}" sign-blob --yes \
+            --bundle "bin/sigstore/takecare-${VERSION}-checksums.txt.sigstore.json" \
+            "bin/dist/takecare-${VERSION}-checksums.txt"
+      # Every signature is verified as a user would, against this workflow's
+      # exact identity at this tag. The step fails on any failed check, and
+      # unless it verified the nine images, the three charts and the
+      # checksums file: an empty list is a failure, not a pass.
+      - name: verify the signatures
+        env:
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yaml@${{ github.ref }}
+        run: |
+          set -euo pipefail
+          source hack/versions.env
+          cosign="bin/cosign-${COSIGN_VERSION}"
+          issuer=https://token.actions.githubusercontent.com
+          verified=0
+          while read -r ref; do
+            "$cosign" verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$issuer" "$ref" >/dev/null
+            echo "verified ${ref}"
+            verified=$((verified + 1))
+          done <"$RUNNER_TEMP/signed-refs.txt"
+          "$cosign" verify-blob --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$issuer" \
+            --bundle "bin/sigstore/takecare-${VERSION}-checksums.txt.sigstore.json" "bin/dist/takecare-${VERSION}-checksums.txt"
+          verified=$((verified + 1))
+          if [[ "$verified" -ne 13 ]]; then
+            echo "verified ${verified} signatures, want 13 (9 images, 3 charts, the checksums file)" >&2
+            exit 1
+          fi
+          echo "verified ${verified} signatures"
       - name: GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -267,10 +359,38 @@ jobs:
             printf '\nThe takecare command (linux, darwin, windows; amd64, arm64), attached below with takecare-%s-checksums.txt and one SBOM per binary, or:\n\n' "$VERSION"
             printf -- "- \`go install github.com/agaetis-it/takecare-agents/cmd/takecare@v%s\`\n" "$VERSION"
             printf '\nSBOMs (SPDX 2.3 JSON, one per image and architecture, and one per takecare binary), attached below.\n'
+            # The verification commands, for the checksums file (then the
+            # archives against it) and for an image or a chart.
+            id_re='^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v'
+            issuer=https://token.actions.githubusercontent.com
+            cat <<EOF
+
+          ### Verify
+
+          The images, the charts and \`takecare-${VERSION}-checksums.txt\` are signed keyless with cosign by this repository's release workflow; the checksums file's signature is the attached \`takecare-${VERSION}-checksums.txt.sigstore.json\`. Verify with cosign v3 (or v2.6+ with \`--new-bundle-format\`). Check the checksums file, then the archives against it:
+
+          \`\`\`sh
+          cosign verify-blob --bundle takecare-${VERSION}-checksums.txt.sigstore.json \\
+            --certificate-identity-regexp '${id_re}' \\
+            --certificate-oidc-issuer ${issuer} \\
+            takecare-${VERSION}-checksums.txt
+          sha256sum -c --ignore-missing takecare-${VERSION}-checksums.txt
+          \`\`\`
+
+          An image or a chart, by tag or digest:
+
+          \`\`\`sh
+          cosign verify --certificate-identity-regexp '${id_re}' \\
+            --certificate-oidc-issuer ${issuer} ${REGISTRY}/takecare-agents-operator:${VERSION}
+          cosign verify --certificate-identity-regexp '${id_re}' \\
+            --certificate-oidc-issuer ${issuer} ${REGISTRY}/charts/takecare:${VERSION}
+          \`\`\`
+          EOF
           } >"$RUNNER_TEMP/release.md"
           test "$(find bin/dist -maxdepth 1 -type f | wc -l)" -eq 13
           prerelease=()
           [[ "$VERSION" == *-* ]] && prerelease=(--prerelease)
           gh release create "$TAG" "${prerelease[@]}" --verify-tag --title "TakeCare Agents ${VERSION}" \
             --notes-file "$RUNNER_TEMP/release.md" "bin/charts/takecare-crds-${VERSION}.tgz" "bin/charts/takecare-${VERSION}.tgz" \
-            "bin/charts/takecare-cluster-${VERSION}.tgz" bin/sbom/*.spdx.json bin/dist/*
+            "bin/charts/takecare-cluster-${VERSION}.tgz" bin/sbom/*.spdx.json bin/dist/* \
+            "bin/sigstore/takecare-${VERSION}-checksums.txt.sigstore.json"
