@@ -61,6 +61,9 @@ const ProposeCanaryRepository = "takecare-canary/unlisted"
 // proposeCanaryArgs are propose_change's arguments as the rule on the
 // propose route must refuse them twice over: an unlisted repository and a
 // key outside the five, on a branch the rule would admit, with no file.
+// The extra key takecare_canary alone makes the rule refuse, whatever
+// repositories it lists: a 403 proves the argument check runs, not only
+// the repository list. hack/chart-smoke.sh sends the same arguments.
 func proposeCanaryArgs() map[string]any {
 	return map[string]any{
 		"repository": ProposeCanaryRepository, "branch": "takecare/mecano/canary",

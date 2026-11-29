@@ -204,9 +204,10 @@ func run(args []string) error {
 	return nil
 }
 
-// kineRuns is what the Kiné's reviews share with the other roles' runs:
-// the A2A client, the run metrics, the usage source and the tracer.
-type kineRuns struct {
+// roleRuns is what the Kiné's reviews and the Mécano's maintenances share
+// with the other roles' runs: the A2A client, the run metrics, the usage
+// source and the tracer.
+type roleRuns struct {
 	a2a     *http.Client
 	metrics *runs.Metrics
 	usage   func(p *takecarev1alpha1.TakeCarePlatform) usage.Source
@@ -217,7 +218,7 @@ type kineRuns struct {
 // controller (its conditions, its scope, its routes on the gateway and the
 // triggers of its reviews), and its reviews, queued as they come and run
 // one per Kiné at a time.
-func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr kineRuns) error {
+func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns) error {
 	metrics, err := kine.NewReviewMetrics(crmetrics.Registry)
 	if err != nil {
 		return err
@@ -264,7 +265,7 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr kineRuns
 // its maintenances, and its maintenances, queued as they come and run one
 // per Mécano at a time; the collector reads through the Mécano's routes on
 // the gateway (spec 12 §4).
-func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Client, rr kineRuns) error {
+func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Client, rr roleRuns) error {
 	if err := (&mecano.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
@@ -490,13 +491,13 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	if err := mgr.Add(&intendant.Sweeper{Client: mgr.GetClient(), Namespace: cfg.operatorNamespace}); err != nil {
 		return nil, fmt.Errorf("add the survey sweeper: %w", err)
 	}
-	if err := setupKine(mgr, cfg, mcpClient, kineRuns{
+	if err := setupKine(mgr, cfg, mcpClient, roleRuns{
 		a2a: a2aClient, metrics: runMetrics, usage: usageSource,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/kine"),
 	}); err != nil {
 		return nil, err
 	}
-	if err := setupMecano(mgr, cfg, mcpClient, gatewayClient, kineRuns{
+	if err := setupMecano(mgr, cfg, mcpClient, gatewayClient, roleRuns{
 		a2a: a2aClient, metrics: runMetrics, usage: usageSource,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
 	}); err != nil {

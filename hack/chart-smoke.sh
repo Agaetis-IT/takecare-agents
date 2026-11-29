@@ -1298,6 +1298,8 @@ EOF
     mcp_forbidden kagent smoke-a2a "${mroute}/code-propose" propose_change "${good/takecare\/mecano\/smoke-1/main}"
   check "propose_change with a key outside the five is refused by the argument rule (403)" \
     mcp_forbidden kagent smoke-a2a "${mroute}/code-propose" propose_change "${good%\}},\"draft\":false}"
+  # The canary's arguments as internal/mcp/canary.go sends them
+  # (proposeCanaryArgs): keep the two in step.
   check "the operator's propose canary is refused by the argument rule (403)" \
     mcp_forbidden kagent smoke-a2a "${mroute}/code-propose" propose_change \
     '{"repository":"takecare-canary/unlisted","branch":"takecare/mecano/canary","title":"canary","body":"canary","files":[],"takecare_canary":true}'
