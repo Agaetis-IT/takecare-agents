@@ -323,26 +323,43 @@ func TestRunnerApprentice(t *testing.T) {
 func TestRunnerPropose(t *testing.T) {
 	m := unitMecano(v1alpha1.LevelPractitioner, practitionerSlots)
 	role := RoleOf(m)
+	notReady := func(c *v1alpha1.TakeCareConnector) {
+		meta.SetStatusCondition(&c.Status.Conditions, metav1.Condition{Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reasonTest})
+	}
 	for _, tc := range []struct {
 		name    string
 		policy  client.Object
 		verdict mcp.CanaryVerdict
 		silent  bool
+		// connector changes the propose connector; none leaves it out.
+		connector func(*v1alpha1.TakeCareConnector)
+		none      bool
 		// offered: the message names the repository; kept: the pull
-		// request stays; spot: the blind spot on the propose connector.
-		offered, kept bool
-		spot          string
+		// request stays; spot: the blind spot on the propose connector;
+		// event: the Mécano gets ProposeRuleUnproven.
+		offered, kept, event bool
+		spot                 string
 	}{
 		{name: "proven", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused, offered: true, kept: true},
-		{name: "canary let through", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryLetThrough, kept: true, spot: "did not refuse the propose route's canary (let-through)"},
-		{name: "canary pending", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryPending, kept: true, spot: "(pending)"},
-		{name: "the rule of other repositories", policy: enforcedPolicy(role, repoDeploy, repoOther), verdict: mcp.CanaryRefused, kept: true, spot: "does not enforce the rule"},
-		{name: "no verdict", verdict: mcp.CanaryRefused, kept: true, spot: "does not enforce the rule"},
+		{name: "canary let through", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryLetThrough, kept: true, event: true, spot: "did not refuse the propose route's canary (let-through)"},
+		{name: "canary pending", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryPending, kept: true, event: true, spot: "(pending)"},
+		{name: "the rule of other repositories", policy: enforcedPolicy(role, repoDeploy, repoOther), verdict: mcp.CanaryRefused, kept: true, event: true, spot: "does not enforce the rule"},
+		{name: "no verdict", verdict: mcp.CanaryRefused, kept: true, event: true, spot: "does not enforce the rule"},
 		{name: "silent", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused, silent: true},
+		// A propose connector that cannot be used is said before the rule
+		// is read, with no event: the gateway is not in question (spec 12
+		// §2).
+		{name: "no propose connector", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused, none: true, spot: proposeMissing},
+		{name: "not a propose add-on", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused,
+			connector: func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose = nil }, spot: proposeNotAddon},
+		{name: "propose connector not Ready", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused, connector: notReady, spot: proposeNotReady},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mt := unitMaintenance(mtName, v1alpha1.RunQueued, func(mt *v1alpha1.TakeCareMaintenance) { mt.Spec.Silent = tc.silent })
-			objs := []client.Object{m.DeepCopy(), mt, readyProposeConnector(nil)}
+			objs := []client.Object{m.DeepCopy(), mt}
+			if !tc.none {
+				objs = append(objs, readyProposeConnector(tc.connector))
+			}
 			if tc.policy != nil {
 				objs = append(objs, tc.policy.DeepCopyObject().(client.Object))
 			}
@@ -363,8 +380,11 @@ func TestRunnerPropose(t *testing.T) {
 			if tc.spot != "" && !spot {
 				t.Errorf("no blind spot %q: %+v", tc.spot, st.BlindSpots)
 			}
-			if events := len(f.rec.Events); (tc.spot != "") != (events > 0) {
-				t.Errorf("%d warning events, want one only with a blind spot", events)
+			if events := len(f.rec.Events); tc.event != (events > 0) {
+				t.Errorf("%d warning events, want %v", events, tc.event)
+			}
+			if (tc.none || tc.connector != nil) && len(f.canary.urls) != 0 {
+				t.Errorf("the canary was sent through an unusable propose connector: %v", f.canary.urls)
 			}
 			if tc.silent && (len(f.canary.urls) != 0 || !slices.ContainsFunc(st.BlindSpots, func(n v1alpha1.NotSeen) bool { return n.Reason == mecanoagent.SilentPR })) {
 				t.Errorf("silent: canary %v, blind spots %+v", f.canary.urls, st.BlindSpots)

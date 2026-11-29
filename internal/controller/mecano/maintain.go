@@ -52,6 +52,11 @@ const (
 	ReasonProposeUnproven = "ProposeRuleUnproven"
 	proposeNotEnforced    = "the gateway does not enforce the rule on the propose route at its current generation: no pull request in this maintenance"
 	proposeCanaryFailed   = "the gateway did not refuse the propose route's canary (%s): no pull request in this maintenance"
+	// The propose connector cannot be used: a blind spot, no event, since
+	// the gateway's rule is not in question (spec 12 §2).
+	proposeMissing  = "the propose connector does not exist: no pull request in this maintenance"
+	proposeNotAddon = "the propose connector is not a propose add-on (spec.propose): no pull request in this maintenance"
+	proposeNotReady = "the propose connector is not Ready: no pull request in this maintenance"
 )
 
 // proposal is what the propose route allows in one maintenance.
@@ -301,8 +306,18 @@ func (w *Runner) propose(ctx context.Context, m *v1alpha1.TakeCareMecano, role r
 	}
 	name := m.Spec.Connectors.Propose[0]
 	c, err := w.connector(ctx, m.Namespace, name)
-	if err != nil || c == nil || c.Spec.Propose == nil {
+	unusable := func(reason string) (proposal, error) {
+		return proposal{spot: &v1alpha1.NotSeen{Ref: name, Reason: reason}}, nil
+	}
+	switch {
+	case err != nil:
 		return proposal{}, err
+	case c == nil:
+		return unusable(proposeMissing)
+	case c.Spec.Propose == nil:
+		return unusable(proposeNotAddon)
+	case !meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady):
+		return unusable(proposeNotReady)
 	}
 	var listed []string
 	var forges []v1alpha1.ProposeRepository
