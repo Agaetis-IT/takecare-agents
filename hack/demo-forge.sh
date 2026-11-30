@@ -8,6 +8,12 @@
 # and never committed. It writes the Secrets takecare-fake-forge-tls and
 # takecare-fake-forge-tokens in NAMESPACE, and, when CONFIGMAP is given,
 # the CA as the ConfigMap the chart's global.caBundle names.
+#
+# Keys are P-256 on a named curve, made with `openssl ecparam -genkey`:
+# LibreSSL (macOS /usr/bin/openssl) writes `req -newkey ec` keys with
+# explicit curve parameters, which Go's crypto/x509, and so kubectl,
+# refuses ("x509: invalid ECDSA parameters"). A key left by such a run is
+# made again, and a key that is still not on the named curve stops here.
 # Usage: hack/demo-forge.sh DIR NAMESPACE [CONFIGMAP]
 set -euo pipefail
 
@@ -18,14 +24,24 @@ HOST="takecare-fake-forge.${NS}.svc"
 # The fake forge's token keys (internal/fakeforge Repositories).
 KEYS=(github-platform gitlab-platform github-sandbox)
 
+# named KEY: KEY is an EC private key on the named curve P-256.
+named() {
+  local text
+  text="$(openssl pkey -in "$1" -noout -text 2>/dev/null)" || return 1
+  [[ "$text" == *"ASN1 OID: prime256v1"* && "$text" != *"Field Type"* ]]
+}
+
 mkdir -p "${DIR}/tokens"
 (
   cd "$DIR"
-  if [[ ! -s ca.crt || ! -s ca.key ]]; then
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj /CN=takecare-demo-ca -keyout ca.key -out ca.crt
+  if [[ ! -s ca.crt || ! -s ca.key ]] || ! named ca.key; then
+    openssl ecparam -name prime256v1 -genkey -noout -out ca.key
+    openssl req -x509 -new -key ca.key -days 30 -subj /CN=takecare-demo-ca -out ca.crt
   fi
-  if [[ ! -s forge.crt ]] || ! openssl x509 -in forge.crt -noout -checkend 86400 >/dev/null || ! openssl verify -CAfile ca.crt forge.crt >/dev/null; then
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${HOST}" -keyout forge.key -out forge.csr
+  if [[ ! -s forge.crt || ! -s forge.key ]] || ! named forge.key || ! openssl x509 -in forge.crt -noout -checkend 86400 >/dev/null ||
+    ! openssl verify -CAfile ca.crt forge.crt >/dev/null; then
+    openssl ecparam -name prime256v1 -genkey -noout -out forge.key
+    openssl req -new -key forge.key -subj "/CN=${HOST}" -out forge.csr
     printf 'subjectAltName=DNS:%s,DNS:%s.cluster.local\nextendedKeyUsage=serverAuth\n' "$HOST" "$HOST" >forge.ext
     openssl x509 -req -in forge.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 7 -extfile forge.ext -out forge.crt
   fi
@@ -33,6 +49,12 @@ mkdir -p "${DIR}/tokens"
     [[ -s "tokens/${k}" ]] || openssl rand -hex 16 >"tokens/${k}"
   done
 ) >/dev/null 2>&1 || { echo "demo-forge: openssl failed to make the fake forge's CA, certificate or tokens in ${DIR}" >&2; exit 1; }
+for key in ca.key forge.key; do
+  named "${DIR}/${key}" || {
+    echo "demo-forge: ${DIR}/${key} is not a P-256 key on a named curve, which kubectl requires ($(openssl version 2>&1)); remove ${DIR} and run again" >&2
+    exit 1
+  }
+done
 
 kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS" >/dev/null
 kubectl -n "$NS" create secret tls takecare-fake-forge-tls --cert="${DIR}/forge.crt" --key="${DIR}/forge.key" \

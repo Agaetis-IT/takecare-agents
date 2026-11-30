@@ -100,6 +100,7 @@ TEST_TIMEOUT ?= 20m
 test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/power-window-test.sh
 	hack/demo-images-test.sh
+	hack/demo-forge-test.sh
 	hack/ci-changes-test.sh
 	hack/bench-score-run-test.sh
 	hack/bench-scenarios-test.sh
@@ -227,6 +228,7 @@ power-window-test: ## Check hack/power-window.sh (did the machine sleep during a
 .PHONY: demo-images-test
 demo-images-test: ## Check that make demo-up stops when building or importing its images fails (stubs, no cluster).
 	hack/demo-images-test.sh
+	hack/demo-forge-test.sh
 
 .PHONY: ci-changes-test
 ci-changes-test: ## Check which pull requests skip CI's heavy jobs (hack/ci-changes.sh).
