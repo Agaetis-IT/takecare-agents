@@ -8,6 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
 // status collects one reconciliation's verdicts before they are written.
@@ -24,6 +25,8 @@ type status struct {
 	unknownContent []string
 	// blindSpots are the scope's namespaces nothing given reads.
 	blindSpots []v1alpha1.BlindSpot
+	// pause is the person's pause as read in this reconcile (ADR 0023).
+	pause pause.State
 }
 
 func (s *status) set(condType string, ok bool, reason, message string) {

@@ -34,6 +34,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/report"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
@@ -522,6 +523,13 @@ func (w *Runner) adopt(ctx context.Context, s *v1alpha1.TakeCareSurvey, owner ty
 			w.Metrics.End(resultFailed)
 		}
 		return adoptFailed
+	}
+	if ps := pause.Read(in.Annotations, in.Status.Pause, w.now()); ps.Honored() {
+		// It waits Queued for the pause's end (ADR 0023).
+		if err := waiting(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(s), ps.Waiting("Intendant", owner.Name)); err != nil {
+			logger.Error(err, "say why the survey waits")
+		}
+		return adoptRetry
 	}
 	if metav1.GetControllerOf(s) != nil {
 		return adopted

@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
 // The trigger tests' clock: the Kiné was created three days before now,
@@ -263,6 +264,30 @@ func TestIncidentReviews(t *testing.T) {
 	}
 }
 
+// A paused Kiné starts no review after an incident: the investigation
+// stays due, and is reviewed once the pause ends (ADR 0023).
+func TestIncidentReviewsWaitForThePause(t *testing.T) {
+	t.Parallel()
+	k := trigKine(nil)
+	c := indexedAPI(t, k, trigInvestigation("a-1", "shop/cart", trigNow.Add(-3*time.Hour), nil))
+	r := &Reconciler{Client: c}
+	st := readyStatus(true)
+	st.pause = pause.State{Reason: v1alpha1.ReasonPaused, Until: trigNow.Add(time.Hour), Since: trigNow}
+	if _, err := r.triggers(context.Background(), k, st, trigNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := trigReviews(t, c); len(got) != 0 {
+		t.Fatalf("a paused Kiné created %d review(s)", len(got))
+	}
+	st = readyStatus(true)
+	if _, err := r.triggers(context.Background(), k, st, trigNow.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := trigReviews(t, c); len(got) != 1 {
+		t.Errorf("after the pause: %d review(s), want 1", len(got))
+	}
+}
+
 // The live read before a create sees a review the cache does not hold
 // yet: nothing is created twice.
 func TestIncidentReviewReadLive(t *testing.T) {
@@ -291,6 +316,7 @@ func TestScheduleTrigger(t *testing.T) {
 		stored  *metav1.Time
 		other   []client.Object
 		ready   bool
+		paused  bool
 		review  bool
 		next    time.Time
 		pending v1alpha1.ReviewTrigger
@@ -309,6 +335,9 @@ func TestScheduleTrigger(t *testing.T) {
 				return rv
 			}()}},
 		{name: "due, not Ready", stored: &due, ready: false, next: due.Time, pending: v1alpha1.ReviewTriggerSchedule},
+		// A person's pause skips the due schedule: the next one is planned,
+		// nothing is carried (ADR 0023).
+		{name: "due, paused", stored: &due, ready: true, paused: true, next: monday},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -319,6 +348,9 @@ func TestScheduleTrigger(t *testing.T) {
 			c := indexedAPI(t, append(tc.other, k)...)
 			r := &Reconciler{Client: c}
 			st := readyStatus(tc.ready)
+			if tc.paused {
+				st.pause = pause.State{Reason: v1alpha1.ReasonPaused, Until: trigNow.Add(time.Hour), Since: trigNow}
+			}
 			out, err := r.triggers(context.Background(), k, st, trigNow)
 			if err != nil {
 				t.Fatal(err)

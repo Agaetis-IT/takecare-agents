@@ -113,6 +113,15 @@ func (r *Reconciler) survey(ctx context.Context, in *v1alpha1.TakeCareIntendant,
 	if trigger == "" {
 		return out, nil
 	}
+	if st.pause.Honored() {
+		// A paused Intendant starts no survey (ADR 0023). A due schedule
+		// is skipped, the next one is planned as usual; a change of the
+		// Map or of the registrations waits, shown in pendingTrigger.
+		if t := first(slices.DeleteFunc(fired, func(f v1alpha1.SurveyTrigger) bool { return f == v1alpha1.TriggerSchedule })...); t != "" {
+			out.pending = t
+		}
+		return out, nil
+	}
 	if wait := r.firstPassWait(in, newest, st, now); !wait.IsZero() {
 		out.pending, out.requeue = trigger, earliest(out.requeue, wait)
 		return out, nil

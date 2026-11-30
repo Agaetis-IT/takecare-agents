@@ -32,6 +32,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
@@ -225,6 +226,13 @@ func (w *Worker) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 		return none, false
 	}
 	docKey := client.ObjectKeyFromObject(d)
+	if ps := pause.Read(d.Annotations, d.Status.Pause, w.clock().Now()); ps.Honored() {
+		// Queued before the pause: it waits for the pause's end (ADR 0023).
+		w.Queue.Add(key, inv.CreationTimestamp.Time)
+		w.docOf[key] = docKey
+		w.waiting(ctx, &inv, ps.Waiting("Doc", d.Name))
+		return docKey, true
+	}
 	if n := w.inFlight(docKey); !runnable(d) || n >= maxConcurrent(d) {
 		w.Queue.Add(key, inv.CreationTimestamp.Time)
 		w.docOf[key] = docKey

@@ -30,6 +30,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	kineagent "github.com/agaetis-it/takecare-agents/internal/kine"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
@@ -150,6 +151,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{}, fmt.Errorf("add the finalizer to %s: %w", k.Name, err)
 		}
 	}
+	st.pause = pause.Read(k.Annotations, k.Status.Pause, now)
+	meta.SetStatusCondition(&st.conditions, st.pause.Condition(k.Generation, now))
 	requeue, err := r.reconcileKine(ctx, &k, st)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -168,7 +171,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			requeue = wait
 		}
 	}
-	return ctrl.Result{RequeueAfter: requeue}, nil
+	return ctrl.Result{RequeueAfter: pause.Earliest(requeue, st.pause.Wake(now))}, nil
 }
 
 // kept is the trigger bookkeeping as the status holds it.
@@ -323,12 +326,17 @@ func (r *Reconciler) writeStatus(ctx context.Context, k *v1alpha1.TakeCareKine, 
 	k.Status.Level = st.level
 	k.Status.RenderPendingSince = st.pendingSince
 	k.Status.NextReviewTime, k.Status.PendingTrigger = t.next, t.pending
+	prevPause := pause.Previous(k.Status.Conditions)
+	if st.pause.Reason != "" {
+		k.Status.Pause = st.pause.Status()
+	}
 	for _, c := range st.conditions {
 		meta.SetStatusCondition(&k.Status.Conditions, c)
 	}
 	if err := r.Status().Patch(ctx, k, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("update status of %s: %w", k.Name, err)
 	}
+	pause.Say(ctx, r.Recorder, k, v1alpha1.KindTakeCareKine, st.pause, prevPause)
 	if previous := before.Status.Level; previous != "" && previous != st.level && r.say(k, ReasonLevelChanged, string(st.level)) {
 		r.Recorder.Eventf(k, nil, corev1.EventTypeNormal, ReasonLevelChanged, "Reconcile", "the Kiné works at the %s level (was %s)", st.level, previous)
 	}
@@ -438,6 +446,8 @@ type status struct {
 	// pendingSince is when a deferred rendering of the agent started
 	// waiting, nil when none waits.
 	pendingSince *metav1.Time
+	// pause is the person's pause as read in this reconcile (ADR 0023).
+	pause pause.State
 }
 
 func (s *status) set(condType string, ok bool, reason, message string) {

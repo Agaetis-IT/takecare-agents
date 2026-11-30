@@ -126,7 +126,10 @@ func (r *Reconciler) triggers(ctx context.Context, k *v1alpha1.TakeCareKine, st 
 	out := triggered{next: schedule(k, st, now)}
 	stored := meta.FindStatusCondition(k.Status.Conditions, v1alpha1.ConditionReady)
 	ready := !k.Spec.Suspend && st.isTrue(v1alpha1.ConditionReady) && stored != nil && stored.Status == metav1.ConditionTrue
-	if ready {
+	paused := st.pause.Honored()
+	if ready && !paused {
+		// A paused Kiné starts no review: the investigations that ended
+		// meanwhile are reviewed when the pause ends (ADR 0023).
 		if err := r.incidentReviews(ctx, k, st.level, stored.LastTransitionTime.Time, now, &out); err != nil {
 			return out, err
 		}
@@ -136,6 +139,11 @@ func (r *Reconciler) triggers(ctx context.Context, k *v1alpha1.TakeCareKine, st 
 	}
 	due := k.Status.NextReviewTime
 	if out.next == nil || due == nil || now.Before(due.Time) {
+		return out, nil
+	}
+	if paused {
+		// A due schedule is skipped while paused: the next one is
+		// planned as usual, nothing is carried (ADR 0023).
 		return out, nil
 	}
 	// Due: the due time stays until the review is created, so that its
