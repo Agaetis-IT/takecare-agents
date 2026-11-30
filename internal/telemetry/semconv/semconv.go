@@ -159,5 +159,23 @@ const (
 	MetricProposals = "takecare_proposals_total"
 )
 
+// The staff's metrics, for the dashboards: what each role is now, and what
+// its runs cost. A role is named by its kind and its name, never an id;
+// `name` appears on these metrics only, the older series keep their labels.
+const (
+	// MetricRoleInfo is 1 per role, from its status: kind, name,
+	// effective level and Ready (true, false, unknown).
+	MetricRoleInfo = "takecare_role_info"
+	// MetricUsageTokens counts the tokens of the finished runs, per role
+	// kind, role name and type (input without the cache reads,
+	// cached_input, output: the three add up to the run's tokens), added
+	// once per run from its status.usage.
+	MetricUsageTokens = "takecare_usage_tokens_total"
+	// MetricUsageCost counts the estimated cost of the finished runs, per
+	// role kind, role name and currency, added once per run from its
+	// status.usage.
+	MetricUsageCost = "takecare_usage_cost_total"
+)
+
 // ServiceName is the operator's OpenTelemetry resource service.name.
 const ServiceName = "takecare-operator"

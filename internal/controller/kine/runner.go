@@ -74,6 +74,8 @@ type Runner struct {
 	// Prometheus; ScrapeWait is one scrape interval (spec 02 §5).
 	Usage      func(p *v1alpha1.TakeCarePlatform) usage.Source
 	ScrapeWait time.Duration
+	// UsageMetrics count the usage the end writer records, once per run.
+	UsageMetrics *usage.Metrics
 	// Retention is how long ended investigations are kept: a period that
 	// starts earlier is a blind spot. Zero says nothing.
 	Retention time.Duration
@@ -372,6 +374,7 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1alph
 		return // an end written meanwhile (the backstop) stands, and counted
 	}
 	w.Metrics.End(rv, resultOf(&out))
+	w.UsageMetrics.Count(v1alpha1.KindTakeCareKine, rv.Spec.KineRef.Name, out.Usage)
 	if out.Phase == v1alpha1.RunCompleted {
 		ended := rv.DeepCopy()
 		ended.Status = out

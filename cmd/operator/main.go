@@ -51,6 +51,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/gatewayapi"
 	"github.com/agaetis-it/takecare-agents/internal/httpclient"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	"github.com/agaetis-it/takecare-agents/internal/roleinfo"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry"
 	"github.com/agaetis-it/takecare-agents/internal/usage"
@@ -212,6 +213,25 @@ func run(args []string) error {
 	return nil
 }
 
+// staffMetrics registers the metrics of the roles' runs: their outcomes,
+// what the finished ones cost, counted once per run, and what each role is
+// now, read from the manager's cache at each scrape (the dashboards' staff
+// view).
+func staffMetrics(mgr ctrl.Manager) (*runs.Metrics, *usage.Metrics, error) {
+	outcomes, err := runs.NewMetrics(crmetrics.Registry)
+	if err != nil {
+		return nil, nil, err
+	}
+	cost, err := usage.NewMetrics(crmetrics.Registry)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := roleinfo.Register(crmetrics.Registry, &roleinfo.Collector{Reader: mgr.GetClient(), Log: ctrl.Log.WithName("roleinfo")}); err != nil {
+		return nil, nil, err
+	}
+	return outcomes, cost, nil
+}
+
 // roleRuns is what the Kiné's reviews and the Mécano's maintenances share
 // with the other roles' runs: the A2A client, the run metrics, the usage
 // source and the tracer.
@@ -219,6 +239,7 @@ type roleRuns struct {
 	a2a     *http.Client
 	metrics *runs.Metrics
 	usage   func(p *takecarev1alpha1.TakeCarePlatform) usage.Source
+	counted *usage.Metrics
 	tracer  trace.Tracer
 }
 
@@ -248,7 +269,7 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 	runner := &kine.Runner{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: reviews,
 		Runs: &kagent0103.Runs{HTTP: rr.a2a}, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
-		RunMetrics: rr.metrics, Tracer: rr.tracer, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait,
+		RunMetrics: rr.metrics, Tracer: rr.tracer, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait, UsageMetrics: rr.counted,
 		Retention: cfg.investigationRetention,
 		// The publication (spec 11 §8), posted as the Doc's diagnoses are.
 		Poster: &mcp.Client{HTTP: mcpClient}, Recorder: mgr.GetEventRecorder("takecare-operator"), Metrics: metrics,
@@ -311,7 +332,7 @@ func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cl
 	runner := &mecano.Runner{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: maintenances,
 		Runs: &kagent0103.Runs{HTTP: rr.a2a}, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
-		RunMetrics: rr.metrics, Tracer: rr.tracer, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait,
+		RunMetrics: rr.metrics, Tracer: rr.tracer, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait, UsageMetrics: rr.counted,
 		Caller: &mcp.Client{HTTP: mcpClient}, Canary: &mcp.Client{HTTP: gatewayClient},
 		Recorder: mgr.GetEventRecorder("takecare-operator"),
 		// The publication on change (spec 12 §11), posted as the Kiné's
@@ -437,7 +458,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	if err != nil {
 		return nil, fmt.Errorf("A2A HTTP client: %w", err)
 	}
-	runMetrics, err := runs.NewMetrics(crmetrics.Registry)
+	runMetrics, usageMetrics, err := staffMetrics(mgr)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +481,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace, Phases: phases, Confidences: confidences,
 		Accounting: investigation.Accounting{
 			Usage: usageSource, ScrapeWait: cfg.usageScrapeWait,
-			Poster: &mcp.Client{HTTP: mcpClient}, Duration: duration,
+			Poster: &mcp.Client{HTTP: mcpClient}, Duration: duration, UsageMetrics: usageMetrics,
 		},
 	}
 	if err := mgr.Add(worker); err != nil {
@@ -514,7 +535,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		Tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/intendant"),
 		// The agent pass (spec 10 §5), over the same A2A client as the Doc's.
 		Runs: &kagent0103.Runs{HTTP: a2aClient}, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace, RunMetrics: runMetrics,
-		Usage: usageSource, ScrapeWait: cfg.usageScrapeWait,
+		Usage: usageSource, ScrapeWait: cfg.usageScrapeWait, UsageMetrics: usageMetrics,
 		// The digest (spec 10 §6), posted as the Doc's diagnoses are.
 		Poster: &mcp.Client{HTTP: mcpClient}, Recorder: mgr.GetEventRecorder("takecare-operator"),
 		// The inventory (spec 10 §8) lists the engine's agents.
@@ -534,7 +555,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		return nil, fmt.Errorf("add the survey sweeper: %w", err)
 	}
 	if err := setupKine(mgr, cfg, mcpClient, roleRuns{
-		a2a: a2aClient, metrics: runMetrics, usage: usageSource,
+		a2a: a2aClient, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/kine"),
 	}); err != nil {
 		return nil, err
@@ -542,7 +563,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	// The Mécano, then the verdicts on the runs of the Doc, the Kiné and
 	// the Mécano (ADR 0023).
 	if err := errors.Join(setupMecano(mgr, cfg, mcpClient, gatewayClient, roleRuns{
-		a2a: a2aClient, metrics: runMetrics, usage: usageSource,
+		a2a: a2aClient, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict"))); err != nil {
 		return nil, err
