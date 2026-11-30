@@ -1,0 +1,84 @@
+# The operator's /metrics (the dashboards' source): a Service on every
+# replica's metrics port. With operator.metrics.secure, /metrics is served
+# over HTTPS behind Kubernetes authentication and authorization: a scraper
+# presents its ServiceAccount token and needs `get` on the non-resource URL
+# /metrics, which the reader role below grants to the listed accounts.
+apiVersion: v1
+kind: Service
+metadata:
+  name: takecare-operator-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator-metrics
+spec:
+  selector:
+    {{- include "takecare.operator.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.operator.metrics.port }}
+      targetPort: metrics
+{{- if .Values.operator.metrics.serviceMonitor.enabled }}
+---
+# For a Prometheus run by Prometheus Operator. The token is the scraping
+# Prometheus' own ServiceAccount's (bearerTokenFile, deprecated upstream in
+# favour of authorization, which only reads a Secret); the operator's
+# certificate is self-signed, hence insecureSkipVerify. That Prometheus'
+# ServiceAccount must be listed in operator.metrics.readers, unless it
+# already holds get on /metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: takecare-operator-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator-metrics
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: operator-metrics
+  endpoints:
+    - port: metrics
+      path: /metrics
+      {{- if .Values.operator.metrics.secure }}
+      scheme: https
+      bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tlsConfig:
+        insecureSkipVerify: true
+      {{- else }}
+      scheme: http
+      {{- end }}
+{{- end }}
+{{- with .Values.operator.metrics.readers }}
+---
+# Who may read the operator's /metrics: exactly get on that non-resource
+# URL, nothing else, for the listed ServiceAccounts only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: takecare-operator-metrics-reader
+  labels:
+    {{- include "takecare.labels" $ | nindent 4 }}
+rules:
+  - nonResourceURLs: ["/metrics"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: takecare-operator-metrics-reader
+  labels:
+    {{- include "takecare.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: takecare-operator-metrics-reader
+subjects:
+  {{- range . }}
+  - kind: ServiceAccount
+    name: {{ required "operator.metrics.readers[].name is required" .name | quote }}
+    namespace: {{ required "operator.metrics.readers[].namespace is required" .namespace | quote }}
+  {{- end }}
+{{- end }}

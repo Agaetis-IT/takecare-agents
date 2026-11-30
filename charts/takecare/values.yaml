@@ -54,8 +54,18 @@ operator:
   metrics:
     # -- Serve /metrics over HTTPS behind Kubernetes authentication.
     secure: true
-    # -- The port of /metrics.
+    # -- The port of /metrics, served by the Service takecare-operator-metrics.
     port: 8443
+    serviceMonitor:
+      # -- Render a ServiceMonitor (Prometheus Operator's API) for the
+      # operator's /metrics. Its Prometheus' ServiceAccount needs get on
+      # /metrics: list it in readers below.
+      enabled: false
+    # -- ServiceAccounts that may read the operator's /metrics, each
+    # {namespace, name}: a ClusterRole takecare-operator-metrics-reader with
+    # get on the non-resource URL /metrics only, bound to them. Empty: none
+    # is rendered (a Prometheus whose chart already grants it needs none).
+    readers: []
   # -- Scheduling of the operator pods.
   nodeSelector: {}
   # -- Scheduling of the operator pods.

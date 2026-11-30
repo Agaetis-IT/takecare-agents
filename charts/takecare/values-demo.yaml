@@ -247,6 +247,27 @@ prometheus:
   # which the platform's gateway-metrics-not-scraped check looks for. A second
   # job doubled every series (found by the end-to-end run); the operator's
   # usage queries collapse such duplicates anyway.
+  # The operator's own metrics (the dashboards' source), scraped once, by
+  # this job: the endpoint slices of the Service takecare-operator-metrics, over
+  # HTTPS with the Prometheus ServiceAccount's token. That account already
+  # holds get on /metrics (the Prometheus chart's ClusterRole), so the demo lists no
+  # operator.metrics.readers; the operator's certificate is self-signed.
+  extraScrapeConfigs: |
+    - job_name: takecare-operator
+      scheme: https
+      bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tls_config:
+        insecure_skip_verify: true
+      kubernetes_sd_configs:
+        - role: endpointslice
+          namespaces:
+            names: [{{ .Release.Namespace }}]
+      relabel_configs:
+        - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpointslice_port_name]
+          regex: takecare-operator-metrics;metrics
+          action: keep
+        - source_labels: [__meta_kubernetes_pod_name]
+          target_label: pod
   serverFiles:
     alerting_rules.yml:
       groups:

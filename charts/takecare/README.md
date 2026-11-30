@@ -246,8 +246,10 @@ Mirroring every image and installing without Internet access is tracked in issue
 | operator.affinity | object | `{}` | Scheduling of the operator pods. |
 | operator.extraArgs | list | `[]` | Extra arguments for the operator binary, for example ["--zap-log-level=debug"]. |
 | operator.image | object | `{"pullPolicy":"IfNotPresent","registry":"ghcr.io/agaetis-it","repository":"takecare-agents-operator","tag":""}` | The operator image; its tag empty: the chart's appVersion. |
-| operator.metrics.port | int | `8443` | The port of /metrics. |
+| operator.metrics.port | int | `8443` | The port of /metrics, served by the Service takecare-operator-metrics. |
+| operator.metrics.readers | list | `[]` | ServiceAccounts that may read the operator's /metrics, each {namespace, name}: a ClusterRole takecare-operator-metrics-reader with get on the non-resource URL /metrics only, bound to them. Empty: none is rendered (a Prometheus whose chart already grants it needs none). |
 | operator.metrics.secure | bool | `true` | Serve /metrics over HTTPS behind Kubernetes authentication. |
+| operator.metrics.serviceMonitor.enabled | bool | `false` | Render a ServiceMonitor (Prometheus Operator's API) for the operator's /metrics. Its Prometheus' ServiceAccount needs get on /metrics: list it in readers below. |
 | operator.nodeSelector | object | `{}` | Scheduling of the operator pods. |
 | operator.replicas | int | `2` | Two replicas with leader election in production; the demo runs one and the platform reports it as a production gap (spec 01). |
 | operator.resources | object | `{"limits":{"memory":"512Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}` | Requests and limits of the operator container. |
