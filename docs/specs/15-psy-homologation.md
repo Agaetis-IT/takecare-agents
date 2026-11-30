@@ -17,7 +17,7 @@ Today the benches (spec 04, spec 14) score a pass with matchers: a regular expre
 
 It also defines what a homologation plays and produces: the **ground** file format, the second test ground, the homologation run (`hack/homologate.sh`), the **skill report** and its fingerprint, the reserved scenarios' home, and the release gate.
 
-The product owner's go on the phase-1 recommendations, quoted: "Toutes les recommandations acceptées" (decisions D1 to D9 below), and on running the engine trial beside this spec: "Oui, les deux en parallèle". The product owner's go on this spec's open questions, quoted: "Toutes acceptées (plancher 8/12)"; the answers are written into the sections below.
+The product owner's go on the phase-1 recommendations, quoted: "Toutes les recommandations acceptées" (decisions D1 to D9 below), and on running the engine trial beside this spec: "Oui, les deux en parallèle". The product owner's go on this spec's open questions, quoted: "Toutes acceptées (plancher 8/12)"; the answers are written into the sections below. The product owner's go on calibrating each input mode, quoted: "Calibrer pour chaque cas, avec et sans les résultats d'outils (recommandé)" (§7).
 
 ## 2. The Psy's shape for 1.0 (D1)
 
@@ -126,7 +126,7 @@ A judge counts only once calibrated against people, for one grid version, one ju
 - **The Doc**: the demo's three scenarios. The `false-alarm` scenario arrives in lot P5, after the first calibration (§16): it joins the sample at the recalibration that follows P5, and §4.1's false-alarm reading counts in a homologation only from that recalibration on.
 - **The Kiné and the Mécano**: that role's bench scenarios (spec 11 §12, spec 12 §16), stratified the same way.
 
-**The input modes.** The sample's passes come from demo runs, which captured the tool results. Each pass is judged twice: with the tool results, and with them withheld from the same archive entry (no extra role run, only judge calls). The measures and the bar below apply to each mode on its own; the record names the modes that passed, and the player refuses to judge in a mode no passing record covers.
+**The input modes.** The sample's passes come from demo runs, which captured the tool results. Each pass is judged twice: with the tool results, and with them withheld from the same archive entry (no extra role run, only judge calls). One calibration with the results counting for both modes is not enough: it would prove the judge on the richer inputs only. The measures and the bar below apply to each mode on its own; the record names the modes that passed, and the player refuses to judge in a mode no passing record covers.
 
 **The scorers (D8).** The product owner and one SRE. Each scores the 30 passes **blind**, criterion by criterion, with the grid's text: they see the answer, the tool calls and the scenario, never the judge's scores nor each other's. Then they settle their differences into a consensus score per criterion.
 
@@ -306,6 +306,4 @@ Each needs its own go when its lot is built:
 
 The questions of the draft are answered above by the product owner: the grid floor (§11), the judge model and its family (§6.1), the archive's home and retention (§7.1), the reserved set's size (§12), the skills of the 1.0 gate and the Intendant's score (§4, §13), the second ground's application (§9), and judging without content capture (§6.2).
 
-One question follows from the last answer, with its conservative reading written above meanwhile:
-
-1. **Calibration per input mode** (§7). The sample comes from demo passes that captured the tool results, while the second ground is judged without them. This spec calibrates each mode on its own: the same 30 passes judged twice, with the results and with them withheld, each mode held to the bar, and the player refusing a mode no record covers. The cost is judge calls only, no extra role run. The alternative, one calibration with the results counting for both modes, is cheaper but proves the judge only on the richer inputs.
+The question that followed from the last answer, calibration per input mode, is answered too: each mode is calibrated on its own (§7).
