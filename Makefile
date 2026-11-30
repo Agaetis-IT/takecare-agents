@@ -441,8 +441,8 @@ demo-bench-intendant: ## Intendant bench: N surveys of the demo against the benc
 	hack/bench-intendant.sh $(N)
 demo-bench-kine: ## Kiné bench: N silent reviews at Practitioner of a fixed investigation, scored against test/bench/kine/expected.yaml (BENCH_MIN=k fails under k; BENCH_CHAIN=1 reviews live Doc runs, not counted; BENCH_MAX_COST=usd stops before the cap).
 	hack/bench-kine.sh $(N)
-demo-bench-mecano: ## Mécano bench: N silent maintenances at Practitioner, scored against test/scenarios/removed-api-upgrade.yaml; a pull request opened fails a run (BENCH_MIN=k fails under k; BENCH_MAX_COST=usd stops before the cap).
-	hack/bench-mecano.sh $(N)
+demo-bench-mecano: ## Mécano bench: N silent maintenances at Practitioner, scored against test/scenarios/removed-api-upgrade.yaml; a pull request opened fails a run (BENCH_MIN=k fails under k; BENCH_MAX_COST=usd stops before the cap; PROPOSE=1 measures non-silent runs and their draft pull requests, no bar).
+	hack/bench-mecano.sh $(if $(PROPOSE),--propose) $(N)
 demo-screens: ## Port-forward Prometheus, Alertmanager and Jaeger, and print the URLs.
 	hack/demo.sh screens
 demo-screens-stop: ## Stop the port-forwards demo-screens started.
