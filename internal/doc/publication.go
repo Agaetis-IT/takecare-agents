@@ -191,18 +191,18 @@ func (p Publication) Blocks() []any {
 // and Slack's notification fallback.
 func (p Publication) Text() string {
 	var b strings.Builder
-	// Slack reads the notification text as mrkdwn: the header line, its
-	// nickname and the alert's labels, is escaped there (cut first, so
-	// that the cut never lands inside an entity), not in the plain_text
-	// header.
+	// Slack reads the notification text as mrkdwn: every line is escaped
+	// there, the header's nickname and alert labels, the model's diagnosis
+	// and the alerts' names included (the header cut first, so that the
+	// cut never lands inside an entity), not in the plain_text header.
 	b.WriteString(report.Escape(p.header()) + "\n")
 	if p.Apprentice {
 		b.WriteString(ApprenticeBanner + "\n")
 	}
-	b.WriteString(report.Plain(p.Diagnosis) + "\n")
-	b.WriteString(p.context() + "\n")
+	b.WriteString(report.Escape(report.Plain(p.Diagnosis)) + "\n")
+	b.WriteString(report.Escape(p.context()) + "\n")
 	for _, n := range p.notes() {
-		b.WriteString(n + "\n")
+		b.WriteString(report.Escape(n) + "\n")
 	}
 	return b.String()
 }

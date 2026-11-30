@@ -114,9 +114,10 @@ func TestPublicationApprenticeHidesThePlan(t *testing.T) {
 }
 
 // The model's text and the names never become Slack markup: &, < and >
-// are escaped, every mrkdwn text is verbatim, every section is within
-// Block Kit's bound; a pull request's link is markup only when nothing in
-// it can close the link (docs.slack.dev).
+// are escaped, in the blocks and in the notification text, which Slack
+// reads as mrkdwn too; every mrkdwn text is verbatim, every section is
+// within Block Kit's bound; a pull request's link is markup only when
+// nothing in it can close the link (docs.slack.dev).
 func TestPublicationCannotInject(t *testing.T) {
 	mt := completedMaintenance()
 	mt.Status.Findings[0].Text = "<!channel> see <https://evil.example|here> & " + strings.Repeat("x", 5000)
@@ -141,6 +142,14 @@ func TestPublicationCannotInject(t *testing.T) {
 	}
 	if n, v := strings.Count(got, `"type":"mrkdwn"`), strings.Count(got, `"verbatim":true`); n == 0 || n != v {
 		t.Errorf("%d mrkdwn texts, %d verbatim", n, v)
+	}
+	if rest := strings.NewReplacer("&amp;", "", "&lt;", "", "&gt;", "").Replace(m.Text); strings.ContainsAny(rest, "&<>") {
+		t.Errorf("the text holds markup:\n%s", m.Text)
+	}
+	for _, want := range []string{"&lt;!channel&gt; see &lt;https://evil.example|here&gt; &amp;", "&lt;@U123&gt;", "&lt;!here&gt;", "|&lt;!everyone&gt;/pull/1"} {
+		if !strings.Contains(m.Text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, m.Text)
+		}
 	}
 	for _, b := range m.Blocks {
 		if txt, ok := b.(map[string]any)["text"].(map[string]any); ok {
@@ -192,6 +201,28 @@ func TestPublicationHeaderEscape(t *testing.T) {
 	spaces := Publication{Mecano: mecanoName, Nickname: "   ", Scheduled: true}
 	if got, want := spaces.header(), "Mécano payments · scheduled maintenance"; got != want {
 		t.Errorf("spaces only: header %q, want %q", got, want)
+	}
+}
+
+// The header is cut at Block Kit's 150 characters, an ellipsis last: a
+// header of exactly 150 stays whole, one more is cut (docs.slack.dev,
+// header block). A Mécano's name may be far longer than a nickname.
+func TestPublicationHeaderCut(t *testing.T) {
+	frame := utf8.RuneCountInString("Mécano  · scheduled maintenance") // the header without the name
+	exact := Publication{Mecano: strings.Repeat("m", headerLimit-frame), Scheduled: true}
+	if h := exact.header(); utf8.RuneCountInString(h) != headerLimit || strings.HasSuffix(h, "…") {
+		t.Errorf("a header of exactly %d characters is changed: %d, %q", headerLimit, utf8.RuneCountInString(h), h)
+	}
+	long := Publication{Mecano: strings.Repeat("é", 253), Scheduled: true}
+	h := long.header()
+	if n := utf8.RuneCountInString(h); n != headerLimit || !strings.HasSuffix(h, "…") || !strings.HasPrefix(h, "Mécano ééé") {
+		t.Errorf("header of %d characters, want %d and cut: %q", n, headerLimit, h)
+	}
+	if !utf8.ValidString(h) {
+		t.Errorf("the cut splits a character: %q", h)
+	}
+	if first := firstLine(long.Message().Text); first != h {
+		t.Errorf("text's first line %q, want the cut header", first)
 	}
 }
 
