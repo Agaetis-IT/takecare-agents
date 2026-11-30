@@ -185,7 +185,7 @@ A review is published at the lower of its `spec.level` and the Kiné's effective
 
 The message, in English, Block Kit for the `slack` adapter and the same content as text for `log`, every `mrkdwn` text `verbatim`:
 
-- header: `Kiné · {alertname} on {entity or namespace}` for a per-incident review, `Kiné · periodic review` for a scheduled one, `Kiné · review on demand` for one made by hand over a period, with the Kiné's name unless it is `kine`;
+- header: `Kiné · {alertname} on {entity or namespace}` for a per-incident review, `Kiné · periodic review` for a scheduled one, `Kiné · review on demand` for one made by hand over a period, with the Kiné's name unless it is `kine`; a `displayName` takes the name's place (spec 06 §1);
 - the problem statement;
 - the recurrences, by record id and date;
 - the actions, first 10, each with its id, state and text, then how many more;

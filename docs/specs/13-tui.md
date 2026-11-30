@@ -5,7 +5,7 @@
 | Status | Proposed |
 | Date | 2026-11-24 |
 | Related decisions | ADR 0001, 0008, 0014, 0015, 0019, 0023; specs 03, 04, 06 (§5, §11), 08 (§4, §6), 10 (§3, §4, §7), 14 |
-| Amended | by ADR 0023 (Proposed): the training ground (§13), the action commands and the write scope (§14), nicknames in `status` (§3.2) |
+| Amended | by ADR 0023 (Proposed): the training ground (§13), the action commands and the write scope (§14), active pauses in `status` (§3.2) |
 
 ## 1. Purpose
 
@@ -58,7 +58,7 @@ Prints the release version, the commit and the Go version it was built with. `--
 Reads the cluster (§6) and shows, for the operator's namespace (`--namespace`, `takecare-system` by default):
 
 - the `TakeCarePlatform`: its conditions;
-- each role (`TakeCareDoc`, `TakeCareIntendant`, `TakeCareRanger`): its name, shown `nickname · role` when it has a nickname (`spec.displayName`, lot N; the role's name stays its identity), its level, active pauses (ADR 0023) with their end and actor, `Ready` with its reason and message, its other conditions that are not `True`, its blind spots with their reasons;
+- each role (`TakeCareDoc`, `TakeCareIntendant`, `TakeCareRanger`): its nickname when it has one, as "nickname · kind" (spec 06 §1), its level, its active pauses (ADR 0023) with their end and actor, `Ready` with its reason and message, its other conditions that are not `True`, its blind spots with their reasons;
 - each `TakeCareConnector`: `Ready`, its tools counted by class (`read`, `propose`, `act`) and, separately, the number marked `content` (ADR 0014 §5), its Map revision for a `map` connector;
 - the five newest `TakeCareSurvey` and `TakeCareInvestigation` records: phase, trigger, age, and the reason of one that did not complete.
 

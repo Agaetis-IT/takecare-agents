@@ -217,8 +217,14 @@ func (r *Reconciler) readAlerts(ctx context.Context, rg *v1alpha1.TakeCareRanger
 		return
 	}
 	st.set(ConditionAlertsSource, true, ReasonAlertsRead, "the gateway's counters are read from "+p.Spec.Observability.Metrics.PrometheusURL)
+	// With a nickname, each alert is signed "nickname · Ranger" (concept
+	// C21); the event's object stays the Ranger.
+	by := ""
+	if who := rg.Spec.DisplayName.Byline("Ranger"); who != "Ranger" {
+		by = who + ": "
+	}
 	for _, a := range alerts {
-		r.Recorder.Eventf(rg, nil, a.eventType, a.reason, "Reconcile", "%s", a.message)
+		r.Recorder.Eventf(rg, nil, a.eventType, a.reason, "Reconcile", "%s%s", by, a.message)
 	}
 }
 

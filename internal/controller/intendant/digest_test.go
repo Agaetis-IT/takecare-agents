@@ -163,18 +163,35 @@ func TestDigestDestination(t *testing.T) {
 // The header names the Intendant unless its name only repeats the kind;
 // the context says which layers were not read, and where to see why.
 func TestDigestWording(t *testing.T) {
+	const platform = "platform"
 	s, ps := digestSurvey()
 	for _, c := range []struct {
-		name, header string
+		name, nickname, header string
 	}{
-		{"intendant", "Intendant: 3 proposals to review"},
-		{"platform", "Intendant platform: 3 proposals to review"},
-		{"Bad*Name", "Intendant ?: 3 proposals to review"},
+		{Kind, "", "Intendant: 3 proposals to review"},
+		{platform, "", "Intendant platform: 3 proposals to review"},
+		{"Bad*Name", "", "Intendant ?: 3 proposals to review"},
+		{platform, "Rescue One", "Rescue One · Intendant: 3 proposals to review"},
+		{Kind, "Rescue One", "Rescue One · Intendant: 3 proposals to review"},
+		{platform, "  ", "Intendant platform: 3 proposals to review"},
 	} {
 		s.Spec.IntendantRef.Name = c.name
-		if h := NewDigest(s, ps).header(); h != c.header {
-			t.Errorf("%s: header %q, want %q", c.name, h, c.header)
+		d := NewDigest(s, ps)
+		d.Nickname = c.nickname
+		if h := d.header(); h != c.header {
+			t.Errorf("%s %q: header %q, want %q", c.name, c.nickname, h, c.header)
 		}
+	}
+	// The notification text, read as mrkdwn by Slack, escapes the nickname;
+	// the plain_text header shows it as typed.
+	d := NewDigest(s, ps)
+	d.Nickname = "<!here>"
+	m := d.Message()
+	if got, want := strings.SplitN(m.Text, "\n", 2)[0], "&lt;!here&gt; · Intendant: 3 proposals to review"; got != want {
+		t.Errorf("text's first line %q, want %q", got, want)
+	}
+	if got, want := m.Blocks[0].(map[string]any)["text"].(map[string]any)["text"], "<!here> · Intendant: 3 proposals to review"; got != want {
+		t.Errorf("header %q, want %q", got, want)
 	}
 	s.Status.ProposalCounts = &v1alpha1.ProposalCounts{Add: 1, Total: 1}
 	if h := NewDigest(s, ps).header(); !strings.HasSuffix(h, ": 1 proposal to review") {

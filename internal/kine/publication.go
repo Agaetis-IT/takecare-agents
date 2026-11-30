@@ -27,6 +27,8 @@ const headerLimit = 150
 // Publication is the message of one completed review (spec 11 §8): what
 // the review recorded, at the level it is published at.
 type Publication struct {
+	// Nickname is the Kiné's spec.displayName, empty without one.
+	Nickname string
 	// Kine is the Kiné's name, Namespace and Review the review's.
 	Kine, Namespace, Review string
 	// Alert and Target name the incident of a per-incident review: the
@@ -99,11 +101,13 @@ func (p Publication) Empty() bool {
 	return p.Problem.Statement == "" && len(p.Problem.Recurrences) == 0 && len(p.Actions) == 0 && p.More == 0
 }
 
-// header names the incident, or the review over a period, and the Kiné unless
-// its name only repeats the kind (the chart's "kine").
+// header names the incident, or the review over a period, and the Kiné:
+// by its nickname (nickname, p.Nickname escaped or not as the text needs
+// it), else by its name unless that only repeats the kind (the chart's
+// "kine").
 func (p Publication) header() string {
-	who := "Kiné"
-	if p.Kine != Kind {
+	who := v1alpha1.DisplayName(p.Nickname).Byline("Kiné")
+	if who == "Kiné" && p.Kine != Kind {
 		who += " " + p.Kine
 	}
 	var h string
@@ -237,7 +241,10 @@ func (p Publication) blocks() []any {
 
 func (p Publication) text() string {
 	var b strings.Builder
-	b.WriteString(p.header() + "\n")
+	// Slack reads the notification text as mrkdwn: the header line is
+	// escaped there (cut first, so that the cut never lands inside an
+	// entity), not in the plain_text header.
+	b.WriteString(report.Escape(p.header()) + "\n")
 	if p.Apprentice {
 		b.WriteString(ApprenticeBanner + "\n")
 	}
