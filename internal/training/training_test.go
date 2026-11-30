@@ -248,6 +248,9 @@ func checkNoLeaks(t *testing.T, r *rig, calls []string) {
 }
 
 // What up refuses before it creates or installs anything.
+// notVerified ends the refusal of a signature that names another digest.
+const notVerified = "nothing installed"
+
 func TestUpRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -256,7 +259,7 @@ func TestUpRefusals(t *testing.T) {
 	}{
 		{"pseudo-version", func(r *rig) { r.tr.Version = "v0.6.1-0.20261130120000-0123456789ab" }, devBuild},
 		{"devel", func(r *rig) { r.tr.Version = "(devel)" }, devBuild},
-		{"a cluster takecare did not create", func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "nodes"), "server\nagent\n") }, "did not create"},
+		{"a cluster takecare did not create", func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "nodes"), "s\tserver\t\na\tagent\t\n") }, "did not create"},
 		{"one image does not verify", func(r *rig) {
 			writeFile(r.t, filepath.Join(r.fake, "cosign-bad"), imageRepo("mcp-map")+"\n")
 		}, "does not verify"},
@@ -264,6 +267,19 @@ func TestUpRefusals(t *testing.T) {
 			writeFile(r.t, filepath.Join(r.fake, "cosign-bad"), chartRepo("takecare")+"\n")
 		}, "does not verify"},
 		{"cosign verified nothing", func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "cosign-empty"), "") }, "verified nothing"},
+		{"a payload without a digest", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{"critical":{"image":{}}}]`)
+		}, notVerified},
+		{"a payload with an empty digest", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{"critical":{"image":{"docker-manifest-digest":""}}}]`)
+		}, notVerified},
+		{"a payload without critical", func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{}]`) }, notVerified},
+		{"a payload with another digest", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{"critical":{"image":{"docker-manifest-digest":"`+digestOf("another")+`"}}}]`)
+		}, notVerified},
+		{"one good payload and one without a digest", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{"critical":{"image":{"docker-manifest-digest":"@DIGEST@"}}},{"critical":{"image":{}}}]`)
+		}, notVerified},
 		{"resolve fails", func(r *rig) {
 			r.tr.Resolve = func(context.Context, string, string) (string, error) { return "", errors.New("registry down") }
 		}, "registry down"},
@@ -367,7 +383,7 @@ func TestDownAndReset(t *testing.T) {
 
 	// Another cluster of the same name, nodes without our token.
 	nodes, _ := os.ReadFile(filepath.Join(r.fake, "nodes"))
-	writeFile(t, filepath.Join(r.fake, "nodes"), "server someone-else\nagent someone-else\n")
+	writeFile(t, filepath.Join(r.fake, "nodes"), "s\tserver\tsomeone-else\na\tagent\tsomeone-else\n")
 	for name, run := range map[string]func() error{
 		"down":  func() error { return r.tr.Down(t.Context(), yes) },
 		"reset": func() error { return r.tr.Reset(t.Context()) },
@@ -429,6 +445,35 @@ func TestRecordWithoutCluster(t *testing.T) {
 	}
 	if len(callsTo(r.calls(), "k3d cluster delete")) != 0 {
 		t.Error("deleted a cluster that has no node")
+	}
+}
+
+// A record whose cluster lost its nodes but kept a container (an orphan
+// k3d load balancer): up names it and stops, down names it and leaves it.
+func TestRecordWithOrphanContainers(t *testing.T) {
+	r := newRig(t)
+	if err := r.up(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(r.fake, "nodes"), "k3d-takecare-training-serverlb\tloadbalancer\t\n")
+	r.calls()
+	err := r.up()
+	if err == nil || !strings.Contains(err.Error(), "no server or agent node") || !strings.Contains(err.Error(), "k3d-takecare-training-serverlb") {
+		t.Fatalf("up with only an orphan container: %v", err)
+	}
+	c := r.calls()
+	if n := len(callsTo(c, "k3d cluster create")) + len(callsTo(c, "k3d cluster delete")) + len(callsTo(c, "k3d kubeconfig write")) + len(callsTo(c, "helm upgrade")); n != 0 {
+		t.Errorf("up acted on an orphan: %q", c)
+	}
+	var asked string
+	if err := r.tr.Down(t.Context(), func(what string) bool { asked = what; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, "k3d-takecare-training-serverlb stay") {
+		t.Errorf("down asked %q", asked)
+	}
+	if c := r.calls(); len(callsTo(c, "k3d cluster delete"))+len(callsTo(c, "docker rm")) != 0 {
+		t.Errorf("down deleted an orphan: %q", c)
 	}
 }
 

@@ -219,7 +219,7 @@ func (t *Trainer) Reset(ctx context.Context) error {
 	if err != nil {
 		return t.notOurs(err)
 	}
-	n, err := t.owned(ctx, rec)
+	n, _, err := t.owned(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -245,13 +245,18 @@ func (t *Trainer) Down(ctx context.Context, confirm func(what string) bool) erro
 	if err != nil {
 		return t.notOurs(err)
 	}
-	n, err := t.owned(ctx, rec)
+	n, others, err := t.owned(ctx, rec)
 	if err != nil {
 		return err
 	}
 	what := fmt.Sprintf("the k3d cluster %s (%d node containers) and the state directory %s", t.Name, n, t.dir())
 	if n == 0 {
 		what = fmt.Sprintf("the state directory %s (the cluster %s has no node left)", t.dir(), t.Name)
+		if len(others) > 0 {
+			// Not nodes takecare can prove it owns: named, never deleted.
+			what += fmt.Sprintf("; the containers %s stay: remove them yourself (docker rm -f %s)",
+				strings.Join(others, ", "), strings.Join(others, " "))
+		}
 	}
 	if !confirm(what) {
 		return errors.New("nothing deleted")
@@ -291,8 +296,15 @@ func (t *Trainer) cluster(ctx context.Context) (*Record, error) {
 	case rec == nil && len(n) > 0:
 		return nil, fmt.Errorf("a k3d cluster %s exists that takecare did not create: nothing done (another --name, or delete it yourself)", t.Name)
 	case rec != nil && len(n) > 0:
-		if _, err := t.owned(ctx, rec); err != nil {
+		count, others, err := t.owned(ctx, rec)
+		if err != nil {
 			return nil, err
+		}
+		if count == 0 {
+			// Containers left without a node (a k3d load balancer):
+			// not nodes takecare can prove it owns, so never deleted.
+			return nil, fmt.Errorf("the training cluster %s is recorded but has no server or agent node, only the containers %s, which takecare does not delete: remove them yourself (docker rm -f %s), then takecare training up",
+				t.Name, strings.Join(others, ", "), strings.Join(others, " "))
 		}
 		_, _ = fmt.Fprintf(t.Out, "the k3d cluster %s is in place\n", t.Name)
 	default:
@@ -326,50 +338,53 @@ func (t *Trainer) cluster(ctx context.Context) (*Record, error) {
 	return rec, nil
 }
 
-// node is one container of a k3d cluster: its role and owner label.
-type node struct{ role, owner string }
+// node is one container of a k3d cluster: its name, role and owner label.
+type node struct{ name, role, owner string }
 
 // nodes lists the containers k3d made for the cluster, load balancer
 // and tools included.
 func (t *Trainer) nodes(ctx context.Context) ([]node, error) {
 	out, err := t.run(ctx, docker, "ps", "--all", "--filter", "label=k3d.cluster="+t.Name,
-		"--format", `{{.Label "k3d.role"}} {{.Label "`+OwnerLabel+`"}}`)
+		"--format", `{{.Names}}\t{{.Label "k3d.role"}}\t{{.Label "`+OwnerLabel+`"}}`)
 	if err != nil {
 		return nil, fmt.Errorf("list the containers of the k3d cluster %s: %w", t.Name, err)
 	}
 	var nodes []node
 	for line := range strings.Lines(string(out)) {
-		f := strings.Fields(line)
-		if len(f) == 0 {
+		line = strings.TrimRight(line, "\r\n")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		n := node{role: f[0]}
-		if len(f) > 1 {
-			n.owner = f[1]
+		f := strings.Split(line, "\t")
+		for len(f) < 3 {
+			f = append(f, "")
 		}
-		nodes = append(nodes, n)
+		nodes = append(nodes, node{name: strings.TrimSpace(f[0]), role: strings.TrimSpace(f[1]), owner: strings.TrimSpace(f[2])})
 	}
 	return nodes, nil
 }
 
 // owned counts the cluster's server and agent nodes, and refuses unless
-// each carries the record's token.
-func (t *Trainer) owned(ctx context.Context, rec *Record) (int, error) {
+// each carries the record's token. It also names the cluster's other
+// containers (load balancer, tools), which carry no token.
+func (t *Trainer) owned(ctx context.Context, rec *Record) (int, []string, error) {
 	nodes, err := t.nodes(ctx)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	count := 0
+	var others []string
 	for _, n := range nodes {
 		if n.role != "server" && n.role != "agent" {
+			others = append(others, n.name)
 			continue
 		}
 		if n.owner != rec.Token {
-			return 0, fmt.Errorf("the k3d cluster %s is not the one takecare created (its %s node's %s label does not match %s): nothing done", t.Name, n.role, OwnerLabel, t.recordPath())
+			return 0, nil, fmt.Errorf("the k3d cluster %s is not the one takecare created (its %s node's %s label does not match %s): nothing done", t.Name, n.role, OwnerLabel, t.recordPath())
 		}
 		count++
 	}
-	return count, nil
+	return count, others, nil
 }
 
 // applyAll applies every manifest of the demo, in file order.

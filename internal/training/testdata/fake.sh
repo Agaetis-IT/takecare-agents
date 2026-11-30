@@ -24,7 +24,7 @@ case "${tool} ${1:-} ${2:-}" in
       if [ "$prev" = "--runtime-label" ]; then token="${a#*=}"; token="${token%%@*}"; fi
       prev="$a"
     done
-    printf 'server %s\nagent %s\nloadbalancer\n' "$token" "$token" >"${d}/nodes"
+    printf 'k3d-%s-server-0\tserver\t%s\nk3d-%s-agent-0\tagent\t%s\nk3d-%s-serverlb\tloadbalancer\t\n' "$3" "$token" "$3" "$token" "$3" >"${d}/nodes"
     ;;
   "k3d cluster delete") rm -f "${d}/nodes" ;;
   "k3d kubeconfig write")
@@ -54,6 +54,7 @@ case "${tool} ${1:-} ${2:-}" in
   "cosign verify "*)
     for ref; do :; done
     if [ -f "${d}/cosign-empty" ]; then echo "[]"; exit 0; fi
+    if [ -f "${d}/cosign-payload" ]; then sed "s|@DIGEST@|${ref#*@}|g" "${d}/cosign-payload"; exit 0; fi
     if grep -qxF "${ref%@*}" "${d}/cosign-bad" 2>/dev/null; then echo "no matching signatures" >&2; exit 1; fi
     echo '[{"critical":{"image":{"docker-manifest-digest":"'"${ref#*@}"'"}}}]'
     ;;

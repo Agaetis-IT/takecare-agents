@@ -135,9 +135,11 @@ func (t *Trainer) cosignVerify(ctx context.Context, ref, digest string) error {
 	if err := json.Unmarshal(bytes.TrimSpace(out), &payloads); err != nil || len(payloads) == 0 {
 		return fmt.Errorf("cosign verified nothing for %s", ref)
 	}
+	// Every payload names exactly the digest being verified: an empty or
+	// missing one is a signature over nothing known.
 	for _, p := range payloads {
-		if d := p.Critical.Image.Digest; d != "" && d != digest {
-			return fmt.Errorf("cosign verified %s for %s: another digest", d, ref)
+		if d := p.Critical.Image.Digest; d != digest {
+			return fmt.Errorf("cosign verified %q for %s, not %s: nothing installed", d, ref, digest)
 		}
 	}
 	return nil
