@@ -491,15 +491,16 @@ func TestDashboardsOffByDefault(t *testing.T) {
 func TestDashboardsRendered(t *testing.T) {
 	files := readDashboards(t)
 	for _, tc := range []struct {
-		name           string
-		sets           []string
-		labels         map[string]string
-		folder, source string
+		name                      string
+		sets                      []string
+		labels                    map[string]string
+		folder, source, namespace string
 	}{
 		{name: "defaults", sets: []string{flagSet, "dashboards.enabled=true"}, labels: map[string]string{"grafana_dashboard": "1"}},
 		{name: "set", sets: []string{flagSet, "dashboards.enabled=true", flagSet, "dashboards.labels.grafana_dashboard=null",
-			flagSet, "dashboards.labels.team=sre", flagSet, "dashboards.folder=Staff", flagSet, "dashboards.datasource=prom-main"},
-			labels: map[string]string{"team": "sre"}, folder: "Staff", source: "prom-main"},
+			flagSet, "dashboards.labels.team=sre", flagSet, "dashboards.folder=Staff", flagSet, "dashboards.datasource=prom-main",
+			flagSet, "dashboards.namespace=monitoring"},
+			labels: map[string]string{"team": "sre"}, folder: "Staff", source: "prom-main", namespace: "monitoring"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cms := dashboardConfigMaps(render(t, releaseName, append(prodArgs(), tc.sets...)...))
@@ -512,8 +513,12 @@ func TestDashboardsRendered(t *testing.T) {
 					t.Errorf("no ConfigMap takecare-dashboard-%s", name)
 					continue
 				}
-				if cm.GetNamespace() != releaseNamespace {
-					t.Errorf("%s: namespace %q", cm.GetName(), cm.GetNamespace())
+				ns := tc.namespace
+				if ns == "" {
+					ns = releaseNamespace
+				}
+				if cm.GetNamespace() != ns {
+					t.Errorf("%s: namespace %q, want %q", cm.GetName(), cm.GetNamespace(), ns)
 				}
 				for k, v := range tc.labels {
 					if cm.GetLabels()[k] != v {

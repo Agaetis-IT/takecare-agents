@@ -169,11 +169,13 @@ demo:
   mecano:
     enabled: true
 
-# The staff's dashboards, for the demo's Grafana below: its sidecar picks
-# up the ConfigMaps by their label, into the folder TakeCare.
+# The staff's dashboards, for the demo's Grafana below, in its namespace
+# (grafana.namespaceOverride, the same name): its sidecar picks up the
+# ConfigMaps by their label, into the folder TakeCare.
 dashboards:
   enabled: true
   folder: TakeCare
+  namespace: takecare-grafana
 
 # ---------------------------------------------------------------------------
 # Demo infrastructure: in production these are the customer's.
@@ -346,15 +348,20 @@ opentelemetry-collector:
         metrics: null
         logs: null
 
-# grafana-community/grafana: the dashboards, read-only. Anyone who reaches
-# it (make demo-screens, a port-forward) is an anonymous Viewer; the admin
-# password is the chart's generated Secret. Its sidecar reads the labelled
-# ConfigMaps of the release namespace only (a Role, not a ClusterRole); the
-# provider refuses edits from the UI. About 150 MiB more for the demo, in
+# grafana-community/grafana: the dashboards, read-only, in a namespace of
+# its own (takecare-grafana, created by the chart with dashboards.namespace).
+# Anyone who reaches it (make demo-screens, a port-forward) is an anonymous
+# Viewer; the admin password is the chart's generated Secret. Its sidecar
+# reads the labelled ConfigMaps of its own namespace only: the chart's Role
+# there also grants Secrets, so nothing of takecare-system (the model key,
+# the tokens) is in its reach. The provider refuses edits from the UI. It
+# reaches the demo's Prometheus across namespaces; no NetworkPolicy selects
+# Prometheus' pods, so none is added. About 150 MiB more for the demo, in
 # the 5 GB budget (ADR 0017). The image is pinned by tag; hack/preload-
 # images.sh pulls it by the digest of hack/versions.env.
 grafana:
   fullnameOverride: grafana
+  namespaceOverride: takecare-grafana
   image:
     registry: docker.io
     repository: grafana/grafana

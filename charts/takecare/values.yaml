@@ -75,7 +75,8 @@ operator:
 
 # -- Grafana dashboards of the staff (fleet health, investigations, Kiné,
 # Mécano, cost and tokens, guardrails), one ConfigMap each in the release
-# namespace, for a Grafana dashboard sidecar that watches it. Read-only:
+# namespace or dashboards.namespace, for a Grafana dashboard sidecar that
+# watches it. Read-only:
 # set the sidecar's provider to allowUiUpdates false. Their source is the
 # Prometheus that scrapes the operator (operator.metrics) and the gateway.
 # @default -- see the keys below
@@ -91,6 +92,9 @@ dashboards:
   # -- The Prometheus data source preselected in the dashboards' data
   # source variable, by uid or name. Empty: Grafana's default one.
   datasource: ""
+  # -- The namespace of the ConfigMaps, which must exist (the demo profile
+  # creates its own). Empty: the release namespace.
+  namespace: ""
 
 # -- The TakeCarePlatform, cluster-scoped singleton named main, rendered from
 # this block (spec 01). Secrets it references live in the release namespace.

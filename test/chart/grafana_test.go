@@ -12,7 +12,10 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-const grafanaName = "grafana"
+const (
+	grafanaName      = "grafana"
+	grafanaNamespace = "takecare-grafana"
+)
 
 // The demo runs Grafana at the pinned image, read-only: anonymous Viewer,
 // a sidecar that picks up the dashboards' ConfigMaps by their label, from
@@ -60,6 +63,7 @@ func TestDemoGrafana(t *testing.T) {
 	}
 
 	checkGrafanaConfig(t, objs)
+	checkGrafanaNamespace(t, objs)
 	checkGrafanaRBAC(t, objs)
 }
 
@@ -120,8 +124,8 @@ func checkGrafanaRBAC(t *testing.T, objs []*unstructured.Unstructured) {
 		}
 	}
 	role := byName(objs, kindRole, grafanaName)
-	if role == nil || role.GetNamespace() != releaseNamespace {
-		t.Fatalf("no Role grafana in %s", releaseNamespace)
+	if role == nil || role.GetNamespace() != grafanaNamespace {
+		t.Fatalf("no Role grafana in %s", grafanaNamespace)
 	}
 	rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
 	for _, r := range rules {
@@ -130,6 +134,36 @@ func checkGrafanaRBAC(t *testing.T, objs []*unstructured.Unstructured) {
 			if v != verbGet && v != verbList && v != verbWatch {
 				t.Errorf("Role grafana may %s", v)
 			}
+		}
+	}
+}
+
+// checkGrafanaNamespace: the demo's Grafana and the dashboards live in a
+// namespace of their own, which the chart creates; nothing of them lands in
+// the release namespace, where the sidecar's Role would reach its Secrets.
+func checkGrafanaNamespace(t *testing.T, objs []*unstructured.Unstructured) {
+	t.Helper()
+	if byName(objs, "Namespace", grafanaNamespace) == nil {
+		t.Errorf("no Namespace %s rendered", grafanaNamespace)
+	}
+	n := 0
+	for _, o := range objs {
+		fromGrafana := strings.HasPrefix(o.GetLabels()["helm.sh/chart"], "grafana-")
+		dashboards := o.GetKind() == kindConfigMap && o.GetLabels()["app.kubernetes.io/component"] == dashboardComponent
+		if !fromGrafana && !dashboards {
+			continue
+		}
+		n++
+		if o.GetNamespace() != grafanaNamespace {
+			t.Errorf("%s %s is in %q, want %s", o.GetKind(), o.GetName(), o.GetNamespace(), grafanaNamespace)
+		}
+	}
+	if n < len(dashboardNames)+5 {
+		t.Errorf("only %d objects of the demo's Grafana and dashboards found: the check reads too little", n)
+	}
+	for _, o := range ofKind(objs, "RoleBinding") {
+		if o.GetName() == grafanaName && o.GetNamespace() != grafanaNamespace {
+			t.Errorf("RoleBinding grafana in %q", o.GetNamespace())
 		}
 	}
 }

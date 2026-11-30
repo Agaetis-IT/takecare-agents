@@ -468,10 +468,10 @@ review_verdict() {
 screens() {
   mkdir -p "$STATE"
   screens_stop quiet
-  local spec svc lport rport
-  for spec in prometheus-server:9090:80 alertmanager:9093:9093 jaeger:16686:16686 grafana:3000:80; do
-    IFS=: read -r svc lport rport <<<"$spec"
-    kubectl -n "$NS" port-forward "svc/${svc}" "${lport}:${rport}" >/dev/null 2>&1 &
+  local spec ns svc lport rport
+  for spec in "${NS}:prometheus-server:9090:80" "${NS}:alertmanager:9093:9093" "${NS}:jaeger:16686:16686" "takecare-grafana:grafana:3000:80"; do
+    IFS=: read -r ns svc lport rport <<<"$spec"
+    kubectl -n "$ns" port-forward "svc/${svc}" "${lport}:${rport}" >/dev/null 2>&1 &
     echo $! >>"${STATE}/port-forward.pids"
   done
   log "Prometheus: http://localhost:9090/graph, range 15m, these two expressions:"
