@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The GitHub release's body, and the tag its generated notes start from
+# (docs/release.md):
+#
+#   hack/release-body.sh body VERSION REGISTRY NOTES [WHATS_NEW]
+#       prints the body: the what's new file WHATS_NEW without its front
+#       matter (docs/whats-new/README.md), then the version's CHANGELOG
+#       section NOTES (hack/release-notes.sh), the artifacts and how to
+#       verify them. GitHub's generated notes come after it: gh release
+#       create --generate-notes appends them to the body it is given.
+#   hack/release-body.sh previous-final VERSION
+#       reads tags (v<SemVer>) on stdin and prints the newest final tag
+#       before VERSION's final version: v0.5.0 for 0.6.0 and 0.6.0-rc.1.
+#       Fails when there is none.
+set -euo pipefail
+
+images=(operator mcp-report-slack demo-app mcp-corpus mcp-map mcp-front mcp-history mcp-code mcp-releases)
+charts=(takecare-crds takecare takecare-cluster)
+
+body() {
+  local version="$1" registry="$2" notes="$3" whats_new="${4:-}" image chart end
+  if [[ ! -s "$notes" ]]; then
+    echo "release-body: ${notes} is empty: no CHANGELOG section" >&2
+    return 1
+  fi
+  if [[ -n "$whats_new" ]]; then
+    if [[ "$(sed -n 1p "$whats_new")" != --- ]] ||
+      ! end="$(awk 'NR > 1 && $0 == "---" { print NR; f = 1; exit } END { exit !f }' "$whats_new")"; then
+      echo "release-body: ${whats_new} has no front matter (docs/whats-new/README.md)" >&2
+      return 1
+    fi
+    # Without the blank lines after the front matter.
+    tail -n +"$((end + 1))" "$whats_new" | awk 'started || NF { started = 1; print }'
+    printf '\n'
+  fi
+  printf '## Changelog\n\n'
+  cat "$notes"
+  printf '\n## Artifacts\n\nImages (linux/amd64, linux/arm64):\n\n'
+  for image in "${images[@]}"; do
+    printf -- "- \`%s/takecare-agents-%s:%s\`\n" "$registry" "$image" "$version"
+  done
+  printf '\nCharts:\n\n'
+  for chart in "${charts[@]}"; do
+    printf -- "- \`oci://%s/charts/%s --version %s\`\n" "$registry" "$chart" "$version"
+  done
+  printf '\nThe takecare command (linux, darwin, windows; amd64, arm64), attached below with takecare-%s-checksums.txt and one SBOM per binary, or:\n\n' "$version"
+  printf -- "- \`go install github.com/agaetis-it/takecare-agents/cmd/takecare@v%s\`\n" "$version"
+  printf '\nSBOMs (SPDX 2.3 JSON, one per image and architecture, and one per takecare binary), attached below.\n'
+  # The verification commands, for the checksums file (then the archives
+  # against it) and for an image or a chart.
+  local id_re='^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v'
+  local issuer=https://token.actions.githubusercontent.com
+  cat <<EOF
+
+## Verify
+
+The images, the charts and \`takecare-${version}-checksums.txt\` are signed keyless with cosign by this repository's release workflow; the checksums file's signature is the attached \`takecare-${version}-checksums.txt.sigstore.json\`. Verify with cosign v3 (or v2.6+ with \`--new-bundle-format\`). Check the checksums file, then the archives against it:
+
+\`\`\`sh
+cosign verify-blob --bundle takecare-${version}-checksums.txt.sigstore.json \\
+  --certificate-identity-regexp '${id_re}' \\
+  --certificate-oidc-issuer ${issuer} \\
+  takecare-${version}-checksums.txt
+sha256sum -c --ignore-missing takecare-${version}-checksums.txt
+\`\`\`
+
+An image or a chart, by tag or digest:
+
+\`\`\`sh
+cosign verify --certificate-identity-regexp '${id_re}' \\
+  --certificate-oidc-issuer ${issuer} ${registry}/takecare-agents-operator:${version}
+cosign verify --certificate-identity-regexp '${id_re}' \\
+  --certificate-oidc-issuer ${issuer} ${registry}/charts/takecare:${version}
+\`\`\`
+EOF
+}
+
+previous_final() {
+  local final="${1%%-*}" prev
+  prev="$(grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
+    { cat; echo "v${final}"; } | sort -uV | awk -v cur="v${final}" '$0 == cur { print last; exit } { last = $0 }')"
+  if [[ -z "$prev" ]]; then
+    echo "release-body: no final tag before ${final}: no start for the generated notes" >&2
+    return 1
+  fi
+  echo "$prev"
+}
+
+case "${1:-}" in
+  body)
+    body "${2:?usage: $0 body VERSION REGISTRY NOTES [WHATS_NEW]}" "${3:?registry}" "${4:?notes}" "${5:-}"
+    ;;
+  previous-final)
+    previous_final "${2:?usage: $0 previous-final VERSION <tags}"
+    ;;
+  *)
+    echo "usage: $0 body VERSION REGISTRY NOTES [WHATS_NEW] | previous-final VERSION <tags" >&2
+    exit 2
+    ;;
+esac

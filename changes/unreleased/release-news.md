@@ -1,0 +1,3 @@
+Added
+
+- From 0.6.0, each final version has a short "what's new" for its users, in English and French (`docs/whats-new/`): the GitHub release opens with it, followed by the changelog section and GitHub's notes sorted by the pull requests' labels, and a final release announces itself in the repository's Discussions, category "Announcements". The site gains a "What's new" page and an Atom feed per language (`/en/feed.xml`, `/fr/feed.xml`), final versions only. `make lint` fails on a release pull request without its what's new, and pull requests are labelled from their Conventional Commits title.

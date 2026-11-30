@@ -16,7 +16,11 @@
 # charts, reads the Unreleased notes, writes the SBOM of a built binary and
 # builds the takecare binaries, their checksums and SBOMs, and fetches
 # cosign (a pull request has no OIDC token to sign with), with no login
-# and no push.
+# and no push. From 0.6.0, the release's body opens with the version's
+# what's new (docs/whats-new/README.md), GitHub's notes generated since the
+# previous final release follow it, sorted by the pull requests' labels
+# (.github/release.yml), and a final tag opens its announcement in the
+# repository's Discussions, category Announcements, in the same call.
 name: release
 
 on:
@@ -31,6 +35,12 @@ on:
       - hack/fetch-tool-test.sh
       - hack/release-notes.sh
       - hack/release-notes-test.sh
+      - hack/release-body.sh
+      - hack/release-body-test.sh
+      - hack/whats-new-check.sh
+      - hack/whats-new-check-test.sh
+      - docs/whats-new/**
+      - site/src/whats-new/**
       - hack/sbom.sh
       - hack/sbom-test.sh
       - hack/takecare-dist.sh
@@ -98,6 +108,19 @@ jobs:
           done
           echo "neither Unreleased nor the latest section of CHANGELOG.md has an entry" >&2
           exit 1
+      # The release's body as the tag builds it, at a test version: the
+      # newest what's new, if any, then the notes read above.
+      - if: steps.changes.outputs.heavy == 'true'
+        name: the release's body
+        run: |
+          set -euo pipefail
+          for v in $(grep -oE '^## \[[^]]+\]' CHANGELOG.md | sed -E 's/^## \[(.*)\]$/\1/' | head -2); do
+            if hack/release-notes.sh "$v" >"$RUNNER_TEMP/notes.md" 2>/dev/null; then break; fi
+          done
+          wn="$(find docs/whats-new -name '[0-9]*.md' | sort -V | tail -n 1)"
+          hack/release-body.sh body 0.0.0-dryrun ghcr.io/agaetis-it "$RUNNER_TEMP/notes.md" ${wn:+"$wn"} >"$RUNNER_TEMP/release.md"
+          grep -E '^#' "$RUNNER_TEMP/release.md"
+          git tag -l 'v*' | hack/release-body.sh previous-final 0.0.0-dryrun || echo "no final before 0.0.0: as expected"
       - if: steps.changes.outputs.heavy == 'true'
         run: make chart-package RELEASE_VERSION=0.0.0-dryrun
       - if: steps.changes.outputs.heavy == 'true'
@@ -147,10 +170,13 @@ jobs:
     runs-on: ubuntu-24.04
     # id-token: write lets cosign sign keyless: GitHub's OIDC token names
     # this workflow and the tag, Fulcio certifies it, Rekor logs it.
+    # discussions: write lets a final tag's release open its announcement
+    # (and the tag check read the discussion categories).
     permissions:
       contents: write
       packages: write
       id-token: write
+      discussions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,6 +190,8 @@ jobs:
       - name: check the tag
         env:
           TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -187,9 +215,31 @@ jobs:
             done
           done
           hack/release-notes.sh "$version" >"$RUNNER_TEMP/notes.md"
+          # From 0.6.0, the final version's what's new, in both languages
+          # (docs/whats-new/README.md); a release candidate reads its
+          # final's.
+          hack/whats-new-check.sh --version "$version"
+          whats_new="docs/whats-new/${version%%-*}.md"
+          [[ -f "$whats_new" ]] || whats_new=""
+          # The tag the generated notes start from: the previous final.
+          start="$(git tag -l 'v*' | hack/release-body.sh previous-final "$version")"
+          # The announcement's category must exist before anything is
+          # pushed (a release candidate checks it too, and posts nothing).
+          categories="$(gh api graphql -F owner="${REPO%%/*}" -F name="${REPO#*/}" \
+            -f query='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { discussionCategories(first: 100) { nodes { name } } } }' \
+            --jq '.data.repository.discussionCategories.nodes[].name')"
+          if ! grep -qx Announcements <<<"$categories"; then
+            echo "the repository's Discussions have no category Announcements: a final release could not announce itself (docs/release.md)" >&2
+            exit 1
+          fi
           # The registry is a pinned constant: hack/versions.env only.
           source hack/versions.env
-          { echo "VERSION=${version}"; echo "REGISTRY=${IMAGE_REGISTRY}"; } >>"$GITHUB_ENV"
+          {
+            echo "VERSION=${version}"
+            echo "REGISTRY=${IMAGE_REGISTRY}"
+            echo "WHATS_NEW=${whats_new}"
+            echo "NOTES_START=${start}"
+          } >>"$GITHUB_ENV"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -340,57 +390,32 @@ jobs:
             exit 1
           fi
           echo "verified ${verified} signatures"
+      # The body (hack/release-body.sh), then GitHub's notes generated
+      # since the previous final, which gh appends to it. A final tag opens
+      # its announcement in Discussions in the same call: a re-run never
+      # gets here (the release exists, and the version is published), so it
+      # cannot post twice; a release without its discussion fails the job.
       - name: GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          {
-            cat "$RUNNER_TEMP/notes.md"
-            printf '\n### Artifacts\n\nImages (linux/amd64, linux/arm64):\n\n'
-            for image in operator mcp-report-slack demo-app mcp-corpus mcp-map mcp-front mcp-history mcp-code mcp-releases; do
-              printf -- "- \`%s/takecare-agents-%s:%s\`\n" "$REGISTRY" "$image" "$VERSION"
-            done
-            printf '\nCharts:\n\n'
-            for chart in takecare-crds takecare takecare-cluster; do
-              printf -- "- \`oci://%s/charts/%s --version %s\`\n" "$REGISTRY" "$chart" "$VERSION"
-            done
-            printf '\nThe takecare command (linux, darwin, windows; amd64, arm64), attached below with takecare-%s-checksums.txt and one SBOM per binary, or:\n\n' "$VERSION"
-            printf -- "- \`go install github.com/agaetis-it/takecare-agents/cmd/takecare@v%s\`\n" "$VERSION"
-            printf '\nSBOMs (SPDX 2.3 JSON, one per image and architecture, and one per takecare binary), attached below.\n'
-            # The verification commands, for the checksums file (then the
-            # archives against it) and for an image or a chart.
-            id_re='^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v'
-            issuer=https://token.actions.githubusercontent.com
-            cat <<EOF
-
-          ### Verify
-
-          The images, the charts and \`takecare-${VERSION}-checksums.txt\` are signed keyless with cosign by this repository's release workflow; the checksums file's signature is the attached \`takecare-${VERSION}-checksums.txt.sigstore.json\`. Verify with cosign v3 (or v2.6+ with \`--new-bundle-format\`). Check the checksums file, then the archives against it:
-
-          \`\`\`sh
-          cosign verify-blob --bundle takecare-${VERSION}-checksums.txt.sigstore.json \\
-            --certificate-identity-regexp '${id_re}' \\
-            --certificate-oidc-issuer ${issuer} \\
-            takecare-${VERSION}-checksums.txt
-          sha256sum -c --ignore-missing takecare-${VERSION}-checksums.txt
-          \`\`\`
-
-          An image or a chart, by tag or digest:
-
-          \`\`\`sh
-          cosign verify --certificate-identity-regexp '${id_re}' \\
-            --certificate-oidc-issuer ${issuer} ${REGISTRY}/takecare-agents-operator:${VERSION}
-          cosign verify --certificate-identity-regexp '${id_re}' \\
-            --certificate-oidc-issuer ${issuer} ${REGISTRY}/charts/takecare:${VERSION}
-          \`\`\`
-          EOF
-          } >"$RUNNER_TEMP/release.md"
+          hack/release-body.sh body "$VERSION" "$REGISTRY" "$RUNNER_TEMP/notes.md" ${WHATS_NEW:+"$WHATS_NEW"} >"$RUNNER_TEMP/release.md"
           test "$(find bin/dist -maxdepth 1 -type f | wc -l)" -eq 13
-          prerelease=()
-          [[ "$VERSION" == *-* ]] && prerelease=(--prerelease)
-          gh release create "$TAG" "${prerelease[@]}" --verify-tag --title "TakeCare Agents ${VERSION}" \
-            --notes-file "$RUNNER_TEMP/release.md" "bin/charts/takecare-crds-${VERSION}.tgz" "bin/charts/takecare-${VERSION}.tgz" \
+          extra=(--prerelease)
+          [[ "$VERSION" == *-* ]] || extra=(--discussion-category Announcements)
+          gh release create "$TAG" "${extra[@]}" --verify-tag --title "TakeCare Agents ${VERSION}" \
+            --notes-file "$RUNNER_TEMP/release.md" --generate-notes --notes-start-tag "$NOTES_START" \
+            "bin/charts/takecare-crds-${VERSION}.tgz" "bin/charts/takecare-${VERSION}.tgz" \
             "bin/charts/takecare-cluster-${VERSION}.tgz" bin/sbom/*.spdx.json bin/dist/* \
             "bin/sigstore/takecare-${VERSION}-checksums.txt.sigstore.json"
+          if [[ "$VERSION" != *-* ]]; then
+            url="$(gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.discussion_url // empty')"
+            if [[ -z "$url" ]]; then
+              echo "the release ${TAG} has no discussion: open its announcement by hand in Announcements (docs/release.md step 5)" >&2
+              exit 1
+            fi
+            echo "announced at ${url}"
+          fi
