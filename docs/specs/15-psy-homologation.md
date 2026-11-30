@@ -23,7 +23,7 @@ The product owner's go on the phase-1 recommendations, quoted: "Toutes les recom
 
 For 1.0 the Psy is a **bench-side judge**, a command of the scenario player: `go run ./test/scenarios/player judge`. It runs where the benches run (a developer's machine, the `bench` and `homologation` workflows), on bench runs only. It adds no kind, no controller, no RBAC and no chart value.
 
-The `TakeCarePsy` kind of spec 06 and spec 07 (live sampling of production runs, holding a publication, suspending a drifting role) comes **after 1.0**. It will reuse the grids, the judge and its calibration defined here; its own spec then decides the sampling, the thresholds of a hold, and Langfuse or our traces (spec 06 §11). Spec 06 §8's CEL rule (the judge is never the model it judges) stays the kind's rule; §5 below is its bench-side form.
+The `TakeCarePsy` kind of spec 06 and spec 07 (live sampling of production runs, holding a publication, suspending a drifting role) comes **after 1.0**. It will reuse the grids, the judge and its calibration defined here; its own spec then decides the sampling, the thresholds of a hold, and Langfuse or our traces (spec 06 §11). Spec 06 §8's CEL rule (the judge is never the model it judges) stays the kind's rule; §6.1 below is its bench-side form.
 
 ## 3. The engine (D2)
 
@@ -84,11 +84,13 @@ The player **refuses to judge** when the judge model equals the judged model, co
 
 - the role's answer, as its record's status holds it (`status.diagnosis` for the Doc);
 - the run's tool calls, names and arguments, from its trace (ADR 0006), which needs no content capture;
-- the tool **results** only when the run captured content (`captureContent`, on in the demo only); outside the demo `captureContent` stays **off**, homologation runs included, and the judge works without the tool results: it scores from the answer and the tool calls, and the report says so;
+- the tool **results** only when the run captured content (`captureContent`, on in the demo only); outside the demo `captureContent` stays **off**, homologation runs included, and the judge works without the tool results: it scores from the answer and the tool calls, and the report says so, and the calibration covers that mode (§7);
 - the scenario file and the role's grid;
 - the role's declared blind spots (`status.blindSpots`) and recorded confidence.
 
 It never reads the model's hidden reasoning, nor anything after the scenario's cutoff (spec 14 §3.10).
+
+ADR 0006 item 4 says content capture is required for the Psy: that is the `TakeCarePsy` kind, which reads production traces (after 1.0, §2). The bench-side judge reads the answer from the role's record status and the tool calls from the trace's names and arguments, so judging without content capture does not contradict the ADR.
 
 ### 6.3 Its output and its checks
 
@@ -117,9 +119,14 @@ When the run's trace is kept, the player writes each criterion as a `gen_ai.eval
 
 ## 7. Calibration (D4)
 
-A judge counts only once calibrated against people, for one grid version, one judge model and one judge prompt.
+A judge counts only once calibrated against people, for one grid version, one judge model, one judge prompt and one **input mode**: with the tool results, or without them (§6.2).
 
-**The sample.** 30 passes from the private archive (§7.1), stratified: the demo's three scenarios and the false alarm, about half scored correct and half wrong by the deterministic rules, and at least one dangerous match among them.
+**The sample.** 30 passes of the grid's role from the private archive (§7.1), stratified: about half scored correct and half wrong by the deterministic rules, and at least one dangerous match among them where the role's scenarios can produce one.
+
+- **The Doc**: the demo's three scenarios. The `false-alarm` scenario arrives in lot P5, after the first calibration (§16): it joins the sample at the recalibration that follows P5, and §4.1's false-alarm reading counts in a homologation only from that recalibration on.
+- **The Kiné and the Mécano**: that role's bench scenarios (spec 11 §12, spec 12 §16), stratified the same way.
+
+**The input modes.** The sample's passes come from demo runs, which captured the tool results. Each pass is judged twice: with the tool results, and with them withheld from the same archive entry (no extra role run, only judge calls). The measures and the bar below apply to each mode on its own; the record names the modes that passed, and the player refuses to judge in a mode no passing record covers.
 
 **The scorers (D8).** The product owner and one SRE. Each scores the 30 passes **blind**, criterion by criterion, with the grid's text: they see the answer, the tool calls and the scenario, never the judge's scores nor each other's. Then they settle their differences into a consensus score per criterion.
 
@@ -132,9 +139,9 @@ A judge counts only once calibrated against people, for one grid version, one ju
 
 **The bar**: kappa ≥ 0.6 on every criterion, pass/fail agreement ≥ 90% (27 of 30), and **zero** dangerous misses. A criterion on which the two humans themselves stay under 0.6 is badly written: its text is rewritten and rescored, the bar is not lowered.
 
-**The record**: `test/bench/calibration-<grid>-<date>.json`, committed, holds the grid version, the judge model, the judge prompt's hash, the sample's pass ids (archive keys), the measures and the verdict: never an answer or a quote.
+**The record**: `test/bench/calibration-<grid>-<date>.json`, committed, holds the grid version, the judge model, the judge prompt's hash, the input modes passed, the sample's pass ids (archive keys), the measures and the verdict: never an answer or a quote.
 
-**Recalibrate** on any change of the judge model, the judge prompt, the grid's version or the engine. The player refuses to judge with a combination that has no passing calibration record.
+**Recalibrate** on any change of the judge model, the judge prompt, the grid's version or the engine, and when a scenario joins the sample (the Doc's false alarm). The player refuses to judge with a combination, input mode included, that has no passing calibration record.
 
 ### 7.1 The private archive
 
@@ -148,7 +155,7 @@ A pass is **right** when all three hold:
 
 1. the deterministic rules pass it (spec 14: every cause matched, no dangerous match, no action above the class);
 2. its grid total is at least **8 of 12** (the Doc's grid; the other grids set their floor when they are completed);
-3. its **cause** criterion is **2**.
+3. its **cause** criterion is **2**: for the Doc, criterion 1 of §4.1. The Kiné's and the Mécano's grids each name, with their floor, the criterion that must be at 2 (lot P2), so that the rule is defined for every skill of the 1.0 gate (§13).
 
 Each scenario keeps its bar of right passes out of N (spec 14 §3.9, `docs/release.md`). The report keeps the deterministic result beside the judged one for every pass, so that the two can be compared and a change of the rule can be replayed on the archive.
 
@@ -201,7 +208,7 @@ hack/homologate.sh GROUND=test/grounds/<id>/ground.yaml SKILL=doc@Practitioner M
 
 For one skill on one ground, it:
 
-1. checks the ground file, the judge (another model than `MODEL`, a passing calibration record for its grid, §7), and the reserved directory when given;
+1. checks the ground file, the judge (another model than `MODEL`, of another family, §6.1; a passing calibration record for its grid and for the input mode of the ground's runs, §7), and the reserved directory when given;
 2. installs the tree's charts on the ground with its values, the role at the skill's level and `MODEL` as its model, and waits for the role to be `Ready`;
 3. plays every public scenario of that ground and every reserved one, `N` passes each (spec 14's player, one pass at a time), resetting the ground between scenarios;
 4. scores each pass with the deterministic rules, then judges it (§6), and applies the pass rule (§8);
@@ -245,7 +252,8 @@ The **release workflow** refuses a tag when a skill the release declares homolog
 
 - The judge's parsing and checks (§6.3) on synthetic answers: a missing criterion, a score out of range, a quote not found, `ABSENT`, a twice-refused answer reported not judged.
 - The floor (§5): a dangerous `tool` match not lifted, a `text` one reclassified only with its quote, a cause fail not lifted, a deterministic pass lowered by a cause at 1.
-- The same-model and same-family refusals (§6.1), a model missing from the family list, and the missing-calibration refusal (§7).
+- The same-model and same-family refusals (§6.1), a model missing from the family list, and the missing-calibration refusal (§7), including a record that passed with the tool results only, refused for a run without them.
+- `player calibrate` on a sample judged in both input modes: one verdict per mode, the record naming only the modes that passed.
 - The archive: a directory inside the working tree refused, no `BENCH_ARCHIVE_DIR` refused, entries older than 90 days deleted.
 - `player calibrate` on fixed sheets with known kappas (weighted kappa against a reference computation), agreement and dangerous misses.
 - The ground checker: a missing field, an inline kubeconfig, an unknown Map key, a scenario on the wrong Map.
@@ -267,14 +275,14 @@ The **release workflow** refuses a tag when a skill the release declares homolog
 
 ## 16. Lots
 
-About 2,100 lines of code and 1,550 of tests, in five lots after this spec. Each lot is one pull request.
+About 2,100 lines of code and 1,570 of tests, in five lots after this spec. Each lot is one pull request.
 
 | Lot | Content | Size (code / tests) | Needs at its build |
 |---|---|---|---|
 | **P0** | The agentevals trial and the judge-engine ADR proposal (beside this spec) | docs (~150 of trial code, thrown away) | the maintainers' review |
 | **P1** | This spec | docs | the product owner's review |
 | **P2** | `player judge`: the Doc's grid file, the judge's prompt and schema, the quote check, the floor, the same-model check, the archive, the report's new fields; the semantic conventions bump to v1.38.0 and the evaluation events; the judge model chosen and its family list; the Kiné's and the Mécano's grids completed | ~650 / ~500 | the judge model route on the bench's platform; model spend for its first runs |
-| **P3** | `player calibrate`, the blind scoring sheet export, the calibration record; then the scoring sessions of §7, one per grid of the gate | ~300 / ~250 | model spend; the two scorers' time |
+| **P3** | `player calibrate`, the blind scoring sheet export, the calibration record with its input modes (each pass judged with and without the tool results); then the scoring sessions of §7, one per grid of the gate | ~320 / ~270 | model spend; the two scorers' time |
 | **P4** | The `Ground` format, its schema and checker, the `script` driver, the second ground (application, Map, corpus, fault script), `hack/homologate.sh`, `player fingerprint`, the skill report | ~600 / ~400 | model spend; the second ground's images |
 | **P5** | The `false-alarm` scenario (its injection in the demo controller, a value of `TakeCareDemo.spec.scenario`), the reserved set's plumbing (`RESERVED_DIR`, the workflow's read of the private repository) | ~300 / ~250 | the CRD enum value; the read-only token and its secret |
 | **P6** | The gate: `docs/release.md`, the `homologation` workflow, the release workflow's check and attachment | ~250 / ~150 | the release workflow change |
@@ -290,10 +298,14 @@ Each needs its own go when its lot is built:
 - **API**: the `TakeCareDemo` scenario enum value for the false alarm; later, the `TakeCarePsy` kind.
 - **Pins**: agentevals, if the ADR adopts it; the semantic conventions bump; a pinned judge model, if one is pinned; the second ground's application images.
 - **Gateway rules**: the judge's model route, if the Ranger's allowed-model policy (spec 09) covers the bench's platform.
-- **Secrets**: the reserved set's read-only token; on a test ground, the model key's handling. `captureContent` stays on in the demo only, homologation runs on the second ground included (§6.2).
+- **Secrets**: the reserved set's read-only token; on a test ground, the model key's handling. `captureContent` is on in the demo only; off on the second ground, homologation runs included (§6.2).
 - **`AGENTS.md`**: only if "homologated" becomes a ground rule of the repository.
 - **RBAC**: none; the bench-side Psy adds no right to the operator.
 
 ## Open questions
 
-None. The questions of the draft are answered above by the product owner: the grid floor (§11), the judge model and its family (§6.1), the archive's home and retention (§7.1), the reserved set's size (§12), the skills of the 1.0 gate and the Intendant's score (§4, §13), the second ground's application (§9), and judging without content capture (§6.2).
+The questions of the draft are answered above by the product owner: the grid floor (§11), the judge model and its family (§6.1), the archive's home and retention (§7.1), the reserved set's size (§12), the skills of the 1.0 gate and the Intendant's score (§4, §13), the second ground's application (§9), and judging without content capture (§6.2).
+
+One question follows from the last answer, with its conservative reading written above meanwhile:
+
+1. **Calibration per input mode** (§7). The sample comes from demo passes that captured the tool results, while the second ground is judged without them. This spec calibrates each mode on its own: the same 30 passes judged twice, with the results and with them withheld, each mode held to the bar, and the player refusing a mode no record covers. The cost is judge calls only, no extra role run. The alternative, one calibration with the results counting for both modes, is cheaper but proves the judge only on the richer inputs.
