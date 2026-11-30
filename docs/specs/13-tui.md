@@ -5,11 +5,11 @@
 | Status | Proposed |
 | Date | 2026-11-24 |
 | Related decisions | ADR 0001, 0008, 0014, 0015, 0019, 0023; specs 03, 04, 06 (§5, §11), 08 (§4, §6), 10 (§3, §4, §7), 14 |
-| Amended | by ADR 0023 (Proposed): the training ground (§13), the action commands and the write scope (§14), active pauses in `status` (§3.2) |
+| Amended | by ADR 0023 (Proposed): the training ground (§13), the action commands and the write scope (§14), a role's pause in `status` (§3.2) |
 
 ## 1. Purpose
 
-`takecare` is one command-line tool for the people who set up and keep a TakeCare install. It works on files in the user's Git working copy and reads the cluster. **It writes into a cluster only in two bounded ways**: the action records of ADR 0023 (a verdict, a pause), created with the person's own identity (§14), and the k3d cluster of the training ground, which it creates itself and is the only cluster it installs into (§13). Nothing else, ever.
+`takecare` is one command-line tool for the people who set up and keep a TakeCare install. It works on files in the user's Git working copy and reads the cluster. **It writes into a cluster only in two bounded ways**: the human actions of ADR 0023 (a verdict record, a role's pause annotation), written with the person's own identity (§14), and the k3d cluster of the training ground, which it creates itself and is the only cluster it installs into (§13). Nothing else, ever.
 
 It replaces hand work that the docs describe today with `kubectl` and `jq` (`docs/how-to/review-proposals.md`), and it writes the first files of an install from a few factual questions. Its interactive screens are a convenience: every command also runs without a terminal, from flags and files, and that form is the one the tests and CI use.
 
@@ -23,12 +23,12 @@ It does:
 - list a survey's proposals, let a person accept or skip each, and write the accepted ones as Map files (`review`);
 - check the Map files and question files offline, with the code the Map server runs (`validate`);
 - create a local branch and a commit for the files it wrote, with the user's own Git identity and signing (§7);
-- record a person's verdict on a run and pause or resume a role, as the records of ADR 0023 (§14);
+- record a person's verdict on a run, and pause or resume a role, as ADR 0023 defines them (§14);
 - create, play on and remove a training ground: a k3d cluster of its own with the demo installed (§13).
 
 It does not:
 
-- create, update, patch or delete any object in a cluster, other than the action records of §14 and, in its own training cluster only, what §13 installs; change the user's kubeconfig or its current context;
+- create, update, patch or delete any object in a cluster, other than the human actions of §14 and, in its own training cluster only, what §13 installs; change the user's kubeconfig or its current context;
 - run Helm, `kubectl apply` or a GitOps sync against any cluster but its own training cluster (§13): for an install, it writes files, and the user's Helm or GitOps applies them;
 - call a model, an agent, the gateway or an MCP server (the training ground's roles call their model through their own gateway, in the training cluster, never the command);
 - push to a remote, open a pull request, or hold a forge credential;
@@ -58,7 +58,7 @@ Prints the release version, the commit and the Go version it was built with. `--
 Reads the cluster (§6) and shows, for the operator's namespace (`--namespace`, `takecare-system` by default):
 
 - the `TakeCarePlatform`: its conditions;
-- each role (`TakeCareDoc`, `TakeCareIntendant`, `TakeCareRanger`): its nickname when it has one, as "nickname · kind" (spec 06 §1), its level, its active pauses (ADR 0023) with their end and actor, `Ready` with its reason and message, its other conditions that are not `True`, its blind spots with their reasons;
+- each role (`TakeCareDoc`, `TakeCareIntendant`, `TakeCareRanger`): its nickname when it has one, as "nickname · kind" (spec 06 §1), its level, its pause (ADR 0023): the end of an honoured one, or why one was ignored, `Ready` with its reason and message, its other conditions that are not `True`, its blind spots with their reasons;
 - each `TakeCareConnector`: `Ready`, its tools counted by class (`read`, `propose`, `act`) and, separately, the number marked `content` (ADR 0014 §5), its Map revision for a `map` connector;
 - the five newest `TakeCareSurvey` and `TakeCareInvestigation` records: phase, trigger, age, and the reason of one that did not complete.
 
@@ -273,15 +273,15 @@ None sent anywhere. Logs go to standard error, off by default, `--verbose` to tu
 5. `discover` shows the newest survey and prints the command that creates one; it creates nothing.
 6. `review` turns the demo survey's proposals into Map files that validate, and commits them on a local branch with the user's identity and signing; it pushes nothing.
 7. `validate` reports every fault of a broken fixture Map at once, with the Map server's own checks.
-8. No command creates, changes or deletes a cluster object or writes the user's kubeconfig (method-set test and impersonated envtest), except the action records of §14 and the training cluster of §13, each with its own criteria there.
+8. No command creates, changes or deletes a cluster object or writes the user's kubeconfig (method-set test and impersonated envtest), except the human actions of §14 and the training cluster of §13, each with its own criteria there.
 9. Every command runs without a terminal from flags and files, and with `--accessible`.
 10. `takecare version` prints the release version; `go install …/cmd/takecare@<version>` builds it, and the release carries the binaries, checksums and SBOM of §8.
 11. `training up` on a laptop meeting the prerequisites creates its own k3d cluster, verifies every image and chart signature at the CLI's version and installs the demo, without reading or changing the user's kubeconfig; a missing prerequisite or a signature that does not verify stops it before any install.
 12. Every `training` command refuses a cluster it did not create; `down` removes the cluster and the state directory, nothing else.
 13. The model key is read from the environment only and appears in no file, log, argument or output (a test greps the state directory, the logs and the output for a test key).
 14. `training incident`, `follow` and `verdict` play the demo's scenarios from the binary's embedded files and record the person's verdict in the training cluster.
-15. `verdict`, `pause` and `resume` create or delete only their records, with the actor the API returned; the write client's method set holds the three operations of §14 and nothing else.
-16. An impersonated envtest with only the person ClusterRoles shows each action command working, and the same commands refused without them.
+15. `verdict` creates only its record, with the actor the API returned; `pause` and `resume` change only the `takecare.agaetis.fr/paused-until` annotation of a role, and `pause` refuses a duration over 24h and the Ranger; the write client's method set holds the three operations of §14 and nothing else.
+16. An impersonated envtest with only the person ClusterRoles and the policies of ADR 0023 shows each action command working, the same commands refused without them, and a patch of a role's spec refused to a holder of `takecare-pause`.
 
 ## 12. Lots and order
 
@@ -296,7 +296,7 @@ Four code lots and the distribution lot, in this order, then the training ground
 | **Distribution** | the release workflow builds and attaches the binaries, checksums and SBOM; a Makefile target; the install docs. Needs the product owner's go on the exact workflow diff, asked at this lot | ~60 lines of workflow, ~40 of docs | 10 |
 | **TR1** | `takecare training up`, `down` and `reset` (§13.2), the prerequisite checks, the signature check, the training cluster's own kubeconfig | ~600 / ~500 | 11, 12, 13 |
 | **TR2** | `takecare training incident`, `follow` and `verdict` (§13.3) | ~500 / ~450 | 14 |
-| **H2** | `takecare verdict`, `pause` and `resume` (§14), after the action kinds of ADR 0023 (lot H1) | ~450 / ~450 | 15, 16 |
+| **H2** | `takecare verdict`, `pause` and `resume` (§14), after the verdict kind and the policies of ADR 0023 (lot H1) | ~400 / ~450 | 15, 16 |
 | **TR3** | 0.7.0: `takecare training bench`, a scenario directory, a real cluster as training ground (§13.5) | ~650 / ~600 | later |
 
 T2 comes before T1 because `review` replaces the most used hand procedure. The screens of T0 and T2 are plain text output and Huh forms; Bubble Tea's full-screen views come with T1, when there is a flow long enough to need them.
@@ -338,26 +338,26 @@ Before installing, `up` checks with `cosign verify` (cosign v3) each image diges
 
 ## 14. The action commands and the write scope
 
-The action commands create the records of ADR 0023 with the person's own identity, from their kubeconfig, as `kubectl create` would.
+The action commands make the writes of ADR 0023 with the person's own identity, from their kubeconfig, as `kubectl create` or `kubectl annotate` would.
 
 - **`takecare verdict <kind>/<name> right|partly|wrong [--note <text>] [--item <id>=<value> ...]`**: creates a `TakeCareVerdict` on an investigation, a review or a maintenance. With a terminal and without a value, it shows the run's result (the diagnosis, the review's actions, the plan's steps) and asks. The note is checked for credential shapes as an answer is (§4.2) and refused without being echoed.
-- **`takecare pause <role-kind>/<name> --for <duration> --reason <text>`**: creates a `TakeCarePause`, at most 24h. A guardrail is refused by the command before the API refuses it.
-- **`takecare resume <role-kind>/<name>`**: deletes the active pauses of that role, after listing them; `--pause <name>` deletes one.
+- **`takecare pause <role-kind>/<name> --for <duration>`**: computes the end (now + duration, in UTC, RFC 3339) and sets it as the role's `takecare.agaetis.fr/paused-until` annotation. A duration over 24h, or a kind other than `TakeCareDoc`, `TakeCareIntendant`, `TakeCareKine` or `TakeCareMecano` (the Ranger's included), is refused by the command before the API refuses it. A role already paused shows its current end and asks before it replaces it (`--yes` without a terminal). It prints the end, and that the role runs again by itself then. A pause is not `suspend`: `suspend` is the lasting stop, changed in the role's configuration through a pull request, and the command never touches it.
+- **`takecare resume <role-kind>/<name>`**: removes the annotation, after showing its value; a role without one is reported, nothing is written (exit 0).
 - **`takecare rerun`** (the Doc's re-run of an investigation): 0.7.0, with its record.
-- The actor is the API's answer to a `SelfSubjectReview` (what `kubectl auth whoami` reads), written into `spec.actor`; the admission policy checks it (ADR 0023).
+- A verdict's actor is the API's answer to a `SelfSubjectReview` (what `kubectl auth whoami` reads), written into `spec.actor`; the admission policy checks it (ADR 0023). A pause carries no actor: who set it is in the cluster's API audit log only.
 - Slack posts show the command to type for a verdict, never a button (ADR 0023).
 
 **The write scope, all of it.** Outside its own training cluster (§13), the command may:
 
 - create `TakeCareVerdict`;
-- create and delete `TakeCarePause`;
+- patch the `takecare.agaetis.fr/paused-until` annotation, and only that key, on a `TakeCareDoc`, `TakeCareIntendant`, `TakeCareKine` or `TakeCareMecano`: a JSON merge patch whose body sets or removes that one key, built by the client and never from the user's input but the duration;
 - create `SelfSubjectReview`, which the API does not store.
 
 It holds no other write, on no other kind, in any cluster. The write client is a wrapper that exposes these three operations only; a test over its method set proves it, and an impersonated envtest runs each action command as a user holding only the person ClusterRoles of ADR 0023 and checks that nothing else is attempted. The read-only client of §6 is unchanged.
 
 Rights the person needs, besides those of §6: the chart's `takecare-verdict` and `takecare-pause` ClusterRoles (or `takecare-actions`, which aggregates both), bound by the team in the operator's namespace, and `get` on the target to show it. A person without them gets the API's refusal, shown as is (exit 2).
 
-Exit codes are those of §3: 0 when the record is created or deleted, 2 when the command could not run, the API's refusal included.
+Exit codes are those of §3: 0 when the record is created or the annotation set or removed, 2 when the command could not run, the API's refusal included.
 
 ## Open questions
 
