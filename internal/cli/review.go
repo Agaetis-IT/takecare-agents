@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/kubeact"
 	"github.com/agaetis-it/takecare-agents/internal/kubeview"
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 )
@@ -42,6 +43,7 @@ type reviewOpts struct {
 	survey, intendant, mapDir, stateDir string
 	accept, skip, branch                string
 	markValidated, all, noCommit        bool
+	plan                                planOpts
 }
 
 // Review is what review prints once done.
@@ -82,6 +84,10 @@ func (o *reviewOpts) flags(fs *flag.FlagSet) {
 	fs.BoolVar(&o.all, "all", false, "show the proposals already decided too")
 	fs.StringVar(&o.branch, "branch", "", "the branch to commit on (default: takecare/review-<survey>)")
 	fs.BoolVar(&o.noCommit, "no-commit", false, "write the files, make no branch and no commit")
+	fs.StringVar(&o.plan.maintenance, "maintenance", "", "show a Mécano's maintenance and its plan instead of a survey, and record your verdict on it")
+	fs.StringVar(&o.plan.verdict, "verdict", "", "with --maintenance: your verdict on the plan as a whole, right, partly or wrong")
+	fs.Var(&o.plan.items, "item", "with --maintenance: your verdict on one step, <step id>=right|partly|wrong (repeatable)")
+	fs.StringVar(&o.plan.note, "note", "", "with --maintenance: a note, at most 1,024 characters, never a credential")
 }
 
 func (a *app) review(ctx context.Context, args []string) int {
@@ -91,6 +97,9 @@ func (a *app) review(ctx context.Context, args []string) int {
 	if code := a.parse(fs, &o.common, args); code >= 0 {
 		return code
 	}
+	if err := planFlagsAlone(&o); err != nil {
+		return a.fail("review: %v", err)
+	}
 	cfg, err := kubeview.Load(o.kubeconfig, o.kctx)
 	if err != nil {
 		return a.fail("review: %v", err)
@@ -98,6 +107,10 @@ func (a *app) review(ctx context.Context, args []string) int {
 	r, err := kubeview.New(cfg)
 	if err != nil {
 		return a.fail("review: %v", err)
+	}
+	if o.plan.maintenance != "" {
+		// The write client is made only for a verdict: the show is read-only.
+		return a.runPlanReview(ctx, r, func() (verdictCreator, error) { return kubeact.New(cfg) }, &o)
 	}
 	return a.runReview(ctx, r, &o)
 }
