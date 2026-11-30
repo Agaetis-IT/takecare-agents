@@ -23,6 +23,8 @@
 !internal/mecano/eos/dataset.yaml
 !internal/questionnaire/builtin/questions.yaml
 !internal/demo/corpus/pools.json
+!demo/manifests/*.go
+!demo/manifests/*.yaml
 !internal/demo/corpus/seed/*.json
 !internal/fakeforge/repository/**
 !api/map/entry.schema.json
