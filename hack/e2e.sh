@@ -705,13 +705,22 @@ mecano_maintenance() {
   [[ "$failed" -eq "$before" ]] && return
   echo "--- the Mécano's maintenances"
   kubectl -n "$NS" get takecaremaintenances -o json | jq -c '.items[] | {name: .metadata.name, phase: .status.phase, reason: .status.reason,
-    counts: .status.counts, prs: [.status.plan.pullRequests[]?.url], blindSpots: .status.blindSpots, published: .status.published}' || true
+    counts: .status.counts, prs: [.status.plan.pullRequests[]?.url], blindSpots: .status.blindSpots, published: .status.published,
+    started: .status.startedAt, engine: .status.engine, conditions: [.status.conditions[]? | "\(.type)=\(.status) \(.reason): \(.message)"]}' || true
   echo "--- the Mécano"
   kubectl -n "$NS" get takecaremecano mecano -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
   echo "--- the fake forge's log"
   kubectl -n "$NS" logs deploy/takecare-fake-forge --tail=40 || true
   echo "--- the fake model's unknown requests"
   kubectl -n "$E2E_NS" logs deployment/fake-llm | grep 'unknown request' | tail -5 || true
+  echo "--- the fake model: counts"
+  fake_get fake-llm /stats || true
+  echo
+  echo "--- the Mécano's agent: its pods and the end of its log"
+  kubectl -n kagent get pods -o wide | grep takecare-mecano || true
+  kubectl -n kagent logs "$agent" --tail=80 2>&1 | cut -c1-400 || true
+  echo "--- the operator's lines on the Mécano"
+  kubectl -n "$NS" logs deploy/takecare-operator 2>/dev/null | grep -i -e mecano -e maintenance | grep -v '"Starting ' | tail -20 | cut -c1-600 || true
 }
 
 # mecano_agent_rolled DEPLOYMENT GENERATION with|without waits for the
