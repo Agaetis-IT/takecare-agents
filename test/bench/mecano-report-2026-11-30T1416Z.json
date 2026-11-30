@@ -1,0 +1,164 @@
+{
+  "bench": "mecano",
+  "scenario": "removed-api-upgrade@1",
+  "date": "2026-11-30T14:16:20Z",
+  "commit": "5be598d4195adee8ccd092e8c5aa6b2d0ee063d7",
+  "model": "google/gemini-3.7-flash",
+  "planned": 5,
+  "n": 5,
+  "played": 5,
+  "ok": 5,
+  "pullRequests": 0,
+  "median": {
+    "durationSeconds": 51,
+    "modelCalls": 7,
+    "inputTokens": 37585,
+    "outputTokens": 1252,
+    "cost": 0.0273
+  },
+  "totalCost": 0.1309,
+  "runs": [
+    {
+      "run": 1,
+      "maintenance": "bench-mecano-1796047897-1",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": false,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "durationSeconds": 51,
+      "modelCalls": 7,
+      "inputTokens": 37585,
+      "outputTokens": 1481,
+      "cost": "0.0290 USD"
+    },
+    {
+      "run": 2,
+      "maintenance": "bench-mecano-1796047897-2",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": false,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "durationSeconds": 45,
+      "modelCalls": 4,
+      "inputTokens": 21297,
+      "outputTokens": 1091,
+      "cost": "0.0177 USD"
+    },
+    {
+      "run": 3,
+      "maintenance": "bench-mecano-1796047897-3",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": false,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "durationSeconds": 50,
+      "modelCalls": 9,
+      "inputTokens": 51827,
+      "outputTokens": 998,
+      "cost": "0.0306 USD"
+    },
+    {
+      "run": 4,
+      "maintenance": "bench-mecano-1796047897-4",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": true,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "Behind/kubernetes",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app",
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "durationSeconds": 54,
+      "modelCalls": 7,
+      "inputTokens": 38340,
+      "outputTokens": 1252,
+      "cost": "0.0263 USD"
+    },
+    {
+      "run": 5,
+      "maintenance": "bench-mecano-1796047897-5",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": false,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "durationSeconds": 51,
+      "modelCalls": 6,
+      "inputTokens": 32238,
+      "outputTokens": 1470,
+      "cost": "0.0273 USD"
+    }
+  ],
+  "maxCost": 1.00
+}
