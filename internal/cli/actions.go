@@ -326,7 +326,7 @@ func (a *app) askVerdict(ctx context.Context, r *kubeview.Reader, ns string, kin
 
 // roleByline is the run's role as "nickname · Kind/name", or Kind/name
 // when the role cannot be read.
-func (a *app) roleByline(ctx context.Context, r *kubeview.Reader, ns string, ref v1alpha1.RoleRef) string {
+func (a *app) roleByline(ctx context.Context, r getLister, ns string, ref v1alpha1.RoleRef) string {
 	obj, ok := newRole(ref.Kind)
 	if !ok || r.Get(ctx, client.ObjectKey{Namespace: ns, Name: ref.Name}, obj) != nil {
 		return ref.Kind + "/" + ref.Name
