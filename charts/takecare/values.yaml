@@ -758,6 +758,17 @@ demo:
       repository: takecare-agents-demo-app
       # Empty: the chart's appVersion.
       tag: ""
+  # -- The Mécano's demo (spec 12 §16): the fake forge, the demo
+  # application's image in forge mode, serving the demo repository and the
+  # GitHub and GitLab endpoints the propose server calls, over HTTPS with
+  # the Secrets takecare-fake-forge-tls and takecare-fake-forge-tokens that
+  # make demo-up creates at run time; and the TakeCareMecano mecano at
+  # Apprentice. It needs the code add-on over the fake forge and the CA in
+  # global.caBundle (values-demo.yaml, make demo-up).
+  # @default -- see the keys below
+  mecano:
+    # -- Deploy the fake forge and the demo Mécano.
+    enabled: false
   jaeger:
     # -- Jaeger, the demo's trace backend, at its pinned version.
     image: jaegertracing/jaeger:2.22.0 # pin: JAEGER_IMAGE

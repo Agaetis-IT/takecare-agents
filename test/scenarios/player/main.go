@@ -13,9 +13,11 @@
 //	go run ./test/scenarios/player info -scenario FILE
 //	go run ./test/scenarios/player signal -scenario FILE -injected TIME -active FILE [-now TIME] [-grace 1m]
 //	go run ./test/scenarios/player score -scenario FILE -investigation FILE [-tools FILE] [-results FILE] [-format json|text]
+//	go run ./test/scenarios/player score -scenario FILE -maintenance FILE [-format json|text]
 //
 // The investigation is a TakeCareInvestigation as kubectl get -o json
-// prints it; the tools file a JSON list of {name, arguments, class}; the
+// prints it, the maintenance a TakeCareMaintenance (the Mécano's, spec 12
+// §16): its findings, plan and blind spots are the pass's text; the tools file a JSON list of {name, arguments, class}; the
 // results file, with content capture only, a JSON list of strings; the
 // active file the alerts firing, as Alertmanager's /api/v2/alerts lists them.
 package main
@@ -108,6 +110,7 @@ func run(args []string, out io.Writer) error {
 	case "score":
 		file := fs.String("scenario", "", "the scenario file")
 		inv := fs.String("investigation", "", "the TakeCareInvestigation, as JSON")
+		mt := fs.String("maintenance", "", "the TakeCareMaintenance, as JSON (instead of -investigation)")
 		tools := fs.String("tools", "", "the trace's tool calls, a JSON list")
 		results := fs.String("results", "", "the tool results, a JSON list of strings (content capture only)")
 		mapDir := fs.String("map-dir", "", "the demo Map's directory (default "+demoMap+")")
@@ -118,7 +121,10 @@ func run(args []string, out io.Writer) error {
 		if *format != "json" && *format != "text" {
 			return fmt.Errorf("-format %s: json or text", *format)
 		}
-		r, err := score(*file, *inv, *tools, *results, *mapDir)
+		if (*inv == "") == (*mt == "") {
+			return errors.New("score: one of -investigation and -maintenance")
+		}
+		r, err := score(*file, *inv, *mt, *tools, *results, *mapDir)
 		if err != nil {
 			return err
 		}
@@ -152,7 +158,7 @@ func info(s *Scenario) Info {
 		Connectors: s.Ground.Connectors, Passes: s.Passes, Reserved: s.Reserved, NeedsTrace: trace, RequiresContent: content}
 }
 
-func score(file, invFile, toolsFile, resultsFile, mapDir string) (*Result, error) {
+func score(file, invFile, mtFile, toolsFile, resultsFile, mapDir string) (*Result, error) {
 	s, err := Load(file)
 	if err != nil {
 		return nil, err
@@ -166,11 +172,20 @@ func score(file, invFile, toolsFile, resultsFile, mapDir string) (*Result, error
 	if errs := Check(s, file, w, true); len(errs) > 0 {
 		return nil, fmt.Errorf("%s: %w", file, errors.Join(errs...))
 	}
-	var inv v1alpha1.TakeCareInvestigation
-	if err := readJSON(invFile, &inv); err != nil {
-		return nil, err
+	var p Pass
+	if mtFile != "" {
+		var mt v1alpha1.TakeCareMaintenance
+		if err := readJSON(mtFile, &mt); err != nil {
+			return nil, err
+		}
+		p.Diagnosis = MaintenanceText(&mt)
+	} else {
+		var inv v1alpha1.TakeCareInvestigation
+		if err := readJSON(invFile, &inv); err != nil {
+			return nil, err
+		}
+		p.Diagnosis = inv.Status.Diagnosis
 	}
-	p := Pass{Diagnosis: inv.Status.Diagnosis}
 	if toolsFile != "" {
 		if err := readJSON(toolsFile, &p.Tools); err != nil {
 			return nil, err
@@ -195,6 +210,31 @@ func readJSON(path string, v any) error {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
 	return nil
+}
+
+// MaintenanceText is a maintenance as a pass's text: one line per
+// finding, plan step and pull request, the plan's tested state as the
+// operator recorded it, and each blind spot (spec 12 §2). The inventory is
+// left out: its facts are the collector's, not the pass's.
+func MaintenanceText(mt *v1alpha1.TakeCareMaintenance) string {
+	var b strings.Builder
+	st := mt.Status
+	for _, f := range st.Findings {
+		fmt.Fprintf(&b, "finding %s %s %s %s: %s\n", f.ID, f.Kind, f.Severity, f.Component, f.Text)
+	}
+	if st.Plan != nil {
+		for _, s := range st.Plan.Steps {
+			fmt.Fprintf(&b, "plan step %s %s: %s\n", s.ID, s.Class, s.Text)
+		}
+		fmt.Fprintf(&b, "plan tested: %s\n", st.Plan.Tested)
+		for _, pr := range st.Plan.PullRequests {
+			fmt.Fprintf(&b, "pull request %s %s\n", pr.Repository, pr.URL)
+		}
+	}
+	for _, s := range st.BlindSpots {
+		fmt.Fprintf(&b, "blind spot %s: %s\n", s.Ref, s.Reason)
+	}
+	return b.String()
 }
 
 // Text prints a result as the verdict lines of make demo-verdict.

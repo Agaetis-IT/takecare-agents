@@ -36,7 +36,7 @@
           "description": "The connector types the role must be bound to for the scenario to be fair (spec 05).",
           "type": "array",
           "uniqueItems": true,
-          "items": { "enum": ["cluster", "metrics", "logs", "knowledge", "changes", "tickets", "report", "map", "history", "cloud"] }
+          "items": { "enum": ["cluster", "metrics", "logs", "knowledge", "changes", "tickets", "report", "map", "history", "cloud", "code", "releases"] }
         }
       }
     },

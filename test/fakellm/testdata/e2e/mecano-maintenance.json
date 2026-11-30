@@ -1,0 +1,137 @@
+{
+  "source": "hand-written",
+  "date": "2026-11-29",
+  "description": "The demo Mécano's maintenances in the e2e (spec 12 §17). At Practitioner with its three repositories: the first call opens the plan with propose_change on each (the GitHub and GitLab sides of the fake forge, and the unprotected sandbox, which the propose server refuses), the second answers with the two pull requests. Then, with no repository (no propose route), the next maintenance answers at once with the same findings: nothing changed, nothing posted. offered is the hash of the Mécano's tools: kagent's ask_user, the code connector's four (file_get listed in contentTools), the kubernetes connector's read tools that are not content (events_list, namespaces_list, pods_get, pods_list, pods_list_in_namespace, pods_top, resources_get, resources_list), and propose_change in the first two.",
+  "exchanges": [
+    {
+      "fingerprint": {
+        "model": "e2e-doc",
+        "roles": [
+          "system",
+          "user"
+        ],
+        "called": [],
+        "offered": "3d47780e724c739a"
+      },
+      "response": {
+        "id": "e2e-mecano-1",
+        "object": "chat.completion",
+        "created": 1795960001,
+        "model": "e2e-doc",
+        "choices": [
+          {
+            "index": 0,
+            "finish_reason": "tool_calls",
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "call_1_1",
+                  "type": "function",
+                  "function": {
+                    "name": "propose_change",
+                    "arguments": "{\"repository\": \"takecare-demo/platform\", \"branch\": \"takecare/mecano/e2e-maintenance\", \"title\": \"Move billing-api's HPA to autoscaling/v2\", \"body\": \"The M\\u00e9cano's plan, step 1: apps/billing-api/hpa.yaml is on autoscaling/v2beta2, removed in Kubernetes 1.26.\", \"files\": [{\"path\": \"apps/billing-api/hpa.yaml\", \"content\": \"apiVersion: autoscaling/v2\\nkind: HorizontalPodAutoscaler\\nmetadata:\\n  name: billing-api\\n  namespace: demo-apps\\nspec:\\n  scaleTargetRef:\\n    apiVersion: apps/v1\\n    kind: Deployment\\n    name: billing-api\\n  minReplicas: 1\\n  maxReplicas: 3\\n  metrics:\\n    - type: Resource\\n      resource:\\n        name: cpu\\n        target:\\n          type: Utilization\\n          averageUtilization: 80\\n\"}]}"
+                  }
+                },
+                {
+                  "id": "call_1_2",
+                  "type": "function",
+                  "function": {
+                    "name": "propose_change",
+                    "arguments": "{\"repository\": \"takecare-demo/infra/platform\", \"branch\": \"takecare/mecano/e2e-maintenance\", \"title\": \"Move billing-api's HPA to autoscaling/v2\", \"body\": \"The M\\u00e9cano's plan, step 1: apps/billing-api/hpa.yaml is on autoscaling/v2beta2, removed in Kubernetes 1.26.\", \"files\": [{\"path\": \"apps/billing-api/hpa.yaml\", \"content\": \"apiVersion: autoscaling/v2\\nkind: HorizontalPodAutoscaler\\nmetadata:\\n  name: billing-api\\n  namespace: demo-apps\\nspec:\\n  scaleTargetRef:\\n    apiVersion: apps/v1\\n    kind: Deployment\\n    name: billing-api\\n  minReplicas: 1\\n  maxReplicas: 3\\n  metrics:\\n    - type: Resource\\n      resource:\\n        name: cpu\\n        target:\\n          type: Utilization\\n          averageUtilization: 80\\n\"}]}"
+                  }
+                },
+                {
+                  "id": "call_1_3",
+                  "type": "function",
+                  "function": {
+                    "name": "propose_change",
+                    "arguments": "{\"repository\": \"takecare-demo/sandbox\", \"branch\": \"takecare/mecano/e2e-maintenance\", \"title\": \"Move billing-api's HPA to autoscaling/v2\", \"body\": \"The M\\u00e9cano's plan, step 1: apps/billing-api/hpa.yaml is on autoscaling/v2beta2, removed in Kubernetes 1.26.\", \"files\": [{\"path\": \"apps/billing-api/hpa.yaml\", \"content\": \"apiVersion: autoscaling/v2\\nkind: HorizontalPodAutoscaler\\nmetadata:\\n  name: billing-api\\n  namespace: demo-apps\\nspec:\\n  scaleTargetRef:\\n    apiVersion: apps/v1\\n    kind: Deployment\\n    name: billing-api\\n  minReplicas: 1\\n  maxReplicas: 3\\n  metrics:\\n    - type: Resource\\n      resource:\\n        name: cpu\\n        target:\\n          type: Utilization\\n          averageUtilization: 80\\n\"}]}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 4200,
+          "completion_tokens": 520,
+          "total_tokens": 4720
+        }
+      }
+    },
+    {
+      "fingerprint": {
+        "model": "e2e-doc",
+        "roles": [
+          "system",
+          "user",
+          "assistant",
+          "tool",
+          "tool",
+          "tool"
+        ],
+        "called": [
+          "propose_change",
+          "propose_change",
+          "propose_change"
+        ],
+        "offered": "3d47780e724c739a"
+      },
+      "response": {
+        "id": "e2e-mecano-2",
+        "object": "chat.completion",
+        "created": 1795960002,
+        "model": "e2e-doc",
+        "choices": [
+          {
+            "index": 0,
+            "finish_reason": "stop",
+            "message": {
+              "role": "assistant",
+              "content": "```json\n{\"findings\": [{\"id\": \"RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler\", \"kind\": \"RemovedAPI\", \"component\": \"autoscaling/v2beta2/HorizontalPodAutoscaler\", \"text\": \"apps/billing-api/hpa.yaml declares billing-api's HorizontalPodAutoscaler on autoscaling/v2beta2, removed in 1.26: the next apply fails.\", \"severity\": \"Now\", \"evidence\": [{\"tool\": \"manifests_index\", \"record\": \"apps/billing-api/hpa.yaml\"}]}, {\"id\": \"Drift/ghcr.io/agaetis-it/takecare-agents-demo-app\", \"kind\": \"Drift\", \"component\": \"ghcr.io/agaetis-it/takecare-agents-demo-app\", \"text\": \"Git declares the demo application at 0.5.0 for billing-api and orders-api, while the cluster runs another build.\", \"severity\": \"Soon\", \"evidence\": [{\"tool\": \"manifests_index\", \"record\": \"apps/billing-api/deployment.yaml\"}]}], \"plan\": {\"steps\": [{\"id\": \"1\", \"text\": \"Move apps/billing-api/hpa.yaml to autoscaling/v2.\", \"findings\": [\"RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler\"], \"class\": \"reversible\"}, {\"id\": \"2\", \"text\": \"Bring the demo application's declared version in Git to the build that runs, through the team's review.\", \"findings\": [\"Drift/ghcr.io/agaetis-it/takecare-agents-demo-app\"], \"class\": \"reversible\"}]}, \"pullRequests\": [{\"repository\": \"takecare-demo/platform\", \"url\": \"https://takecare-fake-forge.takecare-system.svc/takecare-demo/platform/pull/1\", \"branch\": \"takecare/mecano/e2e-maintenance\"}, {\"repository\": \"takecare-demo/infra/platform\", \"url\": \"https://takecare-fake-forge.takecare-system.svc/takecare-demo/infra/platform/-/merge_requests/1\", \"branch\": \"takecare/mecano/e2e-maintenance\"}]}\n```"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 4900,
+          "completion_tokens": 610,
+          "total_tokens": 5510
+        }
+      }
+    },
+    {
+      "fingerprint": {
+        "model": "e2e-doc",
+        "roles": [
+          "system",
+          "user"
+        ],
+        "called": [],
+        "offered": "f9d2e5031b72183b"
+      },
+      "response": {
+        "id": "e2e-mecano-3",
+        "object": "chat.completion",
+        "created": 1795960003,
+        "model": "e2e-doc",
+        "choices": [
+          {
+            "index": 0,
+            "finish_reason": "stop",
+            "message": {
+              "role": "assistant",
+              "content": "```json\n{\"findings\": [{\"id\": \"RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler\", \"kind\": \"RemovedAPI\", \"component\": \"autoscaling/v2beta2/HorizontalPodAutoscaler\", \"text\": \"apps/billing-api/hpa.yaml declares billing-api's HorizontalPodAutoscaler on autoscaling/v2beta2, removed in 1.26: the next apply fails.\", \"severity\": \"Now\", \"evidence\": [{\"tool\": \"manifests_index\", \"record\": \"apps/billing-api/hpa.yaml\"}]}, {\"id\": \"Drift/ghcr.io/agaetis-it/takecare-agents-demo-app\", \"kind\": \"Drift\", \"component\": \"ghcr.io/agaetis-it/takecare-agents-demo-app\", \"text\": \"Git declares the demo application at 0.5.0 for billing-api and orders-api, while the cluster runs another build.\", \"severity\": \"Soon\", \"evidence\": [{\"tool\": \"manifests_index\", \"record\": \"apps/billing-api/deployment.yaml\"}]}], \"plan\": {\"steps\": [{\"id\": \"1\", \"text\": \"Move apps/billing-api/hpa.yaml to autoscaling/v2.\", \"findings\": [\"RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler\"], \"class\": \"reversible\"}, {\"id\": \"2\", \"text\": \"Bring the demo application's declared version in Git to the build that runs, through the team's review.\", \"findings\": [\"Drift/ghcr.io/agaetis-it/takecare-agents-demo-app\"], \"class\": \"reversible\"}]}, \"pullRequests\": []}\n```"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 4100,
+          "completion_tokens": 560,
+          "total_tokens": 4660
+        }
+      }
+    }
+  ]
+}

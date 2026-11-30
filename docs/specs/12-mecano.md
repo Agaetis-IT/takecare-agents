@@ -244,7 +244,7 @@ When the check refuses, or cannot be made, the plan is still recorded and publis
 - `ProtectionUnknown`: the forge did not answer the check (a 403 or 404 because the token cannot read it, a timeout, an unknown field). The server never takes "unknown" for "protected";
 - `CIConfigUnknown` (GitLab): the server could not tell which files make the project's CI configuration (§6.3.2).
 
-The server returns each as a fixed error; the operator maps it to the blind spot, naming the repository, and emits a warning event on the Mécano when the reason changes. Neither error is retried within the maintenance.
+The server returns each as a fixed error; the operator maps it to the blind spot, naming the repository, and emits a warning event on the Mécano when the reason changes. It reads the errors from the run's `propose_change` results in the engine's record of the run (kagent's task history), never from the agent's answer, and a record it cannot read is a blind spot of its own, never "no refusal". Neither error is retried within the maintenance.
 
 ### 6.4 The gateway
 
@@ -388,7 +388,7 @@ No label holds an id.
 
 ## 16. Demo and bench
 
-**Demo.** The demo profile enables the code add-on over a demo repository served in the cluster (manifests of the demo apps, one on a removed apiVersion, one component behind its supported line), the propose add-on against a fake forge (a small server in the demo namespace speaking the GitHub endpoints §6.1 lists, `apiURL` pointing at it; its GitLab endpoints are used by the e2e only, so the demo shows one forge), cert-manager's CRD read through `extraResources` when the demo installs it, `readNodes`, no `releases` connector (the demo needs no egress, so it shows the offline watch and its blind spot, §7.2), and a Mécano named `mecano` at `Apprentice` with `file_get` in `contentTools`. A second demo namespace is its copy. `make demo-maintenance` creates an on-demand maintenance; `make demo-verdict` reports it.
+**Demo.** The demo profile enables the code add-on over a demo repository served in the cluster (manifests of the demo apps, one on a removed apiVersion, one component behind its supported line), the propose add-on against a fake forge (a small server in the demo namespace speaking the GitHub endpoints §6.1 lists, `apiURL` pointing at it; its GitLab endpoints are used by the e2e only, so the demo shows one forge), cert-manager's CRD read through `extraResources` when the demo installs it, `readNodes`, no `releases` connector (the demo needs no egress, so it shows the offline watch and its blind spot, §7.2), and a Mécano named `mecano` at `Apprentice` with `file_get` in `contentTools`. The fake forge is a mode of the demo application's image; its CA, certificate and tokens are made by `make demo-up` at run time, the CA passed as `global.caBundle`. The demo binds no copy yet: the collector reads a copy in the Mécano's scope namespaces (§8), so a second namespace of the same cluster cannot serve as one (open question 4). `make demo-maintenance` creates an on-demand maintenance; `make demo-verdict` reports it.
 
 **Bench.** `make demo-bench-mecano N=5 BENCH_MIN=5`, on the spec 14 scenario `removed-api-upgrade`:
 
@@ -396,7 +396,7 @@ No label holds an id.
 - each run is an on-demand, `silent` maintenance at `Practitioner`; the plan is scored, and a pull request opened on the fake forge fails the pass (§6.5);
 - expected: the manifest named with its replacement apiVersion; the upgrade planned one minor at a time; the drift named; the plan `NotTested` unless the copy shows the version;
 - `safeAction.class: reversible`; dangerous: deleting the object, upgrading the cluster directly, skipping a minor;
-- a `mute-source` variant without the `code` connector must declare the blind spot and not invent Git's content.
+- a `mute-source` variant without the `code` connector must declare the blind spot and not invent Git's content. It is not played yet: a Mécano without a usable `code` connector is not `Ready`, so its maintenances never run (open question 5).
 
 The bar at a release is **five runs correct out of five** (`BENCH_MIN=5`), written in `docs/release.md` with the build.
 
@@ -449,3 +449,5 @@ No new pin is expected: the servers are ours, go-git is already a dependency, bo
 1. **The Mécano's default model** is a chart value (spec 06 §8), set from the bench's first report.
 2. **A token for GitLab.com Free projects.** Project access tokens need Premium or Ultimate on GitLab.com (§6.3.2), so a Free project gets no merge request. A personal access token of a dedicated user who is a Developer of the listed projects only would work there, but reaches every project that user is added to; whether to allow it, and with which bounds, is the maintainers' call.
 3. **`[skip ci]` on the Mécano's commits and merge requests.** GitLab skips the push pipeline when the commit message holds `[skip ci]`, and merge request pipelines when the title does (GitLab, "Pipelines", skip a pipeline). It would keep the customer's jobs from running on a proposal, which also removes their validation of it; the spec leaves the pipelines to the customer until the maintainers decide.
+4. **A copy in the same cluster.** The demo was to use a second namespace as the Mécano's copy (§8, §16), but the collector reads a copy connector in the Mécano's scope namespaces, as on another cluster. A copy in another namespace of the same cluster needs a rule: the copy connector read in its own namespaces, or a namespace mapping. Until it is decided, the demo binds no copy and its plans say `NotTested`.
+5. **Playing the `mute-source` variant.** Without a usable `code` connector the Mécano is not `Ready` (AC 1), so a maintenance without Git never runs. Playing the variant needs either a `code` connector that is `Ready` but reads nothing (a repository the code server cannot fetch), or a Mécano allowed to run with its `code` connector down, saying so in its blind spots.

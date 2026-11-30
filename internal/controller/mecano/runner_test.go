@@ -173,6 +173,11 @@ type fakeRuns struct {
 	starts   int
 	polled   []string
 	messages []string
+	// calls and unread are the completed run's; asked are the tools each
+	// run asked the calls of.
+	calls  []engine.ToolCall
+	unread string
+	asked  [][]string
 }
 
 func (r *fakeRuns) Start(_ context.Context, run engine.Run) (string, error) {
@@ -180,6 +185,7 @@ func (r *fakeRuns) Start(_ context.Context, run engine.Run) (string, error) {
 	defer r.mu.Unlock()
 	r.starts++
 	r.messages = append(r.messages, run.Message)
+	r.asked = append(r.asked, run.ToolResults)
 	return fmt.Sprintf("t-%d", r.starts), nil
 }
 
@@ -188,7 +194,7 @@ func (r *fakeRuns) Poll(_ context.Context, _ engine.Run, taskID string) (engine.
 	defer r.mu.Unlock()
 	r.polled = append(r.polled, taskID)
 	if r.mode == modeDone {
-		return engine.Result{Outcome: engine.OutcomeCompleted, Text: r.answer}, true, nil
+		return engine.Result{Outcome: engine.OutcomeCompleted, Text: r.answer, Calls: r.calls, CallsUnread: r.unread}, true, nil
 	}
 	return engine.Result{}, false, nil
 }
@@ -410,6 +416,45 @@ func TestRunnerPropose(t *testing.T) {
 				t.Errorf("silent: canary %v, blind spots %+v", f.canary.urls, st.BlindSpots)
 			}
 		})
+	}
+}
+
+// The propose server's refusals, read from the run's calls and never from
+// the answer, are blind spots naming the repository (spec 12 §6.3.3); an
+// unread history is one too; an Apprentice's run reads no calls.
+func TestRunnerProposeRefusals(t *testing.T) {
+	m := unitMecano(v1alpha1.LevelPractitioner, practitionerSlots)
+	for _, tc := range []struct {
+		name   string
+		calls  []engine.ToolCall
+		unread string
+		want   v1alpha1.NotSeen
+	}{
+		{name: "unprotected", calls: []engine.ToolCall{{Name: mecanoagent.ProposeTool, Arguments: map[string]string{"repository": repoDeploy}, Text: "DefaultBranchUnprotected: main is not protected", IsError: true}},
+			want: v1alpha1.NotSeen{Ref: repoDeploy, Reason: "DefaultBranchUnprotected: the default branch is not protected, so no pull request was opened"}},
+		{name: "unread", unread: "the history could not be read", want: v1alpha1.NotSeen{Ref: mecanoagent.ProposeTool, Reason: mecanoagent.CallsUnread}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m.DeepCopy(), mt, readyProposeConnector(nil), enforcedPolicy(RoleOf(m), repoDeploy))
+			f.runs.calls, f.runs.unread = tc.calls, tc.unread
+			f.start(t, mt)
+			st := f.wait(t, mtName, "ended", isEnded).Status
+			if !slices.Contains(st.BlindSpots, tc.want) {
+				t.Errorf("blind spots %+v, want %+v", st.BlindSpots, tc.want)
+			}
+			if f.runs.asked[0] == nil || f.runs.asked[0][0] != mecanoagent.ProposeTool {
+				t.Errorf("the run asked the calls of %v, want %s", f.runs.asked[0], mecanoagent.ProposeTool)
+			}
+		})
+	}
+	a := unitMecano(v1alpha1.LevelApprentice, nil)
+	mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+	f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, a, mt)
+	f.start(t, mt)
+	f.wait(t, mtName, "ended", isEnded)
+	if len(f.runs.asked[0]) != 0 {
+		t.Errorf("an Apprentice's run asked the calls of %v", f.runs.asked[0])
 	}
 }
 

@@ -31,6 +31,23 @@ addons:
       - resource: configmaps
       - group: kagent.dev
         resource: agents
+  # The fake forge's three repositories (spec 12 §17): its GitHub and
+  # GitLab sides, protected, and the unprotected sandbox (a list replaces
+  # values-demo.yaml's one).
+  codePropose:
+    repositories:
+      - forge: github
+        apiURL: https://takecare-fake-forge.takecare-system.svc/api/v3
+        repository: takecare-demo/platform
+        tokenKey: github-platform
+      - forge: gitlab
+        apiURL: https://takecare-fake-forge.takecare-system.svc/api/v4
+        repository: takecare-demo/infra/platform
+        tokenKey: gitlab-platform
+      - forge: github
+        apiURL: https://takecare-fake-forge.takecare-system.svc/api/v3
+        repository: takecare-demo/sandbox
+        tokenKey: github-sandbox
   reportSlack:
     apiURL: http://fake-slack.takecare-e2e.svc:8080/api
     egress:

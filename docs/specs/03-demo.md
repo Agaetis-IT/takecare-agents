@@ -80,6 +80,7 @@ Without a Slack token, the demo `TakeCareDoc` has no `report` connector: it is t
 | `make demo-scenario SCENARIO=<id>` | Sets `spec.scenario`, then resets the scenery. |
 | `make demo-incident` | Annotates the `TakeCareDemo`; prints the expected alert window. |
 | `make demo-verdict` | Waits for the next completed `TakeCareInvestigation` and prints the diagnosis, its usage and the verdict lines of the scenario file (spec 14). Works without Slack. |
+| `make demo-maintenance` | Asks the demo Mécano for an on-demand maintenance, waits for its end and prints its findings, plan, blind spots, publication, usage and its score on `removed-api-upgrade` (spec 12 §16). |
 | `make demo-screens` | Port-forwards Prometheus (error rate and memory graphs with thresholds), Alertmanager and Jaeger, and prints the URLs. `make demo-screens-stop` stops them. |
 | `make demo-bench N=5` | Runs N investigations on the ongoing incident without Slack, scored against the scenario file (spec 04, spec 14). |
 | `make demo-bench-scenarios N=5` | The same on a list of scenarios in one run, each against its own bar (spec 04). |
