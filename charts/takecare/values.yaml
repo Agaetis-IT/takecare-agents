@@ -764,8 +764,9 @@ kagent:
   oauth2-proxy: { enabled: false }
 
 # -- Demo profile (values-demo.yaml): Prometheus with the demo alerting rules,
-# Alertmanager, an OpenTelemetry Collector and Jaeger. The scenery itself is
-# deployed by the TakeCareDemo controller (spec 03).
+# Alertmanager, an OpenTelemetry Collector, Jaeger and Grafana with the
+# dashboards. The scenery itself is deployed by the TakeCareDemo controller
+# (spec 03).
 # @default -- see the keys below
 demo:
   # -- The demo profile: Prometheus, Alertmanager, the OpenTelemetry Collector

@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package chart
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
+)
+
+const grafanaName = "grafana"
+
+// The demo runs Grafana at the pinned image, read-only: anonymous Viewer,
+// a sidecar that picks up the dashboards' ConfigMaps by their label, from
+// the release namespace only, under a provider that refuses UI edits, and
+// a data source on the platform's Prometheus.
+func TestDemoGrafana(t *testing.T) {
+	objs := render(t, releaseName, profileArgs("demo")...)
+	if n := len(dashboardConfigMaps(objs)); n != len(dashboardNames) {
+		t.Errorf("the demo renders %d dashboard ConfigMaps, want %d", n, len(dashboardNames))
+	}
+	pins := versionsEnv(t)
+	deploy := byName(objs, "Deployment", grafanaName)
+	if deploy == nil {
+		t.Fatal("no Deployment grafana in the demo")
+	}
+	imgs := images(deploy)
+	if !slices.Contains(imgs, "docker.io/grafana/grafana:"+pins["GRAFANA_IMAGE_TAG"]) {
+		t.Errorf("Grafana's images %v, want docker.io/grafana/grafana:%s", imgs, pins["GRAFANA_IMAGE_TAG"])
+	}
+	if !strings.HasPrefix(pins["GRAFANA_IMAGE"], "docker.io/grafana/grafana:"+pins["GRAFANA_IMAGE_TAG"]+"@sha256:") {
+		t.Errorf("GRAFANA_IMAGE %q is not the tag pinned by a digest", pins["GRAFANA_IMAGE"])
+	}
+	env := map[string]string{}
+	containers, _, _ := unstructured.NestedSlice(deploy.Object, "spec", "template", "spec", "containers")
+	for _, c := range containers {
+		cm := c.(map[string]any)
+		if _, ok, _ := unstructured.NestedString(cm, "resources", "limits", "memory"); !ok {
+			t.Errorf("container %v has no memory limit: the demo's 5 GB budget", cm["name"])
+		}
+		list, _, _ := unstructured.NestedSlice(cm, "env")
+		for _, e := range list {
+			em := e.(map[string]any)
+			if v, ok := em["value"].(string); ok {
+				env[em["name"].(string)] = v
+			}
+		}
+	}
+	for k, want := range map[string]string{"LABEL": "grafana_dashboard", "LABEL_VALUE": "1", "RESOURCE": "configmap", "FOLDER_ANNOTATION": folderAnnotation} {
+		if env[k] != want {
+			t.Errorf("sidecar %s=%q, want %q", k, env[k], want)
+		}
+	}
+	if _, set := env["NAMESPACE"]; set {
+		t.Errorf("the sidecar searches namespaces %q: the release namespace only", env["NAMESPACE"])
+	}
+
+	checkGrafanaConfig(t, objs)
+	checkGrafanaRBAC(t, objs)
+}
+
+// checkGrafanaConfig: anonymous Viewer, the platform's Prometheus as the
+// only data source, and a provider that refuses UI edits.
+func checkGrafanaConfig(t *testing.T, objs []*unstructured.Unstructured) {
+	t.Helper()
+	cfg := byName(objs, kindConfigMap, grafanaName)
+	if cfg == nil {
+		t.Fatal("no ConfigMap grafana")
+	}
+	data, _, _ := unstructured.NestedStringMap(cfg.Object, "data")
+	ini := data["grafana.ini"]
+	for _, want := range []string{"[auth.anonymous]\nenabled = true\norg_role = Viewer\n", "allow_sign_up = false"} {
+		if !strings.Contains(ini, want) {
+			t.Errorf("grafana.ini lacks %q:\n%s", want, ini)
+		}
+	}
+	var sources struct {
+		Datasources []struct {
+			Type, URL string
+			IsDefault bool `json:"isDefault"`
+			Editable  bool
+		}
+	}
+	if err := yaml.Unmarshal([]byte(data["datasources.yaml"]), &sources); err != nil {
+		t.Fatal(err)
+	}
+	platform := byName(objs, "TakeCarePlatform", "main")
+	if platform == nil {
+		t.Fatal("no TakeCarePlatform main")
+	}
+	promURL, _, _ := unstructured.NestedString(platform.Object, "spec", "observability", "metrics", "prometheusURL")
+	if len(sources.Datasources) != 1 || sources.Datasources[0].Type != promType || sources.Datasources[0].URL != promURL ||
+		!sources.Datasources[0].IsDefault || sources.Datasources[0].Editable {
+		t.Errorf("data sources %+v, want one default, non-editable Prometheus at the platform's %s", sources.Datasources, promURL)
+	}
+
+	provider := byName(objs, kindConfigMap, "grafana-config-dashboards")
+	if provider == nil {
+		t.Fatal("no dashboards provider")
+	}
+	pdata, _, _ := unstructured.NestedStringMap(provider.Object, "data")
+	for _, want := range []string{"allowUiUpdates: false", "foldersFromFilesStructure: true"} {
+		if !strings.Contains(pdata["provider.yaml"], want) {
+			t.Errorf("provider lacks %q:\n%s", want, pdata["provider.yaml"])
+		}
+	}
+}
+
+// checkGrafanaRBAC: the sidecar's rights are the chart's Role in the
+// release namespace, read verbs only, never a ClusterRole.
+func checkGrafanaRBAC(t *testing.T, objs []*unstructured.Unstructured) {
+	t.Helper()
+	for _, o := range ofKind(objs, kindClusterRole) {
+		if strings.HasPrefix(o.GetName(), grafanaName) {
+			t.Errorf("ClusterRole %s rendered: Grafana reads its own namespace only", o.GetName())
+		}
+	}
+	role := byName(objs, kindRole, grafanaName)
+	if role == nil || role.GetNamespace() != releaseNamespace {
+		t.Fatalf("no Role grafana in %s", releaseNamespace)
+	}
+	rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
+	for _, r := range rules {
+		verbs, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "verbs")
+		for _, v := range verbs {
+			if v != verbGet && v != verbList && v != verbWatch {
+				t.Errorf("Role grafana may %s", v)
+			}
+		}
+	}
+}
