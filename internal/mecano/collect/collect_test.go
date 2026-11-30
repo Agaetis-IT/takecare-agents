@@ -44,6 +44,11 @@ const (
 	postgres    = "docker.io/library/postgres"
 	eol116      = "2025-06-10"
 	eolSource   = "eol"
+	kMatch      = "match"
+	kLatest     = "latest"
+	fetchedAt   = "2026-11-28T08:00:00Z"
+	kFetched    = "fetched"
+	revision    = "4f1c2a9"
 	kHost       = "host"
 	kURL        = "url"
 	demoApp     = "ghcr.io/agaetis-it/takecare-agents-demo-app"
@@ -148,7 +153,7 @@ func getCert(name string) map[string]any {
 // tag ahead through its kustomization, the log shipper's tag raised by the
 // Flux Kustomization, the export CronJob on a removed apiVersion, a
 // worker that does not run, and cert-manager's HelmRelease.
-var demoIndex = codeserver.Index{Repository: repo, Revision: "4f1c2a9", Documents: []codeserver.Document{
+var demoIndex = codeserver.Index{Repository: repo, Revision: revision, Documents: []codeserver.Document{
 	{Path: "apps/kustomization.yaml", Kind: kustom,
 		ImageOverrides: []codeserver.ImageOverride{{Name: demoApp, NewTag: tagNext}}},
 	{Path: "apps/billing/deployment.yaml", APIVersion: apps, Kind: deploy, Namespace: demoApps, Name: "billing-api",
@@ -178,7 +183,7 @@ func demo(t *testing.T) (*fake, Input) {
 	f.set(cluster, toolGet, getCert("notifications-tls"), load(t, filepath.Join(recorded, "forbidden-ack-system-Deployment.json")))
 	f.set(cluster, toolList, list(argoCD, "Application", "argocd"), load(t, filepath.Join(recorded, "argocd-Application.json")))
 	f.set(cluster, toolList, list(fluxKustomize, kustom, fluxSystem), load(t, filepath.Join(recorded, "flux-system-Kustomization.json")))
-	f.set(code, toolRepositories, map[string]any{}, text(t, []map[string]string{{kName: repo, "revision": "4f1c2a9"}}))
+	f.set(code, toolRepositories, map[string]any{}, text(t, []map[string]string{{kName: repo, "revision": revision}}))
 	f.set(code, toolIndex, map[string]any{kRepository: repo}, text(t, demoIndex))
 	ds, err := eos.Load()
 	if err != nil {
@@ -330,22 +335,22 @@ func TestReleases(t *testing.T) {
 		{kName: hub, kKind: kindOCI, kHost: "registry-1.docker.io", kURL: "https://registry-1.docker.io", kComponents: []any{}},
 		{kName: "jetstack", kKind: "helm", kHost: "charts.jetstack.io", kURL: "https://charts.jetstack.io", kComponents: []any{}},
 		{kName: eolSource, kKind: "endoflife", kHost: "endoflife.date", kURL: "https://endoflife.date/api/v1",
-			kComponents: []any{map[string]string{"match": cmController, kName: certMgr}}},
+			kComponents: []any{map[string]string{kMatch: cmController, kName: certMgr}}},
 	}
 	versions := func(src, name string, v ...string) mcp.Result {
 		vs := make([]map[string]any, 0, len(v))
 		for _, x := range v {
 			vs = append(vs, map[string]any{"version": x, "prerelease": strings.Contains(x, "-")})
 		}
-		return text(t, map[string]any{kSource: src, kName: name, "fetched": "2026-11-28T08:00:00Z", kStale: false, kVersions: vs})
+		return text(t, map[string]any{kSource: src, kName: name, kFetched: fetchedAt, kStale: false, kVersions: vs})
 	}
 	f, in := demo(t)
 	in.Releases = []Source{{Connector: watch, Endpoint: mcp.Endpoint{URL: watch}}}
 	f.set(watch, toolSources, map[string]any{}, text(t, sources))
 	f.set(watch, toolVersions, map[string]any{kSource: "quay", kName: "jetstack/cert-manager-controller"}, versions("quay", "jetstack/cert-manager-controller", "v1.22.0-alpha.1", "v1.21.4"))
 	f.set(watch, toolCycles, map[string]any{kSource: eolSource, kProduct: certMgr}, text(t, map[string]any{
-		kSource: eolSource, kProduct: certMgr, "fetched": "2026-11-28T08:00:00Z", kStale: true,
-		"cycles": []map[string]any{{kName: "1.21", "latest": "1.21.4", "maintained": true}, {kName: "1.16", "latest": "1.16.5", eolSource: true, "eolFrom": eol116}},
+		kSource: eolSource, kProduct: certMgr, kFetched: fetchedAt, kStale: true,
+		"cycles": []map[string]any{{kName: "1.21", kLatest: "1.21.4", "maintained": true}, {kName: "1.16", kLatest: "1.16.5", eolSource: true, "eolFrom": eol116}},
 	}))
 	f.set(watch, toolVersions, map[string]any{kSource: hub, kName: libPostgres}, versions(hub, libPostgres, pg172, "16.6.0"))
 	f.set(watch, toolVersions, map[string]any{kSource: "jetstack", kName: certMgr}, toolError("source jetstack, cert-manager: answer dropped: stale past 7 days"))
@@ -387,6 +392,53 @@ func TestReleases(t *testing.T) {
 				t.Errorf("blind spots %+v: want %+v", res.BlindSpots, want)
 			}
 		}
+	})
+}
+
+// TestDeclaredOnly is the demo's cert-manager: its chart declared in Git
+// at 1.17.4 and not running. Its end of support is its declared line's,
+// from the dataset and from an endoflife.date source alike.
+func TestDeclaredOnly(t *testing.T) {
+	const declared, eol117 = "1.17.4", "2025-10-07"
+	setup := func(t *testing.T) (*fake, Input) {
+		t.Helper()
+		f, in := demo(t)
+		in.Clusters = nil
+		f.set(code, toolIndex, map[string]any{kRepository: repo}, text(t, codeserver.Index{Repository: repo, Revision: revision, Documents: []codeserver.Document{
+			{Path: "platform/cert-manager.yaml", APIVersion: "helm.toolkit.fluxcd.io/v2", Kind: "HelmRelease", Namespace: certMgr, Name: certMgr,
+				Charts: []codeserver.ChartRef{{Name: certMgr, Version: declared, Repository: "HelmRepository/jetstack"}}},
+		}}))
+		return f, in
+	}
+	check := func(t *testing.T, res Result) {
+		t.Helper()
+		i := slices.IndexFunc(res.Inventory.Components, func(c v1alpha1.InventoryComponent) bool { return c.Key == certMgr })
+		if i < 0 {
+			t.Fatalf("no cert-manager in %+v", res.Inventory.Components)
+		}
+		c := res.Inventory.Components[i]
+		if c.Live != "" || c.Declared != declared || c.Drift != v1alpha1.DriftNotLive {
+			t.Errorf("cert-manager: live %q, declared %q, drift %q", c.Live, c.Declared, c.Drift)
+		}
+		if c.SupportEnds == nil || c.SupportEnds.Format(time.DateOnly) != eol117 {
+			t.Errorf("cert-manager %s: support ends %v, want %s", declared, c.SupportEnds, eol117)
+		}
+	}
+	t.Run("from the dataset", func(t *testing.T) {
+		f, in := setup(t)
+		check(t, collect(t, f, in))
+	})
+	t.Run("from an endoflife.date source", func(t *testing.T) {
+		f, in := setup(t)
+		in.Dataset = &eos.Dataset{Date: in.Dataset.Date, Kubernetes: in.Dataset.Kubernetes}
+		in.Releases = []Source{{Connector: watch, Endpoint: mcp.Endpoint{URL: watch}}}
+		f.set(watch, toolSources, map[string]any{}, text(t, []map[string]any{{kName: eolSource, kKind: "endoflife", kHost: "endoflife.date", kURL: "https://endoflife.date/api/v1",
+			kComponents: []any{map[string]string{kMatch: certMgr, kName: certMgr}}}}))
+		f.set(watch, toolCycles, map[string]any{kSource: eolSource, kProduct: certMgr}, text(t, map[string]any{
+			kSource: eolSource, kProduct: certMgr, kFetched: fetchedAt, kStale: false,
+			"cycles": []map[string]any{{kName: "1.21", kLatest: "1.21.4", "maintained": true}, {kName: "1.17", kLatest: declared, eolSource: true, "eolFrom": eol117}},
+		}))
+		check(t, collect(t, f, in))
 	})
 }
 

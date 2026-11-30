@@ -85,11 +85,21 @@ func (c *collector) versions(ctx context.Context) error {
 		if err := c.fromSources(ctx, sources, comp); err != nil {
 			return err
 		}
-		if minor := eos.MinorOf(comp.Live); comp.SupportEnds == nil && minor != "" && oldest != "" && eos.Compare(minor, oldest) < 0 {
-			c.blindSpot(comp.Key, fmt.Sprintf(reasonOlder, comp.Live, oldest))
+		if minor := eos.MinorOf(version(comp)); comp.SupportEnds == nil && minor != "" && oldest != "" && eos.Compare(minor, oldest) < 0 {
+			c.blindSpot(comp.Key, fmt.Sprintf(reasonOlder, version(comp), oldest))
 		}
 	}
 	return nil
+}
+
+// version is the version whose line a component's end of support is:
+// the one running, else the one Git declares (a component declared and
+// not running, such as a chart whose release is not installed yet).
+func version(comp *v1alpha1.InventoryComponent) string {
+	if comp.Live != "" {
+		return comp.Live
+	}
+	return comp.Declared
 }
 
 // lowestCluster is the cluster of the lowest version read.
@@ -154,7 +164,7 @@ func (c *collector) fromDataset(comp *v1alpha1.InventoryComponent) string {
 			continue
 		}
 		comp.Latest = d.Latest
-		if l := d.LineOf(comp.Live); l != nil {
+		if l := d.LineOf(version(comp)); l != nil {
 			comp.SupportEnds = date(l.SupportEnds)
 		}
 		if len(d.Lines) == 0 {
@@ -219,7 +229,7 @@ func (c *collector) fromCycles(comp *v1alpha1.InventoryComponent, cycles []relea
 	if len(cycles) > 0 && !versioned && cycles[0].Latest != "" {
 		comp.Latest = cut(cycles[0].Latest, maxField)
 	}
-	line := eos.MinorOf(comp.Live)
+	line := eos.MinorOf(version(comp))
 	major, _, _ := strings.Cut(line, ".")
 	for _, cy := range cycles {
 		if cy.Name == line || (cy.Name == major && major != "") {

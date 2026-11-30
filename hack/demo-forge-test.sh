@@ -8,8 +8,11 @@
 # the real kubectl client-side (--dry-run=client) so that Go parses the
 # key and the certificate as it does at demo-up. Covered: a fresh
 # directory; a directory left with keys on explicit curve parameters
-# (what LibreSSL's `req -newkey ec` wrote), made again; and an openssl
-# that only writes explicit parameters, refused with a clear message.
+# (what LibreSSL's `req -newkey ec` wrote) and certificates signed with
+# SHA-1 (LibreSSL's default digest for ECDSA, which Go refuses), made
+# again; and an openssl that only writes explicit parameters, refused
+# with a clear message. Both certificates must be signed with
+# ecdsa-with-SHA256.
 # No cluster is touched.
 # The stubs' bodies are single-quoted on purpose: they expand when a stub runs.
 # shellcheck disable=SC2016
@@ -55,7 +58,8 @@ run() {
 }
 
 # ok NAME DIR: the run passed, the TLS Secret was rendered by the real
-# kubectl, and both keys are on the named curve.
+# kubectl, both keys are on the named curve and both certificates are
+# signed with ECDSA and SHA-256.
 ok() {
   checked=$((checked + 1))
   local t
@@ -71,6 +75,12 @@ ok() {
       printf 'FAIL  %s: %s is not on the named curve\n' "$1" "$k"; failed=1; return
     fi
   done
+  for c in ca.crt forge.crt; do
+    t="$(openssl x509 -in "$2/$c" -noout -text 2>&1)"
+    if [[ "$t" != *"Signature Algorithm: ecdsa-with-SHA256"* ]]; then
+      printf 'FAIL  %s: %s is not signed with ecdsa-with-SHA256:\n%s\n' "$1" "$c" "$(grep -m1 'Signature Algorithm' <<<"$t")"; failed=1; return
+    fi
+  done
   echo "PASS  $1"
 }
 
@@ -83,16 +93,29 @@ for o in "${ossl[@]}"; do
   run fresh "$d" "$s"
   ok "${v}: a fresh directory" "$d"
 
-  # A directory a LibreSSL run left: keys on explicit parameters.
+  # A directory a LibreSSL run left: keys on explicit parameters,
+  # certificates signed with SHA-1.
   d="${work}/stale-$RANDOM"
   mkdir -p "$d"
   "$o" ecparam -name prime256v1 -genkey -noout -param_enc explicit -out "$d/ca.key"
-  "$o" req -x509 -new -key "$d/ca.key" -days 30 -subj /CN=old-ca -out "$d/ca.crt" 2>/dev/null
+  "$o" req -x509 -new -key "$d/ca.key" -days 30 -sha1 -subj /CN=old-ca -out "$d/ca.crt" 2>/dev/null
   "$o" ecparam -name prime256v1 -genkey -noout -param_enc explicit -out "$d/forge.key"
   "$o" req -new -key "$d/forge.key" -subj /CN=old -out "$d/forge.csr" 2>/dev/null
-  "$o" x509 -req -in "$d/forge.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -days 7 -out "$d/forge.crt" 2>/dev/null
+  "$o" x509 -req -in "$d/forge.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -days 7 -sha1 -out "$d/forge.crt" 2>/dev/null
   run stale "$d" "$s"
   ok "${v}: keys on explicit parameters are made again" "$d"
+
+  # A directory a LibreSSL run left after the named-curve fix: named
+  # keys, certificates signed with SHA-1.
+  d="${work}/sha1-$RANDOM"
+  mkdir -p "$d"
+  "$o" ecparam -name prime256v1 -genkey -noout -out "$d/ca.key"
+  "$o" req -x509 -new -key "$d/ca.key" -days 30 -sha1 -subj /CN=old-ca -out "$d/ca.crt" 2>/dev/null
+  "$o" ecparam -name prime256v1 -genkey -noout -out "$d/forge.key"
+  "$o" req -new -key "$d/forge.key" -subj /CN=old -out "$d/forge.csr" 2>/dev/null
+  "$o" x509 -req -in "$d/forge.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -days 7 -sha1 -out "$d/forge.crt" 2>/dev/null
+  run sha1 "$d" "$s"
+  ok "${v}: certificates signed with SHA-1 are made again" "$d"
 
   # An openssl that writes only explicit parameters: a clear refusal.
   checked=$((checked + 1))
