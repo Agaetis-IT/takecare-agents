@@ -14,6 +14,10 @@
 # explicit curve parameters, which Go's crypto/x509, and so kubectl,
 # refuses ("x509: invalid ECDSA parameters"). A key left by such a run is
 # made again, and a key that is still not on the named curve stops here.
+# Certificates are signed with SHA-256 explicitly: LibreSSL's `x509 -req`
+# signs ECDSA with SHA-1 by default, which Go refuses ("x509: cannot verify
+# signature: insecure algorithm"). A certificate left by such a run is made
+# again, and one still not on SHA-256 stops here.
 # Usage: hack/demo-forge.sh DIR NAMESPACE [CONFIGMAP]
 set -euo pipefail
 
@@ -31,19 +35,26 @@ named() {
   [[ "$text" == *"ASN1 OID: prime256v1"* && "$text" != *"Field Type"* ]]
 }
 
+# sha256 CERT: CERT is signed with ECDSA and SHA-256.
+sha256() {
+  local text
+  text="$(openssl x509 -in "$1" -noout -text 2>/dev/null)" || return 1
+  [[ "$text" == *"Signature Algorithm: ecdsa-with-SHA256"* ]]
+}
+
 mkdir -p "${DIR}/tokens"
 (
   cd "$DIR"
-  if [[ ! -s ca.crt || ! -s ca.key ]] || ! named ca.key; then
+  if [[ ! -s ca.crt || ! -s ca.key ]] || ! named ca.key || ! sha256 ca.crt; then
     openssl ecparam -name prime256v1 -genkey -noout -out ca.key
-    openssl req -x509 -new -key ca.key -days 30 -subj /CN=takecare-demo-ca -out ca.crt
+    openssl req -x509 -new -key ca.key -days 30 -sha256 -subj /CN=takecare-demo-ca -out ca.crt
   fi
-  if [[ ! -s forge.crt || ! -s forge.key ]] || ! named forge.key || ! openssl x509 -in forge.crt -noout -checkend 86400 >/dev/null ||
+  if [[ ! -s forge.crt || ! -s forge.key ]] || ! named forge.key || ! sha256 forge.crt || ! openssl x509 -in forge.crt -noout -checkend 86400 >/dev/null ||
     ! openssl verify -CAfile ca.crt forge.crt >/dev/null; then
     openssl ecparam -name prime256v1 -genkey -noout -out forge.key
     openssl req -new -key forge.key -subj "/CN=${HOST}" -out forge.csr
     printf 'subjectAltName=DNS:%s,DNS:%s.cluster.local\nextendedKeyUsage=serverAuth\n' "$HOST" "$HOST" >forge.ext
-    openssl x509 -req -in forge.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 7 -extfile forge.ext -out forge.crt
+    openssl x509 -req -in forge.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 7 -sha256 -extfile forge.ext -out forge.crt
   fi
   for k in "${KEYS[@]}"; do
     [[ -s "tokens/${k}" ]] || openssl rand -hex 16 >"tokens/${k}"
@@ -52,6 +63,12 @@ mkdir -p "${DIR}/tokens"
 for key in ca.key forge.key; do
   named "${DIR}/${key}" || {
     echo "demo-forge: ${DIR}/${key} is not a P-256 key on a named curve, which kubectl requires ($(openssl version 2>&1)); remove ${DIR} and run again" >&2
+    exit 1
+  }
+done
+for crt in ca.crt forge.crt; do
+  sha256 "${DIR}/${crt}" || {
+    echo "demo-forge: ${DIR}/${crt} is not signed with ecdsa-with-SHA256, which Go requires ($(openssl version 2>&1)); remove ${DIR} and run again" >&2
     exit 1
   }
 done
