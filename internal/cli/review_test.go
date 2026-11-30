@@ -347,7 +347,7 @@ func TestReviewRefusals(t *testing.T) {
 		stdin string
 		want  string
 	}{
-		{"survey not Completed", surveyObjects(v1alpha1.RunFailed, true), []string{"--survey", surveyName, flagAccept, acceptAll}, "", "is Failed, not Completed"},
+		{"survey not Completed", surveyObjects(v1alpha1.RunFailed, true), []string{flagSurvey, surveyName, flagAccept, acceptAll}, "", "is Failed, not Completed"},
 		{"no Completed survey", surveyObjects(v1alpha1.RunRunning, true), []string{flagAccept, acceptAll}, "", "no Completed survey of the Intendant intendant"},
 		{"unknown id", surveyObjects(v1alpha1.RunCompleted, true), []string{flagAccept, "ffff"}, "", "--accept: no proposal ffff"},
 		{"accepted and skipped", surveyObjects(v1alpha1.RunCompleted, true), []string{flagAccept, idAddNetwork, "--skip", idAddNetwork}, "", "both accepted and skipped"},

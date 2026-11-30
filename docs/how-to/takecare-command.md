@@ -36,6 +36,7 @@ It reads with your own rights. The charts ship no role for it: give the people w
 | `status` | `get`, `list` on `takecareplatforms`, `takecaredocs`, `takecareintendants`, `takecarerangers`, `takecareconnectors`, `takecaresurveys`, `takecareinvestigations` (`takecare.agaetis.fr`) |
 | `discover` | `get`, `list` on `takecareintendants`, `takecaresurveys`, `takecareconnectors` (`takecare.agaetis.fr`) |
 | `review` | `get`, `list` on `takecareintendants`, `takecaresurveys` (`takecare.agaetis.fr`); `get` on `configmaps` in the operator's namespace, for the survey's full set of proposals |
+| `review --maintenance` | `get` on `takecaremaintenances` and `takecaremecanos`; for a verdict, the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace |
 | `verdict` | the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace; `get` on the investigation, review or maintenance to show it when you give no value |
 | `pause`, `resume` | the chart's `takecare-pause` ClusterRole (or `takecare-actions`), bound in the operator's namespace |
 | `init`, `validate`, `version` | none |
@@ -167,6 +168,18 @@ takecare review --accept all --no-commit --map-dir /tmp/map
 
 With `--output json`, every run prints one object: the ids accepted, validated and skipped, the files written and deleted, the branch, and the faults when the resulting Map does not validate. An empty list prints as `[]`.
 
+### A Mécano's maintenance: `takecare review --maintenance`
+
+Shows one of the Mécano's maintenances as a person reads it, and records your verdict on its plan ([ADR 0023](../adr/0023-human-actions.md), spec 12 §19): the findings, `Now` first, with their evidence; at `Practitioner`, the plan's steps in order with their action class and the findings each answers, whether the plan was tested on a copy (with the copy's evidence) or **not tested on a copy**, and the pull requests opened; and the blind spots, what the maintenance could not read. A maintenance at `Apprentice` has no plan, and says so.
+
+```bash
+takecare review --maintenance mecano-2c9r1                         # show it; on a terminal, ask each step, then the plan
+takecare review --maintenance mecano-2c9r1 --verdict partly --item upgrade-postgres=wrong --item migrate-ingress=right
+takecare review --maintenance mecano-2c9r1 --output json           # show it, write nothing
+```
+
+Your verdict is one `TakeCareVerdict` on the maintenance, written as `takecare verdict maintenance` writes it (same write client, same rights, your username as its actor): `--verdict` on the plan as a whole (on the findings, without a plan), and `--item <step id>=right|partly|wrong` on each step you judge; a step left out is not judged. On a terminal and without `--verdict`, it asks each step (`s` skips one) and then the plan; `q` stops with nothing written. An item naming no step of the plan, or a verdict on a maintenance that has not ended, is refused before anything is written. Without `--verdict` and without a terminal, or with `--output json`, it only shows: nothing is written. `--note` is checked as `verdict`'s. `--maintenance` takes none of a survey's flags.
+
 ## `takecare validate`
 
 Checks a Map directory offline, with the Map server's own checks: every file against `api/map/entry.schema.json`, the key against the file's place, every relation's target and types, the dates. It reports every fault at once, each with its file, and exits with 1 when there is one.
@@ -232,10 +245,10 @@ Prints the release version, the commit and the Go version the binary was built w
 
 ## Common flags and exit codes
 
-Every command takes `--output text|json`, `--no-color` and `--accessible`. `init` asks with forms, full screen on a terminal, or with line prompts for a screen reader with `--accessible` or `TAKECARE_ACCESSIBLE=1`; `review` asks with line prompts. Only `init`'s forms print color, and `--no-color` turns it off, in full screen and in line prompts. Only `init`, `review`, `verdict` and `pause` prompt, and only on a terminal: without one, `init` reads `--answers`, `review` reads `--accept` and `--skip`, `verdict` its value and `pause` `--yes`, and each stops with exit code 2 when an answer is missing. `verdict`, `pause` and `resume` take `--namespace` (the operator's, `takecare-system` by default), `--kubeconfig` and `--context`, and their flags may follow the target.
+Every command takes `--output text|json`, `--no-color` and `--accessible`. `init` asks with forms, full screen on a terminal, or with line prompts for a screen reader with `--accessible` or `TAKECARE_ACCESSIBLE=1`; `review` asks with line prompts. Only `init`'s forms print color, and `--no-color` turns it off, in full screen and in line prompts. Only `init`, `review`, `verdict` and `pause` prompt, and only on a terminal: without one, `init` reads `--answers`, `review` reads `--accept` and `--skip` (`--verdict` and `--item` for a maintenance), `verdict` its value and `pause` `--yes`, and each stops with exit code 2 when an answer is missing. `verdict`, `pause` and `resume` take `--namespace` (the operator's, `takecare-system` by default), `--kubeconfig` and `--context`, and their flags may follow the target.
 
 | Code | Meaning |
 |---|---|
-| 0 | done (for `discover`, whatever the survey shows; for `verdict`, the record created; for `pause` and `resume`, the annotation set or removed, or no pause to remove); for `status`, the platform, every role and every connector `Ready`; for `validate`, a valid Map and valid question files |
+| 0 | done (for `discover`, whatever the survey shows; for `verdict` and `review --maintenance --verdict`, the record created; for `pause` and `resume`, the annotation set or removed, or no pause to remove); for `status`, the platform, every role and every connector `Ready`; for `validate`, a valid Map and valid question files |
 | 1 | a finding: for `status`, something not `Ready` (or no platform at all); for `validate`, a fault in the files; for `review`, a result that does not validate (nothing is written) |
-| 2 | the command could not run: a usage error, a refusal by the API (RBAC or an admission policy: the message names the ClusterRole you need or the rule you broke), a kubeconfig, a list or a file it could not read, a survey not `Completed`, a question file or a rendered file with a fault (`init`, nothing written), a file a person edited without `--overwrite`, a dirty working tree on the paths `init` or `review` writes, a refused commit |
+| 2 | the command could not run: a usage error, a refusal by the API (RBAC or an admission policy: the message names the ClusterRole you need or the rule you broke), a kubeconfig, a list or a file it could not read, a survey not `Completed`, a verdict on a maintenance that has not ended, a question file or a rendered file with a fault (`init`, nothing written), a file a person edited without `--overwrite`, a dirty working tree on the paths `init` or `review` writes, a refused commit |

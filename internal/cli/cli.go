@@ -50,7 +50,8 @@ Commands:
   init      ask factual questions and write the first files of an install, on a local branch
   status    show what the install says about itself (reads the cluster)
   discover  show an Intendant's newest survey and how to start a new one
-  review    turn a survey's proposals into Map files, on a local branch
+  review    turn a survey's proposals into Map files, on a local branch;
+            review --maintenance <name>: show a Mécano's plan and record your verdict
   validate  check the Map files and question files, offline
   verdict   record your verdict on a run: verdict investigation <name> right|partly|wrong
   pause     pause a role for at most 24h: pause doc|intendant|kine|mecano <name> --for 2h
