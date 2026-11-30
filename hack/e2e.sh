@@ -673,6 +673,9 @@ mecano_maintenance() {
     bash -c "for _ in \$(seq 60); do [[ \$($m='{.status.level} {.status.conditions[?(@.type==\"Ready\")].status} {.status.conditions[?(@.type==\"ConnectorsReady\")].status}') == 'Practitioner True True' ]] && exit 0; sleep 5; done; exit 1"
   mecano_agent_rolled "$agent" "$gen" with
   mecano_new e2e-maintenance
+  # The agent's log of the first maintenance, before the next rendering
+  # rolls its pod away: printed on a failure.
+  kubectl -n kagent logs "$agent" --tail=200 >bin/demo/mecano-agent-first.log 2>&1 || true
   check "the maintenance is Completed at Practitioner, on demand, its answer read with its two findings (spec 12 §9)" \
     bash -c "[[ \$($mt e2e-maintenance -o jsonpath='{.spec.trigger} {.status.phase} {.status.reason} {.status.counts.findings}') == 'OnDemand Completed  2' ]]"
   check "its inventory holds the demo repository's HPA on autoscaling/v2beta2 and the drift of the demo application (spec 12 §4, AC 2)" \
@@ -716,6 +719,8 @@ mecano_maintenance() {
   echo "--- the fake model: counts"
   fake_get fake-llm /stats || true
   echo
+  echo "--- the Mécano's agent at the first maintenance: the end of its log, warnings and errors"
+  grep -v -e '"GET /.well-known' -e 'UserWarning' -e '^  ' bin/demo/mecano-agent-first.log | tail -60 | cut -c1-500 || true
   echo "--- the Mécano's agent: its pods and the end of its log"
   kubectl -n kagent get pods -o wide | grep takecare-mecano || true
   kubectl -n kagent logs "$agent" --tail=80 2>&1 | cut -c1-400 || true
