@@ -263,7 +263,7 @@ Never a merge, never a push to the default branch or a protected one, never a br
 
 ## 7. Versions: the watch and the end-of-support dataset
 
-What runs live and what Git declares are compared with **what exists**: the versions published, and when each line stops being supported (decided by the maintainers: an optional `releases` connector, pointed at the public sources or at the customer's internal mirror, and the offline dataset shipped with each release as the fallback). The collector fills `components[].latest` and `components[].supportEnds` from them (§2).
+What runs live and what Git declares are compared with **what exists**: the versions published, and when each line stops being supported (decided by the maintainers: an optional `releases` connector, pointed at the public sources or at the customer's internal mirror, and the offline dataset shipped with each release as the fallback). The collector fills `components[].latest` and `components[].supportEnds` from them (§2): `supportEnds` is the end of the line running, or, for a component Git declares and nothing runs, of the line declared.
 
 ### 7.1 The `releases` connector
 

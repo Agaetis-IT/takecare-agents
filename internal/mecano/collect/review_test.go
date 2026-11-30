@@ -343,7 +343,7 @@ func TestReleaseAnswers(t *testing.T) {
 	in.Releases = []Source{{Connector: watch, Endpoint: mcp.Endpoint{URL: watch}}}
 	f.set(watch, toolSources, map[string]any{}, text(t, []map[string]any{
 		{kName: "pg", kKind: "github", kHost: "github.com", kURL: "https://github.com",
-			kComponents: []any{map[string]string{"match": postgres, kName: pgRepo}}},
+			kComponents: []any{map[string]string{kMatch: postgres, kName: pgRepo}}},
 		{kName: hub, kKind: kindOCI, kHost: "registry-1.docker.io", kURL: "https://registry-1.docker.io", kComponents: []any{}},
 	}))
 	f.set(watch, toolVersions, map[string]any{kSource: "pg", kName: pgRepo},
