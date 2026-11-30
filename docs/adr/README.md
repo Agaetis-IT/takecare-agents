@@ -27,5 +27,6 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0021](0021-connectors-for-grounds-without-kubernetes.md) | On a ground without Kubernetes, the connector runs in the administration cluster; an azure reach is a list of subscriptions and resource groups | Accepted |
 | [0022](0022-kine-watches-investigations.md) | The Kiné watches the Doc's investigations; findings wait for the Mécano | Proposed |
 | [0023](0023-human-actions.md) | A human action is a Kubernetes write the person makes with their own identity | Proposed |
+| [0024](0024-judge-engine.md) | The Psy's judge is our own Go code calling the model through the gateway; agentevals stays out of the product | Proposed |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.
