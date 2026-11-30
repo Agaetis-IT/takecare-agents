@@ -3,7 +3,8 @@
 
 // Command takecare sets up and keeps a TakeCare install: it works on files
 // in a Git working copy and reads the cluster. Into a cluster it writes
-// only a person's own verdicts and pauses (spec 13 §14, ADR 0023).
+// only a person's own verdicts and pauses (spec 13 §14, ADR 0023), and
+// into the k3d training cluster it creates itself (spec 13 §13).
 package main
 
 import (

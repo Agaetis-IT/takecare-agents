@@ -1,0 +1,520 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package training
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agaetis-it/takecare-agents/demo/manifests"
+)
+
+const (
+	testVersion = "v0.6.0"
+	// A value shaped like nothing a scanner knows, assembled at run time.
+	testModelKey = "model" + "-" + "value-for-tests"
+	userKube     = "/home/someone/.kube/config"
+	devBuild     = "dev build"
+)
+
+// fakeGround records what the commands ask of the cluster's API.
+type fakeGround struct {
+	calls    []string
+	key      []byte
+	applied  []string
+	waitErr  error
+	resetErr error
+}
+
+func (g *fakeGround) Secrets(_ context.Context, key []byte, _ time.Time) error {
+	g.calls = append(g.calls, "secrets")
+	g.key = key
+	return nil
+}
+
+func (g *fakeGround) Apply(_ context.Context, m []byte) error {
+	first, _, _ := strings.Cut(string(bytes.TrimSpace(m)), "\n")
+	g.applied = append(g.applied, first)
+	g.calls = append(g.calls, "apply")
+	return nil
+}
+
+func (g *fakeGround) WaitReady(context.Context, time.Duration) error {
+	g.calls = append(g.calls, "wait")
+	return g.waitErr
+}
+
+func (g *fakeGround) Reset(context.Context, time.Time, time.Duration) error {
+	g.calls = append(g.calls, "reset")
+	return g.resetErr
+}
+
+// digestOf is the fake registry's digest of a repository.
+func digestOf(repo string) string {
+	sum := sha256.Sum256([]byte(repo))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// rig is a Trainer on fake binaries and a fake ground.
+type rig struct {
+	t      *testing.T
+	fake   string // FAKE_DIR
+	tr     *Trainer
+	ground *fakeGround
+	out    *bytes.Buffer
+	// kubeconfigs NewGround was opened on.
+	opened []string
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	bin, fake, state := t.TempDir(), t.TempDir(), t.TempDir()
+	script, err := filepath.Abs(filepath.Join("testdata", "fake.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"docker", "k3d", "helm", "cosign"} {
+		if err := os.Symlink(script, filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range charts {
+		writeFile(t, filepath.Join(fake, "digest-"+c), digestOf(chartRepo(c)))
+	}
+	r := &rig{t: t, fake: fake, ground: &fakeGround{}, out: &bytes.Buffer{}}
+	r.tr = &Trainer{
+		Version: testVersion, Name: DefaultName, StateBase: state, Out: r.out,
+		Environ: []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_DIR=" + fake, "KUBECONFIG=" + userKube,
+			"HELM_KUBECONTEXT=prod", ModelKeyEnv + "=" + testModelKey},
+		Resolve: func(_ context.Context, repo, tag string) (string, error) {
+			if tag != "0.6.0" {
+				t.Errorf("resolved %s at %q, want the CLI's version", repo, tag)
+			}
+			return digestOf(repo), nil
+		},
+		NewGround: func(kubeconfig string) (Ground, error) {
+			r.opened = append(r.opened, kubeconfig)
+			return r.ground, nil
+		},
+		Now: func() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) },
+	}
+	return r
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil { //nolint:gosec // G703: the test's own temporary files
+		t.Fatal(err)
+	}
+}
+
+// calls are the fake binaries' calls, one per line, and forgets them.
+func (r *rig) calls() []string {
+	b, _ := os.ReadFile(filepath.Join(r.fake, "calls"))
+	_ = os.Remove(filepath.Join(r.fake, "calls"))
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+func (r *rig) up() error { return r.tr.Up(r.t.Context(), []byte(testModelKey)) }
+
+func callsTo(calls []string, prefix string) []string {
+	var out []string
+	for _, c := range calls {
+		if strings.HasPrefix(c, prefix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// up on no cluster: the signatures first, then the cluster, the Secrets,
+// both charts by digest from their pulled copy, the demo's objects, the
+// wait. Never the user's kubeconfig or the model key on a binary.
+func TestUpFromNothing(t *testing.T) {
+	r := newRig(t)
+	if err := r.up(); err != nil {
+		t.Fatalf("up: %v\n%s", err, r.out)
+	}
+	calls := r.calls()
+	identity := "--certificate-identity https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0 " +
+		"--certificate-oidc-issuer https://token.actions.githubusercontent.com "
+	verifies := callsTo(calls, "cosign verify ")
+	if len(verifies) != len(images)+len(charts) {
+		t.Errorf("%d cosign verify calls, want %d", len(verifies), len(images)+len(charts))
+	}
+	for _, v := range verifies {
+		if !strings.HasPrefix(v, "cosign verify "+identity+Registry+"/") || !strings.Contains(v, "@sha256:") {
+			t.Errorf("verify call %q: not keyless at the exact tag, by digest", v)
+		}
+	}
+	firstVerify := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "cosign verify") })
+	create := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "k3d cluster create") })
+	if create < 0 || firstVerify > create {
+		t.Fatalf("the cluster must be created after the signatures verify: %q", calls)
+	}
+	for _, want := range []string{"--kubeconfig-update-default=false", "--kubeconfig-switch-context=false",
+		"--image " + K3sImage, "--runtime-label " + OwnerLabel + "="} {
+		if !strings.Contains(calls[create], want) {
+			t.Errorf("k3d cluster create %q lacks %q", calls[create], want)
+		}
+	}
+	checkInstalls(t, r, calls)
+	if !slices.Equal(r.opened, []string{r.tr.Kubeconfig()}) {
+		t.Errorf("the API was opened on %q, want only the training kubeconfig", r.opened)
+	}
+	if string(r.ground.key) != testModelKey {
+		t.Error("the model key did not reach the Secret's request")
+	}
+	entries, _ := manifests.FS.ReadDir(".")
+	if want := []string{"secrets", "apply"}; !slices.Equal(r.ground.calls[:2], want) || r.ground.calls[len(r.ground.calls)-1] != "wait" ||
+		len(r.ground.applied) != 1+len(entries) {
+		t.Errorf("ground calls %q, applied %d manifests", r.ground.calls, len(r.ground.applied))
+	}
+	checkNoLeaks(t, r, calls)
+	if strings.Contains(r.out.String(), testModelKey) {
+		t.Error("the model key was printed")
+	}
+	if fi, err := os.Stat(r.tr.Kubeconfig()); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the training kubeconfig: %v, %v", fi, err)
+	}
+
+	// Run again: nothing created, nothing installed.
+	r.ground.calls = nil
+	if err := r.up(); err != nil {
+		t.Fatalf("second up: %v", err)
+	}
+	again := r.calls()
+	if n := len(callsTo(again, "k3d cluster create")) + len(callsTo(again, "helm upgrade")); n != 0 {
+		t.Errorf("second up created or installed: %q", again)
+	}
+	if !strings.Contains(r.out.String(), "the chart takecare 0.6.0 is in place") {
+		t.Errorf("second up did not report what is in place:\n%s", r.out)
+	}
+}
+
+// checkInstalls: both charts from their pulled copy, with the training
+// kubeconfig, every image by its verified digest.
+func checkInstalls(t *testing.T, r *rig, calls []string) {
+	t.Helper()
+	installs := callsTo(calls, "helm upgrade --install ")
+	if len(installs) != 2 || !strings.Contains(installs[0], "takecare-crds") || !strings.Contains(installs[1], " takecare ") {
+		t.Fatalf("helm installs %q", installs)
+	}
+	kube := "--kubeconfig " + r.tr.Kubeconfig()
+	operator := "0.6.0@" + digestOf(imageRepo("operator"))
+	if !strings.Contains(installs[0], kube) || !strings.Contains(installs[0], "image.tag="+operator) {
+		t.Errorf("crds install %q: want its own kubeconfig and the operator by digest", installs[0])
+	}
+	for _, im := range images {
+		for _, key := range im.values {
+			if want := key + "=0.6.0@" + digestOf(imageRepo(im.name)); !strings.Contains(installs[1], want) {
+				t.Errorf("takecare install lacks %s", want)
+			}
+		}
+	}
+	if !strings.Contains(installs[1], filepath.Join(r.tr.dir(), "charts", "takecare", "values-demo.yaml")) {
+		t.Errorf("takecare install %q: not the pulled chart's demo profile", installs[1])
+	}
+}
+
+// checkNoLeaks: neither the user's kube settings nor the model key reach
+// a binary, which gets the training kubeconfig instead.
+func checkNoLeaks(t *testing.T, r *rig, calls []string) {
+	t.Helper()
+	env, _ := os.ReadFile(filepath.Join(r.fake, "env"))
+	for _, leak := range []string{testModelKey, userKube, "HELM_KUBECONTEXT"} {
+		if bytes.Contains(env, []byte(leak)) {
+			t.Errorf("a binary's environment holds %q", leak)
+		}
+		for _, c := range calls {
+			if strings.Contains(c, leak) {
+				t.Errorf("a binary's arguments hold %q: %q", leak, c)
+			}
+		}
+	}
+	if !bytes.Contains(env, []byte("KUBECONFIG="+r.tr.Kubeconfig())) {
+		t.Error("the binaries did not get the training kubeconfig")
+	}
+}
+
+// notVerified ends the refusal of a signature that names another digest.
+const notVerified = "nothing installed"
+
+// What up refuses before it creates or installs anything.
+func TestUpRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(r *rig)
+		want  string
+	}{
+		{"pseudo-version", func(r *rig) { r.tr.Version = "v0.6.1-0.20261130120000-0123456789ab" }, devBuild},
+		{"devel", func(r *rig) { r.tr.Version = "(devel)" }, devBuild},
+		{"a cluster takecare did not create", func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "nodes"), "s\tserver\t\na\tagent\t\n") }, "did not create"},
+		{"one image does not verify", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-bad"), imageRepo("mcp-map")+"\n")
+		}, "does not verify"},
+		{"one chart does not verify", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-bad"), chartRepo("takecare")+"\n")
+		}, "does not verify"},
+		{"cosign verified nothing", func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "cosign-empty"), "") }, "verified nothing"},
+		{"a payload without a digest", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{"critical":{"image":{}}}]`)
+		}, notVerified},
+		{"a payload with an empty digest", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{"critical":{"image":{"docker-manifest-digest":""}}}]`)
+		}, notVerified},
+		{"a payload without critical", func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{}]`) }, notVerified},
+		{"a payload with another digest", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{"critical":{"image":{"docker-manifest-digest":"`+digestOf("another")+`"}}}]`)
+		}, notVerified},
+		{"one good payload and one without a digest", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "cosign-payload"), `[{"critical":{"image":{"docker-manifest-digest":"@DIGEST@"}}},{"critical":{"image":{}}}]`)
+		}, notVerified},
+		{"resolve fails", func(r *rig) {
+			r.tr.Resolve = func(context.Context, string, string) (string, error) { return "", errors.New("registry down") }
+		}, "registry down"},
+		{"helm pulls another digest", func(r *rig) {
+			writeFile(r.t, filepath.Join(r.fake, "digest-takecare"), digestOf("another"))
+		}, "another digest"},
+		{"no model key", func(r *rig) {}, ModelKeyEnv},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			tc.setup(r)
+			key := []byte(testModelKey)
+			if tc.name == "no model key" {
+				key = nil
+			}
+			err := r.tr.Up(t.Context(), key)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("up: %v, want %q", err, tc.want)
+			}
+			calls := r.calls()
+			if n := len(callsTo(calls, "helm upgrade")); n != 0 {
+				t.Errorf("installed: %q", calls)
+			}
+			if tc.name != "helm pulls another digest" && len(callsTo(calls, "k3d cluster create")) != 0 {
+				t.Errorf("created a cluster: %q", calls)
+			}
+			if tc.want == devBuild && calls[0] != "" {
+				t.Errorf("a dev build ran %q", calls)
+			}
+			if strings.Contains(err.Error(), testModelKey) {
+				t.Error("the error holds the model key")
+			}
+		})
+	}
+}
+
+// Each missing or old prerequisite is named, with its install page, all
+// at once.
+func TestPrerequisites(t *testing.T) {
+	r := newRig(t)
+	writeFile(t, filepath.Join(r.fake, "docker-mem"), "4294967296")
+	writeFile(t, filepath.Join(r.fake, "k3d-version"), "v5.8.3")
+	writeFile(t, filepath.Join(r.fake, "helm-version"), "v3.19.0+g1234")
+	writeFile(t, filepath.Join(r.fake, "cosign-version"), "v2.6.1")
+	err := r.tr.Prerequisites(t.Context())
+	if !errors.Is(err, ErrPrerequisites) {
+		t.Fatalf("got %v", err)
+	}
+	for _, want := range []string{"docker: 4096 MiB", "k3d: v5.8.3 is older than v5.9.0", "helm: v3.19.0 is older than v4.3.1",
+		"cosign: v2.6.1, the signatures need cosign v3", installPages["docker"], installPages["k3d"], installPages["helm"], installPages["cosign"]} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q lacks %q", err, want)
+		}
+	}
+
+	r = newRig(t)
+	writeFile(t, filepath.Join(r.fake, "helm-version"), "v5.0.0")
+	writeFile(t, filepath.Join(r.fake, "fail-docker-info"), "")
+	r.tr.Environ = append(r.tr.Environ, "PATH=") // the last PATH wins: cosign and k3d are not found
+	err = r.tr.Prerequisites(t.Context())
+	for _, want := range []string{"docker: not found or not running", "k3d: not found in PATH", "cosign: not found in PATH"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v lacks %q", err, want)
+		}
+	}
+
+	r = newRig(t)
+	writeFile(t, filepath.Join(r.fake, "helm-version"), "v5.0.0")
+	if err := r.tr.Prerequisites(t.Context()); err == nil || !strings.Contains(err.Error(), "tested with Helm 4") {
+		t.Errorf("helm 5: %v", err)
+	}
+	r = newRig(t)
+	if err := r.tr.Prerequisites(t.Context()); err != nil {
+		t.Errorf("all present: %v", err)
+	}
+}
+
+// down and reset act only on the cluster takecare recorded, whose nodes
+// carry its token; down names what it deletes and counts its nodes.
+func TestDownAndReset(t *testing.T) {
+	yes := func(string) bool { return true }
+
+	r := newRig(t)
+	if err := r.tr.Down(t.Context(), yes); err == nil || !strings.Contains(err.Error(), "no training cluster") {
+		t.Errorf("down without a record: %v", err)
+	}
+	if err := r.tr.Reset(t.Context()); err == nil || !strings.Contains(err.Error(), "no training cluster") {
+		t.Errorf("reset without a record: %v", err)
+	}
+	if len(callsTo(r.calls(), "k3d cluster delete")) != 0 {
+		t.Error("deleted a cluster takecare did not record")
+	}
+
+	if err := r.up(); err != nil {
+		t.Fatal(err)
+	}
+	r.calls()
+	if err := r.tr.Reset(t.Context()); err != nil || r.ground.calls[len(r.ground.calls)-1] != "reset" {
+		t.Errorf("reset: %v, %q", err, r.ground.calls)
+	}
+
+	// Another cluster of the same name, nodes without our token.
+	nodes, _ := os.ReadFile(filepath.Join(r.fake, "nodes"))
+	writeFile(t, filepath.Join(r.fake, "nodes"), "s\tserver\tsomeone-else\na\tagent\tsomeone-else\n")
+	for name, run := range map[string]func() error{
+		"down":  func() error { return r.tr.Down(t.Context(), yes) },
+		"reset": func() error { return r.tr.Reset(t.Context()) },
+		"up":    r.up,
+	} {
+		if err := run(); err == nil || !strings.Contains(err.Error(), "not the one takecare created") {
+			t.Errorf("%s on a cluster not ours: %v", name, err)
+		}
+	}
+	if c := r.calls(); len(callsTo(c, "k3d cluster delete"))+len(callsTo(c, "helm upgrade")) != 0 {
+		t.Errorf("acted on a cluster not ours: %q", c)
+	}
+	writeFile(t, filepath.Join(r.fake, "nodes"), string(nodes))
+
+	var asked string
+	if err := r.tr.Down(t.Context(), func(what string) bool { asked = what; return false }); err == nil {
+		t.Error("down went on without the confirmation")
+	}
+	if !strings.Contains(asked, "the k3d cluster takecare-training (2 node containers)") || !strings.Contains(asked, r.tr.dir()) {
+		t.Errorf("down asked %q", asked)
+	}
+	if len(callsTo(r.calls(), "k3d cluster delete")) != 0 {
+		t.Error("deleted without the confirmation")
+	}
+	if err := r.tr.Down(t.Context(), yes); err != nil {
+		t.Fatal(err)
+	}
+	if c := callsTo(r.calls(), "k3d cluster delete"); !slices.Equal(c, []string{"k3d cluster delete takecare-training"}) {
+		t.Errorf("delete calls %q", c)
+	}
+	if _, err := os.Stat(r.tr.dir()); !os.IsNotExist(err) {
+		t.Errorf("the state directory is still there: %v", err)
+	}
+}
+
+// A record whose cluster is gone: up creates it again under the same
+// token, down only removes the state.
+func TestRecordWithoutCluster(t *testing.T) {
+	r := newRig(t)
+	if err := r.up(); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := r.tr.loadRecord()
+	_ = os.Remove(filepath.Join(r.fake, "nodes"))
+	r.calls()
+	if err := r.up(); err != nil {
+		t.Fatal(err)
+	}
+	c := r.calls()
+	if len(callsTo(c, "k3d cluster create")) != 1 || len(callsTo(c, "helm upgrade")) != 2 {
+		t.Errorf("up on a vanished cluster: %q", c)
+	}
+	if again, _ := r.tr.loadRecord(); again.Token != rec.Token {
+		t.Error("the token changed")
+	}
+	_ = os.Remove(filepath.Join(r.fake, "nodes"))
+	if err := r.tr.Down(t.Context(), func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if len(callsTo(r.calls(), "k3d cluster delete")) != 0 {
+		t.Error("deleted a cluster that has no node")
+	}
+}
+
+// A record whose cluster lost its nodes but kept a container (an orphan
+// k3d load balancer): up names it and stops, down names it and leaves it.
+func TestRecordWithOrphanContainers(t *testing.T) {
+	r := newRig(t)
+	if err := r.up(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(r.fake, "nodes"), "k3d-takecare-training-serverlb\tloadbalancer\t\n")
+	r.calls()
+	err := r.up()
+	if err == nil || !strings.Contains(err.Error(), "no server or agent node") || !strings.Contains(err.Error(), "k3d-takecare-training-serverlb") {
+		t.Fatalf("up with only an orphan container: %v", err)
+	}
+	c := r.calls()
+	if n := len(callsTo(c, "k3d cluster create")) + len(callsTo(c, "k3d cluster delete")) + len(callsTo(c, "k3d kubeconfig write")) + len(callsTo(c, "helm upgrade")); n != 0 {
+		t.Errorf("up acted on an orphan: %q", c)
+	}
+	var asked string
+	if err := r.tr.Down(t.Context(), func(what string) bool { asked = what; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, "k3d-takecare-training-serverlb stay") {
+		t.Errorf("down asked %q", asked)
+	}
+	if c := r.calls(); len(callsTo(c, "k3d cluster delete"))+len(callsTo(c, "docker rm")) != 0 {
+		t.Errorf("down deleted an orphan: %q", c)
+	}
+}
+
+func TestCheckNameAndVersions(t *testing.T) {
+	for name, ok := range map[string]bool{
+		DefaultName: true, "a": true, "t1-x": true, "": false, "-a": false, "A": false, "a_b": false,
+		strings.Repeat("a", 32): true, strings.Repeat("a", 33): false, "../x": false,
+	} {
+		if err := CheckName(name); (err == nil) != ok {
+			t.Errorf("CheckName(%q) = %v", name, err)
+		}
+	}
+	for v, ok := range map[string]bool{
+		"v0.6.0": true, "v1.12.3-rc.2": true, "0.6.0": false, "v0.6.0-rc.0": false, "(devel)": false, "unknown": false,
+		"v0.6.1-0.20261130120000-0123456789ab": false, "v0.6.0+dirty": false,
+	} {
+		if releaseVersion.MatchString(v) != ok {
+			t.Errorf("release version %q: want %v", v, ok)
+		}
+	}
+	for _, tc := range []struct {
+		got, min string
+		want     bool
+	}{{MinK3D, MinK3D, true}, {"v5.10.0", MinK3D, true}, {"v5.8.9", MinK3D, false}, {"v6.0.0", MinK3D, true}, {"v4.3.0", MinHelm, false}} {
+		if atLeast(tc.got, tc.min) != tc.want {
+			t.Errorf("atLeast(%s, %s) != %v", tc.got, tc.min, tc.want)
+		}
+	}
+	if v := findVersion("  ____\nGitVersion:    v3.1.6\nGitCommit: 1.2.3.4"); v != "v3.1.6" {
+		t.Errorf("cosign version read as %q", v)
+	}
+}
+
+func TestStateBase(t *testing.T) {
+	env := map[string]string{"XDG_STATE_HOME": "/s"}
+	got, err := StateBase(func(k string) string { return env[k] })
+	if err != nil || got != filepath.Join("/s", "takecare", "training") {
+		t.Errorf("got %q, %v", got, err)
+	}
+	env["XDG_STATE_HOME"] = "relative"
+	if _, err := StateBase(func(k string) string { return env[k] }); err == nil {
+		t.Error("a relative XDG_STATE_HOME was taken")
+	}
+}
