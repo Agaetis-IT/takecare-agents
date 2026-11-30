@@ -155,6 +155,10 @@ func TestEnsureAgent(t *testing.T) {
 		}
 	})
 
+	t.Run("the current rendering needs the generation reconciled", func(t *testing.T) {
+		assertAgentCurrent(ctx, t, c, g)
+	})
+
 	t.Run("deletion removes the Agent, its tool servers and its instructions", func(t *testing.T) {
 		for range 2 { // idempotent
 			if err := g.DeleteAgent(ctx, engineNS, "takecare-doc"); err != nil {
@@ -168,6 +172,41 @@ func TestEnsureAgent(t *testing.T) {
 			t.Error("the instructions ConfigMap is left")
 		}
 	})
+}
+
+// statusConditions is the Agent status's list of conditions.
+const statusConditions = "conditions"
+
+// assertAgentCurrent: kagent keeps the previous rendering's Accepted and
+// Ready while it has not reconciled the Agent's new generation, so the
+// current rendering needs status.observedGeneration too.
+func assertAgentCurrent(ctx context.Context, t *testing.T, c client.Client, g *Agents) {
+	t.Helper()
+	agent := getAgent(ctx, t, c, "takecare-doc")
+	agent.Object["status"] = map[string]any{"observedGeneration": agent.GetGeneration(), statusConditions: []any{
+		kagentCondition(conditionAccepted, "True", conditionAccepted, ""),
+		kagentCondition("Ready", "True", "DeploymentReady", ""),
+	}}
+	if err := c.Status().Update(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := g.AgentCurrent(ctx, engineNS, "takecare-doc"); err != nil || !r.Ready {
+		t.Fatalf("reconciled: %+v, %v", r, err)
+	}
+	b := sampleAgent()
+	b.Description += " Rendered anew."
+	if err := g.EnsureAgent(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := g.AgentCurrent(ctx, engineNS, "takecare-doc"); err != nil || r.Ready || r.Reason != "AgentGenerationPending" {
+		t.Errorf("generation not reconciled: %+v, %v", r, err)
+	}
+	if r, _ := g.AgentReadiness(ctx, engineNS, "takecare-doc"); !r.Ready {
+		t.Errorf("readiness alone still reads the previous rendering's Ready: %+v", r)
+	}
+	if r, _ := g.AgentCurrent(ctx, engineNS, "absent"); r.Ready || r.Reason != "AgentMissing" {
+		t.Errorf("absent: %+v", r)
+	}
 }
 
 // Content capture is off unless the platform turns it on (ADR 0006): the

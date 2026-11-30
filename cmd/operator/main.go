@@ -338,6 +338,9 @@ func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cl
 		// The publication on change (spec 12 §11), posted as the Kiné's
 		// reviews are.
 		Poster: &mcp.Client{HTTP: mcpClient}, Metrics: metrics,
+		// The send waits for the agent's current rendering, read from the
+		// kagent Agent the Mécano controller already watches.
+		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
 	}
 	// The queuer ends a Running maintenance the runner does not hold at
 	// its bound.
