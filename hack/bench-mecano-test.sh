@@ -8,7 +8,8 @@
 # fails whatever BENCH_MIN; a pull request the fake forge opened fails its
 # run; a good series passes BENCH_MIN and writes its report; a Mécano that
 # is not Ready stops the bench before any change; the Mécano is restored
-# whenever it was raised.
+# whenever it was raised; no maintenance is sent while the agent's old pod
+# is still terminating, and the bench stops when it stays.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -33,6 +34,7 @@ play() {
   dir="${tmp}/${name// /-}"
   mkdir -p "$dir/repo/hack" "$dir/repo/bin" "$dir/repo/test/scenarios" "$dir/stub" "$dir/state"
   cp "$script" "$dir/repo/hack/bench-mecano.sh"
+  cp "${PWD}/hack/mecano-agent.sh" "$dir/repo/hack/mecano-agent.sh"
   cp "$fixtures/kubectl" "$dir/stub/"
   cp "$fixtures/player" "$dir/player"
   printf '%s\n' 'power_guard() { :; }' >"$dir/repo/hack/run-window.sh"
@@ -47,7 +49,7 @@ play() {
     commit -q --allow-empty --no-verify -m fixture
   rc=0
   out="$(cd "$dir/repo" && env PATH="$dir/stub:$PATH" STUB_DIR="$dir/state" MECANO_SCORER="$dir/player" BENCH_DIR="$dir/reports" \
-    BENCH_POLL_SECONDS=0 RUN_CAFFEINATED=external BENCH_MIN="" BENCH_MAX_COST="" "$@" hack/bench-mecano.sh "$n" </dev/null 2>&1)" || rc=$?
+    BENCH_POLL_SECONDS=0 MECANO_AGENT_POLL=0 MECANO_AGENT_TRIES=4 RUN_CAFFEINATED=external BENCH_MIN="" BENCH_MAX_COST="" "$@" hack/bench-mecano.sh "$n" </dev/null 2>&1)" || rc=$?
   calls="$(cat "$dir/state/calls")"
 }
 
@@ -83,5 +85,20 @@ if grep -q 'patch takecaremecano' <<<"$calls"; then
   failed=1
 fi
 
-((checked == 6)) || { echo "FAIL  ${checked} checks ran, want 6"; failed=1; }
+play "an old pod that goes" 1 STUB_OLD_POD=3 BENCH_MIN=1
+check "the first maintenance waits for the agent's old pod to be gone" 0 "OK: 1/1 · played 1"
+last_listing="$(grep -n 'get pods -o json' <<<"$calls" | tail -1 | cut -d: -f1 || true)"
+first_apply="$(grep -n '^kubectl apply -f -' <<<"$calls" | head -1 | cut -d: -f1 || true)"
+if [[ "$(cat "$dir/state/pod-listings" 2>/dev/null || echo 0)" != 4 || -z "$first_apply" ]] || ((${last_listing:-0} > first_apply)); then
+  echo "FAIL  a maintenance was sent before the agent's old pod was gone"
+  failed=1
+fi
+play "an old pod that stays" 1 STUB_OLD_POD=99 BENCH_MIN=1
+check "an old pod that stays stops the bench with a dump, the Mécano restored" 1 "the demo Mécano's agent does not run alone at Practitioner" "dump bench-mecano"
+if [[ -e "$dir/state/maintenances" ]] || ! grep -q '"level":"Apprentice"' <<<"$calls"; then
+  echo "FAIL  a maintenance was sent while the agent's old pod stayed, or the Mécano was not restored"
+  failed=1
+fi
+
+((checked == 8)) || { echo "FAIL  ${checked} checks ran, want 8"; failed=1; }
 exit "$failed"

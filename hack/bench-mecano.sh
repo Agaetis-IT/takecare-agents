@@ -10,8 +10,9 @@
 # The demo Mécano is an Apprentice: for the series it is raised to
 # Practitioner and bound to the demo's propose connector (code-propose,
 # takecare-demo/platform on the fake forge), so that its maintenances run
-# with the Practitioner's instructions and agent. A silent maintenance is
-# told to propose nothing (spec 12 §6.5): a pull request the fake forge
+# with the Practitioner's instructions and agent: the first one is sent
+# once the new agent runs alone, its old pod gone (hack/mecano-agent.sh).
+# A silent maintenance is told to propose nothing (spec 12 §6.5): a pull request the fake forge
 # opens during a run fails it, whatever its score, as does a pull request
 # the operator dropped from a silent maintenance. The Mécano is restored
 # on every exit, after the dump when the bench stops.
@@ -30,6 +31,8 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 # shellcheck source=hack/run-window.sh
 source hack/run-window.sh
+# shellcheck source=hack/mecano-agent.sh
+source hack/mecano-agent.sh
 
 N="${1:-5}"
 [[ "$N" =~ ^[1-9][0-9]*$ ]] || { echo "N must be a positive integer" >&2; exit 1; }
@@ -120,13 +123,10 @@ for ((t = 0; t < 300; t += POLL)); do
   sleep "$POLL"
 done
 [[ "$raised" == true ]] || die "the demo Mécano is not Ready at Practitioner after 5 minutes"
-for ((t = 0; t < 120; t += POLL)); do
-  (($(deploy_gen) > gen_before)) && break
-  sleep "$POLL"
-done
-(($(deploy_gen) > gen_before)) || die "the demo Mécano's agent Deployment did not change in 2 minutes after the raise"
-kubectl -n "$ENGINE_NS" rollout status "$AGENT_DEPLOY" --timeout=300s >/dev/null ||
-  die "the demo Mécano's agent did not roll out at Practitioner in 5 minutes"
+# The new agent alone must take the first maintenance: kagent and the
+# rollout call it done while the old pod can still be routed to.
+mecano_agent_rolled "$AGENT_DEPLOY" "$gen_before" with ||
+  die "the demo Mécano's agent does not run alone at Practitioner"
 log "the demo Mécano's agent runs at Practitioner"
 
 stamp="$(date -u +%s)"

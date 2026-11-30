@@ -2,10 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Agaetis
 # SPDX-License-Identifier: Apache-2.0
 #
-# kubectl for hack/bench-mecano-test.sh: the demo Mécano, its agent's
-# Deployment, the fake forge's log and the maintenances, from files in
-# STUB_DIR. STUB_READY (True), STUB_PHASE (Completed) and STUB_PR (0: a
-# maintenance opens no pull request) set the cluster's behaviour.
+# kubectl for hack/bench-mecano-test.sh: the demo Mécano, its kagent Agent,
+# Deployment and pods, the fake forge's log and the maintenances, from
+# files in STUB_DIR. STUB_READY (True), STUB_PHASE (Completed), STUB_PR (0:
+# a maintenance opens no pull request) and STUB_OLD_POD (0: the number of
+# pod listings that still show the agent's old pod terminating) set the
+# cluster's behaviour.
 set -euo pipefail
 echo "kubectl $*" >>"${STUB_DIR}/calls"
 args="$*"
@@ -19,6 +21,18 @@ case "$args" in
   *"get deployment/takecare-mecano-mecano"*)
     [[ "$level" == Practitioner ]] && echo 2 || echo 1 ;;
   *"rollout status"*) ;;
+  *"get agents.kagent.dev takecare-mecano-mecano -o json"*)
+    jq -n --arg l "$level" '{metadata: {generation: 4}, status: {observedGeneration: 4},
+      spec: {declarative: {tools: [{mcpServer: {toolNames: (["read_file"] + if $l == "Practitioner" then ["propose_change"] else [] end)}}]}}}' ;;
+  *"get pods -o json"*)
+    seen="$(cat "${STUB_DIR}/pod-listings" 2>/dev/null || echo 0)"
+    echo $((seen + 1)) >"${STUB_DIR}/pod-listings"
+    if ((seen < ${STUB_OLD_POD:-0})); then
+      echo '{"items": [{"metadata": {"name": "takecare-mecano-mecano-old-x", "deletionTimestamp": "2026-11-29T10:00:00Z"}},
+        {"metadata": {"name": "takecare-mecano-mecano-new-y"}}]}'
+    else
+      echo '{"items": [{"metadata": {"name": "takecare-mecano-mecano-new-y"}}, {"metadata": {"name": "takecare-doc-z"}}]}'
+    fi ;;
   *"logs deploy/takecare-fake-forge"*) cat "${STUB_DIR}/forge.log" 2>/dev/null || true ;;
   "apply -f -")
     name="$(sed -n 's/^metadata: {name: \([^,]*\),.*/\1/p')"

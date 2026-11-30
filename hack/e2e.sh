@@ -23,6 +23,8 @@ source hack/versions.env
 source hack/local-tags.sh
 # shellcheck source=hack/run-window.sh
 source hack/run-window.sh
+# shellcheck source=hack/mecano-agent.sh
+source hack/mecano-agent.sh
 set +a
 
 NS=takecare-system
@@ -671,7 +673,7 @@ mecano_maintenance() {
       {"connector":"code-propose","repository":"takecare-demo/sandbox"}]}}}' >/dev/null
   check "the demo Mécano is Ready at Practitioner, its propose route enforced by the gateway (spec 12 §6.4)" \
     bash -c "for _ in \$(seq 60); do [[ \$($m='{.status.level} {.status.conditions[?(@.type==\"Ready\")].status} {.status.conditions[?(@.type==\"ConnectorsReady\")].status}') == 'Practitioner True True' ]] && exit 0; sleep 5; done; exit 1"
-  mecano_agent_rolled "$agent" "$gen" with
+  mecano_agent_rolled "$agent" "$gen" with || log "the first maintenance is sent anyway"
   mecano_new e2e-maintenance
   # The agent's log of the first maintenance, before the next rendering
   # rolls its pod away: printed on a failure.
@@ -698,7 +700,7 @@ mecano_maintenance() {
   # same.
   gen="$(kubectl -n kagent get "$agent" -o jsonpath='{.metadata.generation}')"
   kubectl -n "$NS" patch takecaremecano mecano --type=json -p '[{"op":"remove","path":"/spec/maintenance/repositories"},{"op":"remove","path":"/spec/connectors/propose"}]' >/dev/null
-  mecano_agent_rolled "$agent" "$gen" without
+  mecano_agent_rolled "$agent" "$gen" without || log "the next maintenance is sent anyway"
   mecano_new e2e-next
   mecano_published e2e-next
   fake_get fake-slack /messages >bin/demo/slack-mecano-next.json
@@ -726,35 +728,6 @@ mecano_maintenance() {
   kubectl -n kagent logs "$agent" --tail=80 2>&1 | cut -c1-400 || true
   echo "--- the operator's lines on the Mécano"
   kubectl -n "$NS" logs deploy/takecare-operator 2>/dev/null | grep -i -e mecano -e maintenance | grep -v '"Starting ' | tail -20 | cut -c1-600 || true
-}
-
-# mecano_agent_rolled DEPLOYMENT GENERATION with|without waits for the
-# Mécano's agent to be rendered with or without propose_change, for kagent
-# to have reconciled that rendering (the Agent's observedGeneration), and
-# for its Deployment to change from GENERATION and roll out, then for its
-# old pods to be gone. A maintenance sent meanwhile would reach the old
-# agent, or lose its task with it: kagent calls an Agent Ready while the
-# old pod is still available, and the rollout ends while the old pod is
-# still terminating and can still be routed to.
-mecano_agent_rolled() {
-  local a="kubectl -n kagent get agents.kagent.dev takecare-mecano-mecano -o json" want=true
-  [[ "$3" == without ]] && want=false
-  for _ in $(seq 90); do
-    $a 2>/dev/null | jq -e --argjson want "$want" '
-      ([.spec.declarative.tools[]?.mcpServer.toolNames[]?] | index("propose_change") != null) == $want
-      and .status.observedGeneration == .metadata.generation' >/dev/null &&
-      (($(kubectl -n kagent get "$1" -o jsonpath='{.metadata.generation}' 2>/dev/null || echo 0) > $2)) && break
-    sleep 2
-  done
-  kubectl -n kagent rollout status "$1" --timeout=300s >/dev/null || log "the Mécano's agent did not roll out"
-  local prefix="${1#deployment/}-"
-  for _ in $(seq 90); do
-    kubectl -n kagent get pods -o json | jq -e --arg p "$prefix" '
-      [.items[] | select(.metadata.name | startswith($p))]
-      | length == 1 and (.[0].metadata.deletionTimestamp == null)' >/dev/null && return 0
-    sleep 2
-  done
-  log "the Mécano's agent kept an old pod"
 }
 
 # mecano_new NAME creates an on-demand maintenance of the demo Mécano and
