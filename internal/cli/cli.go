@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package cli holds the commands of the takecare command (spec 13): it
-// works on files and reads the cluster, and never writes into a cluster.
+// works on files and reads the cluster. Its only writes into a cluster are
+// a person's own actions of ADR 0023 (spec 13 §14), through the write
+// client of internal/kubeact: a verdict, and a role's pause annotation.
 package cli
 
 import (
@@ -33,7 +35,8 @@ const (
 	outputJSON = "json"
 )
 
-const usage = `takecare: set up and keep a TakeCare install. It never writes into a cluster.
+const usage = `takecare: set up and keep a TakeCare install. It reads the cluster; it writes
+only your own verdicts and pauses, with your own identity.
 
 Usage:
   takecare <command> [flags]
@@ -44,6 +47,9 @@ Commands:
   discover  show an Intendant's newest survey and how to start a new one
   review    turn a survey's proposals into Map files, on a local branch
   validate  check the Map files and question files, offline
+  verdict   record your verdict on a run: verdict investigation <name> right|partly|wrong
+  pause     pause a role for at most 24h: pause doc|intendant|kine|mecano <name> --for 2h
+  resume    end a role's pause now: resume doc|intendant|kine|mecano <name>
   version   print the version, the commit and the Go version
 
 Run "takecare <command> -h" for a command's flags.
@@ -87,6 +93,12 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.review(ctx, args[1:])
 	case "validate":
 		return a.validate(args[1:])
+	case "verdict":
+		return a.verdict(ctx, args[1:])
+	case "pause":
+		return a.pause(ctx, args[1:])
+	case "resume":
+		return a.resume(ctx, args[1:])
 	case "version":
 		return a.version(args[1:])
 	case "help", "-h", "--help":
