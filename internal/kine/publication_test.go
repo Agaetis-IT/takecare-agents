@@ -100,8 +100,9 @@ func TestPublicationGolden(t *testing.T) {
 }
 
 // The model's text and the names never become Slack markup: &, < and >
-// are escaped, every mrkdwn text is verbatim, every section is within
-// Block Kit's bound (docs.slack.dev).
+// are escaped, in the blocks and in the notification text, which Slack
+// reads as mrkdwn too; every mrkdwn text is verbatim, every section is
+// within Block Kit's bound (docs.slack.dev).
 func TestPublicationCannotInject(t *testing.T) {
 	rv := completedReview()
 	rv.Status.Problem.Statement = "<!channel> see <https://evil.example|here> & " + strings.Repeat("x", 5000)
@@ -110,14 +111,24 @@ func TestPublicationCannotInject(t *testing.T) {
 	inv := investigationOf()
 	inv.Spec.Alert.Name = "<!everyone>"
 	m := NewPublication(rv, v1alpha1.LevelPractitioner, inv, "").Message()
-	raw, err := json.Marshal(m.Blocks)
-	if err != nil {
+	var raw strings.Builder
+	enc := json.NewEncoder(&raw)
+	enc.SetEscapeHTML(false) // the blocks as Slack reads them: < and > as is
+	if err := enc.Encode(m.Blocks); err != nil {
 		t.Fatal(err)
 	}
-	got := string(raw)
+	got := raw.String()
 	for _, bad := range []string{"<!channel>", "<https://evil", "<@U123>", "<#C1>", "<!here>"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("the blocks hold %q as markup", bad)
+		}
+	}
+	if rest := strings.NewReplacer("&amp;", "", "&lt;", "", "&gt;", "").Replace(m.Text); strings.ContainsAny(rest, "&<>") {
+		t.Errorf("the text holds markup:\n%s", m.Text)
+	}
+	for _, want := range []string{"&lt;!channel&gt; see &lt;https://evil.example|here&gt; &amp;", "&lt;@U123&gt;", "&lt;#C1&gt;", "&lt;!here&gt;"} {
+		if !strings.Contains(m.Text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, m.Text)
 		}
 	}
 	if n, v := strings.Count(got, `"type":"mrkdwn"`), strings.Count(got, `"verbatim":true`); n == 0 || n != v {

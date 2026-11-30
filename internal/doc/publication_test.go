@@ -143,11 +143,13 @@ func TestDestination(t *testing.T) {
 	}
 }
 
-// An alert's name comes from Alertmanager: in mrkdwn its markup is
-// escaped, and every mrkdwn text is verbatim, so that Slack makes no
-// mention or link of it (docs.slack.dev, text object).
+// An alert's name comes from Alertmanager, the diagnosis from the model:
+// in mrkdwn their markup is escaped, in the blocks and in the
+// notification text, which Slack reads as mrkdwn too, and every mrkdwn
+// text is verbatim, so that Slack makes no mention or link of them
+// (docs.slack.dev, text object).
 func TestBlocksNamesCannotInject(t *testing.T) {
-	p := Publication{Alert: "a", Service: "b", Diagnosis: "ok @here", Later: []string{"<!channel> & <https://x.example|go>"}}
+	p := Publication{Alert: "a", Service: "b", Diagnosis: "ok @here <!here> & <https://evil.example|see>", Later: []string{"<!channel> & <https://x.example|go>"}}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -160,6 +162,15 @@ func TestBlocksNamesCannotInject(t *testing.T) {
 	}
 	if n, v := strings.Count(got, `"type":"mrkdwn"`), strings.Count(got, `"verbatim":true`); n == 0 || n != v {
 		t.Errorf("%d mrkdwn texts, %d verbatim", n, v)
+	}
+	text := p.Text()
+	if rest := strings.NewReplacer("&amp;", "", "&lt;", "", "&gt;", "").Replace(text); strings.ContainsAny(rest, "&<>") {
+		t.Errorf("the text holds markup:\n%s", text)
+	}
+	for _, want := range []string{"&lt;!here&gt; &amp; &lt;https://evil.example|see&gt;", "&lt;!channel&gt; &amp; &lt;https://x.example|go&gt;"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
 	}
 }
 

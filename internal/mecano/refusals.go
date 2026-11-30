@@ -4,11 +4,13 @@
 package mecano
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/proposeserver"
 )
 
 // refusalReasons are the propose server's refusals a maintenance names in
@@ -51,4 +53,43 @@ func Refusals(calls []engine.ToolCall, listed []string, unread string) []v1alpha
 		}
 	}
 	return out
+}
+
+// ProposalCounts are the propose server's outcomes among a run's calls
+// (takecare_proposals_total, spec 12 §15).
+type ProposalCounts struct {
+	Opened, Reused, Refused int
+}
+
+// Proposals counts a run's propose_change results: a success is the
+// server's JSON result, reused when the pull request was already open,
+// opened otherwise; a refusal is an error result, the server's or the
+// gateway's. Only what was read counts: nothing when the calls could not
+// be read (unread set), nothing for a call without a result or for a
+// success that is not the server's JSON. The calls are bounded by the
+// reader (engine.MaxCalls, engine.MaxCallBytes) and checked again here.
+func Proposals(calls []engine.ToolCall, unread string) ProposalCounts {
+	var n ProposalCounts
+	if unread != "" {
+		return n
+	}
+	for _, c := range calls[:min(len(calls), engine.MaxCalls)] {
+		if c.Name != ProposeTool || len(c.Text) > engine.MaxCallBytes {
+			continue
+		}
+		if c.IsError {
+			n.Refused++
+			continue
+		}
+		var r proposeserver.Result
+		if err := json.Unmarshal([]byte(c.Text), &r); err != nil || r.URL == "" {
+			continue
+		}
+		if r.Reused {
+			n.Reused++
+		} else {
+			n.Opened++
+		}
+	}
+	return n
 }

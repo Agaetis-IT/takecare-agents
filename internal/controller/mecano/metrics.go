@@ -23,15 +23,13 @@ const (
 	resultAbandoned  = "abandoned"
 )
 
-// The results of takecare_proposals_total (spec 12 §15), what the
-// operator sees of a pull request: the agent calls propose_change through
-// the gateway, so whether the server opened, reused or refused one is
-// not the operator's to see.
+// The results of takecare_proposals_total (spec 12 §15): the propose
+// server's outcome of each propose_change call, read from the run's
+// history (mecanoagent.Proposals).
 const (
-	// proposalOpened: kept in the plan, opened or reused by the server.
-	proposalOpened = "opened"
-	// proposalDropped: reported by the answer and dropped by the operator.
-	proposalDropped = "dropped"
+	proposalOpened  = "opened"
+	proposalReused  = "reused"
+	proposalRefused = "refused"
 )
 
 // labelMecano is every metric's Mécano label: its name, never an id.
@@ -75,7 +73,7 @@ func NewMaintenanceMetrics(reg prometheus.Registerer) (*MaintenanceMetrics, erro
 		return nil, err
 	}
 	proposals, err := register(reg, prometheus.NewCounterVec(prometheus.CounterOpts{Name: semconv.MetricProposals,
-		Help: "Pull requests of the Mécano's answers, per Mécano, by result: opened (kept in the plan, opened or reused by the propose server), dropped (off the maintenance's repositories, branch or forge, or in a silent maintenance)."},
+		Help: "The Mécano's propose_change calls, per Mécano, by the propose server's result read from the run's history: opened (a new draft pull request), reused (one already open), refused (an error result)."},
 		[]string{labelMecano, "result"}), semconv.MetricProposals)
 	if err != nil {
 		return nil, err
@@ -111,18 +109,16 @@ func (m *MaintenanceMetrics) End(mt *v1alpha1.TakeCareMaintenance, result string
 	m.Ended.WithLabelValues(mt.Spec.MecanoRef.Name, string(trigger), result).Inc()
 }
 
-// Propose counts a maintenance's pull requests, once, with its end:
-// the ones its plan kept, and dropped, the ones its answer reported that
-// the operator dropped.
-func (m *MaintenanceMetrics) Propose(mt *v1alpha1.TakeCareMaintenance, st *v1alpha1.TakeCareMaintenanceStatus, dropped int) {
+// Propose counts a maintenance's propose_change outcomes, once, with its
+// end; a result with nothing to count makes no series.
+func (m *MaintenanceMetrics) Propose(mt *v1alpha1.TakeCareMaintenance, n mecanoagent.ProposalCounts) {
 	if m == nil {
 		return
 	}
-	if st.Plan != nil && len(st.Plan.PullRequests) > 0 {
-		m.Proposals.WithLabelValues(mt.Spec.MecanoRef.Name, proposalOpened).Add(float64(len(st.Plan.PullRequests)))
-	}
-	if dropped > 0 {
-		m.Proposals.WithLabelValues(mt.Spec.MecanoRef.Name, proposalDropped).Add(float64(dropped))
+	for result, v := range map[string]int{proposalOpened: n.Opened, proposalReused: n.Reused, proposalRefused: n.Refused} {
+		if v > 0 {
+			m.Proposals.WithLabelValues(mt.Spec.MecanoRef.Name, result).Add(float64(v))
+		}
 	}
 }
 

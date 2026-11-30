@@ -153,8 +153,9 @@ const (
 	// MetricFleetFindings is the findings of each Mécano's last completed
 	// maintenance, per kind.
 	MetricFleetFindings = "takecare_fleet_findings"
-	// MetricProposals counts the pull requests of the Mécano's answers,
-	// per Mécano and result: opened (kept) or dropped.
+	// MetricProposals counts the Mécano's propose_change calls, per Mécano
+	// and the propose server's result read from the run's history:
+	// opened, reused or refused.
 	MetricProposals = "takecare_proposals_total"
 )
 

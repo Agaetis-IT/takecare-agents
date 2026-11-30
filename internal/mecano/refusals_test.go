@@ -4,6 +4,7 @@
 package mecano
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -53,5 +54,44 @@ func TestRefusals(t *testing.T) {
 	got := Refusals(nil, listed, "the history could not be read")
 	if diff := cmp.Diff([]v1alpha1.NotSeen{{Ref: ProposeTool, Reason: CallsUnread}}, got); diff != "" {
 		t.Errorf("unread (-want +got):\n%s", diff)
+	}
+}
+
+// The propose server's outcomes are counted from the run's calls (spec 12
+// §15): a success's JSON says opened or reused, an error result is a
+// refusal; another tool, a call without a result, a success that is not
+// the server's JSON and anything past the reader's bounds count nothing,
+// and an unread history counts nothing at all.
+func TestProposals(t *testing.T) {
+	call := func(text string, isError bool) engine.ToolCall {
+		return engine.ToolCall{Name: ProposeTool, Arguments: map[string]string{argRepository: repoShop}, Text: text, IsError: isError}
+	}
+	calls := []engine.ToolCall{
+		call(`{"repository":"acme/shop","url":"https://github.com/acme/shop/pull/1","branch":"takecare/mecano/x"}`, false),
+		call(`{"repository":"grp/infra","url":"https://gitlab.example/grp/infra/-/merge_requests/2","branch":"takecare/mecano/x","reused":true}`, false),
+		call(`{"url":"https://github.com/acme/shop/pull/3","reused":false}`, false),
+		call("DefaultBranchUnprotected: the default branch is not protected", true),
+		call("MCP tool execution failed: timeout", true),
+		call("", false),                // no result read
+		call("", true),                 // an error without its text is still one
+		call(`{"reused":true}`, false), // no URL: not the server's result
+		call("posted", false),
+		call(`{"url":"https://github.com/acme/shop/pull/4"`, false), // cut
+		call(`{"url":"https://github.com/acme/shop/pull/5","pad":"`+strings.Repeat("x", engine.MaxCallBytes)+`"}`, false),
+		{Name: toolList, Text: `{"url":"https://github.com/acme/shop/pull/6"}`},
+		{Name: toolList, Text: "Refused", IsError: true},
+	}
+	if diff := cmp.Diff(ProposalCounts{Opened: 2, Reused: 1, Refused: 3}, Proposals(calls, "")); diff != "" {
+		t.Errorf("counts (-want +got):\n%s", diff)
+	}
+	if got := Proposals(calls, "the history could not be read"); got != (ProposalCounts{}) {
+		t.Errorf("an unread history counted %+v", got)
+	}
+	many := make([]engine.ToolCall, engine.MaxCalls+5)
+	for i := range many {
+		many[i] = call("Refused", true)
+	}
+	if got := Proposals(many, ""); got.Refused != engine.MaxCalls {
+		t.Errorf("past the reader's bound: %+v", got)
 	}
 }

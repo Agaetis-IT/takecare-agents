@@ -255,16 +255,17 @@ func (p Publication) blocks() []any {
 
 func (p Publication) text() string {
 	var b strings.Builder
-	// Slack reads the notification text as mrkdwn: the header line is
-	// escaped there (cut first, so that the cut never lands inside an
-	// entity), not in the plain_text header.
+	// Slack reads the notification text as mrkdwn: every line is escaped
+	// there, the model's text and the names included (the header cut
+	// first, so that the cut never lands inside an entity), not in the
+	// plain_text header.
 	b.WriteString(report.Escape(p.header()) + "\n")
 	if p.Apprentice {
 		b.WriteString(ApprenticeBanner + "\n")
 	}
 	for _, l := range slices.Concat(p.findings(), p.plan(), p.pullRequests(false)) {
-		b.WriteString(l + "\n")
+		b.WriteString(report.Escape(l) + "\n")
 	}
-	b.WriteString(p.context() + "\n")
+	b.WriteString(report.Escape(p.context()) + "\n")
 	return b.String()
 }

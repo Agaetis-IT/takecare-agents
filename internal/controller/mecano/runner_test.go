@@ -374,6 +374,8 @@ func TestRunnerPropose(t *testing.T) {
 				objs = append(objs, tc.policy.DeepCopyObject().(client.Object))
 			}
 			f := newRunnerFixture(t, modeDone, tc.verdict, objs...)
+			f.runs.calls = []engine.ToolCall{{Name: mecanoagent.ProposeTool,
+				Text: `{"repository":"` + repoDeploy + `","url":"https://github.com/team/deploy/pull/7","branch":"takecare/mecano/x"}`}}
 			metrics, err := NewMaintenanceMetrics(prometheus.NewRegistry())
 			if err != nil {
 				t.Fatal(err)
@@ -384,16 +386,24 @@ func TestRunnerPropose(t *testing.T) {
 			if st.Phase != v1alpha1.RunCompleted || st.Plan == nil {
 				t.Fatalf("status %+v plan %+v", st.RunStatus, st.Plan)
 			}
-			// The answer's one pull request is counted once (spec 12 §15):
-			// opened when the plan kept it, dropped otherwise.
-			want := map[string]float64{proposalOpened: 0, proposalDropped: 1}
-			if tc.kept {
-				want = map[string]float64{proposalOpened: 1, proposalDropped: 0}
+			// The run's one propose_change call is counted once, from the
+			// run's calls (spec 12 §15): read only when the message offered
+			// the repository, never from the answer.
+			want := 0.0
+			if tc.offered {
+				want = 1
 			}
 			eventually(t, "the proposals counted", func() (bool, string) {
-				opened := testutil.ToFloat64(metrics.Proposals.WithLabelValues(mecanoName, proposalOpened))
-				dropped := testutil.ToFloat64(metrics.Proposals.WithLabelValues(mecanoName, proposalDropped))
-				return opened == want[proposalOpened] && dropped == want[proposalDropped], fmt.Sprintf("opened %v, dropped %v", opened, dropped)
+				// Counted first: WithLabelValues makes the series it reads.
+				ended, n := testutil.CollectAndCount(metrics.Ended), testutil.CollectAndCount(metrics.Proposals)
+				if ended != 1 || n != int(want) {
+					return false, fmt.Sprintf("ended %d, %d proposal series", ended, n)
+				}
+				opened := want
+				if n > 0 {
+					opened = testutil.ToFloat64(metrics.Proposals.WithLabelValues(mecanoName, proposalOpened))
+				}
+				return opened == want, fmt.Sprintf("opened %v", opened)
 			})
 			_, _, msgs := f.runs.seen()
 			if offered := strings.Contains(msgs[0], "- "+repoDeploy); offered != tc.offered {
@@ -420,29 +430,50 @@ func TestRunnerPropose(t *testing.T) {
 }
 
 // The propose server's refusals, read from the run's calls and never from
-// the answer, are blind spots naming the repository (spec 12 §6.3.3); an
-// unread history is one too; an Apprentice's run reads no calls.
+// the answer, are blind spots naming the repository (spec 12 §6.3.3) and
+// are counted refused (spec 12 §15); an unread history is a blind spot
+// too and counts nothing; an Apprentice's run reads no calls.
 func TestRunnerProposeRefusals(t *testing.T) {
 	m := unitMecano(v1alpha1.LevelPractitioner, practitionerSlots)
 	for _, tc := range []struct {
-		name   string
-		calls  []engine.ToolCall
-		unread string
-		want   v1alpha1.NotSeen
+		name    string
+		calls   []engine.ToolCall
+		unread  string
+		want    v1alpha1.NotSeen
+		refused float64
 	}{
 		{name: "unprotected", calls: []engine.ToolCall{{Name: mecanoagent.ProposeTool, Arguments: map[string]string{"repository": repoDeploy}, Text: "DefaultBranchUnprotected: main is not protected", IsError: true}},
-			want: v1alpha1.NotSeen{Ref: repoDeploy, Reason: "DefaultBranchUnprotected: the default branch is not protected, so no pull request was opened"}},
-		{name: "unread", unread: "the history could not be read", want: v1alpha1.NotSeen{Ref: mecanoagent.ProposeTool, Reason: mecanoagent.CallsUnread}},
+			want: v1alpha1.NotSeen{Ref: repoDeploy, Reason: "DefaultBranchUnprotected: the default branch is not protected, so no pull request was opened"}, refused: 1},
+		{name: "unread", calls: []engine.ToolCall{{Name: mecanoagent.ProposeTool, Text: "Refused", IsError: true}}, unread: "the history could not be read",
+			want: v1alpha1.NotSeen{Ref: mecanoagent.ProposeTool, Reason: mecanoagent.CallsUnread}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
 			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m.DeepCopy(), mt, readyProposeConnector(nil), enforcedPolicy(RoleOf(m), repoDeploy))
 			f.runs.calls, f.runs.unread = tc.calls, tc.unread
+			metrics, err := NewMaintenanceMetrics(prometheus.NewRegistry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.w.Metrics = metrics
 			f.start(t, mt)
 			st := f.wait(t, mtName, "ended", isEnded).Status
 			if !slices.Contains(st.BlindSpots, tc.want) {
 				t.Errorf("blind spots %+v, want %+v", st.BlindSpots, tc.want)
 			}
+			// Propose counts right after End, in the same goroutine.
+			eventually(t, "the maintenance and its proposals counted", func() (bool, string) {
+				// Counted first: WithLabelValues makes the series it reads.
+				ended, n := testutil.CollectAndCount(metrics.Ended), testutil.CollectAndCount(metrics.Proposals)
+				if ended != 1 || n != int(tc.refused) {
+					return false, fmt.Sprintf("ended %d, %d proposal series", ended, n)
+				}
+				got := tc.refused
+				if n > 0 {
+					got = testutil.ToFloat64(metrics.Proposals.WithLabelValues(mecanoName, proposalRefused))
+				}
+				return got == tc.refused, fmt.Sprintf("refused %v", got)
+			})
 			if f.runs.asked[0] == nil || f.runs.asked[0][0] != mecanoagent.ProposeTool {
 				t.Errorf("the run asked the calls of %v, want %s", f.runs.asked[0], mecanoagent.ProposeTool)
 			}

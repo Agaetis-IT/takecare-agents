@@ -8,11 +8,13 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kevents "k8s.io/client-go/tools/events"
@@ -158,6 +160,10 @@ func TestPublishOnChange(t *testing.T) {
 		mt.Status.Published = &v1alpha1.Publication{OK: true, Reason: reasonUnchanged + "x"}
 		return mt
 	}
+	failedPost := func(mt *v1alpha1.TakeCareMaintenance) *v1alpha1.TakeCareMaintenance {
+		mt.Status.Published.OK, mt.Status.Published.Reason = false, "connection refused"
+		return mt
+	}
 	for _, tc := range []struct {
 		name    string
 		history []client.Object
@@ -183,7 +189,15 @@ func TestPublishOnChange(t *testing.T) {
 			mt: endedMaintenance(mtName, 0, idDrift), post: true},
 		{name: "another Mécano's post is no reference", history: []client.Object{other(wasPosted(endedMaintenance("week-1", 7, idDrift), platformOp))},
 			mt: endedMaintenance(mtName, 0, idDrift), post: true},
-		{name: "a later post is no reference", history: []client.Object{wasPosted(endedMaintenance("later", -1, idDrift), platformOp)},
+		// A destination and a success (spec 12 §11): a post that failed
+		// at its destination is no reference.
+		{name: "a failed post is no reference", history: []client.Object{failedPost(wasPosted(endedMaintenance("week-1", 7, idDrift), platformOp))},
+			mt: endedMaintenance(mtName, 0, idDrift), post: true},
+		{name: "a later post is no reference: it supersedes", history: []client.Object{wasPosted(endedMaintenance("later", -1, idDrift), platformOp)},
+			mt: endedMaintenance(mtName, 0, idDrift), reason: reasonSuperseded + "later"},
+		{name: "a later post supersedes even with other findings", history: []client.Object{wasPosted(endedMaintenance("later", -1, idRemoved), platformOp)},
+			mt: endedMaintenance(mtName, 0, idDrift), reason: reasonSuperseded + "later"},
+		{name: "a later failed post does not supersede", history: []client.Object{failedPost(wasPosted(endedMaintenance("later", -1, idDrift), platformOp))},
 			mt: endedMaintenance(mtName, 0, idDrift), post: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -279,7 +293,11 @@ func TestRunnerPublishes(t *testing.T) {
 	}
 	f.w.Poster, f.w.Backoff, f.w.Metrics, f.w.After = p, time.Millisecond, metrics, func(time.Duration) <-chan time.Time { return time.After(time.Millisecond) }
 	f.start(t, mt)
-	if got := f.wait(t, "week-2", "published", func(mt *v1alpha1.TakeCareMaintenance) bool { return mt.Status.Published != nil }); got.Status.Published.Reason != reasonUnchanged+"week-1" {
+	// The resume and the live run race for the Mécano's lock: week-2 is
+	// unchanged since week-1 when it goes first, superseded by the live
+	// one when that one was posted first; never posted.
+	if got := f.wait(t, "week-2", "published", func(mt *v1alpha1.TakeCareMaintenance) bool { return mt.Status.Published != nil }); got.Status.Published.Reason != reasonUnchanged+"week-1" &&
+		got.Status.Published.Reason != reasonSuperseded+mtName {
 		t.Errorf("the one left unpublished: %+v", got.Status.Published)
 	}
 	got := f.wait(t, mtName, "published", func(mt *v1alpha1.TakeCareMaintenance) bool { return mt.Status.Published != nil })
@@ -345,12 +363,15 @@ func TestMaintenanceMetrics(t *testing.T) {
 		}
 	}
 	m.End(newest, resultCompleted)
-	withPR := newest.Status.DeepCopy()
-	withPR.Plan = &v1alpha1.MaintenancePlan{PullRequests: []v1alpha1.PullRequestRef{{Repository: repoDeploy}, {Repository: repoOther}}}
-	m.Propose(newest, withPR, 1)
-	m.Propose(newest, &newest.Status, 0) // nothing to count: no series
-	if o, d := testutil.ToFloat64(m.Proposals.WithLabelValues(mecanoName, proposalOpened)), testutil.ToFloat64(m.Proposals.WithLabelValues(mecanoName, proposalDropped)); o != 2 || d != 1 {
-		t.Errorf("proposals opened %v, dropped %v", o, d)
+	m.Propose(newest, mecanoagent.ProposalCounts{Opened: 2, Refused: 1})
+	if n := testutil.CollectAndCount(m.Proposals); n != 2 {
+		t.Errorf("%d proposal series, want 2: a result with nothing to count makes none", n)
+	}
+	m.Propose(newest, mecanoagent.ProposalCounts{Opened: 1, Reused: 3})
+	for result, want := range map[string]float64{proposalOpened: 3, proposalReused: 3, proposalRefused: 1} {
+		if got := testutil.ToFloat64(m.Proposals.WithLabelValues(mecanoName, result)); got != want {
+			t.Errorf("proposals %s = %v, want %v", result, got, want)
+		}
 	}
 	m.Forget(mecanoName)
 	if n := testutil.CollectAndCount(m.Ended) + testutil.CollectAndCount(m.Findings) + testutil.CollectAndCount(m.Proposals); n != 0 {
@@ -381,5 +402,192 @@ func TestBackstopCounts(t *testing.T) {
 	}
 	if n := testutil.ToFloat64(metrics.Ended.WithLabelValues(mecanoName, string(v1alpha1.MaintenanceTriggerOnDemand), resultAbandoned)); n != 1 {
 		t.Errorf("abandoned counted %v times", n)
+	}
+}
+
+// gatedPoster holds its first call until open is closed, or its context
+// ends; started is closed once that call arrived. Every call is recorded.
+type gatedPoster struct {
+	fakePoster
+	started, open chan struct{}
+	first         atomic.Bool
+}
+
+func newGatedPoster() *gatedPoster {
+	return &gatedPoster{started: make(chan struct{}), open: make(chan struct{})}
+}
+
+func (p *gatedPoster) Call(ctx context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
+	res, err := p.fakePoster.Call(ctx, ep, tool, args)
+	if p.first.CompareAndSwap(false, true) {
+		close(p.started)
+		select {
+		case <-p.open:
+		case <-ctx.Done():
+			return mcp.Result{}, ctx.Err()
+		}
+	}
+	return res, err
+}
+
+// waitPublishers waits until n publications of the Mécano hold or wait for
+// its lock.
+func waitPublishers(t *testing.T, w *Runner, n int) {
+	t.Helper()
+	key := types.NamespacedName{Namespace: ns, Name: mecanoName}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		w.publishing.mu.Lock()
+		users := 0
+		if e := w.publishing.locks[key]; e != nil {
+			users = e.users
+		}
+		w.publishing.mu.Unlock()
+		if users == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d publications of the Mécano, want %d", users, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// readPublished is a maintenance's status.published.
+func readPublished(t *testing.T, c client.Client, mt *v1alpha1.TakeCareMaintenance) *v1alpha1.Publication {
+	t.Helper()
+	var got v1alpha1.TakeCareMaintenance
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(mt), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got.Status.Published
+}
+
+// One Mécano's publications run one at a time, from reading the reference
+// to recording the outcome (spec 12 §11): a publication that starts while
+// another one's post is still retrying waits for its record, so that it
+// never compares with a stale reference, posts the same findings again,
+// marks them "(new)" wrongly, or posts the same maintenance twice; an
+// older maintenance whose turn comes after a newer one was posted is
+// superseded. The lock goes once no one holds it.
+func TestPublishSerialized(t *testing.T) {
+	ref := wasPosted(endedMaintenance("week-1", 14, idRemoved), platformOp)
+	for _, tc := range []struct {
+		name          string
+		first, second *v1alpha1.TakeCareMaintenance
+		// the second's record, the first being posted
+		reason string
+	}{
+		// A post still retrying, and a newer maintenance with the same
+		// findings: unchanged since the first, not posted again.
+		{"a newer maintenance waits for the post in flight", endedMaintenance("week-2", 7, idDrift), endedMaintenance("week-3", 0, idDrift), reasonUnchanged + "week-2"},
+		// The leader's resume of an older maintenance against a live
+		// newer one posted first: the older is superseded, never posted
+		// with its findings marked new against week-1.
+		{"the resume of an older one after a newer one", endedMaintenance("week-3", 0, idDrift), endedMaintenance("week-2", 7, idDrift), reasonSuperseded + "week-3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newGatedPoster()
+			w, c := publisher(t, nil, unitMecano(v1alpha1.LevelPractitioner, reporting), ref.DeepCopy(), tc.first, tc.second)
+			w.Poster = p
+			ctx := context.Background()
+			var wg sync.WaitGroup
+			wg.Go(func() { w.publish(ctx, client.ObjectKeyFromObject(tc.first), trace.SpanContext{}) })
+			<-p.started
+			wg.Go(func() { w.publish(ctx, client.ObjectKeyFromObject(tc.second), trace.SpanContext{}) })
+			waitPublishers(t, w, 2)
+			close(p.open)
+			wg.Wait()
+			calls := p.posted()
+			if len(calls) != 1 {
+				t.Fatalf("posted %d times, want once", len(calls))
+			}
+			if text, _ := calls[0]["text"].(string); !strings.Contains(text, idDrift+" · t (new)") {
+				t.Errorf("the first post does not mark the drift new against week-1:\n%s", text)
+			}
+			if pub := readPublished(t, c, tc.first); pub == nil || !pub.OK || pub.Destination != platformOp {
+				t.Errorf("the first recorded %+v", pub)
+			}
+			if pub := readPublished(t, c, tc.second); pub == nil || !pub.OK || pub.Destination != "" || pub.Reason != tc.reason {
+				t.Errorf("the second recorded %+v, want %q", pub, tc.reason)
+			}
+			if n := len(w.publishing.locks); n != 0 {
+				t.Errorf("%d locks left", n)
+			}
+		})
+	}
+
+	// The same maintenance published twice at once, by the runner and the
+	// resume: posted once, the second reads the first's record.
+	p := newGatedPoster()
+	mt := endedMaintenance(mtName, 0, idDrift)
+	w, c := publisher(t, nil, unitMecano(v1alpha1.LevelPractitioner, reporting), mt)
+	w.Poster = p
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() { w.publish(context.Background(), client.ObjectKeyFromObject(mt), trace.SpanContext{}) })
+	}
+	<-p.started
+	waitPublishers(t, w, 2)
+	close(p.open)
+	wg.Wait()
+	if n := len(p.posted()); n != 1 {
+		t.Errorf("the same maintenance posted %d times", n)
+	}
+	if pub := readPublished(t, c, mt); pub == nil || !pub.OK || pub.Destination != platformOp {
+		t.Errorf("recorded %+v", pub)
+	}
+}
+
+// A publication waiting for its Mécano's lock gives up when the operator
+// stops, and records nothing: the next leader publishes it.
+func TestPublishWaitStops(t *testing.T) {
+	p := newGatedPoster()
+	first, second := endedMaintenance("week-2", 7, idDrift), endedMaintenance("week-3", 0, idRemoved)
+	w, c := publisher(t, nil, unitMecano(v1alpha1.LevelPractitioner, reporting), first, second)
+	w.Poster = p
+	var wg sync.WaitGroup
+	wg.Go(func() { w.publish(context.Background(), client.ObjectKeyFromObject(first), trace.SpanContext{}) })
+	<-p.started
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.publish(ctx, client.ObjectKeyFromObject(second), trace.SpanContext{}); close(done) }()
+	waitPublishers(t, w, 2)
+	cancel()
+	<-done
+	close(p.open)
+	wg.Wait()
+	if pub := readPublished(t, c, second); pub != nil {
+		t.Errorf("a publication stopped while waiting recorded %+v", pub)
+	}
+	if n := len(p.posted()); n != 1 {
+		t.Errorf("posted %d times", n)
+	}
+}
+
+// An operator stopped in the middle of a post records nothing, neither a
+// failure nor an event: the next leader publishes the maintenance, with
+// the same idempotency key (spec 12 §11).
+func TestPublishStopMidPost(t *testing.T) {
+	p := newGatedPoster()
+	mt := endedMaintenance(mtName, 0, idDrift)
+	w, c := publisher(t, nil, unitMecano(v1alpha1.LevelPractitioner, reporting), mt)
+	w.Poster = p
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.publish(ctx, client.ObjectKeyFromObject(mt), trace.SpanContext{}); close(done) }()
+	<-p.started
+	cancel()
+	<-done
+	if pub := readPublished(t, c, mt); pub != nil {
+		t.Errorf("a post stopped midway recorded %+v", pub)
+	}
+	select {
+	case e := <-w.Recorder.(*kevents.FakeRecorder).Events:
+		t.Errorf("event %q", e)
+	default:
+	}
+	if n := len(w.publishing.locks); n != 0 {
+		t.Errorf("%d locks left", n)
 	}
 }

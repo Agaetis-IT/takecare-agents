@@ -25,6 +25,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
 	"github.com/agaetis-it/takecare-agents/internal/mecano/collect"
 	"github.com/agaetis-it/takecare-agents/internal/mecano/eos"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
@@ -98,6 +99,8 @@ type Runner struct {
 	resumed atomic.Bool
 	freed   chan struct{}
 	wg      sync.WaitGroup
+	// publishing serializes each Mécano's publications.
+	publishing publishLocks
 }
 
 // NeedLeaderElection implements manager.LeaderElectionRunnable.
@@ -355,8 +358,8 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 		logger.Error(err, "read the maintenance")
 		return
 	}
-	dropped := 0
-	out, err := w.maintain(ctx, mt, m, lvl, &dropped)
+	var proposals mecanoagent.ProposalCounts
+	out, err := w.maintain(ctx, mt, m, lvl, &proposals)
 	if ctx.Err() != nil {
 		return // the operator is stopping: the next leader follows the task
 	}
@@ -377,7 +380,7 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 		return // an end written meanwhile (the backstop) stands, and counted
 	}
 	w.Metrics.End(mt, resultOf(&out))
-	w.Metrics.Propose(mt, &out, dropped)
+	w.Metrics.Propose(mt, proposals)
 	if out.Phase == v1alpha1.RunCompleted {
 		ended := mt.DeepCopy()
 		ended.Status = out

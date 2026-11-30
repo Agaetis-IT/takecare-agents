@@ -72,8 +72,8 @@ type proposal struct {
 }
 
 // maintain collects, runs the agent on the facts and reads its answer;
-// dropped gets how many pull requests of the answer were dropped.
-func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v1alpha1.TakeCareMecano, lvl v1alpha1.Level, dropped *int) (v1alpha1.TakeCareMaintenanceStatus, error) {
+// proposals gets the propose server's outcomes read from the run's calls.
+func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v1alpha1.TakeCareMecano, lvl v1alpha1.Level, proposals *mecanoagent.ProposalCounts) (v1alpha1.TakeCareMaintenanceStatus, error) {
 	failed := func(reason string) v1alpha1.TakeCareMaintenanceStatus {
 		out := v1alpha1.TakeCareMaintenanceStatus{Phase: v1alpha1.RunFailed, Reason: reason[:min(len(reason), maxReason)]}
 		sayUsage(&out.Conditions, nil, usageNotRun, mt.Generation)
@@ -156,6 +156,7 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 		out.Counts = &v1alpha1.MaintenanceCounts{}
 		if len(run.ToolResults) > 0 {
 			spots = append(spots, mecanoagent.Refusals(ran.Calls, prop.listed, ran.CallsUnread)...)
+			*proposals = mecanoagent.Proposals(ran.Calls, ran.CallsUnread)
 		}
 		a, perr := mecanoagent.Parse(ran.Text)
 		if perr != nil {
@@ -169,7 +170,6 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 			Known: mecanoagent.DatasetVersions(w.Dataset),
 		})
 		out.Findings, out.FindingsOmitted, out.Plan, out.Counts = rec.Findings, rec.FindingsOmitted, rec.Plan, &rec.Counts
-		*dropped = rec.DroppedPRs
 		spots = append(spots, rec.BlindSpots...)
 	}
 	out.BlindSpots = sortSpots(spots)
