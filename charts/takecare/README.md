@@ -273,5 +273,6 @@ Mirroring every image and installing without Internet access is tracked in issue
 | ranger.models | list | `[]` | The platform's models each role kind (TakeCareDoc, TakeCareIntendant) may call, as `[{kind, allowed}]`; a kind not listed may call all. |
 | ranger.suspend | bool | `false` | Pause without deletion: no Marker is rendered. |
 | reviews.retention | string | `"8760h"` | How long an ended review of the Kiné (Completed, Failed, Dropped) is kept before the operator deletes it. Each Kiné keeps its newest ended review however old it is; Queued and Running ones are never deleted. |
+| verdicts.retention | string | `"8760h"` | How long a person's verdict (TakeCareVerdict, ADR 0023) is kept before the operator deletes it, whatever its target became. |
 
 Specs: [platform](../../docs/specs/01-platform.md), [connectors](../../docs/specs/05-connectors.md), [the Doc](../../docs/specs/02-doc.md). Decisions: [ADR 0002](../../docs/adr/0002-dependencies-installed-by-the-chart.md), [ADR 0004](../../docs/adr/0004-llm-through-the-gateway.md), [ADR 0007](../../docs/adr/0007-agent-engine-kagent.md), [ADR 0008](../../docs/adr/0008-everything-is-an-mcp-connector.md).

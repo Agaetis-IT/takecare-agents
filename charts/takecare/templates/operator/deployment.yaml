@@ -40,6 +40,7 @@ spec:
             - --investigation-max-kept={{ .Values.investigations.maxKept }}
             - --review-retention={{ .Values.reviews.retention }}
             - --maintenance-retention={{ .Values.maintenances.retention }}
+            - --verdict-retention={{ .Values.verdicts.retention }}
             - --usage-scrape-wait={{ .Values.operator.usageScrapeWait }}
             {{- with .Values.global.caBundle }}
             {{- if .secretName }}
