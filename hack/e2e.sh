@@ -700,7 +700,7 @@ mecano_maintenance() {
   mecano_published e2e-next
   fake_get fake-slack /messages >bin/demo/slack-mecano-next.json
   check "the next maintenance finds the same and posts nothing: unchanged since the first (spec 12 §11, AC 9)" \
-    bash -c "[[ \$($mt e2e-next -o jsonpath='{.status.phase} {.status.counts.findings} {.status.published.ok} {.status.published.reason}') == 'Completed 2 false status only: findings unchanged since maintenance e2e-maintenance' ]] && [[ \$(jq '[.[] | select(tostring | contains(\"Mécano · maintenance on demand\"))] | length' bin/demo/slack-mecano-next.json) == 1 ]]"
+    bash -c "[[ \$($mt e2e-next -o jsonpath='{.status.phase} {.status.counts.findings} {.status.published.ok} {.status.published.reason}') == 'Completed 2 true status only: findings unchanged since maintenance e2e-maintenance' ]] && [[ \$(jq '[.[] | select(tostring | contains(\"Mécano · maintenance on demand\"))] | length' bin/demo/slack-mecano-next.json) == 1 ]]"
   check "the operator's log has no forbidden line after the Mécano's maintenances" operator_not_forbidden
   [[ "$failed" -eq "$before" ]] && return
   echo "--- the Mécano's maintenances"
