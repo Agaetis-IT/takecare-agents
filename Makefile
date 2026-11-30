@@ -105,6 +105,9 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/bench-scenarios-test.sh
 	hack/changelog-assemble-test.sh
 	hack/fetch-tool-test.sh
+	hack/whats-new-check-test.sh
+	hack/pr-label-test.sh
+	hack/release-body-test.sh
 	@# setup-envtest installs its binaries read-only: writable, a worktree's bin/ can be removed.
 	"$(SETUP_ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(abspath $(LOCALBIN))" >/dev/null && chmod -R u+w "$(LOCALBIN)/k8s"
 	@# The path is captured on its own, so that a failed setup-envtest stops
@@ -238,8 +241,9 @@ changelog-assemble-test: ## Check hack/changelog-assemble.sh and hack/changelog-
 	hack/changelog-assemble-test.sh
 
 .PHONY: release-notes-test
-release-notes-test: ## Check hack/release-notes.sh against its fixture.
+release-notes-test: ## Check hack/release-notes.sh against its fixture, and the release's body (hack/release-body.sh).
 	hack/release-notes-test.sh
+	hack/release-body-test.sh
 
 .PHONY: fetch-tool-test
 fetch-tool-test: ## Check that hack/fetch-tool.sh installs a download only when its sha256 matches the pin, archive or bare binary.
@@ -261,7 +265,7 @@ site-deploy-test: ## Check which runs publish the site (hack/site-deploy.sh): a 
 ##@ Lint
 
 .PHONY: lint
-lint: lint-go lint-sh lint-md lint-spdx scenarios-check changelog-check ## Run every linter.
+lint: lint-go lint-sh lint-md lint-spdx scenarios-check changelog-check whats-new-check ## Run every linter.
 
 .PHONY: lint-go
 lint-go: golangci-lint ## Run golangci-lint.
@@ -287,6 +291,10 @@ scenarios-check: ## Check the scenario files of test/scenarios: schema, Map keys
 .PHONY: changelog-check
 changelog-check: ## Check the changelog fragments, and that a change of api/, internal/, cmd/, charts/, config/ or demo/ adds one (changes/unreleased/README.md).
 	hack/changelog-check.sh
+
+.PHONY: whats-new-check
+whats-new-check: ## Check the what's new files, and that a release pull request from 0.6.0 on has its version's (docs/whats-new/README.md).
+	hack/whats-new-check.sh
 
 .PHONY: dco
 dco: ## Check the DCO sign-off of every commit of DCO_BASE..DCO_HEAD (default origin/main..HEAD; merges excepted).
@@ -320,7 +328,8 @@ $(SITE_VENV):
 	python3 -m venv "$@" && "$@/bin/pip" install --quiet --disable-pip-version-check "pyyaml==$(PYYAML_VERSION)"
 
 .PHONY: site
-site: $(SITE_VENV) ## Build the product site into site/dist (French and English; the Reference from config/crd and the charts).
+site: $(SITE_VENV) ## Build the product site into site/dist (French and English; the Reference from config/crd and the charts; the What's new pages and feeds).
+	"$(SITE_VENV)/bin/python" -m unittest discover -s site/src -p '*_test.py'
 	"$(SITE_VENV)/bin/python" site/src/build.py --out site/dist $(if $(SITE_URL),--site-url $(SITE_URL))
 
 .PHONY: build
