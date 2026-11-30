@@ -181,11 +181,6 @@ type Recorded struct {
 	Plan            *v1alpha1.MaintenancePlan
 	Counts          v1alpha1.MaintenanceCounts
 	BlindSpots      []v1alpha1.NotSeen
-	// DroppedPRs counts the pull requests the answer reported and the
-	// operator dropped: in a silent maintenance, or off the maintenance's
-	// repositories, branch or forge (takecare_proposals_total, spec 12
-	// §15).
-	DroppedPRs int
 }
 
 // Record turns an answer into the maintenance's status (spec 12 §2, §9,
@@ -251,11 +246,9 @@ func (out *Recorded) pullRequest(pr AnswerPR, f Facts) {
 	switch {
 	case f.Silent:
 		out.spot(ref, SilentPR)
-		out.DroppedPRs++
 		return
 	case i < 0 || pr.Branch != f.Branch || !onForge(pr.URL, f.Repositories[i]):
 		out.spot(ref, ForeignPR)
-		out.DroppedPRs++
 		return
 	case slices.ContainsFunc(out.Plan.PullRequests, func(p v1alpha1.PullRequestRef) bool { return p.Repository == pr.Repository }):
 		return // one per repository: the first stands
@@ -291,16 +284,22 @@ func onForge(u string, r v1alpha1.ProposeRepository) bool {
 		return false
 	}
 	host, root, kind := strings.ToLower(api.Host), strings.TrimSuffix(api.Path, "/"), ""
+	// pages is the host without its "api." prefix, cut once so that the
+	// prefix tested is the prefix removed.
+	pages, apiHost := strings.CutPrefix(host, "api.")
 	switch r.Forge {
 	case "github":
 		kind = "/pull/"
 		switch {
 		case host == "api.github.com":
 			host, root = "github.com", ""
-		case strings.HasPrefix(host, "api.") && strings.HasSuffix(host, ".ghe.com") && root == "":
+		case apiHost && strings.HasSuffix(host, ".ghe.com") && root == "":
 			// GitHub Enterprise Cloud with data residency: the API at
 			// api.<subdomain>.ghe.com, the pages at <subdomain>.ghe.com.
-			host = strings.TrimPrefix(host, "api.")
+			// api.ghe.com itself gives the pages' host ghe.com: no
+			// enterprise lives there, and the API URL is the
+			// administrator's, not the model's.
+			host = pages
 		default:
 			root = strings.TrimSuffix(root, "/api/v3")
 		}

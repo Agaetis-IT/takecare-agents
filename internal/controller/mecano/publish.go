@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -43,6 +44,9 @@ const (
 	reasonNoReport   = "the Mécano has no report connector"
 	// reasonUnchanged is followed by the last published maintenance.
 	reasonUnchanged = "status only: findings unchanged since maintenance "
+	// reasonSuperseded is followed by a newer maintenance already posted:
+	// an older one published after it would post stale findings.
+	reasonSuperseded = "status only: superseded by maintenance "
 )
 
 // spanPublish is the publication's span, a child of the maintenance's
@@ -108,6 +112,51 @@ func posted(mt *v1alpha1.TakeCareMaintenance) bool {
 	return p != nil && p.OK && p.Destination != ""
 }
 
+// publishLocks serialize one Mécano's publications: from reading its
+// last posted maintenance to recording the outcome, so that two
+// publications of the same Mécano never compare with the same reference,
+// nor post the same maintenance twice. A lock goes when no one holds or
+// waits for it.
+type publishLocks struct {
+	mu    sync.Mutex
+	locks map[types.NamespacedName]*publishLock
+}
+
+type publishLock struct {
+	ch    chan struct{} // holds one token while the lock is held
+	users int           // holders and waiters
+}
+
+// lock takes the Mécano's lock, or gives up when ctx ends; unlock is
+// called once, after a successful lock.
+func (l *publishLocks) lock(ctx context.Context, mecano types.NamespacedName) (unlock func(), err error) {
+	l.mu.Lock()
+	if l.locks == nil {
+		l.locks = map[types.NamespacedName]*publishLock{}
+	}
+	e := l.locks[mecano]
+	if e == nil {
+		e = &publishLock{ch: make(chan struct{}, 1)}
+		l.locks[mecano] = e
+	}
+	e.users++
+	l.mu.Unlock()
+	release := func() {
+		l.mu.Lock()
+		if e.users--; e.users == 0 {
+			delete(l.locks, mecano)
+		}
+		l.mu.Unlock()
+	}
+	select {
+	case e.ch <- struct{}{}:
+		return func() { <-e.ch; release() }, nil
+	case <-ctx.Done():
+		release()
+		return nil, ctx.Err()
+	}
+}
+
 // startPublish publishes a completed maintenance in a goroutine of its
 // own, so that its retries hold neither the Mécano's next maintenance nor
 // the queue; the publication's span is a child of parent, the
@@ -122,18 +171,23 @@ func (w *Runner) startPublish(ctx context.Context, key types.NamespacedName, par
 // publish posts a Completed maintenance not yet published through its
 // Mécano's report connector, when it has news, and records the outcome in
 // status.published, written once; a final failure is also a warning
-// event. At least once: an operator stopped between the post and the
-// record posts again, with the same idempotency key.
+// event. One Mécano's publications run one at a time (publishLocks). At
+// least once: an operator stopped between the post and the record posts
+// again, with the same idempotency key.
 func (w *Runner) publish(ctx context.Context, key types.NamespacedName, parent trace.SpanContext) {
 	logger := log.FromContext(ctx).WithValues("maintenance", key.Name)
 	var mt v1alpha1.TakeCareMaintenance
-	if err := w.Reader.Get(ctx, key, &mt); err != nil {
-		if !apierrors.IsNotFound(err) {
-			logger.Error(err, "read the maintenance to publish")
-		}
+	if !w.toPublish(ctx, key, &mt) {
 		return
 	}
-	if mt.Status.Phase != v1alpha1.RunCompleted || mt.Status.Published != nil {
+	unlock, err := w.publishing.lock(ctx, types.NamespacedName{Namespace: mt.Namespace, Name: mt.Spec.MecanoRef.Name})
+	if err != nil {
+		return // the operator stops: the next leader publishes
+	}
+	defer unlock()
+	// Read again under the lock: another publication may have recorded
+	// this one, or a newer one, meanwhile.
+	if !w.toPublish(ctx, key, &mt) {
 		return
 	}
 	if !parent.IsValid() {
@@ -159,6 +213,19 @@ func (w *Runner) publish(ctx context.Context, key types.NamespacedName, parent t
 	}
 }
 
+// toPublish reads the maintenance into mt and says whether it is
+// Completed and not yet published.
+func (w *Runner) toPublish(ctx context.Context, key types.NamespacedName, mt *v1alpha1.TakeCareMaintenance) bool {
+	*mt = v1alpha1.TakeCareMaintenance{}
+	if err := w.Reader.Get(ctx, key, mt); err != nil {
+		if !apierrors.IsNotFound(err) && ctx.Err() == nil {
+			log.FromContext(ctx).Error(err, "read the maintenance to publish", "maintenance", key.Name)
+		}
+		return false
+	}
+	return mt.Status.Phase == v1alpha1.RunCompleted && mt.Status.Published == nil
+}
+
 func (w *Runner) publishTimeout() time.Duration {
 	if w.PublishTimeout > 0 {
 		return w.PublishTimeout
@@ -169,7 +236,9 @@ func (w *Runner) publishTimeout() time.Duration {
 // post posts the maintenance unless it is silent, has nowhere to go or
 // nothing new, and returns the outcome. Only on change (spec 12 §11): its
 // set of finding ids differs from the last posted maintenance of its
-// Mécano, or it opened a pull request; the first one is always news.
+// Mécano, or it opened a pull request; the first one is always news. One
+// that ended before a maintenance already posted is superseded: its
+// findings are older than what the channel shows.
 func (w *Runner) post(ctx context.Context, mt *v1alpha1.TakeCareMaintenance) v1alpha1.Publication {
 	if mt.Spec.Silent {
 		return v1alpha1.Publication{OK: true, Reason: reasonSilent}
@@ -186,9 +255,12 @@ func (w *Runner) post(ctx context.Context, mt *v1alpha1.TakeCareMaintenance) v1a
 	if dest == "" {
 		return v1alpha1.Publication{OK: true, Reason: why}
 	}
-	prev, err := w.lastPosted(ctx, mt)
+	prev, newer, err := w.lastPosted(ctx, mt)
 	if err != nil {
 		return v1alpha1.Publication{Reason: "read the last published maintenance: " + err.Error()}
+	}
+	if newer != nil {
+		return v1alpha1.Publication{OK: true, Reason: reasonSuperseded + newer.Name}
 	}
 	var added []string
 	if prev != nil {
@@ -223,23 +295,27 @@ func (w *Runner) post(ctx context.Context, mt *v1alpha1.TakeCareMaintenance) v1a
 }
 
 // lastPosted is the newest maintenance of mt's Mécano that was posted and
-// ended before mt, nil when none was.
-func (w *Runner) lastPosted(ctx context.Context, mt *v1alpha1.TakeCareMaintenance) (*v1alpha1.TakeCareMaintenance, error) {
+// ended before mt, nil when none was; and newer, one posted that ended
+// after mt, nil when none was.
+func (w *Runner) lastPosted(ctx context.Context, mt *v1alpha1.TakeCareMaintenance) (last, newer *v1alpha1.TakeCareMaintenance, err error) {
 	var list v1alpha1.TakeCareMaintenanceList
 	if err := w.Reader.List(ctx, &list, client.InNamespace(mt.Namespace)); err != nil {
-		return nil, fmt.Errorf("list the maintenances: %w", err)
+		return nil, nil, fmt.Errorf("list the maintenances: %w", err)
 	}
-	var last *v1alpha1.TakeCareMaintenance
 	for i := range list.Items {
 		c := &list.Items[i]
-		if c.UID == mt.UID || c.Spec.MecanoRef.Name != mt.Spec.MecanoRef.Name || !posted(c) || endedAt(c).After(endedAt(mt)) {
+		if c.UID == mt.UID || c.Spec.MecanoRef.Name != mt.Spec.MecanoRef.Name || !posted(c) {
+			continue
+		}
+		if endedAt(c).After(endedAt(mt)) {
+			newer = c
 			continue
 		}
 		if last == nil || endedAt(c).After(endedAt(last)) || (endedAt(c).Equal(endedAt(last)) && c.Name > last.Name) {
 			last = c
 		}
 	}
-	return last, nil
+	return last, newer, nil
 }
 
 // usageReason is why the maintenance's usage is unknown, from its

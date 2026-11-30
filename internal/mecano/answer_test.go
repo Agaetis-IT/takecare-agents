@@ -249,6 +249,29 @@ func TestRecordPullRequests(t *testing.T) {
 		{"GitHub Enterprise Cloud, another enterprise", pr(repo, "https://other.ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
 			f.Repositories[0].APIURL = gheAPI
 		}, false, ForeignPR},
+		// Only api.<subdomain>.ghe.com at the root is GitHub Enterprise
+		// Cloud: any other API host keeps its own host for the pages.
+		{"GitHub Enterprise Cloud, a look-alike domain", pr(repo, "https://evil-ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = "https://api.evil-ghe.com"
+		}, false, ForeignPR},
+		{"GitHub Enterprise Cloud, a look-alike domain's API host", pr(repo, "https://api.evil-ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = "https://api.evil-ghe.com"
+		}, true, ""},
+		{"an API under /api/v3 on ghe.com is a server's", pr(repo, "https://acme.ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = gheAPI + "/api/v3"
+		}, false, ForeignPR},
+		{"an API under /api/v3 on ghe.com, its own host", pr(repo, "https://api.acme.ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = gheAPI + "/api/v3"
+		}, true, ""},
+		{"an API under a path on ghe.com is not the cloud's", pr(repo, "https://acme.ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = gheAPI + "/github"
+		}, false, ForeignPR},
+		{"no dot after api is not the cloud's API", pr(repo, "https://acme.ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = "https://apiacme.ghe.com"
+		}, false, ForeignPR},
+		{"ghe.com's own API host gives ghe.com", pr(repo, "https://ghe.com/team/deploy/pull/7", branch), func(f *Facts) {
+			f.Repositories[0].APIURL = "https://api.ghe.com"
+		}, true, ""},
 		{"GitLab", pr(repo, "https://gitlab.com/team/deploy/-/merge_requests/7", branch), func(f *Facts) {
 			f.Repositories[0] = gitlab(repo)
 		}, true, ""},
@@ -274,9 +297,6 @@ func TestRecordPullRequests(t *testing.T) {
 			got := Record(a, v1alpha1.LevelPractitioner, f)
 			if kept := len(got.Plan.PullRequests) == 1; kept != tc.kept || int(got.Counts.PullRequests) != len(got.Plan.PullRequests) {
 				t.Errorf("kept %v, want %v: %+v", kept, tc.kept, got.Plan)
-			}
-			if wantDropped := map[bool]int{true: 0, false: 1}[tc.kept]; got.DroppedPRs != wantDropped {
-				t.Errorf("dropped %d, want %d", got.DroppedPRs, wantDropped)
 			}
 			if tc.reason == "" && len(got.BlindSpots) != 0 || tc.reason != "" && (len(got.BlindSpots) != 1 || got.BlindSpots[0].Reason != tc.reason) {
 				t.Errorf("blind spots %+v, want %q", got.BlindSpots, tc.reason)
