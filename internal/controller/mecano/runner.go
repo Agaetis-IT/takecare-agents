@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -420,11 +423,70 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 	w.Metrics.Propose(mt, proposals)
 	w.UsageMetrics.Count(v1alpha1.KindTakeCareMecano, mt.Spec.MecanoRef.Name, out.Usage)
 	if out.Phase == v1alpha1.RunCompleted {
+		w.refusalChanged(ctx, mt, m, out.BlindSpots)
 		ended := mt.DeepCopy()
 		ended.Status = out
 		w.Metrics.Record(ended)
 		w.startPublish(ctx, client.ObjectKeyFromObject(mt), span.SpanContext())
 	}
+}
+
+// refusalChanged emits the Mécano's warning event when a propose
+// refusal's reason changed (spec 12 §6.3.3): a repository refused now
+// with another reason than in the Mécano's previous completed
+// maintenance, or refused now and not then. Once per change, since the
+// next maintenance compares with this one; the message names the reasons'
+// codes only, never a repository: the maintenance's blind spots name it.
+func (w *Runner) refusalChanged(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v1alpha1.TakeCareMecano, spots []v1alpha1.NotSeen) {
+	if w.Recorder == nil {
+		return
+	}
+	now := refusals(spots)
+	if len(now) == 0 {
+		return
+	}
+	var list v1alpha1.TakeCareMaintenanceList
+	if err := w.Client.List(ctx, &list, client.InNamespace(mt.Namespace)); err != nil {
+		log.FromContext(ctx).Error(err, "list maintenances to compare the propose refusals", "maintenance", mt.Name)
+		return
+	}
+	var last *v1alpha1.TakeCareMaintenance
+	for i := range list.Items {
+		o := &list.Items[i]
+		if o.Name != mt.Name && o.Spec.MecanoRef.Name == mt.Spec.MecanoRef.Name && o.Status.Phase == v1alpha1.RunCompleted &&
+			o.Status.CompletedAt != nil && (last == nil || o.Status.CompletedAt.After(last.Status.CompletedAt.Time)) {
+			last = o
+		}
+	}
+	var before map[string]string
+	if last != nil {
+		before = refusals(last.Status.BlindSpots)
+	}
+	var changed []string
+	for repo, code := range now {
+		if before[repo] != code {
+			changed = append(changed, code)
+		}
+	}
+	if len(changed) == 0 {
+		return
+	}
+	slices.Sort(changed)
+	changed = slices.Compact(changed)
+	w.Recorder.Eventf(m, nil, corev1.EventTypeWarning, ReasonProposeRefusalChanged, "Maintenance",
+		"the propose server's refusal changed: now %s; the Mécano's last maintenance names the repository in its blind spots", strings.Join(changed, ", "))
+}
+
+// refusals are the propose server's refusals among blind spots: the code
+// by repository.
+func refusals(spots []v1alpha1.NotSeen) map[string]string {
+	out := map[string]string{}
+	for _, s := range spots {
+		if code, ok := mecanoagent.RefusalCode(s); ok {
+			out[s.Ref] = code
+		}
+	}
+	return out
 }
 
 // recordLast writes the Mécano's last maintenance started (spec 12 §2).

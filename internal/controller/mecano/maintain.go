@@ -58,8 +58,11 @@ const usageNotRun = "the maintenance did not run"
 const (
 	// ReasonProposeUnproven is the Mécano's warning event.
 	ReasonProposeUnproven = "ProposeRuleUnproven"
-	proposeNotEnforced    = "the gateway does not enforce the rule on the propose route at its current generation: no pull request in this maintenance"
-	proposeCanaryFailed   = "the gateway did not refuse the propose route's canary (%s): no pull request in this maintenance"
+	// ReasonProposeRefusalChanged is the Mécano's warning event when a
+	// propose server's refusal changes (spec 12 §6.3.3).
+	ReasonProposeRefusalChanged = "ProposeRefusalChanged"
+	proposeNotEnforced          = "the gateway does not enforce the rule on the propose route at its current generation: no pull request in this maintenance"
+	proposeCanaryFailed         = "the gateway did not refuse the propose route's canary (%s): no pull request in this maintenance"
 	// The propose connector cannot be used: a blind spot, no event, since
 	// the gateway's rule is not in question (spec 12 §2).
 	proposeMissing  = "the propose connector does not exist: no pull request in this maintenance"
