@@ -22,6 +22,7 @@ on:
   pull_request:
     paths:
       - site/**
+      - docs/whats-new/**
       - config/crd/**
       - charts/*/README.md
       - charts/takecare/values-prod.yaml
@@ -62,8 +63,8 @@ jobs:
           persist-credentials: false
       # The checks and the build run unless every file of this push, or of
       # the whole pull request, is one the site does not read (bench
-      # reports, docs, the root's Markdown but CHANGELOG.md;
-      # hack/ci-changes.sh). A tag or a manual run always builds.
+      # reports, docs but docs/whats-new, the root's Markdown but
+      # CHANGELOG.md; hack/ci-changes.sh). A tag or a manual run always builds.
       - id: changes
         env:
           EVENT: ${{ github.event_name }}

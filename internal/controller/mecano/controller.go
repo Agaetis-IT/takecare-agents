@@ -30,6 +30,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
@@ -150,6 +151,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{}, fmt.Errorf("add the finalizer to %s: %w", m.Name, err)
 		}
 	}
+	st.pause = pause.Read(m.Annotations, m.Status.Pause, now)
+	meta.SetStatusCondition(&st.conditions, st.pause.Condition(m.Generation, now))
 	requeue, err := r.reconcileMecano(ctx, &m, st)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -168,7 +171,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			requeue = wait
 		}
 	}
-	return ctrl.Result{RequeueAfter: requeue}, nil
+	return ctrl.Result{RequeueAfter: pause.Earliest(requeue, st.pause.Wake(now))}, nil
 }
 
 // level is the level the Mécano works at: Expert is not implemented in
@@ -320,12 +323,17 @@ func (r *Reconciler) writeStatus(ctx context.Context, m *v1alpha1.TakeCareMecano
 	m.Status.Level = st.level
 	m.Status.RenderPendingSince = st.pendingSince
 	m.Status.NextMaintenanceTime, m.Status.PendingTrigger = t.next, t.pending
+	prevPause := pause.Previous(m.Status.Conditions)
+	if st.pause.Reason != "" {
+		m.Status.Pause = st.pause.Status()
+	}
 	for _, c := range st.conditions {
 		meta.SetStatusCondition(&m.Status.Conditions, c)
 	}
 	if err := r.Status().Patch(ctx, m, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("update status of %s: %w", m.Name, err)
 	}
+	pause.Say(ctx, r.Recorder, m, v1alpha1.KindTakeCareMecano, st.pause, prevPause)
 	if previous := before.Status.Level; previous != "" && previous != st.level && r.say(m, ReasonLevelChanged, string(st.level)) {
 		r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, ReasonLevelChanged, "Reconcile", "the Mécano works at the %s level (was %s)", st.level, previous)
 	}
@@ -431,6 +439,8 @@ type status struct {
 	// pendingSince is when a deferred rendering of the agent started
 	// waiting, nil when none waits.
 	pendingSince *metav1.Time
+	// pause is the person's pause as read in this reconcile (ADR 0023).
+	pause pause.State
 }
 
 func (s *status) set(condType string, ok bool, reason, message string) {

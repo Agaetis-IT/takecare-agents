@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+
+# The categories of a release's generated notes, by the labels
+# .github/workflows/pr-labels.yaml sets from each pull request's title
+# (GitHub, "Automatically generated release notes"). A pull request goes
+# under the first category it matches; one with none of these labels
+# under "Other changes".
+changelog:
+  categories:
+    - title: Breaking changes
+      labels: [breaking]
+    - title: Features
+      labels: [feat]
+    - title: Fixes
+      labels: [fix]
+    - title: Documentation
+      labels: [docs]
+    - title: Dependencies
+      labels: [dependencies]
+    - title: CI and build
+      labels: [ci-build]
+    - title: Other changes
+      labels: ["*"]

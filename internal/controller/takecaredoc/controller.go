@@ -47,6 +47,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
@@ -280,9 +281,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	now := r.now()
+	st.pause = pause.Read(d.Annotations, d.Status.Pause, now)
+	meta.SetStatusCondition(&st.conditions, st.pause.Condition(d.Generation, now))
+	prevPause := pause.Previous(d.Status.Conditions)
 	if err := r.writeStatus(ctx, &d, st); err != nil {
 		return ctrl.Result{}, err
 	}
+	pause.Say(ctx, r.Recorder, &d, v1alpha1.KindTakeCareDoc, st.pause, prevPause)
+	result.RequeueAfter = pause.Earliest(result.RequeueAfter, st.pause.Wake(now))
 	log.FromContext(ctx).V(1).Info("reconciled", "level", level, "ready", st.isTrue(v1alpha1.ConditionReady))
 	return result, nil
 }
@@ -829,6 +836,9 @@ func (r *Reconciler) writeStatus(ctx context.Context, d *v1alpha1.TakeCareDoc, s
 	d.Status.Level = st.level
 	d.Status.RenderPendingSince = st.pendingSince
 	d.Status.BlindSpots = st.blindSpots
+	if st.pause.Reason != "" {
+		d.Status.Pause = st.pause.Status()
+	}
 	for _, c := range st.conditions {
 		meta.SetStatusCondition(&d.Status.Conditions, c)
 	}

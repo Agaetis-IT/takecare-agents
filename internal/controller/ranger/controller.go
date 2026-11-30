@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -20,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -30,6 +32,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/apply"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -76,6 +79,11 @@ type Reconciler struct {
 	// Alerts reads the gateway's counters while the Markers enforce; nil
 	// turns the alerts off.
 	Alerts *Alerts
+
+	mu sync.Mutex
+	// warned is the pause annotation's value already reported, per
+	// Ranger.
+	warned map[types.UID]string
 }
 
 // Reconcile renders the Markers the Ranger's level calls for on the
@@ -86,6 +94,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.Get(ctx, req.NamespacedName, &rg); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	r.pauseIgnored(&rg)
 	before := rg.DeepCopy()
 	st := &status{generation: rg.Generation}
 	lvl := level(&rg)
@@ -432,11 +441,35 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	route.SetGroupVersionKind(routes.HTTPRouteGVK)
 	modelRoute := predicate.NewPredicateFuncs(func(o client.Object) bool { return o.GetLabels()[routes.ModelLabel] != "" })
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&v1alpha1.TakeCareRanger{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&v1alpha1.TakeCareRanger{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
 		Owns(pol).
 		Owns(backend).
 		Watches(&v1alpha1.TakeCarePlatform{}, toMain, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(route, toMain, builder.WithPredicates(modelRoute, predicate.Or(predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
 		Named("ranger").
 		Complete(r)
+}
+
+// pauseIgnored reports, once per value, a pause annotation on the Ranger:
+// a guardrail is never paused by a person (ADR 0023), and the chart's
+// admission policy refuses the annotation; one set before the policy is
+// ignored, and said.
+func (r *Reconciler) pauseIgnored(rg *v1alpha1.TakeCareRanger) {
+	v, ok := rg.Annotations[v1alpha1.AnnotationPausedUntil]
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !ok {
+		delete(r.warned, rg.UID)
+		return
+	}
+	if seen, done := r.warned[rg.UID]; done && seen == v {
+		return
+	}
+	if r.warned == nil {
+		r.warned = map[types.UID]string{}
+	}
+	r.warned[rg.UID] = v
+	if r.Recorder != nil {
+		r.Recorder.Eventf(rg, nil, corev1.EventTypeWarning, pause.EventPauseIgnored, "Pause", "the annotation %s is ignored: a guardrail is never paused by a person", v1alpha1.AnnotationPausedUntil)
+	}
 }

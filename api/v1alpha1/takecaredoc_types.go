@@ -146,6 +146,11 @@ type InvestigationSettings struct {
 type TakeCareDocStatus struct {
 	RoleStatus `json:",inline"`
 
+	// The pause annotation's value as the operator first saw it (ADR
+	// 0023); unset when the role carries none or an unreadable one.
+	// +optional
+	Pause *PauseStatus `json:"pause,omitempty"`
+
 	// +optional
 	LastInvestigation string `json:"lastInvestigation,omitempty"`
 	// +optional

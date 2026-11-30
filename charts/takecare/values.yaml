@@ -177,6 +177,11 @@ maintenances:
   # are; Queued and Running ones are never deleted.
   retention: 8760h
 
+verdicts:
+  # -- How long a person's verdict (TakeCareVerdict, ADR 0023) is kept
+  # before the operator deletes it, whatever its target became.
+  retention: 8760h
+
 # The Doc's Alertmanager webhook (spec 02 §1).
 alerting:
   # -- Secret in the release namespace whose key `token` is the webhook's

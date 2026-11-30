@@ -35,6 +35,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -180,6 +181,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 	st.ready(in.Spec.Suspend)
+	st.pause = pause.Read(in.Annotations, in.Status.Pause, now)
+	meta.SetStatusCondition(&st.conditions, st.pause.Condition(in.Generation, now))
 	t, err := r.survey(ctx, &in, bound, st, now)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -187,24 +190,30 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.writeStatus(ctx, &in, st, next, t); err != nil {
 		return ctrl.Result{}, err
 	}
+	// The pause's end wakes the reconcile, unless something sooner does.
+	return ctrl.Result{RequeueAfter: pause.Earliest(r.requeueAfter(st, requeue, next, t, now), st.pause.Wake(now))}, nil
+}
+
+// requeueAfter is when the reconcile looks again, zero for never.
+func (r *Reconciler) requeueAfter(st *status, requeue bool, next *metav1.Time, t triggered, now time.Time) time.Duration {
 	if !st.heldUntil.IsZero() {
 		// A held rendering is applied at the survey's deadline at the
 		// latest; the survey's end wakes the reconcile sooner.
-		return ctrl.Result{RequeueAfter: st.heldUntil.Sub(now) + time.Second}, nil
+		return st.heldUntil.Sub(now) + time.Second
 	}
 	// Suspended alone waits for nothing: every input is watched.
 	if requeue || !st.isTrue(v1alpha1.ConditionReady) && st.reason(v1alpha1.ConditionReady) != ReasonSuspended {
-		return ctrl.Result{RequeueAfter: requeueNotReady}, nil
+		return requeueNotReady
 	}
 	if !t.requeue.IsZero() && (next == nil || t.requeue.Before(next.Time)) {
 		// A survey waits for the quiet period or the agent: due then.
-		return ctrl.Result{RequeueAfter: max(t.requeue.Sub(now), time.Second)}, nil
+		return max(t.requeue.Sub(now), time.Second)
 	}
 	if next != nil {
 		// Wake up for the schedule; a trigger in between wakes up sooner.
-		return ctrl.Result{RequeueAfter: max(next.Sub(now), time.Second)}, nil
+		return max(next.Sub(now), time.Second)
 	}
-	return ctrl.Result{}, nil
+	return 0
 }
 
 // level is the level the Intendant works at: Expert is not implemented in
@@ -377,6 +386,10 @@ func (r *Reconciler) writeStatus(ctx context.Context, in *v1alpha1.TakeCareInten
 	if t.created != "" {
 		in.Status.LastSurvey, in.Status.LastSurveyTime = t.created, t.createdAt
 	}
+	prevPause := pause.Previous(in.Status.Conditions)
+	if st.pause.Reason != "" {
+		in.Status.Pause = st.pause.Status()
+	}
 	for _, c := range st.conditions {
 		meta.SetStatusCondition(&in.Status.Conditions, c)
 	}
@@ -389,6 +402,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, in *v1alpha1.TakeCareInten
 	if err := r.Status().Patch(ctx, in, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("update status of %s: %w", in.Name, err)
 	}
+	pause.Say(ctx, r.Recorder, in, v1alpha1.KindTakeCareIntendant, st.pause, prevPause)
 	if previous != "" && previous != st.level {
 		r.Recorder.Eventf(in, nil, corev1.EventTypeNormal, "LevelChanged", "Reconcile", "the Intendant works at the %s level (was %s)", st.level, previous)
 	}

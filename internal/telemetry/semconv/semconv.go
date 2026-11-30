@@ -106,6 +106,29 @@ const (
 	// (0 when none came back), the OpenTelemetry HTTP attribute.
 	CallRuleVerdict        = "takecare.call_rule.verdict"
 	HTTPResponseStatusCode = "http.response.status_code"
+
+	// A person's action (ADR 0023), on a span of its own: the action
+	// (verdict, pause, pause_end, pause_ignored), its value (a verdict's
+	// value, a pause's end time or why it is ignored), its target
+	// (<kind>/<name>), and for a verdict the judged run's trace (also the
+	// span's link). Never the person's name; the note only with
+	// captureContent.
+	HumanAction            = "takecare.human_action.action"
+	HumanActionValue       = "takecare.human_action.value"
+	HumanActionTarget      = "takecare.human_action.target"
+	HumanActionTargetTrace = "takecare.human_action.target_trace_id"
+	HumanActionNote        = "takecare.human_action.note"
+)
+
+// SpanHumanAction names the span of a person's action (ADR 0023).
+const SpanHumanAction = "takecare.human_action"
+
+// Human actions (ADR 0023), the values of HumanAction.
+const (
+	ActionVerdict      = "verdict"
+	ActionPause        = "pause"
+	ActionPauseEnd     = "pause_end"
+	ActionPauseIgnored = "pause_ignored"
 )
 
 // Span events of an investigation (spec 02).

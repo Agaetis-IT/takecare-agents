@@ -242,6 +242,7 @@ rules:
   - takecaremecanos/status
   - takecarereviews/status
   - takecaresurveys/status
+  - takecareverdicts/status
   verbs:
   - patch
 - apiGroups:
@@ -266,4 +267,13 @@ rules:
   - get
   - list
   - patch
+  - watch
+- apiGroups:
+  - takecare.agaetis.fr
+  resources:
+  - takecareverdicts
+  verbs:
+  - delete
+  - get
+  - list
   - watch

@@ -45,6 +45,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/controller/ranger"
 	"github.com/agaetis-it/takecare-agents/internal/controller/takecaredoc"
+	"github.com/agaetis-it/takecare-agents/internal/controller/verdict"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/gatewayapi"
@@ -87,6 +88,8 @@ type config struct {
 	// maintenanceRetention is how long an ended maintenance is kept; its
 	// sweep lands with the Mécano's runner (spec 12 §14, lot M3).
 	maintenanceRetention time.Duration
+	// verdictRetention is how long a person's verdict is kept (ADR 0023).
+	verdictRetention time.Duration
 	// demo runs the TakeCareDemo controller, with demoAppImage as
 	// billing-api's image: the chart sets both with demo.enabled.
 	demo         bool
@@ -136,6 +139,8 @@ func run(args []string) error {
 		"How long an ended review is kept before it is deleted; each Kiné keeps its newest ended review.")
 	fs.DurationVar(&cfg.maintenanceRetention, "maintenance-retention", mecano.DefaultMaintenanceRetention,
 		"How long an ended maintenance is kept before it is deleted; each Mécano keeps its newest ended and newest published maintenances.")
+	fs.DurationVar(&cfg.verdictRetention, "verdict-retention", verdict.DefaultRetention,
+		"How long a person's verdict is kept before it is deleted, whatever its target became.")
 	fs.DurationVar(&cfg.usageScrapeWait, "usage-scrape-wait", 30*time.Second,
 		"How long after a run ends its usage is read from Prometheus: one scrape interval of the gateway.")
 	fs.StringVar(&cfg.alertsTokenSecret, "alerts-token-secret", alerts.TokenSecretName,
@@ -159,6 +164,9 @@ func run(args []string) error {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 	if cfg.maintenanceRetention <= 0 {
 		return errors.New("maintenance-retention must be positive")
+	}
+	if cfg.verdictRetention <= 0 {
+		return errors.New("verdict-retention must be positive")
 	}
 
 	scheme, err := newScheme()
@@ -255,6 +263,22 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 	}
 	if err := mgr.Add(runner); err != nil {
 		return fmt.Errorf("add the review runner: %w", err)
+	}
+	return nil
+}
+
+// setupVerdicts sets up a person's verdicts (ADR 0023): each linked to its
+// target once, and kept for its retention. The operator never creates one.
+func setupVerdicts(mgr ctrl.Manager, cfg config, tracer trace.Tracer) error {
+	if err := (&verdict.Reconciler{
+		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("takecare-operator"), Tracer: tracer,
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the verdict controller: %w", err)
+	}
+	if err := mgr.Add(&verdict.Sweeper{
+		Client: mgr.GetClient(), Namespace: cfg.operatorNamespace, Retention: cfg.verdictRetention,
+	}); err != nil {
+		return fmt.Errorf("add the verdict retention: %w", err)
 	}
 	return nil
 }
@@ -515,10 +539,12 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	}); err != nil {
 		return nil, err
 	}
-	if err := setupMecano(mgr, cfg, mcpClient, gatewayClient, roleRuns{
+	// The Mécano, then the verdicts on the runs of the Doc, the Kiné and
+	// the Mécano (ADR 0023).
+	if err := errors.Join(setupMecano(mgr, cfg, mcpClient, gatewayClient, roleRuns{
 		a2a: a2aClient, metrics: runMetrics, usage: usageSource,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
-	}); err != nil {
+	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict"))); err != nil {
 		return nil, err
 	}
 	caBundle, err := parseCABundle(cfg.caBundle)

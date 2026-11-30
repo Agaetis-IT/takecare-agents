@@ -28,6 +28,7 @@ import (
 	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
 	"github.com/agaetis-it/takecare-agents/internal/mecano/collect"
 	"github.com/agaetis-it/takecare-agents/internal/mecano/eos"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/report"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
@@ -211,6 +212,13 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 	}
 	if !ok {
 		return types.NamespacedName{}, false
+	}
+	if ps := pause.Read(m.Annotations, m.Status.Pause, w.now()); ps.Honored() {
+		// It waits Queued for the pause's end (ADR 0023).
+		if _, err := w.patch(ctx, &mt, waitingFor(ps.Waiting("Mécano", owner.Name))); err != nil {
+			log.FromContext(ctx).Error(err, "say why the maintenance waits", "maintenance", key.Name)
+		}
+		return owner, true
 	}
 	w.mu.Lock()
 	busy, held := w.running[owner]

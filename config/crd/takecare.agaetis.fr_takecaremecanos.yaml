@@ -454,6 +454,23 @@ spec:
               observedGeneration:
                 format: int64
                 type: integer
+              pause:
+                description: |-
+                  The pause annotation's value as the operator first saw it (ADR
+                  0023); unset when the role carries none or an unreadable one.
+                properties:
+                  since:
+                    description: When the operator first saw that value.
+                    format: date-time
+                    type: string
+                  until:
+                    description: The annotation's time.
+                    format: date-time
+                    type: string
+                required:
+                - since
+                - until
+                type: object
               pendingTrigger:
                 description: |-
                   A due scheduled maintenance that met a running one: the next

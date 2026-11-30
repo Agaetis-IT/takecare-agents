@@ -6,13 +6,16 @@ to the default language (French for now), assets shared under /assets/.
 
     python3 site/src/build.py [--out site/dist] [--default fr] [--site-url URL]
 
+Each language also gets its "What's new" page and Atom feed
+(site/src/whats_new.py, docs/whats-new/README.md).
+
 The site is served at its GitHub Pages address for now; --site-url switches
 the canonical and social links to a custom domain later.
 """
 import argparse, json, pathlib, re, shutil, sys
 SRC = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(SRC))
-import gen_ref, i18n_en
+import gen_ref, i18n_en, whats_new
 
 SHOWCASE = 'https://takecare.agaetis.fr'
 SITE = 'https://agaetis-it.github.io/takecare-agents'
@@ -43,7 +46,7 @@ def page(lang, tpl, data, ref, site):
     body = tpl[head_end:]
     body = body.replace('<style>', '<style>\n' + FONTS, 1)
     body = (body.replace('/*DATA*/', data, 1).replace('/*REF*/null', json.dumps(ref, ensure_ascii=False).replace('</', '<\\/'), 1)
-                .replace('__VITRINE__', SHOWCASE).replace('__OTHERLANG__', f'../{other}/').replace('__ASSETS__', '../assets/'))
+                .replace('__VITRINE__', SHOWCASE).replace('__WHATSNEW__', 'whats-new/').replace('__OTHERLANG__', f'../{other}/').replace('__ASSETS__', '../assets/'))
     return f'''<!doctype html>
 <html lang="{code}">
 <head>
@@ -71,6 +74,7 @@ def check_version(tpl, changelog):
     if not badge or not released or badge.group(1) != released.group(1):
         sys.exit(f'template.html: the hero badge says v{badge.group(1) if badge else "?"} but the newest CHANGELOG section is '
                  f'{released.group(1) if released else "?"}: update the site in the release cut (docs/release.md step 2)')
+    whats_new.check_badge(SRC.parent.parent, badge.group(1))
 
 
 def check_kinds(tpl, crds):
@@ -94,7 +98,8 @@ def main():
     root = str(SRC.parent.parent)
     ref = gen_ref.reference(root)
     tpl = (SRC / 'template.html').read_text()
-    check_version(tpl, (SRC.parent.parent / 'CHANGELOG.md').read_text())
+    changelog = (SRC.parent.parent / 'CHANGELOG.md').read_text()
+    check_version(tpl, changelog)
     check_kinds(tpl, ref['kinds'])
     # the head of the template only serves the claude.ai previews: drop its font links
     shutil.rmtree(out, ignore_errors=True); (out / 'fr').mkdir(parents=True); (out / 'en').mkdir()
@@ -108,6 +113,9 @@ def main():
         (out / name).write_text(f'<!doctype html><html lang="{d}"><head><meta charset="utf-8"><title>TakeCare Agents</title>'
                                 f'<meta http-equiv="refresh" content="0; url={target}"><link rel="canonical" href="{site}/{d}/">'
                                 f'<script>location.replace("{target}"+location.hash)</script></head><body><a href="{target}">TakeCare Agents</a></body></html>\n')
+    # The feeds' date with no entry yet: the newest release's.
+    newest = re.search(r'^## \[(?!Unreleased\])[^\]]+\] - (\d{4}-\d{2}-\d{2})', changelog, re.M)
+    whats_new.build(SRC.parent.parent, out, site, FONTS, FAVICON, newest.group(1) if newest else '2026-01-01')
     shutil.copytree(SRC.parent / 'assets', out / 'assets')
     (out / '.nojekyll').write_text('')
     print(f'built {out} (default {d}, reference from {ref["commit"]})')
