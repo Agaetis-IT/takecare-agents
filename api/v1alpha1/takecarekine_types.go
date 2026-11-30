@@ -123,6 +123,11 @@ type KineReviewSettings struct {
 type TakeCareKineStatus struct {
 	RoleStatus `json:",inline"`
 
+	// The pause annotation's value as the operator first saw it (ADR
+	// 0023); unset when the role carries none or an unreadable one.
+	// +optional
+	Pause *PauseStatus `json:"pause,omitempty"`
+
 	// The last TakeCareReview started.
 	// +optional
 	LastReview string `json:"lastReview,omitempty"`

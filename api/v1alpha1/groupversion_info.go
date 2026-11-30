@@ -41,6 +41,7 @@ func addKnownTypes(s *runtime.Scheme) error {
 		&TakeCareReview{}, &TakeCareReviewList{},
 		&TakeCareMecano{}, &TakeCareMecanoList{},
 		&TakeCareMaintenance{}, &TakeCareMaintenanceList{},
+		&TakeCareVerdict{}, &TakeCareVerdictList{},
 	)
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil

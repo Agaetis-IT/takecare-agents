@@ -1072,6 +1072,7 @@ func TestCRDChart(t *testing.T) {
 		"takecareconnectors", "takecaredemos", "takecaredocs", "takecareintendants",
 		"takecareinvestigations", "takecarekines", "takecaremaintenances", "takecaremecanos",
 		"takecareplatforms", "takecarerangers", "takecarereviews", "takecaresurveys",
+		"takecareverdicts",
 	}
 	for i, n := range wantCRDs {
 		wantCRDs[i] = n + ".takecare.agaetis.fr"
