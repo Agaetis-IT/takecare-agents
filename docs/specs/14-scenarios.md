@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| Status | Draft |
+| Status | Accepted |
 | Date | 2026-11-26 |
 | Related decisions | ADR 0006, 0008, 0014, 0015, 0018, 0021; specs 02, 03, 04 (accuracy bench), 06 (§11, training ground), 08, 10 (§11), 11 (§12), 12 (§16) |
 
 ## 1. Purpose
 
-A **scenario** is a fault on a ground, with what a role should find. Today one scenario exists, `proxy-timeout` (spec 03), and its truth is spread across four places: the demo controller injects it, `hack/bench.sh` holds its correctness rule as two regular expressions, the Intendant's and the Kiné's benches each keep an expected set next to it, and the corpus seeds carry its signals and red herrings. Adding a second scenario would mean copying that spread.
+A **scenario** is a fault on a ground, with what a role should find. When this spec was drafted, one scenario existed, `proxy-timeout` (spec 03), and its truth was spread across four places: the demo controller injected it, `hack/bench.sh` held its correctness rule as two regular expressions, the Intendant's and the Kiné's benches each kept an expected set next to it, and the corpus seeds carried its signals and red herrings. Adding a second scenario would have meant copying that spread.
 
 This spec gives a scenario one file, read by every player:
 
@@ -334,7 +334,7 @@ Each port brings its injection in the `TakeCareDemo` controller and its scenery 
 
 - **Scoring grids per role and the judge.** How much a found piece of evidence, a red herring concluded or an unchecked claim weighs, per role, and a model-as-judge for what regular expressions cannot tell: a later spec. This format only says what is true and what to look for.
 - **The bench engine.** Whether the player stays in shell and Go or moves to an evaluation framework: a trial is planned after 0.5.0, and an ADR follows it. The format is meant to outlive that choice.
-- **The `takecare` command** for the training ground (playing a scenario from a terminal): spec 13, later.
+- **The `takecare` command** for the training ground: spec 13 §13 plays the demo's scenarios from a terminal (0.6.0); benches and a scenario directory follow in 0.7.0 (spec 13 §13.5).
 - **Expectations tied to the Doc's confidence.** The grids spec ties expectations to the confidence the Doc states: in a `mute-source` scenario, for example, claiming a finding verified is an overclaim.
 - **Replays of a team's own history.** Recording a past incident into a replay ground and enforcing its cutoff (frozen copies of the sources, a cutoff parameter on the project's own servers, §3.10): the replay spec, which comes with the `history` connector. This spec fixes only the fields such a replay fills.
 

@@ -204,7 +204,9 @@ func (w *Runner) post(ctx context.Context, mt *v1alpha1.TakeCareMaintenance) v1a
 		result.Reason = reasonNoReport
 		return result
 	}
-	msg := mecanoagent.NewPublication(mt, lvl, added, usageReason(mt)).Message()
+	pub := mecanoagent.NewPublication(mt, lvl, added, usageReason(mt))
+	pub.Nickname = string(m.Spec.DisplayName)
+	msg := pub.Message()
 	// The maintenance's identity, the same on every attempt and after a
 	// restart: the report server posts it once (spec 05).
 	msg.Key = "maintenance/" + string(mt.UID)

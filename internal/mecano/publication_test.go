@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/golden"
+	"github.com/agaetis-it/takecare-agents/internal/report"
 )
 
 const (
@@ -70,19 +72,23 @@ func TestPublicationGolden(t *testing.T) {
 	empty := completedMaintenance()
 	empty.Status.Findings, empty.Status.Plan.Steps, empty.Status.Plan.PullRequests = nil, nil, nil
 	for name, tc := range map[string]struct {
-		mt     *v1alpha1.TakeCareMaintenance
-		level  v1alpha1.Level
-		added  []string
-		reason string
+		mt       *v1alpha1.TakeCareMaintenance
+		level    v1alpha1.Level
+		added    []string
+		reason   string
+		nickname string
 	}{
 		"publication-practitioner": {mt: completedMaintenance(), level: v1alpha1.LevelPractitioner, added: []string{idRemoved}},
 		"publication-apprentice":   {mt: apprentice, level: v1alpha1.LevelApprentice, reason: "the platform declares no Prometheus (observability.metrics.prometheusURL)"},
 		"publication-ondemand":     {mt: onDemand, level: v1alpha1.LevelPractitioner},
 		"publication-many":         {mt: many, level: v1alpha1.LevelPractitioner, added: []string{"Behind/component-05", "Behind/component-13"}},
 		"publication-empty":        {mt: empty, level: v1alpha1.LevelPractitioner},
+		"publication-nickname":     {mt: completedMaintenance(), level: v1alpha1.LevelPractitioner, added: []string{idRemoved}, nickname: "Rescue One"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := NewPublication(tc.mt, tc.level, tc.added, tc.reason).Message()
+			p := NewPublication(tc.mt, tc.level, tc.added, tc.reason)
+			p.Nickname = tc.nickname
+			m := p.Message()
 			blocks, err := json.MarshalIndent(m.Blocks, "", "  ")
 			if err != nil {
 				t.Fatal(err)
@@ -144,3 +150,56 @@ func TestPublicationCannotInject(t *testing.T) {
 		}
 	}
 }
+
+// The nickname takes the name's place in the header, "nickname · Mécano"
+// (concept C21): as typed in the plain_text header, escaped in the
+// notification text, which Slack reads as mrkdwn.
+func TestPublicationNickname(t *testing.T) {
+	const here = "<!here>"
+	p := Publication{Mecano: mecanoName, Nickname: here, Scheduled: true}
+	for _, tc := range []struct{ got, want string }{
+		{p.header(), here + " · Mécano · scheduled maintenance"},
+		{firstLine(p.Message().Text), "&lt;!here&gt; · Mécano · scheduled maintenance"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q, want %q", tc.got, tc.want)
+		}
+	}
+	p.Nickname = ""
+	if got, want := p.header(), "Mécano payments · scheduled maintenance"; got != want {
+		t.Errorf("without a nickname: %q, want %q", got, want)
+	}
+}
+
+// The header stays within 150 characters with the longest nickname, and
+// the notification text escapes the header line after any cut, so that a
+// cut never lands inside an entity. A nickname of spaces only counts as
+// none.
+func TestPublicationHeaderEscape(t *testing.T) {
+	long := Publication{Mecano: mecanoName, Nickname: strings.Repeat("&", 32), Scheduled: true}
+	h := long.header()
+	if n := utf8.RuneCountInString(h); n > headerLimit {
+		t.Errorf("header of %d characters, want at most %d: %q", n, headerLimit, h)
+	}
+	first := firstLine(long.Message().Text)
+	if first != report.Escape(h) {
+		t.Errorf("text's first line %q, want the header escaped", first)
+	}
+	if rest := strings.NewReplacer("&amp;", "", "&lt;", "", "&gt;", "").Replace(first); strings.ContainsAny(rest, "&<>") {
+		t.Errorf("text's first line has a cut entity or markup: %q", first)
+	}
+
+	spaces := Publication{Mecano: mecanoName, Nickname: "   ", Scheduled: true}
+	if got, want := spaces.header(), "Mécano payments · scheduled maintenance"; got != want {
+		t.Errorf("spaces only: header %q, want %q", got, want)
+	}
+}
+
+// firstLine is a text's first line, its header.
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+// Names of the hand-built publications.
+const mecanoName = "payments"

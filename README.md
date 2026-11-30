@@ -127,6 +127,7 @@ metadata:
   namespace: takecare-system
 spec:
   level: Practitioner         # Apprentice | Practitioner | Expert
+  displayName: Rescue One     # optional nickname, shown "Rescue One · Doc"; never a real colleague's first name
   scope:
     namespaces: [demo-apps]
   contentTools: [pods_log]    # tools whose result carries payload the Doc may read (ADR 0014)

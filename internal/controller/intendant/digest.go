@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/report"
@@ -44,6 +45,9 @@ func safe(re *regexp.Regexp, s string) string {
 // evidence or anything the agent wrote.
 type Digest struct {
 	Namespace, Intendant, Survey, ConfigMap, Revision string
+	// Nickname is the Intendant's spec.displayName, empty without one:
+	// typed by the person who configured the role, never by the agent.
+	Nickname string
 	// Counts by action and by source, over the full set.
 	Add, Update, Remove, Import, Agent int
 	// Keys are the first DigestKeys proposals as "<Action> <key>"; More
@@ -107,12 +111,18 @@ func action(a v1alpha1.ProposalAction) string {
 // Total is the number of proposals.
 func (d Digest) Total() int { return d.Add + d.Update + d.Remove }
 
-// header names the Intendant, unless its name only repeats the kind (the
-// chart's "intendant", Kind) or is too long for the header, whose count stays.
+// header names the Intendant: by its nickname (nickname, d.Nickname
+// escaped or not as the text needs it), else by its name unless that only
+// repeats the kind (the chart's "intendant", Kind); either is left out when
+// too long for the header, whose count stays.
 func (d Digest) header() string {
 	count := plural(d.Total(), "proposal") + " to review"
-	h := "Intendant " + d.Intendant + ": " + count
-	if d.Intendant == Kind || len(h) > headerLimit {
+	who := v1alpha1.DisplayName(d.Nickname).Byline("Intendant")
+	if who == "Intendant" && d.Intendant != Kind {
+		who += " " + d.Intendant
+	}
+	h := who + ": " + count
+	if utf8.RuneCountInString(h) > headerLimit {
 		h = "Intendant: " + count
 	}
 	return h
@@ -162,5 +172,5 @@ func (d Digest) Message() report.Message {
 		map[string]any{kType: "section", kText: mrkdwn("```\n" + d.keys() + "\n```")},
 		map[string]any{kType: "context", "elements": []any{mrkdwn(d.context())}},
 	}
-	return report.Message{Blocks: blocks, Text: d.header() + "\n" + d.counts() + "\n" + d.keys() + "\n" + d.context() + "\n"}
+	return report.Message{Blocks: blocks, Text: report.Escape(d.header()) + "\n" + d.counts() + "\n" + d.keys() + "\n" + d.context() + "\n"}
 }

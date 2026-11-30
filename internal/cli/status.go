@@ -70,12 +70,15 @@ type Platform struct {
 // Role is a role with its level, its Ready condition (nil when it has
 // none), its other conditions not in their good state, and its blind spots.
 type Role struct {
-	Kind       string      `json:"kind"`
-	Name       string      `json:"name"`
-	Level      string      `json:"level"`
-	Ready      *Condition  `json:"ready"`
-	Conditions []Condition `json:"conditions"`
-	BlindSpots []BlindSpot `json:"blindSpots"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	// DisplayName is the role's nickname (spec.displayName), shown
+	// "nickname · role"; absent without one.
+	DisplayName string      `json:"displayName,omitempty"`
+	Level       string      `json:"level"`
+	Ready       *Condition  `json:"ready"`
+	Conditions  []Condition `json:"conditions"`
+	BlindSpots  []BlindSpot `json:"blindSpots"`
 }
 
 // BlindSpot is an entity a role cannot read, and why.
@@ -201,14 +204,14 @@ func readStatus(ctx context.Context, r lister, ns string) (*Status, error) {
 		s.notReady("TakeCarePlatform", p.Name, p.Status.Conditions)
 	}
 	for _, d := range sortedByName(docs.Items) {
-		s.addRole("TakeCareDoc", d.Name, d.Status.Level, d.Status.Conditions, d.Status.BlindSpots)
+		s.addRole("TakeCareDoc", d.Name, d.Spec.DisplayName, d.Status.Level, d.Status.Conditions, d.Status.BlindSpots)
 	}
 	for _, i := range sortedByName(intendants.Items) {
-		s.addRole("TakeCareIntendant", i.Name, i.Status.Level, i.Status.Conditions, i.Status.BlindSpots)
+		s.addRole("TakeCareIntendant", i.Name, i.Spec.DisplayName, i.Status.Level, i.Status.Conditions, i.Status.BlindSpots)
 	}
 	// The Ranger's status has no level of its own: its spec's is the one it runs at.
 	for _, g := range sortedByName(rangers.Items) {
-		s.addRole("TakeCareRanger", g.Name, g.Spec.Level, g.Status.Conditions, nil)
+		s.addRole("TakeCareRanger", g.Name, g.Spec.DisplayName, g.Spec.Level, g.Status.Conditions, nil)
 	}
 	for _, k := range sortedByName(connectors.Items) {
 		s.addConnector(k)
@@ -222,8 +225,8 @@ func readStatus(ctx context.Context, r lister, ns string) (*Status, error) {
 	return s, nil
 }
 
-func (s *Status) addRole(kind, name string, level v1alpha1.Level, conds []metav1.Condition, spots []v1alpha1.BlindSpot) {
-	r := Role{Kind: kind, Name: name, Level: string(level), Ready: ready(conds), Conditions: conditions(conds, true), BlindSpots: []BlindSpot{}}
+func (s *Status) addRole(kind, name string, nickname v1alpha1.DisplayName, level v1alpha1.Level, conds []metav1.Condition, spots []v1alpha1.BlindSpot) {
+	r := Role{Kind: kind, Name: name, DisplayName: strings.TrimSpace(string(nickname)), Level: string(level), Ready: ready(conds), Conditions: conditions(conds, true), BlindSpots: []BlindSpot{}}
 	for _, b := range spots {
 		r.BlindSpots = append(r.BlindSpots, BlindSpot{Entity: string(b.Entity), Reason: string(b.Reason), Message: b.Message})
 	}
@@ -338,7 +341,7 @@ func (s *Status) write(w io.Writer, now time.Time) error {
 		b.WriteString("  none found\n")
 	}
 	for _, r := range s.Roles {
-		fmt.Fprintf(&b, "  %s %s, level %s: %s\n", r.Kind, r.Name, orDash(r.Level), readyText(r.Ready))
+		fmt.Fprintf(&b, "  %s %s, level %s: %s\n", v1alpha1.DisplayName(r.DisplayName).Byline(r.Kind), r.Name, orDash(r.Level), readyText(r.Ready))
 		for _, c := range r.Conditions {
 			fmt.Fprintf(&b, "    %s\n", c.text())
 		}

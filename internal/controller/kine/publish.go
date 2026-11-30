@@ -170,6 +170,7 @@ func (w *Runner) post(ctx context.Context, rv *v1alpha1.TakeCareReview) v1alpha1
 		}
 	}
 	pub := kineagent.NewPublication(rv, lvl, inv, usageReason(rv))
+	pub.Nickname = string(k.Spec.DisplayName)
 	if pub.Empty() {
 		return v1alpha1.Publication{OK: true, Reason: reasonNothing}
 	}
