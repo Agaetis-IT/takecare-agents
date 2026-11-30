@@ -829,6 +829,21 @@ status:
     outputTokens: 1310
     estimatedCost: "0.0093 USD"
   traceID: 4bf92f3577b34da6a3ce929d0e0e4736`},
+ {kind:"TakeCareVerdict", card:"journal", sub:"Le verdict d'une personne sur une enquête du Doc, une revue du Kiné ou une maintenance du Mécano : juste, en partie ou faux, avec une note ; créé avec sa propre identité Kubernetes, jamais modifié.", spec:"../adr/0023-human-actions.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareVerdict
+metadata:
+  name: verdict-inv-1
+  namespace: takecare-system
+spec:
+  targetRef: { kind: TakeCareInvestigation, name: doc-3fa29c1b07-a1b2c3 }
+  value: Partly  # Right | Partly | Wrong
+  note: "The cause is right, the fix was in the proxy's timeout."
+  actor: alice@example.com  # your Kubernetes username, checked at admission
+status:
+  conditions:
+    - type: Recorded
+      status: "True"
+  traceID: 4bf92f3577b34da6a3ce929d0e0e4736`},
  {kind:"TakeCareConnector", card:"sac", sub:"Un accès du Sac : un serveur MCP derrière la passerelle, avec ses outils classés read, propose ou act.", spec:"05-connectors.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareConnector
 metadata:

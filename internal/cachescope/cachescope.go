@@ -47,6 +47,7 @@ func Options(operatorNS, engineNS string, gatewayKinds []schema.GroupVersionKind
 		&takecarev1alpha1.TakeCareReview{}:        {Namespaces: operator},
 		&takecarev1alpha1.TakeCareMecano{}:        {Namespaces: operator},
 		&takecarev1alpha1.TakeCareMaintenance{}:   {Namespaces: operator},
+		&takecarev1alpha1.TakeCareVerdict{}:       {Namespaces: operator},
 	}
 	// Third-party kinds, each once: two controllers may name the same.
 	seen := map[schema.GroupVersionKind]bool{}

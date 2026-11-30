@@ -50,7 +50,9 @@ func (r *Reconciler) triggers(ctx context.Context, m *v1alpha1.TakeCareMecano, s
 	}
 	out := triggered{next: next}
 	due := m.Status.NextMaintenanceTime
-	if next == nil || due == nil || st.now.Before(due.Time) {
+	if next == nil || due == nil || st.now.Before(due.Time) || st.pause.Honored() {
+		// Not due, or skipped while paused: the next one is planned as
+		// usual, nothing is carried (ADR 0023).
 		return out, nil
 	}
 	stored := meta.FindStatusCondition(m.Status.Conditions, v1alpha1.ConditionReady)

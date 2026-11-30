@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
@@ -109,6 +110,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	switch inv.Status.Phase {
 	case "":
+		why, err := r.paused(ctx, &inv)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if why != "" {
+			// A new incident while the Doc is paused stays visible, never
+			// run, published or reviewed (ADR 0023).
+			return ctrl.Result{}, r.setPhase(ctx, &inv, v1alpha1.PhaseDropped, why)
+		}
 		return ctrl.Result{}, r.setPhase(ctx, &inv, v1alpha1.PhaseQueued, "")
 	case v1alpha1.PhaseQueued:
 		if r.holds(req.NamespacedName) {
@@ -127,6 +137,22 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		r.Queue.Remove(req.NamespacedName)
 		return ctrl.Result{}, nil
 	}
+}
+
+// paused says why a new record of a paused Doc is dropped, empty when its
+// Doc is not paused or does not exist (the worker fails the record then).
+func (r *Reconciler) paused(ctx context.Context, inv *v1alpha1.TakeCareInvestigation) (string, error) {
+	var d v1alpha1.TakeCareDoc
+	if err := r.Get(ctx, client.ObjectKey{Namespace: inv.Namespace, Name: inv.Spec.RoleRef.Name}, &d); err != nil {
+		if apierrors.IsNotFound(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("read Doc %s: %w", inv.Spec.RoleRef.Name, err)
+	}
+	if ps := pause.Read(d.Annotations, d.Status.Pause, r.now()); ps.Honored() {
+		return ps.Waiting("Doc", d.Name), nil
+	}
+	return "", nil
 }
 
 func (r *Reconciler) holds(key types.NamespacedName) bool {

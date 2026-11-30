@@ -96,7 +96,7 @@ Four invariants that hold for all roles and must be enforced in the generic code
 
 1. **A human merges, launches or approves.** `propose` tools open a pull request or a ticket; nothing an agent does at `Practitioner` changes the cluster. `act` tools exist only at `Expert`, listed explicitly (`actTools`), and show in the generated RBAC and gateway policy (spec 00 principle 1).
 2. **A role never pages anyone at `Apprentice`** (spec 02 §4): the `Practitioner` destination is unreachable from `Apprentice`, for every role.
-3. **The Psy can pause any role** (sets `suspend`) **and hold any record's publication**; only the Psy and a human can. A held record keeps its result in status, is never published, and says why.
+3. **The Psy can pause any role** (sets `suspend`) **and hold any record's publication**; only the Psy and a human can. A held record keeps its result in status, is never published, and says why. A human pauses a role either lastingly, with `suspend` through the resource's pull request, or for at most 24 hours with the annotation `takecare.agaetis.fr/paused-until` (ADR 0023), which changes nothing in the spec and ends by itself; the Ranger, a guardrail, is never paused by a person.
 4. **Proposals need no `propose` tool below Practitioner.** What an Apprentice proposes (an entry for the Map, an addition to its own configuration) is returned in its record's status, like a diagnosis; a human, with the tooling, turns it into a pull request. The guard of spec 04 holds unchanged.
 
 Holding a publication is a deterministic decision taken on the judge's score against validated thresholds, in the generic publishing path (spec 02 §4), never by the judged agent.

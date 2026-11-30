@@ -27,6 +27,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	kineagent "github.com/agaetis-it/takecare-agents/internal/kine"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/report"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -208,6 +209,13 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 	}
 	if !ok {
 		return types.NamespacedName{}, false
+	}
+	if ps := pause.Read(k.Annotations, k.Status.Pause, w.now()); ps.Honored() {
+		// It waits Queued for the pause's end (ADR 0023).
+		if _, err := w.patch(ctx, &rv, waitingFor(ps.Waiting("Kiné", owner.Name))); err != nil {
+			log.FromContext(ctx).Error(err, "say why the review waits", "review", key.Name)
+		}
+		return owner, true
 	}
 	w.mu.Lock()
 	busy, held := w.running[owner]

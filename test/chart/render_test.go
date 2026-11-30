@@ -674,7 +674,7 @@ func TestOperatorRecordRetention(t *testing.T) {
 	}{
 		"defaults": {want: []string{
 			"--investigation-retention=2160h", "--investigation-max-kept=2000", "--review-retention=8760h",
-			"--maintenance-retention=8760h",
+			"--maintenance-retention=8760h", "--verdict-retention=8760h",
 		}},
 		"overridden": {
 			sets: []string{
@@ -682,10 +682,11 @@ func TestOperatorRecordRetention(t *testing.T) {
 				flagSet, "investigations.maxKept=500",
 				flagSet, "reviews.retention=4380h",
 				flagSet, "maintenances.retention=2190h",
+				flagSet, "verdicts.retention=720h",
 			},
 			want: []string{
 				"--investigation-retention=720h", "--investigation-max-kept=500", "--review-retention=4380h",
-				"--maintenance-retention=2190h",
+				"--maintenance-retention=2190h", "--verdict-retention=720h",
 			},
 		},
 	} {
@@ -1072,6 +1073,7 @@ func TestCRDChart(t *testing.T) {
 		"takecareconnectors", "takecaredemos", "takecaredocs", "takecareintendants",
 		"takecareinvestigations", "takecarekines", "takecaremaintenances", "takecaremecanos",
 		"takecareplatforms", "takecarerangers", "takecarereviews", "takecaresurveys",
+		"takecareverdicts",
 	}
 	for i, n := range wantCRDs {
 		wantCRDs[i] = n + ".takecare.agaetis.fr"

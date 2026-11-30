@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
@@ -40,6 +41,7 @@ func TestTriggers(t *testing.T) {
 		readyNow bool
 		reason   string
 		busy     bool
+		paused   bool
 		now      time.Time
 		// created: the scheduled maintenance exists after; next and
 		// pending: the status written.
@@ -54,6 +56,9 @@ func TestTriggers(t *testing.T) {
 		{name: "not ready in its stored status", mecano: notReady, readyNow: true, now: now, next: &due, pending: v1alpha1.MaintenanceTriggerSchedule},
 		{name: suspended, mecano: func(m *v1alpha1.TakeCareMecano) { m.Spec.Suspend = true }, reason: ReasonSuspended, now: now},
 		{name: "scope overlap", reason: v1alpha1.ReasonScopeOverlap, now: now},
+		// A person's pause skips the due schedule: the next one is planned,
+		// nothing is carried (ADR 0023).
+		{name: "paused", readyNow: true, paused: true, now: now, next: &next},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := unitMecano(v1alpha1.LevelApprentice, tc.mecano)
@@ -65,6 +70,9 @@ func TestTriggers(t *testing.T) {
 			c := fakeAPI(t, objs...)
 			r := &Reconciler{Client: c}
 			st := &status{now: tc.now, level: v1alpha1.LevelApprentice}
+			if tc.paused {
+				st.pause = pause.State{Reason: v1alpha1.ReasonPaused, Until: tc.now.Add(time.Hour), Since: tc.now}
+			}
 			if tc.readyNow {
 				st.set(v1alpha1.ConditionReady, true, ReasonReady, "")
 			} else {
