@@ -4,7 +4,12 @@
 
 # Base images are pinned in hack/versions.env and passed by the Makefile
 # (make docker-build, make docker-buildx); there is no default on purpose.
-# COMPONENT names the command: one Dockerfile, one image per component.
+# COMPONENT names the command under cmd/: one Dockerfile, one image per
+# component. make docker-build builds operator, mcp-report-slack, demo-app,
+# mcp-corpus, mcp-map, mcp-front, mcp-history, mcp-code and mcp-releases;
+# make docker-build-e2e builds the end-to-end tests' fake-llm and
+# fake-slack. cmd/takecare, the command line, ships as a binary, not as
+# an image.
 ARG GO_BUILD_IMAGE
 ARG RUNTIME_IMAGE
 ARG GO_LICENSES_VERSION
