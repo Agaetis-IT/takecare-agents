@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/report"
@@ -38,6 +39,8 @@ func Destination(d *v1alpha1.TakeCareDoc, inv *v1alpha1.TakeCareInvestigation) (
 
 // Publication is the message of one completed investigation.
 type Publication struct {
+	// Nickname is the Doc's spec.displayName, empty without one.
+	Nickname       string
 	Alert, Service string
 	Apprentice     bool
 	Diagnosis      string
@@ -97,8 +100,21 @@ func Sent(inv *v1alpha1.TakeCareInvestigation) map[string]bool {
 	return sent
 }
 
+// headerLimit is Block Kit's limit on a header's plain_text, in
+// characters (docs.slack.dev, header block): beyond it Slack refuses the
+// whole message (invalid_blocks).
+const headerLimit = 150
+
+// header names the alert, after the Doc's byline, cut to headerLimit
+// characters. It is raw: Text escapes it, the plain_text header does not
+// need it.
 func (p Publication) header() string {
-	return fmt.Sprintf("Doc · %s on %s", p.Alert, p.Service)
+	h := fmt.Sprintf("%s · %s on %s", v1alpha1.DisplayName(p.Nickname).Byline("Doc"), p.Alert, p.Service)
+	if utf8.RuneCountInString(h) > headerLimit {
+		r := []rune(h)
+		h = string(r[:headerLimit-1]) + "…"
+	}
+	return h
 }
 
 // context is the line under the diagnosis: time, confidence, usage,
@@ -175,7 +191,11 @@ func (p Publication) Blocks() []any {
 // and Slack's notification fallback.
 func (p Publication) Text() string {
 	var b strings.Builder
-	b.WriteString(p.header() + "\n")
+	// Slack reads the notification text as mrkdwn: the header line, its
+	// nickname and the alert's labels, is escaped there (cut first, so
+	// that the cut never lands inside an entity), not in the plain_text
+	// header.
+	b.WriteString(report.Escape(p.header()) + "\n")
 	if p.Apprentice {
 		b.WriteString(ApprenticeBanner + "\n")
 	}

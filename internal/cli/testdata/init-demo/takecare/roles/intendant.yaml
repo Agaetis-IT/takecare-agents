@@ -8,6 +8,9 @@ metadata:
   namespace: takecare-system
 spec:
   level: Apprentice
+  # displayName: a nickname, shown "nickname · Intendant" in its posts and in
+  # takecare status (optional, at most 32 characters). Never a real
+  # colleague's first name.
   scope:
     namespaces: ["demo-apps", "ack-system"]
   connectors:

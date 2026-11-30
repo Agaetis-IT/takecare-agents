@@ -3,7 +3,11 @@
 
 package v1alpha1
 
-import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+import (
+	"strings"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
 
 // Keys of the labels and annotations the operator reads and writes.
 const (
@@ -106,6 +110,16 @@ type RoleCommonSpec struct {
 	// +optional
 	Suspend bool `json:"suspend,omitempty"`
 
+	// A nickname for the role, shown as "nickname · role" in its posts,
+	// its reports and the takecare status; its name, labels, trace
+	// attributes and identity stay the resource's. Never a real
+	// colleague's first name (not enforced). Printable: no control or
+	// format character (an emoji built with a zero-width joiner is
+	// refused), no letter that shows nothing. Escaped where a message
+	// would read markup.
+	// +optional
+	DisplayName DisplayName `json:"displayName,omitempty"`
+
 	// Tools classed content (their result carries payload: logs, object
 	// contents, ConfigMap data) the role may use, at every level; a
 	// content tool not listed here never enters the role's allow-list
@@ -115,6 +129,28 @@ type RoleCommonSpec struct {
 	// +listType=set
 	// +optional
 	ContentTools []string `json:"contentTools,omitempty"`
+}
+
+// DisplayName is a role's nickname: printable, on one line, at most 32
+// characters. No control, format or separator character, so that it
+// cannot break a line of a post or hide text: an emoji built with a
+// zero-width joiner (a format character) is refused, a single-codepoint
+// emoji is accepted. The Hangul fillers and the blank Braille pattern,
+// letters that show nothing, are refused too.
+// +kubebuilder:validation:MinLength=1
+// +kubebuilder:validation:MaxLength=32
+// +kubebuilder:validation:XValidation:rule="!self.matches(r'[\\p{C}\\p{Zl}\\p{Zp}\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}\\x{2800}]')",message="displayName must be printable, on one line"
+type DisplayName string
+
+// Byline is how a role signs what it shows (concept C21): "nickname ·
+// role" with a nickname, else the role alone; a nickname of spaces only
+// counts as none. Where the text is read as Slack mrkdwn, the caller
+// escapes the nickname first.
+func (n DisplayName) Byline(role string) string {
+	if t := strings.TrimSpace(string(n)); t != "" {
+		return t + " · " + role
+	}
+	return role
 }
 
 // Scope selects what a role works on: namespaces, Map entries, or both.
@@ -157,6 +193,14 @@ type GuardrailCommonSpec struct {
 	// Pause without deletion: the guardrail renders nothing.
 	// +optional
 	Suspend bool `json:"suspend,omitempty"`
+
+	// A nickname for the guardrail, shown as "nickname · Ranger" in its
+	// alerts and the takecare status; its name, labels and identity stay
+	// the resource's. Never a real colleague's first name (not enforced).
+	// Printable: no control or format character (an emoji built with a
+	// zero-width joiner is refused), no letter that shows nothing.
+	// +optional
+	DisplayName DisplayName `json:"displayName,omitempty"`
 }
 
 // ModelRef names an entry of the platform's spec.models. Whether the entry

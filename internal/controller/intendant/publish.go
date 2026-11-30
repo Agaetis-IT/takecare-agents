@@ -174,6 +174,7 @@ func (w *Runner) post(ctx context.Context, s *v1alpha1.TakeCareSurvey) (v1alpha1
 		return result, nil
 	}
 	d := NewDigest(s, all)
+	d.Nickname = string(in.Spec.DisplayName)
 	m := d.Message()
 	// The survey's identity, the same on every attempt and after a
 	// restart: the report server posts it once.

@@ -29,6 +29,8 @@ const headerLimit = 150
 // Publication is the message of one completed maintenance (spec 12 §11):
 // what the maintenance recorded, at the level it is published at.
 type Publication struct {
+	// Nickname is the Mécano's spec.displayName, empty without one.
+	Nickname string
 	// Mecano is the Mécano's name, Namespace and Maintenance the record's.
 	Mecano, Namespace, Maintenance string
 	Scheduled, Apprentice          bool
@@ -93,11 +95,12 @@ func NewPublication(mt *v1alpha1.TakeCareMaintenance, level v1alpha1.Level, adde
 	return p
 }
 
-// header names the trigger, and the Mécano unless its name only repeats
-// the kind (the chart's "mecano").
+// header names the trigger, and the Mécano: by its nickname (nickname,
+// p.Nickname escaped or not as the text needs it), else by its name
+// unless that only repeats the kind (the chart's "mecano").
 func (p Publication) header() string {
-	who := "Mécano"
-	if p.Mecano != Kind {
+	who := v1alpha1.DisplayName(p.Nickname).Byline("Mécano")
+	if who == "Mécano" && p.Mecano != Kind {
 		who += " " + p.Mecano
 	}
 	h := who + " · maintenance on demand"
@@ -252,7 +255,10 @@ func (p Publication) blocks() []any {
 
 func (p Publication) text() string {
 	var b strings.Builder
-	b.WriteString(p.header() + "\n")
+	// Slack reads the notification text as mrkdwn: the header line is
+	// escaped there (cut first, so that the cut never lands inside an
+	// entity), not in the plain_text header.
+	b.WriteString(report.Escape(p.header()) + "\n")
 	if p.Apprentice {
 		b.WriteString(ApprenticeBanner + "\n")
 	}

@@ -225,6 +225,7 @@ func (w *Worker) publish(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 		reason = c.Message
 	}
 	pub := doc.NewPublication(inv, w.clock().Now(), reason, sent)
+	pub.Nickname = string(d.Spec.DisplayName)
 	result := v1alpha1.Publication{Connector: d.Spec.Connectors.Report, Destination: destination}
 	pctx, cancel := context.WithTimeout(ctx, w.publishTimeout())
 	err := w.post(pctx, d, destination, pub, publicationKey(inv))
