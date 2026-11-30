@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# curl for hack/bench-mecano-test.sh: the operator's /metrics, with the
+# propose results counted by the kubectl stub (STUB_DIR/opened).
+# STUB_METRICS=down makes the page unreadable.
+set -euo pipefail
+echo "curl $*" >>"${STUB_DIR}/calls"
+[[ "${STUB_METRICS:-up}" == up ]] || exit 7
+echo '# TYPE takecare_maintenances_total counter'
+o="$(cat "${STUB_DIR}/opened" 2>/dev/null || echo 0)"
+if ((o > 0)); then echo "takecare_proposals_total{mecano=\"mecano\",result=\"opened\"} ${o}"; fi
+echo 'takecare_proposals_total{mecano="other",result="opened"} 7'

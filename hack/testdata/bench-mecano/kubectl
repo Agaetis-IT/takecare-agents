@@ -7,7 +7,13 @@
 # files in STUB_DIR. STUB_READY (True), STUB_PHASE (Completed), STUB_PR (0:
 # a maintenance opens no pull request) and STUB_OLD_POD (0: the number of
 # pod listings that still show the agent's old pod terminating) set the
-# cluster's behaviour.
+# cluster's behaviour. STUB_PROPOSE says what a maintenance that is not
+# silent proposes: none (the default), valid (a draft pull request on
+# takecare-demo/platform, on its branch, changing the HPA's file), nodraft
+# (the same, not a draft), other-file (a draft that changes another file)
+# or foreign (no pull request on the forge, one the operator dropped from
+# the answer as outside its repositories). The operator's metrics count
+# each pull request opened (STUB_DIR/opened, read by the curl stub).
 set -euo pipefail
 echo "kubectl $*" >>"${STUB_DIR}/calls"
 args="$*"
@@ -34,15 +40,43 @@ case "$args" in
       echo '{"items": [{"metadata": {"name": "takecare-mecano-mecano-new-y"}}, {"metadata": {"name": "takecare-doc-z"}}]}'
     fi ;;
   *"logs deploy/takecare-fake-forge"*) cat "${STUB_DIR}/forge.log" 2>/dev/null || true ;;
+  *"create token takecare-bench-metrics"*) echo stub-sa-credential ;;
+  *"port-forward deploy/takecare-operator"*) ;;
+  *"delete clusterrolebinding"* | *"delete clusterrole"* | *"delete serviceaccount"*) ;;
   "apply -f -")
-    name="$(sed -n 's/^metadata: {name: \([^,]*\),.*/\1/p')"
+    body="$(cat)"
+    if ! grep -q '^kind: TakeCareMaintenance$' <<<"$body"; then
+      grep -q 'kind: ClusterRole$' <<<"$body" && echo "metrics reader" >>"${STUB_DIR}/rbac"
+      exit 0
+    fi
+    name="$(sed -n 's/^metadata: {name: \([^,]*\),.*/\1/p' <<<"$body")"
     echo "$name" >>"${STUB_DIR}/maintenances"
-    grep -q '^  silent: true$' <<<"$(cat "${STUB_DIR}/last-apply" 2>/dev/null || true)" || true
-    if [[ "${STUB_PR:-0}" == 1 ]]; then echo '{"msg":"pull request opened","forge":"github"}' >>"${STUB_DIR}/forge.log"; fi ;;
+    printf '%s\n' "$body" >"${STUB_DIR}/last-apply"
+    if [[ "${STUB_PR:-0}" == 1 ]]; then echo '{"msg":"pull request opened","forge":"github"}' >>"${STUB_DIR}/forge.log"; fi
+    if ! grep -q '^  silent: true$' <<<"$body"; then
+      branch="takecare/mecano/${name}" draft=true path=apps/billing-api/hpa.yaml
+      case "${STUB_PROPOSE:-none}" in
+        nodraft) draft=false ;;
+        other-file) path=apps/orders-api/deployment.yaml ;;
+      esac
+      case "${STUB_PROPOSE:-none}" in
+        valid | nodraft | other-file)
+          echo "{\"msg\":\"branch created\",\"forge\":\"github\",\"repository\":\"takecare-demo/platform\",\"branch\":\"${branch}\",\"paths\":\"${path}\"}" >>"${STUB_DIR}/forge.log"
+          echo "{\"msg\":\"pull request opened\",\"forge\":\"github\",\"repository\":\"takecare-demo/platform\",\"url\":\"https://forge.example/takecare-demo/platform/pull/1\",\"branch\":\"${branch}\",\"draft\":${draft},\"files\":1}" >>"${STUB_DIR}/forge.log"
+          echo $(($(cat "${STUB_DIR}/opened" 2>/dev/null || echo 0) + 1)) >"${STUB_DIR}/opened" ;;
+      esac
+    fi ;;
   *"get takecaremaintenance "*" -o json"*)
     name="$(awk '{for (i = 1; i <= NF; i++) if ($i == "takecaremaintenance") print $(i + 1)}' <<<"$args")"
-    jq -n --arg n "$name" --arg p "${STUB_PHASE:-Completed}" '{metadata: {name: $n}, status: {phase: $p,
-      startedAt: "2026-11-29T10:00:00Z", completedAt: "2026-11-29T10:01:30Z", findings: [{id: "Drift/x"}], plan: {tested: "NotTested"},
+    jq -n --arg n "$name" --arg p "${STUB_PHASE:-Completed}" --arg pr "${STUB_PROPOSE:-none}" '
+      ("takecare/mecano/" + $n) as $b |
+      {metadata: {name: $n}, status: {phase: $p,
+      startedAt: "2026-11-29T10:00:00Z", completedAt: "2026-11-29T10:01:30Z", findings: [{id: "Drift/x"}],
+      inventory: {components: [{key: "cert-manager", supportEnds: "2026-01-01T00:00:00Z"}, {key: "billing-api"}]},
+      plan: ({tested: "NotTested"} + if $pr == "valid" or $pr == "nodraft" or $pr == "other-file" then
+        {pullRequests: [{repository: "takecare-demo/platform", url: "https://forge.example/takecare-demo/platform/pull/1", branch: $b}]} else {} end),
+      blindSpots: ([{ref: "nodes", reason: "the nodes are not read: addons.kubernetes.readNodes is off"}]
+        + if $pr == "foreign" then [{ref: "someone/else", reason: "a pull request outside the maintenance'"'"'s repositories or branch: it was dropped"}] else [] end),
       usage: {modelCalls: 3, inputTokens: 1000, outputTokens: 200, estimatedCost: "0.0100 USD"},
       conditions: [{type: "UsageAttributed", status: "True"}]}}' ;;
   *"get takecareplatform -o json"*) echo '{"items": [{"spec": {"models": [{"name": "default", "model": "stub-model"}]}}]}' ;;
