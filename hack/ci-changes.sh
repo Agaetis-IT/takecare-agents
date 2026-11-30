@@ -18,8 +18,8 @@
 #   go       bench reports (test/bench/*.json), docs/**, the root's *.md,
 #            site/**: what no Go test, image or cluster reads;
 #   release  the same but CHANGELOG.md, which the dry run reads;
-#   site     bench reports, docs/** and the root's *.md but CHANGELOG.md,
-#            which the site's build reads.
+#   site     bench reports, docs/** but docs/whats-new/**, and the
+#            root's *.md but CHANGELOG.md, which the site's build reads.
 #
 # Any other path runs the job. On a synchronize, the files of this push
 # are those that differ between the tree the previous head's run tested
@@ -62,7 +62,7 @@ profile="${1:-}"
 case "$profile" in
   go) ignorable='^(test/bench/[^/]+\.json|docs/.*|[^/]+\.md|site/.*)$' ;;
   release) ignorable='^(test/bench/[^/]+\.json|docs/.*|[^/]+\.md|site/.*)$'; kept='^CHANGELOG\.md$' ;;
-  site) ignorable='^(test/bench/[^/]+\.json|docs/.*|[^/]+\.md)$'; kept='^CHANGELOG\.md$' ;;
+  site) ignorable='^(test/bench/[^/]+\.json|docs/.*|[^/]+\.md)$'; kept='^(CHANGELOG\.md|docs/whats-new/.*)$' ;;
   *)
     echo "ci-changes: unknown profile '${profile}' (go, release or site)" >&2
     exit 2

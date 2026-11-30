@@ -158,6 +158,10 @@ check "CHANGELOG.md alone skips the Go jobs" false go synchronize "$site" "$chan
 check "CHANGELOG.md runs the release dry run" true release synchronize "$site" "$changelog"
 check "CHANGELOG.md builds the site" true site synchronize "$site" "$changelog"
 
+whatsnew="$(commit docs/whats-new/0.6.0.md)"
+check "a what's new alone skips the Go jobs" false go synchronize "$changelog" "$whatsnew"
+check "a what's new builds the site" true site synchronize "$changelog" "$whatsnew"
+
 for f in charts/takecare/Chart.yaml hack/versions.env Makefile Dockerfile .dockerignore go.mod go.sum \
   .github/workflows/ci.yaml NOTICE api/v1/x.go cmd/operator/main.go config/rbac/role.yaml demo/x.yaml docs.go; do
   prev="$(git rev-parse HEAD)"
