@@ -183,6 +183,8 @@ At most `maxConcurrent` investigations run at once; others wait in a queue held 
 
 A `Queued` record's `status.reason` is a **waiting reason**, never a failure: `DocNotRunnable: the Doc <name> is suspended`, `… is not Ready (<reason>: <message>)` or `… 's agent does not answer (EngineReady <reason>: <message>)`, quoting the Doc's own conditions (never the alert), or `WaitingForSlot: the Doc <name> runs <n> investigation(s), its maxConcurrent`. It is written only when it changes, bounded at 256 bytes, cleared when the run starts and replaced by the end's reason. A `Queued` record is looked at again every minute, so that one that left the queue without running is put back.
 
+**A person's pause** (ADR 0023): while the Doc carries the annotation `takecare.agaetis.fr/paused-until` and the operator honours it (an RFC 3339 time in UTC with the `Z` suffix, at most 24 hours after the operator first saw it), no investigation starts. A new incident is still recorded, as an investigation `Dropped` with the reason `Paused: the Doc <name> is paused until <time>`, never run, published or reviewed by the Kiné, so that it stays visible. A record `Queued` before the pause waits with that waiting reason and starts at the pause's end; a run already started ends and publishes as usual. The intake counts nothing for it: the record exists. `spec.suspend` stays the lasting stop, through the resource's pull request.
+
 **Every run reaches an end a reader can see.** The operator's controller ends a `Running` record that nobody follows: past the engine's deadline, the scrape wait and a grace of 40 s (the cancellation's 10 s bound and a margin), and not held by the leader's worker (its end could not be written, or the worker stopped), it ends `TimedOut` with the reason `Abandoned: the run's end was not recorded; the operator ended it at <time>`, a warning event and the phase metric. A run the worker still follows is never ended there.
 
 ### 3. Scope and read-only
@@ -242,6 +244,10 @@ status:
     - type: ConnectorsReady      # every bound connector exists and is Ready; something in the scope is covered
     - type: EngineReady          # kagent Agent accepted and ready, and its card answers through the gateway's A2A route
     - type: Degraded             # blind spots (BlindSpots), a recommended connector type missing, or a bound connector known but unavailable
+    - type: Paused               # a person's pause (ADR 0023): True while honoured; False NotPaused, PauseEnded, InvalidPause, PastPause or PauseTooLong
+  pause:                         # the pause annotation's value as first seen, unset without a readable one
+    until: "2026-12-01T18:00:00Z"
+    since: "2026-12-01T16:00:00Z"
   blindSpots:                    # the scope's namespaces and entities nothing given reads (ADR 0014 §2, spec 08 §7)
     - entity: environment/payments
       reason: NoAccess           # or ConnectorNotReady

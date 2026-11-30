@@ -106,7 +106,7 @@ The Kiné watches the investigations of its namespace (ADR 0022). An investigati
 
 The review's name is a hash of the Kiné's UID and the investigation's UID (`review-<10 hex>`), at most 63 characters. Investigations of the same incident key that are due together (an incident that fired again after the Doc's cooldown, before the first one resolved) give one review, named after the oldest, which lists them all (at most 10, oldest first). The operator indexes reviews by the investigations they name, so that "already named" is a cache lookup, and reads the reviews live before creating one, as spec 10 §3 does for surveys.
 
-A Kiné that is suspended or not `Ready` creates no review; the investigations that became due meanwhile are reviewed when it is `Ready` again, while they are kept (§5). A review that ended `Failed` because the Kiné or the gateway was not ready (§6) never ran: once the Kiné has been `Ready` since that review ended, it no longer counts as naming its investigations, and a new review lists them again, its name hashing the count of such reviews as well. The failed review stays as the record of what happened.
+A Kiné that is suspended, paused by a person (§3, the pause) or not `Ready` creates no review; the investigations that became due meanwhile are reviewed when it is `Ready` and not paused again, while they are kept (§5). A review that ended `Failed` because the Kiné or the gateway was not ready (§6) never ran: once the Kiné has been `Ready` since that review ended, it no longer counts as naming its investigations, and a new review lists them again, its name hashing the count of such reviews as well. The failed review stays as the record of what happened.
 
 ### Periodic review (`Schedule`)
 
@@ -115,6 +115,12 @@ At `status.nextReviewTime`, from `schedule`. Its period is the `lookback` up to 
 ### On demand (`OnDemand`)
 
 A `TakeCareReview` created by hand (or later by a `takecare` command), naming its Kiné and, optionally, investigations and a period. When the operator admits it, it gets a controller reference to its Kiné; a review whose Kiné does not exist ends `Failed` with the reason naming it, never left `Queued` (spec 10 §3 for surveys). An on-demand review may name any investigation of its namespace, `silent` ones included: that is how the bench runs (§12).
+
+### A person's pause and verdict (ADR 0023)
+
+While the Kiné carries the annotation `takecare.agaetis.fr/paused-until` and the operator honours it (an RFC 3339 time in UTC with the `Z` suffix, at most 24 hours after the operator first saw it; `status.pause` keeps that first sight), no review starts: a due periodic review is skipped, the next one planned as usual and nothing carried in `pendingTrigger`; an on-demand review waits `Queued` with the reason `Paused: the Kiné <name> is paused until <time>` and starts at the pause's end; a running review ends and publishes as usual. The condition `Paused` says it, `Ready` is unchanged, and the operator never writes the annotation.
+
+A person judges a review, and each of its actions by their ids (§2), with a `TakeCareVerdict` (`targetRef.kind: TakeCareReview`, `items` by action id); it counts once the review has ended (condition `Recorded`).
 
 ## 4. The `history` connector
 
