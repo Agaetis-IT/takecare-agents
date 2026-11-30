@@ -731,9 +731,11 @@ mecano_maintenance() {
 # mecano_agent_rolled DEPLOYMENT GENERATION with|without waits for the
 # Mécano's agent to be rendered with or without propose_change, for kagent
 # to have reconciled that rendering (the Agent's observedGeneration), and
-# for its Deployment to change from GENERATION and roll out. A maintenance
-# sent meanwhile would reach the old agent, or lose its task when the pod
-# rolls: kagent calls an Agent Ready while the old pod is still available.
+# for its Deployment to change from GENERATION and roll out, then for its
+# old pods to be gone. A maintenance sent meanwhile would reach the old
+# agent, or lose its task with it: kagent calls an Agent Ready while the
+# old pod is still available, and the rollout ends while the old pod is
+# still terminating and can still be routed to.
 mecano_agent_rolled() {
   local a="kubectl -n kagent get agents.kagent.dev takecare-mecano-mecano -o json" want=true
   [[ "$3" == without ]] && want=false
@@ -745,6 +747,14 @@ mecano_agent_rolled() {
     sleep 2
   done
   kubectl -n kagent rollout status "$1" --timeout=300s >/dev/null || log "the Mécano's agent did not roll out"
+  local prefix="${1#deployment/}-"
+  for _ in $(seq 90); do
+    kubectl -n kagent get pods -o json | jq -e --arg p "$prefix" '
+      [.items[] | select(.metadata.name | startswith($p))]
+      | length == 1 and (.[0].metadata.deletionTimestamp == null)' >/dev/null && return 0
+    sleep 2
+  done
+  log "the Mécano's agent kept an old pod"
 }
 
 # mecano_new NAME creates an on-demand maintenance of the demo Mécano and
