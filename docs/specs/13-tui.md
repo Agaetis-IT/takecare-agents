@@ -211,7 +211,7 @@ One repository, three directories, every path overridable:
 - A read-only client: a wrapper that exposes `get` and `list` only. No other verb is reachable from the package, and a test proves it (§10). The action commands use a second client of their own, bounded in §14; the training ground talks to its own cluster only, through its own kubeconfig (§13).
 - No watch, no port-forward, no exec, no proxy to a Service.
 
-Rights the user needs, documented here and in the command's how-to; the charts ship no new RBAC:
+Rights the user needs, documented here and in the command's how-to; the charts ship no new RBAC for reading:
 
 | Command | Rights |
 |---|---|
@@ -285,7 +285,7 @@ None sent anywhere. Logs go to standard error, off by default, `--verbose` to tu
 
 ## 12. Lots and order
 
-Four code lots and the distribution lot, in this order, then the training ground and the action commands (TR1, TR2 and H2 in 0.6.0; TR3 in 0.7.0), each one pull request up to about 1,000 lines of code, excluding tests and generated files (`AGENTS.md`). Estimates are code / tests.
+Four code lots and the distribution lot, in this order, then the training ground and the action commands (TR1, TR2 and H2 in 0.6.0; TR3 in 0.7.0), each one pull request up to about 1,500 lines of code, excluding tests and generated files (`AGENTS.md`). Estimates are code / tests.
 
 | Lot | Content | Estimate | Criteria |
 |---|---|---|---|
