@@ -5,6 +5,7 @@ package mecano
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -40,6 +41,33 @@ import (
 type ProposeCanary interface {
 	ProposeCanary(ctx context.Context, ep mcp.Endpoint) (mcp.CanaryVerdict, int)
 }
+
+// AgentGate says whether the engine runs the agent's current rendering:
+// the engine has reconciled its latest generation and calls it Ready
+// (kagent0103.Agents.AgentCurrent).
+type AgentGate interface {
+	AgentCurrent(ctx context.Context, namespace, name string) (engine.Readiness, error)
+}
+
+// The waits around a maintenance's send, each ended sooner by the
+// engine's deadline (runs.EngineDeadline), which stays inside the
+// maintenance's timeout and so inside the queuer's backstop.
+const (
+	// defaultAgentWait bounds the wait for the agent's current rendering
+	// before the send: kagent rolls the agent's Deployment on a new
+	// rendering, a level change for one.
+	defaultAgentWait = 2 * time.Minute
+	// defaultSendRetryWait is the wait before the one new send of a run
+	// the engine took no task for: the old pod of a rollout still
+	// terminating can be routed to after the rollout is reported done.
+	defaultSendRetryWait = 30 * time.Second
+)
+
+// Why a send did not happen, or got no task.
+var (
+	errAgentNotCurrent = errors.New("the engine does not run the agent's current rendering")
+	errNoTask          = errors.New("the engine took no task")
+)
 
 // Runner runs the queued maintenances, one per Mécano at a time, oldest
 // first (spec 12 §3, §9): a Mécano whose maintenance runs holds back only
@@ -91,6 +119,13 @@ type Runner struct {
 	// Metrics counts the maintenances ended and holds the fleet's state
 	// (spec 12 §15); nil counts nothing.
 	Metrics *MaintenanceMetrics
+	// Agents gates the send on the agent's current rendering; nil checks
+	// nothing. AgentWait bounds that wait (defaultAgentWait when zero),
+	// SendRetryWait the wait before a send that got no task is made once
+	// more (defaultSendRetryWait when zero).
+	Agents        AgentGate
+	AgentWait     time.Duration
+	SendRetryWait time.Duration
 
 	mu sync.Mutex
 	// running holds each Mécano's running maintenance; held the
@@ -419,7 +454,22 @@ func (w *Runner) execute(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 	if e := mt.Status.Engine; e != nil && e.TaskID != "" && e.Agent == run.Agent {
 		out, err = ex.Follow(ctx, run, e.TaskID, deadline)
 	} else {
+		if err := w.awaitAgent(ctx, run, deadline); err != nil {
+			return runs.Outcome{}, err
+		}
 		out, err = ex.Execute(ctx, run, deadline, record)
+		if err != nil && out.TaskID == "" && ctx.Err() == nil {
+			// No task: the send reached no agent, an old pod on its way out
+			// for one. Sent once more after a bounded wait.
+			log.FromContext(ctx).Info("the engine took no task for the maintenance: sent once more", "maintenance", mt.Name, "wait", w.sendRetryWait().String())
+			if !w.sleep(ctx, min(w.sendRetryWait(), deadline.Sub(w.now()))) {
+				return out, err
+			}
+			out, err = ex.Execute(ctx, run, deadline, record)
+			if err != nil && out.TaskID == "" && ctx.Err() == nil {
+				return out, fmt.Errorf("%w, twice: %w", errNoTask, err)
+			}
+		}
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
 		out, err = ex.Execute(ctx, run, deadline, record)
@@ -431,6 +481,66 @@ func (w *Runner) execute(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 		done()
 	}
 	return out, err
+}
+
+// awaitAgent waits until the engine runs the agent's current rendering,
+// at most AgentWait and never past the engine's deadline.
+func (w *Runner) awaitAgent(ctx context.Context, run engine.Run, deadline time.Time) error {
+	if w.Agents == nil {
+		return nil
+	}
+	wait := w.AgentWait
+	if wait <= 0 {
+		wait = defaultAgentWait
+	}
+	limit := w.now().Add(wait)
+	if deadline.Before(limit) {
+		limit = deadline
+	}
+	interval := w.Interval
+	if interval <= 0 {
+		interval = runs.DefaultInterval
+	}
+	for {
+		r, err := w.Agents.AgentCurrent(ctx, run.Namespace, run.Agent)
+		if err == nil && r.Ready {
+			return nil
+		}
+		left := limit.Sub(w.now())
+		if left <= 0 {
+			if err != nil {
+				return fmt.Errorf("%w: %w", errAgentNotCurrent, err)
+			}
+			return fmt.Errorf("%w: %s", errAgentNotCurrent, r.Reason)
+		}
+		if !w.sleep(ctx, min(interval, left)) {
+			return ctx.Err()
+		}
+	}
+}
+
+func (w *Runner) sendRetryWait() time.Duration {
+	if w.SendRetryWait > 0 {
+		return w.SendRetryWait
+	}
+	return defaultSendRetryWait
+}
+
+// sleep waits d on the runner's clock; false when ctx ended first.
+func (w *Runner) sleep(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	clock := w.Clock
+	if clock == nil {
+		clock = runs.WallClock
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-clock.After(d):
+		return true
+	}
 }
 
 // sayUsage writes UsageAttributed: measured, or why not.

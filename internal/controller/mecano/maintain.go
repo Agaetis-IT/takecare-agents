@@ -6,6 +6,7 @@ package mecano
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -40,6 +41,12 @@ const (
 	failConnectors  = "the Mécano's connectors could not be read from the API server"
 	failNotFinished = "the maintenance did not finish"
 	failQuestion    = "the maintenance asked a question, which no one answers during a maintenance; the question is not kept"
+	// The send's two ends without a task, each with a blind spot naming
+	// the agent (spotAgentNotCurrent, spotNoTask).
+	failAgentNotCurrent = "the maintenance was not sent: the engine did not run the Mécano's agent's current rendering in time"
+	failNoTask          = "the maintenance was not sent: the engine took no task, twice"
+	spotAgentNotCurrent = "the engine had not rolled out the agent's current rendering (after a level change, for one): the agent did not run"
+	spotNoTask          = "the engine took no task for the maintenance, twice (the agent may have been rolling out): the agent did not run"
 )
 
 // usageNotRun is why a maintenance that never ran has no usage.
@@ -142,6 +149,12 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 	}
 	out := v1alpha1.TakeCareMaintenanceStatus{Inventory: &inv}
 	switch {
+	case errors.Is(err, errAgentNotCurrent):
+		out = failed(failAgentNotCurrent)
+		spots = append(spots, v1alpha1.NotSeen{Ref: run.Agent, Reason: spotAgentNotCurrent})
+	case errors.Is(err, errNoTask):
+		out = failed(failNoTask)
+		spots = append(spots, v1alpha1.NotSeen{Ref: run.Agent, Reason: spotNoTask})
 	case err != nil || ran.Outcome != engine.OutcomeCompleted:
 		reason := failNotFinished
 		switch {
