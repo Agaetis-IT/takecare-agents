@@ -6,7 +6,18 @@
 // the application half of the diagnosis (DB_POOL_IDLE_TIMEOUT_SECONDS) shows
 // in a plain `kubectl describe pod`. See internal/demoapp.
 //
-//	MODE                          healthy | leaky              (healthy)
+// MODE=forge runs the demo's fake forge instead (spec 12 §16, see
+// internal/fakeforge), over HTTPS only:
+//
+//	FORGE_URL      the forge's base URL, https://<host>     (required)
+//	TLS_CERT_FILE  the server's certificate, PEM            (required)
+//	TLS_KEY_FILE   its key, PEM                             (required)
+//	TOKENS_DIR     one file per repository's token key      (required)
+//	PORT           listening port                           (8443)
+//
+// The application's settings:
+//
+//	MODE                          healthy | leaky | forge      (healthy)
 //	SERVICE                       service name in the metrics  (demo-api)
 //	RAMP_MINUTES                  duration of the ramp         (10)
 //	LEAK_MINUTES                  duration of the memory growth (RAMP_MINUTES)
@@ -50,6 +61,9 @@ func main() {
 }
 
 func run() error {
+	if os.Getenv("MODE") == modeForge {
+		return runForge()
+	}
 	cfg := demoapp.DefaultConfig()
 	var err error
 	str := func(name string, into *string) {

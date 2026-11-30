@@ -103,6 +103,7 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/ci-changes-test.sh
 	hack/bench-score-run-test.sh
 	hack/bench-scenarios-test.sh
+	hack/bench-mecano-test.sh
 	hack/changelog-assemble-test.sh
 	hack/fetch-tool-test.sh
 	@# setup-envtest installs its binaries read-only: writable, a worktree's bin/ can be removed.
@@ -232,6 +233,7 @@ ci-changes-test: ## Check which pull requests skip CI's heavy jobs (hack/ci-chan
 bench-score-run-test: ## Check the line the accuracy bench writes for each run (hack/bench-score-run.sh), stdin closed as when unattended.
 	hack/bench-score-run-test.sh
 	hack/bench-scenarios-test.sh
+	hack/bench-mecano-test.sh
 
 .PHONY: changelog-assemble-test
 changelog-assemble-test: ## Check hack/changelog-assemble.sh and hack/changelog-check.sh against their fixture.
@@ -408,7 +410,7 @@ fakellm-record: ## Replace the fake model's fixtures with a real model's convers
 
 ##@ Demo (spec 03; never changes your kube context)
 
-.PHONY: demo-up demo-scenario demo-incident demo-verdict demo-bench demo-bench-scenarios demo-bench-intendant demo-bench-kine demo-screens demo-screens-stop demo-reset demo-down
+.PHONY: demo-up demo-scenario demo-incident demo-verdict demo-maintenance demo-bench demo-bench-scenarios demo-bench-intendant demo-bench-kine demo-bench-mecano demo-screens demo-screens-stop demo-reset demo-down
 demo-up: ## Create the k3d demo and install everything (TAKECARE_MODEL_API_KEY; DEMO_IMAGES=build until the first release).
 	hack/demo.sh up
 demo-scenario: ## Play another scenario from a healthy scenery: SCENARIO=proxy-timeout|bad-config-rollout|missing-secret-key.
@@ -417,6 +419,8 @@ demo-incident: ## Start the incident of the demo's scenario and print the expect
 	hack/demo.sh incident
 demo-verdict: ## Wait for the Doc's diagnosis of the incident and its usage (read one scrape wait after the end), print them with the scenario's verdict lines, then the Kiné's review.
 	hack/demo.sh verdict
+demo-maintenance: ## Ask the demo Mécano for an on-demand maintenance, wait for its end, and print it with its score on removed-api-upgrade.
+	hack/demo.sh maintenance
 N ?= 5
 demo-bench: ## Accuracy bench: N silent investigations of the ongoing incident, scored against test/scenarios/<scenario>.yaml (the Doc's cooldown is 1 s meanwhile; BENCH_MIN=k fails under k; BENCH_BASELINE=report compares).
 	hack/bench.sh $(N)
@@ -426,6 +430,8 @@ demo-bench-intendant: ## Intendant bench: N surveys of the demo against the benc
 	hack/bench-intendant.sh $(N)
 demo-bench-kine: ## Kiné bench: N silent reviews at Practitioner of a fixed investigation, scored against test/bench/kine/expected.yaml (BENCH_MIN=k fails under k; BENCH_CHAIN=1 reviews live Doc runs, not counted; BENCH_MAX_COST=usd stops before the cap).
 	hack/bench-kine.sh $(N)
+demo-bench-mecano: ## Mécano bench: N silent maintenances at Practitioner, scored against test/scenarios/removed-api-upgrade.yaml; a pull request opened fails a run (BENCH_MIN=k fails under k; BENCH_MAX_COST=usd stops before the cap).
+	hack/bench-mecano.sh $(N)
 demo-screens: ## Port-forward Prometheus, Alertmanager and Jaeger, and print the URLs.
 	hack/demo.sh screens
 demo-screens-stop: ## Stop the port-forwards demo-screens started.

@@ -130,11 +130,12 @@ func TestCodeProposeAddon(t *testing.T) {
 			t.Errorf("egress through the proxy = %s", raw)
 		}
 	})
-	t.Run("off by default", func(t *testing.T) {
-		for _, profile := range profiles {
-			if got := proposeObjects(render(t, releaseName, append(profileArgs(profile), prodSets...)...)); len(got) != 0 {
-				t.Errorf("%s: addons.codePropose is off, yet %v render", profile, got)
-			}
+	t.Run("off by default, on in the demo", func(t *testing.T) {
+		if got := proposeObjects(render(t, releaseName, append(profileArgs("prod"), prodSets...)...)); len(got) != 0 {
+			t.Errorf("prod: addons.codePropose is off, yet %v render", got)
+		}
+		if got := proposeObjects(render(t, releaseName, profileArgs("demo")...)); len(got) == 0 {
+			t.Error("demo: addons.codePropose is on over the fake forge (spec 12 §16), yet nothing renders")
 		}
 	})
 }

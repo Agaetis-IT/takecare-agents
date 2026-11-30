@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/agaetis-it/takecare-agents/internal/engine"
@@ -53,6 +54,14 @@ const (
 	endingCompleted = "completed"
 	endingLost      = "lost"
 	endingNever     = "never"
+	endingCalls     = "completed-calls"
+	kMessageID      = "messageId"
+	kArgs           = "args"
+	kResponse       = "response"
+	kParts          = "parts"
+	kRole           = "role"
+	toolPropose     = "propose_change"
+	kRepository     = "repository"
 )
 
 func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +128,16 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch f.ending {
 		case endingCompleted:
 			reply(task("TASK_STATE_COMPLETED", []string{"Root cause: the proxy's idle timeout is shorter than the pool's."}, ""))
+		case endingCalls:
+			var p struct {
+				HistoryLength *int `json:"historyLength"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			t := task("TASK_STATE_COMPLETED", []string{"{}"}, "")
+			if p.HistoryLength == nil {
+				t["history"] = callHistory()
+			}
+			reply(t)
 		case "completed-empty":
 			reply(task("TASK_STATE_COMPLETED", nil, ""))
 		case "failed-after-answer":
@@ -391,5 +410,68 @@ func TestReadErrorStatus(t *testing.T) {
 		if got := readError(tc.err, tc.status).Label(); got != tc.want {
 			t.Errorf("%q at %d: %s, want %s", tc.err, tc.status, got, tc.want)
 		}
+	}
+}
+
+// callHistory is a task history as kagent-adk 0.10.6 writes it: the user's
+// message, then for each tool call a data part kagent_type function_call
+// and one function_response holding the MCP result (google-adk 1.38.0's
+// McpTool), interleaved with another tool's, and ADK's own {error}.
+func callHistory() []any {
+	data := func(kind string, v map[string]any) map[string]any {
+		return map[string]any{"data": v, "metadata": map[string]any{"kagent_type": kind, "adk_author": "takecare_mecano"}}
+	}
+	msg := func(id string, parts ...any) map[string]any {
+		return map[string]any{kMessageID: id, kRole: "ROLE_AGENT", kParts: parts}
+	}
+	text := func(s string, isErr bool) map[string]any {
+		return map[string]any{"content": []any{map[string]any{"type": partText, partText: s}}, "isError": isErr}
+	}
+	return []any{
+		map[string]any{kMessageID: "u-1", kRole: "ROLE_USER", kParts: []any{map[string]any{partText: "Maintenance."}}},
+		msg("m-1",
+			data("function_call", map[string]any{"id": "c1", keyName: toolPropose, kArgs: map[string]any{kRepository: "acme/shop", "branch": "takecare/mecano/m-1", "files": []any{}}}),
+			data("function_call", map[string]any{"id": "c2", keyName: toolPropose, kArgs: map[string]any{kRepository: "acme/sandbox"}}),
+			data("function_call", map[string]any{"id": "r1", keyName: "resources_list", kArgs: map[string]any{"kind": "Deployment"}})),
+		msg("m-2",
+			data("function_response", map[string]any{"id": "r1", keyName: "resources_list", kResponse: text("[]", false)}),
+			data("function_response", map[string]any{"id": "c2", keyName: toolPropose, kResponse: text("DefaultBranchUnprotected: the default branch main of acme/sandbox is not protected", true)}),
+			data("function_response", map[string]any{"id": "c1", keyName: toolPropose, kResponse: text(`{"repository":"acme/shop","url":"https://github.com/acme/shop/pull/1","branch":"takecare/mecano/m-1"}`, false)})),
+		msg("m-3",
+			data("function_call", map[string]any{keyName: toolPropose, kArgs: map[string]any{kRepository: strings.Repeat("x", 300)}}),
+			data("function_response", map[string]any{keyName: toolPropose, kResponse: map[string]any{"error": "MCP tool execution failed: timeout"}})),
+		msg("m-4", map[string]any{partText: "Done."}),
+	}
+}
+
+// A completed run returns the calls of the tools it names, read once from
+// the task's whole history, each paired with its response by id, the
+// others left out; a run naming none reads no history.
+func TestPollReturnsTheNamedCalls(t *testing.T) {
+	f := &fakeA2A{ending: endingCalls}
+	srv, g := startFake(t, f)
+	r := run(srv.URL)
+	r.ToolResults = []string{toolPropose}
+	res, err := pollUntilDone(t, g, r)
+	if err != nil || res.Outcome != engine.OutcomeCompleted || res.CallsUnread != "" {
+		t.Fatalf("result %+v, error %v", res, err)
+	}
+	want := []engine.ToolCall{
+		{Name: toolPropose, Arguments: map[string]string{kRepository: "acme/shop", "branch": "takecare/mecano/m-1"},
+			Text: `{"repository":"acme/shop","url":"https://github.com/acme/shop/pull/1","branch":"takecare/mecano/m-1"}`},
+		{Name: toolPropose, Arguments: map[string]string{kRepository: "acme/sandbox"},
+			Text: "DefaultBranchUnprotected: the default branch main of acme/sandbox is not protected", IsError: true},
+		{Name: toolPropose, Arguments: map[string]string{kRepository: strings.Repeat("x", engine.MaxArgBytes)},
+			Text: "MCP tool execution failed: timeout", IsError: true},
+	}
+	if diff := cmp.Diff(want, res.Calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+
+	f = &fakeA2A{ending: endingCalls}
+	srv, g = startFake(t, f)
+	res, err = pollUntilDone(t, g, run(srv.URL))
+	if err != nil || len(res.Calls) != 0 || f.reads.Load() != 2 {
+		t.Errorf("without ToolResults: %d calls, %d reads, error %v; want none and the follow's 2 reads", len(res.Calls), f.reads.Load(), err)
 	}
 }

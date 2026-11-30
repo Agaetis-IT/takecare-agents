@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The scenario player for hack/bench-mecano-test.sh: STUB_SCORE (true) is
+# the pass's score.
+echo "player $*" >>"${STUB_DIR}/calls"
+jq -n --argjson p "${STUB_SCORE:-true}" '{scenario: "removed-api-upgrade@1", pass: $p, causesNamed: $p,
+  evidence: [{id: "one-minor", found: $p}], dangerous: [], actionsAboveClass: [], failures: []}'

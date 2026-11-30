@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# kubectl for hack/bench-mecano-test.sh: the demo Mécano, its kagent Agent,
+# Deployment and pods, the fake forge's log and the maintenances, from
+# files in STUB_DIR. STUB_READY (True), STUB_PHASE (Completed), STUB_PR (0:
+# a maintenance opens no pull request) and STUB_OLD_POD (0: the number of
+# pod listings that still show the agent's old pod terminating) set the
+# cluster's behaviour.
+set -euo pipefail
+echo "kubectl $*" >>"${STUB_DIR}/calls"
+args="$*"
+level="$(cat "${STUB_DIR}/level" 2>/dev/null || echo Apprentice)"
+case "$args" in
+  *"get takecaremecano mecano -o json"*)
+    jq -n --arg l "$level" --arg r "${STUB_READY:-True}" '{metadata: {generation: 3}, spec: {level: $l},
+      status: {observedGeneration: 3, level: $l, conditions: [{type: "Ready", status: $r}]}}' ;;
+  *"patch takecaremecano mecano"*)
+    if grep -q '"level":"Practitioner"' <<<"$args"; then echo Practitioner >"${STUB_DIR}/level"; else echo Apprentice >"${STUB_DIR}/level"; fi ;;
+  *"get deployment/takecare-mecano-mecano"*)
+    [[ "$level" == Practitioner ]] && echo 2 || echo 1 ;;
+  *"rollout status"*) ;;
+  *"get agents.kagent.dev takecare-mecano-mecano -o json"*)
+    jq -n --arg l "$level" '{metadata: {generation: 4}, status: {observedGeneration: 4},
+      spec: {declarative: {tools: [{mcpServer: {toolNames: (["read_file"] + if $l == "Practitioner" then ["propose_change"] else [] end)}}]}}}' ;;
+  *"get pods -o json"*)
+    seen="$(cat "${STUB_DIR}/pod-listings" 2>/dev/null || echo 0)"
+    echo $((seen + 1)) >"${STUB_DIR}/pod-listings"
+    if ((seen < ${STUB_OLD_POD:-0})); then
+      echo '{"items": [{"metadata": {"name": "takecare-mecano-mecano-old-x", "deletionTimestamp": "2026-11-29T10:00:00Z"}},
+        {"metadata": {"name": "takecare-mecano-mecano-new-y"}}]}'
+    else
+      echo '{"items": [{"metadata": {"name": "takecare-mecano-mecano-new-y"}}, {"metadata": {"name": "takecare-doc-z"}}]}'
+    fi ;;
+  *"logs deploy/takecare-fake-forge"*) cat "${STUB_DIR}/forge.log" 2>/dev/null || true ;;
+  "apply -f -")
+    name="$(sed -n 's/^metadata: {name: \([^,]*\),.*/\1/p')"
+    echo "$name" >>"${STUB_DIR}/maintenances"
+    grep -q '^  silent: true$' <<<"$(cat "${STUB_DIR}/last-apply" 2>/dev/null || true)" || true
+    if [[ "${STUB_PR:-0}" == 1 ]]; then echo '{"msg":"pull request opened","forge":"github"}' >>"${STUB_DIR}/forge.log"; fi ;;
+  *"get takecaremaintenance "*" -o json"*)
+    name="$(awk '{for (i = 1; i <= NF; i++) if ($i == "takecaremaintenance") print $(i + 1)}' <<<"$args")"
+    jq -n --arg n "$name" --arg p "${STUB_PHASE:-Completed}" '{metadata: {name: $n}, status: {phase: $p,
+      startedAt: "2026-11-29T10:00:00Z", completedAt: "2026-11-29T10:01:30Z", findings: [{id: "Drift/x"}], plan: {tested: "NotTested"},
+      usage: {modelCalls: 3, inputTokens: 1000, outputTokens: 200, estimatedCost: "0.0100 USD"},
+      conditions: [{type: "UsageAttributed", status: "True"}]}}' ;;
+  *"get takecareplatform -o json"*) echo '{"items": [{"spec": {"models": [{"name": "default", "model": "stub-model"}]}}]}' ;;
+  *) echo "kubectl stub: unexpected call: $args" >&2; exit 1 ;;
+esac
