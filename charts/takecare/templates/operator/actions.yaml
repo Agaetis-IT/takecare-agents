@@ -39,11 +39,14 @@ metadata:
   name: takecare-actions
   labels:
     {{- include "takecare.labels" . | nindent 4 }}
+# No rules field: the control plane fills it from the ClusterRoles above,
+# and a field the chart rendered would be Helm's too, which its
+# server-side apply would then claim back from the aggregation controller
+# at every upgrade (a conflict on .rules).
 aggregationRule:
   clusterRoleSelectors:
     - matchLabels:
         takecare.agaetis.fr/aggregate-to-actions: "true"
-rules: []  # filled by the control plane from the ClusterRoles above
 ---
 # The verdict says who created it: the request's own user, never a
 # ServiceAccount (the operator, an agent, an MCP server or a shared bot).

@@ -20,6 +20,7 @@ const (
 	verbCreate         = "create"
 	verbPatchRule      = "patch"
 	profileProd        = "prod"
+	actionsRole        = "takecare-actions"
 )
 
 // roleKinds are the role kinds a person may pause (ADR 0023): never the
@@ -33,7 +34,7 @@ func TestPersonActionRoles(t *testing.T) {
 	want := map[string][]rbacv1.PolicyRule{
 		"takecare-verdict": {{APIGroups: []string{takecareGroup}, Resources: []string{"takecareverdicts"}, Verbs: []string{verbCreate, verbGet, verbList}}},
 		"takecare-pause":   {{APIGroups: []string{takecareGroup}, Resources: roleKinds, Verbs: []string{verbGet, verbList, verbPatchRule}}},
-		"takecare-actions": nil,
+		actionsRole:        nil,
 	}
 	for _, profile := range profiles {
 		t.Run(profile, func(t *testing.T) {
@@ -46,6 +47,13 @@ func TestPersonActionRoles(t *testing.T) {
 			for _, o := range ofKind(objs, kindClusterRole) {
 				if _, ok := want[o.GetName()]; !ok {
 					continue
+				}
+				// The aggregated role's rules are the control plane's: a
+				// rules field in the template would be the chart's too,
+				// and Helm's server-side apply then conflicts with the
+				// aggregation controller at every upgrade.
+				if _, ok := o.Object["rules"]; ok && o.GetName() == actionsRole {
+					t.Error("takecare-actions renders a rules field: Helm would fight the aggregation controller over it on upgrade")
 				}
 				var cr rbacv1.ClusterRole
 				if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, &cr); err != nil {
@@ -68,11 +76,11 @@ func TestPersonActionRoles(t *testing.T) {
 					}
 				}
 				aggregated := cr.Labels[aggregateToActions] == "true"
-				if aggregated == (name == "takecare-actions") {
+				if aggregated == (name == actionsRole) {
 					t.Errorf("%s: label %s=%q", name, aggregateToActions, cr.Labels[aggregateToActions])
 				}
 			}
-			if a := got["takecare-actions"]; a != nil {
+			if a := got[actionsRole]; a != nil {
 				if a.AggregationRule == nil || len(a.AggregationRule.ClusterRoleSelectors) != 1 ||
 					!cmp.Equal(a.AggregationRule.ClusterRoleSelectors[0].MatchLabels, map[string]string{aggregateToActions: "true"}) || len(a.Rules) != 0 {
 					t.Errorf("takecare-actions: aggregation %+v, rules %v", a.AggregationRule, a.Rules)
