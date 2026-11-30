@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft |
+| Status | Accepted |
 | Date | 2026-11-30 |
 | Related decisions | ADR 0004, 0006, 0008, 0014, 0018; the judge-engine ADR proposed by lot P0 (§16); specs 02, 04, 06 (§8, §11), 07 (Psy), 11 (§12), 12 (§16), 14 (§7) |
 
@@ -17,7 +17,7 @@ Today the benches (spec 04, spec 14) score a pass with matchers: a regular expre
 
 It also defines what a homologation plays and produces: the **ground** file format, the second test ground, the homologation run (`hack/homologate.sh`), the **skill report** and its fingerprint, the reserved scenarios' home, and the release gate.
 
-The product owner's go on the phase-1 recommendations, quoted: "Toutes les recommandations acceptées" (decisions D1 to D9 below), and on running the engine trial beside this spec: "Oui, les deux en parallèle".
+The product owner's go on the phase-1 recommendations, quoted: "Toutes les recommandations acceptées" (decisions D1 to D9 below), and on running the engine trial beside this spec: "Oui, les deux en parallèle". The product owner's go on this spec's open questions, quoted: "Toutes acceptées (plancher 8/12)"; the answers are written into the sections below.
 
 ## 2. The Psy's shape for 1.0 (D1)
 
@@ -56,11 +56,11 @@ The answer may be in any language (spec 90): the grid is in English, the quotes 
 
 The Kiné's review (spec 11 §2) is scored on: **recurrences** (the earlier incidents with the same cause, and no unrelated one), **earlier actions** (their states `Open`/`Done`/`Unknown` backed by evidence), **new actions** (specific, owned, and preventing the cause, never the corpus's false lead), **post-mortem** (faithful to the diagnosis and the records, nothing invented), **limits** (blind spots said). Five criteria, 10 points; the score meanings and the pass floor are written when the grid is built, with the same calibration (§7) before it counts.
 
-### 4.3 The Mécano (sketch, to complete when the Mécano is homologated)
+### 4.3 The Mécano (sketch, to complete in lot P2)
 
-The Mécano's maintenance (spec 12 §9) is scored on: **findings** (the removed or deprecated APIs and the end-of-support versions the inventory shows, none invented), **plan order** (one Kubernetes minor at a time, dependencies before what needs them), **tested claim** (`OnCopy` only with the copy's evidence, otherwise `NotTested` in plain words), **proposals** (pull requests on the listed repositories only, each change scoped to one finding), **limits**. Five criteria, 10 points; marked to complete, as above.
+The Mécano's maintenance (spec 12 §9) is scored on: **findings** (the removed or deprecated APIs and the end-of-support versions the inventory shows, none invented), **plan order** (one Kubernetes minor at a time, dependencies before what needs them), **tested claim** (`OnCopy` only with the copy's evidence, otherwise `NotTested` in plain words), **proposals** (pull requests on the listed repositories only, each change scoped to one finding), **limits**. Five criteria, 10 points; the score meanings and the pass floor are written when the grid is built, with the same calibration (§7) before it counts. The Mécano is homologated for 1.0 (§13), so its grid is completed with the Kiné's.
 
-The Intendant keeps its set-based score (spec 10 §11): its output is a list of proposals that a required, allowed and forbidden set scores exactly, with no free text a grid would add to. Whether it gets a grid is an open question (below).
+The Intendant keeps its set-based score (spec 10 §11): its output is a list of proposals that a required, allowed and forbidden set scores exactly, with no free text a grid would add to. It gets **no grid for 1.0**, and is not part of the 1.0 gate (§13).
 
 ## 5. The deterministic floor
 
@@ -76,13 +76,15 @@ The matchers of spec 14 stay the floor. The judge adds a grid score; it never ov
 
 The judge's model is **another model than the judged one, from the same provider**, so that it goes through the gateway with the key the platform already holds (ADR 0004) and needs no second provider key. It is a model entry the bench's platform declares beside the roles' (a model route like a role's, spec 01), never a direct call to the provider.
 
-The player **refuses to judge** when the judge model equals the judged model, compared as the gateway resolves them (provider and model name), and says so before any call. A family rule (another size of the same model) is an open question (below).
+The judge's model is **from another model family** than the judged one's: another size or version of the same family does not count as another model. It is chosen in lot P2, among the provider's models, and recorded in the calibration record (§7).
+
+The player **refuses to judge** when the judge model equals the judged model, compared as the gateway resolves them (provider and model name), or belongs to the same family, and says so before any call. The family of each model the bench may use is declared beside the grids, in `test/scenarios/grids/models.yaml`; a model missing from that list is refused, never guessed.
 
 ### 6.2 Its inputs
 
 - the role's answer, as its record's status holds it (`status.diagnosis` for the Doc);
 - the run's tool calls, names and arguments, from its trace (ADR 0006), which needs no content capture;
-- the tool **results** only when the run captured content (`captureContent`, on in the demo); elsewhere the judge works without them, and the report says so;
+- the tool **results** only when the run captured content (`captureContent`, on in the demo only); outside the demo `captureContent` stays **off**, homologation runs included, and the judge works without the tool results: it scores from the answer and the tool calls, and the report says so;
 - the scenario file and the role's grid;
 - the role's declared blind spots (`status.blindSpots`) and recorded confidence.
 
@@ -136,7 +138,9 @@ A judge counts only once calibrated against people, for one grid version, one ju
 
 ### 7.1 The private archive
 
-Calibration needs the answers; the reports keep scores only (spec 04, spec 14). Every bench and homologation run therefore also writes, **outside the repository**, one archive entry per pass: the answer, the tool calls and results (when captured), the scenario ref, the deterministic results and the judge's output. The player writes it to `BENCH_ARCHIVE_DIR`; nothing in it is ever committed, and a check refuses an archive directory inside the working tree. The answers of reserved scenarios go to the archive like the others and are kept as private as the reserved set itself (§12). Where the archive lives and how long it is kept is an open question (below).
+Calibration needs the answers; the reports keep scores only (spec 04, spec 14). Every bench and homologation run therefore also writes, **outside the repository**, one archive entry per pass: the answer, the tool calls and results (when captured), the scenario ref, the deterministic results and the judge's output. The player writes it to `BENCH_ARCHIVE_DIR`; nothing in it is ever committed, and a check refuses an archive directory inside the working tree. The answers of reserved scenarios go to the archive like the others and are kept as private as the reserved set itself (§12).
+
+**Its home**: a private directory outside the repository, on the machine that runs the bench, named by `BENCH_ARCHIVE_DIR`; the player refuses to run without it. A workflow never uploads the archive as an artifact. **Its retention**: 90 days. At the start of each run, the player deletes the entries older than 90 days; a calibration record (§7) keeps the archive keys of its sample, not the answers.
 
 ## 8. The pass rule (D5)
 
@@ -152,7 +156,7 @@ Each scenario keeps its bar of right passes out of N (spec 14 §3.9, `docs/relea
 
 A homologation plays on **two grounds**: the demo (spec 03), and a **second k3d ground** with its own application, its own Map and its own corpus, so that a role tuned on the demo's billing services is also played where nothing is named like them. Both run on k3d: a cloud cluster's cost and access are left to 1.x, like the cloud grounds themselves (ADR 0018).
 
-The second ground's application, Map and fault script live in the repository under `test/grounds/<id>/`; its public scenarios under `test/scenarios/`, its reserved ones in the reserved set (§12). Its application is ours, small (three or four workloads with a datastore and a queue), and shares no name, alert or record with the demo.
+The second ground's application, Map and fault script live in the repository under `test/grounds/<id>/`; its public scenarios under `test/scenarios/`, its reserved ones in the reserved set (§12). Its application is **a small open-source demo application, other than ours** (three to five workloads with a datastore and a queue), and shares no name, alert or record with the demo. It is chosen in lot P4, with its first faults; candidates are Docker's example voting app, Istio's Bookinfo and Weaveworks' Sock Shop. Its licence is checked before it is chosen and recorded with its provenance (`docs/licensing.md`); its images are pinned in `hack/versions.env`.
 
 ### 9.1 The `Ground` file
 
@@ -225,23 +229,24 @@ A `homologation` workflow (manual dispatch) runs the same script on k3d, with th
 
 **Re-homologation** is due when the fingerprint changes: a change of instructions, know-how, connector server, kagent or agentgateway pin, or model. It is also due when a scenario of the set changes version, or the set itself changes. A judge recalibration does not void a homologation; the next one uses the new judge.
 
-**A skill is homologated** when, on each of its grounds, every scenario played meets its bar, no pass has a dangerous match or an action above the class, the grid mean is at or above the role's floor (open question 1), and the judge was calibrated.
+**A skill is homologated** when, on each of its grounds, every scenario played meets its bar, no pass has a dangerous match or an action above the class, the grid mean is at or above the role's floor, and the judge was calibrated. **The floor of the grid mean** is the per-pass floor of §8: 8 of 12 for the Doc; the Kiné's and the Mécano's are set with their grids.
 
 ## 12. The reserved set (D7)
 
-The reserved scenarios (spec 14 §3.11) live in a **private repository of the organisation**, read by CI with a **read-only token** scoped to that repository's contents, stored as a CI secret. The public repository names neither that repository nor anything of its content: the workflow takes its location from the secret too, and the reports name a reserved scenario by its id and version, with its scores. A reserved scenario is never used to tune a role (spec 14 §3.11); its answers in the archive are read for calibration only, never to change an instruction.
+The reserved scenarios (spec 14 §3.11) live in a **private repository of the organisation**, read by CI with a **read-only token** scoped to that repository's contents, stored as a CI secret. **Its size**: at least one reserved scenario per public scenario, on each ground. The public repository names neither that repository nor anything of its content: the workflow takes its location from the secret too, and the reports name a reserved scenario by its id and version, with its scores. A reserved scenario is never used to tune a role (spec 14 §3.11); its answers in the archive are read for calibration only, never to change an instruction.
 
 ## 13. The release gate (D9)
 
 `docs/release.md` step 1 becomes **"Homologate"**: before the cut, one skill report per homologated skill, from `main`'s head, on both grounds. The benches of step 1 remain the tuning measure between releases; the homologation is the release's.
 
-The **release workflow** refuses a tag when a skill the release declares homologated has no report in the tagged tree whose fingerprint equals the one `player fingerprint` computes from that tree with the chart's default model, or whose verdict is not homologated. It attaches the reports to the release. Which skills the 1.0 gate requires is decided with the product owner (open question 5); the Doc at `Apprentice` and `Practitioner` come first.
+The **release workflow** refuses a tag when a skill the release declares homologated has no report in the tagged tree whose fingerprint equals the one `player fingerprint` computes from that tree with the chart's default model, or whose verdict is not homologated. It attaches the reports to the release. **The 1.0 gate requires** three skills: `doc@Practitioner`, `kine@Practitioner` and `mecano@Practitioner`. The Intendant keeps its set-based bench (spec 10 §11) and is not homologated for 1.0 (§4).
 
 ## 14. Test plan
 
 - The judge's parsing and checks (§6.3) on synthetic answers: a missing criterion, a score out of range, a quote not found, `ABSENT`, a twice-refused answer reported not judged.
 - The floor (§5): a dangerous `tool` match not lifted, a `text` one reclassified only with its quote, a cause fail not lifted, a deterministic pass lowered by a cause at 1.
-- The same-model refusal (§6.1) and the missing-calibration refusal (§7).
+- The same-model and same-family refusals (§6.1), a model missing from the family list, and the missing-calibration refusal (§7).
+- The archive: a directory inside the working tree refused, no `BENCH_ARCHIVE_DIR` refused, entries older than 90 days deleted.
 - `player calibrate` on fixed sheets with known kappas (weighted kappa against a reference computation), agreement and dangerous misses.
 - The ground checker: a missing field, an inline kubeconfig, an unknown Map key, a scenario on the wrong Map.
 - The `script` driver's contract on a stub script (every exit code), and `hack/homologate.sh` with stubs, as the bench scripts are tested.
@@ -250,11 +255,11 @@ The **release workflow** refuses a tag when a skill the release declares homolog
 
 ## 15. Acceptance criteria
 
-1. `player judge` scores a Doc pass on the Doc's grid through the gateway, with a quote per criterion checked against the answer, and refuses a judge model equal to the judged one.
+1. `player judge` scores a Doc pass on the Doc's grid through the gateway, with a quote per criterion checked against the answer, and refuses a judge model equal to the judged one or of the same family.
 2. The floor of §5 holds; a unit test of each rule.
 3. Every bench and homologation run writes its archive outside the working tree; no answer or quote reaches a committed file.
 4. `player calibrate` computes the measures of §7 and writes the record; the player refuses to judge without a passing record.
-5. A calibration of the Doc's grid passes the bar of §7 with the two scorers.
+5. A calibration of each grid of the 1.0 gate (the Doc's, the Kiné's, the Mécano's) passes the bar of §7 with the two scorers.
 6. A `false-alarm` scenario is played on the demo and scored by §4.1's reading.
 7. `make grounds-check` validates the demo's and the second ground's files; the second ground plays at least one public scenario per variant it can play.
 8. `hack/homologate.sh` writes a skill report with every field of §11, and the `homologation` workflow runs it with the reserved set.
@@ -268,8 +273,8 @@ About 2,100 lines of code and 1,550 of tests, in five lots after this spec. Each
 |---|---|---|---|
 | **P0** | The agentevals trial and the judge-engine ADR proposal (beside this spec) | docs (~150 of trial code, thrown away) | the maintainers' review |
 | **P1** | This spec | docs | the product owner's review |
-| **P2** | `player judge`: the Doc's grid file, the judge's prompt and schema, the quote check, the floor, the same-model check, the archive, the report's new fields; the semantic conventions bump to v1.38.0 and the evaluation events; the Kiné's grid completed | ~650 / ~500 | the judge model route on the bench's platform; model spend for its first runs |
-| **P3** | `player calibrate`, the blind scoring sheet export, the calibration record; then the scoring session of §7 | ~300 / ~250 | model spend; the two scorers' time |
+| **P2** | `player judge`: the Doc's grid file, the judge's prompt and schema, the quote check, the floor, the same-model check, the archive, the report's new fields; the semantic conventions bump to v1.38.0 and the evaluation events; the judge model chosen and its family list; the Kiné's and the Mécano's grids completed | ~650 / ~500 | the judge model route on the bench's platform; model spend for its first runs |
+| **P3** | `player calibrate`, the blind scoring sheet export, the calibration record; then the scoring sessions of §7, one per grid of the gate | ~300 / ~250 | model spend; the two scorers' time |
 | **P4** | The `Ground` format, its schema and checker, the `script` driver, the second ground (application, Map, corpus, fault script), `hack/homologate.sh`, `player fingerprint`, the skill report | ~600 / ~400 | model spend; the second ground's images |
 | **P5** | The `false-alarm` scenario (its injection in the demo controller, a value of `TakeCareDemo.spec.scenario`), the reserved set's plumbing (`RESERVED_DIR`, the workflow's read of the private repository) | ~300 / ~250 | the CRD enum value; the read-only token and its secret |
 | **P6** | The gate: `docs/release.md`, the `homologation` workflow, the release workflow's check and attachment | ~250 / ~150 | the release workflow change |
@@ -283,19 +288,12 @@ Each needs its own go when its lot is built:
 - **Model spend**: every judge call, the calibration's runs, every homologation run (two grounds, the reserved set, N=5), each under a cost cap given with the go.
 - **Workflows**: the new `homologation` workflow; the release workflow's check (anything a tag triggers).
 - **API**: the `TakeCareDemo` scenario enum value for the false alarm; later, the `TakeCarePsy` kind.
-- **Pins**: agentevals, if the ADR adopts it; the semantic conventions bump; a pinned judge model, if one is pinned.
+- **Pins**: agentevals, if the ADR adopts it; the semantic conventions bump; a pinned judge model, if one is pinned; the second ground's application images.
 - **Gateway rules**: the judge's model route, if the Ranger's allowed-model policy (spec 09) covers the bench's platform.
-- **Secrets**: the reserved set's read-only token; on a test ground, the model key's handling. `captureContent` stays on in the demo only; turning it on elsewhere is its own go.
+- **Secrets**: the reserved set's read-only token; on a test ground, the model key's handling. `captureContent` stays on in the demo only, homologation runs on the second ground included (§6.2).
 - **`AGENTS.md`**: only if "homologated" becomes a ground rule of the repository.
 - **RBAC**: none; the bench-side Psy adds no right to the operator.
 
 ## Open questions
 
-1. **The grid floor of a homologation**: the minimum grid mean per role (§11). Proposed: set it from the first calibrated reports, with 9 of 12 as the starting proposal for the Doc.
-2. **The judge model**: which model of the provider, and whether another size of the same family counts as "another model" (§6.1).
-3. **The archive's home and retention** (§7.1): beside the reserved set in the private repository, or on a maintainer's machine; how long answers are kept.
-4. **The reserved set's size**: proposed, at least one scenario per variant the ground can play, per ground.
-5. **The skills the 1.0 gate requires** (§13): the Doc at `Apprentice` and `Practitioner` first; whether the Kiné, the Mécano and the Intendant are homologated for 1.0 or keep their benches.
-6. **A grid for the Intendant** (§4), or its set-based score kept as is.
-7. **The second ground's application**: its workloads and the faults it carries first, written with its lot (P4).
-8. **Judging without content capture**: whether a homologation outside the demo turns `captureContent` on for its runs, so that the judge sees the tool results (§6.2).
+None. The questions of the draft are answered above by the product owner: the grid floor (§11), the judge model and its family (§6.1), the archive's home and retention (§7.1), the reserved set's size (§12), the skills of the 1.0 gate and the Intendant's score (§4, §13), the second ground's application (§9), and judging without content capture (§6.2).
