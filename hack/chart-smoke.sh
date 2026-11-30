@@ -1363,8 +1363,11 @@ EOF
     bash -c "grep -q '\"result\"' <<<\"\$1\" && grep -q '0\.6\.0' <<<\"\$1\" && grep -q '0\.5\.0' <<<\"\$1\" && ! grep -q '0\.7\.0' <<<\"\$1\"" _ "$out"
   check "a tool the releases route does not allow is refused by the gateway" \
     mcp_unknown_tool kagent smoke-a2a "${mroute}/releases" smoke_invented '{}'
+  # Exact tool names: a substring match takes the cluster's resources_list
+  # for sources_list. The cluster's tools must be listed, so an agent
+  # missing or with no tools fails.
   check "the Mécano's agent is given no releases tool (spec 12 §7.1, AC 6)" \
-    bash -c "a=\$(kubectl -n kagent get agents.kagent.dev takecare-mecano-smoke-mecano -o json) && [[ -n \$a ]] && ! grep -q -e 'versions_list' -e 'sources_list' -e 'cycles_get' <<<\"\$a\""
+    bash -c "kubectl -n kagent get agents.kagent.dev takecare-mecano-smoke-mecano -o json | jq -e '[.spec.declarative.tools[]?.mcpServer.toolNames[]?] | index(\"resources_list\") != null and (map(select(. == \"versions_list\" or . == \"sources_list\" or . == \"cycles_get\")) | length == 0)' >/dev/null"
   kubectl -n "$NS" delete takecaremecano smoke-mecano --timeout=60s >/dev/null
   check "deleting the Mécano removed its agent and model configuration in kagent, and its routes and policies" \
     bash -c "[[ -z \$(kubectl -n kagent get agents,modelconfigs,remotemcpservers,configmaps -l takecare.agaetis.fr/owner=smoke-mecano -o name) && -z \$(kubectl -n ${NS} get httproutes,agentgatewaypolicies,agentgatewaybackends -l takecare.agaetis.fr/role-instance=mecano.smoke-mecano -o name) ]]"
