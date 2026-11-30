@@ -75,6 +75,8 @@ type Accounting struct {
 	// Duration observes alert accepted to diagnosis published
 	// (takecare_investigation_duration_seconds).
 	Duration *prometheus.HistogramVec
+	// UsageMetrics count the recorded usage, once per investigation.
+	UsageMetrics *usage.Metrics
 }
 
 // NewDurationMetric creates and registers takecare_investigation_duration_seconds.
@@ -159,7 +161,11 @@ func (w *Worker) account(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 			reason, rec = err.Error(), nil
 		}
 	}
+	// first: this write records the usage, none was there; a record that
+	// already holds one (an earlier write) is never counted again.
+	first := false
 	updated, err := w.patch(ctx, client.ObjectKeyFromObject(inv), func(i *v1alpha1.TakeCareInvestigation) {
+		first = i.Status.Usage == nil && rec != nil
 		i.Status.Usage = rec
 		c := metav1.Condition{Type: ConditionUsageAttributed, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonMeasured, Message: "usage from the gateway's metrics", ObservedGeneration: i.Generation}
 		if rec == nil {
@@ -172,6 +178,9 @@ func (w *Worker) account(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 	if err != nil {
 		log.FromContext(ctx).Error(err, "record the usage", "investigation", inv.Name)
 		return inv
+	}
+	if first {
+		w.Accounting.UsageMetrics.Count(updated.Spec.RoleRef.Kind, updated.Spec.RoleRef.Name, rec)
 	}
 	return &updated
 }

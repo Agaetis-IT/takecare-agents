@@ -330,6 +330,8 @@ type Runner struct {
 	// Prometheus; ScrapeWait is one scrape interval (spec 02 §5).
 	Usage      func(p *v1alpha1.TakeCarePlatform) usage.Source
 	ScrapeWait time.Duration
+	// UsageMetrics count the usage the end writer records, once per run.
+	UsageMetrics *usage.Metrics
 	// Poster publishes a completed survey's digest through the Intendant's
 	// report connector (spec 10 §6); none when nil. Backoff is the first
 	// wait between two attempts (report.Backoff when zero), After waits
@@ -651,6 +653,7 @@ func (w *Runner) end(ctx context.Context, s *v1alpha1.TakeCareSurvey, out v1alph
 		result = resultCompleted
 	}
 	w.Metrics.End(result)
+	w.UsageMetrics.Count(v1alpha1.KindTakeCareIntendant, s.Spec.IntendantRef.Name, out.Usage)
 	return true, nil
 }
 
