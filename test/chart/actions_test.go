@@ -1,0 +1,144 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package chart
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+const (
+	aggregateToActions = "takecare.agaetis.fr/aggregate-to-actions"
+	takecareGroup      = "takecare.agaetis.fr"
+	verbCreate         = "create"
+	verbPatchRule      = "patch"
+	profileProd        = "prod"
+)
+
+// roleKinds are the role kinds a person may pause (ADR 0023): never the
+// Ranger.
+var roleKinds = []string{"takecaredocs", "takecareintendants", "takecarekines", "takecaremecanos"}
+
+// People's ClusterRoles (ADR 0023), in both profiles: exactly their rules,
+// bound by no one, aggregated into neither edit, admin nor view, and
+// takecare-pause always with the policy that limits its patch.
+func TestPersonActionRoles(t *testing.T) {
+	want := map[string][]rbacv1.PolicyRule{
+		"takecare-verdict": {{APIGroups: []string{takecareGroup}, Resources: []string{"takecareverdicts"}, Verbs: []string{verbCreate, verbGet, verbList}}},
+		"takecare-pause":   {{APIGroups: []string{takecareGroup}, Resources: roleKinds, Verbs: []string{verbGet, verbList, verbPatchRule}}},
+		"takecare-actions": nil,
+	}
+	for _, profile := range profiles {
+		t.Run(profile, func(t *testing.T) {
+			args := profileArgs(profile)
+			if profile == profileProd {
+				args = append(args, prodSets...)
+			}
+			objs := render(t, releaseName, args...)
+			got := map[string]*rbacv1.ClusterRole{}
+			for _, o := range ofKind(objs, kindClusterRole) {
+				if _, ok := want[o.GetName()]; !ok {
+					continue
+				}
+				var cr rbacv1.ClusterRole
+				if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, &cr); err != nil {
+					t.Fatal(err)
+				}
+				got[cr.Name] = &cr
+			}
+			for name, rules := range want {
+				cr, ok := got[name]
+				if !ok {
+					t.Errorf("ClusterRole %s is not rendered", name)
+					continue
+				}
+				if d := cmp.Diff(rules, cr.Rules); len(rules) > 0 && d != "" {
+					t.Errorf("%s rules (-want +got):\n%s", name, d)
+				}
+				for k := range cr.Labels {
+					if strings.HasPrefix(k, "rbac.authorization.k8s.io/aggregate-to-") {
+						t.Errorf("%s is aggregated into Kubernetes' roles (%s): a TakeCare action is the team's explicit choice", name, k)
+					}
+				}
+				aggregated := cr.Labels[aggregateToActions] == "true"
+				if aggregated == (name == "takecare-actions") {
+					t.Errorf("%s: label %s=%q", name, aggregateToActions, cr.Labels[aggregateToActions])
+				}
+			}
+			if a := got["takecare-actions"]; a != nil {
+				if a.AggregationRule == nil || len(a.AggregationRule.ClusterRoleSelectors) != 1 ||
+					!cmp.Equal(a.AggregationRule.ClusterRoleSelectors[0].MatchLabels, map[string]string{aggregateToActions: "true"}) || len(a.Rules) != 0 {
+					t.Errorf("takecare-actions: aggregation %+v, rules %v", a.AggregationRule, a.Rules)
+				}
+			}
+			for _, kind := range []string{kindRoleBinding, kindClusterBinding} {
+				for _, o := range ofKind(objs, kind) {
+					ref, _, _ := unstructured.NestedString(o.Object, "roleRef", "name")
+					if _, ok := want[ref]; ok {
+						t.Errorf("%s %s binds %s: the chart binds no person's role", kind, o.GetName(), ref)
+					}
+				}
+			}
+			policies := map[string]bool{}
+			for _, o := range ofKind(objs, "ValidatingAdmissionPolicyBinding") {
+				name, _, _ := unstructured.NestedString(o.Object, "spec", "policyName")
+				policies[name] = true
+			}
+			for _, o := range ofKind(objs, "ValidatingAdmissionPolicy") {
+				if !policies[o.GetName()] {
+					t.Errorf("policy %s has no binding: it would not apply", o.GetName())
+				}
+			}
+			if got["takecare-pause"] != nil && !policies["takecare-pause-only"] {
+				t.Error("takecare-pause is rendered without takecare-pause-only: its patch would reach the whole spec")
+			}
+			for _, p := range []string{"takecare-verdict-actor", "takecare-ranger-never-paused"} {
+				if !policies[p] {
+					t.Errorf("policy %s is not rendered", p)
+				}
+			}
+		})
+	}
+}
+
+// The operator's own rights on the people's records (ADR 0023): it reads,
+// links and deletes verdicts, never creates one, and gains nothing on the
+// role kinds but what it held (update for its finalizer, patch on status).
+func TestOperatorCreatesNoHumanAction(t *testing.T) {
+	objs := render(t, releaseName, profileArgs("demo")...)
+	for _, kind := range []string{kindRole, kindClusterRole} {
+		for _, o := range ofKind(objs, kind) {
+			if o.GetName() != operatorName {
+				continue
+			}
+			raw, _, _ := unstructured.NestedSlice(o.Object, "rules")
+			for _, r := range raw {
+				var rule rbacv1.PolicyRule
+				if err := runtime.DefaultUnstructuredConverter.FromUnstructured(r.(map[string]any), &rule); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Contains(rule.APIGroups, takecareGroup) {
+					continue
+				}
+				if slices.Contains(rule.Resources, "takecareverdicts") && slices.ContainsFunc(rule.Verbs, func(v string) bool { return v != verbGet && v != verbList && v != verbWatch && v != "delete" }) {
+					t.Errorf("%s %s/%s may %v verdicts: read, link and retention only", kind, o.GetNamespace(), o.GetName(), rule.Verbs)
+				}
+				if slices.Contains(rule.Resources, "takecareverdicts/status") && !slices.Equal(rule.Verbs, []string{verbPatchRule}) {
+					t.Errorf("%s %s may %v verdicts' status, want patch", kind, o.GetName(), rule.Verbs)
+				}
+				for _, res := range roleKinds {
+					if slices.Contains(rule.Resources, res) && slices.Contains(rule.Verbs, verbPatchRule) {
+						t.Errorf("%s %s/%s may patch %s: the operator never writes a person's pause", kind, o.GetNamespace(), o.GetName(), res)
+					}
+				}
+			}
+		}
+	}
+}

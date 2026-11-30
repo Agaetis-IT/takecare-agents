@@ -1,0 +1,177 @@
+# People's actions (ADR 0023): the ClusterRoles a team binds to its own
+# users or groups, with a RoleBinding in the operator's namespace, and the
+# admission policies that keep those rights to what they are for. Bound by
+# no one and aggregated into neither edit, admin nor view: giving a person a
+# TakeCare action is the team's explicit choice. Both or neither: patch on
+# a role kind without the pause-only policy would allow its whole spec, so
+# no value turns one off without the other.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: takecare-verdict
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    takecare.agaetis.fr/aggregate-to-actions: "true"
+rules:
+  # Create-only: a person who changes their mind creates a new verdict.
+  - apiGroups: ["takecare.agaetis.fr"]
+    resources: ["takecareverdicts"]
+    verbs: ["create", "get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: takecare-pause
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    takecare.agaetis.fr/aggregate-to-actions: "true"
+rules:
+  # Safe only with the policy takecare-pause-only below, which limits this
+  # patch to the annotation takecare.agaetis.fr/paused-until. Never update,
+  # never the status, never the Ranger.
+  - apiGroups: ["takecare.agaetis.fr"]
+    resources: ["takecaredocs", "takecareintendants", "takecarekines", "takecaremecanos"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: takecare-actions
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        takecare.agaetis.fr/aggregate-to-actions: "true"
+rules: []  # filled by the control plane from the ClusterRoles above
+---
+# The verdict says who created it: the request's own user, never a
+# ServiceAccount (the operator, an agent, an MCP server or a shared bot).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-verdict-actor
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["takecare.agaetis.fr"]
+        apiVersions: ["*"]
+        operations: ["CREATE"]
+        resources: ["takecareverdicts"]
+  validations:
+    - expression: "object.spec.actor == request.userInfo.username"
+      message: "spec.actor must be your own Kubernetes username (kubectl auth whoami)"
+      reason: Forbidden
+    - expression: "!request.userInfo.username.startsWith('system:serviceaccount:')"
+      message: "a ServiceAccount never creates a verdict: a verdict is a person's"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-verdict-actor
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-verdict-actor
+  validationActions: ["Deny"]
+---
+# A requester without update on a role (a holder of takecare-pause alone)
+# may change only the annotation takecare.agaetis.fr/paused-until, in the
+# form RFC 3339 UTC with the Z suffix and whole seconds. A PATCH reaches
+# admission as an UPDATE. The status is a subresource, not matched here and
+# not granted. Whoever holds update (maintainers, Helm, GitOps, the
+# operator for its finalizer) is not constrained.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-pause-only
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["takecare.agaetis.fr"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["takecaredocs", "takecareintendants", "takecarekines", "takecaremecanos"]
+  matchConditions:
+    - name: requester-without-update
+      expression: "!authorizer.group('takecare.agaetis.fr').resource(request.resource.resource).namespace(request.namespace).name(request.name).check('update').allowed()"
+  variables:
+    - name: key
+      expression: "'takecare.agaetis.fr/paused-until'"
+    - name: na
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: oa
+      expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+  validations:
+    - expression: "object.spec == oldObject.spec"
+      message: "takecare-pause may change only the annotation takecare.agaetis.fr/paused-until: the spec changes through its pull request"
+      reason: Forbidden
+    - expression: "(has(object.metadata.labels) ? object.metadata.labels : {}) == (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {})"
+      message: "takecare-pause may change only the annotation takecare.agaetis.fr/paused-until: not the labels"
+      reason: Forbidden
+    - expression: "(has(object.metadata.finalizers) ? object.metadata.finalizers : []) == (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])"
+      message: "takecare-pause may change only the annotation takecare.agaetis.fr/paused-until: not the finalizers"
+      reason: Forbidden
+    - expression: "(has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])"
+      message: "takecare-pause may change only the annotation takecare.agaetis.fr/paused-until: not the owner references"
+      reason: Forbidden
+    - expression: "variables.na.all(k, k == variables.key || (k in variables.oa && variables.oa[k] == variables.na[k])) && variables.oa.all(k, k == variables.key || k in variables.na)"
+      message: "takecare-pause may change only the annotation takecare.agaetis.fr/paused-until: no other annotation is added, changed or removed"
+      reason: Forbidden
+    - expression: "!(variables.key in variables.na) || variables.na[variables.key].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$')"
+      message: "takecare.agaetis.fr/paused-until is an RFC 3339 time in UTC with the Z suffix and whole seconds, for example 2026-12-01T18:00:00Z"
+      reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-pause-only
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-pause-only
+  validationActions: ["Deny"]
+---
+# The Ranger is the safety net of every other role: no one pauses it. A
+# value set before this policy may still be removed.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-ranger-never-paused
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["takecare.agaetis.fr"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["takecarerangers"]
+  variables:
+    - name: key
+      expression: "'takecare.agaetis.fr/paused-until'"
+  validations:
+    - expression: >-
+        !has(object.metadata.annotations) || !(variables.key in object.metadata.annotations) ||
+        (request.operation == 'UPDATE' && has(oldObject.metadata.annotations) && variables.key in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations[variables.key] == object.metadata.annotations[variables.key])
+      message: "a guardrail is never paused by a person: the Ranger takes no takecare.agaetis.fr/paused-until"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-ranger-never-paused
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-ranger-never-paused
+  validationActions: ["Deny"]

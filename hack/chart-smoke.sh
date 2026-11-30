@@ -1450,7 +1450,99 @@ EOF
     test "$(kubectl auth can-i list sandboxagents.kagent.dev -n kagent --as="$op")" = no
   check "without the opt-in, the kubernetes add-on cannot list kagent SandboxAgents in demo-apps" \
     test "$(kubectl auth can-i list sandboxagents.kagent.dev -n demo-apps --as="system:serviceaccount:${NS}:takecare-addon-kubernetes")" = no
+  human_actions
   assert_checks "$CHECKS_EXPECTED"
+}
+
+# refused_by POLICY COMMAND...: the command exits 1 and the API server
+# names the admission policy that refused it; any other exit code, or a
+# refusal by RBAC or by another check, fails.
+refused_by() {
+  local policy="$1" out rc
+  shift
+  out="$("$@" 2>&1)" && rc=0 || rc=$?
+  [[ "$rc" -eq 1 ]] && grep -q "ValidatingAdmissionPolicy '${policy}'" <<<"$out" && return 0
+  echo "exit ${rc}: ${out}" >>"$DIAG"
+  return 1
+}
+
+# forbidden_by_rbac COMMAND...: the command exits 1, refused by RBAC
+# (forbidden), not by an admission policy.
+forbidden_by_rbac() {
+  local out rc
+  out="$("$@" 2>&1)" && rc=0 || rc=$?
+  [[ "$rc" -eq 1 ]] && grep -q 'is forbidden: User' <<<"$out" && ! grep -q 'ValidatingAdmissionPolicy' <<<"$out" && return 0
+  echo "exit ${rc}: ${out}" >>"$DIAG"
+  return 1
+}
+
+# create_verdict NAME ACTOR AS: creates a verdict on an investigation,
+# as AS, naming ACTOR.
+create_verdict() {
+  kubectl -n "$NS" create --as="$3" -f - <<EOF
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareVerdict
+metadata: { name: $1 }
+spec:
+  targetRef: { kind: TakeCareInvestigation, name: smoke-none }
+  value: Wrong
+  actor: "$2"
+EOF
+}
+
+# human_actions: a person's actions (ADR 0023) with the chart's
+# ClusterRoles and admission policies, as the API server admits them. A
+# person bound to takecare-actions in the release namespace creates their
+# verdict and pauses a role; a forged actor, a ServiceAccount, a spec
+# change through takecare-pause, a pause in another form and a pause of
+# the Ranger are refused, each by the policy named. Everything it creates
+# goes at its end.
+human_actions() {
+  local person=smoke-person bot="system:serviceaccount:${NS}:smoke-bot" op="system:serviceaccount:${NS}:takecare-operator"
+  local key=takecare.agaetis.fr/paused-until until
+  until="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+1H +%Y-%m-%dT%H:%M:%SZ)"
+  log "a person's actions (ADR 0023)"
+  kubectl -n "$NS" create rolebinding smoke-person-actions --clusterrole=takecare-actions --user="$person" \
+    --serviceaccount="${NS}:smoke-bot" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$NS" apply -f - >/dev/null <<EOF
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareKine
+metadata: { name: smoke-paused, namespace: ${NS} }
+spec:
+  scope: { namespaces: [demo-apps] }
+  connectors: { history: [history] }
+EOF
+  check "takecare-actions aggregates takecare-verdict: the person may create a verdict" \
+    bash -c "for _ in \$(seq 30); do [[ \$(kubectl auth can-i create takecareverdicts.takecare.agaetis.fr -n ${NS} --as=${person}) == yes ]] && exit 0; sleep 2; done; exit 1"
+  check "takecare-actions aggregates takecare-pause: the person may patch a Kiné" \
+    bash -c "for _ in \$(seq 30); do [[ \$(kubectl auth can-i patch takecarekines.takecare.agaetis.fr -n ${NS} --as=${person}) == yes ]] && exit 0; sleep 2; done; exit 1"
+  check "the person may neither update a verdict nor patch a Kiné's status" \
+    bash -c "[[ \$(kubectl auth can-i update takecareverdicts.takecare.agaetis.fr -n ${NS} --as=${person}) == no && \$(kubectl auth can-i patch takecarekines.takecare.agaetis.fr --subresource=status -n ${NS} --as=${person}) == no ]]"
+  check "the operator cannot create a verdict" \
+    test "$(kubectl auth can-i create takecareverdicts.takecare.agaetis.fr -n "$NS" --as="$op")" = no
+  check "the person creates their own verdict" \
+    create_verdict smoke-verdict "$person" "$person"
+  check "a verdict naming another actor is refused by takecare-verdict-actor" \
+    refused_by takecare-verdict-actor create_verdict smoke-forged someone-else "$person"
+  check "a ServiceAccount's verdict, in its own name, is refused by takecare-verdict-actor" \
+    refused_by takecare-verdict-actor create_verdict smoke-bot "$bot" "$bot"
+  check "the person pauses the Kiné" \
+    kubectl -n "$NS" annotate takecarekine smoke-paused "${key}=${until}" --as="$person"
+  check "the operator honours the pause: Paused=True" \
+    wait_condition takecarekine smoke-paused Paused True
+  check "a change of the Kiné's spec through takecare-pause is refused by takecare-pause-only" \
+    refused_by takecare-pause-only kubectl -n "$NS" patch takecarekine smoke-paused --type=merge -p '{"spec":{"suspend":true}}' --as="$person"
+  check "a pause with an offset is refused by takecare-pause-only" \
+    refused_by takecare-pause-only kubectl -n "$NS" annotate takecarekine smoke-paused "${key}=2026-12-01T19:00:00+01:00" --overwrite --as="$person"
+  check "the person resumes the Kiné" \
+    kubectl -n "$NS" annotate takecarekine smoke-paused "${key}-" --as="$person"
+  check "the person cannot pause the Ranger (RBAC)" \
+    forbidden_by_rbac kubectl annotate takecareranger main "${key}=${until}" --as="$person"
+  check "a cluster admin's pause of the Ranger is refused by takecare-ranger-never-paused" \
+    refused_by takecare-ranger-never-paused kubectl annotate takecareranger main "${key}=${until}"
+  kubectl -n "$NS" delete takecareverdict smoke-verdict --ignore-not-found >/dev/null
+  kubectl -n "$NS" delete takecarekine smoke-paused --ignore-not-found --wait=false >/dev/null
+  kubectl -n "$NS" delete rolebinding smoke-person-actions --ignore-not-found >/dev/null
 }
 
 # customer_hash is the fake customer server's log form of a header value:
@@ -1785,7 +1877,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=240 CHECKS_UPGRADE=240 CHECKS_URL=8 CHECKS_CLUSTER=5
+CHECKS_INSTALL=254 CHECKS_UPGRADE=254 CHECKS_URL=8 CHECKS_CLUSTER=5
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER))
