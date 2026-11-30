@@ -247,10 +247,10 @@ func checkNoLeaks(t *testing.T, r *rig, calls []string) {
 	}
 }
 
-// What up refuses before it creates or installs anything.
 // notVerified ends the refusal of a signature that names another digest.
 const notVerified = "nothing installed"
 
+// What up refuses before it creates or installs anything.
 func TestUpRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
