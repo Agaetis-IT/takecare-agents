@@ -65,6 +65,8 @@ type Runner struct {
 	// Prometheus; ScrapeWait is one scrape interval (spec 02 §5).
 	Usage      func(p *v1alpha1.TakeCarePlatform) usage.Source
 	ScrapeWait time.Duration
+	// UsageMetrics count the usage the end writer records, once per run.
+	UsageMetrics *usage.Metrics
 	// GateRetry is how long the runner waits when every queued
 	// maintenance is held back.
 	GateRetry time.Duration
@@ -381,6 +383,7 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 	}
 	w.Metrics.End(mt, resultOf(&out))
 	w.Metrics.Propose(mt, proposals)
+	w.UsageMetrics.Count(v1alpha1.KindTakeCareMecano, mt.Spec.MecanoRef.Name, out.Usage)
 	if out.Phase == v1alpha1.RunCompleted {
 		ended := mt.DeepCopy()
 		ended.Status = out

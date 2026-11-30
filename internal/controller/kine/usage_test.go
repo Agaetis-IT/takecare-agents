@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -103,7 +105,17 @@ func TestRunnerUsage(t *testing.T) {
 			if rv == nil {
 				rv = unitReview("review-u", v1alpha1.RunQueued)
 			}
-			got := runOne(t, tc.set, rv.DeepCopy(), append(tc.objs, readyUnitKine(kineName), pricedPlatform())...)
+			counted, err := usage.NewMetrics(prometheus.NewRegistry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			set := func(r *Runner) {
+				if tc.set != nil {
+					tc.set(r)
+				}
+				r.UsageMetrics = counted
+			}
+			got := runOne(t, set, rv.DeepCopy(), append(tc.objs, readyUnitKine(kineName), pricedPlatform())...)
 			c := meta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionUsageAttributed)
 			if c == nil {
 				t.Fatal("no UsageAttributed")
@@ -111,6 +123,11 @@ func TestRunnerUsage(t *testing.T) {
 			if tc.unknown != "" {
 				if c.Status != metav1.ConditionFalse || c.Reason != v1alpha1.ReasonNotMeasured || c.Message != tc.unknown || got.Status.Usage != nil {
 					t.Errorf("UsageAttributed %+v, usage %+v", c, got.Status.Usage)
+				}
+				// A usage not measured, a resumed review's included,
+				// counts nothing.
+				if n := testutil.CollectAndCount(counted.Tokens) + testutil.CollectAndCount(counted.Cost); n != 0 {
+					t.Errorf("%d usage series for a usage not measured", n)
 				}
 				return
 			}
@@ -120,6 +137,13 @@ func TestRunnerUsage(t *testing.T) {
 			}
 			if u.ModelCalls != 1 || u.InputTokens != 100 || u.OutputTokens != 10 || u.Approximate != tc.approximate || u.EstimatedCost == "" {
 				t.Errorf("usage %+v", u)
+			}
+			// The recorded usage is counted once, on the Kiné's series.
+			in := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareKine, kineName, usage.TokensInput))
+			out := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareKine, kineName, usage.TokensOutput))
+			cost := testutil.ToFloat64(counted.Cost.WithLabelValues(v1alpha1.KindTakeCareKine, kineName, "EUR"))
+			if in != 100 || out != 10 || cost <= 0 {
+				t.Errorf("counted input %v, output %v, cost %v; want 100, 10 and the run's cost", in, out, cost)
 			}
 		})
 	}

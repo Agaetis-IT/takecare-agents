@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,6 +28,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/surveyagent"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // passTimeout is the tests' bound on the agent pass.
@@ -434,6 +436,12 @@ func TestPassUsage(t *testing.T) {
 		t.Fatalf("usage %+v", u)
 	}
 	wantUsageCondition(t, s, metav1.ConditionTrue, "usage from the gateway's metrics")
+	// The recorded usage is counted once, on the Intendant's series.
+	in := testutil.ToFloat64(f.counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareIntendant, "metered", usage.TokensInput))
+	out := testutil.ToFloat64(f.counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareIntendant, "metered", usage.TokensOutput))
+	if in != 1000 || out != 50 {
+		t.Errorf("counted input %v, output %v; want 1000 and 50", in, out)
+	}
 }
 
 // A pass whose usage cannot be measured says why in status, not only in
@@ -448,6 +456,9 @@ func TestPassUsageUnknownIsSaid(t *testing.T) {
 		t.Fatalf("usage %+v without a source", s.Status.Usage)
 	}
 	wantUsageCondition(t, s, metav1.ConditionFalse, "the platform declares no Prometheus (observability.metrics.prometheusURL)")
+	if n := testutil.CollectAndCount(f.counted.Tokens) + testutil.CollectAndCount(f.counted.Cost); n != 0 {
+		t.Errorf("%d usage series for a usage not measured", n)
+	}
 }
 
 func wantUsageCondition(t *testing.T, s *v1alpha1.TakeCareSurvey, status metav1.ConditionStatus, message string) {

@@ -105,9 +105,14 @@ func publishingThrough(t *testing.T, conn string, source *fakeUsage, poster *fak
 	if err != nil {
 		t.Fatal(err)
 	}
+	counted, err := usage.NewMetrics(prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.accounting = Accounting{
 		Usage:      func(*v1alpha1.TakeCarePlatform) usage.Source { return source },
 		ScrapeWait: 10 * time.Millisecond, Poster: poster, Backoff: time.Millisecond, Duration: duration,
+		UsageMetrics: counted,
 	}
 	c := &v1alpha1.TakeCareConnector{Name: conn, Namespace: ns}
 	c.Spec.Types = []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}
@@ -180,6 +185,13 @@ func TestPublishByLevel(t *testing.T) {
 	}
 	if !meta.IsStatusConditionTrue(inv.Status.Conditions, ConditionUsageAttributed) {
 		t.Error("UsageAttributed is not True")
+	}
+	// The recorded usage is counted once, on the Doc's series: the input
+	// without the cache reads, the cache reads, the output.
+	for typ, want := range map[string]float64{usage.TokensInput: 41250 - 30200, usage.TokensCachedInput: 30200, usage.TokensOutput: 1310} {
+		if got := testutil.ToFloat64(f.accounting.UsageMetrics.Tokens.WithLabelValues(v1alpha1.KindTakeCareDoc, docName, typ)); got != want {
+			t.Errorf("counted %s tokens %v, want %v", typ, got, want)
+		}
 	}
 	if got := events(f.rootSpan(t, inv.Status.TraceID)); !strings.HasSuffix(got, "diagnosis.published") {
 		t.Errorf("span events = %s", got)
@@ -264,6 +276,10 @@ func TestResumePublishes(t *testing.T) {
 	if f.get(t, "doc-failed").Status.Published != nil {
 		t.Error("a failed record is never published")
 	}
+	// A resumed record's usage was never measured: nothing is counted.
+	if n := testutil.CollectAndCount(f.accounting.UsageMetrics.Tokens) + testutil.CollectAndCount(f.accounting.UsageMetrics.Cost); n != 0 {
+		t.Errorf("%d usage series after a resume", n)
+	}
 }
 
 // A publication that keeps failing is retried three times, then recorded
@@ -340,6 +356,9 @@ func TestUsageUnmeasured(t *testing.T) {
 	}
 	if text := poster.calls[0]["text"].(string); !strings.Contains(text, "usage unknown: Prometheus at http://prometheus is unreachable") {
 		t.Errorf("message = %s", text)
+	}
+	if n := testutil.CollectAndCount(f.accounting.UsageMetrics.Tokens) + testutil.CollectAndCount(f.accounting.UsageMetrics.Cost); n != 0 {
+		t.Errorf("%d usage series for a usage not measured", n)
 	}
 }
 

@@ -127,6 +127,8 @@ type fixture struct {
 	// spans and metrics are what the runner records.
 	spans   *tracetest.InMemoryExporter
 	metrics *SurveyMetrics
+	// counted is the usage the runner counts.
+	counted *usage.Metrics
 	// runs is the engine's run half the runner's agent pass calls, and
 	// passClock the runner's clock: it starts at testStart and moves.
 	runs *fakeRuns
@@ -191,7 +193,11 @@ func startWith(t *testing.T, runner bool, opts ...func(*fixture)) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{
+	counted, err := usage.NewMetrics(prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{counted: counted,
 		c: c, clock: &clock{now: testStart}, cfg: cfg, operator: env.Operator, scheme: scheme, runner: runner,
 		spans: tracetest.NewInMemoryExporter(), metrics: metrics,
 		runs: &fakeRuns{}, passClock: &offsetClock{base: testStart, t0: time.Now()}, poster: &fakePoster{},
@@ -238,7 +244,7 @@ func (f *fixture) startManager(t *testing.T) {
 		runner := &Runner{
 			Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: queue, GateRetry: 100 * time.Millisecond,
 			Caller: &mcp.Client{HTTP: &http.Client{Timeout: time.Minute}}, Canary: &f.canary, Now: f.passClock.Now, Metrics: f.metrics,
-			Runs: f.runs, EngineKind: kagent0103.Kind, EngineNamespace: engineNS, Usage: f.usage, PassTimeout: passTimeout, PassInterval: 50 * time.Millisecond, PassClock: f.passClock,
+			Runs: f.runs, EngineKind: kagent0103.Kind, EngineNamespace: engineNS, Usage: f.usage, UsageMetrics: f.counted, PassTimeout: passTimeout, PassInterval: 50 * time.Millisecond, PassClock: f.passClock,
 			Tracer: sdktrace.NewTracerProvider(sdktrace.WithSyncer(f.spans)).Tracer("test"),
 			Poster: f.poster, Backoff: time.Millisecond, Recorder: mgr.GetEventRecorder("test"), PublishTimeout: f.publishTimeout, After: f.after,
 			AgentKinds: (&kagent0103.Agents{}).AgentTypes(),
