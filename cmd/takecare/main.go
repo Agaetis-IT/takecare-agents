@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command takecare sets up and keeps a TakeCare install: it works on files
-// in a Git working copy and reads the cluster, and never writes into a
-// cluster (spec 13).
+// in a Git working copy and reads the cluster. Into a cluster it writes
+// only a person's own verdicts and pauses (spec 13 §14, ADR 0023).
 package main
 
 import (

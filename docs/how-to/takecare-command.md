@@ -1,8 +1,8 @@
 # The `takecare` command
 
-`takecare` is the command-line tool for the people who set up and keep a TakeCare install ([spec 13](../specs/13-tui.md)). It reads the cluster and works on files in your Git working copy. **It never writes into a cluster**: it has no create, update, patch or delete call, no watch, no exec and no port-forward, and it never changes your kubeconfig.
+`takecare` is the command-line tool for the people who set up and keep a TakeCare install ([spec 13](../specs/13-tui.md)). It reads the cluster and works on files in your Git working copy. **Into a cluster it writes only your own actions** ([ADR 0023](../adr/0023-human-actions.md), spec 13 §14): a verdict on a run, and a role's pause, with your own identity. It has no other create, update, patch or delete call, no watch, no exec and no port-forward, and it never changes your kubeconfig.
 
-This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate` and `version`.
+This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume` and `version`.
 
 ## Install
 
@@ -36,6 +36,8 @@ It reads with your own rights. The charts ship no role for it: give the people w
 | `status` | `get`, `list` on `takecareplatforms`, `takecaredocs`, `takecareintendants`, `takecarerangers`, `takecareconnectors`, `takecaresurveys`, `takecareinvestigations` (`takecare.agaetis.fr`) |
 | `discover` | `get`, `list` on `takecareintendants`, `takecaresurveys`, `takecareconnectors` (`takecare.agaetis.fr`) |
 | `review` | `get`, `list` on `takecareintendants`, `takecaresurveys` (`takecare.agaetis.fr`); `get` on `configmaps` in the operator's namespace, for the survey's full set of proposals |
+| `verdict` | the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace; `get` on the investigation, review or maintenance to show it when you give no value |
+| `pause`, `resume` | the chart's `takecare-pause` ClusterRole (or `takecare-actions`), bound in the operator's namespace |
 | `init`, `validate`, `version` | none |
 
 Kubernetes' built-in `view` ClusterRole does not cover the TakeCare kinds. For example:
@@ -180,16 +182,42 @@ With `--questions <dir>`, it also checks the question files of a directory (its 
 takecare validate --map-dir map --questions questions
 ```
 
+## `takecare verdict`
+
+Records your verdict on a Doc's investigation, a Kiné's review or a Mécano's maintenance: a `TakeCareVerdict` in the operator's namespace, whose `actor` is the username the API answers for you (a `SelfSubjectReview`, what `kubectl auth whoami` reads), never a name you type. The cluster's admission policy checks it, and refuses a verdict from a ServiceAccount.
+
+```bash
+takecare verdict investigation doc-7k2p9 wrong --note "the database failover was the cause"
+takecare verdict review/kine-4x8q2 partly --item a1=right --item a3=wrong
+takecare verdict maintenance mecano-2c9r1 --value right
+```
+
+The target is `<kind> <name>` or `<kind>/<name>`, the kind being `investigation`, `review` or `maintenance`; the value is `right`, `partly` or `wrong`, as the argument after the name or with `--value`. `--item <id>=<value>` judges one action of a review or one step of a plan (at most 20, none on an investigation). `--note` takes at most 1,024 characters on one line; a note shaped like a credential is refused, and not echoed. On a terminal and without a value, `verdict` shows the run's result (the diagnosis, the review's actions or the plan's steps, with their ids) and asks. A verdict is never changed: to change your mind, create a new one; the newest of yours on a run is the one that counts. The operator records it once the run has ended (condition `Recorded`).
+
+## `takecare pause` and `takecare resume`
+
+`pause` stops a role from starting new runs for a while, during an incident: it sets the role's `takecare.agaetis.fr/paused-until` annotation to now plus `--for`, in UTC, and nothing else. A run already started ends as usual, and the role runs again by itself at the end.
+
+```bash
+takecare pause doc doc --for 2h
+takecare pause kine/kine --for 30m --yes
+takecare resume doc doc
+```
+
+The role is `<kind> <name>` or `<kind>/<name>`, the kind being `doc`, `intendant`, `kine` or `mecano`. `--for` is a duration from `1s` to `24h` (`90m`, `2h`). The Ranger is never paused: the command refuses it, as the cluster does. A role already paused shows its current end and asks before it replaces it; without a terminal, pass `--yes`. A pause is not `spec.suspend`, the lasting stop, which changes through the role's pull request: neither command touches the spec.
+
+`resume` removes the annotation, after showing its value; a role without one is reported, and nothing is written. Who paused or resumed a role is recorded only in the cluster's API audit log.
+
 ## `takecare version`
 
 Prints the release version, the commit and the Go version the binary was built with. It reads no cluster. `--output json` prints the same as an object.
 
 ## Common flags and exit codes
 
-Every command takes `--output text|json`, `--no-color` and `--accessible`. `init` asks with forms, full screen on a terminal, or with line prompts for a screen reader with `--accessible` or `TAKECARE_ACCESSIBLE=1`; `review` asks with line prompts. Only `init`'s forms print color, and `--no-color` turns it off, in full screen and in line prompts. Only `init` and `review` prompt, and only on a terminal: without one, `init` reads `--answers` and `review` reads `--accept` and `--skip`, and each stops with exit code 2 when an answer is missing.
+Every command takes `--output text|json`, `--no-color` and `--accessible`. `init` asks with forms, full screen on a terminal, or with line prompts for a screen reader with `--accessible` or `TAKECARE_ACCESSIBLE=1`; `review` asks with line prompts. Only `init`'s forms print color, and `--no-color` turns it off, in full screen and in line prompts. Only `init`, `review`, `verdict` and `pause` prompt, and only on a terminal: without one, `init` reads `--answers`, `review` reads `--accept` and `--skip`, `verdict` its value and `pause` `--yes`, and each stops with exit code 2 when an answer is missing. `verdict`, `pause` and `resume` take `--namespace` (the operator's, `takecare-system` by default), `--kubeconfig` and `--context`, and their flags may follow the target.
 
 | Code | Meaning |
 |---|---|
-| 0 | done (for `discover`, whatever the survey shows); for `status`, the platform, every role and every connector `Ready`; for `validate`, a valid Map and valid question files |
+| 0 | done (for `discover`, whatever the survey shows; for `verdict`, the record created; for `pause` and `resume`, the annotation set or removed, or no pause to remove); for `status`, the platform, every role and every connector `Ready`; for `validate`, a valid Map and valid question files |
 | 1 | a finding: for `status`, something not `Ready` (or no platform at all); for `validate`, a fault in the files; for `review`, a result that does not validate (nothing is written) |
-| 2 | the command could not run: a usage error, a kubeconfig, a list or a file it could not read, a survey not `Completed`, a question file or a rendered file with a fault (`init`, nothing written), a file a person edited without `--overwrite`, a dirty working tree on the paths `init` or `review` writes, a refused commit |
+| 2 | the command could not run: a usage error, a refusal by the API (RBAC or an admission policy: the message names the ClusterRole you need or the rule you broke), a kubeconfig, a list or a file it could not read, a survey not `Completed`, a question file or a rendered file with a fault (`init`, nothing written), a file a person edited without `--overwrite`, a dirty working tree on the paths `init` or `review` writes, a refused commit |
