@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+
+# Labels each pull request from its Conventional Commits title (feat, fix,
+# docs, ci-build, dependencies, breaking), so that the release's generated
+# notes sort it (.github/release.yml, docs/release.md). pull_request_target
+# so that a fork's pull request gets its labels too: the job runs the base
+# branch's workflow with a token that may label, and therefore never
+# checks out, builds or runs the pull request's code. It reads one file,
+# hack/pr-label.sh, at the base branch's commit (github.sha), anonymously
+# from the public repository; the title reaches the script through the
+# environment only, never through the shell's text.
+name: pr-labels
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions: {}
+
+jobs:
+  label:
+    name: label the pull request from its title
+    # An edit of the description alone changes no label.
+    if: github.event.action != 'edited' || github.event.changes.title
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+    steps:
+      - name: label from the title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pr-label.sh" \
+            "https://raw.githubusercontent.com/${REPO}/${BASE_SHA}/hack/pr-label.sh"
+          bash "$RUNNER_TEMP/pr-label.sh" apply
