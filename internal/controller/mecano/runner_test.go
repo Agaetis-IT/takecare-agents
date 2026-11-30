@@ -178,12 +178,18 @@ type fakeRuns struct {
 	calls  []engine.ToolCall
 	unread string
 	asked  [][]string
+	// noTask is how many sends, first, get no task.
+	noTask int
 }
 
 func (r *fakeRuns) Start(_ context.Context, run engine.Run) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.starts++
+	if r.noTask > 0 {
+		r.noTask--
+		return "", errors.New("send the run: connection refused")
+	}
 	r.messages = append(r.messages, run.Message)
 	r.asked = append(r.asked, run.ToolResults)
 	return fmt.Sprintf("t-%d", r.starts), nil

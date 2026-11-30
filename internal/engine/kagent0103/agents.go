@@ -288,14 +288,48 @@ func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[str
 // translated the Agent and Ready once its Deployment is available. Ready
 // comes before the pod serves A2A (report §3): the caller checks the card.
 func (g *Agents) AgentReadiness(ctx context.Context, namespace, name string) (engine.Readiness, error) {
+	obj, r, err := g.agent(ctx, namespace, name)
+	if obj == nil {
+		return r, err
+	}
+	return readiness(obj, namespace, name), nil
+}
+
+// AgentCurrent is AgentReadiness for the agent's latest rendering: kagent
+// must also have reconciled the Agent's current generation
+// (status.observedGeneration, v1alpha2 AgentStatus in kagent 0.10.6).
+// Until it has, Accepted and Ready describe the previous rendering: its
+// Ready only says that the Deployment has an available replica
+// (AvailableReplicas > 0), which an old pod still being replaced is.
+func (g *Agents) AgentCurrent(ctx context.Context, namespace, name string) (engine.Readiness, error) {
+	obj, r, err := g.agent(ctx, namespace, name)
+	if obj == nil {
+		return r, err
+	}
+	observed, _, _ := unstructured.NestedInt64(obj.Object, "status", "observedGeneration")
+	if gen := obj.GetGeneration(); observed != gen {
+		return engine.Readiness{Reason: "AgentGenerationPending", Message: fmt.Sprintf(
+			"Agent %s/%s: the engine has reconciled generation %d, not the current %d", namespace, name, observed, gen)}, nil
+	}
+	return readiness(obj, namespace, name), nil
+}
+
+// agent reads the Agent; nil with the readiness to report when it does
+// not exist, or with the error.
+func (g *Agents) agent(ctx context.Context, namespace, name string) (*unstructured.Unstructured, engine.Readiness, error) {
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(agentGVK)
 	if err := g.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, obj); err != nil {
 		if apierrors.IsNotFound(err) {
-			return engine.Readiness{Reason: "AgentMissing", Message: fmt.Sprintf("Agent %s/%s does not exist", namespace, name)}, nil
+			return nil, engine.Readiness{Reason: "AgentMissing", Message: fmt.Sprintf("Agent %s/%s does not exist", namespace, name)}, nil
 		}
-		return engine.Readiness{}, fmt.Errorf("get Agent %s/%s: %w", namespace, name, err)
+		return nil, engine.Readiness{}, fmt.Errorf("get Agent %s/%s: %w", namespace, name, err)
 	}
+	return obj, engine.Readiness{}, nil
+}
+
+// readiness reads kagent's Accepted and Ready conditions on the Agent.
+func readiness(obj *unstructured.Unstructured, namespace, name string) engine.Readiness {
 	conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
 	for _, want := range []string{conditionAccepted, "Ready"} {
 		idx := slices.IndexFunc(conditions, func(c any) bool {
@@ -303,16 +337,16 @@ func (g *Agents) AgentReadiness(ctx context.Context, namespace, name string) (en
 			return ok && m[keyType] == want
 		})
 		if idx < 0 {
-			return engine.Readiness{Reason: "Agent" + want + "Pending", Message: fmt.Sprintf("Agent %s/%s has no %s condition yet", namespace, name, want)}, nil
+			return engine.Readiness{Reason: "Agent" + want + "Pending", Message: fmt.Sprintf("Agent %s/%s has no %s condition yet", namespace, name, want)}
 		}
 		cond, _ := conditions[idx].(map[string]any)
 		if cond["status"] != "True" {
 			reason, _ := cond["reason"].(string)
 			message, _ := cond["message"].(string)
-			return engine.Readiness{Reason: "Agent" + want + "False", Message: fmt.Sprintf("Agent %s/%s: %s: %s", namespace, name, reason, message)}, nil
+			return engine.Readiness{Reason: "Agent" + want + "False", Message: fmt.Sprintf("Agent %s/%s: %s: %s", namespace, name, reason, message)}
 		}
 	}
-	return engine.Readiness{Ready: true, Reason: "AgentReady", Message: fmt.Sprintf("Agent %s/%s is accepted and ready", namespace, name)}, nil
+	return engine.Readiness{Ready: true, Reason: "AgentReady", Message: fmt.Sprintf("Agent %s/%s is accepted and ready", namespace, name)}
 }
 
 // DeleteAgent implements engine.Agents.

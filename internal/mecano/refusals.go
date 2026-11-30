@@ -24,6 +24,17 @@ var refusalReasons = map[string]string{
 	"DraftUnavailable":         "DraftUnavailable: the forge refuses draft pull requests; the branch is left without one, the customer's to delete",
 }
 
+// RefusalCode returns the propose server's code of a blind spot Refusals
+// made, and false for any other blind spot.
+func RefusalCode(s v1alpha1.NotSeen) (string, bool) {
+	for code, reason := range refusalReasons {
+		if s.Reason == reason {
+			return code, true
+		}
+	}
+	return "", false
+}
+
 // CallsUnread is the blind spot of a maintenance whose propose_change
 // results could not be read.
 const CallsUnread = "the propose_change results could not be read: a refusal of the propose server may be missing"
