@@ -56,7 +56,8 @@ Commands:
   verdict   record your verdict on a run: verdict investigation <name> right|partly|wrong
   pause     pause a role for at most 24h: pause doc|intendant|kine|mecano <name> --for 2h
   resume    end a role's pause now: resume doc|intendant|kine|mecano <name>
-  training  the demo on a k3d cluster of your own: training up|reset|down
+  training  the demo on a k3d cluster of your own:
+            training up|incident|follow|verdict|reset|down
   version   print the version, the commit and the Go version
 
 Run "takecare <command> -h" for a command's flags.

@@ -47,9 +47,24 @@ case "${tool} ${1:-} ${2:-}" in
     ;;
   "helm status "*)
     if [ ! -f "${d}/release-$2" ]; then echo "release: not found" >&2; exit 1; fi
-    echo '{"name":"'"$2"'","info":{"status":"deployed"}}'
+    status="$(cat "${d}/release-$2")"
+    echo '{"name":"'"$2"'","info":{"status":"'"${status:-deployed}"'"}}'
     ;;
-  "helm upgrade --install") touch "${d}/release-$3" ;;
+  "helm upgrade --install")
+    # helm-hang: the install hangs, its release pending, as a real one
+    # waiting for its pods; on an interrupt it records the release failed
+    # and ends, as helm does. Killed, it leaves the release pending.
+    if [ -f "${d}/helm-hang" ]; then
+      echo pending-install >"${d}/release-$3"
+      trap 'echo failed >"${d}/release-$3"; touch "${d}/helm-interrupted"; kill "$pid" 2>/dev/null; exit 1' INT
+      sleep 30 >/dev/null 2>&1 &
+      pid=$!
+      touch "${d}/helm-started"
+      wait "$pid" || true
+      exit 0
+    fi
+    echo deployed >"${d}/release-$3"
+    ;;
   "cosign version "*) echo "  ______   ______        _______."; echo "GitVersion:    $(cat "${d}/cosign-version" 2>/dev/null || echo v3.1.6)" ;;
   "cosign verify "*)
     for ref; do :; done

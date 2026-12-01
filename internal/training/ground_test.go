@@ -4,10 +4,12 @@
 package training
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -60,21 +62,42 @@ func TestGroundOnly(t *testing.T) {
 	rt := groundOnly(u.Host)(http.DefaultTransport)
 	ns := "/api/v1/namespaces/" + Namespace
 	tc := "/apis/takecare.agaetis.fr/v1alpha1/namespaces/" + Namespace
+	// A line is "METHOD path", "PATCH path apply" (a server-side apply) or
+	// "PATCH path merge" (a merge patch), json or strategic for the others.
 	allowed := []string{
 		"GET /api", "GET /apis", "GET /api/v1", "GET /apis/takecare.agaetis.fr/v1alpha1",
-		"PATCH " + ns, "PATCH " + ns + "/secrets/takecare-model", "GET " + ns + "/secrets/" + ForgeTLS,
-		"PATCH " + ns + "/configmaps/" + DemoCA, "PATCH " + tc + "/takecaredemos/demo", "GET " + tc + "/takecareconnectors",
+		"PATCH " + ns + " apply", "PATCH " + ns + "/secrets/takecare-model apply", "GET " + ns + "/secrets/" + ForgeTLS,
+		"PATCH " + ns + "/configmaps/" + DemoCA + " apply", "PATCH " + tc + "/takecaredemos/demo apply",
+		"PATCH " + tc + "/takecaredocs/doc apply", "PATCH " + tc + "/takecareintendants/intendant apply",
+		"PATCH " + tc + "/takecarekines/kine apply", "PATCH " + tc + "/takecaredemos/demo merge",
+		"GET " + tc + "/takecareconnectors",
 	}
 	refused := []string{
 		"DELETE " + ns + "/secrets/takecare-model", "POST " + ns + "/secrets", "PUT " + ns + "/secrets/x",
-		"PATCH /api/v1/namespaces/kube-system/secrets/x", "PATCH /api/v1/namespaces/default",
-		"PATCH /apis/rbac.authorization.k8s.io/v1/clusterrolebindings/x", "GET /api/v1/secrets",
-		"PATCH /apis/apps/v1/namespaces/" + Namespace + "/deployments/x", "PATCH " + ns + "/pods/x/exec",
+		"PATCH /api/v1/namespaces/kube-system/secrets/x apply", "PATCH /api/v1/namespaces/default apply",
+		"PATCH /apis/rbac.authorization.k8s.io/v1/clusterrolebindings/x apply", "GET /api/v1/secrets",
+		"PATCH /apis/apps/v1/namespaces/" + Namespace + "/deployments/x apply", "PATCH " + ns + "/pods/x/exec apply",
 		"DELETE " + tc + "/takecareinvestigations/x",
+		// Discovery is read only.
+		"PATCH /api apply", "PATCH /apis/takecare.agaetis.fr/v1alpha1 merge",
+		// A merge patch reaches the TakeCareDemo alone.
+		"PATCH " + tc + "/takecaredocs/doc merge", "PATCH " + tc + "/takecareinvestigations/x merge",
+		"PATCH " + tc + "/takecareverdicts/x merge", "PATCH " + ns + "/secrets/takecare-model merge",
+		"PATCH " + ns + " merge", "PATCH " + tc + "/takecaredemos/demo",
+		"PATCH " + tc + "/takecaredemos/demo json", "PATCH " + tc + "/takecaredemos/demo strategic",
+		// An apply reaches the kinds up applies alone.
+		"PATCH " + tc + "/takecareverdicts/x apply", "PATCH " + tc + "/takecareinvestigations/x apply",
+		"PATCH " + tc + "/takecaremecanos/x apply", "PATCH " + tc + "/takecaredemos apply",
+		"PATCH " + ns + "/secrets apply",
 	}
+	contentType := map[string]string{"apply": "application/apply-patch+yaml", "merge": "application/merge-patch+json",
+		"json": "application/json-patch+json", "strategic": "application/strategic-merge-patch+json"}
 	do := func(host, line string) error {
-		method, path, _ := strings.Cut(line, " ")
-		req, _ := http.NewRequestWithContext(t.Context(), method, "http://"+host+path, nil)
+		f := strings.Fields(line)
+		req, _ := http.NewRequestWithContext(t.Context(), f[0], "http://"+host+f[1], nil)
+		if len(f) > 2 {
+			req.Header.Set("Content-Type", contentType[f[2]])
+		}
 		resp, err := rt.RoundTrip(req)
 		if err == nil {
 			_ = resp.Body.Close()
@@ -172,4 +195,24 @@ func parseCert(t *testing.T, p []byte) *x509.Certificate {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// poll says a Ctrl-C (the command's context canceled) is an
+// interruption, and keeps "not Ready after" for its own timeout.
+func TestPollInterruptedOrTimedOut(t *testing.T) {
+	pollEvery = time.Millisecond
+	t.Cleanup(func() { pollEvery = 5 * time.Second })
+	notYet := func() (bool, string, error) { return false, "the demo is Resetting", nil }
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := poll(ctx, 10*time.Minute, notYet)
+	if err == nil || !strings.Contains(err.Error(), "interrupted") || strings.Contains(err.Error(), "not Ready after") ||
+		!errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "Resetting") {
+		t.Errorf("canceled: %v", err)
+	}
+	err = poll(t.Context(), 10*time.Millisecond, notYet)
+	if err == nil || !strings.Contains(err.Error(), "not Ready after 10ms") || strings.Contains(err.Error(), "interrupted") {
+		t.Errorf("timed out: %v", err)
+	}
 }

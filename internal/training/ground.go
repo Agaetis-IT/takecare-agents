@@ -7,13 +7,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -318,6 +318,11 @@ func poll(ctx context.Context, timeout time.Duration, check func() (bool, string
 		}
 		select {
 		case <-ctx.Done():
+			// Ctrl-C cancels the command's context: an interruption,
+			// not a timeout.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return fmt.Errorf("interrupted while waiting: %w:\n  %s", ctx.Err(), last)
+			}
 			return fmt.Errorf("not Ready after %s:\n  %s", timeout, last)
 		case <-time.After(pollEvery):
 		}
@@ -350,14 +355,54 @@ var groundPath = regexp.MustCompile(`^/(api|apis)(/[a-z0-9.-]+(/v[a-z0-9]+)?)?$|
 	`^/api/v1/namespaces/` + Namespace + `(/(secrets|configmaps)(/[a-z0-9.-]+)?)?$|` +
 	`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/` + Namespace + `/takecare[a-z]+(/[a-z0-9.-]+)?$`)
 
+// applyPath is what a server-side apply may reach: the demo's namespace,
+// the Secrets and ConfigMap up writes, and the four kinds of the demo's
+// manifests (demo/manifests).
+var applyPath = regexp.MustCompile(`^/api/v1/namespaces/` + Namespace + `(/(secrets|configmaps)/[a-z0-9.-]+)?$|` +
+	`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/` + Namespace + `/takecare(demos|docs|intendants|kines)/[a-z0-9.-]+$`)
+
+// demoPath is the one object a merge patch may reach: the TakeCareDemo,
+// whose scenario, reset and incident annotations the commands set with a
+// merge patch.
+var demoPath = regexp.MustCompile(`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/` + Namespace + `/takecaredemos/[a-z0-9.-]+$`)
+
+// patchType is a request's content type, without its parameters.
+func patchType(req *http.Request) string {
+	ct, _, _ := strings.Cut(req.Header.Get("Content-Type"), ";")
+	return strings.TrimSpace(ct)
+}
+
+// applyPatch is a server-side apply's content type, in YAML or CBOR.
+func applyPatch(req *http.Request) bool {
+	ct := patchType(req)
+	return ct == string(types.ApplyYAMLPatchType) || ct == string(types.ApplyCBORPatchType)
+}
+
+// groundAllows: a read in groundPath, a server-side apply in applyPath,
+// and a merge patch of the TakeCareDemo alone.
+func groundAllows(req *http.Request) bool {
+	switch {
+	case !groundPath.MatchString(req.URL.Path):
+		return false
+	case req.Method == http.MethodGet:
+		return true
+	case req.Method != http.MethodPatch:
+		return false
+	case applyPatch(req):
+		return applyPath.MatchString(req.URL.Path)
+	default:
+		return patchType(req) == string(types.MergePatchType) && demoPath.MatchString(req.URL.Path)
+	}
+}
+
 // groundOnly refuses, before it leaves the process, a request to another
-// host than the training cluster's API server, outside groundPath, or
-// with a method other than a read or an apply.
+// host than the training cluster's API server, or one groundAllows does
+// not: a read outside groundPath, an apply outside applyPath, a patch of
+// another object than the TakeCareDemo, any other method.
 func groundOnly(host string) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		return roundTripper(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host != host || !groundPath.MatchString(req.URL.Path) ||
-				!slices.Contains([]string{http.MethodGet, http.MethodPatch}, req.Method) {
+			if req.URL.Host != host || !groundAllows(req) {
 				return nil, fmt.Errorf("takecare training writes only into its own cluster's %s namespace: %s %s%s refused",
 					Namespace, req.Method, req.URL.Host, req.URL.Path)
 			}

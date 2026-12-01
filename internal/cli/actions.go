@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode"
@@ -308,24 +309,63 @@ func (a *app) askVerdict(ctx context.Context, r *kubeview.Reader, ns string, kin
 		}
 	}
 	_, _ = fmt.Fprintln(a.stdout, b.String())
-	return a.askValue()
+	return a.askValue(ctx)
 }
 
-// askValue reads right, partly or wrong on the terminal; q stops.
-func (a *app) askValue() (string, error) {
+// askValue reads right, partly or wrong on the terminal; q stops, and so
+// does an interrupt (Ctrl-C).
+func (a *app) askValue(ctx context.Context) (string, error) {
 	in := bufio.NewScanner(a.stdin)
 	for {
 		_, _ = fmt.Fprint(a.stdout, "[r] right  [p] partly  [w] wrong  [q] stop, nothing written: ")
-		if !in.Scan() {
-			return "", cmp.Or(in.Err(), errors.New("no answer: nothing written"))
+		line, err := a.readLine(ctx, in)
+		if errors.Is(err, errInterrupted) {
+			return "", errors.New("interrupted: nothing written")
 		}
-		answer := strings.TrimSpace(in.Text())
+		if errors.Is(err, io.EOF) {
+			return "", errors.New("no answer: nothing written")
+		}
+		if err != nil {
+			return "", err
+		}
+		answer := strings.TrimSpace(line)
 		if answer == "q" {
 			return "", errors.New("stopped: nothing written")
 		}
 		if _, err := verdictValue(answer); err == nil {
 			return answer, nil
 		}
+	}
+}
+
+// errInterrupted ends a prompt on an interrupt.
+var errInterrupted = errors.New("interrupted")
+
+// readLine reads one line of in, or returns errInterrupted as soon as ctx
+// ends: Ctrl-C cancels the command's context, and a read of the terminal
+// cannot be canceled. The reader then stays blocked until the next line
+// or the end of the input, past the prompt, which ends the command; it
+// never reads after its line.
+func (a *app) readLine(ctx context.Context, in *bufio.Scanner) (string, error) {
+	type read struct {
+		text string
+		ok   bool
+		err  error
+	}
+	got := make(chan read, 1)
+	go func() {
+		ok := in.Scan()
+		got <- read{in.Text(), ok, in.Err()}
+	}()
+	select {
+	case <-ctx.Done():
+		_, _ = fmt.Fprintln(a.stdout)
+		return "", errInterrupted
+	case r := <-got:
+		if !r.ok {
+			return "", cmp.Or(r.err, io.EOF)
+		}
+		return r.text, nil
 	}
 }
 
@@ -445,7 +485,7 @@ func (a *app) pause(ctx context.Context, args []string) int {
 			if !a.terminal {
 				return a.fail("pause: %s is already paused until %s: pass --yes to replace it", who, kubeview.Printable(current))
 			}
-			if !a.confirm(fmt.Sprintf("%s is already paused until %s. Replace it with %s? [y/N] ", who, kubeview.Printable(current), kubeact.FormatUntil(until))) {
+			if !a.confirm(ctx, fmt.Sprintf("%s is already paused until %s. Replace it with %s? [y/N] ", who, kubeview.Printable(current), kubeact.FormatUntil(until))) {
 				return a.fail("pause: nothing written")
 			}
 		}
@@ -488,14 +528,15 @@ func (a *app) resume(ctx context.Context, args []string) int {
 	return a.printed(err, "resume")
 }
 
-// confirm asks a yes-or-no question on the terminal; no is the default.
-func (a *app) confirm(question string) bool {
+// confirm asks a yes-or-no question on the terminal; no is the default,
+// and the answer to an interrupt (Ctrl-C).
+func (a *app) confirm(ctx context.Context, question string) bool {
 	_, _ = fmt.Fprint(a.stdout, question)
-	in := bufio.NewScanner(a.stdin)
-	if !in.Scan() {
+	line, err := a.readLine(ctx, bufio.NewScanner(a.stdin))
+	if err != nil {
 		return false
 	}
-	answer := strings.ToLower(strings.TrimSpace(in.Text()))
+	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes"
 }
 

@@ -224,7 +224,7 @@ func (t *Trainer) Up(ctx context.Context, modelKey []byte) error {
 		"  takecare training incident         starts the incident of the demo's scenario\n"+
 		"  takecare training reset            brings the demo back to its healthy state\n"+
 		"  takecare training down             deletes it\n",
-		t.Name, t.Version, t.Kubeconfig(), t.Kubeconfig())
+		t.Name, t.Version, t.Kubeconfig(), shellQuote(t.Kubeconfig()))
 	return nil
 }
 
@@ -416,11 +416,14 @@ func applyAll(ctx context.Context, g Ground) error {
 // release in place is that chart's verified digest, deployed.
 func (t *Trainer) install(ctx context.Context, rec *Record, dir, chart string, s *supply, values []string) error {
 	tag := strings.TrimPrefix(t.Version, "v")
-	if rec.Charts[chart] == s.charts[chart] {
-		if t.deployed(ctx, chart) {
-			_, _ = fmt.Fprintf(t.Out, "the chart %s %s is in place\n", chart, tag)
-			return nil
-		}
+	status := t.releaseStatus(ctx, chart)
+	if way, pending := t.wayOut(chart, status); pending {
+		return fmt.Errorf("the release %s is %s, left so by an interrupted install or upgrade (or one still running): helm refuses another one. %s",
+			chart, status, way)
+	}
+	if rec.Charts[chart] == s.charts[chart] && status == "deployed" {
+		_, _ = fmt.Fprintf(t.Out, "the chart %s %s is in place\n", chart, tag)
+		return nil
 	}
 	_, _ = fmt.Fprintf(t.Out, "installing the chart %s %s (%s)\n", chart, tag, s.charts[chart])
 	timeout := "10m"
@@ -440,18 +443,48 @@ func (t *Trainer) install(ctx context.Context, rec *Record, dir, chart string, s
 	return t.saveRecord(rec)
 }
 
-// deployed reports whether Helm holds the release, deployed.
-func (t *Trainer) deployed(ctx context.Context, release string) bool {
+// releaseStatus is the status Helm holds for the release (deployed,
+// failed, pending-install…), empty when it holds none or cannot say.
+func (t *Trainer) releaseStatus(ctx context.Context, release string) string {
 	out, err := t.run(ctx, helm, "status", release, "-n", Namespace, "--kubeconfig", t.Kubeconfig(), "-o", "json")
 	if err != nil {
-		return false
+		return ""
 	}
 	var st struct {
 		Info struct {
 			Status string `json:"status"`
 		} `json:"info"`
 	}
-	return json.Unmarshal(bytes.TrimSpace(out), &st) == nil && st.Info.Status == "deployed"
+	if json.Unmarshal(bytes.TrimSpace(out), &st) != nil {
+		return ""
+	}
+	return st.Info.Status
+}
+
+// wayOut names, for a release Helm holds pending, the commands that clear
+// it in the training cluster: with that cluster's own kubeconfig, never
+// run by takecare, which may not tell an interrupted run from one in
+// progress. A release never installed is uninstalled; one that was is
+// rolled back to its last revision.
+func (t *Trainer) wayOut(release, status string) (string, bool) {
+	kube := " -n " + Namespace + " --kubeconfig " + shellQuote(t.Kubeconfig())
+	switch status {
+	case "pending-install":
+		return "Once no takecare training up runs, clear it with:\n  helm uninstall " + release + kube +
+			"\nthen run takecare training up again (or takecare training down, then up).", true
+	case "pending-upgrade", "pending-rollback":
+		return "Once no takecare training up runs, clear it with:\n  helm rollback " + release + kube +
+			"\nthen run takecare training up again (or takecare training down, then up).", true
+	}
+	return "", false
+}
+
+// shellQuote quotes a path for a command the user is told to run: the
+// state directory has a space on macOS (Application Support). Single
+// quotes, each one inside closed, escaped and reopened, as POSIX shells
+// read them; PowerShell reads a single-quoted path without a quote the same.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // imageTag is the tag value that pins an image by digest: the chart
@@ -492,6 +525,8 @@ func (t *Trainer) exec(ctx context.Context, name string, args ...string) (stdout
 	}
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // G204: docker, k3d, helm or cosign, with arguments the command builds
 	cmd.Env = env
+	cmd.Cancel = func() error { return interrupt(cmd) }
+	cmd.WaitDelay = stopGrace
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	if err := cmd.Run(); err != nil {
@@ -532,20 +567,57 @@ func lookPath(name string, env []string) (string, error) {
 
 // dropped are removed from the binaries' environment: the user's kube
 // and Helm cluster settings (the cluster's own kubeconfig is set
-// instead), and the model key, which only the Secret's request carries.
+// instead), the model key, which only the Secret's request carries, and
+// every Helm and cosign file location, set again under the state
+// directory (cacheEnv).
 var dropped = []string{"KUBECONFIG", "HELM_KUBECONTEXT", "HELM_KUBEAPISERVER", "HELM_KUBETOKEN",
 	"HELM_KUBEASUSER", "HELM_KUBEASGROUPS", "HELM_KUBECAFILE", "HELM_KUBEINSECURE_SKIP_TLS_VERIFY",
-	"HELM_KUBETLS_SERVER_NAME", "HELM_NAMESPACE", ModelKeyEnv}
+	"HELM_KUBETLS_SERVER_NAME", "HELM_NAMESPACE", ModelKeyEnv,
+	"HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME", "HELM_PLUGINS", "HELM_REGISTRY_CONFIG",
+	"HELM_REPOSITORY_CACHE", "HELM_REPOSITORY_CONFIG", "TUF_ROOT"}
+
+// cacheDir holds what Helm and cosign keep between runs, so that no file
+// is written outside the state directory (spec 13 §13.1).
+func (t *Trainer) cacheDir() string { return filepath.Join(t.dir(), "cache") }
+
+// cacheEnv points Helm's cache, configuration and data homes (from which
+// its registry, repository and plugin paths derive) and cosign's TUF
+// cache, by default under the user's home, into the state directory.
+func (t *Trainer) cacheEnv() []string {
+	c := t.cacheDir()
+	return []string{
+		"HELM_CACHE_HOME=" + filepath.Join(c, "helm", "cache"),
+		"HELM_CONFIG_HOME=" + filepath.Join(c, "helm", "config"),
+		"HELM_DATA_HOME=" + filepath.Join(c, "helm", "data"),
+		"TUF_ROOT=" + filepath.Join(c, "sigstore"),
+	}
+}
 
 func (t *Trainer) env() []string {
-	env := make([]string, 0, len(t.Environ)+1)
+	env := make([]string, 0, len(t.Environ)+5)
 	for _, kv := range t.Environ {
 		k, _, _ := strings.Cut(kv, "=")
 		if !slices.Contains(dropped, k) {
 			env = append(env, kv)
 		}
 	}
+	env = append(env, t.cacheEnv()...)
 	return append(env, "KUBECONFIG="+t.Kubeconfig())
+}
+
+// stopGrace is how long a binary has to end after the command forwarded
+// it an interrupt (Ctrl-C) before it is killed: helm then records its
+// release as failed rather than leaving it pending, which blocks the next
+// install. Tests shorten it.
+var stopGrace = 30 * time.Second
+
+// interrupt forwards an interrupt to a binary whose run is canceled. On
+// Windows, which has no interrupt to send to a process, it kills it.
+func interrupt(cmd *exec.Cmd) error {
+	if runtime.GOOS == goosWindows {
+		return cmd.Process.Kill()
+	}
+	return cmd.Process.Signal(os.Interrupt)
 }
 
 // toolVersion runs a tool's version command and reads the first x.y.z.
