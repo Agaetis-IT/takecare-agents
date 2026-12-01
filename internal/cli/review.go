@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -477,8 +476,8 @@ func (a *app) ask(shown []*v1alpha1.Proposal, local map[string][]byte, today str
 			return nil, err
 		}
 		_, _ = fmt.Fprintf(a.stdout, "Proposal %d of %d: %s\n  action    %s\n  key       %s\n  source    %s\n  evidence  %s\n\n%s\n",
-			i+1, len(shown), printable(p.ID), p.Action, printable(string(p.Key)), p.Source,
-			printable(cmp.Or(strings.Join(p.Evidence, ", "), "none")), printable(d))
+			i+1, len(shown), kubeview.Printable(p.ID), p.Action, kubeview.Printable(string(p.Key)), p.Source,
+			kubeview.Printable(cmp.Or(strings.Join(p.Evidence, ", "), "none")), kubeview.Printable(d))
 		for {
 			_, _ = fmt.Fprint(a.stdout, "[a] accept  [v] accept and mark validated  [s] skip  [l] later  [q] stop, the rest later: ")
 			if !in.Scan() {
@@ -500,15 +499,4 @@ func (a *app) ask(shown []*v1alpha1.Proposal, local map[string][]byte, today str
 		}
 	}
 	return choices, nil
-}
-
-// printable drops the control characters, line breaks and tabs aside, of
-// what the cluster holds, before it is printed on a terminal.
-func printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
 }

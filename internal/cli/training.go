@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agaetis-it/takecare-agents/internal/kubeview"
 	"github.com/agaetis-it/takecare-agents/internal/player"
 	"github.com/agaetis-it/takecare-agents/internal/training"
 )
@@ -164,8 +165,8 @@ func (a *app) trainingVerdict(ctx context.Context, t *training.Trainer, value, n
 		return a.fail("training verdict: %v", err)
 	}
 	inv := sc.Investigation
-	_, err = fmt.Fprintf(a.stdout, "investigation %s by %s, alert %s: %s\n\n%s\n\n%s\n", inv.Name, printable(sc.Byline),
-		printable(inv.Spec.Alert.Name), runText(inv.Status.RunStatus), printable(cmp.Or(inv.Status.Diagnosis, "no diagnosis")),
+	_, err = fmt.Fprintf(a.stdout, "investigation %s by %s, alert %s: %s\n\n%s\n\n%s\n", inv.Name, kubeview.Printable(sc.Byline),
+		kubeview.Printable(inv.Spec.Alert.Name), runText(inv.Status.RunStatus), kubeview.Printable(cmp.Or(inv.Status.Diagnosis, "no diagnosis")),
 		player.Text(sc.Result))
 	if err != nil {
 		return a.fail("training verdict: %v", err)

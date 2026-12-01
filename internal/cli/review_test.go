@@ -330,13 +330,6 @@ func TestReviewJSONAndRecord(t *testing.T) {
 	}
 }
 
-// The screens print what the cluster holds without its control characters.
-func TestPrintable(t *testing.T) {
-	if got := printable("a\x1b]0;title\x07b\n\tc\r"); got != "a]0;titleb\n\tc" {
-		t.Errorf("printable: %q", got)
-	}
-}
-
 // What review refuses, each with exit code 2 and nothing written; and the
 // status's proposals when the ConfigMap cannot be read.
 func TestReviewRefusals(t *testing.T) {

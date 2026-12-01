@@ -16,6 +16,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/kubeact"
+	"github.com/agaetis-it/takecare-agents/internal/kubeview"
 )
 
 // review --maintenance (ADR 0023, spec 12 §19 lot M4): it shows a
@@ -212,13 +213,13 @@ func (p *PlanReview) text() string {
 			fmt.Fprintf(&b, ", %s", s)
 		}
 	}
-	fmt.Fprintf(&b, ": %s%s\n", cmp.Or(p.Phase, "no phase yet"), reasonText(printable(p.Reason)))
+	fmt.Fprintf(&b, ": %s%s\n", cmp.Or(p.Phase, "no phase yet"), reasonText(kubeview.Printable(p.Reason)))
 	if pub := p.Published; pub != nil {
 		state := "not published"
 		if pub.OK {
-			state = "published to " + printable(cmp.Or(pub.Destination, pub.Connector))
+			state = "published to " + kubeview.Printable(cmp.Or(pub.Destination, pub.Connector))
 		}
-		fmt.Fprintf(&b, "%s%s\n", state, suffix(printable(pub.Reason)))
+		fmt.Fprintf(&b, "%s%s\n", state, suffix(kubeview.Printable(pub.Reason)))
 	}
 
 	fmt.Fprintf(&b, "\nFindings (%d", len(p.Findings))
@@ -230,7 +231,7 @@ func (p *PlanReview) text() string {
 		b.WriteString("  none\n")
 	}
 	for _, f := range p.Findings {
-		fmt.Fprintf(&b, "  %-5s  %s\n         %s\n", f.Severity, printable(f.ID), printable(f.Text))
+		fmt.Fprintf(&b, "  %-5s  %s\n         %s\n", f.Severity, kubeview.Printable(f.ID), kubeview.Printable(f.Text))
 		writeEvidence(&b, "         ", f.Evidence)
 	}
 
@@ -247,9 +248,9 @@ func (p *PlanReview) text() string {
 			b.WriteString("  no step\n")
 		}
 		for i, s := range p.Plan.Steps {
-			fmt.Fprintf(&b, "  %d. %s  [%s]\n     %s\n", i+1, printable(s.ID), s.Class, printable(s.Text))
+			fmt.Fprintf(&b, "  %d. %s  [%s]\n     %s\n", i+1, kubeview.Printable(s.ID), s.Class, kubeview.Printable(s.Text))
 			if len(s.Findings) > 0 {
-				fmt.Fprintf(&b, "     answers: %s\n", printable(strings.Join(s.Findings, ", ")))
+				fmt.Fprintf(&b, "     answers: %s\n", kubeview.Printable(strings.Join(s.Findings, ", ")))
 			}
 		}
 		b.WriteString("\nPull requests:\n")
@@ -257,14 +258,14 @@ func (p *PlanReview) text() string {
 			b.WriteString("  none opened\n")
 		}
 		for _, pr := range p.Plan.PullRequests {
-			fmt.Fprintf(&b, "  %s  %s  (%s)\n", printable(pr.Repository), printable(pr.URL), printable(pr.Branch))
+			fmt.Fprintf(&b, "  %s  %s  (%s)\n", kubeview.Printable(pr.Repository), kubeview.Printable(pr.URL), kubeview.Printable(pr.Branch))
 		}
 	}
 
 	if len(p.BlindSpots) > 0 {
 		b.WriteString("\nBlind spots (not read):\n")
 		for _, s := range p.BlindSpots {
-			fmt.Fprintf(&b, "  %s: %s\n", printable(s.Ref), printable(s.Reason))
+			fmt.Fprintf(&b, "  %s: %s\n", kubeview.Printable(s.Ref), kubeview.Printable(s.Reason))
 		}
 	}
 	return b.String()
@@ -276,7 +277,7 @@ func writeEvidence(b *strings.Builder, indent string, ev []v1alpha1.Evidence) {
 	}
 	parts := make([]string, 0, len(ev))
 	for _, e := range ev {
-		parts = append(parts, printable(e.Tool)+suffix(printable(e.Record)))
+		parts = append(parts, kubeview.Printable(e.Tool)+suffix(kubeview.Printable(e.Record)))
 	}
 	fmt.Fprintf(b, "%sevidence: %s\n", indent, strings.Join(parts, "; "))
 }
@@ -307,7 +308,7 @@ func (a *app) askPlan(m *v1alpha1.TakeCareMaintenance) (string, []v1alpha1.Verdi
 	if m.Status.Plan != nil && len(m.Status.Plan.Steps) > 0 {
 		_, _ = fmt.Fprintln(a.stdout, "\nYour verdict on each step: [r] right  [p] partly  [w] wrong  [s] skip  [q] stop, nothing written")
 		for i, s := range m.Status.Plan.Steps {
-			answer, err := read(fmt.Sprintf("  %d. %s: ", i+1, printable(s.ID)), true)
+			answer, err := read(fmt.Sprintf("  %d. %s: ", i+1, kubeview.Printable(s.ID)), true)
 			if err != nil {
 				return "", nil, err
 			}
