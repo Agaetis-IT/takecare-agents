@@ -48,12 +48,20 @@ func LoadWorld(s *Scenario, mapDir string) (*World, error) {
 		return nil, fmt.Errorf("the %s Map (%s): %w", s.Ground.Map, mapDir, err)
 	}
 	w := &World{Entries: m.Entries}
+	if err := w.addCorpus(s); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// addCorpus adds, for a live demo scenario, the records it can cite.
+func (w *World) addCorpus(s *Scenario) error {
 	if s.Fault.Injection.Driver == driverDemo {
 		// The records a live demo scenario can cite: the corpus's seeds
 		// for that scenario (the generated noise has no stable id).
 		c, err := corpus.Seeds(s.ID, time.Now())
 		if err != nil {
-			return nil, fmt.Errorf("the demo corpus: %w", err)
+			return fmt.Errorf("the demo corpus: %w", err)
 		}
 		w.Records = map[string]map[string]bool{}
 		for source, records := range c {
@@ -64,7 +72,7 @@ func LoadWorld(s *Scenario, mapDir string) (*World, error) {
 		}
 		served, err := corpus.Served(s.ID)
 		if err != nil {
-			return nil, fmt.Errorf("the demo corpus: %w", err)
+			return fmt.Errorf("the demo corpus: %w", err)
 		}
 		w.Served = map[string]*regexp.Regexp{}
 		for source, ids := range served {
@@ -73,7 +81,7 @@ func LoadWorld(s *Scenario, mapDir string) (*World, error) {
 			}
 		}
 	}
-	return w, nil
+	return nil
 }
 
 // Values of the format the rules below read.
