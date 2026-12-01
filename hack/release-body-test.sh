@@ -34,6 +34,9 @@ expect "nine images" 9 "$(grep -c '^- `ghcr.io/example/takecare-agents-.*:0.6.0`
 expect "three charts" 3 "$(grep -c '^- `oci://ghcr.io/example/charts/.* --version 0.6.0`$' <<<"$body")"
 expect "the go install line" 1 "$(grep -c 'cmd/takecare@v0.6.0`$' <<<"$body")"
 expect "the verification names the version" 1 "$(grep -c '^cosign verify-blob --bundle takecare-0.6.0-checksums.txt.sigstore.json' <<<"$body")"
+id=https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0
+expect "every verification names the exact identity of the version" 3 "$(grep -cF -- "--certificate-identity '${id}' " <<<"$body")"
+expect "no regexp in the body" 0 "$(grep -c 'identity-regexp' <<<"$body" || true)"
 expect "no front matter left" 0 "$(grep -c '^---$\|^version:\|^date:' <<<"$body" || true)"
 
 body="$(hack/release-body.sh body 0.5.1 ghcr.io/example "$tmp/notes.md")"
@@ -43,6 +46,19 @@ expect "without a what's new, the body opens with the changelog" '## Changelog' 
 fails "empty notes fail" hack/release-body.sh body 0.6.0 ghcr.io/example "$tmp/empty.md" "$tmp/wn.md"
 printf '## Highlights\n\n- One.\n' >"$tmp/bare.md"
 fails "a what's new without front matter fails" hack/release-body.sh body 0.6.0 ghcr.io/example "$tmp/notes.md" "$tmp/bare.md"
+
+expect "the identity of a final" "$id" "$(hack/release-body.sh identity 0.6.0)"
+expect "the identity of a release candidate" "${id}-rc.1" "$(hack/release-body.sh identity 0.6.0-rc.1)"
+fails "a version with its v is refused" hack/release-body.sh identity v0.6.0
+fails "a ref that is not a version is refused" hack/release-body.sh identity 0.6.0/x
+re="$(hack/release-body.sh identity-regexp)"
+for good in "$id" "${id}-rc.1" "$(hack/release-body.sh identity 10.20.30)"; do
+  expect "the regexp accepts ${good##*@}" 1 "$(grep -cE "$re" <<<"$good")"
+done
+for bad in "${id%@*}@refs/heads/main" "${id}/x" "${id%.0}" "${id/release.yaml/releaseXyaml}" "${id/github.com/githubXcom}" \
+  "https://github.com/Agaetis-IT/takecare-agents/xgithub/workflows/release.yaml@refs/tags/v0.6.0" "${id/takecare-agents\//takecare-agents-fork/}" "x${id}"; do
+  expect "the regexp refuses ${bad}" 0 "$(grep -cE "$re" <<<"$bad" || true)"
+done
 
 tags=$'v0.1.0-rc.1\nv0.1.0\nv0.2.0-rc.1\nv0.2.0\nv0.3.0\nv0.3.1\nv0.4.0\nv0.5.0\nv0.6.0-rc.1\nv0.10.0-rc.1\nnot-a-tag'
 expect "a final starts from the previous final" v0.5.0 "$(hack/release-body.sh previous-final 0.6.0 <<<"$tags")"
