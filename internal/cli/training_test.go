@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -213,5 +215,64 @@ func TestTrainingVerdictAndFollow(t *testing.T) {
 	a, out, _ = recordedTraining(t, "", false, w)
 	if code := a.run(ctx, []string{cmdTraining, trainFollow}); code != ExitOK || !strings.Contains(out.String(), "stopped following") {
 		t.Errorf("Ctrl-C: exit %d, %q", code, out)
+	}
+}
+
+// blockedStdin is a terminal nobody types on: its first read says the
+// prompt is waiting, then blocks until the test ends.
+type blockedStdin struct {
+	waiting chan struct{}
+	once    sync.Once
+	done    chan struct{}
+}
+
+func newBlockedStdin(t *testing.T) *blockedStdin {
+	s := &blockedStdin{waiting: make(chan struct{}), done: make(chan struct{})}
+	t.Cleanup(func() { close(s.done) })
+	return s
+}
+
+func (s *blockedStdin) Read([]byte) (int, error) {
+	s.once.Do(func() { close(s.waiting) })
+	<-s.done
+	return 0, io.EOF
+}
+
+// Ctrl-C at a prompt (training verdict's, training down's) ends it at
+// once, with nothing written or deleted, instead of waiting for a line.
+func TestTrainingPromptInterrupted(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"verdict", []string{cmdTraining, trainVerdict}, "interrupted: nothing written"},
+		{"down", []string{cmdTraining, trainDown}, "nothing deleted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &fakeWriter{}
+			a, out, errOut := recordedTraining(t, "", true, w)
+			in := newBlockedStdin(t)
+			a.stdin = in
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() {
+				select {
+				case <-in.waiting:
+					cancel()
+				case <-time.After(10 * time.Second):
+				}
+			}()
+			code := make(chan int, 1)
+			go func() { code <- a.run(ctx, tc.args) }()
+			select {
+			case c := <-code:
+				if c != ExitError || w.made || !strings.Contains(errOut.String(), tc.want) {
+					t.Errorf("exit %d, writer opened %v, stderr %q, stdout %q", c, w.made, errOut, out)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the prompt did not end on the interrupt")
+			}
+		})
 	}
 }

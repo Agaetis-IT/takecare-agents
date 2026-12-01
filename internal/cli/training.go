@@ -28,7 +28,9 @@ Usage:
   takecare training down     [--name N] [--yes]             delete the cluster and its state directory
 
 Scenarios: ` + strings.Join(training.Scenarios(), ", ") + `. A verdict is right, partly or wrong;
-on a terminal and without --value, it is asked.
+on a terminal and without --value, it is asked ([r] [p] [w], q stops with
+nothing written). down names what it deletes and asks [y/N] on a terminal;
+without one, --yes. Ctrl-C at a prompt ends it, nothing written or deleted.
 
 It writes only into the k3d cluster it created, with that cluster's own
 kubeconfig: --kubeconfig and --context are refused. The model key comes from
@@ -49,7 +51,7 @@ const (
 // trainCommands are the training commands, in the usage's order.
 var trainCommands = []string{trainUp, trainIncident, trainFollow, trainVerdict, trainReset, trainDown}
 
-// training runs takecare training up|down|reset.
+// training runs takecare training up|incident|follow|verdict|reset|down.
 func (a *app) training(ctx context.Context, args []string) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		w := a.stderr
@@ -124,7 +126,7 @@ func (a *app) training(ctx context.Context, args []string) int {
 			return a.fail("training down: no terminal to confirm: pass --yes")
 		}
 		err = t.Down(ctx, func(what string) bool {
-			return yes || a.confirm("delete "+what+"? [y/N] ")
+			return yes || a.confirm(ctx, "delete "+what+"? [y/N] ")
 		})
 	}
 	if err != nil {
@@ -172,7 +174,7 @@ func (a *app) trainingVerdict(ctx context.Context, t *training.Trainer, value, n
 		return a.fail("training verdict: %v", err)
 	}
 	if value == "" {
-		if value, err = a.askValue(); err != nil {
+		if value, err = a.askValue(ctx); err != nil {
 			return a.fail("training verdict: %v", err)
 		}
 	}
