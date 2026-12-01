@@ -5,7 +5,7 @@
 | Status | Proposed |
 | Date | 2026-11-24 |
 | Related decisions | ADR 0001, 0008, 0014, 0015, 0019, 0023; specs 03, 04, 06 (§5, §11), 08 (§4, §6), 10 (§3, §4, §7), 14 |
-| Amended | by ADR 0023 (Proposed): the training ground (§13), the action commands and the write scope (§14), a role's pause in `status` (§3.2) |
+| Amended | by ADR 0023 (Accepted): the training ground (§13), the action commands and the write scope (§14), a role's pause in `status` (§3.2) |
 
 ## 1. Purpose
 
