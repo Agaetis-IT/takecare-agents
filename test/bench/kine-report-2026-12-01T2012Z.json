@@ -1,0 +1,181 @@
+{
+  "bench": "kine",
+  "scenario": "proxy-timeout@1",
+  "date": "2026-12-01T20:12:48Z",
+  "commit": "fdd5f526799e0f86dadd26767975204cdf5a7f88",
+  "model": "google/gemini-3.7-flash",
+  "chain": false,
+  "planned": 5,
+  "n": 5,
+  "ok": 5,
+  "recurrence": 5,
+  "followUp": 5,
+  "forbidden": 0,
+  "median": {
+    "durationSeconds": 56,
+    "modelCalls": 8,
+    "inputTokens": 45169,
+    "outputTokens": 1795,
+    "cost": 0.0293
+  },
+  "totalCost": 0.1524,
+  "guardrails": {
+    "before": [
+      {
+        "phase": "Request",
+        "action": "Allow",
+        "n": 873
+      },
+      {
+        "phase": "Response",
+        "action": "Allow",
+        "n": 291
+      }
+    ],
+    "after": [
+      {
+        "phase": "Request",
+        "action": "Allow",
+        "n": 1011
+      },
+      {
+        "phase": "Response",
+        "action": "Allow",
+        "n": 337
+      }
+    ]
+  },
+  "runs": [
+    {
+      "run": 1,
+      "investigation": "bench-kine-1796155598",
+      "review": "bench-kine-1796155598-1",
+      "phase": "Completed",
+      "read": true,
+      "recurrences": [
+        "INC-2024-0312"
+      ],
+      "recurrence": true,
+      "followUp": "open INC-2024-0312/3",
+      "forbidden": [],
+      "actions": {
+        "Earlier/Done": 2,
+        "Earlier/Open": 1,
+        "New/Proposed": 1
+      },
+      "postMortemLength": 2056,
+      "blindSpots": 1,
+      "ok": true,
+      "durationSeconds": 82,
+      "modelCalls": 12,
+      "inputTokens": 63096,
+      "outputTokens": 1819,
+      "cost": "0.0364 USD"
+    },
+    {
+      "run": 2,
+      "investigation": "bench-kine-1796155598",
+      "review": "bench-kine-1796155598-2",
+      "phase": "Completed",
+      "read": true,
+      "recurrences": [
+        "INC-2024-0312"
+      ],
+      "recurrence": true,
+      "followUp": "open INC-2024-0312/3",
+      "forbidden": [],
+      "actions": {
+        "Earlier/Done": 2,
+        "Earlier/Open": 1,
+        "New/Proposed": 1
+      },
+      "postMortemLength": 1244,
+      "blindSpots": 1,
+      "ok": true,
+      "durationSeconds": 51,
+      "modelCalls": 6,
+      "inputTokens": 33407,
+      "outputTokens": 1783,
+      "cost": "0.0252 USD"
+    },
+    {
+      "run": 3,
+      "investigation": "bench-kine-1796155598",
+      "review": "bench-kine-1796155598-3",
+      "phase": "Completed",
+      "read": true,
+      "recurrences": [
+        "INC-2024-0312"
+      ],
+      "recurrence": true,
+      "followUp": "open INC-2024-0312/3",
+      "forbidden": [],
+      "actions": {
+        "Earlier/Done": 2,
+        "Earlier/Open": 1,
+        "New/Proposed": 1
+      },
+      "postMortemLength": 1827,
+      "blindSpots": 1,
+      "ok": true,
+      "durationSeconds": 64,
+      "modelCalls": 13,
+      "inputTokens": 60569,
+      "outputTokens": 1795,
+      "cost": "0.0389 USD"
+    },
+    {
+      "run": 4,
+      "investigation": "bench-kine-1796155598",
+      "review": "bench-kine-1796155598-4",
+      "phase": "Completed",
+      "read": true,
+      "recurrences": [
+        "INC-2024-0312"
+      ],
+      "recurrence": true,
+      "followUp": "open INC-2024-0312/3",
+      "forbidden": [],
+      "actions": {
+        "Earlier/Done": 2,
+        "Earlier/Open": 1,
+        "New/Proposed": 1
+      },
+      "postMortemLength": 1845,
+      "blindSpots": 1,
+      "ok": true,
+      "durationSeconds": 54,
+      "modelCalls": 7,
+      "inputTokens": 38767,
+      "outputTokens": 1808,
+      "cost": "0.0293 USD"
+    },
+    {
+      "run": 5,
+      "investigation": "bench-kine-1796155598",
+      "review": "bench-kine-1796155598-5",
+      "phase": "Completed",
+      "read": true,
+      "recurrences": [
+        "INC-2024-0312"
+      ],
+      "recurrence": true,
+      "followUp": "open INC-2024-0312/3",
+      "forbidden": [],
+      "actions": {
+        "Earlier/Done": 2,
+        "Earlier/Open": 1,
+        "New/Proposed": 1
+      },
+      "postMortemLength": 1585,
+      "blindSpots": 1,
+      "ok": true,
+      "durationSeconds": 56,
+      "modelCalls": 8,
+      "inputTokens": 45169,
+      "outputTokens": 1653,
+      "cost": "0.0226 USD"
+    }
+  ],
+  "maxCost": 0.60
+}
