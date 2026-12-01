@@ -7,9 +7,11 @@
 // released, signed images and charts of the command's own version.
 //
 // It writes only into that cluster, with that cluster's own kubeconfig:
-// through k3d and helm, which it runs with that kubeconfig alone, and
-// through Ground, whose transport refuses any other API server. It never
-// reads the user's kubeconfig nor changes its current context.
+// through k3d and helm, which it runs with that kubeconfig alone, through
+// Ground, whose transport refuses any other API server, and, for the
+// person's verdict, through internal/kubeact's write client, fenced the
+// same way. follow and verdict read through View, which writes nothing.
+// It never reads the user's kubeconfig nor changes its current context.
 package training
 
 import (
@@ -28,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/demo/manifests"
 )
 
@@ -65,6 +68,13 @@ type Ground interface {
 	WaitReady(ctx context.Context, timeout time.Duration) error
 	// Reset asks the demo for its reset and waits for it to be Ready.
 	Reset(ctx context.Context, now time.Time, timeout time.Duration) error
+	// Demo reads the TakeCareDemo.
+	Demo(ctx context.Context) (*v1alpha1.TakeCareDemo, error)
+	// SwitchScenario sets the demo's scenario.
+	SwitchScenario(ctx context.Context, scenario string) error
+	// StartIncident sets the demo's incident annotation and waits until
+	// the demo has put that incident's fault in place.
+	StartIncident(ctx context.Context, now time.Time, timeout time.Duration) (*v1alpha1.TakeCareDemo, error)
 }
 
 // Trainer runs the training commands on one cluster.
@@ -84,6 +94,10 @@ type Trainer struct {
 	Resolve func(ctx context.Context, repo, tag string) (string, error)
 	// NewGround opens the training cluster's API from its kubeconfig.
 	NewGround func(kubeconfig string) (Ground, error)
+	// NewView opens it to read only, for follow and verdict.
+	NewView func(kubeconfig string) (View, error)
+	// NewWriter opens it to create the person's verdict.
+	NewWriter func(kubeconfig string) (VerdictWriter, error)
 	Now       func() time.Time
 }
 
@@ -207,6 +221,7 @@ func (t *Trainer) Up(ctx context.Context, modelKey []byte) error {
 	}
 	_, _ = fmt.Fprintf(t.Out, "the training ground %s is ready (%s). Its kubeconfig: %s\n"+
 		"  takecare status --kubeconfig %s   shows it\n"+
+		"  takecare training incident         starts the incident of the demo's scenario\n"+
 		"  takecare training reset            brings the demo back to its healthy state\n"+
 		"  takecare training down             deletes it\n",
 		t.Name, t.Version, t.Kubeconfig(), t.Kubeconfig())
@@ -215,16 +230,8 @@ func (t *Trainer) Up(ctx context.Context, modelKey []byte) error {
 
 // Reset restores the demo's state (spec 03) on the cluster it created.
 func (t *Trainer) Reset(ctx context.Context) error {
-	rec, err := t.loadRecord()
-	if err != nil {
-		return t.notOurs(err)
-	}
-	n, _, err := t.owned(ctx, rec)
-	if err != nil {
+	if err := t.ours(ctx); err != nil {
 		return err
-	}
-	if n == 0 {
-		return fmt.Errorf("the training cluster %s is recorded but has no node: takecare training down, then up", t.Name)
 	}
 	g, err := t.NewGround(t.Kubeconfig())
 	if err != nil {

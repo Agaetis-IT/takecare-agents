@@ -308,6 +308,11 @@ func (a *app) askVerdict(ctx context.Context, r *kubeview.Reader, ns string, kin
 		}
 	}
 	_, _ = fmt.Fprintln(a.stdout, b.String())
+	return a.askValue()
+}
+
+// askValue reads right, partly or wrong on the terminal; q stops.
+func (a *app) askValue() (string, error) {
 	in := bufio.NewScanner(a.stdin)
 	for {
 		_, _ = fmt.Fprint(a.stdout, "[r] right  [p] partly  [w] wrong  [q] stop, nothing written: ")

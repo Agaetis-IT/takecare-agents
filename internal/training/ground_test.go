@@ -23,15 +23,16 @@ import (
 )
 
 // Spec 13 §13.1: the training client reaches its own cluster and nothing
-// else. Its methods are the ground's four, it holds one client, and that
-// client's transport is fenced (TestGroundOnly).
+// else. Its methods are the ground's, the demo's scenario and incident
+// among them (§13.3), it holds one client, and that client's transport is
+// fenced (TestGroundOnly).
 func TestGroundMethodSet(t *testing.T) {
 	var got []string //nolint:prealloc // filled by an iterator
 	for m := range reflect.TypeFor[*kubeGround]().Methods() {
 		got = append(got, m.Name)
 	}
 	slices.Sort(got)
-	if diff := cmp.Diff([]string{"Apply", "Reset", "Secrets", "WaitReady"}, got); diff != "" {
+	if diff := cmp.Diff([]string{"Apply", "Demo", "Reset", "Secrets", "StartIncident", "SwitchScenario", "WaitReady"}, got); diff != "" {
 		t.Errorf("*kubeGround's exported methods (-want +got):\n%s", diff)
 	}
 	if n := reflect.TypeFor[kubeGround]().NumField(); n != 1 {

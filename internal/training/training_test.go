@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/demo/manifests"
 )
 
@@ -34,6 +37,33 @@ type fakeGround struct {
 	applied  []string
 	waitErr  error
 	resetErr error
+	// demo is the TakeCareDemo the ground holds; StartIncident puts its
+	// fault in place unless incidentErr is set.
+	demo        v1alpha1.TakeCareDemo
+	incidentErr error
+}
+
+func (g *fakeGround) Demo(context.Context) (*v1alpha1.TakeCareDemo, error) {
+	g.calls = append(g.calls, demoName)
+	d := g.demo
+	return &d, nil
+}
+
+func (g *fakeGround) SwitchScenario(_ context.Context, scenario string) error {
+	g.calls = append(g.calls, "scenario "+scenario)
+	g.demo.Spec.Scenario = scenario
+	return nil
+}
+
+func (g *fakeGround) StartIncident(_ context.Context, now time.Time, _ time.Duration) (*v1alpha1.TakeCareDemo, error) {
+	g.calls = append(g.calls, callIncident)
+	if g.incidentErr != nil {
+		return nil, g.incidentErr
+	}
+	g.demo.Status.IncidentStartedAt = &metav1.Time{Time: now}
+	g.demo.Status.ExpectedAlertWindow = &v1alpha1.TimeWindow{From: metav1.NewTime(now.Add(2 * time.Minute)), To: metav1.NewTime(now.Add(210 * time.Second))}
+	d := g.demo
+	return &d, nil
 }
 
 func (g *fakeGround) Secrets(_ context.Context, key []byte, _ time.Time) error {
@@ -55,7 +85,7 @@ func (g *fakeGround) WaitReady(context.Context, time.Duration) error {
 }
 
 func (g *fakeGround) Reset(context.Context, time.Time, time.Duration) error {
-	g.calls = append(g.calls, "reset")
+	g.calls = append(g.calls, callReset)
 	return g.resetErr
 }
 
@@ -71,6 +101,8 @@ type rig struct {
 	fake   string // FAKE_DIR
 	tr     *Trainer
 	ground *fakeGround
+	view   *fakeView
+	writer *fakeWriter
 	out    *bytes.Buffer
 	// kubeconfigs NewGround was opened on.
 	opened []string
@@ -91,7 +123,8 @@ func newRig(t *testing.T) *rig {
 	for _, c := range charts {
 		writeFile(t, filepath.Join(fake, "digest-"+c), digestOf(chartRepo(c)))
 	}
-	r := &rig{t: t, fake: fake, ground: &fakeGround{}, out: &bytes.Buffer{}}
+	r := &rig{t: t, fake: fake, ground: &fakeGround{demo: v1alpha1.TakeCareDemo{Spec: v1alpha1.TakeCareDemoSpec{Scenario: scenarioProxy, AppNamespace: testAppNS}}},
+		view: &fakeView{}, writer: &fakeWriter{}, out: &bytes.Buffer{}}
 	r.tr = &Trainer{
 		Version: testVersion, Name: DefaultName, StateBase: state, Out: r.out,
 		Environ: []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_DIR=" + fake, "KUBECONFIG=" + userKube,
@@ -105,6 +138,14 @@ func newRig(t *testing.T) *rig {
 		NewGround: func(kubeconfig string) (Ground, error) {
 			r.opened = append(r.opened, kubeconfig)
 			return r.ground, nil
+		},
+		NewView: func(kubeconfig string) (View, error) {
+			r.opened = append(r.opened, "view "+kubeconfig)
+			return r.view, nil
+		},
+		NewWriter: func(kubeconfig string) (VerdictWriter, error) {
+			r.opened = append(r.opened, "writer "+kubeconfig)
+			return r.writer, nil
 		},
 		Now: func() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) },
 	}
@@ -377,7 +418,7 @@ func TestDownAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.calls()
-	if err := r.tr.Reset(t.Context()); err != nil || r.ground.calls[len(r.ground.calls)-1] != "reset" {
+	if err := r.tr.Reset(t.Context()); err != nil || r.ground.calls[len(r.ground.calls)-1] != callReset {
 		t.Errorf("reset: %v, %q", err, r.ground.calls)
 	}
 
@@ -385,9 +426,9 @@ func TestDownAndReset(t *testing.T) {
 	nodes, _ := os.ReadFile(filepath.Join(r.fake, "nodes"))
 	writeFile(t, filepath.Join(r.fake, "nodes"), "s\tserver\tsomeone-else\na\tagent\tsomeone-else\n")
 	for name, run := range map[string]func() error{
-		"down":  func() error { return r.tr.Down(t.Context(), yes) },
-		"reset": func() error { return r.tr.Reset(t.Context()) },
-		"up":    r.up,
+		"down":    func() error { return r.tr.Down(t.Context(), yes) },
+		callReset: func() error { return r.tr.Reset(t.Context()) },
+		"up":      r.up,
 	} {
 		if err := run(); err == nil || !strings.Contains(err.Error(), "not the one takecare created") {
 			t.Errorf("%s on a cluster not ours: %v", name, err)
@@ -444,9 +485,9 @@ func TestNodeWithoutOwnerLabel(t *testing.T) {
 				"\nk3d-takecare-training-agent-0\tagent\t"+agent+"\nk3d-takecare-training-serverlb\tloadbalancer\t\n")
 			r.calls()
 			for name, run := range map[string]func() error{
-				"up":    r.up,
-				"down":  func() error { return r.tr.Down(t.Context(), yes) },
-				"reset": func() error { return r.tr.Reset(t.Context()) },
+				"up":      r.up,
+				"down":    func() error { return r.tr.Down(t.Context(), yes) },
+				callReset: func() error { return r.tr.Reset(t.Context()) },
 			} {
 				if err := run(); err == nil || !strings.Contains(err.Error(), "not the one takecare created") {
 					t.Errorf("%s with a %s node without the owner label: %v", name, missing, err)

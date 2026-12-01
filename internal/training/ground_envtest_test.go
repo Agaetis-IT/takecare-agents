@@ -11,6 +11,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -105,7 +106,7 @@ func TestKubeGround(t *testing.T) {
 	go func() {
 		for ctx.Err() == nil {
 			var demo v1alpha1.TakeCareDemo
-			if admin.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: "demo"}, &demo) == nil {
+			if admin.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: demoName}, &demo) == nil {
 				if v := demo.Annotations[v1alpha1.AnnotationReset]; v != "" && demo.Status.LastHandled.Reset != v {
 					demo.Status.LastHandled.Reset = v
 					demo.Status.Phase = v1alpha1.DemoReady
@@ -118,15 +119,61 @@ func TestKubeGround(t *testing.T) {
 	if err := g.Reset(ctx, now, 10*time.Second); err != nil {
 		t.Errorf("reset: %v", err)
 	}
+
+	checkIncident(t, g, admin, now)
+}
+
+// checkIncident: the scenario switch changes spec.scenario alone; the
+// incident is started once the demo has handled that very value and set
+// its window. The demo controller's part is played by the test.
+func checkIncident(t *testing.T, g Ground, admin client.Client, now time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	if err := g.SwitchScenario(ctx, "bad-config-rollout"); err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	if d, err := g.Demo(ctx); err != nil || d.Spec.Scenario != "bad-config-rollout" || d.Spec.AppNamespace != testAppNS {
+		t.Errorf("demo after the switch: %+v, %v", d, err)
+	}
+	if err := g.SwitchScenario(ctx, "nope"); err == nil {
+		t.Error("the API took a scenario out of the enum")
+	}
+	go func() {
+		for ctx.Err() == nil {
+			var demo v1alpha1.TakeCareDemo
+			if admin.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: demoName}, &demo) == nil {
+				if v := demo.Annotations[v1alpha1.AnnotationIncident]; v != "" && demo.Status.LastHandled.Incident != v {
+					at := metav1.Now()
+					demo.Status.LastHandled.Incident = v
+					demo.Status.IncidentStartedAt = &at
+					demo.Status.ExpectedAlertWindow = &v1alpha1.TimeWindow{From: at, To: at}
+					demo.Status.Phase = v1alpha1.DemoIncidentInProgress
+					_ = admin.Status().Update(ctx, &demo)
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	d, err := g.StartIncident(ctx, now.Add(time.Minute), 10*time.Second)
+	if err != nil {
+		t.Fatalf("incident: %v", err)
+	}
+	if d.Status.LastHandled.Incident != d.Annotations[v1alpha1.AnnotationIncident] || d.Status.ExpectedAlertWindow == nil {
+		t.Errorf("incident: %+v", d.Status)
+	}
+	// A second incident gets a value of its own, handled again.
+	if _, err := g.StartIncident(ctx, now.Add(2*time.Minute), 10*time.Second); err != nil {
+		t.Errorf("second incident: %v", err)
+	}
 }
 
 func writeKubeconfig(t *testing.T, cfg *rest.Config) string {
 	t.Helper()
 	kc := clientcmdapi.NewConfig()
-	kc.Clusters["envtest"] = &clientcmdapi.Cluster{Server: cfg.Host, CertificateAuthorityData: cfg.CAData}
+	kc.Clusters[envtestName] = &clientcmdapi.Cluster{Server: cfg.Host, CertificateAuthorityData: cfg.CAData}
 	kc.AuthInfos["admin"] = &clientcmdapi.AuthInfo{ClientCertificateData: cfg.CertData, ClientKeyData: cfg.KeyData}
-	kc.Contexts["envtest"] = &clientcmdapi.Context{Cluster: "envtest", AuthInfo: "admin"}
-	kc.CurrentContext = "envtest"
+	kc.Contexts[envtestName] = &clientcmdapi.Context{Cluster: envtestName, AuthInfo: "admin"}
+	kc.CurrentContext = envtestName
 	path := filepath.Join(t.TempDir(), "kubeconfig")
 	if err := clientcmd.WriteToFile(*kc, path); err != nil {
 		t.Fatal(err)

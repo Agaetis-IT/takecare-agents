@@ -21,7 +21,7 @@ func TestBuiltinIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var want []string
+	want := make([]string, 0, len(files))
 	for _, f := range files {
 		want = append(want, strings.TrimSuffix(filepath.Base(f), ".yaml"))
 	}
