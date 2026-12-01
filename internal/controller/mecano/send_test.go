@@ -209,29 +209,42 @@ func TestRunnerSendsNoMoreAfterTheDeadline(t *testing.T) {
 
 // The Mécano gets a warning event when a propose refusal's reason
 // changes from its previous completed maintenance (spec 12 §6.3.3), once
-// per change, naming the code and no repository.
+// per change, naming the code and no repository. Refusals count by
+// repository and reason: a repository may carry two, and their order is
+// no change.
 func TestRunnerWarnsOnARefusalChange(t *testing.T) {
 	const (
 		unprotected = "DefaultBranchUnprotected"
 		unknown     = "ProtectionUnknown"
+		ciUnknown   = "CIConfigUnknown"
+		noDraft     = "DraftUnavailable"
 	)
-	refused := func(code string) []engine.ToolCall {
-		return []engine.ToolCall{{Name: mecanoagent.ProposeTool, Arguments: map[string]string{argRepository: repoDeploy}, Text: code + ": refused", IsError: true}}
+	refused := func(codes ...string) []engine.ToolCall {
+		calls := make([]engine.ToolCall, 0, len(codes))
+		for _, code := range codes {
+			calls = append(calls, engine.ToolCall{Name: mecanoagent.ProposeTool, Arguments: map[string]string{argRepository: repoDeploy}, Text: code + ": refused", IsError: true})
+		}
+		return calls
 	}
-	spotOf := func(code string) v1alpha1.NotSeen {
-		return mecanoagent.Refusals(refused(code), []string{repoDeploy}, "")[0]
+	// spotsOf keeps the order given: a record written in another order
+	// than the runner's sort holds the same refusals.
+	spotsOf := func(codes ...string) []v1alpha1.NotSeen {
+		return mecanoagent.Refusals(refused(codes...), []string{repoDeploy}, "")
 	}
 	m := unitMecano(v1alpha1.LevelPractitioner, practitionerSlots)
 	for _, tc := range []struct {
 		name   string
 		before []v1alpha1.NotSeen
-		now    string
-		event  bool
+		now    []string
+		event  string
 	}{
-		{name: "first refusal", now: unprotected, event: true},
-		{name: "reason changed", before: []v1alpha1.NotSeen{spotOf(unknown)}, now: unprotected, event: true},
-		{name: "same reason", before: []v1alpha1.NotSeen{spotOf(unprotected)}, now: unprotected},
-		{name: "no refusal now", before: []v1alpha1.NotSeen{spotOf(unprotected)}},
+		{name: "first refusal", now: []string{unprotected}, event: unprotected},
+		{name: "reason changed", before: spotsOf(unknown), now: []string{unprotected}, event: unprotected},
+		{name: "same reason", before: spotsOf(unprotected), now: []string{unprotected}},
+		{name: "no refusal now", before: spotsOf(unprotected)},
+		{name: "two reasons, one changes", before: spotsOf(ciUnknown, unknown), now: []string{noDraft, unknown}, event: noDraft},
+		{name: "two reasons, another order", before: spotsOf(unknown, ciUnknown), now: []string{ciUnknown, unknown}},
+		{name: "one of two reasons clears", before: spotsOf(ciUnknown, unknown), now: []string{unknown}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prev := unitMaintenance("maintenance-previous", v1alpha1.RunCompleted, func(o *v1alpha1.TakeCareMaintenance) {
@@ -240,9 +253,7 @@ func TestRunnerWarnsOnARefusalChange(t *testing.T) {
 			})
 			mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
 			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m.DeepCopy(), prev, mt, readyProposeConnector(nil), enforcedPolicy(RoleOf(m), repoDeploy))
-			if tc.now != "" {
-				f.runs.calls = refused(tc.now)
-			}
+			f.runs.calls = refused(tc.now...)
 			f.start(t, mt)
 			if st := f.wait(t, mtName, "ended", isEnded).Status; st.Phase != v1alpha1.RunCompleted {
 				t.Fatalf("phase %s (%s)", st.Phase, st.Reason)
@@ -257,11 +268,14 @@ func TestRunnerWarnsOnARefusalChange(t *testing.T) {
 					warnings = append(warnings, e)
 				}
 			}
-			if tc.event != (len(warnings) == 1) || len(warnings) > 1 {
-				t.Fatalf("events %q, want one: %v", warnings, tc.event)
+			if (tc.event != "") != (len(warnings) == 1) || len(warnings) > 1 {
+				t.Fatalf("events %q, want one: %v", warnings, tc.event != "")
 			}
-			if tc.event && (!strings.Contains(warnings[0], tc.now) || strings.Contains(warnings[0], repoDeploy) || !strings.HasPrefix(warnings[0], "Warning")) {
-				t.Errorf("event %q: want a warning naming %s and no repository", warnings[0], tc.now)
+			if tc.event == "" {
+				return
+			}
+			if w := warnings[0]; !strings.Contains(w, "now "+tc.event+";") || strings.Contains(w, repoDeploy) || !strings.HasPrefix(w, "Warning") {
+				t.Errorf("event %q: want a warning naming %s alone and no repository", w, tc.event)
 			}
 		})
 	}

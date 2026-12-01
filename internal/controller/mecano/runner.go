@@ -438,9 +438,11 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 }
 
 // refusalChanged emits the Mécano's warning event when a propose
-// refusal's reason changed (spec 12 §6.3.3): a repository refused now
-// with another reason than in the Mécano's previous completed
-// maintenance, or refused now and not then. Once per change, since the
+// refusal's reason changed (spec 12 §6.3.3): a (repository, reason)
+// refusal now that the Mécano's previous completed maintenance did not
+// have, a repository refused for another reason or refused anew. A
+// repository may carry several reasons: each pair counts on its own, and
+// their order does not. Once per change, since the
 // next maintenance compares with this one; the message names the reasons'
 // codes only, never a repository: the maintenance's blind spots name it.
 func (w *Runner) refusalChanged(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v1alpha1.TakeCareMecano, spots []v1alpha1.NotSeen) {
@@ -464,14 +466,14 @@ func (w *Runner) refusalChanged(ctx context.Context, mt *v1alpha1.TakeCareMainte
 			last = o
 		}
 	}
-	var before map[string]string
+	var before map[refusal]bool
 	if last != nil {
 		before = refusals(last.Status.BlindSpots)
 	}
 	var changed []string
-	for repo, code := range now {
-		if before[repo] != code {
-			changed = append(changed, code)
+	for r := range now {
+		if !before[r] {
+			changed = append(changed, r.code)
 		}
 	}
 	if len(changed) == 0 {
@@ -483,13 +485,16 @@ func (w *Runner) refusalChanged(ctx context.Context, mt *v1alpha1.TakeCareMainte
 		"the propose server's refusal changed: now %s; the Mécano's last maintenance names the repository in its blind spots", strings.Join(changed, ", "))
 }
 
-// refusals are the propose server's refusals among blind spots: the code
-// by repository.
-func refusals(spots []v1alpha1.NotSeen) map[string]string {
-	out := map[string]string{}
+// refusal is one refusal of the propose server: a repository and the
+// reason's code.
+type refusal struct{ repo, code string }
+
+// refusals are the propose server's refusals among blind spots, as a set.
+func refusals(spots []v1alpha1.NotSeen) map[refusal]bool {
+	out := map[refusal]bool{}
 	for _, s := range spots {
 		if code, ok := mecanoagent.RefusalCode(s); ok {
-			out[s.Ref] = code
+			out[refusal{repo: s.Ref, code: code}] = true
 		}
 	}
 	return out
