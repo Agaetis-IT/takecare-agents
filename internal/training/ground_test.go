@@ -197,7 +197,7 @@ func parseCert(t *testing.T, p []byte) *x509.Certificate {
 	return c
 }
 
-// poll says a Ctrl-C (the command's context cancelled) is an
+// poll says a Ctrl-C (the command's context canceled) is an
 // interruption, and keeps "not Ready after" for its own timeout.
 func TestPollInterruptedOrTimedOut(t *testing.T) {
 	pollEvery = time.Millisecond
@@ -209,7 +209,7 @@ func TestPollInterruptedOrTimedOut(t *testing.T) {
 	err := poll(ctx, 10*time.Minute, notYet)
 	if err == nil || !strings.Contains(err.Error(), "interrupted") || strings.Contains(err.Error(), "not Ready after") ||
 		!errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "Resetting") {
-		t.Errorf("cancelled: %v", err)
+		t.Errorf("canceled: %v", err)
 	}
 	err = poll(t.Context(), 10*time.Millisecond, notYet)
 	if err == nil || !strings.Contains(err.Error(), "not Ready after 10ms") || strings.Contains(err.Error(), "interrupted") {

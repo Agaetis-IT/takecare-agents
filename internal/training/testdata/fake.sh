@@ -57,7 +57,7 @@ case "${tool} ${1:-} ${2:-}" in
     if [ -f "${d}/helm-hang" ]; then
       echo pending-install >"${d}/release-$3"
       trap 'echo failed >"${d}/release-$3"; touch "${d}/helm-interrupted"; kill "$pid" 2>/dev/null; exit 1' INT
-      sleep 30 >/dev/null 2>&1 </dev/null &
+      sleep 30 >/dev/null 2>&1 &
       pid=$!
       touch "${d}/helm-started"
       wait "$pid" || true

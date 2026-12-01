@@ -603,7 +603,7 @@ func (t *Trainer) env() []string {
 // install. Tests shorten it.
 var stopGrace = 30 * time.Second
 
-// interrupt forwards an interrupt to a binary whose run is cancelled. On
+// interrupt forwards an interrupt to a binary whose run is canceled. On
 // Windows, which has no interrupt to send to a process, it kills it.
 func interrupt(cmd *exec.Cmd) error {
 	if runtime.GOOS == goosWindows {

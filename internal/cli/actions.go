@@ -343,7 +343,7 @@ var errInterrupted = errors.New("interrupted")
 
 // readLine reads one line of in, or returns errInterrupted as soon as ctx
 // ends: Ctrl-C cancels the command's context, and a read of the terminal
-// cannot be cancelled. The reader then stays blocked until the next line
+// cannot be canceled. The reader then stays blocked until the next line
 // or the end of the input, past the prompt, which ends the command; it
 // never reads after its line.
 func (a *app) readLine(ctx context.Context, in *bufio.Scanner) (string, error) {
