@@ -608,3 +608,112 @@ func TestStateBase(t *testing.T) {
 		t.Error("a relative XDG_STATE_HOME was taken")
 	}
 }
+
+// Spec 13 §13.1, no file outside the state directory: Helm's homes and
+// cosign's TUF cache, under the user's home by default or by the user's
+// own settings, are set under the training cluster's state directory for
+// every binary, and no Helm or Sigstore location points at the home.
+func TestCachesInTheStateDirectory(t *testing.T) {
+	const home = "/home/someone"
+	r := newRig(t)
+	r.tr.Environ = append(r.tr.Environ, "HOME="+home, "HELM_CACHE_HOME="+home+"/.cache/helm",
+		"HELM_CONFIG_HOME="+home+"/.config/helm", "HELM_DATA_HOME="+home+"/.local/share/helm",
+		"HELM_REGISTRY_CONFIG="+home+"/.config/helm/registry/config.json", "HELM_REPOSITORY_CACHE="+home+"/.cache/helm/repository",
+		"HELM_REPOSITORY_CONFIG="+home+"/.config/helm/repositories.yaml", "HELM_PLUGINS="+home+"/.local/share/helm/plugins",
+		"TUF_ROOT="+home+"/.sigstore/root")
+	if err := r.up(); err != nil {
+		t.Fatalf("up: %v\n%s", err, r.out)
+	}
+	env, err := os.ReadFile(filepath.Join(r.fake, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"HELM_CACHE_HOME": false, "HELM_CONFIG_HOME": false, "HELM_DATA_HOME": false, "TUF_ROOT": false}
+	for line := range strings.Lines(string(env)) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		if !strings.HasPrefix(k, "HELM_") && !strings.HasPrefix(k, "TUF_") && !strings.HasPrefix(k, "SIGSTORE_") {
+			continue
+		}
+		if strings.Contains(v, home) {
+			t.Errorf("a binary got %s=%s, under the user's home", k, v)
+		}
+		if _, ok := want[k]; ok {
+			want[k] = true
+			if !strings.HasPrefix(v, r.tr.dir()+string(filepath.Separator)) {
+				t.Errorf("a binary got %s=%s, not under the state directory %s", k, v, r.tr.dir())
+			}
+		}
+	}
+	for k, seen := range want {
+		if !seen {
+			t.Errorf("no binary got %s", k)
+		}
+	}
+}
+
+// Ctrl-C during up: the interrupt is forwarded to helm, which records its
+// release failed and ends, instead of being killed with its release left
+// pending-install, which would block the next up. The fake helm records
+// the release failed only when it gets the interrupt.
+func TestUpInterruptedForwardsTheInterruptToHelm(t *testing.T) {
+	r := newRig(t)
+	writeFile(t, filepath.Join(r.fake, "helm-hang"), "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		defer cancel()
+		for range 1000 {
+			if _, err := os.Stat(filepath.Join(r.fake, "helm-started")); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Error("helm upgrade never started")
+	}()
+	start := time.Now()
+	if err := r.tr.Up(ctx, []byte(testModelKey)); err == nil {
+		t.Fatal("an interrupted up succeeded")
+	}
+	if d := time.Since(start); d > 20*time.Second {
+		t.Errorf("up took %s to end after the interrupt", d)
+	}
+	if _, err := os.Stat(filepath.Join(r.fake, "helm-interrupted")); err != nil {
+		t.Error("helm did not get the interrupt: it was killed")
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.fake, "release-takecare-crds")); strings.TrimSpace(string(b)) != "failed" {
+		t.Errorf("the release is %q after the interrupt, want failed", strings.TrimSpace(string(b)))
+	}
+}
+
+// A release Helm holds pending (an install or upgrade killed before it
+// ended, or one still running): up stops before the install helm would
+// refuse, names the commands that clear it, with the training cluster's
+// own kubeconfig, and runs none of them itself.
+func TestUpOnAPendingRelease(t *testing.T) {
+	for status, way := range map[string]string{
+		"pending-install":  "helm uninstall takecare -n " + Namespace + " --kubeconfig ",
+		"pending-upgrade":  "helm rollback takecare -n " + Namespace + " --kubeconfig ",
+		"pending-rollback": "helm rollback takecare -n " + Namespace + " --kubeconfig ",
+	} {
+		t.Run(status, func(t *testing.T) {
+			r := newRig(t)
+			if err := r.up(); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(r.fake, "release-takecare"), status+"\n")
+			r.calls()
+			err := r.up()
+			if err == nil || !strings.Contains(err.Error(), "the release takecare is "+status) ||
+				!strings.Contains(err.Error(), way+r.tr.Kubeconfig()+"\n") {
+				t.Fatalf("up on a %s release: %v", status, err)
+			}
+			for _, c := range r.calls() {
+				for _, verb := range []string{"helm upgrade", "helm uninstall", "helm rollback", "helm delete", "k3d cluster delete"} {
+					if strings.HasPrefix(c, verb) {
+						t.Errorf("up ran %q on a pending release", c)
+					}
+				}
+			}
+		})
+	}
+}
