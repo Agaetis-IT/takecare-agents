@@ -363,8 +363,8 @@ func TestScoreAndRecord(t *testing.T) {
 func TestLogPosts(t *testing.T) {
 	raw := `{"time":"2026-11-30T12:00:00Z","level":"INFO","msg":"auth.test","ready":true}
 not json
-{"msg":"message","destination":testDest,"target":"log","text":"Doc: the proxy"}
-{"msg":"repeated key: the first result, not posted again","destination":testDest,"key":"k"}
+{"msg":"message","destination":"on-call","target":"log","text":"Doc: the proxy"}
+{"msg":"repeated key: the first result, not posted again","destination":"on-call","key":"k"}
 {"msg":"message","destination":"platform","text":"second"}
 `
 	want := []Post{{Destination: testDest, Text: "Doc: the proxy"}, {Destination: "platform", Text: "second"}}
