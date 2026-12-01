@@ -31,12 +31,25 @@ func TestDemoGrafana(t *testing.T) {
 	if deploy == nil {
 		t.Fatal("no Deployment grafana in the demo")
 	}
-	imgs := images(deploy)
-	if !slices.Contains(imgs, "docker.io/grafana/grafana:"+pins["GRAFANA_IMAGE_TAG"]) {
-		t.Errorf("Grafana's images %v, want docker.io/grafana/grafana:%s", imgs, pins["GRAFANA_IMAGE_TAG"])
+	// Each image is rendered at its pinned tag, which hack/versions.env pins
+	// by a digest for hack/preload-images.sh; no other image runs.
+	pinned := map[string]string{
+		"docker.io/grafana/grafana:" + pins["GRAFANA_IMAGE_TAG"]:        "GRAFANA_IMAGE",
+		"quay.io/kiwigrid/k8s-sidecar:" + pins["K8S_SIDECAR_IMAGE_TAG"]: "K8S_SIDECAR_IMAGE",
 	}
-	if !strings.HasPrefix(pins["GRAFANA_IMAGE"], "docker.io/grafana/grafana:"+pins["GRAFANA_IMAGE_TAG"]+"@sha256:") {
-		t.Errorf("GRAFANA_IMAGE %q is not the tag pinned by a digest", pins["GRAFANA_IMAGE"])
+	imgs := images(deploy)
+	for ref, key := range pinned {
+		if !slices.Contains(imgs, ref) {
+			t.Errorf("Grafana's images %v, want %s", imgs, ref)
+		}
+		if !strings.HasPrefix(pins[key], ref+"@sha256:") || len(pins[key]) != len(ref)+len("@sha256:")+64 {
+			t.Errorf("%s %q is not %s pinned by a digest", key, pins[key], ref)
+		}
+	}
+	for _, img := range imgs {
+		if _, ok := pinned[img]; !ok {
+			t.Errorf("Grafana's image %s is not pinned in hack/versions.env", img)
+		}
 	}
 	env := map[string]string{}
 	containers, _, _ := unstructured.NestedSlice(deploy.Object, "spec", "template", "spec", "containers")

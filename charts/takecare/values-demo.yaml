@@ -357,8 +357,9 @@ opentelemetry-collector:
 # the tokens) is in its reach. The provider refuses edits from the UI. It
 # reaches the demo's Prometheus across namespaces; no NetworkPolicy selects
 # Prometheus' pods, so none is added. About 150 MiB more for the demo, in
-# the 5 GB budget (ADR 0017). The image is pinned by tag; hack/preload-
-# images.sh pulls it by the digest of hack/versions.env.
+# the 5 GB budget (ADR 0017). Its image and the sidecar's are pinned by
+# tag; hack/preload-images.sh pulls them by the digests of
+# hack/versions.env.
 grafana:
   fullnameOverride: grafana
   namespaceOverride: takecare-grafana
@@ -398,6 +399,10 @@ grafana:
           isDefault: true
           editable: false
   sidecar:
+    image:
+      registry: quay.io
+      repository: kiwigrid/k8s-sidecar
+      tag: 2.14.3 # pin: K8S_SIDECAR_IMAGE_TAG
     resources:
       requests: { cpu: 10m, memory: 48Mi }
       limits: { memory: 96Mi }
