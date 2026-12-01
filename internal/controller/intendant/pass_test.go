@@ -436,12 +436,14 @@ func TestPassUsage(t *testing.T) {
 		t.Fatalf("usage %+v", u)
 	}
 	wantUsageCondition(t, s, metav1.ConditionTrue, "usage from the gateway's metrics")
-	// The recorded usage is counted once, on the Intendant's series.
-	in := testutil.ToFloat64(f.counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareIntendant, "metered", usage.TokensInput))
-	out := testutil.ToFloat64(f.counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareIntendant, "metered", usage.TokensOutput))
-	if in != 1000 || out != 50 {
-		t.Errorf("counted input %v, output %v; want 1000 and 50", in, out)
-	}
+	// The recorded usage is counted once, on the Intendant's series. The
+	// runner counts right after the end write the test saw, so the test
+	// waits for the count.
+	waitUntil(t, "the usage counted once: input 1000, output 50", func() bool {
+		in := testutil.ToFloat64(f.counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareIntendant, "metered", usage.TokensInput))
+		out := testutil.ToFloat64(f.counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareIntendant, "metered", usage.TokensOutput))
+		return in == 1000 && out == 50
+	})
 }
 
 // A pass whose usage cannot be measured says why in status, not only in

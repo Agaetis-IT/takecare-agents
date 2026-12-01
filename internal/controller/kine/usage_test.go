@@ -6,6 +6,7 @@ package kine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -138,13 +139,15 @@ func TestRunnerUsage(t *testing.T) {
 			if u.ModelCalls != 1 || u.InputTokens != 100 || u.OutputTokens != 10 || u.Approximate != tc.approximate || u.EstimatedCost == "" {
 				t.Errorf("usage %+v", u)
 			}
-			// The recorded usage is counted once, on the Kiné's series.
-			in := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareKine, kineName, usage.TokensInput))
-			out := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareKine, kineName, usage.TokensOutput))
-			cost := testutil.ToFloat64(counted.Cost.WithLabelValues(v1alpha1.KindTakeCareKine, kineName, "EUR"))
-			if in != 100 || out != 10 || cost <= 0 {
-				t.Errorf("counted input %v, output %v, cost %v; want 100, 10 and the run's cost", in, out, cost)
-			}
+			// The recorded usage is counted once, on the Kiné's series. The
+			// runner counts right after the end write the test saw, so the
+			// test waits for the count.
+			eventually(t, "the usage counted", func() (bool, string) {
+				in := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareKine, kineName, usage.TokensInput))
+				out := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareKine, kineName, usage.TokensOutput))
+				cost := testutil.ToFloat64(counted.Cost.WithLabelValues(v1alpha1.KindTakeCareKine, kineName, "EUR"))
+				return in == 100 && out == 10 && cost > 0, fmt.Sprintf("counted input %v, output %v, cost %v; want 100, 10 and the run's cost", in, out, cost)
+			})
 		})
 	}
 }

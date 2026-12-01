@@ -5,6 +5,7 @@ package mecano
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -82,12 +83,14 @@ func TestRunnerCountsUsage(t *testing.T) {
 			if u := got.Status.Usage; u == nil || u.InputTokens != 100 || u.OutputTokens != 10 {
 				t.Fatalf("usage %+v", u)
 			}
-			in := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareMecano, mecanoName, usage.TokensInput))
-			out := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareMecano, mecanoName, usage.TokensOutput))
-			cost := testutil.ToFloat64(counted.Cost.WithLabelValues(v1alpha1.KindTakeCareMecano, mecanoName, "EUR"))
-			if in != 100 || out != 10 || cost <= 0 {
-				t.Errorf("counted input %v, output %v, cost %v; want 100, 10 and the run's cost", in, out, cost)
-			}
+			// The runner counts right after the end write the test saw, so
+			// the test waits for the count.
+			eventually(t, "the usage counted", func() (bool, string) {
+				in := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareMecano, mecanoName, usage.TokensInput))
+				out := testutil.ToFloat64(counted.Tokens.WithLabelValues(v1alpha1.KindTakeCareMecano, mecanoName, usage.TokensOutput))
+				cost := testutil.ToFloat64(counted.Cost.WithLabelValues(v1alpha1.KindTakeCareMecano, mecanoName, "EUR"))
+				return in == 100 && out == 10 && cost > 0, fmt.Sprintf("counted input %v, output %v, cost %v; want 100, 10 and the run's cost", in, out, cost)
+			})
 		})
 	}
 }
