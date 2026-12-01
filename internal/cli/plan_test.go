@@ -201,6 +201,8 @@ func TestPlanRefusals(t *testing.T) {
 	}{
 		{"unknown step", v1alpha1.RunCompleted, []string{flagVerdict, valRight, flagItem, "nope=right"}, nil, `the plan has no step "nope"`},
 		{"item alone", v1alpha1.RunCompleted, []string{flagItem, stepPostgres + "=right"}, nil, "--item needs --verdict"},
+		{"note alone", v1alpha1.RunCompleted, []string{flagNote, "the plan reads well"}, nil, "--note needs --verdict"},
+		{"note alone, json", v1alpha1.RunCompleted, []string{flagNote, "the plan reads well", "--output", "json"}, nil, "--note needs --verdict"},
 		{"running", v1alpha1.RunRunning, []string{flagVerdict, valRight}, nil, "is Running, not ended"},
 		{"not started", "", []string{flagVerdict, valRight}, nil, "is not started, not ended"},
 		{"credential note", v1alpha1.RunCompleted, []string{flagVerdict, valRight, flagNote, "key AKIA" + "ABCDEFGHIJKLMNOP"}, nil, "looks like a credential"},

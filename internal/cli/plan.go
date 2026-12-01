@@ -112,6 +112,9 @@ func (a *app) runPlanReview(ctx context.Context, r getLister, newWriter func() (
 		if len(p.items) > 0 {
 			return a.fail("review: --item needs --verdict, the verdict on the plan as a whole")
 		}
+		if p.note != "" {
+			return a.fail("review: --note needs --verdict, the verdict it goes with")
+		}
 		return a.printPlan(o, res)
 	}
 	if !ended(m.Status.Phase) {
