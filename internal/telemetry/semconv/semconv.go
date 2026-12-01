@@ -160,11 +160,12 @@ const (
 )
 
 // The staff's metrics, for the dashboards: what each role is now, and what
-// its runs cost. A role is named by its kind and its name, never an id;
-// `name` appears on these metrics only, the older series keep their labels.
+// its runs cost. A role is named by its kind, in the label `role` like on
+// the Doc's and the runs' metrics, and its name, never an id; `name`
+// appears on these metrics only, the older series keep their labels.
 const (
-	// MetricRoleInfo is 1 per role, from its status: kind, name,
-	// effective level and Ready (true, false, unknown).
+	// MetricRoleInfo is 1 per role, from its status: role (the role's
+	// kind), name, effective level and Ready (true, false, unknown).
 	MetricRoleInfo = "takecare_role_info"
 	// MetricUsageTokens counts the tokens of the finished runs, per role
 	// kind, role name and type (input without the cache reads,

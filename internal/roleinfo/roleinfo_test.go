@@ -49,10 +49,10 @@ func TestCollect(t *testing.T) {
 	want := `
 # HELP takecare_role_info ` + help + `
 # TYPE takecare_role_info gauge
-takecare_role_info{kind="TakeCareDoc",level="Practitioner",name="doc",ready="true"} 1
-takecare_role_info{kind="TakeCareIntendant",level="",name="intendant",ready="unknown"} 1
-takecare_role_info{kind="TakeCareKine",level="Apprentice",name="kine",ready="false"} 1
-takecare_role_info{kind="TakeCareMecano",level="Apprentice",name="mecano",ready="unknown"} 1
+takecare_role_info{level="Practitioner",name="doc",ready="true",role="TakeCareDoc"} 1
+takecare_role_info{level="",name="intendant",ready="unknown",role="TakeCareIntendant"} 1
+takecare_role_info{level="Apprentice",name="kine",ready="false",role="TakeCareKine"} 1
+takecare_role_info{level="Apprentice",name="mecano",ready="unknown",role="TakeCareMecano"} 1
 `
 	if err := testutil.CollectAndCompare(col, strings.NewReader(want)); err != nil {
 		t.Error(err)
