@@ -419,6 +419,50 @@ func TestDownAndReset(t *testing.T) {
 	}
 }
 
+// A recorded cluster one of whose server or agent nodes carries no owner
+// label at all is not ours either: every command refuses it, and nothing
+// is deleted or installed.
+func TestNodeWithoutOwnerLabel(t *testing.T) {
+	yes := func(string) bool { return true }
+	for _, missing := range []string{"server", "agent"} {
+		t.Run(missing, func(t *testing.T) {
+			r := newRig(t)
+			if err := r.up(); err != nil {
+				t.Fatal(err)
+			}
+			rec, err := r.tr.loadRecord()
+			if err != nil {
+				t.Fatal(err)
+			}
+			server, agent := rec.Token, rec.Token
+			if missing == "server" {
+				server = ""
+			} else {
+				agent = ""
+			}
+			writeFile(t, filepath.Join(r.fake, "nodes"), "k3d-takecare-training-server-0\tserver\t"+server+
+				"\nk3d-takecare-training-agent-0\tagent\t"+agent+"\nk3d-takecare-training-serverlb\tloadbalancer\t\n")
+			r.calls()
+			for name, run := range map[string]func() error{
+				"up":    r.up,
+				"down":  func() error { return r.tr.Down(t.Context(), yes) },
+				"reset": func() error { return r.tr.Reset(t.Context()) },
+			} {
+				if err := run(); err == nil || !strings.Contains(err.Error(), "not the one takecare created") {
+					t.Errorf("%s with a %s node without the owner label: %v", name, missing, err)
+				}
+			}
+			c := r.calls()
+			if n := len(callsTo(c, "k3d cluster delete")) + len(callsTo(c, "k3d cluster create")) + len(callsTo(c, "helm upgrade")); n != 0 {
+				t.Errorf("acted on a cluster not proven ours: %q", c)
+			}
+			if _, err := os.Stat(r.tr.dir()); err != nil {
+				t.Errorf("the state directory was removed: %v", err)
+			}
+		})
+	}
+}
+
 // A record whose cluster is gone: up creates it again under the same
 // token, down only removes the state.
 func TestRecordWithoutCluster(t *testing.T) {
