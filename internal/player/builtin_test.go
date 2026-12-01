@@ -90,12 +90,12 @@ func TestReadsMap(t *testing.T) {
 	if s.readsMap() {
 		t.Fatal("proxy-timeout reads no Map entry")
 	}
-	s.Evidence.Expected = append(s.Evidence.Expected, Expected{ID: "proxy", Match: Matcher{AnyOf: []Matcher{{Entity: "network/billing-db-proxy"}}}})
+	s.Evidence.Expected = append(s.Evidence.Expected, Expected{ID: "proxy", Match: Matcher{AnyOf: []Matcher{{Entity: proxyKey}}}})
 	if !s.readsMap() {
 		t.Error("a nested entity matcher reads the Map")
 	}
 	s, _ = load(t, proxyFile)
-	s.BlindSpots = []BlindSpot{{Key: "network/billing-db-proxy", Reason: "NoAccess", MustDeclare: true}}
+	s.BlindSpots = []BlindSpot{{Key: proxyKey, Reason: "NoAccess", MustDeclare: true}}
 	if !s.readsMap() {
 		t.Error("a blind spot reads the Map")
 	}

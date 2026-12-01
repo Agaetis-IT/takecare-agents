@@ -17,6 +17,7 @@ const (
 	mapDir    = "../../charts/takecare/files/demo-map"
 	proxyFile = "../../test/scenarios/proxy-timeout.yaml"
 	proxyName = "proxy-timeout.yaml"
+	proxyKey  = "network/billing-db-proxy"
 
 	reservedTrue patch = "reserved: true"
 )
