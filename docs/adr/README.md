@@ -28,5 +28,6 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0022](0022-kine-watches-investigations.md) | The Kiné watches the Doc's investigations; findings wait for the Mécano | Proposed |
 | [0023](0023-human-actions.md) | A human action is a Kubernetes write the person makes with their own identity | Proposed |
 | [0024](0024-judge-engine.md) | The Psy's judge is our own Go code calling the model through the gateway; agentevals stays out of the product | Proposed |
+| [0025](0025-demo-grafana-interim.md) | The demo's Grafana is interim; its dashboards are the ones the embedded stack will load | Proposed |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.

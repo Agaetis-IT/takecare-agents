@@ -65,10 +65,12 @@ Annotations make actions declarative, idempotent and visible in `kubectl describ
 
 | Piece | Owner |
 |---|---|
-| `TakeCarePlatform`; Prometheus with the demo alerting rules (`HighErrorRate`: 504 ratio > 2 % over 1 m, `for: 30s`; `HighLatencyP99`; `PodNotReady`; `PodCrashLooping`, scoped to the app namespace); Alertmanager routing to `/v1/alerts` with the webhook token; OpenTelemetry Collector; **Jaeger**; ACK `DBProxy` CRD; add-ons `kubernetes`, `prometheus`, `report-slack` (if a Slack token is given), `demo-corpus` (five servers) and `map` (the demo's Map), with their `TakeCareConnector`s (spec 05) | Chart, `values-demo.yaml` |
+| `TakeCarePlatform`; Prometheus with the demo alerting rules (`HighErrorRate`: 504 ratio > 2 % over 1 m, `for: 30s`; `HighLatencyP99`; `PodNotReady`; `PodCrashLooping`, scoped to the app namespace); Alertmanager routing to `/v1/alerts` with the webhook token; OpenTelemetry Collector; **Jaeger**; Grafana with the staff's dashboards in `takecare-grafana` (below); ACK `DBProxy` CRD; add-ons `kubernetes`, `prometheus`, `report-slack` (if a Slack token is given), `demo-corpus` (five servers) and `map` (the demo's Map), with their `TakeCareConnector`s (spec 05) | Chart, `values-demo.yaml` |
 | `billing-api`, `orders-api`, `notifications-worker`, their Services, `orders-db`'s Service, `orders-config`, the `DBProxy` resource, the corpus content | `TakeCareDemo` controller |
 | The Secret `notifications-smtp` (the operator holds no right on Secrets) | Chart, under `demo.enabled` |
 | `TakeCareDoc` (level `Practitioner`, bound to the demo connectors), `TakeCareDemo` | `make demo-up`, from `demo/manifests/*.yaml` |
+
+**The demo's Grafana** (ADR 0025, interim until the embedded stack of ADR 0017). The demo profile runs Grafana (grafana-community/grafana, pinned in `hack/versions.env`) in a namespace of its own, `takecare-grafana`, which the chart creates as `dashboards.namespace`. It loads the six dashboards the `takecare` chart renders (`dashboards.enabled`, folder TakeCare), unchanged, through its dashboard sidecar, which reads the labelled ConfigMaps of `takecare-grafana` only and nothing of `takecare-system`. It is read-only: anonymous Viewer, sign-up off, a provider that refuses edits from the UI. Its data source is the demo's Prometheus, which scrapes the operator and the gateway. It downloads no plugin at start. `make demo-screens` forwards it to `http://localhost:3000`. Its working set is about 200 MiB, 355 MiB at its peak, under a 512 MiB limit (spec 04).
 
 Without a Slack token, the demo `TakeCareDoc` has no `report` connector: it is then `Ready=False` (`ConnectorMissing`) by design of spec 02. To keep the demo usable without Slack, the demo profile enables a `report-log` add-on variant of the report server that writes messages to its log and to the investigation status instead of Slack; `make demo-verdict` reads them.
 
@@ -76,12 +78,12 @@ Without a Slack token, the demo `TakeCareDoc` has no `report` connector: it is t
 
 | Target | Behaviour |
 |---|---|
-| `make demo-up` | Checks prerequisites (Docker with ≥ 4 GB, k3d, kubectl, helm) and says what is missing. Creates the k3d cluster `takecare-demo` (pinned k3s image), installs `takecare-crds` and `takecare` with `values-demo.yaml` (which renders the `TakeCarePlatform` and the connectors), creates the Secrets from environment variables, applies the `TakeCareDoc` (level `Practitioner`) and the `TakeCareDemo`, waits until all are `Ready`. Re-runnable: does not reinstall what is in place. |
+| `make demo-up` | Checks prerequisites (Docker with ≥ 5 GiB of memory, spec 04; k3d, kubectl, helm) and says what is missing. Creates the k3d cluster `takecare-demo` (pinned k3s image), installs `takecare-crds` and `takecare` with `values-demo.yaml` (which renders the `TakeCarePlatform` and the connectors), creates the Secrets from environment variables, applies the `TakeCareDoc` (level `Practitioner`) and the `TakeCareDemo`, waits until all are `Ready`. Re-runnable: does not reinstall what is in place. |
 | `make demo-scenario SCENARIO=<id>` | Sets `spec.scenario`, then resets the scenery. |
 | `make demo-incident` | Annotates the `TakeCareDemo`; prints the expected alert window. |
 | `make demo-verdict` | Waits for the next completed `TakeCareInvestigation` and prints the diagnosis, its usage and the verdict lines of the scenario file (spec 14). Works without Slack. |
 | `make demo-maintenance` | Asks the demo Mécano for an on-demand maintenance, waits for its end and prints its findings, plan, blind spots, publication, usage and its score on `removed-api-upgrade` (spec 12 §16). |
-| `make demo-screens` | Port-forwards Prometheus (error rate and memory graphs with thresholds), Alertmanager and Jaeger, and prints the URLs. `make demo-screens-stop` stops them. |
+| `make demo-screens` | Port-forwards Prometheus (error rate and memory graphs with thresholds), Alertmanager, Jaeger and Grafana (the staff's dashboards, `http://localhost:3000/dashboards`), and prints the URLs. `make demo-screens-stop` stops them. |
 | `make demo-bench N=5` | Runs N investigations on the ongoing incident without Slack, scored against the scenario file (spec 04, spec 14). |
 | `make demo-bench-scenarios N=5` | The same on a list of scenarios in one run, each against its own bar (spec 04). |
 | `make demo-reset` | Annotates the `TakeCareDemo` for a reset. |
