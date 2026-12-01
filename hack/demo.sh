@@ -27,11 +27,13 @@ STATE=bin/demo
 export KUBECONFIG="${PWD}/bin/${CLUSTER}.kubeconfig"
 HELM="${HELM:-bin/helm-${HELM_VERSION}}"
 export HELM_REPOSITORY_CONFIG="${PWD}/bin/helm/repositories.yaml" HELM_REPOSITORY_CACHE="${PWD}/bin/helm/cache"
-# The stack needs about 3.5 GiB idle and 4.1 GiB in an incident, the
-# Intendant's agent pass included (measured on k3d, docker stats every 5 s;
-# ADR 0017 §6), plus Grafana's dashboards, bounded at 608 MiB (Grafana
-# 512 MiB, its documented minimum, and its sidecar 96 MiB; a working set
-# of about 215 MiB, measured on k3d ten minutes after start).
+# The stack, Grafana and the Intendant's agent pass included, needs
+# 3.86-4.0 GiB idle (median 4084 MiB) and, during incidents and runs, a
+# median of 4347 MiB and a peak of 4731 MiB (4.62 GiB): about 0.38 GiB
+# under 5 GiB at the peak (ADR 0017 §6). Measured on k3d over the Doc's
+# release benches, docker stats on the server and agent nodes every 15 s,
+# 143 samples. Grafana's own working set is about 200 MiB, 355 MiB at its
+# peak, under its 512 MiB limit.
 MIN_DOCKER_MEMORY=$((5 * 1024 * 1024 * 1024))
 # How long demo-verdict waits for an ended investigation's usage: the
 # operator reads it one scrape wait (30 s) after the end, then publishes.
@@ -74,7 +76,7 @@ prerequisites() {
   docker info >/dev/null 2>&1 || die "Docker is not running"
   local mem
   mem="$(docker info --format '{{.MemTotal}}')"
-  ((mem >= MIN_DOCKER_MEMORY)) || die "Docker has $((mem / 1024 / 1024)) MiB of memory; the demo needs at least 5 GiB (about 4.1 GiB in an incident)"
+  ((mem >= MIN_DOCKER_MEMORY)) || die "Docker has $((mem / 1024 / 1024)) MiB of memory; the demo needs at least 5 GiB (about 4.62 GiB at its peak)"
   [[ "$(k3d version | head -1)" == *"$K3D_VERSION"* ]] || log "k3d is not ${K3D_VERSION}, the version the demo is tested with"
   make helm chart-deps >/dev/null
 }

@@ -57,7 +57,9 @@ The controllers' envtest managers run as the operator's ServiceAccount, bound to
 
 The long runs keep a Mac awake with one `caffeinate` per chain, started by the outermost script and inherited by the nested ones (`hack/run-window.sh`); it cannot hold a closed lid on battery, which the power-log check reports.
 
-The end-to-end run (`make e2e`) needs about 5 GB of Docker memory, more than the demo: two Docs' agents, the fakes and the workload-cluster package of the cluster `east` (measured at 4.2 GiB at the end of a run on 2026-11-08).
+The demo (`make demo-up`) needs 5 GiB of Docker memory, which `hack/demo.sh` checks. Measured on k3d over the Doc's release benches of 0.6.0 (docker stats on the server and agent nodes, 143 samples every 15 s, Grafana at its 512 MiB limit): 3.86–4.0 GiB idle (median 4084 MiB); during incidents and runs, a median of 4347 MiB and a peak of 4731 MiB (4.62 GiB), about 0.38 GiB under 5 GiB. Grafana's working set is about 200 MiB, 355 MiB at its peak, never killed out of memory.
+
+The end-to-end run (`make e2e`) needs about 5 GB of Docker memory too: two Docs' agents, the fakes and the workload-cluster package of the cluster `east` (measured at 4.2 GiB at the end of a run on 2026-11-08).
 
 ### The read-only guard
 
