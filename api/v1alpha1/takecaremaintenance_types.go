@@ -374,6 +374,14 @@ type MaintenanceCounts struct {
 type TakeCareMaintenanceStatus struct {
 	RunStatus `json:",inline"`
 
+	// The context ID of the maintenance's last send to the engine, written
+	// before the send: after an operator restart, the task that send may
+	// have opened is looked up by it before any new send (spec 12 §9).
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9-]+$`
+	// +optional
+	SendContextID string `json:"sendContextID,omitempty"`
+
 	// +optional
 	Inventory *MaintenanceInventory `json:"inventory,omitempty"`
 
