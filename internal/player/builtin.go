@@ -21,8 +21,13 @@ import (
 // blind spot) is refused rather than scored differently from make
 // demo-verdict.
 func Builtin(id string) (*Scenario, *World, error) {
+	return builtin(scenarios.Files, id)
+}
+
+// builtin is Builtin on the scenario files of fsys.
+func builtin(fsys fs.FS, id string) (*Scenario, *World, error) {
 	file := id + ".yaml"
-	raw, err := scenarios.Files.ReadFile(file)
+	raw, err := fs.ReadFile(fsys, file)
 	if errors.Is(err, fs.ErrNotExist) || !fs.ValidPath(file) || path.Base(file) != file {
 		return nil, nil, fmt.Errorf("no scenario %q in this binary: %s", id, strings.Join(BuiltinIDs(), ", "))
 	}

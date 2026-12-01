@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/agaetis-it/takecare-agents/internal/demo/corpus"
+	"github.com/agaetis-it/takecare-agents/test/scenarios"
 )
 
 // The embedded files are the repository's set, and every scenario the
@@ -96,5 +98,44 @@ func TestReadsMap(t *testing.T) {
 	s.BlindSpots = []BlindSpot{{Key: "network/billing-db-proxy", Reason: "NoAccess", MustDeclare: true}}
 	if !s.readsMap() {
 		t.Error("a blind spot reads the Map")
+	}
+}
+
+// A file scored on the Map's entries, an entity matcher or a blind spot,
+// is refused by the binary and sent to make demo-verdict; the shipped
+// file it was changed from loads.
+func TestBuiltinRefusesAScenarioScoredOnTheMap(t *testing.T) {
+	raw, err := scenarios.Files.ReadFile(proxyName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := string(raw)
+	for name, tc := range map[string]struct{ old, new string }{
+		"shipped":        {},
+		"entity matcher": {"match: { record: runbooks/RB-014 }", "match: { anyOf: [{ record: runbooks/RB-014 }, { entity: network/billing-db-proxy }] }"},
+		"blind spot":     {"blindSpots: []", "blindSpots: [{ key: network/billing-db-proxy, reason: NoAccess, mustDeclare: true }]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := shipped
+			if tc.old != "" {
+				if !strings.Contains(file, tc.old) {
+					t.Fatalf("%s has no %q", proxyName, tc.old)
+				}
+				file = strings.Replace(file, tc.old, tc.new, 1)
+			}
+			s, w, err := builtin(fstest.MapFS{proxyName: {Data: []byte(file)}}, "proxy-timeout")
+			if tc.old == "" {
+				if err != nil || s == nil || w == nil {
+					t.Fatalf("the shipped file: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "scored on the Map") || !strings.Contains(err.Error(), "make demo-verdict") {
+				t.Fatalf("%v, want a refusal naming make demo-verdict", err)
+			}
+			if s != nil || w != nil {
+				t.Error("a refused scenario is returned")
+			}
+		})
 	}
 }
