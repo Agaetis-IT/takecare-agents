@@ -238,7 +238,9 @@ fakes() {
   tag="$(fakes_tag)"
   log "building and importing the fakes (${tag})"
   make docker-build-e2e VERSION="$tag" LOCAL_LABELS="--label org.agaetis.takecare.local=true --label org.agaetis.takecare.hash=${tag#local-}" >/dev/null
-  k3d image import -c takecare-demo "${IMAGE_REGISTRY}/takecare-agents-fake-llm:${tag}" "${IMAGE_REGISTRY}/takecare-agents-fake-slack:${tag}" >/dev/null
+  # Direct mode: in k3d's default tools-node mode the nodes may not find
+  # the tarball and k3d still exits 0 (hack/preload-images.sh import).
+  k3d image import --mode direct -c takecare-demo "${IMAGE_REGISTRY}/takecare-agents-fake-llm:${tag}" "${IMAGE_REGISTRY}/takecare-agents-fake-slack:${tag}" >/dev/null
   kubectl get namespace "$E2E_NS" >/dev/null 2>&1 || kubectl create namespace "$E2E_NS" >/dev/null
   printf '%s' "$TAKECARE_SLACK_BOT_TOKEN" | kubectl -n "$E2E_NS" create secret generic fake-slack-token \
     --from-file=token=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -902,6 +904,14 @@ status() {
   kubectl -n "$NS" logs deployment/takecare-operator --tail=200 || true
   kubectl -n "$E2E_NS" logs deployment/fake-llm --tail=100 || true
   kubectl -n "$E2E_NS" logs deployment/fake-slack --tail=50 || true
+  # The demo's Grafana (charts/takecare/values-demo.yaml): its pod in full
+  # (probes, limits, restarts, last state; Secret references, never their
+  # values), its namespace's events, and the logs of Grafana and of its
+  # sidecar, the previous container's included.
+  kubectl -n takecare-grafana describe pods || true
+  kubectl -n takecare-grafana get events --sort-by=.lastTimestamp || true
+  kubectl -n takecare-grafana logs deployment/grafana --all-containers --prefix --tail=100 || true
+  kubectl -n takecare-grafana logs deployment/grafana --all-containers --prefix --tail=100 --previous 2>/dev/null || true
 }
 
 case "${1:-run}" in

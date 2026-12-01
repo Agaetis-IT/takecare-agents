@@ -12,4 +12,22 @@ metadata:
     {{- include "takecare.labels" $ | nindent 4 }}
     app.kubernetes.io/component: demo-scenery
 {{- end }}
+{{- with .Values.dashboards.namespace }}
+{{- if ne . $.Release.Namespace }}
+---
+# The demo's Grafana and the dashboards' ConfigMaps (values-demo.yaml):
+# a namespace of their own, so that Grafana's sidecar, which reads the
+# ConfigMaps and Secrets of its namespace, sees nothing of the release's.
+# Created whenever it is set, dashboards.enabled false included: the
+# demo's Grafana runs there either way (grafana.namespaceOverride, which
+# must name it; the demo profile sets both).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ . }}
+  labels:
+    {{- include "takecare.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: dashboards
+{{- end }}
+{{- end }}
 {{- end }}

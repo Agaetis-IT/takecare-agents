@@ -61,6 +61,8 @@ Without Prometheus Operator, add the receiver the install notes print.
 
 **The Kiné's metrics** (spec 11 §11). `takecare_reviews_total{kine,trigger,result}` counts the reviews each Kiné ended, by trigger (`Investigation`, `Schedule`, `OnDemand`) and result: `completed`, `unreadable` (completed, the answer could not be read), `failed` or `abandoned` (nobody ran it before its `review.timeout`). A rise of `unreadable` points at the model or the instructions; of `failed` or `abandoned`, at the engine or the gateway: read the reviews' `status.reason`. `takecare_review_actions{kine,state}` is the Rehab now: the corrective actions of each Kiné's last completed review whose answer was read, silent ones left out, by state (`open`, that is `Proposed` or `Open`; `done`; `unknown`). No label holds an id, and a Kiné's series go with it.
 
+**The dashboards.** `dashboards.enabled` renders six Grafana dashboards, one ConfigMap each in the release namespace, or in `dashboards.namespace` when set (it must exist): fleet health, investigations (Doc), Kiné reviews, Mécano maintenances, cost and tokens, guardrails. They read the Prometheus that scrapes the operator (the Service `takecare-operator-metrics`, `operator.metrics`) and the gateway. Your Grafana's dashboard sidecar picks them up by `dashboards.labels` (`grafana_dashboard: "1"` by default) and puts them in the folder `dashboards.folder` when its `folderAnnotation` is `grafana_folder`; it must watch that namespace. Each dashboard has a `datasource` variable, preselected with `dashboards.datasource` when set. Keep them read-only: the dashboards are not editable, and the sidecar's provider should set `allowUiUpdates: false`, so that a change goes through the chart. The demo runs Grafana with them in a namespace of its own, `takecare-grafana`, so that its sidecar reads nothing of the release namespace (`make demo-screens`, anonymous Viewer).
+
 **Deleting a Doc needs the operator.** A `TakeCareDoc` carries the finalizer `takecare.agaetis.fr/engine-objects`: its agent lives in the engine's namespace, where Kubernetes cannot delete it with the Doc, so the operator removes it before letting the Doc go. Without a running operator (uninstalled first, scaled to zero, crash-looping), `kubectl delete takecaredoc` waits. To finish the deletion by hand, remove the engine's objects of that Doc, then the finalizer:
 
 ```bash
@@ -78,7 +80,7 @@ The Doc's routes and policies on the gateway, in the release namespace, carry an
 | File | Use |
 |---|---|
 | `values-prod.yaml` | the template to copy: TakeCare and its building blocks, everything else is yours; every value to set is marked `# REQUIRED` |
-| `values-demo.yaml` | complete: adds Prometheus with the demo alerting rules, Alertmanager, an OpenTelemetry Collector, Jaeger, the demo connectors and the log report adapter; used by `make demo-up` |
+| `values-demo.yaml` | complete: adds Prometheus with the demo alerting rules, Alertmanager, an OpenTelemetry Collector, Jaeger, Grafana with the dashboards, the demo connectors and the log report adapter; used by `make demo-up` |
 
 ## Security requirements
 

@@ -169,6 +169,14 @@ demo:
   mecano:
     enabled: true
 
+# The staff's dashboards, for the demo's Grafana below, in its namespace
+# (grafana.namespaceOverride, the same name): its sidecar picks up the
+# ConfigMaps by their label, into the folder TakeCare.
+dashboards:
+  enabled: true
+  folder: TakeCare
+  namespace: takecare-grafana
+
 # ---------------------------------------------------------------------------
 # Demo infrastructure: in production these are the customer's.
 # ---------------------------------------------------------------------------
@@ -339,3 +347,79 @@ opentelemetry-collector:
           exporters: [otlp_grpc/jaeger, debug]
         metrics: null
         logs: null
+
+# grafana-community/grafana: the dashboards, read-only, in a namespace of
+# its own (takecare-grafana, created by the chart with dashboards.namespace).
+# Anyone who reaches it (make demo-screens, a port-forward) is an anonymous
+# Viewer; the admin password is the chart's generated Secret. Its sidecar
+# reads the labelled ConfigMaps of its own namespace only: the chart's Role
+# there also grants Secrets, so nothing of takecare-system (the model key,
+# the tokens) is in its reach. The provider refuses edits from the UI. It
+# reaches the demo's Prometheus across namespaces; no NetworkPolicy selects
+# Prometheus' pods, so none is added. About 150 MiB more for the demo, in
+# the 5 GB budget (ADR 0017). Its image and the sidecar's are pinned by
+# tag; hack/preload-images.sh pulls them by the digests of
+# hack/versions.env.
+grafana:
+  fullnameOverride: grafana
+  namespaceOverride: takecare-grafana
+  image:
+    registry: docker.io
+    repository: grafana/grafana
+    tag: 13.3.2-distroless # pin: GRAFANA_IMAGE_TAG
+  testFramework:
+    enabled: false
+  rbac:
+    namespaced: true
+  persistence:
+    enabled: false
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+  grafana.ini:
+    auth.anonymous:
+      enabled: true
+      org_role: Viewer
+    users:
+      allow_sign_up: false
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+      check_for_plugin_updates: false
+    # Grafana 13 downloads about twenty plugins from grafana.com at every
+    # start, in the background, and updates the ones the image bundles:
+    # network, memory and time the demo has no use for, and a start that
+    # depends on grafana.com. None is downloaded; of the datasources the
+    # image bundles, only Prometheus is loaded, the one the dashboards use.
+    plugins:
+      preinstall_disabled: true
+      disable_plugins: elasticsearch,tempo,zipkin,opentsdb,stackdriver,mssql,jaeger,loki,mysql,influxdb,cloudwatch,grafana-postgresql-datasource,grafana-pyroscope-datasource
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          access: proxy
+          # The platform's prometheusURL; test/chart checks that they match.
+          url: http://prometheus-server.takecare-system.svc
+          isDefault: true
+          editable: false
+  sidecar:
+    image:
+      registry: quay.io
+      repository: kiwigrid/k8s-sidecar
+      tag: 2.14.3 # pin: K8S_SIDECAR_IMAGE_TAG
+    resources:
+      requests: { cpu: 10m, memory: 48Mi }
+      limits: { memory: 96Mi }
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      resource: configmap
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+        allowUiUpdates: false

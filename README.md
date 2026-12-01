@@ -182,7 +182,7 @@ export TAKECARE_MODEL_API_KEY=...   # or in a .env file (git-ignored), never wri
 make demo-up DEMO_IMAGES=build      # k3d cluster, TakeCare with the demo profile, the scenery and the Doc
 make demo-incident                  # triggers the failure and prints the expected alert window (about 2 min 30 later)
 make demo-verdict                   # waits for the Doc's diagnosis and its usage (read 30 s after the end), then the Kiné's review of it, prints them
-make demo-screens                   # Prometheus, Alertmanager and Jaeger on localhost; demo-screens-stop
+make demo-screens                   # Prometheus, Alertmanager, Jaeger and Grafana on localhost; demo-screens-stop
 make demo-reset                     # puts the scenery back in shape, ready for another incident
 make demo-down                      # deletes the cluster and the demo's working files
 ```
@@ -195,7 +195,7 @@ And a Mécano ([spec 12](docs/specs/12-mecano.md)) at `Apprentice`: `make demo-m
 
 `DEMO_IMAGES=build` builds the images from this tree and imports them into the cluster. Without it, `demo-up` pulls the images of the version the charts name, the latest release, from the registry. A second `make demo-up` changes nothing and takes seconds. With `TAKECARE_SLACK_BOT_TOKEN` and `TAKECARE_SLACK_ONCALL_CHANNEL` (and optionally `TAKECARE_SLACK_REVIEW_CHANNEL`), diagnoses are posted to Slack; without them they go to the report server's log, and `make demo-verdict` reads them from the investigation. `make demo-bench N=5` runs the accuracy bench on the ongoing incident (see `test/bench/README.md`).
 
-Prerequisites: Docker with at least 5 GB of memory (the stack uses about 3.5 GiB idle and 4.1 GiB in an incident, measured on k3d with the Intendant's agent pass), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
+Prerequisites: Docker with at least 5 GB of memory (the stack uses about 3.5 GiB idle and 4.1 GiB in an incident, measured on k3d with the Intendant's agent pass, plus about 150 MiB for Grafana's dashboards), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
 
 The demo caps each role's route to its model at 2,000,000 tokens an hour (`ranger.caps.models` in `charts/takecare/values-demo.yaml`), so that a run the engine cannot cancel stays bounded; the benches stay far below it.
 

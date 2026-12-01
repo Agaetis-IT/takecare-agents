@@ -7,14 +7,15 @@
 # smoke. Docker Hub limits anonymous pulls per address, and a CI runner
 # shares its address: the nodes' own pulls of kagent's bundled PostgreSQL
 # failed with 429 Too Many Requests, and the install then waited ten
-# minutes for nothing. Images from other registries, and any image missing
-# from this list, are still pulled by the nodes, as before.
+# minutes for nothing. Grafana's sidecar, from quay.io, is preloaded too,
+# to be pulled by its pinned digest. Images from other registries, and any
+# image missing from this list, are still pulled by the nodes, as before.
 #
 #   pull          pulls each image (retried on a rate limit or a network
 #                 error only), or loads it from $PRELOAD_DIR, where the CI
 #                 caches it, and checks its Id against the one recorded at
-#                 the pull. kagent's PostgreSQL is pulled by the digest of
-#                 hack/versions.env.
+#                 the pull. kagent's PostgreSQL, Grafana and its sidecar
+#                 are pulled by the digests of hack/versions.env.
 #   import NAME   imports them into the k3d cluster NAME, then checks that
 #                 every node holds each one under the name the charts use.
 #   watch PID     while PID runs, stops it when a container has been unable
@@ -37,37 +38,46 @@ export HELM_REPOSITORY_CONFIG="${PWD}/bin/helm/repositories.yaml" HELM_REPOSITOR
 # The name the chart gives kagent's PostgreSQL, and the pinned reference
 # it is pulled by.
 POSTGRES_REF="docker.io/library/postgres:${KAGENT_POSTGRES_TAG}"
+# The same for the demo's Grafana and its dashboards sidecar.
+GRAFANA_REF="docker.io/grafana/grafana:${GRAFANA_IMAGE_TAG}"
+SIDECAR_REF="quay.io/kiwigrid/k8s-sidecar:${K8S_SIDECAR_IMAGE_TAG}"
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # list prints, one per line, the Docker Hub images the demo profile renders,
-# as the nodes ask for them. A digest-pinned reference is left out: an
-# imported image no longer has its registry digest, and the nodes would
-# pull it anyway.
+# and Grafana's sidecar, as the nodes ask for them. A digest-pinned
+# reference is left out: an imported image no longer has its registry
+# digest, and the nodes would pull it anyway.
 list() {
   make helm chart-deps >/dev/null
   local rendered refs
   rendered="$("$HELM" template takecare charts/takecare -n takecare-system -f charts/takecare/values-demo.yaml)" \
     || die "cannot render the demo profile to list its images"
   refs="$(sed -n 's/^[[:space:]]*-\{0,1\}[[:space:]]*image:[[:space:]]*//p' <<<"$rendered" | tr -d "\"'" | awk '{print $1}' | sort -u |
-    awk '!/@/ { n = split($0, p, "/"); if (n == 1 || p[1] == "docker.io" || (p[1] !~ /[.:]/ && p[1] != "localhost")) print }')"
+    awk -v sidecar="$SIDECAR_REF" '!/@/ { n = split($0, p, "/"); if ($0 == sidecar || n == 1 || p[1] == "docker.io" || (p[1] !~ /[.:]/ && p[1] != "localhost")) print }')"
   # An empty or partial list must not pass for nothing to do.
   grep -qxF "$POSTGRES_REF" <<<"$refs" \
     || die "the demo profile no longer renders ${POSTGRES_REF}: check KAGENT_POSTGRES_TAG against the chart"
+  grep -qxF "$GRAFANA_REF" <<<"$refs" \
+    || die "the demo profile no longer renders ${GRAFANA_REF}: check GRAFANA_IMAGE_TAG against the chart"
+  grep -qxF "$SIDECAR_REF" <<<"$refs" \
+    || die "the demo profile no longer renders ${SIDECAR_REF}: check K8S_SIDECAR_IMAGE_TAG against the chart"
   printf '%s\n' "$refs"
 }
 
-# source_of REF prints what REF is pulled by: kagent's PostgreSQL by its
-# pinned digest, the others by their name.
+# source_of REF prints what REF is pulled by: kagent's PostgreSQL, Grafana
+# and its sidecar by their pinned digests, the others by their name.
 source_of() {
-  if [[ "$1" == "$POSTGRES_REF" ]]; then
-    [[ "$KAGENT_POSTGRES_IMAGE" == "${POSTGRES_REF}@sha256:"* ]] \
-      || die "KAGENT_POSTGRES_IMAGE (${KAGENT_POSTGRES_IMAGE}) is not ${POSTGRES_REF} pinned by a digest"
-    echo "$KAGENT_POSTGRES_IMAGE"
-  else
-    echo "$1"
-  fi
+  local pinned key
+  case "$1" in
+    "$POSTGRES_REF") pinned="$KAGENT_POSTGRES_IMAGE" key=KAGENT_POSTGRES_IMAGE ;;
+    "$GRAFANA_REF") pinned="$GRAFANA_IMAGE" key=GRAFANA_IMAGE ;;
+    "$SIDECAR_REF") pinned="$K8S_SIDECAR_IMAGE" key=K8S_SIDECAR_IMAGE ;;
+    *) echo "$1"; return ;;
+  esac
+  [[ "$pinned" == "${1}@sha256:"* ]] || die "${key} (${pinned}) is not ${1} pinned by a digest"
+  echo "$pinned"
 }
 
 # pull_retried REF: docker pull, three attempts, retried only on a rate

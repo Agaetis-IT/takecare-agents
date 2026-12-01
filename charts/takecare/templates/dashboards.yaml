@@ -1,0 +1,42 @@
+{{- /*
+The staff's Grafana dashboards, one ConfigMap per dashboard (the Grafana
+chart's advice: a ConfigMap holding several is not mirrored properly),
+labelled for the sidecar, from files/dashboards/*.json, in
+dashboards.namespace or the release namespace. A set data source
+becomes the current value of each dashboard's `datasource` variable.
+*/ -}}
+{{- if .Values.dashboards.enabled }}
+{{- $ds := .Values.dashboards.datasource }}
+{{- range $path, $_ := .Files.Glob "files/dashboards/*.json" }}
+{{- $name := base $path | trimSuffix ".json" }}
+{{- $board := $.Files.Get $path | fromJson }}
+{{- if or (not $board.uid) (hasKey $board "Error") }}
+{{- fail (printf "dashboards: %s is not a dashboard's JSON" $path) }}
+{{- end }}
+{{- if $ds }}
+{{- range $v := $board.templating.list }}
+{{- if eq $v.name "datasource" }}
+{{- $_ := set $v "current" (dict "selected" true "text" $ds "value" $ds) }}
+{{- end }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: takecare-dashboard-{{ $name }}
+  namespace: {{ $.Values.dashboards.namespace | default $.Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: dashboards
+    {{- with $.Values.dashboards.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with $.Values.dashboards.folder }}
+  annotations:
+    grafana_folder: {{ . | quote }}
+  {{- end }}
+data:
+  {{ $name }}.json: {{ toJson $board | quote }}
+{{- end }}
+{{- end }}

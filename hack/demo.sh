@@ -29,7 +29,8 @@ HELM="${HELM:-bin/helm-${HELM_VERSION}}"
 export HELM_REPOSITORY_CONFIG="${PWD}/bin/helm/repositories.yaml" HELM_REPOSITORY_CACHE="${PWD}/bin/helm/cache"
 # The stack needs about 3.5 GiB idle and 4.1 GiB in an incident, the
 # Intendant's agent pass included (measured on k3d, docker stats every 5 s;
-# ADR 0017 §6).
+# ADR 0017 §6), plus Grafana's dashboards, bounded at 352 MiB (Grafana
+# 256 MiB, its sidecar 96 MiB; about 150 MiB in use).
 MIN_DOCKER_MEMORY=$((5 * 1024 * 1024 * 1024))
 # How long demo-verdict waits for an ended investigation's usage: the
 # operator reads it one scrape wait (30 s) after the end, then publishes.
@@ -128,7 +129,8 @@ images() {
   done
   if (( ${#missing[@]} > 0 )); then
     log "importing ${#missing[@]} image(s) the cluster's nodes do not hold (${tag})" >&2
-    k3d image import -c "$CLUSTER" "${missing[@]}" >/dev/null \
+    # Direct mode, as hack/preload-images.sh import explains.
+    k3d image import --mode direct -c "$CLUSTER" "${missing[@]}" >/dev/null \
       || die "k3d image import failed (${tag})"
   fi
   echo "$tag"
@@ -467,10 +469,10 @@ review_verdict() {
 screens() {
   mkdir -p "$STATE"
   screens_stop quiet
-  local spec svc lport rport
-  for spec in prometheus-server:9090:80 alertmanager:9093:9093 jaeger:16686:16686; do
-    IFS=: read -r svc lport rport <<<"$spec"
-    kubectl -n "$NS" port-forward "svc/${svc}" "${lport}:${rport}" >/dev/null 2>&1 &
+  local spec ns svc lport rport
+  for spec in "${NS}:prometheus-server:9090:80" "${NS}:alertmanager:9093:9093" "${NS}:jaeger:16686:16686" "takecare-grafana:grafana:3000:80"; do
+    IFS=: read -r ns svc lport rport <<<"$spec"
+    kubectl -n "$ns" port-forward "svc/${svc}" "${lport}:${rport}" >/dev/null 2>&1 &
     echo $! >>"${STATE}/port-forward.pids"
   done
   log "Prometheus: http://localhost:9090/graph, range 15m, these two expressions:"
@@ -479,6 +481,7 @@ screens() {
   echo '  memory share of the 512Mi limit (about 0.7 at the ceiling, never 1):'
   echo '    app_heap_bytes{namespace="demo-apps"} / (512 * 1024 * 1024)'
   log "Alertmanager: http://localhost:9093   Jaeger (the invoke_agent doc trace): http://localhost:16686"
+  log "Grafana (the staff's dashboards, folder TakeCare, read-only): http://localhost:3000/dashboards"
   log "make demo-screens-stop stops the port-forwards"
 }
 
