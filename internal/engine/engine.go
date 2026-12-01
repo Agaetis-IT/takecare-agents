@@ -163,6 +163,10 @@ type Run struct {
 	// ConversationID ties the run's spans and the gateway's together
 	// (ADR 0006): the record's name.
 	ConversationID string
+	// ContextID, when set, is the A2A context the send opens: one per
+	// send, so that a send whose answer was lost can be looked up by it
+	// (TaskFinder). Empty: the engine picks one.
+	ContextID string
 	// ToolResults names the tools whose calls a completed run returns in
 	// Result.Calls, read from the engine's record of the run; none: no
 	// call is read.

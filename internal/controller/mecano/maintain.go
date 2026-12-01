@@ -41,12 +41,15 @@ const (
 	failConnectors  = "the Mécano's connectors could not be read from the API server"
 	failNotFinished = "the maintenance did not finish"
 	failQuestion    = "the maintenance asked a question, which no one answers during a maintenance; the question is not kept"
-	// The send's two ends without a task, each with a blind spot naming
-	// the agent (spotAgentNotCurrent, spotNoTask).
+	// The send's three ends without a followed task, each with a blind
+	// spot naming the agent (spotAgentNotCurrent, spotNoTask,
+	// spotSendUnknown).
 	failAgentNotCurrent = "the maintenance was not sent: the engine did not run the Mécano's agent's current rendering in time"
-	failNoTask          = "the maintenance was not sent: the engine took no task, twice"
+	failNoTask          = "the maintenance was not sent: the engine took no task"
+	failSendUnknown     = "the send got no answer and the engine could not say whether it took the maintenance: not sent again, so that the agent never runs it twice"
 	spotAgentNotCurrent = "the engine had not rolled out the agent's current rendering (after a level change, for one): the agent did not run"
-	spotNoTask          = "the engine took no task for the maintenance, twice (the agent may have been rolling out): the agent did not run"
+	spotNoTask          = "the engine took no task for the maintenance (the agent may have been rolling out): the agent did not run"
+	spotSendUnknown     = "the engine could not say whether it took the maintenance after a send without an answer: a run of the agent may have gone unseen"
 )
 
 // usageNotRun is why a maintenance that never ran has no usage.
@@ -158,6 +161,9 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 	case errors.Is(err, errNoTask):
 		out = failed(failNoTask)
 		spots = append(spots, v1alpha1.NotSeen{Ref: run.Agent, Reason: spotNoTask})
+	case errors.Is(err, errSendUnknown):
+		out = failed(failSendUnknown)
+		spots = append(spots, v1alpha1.NotSeen{Ref: run.Agent, Reason: spotSendUnknown})
 	case err != nil || ran.Outcome != engine.OutcomeCompleted:
 		reason := failNotFinished
 		switch {

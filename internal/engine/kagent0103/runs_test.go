@@ -47,6 +47,11 @@ type fakeA2A struct {
 	sent     string
 	cancels  atomic.Int32
 	returnIm bool
+	// sentContext is the contextId the send carried; listing is how
+	// ListTasks answers: one, none, two, foreign, not-found, paged.
+	sentContext string
+	listing     string
+	listed      json.RawMessage
 }
 
 const (
@@ -97,7 +102,8 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "SendMessage":
 		var p struct {
 			Message struct {
-				Parts []struct {
+				ContextID string `json:"contextId"`
+				Parts     []struct {
 					Text string `json:"text"`
 				} `json:"parts"`
 			} `json:"message"`
@@ -111,6 +117,7 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.sent = p.Message.Parts[0].Text
 		}
 		f.returnIm = p.Configuration.ReturnImmediately
+		f.sentContext = p.Message.ContextID
 		f.mu.Unlock()
 		reply(map[string]any{"task": task("TASK_STATE_SUBMITTED", nil, "")})
 	case "GetTask":
@@ -167,6 +174,8 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case endingNever:
 			reply(task("TASK_STATE_WORKING", nil, ""))
 		}
+	case "ListTasks":
+		f.list(req.Params, reply, fail)
 	case "CancelTask":
 		f.cancels.Add(1)
 		switch f.cancel {
@@ -180,6 +189,41 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(-32601, "method not found")
 	}
+}
+
+// list answers ListTasks as f.listing says.
+func (f *fakeA2A) list(params json.RawMessage, reply func(any), fail func(int, string)) {
+	f.mu.Lock()
+	f.listed = params
+	f.mu.Unlock()
+	var p struct {
+		ContextID string `json:"contextId"`
+	}
+	_ = json.Unmarshal(params, &p)
+	of := func(ctxID, id string) map[string]any {
+		t := task("TASK_STATE_WORKING", nil, "")
+		t["contextId"], t["id"] = ctxID, id
+		return t
+	}
+	page := map[string]any{"pageSize": 50, "nextPageToken": ""}
+	switch f.listing {
+	case "one":
+		page["tasks"], page["totalSize"] = []any{of(p.ContextID, taskID)}, 1
+	case "none":
+		page["tasks"], page["totalSize"] = []any{}, 0
+	case "two":
+		page["tasks"], page["totalSize"] = []any{of(p.ContextID, taskID), of(p.ContextID, "second")}, 2
+	case "foreign":
+		page["tasks"], page["totalSize"] = []any{of("another-context", taskID)}, 1
+	case "paged":
+		page["tasks"], page["totalSize"], page["nextPageToken"] = []any{}, 3, "Mw"
+	default:
+		// kagent 0.10.6 on a context it never stored: the session's
+		// read fails (task_query_store.go).
+		fail(-32603, "get session "+p.ContextID+": failed to get session "+p.ContextID+": record not found")
+		return
+	}
+	reply(page)
 }
 
 // task is a v1 task as kagent's controller serves it.
@@ -243,6 +287,9 @@ func TestStartSendsThroughTheRouteWithoutTheCard(t *testing.T) {
 	}
 	if f.sent != "An alert just fired." {
 		t.Errorf("message sent = %q", f.sent)
+	}
+	if f.sentContext != "" {
+		t.Errorf("context sent = %q, want none: the engine picks it", f.sentContext)
 	}
 	h := f.headers[0]
 	if h.Get("x-conversation-id") != "doc-3fa29c1b07-a1b2c3" || h.Get("A2A-Version") != "1.0" {
@@ -473,5 +520,57 @@ func TestPollReturnsTheNamedCalls(t *testing.T) {
 	res, err = pollUntilDone(t, g, run(srv.URL))
 	if err != nil || len(res.Calls) != 0 || f.reads.Load() != 2 {
 		t.Errorf("without ToolResults: %d calls, %d reads, error %v; want none and the follow's 2 reads", len(res.Calls), f.reads.Load(), err)
+	}
+}
+
+// A send carries the context the caller chose, and FindTask finds the
+// task by it: the task when the engine holds exactly one of that context,
+// "" when it holds none, an error whenever it cannot tell, kagent 0.10.6's
+// answer for a context it never stored included.
+func TestFindTaskByTheSendsContext(t *testing.T) {
+	const ctxID = "8d0c1f0e-6a43-4a43-9c55-1b2f8b1c7a10"
+	f := &fakeA2A{ending: endingCompleted}
+	srv, g := startFake(t, f)
+	r := run(srv.URL)
+	r.ContextID = ctxID
+	if _, err := g.Start(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if f.sentContext != ctxID {
+		t.Fatalf("context sent = %q, want %q", f.sentContext, ctxID)
+	}
+	for _, tc := range []struct {
+		listing string
+		want    string
+		fails   bool
+	}{
+		{listing: "one", want: taskID},
+		{listing: "none"},
+		{listing: "two", fails: true},
+		{listing: "foreign", fails: true},
+		{listing: "paged", fails: true},
+		{listing: "not-found", fails: true},
+	} {
+		t.Run(tc.listing, func(t *testing.T) {
+			f.listing = tc.listing
+			got, err := g.FindTask(context.Background(), r)
+			if got != tc.want || (err != nil) != tc.fails {
+				t.Fatalf("FindTask = %q, %v; want %q, failure %v", got, err, tc.want, tc.fails)
+			}
+			var p struct {
+				ContextID     string `json:"contextId"`
+				HistoryLength *int   `json:"historyLength"`
+			}
+			if err := json.Unmarshal(f.listed, &p); err != nil || p.ContextID != ctxID || p.HistoryLength == nil || *p.HistoryLength != 0 {
+				t.Errorf("ListTasks params %s: want the context and no history", f.listed)
+			}
+			if err != nil && strings.Contains(err.Error(), "record not found") {
+				t.Errorf("the error %q carries the engine's text", err)
+			}
+		})
+	}
+	r.ContextID = ""
+	if _, err := g.FindTask(context.Background(), r); err == nil {
+		t.Error("a send without a context cannot be looked up")
 	}
 }

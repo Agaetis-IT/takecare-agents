@@ -118,6 +118,7 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 		return "", err
 	}
 	msg := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(r.Message))
+	msg.ContextID = r.ContextID
 	res, err := c.SendMessage(ctx, &a2a.SendMessageRequest{Message: msg, Config: &a2a.SendMessageConfig{ReturnImmediately: true}})
 	if err != nil {
 		return "", fmt.Errorf("send the run to %s: %w", r.Agent, err)
@@ -127,6 +128,48 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 		return "", fmt.Errorf("send the run to %s: the engine answered %T, not a task", r.Agent, res)
 	}
 	return string(task.ID), nil
+}
+
+// FindTask reads the tasks of the send's context (r.ContextID), after a
+// send whose answer was lost: the task's ID when the engine holds exactly
+// one, "" when it answers none. Any other answer is an error, the caller
+// cannot tell whether the send took.
+//
+// kagent 0.10.6 answers ListTasks from its task store, filtered by
+// contextId (go/core/internal/a2a/task_query_store.go), and its python
+// runtime keeps the context the message carries as the session's ID
+// (kagent-adk converters/request_converter.py). A context it never saw is
+// an error there (the session's read fails, JSON-RPC -32603), not an empty
+// list: it is not taken for "no task", since the same answer comes when
+// the session is stored under another user.
+func (g *Runs) FindTask(ctx context.Context, r engine.Run) (string, error) {
+	if r.ContextID == "" {
+		return "", errors.New("the send carried no context ID")
+	}
+	c, status, err := g.client(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	none := 0
+	res, err := c.ListTasks(ctx, &a2a.ListTasksRequest{ContextID: r.ContextID, HistoryLength: &none})
+	if err != nil {
+		return "", readError(err, int(status.Load()))
+	}
+	var ids []string
+	for _, t := range res.Tasks {
+		if t != nil && t.ContextID == r.ContextID && t.ID != "" {
+			ids = append(ids, string(t.ID))
+		}
+	}
+	switch {
+	case len(ids) != len(res.Tasks) || res.NextPageToken != "":
+		return "", fmt.Errorf("the engine's list for context %s is not that context's tasks on one page", r.ContextID)
+	case len(ids) > 1:
+		return "", fmt.Errorf("the engine holds %d tasks for context %s", len(ids), r.ContextID)
+	case len(ids) == 1:
+		return ids[0], nil
+	}
+	return "", nil
 }
 
 // Poll implements engine.Runs.

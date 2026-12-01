@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
@@ -60,9 +61,10 @@ const (
 	// before the send: kagent rolls the agent's Deployment on a new
 	// rendering, a level change for one.
 	defaultAgentWait = 2 * time.Minute
-	// defaultSendRetryWait is the wait before the one new send of a run
-	// the engine took no task for: the old pod of a rollout still
-	// terminating can be routed to after the rollout is reported done.
+	// defaultSendRetryWait is the wait before a send that got no answer
+	// is looked up, and before the one new send of a run the engine took
+	// no task for: the old pod of a rollout still terminating can be
+	// routed to after the rollout is reported done.
 	defaultSendRetryWait = 30 * time.Second
 )
 
@@ -70,6 +72,9 @@ const (
 var (
 	errAgentNotCurrent = errors.New("the engine does not run the agent's current rendering")
 	errNoTask          = errors.New("the engine took no task")
+	// errSendUnknown: a send got no answer and the engine could not say
+	// whether it took the task; it is not sent again.
+	errSendUnknown = errors.New("the send got no answer and the engine could not say whether it took the task")
 )
 
 // Runner runs the queued maintenances, one per Mécano at a time, oldest
@@ -124,8 +129,9 @@ type Runner struct {
 	Metrics *MaintenanceMetrics
 	// Agents gates the send on the agent's current rendering; nil checks
 	// nothing. AgentWait bounds that wait (defaultAgentWait when zero),
-	// SendRetryWait the wait before a send that got no task is made once
-	// more (defaultSendRetryWait when zero).
+	// SendRetryWait the wait, after a send that got no answer, before its
+	// task is looked up and, when the engine holds none, the send is made
+	// once more (defaultSendRetryWait when zero).
 	Agents        AgentGate
 	AgentWait     time.Duration
 	SendRetryWait time.Duration
@@ -500,6 +506,18 @@ func (w *Runner) recordLast(ctx context.Context, mt *v1alpha1.TakeCareMaintenanc
 	return client.IgnoreNotFound(w.Client.Status().Patch(ctx, &m, client.MergeFrom(before)))
 }
 
+// TaskFinder looks up the task a send opened, by the context it carried
+// (engine.Run.ContextID), after a send whose answer was lost: the task's
+// ID, "" when the engine holds none, an error when it cannot tell
+// (kagent0103.Runs.FindTask).
+type TaskFinder interface {
+	FindTask(ctx context.Context, r engine.Run) (string, error)
+}
+
+// maxSends bounds the sends of one run that got no answer: the first and
+// one more, never a third.
+const maxSends = 2
+
 // execute starts the maintenance's task, or follows the one recorded
 // before a restart, to the deadline from the maintenance's start; a task
 // the engine lost is started once more. A task that stopped for input, or
@@ -519,21 +537,10 @@ func (w *Runner) execute(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 		if err := w.awaitAgent(ctx, run, deadline); err != nil {
 			return runs.Outcome{}, err
 		}
-		out, err = ex.Execute(ctx, run, deadline, record)
-		if err != nil && out.TaskID == "" && ctx.Err() == nil {
-			// No task: the send reached no agent, an old pod on its way out
-			// for one. Sent once more after a bounded wait.
-			log.FromContext(ctx).Info("the engine took no task for the maintenance: sent once more", "maintenance", mt.Name, "wait", w.sendRetryWait().String())
-			if !w.sleep(ctx, min(w.sendRetryWait(), deadline.Sub(w.now()))) {
-				return out, err
-			}
-			out, err = ex.Execute(ctx, run, deadline, record)
-			if err != nil && out.TaskID == "" && ctx.Err() == nil {
-				return out, fmt.Errorf("%w, twice: %w", errNoTask, err)
-			}
-		}
+		out, err = w.send(ctx, mt, ex, run, deadline, record)
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
+		run.ContextID = string(uuid.NewUUID())
 		out, err = ex.Execute(ctx, run, deadline, record)
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, out.TaskID), attribute.String(semconv.RunOutcome, out.Label()))
@@ -543,6 +550,53 @@ func (w *Runner) execute(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 		done()
 	}
 	return out, err
+}
+
+// send sends the maintenance, each send in a context of its own, and
+// follows its task. A send that got no answer may still have opened a task
+// (a timeout after kagent took it, for one): after a bounded wait, the
+// task is looked up by the send's context and followed when the engine
+// holds it. Only when the engine says it holds none is the maintenance
+// sent once more, within the deadline; when it cannot tell, the run ends
+// (errSendUnknown) rather than risk a second run of the agent.
+func (w *Runner) send(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, ex *runs.Executor, run engine.Run, deadline time.Time, record runs.Recorder) (runs.Outcome, error) {
+	logger := log.FromContext(ctx).WithValues("maintenance", mt.Name)
+	finder, _ := w.Runs.(TaskFinder)
+	for sent := 1; ; sent++ {
+		run.ContextID = string(uuid.NewUUID())
+		out, err := ex.Execute(ctx, run, deadline, record)
+		if err == nil || out.TaskID != "" || ctx.Err() != nil {
+			return out, err
+		}
+		// No answer: the engine may hold a task all the same. Its record
+		// is read after the wait, which lets a slow engine store it.
+		if !w.sleep(ctx, min(w.sendRetryWait(), deadline.Sub(w.now()))) {
+			return out, err
+		}
+		if finder == nil {
+			return out, fmt.Errorf("%w: the engine cannot look a task up: %w", errSendUnknown, err)
+		}
+		taskID, ferr := finder.FindTask(ctx, run)
+		switch {
+		case ctx.Err() != nil:
+			return out, err
+		case ferr != nil:
+			return out, fmt.Errorf("%w: the lookup failed (%w) after the send failed: %w", errSendUnknown, ferr, err)
+		case taskID != "":
+			logger.Info("the send got no answer but the engine took its task: followed, not sent again", "task", taskID)
+			if rerr := record(ctx, taskID); rerr != nil {
+				return runs.Outcome{TaskID: taskID}, fmt.Errorf("record task %s: %w", taskID, rerr)
+			}
+			return ex.Follow(ctx, run, taskID, deadline)
+		case sent >= maxSends:
+			return out, fmt.Errorf("%w, %d times: %w", errNoTask, sent, err)
+		case !w.now().Before(deadline):
+			return out, fmt.Errorf("%w, and the deadline passed: %w", errNoTask, err)
+		}
+		// No task: the send reached no agent, an old pod on its way out
+		// for one.
+		logger.Info("the engine took no task for the maintenance: sent once more")
+	}
 }
 
 // awaitAgent waits until the engine runs the agent's current rendering,

@@ -178,21 +178,52 @@ type fakeRuns struct {
 	calls  []engine.ToolCall
 	unread string
 	asked  [][]string
-	// noTask is how many sends, first, get no task.
-	noTask int
+	// noTask is how many sends, first, get no task; lostAnswer how many,
+	// next, open their task but answer an error, as a send that timed out
+	// after kagent took it. tasks are the tasks the sends opened, by
+	// context; findErr fails every lookup, finds counts them.
+	noTask     int
+	lostAnswer int
+	tasks      map[string]string
+	contexts   []string
+	findErr    error
+	finds      int
 }
 
 func (r *fakeRuns) Start(_ context.Context, run engine.Run) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.starts++
+	r.contexts = append(r.contexts, run.ContextID)
 	if r.noTask > 0 {
 		r.noTask--
 		return "", errors.New("send the run: connection refused")
 	}
 	r.messages = append(r.messages, run.Message)
 	r.asked = append(r.asked, run.ToolResults)
-	return fmt.Sprintf("t-%d", r.starts), nil
+	id := fmt.Sprintf("t-%d", r.starts)
+	if r.tasks == nil {
+		r.tasks = map[string]string{}
+	}
+	if run.ContextID != "" {
+		r.tasks[run.ContextID] = id
+	}
+	if r.lostAnswer > 0 {
+		r.lostAnswer--
+		return "", errors.New("send the run: context deadline exceeded")
+	}
+	return id, nil
+}
+
+// FindTask implements TaskFinder: the task the send's context opened.
+func (r *fakeRuns) FindTask(_ context.Context, run engine.Run) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.finds++
+	if r.findErr != nil {
+		return "", r.findErr
+	}
+	return r.tasks[run.ContextID], nil
 }
 
 func (r *fakeRuns) Poll(_ context.Context, _ engine.Run, taskID string) (engine.Result, bool, error) {

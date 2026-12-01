@@ -5,6 +5,7 @@ package mecano
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -130,6 +131,79 @@ func TestRunnerSendsOnceMoreWithoutATask(t *testing.T) {
 				t.Errorf("reason %q, blind spots %+v; want %q and %+v", st.Reason, st.BlindSpots, failNoTask, spot)
 			}
 		})
+	}
+}
+
+// A send that got no answer may still have opened a task: the runner
+// looks it up by the send's context and follows it, never sending again
+// while the engine holds it; a lookup that fails ends the maintenance
+// with its own reason and a blind spot, sent once only.
+func TestRunnerLooksUpATaskBeforeSendingAgain(t *testing.T) {
+	agent := mecanoagent.AgentName(unitMecano(v1alpha1.LevelApprentice, nil))
+	for _, tc := range []struct {
+		name       string
+		lostAnswer int
+		noTask     int
+		findErr    error
+		phase      v1alpha1.RunPhase
+		sends      int
+		task       string
+		reason     string
+		spot       string
+	}{
+		{name: "task taken, answer lost", lostAnswer: 1, phase: v1alpha1.RunCompleted, sends: 1, task: "t-1"},
+		{name: "lookup fails", lostAnswer: 1, findErr: errors.New("the read of the task failed (500)"), phase: v1alpha1.RunFailed, sends: 1, reason: failSendUnknown, spot: spotSendUnknown},
+		{name: "no task, then lost answer", noTask: 1, lostAnswer: 1, phase: v1alpha1.RunCompleted, sends: 2, task: "t-2"},
+		{name: "no task twice", noTask: 5, phase: v1alpha1.RunFailed, sends: 2, reason: failNoTask, spot: spotNoTask},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, unitMecano(v1alpha1.LevelApprentice, nil), mt)
+			f.runs.lostAnswer, f.runs.noTask, f.runs.findErr = tc.lostAnswer, tc.noTask, tc.findErr
+			f.w.SendRetryWait = 30 * time.Millisecond
+			f.start(t, mt)
+			st := f.wait(t, mtName, "ended", isEnded).Status
+			starts, polled, _ := f.runs.seen()
+			if st.Phase != tc.phase || starts != tc.sends {
+				t.Fatalf("phase %s (%s) after %d sends, want %s after %d", st.Phase, st.Reason, starts, tc.phase, tc.sends)
+			}
+			f.runs.mu.Lock()
+			contexts, finds := slices.Clone(f.runs.contexts), f.runs.finds
+			f.runs.mu.Unlock()
+			if finds != tc.sends {
+				t.Errorf("%d lookups after %d sends without an answer", finds, tc.sends)
+			}
+			if slices.Contains(contexts, "") || len(slices.Compact(slices.Sorted(slices.Values(contexts)))) != len(contexts) {
+				t.Errorf("contexts %q: each send needs one of its own", contexts)
+			}
+			if tc.task != "" {
+				if st.Engine == nil || st.Engine.TaskID != tc.task || !slices.Contains(polled, tc.task) {
+					t.Errorf("engine %+v, polled %q: want task %s recorded and followed", st.Engine, polled, tc.task)
+				}
+				return
+			}
+			want := v1alpha1.NotSeen{Ref: agent, Reason: tc.spot}
+			if st.Reason != tc.reason || !slices.Contains(st.BlindSpots, want) {
+				t.Errorf("reason %q, blind spots %+v; want %q and %+v", st.Reason, st.BlindSpots, tc.reason, want)
+			}
+		})
+	}
+}
+
+// The send is never made again once the engine's deadline passed: the
+// lookup still runs, the second send does not.
+func TestRunnerSendsNoMoreAfterTheDeadline(t *testing.T) {
+	mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+	m := unitMecano(v1alpha1.LevelApprentice, func(m *v1alpha1.TakeCareMecano) {
+		m.Spec.Maintenance.Timeout = &metav1.Duration{Duration: 2 * time.Second}
+	})
+	f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m, mt)
+	f.runs.noTask = 5
+	f.w.SendRetryWait = time.Minute // past the deadline: the wait ends there
+	f.start(t, mt)
+	st := f.wait(t, mtName, "ended", isEnded).Status
+	if starts, _, _ := f.runs.seen(); st.Phase != v1alpha1.RunFailed || starts != 1 || st.Reason != failNoTask {
+		t.Fatalf("phase %s (%s) after %d sends, want Failed (%s) after 1", st.Phase, st.Reason, starts, failNoTask)
 	}
 }
 
