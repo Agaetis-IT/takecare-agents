@@ -113,6 +113,19 @@ func (t *Trainer) Incident(ctx context.Context, scenario string) error {
 		if err := g.Reset(ctx, t.Now(), incidentWait); err != nil {
 			return err
 		}
+		if d, err = g.Demo(ctx); err != nil {
+			return err
+		}
+	}
+	// As make demo-incident: an incident starts on a Ready demo only. A
+	// second one would restart the window while the first investigation
+	// stays, and the Doc's cooldown would leave it without its own.
+	switch d.Status.Phase {
+	case v1alpha1.DemoReady:
+	case v1alpha1.DemoIncidentInProgress, v1alpha1.DemoResetting:
+		return fmt.Errorf("the demo is %s: takecare training reset first", d.Status.Phase)
+	default:
+		return fmt.Errorf("the demo is not Ready (phase %q): takecare training up", d.Status.Phase)
 	}
 	scenario = cmp.Or(scenario, d.Spec.Scenario)
 	_, _ = fmt.Fprintf(t.Out, "starting the incident of %s: waiting for its fault to be in place\n", scenario)

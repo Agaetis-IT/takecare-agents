@@ -123,7 +123,7 @@ func TestIncident(t *testing.T) {
 	}{
 		{"the scenario in place", "", []string{demoName, callIncident}, "HighErrorRate expected between 12:02:00 and 12:03:30 (UTC)"},
 		{"the same scenario", "proxy-timeout", []string{demoName, callIncident}, "HighErrorRate expected"},
-		{"another scenario", "missing-secret-key", []string{demoName, "scenario missing-secret-key", callReset, callIncident},
+		{"another scenario", "missing-secret-key", []string{demoName, "scenario missing-secret-key", callReset, demoName, callIncident},
 			"PodCrashLooping or PodNotReady expected between"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -156,7 +156,44 @@ func TestIncident(t *testing.T) {
 			t.Errorf("%s: opened %q, calls %q", id, r.opened, r.ground.calls)
 		}
 	}
+	// As make demo-incident, an incident starts on a Ready demo only: a
+	// demo in an incident or resetting is reset first, any other phase is
+	// refused, and neither the scenario nor the incident is touched.
+	for _, tc := range []struct {
+		phase v1alpha1.DemoPhase
+		want  string
+	}{
+		{v1alpha1.DemoIncidentInProgress, "the demo is IncidentInProgress: takecare training reset first"},
+		{v1alpha1.DemoResetting, "the demo is Resetting: takecare training reset first"},
+		{v1alpha1.DemoDegraded, `the demo is not Ready (phase "Degraded")`},
+		{"", `the demo is not Ready (phase "")`},
+	} {
+		for _, scenario := range []string{"", scenarioProxy} {
+			r := playRig(t)
+			r.ground.demo.Status.Phase = tc.phase
+			err := r.tr.Incident(t.Context(), scenario)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%q, scenario %q: %v, want %q", tc.phase, scenario, err, tc.want)
+			}
+			if d := cmp.Diff([]string{demoName}, r.ground.calls); d != "" {
+				t.Errorf("%q, scenario %q: ground calls (-want +got):\n%s", tc.phase, scenario, d)
+			}
+		}
+	}
+	// A switch resets the demo, which ends Ready: it is read again, and a
+	// demo the reset did not bring back is refused before the incident.
 	r := playRig(t)
+	r.ground.demo.Status.Phase = v1alpha1.DemoIncidentInProgress
+	if err := r.tr.Incident(t.Context(), "missing-secret-key"); err != nil {
+		t.Errorf("a switch from an incident: %v", err)
+	}
+	r = playRig(t)
+	r.ground.demo.Status.Phase = v1alpha1.DemoIncidentInProgress
+	r.ground.resetErr = errors.New("the demo is Resetting")
+	if err := r.tr.Incident(t.Context(), "missing-secret-key"); err == nil || slices.Contains(r.ground.calls, callIncident) {
+		t.Errorf("a reset that failed: %v, calls %q", err, r.ground.calls)
+	}
+	r = playRig(t)
 	r.ground.incidentErr = errors.New("not Ready after 3m0s")
 	if err := r.tr.Incident(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "not Ready") {
 		t.Errorf("a fault never in place: %v", err)

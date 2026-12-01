@@ -60,6 +60,7 @@ func (g *fakeGround) StartIncident(_ context.Context, now time.Time, _ time.Dura
 	if g.incidentErr != nil {
 		return nil, g.incidentErr
 	}
+	g.demo.Status.Phase = v1alpha1.DemoIncidentInProgress
 	g.demo.Status.IncidentStartedAt = &metav1.Time{Time: now}
 	g.demo.Status.ExpectedAlertWindow = &v1alpha1.TimeWindow{From: metav1.NewTime(now.Add(2 * time.Minute)), To: metav1.NewTime(now.Add(210 * time.Second))}
 	d := g.demo
@@ -86,6 +87,9 @@ func (g *fakeGround) WaitReady(context.Context, time.Duration) error {
 
 func (g *fakeGround) Reset(context.Context, time.Time, time.Duration) error {
 	g.calls = append(g.calls, callReset)
+	if g.resetErr == nil {
+		g.demo.Status.Phase = v1alpha1.DemoReady
+	}
 	return g.resetErr
 }
 
@@ -123,7 +127,8 @@ func newRig(t *testing.T) *rig {
 	for _, c := range charts {
 		writeFile(t, filepath.Join(fake, "digest-"+c), digestOf(chartRepo(c)))
 	}
-	r := &rig{t: t, fake: fake, ground: &fakeGround{demo: v1alpha1.TakeCareDemo{Spec: v1alpha1.TakeCareDemoSpec{Scenario: scenarioProxy, AppNamespace: testAppNS}}},
+	r := &rig{t: t, fake: fake, ground: &fakeGround{demo: v1alpha1.TakeCareDemo{Spec: v1alpha1.TakeCareDemoSpec{Scenario: scenarioProxy, AppNamespace: testAppNS},
+		Status: v1alpha1.TakeCareDemoStatus{Phase: v1alpha1.DemoReady}}},
 		view: &fakeView{}, writer: &fakeWriter{}, out: &bytes.Buffer{}}
 	r.tr = &Trainer{
 		Version: testVersion, Name: DefaultName, StateBase: state, Out: r.out,
