@@ -5,6 +5,7 @@ package mecano
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -133,31 +134,117 @@ func TestRunnerSendsOnceMoreWithoutATask(t *testing.T) {
 	}
 }
 
+// A send that got no answer may still have opened a task: the runner
+// looks it up by the send's context and follows it, never sending again
+// while the engine holds it; a lookup that fails ends the maintenance
+// with its own reason and a blind spot, sent once only.
+func TestRunnerLooksUpATaskBeforeSendingAgain(t *testing.T) {
+	agent := mecanoagent.AgentName(unitMecano(v1alpha1.LevelApprentice, nil))
+	for _, tc := range []struct {
+		name       string
+		lostAnswer int
+		noTask     int
+		findErr    error
+		phase      v1alpha1.RunPhase
+		sends      int
+		task       string
+		reason     string
+		spot       string
+	}{
+		{name: "task taken, answer lost", lostAnswer: 1, phase: v1alpha1.RunCompleted, sends: 1, task: "t-1"},
+		{name: "lookup fails", lostAnswer: 1, findErr: errors.New("the read of the task failed (500)"), phase: v1alpha1.RunFailed, sends: 1, reason: failSendUnknown, spot: spotSendUnknown},
+		{name: "no task, then lost answer", noTask: 1, lostAnswer: 1, phase: v1alpha1.RunCompleted, sends: 2, task: "t-2"},
+		{name: "no task twice", noTask: 5, phase: v1alpha1.RunFailed, sends: 2, reason: failNoTask, spot: spotNoTask},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, unitMecano(v1alpha1.LevelApprentice, nil), mt)
+			f.runs.lostAnswer, f.runs.noTask, f.runs.findErr = tc.lostAnswer, tc.noTask, tc.findErr
+			f.w.SendRetryWait = 30 * time.Millisecond
+			f.start(t, mt)
+			st := f.wait(t, mtName, "ended", isEnded).Status
+			starts, polled, _ := f.runs.seen()
+			if st.Phase != tc.phase || starts != tc.sends {
+				t.Fatalf("phase %s (%s) after %d sends, want %s after %d", st.Phase, st.Reason, starts, tc.phase, tc.sends)
+			}
+			f.runs.mu.Lock()
+			contexts, finds := slices.Clone(f.runs.contexts), f.runs.finds
+			f.runs.mu.Unlock()
+			if finds != tc.sends {
+				t.Errorf("%d lookups after %d sends without an answer", finds, tc.sends)
+			}
+			if slices.Contains(contexts, "") || len(slices.Compact(slices.Sorted(slices.Values(contexts)))) != len(contexts) {
+				t.Errorf("contexts %q: each send needs one of its own", contexts)
+			}
+			if tc.task != "" {
+				if st.Engine == nil || st.Engine.TaskID != tc.task || !slices.Contains(polled, tc.task) {
+					t.Errorf("engine %+v, polled %q: want task %s recorded and followed", st.Engine, polled, tc.task)
+				}
+				return
+			}
+			want := v1alpha1.NotSeen{Ref: agent, Reason: tc.spot}
+			if st.Reason != tc.reason || !slices.Contains(st.BlindSpots, want) {
+				t.Errorf("reason %q, blind spots %+v; want %q and %+v", st.Reason, st.BlindSpots, tc.reason, want)
+			}
+		})
+	}
+}
+
+// The send is never made again once the engine's deadline passed: the
+// lookup still runs, the second send does not.
+func TestRunnerSendsNoMoreAfterTheDeadline(t *testing.T) {
+	mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+	m := unitMecano(v1alpha1.LevelApprentice, func(m *v1alpha1.TakeCareMecano) {
+		m.Spec.Maintenance.Timeout = &metav1.Duration{Duration: 2 * time.Second}
+	})
+	f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m, mt)
+	f.runs.noTask = 5
+	f.w.SendRetryWait = time.Minute // past the deadline: the wait ends there
+	f.start(t, mt)
+	st := f.wait(t, mtName, "ended", isEnded).Status
+	if starts, _, _ := f.runs.seen(); st.Phase != v1alpha1.RunFailed || starts != 1 || st.Reason != failNoTask {
+		t.Fatalf("phase %s (%s) after %d sends, want Failed (%s) after 1", st.Phase, st.Reason, starts, failNoTask)
+	}
+}
+
 // The Mécano gets a warning event when a propose refusal's reason
 // changes from its previous completed maintenance (spec 12 §6.3.3), once
-// per change, naming the code and no repository.
+// per change, naming the code and no repository. Refusals count by
+// repository and reason: a repository may carry two, and their order is
+// no change.
 func TestRunnerWarnsOnARefusalChange(t *testing.T) {
 	const (
 		unprotected = "DefaultBranchUnprotected"
 		unknown     = "ProtectionUnknown"
+		ciUnknown   = "CIConfigUnknown"
+		noDraft     = "DraftUnavailable"
 	)
-	refused := func(code string) []engine.ToolCall {
-		return []engine.ToolCall{{Name: mecanoagent.ProposeTool, Arguments: map[string]string{argRepository: repoDeploy}, Text: code + ": refused", IsError: true}}
+	refused := func(codes ...string) []engine.ToolCall {
+		calls := make([]engine.ToolCall, 0, len(codes))
+		for _, code := range codes {
+			calls = append(calls, engine.ToolCall{Name: mecanoagent.ProposeTool, Arguments: map[string]string{argRepository: repoDeploy}, Text: code + ": refused", IsError: true})
+		}
+		return calls
 	}
-	spotOf := func(code string) v1alpha1.NotSeen {
-		return mecanoagent.Refusals(refused(code), []string{repoDeploy}, "")[0]
+	// spotsOf keeps the order given: a record written in another order
+	// than the runner's sort holds the same refusals.
+	spotsOf := func(codes ...string) []v1alpha1.NotSeen {
+		return mecanoagent.Refusals(refused(codes...), []string{repoDeploy}, "")
 	}
 	m := unitMecano(v1alpha1.LevelPractitioner, practitionerSlots)
 	for _, tc := range []struct {
 		name   string
 		before []v1alpha1.NotSeen
-		now    string
-		event  bool
+		now    []string
+		event  string
 	}{
-		{name: "first refusal", now: unprotected, event: true},
-		{name: "reason changed", before: []v1alpha1.NotSeen{spotOf(unknown)}, now: unprotected, event: true},
-		{name: "same reason", before: []v1alpha1.NotSeen{spotOf(unprotected)}, now: unprotected},
-		{name: "no refusal now", before: []v1alpha1.NotSeen{spotOf(unprotected)}},
+		{name: "first refusal", now: []string{unprotected}, event: unprotected},
+		{name: "reason changed", before: spotsOf(unknown), now: []string{unprotected}, event: unprotected},
+		{name: "same reason", before: spotsOf(unprotected), now: []string{unprotected}},
+		{name: "no refusal now", before: spotsOf(unprotected)},
+		{name: "two reasons, one changes", before: spotsOf(ciUnknown, unknown), now: []string{noDraft, unknown}, event: noDraft},
+		{name: "two reasons, another order", before: spotsOf(unknown, ciUnknown), now: []string{ciUnknown, unknown}},
+		{name: "one of two reasons clears", before: spotsOf(ciUnknown, unknown), now: []string{unknown}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prev := unitMaintenance("maintenance-previous", v1alpha1.RunCompleted, func(o *v1alpha1.TakeCareMaintenance) {
@@ -166,9 +253,7 @@ func TestRunnerWarnsOnARefusalChange(t *testing.T) {
 			})
 			mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
 			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m.DeepCopy(), prev, mt, readyProposeConnector(nil), enforcedPolicy(RoleOf(m), repoDeploy))
-			if tc.now != "" {
-				f.runs.calls = refused(tc.now)
-			}
+			f.runs.calls = refused(tc.now...)
 			f.start(t, mt)
 			if st := f.wait(t, mtName, "ended", isEnded).Status; st.Phase != v1alpha1.RunCompleted {
 				t.Fatalf("phase %s (%s)", st.Phase, st.Reason)
@@ -183,11 +268,14 @@ func TestRunnerWarnsOnARefusalChange(t *testing.T) {
 					warnings = append(warnings, e)
 				}
 			}
-			if tc.event != (len(warnings) == 1) || len(warnings) > 1 {
-				t.Fatalf("events %q, want one: %v", warnings, tc.event)
+			if (tc.event != "") != (len(warnings) == 1) || len(warnings) > 1 {
+				t.Fatalf("events %q, want one: %v", warnings, tc.event != "")
 			}
-			if tc.event && (!strings.Contains(warnings[0], tc.now) || strings.Contains(warnings[0], repoDeploy) || !strings.HasPrefix(warnings[0], "Warning")) {
-				t.Errorf("event %q: want a warning naming %s and no repository", warnings[0], tc.now)
+			if tc.event == "" {
+				return
+			}
+			if w := warnings[0]; !strings.Contains(w, "now "+tc.event+";") || strings.Contains(w, repoDeploy) || !strings.HasPrefix(w, "Warning") {
+				t.Errorf("event %q: want a warning naming %s alone and no repository", w, tc.event)
 			}
 		})
 	}

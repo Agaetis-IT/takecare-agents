@@ -246,6 +246,12 @@ When the check refuses, or cannot be made, the plan is still recorded and publis
 
 The server returns each as a fixed error; the operator maps it to the blind spot, naming the repository, and emits a warning event on the Mécano when the reason changes. It reads the errors from the run's `propose_change` results in the engine's record of the run (kagent's task history), never from the agent's answer, and a record it cannot read is a blind spot of its own, never "no refusal". Neither error is retried within the maintenance.
 
+What "the reason changes" means, in its conservative reading:
+
+- **The previous maintenance** is the Mécano's previous `Completed` maintenance, whatever it reached: when that one did not reach the propose server (an Apprentice maintenance, a silent one, a route rule not proven), a refusal that persists is reported once more as new.
+- **A change** is counted per repository and reason: a refusal is the pair (repository, reason code), a repository may carry several, and a pair absent from the previous maintenance is a change; the same pairs in another order are none. A refusal that clears, the pair gone, emits no event.
+- **The other roles** are left as they are: this event, and the send's lookup of §9, are the Mécano's runner's; the Doc's and the Kiné's runners keep their own send.
+
 ### 6.4 The gateway
 
 The `propose` class is between `read` and `act` (ADR 0008). `propose_change` ships with MCP annotations `readOnlyHint: false`, `destructiveHint: false`, so discovery classes it `act` (spec 05); the chart's connector carries the override `{name: propose_change, class: propose}`, shown in `status.overrides` with its warning event, which is the visible record that a write tool entered the product.
@@ -320,6 +326,8 @@ The Mécano never creates or changes a copy. The copy is the team's: a staging c
 ## 9. The run
 
 The engine is the other roles': a kagent `Agent` named `takecare-mecano-<name>`, rendered by `internal/roleagent`, with its model route and one MCP route per bound connector through the gateway (ADR 0004, 0008). One run per maintenance, traced `invoke_agent mecano`, with the contract of `internal/runs`: the follow, the deadline (`maintenance.timeout`), the backstop (`Failed`, reason `Abandoned`), the resume after a leader change, the deferred rendering (`RenderPending`), the usage on its own model route with `UsageAttributed`, and a task stopped for input that ends the run at once. kagent's `requireApproval` on a tool pauses the task for a person's approval in kagent's UI; it is not used: no one answers during a maintenance, and the approval is the pull request's review.
+
+The send never runs a maintenance twice. Each send opens an A2A context of its own (`contextId`). A send that gets no answer, a timeout after kagent took the task for one, is looked up by that context after a bounded wait (kagent 0.10.6 lists a context's tasks, `ListTasks`): a task found is recorded and followed, not sent again; the maintenance is sent once more only when the engine answers that it holds none, and only before the deadline, two sends at most. When the engine cannot tell (the lookup fails, or answers more than one task), the maintenance ends `Failed` with its own reason and a blind spot naming the agent, never a second send. kagent 0.10.6 answers a context it never stored with an error, not an empty list, so a send that reached no agent ends that way rather than being sent again.
 
 **The message** is rendered from `internal/mecano/message.tmpl` (golden-tested): the trigger, the scope, the inventory (§4) as facts, the dataset's date, the level's task, and at `Practitioner` the repositories the plan may target. The instructions forbid a question, forbid proposing a change to a cluster, forbid skipping a minor version of Kubernetes (the API server is upgraded one minor at a time, version skew policy), and ask for one JSON object as the answer.
 
