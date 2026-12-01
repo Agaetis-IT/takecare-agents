@@ -29,8 +29,9 @@ HELM="${HELM:-bin/helm-${HELM_VERSION}}"
 export HELM_REPOSITORY_CONFIG="${PWD}/bin/helm/repositories.yaml" HELM_REPOSITORY_CACHE="${PWD}/bin/helm/cache"
 # The stack needs about 3.5 GiB idle and 4.1 GiB in an incident, the
 # Intendant's agent pass included (measured on k3d, docker stats every 5 s;
-# ADR 0017 §6), plus Grafana's dashboards, bounded at 352 MiB (Grafana
-# 256 MiB, its sidecar 96 MiB; about 150 MiB in use).
+# ADR 0017 §6), plus Grafana's dashboards, bounded at 608 MiB (Grafana
+# 512 MiB, its documented minimum, and its sidecar 96 MiB; a working set
+# of about 215 MiB, measured on k3d ten minutes after start).
 MIN_DOCKER_MEMORY=$((5 * 1024 * 1024 * 1024))
 # How long demo-verdict waits for an ended investigation's usage: the
 # operator reads it one scrape wait (30 s) after the end, then publishes.
