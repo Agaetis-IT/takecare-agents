@@ -1,8 +1,8 @@
 # The `takecare` command
 
-`takecare` is the command-line tool for the people who set up and keep a TakeCare install ([spec 13](../specs/13-tui.md)). It reads the cluster and works on files in your Git working copy. **Into a cluster it writes only your own actions** ([ADR 0023](../adr/0023-human-actions.md), spec 13 §14): a verdict on a run, and a role's pause, with your own identity. It has no other create, update, patch or delete call, no watch, no exec and no port-forward, and it never changes your kubeconfig.
+`takecare` is the command-line tool for the people who set up and keep a TakeCare install ([spec 13](../specs/13-tui.md)). It reads the cluster and works on files in your Git working copy. **Into a cluster it writes only your own actions** ([ADR 0023](../adr/0023-human-actions.md), spec 13 §14): a verdict on a run, and a role's pause, with your own identity. It has no other create, update, patch or delete call, no watch, no exec and no port-forward, and it never changes your kubeconfig. The one exception is `takecare training`, which writes into the k3d cluster it creates itself, and nowhere else (spec 13 §13).
 
-This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume` and `version`.
+This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training` and `version`.
 
 ## Install
 
@@ -220,6 +220,24 @@ takecare resume doc doc
 The role is `<kind> <name>` or `<kind>/<name>`, the kind being `doc`, `intendant`, `kine` or `mecano`. `--for` is a duration from `1s` to `24h` (`90m`, `2h`). The Ranger is never paused: the command refuses it, as the cluster does. A role already paused shows its current end and asks before it replaces it; without a terminal, pass `--yes`. A pause is not `spec.suspend`, the lasting stop, which changes through the role's pull request: neither command touches the spec.
 
 `resume` removes the annotation, after showing its value; a role without one is reported, and nothing is written. Who paused or resumed a role is recorded only in the cluster's API audit log.
+
+## `takecare training`
+
+The demo of [spec 03](../specs/03-demo.md) on a k3d cluster of your own, to learn TakeCare on your laptop before it meets a real cluster: installed from the released images and charts of the command's own version, without a checkout of this repository.
+
+```bash
+export TAKECARE_MODEL_API_KEY=…   # the model key, from the environment only
+takecare training up
+takecare training reset
+takecare training down
+```
+
+- **Prerequisites**, checked first, each missing one named with its install page (exit 2): Docker running with at least 5 GiB of memory, `k3d` and `helm` in `PATH` at least at the versions this release is tested with (`hack/versions.env`: k3d 5.9.0, Helm 4.3.1, Helm 4 only), and `cosign` v3. `helm` is a prerequisite: the command does not embed Helm.
+- **`up`** checks, keyless with cosign, the signature of each image and chart it is about to install against the release workflow's identity at exactly its own tag (`https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v<version>`, issuer `https://token.actions.githubusercontent.com`); one that does not verify stops the run before anything is created. It then creates the k3d cluster `takecare-training` (`--name` to change it), installs the `takecare-crds` and `takecare` charts with the demo profile, the images by digest, applies the demo's Doc, Intendant, Kiné and `TakeCareDemo`, and waits for them to be `Ready`. Run again, it reports what is in place and changes nothing that is current. The fake forge's certificate, its CA and its tokens are valid for 30 days: an `up` with less than a day left makes them again, and the pods already running keep the old ones until they restart. On a training cluster that old, run `takecare training down`, then `up`, or restart its workloads yourself (`kubectl --kubeconfig <its kubeconfig> -n takecare-system rollout restart deployment`).
+- **`reset`** brings the demo back to its healthy state, as `make demo-reset` does: the workloads healthy, the investigations of the demo's namespace deleted.
+- **`down`** deletes the cluster and its state directory after naming them and counting the cluster's nodes; `--yes` without a terminal.
+
+It writes only into the cluster it created, with that cluster's own kubeconfig: it never reads yours, never merges into it and never changes its current context, and it refuses `--kubeconfig` and `--context`. It records the cluster it created in its state directory (`$XDG_STATE_HOME/takecare/training/<name>/`, `~/.local/state/…` on Linux without it, `~/Library/Application Support/takecare/training/<name>/` on macOS, `%AppData%\takecare\training\<name>\` on Windows), with the cluster's kubeconfig (`kubeconfig`, which `takecare status --kubeconfig` reads), and marks the cluster's nodes with a label of its own: `reset`, `down` and a second `up` refuse a cluster of that name that it did not create. The model key goes from the environment to the cluster's Secret in the request's body: never to a file, a log, a process argument or the screen. A dev build (no release version) has no signed images to install: `up` says so and stops; from a checkout, use `make demo-up`.
 
 ## `takecare version`
 
