@@ -238,7 +238,9 @@ fakes() {
   tag="$(fakes_tag)"
   log "building and importing the fakes (${tag})"
   make docker-build-e2e VERSION="$tag" LOCAL_LABELS="--label org.agaetis.takecare.local=true --label org.agaetis.takecare.hash=${tag#local-}" >/dev/null
-  k3d image import -c takecare-demo "${IMAGE_REGISTRY}/takecare-agents-fake-llm:${tag}" "${IMAGE_REGISTRY}/takecare-agents-fake-slack:${tag}" >/dev/null
+  # Direct mode: in k3d's default tools-node mode the nodes may not find
+  # the tarball and k3d still exits 0 (hack/preload-images.sh import).
+  k3d image import --mode direct -c takecare-demo "${IMAGE_REGISTRY}/takecare-agents-fake-llm:${tag}" "${IMAGE_REGISTRY}/takecare-agents-fake-slack:${tag}" >/dev/null
   kubectl get namespace "$E2E_NS" >/dev/null 2>&1 || kubectl create namespace "$E2E_NS" >/dev/null
   printf '%s' "$TAKECARE_SLACK_BOT_TOKEN" | kubectl -n "$E2E_NS" create secret generic fake-slack-token \
     --from-file=token=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null
