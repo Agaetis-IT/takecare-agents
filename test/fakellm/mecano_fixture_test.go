@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/mecano"
 )
 
@@ -34,7 +36,10 @@ var mecanoTools = []string{
 // without the propose route, the first call opens the plan on the three
 // repositories, and both answers are read by the Mécano's own parser,
 // the first keeping the GitHub and GitLab pull requests on the fake
-// forge, the second the same findings with none.
+// forge, the second the same findings with none. The fixture holds the
+// model's side only: the propose_change results are the propose server's
+// on the fake forge in the e2e, written here as it returns them, and a
+// pull request the answer names that no result carries is dropped.
 func TestMecanoMaintenanceFixture(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "e2e", "mecano-maintenance.json"))
 	if err != nil {
@@ -93,7 +98,17 @@ func TestMecanoMaintenanceFixture(t *testing.T) {
 		},
 		Branch: branch,
 	}
-	for i, prs := range map[int]int{1: 2, 2: 0} {
+	// What the propose server returns in the e2e for the first exchange's
+	// three calls: the GitHub and GitLab pull requests on the fake forge,
+	// and a refusal for the unprotected sandbox.
+	github := forge + "/takecare-demo/platform/pull/1"
+	gitlab := forge + "/takecare-demo/infra/platform/-/merge_requests/1"
+	result := func(repo, url string) engine.ToolCall {
+		return engine.ToolCall{Name: mecano.ProposeTool, Text: `{"repository":"` + repo + `","url":"` + url + `","branch":"` + branch + `"}`}
+	}
+	refused := engine.ToolCall{Name: mecano.ProposeTool, IsError: true, Text: "refused: takecare-demo/sandbox"}
+	answer := func(i int) mecano.Answer {
+		t.Helper()
 		var resp struct {
 			Choices []struct {
 				Message struct {
@@ -108,9 +123,41 @@ func TestMecanoMaintenanceFixture(t *testing.T) {
 		if err != nil {
 			t.Fatalf("exchange %d: %v", i+1, err)
 		}
-		rec := mecano.Record(a, v1alpha1.LevelPractitioner, facts)
-		if len(rec.Findings) != 2 || len(rec.BlindSpots) != 0 || rec.Plan == nil || len(rec.Plan.Steps) != 2 || len(rec.Plan.PullRequests) != prs {
-			t.Errorf("exchange %d: findings %+v, blind spots %+v, plan %+v; want 2 findings, none dropped, 2 steps, %d pull requests", i+1, rec.Findings, rec.BlindSpots, rec.Plan, prs)
-		}
+		return a
+	}
+	for _, tc := range []struct {
+		name     string
+		exchange int
+		calls    []engine.ToolCall
+		want     []string // the pull requests kept, by URL
+		dropped  []string // the repositories dropped as not returned
+	}{
+		{"both returned", 1, []engine.ToolCall{result("takecare-demo/platform", github), result("takecare-demo/infra/platform", gitlab), refused}, []string{github, gitlab}, nil},
+		{"one not returned", 1, []engine.ToolCall{result("takecare-demo/platform", github), refused}, []string{github}, []string{"takecare-demo/infra/platform"}},
+		{"another number returned", 1, []engine.ToolCall{result("takecare-demo/platform", forge+"/takecare-demo/platform/pull/2"), result("takecare-demo/infra/platform", gitlab)}, []string{gitlab}, []string{"takecare-demo/platform"}},
+		{"no propose route", 2, nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := facts
+			facts.Returned = mecano.ReturnedURLs(tc.calls, "")
+			rec := mecano.Record(answer(tc.exchange), v1alpha1.LevelPractitioner, facts)
+			if len(rec.Findings) != 2 || rec.Plan == nil || len(rec.Plan.Steps) != 2 {
+				t.Fatalf("exchange %d: findings %+v, plan %+v; want 2 findings, 2 steps", tc.exchange+1, rec.Findings, rec.Plan)
+			}
+			var got []string
+			for _, pr := range rec.Plan.PullRequests {
+				got = append(got, pr.URL)
+			}
+			var dropped []string
+			for _, b := range rec.BlindSpots {
+				if b.Reason != mecano.UnreturnedPR {
+					t.Errorf("exchange %d: blind spot %+v, want only %q ones", tc.exchange+1, b, mecano.UnreturnedPR)
+				}
+				dropped = append(dropped, b.Ref)
+			}
+			if !slices.Equal(got, tc.want) || !slices.Equal(dropped, tc.dropped) || int(rec.Counts.PullRequests) != len(tc.want) {
+				t.Errorf("exchange %d: pull requests %v (count %d), dropped %v; want %v, dropped %v", tc.exchange+1, got, rec.Counts.PullRequests, dropped, tc.want, tc.dropped)
+			}
+		})
 	}
 }
