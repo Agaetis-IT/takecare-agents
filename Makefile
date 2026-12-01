@@ -144,6 +144,7 @@ chart-deps: helm ## Download the charts' dependencies (Chart.lock is committed),
 	  for i in 1 2 3; do \
 	    if $(HELM_RUN) repo add --force-update prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null && \
 	      $(HELM_RUN) repo add --force-update open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts >/dev/null && \
+	      $(HELM_RUN) repo add --force-update grafana-community https://grafana-community.github.io/helm-charts >/dev/null && \
 	      $(HELM_RUN) dependency build $$c; then break; fi; \
 	    if [ $$i = 3 ]; then echo "$$c: dependency build failed 3 times" >&2; exit 1; fi; \
 	    echo "$$c: dependency build failed (attempt $$i of 3), retrying in 20 s" >&2; sleep 20; \
@@ -443,7 +444,7 @@ demo-bench-kine: ## Kiné bench: N silent reviews at Practitioner of a fixed inv
 	hack/bench-kine.sh $(N)
 demo-bench-mecano: ## Mécano bench: N silent maintenances at Practitioner, scored against test/scenarios/removed-api-upgrade.yaml; a pull request opened fails a run (BENCH_MIN=k fails under k; BENCH_MAX_COST=usd stops before the cap; PROPOSE=1 measures non-silent runs and their draft pull requests, no bar).
 	hack/bench-mecano.sh $(if $(PROPOSE),--propose) $(N)
-demo-screens: ## Port-forward Prometheus, Alertmanager and Jaeger, and print the URLs.
+demo-screens: ## Port-forward Prometheus, Alertmanager, Jaeger and Grafana, and print the URLs.
 	hack/demo.sh screens
 demo-screens-stop: ## Stop the port-forwards demo-screens started.
 	hack/demo.sh screens-stop
