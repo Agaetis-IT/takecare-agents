@@ -24,6 +24,9 @@ const (
 	portMetrics    = "metrics"
 	pathMetrics    = "/metrics"
 	saTokenFile    = "/var/run/secrets/kubernetes.io/serviceaccount/token" //nolint:gosec // a mounted file's path, no credential
+	apiVersions    = "--api-versions"
+	// smAPI is Prometheus Operator's API, which the ServiceMonitor needs.
+	smAPI = "monitoring.coreos.com/v1"
 )
 
 // The operator's /metrics is reachable through its Service in both
@@ -92,7 +95,7 @@ func TestOperatorServiceMonitor(t *testing.T) {
 		{"not secure", false, map[string]any{"port": portMetrics, "path": pathMetrics, "scheme": "http"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			objs := render(t, releaseName, append(prodArgs(), flagSet, "operator.metrics.serviceMonitor.enabled=true", flagSet, "operator.metrics.secure="+strconv.FormatBool(tc.secure))...)
+			objs := render(t, releaseName, append(prodArgs(), apiVersions, smAPI, flagSet, "operator.metrics.serviceMonitor.enabled=true", flagSet, "operator.metrics.secure="+strconv.FormatBool(tc.secure))...)
 			sm := byName(objs, kindSM, metricsService)
 			if sm == nil {
 				t.Fatal("no ServiceMonitor")
@@ -116,6 +119,52 @@ func TestOperatorServiceMonitor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The ServiceMonitor, asked for, is rendered only where the cluster
+// serves Prometheus Operator's API: without it nothing is rendered, the
+// rest of the release unchanged; with it, the ServiceMonitor is the only
+// object added.
+func TestOperatorServiceMonitorNeedsTheAPI(t *testing.T) {
+	on := append(prodArgs(), flagSet, "operator.metrics.serviceMonitor.enabled=true")
+	without := render(t, releaseName, on...)
+	with := render(t, releaseName, append(on, apiVersions, smAPI)...)
+	if n := len(ofKind(without, kindSM)); n != 0 {
+		t.Errorf("%d ServiceMonitors rendered without %s, want 0", n, smAPI)
+	}
+	if n := len(ofKind(with, kindSM)); n != 1 || byName(with, kindSM, metricsService) == nil {
+		t.Fatalf("%d ServiceMonitors rendered with %s, want %s alone", n, smAPI, metricsService)
+	}
+	// Without the API, the release is the one rendered with the option off.
+	off := render(t, releaseName, prodArgs()...)
+	if diff := cmp.Diff(objectKeys(off), objectKeys(without)); diff != "" {
+		t.Errorf("objects without the API (-option off +option on):\n%s", diff)
+	}
+	// With the API, the same objects plus the ServiceMonitor.
+	rest := make([]*unstructured.Unstructured, 0, len(with))
+	for _, o := range with {
+		if o.GetKind() != kindSM {
+			rest = append(rest, o)
+		}
+	}
+	if diff := cmp.Diff(objectKeys(without), objectKeys(rest)); diff != "" {
+		t.Errorf("objects with the API, the ServiceMonitor aside (-without +with):\n%s", diff)
+	}
+}
+
+// objectKeys indexes rendered objects by kind, namespace and name, with
+// their content, for a diff; a Secret's data is left out, the chart
+// generates a new token at each render.
+func objectKeys(objs []*unstructured.Unstructured) map[string]map[string]any {
+	out := make(map[string]map[string]any, len(objs))
+	for _, o := range objs {
+		obj := o.DeepCopy().Object
+		if o.GetKind() == "Secret" {
+			delete(obj, "data")
+		}
+		out[o.GetKind()+"/"+o.GetNamespace()+"/"+o.GetName()] = obj
+	}
+	return out
 }
 
 // The reader role holds exactly get on /metrics, nothing else, bound to

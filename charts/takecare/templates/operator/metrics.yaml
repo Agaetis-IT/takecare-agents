@@ -18,14 +18,16 @@ spec:
     - name: metrics
       port: {{ .Values.operator.metrics.port }}
       targetPort: metrics
-{{- if .Values.operator.metrics.serviceMonitor.enabled }}
+{{- if and .Values.operator.metrics.serviceMonitor.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
 ---
-# For a Prometheus run by Prometheus Operator. The token is the scraping
-# Prometheus' own ServiceAccount's (bearerTokenFile, deprecated upstream in
-# favour of authorization, which only reads a Secret); the operator's
-# certificate is self-signed, hence insecureSkipVerify. That Prometheus'
-# ServiceAccount must be listed in operator.metrics.readers, unless it
-# already holds get on /metrics.
+# For a Prometheus run by Prometheus Operator, rendered only where the
+# cluster serves its API: without it the object could not be applied. The
+# token is the scraping Prometheus' own ServiceAccount's (bearerTokenFile,
+# deprecated upstream in favour of authorization, which only reads a
+# Secret, and refused by a Prometheus with arbitraryFSAccessThroughSMs.deny);
+# the operator's certificate is self-signed, hence insecureSkipVerify. That
+# Prometheus' ServiceAccount must be listed in operator.metrics.readers,
+# unless it already holds get on /metrics.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
