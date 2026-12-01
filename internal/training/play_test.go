@@ -215,15 +215,15 @@ func TestPlayRefusesAClusterNotOurs(t *testing.T) {
 		},
 		"no node": func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "nodes"), "lb\tloadbalancer\t\n") },
 	}
-	commands := map[string]func(r *rig) error{
-		callIncident: func(r *rig) error { return r.tr.Incident(r.t.Context(), "bad-config-rollout") },
-		"follow":     func(r *rig) error { return r.tr.Follow(r.t.Context()) },
-		"score": func(r *rig) error {
-			_, err := r.tr.Score(r.t.Context())
+	commands := map[string]func(ctx context.Context, r *rig) error{
+		callIncident: func(ctx context.Context, r *rig) error { return r.tr.Incident(ctx, "bad-config-rollout") },
+		"follow":     func(ctx context.Context, r *rig) error { return r.tr.Follow(ctx) },
+		"score": func(ctx context.Context, r *rig) error {
+			_, err := r.tr.Score(ctx)
 			return err
 		},
-		"record": func(r *rig) error {
-			_, err := r.tr.RecordVerdict(r.t.Context(), testInv, v1alpha1.VerdictRight, "")
+		"record": func(ctx context.Context, r *rig) error {
+			_, err := r.tr.RecordVerdict(ctx, testInv, v1alpha1.VerdictRight, "")
 			return err
 		},
 	}
@@ -232,7 +232,11 @@ func TestPlayRefusesAClusterNotOurs(t *testing.T) {
 			t.Run(setup+"/"+name, func(t *testing.T) {
 				r := playRig(t)
 				change(r)
-				err := run(r)
+				// A refusal is immediate: a command that waits instead
+				// fails on this deadline, not on the test's timeout.
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				err := run(ctx, r)
 				if err == nil || !strings.Contains(err.Error(), "takecare") {
 					t.Fatalf("%v, want a refusal", err)
 				}
