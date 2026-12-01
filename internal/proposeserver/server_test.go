@@ -366,11 +366,14 @@ func TestGitHubProtection(t *testing.T) {
 	}
 }
 
-// An existing branch is reused only with the open pull request the server
-// opened from it.
+// An existing branch is reused only with the open draft pull request the
+// server opened from it: one marked ready since is not the server's to
+// return.
 func TestGitHubExistingBranch(t *testing.T) {
-	ours := map[string]any{kHTMLURL: "https://github.example/acme/shop/pull/7", keyBody: "plan" + wantFooter, kHead: map[string]any{keyRef: branch}}
-	foreign := map[string]any{kHTMLURL: "https://github.example/acme/shop/pull/8", keyBody: "someone's", kHead: map[string]any{keyRef: branch}}
+	ours := map[string]any{kHTMLURL: "https://github.example/acme/shop/pull/7", keyBody: "plan" + wantFooter, kHead: map[string]any{keyRef: branch}, kDraft: true}
+	ready := maps.Clone(ours)
+	ready[kDraft] = false
+	foreign := map[string]any{kHTMLURL: "https://github.example/acme/shop/pull/8", keyBody: "someone's", kHead: map[string]any{keyRef: branch}, kDraft: true}
 	for name, tc := range map[string]struct {
 		pulls []map[string]any
 		code  string
@@ -378,6 +381,7 @@ func TestGitHubExistingBranch(t *testing.T) {
 		"its pull request open": {[]map[string]any{foreign, ours}, ""},
 		"no pull request":       {nil, CodeBranchExists},
 		"a foreign one only":    {[]map[string]any{foreign}, CodeBranchExists},
+		"its own, marked ready": {[]map[string]any{ready}, CodeBranchExists},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeGitHub()
@@ -464,6 +468,13 @@ func TestGitLabOpensADraft(t *testing.T) {
 	text, isErr = propose(t, s, args(glProject))
 	if isErr || !strings.Contains(text, `"reused":true`) || len(f.writes()) != 2 {
 		t.Errorf("retry = %s (error %t), writes %v", text, isErr, f.writes())
+	}
+	// Marked ready since: not reused, nothing written.
+	f.mrs[0][kDraft] = false
+	text, isErr = propose(t, s, args(glProject))
+	wantRefused(t, text, isErr, CodeBranchExists)
+	if len(f.writes()) != 2 {
+		t.Errorf("writes %v after a ready merge request", f.writes())
 	}
 }
 

@@ -375,12 +375,12 @@ func (f *fakeGitLab) post(w http.ResponseWriter, rest string, body map[string]an
 		writeJSON(w, 201, map[string]any{"id": "c0mmit"})
 	case "/merge_requests":
 		u := fmt.Sprintf("https://gitlab.example/grp/sub/shop/-/merge_requests/%d", len(f.mrs)+1)
-		f.mrs = append(f.mrs, map[string]any{kWebURL: u, "description": body["description"], "source_branch": body["source_branch"], keyTitle: body[keyTitle]})
 		answer := map[string]any{kWebURL: u, kDraft: true, kWIP: true}
 		if f.mrDraft != nil {
 			answer = map[string]any{kWebURL: u}
 			maps.Copy(answer, f.mrDraft)
 		}
+		f.mrs = append(f.mrs, map[string]any{kWebURL: u, "description": body["description"], "source_branch": body["source_branch"], keyTitle: body[keyTitle], kDraft: answer[kDraft] == true})
 		writeJSON(w, 201, answer)
 	default:
 		writeJSON(w, 404, map[string]any{kMessage: "404 Not Found"})
