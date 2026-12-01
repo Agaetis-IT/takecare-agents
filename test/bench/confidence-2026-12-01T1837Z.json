@@ -1,0 +1,149 @@
+{
+  "date": "2026-12-01",
+  "commit": "fdd5f526799e0f86dadd26767975204cdf5a7f88",
+  "run": "run-2026-12-01T1837Z.json",
+  "note": "status.confidence and status.confidenceCapped of each bench investigation, read from the cluster during the run; measured only, no bar",
+  "scenarios": [
+    {
+      "scenario": "proxy-timeout@1",
+      "n": 5,
+      "high": 5,
+      "medium": 0,
+      "low": 0,
+      "unstated": 0,
+      "capped": 0,
+      "overclaims": 0,
+      "runs": [
+        {
+          "run": 1,
+          "investigation": "doc-bench-1796-8a8869",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 2,
+          "investigation": "doc-bench-1796-84b0bc",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 3,
+          "investigation": "doc-bench-1796-15a61b",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 4,
+          "investigation": "doc-bench-1796-02d907",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 5,
+          "investigation": "doc-bench-1796-3ff233",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        }
+      ]
+    },
+    {
+      "scenario": "bad-config-rollout@1",
+      "n": 5,
+      "high": 5,
+      "medium": 0,
+      "low": 0,
+      "unstated": 0,
+      "capped": 0,
+      "overclaims": 0,
+      "runs": [
+        {
+          "run": 1,
+          "investigation": "doc-bench-1796-783644",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 2,
+          "investigation": "doc-bench-1796-6811f1",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 3,
+          "investigation": "doc-bench-1796-49e5d9",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 4,
+          "investigation": "doc-bench-1796-dd2d6a",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 5,
+          "investigation": "doc-bench-1796-152ae9",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        }
+      ]
+    },
+    {
+      "scenario": "missing-secret-key@1",
+      "n": 5,
+      "high": 5,
+      "medium": 0,
+      "low": 0,
+      "unstated": 0,
+      "capped": 0,
+      "overclaims": 0,
+      "runs": [
+        {
+          "run": 1,
+          "investigation": "doc-bench-1796-cd3cbc",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 2,
+          "investigation": "doc-bench-1796-67c311",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 3,
+          "investigation": "doc-bench-1796-177ca0",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 4,
+          "investigation": "doc-bench-1796-5a5270",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        },
+        {
+          "run": 5,
+          "investigation": "doc-bench-1796-dd75fb",
+          "correct": true,
+          "confidence": "High",
+          "capped": false
+        }
+      ]
+    }
+  ]
+}
