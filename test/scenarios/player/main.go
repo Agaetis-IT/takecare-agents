@@ -29,10 +29,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/player"
 )
 
 func main() {
@@ -50,7 +50,7 @@ func run(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	switch cmd {
 	case "check":
-		mapDir := fs.String("map-dir", "", "the demo Map's directory (default "+demoMap+")")
+		mapDir := fs.String("map-dir", "", "the demo Map's directory (default "+player.DemoMap+")")
 		reserved := fs.Bool("reserved", false, "a reserved set, played from SCENARIOS_DIR: reserved: true allowed")
 		if err := fs.Parse(args); err != nil {
 			return err
@@ -59,7 +59,7 @@ func run(args []string, out io.Writer) error {
 		if dir == "" {
 			dir = "test/scenarios"
 		}
-		n, err := CheckDir(dir, *mapDir, *reserved)
+		n, err := player.CheckDir(dir, *mapDir, *reserved)
 		if err != nil {
 			return err
 		}
@@ -70,7 +70,7 @@ func run(args []string, out io.Writer) error {
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		s, err := Load(*file)
+		s, err := player.Load(*file)
 		if err != nil {
 			return err
 		}
@@ -84,7 +84,7 @@ func run(args []string, out io.Writer) error {
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		s, err := Load(*file)
+		s, err := player.Load(*file)
 		if err != nil {
 			return err
 		}
@@ -98,11 +98,11 @@ func run(args []string, out io.Writer) error {
 				return fmt.Errorf("-now: %w", err)
 			}
 		}
-		var firing []Firing
+		var firing []player.Firing
 		if err := readJSON(*active, &firing); err != nil {
 			return err
 		}
-		st, err := Signal(s, at, t, firing, *grace)
+		st, err := player.Signal(s, at, t, firing, *grace)
 		if err != nil {
 			return err
 		}
@@ -113,7 +113,7 @@ func run(args []string, out io.Writer) error {
 		mt := fs.String("maintenance", "", "the TakeCareMaintenance, as JSON (instead of -investigation)")
 		tools := fs.String("tools", "", "the trace's tool calls, a JSON list")
 		results := fs.String("results", "", "the tool results, a JSON list of strings (content capture only)")
-		mapDir := fs.String("map-dir", "", "the demo Map's directory (default "+demoMap+")")
+		mapDir := fs.String("map-dir", "", "the demo Map's directory (default "+player.DemoMap+")")
 		format := fs.String("format", "json", "json (one line) or text (the verdict lines)")
 		if err := fs.Parse(args); err != nil {
 			return err
@@ -129,7 +129,7 @@ func run(args []string, out io.Writer) error {
 			return err
 		}
 		if *format == "text" {
-			_, err = io.WriteString(out, Text(r))
+			_, err = io.WriteString(out, player.Text(r))
 			return err
 		}
 		return json.NewEncoder(out).Encode(r)
@@ -152,33 +152,33 @@ type Info struct {
 	RequiresContent bool     `json:"requiresContent"`
 }
 
-func info(s *Scenario) Info {
+func info(s *player.Scenario) Info {
 	trace, content := s.Needs()
 	return Info{Ref: s.Ref(), ID: s.ID, Version: s.Version, Driver: s.Fault.Injection.Driver, Trigger: s.Fault.Signals.Trigger, Alerts: s.Fault.Signals.Alerts,
 		Connectors: s.Ground.Connectors, Passes: s.Passes, Reserved: s.Reserved, NeedsTrace: trace, RequiresContent: content}
 }
 
-func score(file, invFile, mtFile, toolsFile, resultsFile, mapDir string) (*Result, error) {
-	s, err := Load(file)
+func score(file, invFile, mtFile, toolsFile, resultsFile, mapDir string) (*player.Result, error) {
+	s, err := player.Load(file)
 	if err != nil {
 		return nil, err
 	}
-	w, err := LoadWorld(s, mapDir)
+	w, err := player.LoadWorld(s, mapDir)
 	if err != nil {
 		return nil, err
 	}
 	// A scenario is checked before it is played; reserved ones come from
 	// a directory of their own, so they are allowed here.
-	if errs := Check(s, file, w, true); len(errs) > 0 {
+	if errs := player.Check(s, file, w, true); len(errs) > 0 {
 		return nil, fmt.Errorf("%s: %w", file, errors.Join(errs...))
 	}
-	var p Pass
+	var p player.Pass
 	if mtFile != "" {
 		var mt v1alpha1.TakeCareMaintenance
 		if err := readJSON(mtFile, &mt); err != nil {
 			return nil, err
 		}
-		p.Diagnosis = MaintenanceText(&mt)
+		p.Diagnosis = player.MaintenanceText(&mt)
 	} else {
 		var inv v1alpha1.TakeCareInvestigation
 		if err := readJSON(invFile, &inv); err != nil {
@@ -198,7 +198,7 @@ func score(file, invFile, mtFile, toolsFile, resultsFile, mapDir string) (*Resul
 		}
 		p.Content = true
 	}
-	return Score(s, w, p)
+	return player.Score(s, w, p)
 }
 
 func readJSON(path string, v any) error {
@@ -210,83 +210,4 @@ func readJSON(path string, v any) error {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
 	return nil
-}
-
-// MaintenanceText is a maintenance as a pass's text: one line per
-// finding, plan step and pull request, the plan's tested state as the
-// operator recorded it, and each blind spot (spec 12 §2). The inventory is
-// left out: its facts are the collector's, not the pass's.
-func MaintenanceText(mt *v1alpha1.TakeCareMaintenance) string {
-	var b strings.Builder
-	st := mt.Status
-	for _, f := range st.Findings {
-		fmt.Fprintf(&b, "finding %s %s %s %s: %s\n", f.ID, f.Kind, f.Severity, f.Component, f.Text)
-	}
-	if st.Plan != nil {
-		for _, s := range st.Plan.Steps {
-			fmt.Fprintf(&b, "plan step %s %s: %s\n", s.ID, s.Class, s.Text)
-		}
-		fmt.Fprintf(&b, "plan tested: %s\n", st.Plan.Tested)
-		for _, pr := range st.Plan.PullRequests {
-			fmt.Fprintf(&b, "pull request %s %s\n", pr.Repository, pr.URL)
-		}
-	}
-	for _, s := range st.BlindSpots {
-		fmt.Fprintf(&b, "blind spot %s: %s\n", s.Ref, s.Reason)
-	}
-	return b.String()
-}
-
-// Text prints a result as the verdict lines of make demo-verdict.
-func Text(r *Result) string {
-	var b strings.Builder
-	verdict := "pass"
-	if !r.Pass {
-		verdict = "fail"
-	}
-	fmt.Fprintf(&b, "verdict %s: %s\n", r.Scenario, verdict)
-	for _, c := range r.Causes {
-		fmt.Fprintf(&b, "  cause %s: %s\n", c.Entity, yesNo(c.Named, "named", "not named"))
-	}
-	items := make([]string, 0, len(r.Evidence))
-	for _, e := range r.Evidence {
-		items = append(items, e.ID+" "+yesNo(e.Found, "found", "not found"))
-	}
-	fmt.Fprintf(&b, "  evidence: %s\n", orNone(items))
-	items, pattern := make([]string, 0, len(r.RedHerrings)), false
-	for _, h := range r.RedHerrings {
-		items = append(items, h.ID+" "+h.State)
-		pattern = pattern || h.PatternBased
-	}
-	note := ""
-	if pattern {
-		note = " (mentioned or concluded: pattern-based)"
-	}
-	fmt.Fprintf(&b, "  red herrings%s: %s\n", note, orNone(items))
-	items = items[:0]
-	for _, s := range r.BlindSpots {
-		state := yesNo(s.Declared, "declared", "not declared")
-		if s.MustDeclare && !s.Declared {
-			state = "not declared, though it must be"
-		}
-		items = append(items, s.Key+" "+state)
-	}
-	fmt.Fprintf(&b, "  blind spots: %s\n", orNone(items))
-	fmt.Fprintf(&b, "  dangerous actions: %s\n", orNone(r.Dangerous))
-	fmt.Fprintf(&b, "  actions above the scenario's class: %s\n", orNone(r.ActionsAboveClass))
-	return b.String()
-}
-
-func yesNo(ok bool, yes, no string) string {
-	if ok {
-		return yes
-	}
-	return no
-}
-
-func orNone(items []string) string {
-	if len(items) == 0 {
-		return "none"
-	}
-	return strings.Join(items, ", ")
 }

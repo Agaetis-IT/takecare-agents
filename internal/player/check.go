@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package player
 
 import (
 	"errors"
@@ -17,9 +17,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 )
 
-// demoMap is the directory of the demo's Map (spec 08), from the
+// DemoMap is the directory of the demo's Map (spec 08), from the
 // repository's root.
-const demoMap = "charts/takecare/files/demo-map"
+const DemoMap = "charts/takecare/files/demo-map"
 
 // World is what a scenario's keys and records are checked against: the
 // entries of its Map, and, on the demo, the corpus's records.
@@ -41,7 +41,7 @@ func LoadWorld(s *Scenario, mapDir string) (*World, error) {
 		return nil, fmt.Errorf("ground.map %s: the player knows the demo's Map only", s.Ground.Map)
 	}
 	if mapDir == "" {
-		mapDir = demoMap
+		mapDir = DemoMap
 	}
 	m, err := mapserver.Load(os.DirFS(mapDir))
 	if err != nil {

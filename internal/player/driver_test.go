@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package player
 
 import (
 	"path/filepath"
@@ -20,7 +20,7 @@ func demoScenarios(t *testing.T) []*Scenario {
 	t.Helper()
 	out := make([]*Scenario, 0, len(corpus.Scenarios))
 	for _, id := range corpus.Scenarios {
-		s, err := Load(filepath.Join("..", id+".yaml"))
+		s, err := Load(filepath.Join(setDir, id+".yaml"))
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}

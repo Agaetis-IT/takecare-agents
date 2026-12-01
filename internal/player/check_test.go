@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package player
 
 import (
 	"os"
@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	setDir    = ".."
-	mapDir    = "../../../charts/takecare/files/demo-map"
-	proxyFile = "../proxy-timeout.yaml"
+	setDir    = "../../test/scenarios"
+	mapDir    = "../../charts/takecare/files/demo-map"
+	proxyFile = "../../test/scenarios/proxy-timeout.yaml"
 	proxyName = "proxy-timeout.yaml"
 
 	reservedTrue patch = "reserved: true"

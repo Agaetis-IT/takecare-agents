@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+// Package player reads the scenario files of spec 14: it checks them,
+// says whether a pass can be played and scores a pass. The scenario
+// player's command (test/scenarios/player) and the takecare command's
+// training ground (spec 13 §13.3) score with it, so that both print the
+// same verdict lines.
+package player
 
 import (
 	"encoding/json"
