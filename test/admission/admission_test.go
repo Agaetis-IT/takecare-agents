@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -32,6 +33,7 @@ const (
 	ns          = testenv.OperatorNamespace
 	alice       = "alice@example.com"
 	maintainer  = "maintainer@example.com"
+	carol       = "carol@example.com"
 	botSA       = "system:serviceaccount:" + ns + ":bot"
 	policyActor = "takecare-verdict-actor"
 	policyPause = "takecare-pause-only"
@@ -53,6 +55,7 @@ var scheme = func() *runtime.Scheme {
 
 type fixture struct {
 	admin, alice, maintainer, bot client.Client
+	carol                         client.Client // takecare-pause and delete, not update
 	kine                          *v1alpha1.TakeCareKine
 	doc                           *v1alpha1.TakeCareDoc
 }
@@ -76,15 +79,22 @@ func setup(t *testing.T) *fixture {
 	ctx := context.Background()
 	f := &fixture{
 		admin: newClient(t, env.Admin), alice: newClient(t, env.As(alice)), maintainer: newClient(t, env.As(maintainer)),
-		bot: newClient(t, env.As(botSA, "system:serviceaccounts", "system:serviceaccounts:"+ns)),
+		bot:   newClient(t, env.As(botSA, "system:serviceaccounts", "system:serviceaccounts:"+ns)),
+		carol: newClient(t, env.As(carol)),
 	}
 	maint := &rbacv1.Role{
 		Name: "maintainer", Namespace: ns,
 		Rules: []rbacv1.PolicyRule{{APIGroups: []string{v1alpha1.GroupVersion.Group}, Resources: []string{"takecarekines"}, Verbs: []string{"get", "update", "patch"}}},
 	}
-	objs := make([]client.Object, 0, 7)
+	deleter := &rbacv1.Role{
+		Name: "deleter", Namespace: ns,
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{v1alpha1.GroupVersion.Group}, Resources: []string{"takecarekines"}, Verbs: []string{"delete"}}},
+	}
+	objs := make([]client.Object, 0, 11)
 	objs = append(objs,
-		maint,
+		maint, deleter,
+		binding("carol-pause", "ClusterRole", "takecare-pause", rbacv1.Subject{Kind: rbacv1.UserKind, Name: carol}),
+		binding("carol-delete", "Role", "deleter", rbacv1.Subject{Kind: rbacv1.UserKind, Name: carol}),
 		binding("alice-verdict", "ClusterRole", "takecare-verdict", rbacv1.Subject{Kind: rbacv1.UserKind, Name: alice}),
 		binding("alice-pause", "ClusterRole", "takecare-pause", rbacv1.Subject{Kind: rbacv1.UserKind, Name: alice}),
 		binding("bot-verdict", "ClusterRole", "takecare-verdict", rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: "bot", Namespace: ns}),
@@ -238,6 +248,8 @@ func TestPauseOnly(t *testing.T) {
 		"a new annotation":      {mergePatch(`{"metadata":{"annotations":{"extra":"x"}}}`), apierrors.IsForbidden},
 		"an annotation removed": {mergePatch(`{"metadata":{"annotations":{"owner":null}}}`), apierrors.IsForbidden},
 		"a finalizer":           {mergePatch(`{"metadata":{"finalizers":["example.com/hold"]}}`), apierrors.IsForbidden},
+		"a suffix after Z":      {pausePatch(until + "junk"), apierrors.IsInvalid},
+		"a trailing space":      {pausePatch(until + " "), apierrors.IsInvalid},
 		"an offset":             {pausePatch("2026-12-01T19:00:00+01:00"), apierrors.IsInvalid},
 		"fractional seconds":    {pausePatch("2026-12-01T18:00:00.5Z"), apierrors.IsInvalid},
 		"a duration":            {pausePatch("2h"), apierrors.IsInvalid},
@@ -253,6 +265,16 @@ func TestPauseOnly(t *testing.T) {
 				t.Errorf("refusal %v: wrong status", err)
 			}
 		})
+	}
+
+	// An owner reference. The API server's OwnerReferencesPermissionEnforcement
+	// plugin, on in this environment as in OpenShift, refuses it first to
+	// whoever may not delete the object; carol may, without update, so her
+	// request reaches the policy.
+	ref := `{"metadata":{"ownerReferences":[{"apiVersion":"v1","kind":"ConfigMap","name":"owner","uid":"6f1c2b0e-3d4a-4e5f-8a9b-0c1d2e3f4a5b"}]}}`
+	eventually(t, "carol may pause", func() error { return f.carol.Patch(ctx, f.kine.DeepCopy(), pausePatch(until), client.DryRunAll) })
+	if err := refusedBy(f.carol.Patch(ctx, f.kine.DeepCopy(), mergePatch(ref)), policyPause); err != nil {
+		t.Errorf("an owner reference: %v", err)
 	}
 
 	// RBAC: takecare-pause reaches neither the status, nor update, nor
@@ -294,6 +316,49 @@ func TestRangerNeverPaused(t *testing.T) {
 	// Other annotations stay free for its maintainers.
 	if err := f.admin.Patch(ctx, rg.DeepCopy(), mergePatch(`{"metadata":{"annotations":{"owner":"sre"}}}`)); err != nil {
 		t.Errorf("another annotation on the Ranger: %v", err)
+	}
+}
+
+// TestRangerAlreadyPaused: a Ranger that carries the annotation from a
+// window without the policy's binding keeps it unchanged through other
+// changes and may lose it, but never gets a new value.
+func TestRangerAlreadyPaused(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	b := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+	if err := f.admin.Get(ctx, client.ObjectKey{Name: policyRange}, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.admin.Delete(ctx, b.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	rg := ranger(map[string]string{keyPause: until})
+	eventually(t, "the Ranger policy is unbound", func() error { return f.admin.Create(ctx, rg.DeepCopy(), client.DryRunAll) })
+	if err := f.admin.Create(ctx, rg); err != nil {
+		t.Fatal(err)
+	}
+	again := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{
+		Name: b.Name, Labels: b.Labels,
+		Spec: b.Spec,
+	}
+	if err := f.admin.Create(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	later := pausePatch("2026-12-01T20:00:00Z")
+	eventually(t, "the Ranger policy applies again", func() error {
+		return refusedBy(f.admin.Patch(ctx, rg.DeepCopy(), later, client.DryRunAll), policyRange)
+	})
+	if err := refusedBy(f.admin.Patch(ctx, rg.DeepCopy(), pausePatch("2026-12-01T17:00:00Z")), policyRange); err != nil {
+		t.Errorf("an earlier value on a paused Ranger: %v", err)
+	}
+	if err := refusedBy(f.admin.Patch(ctx, rg.DeepCopy(), pausePatch("not a time")), policyRange); err != nil {
+		t.Errorf("another value on a paused Ranger: %v", err)
+	}
+	if err := f.admin.Patch(ctx, rg.DeepCopy(), mergePatch(`{"metadata":{"annotations":{"owner":"sre"}}}`)); err != nil {
+		t.Errorf("another annotation beside the same value: %v", err)
+	}
+	if err := f.admin.Patch(ctx, rg.DeepCopy(), mergePatch(fmt.Sprintf(`{"metadata":{"annotations":{%q:null}}}`, keyPause))); err != nil {
+		t.Errorf("the annotation removed: %v", err)
 	}
 }
 
