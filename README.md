@@ -35,14 +35,16 @@ helm install takecare-crds oci://ghcr.io/agaetis-it/charts/takecare-crds -n take
 helm install takecare      oci://ghcr.io/agaetis-it/charts/takecare      -n takecare-system -f my-values.yaml
 ```
 
-From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest, with cosign v3 (or v2.6+ with `--new-bundle-format`):
+From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest, with cosign v3 (or v2.6+ with `--new-bundle-format`), against the exact identity of the version you install: the release workflow at its tag (each release page shows the commands for its version):
 
 ```bash
-cosign verify --certificate-identity-regexp '^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v' \
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.6.0
-cosign verify --certificate-identity-regexp '^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v' \
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.6.0
 ```
+
+To accept any release of this repository without naming the version, replace `--certificate-identity '…'` with `--certificate-identity-regexp '^https://github\.com/Agaetis-IT/takecare-agents/\.github/workflows/release\.yaml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'`: it matches the release workflow at a version tag, and nothing else.
 
 A cluster that an administration cluster supervises installs [`takecare-cluster`](charts/takecare-cluster/README.md) instead: the read-only `kubernetes` MCP server behind its mTLS front, with no operator and no CRD ([ADR 0016](docs/adr/0016-workload-cluster-front-and-registration.md)). Read each chart's README before installing: the prerequisites on your side (a model provider, a PostgreSQL database for kagent, Prometheus, Slack), the security requirements and every value are there, not here.
 
@@ -68,7 +70,7 @@ From 0.6.0, the checksums file is signed too, keyless with cosign, and its signa
 
 ```bash
 cosign verify-blob --bundle takecare-0.6.0-checksums.txt.sigstore.json \
-  --certificate-identity-regexp '^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v' \
+  --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   takecare-0.6.0-checksums.txt
 sha256sum -c --ignore-missing takecare-0.6.0-checksums.txt
@@ -195,7 +197,7 @@ And a Mécano ([spec 12](docs/specs/12-mecano.md)) at `Apprentice`: `make demo-m
 
 `DEMO_IMAGES=build` builds the images from this tree and imports them into the cluster. Without it, `demo-up` pulls the images of the version the charts name, the latest release, from the registry. A second `make demo-up` changes nothing and takes seconds. With `TAKECARE_SLACK_BOT_TOKEN` and `TAKECARE_SLACK_ONCALL_CHANNEL` (and optionally `TAKECARE_SLACK_REVIEW_CHANNEL`), diagnoses are posted to Slack; without them they go to the report server's log, and `make demo-verdict` reads them from the investigation. `make demo-bench N=5` runs the accuracy bench on the ongoing incident (see `test/bench/README.md`).
 
-Prerequisites: Docker with at least 5 GB of memory (the stack uses about 3.5 GiB idle and 4.1 GiB in an incident, measured on k3d with the Intendant's agent pass, plus about 150 MiB for Grafana's dashboards), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
+Prerequisites: Docker with at least 5 GB of memory (the stack uses about 3.5 GiB idle and 4.1 GiB in an incident, measured on k3d with the Intendant's agent pass, plus a working set of about 215 MiB for Grafana's dashboards, bounded at 608 MiB), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
 
 The demo caps each role's route to its model at 2,000,000 tokens an hour (`ranger.caps.models` in `charts/takecare/values-demo.yaml`), so that a run the engine cannot cancel stays bounded; the benches stay far below it.
 

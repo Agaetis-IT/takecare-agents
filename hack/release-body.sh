@@ -15,10 +15,35 @@
 #       reads tags (v<SemVer>) on stdin and prints the newest final tag
 #       before VERSION's final version: v0.5.0 for 0.6.0 and 0.6.0-rc.1.
 #       Fails when there is none.
+#   hack/release-body.sh identity VERSION
+#       prints the exact certificate identity of VERSION's signatures:
+#       this repository's release workflow at the tag vVERSION. The
+#       release workflow verifies every signature against it, and the
+#       body shows it.
+#   hack/release-body.sh identity-regexp
+#       prints the regular expression that accepts the identity of any
+#       release tag (and of nothing else), for a verification that does
+#       not name the version.
 set -euo pipefail
 
 images=(operator mcp-report-slack demo-app mcp-corpus mcp-map mcp-front mcp-history mcp-code mcp-releases)
 charts=(takecare-crds takecare takecare-cluster)
+workflow=https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml
+
+identity() {
+  local version="$1"
+  if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+    echo "release-body: ${version} is not a version (<SemVer>, without its v)" >&2
+    return 1
+  fi
+  echo "${workflow}@refs/tags/v${version}"
+}
+
+identity_regexp() {
+  # The workflow's URL with its dots escaped, then a version-shaped tag up
+  # to the end: no other workflow, branch or suffix matches.
+  echo "^${workflow//./\\.}@refs/tags/v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?\$"
+}
 
 body() {
   local version="$1" registry="$2" notes="$3" whats_new="${4:-}" image chart end
@@ -51,17 +76,17 @@ body() {
   printf '\nSBOMs (SPDX 2.3 JSON, one per image and architecture, and one per takecare binary), attached below.\n'
   # The verification commands, for the checksums file (then the archives
   # against it) and for an image or a chart.
-  local id_re='^https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v'
-  local issuer=https://token.actions.githubusercontent.com
+  local id issuer=https://token.actions.githubusercontent.com
+  id="$(identity "$version")"
   cat <<EOF
 
 ## Verify
 
-The images, the charts and \`takecare-${version}-checksums.txt\` are signed keyless with cosign by this repository's release workflow; the checksums file's signature is the attached \`takecare-${version}-checksums.txt.sigstore.json\`. Verify with cosign v3 (or v2.6+ with \`--new-bundle-format\`). Check the checksums file, then the archives against it:
+The images, the charts and \`takecare-${version}-checksums.txt\` are signed keyless with cosign by this repository's release workflow; the checksums file's signature is the attached \`takecare-${version}-checksums.txt.sigstore.json\`. Verify with cosign v3 (or v2.6+ with \`--new-bundle-format\`), against the exact identity of this version: the release workflow at the tag \`v${version}\`. Check the checksums file, then the archives against it:
 
 \`\`\`sh
 cosign verify-blob --bundle takecare-${version}-checksums.txt.sigstore.json \\
-  --certificate-identity-regexp '${id_re}' \\
+  --certificate-identity '${id}' \\
   --certificate-oidc-issuer ${issuer} \\
   takecare-${version}-checksums.txt
 sha256sum -c --ignore-missing takecare-${version}-checksums.txt
@@ -70,9 +95,9 @@ sha256sum -c --ignore-missing takecare-${version}-checksums.txt
 An image or a chart, by tag or digest:
 
 \`\`\`sh
-cosign verify --certificate-identity-regexp '${id_re}' \\
+cosign verify --certificate-identity '${id}' \\
   --certificate-oidc-issuer ${issuer} ${registry}/takecare-agents-operator:${version}
-cosign verify --certificate-identity-regexp '${id_re}' \\
+cosign verify --certificate-identity '${id}' \\
   --certificate-oidc-issuer ${issuer} ${registry}/charts/takecare:${version}
 \`\`\`
 EOF
@@ -96,8 +121,14 @@ case "${1:-}" in
   previous-final)
     previous_final "${2:?usage: $0 previous-final VERSION <tags}"
     ;;
+  identity)
+    identity "${2:?usage: $0 identity VERSION}"
+    ;;
+  identity-regexp)
+    identity_regexp
+    ;;
   *)
-    echo "usage: $0 body VERSION REGISTRY NOTES [WHATS_NEW] | previous-final VERSION <tags" >&2
+    echo "usage: $0 body VERSION REGISTRY NOTES [WHATS_NEW] | previous-final VERSION <tags | identity VERSION | identity-regexp" >&2
     exit 2
     ;;
 esac
