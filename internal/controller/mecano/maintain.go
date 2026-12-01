@@ -120,7 +120,7 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 	spots := slices.Concat(res.BlindSpots, w.connectorSpots(ctx, m))
 	prop := proposal{}
 	if lvl != v1alpha1.LevelApprentice && !mt.Spec.Silent {
-		if prop, err = w.propose(ctx, m, role, route); err != nil {
+		if prop, err = w.propose(ctx, mt, m, role, route); err != nil {
 			return failed(failNotFinished), err
 		}
 		if prop.spot != nil {
@@ -135,14 +135,16 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 		return failed(failNotFinished), err
 	}
 	run := engine.Run{Namespace: w.EngineNamespace, Agent: mecanoagent.AgentName(m), GatewayURL: p.Status.GatewayURL, Message: msg, ConversationID: mt.Name}
-	if len(prop.offered) > 0 {
-		// The propose server's refusals are read from the run's calls,
-		// never from the agent's answer (spec 12 §6.3.3).
+	if len(prop.listed) > 0 {
+		// The propose server's refusals and the pull requests it returned
+		// are read from the run's calls, never from the agent's answer
+		// (spec 12 §6.3.3): also when the rule is unproven, since the
+		// route stays open to the agent.
 		run.ToolResults = []string{mecanoagent.ProposeTool}
 	}
 	var meter *usage.Meter
 	unknown := "the operator restarted during the maintenance: its start was not measured"
-	if e := mt.Status.Engine; e == nil || e.TaskID == "" {
+	if !resumed(&mt.Status) {
 		meter, unknown = w.meter(ctx, mt, m, p)
 	}
 	ran, err := w.execute(ctx, mt, run, timeout)
@@ -189,7 +191,8 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 		rec := mecanoagent.Record(a, lvl, mecanoagent.Facts{
 			Inventory: inv, Copy: copyFacts(res.Copy), Repositories: prop.forges, Branch: mecanoagent.Branch(mt.Name),
 			Silent: mt.Spec.Silent, Unproven: prop.spot != nil, ClusterVersion: res.ClusterVersion,
-			Known: mecanoagent.DatasetVersions(w.Dataset),
+			Known:    mecanoagent.DatasetVersions(w.Dataset),
+			Returned: mecanoagent.ReturnedURLs(ran.Calls, ran.CallsUnread), ResultsUnread: len(run.ToolResults) > 0 && ran.CallsUnread != "",
 		})
 		out.Findings, out.FindingsOmitted, out.Plan, out.Counts = rec.Findings, rec.FindingsOmitted, rec.Plan, &rec.Counts
 		spots = append(spots, rec.BlindSpots...)
@@ -211,7 +214,7 @@ func (w *Runner) collect(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 	// after a leader change collects again, from the resume: its task's
 	// deadline still counts from the start.
 	deadline := mt.Status.StartedAt.Add(timeout / 2)
-	if e := mt.Status.Engine; e != nil && e.TaskID != "" {
+	if resumed(&mt.Status) {
 		deadline = in.Now.Add(timeout / 2)
 	}
 	cctx, cancel := context.WithDeadline(ctx, deadline)
@@ -335,9 +338,11 @@ func (w *Runner) connectorSpots(ctx context.Context, m *v1alpha1.TakeCareMecano)
 // status enforces the rule rendered now, at its current generation, and
 // the gateway refuses the canary with a 403. Otherwise the message names
 // no repository, the maintenance says why in a blind spot, and the
-// Mécano gets a warning event. The propose server still refuses any
-// repository it does not list.
-func (w *Runner) propose(ctx context.Context, m *v1alpha1.TakeCareMecano, role routes.Role, route func(string) string) (proposal, error) {
+// Mécano gets a warning event once per change: when the Mécano's previous
+// completed maintenance did not carry the same blind spot, as
+// ProposeRefusalChanged. The propose server still refuses any repository
+// it does not list.
+func (w *Runner) propose(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v1alpha1.TakeCareMecano, role routes.Role, route func(string) string) (proposal, error) {
 	if len(m.Spec.Connectors.Propose) == 0 {
 		return proposal{}, nil
 	}
@@ -386,10 +391,23 @@ func (w *Runner) propose(ctx context.Context, m *v1alpha1.TakeCareMecano, role r
 		reason = fmt.Sprintf(proposeCanaryFailed, verdict)
 	}
 	out.spot = &v1alpha1.NotSeen{Ref: name, Reason: reason}
-	if w.Recorder != nil {
+	if w.Recorder != nil && w.unprovenChanged(ctx, mt, *out.spot) {
 		w.Recorder.Eventf(m, nil, corev1.EventTypeWarning, ReasonProposeUnproven, "Maintenance", "%s", reason)
 	}
 	return out, nil
+}
+
+// unprovenChanged says whether the Mécano's previous completed maintenance
+// lacked this unproven rule's blind spot: the event is emitted once per
+// change, the next maintenance comparing with this one. A list that fails
+// counts as a change: a warning twice beats none.
+func (w *Runner) unprovenChanged(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, spot v1alpha1.NotSeen) bool {
+	last, err := w.lastCompleted(ctx, mt)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "list maintenances to compare the propose rule", "maintenance", mt.Name)
+		return true
+	}
+	return last == nil || !slices.Contains(last.Status.BlindSpots, spot)
 }
 
 // canary proves the propose route's rule on the data plane at the time of

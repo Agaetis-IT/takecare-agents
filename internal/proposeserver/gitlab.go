@@ -100,13 +100,14 @@ func (g *gitlab) openProposal(ctx context.Context, h head, branch string) (strin
 		WebURL       string `json:"web_url"`
 		Description  string `json:"description"`
 		SourceBranch string `json:"source_branch"`
+		Draft        bool   `json:"draft"`
 	}
 	q := url.Values{"state": {"opened"}, "source_branch": {branch}, "target_branch": {h.branch}, keyPerPage: {"100"}}
 	if _, err := g.api.do(ctx, http.MethodGet, g.path("/merge_requests"), q, nil, &mrs); err != nil {
 		return "", fmt.Errorf("list the merge requests of %s: %w", branch, err)
 	}
 	for _, m := range mrs {
-		if m.SourceBranch == branch && strings.Contains(m.Description, Footer) {
+		if m.SourceBranch == branch && m.Draft && strings.Contains(m.Description, Footer) {
 			return m.WebURL, nil
 		}
 	}

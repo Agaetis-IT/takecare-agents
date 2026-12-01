@@ -690,6 +690,14 @@ spec:
                   Why the run is in its phase: for Failed, TimedOut and Dropped, why it
                   ended; for Queued, why it waits (DocNotRunnable, WaitingForSlot).
                 type: string
+              sendContextID:
+                description: |-
+                  The context ID of the maintenance's last send to the engine, written
+                  before the send: after an operator restart, the task that send may
+                  have opened is looked up by it before any new send (spec 12 §9).
+                maxLength: 64
+                pattern: ^[A-Za-z0-9-]+$
+                type: string
               startedAt:
                 format: date-time
                 type: string

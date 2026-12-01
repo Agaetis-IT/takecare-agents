@@ -128,8 +128,9 @@ type forge interface {
 	// head, beyond the fixed ones (GitLab, spec 12 §6.3.2).
 	ciPatterns(ctx context.Context, h head) ([]string, error)
 	branchExists(ctx context.Context, branch string) (bool, error)
-	// openProposal is the URL of an open pull request from branch into
-	// the default branch that the server opened, or "".
+	// openProposal is the URL of an open draft pull request from branch
+	// into the default branch that the server opened, or "": a pull request
+	// marked ready since is never reused.
 	openProposal(ctx context.Context, h head, branch string) (string, error)
 	// list is a directory's entries at the head: by its SHA on GitHub, by
 	// its path on GitLab.
@@ -361,7 +362,7 @@ func (s *Server) propose(ctx context.Context, raw json.RawMessage) (*Result, str
 			return nil, a.Repository, err
 		}
 		if u == "" {
-			return nil, a.Repository, refuse(CodeBranchExists, "branch %s exists without an open pull request this server opened: the next maintenance uses a branch of its own name", a.Branch)
+			return nil, a.Repository, refuse(CodeBranchExists, "branch %s exists without an open draft pull request this server opened: the next maintenance uses a branch of its own name", a.Branch)
 		}
 		return &Result{Repository: a.Repository, URL: u, Branch: a.Branch, Reused: true}, a.Repository, nil
 	}

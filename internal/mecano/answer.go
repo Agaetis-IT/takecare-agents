@@ -142,6 +142,12 @@ const (
 	// UnprovenPR: a pull request kept although the propose route's rule
 	// was not proven at the maintenance's start.
 	UnprovenPR = "a pull request opened although the gateway's rule on the propose route was not proven"
+	// UnreturnedPR: a pull request the answer names that no successful
+	// propose_change result of the run carries (spec 12 §6.3.3).
+	UnreturnedPR = "a pull request the propose server did not return in this maintenance: it was dropped"
+	// UnconfirmedPR: a pull request kept from the answer alone, the run's
+	// propose_change results not read.
+	UnconfirmedPR = "a pull request kept from the agent's answer alone: the propose_change results could not be read to confirm the propose server returned it"
 )
 
 // Facts is what the answer is checked against: the inventory, what the
@@ -159,6 +165,13 @@ type Facts struct {
 	// Silent drops every pull request (the bench); Unproven keeps the
 	// valid ones with a blind spot each (spec 12 §6.4).
 	Silent, Unproven bool
+	// Returned are the URLs the propose server returned in this run, read
+	// from its successful propose_change results (ReturnedURLs): a pull
+	// request the answer names is kept only when its URL is one of them.
+	// ResultsUnread says the run's calls could not be read: the answer's
+	// pull requests are then kept, each with a blind spot saying so.
+	Returned      []string
+	ResultsUnread bool
 	// ClusterVersion is the collector's, a version the findings may name.
 	ClusterVersion string
 	// Known are other versions a finding may name: the dataset's
@@ -188,7 +201,8 @@ type Recorded struct {
 // is dropped, what exceeds a bound is cut and counted; at Practitioner,
 // the plan keeps the findings it answers that were kept, says OnCopy only
 // with the copy's evidence, and keeps only the pull requests on the
-// maintenance's repositories and branch.
+// maintenance's repositories and branch that the propose server returned
+// in this run.
 func Record(a Answer, level v1alpha1.Level, f Facts) Recorded {
 	var out Recorded
 	known := knownFacts(f)
@@ -239,7 +253,9 @@ func (out *Recorded) spot(ref, reason string) {
 }
 
 // pullRequest keeps one pull request the agent reports, or drops it with
-// a blind spot (spec 12 §6.5, §9).
+// a blind spot (spec 12 §6.3.3, §6.5, §9): its URL must be one the
+// propose server returned in this run, the answer being the model's word
+// only.
 func (out *Recorded) pullRequest(pr AnswerPR, f Facts) {
 	ref := cut(pr.Repository, maxRef)
 	i := slices.IndexFunc(f.Repositories, func(r v1alpha1.ProposeRepository) bool { return r.Repository == pr.Repository })
@@ -250,10 +266,16 @@ func (out *Recorded) pullRequest(pr AnswerPR, f Facts) {
 	case i < 0 || pr.Branch != f.Branch || !onForge(pr.URL, f.Repositories[i]):
 		out.spot(ref, ForeignPR)
 		return
+	case !f.ResultsUnread && !slices.Contains(f.Returned, pr.URL):
+		out.spot(ref, UnreturnedPR)
+		return
 	case slices.ContainsFunc(out.Plan.PullRequests, func(p v1alpha1.PullRequestRef) bool { return p.Repository == pr.Repository }):
 		return // one per repository: the first stands
 	}
 	out.Plan.PullRequests = append(out.Plan.PullRequests, v1alpha1.PullRequestRef{Repository: pr.Repository, URL: pr.URL, Branch: pr.Branch})
+	if f.ResultsUnread {
+		out.spot(ref, UnconfirmedPR)
+	}
 	if f.Unproven {
 		out.spot(ref, UnprovenPR)
 	}

@@ -94,4 +94,12 @@ func TestProposals(t *testing.T) {
 	if got := Proposals(many, ""); got.Refused != engine.MaxCalls {
 		t.Errorf("past the reader's bound: %+v", got)
 	}
+	// The URLs returned are the successes the counts read, nothing else.
+	want := []string{"https://github.com/acme/shop/pull/1", "https://gitlab.example/grp/infra/-/merge_requests/2", "https://github.com/acme/shop/pull/3"}
+	if diff := cmp.Diff(want, ReturnedURLs(calls, "")); diff != "" {
+		t.Errorf("returned URLs (-want +got):\n%s", diff)
+	}
+	if got := ReturnedURLs(calls, "the history could not be read"); got != nil {
+		t.Errorf("an unread history returned %q", got)
+	}
 }

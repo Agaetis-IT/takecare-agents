@@ -134,6 +134,7 @@ func (g *github) openProposal(ctx context.Context, h head, branch string) (strin
 	var pulls []struct {
 		HTMLURL string `json:"html_url"`
 		Body    string `json:"body"`
+		Draft   bool   `json:"draft"`
 		Head    struct {
 			Ref string `json:"ref"`
 		} `json:"head"`
@@ -143,7 +144,7 @@ func (g *github) openProposal(ctx context.Context, h head, branch string) (strin
 		return "", fmt.Errorf("list the pull requests of %s: %w", branch, err)
 	}
 	for _, p := range pulls {
-		if p.Head.Ref == branch && strings.Contains(p.Body, Footer) {
+		if p.Head.Ref == branch && p.Draft && strings.Contains(p.Body, Footer) {
 			return p.HTMLURL, nil
 		}
 	}
