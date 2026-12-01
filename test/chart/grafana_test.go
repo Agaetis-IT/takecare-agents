@@ -17,6 +17,15 @@ const (
 	grafanaNamespace = "takecare-grafana"
 )
 
+// grafanaMemory: each container of the demo's Grafana, its memory request
+// and limit. Grafana below its documented 512 MB minimum is killed out of
+// memory at start, and the demo never comes up; the sum of the limits is
+// the bound hack/demo.sh and README.md state.
+var grafanaMemory = map[string][2]string{
+	"grafana":              {"256Mi", "512Mi"},
+	"grafana-sc-dashboard": {"48Mi", "96Mi"},
+}
+
 // The demo runs Grafana at the pinned image, read-only: anonymous Viewer,
 // a sidecar that picks up the dashboards' ConfigMaps by their label, from
 // the release namespace only, under a provider that refuses UI edits, and
@@ -53,10 +62,21 @@ func TestDemoGrafana(t *testing.T) {
 	}
 	env := map[string]string{}
 	containers, _, _ := unstructured.NestedSlice(deploy.Object, "spec", "template", "spec", "containers")
+	if len(containers) != len(grafanaMemory) {
+		t.Errorf("Grafana's pod has %d containers, want %d", len(containers), len(grafanaMemory))
+	}
 	for _, c := range containers {
 		cm := c.(map[string]any)
-		if _, ok, _ := unstructured.NestedString(cm, "resources", "limits", "memory"); !ok {
-			t.Errorf("container %v has no memory limit: the demo's 5 GB budget", cm["name"])
+		name, _ := cm["name"].(string)
+		want, known := grafanaMemory[name]
+		if !known {
+			t.Errorf("container %s has no memory sizing in the demo's 5 GB budget", name)
+		}
+		request, _, _ := unstructured.NestedString(cm, "resources", "requests", "memory")
+		limit, _, _ := unstructured.NestedString(cm, "resources", "limits", "memory")
+		if known && (request != want[0] || limit != want[1]) {
+			t.Errorf("container %s requests %q and is limited to %q of memory, want %q and %q (hack/demo.sh, README.md)",
+				name, request, limit, want[0], want[1])
 		}
 		list, _, _ := unstructured.NestedSlice(cm, "env")
 		for _, e := range list {
