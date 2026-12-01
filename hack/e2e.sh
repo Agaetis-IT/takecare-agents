@@ -904,6 +904,14 @@ status() {
   kubectl -n "$NS" logs deployment/takecare-operator --tail=200 || true
   kubectl -n "$E2E_NS" logs deployment/fake-llm --tail=100 || true
   kubectl -n "$E2E_NS" logs deployment/fake-slack --tail=50 || true
+  # The demo's Grafana (charts/takecare/values-demo.yaml): its pod in full
+  # (probes, limits, restarts, last state; Secret references, never their
+  # values), its namespace's events, and the logs of Grafana and of its
+  # sidecar, the previous container's included.
+  kubectl -n takecare-grafana describe pods || true
+  kubectl -n takecare-grafana get events --sort-by=.lastTimestamp || true
+  kubectl -n takecare-grafana logs deployment/grafana --all-containers --prefix --tail=100 || true
+  kubectl -n takecare-grafana logs deployment/grafana --all-containers --prefix --tail=100 --previous 2>/dev/null || true
 }
 
 case "${1:-run}" in

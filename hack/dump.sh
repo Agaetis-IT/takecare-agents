@@ -6,9 +6,10 @@
 # stops on a run that did not end as it should, before anything is deleted:
 # the investigations and surveys (their run status, never a diagnosis, an
 # alert's text, a proposal or its evidence), the roles' conditions, the
-# pods and their restarts, the events of the three namespaces, the
-# operator's log, the agents' logs through a filter, the engine's tasks as
-# kagent reports them (state only) and the gateway's guardrail counters.
+# pods and their restarts, the events of the four namespaces (the demo's
+# Grafana's included), the operator's log, the agents' logs through a
+# filter, the engine's tasks as kagent reports them (state only) and the
+# gateway's guardrail counters.
 # No Secret, no kubeconfig, no pod environment, no message content.
 #
 # It writes to DUMP_DIR, or to a new directory under TMPDIR; never inside
@@ -20,7 +21,7 @@ cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"
 WHY="${1:?usage: hack/dump.sh WHY}"
 NS=takecare-system
-NAMESPACES=(takecare-system kagent demo-apps)
+NAMESPACES=(takecare-system kagent demo-apps takecare-grafana)
 export KUBECONFIG="${KUBECONFIG:-${PWD}/bin/takecare-demo.kubeconfig}"
 
 dir="${DUMP_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/takecare-dump-$(date -u +%Y%m%dT%H%M%SZ)-XXXX")}"
@@ -144,6 +145,8 @@ done >"$dir/node-images.txt"
 # of the demo cluster, not a path of the product.
 forward kagent-controller kagent 18995 8083
 echo '[]' >"$dir/tasks.json"
+# records.json holds {error} instead of a list when the kinds could not be
+# read (a cluster where the charts never installed): no task to ask then.
 while read -r agent task; do
   [[ -n "$task" ]] || continue
   curl -s -m 10 -X POST -H 'Content-Type: application/json' \
@@ -153,7 +156,7 @@ while read -r agent task; do
       state: (.result.status.state // null), timestamp: (.result.status.timestamp // null),
       error: (.error // null | if . then {code, message} else null end)}' >>"$dir/tasks.jsonl" 2>/dev/null ||
     jq -n --arg agent "$agent" --arg task "$task" '{agent: $agent, task: $task, unreachable: true}' >>"$dir/tasks.jsonl"
-done < <(jq -r '.[] | select(.status.engine.taskID) | "\(.status.engine.agent) \(.status.engine.taskID)"' "$dir/records.json" | tail -20)
+done < <(jq -r 'arrays | .[] | select(.status.engine.taskID) | "\(.status.engine.agent) \(.status.engine.taskID)"' "$dir/records.json" | tail -20)
 [[ -s "$dir/tasks.jsonl" ]] && jq -s . "$dir/tasks.jsonl" >"$dir/tasks.json"
 rm -f "$dir/tasks.jsonl"
 

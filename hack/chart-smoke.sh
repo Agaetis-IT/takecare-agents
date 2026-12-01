@@ -22,6 +22,8 @@ set +a
 
 CLUSTER="${CLUSTER:-takecare-smoke}"
 NS=takecare-system
+# The demo's Grafana and its dashboards (charts/takecare/values-demo.yaml).
+GRAFANA_NS=takecare-grafana
 # A tag per run by default, so that a rebuilt image changes the Deployment
 # and rolls the operator; a fixed tag with pullPolicy IfNotPresent would keep
 # the previous binary running after `k3d image import`.
@@ -1835,6 +1837,7 @@ status() {
   "$HELM" list -n "$NS"
   kubectl get pods -n "$NS" -o wide
   kubectl get pods -n kagent -o wide
+  kubectl get pods -n "$GRAFANA_NS" -o wide || true
   kubectl get gateway,takecareplatform -A
   kubectl get networkpolicy -n kagent
   # Why pods were evicted or stay Pending: the nodes' pressure conditions,
@@ -1899,9 +1902,14 @@ plain line http://host/path with a key and a secret word"
 # containers' previous and current logs, 60 lines each, masked.
 not_ready_dump() {
   local ns pod
-  for ns in "$NS" kagent; do
+  for ns in "$NS" kagent "$GRAFANA_NS"; do
     for pod in $(kubectl get pods -n "$ns" --no-headers 2>/dev/null | awk '{split($2, r, "/"); if (r[1] != r[2] && $3 != "Completed") print $1}'); do
       echo "=== ${ns}/${pod} not Ready"
+      # Grafana's pod in full: its probes, limits and restarts. Its
+      # environment shows Secret references, never their values.
+      if [[ "$ns" == "$GRAFANA_NS" ]]; then
+        kubectl describe pod -n "$ns" "$pod" 2>&1 | dump_lines || true
+      fi
       kubectl get pod -n "$ns" "$pod" -o jsonpath='{range .status.containerStatuses[*]}{.name}: ready={.ready} restarts={.restartCount} state={.state} last={.lastState}{"\n"}{end}' 2>/dev/null | mask_secrets || true
       kubectl get events -n "$ns" --field-selector "involvedObject.name=${pod}" -o jsonpath='{range .items[*]}{.lastTimestamp} {.reason}: {.message}{"\n"}{end}' 2>/dev/null | tail -15 | mask_secrets || true
       local c
@@ -1913,6 +1921,10 @@ not_ready_dump() {
       done
     done
   done
+  # A Deployment whose pod was never created (quota, admission, an image
+  # never pulled) shows only in its namespace's events.
+  echo "=== ${GRAFANA_NS} events"
+  kubectl get events -n "$GRAFANA_NS" --sort-by=.lastTimestamp -o jsonpath='{range .items[*]}{.lastTimestamp} {.involvedObject.kind}/{.involvedObject.name} {.reason}: {.message}{"\n"}{end}' 2>&1 | tail -30 | dump_lines || true
 }
 
 down() {
