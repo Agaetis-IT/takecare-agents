@@ -474,14 +474,15 @@ func columnsNotKept(p panel, kept []string) []string {
 // The column check bites: a table ordered by the role kind's old label
 // name is refused.
 func TestDashboardsColumnsNotKept(t *testing.T) {
+	const role, name, kind = "role", "name", "kind"
 	p := panel{Transformations: []transformation{{ID: "organize"}}}
 	p.Transformations[0].Options.ExcludeByName = map[string]bool{"Time": true, "Value": true}
-	p.Transformations[0].Options.IndexByName = map[string]int{"kind": 0, "name": 1, "Value #A": 2}
-	kept := []string{"role", "name"}
-	if diff := cmp.Diff([]string{"kind"}, columnsNotKept(p, kept)); diff != "" {
+	p.Transformations[0].Options.IndexByName = map[string]int{kind: 0, name: 1, "Value #A": 2}
+	kept := []string{role, name}
+	if diff := cmp.Diff([]string{kind}, columnsNotKept(p, kept)); diff != "" {
 		t.Errorf("columns not kept (-want +got):\n%s", diff)
 	}
-	p.Transformations[0].Options.IndexByName = map[string]int{"role": 0, "name": 1}
+	p.Transformations[0].Options.IndexByName = map[string]int{role: 0, name: 1}
 	if got := columnsNotKept(p, kept); len(got) != 0 {
 		t.Errorf("columns not kept %v, want none", got)
 	}
