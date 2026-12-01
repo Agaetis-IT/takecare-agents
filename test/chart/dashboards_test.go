@@ -77,6 +77,18 @@ type panel struct {
 			UID string `json:"uid"`
 		} `json:"datasource"`
 	} `json:"targets"`
+	Transformations []transformation `json:"transformations"`
+}
+
+// transformation is a panel's transformation, with the column names an
+// organize transformation holds.
+type transformation struct {
+	ID      string `json:"id"`
+	Options struct {
+		ExcludeByName map[string]bool   `json:"excludeByName"`
+		IndexByName   map[string]int    `json:"indexByName"`
+		RenameByName  map[string]string `json:"renameByName"`
+	} `json:"options"`
 }
 
 func readDashboards(t *testing.T) map[string]dashboard {
@@ -363,6 +375,7 @@ func TestDashboardsNameKnownMetrics(t *testing.T) {
 	used := map[string]bool{}
 	for board, d := range readDashboards(t) {
 		for _, p := range d.Panels {
+			var kept []string
 			for _, tg := range p.Targets {
 				where := fmt.Sprintf("%s, panel %q: %s", board, p.Title, tg.Expr)
 				sels, grouping, err := parseExpr(tg.Expr)
@@ -393,16 +406,22 @@ func TestDashboardsNameKnownMetrics(t *testing.T) {
 						t.Errorf("%s: grouping by %s, a label none of its metrics has", where, l)
 					}
 				}
+				kept = append(kept, grouping...)
 				for _, m := range legendRE.FindAllStringSubmatch(tg.LegendFormat, -1) {
 					if !slices.Contains(grouping, m[1]) {
 						t.Errorf("%s: legend {{%s}} is not a label the query keeps (%v)", where, m[1], grouping)
 					}
 				}
 			}
+			for _, c := range columnsNotKept(p, kept) {
+				t.Errorf("%s, panel %q: the table names the column %s, a label none of its queries keeps (%v)", board, p.Title, c, kept)
+			}
 		}
 	}
-	// The check bites: names that exist nowhere are refused.
-	for _, bad := range []string{`sum(rate(takecare_runs_totl[5m]))`, `sum by (nope) (takecare_role_info)`, `takecare_role_info{kine="x"}`} {
+	// The check bites: names that exist nowhere are refused, the role
+	// kind's old label name on takecare_role_info included.
+	for _, bad := range []string{`sum(rate(takecare_runs_totl[5m]))`, `sum by (nope) (takecare_role_info)`, `takecare_role_info{kine="x"}`,
+		`max by (kind, name) (takecare_role_info)`, `sum by (kind) (takecare_usage_tokens_total)`} {
 		sels, grouping, err := parseExpr(bad)
 		if err != nil {
 			continue
@@ -426,6 +445,46 @@ func TestDashboardsNameKnownMetrics(t *testing.T) {
 	}
 	if len(used) < 15 {
 		t.Errorf("only %d metrics used across the six dashboards: the parse reads too little", len(used))
+	}
+}
+
+// columnsNotKept returns the columns a panel's organize transformations
+// name that are neither one of Grafana's own fields (Time, Value, Value #A)
+// nor a label its queries keep, sorted.
+func columnsNotKept(p panel, kept []string) []string {
+	var out []string
+	for _, tr := range p.Transformations {
+		if tr.ID != "organize" {
+			continue
+		}
+		names := slices.Collect(maps.Keys(tr.Options.ExcludeByName))
+		names = slices.AppendSeq(names, maps.Keys(tr.Options.IndexByName))
+		names = slices.AppendSeq(names, maps.Keys(tr.Options.RenameByName))
+		for _, n := range names {
+			if n == "Time" || n == "Value" || strings.HasPrefix(n, "Value #") || slices.Contains(kept, n) || slices.Contains(out, n) {
+				continue
+			}
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// The column check bites: a table ordered by the role kind's old label
+// name is refused.
+func TestDashboardsColumnsNotKept(t *testing.T) {
+	const role, name, kind = "role", "name", "kind"
+	p := panel{Transformations: []transformation{{ID: "organize"}}}
+	p.Transformations[0].Options.ExcludeByName = map[string]bool{"Time": true, "Value": true}
+	p.Transformations[0].Options.IndexByName = map[string]int{kind: 0, name: 1, "Value #A": 2}
+	kept := []string{role, name}
+	if diff := cmp.Diff([]string{kind}, columnsNotKept(p, kept)); diff != "" {
+		t.Errorf("columns not kept (-want +got):\n%s", diff)
+	}
+	p.Transformations[0].Options.IndexByName = map[string]int{role: 0, name: 1}
+	if got := columnsNotKept(p, kept); len(got) != 0 {
+		t.Errorf("columns not kept %v, want none", got)
 	}
 }
 

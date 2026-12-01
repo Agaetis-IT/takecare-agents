@@ -356,9 +356,9 @@ opentelemetry-collector:
 # there also grants Secrets, so nothing of takecare-system (the model key,
 # the tokens) is in its reach. The provider refuses edits from the UI. It
 # reaches the demo's Prometheus across namespaces; no NetworkPolicy selects
-# Prometheus' pods, so none is added. A working set of about 215 MiB more
-# for the demo, bounded at 608 MiB with its sidecar, in the 5 GB budget
-# (ADR 0017). Its image and the sidecar's are pinned by
+# Prometheus' pods, so none is added. A working set of about 200 MiB more
+# for the demo, 355 MiB at its peak, bounded at 608 MiB with its sidecar,
+# in the 5 GiB budget (ADR 0017). Its image and the sidecar's are pinned by
 # tag; hack/preload-images.sh pulls them by the digests of
 # hack/versions.env.
 grafana:
@@ -374,10 +374,11 @@ grafana:
     namespaced: true
   persistence:
     enabled: false
-  # Grafana documents 512 MB as its minimum. Measured at this limit, ten
-  # minutes after start: a working set of about 215 MiB (174 MiB of heap,
-  # the rest mapped files); at 256Mi it thrashed, then was killed out of
-  # memory, and the demo never came up.
+  # Grafana documents 512 MB as its minimum. Measured at this limit over
+  # the Doc's release benches: a working set of about 200 MiB typical,
+  # 355 MiB at its peak (152-174 MiB anonymous, the rest mapped files),
+  # never killed out of memory; at 256Mi it thrashed, then was killed out
+  # of memory, and the demo never came up.
   resources:
     requests: { cpu: 50m, memory: 256Mi }
     limits: { memory: 512Mi }

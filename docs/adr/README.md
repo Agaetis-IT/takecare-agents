@@ -25,8 +25,9 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0019](0019-bag-packed-from-git.md) | An agent's Bag is packed from Git, at configuration time | Accepted |
 | [0020](0020-guard-content-patterns-are-ours.md) | The content patterns of the Ranger's guards are ours; the gateway is the engine | Accepted |
 | [0021](0021-connectors-for-grounds-without-kubernetes.md) | On a ground without Kubernetes, the connector runs in the administration cluster; an azure reach is a list of subscriptions and resource groups | Accepted |
-| [0022](0022-kine-watches-investigations.md) | The Kiné watches the Doc's investigations; findings wait for the Mécano | Proposed |
-| [0023](0023-human-actions.md) | A human action is a Kubernetes write the person makes with their own identity | Proposed |
+| [0022](0022-kine-watches-investigations.md) | The Kiné watches the Doc's investigations; findings wait for the Mécano | Accepted |
+| [0023](0023-human-actions.md) | A human action is a Kubernetes write the person makes with their own identity | Accepted |
 | [0024](0024-judge-engine.md) | The Psy's judge is our own Go code calling the model through the gateway; agentevals stays out of the product | Proposed |
+| [0025](0025-demo-grafana-interim.md) | The demo's Grafana is interim; its dashboards are the ones the embedded stack will load | Proposed |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.

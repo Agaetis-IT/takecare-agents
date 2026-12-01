@@ -58,8 +58,12 @@ operator:
     port: 8443
     serviceMonitor:
       # -- Render a ServiceMonitor (Prometheus Operator's API) for the
-      # operator's /metrics. Its Prometheus' ServiceAccount needs get on
-      # /metrics: list it in readers below.
+      # operator's /metrics, only when the cluster serves
+      # monitoring.coreos.com/v1 (nothing otherwise). Its Prometheus'
+      # ServiceAccount needs get on /metrics: list it in readers below. It
+      # sends that ServiceAccount's token with bearerTokenFile, which a
+      # Prometheus with arbitraryFSAccessThroughSMs.deny refuses: there,
+      # leave this off and scrape with a token from a Secret.
       enabled: false
     # -- ServiceAccounts that may read the operator's /metrics, each
     # {namespace, name}: a ClusterRole takecare-operator-metrics-reader with

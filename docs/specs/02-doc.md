@@ -268,6 +268,14 @@ A misconfigured Doc (`BlindSpots` with nothing covered, `ConnectorMissing`: a bo
 
 `takecare_alerts_received_total`, `takecare_alerts_ignored_total{reason}`, `takecare_alerts_resolved_total{result}` (`hit`, `miss`, `unavailable`, `none`), `takecare_investigations_total{role,phase}`, `takecare_investigations_confidence_total{role,level}` (completed investigations by recorded confidence: `high`, `medium`, `low`, `unstated`), `takecare_investigation_duration_seconds{role}` (alert accepted to diagnosis published), `takecare_runs_total{role,outcome}` (`completed`, `failed`, `failed_after_answer`, `lost`, `timed_out`), `takecare_run_cancels_total{role,result}` (`canceled`, `unsupported`, `finished`, `error`).
 
+The staff's metrics, for the dashboards, cover every role, the Doc among them. On them, as above, `role` is the role's kind (`TakeCareDoc`, `TakeCareKine`, `TakeCareMecano`, `TakeCareIntendant`); `name`, the role's name, exists on these three series only, the series above keep their labels. No label holds an id.
+
+- `takecare_role_info{role,name,level,ready}`: 1 per role, read from its status at each scrape: its effective level (empty until its status records one) and its `Ready` condition as `true`, `false` or `unknown` (absent). A role deleted is a series gone at the next scrape; nothing is kept between two scrapes.
+- `takecare_usage_tokens_total{role,name,type}`: the tokens of the finished runs (investigations, reviews, maintenances, surveys), added once per run from the usage its record holds (`status.usage`). `type` is `input`, the input tokens the model read without its cache (`inputTokens` minus `cachedInputTokens`), `cached_input`, the input tokens read from the provider's cache (`cachedInputTokens`, bounded by `inputTokens`), and `output`, the tokens the model wrote (`outputTokens`); the three add up to the run's tokens.
+- `takecare_usage_cost_total{role,name,currency}`: the estimated cost of the finished runs, added once per run from `status.usage.estimatedCost`; a run whose model has no pricing adds nothing.
+
+The usage counters are added where the operator's own write records the usage. A run followed again after an operator restart (resumed) whose usage was already recorded adds nothing, and a run whose usage was not measured adds nothing either, so the counters may undercount and never count a run twice.
+
 ## Acceptance criteria
 
 1. With the demo scenery, a `HighErrorRate` alert on `billing-api` produces one `TakeCareInvestigation`, one message to the `on-call` destination of the report connector at the `Practitioner` level, and phase `Completed`, less than 3 minutes after the alert fires.

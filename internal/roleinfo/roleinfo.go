@@ -27,9 +27,11 @@ import (
 const listTimeout = 5 * time.Second
 
 // help is the metric's description.
-const help = "The staff's roles now, from their status: kind, name, effective level and Ready (true, false, unknown). 1 per role (the roles live in the operator's namespace)."
+const help = "The staff's roles now, from their status: role (the role's kind), name, effective level and Ready (true, false, unknown). 1 per role (the roles live in the operator's namespace)."
 
-var desc = prometheus.NewDesc(semconv.MetricRoleInfo, help, []string{"kind", "name", "level", "ready"}, nil)
+// The labels: role is the role's kind (TakeCareDoc, …), the label name
+// every role metric gives it.
+var desc = prometheus.NewDesc(semconv.MetricRoleInfo, help, []string{"role", "name", "level", "ready"}, nil)
 
 // Collector lists the roles at each scrape.
 type Collector struct {

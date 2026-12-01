@@ -66,7 +66,7 @@
     {
       "type": "table",
       "title": "Roles",
-      "description": "One line per role, from its status (takecare_role_info): kind, name, effective level and Ready.",
+      "description": "One line per role, from its status (takecare_role_info): role kind, name, effective level and Ready.",
       "id": 2,
       "datasource": {
         "type": "prometheus",
@@ -85,7 +85,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "max by (kind, name, level, ready) (takecare_role_info)",
+          "expr": "max by (role, name, level, ready) (takecare_role_info)",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -109,7 +109,7 @@
               "Value": true
             },
             "indexByName": {
-              "kind": 0,
+              "role": 0,
               "name": 1,
               "level": 2,
               "ready": 3

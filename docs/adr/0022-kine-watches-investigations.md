@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-11-24 |
 | Amends | ADR 0009 §3 and its consequences (the first hand-off record) |
 | Relates to | ADR 0006, ADR 0008, ADR 0009, spec 02, spec 06 §2, §6, §7, spec 11 |
