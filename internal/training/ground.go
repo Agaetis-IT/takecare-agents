@@ -4,6 +4,7 @@
 package training
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
@@ -50,20 +52,39 @@ type kubeGround struct {
 // its API server must be on this machine (k3d publishes it on the
 // loopback), or nothing is opened.
 func NewGround(kubeconfig string) (Ground, error) {
+	cfg, host, err := restConfig(kubeconfig)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Wrap(groundOnly(host))
+	c, err := newClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &kubeGround{c: c}, nil
+}
+
+// restConfig reads the training state's kubeconfig, and refuses it unless
+// its API server is on this machine. It returns the server's host:port,
+// which every fence below holds the requests to.
+func restConfig(kubeconfig string) (*rest.Config, string, error) {
 	b, err := os.ReadFile(kubeconfig) //nolint:gosec // G304: the training state's own kubeconfig
 	if err != nil {
-		return nil, fmt.Errorf("read the training kubeconfig: %w", err)
+		return nil, "", fmt.Errorf("read the training kubeconfig: %w", err)
 	}
 	cfg, err := clientcmd.RESTConfigFromKubeConfig(b)
 	if err != nil {
-		return nil, fmt.Errorf("read the training kubeconfig: %w", err)
+		return nil, "", fmt.Errorf("read the training kubeconfig: %w", err)
 	}
 	server, err := url.Parse(cfg.Host)
 	if err != nil || !local(server.Hostname()) {
-		return nil, fmt.Errorf("the training kubeconfig points at %q, not at a cluster on this machine: nothing done", cfg.Host)
+		return nil, "", fmt.Errorf("the training kubeconfig points at %q, not at a cluster on this machine: nothing done", cfg.Host)
 	}
 	cfg.Timeout = 30 * time.Second
-	cfg.Wrap(groundOnly(server.Host))
+	return cfg, server.Host, nil
+}
+
+func newClient(cfg *rest.Config) (client.Client, error) {
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		return nil, err
@@ -75,7 +96,7 @@ func NewGround(kubeconfig string) (Ground, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the training cluster: %w", err)
 	}
-	return &kubeGround{c: c}, nil
+	return c, nil
 }
 
 // local is a host name of this machine, as k3d writes it.
@@ -209,7 +230,7 @@ func (g *kubeGround) Reset(ctx context.Context, now time.Time, timeout time.Dura
 	if err != nil {
 		return err
 	}
-	demo := &v1alpha1.TakeCareDemo{Namespace: Namespace, Name: "demo"}
+	demo := &v1alpha1.TakeCareDemo{Namespace: demoKey.Namespace, Name: demoKey.Name}
 	if err := g.c.Patch(ctx, demo, client.RawPatch(types.MergePatchType, body), client.FieldOwner(fieldOwner)); err != nil {
 		return fmt.Errorf("ask the demo for its reset: %w", err)
 	}
@@ -220,6 +241,63 @@ func (g *kubeGround) Reset(ctx context.Context, now time.Time, timeout time.Dura
 		return demo.Status.LastHandled.Reset == value && demo.Status.Phase == v1alpha1.DemoReady,
 			"the demo is " + string(demo.Status.Phase), nil
 	})
+}
+
+// demoKey is the demo's TakeCareDemo, which the demo profile names demo.
+var demoKey = client.ObjectKey{Namespace: Namespace, Name: "demo"}
+
+// Demo reads the TakeCareDemo.
+func (g *kubeGround) Demo(ctx context.Context) (*v1alpha1.TakeCareDemo, error) {
+	return readDemo(ctx, g.c)
+}
+
+func readDemo(ctx context.Context, c client.Reader) (*v1alpha1.TakeCareDemo, error) {
+	var d v1alpha1.TakeCareDemo
+	if err := c.Get(ctx, demoKey, &d); err != nil {
+		return nil, fmt.Errorf("read the TakeCareDemo %s: %w", demoKey.Name, err)
+	}
+	return &d, nil
+}
+
+// SwitchScenario sets the demo's spec.scenario with a merge patch of that
+// field alone.
+func (g *kubeGround) SwitchScenario(ctx context.Context, scenario string) error {
+	if err := g.mergePatchDemo(ctx, map[string]any{"spec": map[string]any{"scenario": scenario}}); err != nil {
+		return fmt.Errorf("switch the demo to %s: %w", scenario, err)
+	}
+	return nil
+}
+
+// StartIncident sets the incident annotation to a value of its own, and
+// waits until the demo has handled that very value and its fault is in
+// place (its expected alert window set).
+func (g *kubeGround) StartIncident(ctx context.Context, now time.Time, timeout time.Duration) (*v1alpha1.TakeCareDemo, error) {
+	value := strconv.FormatInt(now.UnixMilli(), 10)
+	if err := g.mergePatchDemo(ctx, map[string]any{"metadata": map[string]any{"annotations": map[string]string{v1alpha1.AnnotationIncident: value}}}); err != nil {
+		return nil, fmt.Errorf("start the demo's incident: %w", err)
+	}
+	var d *v1alpha1.TakeCareDemo
+	err := poll(ctx, timeout, func() (bool, string, error) {
+		var err error
+		if d, err = g.Demo(ctx); err != nil {
+			return false, "", err
+		}
+		return d.Status.LastHandled.Incident == value && d.Status.IncidentStartedAt != nil && d.Status.ExpectedAlertWindow != nil,
+			"the demo is " + cmp.Or(string(d.Status.Phase), "not ready") + ": its fault is not in place yet", nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the incident's fault: %w", err)
+	}
+	return d, nil
+}
+
+func (g *kubeGround) mergePatchDemo(ctx context.Context, patch map[string]any) error {
+	body, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	demo := &v1alpha1.TakeCareDemo{Namespace: demoKey.Namespace, Name: demoKey.Name}
+	return g.c.Patch(ctx, demo, client.RawPatch(types.MergePatchType, body), client.FieldOwner(fieldOwner))
 }
 
 // poll calls check every pollEvery until it is done, ctx ends or timeout

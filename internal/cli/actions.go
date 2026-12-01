@@ -283,7 +283,7 @@ func (a *app) askVerdict(ctx context.Context, r *kubeview.Reader, ns string, kin
 			return "", fmt.Errorf("read %s/%s: %w", kind, name, err)
 		}
 		fmt.Fprintf(&b, "%s/%s by %s, alert %s: %s\n\n%s\n", kind, name, a.roleByline(ctx, r, ns, x.Spec.RoleRef),
-			printable(x.Spec.Alert.Name), runText(x.Status.RunStatus), printable(cmp.Or(x.Status.Diagnosis, "no diagnosis")))
+			kubeview.Printable(x.Spec.Alert.Name), runText(x.Status.RunStatus), kubeview.Printable(cmp.Or(x.Status.Diagnosis, "no diagnosis")))
 	case v1alpha1.VerdictOnReview:
 		var x v1alpha1.TakeCareReview
 		if err := r.Get(ctx, key, &x); err != nil {
@@ -292,7 +292,7 @@ func (a *app) askVerdict(ctx context.Context, r *kubeview.Reader, ns string, kin
 		fmt.Fprintf(&b, "%s/%s by %s: %s\n\nActions (--item <id>=right|partly|wrong):\n", kind, name,
 			a.roleByline(ctx, r, ns, x.Spec.KineRef), runText(x.Status.RunStatus))
 		for _, act := range x.Status.Actions {
-			fmt.Fprintf(&b, "  %s  %s\n", printable(act.ID), printable(act.Text))
+			fmt.Fprintf(&b, "  %s  %s\n", kubeview.Printable(act.ID), kubeview.Printable(act.Text))
 		}
 	case v1alpha1.VerdictOnMaintenance:
 		var x v1alpha1.TakeCareMaintenance
@@ -303,11 +303,16 @@ func (a *app) askVerdict(ctx context.Context, r *kubeview.Reader, ns string, kin
 			a.roleByline(ctx, r, ns, x.Spec.MecanoRef), runText(x.Status.RunStatus))
 		if x.Status.Plan != nil {
 			for _, s := range x.Status.Plan.Steps {
-				fmt.Fprintf(&b, "  %s  %s\n", printable(s.ID), printable(s.Text))
+				fmt.Fprintf(&b, "  %s  %s\n", kubeview.Printable(s.ID), kubeview.Printable(s.Text))
 			}
 		}
 	}
 	_, _ = fmt.Fprintln(a.stdout, b.String())
+	return a.askValue()
+}
+
+// askValue reads right, partly or wrong on the terminal; q stops.
+func (a *app) askValue() (string, error) {
 	in := bufio.NewScanner(a.stdin)
 	for {
 		_, _ = fmt.Fprint(a.stdout, "[r] right  [p] partly  [w] wrong  [q] stop, nothing written: ")
@@ -438,9 +443,9 @@ func (a *app) pause(ctx context.Context, args []string) int {
 		end, perr := time.Parse(time.RFC3339, current)
 		if perr == nil && end.After(now) && !yes {
 			if !a.terminal {
-				return a.fail("pause: %s is already paused until %s: pass --yes to replace it", who, printable(current))
+				return a.fail("pause: %s is already paused until %s: pass --yes to replace it", who, kubeview.Printable(current))
 			}
-			if !a.confirm(fmt.Sprintf("%s is already paused until %s. Replace it with %s? [y/N] ", who, printable(current), kubeact.FormatUntil(until))) {
+			if !a.confirm(fmt.Sprintf("%s is already paused until %s. Replace it with %s? [y/N] ", who, kubeview.Printable(current), kubeact.FormatUntil(until))) {
 				return a.fail("pause: nothing written")
 			}
 		}
@@ -476,7 +481,7 @@ func (a *app) resume(ctx context.Context, args []string) int {
 	case c.output == outputJSON:
 		err = a.printJSON(res)
 	case ok:
-		_, err = fmt.Fprintf(a.stdout, "%s resumed: its pause until %s is removed.\n", who, printable(current))
+		_, err = fmt.Fprintf(a.stdout, "%s resumed: its pause until %s is removed.\n", who, kubeview.Printable(current))
 	default:
 		_, err = fmt.Fprintf(a.stdout, "%s is not paused: nothing written.\n", who)
 	}

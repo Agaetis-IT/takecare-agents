@@ -1,0 +1,3 @@
+Added
+
+- `takecare training incident`, `follow` and `verdict` (spec 13 §13.3): play the demo's scenarios on the training cluster from the command. `incident` starts the incident of the demo's scenario and prints when its alerts are expected, switching to another scenario first with `--scenario`; `follow` shows the alert, the investigation's phase, the Doc's diagnosis, signed with its nickname, and its publication as they happen, and only reads; `verdict` scores the diagnosis against the scenario's file with the verdict lines `make demo-verdict` prints, then records the person's own verdict as a `TakeCareVerdict` in the training cluster. The scenario files ship in the command at its version. Every command refuses a cluster it did not create and record.

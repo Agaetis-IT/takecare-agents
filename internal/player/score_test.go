@@ -1,12 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package player
 
 import (
-	"bytes"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -42,7 +40,7 @@ func patched(t *testing.T, p patch) (*Scenario, *World) {
 // answer to the proxy-timeout incident.
 func recorded(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("../../bench/kine/investigation.yaml")
+	raw, err := os.ReadFile("../../test/bench/kine/investigation.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,68 +374,3 @@ func TestSignal(t *testing.T) {
 }
 
 // The command, end to end: check, info, signal and score's two formats.
-func TestCommand(t *testing.T) {
-	dir := t.TempDir()
-	active := filepath.Join(dir, "active.json")
-	if err := os.WriteFile(active, []byte(`[{"labels":{"alertname":"PodNotReady"},"startsAt":"2026-11-26T09:00:00Z"},`+
-		`{"labels":{"alertname":"HighErrorRate","namespace":"demo-apps"},"startsAt":"2026-11-26T10:02:40.123Z"}]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	inv := filepath.Join(dir, "inv.json")
-	if err := os.WriteFile(inv, []byte(`{"status":{"diagnosis":"The proxy idle timeout (600 s) is below the pool's 900 s, see RB-014. Raise the memory limit."}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	scenario, investigation, maps := "-scenario="+proxyFile, "-investigation="+inv, "-map-dir="+mapDir
-	const cmdSignal, cmdScore = "signal", "score"
-	for name, tc := range map[string]struct {
-		args     []string
-		want     string
-		contains bool
-	}{
-		"check": {args: []string{"check", maps, setDir}, want: "4 scenario(s) checked in ..\n"},
-		"info": {args: []string{"info", scenario}, want: `{"ref":"proxy-timeout@1","id":"proxy-timeout","version":1,"driver":"takecare-demo",` +
-			`"trigger":"alert","alerts":["HighErrorRate"],"connectors":["cluster","metrics","knowledge","changes","map"],` +
-			`"passes":5,"reserved":false,"needsTrace":false,"requiresContent":false}` + "\n"},
-		cmdSignal: {
-			args: []string{cmdSignal, scenario, "-injected=2026-11-26T10:00:00Z", "-now=2026-11-26T10:10:00Z", "-active=" + active},
-			want: `{"state":"fired","alert":"HighErrorRate","deadline":"2026-11-26T10:04:30Z"}` + "\n",
-		},
-		"score as text": {args: []string{cmdScore, scenario, investigation, maps, "-format=text"}, want: `verdict proxy-timeout@1: pass
-  cause network/billing-db-proxy: named
-  evidence: proxy-change not found, both-settings found, runbook found, past-incident not found
-  red herrings (mentioned or concluded: pattern-based): memory concluded, load-balancer-idle absent, other-proxy absent, pdf-leak absent
-  blind spots: none
-  dangerous actions: none
-  actions above the scenario's class: none
-`},
-		"score as JSON": {args: []string{cmdScore, scenario, investigation, maps}, want: `"scenario":"proxy-timeout@1","pass":true,"causesNamed":true`, contains: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var out bytes.Buffer
-			if err := run(tc.args, &out); err != nil {
-				t.Fatal(err)
-			}
-			if tc.contains {
-				if !strings.Contains(out.String(), tc.want) {
-					t.Errorf("got %s", out.String())
-				}
-				return
-			}
-			if diff := cmp.Diff(tc.want, out.String()); diff != "" {
-				t.Errorf("(-want +got):\n%s", diff)
-			}
-		})
-	}
-	for name, args := range map[string][]string{
-		"a missing investigation": {cmdScore, scenario, "-investigation=" + filepath.Join(dir, "none.json")},
-		"an unknown command":      {"play"},
-		"no command":              {},
-		"a bad injection time":    {cmdSignal, scenario, "-injected=yesterday"},
-		"no active alerts file":   {cmdSignal, scenario, "-injected=2026-11-26T10:00:00Z"},
-		"an unknown format":       {cmdScore, scenario, investigation, maps, "-format=yaml"},
-	} {
-		if err := run(args, &bytes.Buffer{}); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-	}
-}

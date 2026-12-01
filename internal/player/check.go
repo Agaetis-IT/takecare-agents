@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package player
 
 import (
 	"errors"
@@ -17,9 +17,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 )
 
-// demoMap is the directory of the demo's Map (spec 08), from the
+// DemoMap is the directory of the demo's Map (spec 08), from the
 // repository's root.
-const demoMap = "charts/takecare/files/demo-map"
+const DemoMap = "charts/takecare/files/demo-map"
 
 // World is what a scenario's keys and records are checked against: the
 // entries of its Map, and, on the demo, the corpus's records.
@@ -41,19 +41,27 @@ func LoadWorld(s *Scenario, mapDir string) (*World, error) {
 		return nil, fmt.Errorf("ground.map %s: the player knows the demo's Map only", s.Ground.Map)
 	}
 	if mapDir == "" {
-		mapDir = demoMap
+		mapDir = DemoMap
 	}
 	m, err := mapserver.Load(os.DirFS(mapDir))
 	if err != nil {
 		return nil, fmt.Errorf("the %s Map (%s): %w", s.Ground.Map, mapDir, err)
 	}
 	w := &World{Entries: m.Entries}
+	if err := w.addCorpus(s); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// addCorpus adds, for a live demo scenario, the records it can cite.
+func (w *World) addCorpus(s *Scenario) error {
 	if s.Fault.Injection.Driver == driverDemo {
 		// The records a live demo scenario can cite: the corpus's seeds
 		// for that scenario (the generated noise has no stable id).
 		c, err := corpus.Seeds(s.ID, time.Now())
 		if err != nil {
-			return nil, fmt.Errorf("the demo corpus: %w", err)
+			return fmt.Errorf("the demo corpus: %w", err)
 		}
 		w.Records = map[string]map[string]bool{}
 		for source, records := range c {
@@ -64,7 +72,7 @@ func LoadWorld(s *Scenario, mapDir string) (*World, error) {
 		}
 		served, err := corpus.Served(s.ID)
 		if err != nil {
-			return nil, fmt.Errorf("the demo corpus: %w", err)
+			return fmt.Errorf("the demo corpus: %w", err)
 		}
 		w.Served = map[string]*regexp.Regexp{}
 		for source, ids := range served {
@@ -73,7 +81,7 @@ func LoadWorld(s *Scenario, mapDir string) (*World, error) {
 			}
 		}
 	}
-	return w, nil
+	return nil
 }
 
 // Values of the format the rules below read.

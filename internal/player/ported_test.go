@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package player
 
 import (
 	"testing"
@@ -11,8 +11,8 @@ import (
 
 // The files of the two scenarios ported from spike 001.
 const (
-	badConfigFile  = "../bad-config-rollout.yaml"
-	missingKeyFile = "../missing-secret-key.yaml"
+	badConfigFile  = "../../test/scenarios/bad-config-rollout.yaml"
+	missingKeyFile = "../../test/scenarios/missing-secret-key.yaml"
 )
 
 // The two scenarios ported from spike 001 (spec 14 §5) score the spike's
