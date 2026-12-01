@@ -8,6 +8,10 @@
 # The end-to-end fakes, built into test-only images.
 !test/fakellm/*.go
 !test/fakeslack/*.go
+# The scenario files the takecare command embeds (training verdict).
+!test/scenarios/*.go
+!test/scenarios/*.yaml
+!test/scenarios/schema.json
 **/*_test.go
 !internal/gatewayapi/standard-install.yaml
 # Files the binaries embed (go:embed).
