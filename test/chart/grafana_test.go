@@ -90,10 +90,21 @@ func checkGrafanaConfig(t *testing.T, objs []*unstructured.Unstructured) {
 	}
 	data, _, _ := unstructured.NestedStringMap(cfg.Object, "data")
 	ini := data["grafana.ini"]
-	for _, want := range []string{"[auth.anonymous]\nenabled = true\norg_role = Viewer\n", "allow_sign_up = false"} {
+	// No plugin downloaded at start, and no bundled datasource but
+	// Prometheus loaded (values-demo.yaml, grafana.ini [plugins]).
+	for _, want := range []string{"[auth.anonymous]\nenabled = true\norg_role = Viewer\n", "allow_sign_up = false", "preinstall_disabled = true"} {
 		if !strings.Contains(ini, want) {
 			t.Errorf("grafana.ini lacks %q:\n%s", want, ini)
 		}
+	}
+	disabled := ""
+	for line := range strings.SplitSeq(ini, "\n") {
+		if v, ok := strings.CutPrefix(line, "disable_plugins = "); ok {
+			disabled = v
+		}
+	}
+	if !strings.Contains(","+disabled+",", ",loki,") || strings.Contains(","+disabled+",", ","+promType+",") {
+		t.Errorf("disable_plugins = %q, want the unused bundled datasources (loki among them), never %s", disabled, promType)
 	}
 	var sources struct {
 		Datasources []struct {

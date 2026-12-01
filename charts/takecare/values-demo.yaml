@@ -386,6 +386,14 @@ grafana:
       reporting_enabled: false
       check_for_updates: false
       check_for_plugin_updates: false
+    # Grafana 13 downloads about twenty plugins from grafana.com at every
+    # start, in the background, and updates the ones the image bundles:
+    # network, memory and time the demo has no use for, and a start that
+    # depends on grafana.com. None is downloaded; of the datasources the
+    # image bundles, only Prometheus is loaded, the one the dashboards use.
+    plugins:
+      preinstall_disabled: true
+      disable_plugins: elasticsearch,tempo,zipkin,opentsdb,stackdriver,mssql,jaeger,loki,mysql,influxdb,cloudwatch,grafana-postgresql-datasource,grafana-pyroscope-datasource
   datasources:
     datasources.yaml:
       apiVersion: 1
