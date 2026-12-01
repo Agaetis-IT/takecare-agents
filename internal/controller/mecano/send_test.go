@@ -6,6 +6,7 @@ package mecano
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -276,6 +277,133 @@ func TestRunnerWarnsOnARefusalChange(t *testing.T) {
 			}
 			if w := warnings[0]; !strings.Contains(w, "now "+tc.event+";") || strings.Contains(w, repoDeploy) || !strings.HasPrefix(w, "Warning") {
 				t.Errorf("event %q: want a warning naming %s alone and no repository", w, tc.event)
+			}
+		})
+	}
+}
+
+// Each send's context is written to the maintenance before the send, so
+// that an operator restarted before its answer looks that send's task up
+// before any new send (spec 12 §9): found, it is followed and the agent
+// is not sent the maintenance again; unknown, the maintenance ends Failed
+// with its reason and blind spot, never a second send; none, it is sent
+// anew, in a context of its own.
+func TestRunnerResumesASendWithoutItsTask(t *testing.T) {
+	const old = "0f3c2a7e-5b1d-4c8e-9a6f-2d4b8e1c7a90"
+	agent := mecanoagent.AgentName(unitMecano(v1alpha1.LevelApprentice, nil))
+	for _, tc := range []struct {
+		name    string
+		task    string
+		findErr error
+		phase   v1alpha1.RunPhase
+		sends   int
+		reason  string
+	}{
+		{name: "the engine took it", task: "t-old", phase: v1alpha1.RunCompleted},
+		{name: "the lookup fails", findErr: errors.New("the read of the task failed (500)"), phase: v1alpha1.RunFailed, reason: failSendUnknown},
+		{name: "the engine holds none", phase: v1alpha1.RunCompleted, sends: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := metav1.NewTime(time.Now().Add(-time.Minute).Truncate(time.Second))
+			mt := unitMaintenance(mtName, v1alpha1.RunRunning, func(mt *v1alpha1.TakeCareMaintenance) {
+				mt.Status.StartedAt, mt.Status.Attempts, mt.Status.SendContextID = &started, 1, old
+			})
+			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, unitMecano(v1alpha1.LevelApprentice, nil), mt)
+			f.runs.findErr = tc.findErr
+			if tc.task != "" {
+				f.runs.tasks = map[string]string{old: tc.task}
+			}
+			f.start(t)
+			st := f.wait(t, mtName, "ended", isEnded).Status
+			starts, polled, _ := f.runs.seen()
+			f.runs.mu.Lock()
+			finds, contexts := f.runs.finds, slices.Clone(f.runs.contexts)
+			f.runs.mu.Unlock()
+			if st.Phase != tc.phase || starts != tc.sends || finds != 1 || slices.Contains(contexts, old) {
+				t.Fatalf("phase %s (%s), %d sends in contexts %q, %d lookups; want %s, %d sends, one lookup", st.Phase, st.Reason, starts, contexts, finds, tc.phase, tc.sends)
+			}
+			if !st.StartedAt.Equal(&started) || st.Attempts != 2 {
+				t.Errorf("start %v, attempts %d: want the first start kept", st.StartedAt, st.Attempts)
+			}
+			switch {
+			case tc.task != "":
+				if st.Engine == nil || st.Engine.TaskID != tc.task || !slices.Contains(polled, tc.task) {
+					t.Errorf("engine %+v, polled %q: want %s recorded and followed", st.Engine, polled, tc.task)
+				}
+			case tc.reason != "":
+				spot := v1alpha1.NotSeen{Ref: agent, Reason: spotSendUnknown}
+				if st.Reason != tc.reason || !slices.Contains(st.BlindSpots, spot) {
+					t.Errorf("reason %q, blind spots %+v; want %q and %+v", st.Reason, st.BlindSpots, tc.reason, spot)
+				}
+			default:
+				if st.SendContextID != contexts[0] {
+					t.Errorf("context recorded %q, want the new send's %q", st.SendContextID, contexts[0])
+				}
+			}
+		})
+	}
+}
+
+// The context is in the maintenance's status before the engine sees the
+// send: a restart at any point after it finds the send.
+func TestRunnerRecordsTheContextBeforeTheSend(t *testing.T) {
+	mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+	f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, unitMecano(v1alpha1.LevelApprentice, nil), mt)
+	seen := make(chan string, 4)
+	f.runs.onStart = func(run engine.Run) {
+		var cur v1alpha1.TakeCareMaintenance
+		if err := f.c.Get(context.Background(), client.ObjectKeyFromObject(mt), &cur); err != nil {
+			seen <- err.Error()
+			return
+		}
+		if cur.Status.SendContextID != run.ContextID {
+			seen <- "status " + cur.Status.SendContextID + ", send " + run.ContextID
+			return
+		}
+		seen <- ""
+	}
+	f.start(t, mt)
+	f.wait(t, mtName, "ended", isEnded)
+	if got := <-seen; got != "" {
+		t.Errorf("at the send: %s", got)
+	}
+}
+
+// ProposeRuleUnproven is emitted once per change, as ProposeRefusalChanged
+// is: not again while the Mécano's previous completed maintenance carried
+// the same reason, again when the reason changed.
+func TestRunnerWarnsOnceOnAnUnprovenRule(t *testing.T) {
+	m := unitMecano(v1alpha1.LevelPractitioner, practitionerSlots)
+	letThrough := fmt.Sprintf(proposeCanaryFailed, mcp.CanaryLetThrough)
+	for _, tc := range []struct {
+		name   string
+		before []v1alpha1.NotSeen
+		event  bool
+	}{
+		{name: "first time", event: true},
+		{name: "same reason", before: []v1alpha1.NotSeen{{Ref: connPropose, Reason: proposeNotEnforced}}},
+		{name: "reason changed", before: []v1alpha1.NotSeen{{Ref: connPropose, Reason: letThrough}}, event: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prev := unitMaintenance("maintenance-previous", v1alpha1.RunCompleted, func(o *v1alpha1.TakeCareMaintenance) {
+				done := metav1.NewTime(unitStart)
+				o.Status.CompletedAt, o.Status.BlindSpots = &done, tc.before
+			})
+			mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+			// No policy: the gateway does not enforce the rule.
+			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m.DeepCopy(), prev, mt, readyProposeConnector(nil))
+			f.start(t, mt)
+			if st := f.wait(t, mtName, "ended", isEnded).Status; st.Phase != v1alpha1.RunCompleted {
+				t.Fatalf("phase %s (%s)", st.Phase, st.Reason)
+			}
+			var warnings []string
+			for len(f.rec.Events) > 0 {
+				if e := <-f.rec.Events; strings.Contains(e, ReasonProposeUnproven) {
+					warnings = append(warnings, e)
+				}
+			}
+			if tc.event != (len(warnings) == 1) || len(warnings) > 1 {
+				t.Errorf("events %q, want one: %v", warnings, tc.event)
 			}
 		})
 	}

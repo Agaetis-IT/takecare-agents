@@ -188,9 +188,14 @@ type fakeRuns struct {
 	contexts   []string
 	findErr    error
 	finds      int
+	// onStart, when set, sees each send as the engine gets it.
+	onStart func(engine.Run)
 }
 
 func (r *fakeRuns) Start(_ context.Context, run engine.Run) (string, error) {
+	if r.onStart != nil {
+		r.onStart(run)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.starts++
@@ -424,10 +429,10 @@ func TestRunnerPropose(t *testing.T) {
 				t.Fatalf("status %+v plan %+v", st.RunStatus, st.Plan)
 			}
 			// The run's one propose_change call is counted once, from the
-			// run's calls (spec 12 §15): read only when the message offered
-			// the repository, never from the answer.
+			// run's calls (spec 12 §15): read whenever the propose route is
+			// open to the agent, offered or not, never from the answer.
 			want := 0.0
-			if tc.offered {
+			if tc.kept {
 				want = 1
 			}
 			eventually(t, "the proposals counted", func() (bool, string) {
@@ -523,6 +528,89 @@ func TestRunnerProposeRefusals(t *testing.T) {
 	f.wait(t, mtName, "ended", isEnded)
 	if len(f.runs.asked[0]) != 0 {
 		t.Errorf("an Apprentice's run asked the calls of %v", f.runs.asked[0])
+	}
+}
+
+// A pull request is kept only when a successful propose_change result of
+// the run carries its very URL (spec 12 §6.3.3, ADR 0008): the answer is
+// the model's word. The server refused and the model claims a pull
+// request all the same: nothing is recorded, counted or published, the
+// maintenance being otherwise unchanged since the last one posted. With
+// the run's results unread, the pull request is kept with a blind spot
+// saying so.
+func TestRunnerKeepsOnlyThePullRequestsTheServerReturned(t *testing.T) {
+	const claimed = "https://github.com/team/deploy/pull/42"
+	refused := engine.ToolCall{Name: mecanoagent.ProposeTool, Arguments: map[string]string{argRepository: repoDeploy}, Text: "DefaultBranchUnprotected: main is not protected", IsError: true}
+	returned := func(url string) engine.ToolCall {
+		return engine.ToolCall{Name: mecanoagent.ProposeTool, Text: `{"repository":"` + repoDeploy + `","url":"` + url + `","branch":"` + mecanoagent.Branch(mtName) + `"}`}
+	}
+	m := unitMecano(v1alpha1.LevelPractitioner, func(m *v1alpha1.TakeCareMecano) {
+		practitionerSlots(m)
+		reporting(m)
+	})
+	for _, tc := range []struct {
+		name   string
+		calls  []engine.ToolCall
+		unread string
+		kept   bool
+		spot   string
+	}{
+		{name: "refused, claimed", calls: []engine.ToolCall{refused}, spot: mecanoagent.UnreturnedPR},
+		{name: "another URL returned", calls: []engine.ToolCall{returned("https://github.com/team/deploy/pull/41")}, spot: mecanoagent.UnreturnedPR},
+		{name: "returned", calls: []engine.ToolCall{refused, returned(claimed)}, kept: true},
+		{name: "results unread", calls: []engine.ToolCall{refused}, unread: "the history could not be read", kept: true, spot: mecanoagent.UnconfirmedPR},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prev := wasPosted(endedMaintenance("week-1", 7, idDrift), platformOp)
+			mt := unitMaintenance(mtName, v1alpha1.RunQueued, func(mt *v1alpha1.TakeCareMaintenance) { mt.UID = "uid-" + mtName })
+			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m.DeepCopy(), reportConnector(), prev, mt, readyProposeConnector(nil), enforcedPolicy(RoleOf(m), repoDeploy))
+			f.runs.answer = strings.Replace(answer(mtName), "https://github.com/team/deploy/pull/7", claimed, 1)
+			f.runs.calls, f.runs.unread = tc.calls, tc.unread
+			p := &fakePoster{}
+			f.w.Poster, f.w.Backoff, f.w.After = p, time.Millisecond, func(time.Duration) <-chan time.Time { return time.After(time.Millisecond) }
+			f.start(t, mt)
+			got := f.wait(t, mtName, "published", func(mt *v1alpha1.TakeCareMaintenance) bool { return mt.Status.Published != nil })
+			st := got.Status
+			if st.Phase != v1alpha1.RunCompleted || st.Plan == nil || st.Counts == nil {
+				t.Fatalf("status %+v plan %+v", st.RunStatus, st.Plan)
+			}
+			n := 0
+			if tc.kept {
+				n = 1
+			}
+			if len(st.Plan.PullRequests) != n || int(st.Counts.PullRequests) != n || n == 1 && st.Plan.PullRequests[0].URL != claimed {
+				t.Errorf("pull requests %+v, counted %d; want %d", st.Plan.PullRequests, st.Counts.PullRequests, n)
+			}
+			want := v1alpha1.NotSeen{Ref: repoDeploy, Reason: tc.spot}
+			if tc.spot != "" && !slices.Contains(st.BlindSpots, want) {
+				t.Errorf("blind spots %+v, want %+v", st.BlindSpots, want)
+			}
+			// Unchanged findings: only a pull request kept makes it news.
+			if posted := len(p.posted()) == 1; posted != tc.kept || !tc.kept && st.Published.Reason != reasonUnchanged+"week-1" {
+				t.Errorf("posted %v (%+v), want %v", posted, st.Published, tc.kept)
+			}
+		})
+	}
+}
+
+// A maintenance runs at the lower of its own level and its Mécano's, the
+// level it is published at (spec 12 §10): one made by hand at Practitioner
+// on an Apprentice Mécano asks for no plan, sends no canary, and records
+// no plan nor pull request.
+func TestRunnerRunsAtTheMecanosLevel(t *testing.T) {
+	m := unitMecano(v1alpha1.LevelApprentice, practitionerSlots)
+	mt := unitMaintenance(mtName, v1alpha1.RunQueued, func(mt *v1alpha1.TakeCareMaintenance) { mt.Spec.Level = v1alpha1.LevelPractitioner })
+	f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m, mt, readyProposeConnector(nil), enforcedPolicy(RoleOf(m), repoDeploy))
+	f.runs.calls = []engine.ToolCall{{Name: mecanoagent.ProposeTool, Text: `{"repository":"` + repoDeploy + `","url":"https://github.com/team/deploy/pull/7","branch":"` + mecanoagent.Branch(mtName) + `"}`}}
+	f.start(t, mt)
+	st := f.wait(t, mtName, "ended", isEnded).Status
+	if st.Phase != v1alpha1.RunCompleted || st.Plan != nil || st.Counts == nil || st.Counts.PullRequests != 0 {
+		t.Fatalf("status %+v plan %+v counts %+v: want an Apprentice's record", st.RunStatus, st.Plan, st.Counts)
+	}
+	_, _, msgs := f.runs.seen()
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "You work as an Apprentice: no plan") || strings.Contains(msgs[0], repoDeploy) ||
+		len(f.canary.urls) != 0 || len(f.runs.asked[0]) != 0 {
+		t.Errorf("message %q, canary %v, asked %v: want an Apprentice's run", msgs, f.canary.urls, f.runs.asked)
 	}
 }
 

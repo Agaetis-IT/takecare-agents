@@ -40,7 +40,8 @@ const validAnswer = `{"findings": [
  "pullRequests": [{"repository": "` + repo + `", "url": "` + prURLOK + `", "branch": "takecare/mecano/maintenance-0a1b2c3d4e"}]}`
 
 func facts() Facts {
-	return Facts{Inventory: demoInventory, Repositories: []v1alpha1.ProposeRepository{github(repo)}, Branch: branch, ClusterVersion: v1328, Known: []string{"1.33", "1.33.6"}}
+	return Facts{Inventory: demoInventory, Repositories: []v1alpha1.ProposeRepository{github(repo)}, Branch: branch, ClusterVersion: v1328, Known: []string{"1.33", "1.33.6"},
+		Returned: []string{prURLOK}}
 }
 
 const (
@@ -203,7 +204,10 @@ func TestFindingIDPlaced(t *testing.T) {
 
 // TestRecordPullRequests keeps a pull request only on a repository of the
 // maintenance and on its branch, never in a silent maintenance, and keeps
-// a valid one opened while the rule was unproven with a blind spot.
+// a valid one opened while the rule was unproven with a blind spot. Each
+// case's propose server returned the answer's URL unless it says
+// otherwise: one it did not return is dropped, whatever the answer says;
+// one kept while the results could not be read carries a blind spot.
 func TestRecordPullRequests(t *testing.T) {
 	pr := func(repository, url, branch string) string {
 		return fmt.Sprintf(`{"findings": [], "plan": {"steps": []}, "pullRequests": [{"repository": %q, "url": %q, "branch": %q}]}`, repository, url, branch)
@@ -284,6 +288,11 @@ func TestRecordPullRequests(t *testing.T) {
 		}, false, ForeignPR},
 		{"silent", pr(repo, prURLOK, branch), func(f *Facts) { f.Silent = true }, false, SilentPR},
 		{"unproven", pr(repo, prURLOK, branch), func(f *Facts) { f.Unproven = true }, true, UnprovenPR},
+		// The server refused: the model claims a pull request all the same.
+		{"not returned", pr(repo, "https://github.com/team/deploy/pull/42", branch), func(f *Facts) { f.Returned = nil }, false, UnreturnedPR},
+		{"another one returned", pr(repo, "https://github.com/team/deploy/pull/42", branch), func(f *Facts) { f.Returned = []string{prURLOK} }, false, UnreturnedPR},
+		{"results unread", pr(repo, prURLOK, branch), func(f *Facts) { f.Returned, f.ResultsUnread = nil, true }, true, UnconfirmedPR},
+		{"results unread, foreign", pr("evil/repo", prURLOK, branch), func(f *Facts) { f.Returned, f.ResultsUnread = nil, true }, false, ForeignPR},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, err := Parse(fenced(tc.answer))
@@ -291,6 +300,7 @@ func TestRecordPullRequests(t *testing.T) {
 				t.Fatal(err)
 			}
 			f := facts()
+			f.Returned = []string{a.PullRequests[0].URL}
 			if tc.facts != nil {
 				tc.facts(&f)
 			}

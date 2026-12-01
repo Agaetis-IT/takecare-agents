@@ -361,16 +361,11 @@ func (w *Runner) release(owner, key types.NamespacedName) {
 // run maintains once and writes the outcome; a stopped operator leaves
 // the maintenance Running, with its task, for the next leader.
 func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v1alpha1.TakeCareMecano) {
-	lvl := mt.Spec.Level
-	if lvl == "" {
-		lvl = m.Status.Level
-	}
-	if lvl == "" {
-		lvl = v1alpha1.LevelApprentice
-	}
-	if lvl == v1alpha1.LevelExpert {
-		lvl = v1alpha1.LevelPractitioner // not implemented in 0.6.0 (spec 12 §10)
-	}
+	// The lower of the maintenance's level and the Mécano's, the level it
+	// is published at: a maintenance made by hand at Practitioner on an
+	// Apprentice Mécano runs as an Apprentice, with no plan and no pull
+	// request (spec 12 §10). Expert runs as Practitioner.
+	lvl := publicationLevel(mt, m)
 	// Only this runner takes a Queued maintenance it holds; one ended
 	// meanwhile by another writer gets no span of an empty run.
 	var cur v1alpha1.TakeCareMaintenance
@@ -453,18 +448,10 @@ func (w *Runner) refusalChanged(ctx context.Context, mt *v1alpha1.TakeCareMainte
 	if len(now) == 0 {
 		return
 	}
-	var list v1alpha1.TakeCareMaintenanceList
-	if err := w.Client.List(ctx, &list, client.InNamespace(mt.Namespace)); err != nil {
+	last, err := w.lastCompleted(ctx, mt)
+	if err != nil {
 		log.FromContext(ctx).Error(err, "list maintenances to compare the propose refusals", "maintenance", mt.Name)
 		return
-	}
-	var last *v1alpha1.TakeCareMaintenance
-	for i := range list.Items {
-		o := &list.Items[i]
-		if o.Name != mt.Name && o.Spec.MecanoRef.Name == mt.Spec.MecanoRef.Name && o.Status.Phase == v1alpha1.RunCompleted &&
-			o.Status.CompletedAt != nil && (last == nil || o.Status.CompletedAt.After(last.Status.CompletedAt.Time)) {
-			last = o
-		}
 	}
 	var before map[refusal]bool
 	if last != nil {
@@ -483,6 +470,24 @@ func (w *Runner) refusalChanged(ctx context.Context, mt *v1alpha1.TakeCareMainte
 	changed = slices.Compact(changed)
 	w.Recorder.Eventf(m, nil, corev1.EventTypeWarning, ReasonProposeRefusalChanged, "Maintenance",
 		"the propose server's refusal changed: now %s; the Mécano's last maintenance names the repository in its blind spots", strings.Join(changed, ", "))
+}
+
+// lastCompleted is the Mécano's completed maintenance before mt, the one
+// a change is told against; nil when there is none.
+func (w *Runner) lastCompleted(ctx context.Context, mt *v1alpha1.TakeCareMaintenance) (*v1alpha1.TakeCareMaintenance, error) {
+	var list v1alpha1.TakeCareMaintenanceList
+	if err := w.Client.List(ctx, &list, client.InNamespace(mt.Namespace)); err != nil {
+		return nil, fmt.Errorf("list maintenances: %w", err)
+	}
+	var last *v1alpha1.TakeCareMaintenance
+	for i := range list.Items {
+		o := &list.Items[i]
+		if o.Name != mt.Name && o.Spec.MecanoRef.Name == mt.Spec.MecanoRef.Name && o.Status.Phase == v1alpha1.RunCompleted &&
+			o.Status.CompletedAt != nil && (last == nil || o.Status.CompletedAt.After(last.Status.CompletedAt.Time)) {
+			last = o
+		}
+	}
+	return last, nil
 }
 
 // refusal is one refusal of the propose server: a repository and the
@@ -525,8 +530,9 @@ const maxSends = 2
 
 // execute starts the maintenance's task, or follows the one recorded
 // before a restart, to the deadline from the maintenance's start; a task
-// the engine lost is started once more. A task that stopped for input, or
-// failed, is canceled: the engine may still hold the agent.
+// the engine lost is started once more. A send recorded before a restart
+// without its task is looked up first (resumeSend). A task that stopped
+// for input, or failed, is canceled: the engine may still hold the agent.
 func (w *Runner) execute(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, run engine.Run, timeout time.Duration) (runs.Outcome, error) {
 	ex := &runs.Executor{Engine: w.Runs, Role: Kind, Metrics: w.RunMetrics, Interval: w.Interval, Clock: w.Clock}
 	deadline := runs.EngineDeadline(mt.Status.StartedAt.Time, timeout)
@@ -536,8 +542,16 @@ func (w *Runner) execute(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 	}
 	var out runs.Outcome
 	var err error
+	taskID, found := "", false
 	if e := mt.Status.Engine; e != nil && e.TaskID != "" && e.Agent == run.Agent {
-		out, err = ex.Follow(ctx, run, e.TaskID, deadline)
+		taskID, found = e.TaskID, true
+	} else if mt.Status.SendContextID != "" {
+		if taskID, found, err = w.resumeSend(ctx, mt, run, record); err != nil {
+			return runs.Outcome{}, err
+		}
+	}
+	if found {
+		out, err = ex.Follow(ctx, run, taskID, deadline)
 	} else {
 		if err := w.awaitAgent(ctx, run, deadline); err != nil {
 			return runs.Outcome{}, err
@@ -546,6 +560,9 @@ func (w *Runner) execute(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
 		run.ContextID = string(uuid.NewUUID())
+		if rerr := w.recordSend(ctx, mt, run.ContextID); rerr != nil {
+			return out, rerr
+		}
 		out, err = ex.Execute(ctx, run, deadline, record)
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, out.TaskID), attribute.String(semconv.RunOutcome, out.Label()))
@@ -555,6 +572,33 @@ func (w *Runner) execute(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 		done()
 	}
 	return out, err
+}
+
+// resumeSend looks up the task of the send a stopped operator recorded
+// without its task (status.sendContextID), before any new send, so that a
+// restart never runs the agent twice: found, its task is recorded and
+// followed; none, the maintenance is sent anew; a lookup that fails, or
+// an engine that cannot look a task up, ends the run (errSendUnknown).
+func (w *Runner) resumeSend(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, run engine.Run, record runs.Recorder) (string, bool, error) {
+	finder, ok := w.Runs.(TaskFinder)
+	if !ok {
+		return "", false, fmt.Errorf("%w: the engine cannot look the resumed send's task up", errSendUnknown)
+	}
+	run.ContextID = mt.Status.SendContextID
+	taskID, err := finder.FindTask(ctx, run)
+	switch {
+	case ctx.Err() != nil:
+		return "", false, ctx.Err()
+	case err != nil:
+		return "", false, fmt.Errorf("%w: the lookup of the resumed send's task failed: %w", errSendUnknown, err)
+	case taskID == "":
+		return "", false, nil
+	}
+	log.FromContext(ctx).Info("the send before the restart opened a task: followed, not sent again", "maintenance", mt.Name, "task", taskID)
+	if err := record(ctx, taskID); err != nil {
+		return "", false, fmt.Errorf("record task %s: %w", taskID, err)
+	}
+	return taskID, true, nil
 }
 
 // send sends the maintenance, each send in a context of its own, and
@@ -569,6 +613,11 @@ func (w *Runner) send(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, ex 
 	finder, _ := w.Runs.(TaskFinder)
 	for sent := 1; ; sent++ {
 		run.ContextID = string(uuid.NewUUID())
+		// Recorded before the send: a restart before its answer looks its
+		// task up rather than send again.
+		if err := w.recordSend(ctx, mt, run.ContextID); err != nil {
+			return runs.Outcome{}, err
+		}
 		out, err := ex.Execute(ctx, run, deadline, record)
 		if err == nil || out.TaskID != "" || ctx.Err() != nil {
 			return out, err
@@ -686,10 +735,45 @@ func markRunning(now metav1.Time, traceID string) func(*v1alpha1.TakeCareMainten
 		if st.Phase != v1alpha1.RunQueued {
 			return false
 		}
-		if st.StartedAt == nil || st.Engine == nil || st.Engine.TaskID == "" {
+		if st.StartedAt == nil || !resumed(st) {
 			st.StartedAt = &now
 		}
 		st.Phase, st.Attempts, st.TraceID, st.Reason = v1alpha1.RunRunning, st.Attempts+1, traceID, ""
+		return true
+	}
+}
+
+// resumed says whether a maintenance carries a send from before a
+// restart: its task, or the context of a send whose task is not known.
+func resumed(st *v1alpha1.TakeCareMaintenanceStatus) bool {
+	return st.Engine != nil && st.Engine.TaskID != "" || st.SendContextID != ""
+}
+
+// errNotRunning: the maintenance ended meanwhile (the backstop): nothing
+// is sent for it.
+var errNotRunning = errors.New("the maintenance no longer runs")
+
+// recordSend writes the context of the send about to be made; no send
+// without it.
+func (w *Runner) recordSend(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, contextID string) error {
+	ok, err := w.patch(ctx, mt, recordSend(contextID))
+	switch {
+	case err != nil:
+		return fmt.Errorf("record the send's context: %w", err)
+	case !ok:
+		return fmt.Errorf("record the send's context: %w", errNotRunning)
+	}
+	return nil
+}
+
+// recordSend records the context of the send about to be made, only while
+// the maintenance runs.
+func recordSend(contextID string) func(*v1alpha1.TakeCareMaintenanceStatus) bool {
+	return func(st *v1alpha1.TakeCareMaintenanceStatus) bool {
+		if st.Phase != v1alpha1.RunRunning {
+			return false
+		}
+		st.SendContextID = contextID
 		return true
 	}
 }
@@ -714,21 +798,23 @@ func recordOutcome(out v1alpha1.TakeCareMaintenanceStatus, done metav1.Time, tra
 		}
 		next := out
 		next.StartedAt, next.Attempts, next.CompletedAt, next.TraceID, next.Engine = st.StartedAt, st.Attempts, &done, traceID, st.Engine
+		next.SendContextID = st.SendContextID
 		*st = next
 		return true
 	}
 }
 
 // requeueResumed: at a leader's start, a maintenance left Running is
-// Queued again, no half status kept but its task and start, so that the
-// run follows that task again.
+// Queued again, no half status kept but its task, its last send's context
+// and its start, so that the run follows that task again, or looks up the
+// task of that send before any new one.
 func requeueResumed(st *v1alpha1.TakeCareMaintenanceStatus) bool {
 	if st.Phase != v1alpha1.RunRunning {
 		return false
 	}
 	next := v1alpha1.TakeCareMaintenanceStatus{Phase: v1alpha1.RunQueued, Attempts: st.Attempts}
-	if e := st.Engine; e != nil && e.TaskID != "" {
-		next.StartedAt, next.Engine = st.StartedAt, e
+	if resumed(st) {
+		next.StartedAt, next.Engine, next.SendContextID = st.StartedAt, st.Engine, st.SendContextID
 	}
 	*st = next
 	return true

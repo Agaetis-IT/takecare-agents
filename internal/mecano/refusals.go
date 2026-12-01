@@ -92,15 +92,43 @@ func Proposals(calls []engine.ToolCall, unread string) ProposalCounts {
 			n.Refused++
 			continue
 		}
-		var r proposeserver.Result
-		if err := json.Unmarshal([]byte(c.Text), &r); err != nil || r.URL == "" {
-			continue
-		}
-		if r.Reused {
-			n.Reused++
-		} else {
-			n.Opened++
+		if r, ok := returned(c); ok {
+			if r.Reused {
+				n.Reused++
+			} else {
+				n.Opened++
+			}
 		}
 	}
 	return n
+}
+
+// ReturnedURLs are the pull requests' URLs the propose server returned
+// among a run's calls: each successful propose_change result that is the
+// server's JSON with a URL, read within the reader's bounds. Nothing when
+// the calls could not be read (unread set): the caller says so, never
+// "none returned".
+func ReturnedURLs(calls []engine.ToolCall, unread string) []string {
+	if unread != "" {
+		return nil
+	}
+	var out []string
+	for _, c := range calls[:min(len(calls), engine.MaxCalls)] {
+		if r, ok := returned(c); ok && !slices.Contains(out, r.URL) {
+			out = append(out, r.URL)
+		}
+	}
+	return out
+}
+
+// returned reads one call as the propose server's successful result.
+func returned(c engine.ToolCall) (proposeserver.Result, bool) {
+	var r proposeserver.Result
+	if c.Name != ProposeTool || c.IsError || len(c.Text) > engine.MaxCallBytes {
+		return r, false
+	}
+	if err := json.Unmarshal([]byte(c.Text), &r); err != nil || r.URL == "" {
+		return r, false
+	}
+	return r, true
 }
