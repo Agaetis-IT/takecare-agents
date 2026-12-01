@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -114,7 +115,9 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	bin, fake, state := t.TempDir(), t.TempDir(), t.TempDir()
+	// The state directory has a space, as macOS's Application Support:
+	// every path the tests read back goes through it.
+	bin, fake, state := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "Application Support")
 	script, err := filepath.Abs(filepath.Join("testdata", "fake.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -229,6 +232,10 @@ func TestUpFromNothing(t *testing.T) {
 	checkNoLeaks(t, r, calls)
 	if strings.Contains(r.out.String(), testModelKey) {
 		t.Error("the model key was printed")
+	}
+	// The path has a space: quoted in the command the user is told to run.
+	if want := "takecare status --kubeconfig '" + r.tr.Kubeconfig() + "'   shows it"; !strings.Contains(r.out.String(), want) {
+		t.Errorf("the ready message lacks %q:\n%s", want, r.out)
 	}
 	if fi, err := os.Stat(r.tr.Kubeconfig()); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("the training kubeconfig: %v, %v", fi, err)
@@ -704,7 +711,7 @@ func TestUpOnAPendingRelease(t *testing.T) {
 			r.calls()
 			err := r.up()
 			if err == nil || !strings.Contains(err.Error(), "the release takecare is "+status) ||
-				!strings.Contains(err.Error(), way+r.tr.Kubeconfig()+"\n") {
+				!strings.Contains(err.Error(), way+"'"+r.tr.Kubeconfig()+"'\n") {
 				t.Fatalf("up on a %s release: %v", status, err)
 			}
 			for _, c := range r.calls() {
@@ -715,5 +722,19 @@ func TestUpOnAPendingRelease(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A quoted path reads back as itself in a POSIX shell: spaces, quotes,
+// dollars and backslashes included.
+func TestShellQuote(t *testing.T) {
+	for _, p := range []string{
+		"/Users/x/Library/Application Support/takecare/training/takecare-training/kubeconfig",
+		"/tmp/it's here/kubeconfig", "/tmp/$HOME `id` \\n/'kube'", "",
+	} {
+		out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", "printf %s "+shellQuote(p)).Output() //nolint:gosec // G204: the test's own paths, quoted by the code under test
+		if err != nil || string(out) != p {
+			t.Errorf("sh read %q back as %q (%v)", p, out, err)
+		}
 	}
 }

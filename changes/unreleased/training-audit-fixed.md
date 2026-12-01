@@ -6,3 +6,4 @@ Fixed
 - The `takecare` screens drop the Unicode format characters (bidirectional overrides and isolates, zero-width characters) of the text the cluster holds, besides its control characters, so that a diagnosis cannot be shown reordered.
 - `takecare training`'s client may patch only the `TakeCareDemo` besides the server-side applies of `up`, which may reach only the demo's namespace, its Secrets and ConfigMap and the demo's four kinds.
 - The `takecare` usage and the how-to list the `training incident`, `follow` and `verdict` commands and the `training down` and `verdict` prompts.
+- The commands `takecare training up` prints (`takecare status --kubeconfig …`, and the `helm` command that clears a pending release) quote the training kubeconfig's path, which has a space on macOS (`Application Support`), so that they run as printed.

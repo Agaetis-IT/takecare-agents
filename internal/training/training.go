@@ -224,7 +224,7 @@ func (t *Trainer) Up(ctx context.Context, modelKey []byte) error {
 		"  takecare training incident         starts the incident of the demo's scenario\n"+
 		"  takecare training reset            brings the demo back to its healthy state\n"+
 		"  takecare training down             deletes it\n",
-		t.Name, t.Version, t.Kubeconfig(), t.Kubeconfig())
+		t.Name, t.Version, t.Kubeconfig(), shellQuote(t.Kubeconfig()))
 	return nil
 }
 
@@ -467,7 +467,7 @@ func (t *Trainer) releaseStatus(ctx context.Context, release string) string {
 // progress. A release never installed is uninstalled; one that was is
 // rolled back to its last revision.
 func (t *Trainer) wayOut(release, status string) (string, bool) {
-	kube := " -n " + Namespace + " --kubeconfig " + t.Kubeconfig()
+	kube := " -n " + Namespace + " --kubeconfig " + shellQuote(t.Kubeconfig())
 	switch status {
 	case "pending-install":
 		return "Once no takecare training up runs, clear it with:\n  helm uninstall " + release + kube +
@@ -477,6 +477,14 @@ func (t *Trainer) wayOut(release, status string) (string, bool) {
 			"\nthen run takecare training up again (or takecare training down, then up).", true
 	}
 	return "", false
+}
+
+// shellQuote quotes a path for a command the user is told to run: the
+// state directory has a space on macOS (Application Support). Single
+// quotes, each one inside closed, escaped and reopened, as POSIX shells
+// read them; PowerShell reads a single-quoted path without a quote the same.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // imageTag is the tag value that pins an image by digest: the chart
