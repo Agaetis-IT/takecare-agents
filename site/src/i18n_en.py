@@ -106,8 +106,8 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
   '      <p class="lead">TakeCare Agents runs an operations staff of AI agents in your cluster: nine roles, each with its own job. Every agent starts as an Apprentice, read-only, and earns its '
   "autonomy level by level. And all your agents go through the same rules, your vendors' included.</p>\n"
   '      <div class="acts"><a class="btn pri" href="${REPO}" target="_blank" rel="noopener">See the GitHub repository ↗</a><a class="btn" href="#deck">Open the deck</a></div>'),
- ('<span class="badge"><span>version</span><b class="m">v0.6.0-rc.1 · le Doc, le Ranger, l\'Intendant et le Kiné</b></span>',
-  '<span class="badge"><span>version</span><b class="m">v0.6.0-rc.1 · the Doc, the Ranger, the Intendant and the Kiné</b></span>'),
+ ('<span class="badge"><span>version</span><b class="m">v0.6.0-rc.1 · le Doc, le Ranger, l\'Intendant, le Kiné et le Mécano</b></span>',
+  '<span class="badge"><span>version</span><b class="m">v0.6.0-rc.1 · the Doc, the Ranger, the Intendant, the Kiné and the Mécano</b></span>'),
  ('<span class="badge"><span>moteur</span>', '<span class="badge"><span>engine</span>'),
  ('<span class="badge"><span>passerelle</span>', '<span class="badge"><span>gateway</span>'),
  ('<span class="badge"><span>licence</span>', '<span class="badge"><span>license</span>'),
@@ -290,8 +290,8 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  ('<span class="c"># on range tout</span>', '<span class="c"># tidy everything up</span>'),
  ('<p class="note">Les images et les charts de la dernière release sont sur <code>ghcr.io/agaetis-it</code> ; <code>DEMO_IMAGES=build</code> construit les images depuis le code et les importe dans le cluster. Un second <code>make demo-up</code> ne change rien et prend quelques secondes. Sans le dépôt, <code>takecare training up</code> installe la même démo depuis les images et les charts signés de sa version, après en avoir vérifié les signatures.</p>',
   '<p class="note">The images and charts of the latest release are on <code>ghcr.io/agaetis-it</code>; <code>DEMO_IMAGES=build</code> builds the images from the code and imports them into the cluster. A second <code>make demo-up</code> changes nothing and takes a few seconds. Without the repository, <code>takecare training up</code> installs the same demo from the signed images and charts of its version, once it has checked their signatures.</p>'),
- ('<p class="eyebrow" style="margin-bottom:.8rem">Prérequis</p><ul class="todo" style="--x:0"><li>Docker, avec au moins 5 Go de mémoire (la pile en prend environ 4 Gio au repos et au plus 4,6 Gio pendant un incident)</li><li>k3d, kubectl, make</li><li>Helm 4 : téléchargé par le Makefile</li><li>Une clé pour un modèle compatible OpenAI</li></ul>',
-  '<p class="eyebrow" style="margin-bottom:.8rem">Prerequisites</p><ul class="todo" style="--x:0"><li>Docker, with at least 5 GB of memory (the stack uses about 4 GiB idle and up to 4.6 GiB during an incident)</li><li>k3d, kubectl, make</li><li>Helm 4: downloaded by the Makefile</li><li>A key for an OpenAI-compatible model</li></ul>'),
+ ('<p class="eyebrow" style="margin-bottom:.8rem">Prérequis</p><ul class="todo" style="--x:0"><li>Docker, avec au moins 6 Go de mémoire (la pile en prend environ 4 Gio au repos et au plus 4,6 Gio pendant un incident)</li><li>k3d, kubectl, make</li><li>Helm 4 : téléchargé par le Makefile</li><li>Une clé pour un modèle compatible OpenAI</li></ul>',
+  '<p class="eyebrow" style="margin-bottom:.8rem">Prerequisites</p><ul class="todo" style="--x:0"><li>Docker, with at least 6 GB of memory (the stack uses about 4 GiB idle and up to 4.6 GiB during an incident)</li><li>k3d, kubectl, make</li><li>Helm 4: downloaded by the Makefile</li><li>A key for an OpenAI-compatible model</li></ul>'),
  ('<p class="eyebrow" style="margin-bottom:.8rem">En option : Slack</p><p style="color:var(--mute);font-size:.94rem">Avec <code>TAKECARE_SLACK_BOT_TOKEN</code> et '
   "<code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (et <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> pour le canal de relecture d'un Apprenti), les diagnostics partent sur Slack. Sans, ils restent dans le "
   "journal du serveur de publication, et <code>make demo-verdict</code> les lit dans l'enquête.</p>",
