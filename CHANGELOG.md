@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.6.0-rc.1] - 2026-12-02
+## [0.6.0] - 2026-12-02
 
-The first release candidate of 0.6.0, the Mécano and human actions release: the Mécano, which surveys versions, end of support, removed APIs and certificates on the clusters and in the customer's Git and, at `Practitioner`, proposes its plan as draft pull requests; a person's own actions from the `takecare` command (a verdict on an investigation, a review or a maintenance, a role's pause and resume); the training ground, the demo on a k3d cluster of the person's own from the released and signed images and charts; the staff's dashboards and metrics, nicknames for the roles, the Doc's confidence level, keyless signed releases, and the fixes of the end-of-version audit. The API stays `v1alpha1`; it gains the kinds `TakeCareMecano`, `TakeCareMaintenance` and `TakeCareVerdict`, the connector types `code` and `releases`, and new optional fields. The demo and the training ground now need 6 GiB of Docker memory (Changed).
+The Mécano and human actions release: the Mécano, which surveys versions, end of support, removed APIs and certificates on the clusters and in the customer's Git and, at `Practitioner`, proposes its plan as draft pull requests; a person's own actions from the `takecare` command (a verdict on an investigation, a review or a maintenance, a role's pause and resume); the training ground, the demo on a k3d cluster of the person's own from the released and signed images and charts; the staff's dashboards and metrics, nicknames for the roles, the Doc's confidence level, keyless signed releases, and the fixes of the end-of-version audit. The API stays `v1alpha1`; it gains the kinds `TakeCareMecano`, `TakeCareMaintenance` and `TakeCareVerdict`, the connector types `code` and `releases`, and new optional fields. The demo and the training ground now need 6 GiB of Docker memory (Changed).
 
 **Before upgrading from 0.5.x**, read these notes:
 
