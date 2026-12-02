@@ -58,7 +58,14 @@ Commands:
   resume    end a role's pause now: resume doc|intendant|kine|mecano <name>
   training  the demo on a k3d cluster of your own:
             training up|incident|follow|verdict|reset|down
+  config    config view: the TAKECARE_ settings and the files they come from, values masked
   version   print the version, the commit and the Go version
+
+Settings (TAKECARE_*, the model key among them) come from the environment,
+then the file --env-file or TAKECARE_ENV_FILE names, then the user's file,
+$XDG_CONFIG_HOME/takecare/env (on macOS ~/Library/Application Support/takecare/env);
+a .env in the current directory is not read. A file holding the model key
+must have mode 0600. "takecare config view" shows where each one comes from.
 
 Run "takecare <command> -h" for a command's flags.
 `
@@ -74,6 +81,9 @@ type app struct {
 	cliVersion     string
 	// getenv replaces the process's environment in tests.
 	getenv func(string) string
+	// settings are the settings files, read by the commands that read
+	// settings (settings.go).
+	settings *settings
 	// trainer, when set, changes a training run's trainer (tests).
 	trainer func(*training.Trainer)
 }
@@ -113,16 +123,22 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.resume(ctx, args[1:])
 	case "training":
 		return a.training(ctx, args[1:])
+	case "config":
+		return a.config(args[1:])
 	case "version":
 		return a.version(args[1:])
-	case "help", "-h", "--help":
-		_, _ = fmt.Fprint(a.stdout, usage)
-		return ExitOK
 	default:
+		if isHelp(args[0]) {
+			_, _ = fmt.Fprint(a.stdout, usage)
+			return ExitOK
+		}
 		_, _ = fmt.Fprintf(a.stderr, "takecare: unknown command %q\n\n%s", args[0], usage)
 		return ExitError
 	}
 }
+
+// isHelp tells whether arg asks for a command's usage.
+func isHelp(arg string) bool { return arg == "help" || arg == "-h" || arg == "--help" }
 
 // common are the flags every command takes. Only init's forms draw a full
 // screen or print color: --no-color turns their colors off, --accessible

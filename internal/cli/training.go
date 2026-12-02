@@ -33,8 +33,13 @@ nothing written). down names what it deletes and asks [y/N] on a terminal;
 without one, --yes. Ctrl-C at a prompt ends it, nothing written or deleted.
 
 It writes only into the k3d cluster it created, with that cluster's own
-kubeconfig: --kubeconfig and --context are refused. The model key comes from
-` + training.ModelKeyEnv + ` in the environment only.
+kubeconfig: --kubeconfig and --context are refused. The model key is
+` + training.ModelKeyEnv + `: from the environment, else from the file --env-file
+or TAKECARE_ENV_FILE names, else from the user's file
+$XDG_CONFIG_HOME/takecare/env, which must then have mode 0600 or narrower
+("takecare config view" shows which one); a .env in the current directory
+is not read. It is never exported to a
+binary the command runs.
 Prerequisites: Docker with at least 6 GiB of memory, k3d ` + training.MinK3D + `+, helm ` + training.MinHelm + `+ and cosign v3.
 `
 
@@ -53,7 +58,7 @@ var trainCommands = []string{trainUp, trainIncident, trainFollow, trainVerdict, 
 
 // training runs takecare training up|incident|follow|verdict|reset|down.
 func (a *app) training(ctx context.Context, args []string) int {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	if len(args) == 0 || isHelp(args[0]) {
 		w := a.stderr
 		if len(args) > 0 {
 			w = a.stdout
@@ -75,11 +80,12 @@ func (a *app) training(ctx context.Context, args []string) int {
 		}
 	}
 	var c common
-	var name, scenario, value, note string
+	var name, scenario, value, note, envFile string
 	var yes bool
 	fs := a.newFlags("training " + sub)
 	c.register(fs)
 	fs.StringVar(&name, "name", training.DefaultName, "the training cluster's name")
+	registerEnvFile(fs, &envFile)
 	switch sub {
 	case trainDown:
 		fs.BoolVar(&yes, "yes", false, "delete without asking (required without a terminal)")
@@ -95,7 +101,7 @@ func (a *app) training(ctx context.Context, args []string) int {
 	if c.output != outputText {
 		return a.fail("training %s: prints text only", sub)
 	}
-	if err := training.CheckName(name); err != nil {
+	if err := a.trainingSettings(name, envFile); err != nil {
 		return a.fail("training %s: %v", sub, err)
 	}
 	base, err := training.StateBase(a.env)
@@ -112,7 +118,7 @@ func (a *app) training(ctx context.Context, args []string) int {
 	}
 	switch sub {
 	case trainUp:
-		err = t.Up(ctx, []byte(a.env(training.ModelKeyEnv)))
+		err = t.Up(ctx, []byte(a.setting(training.ModelKeyEnv)))
 	case trainIncident:
 		err = t.Incident(ctx, scenario)
 	case trainFollow:
@@ -133,6 +139,15 @@ func (a *app) training(ctx context.Context, args []string) int {
 		return a.fail("training %s: %v", sub, err)
 	}
 	return ExitOK
+}
+
+// trainingSettings checks the cluster's name and reads the settings
+// files.
+func (a *app) trainingSettings(name, envFile string) error {
+	if err := training.CheckName(name); err != nil {
+		return err
+	}
+	return a.readSettings(envFile)
 }
 
 // trainingFollow follows the incident until its investigation ends;
