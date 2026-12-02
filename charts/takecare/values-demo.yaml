@@ -358,7 +358,7 @@ opentelemetry-collector:
 # reaches the demo's Prometheus across namespaces; no NetworkPolicy selects
 # Prometheus' pods, so none is added. A working set of about 200 MiB more
 # for the demo, 355 MiB at its peak, bounded at 608 MiB with its sidecar,
-# in the 5 GiB budget (ADR 0017). Its image and the sidecar's are pinned by
+# in the 6 GiB budget (ADR 0017, raised from 5 GiB). Its image and the sidecar's are pinned by
 # tag; hack/preload-images.sh pulls them by the digests of
 # hack/versions.env.
 grafana:

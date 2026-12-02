@@ -373,7 +373,7 @@ func TestUpRefusals(t *testing.T) {
 // at once.
 func TestPrerequisites(t *testing.T) {
 	r := newRig(t)
-	writeFile(t, filepath.Join(r.fake, "docker-mem"), "4294967296")
+	writeFile(t, filepath.Join(r.fake, "docker-mem"), "5368709120")
 	writeFile(t, filepath.Join(r.fake, "k3d-version"), "v5.8.3")
 	writeFile(t, filepath.Join(r.fake, "helm-version"), "v3.19.0+g1234")
 	writeFile(t, filepath.Join(r.fake, "cosign-version"), "v2.6.1")
@@ -381,7 +381,7 @@ func TestPrerequisites(t *testing.T) {
 	if !errors.Is(err, ErrPrerequisites) {
 		t.Fatalf("got %v", err)
 	}
-	for _, want := range []string{"docker: 4096 MiB", "k3d: v5.8.3 is older than v5.9.0", "helm: v3.19.0 is older than v4.3.1",
+	for _, want := range []string{"docker: 5120 MiB", "k3d: v5.8.3 is older than v5.9.0", "helm: v3.19.0 is older than v4.3.1",
 		"cosign: v2.6.1, the signatures need cosign v3", installPages["docker"], installPages["k3d"], installPages["helm"], installPages["cosign"]} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q lacks %q", err, want)

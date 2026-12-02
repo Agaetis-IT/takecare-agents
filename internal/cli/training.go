@@ -35,7 +35,7 @@ without one, --yes. Ctrl-C at a prompt ends it, nothing written or deleted.
 It writes only into the k3d cluster it created, with that cluster's own
 kubeconfig: --kubeconfig and --context are refused. The model key comes from
 ` + training.ModelKeyEnv + ` in the environment only.
-Prerequisites: Docker with at least 5 GiB of memory, k3d ` + training.MinK3D + `+, helm ` + training.MinHelm + `+ and cosign v3.
+Prerequisites: Docker with at least 6 GiB of memory, k3d ` + training.MinK3D + `+, helm ` + training.MinHelm + `+ and cosign v3.
 `
 
 // The training commands.
