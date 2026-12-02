@@ -17,7 +17,7 @@ takecare-x.y.z-linux-amd64/takecare version
 
 On macOS, `shasum -a 256 -c --ignore-missing` does the same check. `gh release verify-asset vx.y.z <archive>` also checks that the archive is the one the release attests.
 
-With Go (the version `go.mod` names, or later; `GOTOOLCHAIN=auto` fetches it), `<version>` being the tag, for example `v0.5.0`:
+With Go (the version `go.mod` names, or later; `GOTOOLCHAIN=auto` fetches it), `<version>` being the tag, for example `v0.6.0`:
 
 ```bash
 go install github.com/agaetis-it/takecare-agents/cmd/takecare@<version>

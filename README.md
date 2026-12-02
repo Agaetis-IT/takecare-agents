@@ -12,14 +12,15 @@
 
 TakeCare Agents is a collection of specialised roles (AI agents and guardrails) that take care of your production alongside your teams: Kubernetes and the managed cloud services around it. They govern every AI agent, prepare for the peaks and heal incidents down to their cause. It installs at the customer's site as a **Kubernetes operator**, on an open source stack (agentgateway for every model, tool and agent call, kagent to run the agents, MCP servers as connectors), with the model of their choice. A built-in **demo mode** runs the same product on a local cluster, with a scenery and replayable incidents.
 
-> **Status: 0.5.0.** Four roles ship, each up to `Practitioner`, the highest level the product offers today:
+> **Status: 0.6.0.** Five roles ship, each up to `Practitioner`, the highest level the product offers today:
 >
 > - the **Doc** (incident diagnosis): an alert in, a sourced diagnosis published, with its trace and its cost;
 > - the **Ranger** (AI agent governance): the same rules on every agent at the gateway: a journal, masking, filtering, caps and allowed models;
 > - the **Intendant** (infra inventory and mapping): it surveys the ground and proposes what the Map lacks;
-> - the **Kiné** (problem management): after each incident, it finds the recurrences and the corrective actions still undone, and at `Practitioner` drafts the post-mortem.
+> - the **Kiné** (problem management): after each incident, it finds the recurrences and the corrective actions still undone, and at `Practitioner` drafts the post-mortem;
+> - the **Mécano** (lifecycle management): it surveys versions, end of support, removed APIs and certificates on the clusters and in your Git, and at `Practitioner` proposes its plan as draft pull requests, which your teams review and merge.
 >
-> The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster, and from 0.6.0 `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)). The **Mécano** (lifecycle management) is being built for 0.6.0 ([spec 12](docs/specs/12-mecano.md)): its maintenances run on a schedule or on demand, and post to Slack only when their findings change or a pull request was opened; the other roles are not built yet. The seven images (the operator; the report, Map, front, history and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
+> The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster; from 0.6.0, `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)), and `training`, the demo on a k3d cluster of your own from the released and signed images and charts. The other roles are not built yet. The nine images (the operator; the report, Map, front, history, code, releases and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
 
 ## Installation
 
@@ -50,20 +51,20 @@ A cluster that an administration cluster supervises installs [`takecare-cluster`
 
 ### The `takecare` command
 
-Each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command for Linux, macOS (`darwin`) and Windows, on `amd64` and `arm64`: six archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt`. Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.5.0 on Linux amd64:
+Each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command for Linux, macOS (`darwin`) and Windows, on `amd64` and `arm64`: six archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt`. Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.6.0 on Linux amd64:
 
 ```bash
-gh release download v0.5.0 --repo Agaetis-IT/takecare-agents -p 'takecare-0.5.0-linux-amd64.tar.gz' -p 'takecare-0.5.0-checksums.txt'
-sha256sum -c --ignore-missing takecare-0.5.0-checksums.txt   # on macOS: shasum -a 256 -c --ignore-missing takecare-0.5.0-checksums.txt
-tar -xzf takecare-0.5.0-linux-amd64.tar.gz
-install -m 0755 takecare-0.5.0-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
+gh release download v0.6.0 --repo Agaetis-IT/takecare-agents -p 'takecare-0.6.0-linux-amd64.tar.gz' -p 'takecare-0.6.0-checksums.txt'
+sha256sum -c --ignore-missing takecare-0.6.0-checksums.txt   # on macOS: shasum -a 256 -c --ignore-missing takecare-0.6.0-checksums.txt
+tar -xzf takecare-0.6.0-linux-amd64.tar.gz
+install -m 0755 takecare-0.6.0-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
 takecare version
 ```
 
 Or with Go (the module path is lower case):
 
 ```bash
-go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.5.0
+go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.6.0
 ```
 
 From 0.6.0, the checksums file is signed too, keyless with cosign, and its signature is attached as `takecare-<version>-checksums.txt.sigstore.json`. Download it with the checksums file, check the signature with cosign v3 (or v2.6+ with `--new-bundle-format`), then the archive against the checksums file:
@@ -109,7 +110,7 @@ Nine roles, each with its own job, in three pillars of three. Each role has a ni
 
 Agents: Intendant, Coach, Nutri, Guide, Doc, Kiné, Mécano. Guardrails, which are not agents and apply to every agent, vendors' agents included: Ranger and Psy.
 
-Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; and the **Kiné**, which reviews each incident against the history. Each goes up to `Practitioner`.
+Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; and the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests. Each goes up to `Practitioner`.
 
 ## The principle: the level is declared
 
@@ -164,7 +165,7 @@ Alertmanager ──webhook──▶ takecare-operator ──A2A task──▶ ka
 every investigation = one OpenTelemetry trace (GenAI semantic conventions) ──▶ OTLP
 ```
 
-The diagram follows the Doc; the Intendant and the Kiné run the same way, on kagent behind the gateway. A2A calls, tool calls and model calls all go through agentgateway.
+The diagram follows the Doc; the Intendant, the Kiné and the Mécano run the same way, on kagent behind the gateway. A2A calls, tool calls and model calls all go through agentgateway.
 
 - **`takecare-operator`** (Go, kubebuilder) translates TakeCare resources into building-block configuration and RBAC, triggers investigations and publishes their results. It installs nothing and does not reason itself.
 - **kagent** runs the agents ([ADR 0007](docs/adr/0007-agent-engine-kagent.md), confirmed by [spike 001](docs/spikes/001-kagent-doc-engine.md)). Agents talk to each other over **A2A** ([ADR 0009](docs/adr/0009-agents-talk-over-a2a.md)).
@@ -217,8 +218,8 @@ The demo caps each role's route to its model at 2,000,000 tokens an hour (`range
 | [`docs/specs/09-ranger.md`](docs/specs/09-ranger.md) | The Ranger: the same rules for every agent through the gateway (masking, filtering, budgets, allowed models), its Markers by level |
 | [`docs/specs/10-intendant.md`](docs/specs/10-intendant.md) | The Intendant: the survey, discovery through the connectors, proposals for the Map, the inventory of agents and connectors |
 | [`docs/specs/11-kine.md`](docs/specs/11-kine.md) | The Kiné (shipped in 0.5.0): reviews after each incident, recurrences and corrective actions tracked across reviews, the `history` connector |
-| [`docs/specs/12-mecano.md`](docs/specs/12-mecano.md) | The Mécano (being built for 0.6.0): the inventory of what runs live and what Git declares, drift, end of support, and at `Practitioner` the upgrade plan as a draft pull request, the product's first write |
-| [`docs/specs/13-tui.md`](docs/specs/13-tui.md) | The TUI: the `takecare` command (init, status, review, discover, validate), read-only on the cluster, files and a local commit in the user's Git |
+| [`docs/specs/12-mecano.md`](docs/specs/12-mecano.md) | The Mécano (shipped in 0.6.0): the inventory of what runs live and what Git declares, drift, end of support, and at `Practitioner` the upgrade plan as a draft pull request, the product's first write |
+| [`docs/specs/13-tui.md`](docs/specs/13-tui.md) | The TUI: the `takecare` command (init, status, review, discover, validate, verdict, pause, resume, training): it reads the cluster, works on files and a local commit in the user's Git, and writes only a person's own actions (ADR 0023) |
 | [`docs/specs/14-scenarios.md`](docs/specs/14-scenarios.md) | Scenarios (draft): one format for the demo, the benches and the training ground |
 | [`docs/specs/15-psy-homologation.md`](docs/specs/15-psy-homologation.md) | The Psy for 1.0: scoring grids, a calibrated judge, test grounds, homologation and the release gate |
 | [`docs/how-to/takecare-command.md`](docs/how-to/takecare-command.md) | The `takecare` command: install, the rights it reads and acts with, `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume` and `version` |
