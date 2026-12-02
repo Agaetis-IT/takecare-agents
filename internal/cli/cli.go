@@ -21,6 +21,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
+
 	"github.com/agaetis-it/takecare-agents/internal/training"
 )
 
@@ -82,12 +85,22 @@ type app struct {
 // the exit code. It reads answers from the process's standard input, when
 // that is a terminal.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	quietLogs()
 	info, err := os.Stdin.Stat()
 	terminal := err == nil && info.Mode()&os.ModeCharDevice != 0
 	a := &app{stdin: os.Stdin, stdout: stdout, stderr: stderr, terminal: terminal, now: time.Now,
 		cliVersion: buildInfo(debug.ReadBuildInfo).Version}
 	return a.run(ctx, args)
 }
+
+// quietLogs gives controller-runtime a logger before any command builds
+// a client. Without one, the first client built more than 30 seconds
+// after the process started (training up, after creating its cluster)
+// makes controller-runtime print "log.SetLogger(...) was never called"
+// and a goroutine stack on stderr, which reads like a crash. The command
+// speaks to the person through its own output: controller-runtime's logs
+// are discarded.
+func quietLogs() { ctrllog.SetLogger(logr.Discard()) }
 
 func (a *app) run(ctx context.Context, args []string) int {
 	if len(args) == 0 {
