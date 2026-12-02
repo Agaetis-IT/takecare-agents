@@ -2,7 +2,7 @@
 
 `takecare` is the command-line tool for the people who set up and keep a TakeCare install ([spec 13](../specs/13-tui.md)). It reads the cluster and works on files in your Git working copy. **Into a cluster it writes only your own actions** ([ADR 0023](../adr/0023-human-actions.md), spec 13 §14): a verdict on a run, and a role's pause, with your own identity. It has no other create, update, patch or delete call, no watch, no exec and no port-forward, and it never changes your kubeconfig. The one exception is `takecare training`, which writes into the k3d cluster it creates itself, and nowhere else (spec 13 §13).
 
-This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training` and `version`.
+This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training`, `config view` and `version`.
 
 ## Install
 
@@ -24,6 +24,35 @@ go install github.com/agaetis-it/takecare-agents/cmd/takecare@<version>
 ```
 
 From a checkout of this repository: `go install ./cmd/takecare`.
+
+## Settings and the model key
+
+The command's settings are the variables named `TAKECARE_*`: the model key of `takecare training` (`TAKECARE_MODEL_API_KEY`) and `TAKECARE_ACCESSIBLE`. It finds them the way `kubectl` finds its kubeconfig ([spec 13 §3.7](../specs/13-tui.md)). Highest precedence first:
+
+1. the environment, which always wins;
+2. the file `--env-file <path>` names, else the one `TAKECARE_ENV_FILE` names (as `--kubeconfig` and `KUBECONFIG`); a named file that does not exist is an error;
+3. your user file, as `~/.kube/config` is kubectl's:
+
+   | System | Path |
+   |---|---|
+   | Linux | `$XDG_CONFIG_HOME/takecare/env`, else `~/.config/takecare/env` |
+   | macOS | `$XDG_CONFIG_HOME/takecare/env` when set, else `~/Library/Application Support/takecare/env` |
+   | Windows | `%AppData%\takecare\env` (`$XDG_CONFIG_HOME\takecare\env` when set) |
+
+A `.env` in the current directory is **not** read: put your settings in your user file, or name a file with `--env-file`. An empty value counts as unset. `init`, `training` and `config view` read settings and take `--env-file`; the other commands read no settings file.
+
+A file is plain `KEY=value` lines: `#` comments, blank lines and an `export` prefix are fine, and a value may be quoted with `"` or `'` (taken as written, no escape). Only the `TAKECARE_` lines are read; every other line is ignored. Nothing is expanded or run: `$HOME` stays `$HOME`.
+
+**A file holding the model key must have mode `0600` or narrower.** A wider one stops the command with exit code 2, naming the file and the fix; a file without the key that is too open only gets a warning. For example:
+
+```bash
+mkdir -p ~/.config/takecare              # on macOS: ~/Library/Application Support/takecare
+touch ~/.config/takecare/env && chmod 600 ~/.config/takecare/env   # the mode first, then the key
+${EDITOR:-vi} ~/.config/takecare/env     # one line: TAKECARE_MODEL_API_KEY=<your key>
+takecare config view
+```
+
+`takecare config view` lists the files it looked for and, for each setting, where its value comes from and what it overrides, every value masked (`--output json` for a script). The command reads these files and never writes them; it never prints, logs or writes a value, and never passes a value from a file to the binaries it runs.
 
 ## Reading the cluster
 
@@ -226,7 +255,7 @@ The role is `<kind> <name>` or `<kind>/<name>`, the kind being `doc`, `intendant
 The demo of [spec 03](../specs/03-demo.md) on a k3d cluster of your own, to learn TakeCare on your laptop before it meets a real cluster: installed from the released images and charts of the command's own version, without a checkout of this repository.
 
 ```bash
-export TAKECARE_MODEL_API_KEY=…   # the model key, from the environment only
+export TAKECARE_MODEL_API_KEY=…   # the model key, or in your user settings file (see "Settings and the model key")
 takecare training up
 takecare training incident --scenario bad-config-rollout   # or the scenario in place, without --scenario
 takecare training follow
@@ -244,7 +273,16 @@ takecare training down
 - **`down`** deletes the cluster and its state directory after naming them and counting the cluster's nodes, and asks before it does (`[y/N]`); `--yes` without a terminal.
 - **`Ctrl-C`** during `up` is forwarded to `helm`, which records its release as failed and ends (it is killed only after 30 seconds); the next `up` installs again. A release `helm` left pending (killed before it ended, or an `up` still running elsewhere) stops the next `up` before it installs: it names the command that clears it, `helm uninstall` for a release never installed, `helm rollback` otherwise, with the training cluster's own kubeconfig, and runs neither itself. During a wait (`up`, `incident`, `verdict`), it says it was interrupted.
 
-It writes only into the cluster it created, with that cluster's own kubeconfig: it never reads yours, never merges into it and never changes its current context, and it refuses `--kubeconfig` and `--context`. It keeps every file it writes in its state directory, `helm`'s and `cosign`'s caches included (`HELM_CACHE_HOME`, `HELM_CONFIG_HOME`, `HELM_DATA_HOME` and `TUF_ROOT` point under it for the binaries it runs, whatever yours say). It records the cluster it created in that directory (`$XDG_STATE_HOME/takecare/training/<name>/`, `~/.local/state/…` on Linux without it, `~/Library/Application Support/takecare/training/<name>/` on macOS, `%AppData%\takecare\training\<name>\` on Windows), with the cluster's kubeconfig (`kubeconfig`, which `takecare status --kubeconfig` reads), and marks the cluster's nodes with a label of its own: every `training` command but a first `up` refuses a cluster of that name that it did not create. In that cluster, `up` applies only the demo's namespace, its Secrets and ConfigMap and the demo's objects, `incident` writes only the demo's scenario and incident annotation, `follow` writes nothing, and `verdict` writes only your verdict. The model key goes from the environment to the cluster's Secret in the request's body: never to a file, a log, a process argument or the screen. A dev build (no release version) has no signed images to install: `up` says so and stops; from a checkout, use `make demo-up`.
+It writes only into the cluster it created, with that cluster's own kubeconfig: it never reads yours, never merges into it and never changes its current context, and it refuses `--kubeconfig` and `--context`. It keeps every file it writes in its state directory, `helm`'s and `cosign`'s caches included (`HELM_CACHE_HOME`, `HELM_CONFIG_HOME`, `HELM_DATA_HOME` and `TUF_ROOT` point under it for the binaries it runs, whatever yours say). It records the cluster it created in that directory (`$XDG_STATE_HOME/takecare/training/<name>/`, `~/.local/state/…` on Linux without it, `~/Library/Application Support/takecare/training/<name>/` on macOS, `%AppData%\takecare\training\<name>\` on Windows), with the cluster's kubeconfig (`kubeconfig`, which `takecare status --kubeconfig` reads), and marks the cluster's nodes with a label of its own: every `training` command but a first `up` refuses a cluster of that name that it did not create. In that cluster, `up` applies only the demo's namespace, its Secrets and ConfigMap and the demo's objects, `incident` writes only the demo's scenario and incident annotation, `follow` writes nothing, and `verdict` writes only your verdict. The model key goes from the environment or your settings file to the cluster's Secret in the request's body: never to another file, a log, a process argument or the screen. A dev build (no release version) has no signed images to install: `up` says so and stops; from a checkout, use `make demo-up`.
+
+## `takecare config view`
+
+Shows the settings files the command looked for and each `TAKECARE_` setting set, with the source it comes from and the ones it overrides; every value is masked. See [Settings and the model key](#settings-and-the-model-key).
+
+```bash
+takecare config view
+takecare config view --env-file ./ci.env --output json   # a stable shape, versioned by schemaVersion
+```
 
 ## `takecare version`
 
