@@ -70,7 +70,7 @@ func TestDemoGrafana(t *testing.T) {
 		name, _ := cm["name"].(string)
 		want, known := grafanaMemory[name]
 		if !known {
-			t.Errorf("container %s has no memory sizing in the demo's 5 GB budget", name)
+			t.Errorf("container %s has no memory sizing in the demo's 6 GiB budget", name)
 		}
 		request, _, _ := unstructured.NestedString(cm, "resources", "requests", "memory")
 		limit, _, _ := unstructured.NestedString(cm, "resources", "limits", "memory")

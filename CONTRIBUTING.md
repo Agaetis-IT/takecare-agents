@@ -17,7 +17,7 @@ By taking part, you agree to follow the [code of conduct](CODE_OF_CONDUCT.md). T
   make chart-template  # render both chart profiles and validate them
   ```
 
-- **The demo** runs on a local k3d cluster with at least 5 GiB of memory for Docker, and never changes your kube context: `make demo-up DEMO_IMAGES=build`, then `make demo-incident` and `make demo-verdict`. It needs a model API key (`TAKECARE_MODEL_API_KEY`, in your environment or a git-ignored `.env`). `make demo-down` removes it.
+- **The demo** runs on a local k3d cluster with at least 6 GiB of memory for Docker, and never changes your kube context: `make demo-up DEMO_IMAGES=build`, then `make demo-incident` and `make demo-verdict`. It needs a model API key (`TAKECARE_MODEL_API_KEY`, in your environment or a git-ignored `.env`). `make demo-down` removes it.
 - **The end-to-end test** needs no key: `make e2e` runs the demo on k3d with a fake model and a fake Slack, and checks the Doc's complete path. On a pull request, a maintainer runs it by adding the `e2e` label.
 
 ## Tests and lint

@@ -46,9 +46,9 @@ const (
 	CosignMajor = 3
 )
 
-// MinDockerMemory is the Docker memory the training needs: the demo needs about 3.5 GiB idle and 4.1 GiB in an
-// incident (AGENTS.md, Docker memory).
-const MinDockerMemory = 5 << 30
+// MinDockerMemory is the Docker memory the training needs: the demo needs about 4 GiB idle and 4.62 GiB at its
+// peak in incidents and runs (AGENTS.md, Docker memory).
+const MinDockerMemory = 6 << 30
 
 // Namespace is the demo's release namespace.
 const Namespace = "takecare-system"
@@ -136,7 +136,7 @@ func (t *Trainer) Prerequisites(ctx context.Context) error {
 	} else if mem, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err != nil {
 		add(docker, "its memory cannot be read")
 	} else if mem < MinDockerMemory {
-		add(docker, fmt.Sprintf("%d MiB of memory, the training ground needs at least 5 GiB", mem>>20))
+		add(docker, fmt.Sprintf("%d MiB of memory, the training ground needs at least 6 GiB", mem>>20))
 	}
 	tools := []struct{ name, min string }{{k3d, MinK3D}, {helm, MinHelm}}
 	for _, tool := range tools {

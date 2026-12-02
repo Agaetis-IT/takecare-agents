@@ -78,7 +78,7 @@ Without a Slack token, the demo `TakeCareDoc` has no `report` connector: it is t
 
 | Target | Behaviour |
 |---|---|
-| `make demo-up` | Checks prerequisites (Docker with ≥ 5 GiB of memory, spec 04; k3d, kubectl, helm) and says what is missing. Creates the k3d cluster `takecare-demo` (pinned k3s image), installs `takecare-crds` and `takecare` with `values-demo.yaml` (which renders the `TakeCarePlatform` and the connectors), creates the Secrets from environment variables, applies the `TakeCareDoc` (level `Practitioner`) and the `TakeCareDemo`, waits until all are `Ready`. Re-runnable: does not reinstall what is in place. |
+| `make demo-up` | Checks prerequisites (Docker with ≥ 6 GiB of memory, spec 04; k3d, kubectl, helm) and says what is missing. Creates the k3d cluster `takecare-demo` (pinned k3s image), installs `takecare-crds` and `takecare` with `values-demo.yaml` (which renders the `TakeCarePlatform` and the connectors), creates the Secrets from environment variables, applies the `TakeCareDoc` (level `Practitioner`) and the `TakeCareDemo`, waits until all are `Ready`. Re-runnable: does not reinstall what is in place. |
 | `make demo-scenario SCENARIO=<id>` | Sets `spec.scenario`, then resets the scenery. |
 | `make demo-incident` | Annotates the `TakeCareDemo`; prints the expected alert window. |
 | `make demo-verdict` | Waits for the next completed `TakeCareInvestigation` and prints the diagnosis, its usage and the verdict lines of the scenario file (spec 14). Works without Slack. |

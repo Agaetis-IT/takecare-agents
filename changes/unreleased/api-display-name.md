@@ -1,3 +1,0 @@
-Added
-
-- Every role (`TakeCareDoc`, `TakeCareIntendant`, `TakeCareKine`, `TakeCareMecano`) and the `TakeCareRanger` accept an optional nickname, `spec.displayName`: at most 32 printable characters on one line (no control or format character, so an emoji built with a zero-width joiner is refused, and no invisible letter such as U+3164); a nickname of spaces only counts as none. It is shown as "nickname · role" in the header of the role's Slack posts and reports, in place of the resource's name, in the Ranger's alert events, in `takecare status` and in the `Nickname` column of `kubectl get -o wide`; the resource's name, labels, trace attributes and identity do not change. Pick a nickname, never a real colleague's first name.

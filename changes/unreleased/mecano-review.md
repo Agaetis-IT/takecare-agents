@@ -1,3 +1,0 @@
-Added
-
-- `takecare review --maintenance <name>` (ADR 0023, spec 12 §19): shows a Mécano's maintenance in the terminal, the findings `Now` first with their evidence, the plan's steps with their action class and the findings they answer, whether the plan was tested on a copy or not, the pull requests opened and the blind spots, and records the person's verdict on the plan and on each step as one `TakeCareVerdict`, with `--verdict` and `--item <step id>=<value>` or asked step by step on a terminal. It writes through the same write client as `takecare verdict`, with the person's own identity, and only when a verdict is given; a step the plan does not hold, or a maintenance that has not ended, is refused before anything is written.
