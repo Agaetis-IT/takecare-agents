@@ -6,9 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-02
+## [0.6.0-rc.2] - 2026-12-02
 
-The Mécano and human actions release: the Mécano, which surveys versions, end of support, removed APIs and certificates on the clusters and in the customer's Git and, at `Practitioner`, proposes its plan as draft pull requests; a person's own actions from the `takecare` command (a verdict on an investigation, a review or a maintenance, a role's pause and resume); the training ground, the demo on a k3d cluster of the person's own from the released and signed images and charts; the staff's dashboards and metrics, nicknames for the roles, the Doc's confidence level, keyless signed releases, and the fixes of the end-of-version audit. The API stays `v1alpha1`; it gains the kinds `TakeCareMecano`, `TakeCareMaintenance` and `TakeCareVerdict`, the connector types `code` and `releases`, and new optional fields. The demo and the training ground now need 6 GiB of Docker memory (Changed).
+The second release candidate of 0.6.0: on top of the first, the `takecare` command reads its `TAKECARE_` settings from a file as well as from the environment, the way `kubectl` reads its kubeconfig, and no longer prints a controller-runtime warning and a goroutine stack that looked like a crash.
+
+### Added
+
+- The `takecare` command reads its `TAKECARE_` settings, the model key of `takecare training` among them, the way `kubectl` reads its kubeconfig, decided by the product owner: the environment first, then the file `--env-file` or `TAKECARE_ENV_FILE` names, then your user file, `$XDG_CONFIG_HOME/takecare/env` (`~/Library/Application Support/takecare/env` on macOS). A `.env` in the current directory is not read. Only `TAKECARE_` lines are read, with nothing expanded or run; a file holding the model key must have mode `0600` or narrower, or the command stops with exit code 2. `takecare config view` shows where each setting comes from, values masked. The command never writes these files.
+
+### Fixed
+
+- The `takecare` command no longer prints `[controller-runtime] log.SetLogger(...) was never called` and a goroutine stack on stderr, which looked like a crash: `takecare training up` printed it right after creating its cluster, and any command opening a cluster more than 30 seconds after it started could. The command now gives controller-runtime a logger that discards its logs before it builds any client.
+
+## [0.6.0-rc.1] - 2026-12-02
+
+The first release candidate of 0.6.0, the Mécano and human actions release: the Mécano, which surveys versions, end of support, removed APIs and certificates on the clusters and in the customer's Git and, at `Practitioner`, proposes its plan as draft pull requests; a person's own actions from the `takecare` command (a verdict on an investigation, a review or a maintenance, a role's pause and resume); the training ground, the demo on a k3d cluster of the person's own from the released and signed images and charts; the staff's dashboards and metrics, nicknames for the roles, the Doc's confidence level, keyless signed releases, and the fixes of the end-of-version audit. The API stays `v1alpha1`; it gains the kinds `TakeCareMecano`, `TakeCareMaintenance` and `TakeCareVerdict`, the connector types `code` and `releases`, and new optional fields. The demo and the training ground now need 6 GiB of Docker memory (Changed).
 
 **Before upgrading from 0.5.x**, read these notes:
 

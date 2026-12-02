@@ -1,3 +1,0 @@
-Added
-
-- The `takecare` command reads its `TAKECARE_` settings, the model key of `takecare training` among them, the way `kubectl` reads its kubeconfig, decided by the product owner: the environment first, then the file `--env-file` or `TAKECARE_ENV_FILE` names, then your user file, `$XDG_CONFIG_HOME/takecare/env` (`~/Library/Application Support/takecare/env` on macOS). A `.env` in the current directory is not read. Only `TAKECARE_` lines are read, with nothing expanded or run; a file holding the model key must have mode `0600` or narrower, or the command stops with exit code 2. `takecare config view` shows where each setting comes from, values masked. The command never writes these files.
