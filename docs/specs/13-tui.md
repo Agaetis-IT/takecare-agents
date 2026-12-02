@@ -5,7 +5,7 @@
 | Status | Proposed |
 | Date | 2026-11-24 |
 | Related decisions | ADR 0001, 0008, 0014, 0015, 0019, 0023; specs 03, 04, 06 (§5, §11), 08 (§4, §6), 10 (§3, §4, §7), 14 |
-| Amended | by ADR 0023 (Accepted): the training ground (§13), the action commands and the write scope (§14), a role's pause in `status` (§3.2) |
+| Amended | by ADR 0023 (Accepted): the training ground (§13), the action commands and the write scope (§14), a role's pause in `status` (§3.2); the settings files, read the way kubectl reads its kubeconfig (§3.7, §13.2) |
 
 ## 1. Purpose
 
@@ -107,6 +107,21 @@ Offline. Checks the Map directory (`--map-dir`) with the same code as the Map se
 Asks the questionnaire (§4) and writes the skeleton files (§5). Inputs: the built-in question set, the question files given with `--questions <dir>` (repeatable), or an answers file for a run without questions (`--answers <file>`). It writes into the repository directory (`--dir`, `.` by default).
 
 Run again, it loads `.takecare/answers.yaml`, asks only the questions without an answer and those whose `when` changed, and shows the diff of every file before writing. It never overwrites a file a person edited since the last run without showing the diff and asking (non-interactive: the run stops with exit 2 unless `--overwrite` is given).
+
+### 3.7 Settings and `takecare config view`
+
+The command's settings are the environment variables named `TAKECARE_*`: the model key of the training ground (`TAKECARE_MODEL_API_KEY`, §13.2) and `TAKECARE_ACCESSIBLE` (§3). It finds them the way `kubectl` finds its kubeconfig. Sources, highest precedence first:
+
+1. the process environment, which always wins;
+2. the file named by `--env-file <path>`, else by `TAKECARE_ENV_FILE`, as `--kubeconfig` and `KUBECONFIG` name a kubeconfig; a named file that does not exist, cannot be read or is not a regular file stops the command with exit 2;
+3. the user's file, `$XDG_CONFIG_HOME/takecare/env`, else `takecare/env` in the user's configuration directory as Go names it (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows), as `~/.kube/config`; a missing one is no error.
+
+A `.env` in the current directory is not read. An empty value counts as unset, in the environment as in a file. The commands that read settings, `init`, `training` and `config view`, take `--env-file`; the others read no settings file.
+
+- **Format**: plain `KEY=value` lines; blank lines and `#` comments are skipped; an `export ` prefix is allowed; a value may be quoted with `"` or `'` and is then taken as written, with no escape; an unquoted value ends at a `#` that follows a space. Only keys that start with `TAKECARE_` are read: every other line is ignored. Nothing is expanded (`$HOME` stays `$HOME`) and nothing is run. A malformed `TAKECARE_` line stops the command with exit 2, naming the file and the line, never its content.
+- **Modes**: a file that holds `TAKECARE_MODEL_API_KEY` must not be open beyond its owner (a mode wider than `0600`): the command refuses it with exit 2, naming the file and the fix (`chmod 600 <file>`), never the value. A file without the key that is too open is read, with a warning on stderr. Windows has no such modes and is not checked.
+- **Values are never shown, written or exported**: the command never prints, logs or writes a value, never writes these files, and never puts a value from a file into its own environment or into the environment of a binary it runs (§13.1).
+- **`takecare config view`** lists the files it looked for, whether each was found, and each setting set, with the source it comes from and the sources it overrides; every value is masked. `--output json` gives the same, versioned by `schemaVersion`.
 
 ## 4. The questionnaire
 
@@ -278,10 +293,11 @@ None sent anywhere. Logs go to standard error, off by default, `--verbose` to tu
 10. `takecare version` prints the release version; `go install …/cmd/takecare@<version>` builds it, and the release carries the binaries, checksums and SBOM of §8.
 11. `training up` on a laptop meeting the prerequisites creates its own k3d cluster, verifies every image and chart signature at the CLI's version and installs the demo, without reading or changing the user's kubeconfig; a missing prerequisite or a signature that does not verify stops it before any install.
 12. Every `training` command refuses a cluster it did not create; `down` removes the cluster and the state directory, nothing else.
-13. The model key is read from the environment only and appears in no file, log, argument or output (a test greps the state directory, the logs and the output for a test key).
+13. The model key is read from the environment or a settings file of §3.7 only and appears in no other file, log, argument or output (a test greps the state directory, the logs and the output for a test key).
 14. `training incident`, `follow` and `verdict` play the demo's scenarios from the binary's embedded files and record the person's verdict in the training cluster.
 15. `verdict` creates only its record, with the actor the API returned; `pause` and `resume` change only the `takecare.agaetis.fr/paused-until` annotation of a role, and `pause` refuses a duration over 24h and the Ranger; the write client's method set holds the three operations of §14 and nothing else.
 16. An impersonated envtest with only the person ClusterRoles and the policies of ADR 0023 shows each action command working, the same commands refused without them, and a patch of a role's spec refused to a holder of `takecare-pause`.
+17. The settings files of §3.7: the three sources in their order, the environment first; a `.env` in the current directory not read; only `TAKECARE_` keys read, nothing expanded or run; a file holding the model key with a mode wider than `0600` refused with exit 2 and the value in no output; `--env-file` naming a missing file refused; `config view` masking every value; no value exported and no file written.
 
 ## 12. Lots and order
 
@@ -317,7 +333,7 @@ A person learns TakeCare on a cluster of their own, on their laptop, before it m
 - **`up`**: creates the cluster (`rancher/k3s` at the pinned image), checks the signatures (§13.4), installs the `takecare-crds` and `takecare` charts from `oci://ghcr.io/agaetis-it/charts` **at the CLI's own version**, with the demo profile and the images of that version by digest, waits for `SceneryReady`, and prints what to do next. Run again, it reports what is in place and changes nothing that is current.
 - **`reset`**: the demo's reset (spec 03): workloads healthy, the investigations of the demo's namespace deleted.
 - **`down`**: deletes the cluster and the state directory, after showing their names; `--yes` without a terminal.
-- **The model key** comes from the environment only (`TAKECARE_MODEL_API_KEY`): never a flag, a prompt, a file or an answers file. It is passed to the training cluster's Secret in the request body, never written to disk, a log, a process argument or the screen; a missing key stops `up` with exit 2, naming the variable, not its value.
+- **The model key** is the setting `TAKECARE_MODEL_API_KEY` (§3.7): from the environment, else from the settings file `--env-file` or `TAKECARE_ENV_FILE` names, else from the user's settings file, which must then have mode `0600` or narrower; never a flag, a prompt, an answers file or a `.env` in the current directory. It is passed to the training cluster's Secret in the request body, never written to disk, a log, a process argument or the screen; a missing key stops `up` with exit 2, naming the variable, not its value.
 - A dev build (no release version) has no signed images to install: `up` says so and stops with exit 2. Developers keep `make demo-up`.
 
 ### 13.3 `training incident`, `follow`, `verdict` (TR2)
