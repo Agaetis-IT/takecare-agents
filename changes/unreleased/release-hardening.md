@@ -1,3 +1,0 @@
-Changed
-
-- Release hardening: the release workflow's jobs each hold the least rights they need. The build, which runs every third-party build tool, pushes the packages without a GitHub OIDC token; a job of its own signs with cosign, on the pushed digests and the checksums file alone, and verifies the thirteen signatures; the release page is written last, and only a final tag's job may open the Discussions announcement. No checkout keeps its token, and no cache is restored on a tag. The README, `docs/release.md` and each release page now show the exact signing identity of the version (`…/release.yaml@refs/tags/vx.y.z`), with an anchored regular expression only as the form that accepts any release.
