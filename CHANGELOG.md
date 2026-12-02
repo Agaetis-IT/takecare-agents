@@ -6,21 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.6.0-rc.2] - 2026-12-02
+## [0.6.0] - 2026-12-02
 
-The second release candidate of 0.6.0: on top of the first, the `takecare` command reads its `TAKECARE_` settings from a file as well as from the environment, the way `kubectl` reads its kubeconfig, and no longer prints a controller-runtime warning and a goroutine stack that looked like a crash.
-
-### Added
-
-- The `takecare` command reads its `TAKECARE_` settings, the model key of `takecare training` among them, the way `kubectl` reads its kubeconfig, decided by the product owner: the environment first, then the file `--env-file` or `TAKECARE_ENV_FILE` names, then your user file, `$XDG_CONFIG_HOME/takecare/env` (`~/Library/Application Support/takecare/env` on macOS). A `.env` in the current directory is not read. Only `TAKECARE_` lines are read, with nothing expanded or run; a file holding the model key must have mode `0600` or narrower, or the command stops with exit code 2. `takecare config view` shows where each setting comes from, values masked. The command never writes these files.
-
-### Fixed
-
-- The `takecare` command no longer prints `[controller-runtime] log.SetLogger(...) was never called` and a goroutine stack on stderr, which looked like a crash: `takecare training up` printed it right after creating its cluster, and any command opening a cluster more than 30 seconds after it started could. The command now gives controller-runtime a logger that discards its logs before it builds any client.
-
-## [0.6.0-rc.1] - 2026-12-02
-
-The first release candidate of 0.6.0, the Mécano and human actions release: the Mécano, which surveys versions, end of support, removed APIs and certificates on the clusters and in the customer's Git and, at `Practitioner`, proposes its plan as draft pull requests; a person's own actions from the `takecare` command (a verdict on an investigation, a review or a maintenance, a role's pause and resume); the training ground, the demo on a k3d cluster of the person's own from the released and signed images and charts; the staff's dashboards and metrics, nicknames for the roles, the Doc's confidence level, keyless signed releases, and the fixes of the end-of-version audit. The API stays `v1alpha1`; it gains the kinds `TakeCareMecano`, `TakeCareMaintenance` and `TakeCareVerdict`, the connector types `code` and `releases`, and new optional fields. The demo and the training ground now need 6 GiB of Docker memory (Changed).
+The Mécano and human actions release: the Mécano, which surveys versions, end of support, removed APIs and certificates on the clusters and in the customer's Git and, at `Practitioner`, proposes its plan as draft pull requests; a person's own actions from the `takecare` command (a verdict on an investigation, a review or a maintenance, a role's pause and resume), and its `TAKECARE_` settings read from a file as well as from the environment, the way `kubectl` reads its kubeconfig; the training ground, the demo on a k3d cluster of the person's own from the released and signed images and charts; the staff's dashboards and metrics, nicknames for the roles, the Doc's confidence level, keyless signed releases, and the fixes of the end-of-version audit. The API stays `v1alpha1`; it gains the kinds `TakeCareMecano`, `TakeCareMaintenance` and `TakeCareVerdict`, the connector types `code` and `releases`, and new optional fields. The demo and the training ground now need 6 GiB of Docker memory (Changed).
 
 **Before upgrading from 0.5.x**, read these notes:
 
@@ -75,6 +63,7 @@ The first release candidate of 0.6.0, the Mécano and human actions release: the
 - The chart's Service `takecare-operator-metrics` on the operator's metrics port (8443), and two options, both off by default: `operator.metrics.serviceMonitor.enabled` renders a ServiceMonitor (Prometheus Operator), only where the cluster serves `monitoring.coreos.com/v1`, scraping it over HTTPS with the Prometheus' own token file (`bearerTokenFile`, which a Prometheus with `arbitraryFSAccessThroughSMs.deny` refuses), and `operator.metrics.readers`, a list of ServiceAccounts (`namespace`, `name`), renders the ClusterRole `takecare-operator-metrics-reader`, with `get` on the non-resource URL `/metrics` only, bound to them. The demo profile's Prometheus scrapes the operator with a job of its own (`prometheus.extraScrapeConfigs`); its ServiceAccount already holds that right, so the demo renders no reader role.
 - From 0.6.0, each final version has a short "what's new" for its users, in English and French (`docs/whats-new/`): the GitHub release opens with it, followed by the changelog section and GitHub's notes sorted by the pull requests' labels, and a final release announces itself in the repository's Discussions, category "Announcements". The site gains a "What's new" page and an Atom feed per language (`/en/feed.xml`, `/fr/feed.xml`), final versions only. `make lint` fails on a release pull request without its what's new, and pull requests are labelled from their Conventional Commits title.
 - The release signs its artifacts keyless with cosign, through the release workflow's GitHub OIDC token, with no key stored: the nine images and the three charts by digest in the registry, and `takecare-x.y.z-checksums.txt`, whose Sigstore bundle `takecare-x.y.z-checksums.txt.sigstore.json` is attached to the release. The workflow verifies every signature before the release page exists, and the README, `docs/release.md` and the release notes give the `cosign verify` and `cosign verify-blob` commands, with the workflow's identity and GitHub's OIDC issuer.
+- The `takecare` command reads its `TAKECARE_` settings, the model key of `takecare training` among them, the way `kubectl` reads its kubeconfig, decided by the product owner: the environment first, then the file `--env-file` or `TAKECARE_ENV_FILE` names, then your user file, `$XDG_CONFIG_HOME/takecare/env` (`~/Library/Application Support/takecare/env` on macOS). A `.env` in the current directory is not read. Only `TAKECARE_` lines are read, with nothing expanded or run; a file holding the model key must have mode `0600` or narrower, or the command stops with exit code 2. `takecare config view` shows where each setting comes from, values masked. The command never writes these files.
 
 ### Changed
 
@@ -115,6 +104,7 @@ The first release candidate of 0.6.0, the Mécano and human actions release: the
 - `takecare training`'s client may patch only the `TakeCareDemo` besides the server-side applies of `up`, which may reach only the demo's namespace, its Secrets and ConfigMap and the demo's four kinds.
 - The `takecare` usage and the how-to list the `training incident`, `follow` and `verdict` commands and the `training down` and `verdict` prompts.
 - The commands `takecare training up` prints (`takecare status --kubeconfig …`, and the `helm` command that clears a pending release) quote the training kubeconfig's path, which has a space on macOS (`Application Support`), so that they run as printed.
+- The `takecare` command no longer prints `[controller-runtime] log.SetLogger(...) was never called` and a goroutine stack on stderr, which looked like a crash: `takecare training up` printed it right after creating its cluster, and any command opening a cluster more than 30 seconds after it started could. The command now gives controller-runtime a logger that discards its logs before it builds any client.
 
 ## [0.5.0] - 2026-11-26
 
