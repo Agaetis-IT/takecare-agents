@@ -61,6 +61,8 @@ install -m 0755 takecare-0.6.0-linux-amd64/takecare ~/.local/bin/takecare   # an
 takecare version
 ```
 
+Its settings, the model key of `takecare training` among them, come from the environment, a file named with `--env-file`, or your user file `~/.config/takecare/env` (`~/Library/Application Support/takecare/env` on macOS), kept at mode `0600`; a `.env` in the current directory is not read ([settings](docs/how-to/takecare-command.md#settings-and-the-model-key)).
+
 Or with Go (the module path is lower case):
 
 ```bash

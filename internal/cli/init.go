@@ -46,6 +46,7 @@ type Init struct {
 type initOpts struct {
 	common
 	answers, dir, mapDir, resourcesDir, stateDir, branch string
+	envFile                                              string
 	questions                                            multi
 	overwrite, noCommit                                  bool
 }
@@ -68,11 +69,15 @@ func (a *app) init(ctx context.Context, args []string) int {
 	flags.StringVar(&o.stateDir, "state-dir", ".takecare", "the directory of the answers record, in the repository")
 	flags.BoolVar(&o.overwrite, "overwrite", false, "overwrite the files a person edited since the last run")
 	flags.BoolVar(&o.noCommit, "no-commit", false, "write the files, make no branch and no commit")
+	registerEnvFile(flags, &o.envFile)
 	flags.StringVar(&o.branch, "branch", "", "the branch to commit on (default: takecare/init-<date>)")
 	if code := a.parse(flags, &o.common, args); code >= 0 {
 		return code
 	}
-	o.accessible = o.accessible || accessibleEnv(os.Getenv("TAKECARE_ACCESSIBLE"))
+	if err := a.readSettings(o.envFile); err != nil {
+		return a.fail("init: %v", err)
+	}
+	o.accessible = o.accessible || accessibleEnv(a.setting(accessibleEnvKey))
 	if err := a.runInit(ctx, &o); err != nil {
 		if _, ok := errors.AsType[findings](err); ok {
 			_, _ = fmt.Fprintf(a.stderr, "takecare: init: nothing written:\n  %s\n", strings.ReplaceAll(err.Error(), "\n", "\n  "))

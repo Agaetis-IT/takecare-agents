@@ -53,7 +53,8 @@ const MinDockerMemory = 6 << 30
 // Namespace is the demo's release namespace.
 const Namespace = "takecare-system"
 
-// ModelKeyEnv is where the model key comes from, and nowhere else.
+// ModelKeyEnv names the model key: the takecare command reads it from the
+// environment or its settings files (spec 13 §3.7), and hands it to Up.
 const ModelKeyEnv = "TAKECARE_MODEL_API_KEY"
 
 // Ground is what the command writes and reads in the training cluster
@@ -176,7 +177,7 @@ func (t *Trainer) Up(ctx context.Context, modelKey []byte) error {
 		return err
 	}
 	if len(modelKey) == 0 {
-		return fmt.Errorf("%s is not set: the model key comes from the environment only", ModelKeyEnv)
+		return fmt.Errorf("%s is not set: set it in the environment, or in the settings file --env-file names or your user settings file (takecare config view shows them)", ModelKeyEnv)
 	}
 	s, err := t.verifySupply(ctx)
 	if err != nil {
