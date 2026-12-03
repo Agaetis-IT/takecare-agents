@@ -168,6 +168,7 @@ func TestCRDsExposeTheStaff(t *testing.T) {
 		{"takecaremecanos.takecare.agaetis.fr", "tcmecano", apiextensionsv1.NamespaceScoped, []string{colLevel, colNickname, colReady, "Last maintenance", colAge}},
 		{"takecaremaintenances.takecare.agaetis.fr", "", apiextensionsv1.NamespaceScoped, []string{colPhase, colTrigger, "Findings", "Now", "PR", colPublished, colAge}},
 		{"takecareverdicts.takecare.agaetis.fr", "tcverdict", apiextensionsv1.NamespaceScoped, []string{"Target", "Value", "Actor", "Recorded", colAge}},
+		{"takecareapprovedlists.takecare.agaetis.fr", "tcapprovedlist", apiextensionsv1.ClusterScoped, []string{"Issuers", "Callers", colReady, colAge}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.crd, func(t *testing.T) {
