@@ -300,12 +300,12 @@ func TestSettingsMissingFiles(t *testing.T) {
 }
 
 // config view names each setting's source and what it overrides, and
-// never prints a value, in text or JSON.
+// never prints a secret's value, in text or JSON.
 func TestConfigView(t *testing.T) {
 	vEnv, vNamed, vUser := sampleValue("env"), sampleValue("named"), sampleValue("user")
 	named := writeSettings(t, t.TempDir(), "named.env", training.ModelKeyEnv+"="+vNamed+"\nTAKECARE_EXTRA="+vNamed+"\n", 0o600)
 	env := map[string]string{training.ModelKeyEnv: vEnv}
-	user := userFile(t, env, training.ModelKeyEnv+"="+vUser+"\nTAKECARE_ACCESSIBLE="+vUser+"\n", 0o600)
+	user := userFile(t, env, training.ModelKeyEnv+"="+vUser+"\nTAKECARE_ACCESSIBLE=1\n", 0o600)
 
 	a, out, errOut := settingsApp(env)
 	if code := a.run(t.Context(), []string{cmdConfig, cmdView, flagEnv, named, outputFlag, outputJSON}); code != ExitOK {
@@ -318,9 +318,9 @@ func TestConfigView(t *testing.T) {
 	want := ConfigView{SchemaVersion: configSchemaVersion,
 		Files: []settingsFile{{Kind: kindFlag, Path: named, Found: true}, {Kind: kindUser, Path: user, Found: true}},
 		Settings: []SettingView{
-			{Key: accessibleEnvKey, Source: user},
-			{Key: "TAKECARE_EXTRA", Source: named},
-			{Key: training.ModelKeyEnv, Source: fromEnvironment, Overridden: []string{named, user}},
+			{Key: accessibleEnvKey, Value: "1", Source: user},
+			{Key: "TAKECARE_EXTRA", Value: masked, Source: named},
+			{Key: training.ModelKeyEnv, Value: masked, Source: fromEnvironment, Overridden: []string{named, user}},
 		}}
 	if d := cmp.Diff(want, got, cmp.AllowUnexported(settingsFile{}), cmp.FilterPath(func(p cmp.Path) bool {
 		return p.Last().String() == ".values"
@@ -345,6 +345,90 @@ func TestConfigView(t *testing.T) {
 	}
 	if code := text.run(t.Context(), []string{cmdConfig}); code != ExitError {
 		t.Errorf("config without view: exit %d", code)
+	}
+}
+
+// config view masks only secrets: the model key, the Slack bot token and
+// any secret-named or unknown setting are masked; the known plain settings,
+// such as the Slack channels, are shown in clear, the winning one.
+func TestConfigViewMasksOnlySecrets(t *testing.T) {
+	const onCall, review = "C0ONCALL", "C0REVIEW"
+	key, token, other := sampleValue("key"), sampleValue("token"), sampleValue("other")
+	secretNamed := []string{"TAKECARE_X_KEY", "TAKECARE_X_TOKEN", "TAKECARE_X_SECRET", "TAKECARE_X_PASSWORD"}
+	body := training.ModelKeyEnv + "=" + key + "\nTAKECARE_SLACK_BOT_TOKEN=" + token +
+		"\nTAKECARE_SLACK_ONCALL_CHANNEL=C0FILEONCALL\nTAKECARE_SLACK_REVIEW_CHANNEL=" + review + "\nTAKECARE_NOT_KNOWN=" + other + "\n"
+	for _, k := range secretNamed {
+		body += k + "=" + other + "\n"
+	}
+	env := map[string]string{slackOnCallChannelEnv: onCall}
+	userFile(t, env, body, 0o600)
+
+	a, out, errOut := settingsApp(env)
+	if code := a.run(t.Context(), []string{cmdConfig, cmdView, outputFlag, outputJSON}); code != ExitOK {
+		t.Fatalf("exit %d, stderr %s", code, errOut)
+	}
+	var got ConfigView
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, s := range got.Settings {
+		values[s.Key] = s.Value
+	}
+	want := map[string]string{
+		training.ModelKeyEnv: masked, "TAKECARE_SLACK_BOT_TOKEN": masked, "TAKECARE_NOT_KNOWN": masked,
+		slackOnCallChannelEnv: onCall, slackReviewChannelEnv: review,
+	}
+	for _, k := range secretNamed {
+		want[k] = masked
+	}
+	if d := cmp.Diff(want, values); d != "" {
+		t.Errorf("values (-want +got):\n%s", d)
+	}
+
+	text, _, errText := settingsApp(env)
+	textOut := text.stdout.(*bytes.Buffer)
+	if code := text.run(t.Context(), []string{cmdConfig, cmdView}); code != ExitOK {
+		t.Fatalf("exit %d, stderr %s", code, errText)
+	}
+	for _, s := range []string{onCall, review} {
+		if !strings.Contains(textOut.String(), s) {
+			t.Errorf("text lacks %q:\n%s", s, textOut)
+		}
+	}
+	for line := range strings.SplitSeq(textOut.String(), "\n") {
+		if f := strings.Fields(line); len(f) > 1 && f[0] == "TAKECARE_SLACK_BOT_TOKEN" && f[1] != masked {
+			t.Errorf("the bot token is not masked: %s", line)
+		}
+	}
+	all := out.String() + errOut.String() + textOut.String() + errText.String()
+	for _, s := range []string{key, token, other, "C0FILEONCALL"} {
+		if strings.Contains(all, s) {
+			t.Errorf("config view printed %q, a secret or an overridden value:\n%s", s, all)
+		}
+	}
+}
+
+// A setting known to be plain never carries a secret-looking name, and a
+// plain value a terminal would not print as written is quoted.
+func TestShownValue(t *testing.T) {
+	for _, k := range plainSettings {
+		if secretSetting(k) {
+			t.Errorf("%s is listed plain but masked", k)
+		}
+	}
+	for _, tc := range []struct{ key, value, want string }{
+		{accessibleEnvKey, "1", "1"},
+		{slackOnCallChannelEnv, "#on-call", "#on-call"},
+		{slackOnCallChannelEnv, "a\x1b[2Jb", `"a\x1b[2Jb"`},
+		{slackOnCallChannelEnv, "a\tb", `"a\tb"`},
+		{training.ModelKeyEnv, "x", masked},
+		{"TAKECARE_ACCESSIBLE_TOKEN", "x", masked},
+		{"TAKECARE_UNKNOWN", "x", masked},
+	} {
+		if got := shownValue(tc.key, tc.value); got != tc.want {
+			t.Errorf("shownValue(%s, %q) = %q, want %q", tc.key, tc.value, got, tc.want)
+		}
 	}
 }
 

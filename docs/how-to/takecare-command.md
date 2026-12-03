@@ -52,7 +52,7 @@ ${EDITOR:-vi} ~/.config/takecare/env     # one line: TAKECARE_MODEL_API_KEY=<you
 takecare config view
 ```
 
-`takecare config view` lists the files it looked for and, for each setting, where its value comes from and what it overrides, every value masked (`--output json` for a script). The command reads these files and never writes them; it never prints, logs or writes a value, and never passes a value from a file to the binaries it runs.
+`takecare config view` lists the files it looked for and, for each setting, its value, where it comes from and what it overrides (`--output json` for a script). It shows a value only for a setting known to hold no secret: `TAKECARE_ACCESSIBLE` and the Slack channels, `TAKECARE_SLACK_ONCALL_CHANNEL` and `TAKECARE_SLACK_REVIEW_CHANNEL`. It masks the value of any setting whose name ends in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`, such as the model key and `TAKECARE_SLACK_BOT_TOKEN`, and of any `TAKECARE_` setting it does not know. The command reads these files and never writes them; it never prints, logs or writes a secret's value, and never passes a value from a file to the binaries it runs.
 
 ## Reading the cluster
 
@@ -277,7 +277,7 @@ It writes only into the cluster it created, with that cluster's own kubeconfig: 
 
 ## `takecare config view`
 
-Shows the settings files the command looked for and each `TAKECARE_` setting set, with the source it comes from and the ones it overrides; every value is masked. See [Settings and the model key](#settings-and-the-model-key).
+Shows the settings files the command looked for and each `TAKECARE_` setting set, with its value, the source it comes from and the ones it overrides; a secret's value, and that of any setting the command does not know, is masked. See [Settings and the model key](#settings-and-the-model-key).
 
 ```bash
 takecare config view
