@@ -107,6 +107,7 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/bench-mecano-test.sh
 	hack/changelog-assemble-test.sh
 	hack/fetch-tool-test.sh
+	hack/registry-retry-test.sh
 	hack/whats-new-check-test.sh
 	hack/pr-label-test.sh
 	hack/release-body-test.sh
@@ -251,6 +252,10 @@ release-notes-test: ## Check hack/release-notes.sh against its fixture, the rele
 	hack/release-notes-test.sh
 	hack/release-body-test.sh
 	hack/homebrew-formula-test.sh
+
+.PHONY: registry-retry-test
+registry-retry-test: ## Check that hack/registry-retry.sh retries a registry call at most three times, with the same package.
+	hack/registry-retry-test.sh
 
 .PHONY: fetch-tool-test
 fetch-tool-test: ## Check that hack/fetch-tool.sh installs a download only when its sha256 matches the pin, archive or bare binary.
