@@ -224,6 +224,7 @@ The demo caps each role's route to its model at 2,000,000 tokens an hour (`range
 | [`docs/specs/13-tui.md`](docs/specs/13-tui.md) | The TUI: the `takecare` command (init, status, review, discover, validate, verdict, pause, resume, training): it reads the cluster, works on files and a local commit in the user's Git, and writes only a person's own actions (ADR 0023) |
 | [`docs/specs/14-scenarios.md`](docs/specs/14-scenarios.md) | Scenarios (draft): one format for the demo, the benches and the training ground |
 | [`docs/specs/15-psy-homologation.md`](docs/specs/15-psy-homologation.md) | The Psy for 1.0: scoring grids, a calibrated judge, test grounds, homologation and the release gate |
+| [`docs/specs/16-guide.md`](docs/specs/16-guide.md) | The Guide (draft): lead climber through the Rope, full mode in Slack, the Bib, the conversation record and the bench |
 | [`docs/how-to/takecare-command.md`](docs/how-to/takecare-command.md) | The `takecare` command: install, the rights it reads and acts with, `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume` and `version` |
 | [`docs/how-to/review-proposals.md`](docs/how-to/review-proposals.md) | Reviewing the Intendant's proposals and turning them into a Map pull request |
 | [`docs/spikes/001-kagent-doc-engine.md`](docs/spikes/001-kagent-doc-engine.md) | Spike 001: can kagent run the Doc as well as HolmesGPT? |
