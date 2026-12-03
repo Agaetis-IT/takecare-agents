@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-03 |
 | Relates to | ADR 0001, ADR 0002, ADR 0008, ADR 0009, ADR 0011, ADR 0016, ADR 0023, ADR 0026; specs 01, 09 (§4, §7, §8), 16 |
 
