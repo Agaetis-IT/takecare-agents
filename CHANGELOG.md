@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-03
+
+A patch release of 0.6.0: the `takecare` command installs on macOS with Homebrew from the Agaetis tap (`brew install agaetis-it/tap/takecare`), `verdict`, `pause` and `resume` warn on a version skew with the cluster, and `takecare config view` shows the settings that hold no secret. The API, the charts' values and the roles are unchanged; there is no upgrade note.
+
+### Added
+
+- `takecare verdict`, `pause` and `resume` warn on a version skew with the cluster as `status`, `discover` and `review` do: more than one minor version apart, or another major version, one line on stderr (a `versionSkew` field with `--output json`), checked once the action is done and never changing the exit code. A dev build, or a person who cannot list `takecareplatforms`, gets no warning. The how-to states the supported skew: one minor version older or newer, kubectl-style.
+- The `takecare` command installs on macOS with Homebrew, `brew install agaetis-it/tap/takecare`, from the Agaetis tap: at each final release, the release workflow verifies the signature of the checksums file, then writes the formula `Formula/takecare.rb` with the SHA-256 of the macOS and Linux archives. Homebrew is now the only documented install on macOS, and the paragraph on allowing an unnotarized binary in System Settings is gone; the `darwin` archives stay attached to the release, the direct download stays documented for Linux and Windows, and `go install` for every system. Decided by the product owner.
+
+### Changed
+
+- `takecare config view` shows the value of the settings known to hold no secret, `TAKECARE_ACCESSIBLE` and the Slack channels, instead of masking every value. It still masks any setting whose name ends in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`, such as the model key and the Slack bot token, and any `TAKECARE_` setting it does not know. `--output json` gives each setting's `value`, masked the same way.
+
 ## [0.6.0] - 2026-12-02
 
 The Mécano and human actions release: the Mécano, which surveys versions, end of support, removed APIs and certificates on the clusters and in the customer's Git and, at `Practitioner`, proposes its plan as draft pull requests; a person's own actions from the `takecare` command (a verdict on an investigation, a review or a maintenance, a role's pause and resume), and its `TAKECARE_` settings read from a file as well as from the environment, the way `kubectl` reads its kubeconfig; the training ground, the demo on a k3d cluster of the person's own from the released and signed images and charts; the staff's dashboards and metrics, nicknames for the roles, the Doc's confidence level, keyless signed releases, and the fixes of the end-of-version audit. The API stays `v1alpha1`; it gains the kinds `TakeCareMecano`, `TakeCareMaintenance` and `TakeCareVerdict`, the connector types `code` and `releases`, and new optional fields. The demo and the training ground now need 6 GiB of Docker memory (Changed).
