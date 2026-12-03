@@ -47,7 +47,7 @@ Exit codes, the same for every command:
 | 1 | a finding: something not Ready (`status`), a fault in the files (`validate`), a review whose result does not validate (`review`) |
 | 2 | the command could not run: a usage error, a cluster or file it could not read, a dirty working tree (§7) |
 
-The commands that read the cluster (`status`, `discover`, `review`) compare their version with the `app.kubernetes.io/version` label the chart puts on the `TakeCarePlatform`, kubectl-style: more than one minor version apart, they print one warning line on stderr, or a `versionSkew` field with `--output json`, and go on; a dev build, a platform without the label, or a platform the user cannot list (`discover` and `review` do not need that right otherwise) gives no warning, and the warning never changes the exit code.
+The supported skew is kubectl's: a `takecare` works with a cluster whose TakeCare is at most one minor version older or newer, in the same major version. The commands that reach a cluster (`status`, `discover`, `review`, and the action commands `verdict`, `pause` and `resume` of §14, once their action is done) compare their version with the `app.kubernetes.io/version` label the chart puts on the `TakeCarePlatform`: beyond that skew, they print one warning line on stderr, or a `versionSkew` field with `--output json`, and go on; a dev build, a platform without the label, or a platform the user cannot list (only `status` needs that right otherwise) gives no warning, and the warning never changes the exit code. The command never updates itself and calls nothing outside the cluster for it.
 
 ### 3.1 `takecare version`
 

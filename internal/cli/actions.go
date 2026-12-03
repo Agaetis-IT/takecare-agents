@@ -42,6 +42,9 @@ type Action struct {
 	PausedUntil string `json:"pausedUntil,omitempty"`
 	// Written is false when resume found no pause.
 	Written bool `json:"written"`
+	// VersionSkew is set when takecare and the cluster are more than one
+	// minor version apart (skew.go).
+	VersionSkew *VersionSkew `json:"versionSkew,omitempty"`
 }
 
 // cluster are the flags of the commands that talk to a cluster.
@@ -264,7 +267,8 @@ func (a *app) verdict(ctx context.Context, args []string) int {
 		return a.fail("verdict: %v", err)
 	}
 	res := Action{Action: "verdict", Namespace: o.namespace, Kind: string(kind), Name: name,
-		Verdict: got.Name, Value: string(got.Spec.Value), Actor: got.Spec.Actor, Written: true}
+		Verdict: got.Name, Value: string(got.Spec.Value), Actor: got.Spec.Actor, Written: true,
+		VersionSkew: a.actionSkew(ctx, c, r)}
 	if c.output == outputJSON {
 		return a.printed(a.printJSON(res), "verdict")
 	}
@@ -429,7 +433,7 @@ func pauseDuration(s string) (time.Duration, error) {
 
 // roleCommand parses pause's and resume's arguments and reads the role.
 func (a *app) roleCommand(ctx context.Context, name string, args []string, extra func(*flag.FlagSet)) (
-	c common, o cluster, role kubeact.Role, obj client.Object, w *kubeact.Writer, code int,
+	c common, o cluster, role kubeact.Role, obj client.Object, r *kubeview.Reader, w *kubeact.Writer, code int,
 ) {
 	fs := a.newFlags(name)
 	c.register(fs)
@@ -437,7 +441,7 @@ func (a *app) roleCommand(ctx context.Context, name string, args []string, extra
 	extra(fs)
 	pos, code := a.parseMixed(fs, &c, args)
 	if code >= 0 {
-		return c, o, role, nil, nil, code
+		return c, o, role, nil, nil, nil, code
 	}
 	word, roleName, rest, err := reference(pos)
 	if err == nil && len(rest) > 0 {
@@ -448,24 +452,24 @@ func (a *app) roleCommand(ctx context.Context, name string, args []string, extra
 		kind, err = roleKind(word)
 	}
 	if err != nil {
-		return c, o, role, nil, nil, a.fail("%s: %v", name, err)
+		return c, o, role, nil, nil, nil, a.fail("%s: %v", name, err)
 	}
 	role = kubeact.Role{Kind: kind, Namespace: o.namespace, Name: roleName}
-	r, w, err := o.clients()
+	r, w, err = o.clients()
 	if err != nil {
-		return c, o, role, nil, nil, a.fail("%s: %v", name, err)
+		return c, o, role, nil, nil, nil, a.fail("%s: %v", name, err)
 	}
 	obj, _ = newRole(kind)
 	if err := r.Get(ctx, client.ObjectKey{Namespace: o.namespace, Name: roleName}, obj); err != nil {
-		return c, o, role, nil, nil, a.fail("%s: read %s/%s: %v", name, kind, roleName, kubeact.Explain(err, kubeact.RolePause))
+		return c, o, role, nil, nil, nil, a.fail("%s: read %s/%s: %v", name, kind, roleName, kubeact.Explain(err, kubeact.RolePause))
 	}
-	return c, o, role, obj, w, -1
+	return c, o, role, obj, r, w, -1
 }
 
 func (a *app) pause(ctx context.Context, args []string) int {
 	var forFlag string
 	var yes bool
-	c, o, role, obj, w, code := a.roleCommand(ctx, "pause", args, func(fs *flag.FlagSet) {
+	c, o, role, obj, r, w, code := a.roleCommand(ctx, "pause", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&forFlag, "for", "", "how long the pause lasts, at most 24h (for example 2h or 90m)")
 		fs.BoolVar(&yes, "yes", false, "replace a pause already set without asking")
 	})
@@ -493,7 +497,8 @@ func (a *app) pause(ctx context.Context, args []string) int {
 	if err := w.SetPause(ctx, role, until, now); err != nil {
 		return a.fail("pause: %s: %v", who, err)
 	}
-	res := Action{Action: "pause", Namespace: o.namespace, Kind: role.Kind, Name: role.Name, PausedUntil: kubeact.FormatUntil(until), Written: true}
+	res := Action{Action: "pause", Namespace: o.namespace, Kind: role.Kind, Name: role.Name, PausedUntil: kubeact.FormatUntil(until), Written: true,
+		VersionSkew: a.actionSkew(ctx, c, r)}
 	if c.output == outputJSON {
 		return a.printed(a.printJSON(res), "pause")
 	}
@@ -503,7 +508,7 @@ func (a *app) pause(ctx context.Context, args []string) int {
 }
 
 func (a *app) resume(ctx context.Context, args []string) int {
-	c, o, role, obj, w, code := a.roleCommand(ctx, "resume", args, func(*flag.FlagSet) {})
+	c, o, role, obj, r, w, code := a.roleCommand(ctx, "resume", args, func(*flag.FlagSet) {})
 	if code >= 0 {
 		return code
 	}
@@ -517,6 +522,7 @@ func (a *app) resume(ctx context.Context, args []string) int {
 		}
 		res.PausedUntil, res.Written = current, true
 	}
+	res.VersionSkew = a.actionSkew(ctx, c, r)
 	switch {
 	case c.output == outputJSON:
 		err = a.printJSON(res)
@@ -526,6 +532,16 @@ func (a *app) resume(ctx context.Context, args []string) int {
 		_, err = fmt.Fprintf(a.stdout, "%s is not paused: nothing written.\n", who)
 	}
 	return a.printed(err, "resume")
+}
+
+// actionSkew checks the version skew once the action is done, so that
+// the action's own outcome comes first, and prints its warning in text
+// output. It reads the platforms with the read-only client; a person
+// without the right to list them gets no warning, and never an error.
+func (a *app) actionSkew(ctx context.Context, c common, r lister) *VersionSkew {
+	s := a.clusterSkew(ctx, r)
+	a.warnSkew(c, s)
+	return s
 }
 
 // confirm asks a yes-or-no question on the terminal; no is the default,

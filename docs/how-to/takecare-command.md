@@ -94,7 +94,7 @@ rules:
 
 Bind it to a group with a `ClusterRoleBinding`. The platform and the Ranger are cluster-scoped, which is why the example is a ClusterRole.
 
-`status`, `discover` and `review` also read the version the chart wrote on the `TakeCarePlatform`. When your `takecare` and the cluster's TakeCare are more than one minor version apart, they print a warning on stderr (a `versionSkew` field with `--output json`) and go on: install the `takecare` of the cluster's version. Without the right to list `takecareplatforms`, `discover` and `review` skip that check.
+**Version skew.** A `takecare` works with a cluster whose TakeCare is at most one minor version older or newer than itself, in the same major version, as `kubectl` does with its API server: `takecare` 0.6 works with TakeCare 0.5, 0.6 and 0.7. The commands that reach a cluster (`status`, `discover`, `review`, `verdict`, `pause` and `resume`) read the version the chart wrote on the `TakeCarePlatform`, its `app.kubernetes.io/version` label. Beyond that skew, they print one warning line on stderr (with `--output json`, a `versionSkew` field in the JSON instead, and nothing on stderr) and go on: the warning never changes the exit code, and `verdict`, `pause` and `resume` check only once their action is done. Install the `takecare` of the cluster's version. A dev build checks nothing. Without the right to list `takecareplatforms`, which only `status` needs otherwise, the commands skip the check and say nothing. The check calls nothing outside the cluster, and `takecare` never updates itself.
 
 ## `takecare init`
 
