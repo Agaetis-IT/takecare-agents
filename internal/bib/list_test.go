@@ -14,12 +14,13 @@ import (
 )
 
 const (
-	wantJWKS   = "jwksURL is not an https URL"
-	corpIDP    = "corp-idp"
-	partnerIDP = "partner-idp"
-	shopBot    = "team-shop-assistant"
-	payBot     = "team-payments-assistant"
-	alice      = "alice"
+	wantJWKS    = "jwksURL is not an https URL"
+	wantSubject = "subject is empty or not printable"
+	corpIDP     = "corp-idp"
+	partnerIDP  = "partner-idp"
+	shopBot     = "team-shop-assistant"
+	payBot      = "team-payments-assistant"
+	alice       = "alice"
 )
 
 func issuer(name, host string) v1alpha1.ApprovedIssuer {
@@ -92,8 +93,18 @@ func TestValidate(t *testing.T) {
 		{"no audience", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].Audience = "" }, "audience is empty"},
 		{"a lifetime past an hour", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].MaxTokenLifetimeMinutes = 61 }, "maxTokenLifetimeMinutes"},
 		{"a caller without a kind", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Kind = "" }, "kind is neither"},
-		{"a subject with a space", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Subject = "a b" }, "subject is empty or not printable"},
+		{"a subject with a space", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Subject = "a b" }, wantSubject},
 		{"a name that is not a DNS label", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Name = "Shop" }, "not a DNS label"},
+		{"an empty subject", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Subject = "" }, wantSubject},
+		{"a subject of 255 characters", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Subject = strings.Repeat("s", 255) }, ""},
+		{"a subject of 256 characters", func(l *v1alpha1.TakeCareApprovedList) {
+			l.Spec.Callers[0].Subject = strings.Repeat("s", 256)
+		}, wantSubject},
+		{"an empty JWKS URL", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].JWKSURL = "" }, wantJWKS},
+		{"an iss of 256 characters", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].Issuer = longIss(256) }, ""},
+		{"an iss of 257 characters", func(l *v1alpha1.TakeCareApprovedList) {
+			l.Spec.Issuers[0].Issuer = longIss(257)
+		}, "issuer is not an https URL"},
 		{"nine issuers", func(l *v1alpha1.TakeCareApprovedList) {
 			for i := range 7 {
 				l.Spec.Issuers = append(l.Spec.Issuers, issuer(fmt.Sprintf("idp-%d", i), fmt.Sprintf("idp%d.example.com", i)))
@@ -127,6 +138,13 @@ func TestValidateNamesNoSecretMaterial(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "8c1d2f0e") {
 		t.Fatalf("error %v names the subject", err)
 	}
+}
+
+// longIss is an https iss of n characters: agentgateway's JWT provider
+// takes an issuer of 256 characters at most.
+func longIss(n int) string {
+	const base = "https://idp.example.com/"
+	return base + strings.Repeat("r", n-len(base))
 }
 
 func manyCallers(n int) []v1alpha1.ApprovedCaller {
@@ -179,6 +197,26 @@ func TestResolve(t *testing.T) {
 			l.Spec.Issuers[1].Issuer = l.Spec.Issuers[0].Issuer
 			return l
 		}, []Want{assistant(shopBot), assistant(payBot)}, nil, []Resolution{IssuerMissing, IssuerMissing}},
+		{"an issuer's name listed twice", func() *v1alpha1.TakeCareApprovedList {
+			l := sample()
+			l.Spec.Issuers = append(l.Spec.Issuers, issuer(corpIDP, "other.example.com"))
+			return l
+		}, []Want{assistant(shopBot), assistant(payBot), person(alice)}, []string{payBot}, []Resolution{IssuerMissing, Resolved, IssuerMissing}},
+		{"a caller's name listed twice", func() *v1alpha1.TakeCareApprovedList {
+			l := sample()
+			l.Spec.Callers = append(l.Spec.Callers, caller(alice, v1alpha1.CallerPerson, partnerIDP, "another-alice"))
+			return l
+		}, []Want{assistant(shopBot), person(alice)}, []string{shopBot}, []Resolution{Resolved, NotInList}},
+		{"65 callers stored", func() *v1alpha1.TakeCareApprovedList {
+			l := sample()
+			l.Spec.Callers = manyCallers(65)
+			return l
+		}, []Want{assistant("assistant-00")}, nil, []Resolution{NotInList}},
+		{"64 callers stored", func() *v1alpha1.TakeCareApprovedList {
+			l := sample()
+			l.Spec.Callers = manyCallers(64)
+			return l
+		}, []Want{assistant("assistant-00")}, []string{"assistant-00"}, []Resolution{Resolved}},
 		{"a caller stored without a kind", func() *v1alpha1.TakeCareApprovedList {
 			l := sample()
 			l.Spec.Callers[0].Kind = ""

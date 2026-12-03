@@ -79,6 +79,8 @@ func TestApprovedListValidation(t *testing.T) {
 		{"a caller without a kind", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Kind = "" }, "kind"},
 		{"a caller of another kind", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Kind = "Group" }, "Unsupported value"},
 		{"a subject with a space", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Subject = "a b" }, "subject"},
+		{"an empty subject", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Subject = "" }, "subject"},
+		{"an empty JWKS URL", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].JWKSURL = "" }, "jwksURL"},
 		{"a caller's name that is not a DNS label", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Name = "Team_Shop" }, "name"},
 		{"nine issuers", func(l *v1alpha1.TakeCareApprovedList) {
 			for i := range 8 {
