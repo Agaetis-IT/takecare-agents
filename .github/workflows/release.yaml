@@ -53,6 +53,8 @@ on:
       - hack/takecare-dist.sh
       - hack/homebrew-formula.sh
       - hack/homebrew-formula-test.sh
+      - hack/registry-retry.sh
+      - hack/registry-retry-test.sh
       - hack/testdata/homebrew-formula/**
       - hack/testdata/sbom-image.spdx.json
       - hack/versions.env
@@ -108,6 +110,8 @@ jobs:
           key: chart-deps-${{ hashFiles('hack/versions.env', 'charts/*/Chart.lock') }}
       - if: steps.changes.outputs.heavy == 'true'
         run: make release-notes-test
+      - if: steps.changes.outputs.heavy == 'true'
+        run: make registry-retry-test
       # The section in progress, or the one a release PR has just cut (its
       # Unreleased is then empty).
       - if: steps.changes.outputs.heavy == 'true'
@@ -358,25 +362,35 @@ jobs:
       # Each image's index digest, as pushed: the sign job signs these, and
       # the SBOMs are read from them. A signature failing after the push is
       # fixed forward with a new version, never by replacing what was
-      # published (docs/release.md).
+      # published (docs/release.md). The read comes right after the push, so
+      # it may meet the registry's read-after-write race that broke v0.6.1:
+      # it is retried (hack/registry-retry.sh), and only read. The push
+      # itself is the build's (buildx --push): retrying it would rebuild.
       - name: image digests
         run: |
           set -euo pipefail
           for image in operator mcp-report-slack demo-app mcp-corpus mcp-map mcp-front mcp-history mcp-code mcp-releases; do
             ref="${REGISTRY}/takecare-agents-${image}:${VERSION}"
-            digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er .digest)"
+            digest="$(hack/registry-retry.sh "read the digest of ${ref}" docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er .digest)"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for ${ref}" >&2; exit 1; }
             echo "takecare-agents-${image}@${digest}" >>"$RUNNER_TEMP/refs.txt"
           done
+      # Each push is tried at most three times (10 s, then 30 s apart), with
+      # the same package: v0.6.1 lost takecare's push to ghcr answering "not
+      # found" when helm read back by digest the manifest it had just pushed,
+      # to tag it. A retry finds the blobs and the manifest already there and
+      # tags the same digest (the manifest's created date is the package's
+      # mtime, so the digest does not change). The version was checked absent
+      # by "refuse to replace a published version" before any push of this
+      # run; a re-run of the job still stops there (docs/release.md).
       - name: charts
         run: |
           set -euo pipefail
           source hack/versions.env
           for chart in takecare-crds takecare takecare-cluster; do
-            if ! out="$("bin/helm-${HELM_VERSION}" push "bin/charts/${chart}-${VERSION}.tgz" "oci://${REGISTRY}/charts" 2>&1)"; then
-              printf '%s\n' "$out" >&2
-              exit 1
-            fi
+            pkg="bin/charts/${chart}-${VERSION}.tgz"
+            out="$(hack/registry-retry.sh --same-file "$pkg" "helm push ${chart} ${VERSION}" \
+              "bin/helm-${HELM_VERSION}" push "$pkg" "oci://${REGISTRY}/charts")"
             printf '%s\n' "$out"
             # helm push prints "Digest: sha256:…" (Helm 4.3, pkg/registry).
             digest="$(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' <<<"$out")"
