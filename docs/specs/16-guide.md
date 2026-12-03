@@ -78,6 +78,9 @@ spec:
     waitSeconds: 60                      # how long a send blocks before it returns a working task; 5 to 120
     concurrency: 2                       # runs at a time for this Guide; 1 to 8
     queue: 10                            # calls waiting beyond them; 0 to 50
+    callerLimit:                         # one rate for every caller of this Guide, one bucket each (§5.5)
+      requestsPerMinute: 10              # 1 to 120
+      burst: 3                           # 0 to 20
   chat:                                  # full mode (§6)
     connector: slack-chat                # a connector of type chat
     channels: [C0123ABCD]                # Slack channel ids; 1 to 50
@@ -159,7 +162,7 @@ Ends a caller can see:
 
 - **Depth 1.** The Guide calls nobody: its kagent agent has no A2A tool and no sub-agent, which its render test checks, and no route to another agent is rendered for it. Through the Rope, the caller's call is the only delegation (ADR 0009 §7 allows two).
 - **The callee's level and tools only** (ADR 0009 §5): what the caller asks changes neither; the Guide's instructions and its allow-list come from its own spec.
-- **Per caller**: a request limit at the gateway, keyed by the token's issuer and subject (agentgateway 1.7's local rate limit `key`), from the caller's entry, 10 a minute with a burst of 3 by default. Per proxy replica, as every local limit (spec 09 §4).
+- **Per caller**: a request limit at the gateway, one rate per Guide (`spec.rope.callerLimit`, 10 a minute with a burst of 3 by default) and one bucket per caller: a single local rate limit whose `key` is `jwt.iss + " " + jwt.sub`, unambiguous since an issuer URL holds no space (agentgateway 1.7.0: "each distinct value gets its own bucket with the limit above"). Per proxy replica, as every local limit (spec 09 §4). A rate per caller is not offered: a local limit has one rate, so different rates need one conditional entry per rate, and agentgateway 1.7.0 bounds both the `local` and the `conditional` lists to 16 entries, fewer than the 64 callers a list may hold. A caller that needs another rate is served by another Guide.
 - **Per Guide**: `concurrency` runs at a time, `queue` calls waiting, `timeoutSeconds` per run; its model calls under the Ranger's caps like every role's.
 - **Per call**: a question of at most 4 KiB, an answer of at most 16 KiB (cut, and said in the record), at most 32 sources.
 
@@ -173,6 +176,8 @@ The `chat` connector type (spec 06 §4) arrives with the Guide. Its first implem
 - it acknowledges each envelope at once with its `envelope_id`, before any work, so that Slack does not retry; it reconnects on `warning` and `refresh_requested`, and keeps one connection (Slack allows ten, and spreads events over all of them);
 - it forwards a message event to the operator's chat intake (in-cluster, a bearer token like the alert intake's, constant-time compared) only when it comes from a listed channel of some Guide: an app mention outside a thread starts a conversation; a message in a thread the operator already holds a conversation for continues it. Its own messages, other bots' messages, edits and deletions are dropped and counted;
 - replies are posted by the operator through the connector's reply tool, in the thread, over the gateway (MCP, as the report connector's posts): **the agent never holds a Slack tool**, and publishing stays deterministic (spec 02 §4).
+
+This does not reopen the option ADR 0023 rejected (Slack buttons through Socket Mode with an app token): an inbound message only triggers an answer in its thread, no write is made for the Slack user in any cluster, and no map from a Slack user to a Kubernetes or identity-provider identity is introduced (§6.3).
 
 The add-on's Secret holds the app-level token and the bot token; the chart names it, never generates it. The Slack scopes and event subscriptions are fixed in lot G5a from Slack's documentation, the least that reads mentions and thread replies and posts in threads.
 
@@ -196,7 +201,7 @@ One record per thread; one turn per message; one engine run per turn. The runs o
 
 - **Issued by the customer.** The Bib is a JWT from the customer's OIDC identity provider (D3). TakeCare mints no token and holds no client secret.
 - **Declared in Git.** An issuer (its `iss`, its JWKS URL, the Rope's audience) and each caller (issuer and subject) are entries of the approved list, applied by the customer's GitOps (ADR 0019).
-- **Checked per call at the gateway**, on the Rope's route: JWT authentication in `Strict` mode, the issuer's audience required, `exp` required; an `Allow` rule with one expression per caller of this Guide (`jwt.iss == '<issuer>' && jwt.sub == '<subject>'`); the per-caller limit keyed by issuer and subject; the caller's issuer and subject written into request headers the gateway sets (`set` replaces a value the client sent). The operator checks the headers again against the approved list before it creates a record.
+- **Checked per call at the gateway**, on the Rope's route: JWT authentication in `Strict` mode, the issuer's audience required, `exp` required; an `Allow` rule with one expression per caller of this Guide (`jwt.iss == '<issuer>' && jwt.sub == '<subject>'`); the Guide's caller limit, one bucket per issuer and subject (§5.5); the caller's issuer and subject written into request headers the gateway sets (`set` replaces a value the client sent). The operator checks the headers again against the approved list before it creates a record.
 - **Revoked** by removing the caller's entry in a pull request: the operator re-renders the Allow rule and the next call is refused; tokens are short-lived, so a revoked identity also stops at the identity provider (D8).
 - **Audited**: the Rope Gateway's access log carries the caller (`takecare.caller`), the record names it, the trace carries it, and the metrics count by caller.
 
@@ -225,9 +230,9 @@ spec:
     - name: team-shop-assistant
       issuer: corp-idp
       subject: 8c1d2f0e-shop-assistant
-      requestsPerMinute: 10                        # 1 to 120
-      burst: 3                                     # 0 to 20
 ```
+
+A caller entry carries no rate: the rate is the Guide's (`spec.rope.callerLimit`, §5.5), so the gateway policy keeps one local limit whatever the number of callers.
 
 Rules (CEL): names are DNS labels and unique; a caller's issuer names a listed issuer; an (issuer, subject) pair appears once; URLs are `https` with a host. The JWKS is fetched by the gateway, never by the operator, and no key is stored in the list (agentgateway's inline JWKS is for testing only). Status: `Ready`, the issuers and callers counted, and each Guide that names a caller the list lacks.
 
@@ -253,7 +258,7 @@ The engine changes are in lot G5b only (§6.2). The lead-climber mode needs none
 | What | Where | Policy |
 |---|---|---|
 | The Rope's route `/rope/<guide>/` | the Rope Gateway (ADR 0027) | an HTTPRoute to the operator's Rope Service, one per Guide with `spec.rope` |
-| The Bib | that route | `traffic.jwtAuthentication` (`Strict`, one provider per issuer the Guide's callers use, with its audience and `jwks.remote.url`); `traffic.authorization` (`Allow`, one expression per caller); `traffic.rateLimit.local` per caller (`key` on issuer and subject); a request transformation setting `x-takecare-caller-issuer` and `x-takecare-caller-subject` from the token |
+| The Bib | that route | `traffic.jwtAuthentication` (`Strict`, one provider per issuer the Guide's callers use, with its audience and `jwks.remote.url`); `traffic.authorization` (`Allow`, one expression per caller, at most 64 of agentgateway's 256 `matchExpressions`); `traffic.rateLimit.local` with one entry, the Guide's `callerLimit`, `key` `jwt.iss + " " + jwt.sub`; a request transformation setting `x-takecare-caller-issuer` and `x-takecare-caller-subject` from the token |
 | The journal | the Rope Gateway | the Ranger's journal Marker, extended to this Gateway, with the caller in each line |
 | The gateway request limit | the Rope Gateway | the Ranger's gateway request limit, extended to this Gateway, from `Practitioner` |
 | The Guide's own routes | the internal Gateway | as every role: its A2A route (the operator only), its model route with the Ranger's caps and allowed models, its MCP routes with their allow-lists |
@@ -284,14 +289,14 @@ The bar is set by the product owner from the bench's first report; the proposed 
 ## 14. Test plan
 
 - The approved list's CEL rules: a duplicate caller, an unknown issuer, an `http` JWKS URL, another name than `main`.
-- The Bib's rendering (golden files): one provider per issuer, one Allow expression per resolved caller, the limit's key, the headers set; a caller removed disappears from the rendered rule; a Guide without resolved callers renders a rule that refuses every call (`Require` with the expression `false`, as the Ranger's denied models, spec 09 §4), never an open route.
+- The Bib's rendering (golden files): one provider per issuer, one Allow expression per resolved caller, exactly one local limit with the Guide's rate and the key on issuer and subject whatever the number of callers (64 included), the headers set; a caller removed disappears from the rendered rule; a Guide without resolved callers renders a rule that refuses every call (`Require` with the expression `false`, as the Ranger's denied models, spec 09 §4), never an open route.
 - The Rope's server: the card behind the check; a message with a `taskId` or a `contextId` refused; another caller's task not found; the operator's caller check with forged and missing headers; the queue full; every end of §5.4.
 - Masking and filtering of the record against the guard corpus's samples; the cut of a long answer; a source no call read dropped.
 - The Guide's agent render: no A2A tool, no sub-agent, no `propose` or `act` tool at any level.
 - The chat-slack mode against a fake Socket Mode server: acknowledgement before work, reconnection on `refresh_requested`, unlisted channels, own messages and edits dropped, a retried envelope deduplicated.
 - Sessions: three turns share one context; a lost send found again by context and message id; `Asked` posted and kept masked; `maxTurns` and `idleHours`.
 - Retention: the sweep by age and by count.
-- The chart smoke (G2): on the Rope Gateway, no token 401, a wrong audience 401, an expired token 401, an unlisted subject 403, a forged caller header replaced, a caller removed 403 after one reconcile, the limit 429; the internal Gateway's routes unreachable through the Rope Gateway (404).
+- The chart smoke (G2): on the Rope Gateway, no token 401, a wrong audience 401, an expired token 401, an unlisted subject 403, a forged caller header replaced, a caller removed 403 after one reconcile, the limit 429 for one caller while another caller of the same Guide is still served; the internal Gateway's routes unreachable through the Rope Gateway (404).
 - The e2e: a Rope call answered with the fake model, its record written, its trace; a Slack thread of two turns through the fake Slack.
 
 ## 15. Acceptance criteria
@@ -353,7 +358,7 @@ Each needs its own go when its lot is built:
 
 ## Upstream documentation read
 
-- agentgateway 1.7.0: "JWT auth" (setup) and "Authorization" (agentgateway.dev, Kubernetes docs), and the `AgentgatewayPolicy` API at the `v1.7.0` tag (`controller/api/v1alpha1/agentgateway/agentgateway_policy_types.go`): `jwtAuthentication` modes (`Strict` by default), providers with `issuer`, `audiences` and `jwks.remote.url` (or `backendRef` with `jwksPath`), `cacheDuration` of at least 5 minutes, `validation.requiredClaims` (`exp` by default), the JWT removed before forwarding unless `preserveToken`; 401 when authentication fails, 403 when authorization refuses; `Allow` passes when one expression matches and refuses everything else; claims as `jwt.<claim>` in CEL; a `traffic` policy targets a Gateway, a ListenerSet, an HTTPRoute, a GRPCRoute or an InferencePool; the local rate limit's `key`, a CEL expression giving one bucket per value; the `AgentgatewayParameters` overlay of the generated Service; the proxy's A2A handling (`crates/agentgateway/src/a2a`), which classifies calls and rewrites agent cards.
+- agentgateway 1.7.0: "JWT auth" (setup) and "Authorization" (agentgateway.dev, Kubernetes docs), and the `AgentgatewayPolicy` API at the `v1.7.0` tag (`controller/api/v1alpha1/agentgateway/agentgateway_policy_types.go`): `jwtAuthentication` modes (`Strict` by default), providers with `issuer`, `audiences` and `jwks.remote.url` (or `backendRef` with `jwksPath`), `cacheDuration` of at least 5 minutes, `validation.requiredClaims` (`exp` by default), the JWT removed before forwarding unless `preserveToken`; 401 when authentication fails, 403 when authorization refuses; `Allow` passes when one expression matches and refuses everything else; claims as `jwt.<claim>` in CEL; a `traffic` policy targets a Gateway, a ListenerSet, an HTTPRoute, a GRPCRoute or an InferencePool; the local rate limit (`LocalRateLimit`): one `requests`, `burst` and `unit` per entry, and a `key`, a CEL expression for which "each distinct value gets its own bucket with the limit above"; `rateLimit.local` and `rateLimit.conditional` (entries with a CEL `condition`, the first match applied) each hold at most 16 entries (`MaxItems=16`); the authorization `policy.matchExpressions`, 1 to 256 expressions of at most 16 KiB each (the `agentgatewaypolicies` CRD at the tag); the `AgentgatewayParameters` overlay of the generated Service; the proxy's A2A handling (`crates/agentgateway/src/a2a`), which classifies calls and rewrites agent cards.
 - kagent 0.10.6 (`v0.10.6` tag): the architecture notes on data flow and A2A sub-agents: the A2A `contextId` becomes the ADK session id, the `x-user-id` header scopes a session to a user; the `Agent` API's `allowedHeaders` (A2A request headers propagated to MCP tool calls) and `headersFrom` (static headers from a Secret or a ConfigMap).
 - A2A 1.0.0 (a2a-protocol.org, specification): §3.4.1 to §3.4.3 (`contextId`: a server may refuse a client's context, must refuse a mismatching `taskId` and `contextId`), §3.2.2 and §4.1.3 (task states; `input-required` and `auth-required` interrupted), §3.3.2 (refuse missing credentials; never reveal resources the client may not see), §4.5.5 (`openIdConnect` scheme), §7.1 to §7.6 (encrypted transport, credentials in headers on every request, every request authenticated).
 - Slack: "Using Socket Mode" and `apps.connections.open` (docs.slack.dev): an app-level token in the `Authorization` header returns a temporary WebSocket URL; each envelope acknowledged by its `envelope_id`; up to ten connections with events spread over them; `warning` and `refresh_requested` disconnects; no public endpoint; Socket Mode apps are not listed in Slack's public marketplace.

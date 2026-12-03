@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed |
 | Date | 2026-12-03 |
-| Relates to | ADR 0001, ADR 0002, ADR 0008, ADR 0009, ADR 0011, ADR 0016, ADR 0026; specs 01, 09 (§4, §7, §8), 16 |
+| Relates to | ADR 0001, ADR 0002, ADR 0008, ADR 0009, ADR 0011, ADR 0016, ADR 0023, ADR 0026; specs 01, 09 (§4, §7, §8), 16 |
 
 ## Context
 
@@ -18,6 +18,7 @@ Facts that bound the answer:
 - The internal Gateway carries the model routes (the provider key is behind them, ADR 0004), the MCP routes to the connectors and the engine's A2A routes. Their protection is the network: the routes identify agents by path (ADR 0008).
 - A2A 1.0 §7.1 requires encrypted transport in production.
 - A `traffic` policy (the Bib's JWT check, authorization, limits) can target a Gateway, a ListenerSet or an HTTPRoute (agentgateway 1.7.0); `frontend` policies target a Gateway only.
+- ADR 0023 records the product owner's rule "no publicly exposed TakeCare application, no authentication of our own", and rejects Slack buttons because a TakeCare component would act for a person.
 - ADR 0016 already exposes one endpoint per workload cluster, as a LoadBalancer or behind the customer's ingress in TLS passthrough, with the customer's certificates.
 
 ## Decision
@@ -37,6 +38,8 @@ Facts that bound the answer:
 7. **Nothing else of X1 is opened.** The customer's own agents' model and MCP calls through the gateway (spec 09 §8) stay out; opening them later is a new listener or a new Gateway under a new ADR, with the same rules: TLS, one host, only its routes, an identity checked on every call.
 
 ## Consequences
+
+- This is TakeCare's first publicly reachable endpoint, and it fits ADR 0023's rule: the Rope is an A2A API for the teams' assistants, not a web application for people; it holds no login of its own, since the caller's identity is the customer's identity provider (ADR 0026); it performs no write for anyone, only an answer; and the exposure is the one the product owner decided as D9 (spec 16).
 
 - One more proxy Deployment and Service when the Rope is on (agentgateway's proxy per Gateway); nothing when it is off, so the demo and existing installations are unchanged.
 - A new qualification criterion when the Rope is on: the administration cluster accepts one inbound TLS endpoint for the Rope's host, the customer issues its certificate and publishes its DNS name, and the gateway reaches the customer's JWKS URL.
