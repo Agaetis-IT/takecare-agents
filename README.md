@@ -60,6 +60,8 @@ takecare version
 
 The formula installs the release's own binary, for Apple silicon or Intel, and checks it against the SHA-256 of the release's signed checksums file: the release workflow verifies that signature before it writes the formula. `brew upgrade takecare` follows each final release; release candidates are not in the tap.
 
+From 0.7.0 on, the formula also installs the shell completions for zsh, bash and fish; elsewhere, `takecare completion zsh|bash|fish` prints the script ([how to load it](docs/how-to/takecare-command.md#shell-completion)).
+
 On Linux and Windows, each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command on `amd64` and `arm64`: archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt` (the macOS archives are attached too, for the formula). Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.6.2 on Linux amd64:
 
 ```bash
