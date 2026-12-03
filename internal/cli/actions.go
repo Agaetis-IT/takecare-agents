@@ -42,6 +42,9 @@ type Action struct {
 	PausedUntil string `json:"pausedUntil,omitempty"`
 	// Written is false when resume found no pause.
 	Written bool `json:"written"`
+	// VersionSkew is set when takecare and the cluster are more than one
+	// minor version apart (skew.go).
+	VersionSkew *VersionSkew `json:"versionSkew,omitempty"`
 }
 
 // cluster are the flags of the commands that talk to a cluster.
