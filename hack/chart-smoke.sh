@@ -1899,23 +1899,45 @@ rope_limited() {
 }
 
 # rope_internal_path is a path of a route on the internal Gateway.
+# The paths are captured first: under pipefail, a grep that stops at its
+# first match can fail the pipeline on the writer's SIGPIPE.
 rope_internal_path() {
-  kubectl -n "$NS" get httproutes -o jsonpath='{.items[?(@.spec.parentRefs[0].name=="agentgateway-proxy")].spec.rules[0].matches[0].path.value}' | tr ' ' '\n' | grep -m1 '^/'
+  local paths
+  paths="$(kubectl -n "$NS" get httproutes -o jsonpath='{.items[?(@.spec.parentRefs[0].name=="agentgateway-proxy")].spec.rules[0].matches[0].path.value}')" || return 1
+  tr ' ' '\n' <<<"$paths" | sed -n '\#^/#{p;q;}'
 }
 
 # rope_marker NAME: the Ranger lists the Marker on the Rope Gateway.
 rope_marker() {
-  local _
+  local _ markers=""
   for _ in $(seq 30); do
-    kubectl get takecareranger main -o jsonpath='{range .status.markers[*]}{.name} {.target}{"\n"}{end}' | grep -qx "$1 Gateway/takecare-rope" && return 0
+    markers="$(kubectl get takecareranger main -o jsonpath='{range .status.markers[*]}{.name} {.target}{"\n"}{end}' 2>/dev/null || true)"
+    grep -qx "$1 Gateway/takecare-rope" <<<"$markers" && return 0
     sleep 2
   done
+  echo "the Ranger's Markers: $(tr '\n' ';' <<<"$markers")" >>"$DIAG"
   return 1
 }
 
-# rope_journal: the Rope Gateway's access log names the caller.
+# rope_journal: the Rope Gateway's access log names the caller. It waits
+# for the journal's Marker, then calls again on each attempt: a call made
+# before the gateway followed the journal policy is not in the journal.
+# The caller is pay, whose Bib limit (2 a minute, burst 1) serves one call
+# every 30 s: within the 60 s of the loop one call passes, whether or not
+# a refused one is journaled. The log is captured, then searched (no
+# "| grep -q" under pipefail); on a failure, its last lines go to the
+# diagnosis, masked.
 rope_journal() {
-  kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=takecare-rope --tail=500 | grep 'takecare.journal' | grep 'takecare.caller' | grep -q "$ROPE_SHOP"
+  local _ lines=""
+  rope_marker journal || return 1
+  for _ in $(seq 30); do
+    rope_call pay /rope/smoke/ >/dev/null 2>&1 || true
+    lines="$(kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=takecare-rope --tail=500 2>/dev/null || true)"
+    awk -v who="$ROPE_PAY" 'index($0, "takecare.journal") && index($0, "takecare.caller") && index($0, who) { found = 1 } END { exit !found }' <<<"$lines" && return 0
+    sleep 2
+  done
+  { echo "  the Rope Gateway's last log lines:"; tail -5 <<<"$lines" | dump_lines | sed 's/^/  /'; } >>"$DIAG"
+  return 1
 }
 
 # rope_upgrade ARGS...: turns the Rope on or off on the installed release.
