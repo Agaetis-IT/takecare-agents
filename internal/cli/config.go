@@ -6,8 +6,10 @@ package cli
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
+	"unicode"
 
 	"github.com/agaetis-it/takecare-agents/internal/training"
 )
@@ -15,11 +17,52 @@ import (
 // configSchemaVersion versions the shape of config view --output json.
 const configSchemaVersion = 1
 
-// masked stands for every value config view shows.
+// masked stands for a secret value in config view.
 const masked = "****"
 
+// secretSuffixes end the name of a setting whose value is a secret:
+// config view masks it, whatever the setting.
+var secretSuffixes = []string{"_KEY", "_TOKEN", "_SECRET", "_PASSWORD"}
+
+// plainSettings are the settings known to hold no secret: config view
+// shows their value. A setting neither here nor secret-named is masked
+// too, since the command cannot tell what it holds.
+var plainSettings = []string{accessibleEnvKey, slackOnCallChannelEnv, slackReviewChannelEnv}
+
+// The Slack channels the demo posts to (spec 03), shown in clear.
+const (
+	slackOnCallChannelEnv = "TAKECARE_SLACK_ONCALL_CHANNEL"
+	slackReviewChannelEnv = "TAKECARE_SLACK_REVIEW_CHANNEL"
+)
+
+// secretSetting tells whether config view masks a setting's value: a
+// secret-named one always, and any one it does not know.
+func secretSetting(key string) bool {
+	for _, s := range secretSuffixes {
+		if strings.HasSuffix(key, s) {
+			return true
+		}
+	}
+	return !slices.Contains(plainSettings, key)
+}
+
+// shownValue is a setting's value as config view prints it: masked when
+// secret, else quoted when it holds a character a terminal would not
+// print as written.
+func shownValue(key, value string) string {
+	if secretSetting(key) {
+		return masked
+	}
+	for _, r := range value {
+		if !unicode.IsPrint(r) {
+			return strconv.Quote(value)
+		}
+	}
+	return value
+}
+
 const configUsage = `takecare config view: show the TAKECARE_ settings, the files they come from
-and which one wins, values masked (spec 13 §3.7).
+and which one wins; a secret's value is masked (spec 13 §3.7).
 
 Usage:
   takecare config view [--env-file F] [--output text|json]
@@ -30,10 +73,14 @@ $XDG_CONFIG_HOME/takecare/env (or the user's configuration directory:
 ~/Library/Application Support on macOS). A .env in the current directory
 is not read. A file holding ` + training.ModelKeyEnv + ` must have mode 0600 or
 narrower. The command reads these files and never writes them.
+
+A value is shown only for a setting known to hold no secret (` + accessibleEnvKey + `,
+the Slack channels); a setting whose name ends in _KEY, _TOKEN, _SECRET or
+_PASSWORD, and any setting the command does not know, is masked.
 `
 
 // ConfigView is what config view prints: the files looked for and the
-// settings set, never a value.
+// settings set, a secret's value masked.
 type ConfigView struct {
 	SchemaVersion int            `json:"schemaVersion"`
 	Files         []settingsFile `json:"files"`
@@ -44,6 +91,9 @@ type ConfigView struct {
 // sources it overrides.
 type SettingView struct {
 	Key string `json:"key"`
+	// Value is the value that wins, or **** for a secret or an unknown
+	// setting.
+	Value string `json:"value"`
 	// Source is "environment" or a file's path.
 	Source     string   `json:"source"`
 	Overridden []string `json:"overridden,omitempty"`
@@ -106,7 +156,7 @@ func (a *app) configView() ConfigView {
 			}
 		}
 		if len(sources) > 0 {
-			v.Settings = append(v.Settings, SettingView{Key: k, Source: sources[0], Overridden: sources[1:]})
+			v.Settings = append(v.Settings, SettingView{Key: k, Value: shownValue(k, a.setting(k)), Source: sources[0], Overridden: sources[1:]})
 		}
 	}
 	return v
@@ -129,13 +179,13 @@ func (a *app) printConfig(v ConfigView) error {
 		_, _ = fmt.Fprintln(w, "\nNo TAKECARE_ setting is set.")
 		return w.Flush()
 	}
-	_, _ = fmt.Fprintln(w, "\nSettings, values masked:")
+	_, _ = fmt.Fprintln(w, "\nSettings, secret values masked:")
 	for _, s := range v.Settings {
 		from := "from " + s.Source
 		if len(s.Overridden) > 0 {
 			from += ", overriding " + strings.Join(s.Overridden, ", ")
 		}
-		_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\n", s.Key, masked, from)
+		_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\n", s.Key, s.Value, from)
 	}
 	return w.Flush()
 }
