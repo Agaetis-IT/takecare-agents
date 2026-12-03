@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package bib
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
+
+// PolicyGVK is the kind of the Bib's policy.
+var PolicyGVK = schema.GroupVersionKind{Group: "agentgateway.dev", Version: "v1alpha1", Kind: "AgentgatewayPolicy"}
+
+// The headers the gateway sets from the caller's token, replacing any value
+// the client sent: the backend reads the caller from them and checks it
+// again against the list (ADR 0026 §4).
+const (
+	HeaderCallerIssuer  = "x-takecare-caller-issuer"
+	HeaderCallerSubject = "x-takecare-caller-subject"
+)
+
+// RateKey gives each caller its own bucket at the role's rate: an issuer
+// URL holds no space, so the key is unambiguous (spec 16 §5.5).
+const RateKey = `jwt.iss + " " + jwt.sub`
+
+// PolicySuffix names the Bib's policy after the route it targets.
+const PolicySuffix = "-bib"
+
+// Limit is the role's rate, the same for each caller (spec 16 §5.5).
+type Limit struct {
+	RequestsPerMinute int32
+	Burst             int32
+}
+
+// Policy is the Bib's check on one HTTPRoute of the namespace (spec 16
+// §11): JWT authentication in Strict mode, one provider per issuer the
+// callers use, with its audience and its keys' URL; an Allow rule with
+// one expression per caller, matching issuer and subject together; one
+// local limit keyed by issuer and subject; and the caller headers. On the
+// gateway these run in that order: authentication, authorization, the
+// limit, then the transformation, so a refused call is never counted and
+// the headers come from a token already checked. With no caller, the
+// policy only refuses every call.
+func Policy(namespace, route string, callers []Caller, limit Limit) *unstructured.Unstructured {
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(PolicyGVK)
+	u.SetNamespace(namespace)
+	u.SetName(route + PolicySuffix)
+	target := []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": route}}
+	u.Object["spec"] = map[string]any{"targetRefs": target, "traffic": traffic(callers, limit)}
+	return u
+}
+
+func traffic(callers []Caller, limit Limit) map[string]any {
+	if len(callers) == 0 {
+		return map[string]any{"authorization": rule("Require", []any{"false"})}
+	}
+	callers = slices.SortedFunc(slices.Values(callers), func(a, b Caller) int { return cmp.Compare(a.Name, b.Name) })
+	allow := make([]any, 0, len(callers))
+	for _, c := range callers {
+		allow = append(allow, "jwt.iss == "+celString(c.Issuer.Issuer)+" && jwt.sub == "+celString(c.Subject))
+	}
+	return map[string]any{
+		"jwtAuthentication": map[string]any{"mode": "Strict", "providers": providers(callers)},
+		"authorization":     rule("Allow", allow),
+		"rateLimit": map[string]any{"local": []any{map[string]any{
+			"requests": int64(limit.RequestsPerMinute),
+			"burst":    int64(limit.Burst),
+			"unit":     "Minutes",
+			"key":      RateKey,
+		}}},
+		"transformation": map[string]any{"request": map[string]any{"set": []any{
+			map[string]any{"name": HeaderCallerIssuer, "value": "jwt.iss"},
+			map[string]any{"name": HeaderCallerSubject, "value": "jwt.sub"},
+		}}},
+	}
+}
+
+// providers is one provider per issuer the callers use, by issuer name.
+// The token must carry the issuer's audience and an expiry; the gateway
+// fetches the keys by URL and removes the token before the backend.
+func providers(callers []Caller) []any {
+	var out []any
+	seen := map[string]bool{}
+	byName := slices.SortedFunc(slices.Values(callers), func(a, b Caller) int { return cmp.Compare(a.Issuer.Name, b.Issuer.Name) })
+	for _, c := range byName {
+		i := c.Issuer
+		if seen[i.Name] {
+			continue
+		}
+		seen[i.Name] = true
+		out = append(out, map[string]any{
+			"issuer":     i.Issuer,
+			"audiences":  []any{i.Audience},
+			"jwks":       map[string]any{"remote": map[string]any{"url": i.JWKSURL}},
+			"validation": map[string]any{"requiredClaims": []any{"exp"}},
+		})
+	}
+	return out
+}
+
+// rule is an authorization rule: Allow passes when one expression holds,
+// Require when every one does.
+func rule(action string, exprs []any) map[string]any {
+	return map[string]any{"action": action, "policy": map[string]any{"matchExpressions": exprs}}
+}
+
+// celString is s as a CEL string literal: CEL reads Go's quoted form,
+// escapes included, so no value of the list can end the literal.
+func celString(s string) string { return strconv.Quote(s) }
