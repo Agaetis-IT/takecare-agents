@@ -83,10 +83,11 @@ func checkActionSkew(ctx context.Context, t *testing.T, admin client.Client, ali
 	const (
 		flagYes         = "--yes"
 		kindClusterRole = "ClusterRole"
+		platformName    = "main" // a singleton
 		ahead           = "v0.8.0"
 		warning         = "takecare: warning: takecare v0.8.0 and TakeCare 0.6.0 in the cluster are more than one minor version apart"
 	)
-	platform := &v1alpha1.TakeCarePlatform{Name: "skew", Labels: map[string]string{versionLabel: "0.6.0"},
+	platform := &v1alpha1.TakeCarePlatform{Name: platformName, Labels: map[string]string{versionLabel: "0.6.0"},
 		Spec: v1alpha1.TakeCarePlatformSpec{Models: []v1alpha1.ModelSpec{{Name: "default", BaseURL: "https://models.example/v1",
 			Model: "m", APIKeySecretRef: v1alpha1.SecretKeyRef{Name: "model", Key: "apiKey"}}}}}
 	if err := admin.Create(ctx, platform); err != nil {
