@@ -16,8 +16,11 @@ on:
       - internal/gatewayapi/**
       - internal/front/**
       - internal/guard/**
+      - internal/bib/**
+      - internal/controller/ranger/**
       - cmd/**
       - test/fakeslack/**
+      - test/ropeissuer/**
       - Dockerfile
       - .dockerignore
       - go.mod
@@ -30,8 +33,11 @@ on:
       - internal/gatewayapi/**
       - internal/front/**
       - internal/guard/**
+      - internal/bib/**
+      - internal/controller/ranger/**
       - cmd/**
       - test/fakeslack/**
+      - test/ropeissuer/**
       - Dockerfile
       - .dockerignore
       - go.mod
