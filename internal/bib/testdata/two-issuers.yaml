@@ -1,0 +1,52 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: rope-guide-platform-bib
+  namespace: takecare-system
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: rope-guide-platform
+  traffic:
+    authorization:
+      action: Allow
+      policy:
+        matchExpressions:
+        - jwt.iss == "https://idp.example.com/realms/teams" && jwt.sub == "41b7e9a2-alice"
+        - jwt.iss == "https://partner.example.org/realms/teams" && jwt.sub == "service-account-payments"
+        - jwt.iss == "https://idp.example.com/realms/teams" && jwt.sub == "8c1d2f0e-shop-assistant"
+    jwtAuthentication:
+      mode: Strict
+      providers:
+      - audiences:
+        - takecare-rope
+        issuer: https://idp.example.com/realms/teams
+        jwks:
+          remote:
+            url: https://idp.example.com/realms/teams/protocol/openid-connect/certs
+        validation:
+          requiredClaims:
+          - exp
+      - audiences:
+        - takecare-rope
+        issuer: https://partner.example.org/realms/teams
+        jwks:
+          remote:
+            url: https://partner.example.org/realms/teams/protocol/openid-connect/certs
+        validation:
+          requiredClaims:
+          - exp
+    rateLimit:
+      local:
+      - burst: 3
+        key: jwt.iss + " " + jwt.sub
+        requests: 10
+        unit: Minutes
+    transformation:
+      request:
+        set:
+        - name: x-takecare-caller-issuer
+          value: jwt.iss
+        - name: x-takecare-caller-subject
+          value: jwt.sub

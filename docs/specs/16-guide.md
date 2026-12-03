@@ -272,6 +272,8 @@ A caller's `kind` is required: the operator serves an assistant one turn per cal
 
 Rules (CEL): names are DNS labels and unique; a caller's issuer names a listed issuer; an (issuer, subject) pair appears once; URLs are `https` with a host. The JWKS is fetched by the gateway, never by the operator, and no key is stored in the list (agentgateway's inline JWKS is for testing only). Status: `Ready`, the issuers and callers counted, and each Guide that names a caller the list lacks.
 
+As built in G1: an issuer's `iss` is also listed once (two entries with one `iss` would render two providers for one issuer); URLs carry no query, fragment or credentials, as agentgateway's own `url` field requires; a subject and an audience are printable ASCII with no space; `maxTokenLifetimeMinutes` defaults to 15 and is not rendered before G2 settles question 3 (§16). The status holds `observedGeneration`, `Ready` (reason `Accepted`, or `Invalid` naming the first rule broken and the entry, never a subject or an audience), and `issuers` and `callers`, the counts; the Guides that name a missing caller are added with the Guide's kind (G3a). The operator reads the list again with these rules, entry by entry, before it renders a Bib: an entry stored before a rule is left out (`NotInList`, or `IssuerMissing` for the callers of an issuer left out), and the others stay served. Each provider of the Bib's policy names `exp` in its required claims explicitly, rather than relying on agentgateway's default. The operator writes the list's status with `patch` only.
+
 The Intendant's inventory lists the approved list's callers next to the agents and connectors (spec 10 §8): what is in circulation includes who may call.
 
 ## 9. The record's content, masking and retention (D7)

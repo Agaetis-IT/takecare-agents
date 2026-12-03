@@ -36,6 +36,7 @@ import (
 	takecarev1alpha1 "github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/alerts"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
+	"github.com/agaetis-it/takecare-agents/internal/controller/approvedlist"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 	"github.com/agaetis-it/takecare-agents/internal/controller/demo"
 	"github.com/agaetis-it/takecare-agents/internal/controller/intendant"
@@ -396,6 +397,15 @@ func setupRanger(mgr ctrl.Manager, cfg config, promClient *http.Client) error {
 	return nil
 }
 
+// setupApprovedList reports the approved list's status (spec 16 §8): the
+// operator only reads the list.
+func setupApprovedList(mgr ctrl.Manager) error {
+	if err := (&approvedlist.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the approved list controller: %w", err)
+	}
+	return nil
+}
+
 // setupControllers wires every controller and runnable on the manager, in
 // production and in the startup test alike: a type a controller watches
 // that the scheme does not know fails here, not on the cluster.
@@ -564,11 +574,12 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		return nil, err
 	}
 	// The Mécano, then the verdicts on the runs of the Doc, the Kiné and
-	// the Mécano (ADR 0023).
+	// the Mécano (ADR 0023), and the approved list (spec 16 §8).
 	if err := errors.Join(setupMecano(mgr, cfg, mcpClient, gatewayClient, roleRuns{
 		a2a: a2aClient, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
-	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict"))); err != nil {
+	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
+		setupApprovedList(mgr)); err != nil {
 		return nil, err
 	}
 	caBundle, err := parseCABundle(cfg.caBundle)

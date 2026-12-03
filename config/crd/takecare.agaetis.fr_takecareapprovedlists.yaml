@@ -1,0 +1,271 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+    helm.sh/resource-policy: keep
+  name: takecareapprovedlists.takecare.agaetis.fr
+spec:
+  group: takecare.agaetis.fr
+  names:
+    categories:
+    - takecare
+    kind: TakeCareApprovedList
+    listKind: TakeCareApprovedListList
+    plural: takecareapprovedlists
+    shortNames:
+    - tcapprovedlist
+    singular: takecareapprovedlist
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.issuers
+      name: Issuers
+      type: integer
+    - jsonPath: .status.callers
+      name: Callers
+      type: integer
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TakeCareApprovedList is what the customer approved, applied by its GitOps
+          (ADR 0019, spec 16 §8). There is one, named main; the operator only reads
+          it and reports it in its status.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              TakeCareApprovedListSpec is what the customer's Git approves (ADR 0019):
+              in its first shape, the identity providers whose tokens a caller may
+              present and the callers themselves, each an issuer and a subject (the
+              Bib, ADR 0026, spec 16 §8). Skills and prompts join it later,
+              additively.
+            properties:
+              callers:
+                description: |-
+                  Who may call: a team's assistant or a person, each matched by the
+                  issuer and the subject of its token.
+                items:
+                  description: |-
+                    ApprovedCaller is one caller: an issuer's subject, and its kind. It
+                    carries no rate: the rate is the role's.
+                  properties:
+                    issuer:
+                      description: The name of an entry of issuers.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    kind:
+                      description: |-
+                        How the caller is served, from this entry and never from the
+                        request.
+                      enum:
+                      - Assistant
+                      - Person
+                      type: string
+                    name:
+                      description: DNS-1123 label, unique in the list, named by the
+                        roles that serve it.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    subject:
+                      description: 'The tokens'' sub claim, exactly: printable ASCII,
+                        no space.'
+                      maxLength: 255
+                      minLength: 1
+                      pattern: ^[!-~]+$
+                      type: string
+                  required:
+                  - issuer
+                  - kind
+                  - name
+                  - subject
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              issuers:
+                description: The identity providers whose tokens the gateway accepts.
+                items:
+                  description: |-
+                    ApprovedIssuer is one identity provider of the customer. Its keys are
+                    fetched by the gateway from jwksURL, never by the operator, and no key
+                    is stored here.
+                  properties:
+                    audience:
+                      description: |-
+                        The audience the tokens must carry for the Rope: a token issued for
+                        another application is refused.
+                      maxLength: 256
+                      minLength: 1
+                      pattern: ^[!-~]+$
+                      type: string
+                    discoveryURL:
+                      description: |-
+                        The issuer's OpenID configuration, which the Rope's agent card
+                        declares (A2A openIdConnect scheme): an https URL with a host.
+                      maxLength: 1024
+                      pattern: ^https://[^\s/?#@]+(/[^\s?#]*)?$
+                      type: string
+                    issuer:
+                      description: 'The tokens'' iss claim, exactly: an https URL
+                        with a host.'
+                      maxLength: 256
+                      pattern: ^https://[^\s/?#@]+(/[^\s?#]*)?$
+                      type: string
+                    jwksURL:
+                      description: |-
+                        Where the gateway fetches the issuer's keys: an https URL with a
+                        host, no query and no fragment.
+                      maxLength: 1024
+                      pattern: ^https://[^\s/?#@]+(/[^\s?#]*)?$
+                      type: string
+                    maxTokenLifetimeMinutes:
+                      default: 15
+                      description: |-
+                        The longest lifetime a token of this issuer may have, in minutes
+                        (spec 16 §16, question 3). Defaults to 15.
+                      format: int32
+                      maximum: 60
+                      minimum: 1
+                      type: integer
+                    name:
+                      description: DNS-1123 label, unique in the list, named by callers.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - audience
+                  - discoveryURL
+                  - issuer
+                  - jwksURL
+                  - name
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+            x-kubernetes-validations:
+            - message: a caller's issuer names an entry of issuers
+              rule: '!has(self.callers) || self.callers.all(c, has(self.issuers) &&
+                self.issuers.exists(i, i.name == c.issuer))'
+            - message: an issuer and a subject name one caller only
+              rule: '!has(self.callers) || self.callers.all(c, self.callers.exists_one(d,
+                d.issuer == c.issuer && d.subject == c.subject))'
+            - message: an issuer's iss is listed once
+              rule: '!has(self.issuers) || self.issuers.all(i, self.issuers.exists_one(j,
+                j.issuer == i.issuer))'
+          status:
+            description: TakeCareApprovedListStatus is the list as the operator read
+              it.
+            properties:
+              callers:
+                description: Callers is the number of callers listed.
+                format: int32
+                type: integer
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              issuers:
+                description: Issuers is the number of issuers listed.
+                format: int32
+                type: integer
+              observedGeneration:
+                format: int64
+                type: integer
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: 'the approved list is named main: there is one per platform'
+          rule: self.metadata.name == 'main'
+    served: true
+    storage: true
+    subresources:
+      status: {}
