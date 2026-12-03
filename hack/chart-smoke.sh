@@ -1918,6 +1918,25 @@ rope_journal() {
   kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=takecare-rope --tail=500 | grep 'takecare.journal' | grep 'takecare.caller' | grep -q "$ROPE_SHOP"
 }
 
+# rope_upgrade ARGS...: turns the Rope on or off on the installed release.
+# Its checks need the operator's new flag and nothing else Helm installs
+# (the Rope's proxy is agentgateway's, which Helm does not wait for), so it
+# waits for the hooks and the operator's rollout, not for every workload:
+# an unrelated pod that is slow to come back (Grafana, on a loaded runner)
+# no longer fails the step. On a failure, what is not Ready is printed,
+# Grafana's pod in full, to tell a flake from a fault.
+rope_upgrade() {
+  if "$HELM" upgrade takecare charts/takecare -n "$NS" --reuse-values "$@" --wait=hookOnly --timeout 10m &&
+    kubectl -n "$NS" rollout status deploy/takecare-operator --timeout=300s; then
+    return 0
+  fi
+  echo "the Rope's upgrade ($*) failed; what is not Ready:"
+  kubectl -n "$GRAFANA_NS" get pods -o jsonpath='{range .items[*]}{.metadata.name}:{range .status.conditions[*]} {.type}={.status}{end}{"\n"}{end}' || true
+  kubectl -n "$GRAFANA_NS" get events --sort-by=.lastTimestamp -o jsonpath='{range .items[*]}{.lastTimestamp} {.involvedObject.name} {.reason}: {.message}{"\n"}{end}' | tail -20 | mask_secrets || true
+  not_ready_dump
+  return 1
+}
+
 # rope_gone: with the Rope off, its Gateway and the Ranger's policies on it
 # are gone.
 rope_gone() {
@@ -1948,9 +1967,8 @@ rope_gateway() {
   kubectl -n "$NS" create configmap smoke-rope-jwks --from-file=jwks.json="${ROPE_DIR}/jwks.json" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   # The stub listens on 8080 in the pod network: the proxy's JWKS egress
   # is opened to it, as a customer opens it to a private identity provider.
-  "$HELM" upgrade takecare charts/takecare -n "$NS" --reuse-values \
-    --set rope.enabled=true --set rope.host="$ROPE_HOST" --set rope.tls.secretName=smoke-rope-tls --set rope.service.type=ClusterIP \
-    --set 'rope.jwksEgress.cidrs={10.42.0.0/16}' --set 'rope.jwksEgress.ports={8080}' --wait --timeout 5m
+  rope_upgrade --set rope.enabled=true --set rope.host="$ROPE_HOST" --set rope.tls.secretName=smoke-rope-tls --set rope.service.type=ClusterIP \
+    --set 'rope.jwksEgress.cidrs={10.42.0.0/16}' --set 'rope.jwksEgress.ports={8080}'
   kubectl apply -f - >/dev/null <<YAML
 apiVersion: apps/v1
 kind: Deployment
@@ -2019,7 +2037,7 @@ YAML
   kubectl apply -f "${ROPE_DIR}/bib-removed.yaml" >/dev/null
   check "a caller removed from the list is refused at its next call (403)" rope_becomes 403 pay
   rope_cleanup
-  "$HELM" upgrade takecare charts/takecare -n "$NS" --reuse-values --set rope.enabled=false --wait --timeout 5m
+  rope_upgrade --set rope.enabled=false
   kubectl -n "$NS" delete secret smoke-rope-tls --ignore-not-found >/dev/null
   check "rope off: its Gateway and the Ranger's policies on it are gone" rope_gone
   assert_checks "$CHECKS_EXPECTED"
