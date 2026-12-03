@@ -250,6 +250,55 @@ gateway:
   className: agentgateway
   port: 80
 
+# -- The Rope (spec 16 §5, ADR 0027): the Guide's A2A endpoint for the
+# teams' assistants and `takecare guide`, on a Gateway of its own with one
+# HTTPS listener for the Rope's host only. It is TakeCare's only endpoint
+# reachable from outside the administration cluster; the internal Gateway
+# above is never exposed. Every call is checked by the gateway against the
+# approved list (the Bib, ADR 0026). Off: nothing of the Rope is rendered.
+# @default -- see the keys below
+rope:
+  # -- Create the Rope Gateway, its parameters and its NetworkPolicies.
+  enabled: false
+  # -- The Rope Gateway's name. Only the Rope's routes attach to it, from
+  # the release namespace.
+  name: takecare-rope
+  # -- REQUIRED with rope.enabled: the Rope's host (no wildcard), the
+  # listener's only hostname. Publish its DNS name yourself.
+  host: ""
+  tls:
+    # -- REQUIRED with rope.enabled: the Secret (type kubernetes.io/tls) in
+    # the release namespace holding the host's certificate, which TLS is
+    # terminated with. The chart never generates it: cert-manager is the
+    # documented way.
+    secretName: ""
+  service:
+    # -- The Rope Gateway's Service, through agentgateway's parameters:
+    # LoadBalancer, or ClusterIP behind your ingress in TLS passthrough (no
+    # Ingress is rendered).
+    type: LoadBalancer
+    # -- Annotations on that Service (your load balancer's own).
+    annotations: {}
+  # -- The operator's Rope port: the only backend the Rope Gateway's proxy
+  # may reach (spec 16 §5.1).
+  backendPort: 8444
+  # -- agentgateway's control plane port (xDS), which the Rope Gateway's
+  # proxy pods reach in the release namespace.
+  controlPlanePort: 9978
+  # -- Egress of the Rope Gateway's proxy to the issuers' JWKS URLs (the
+  # gateway fetches the keys, never the operator). A NetworkPolicy cannot
+  # name a host.
+  # @default -- see the keys below
+  jwksEgress:
+    # -- The ranges the identity providers' JWKS URLs resolve to; empty:
+    # any address outside the cluster, excludedCIDRs left out. A provider on
+    # a private address needs its CIDR here.
+    cidrs: []
+    # -- Left out of the default egress (the private ranges).
+    excludedCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+    # -- The JWKS URLs' TCP ports.
+    ports: [443]
+
 # -- Restrict traffic between the operator, the gateway, kagent and the MCP
 # servers. ADR 0007 requires the kagent controller to be reachable only
 # through the gateway; the MCP servers admit the gateway and the operator

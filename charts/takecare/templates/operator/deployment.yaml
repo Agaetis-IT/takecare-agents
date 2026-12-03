@@ -49,6 +49,9 @@ spec:
             - --ca-bundle=ConfigMap/{{ .configMapName }}/{{ .key }}
             {{- end }}
             {{- end }}
+            {{- if .Values.rope.enabled }}
+            - --rope-gateway={{ .Values.rope.name }}
+            {{- end }}
             {{- if .Values.demo.enabled }}
             - --demo
             - --demo-app-image={{ printf "%s/%s:%s" (.Values.global.imageRegistry | default .Values.demo.app.image.registry) .Values.demo.app.image.repository (.Values.demo.app.image.tag | default .Chart.AppVersion) }}

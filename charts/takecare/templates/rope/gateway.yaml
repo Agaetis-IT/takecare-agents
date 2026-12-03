@@ -1,0 +1,61 @@
+{{- if .Values.rope.enabled }}
+# The Rope's Gateway (spec 16 §5, ADR 0027): one HTTPS listener for the
+# Rope's host only, TLS terminated with the customer's certificate. Only the
+# Rope's routes attach to it, from the release namespace; the model, MCP
+# and engine routes stay on the internal Gateway, which is never exposed.
+# agentgateway runs one proxy per Gateway: this one has its own Service.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ .Values.rope.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rope
+spec:
+  gatewayClassName: {{ .Values.gateway.className }}
+  infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: {{ .Values.rope.name }}
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: {{ .Values.rope.host | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ .Values.rope.tls.secretName }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+---
+# The Rope Gateway's generated Service, shaped through agentgateway's
+# parameters (a strategic merge patch on what the controller generates):
+# LoadBalancer, or ClusterIP behind the customer's ingress in TLS
+# passthrough. A Service exposed outside the cluster publishes every port
+# of its Gateway's listeners: this Gateway has the Rope's only.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: {{ .Values.rope.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rope
+spec:
+  service:
+    {{- with .Values.rope.service.annotations }}
+    metadata:
+      annotations:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+    spec:
+      type: {{ .Values.rope.service.type }}
+{{- end }}
