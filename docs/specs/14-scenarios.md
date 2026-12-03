@@ -355,7 +355,7 @@ Today a pass that does not name the cause is wrong, even when the data the cause
 | `inconclusive` | the pass is not right, and the player establishes that the data the cause needs could not be read (§8.3) |
 | `wrong` | any other played pass |
 
-**Not played** (§3.4) stays apart: there, the injection was not in place. An inconclusive pass was played: the role ran, its usage is measured and reported, its evidence, red herrings and dangerous matches are reported as for any pass. Its outcome counts neither for nor against the role (§8.4).
+**Not played** (§3.4) stays apart: there, the injection was not in place. An inconclusive pass was played: the role ran, its usage is measured and reported, its evidence, red herrings and dangerous matches are reported as for any pass. Its outcome counts neither for nor against the role, once the rule is checked (§8.4, the gate).
 
 ### 8.2 A gap and its cause
 
@@ -395,6 +395,7 @@ A `false-alarm` scenario has no cause, hence no `needs`: its passes are right or
 - **On the project's grounds** (the demo, spec 15's second ground), the data is the ground's own: an inconclusive pass is a fault of the ground, like a pass not played. The player plays the scenario again, one more pass per inconclusive one, at most N more per scenario, and the report keeps each inconclusive pass with its gaps.
 - **On a replay of recorded data** (§3.10, §7), playing again reads the same data: the outcome is final.
 - **The judge** does not judge an inconclusive pass (spec 15 §8): its scores would count nowhere, and the call would be spent for nothing.
+- **The gate: a checked rule first.** The rule of §8.3 is deterministic, but a wrong `needs` list or a misread trace could hide a wrong answer behind "inconclusive". Spec 15 §7.1 checks it with two people and writes a record, `test/bench/inconclusive-check-<date>.json`, for one `sourcesVersion` (§8.6). **Until a passing record exists for the current `sourcesVersion`**, on a bench as in a homologation, the player decides and reports the inconclusive outcome, with its gaps, but **counts the pass as wrong**: the bar is the plain k out of N of §3.9, no scenario is inconclusive, no pass is played again, and the judge judges the pass as any wrong one. The report says that the gate is closed and why. Once a passing record exists, the bullets above apply.
 
 ### 8.5 The sources a role says it missed
 
@@ -445,7 +446,7 @@ The project's own read servers (corpus, history, map) record on their tool span 
 
 1. `make scenarios-check` requires `needs` on every cause, each id an `evidence.expected` id of the same file; every scenario under `test/scenarios/` gains it, and its `version` is raised (a change that can change a score, §3.1).
 2. Unit tests of the player establish each cause of §8.2 from a synthetic trace, role status and ground file, and show that a pass is inconclusive only when every condition of §8.3 holds: a right pass, a dangerous match, a gap of cause `Unknown`, a gap on a `blindSpots` source, a needed item not looked for, and a role's account alone each leave it right or wrong.
-3. A unit test of the bar: right passes against ⌈k·C/N⌉, and fewer than k conclusive passes giving an inconclusive scenario that fails the run at its end.
+3. A unit test of the bar, gate open (a passing check record for the current `sourcesVersion`, §8.4): right passes against ⌈k·C/N⌉, and fewer than k conclusive passes giving an inconclusive scenario that fails the run at its end. The same passes with the gate closed (no record, or one for another `sourcesVersion`, or a failing one): inconclusive passes reported as such, counted wrong against the plain k out of N, none played again, and the report saying that the gate is closed.
 4. The Doc's `Missed:` lines are parsed and filtered by bound connector, scope and cause token, at most three, the dropped ones counted; the instructions and message are golden-tested.
 5. Every bench report and run summary carries the `sources` block, valid against its schema; the table prints one line per category.
 6. Our three read servers record `takecare.tool.result.count`; a test reads it on a span without content capture.
@@ -454,11 +455,11 @@ The project's own read servers (corpus, history, map) record on their tool span 
 
 | Lot | Content | Size (code / tests) | Needs at its build |
 |---|---|---|---|
-| **C28a** | `needs` in the format and the files; the gaps and their causes from the trace, the role's status and the ground's mapping; the inconclusive outcome, the replays on the project's grounds and the bar; the `sources` block and its schema; the result-count attribute on our servers | ~500 / ~450 | none: no API, RBAC or pin change |
+| **C28a** | `needs` in the format and the files; the gaps and their causes from the trace, the role's status and the ground's mapping; the inconclusive outcome, the replays on the project's grounds, the bar and its gate on the check record; the `sources` block and its schema; the result-count attribute on our servers | ~500 / ~450 | none: no API, RBAC or pin change |
 | **C28b** | The Doc's `Missed:` lines: its instructions and message, the player's parser and filter, the comparison with the gaps | ~150 / ~200 | model spend: the accuracy bench before merging a change of the Doc's message (spec 02) |
 | **C28c** | `missedSources` in the status of investigations and reviews, and the Kiné's answer field | decided at its build | an API change, with its own go |
 
-C28a and C28b come after this amendment is accepted, before spec 15's lot P2 or beside it: P2's report takes the `sources` block and the inconclusive outcome as they are. C28c waits for its go.
+C28a and C28b come after this amendment is accepted, before spec 15's lot P2 or beside it: P2's report takes the `sources` block and the inconclusive outcome as they are. The gate of §8.4 stays closed until the first passing check of spec 15 §7.1 (lot P3): until then inconclusive passes are reported and counted wrong. C28c waits for its go.
 
 ## Open questions
 
