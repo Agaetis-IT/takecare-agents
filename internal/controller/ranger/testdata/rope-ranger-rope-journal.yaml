@@ -1,0 +1,19 @@
+markers:
+- action: Log
+  level: Practitioner
+  name: journal
+  policy: ranger-rope-journal
+  target: Gateway/takecare-rope
+spec:
+  frontend:
+    accessLog:
+      attributes:
+        add:
+        - expression: '"ranger"'
+          name: takecare.journal
+        - expression: jwt.iss + " " + jwt.sub
+          name: takecare.caller
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: takecare-rope

@@ -48,17 +48,22 @@ type Limit struct {
 // limit, then the transformation, so a refused call is never counted and
 // the headers come from a token already checked. With no caller, the
 // policy only refuses every call.
-func Policy(namespace, route string, callers []Caller, limit Limit) *unstructured.Unstructured {
+//
+// gateway is the Ranger's request limit on the Rope Gateway, when it has
+// one (ranger.RopeRequestLimit): a route's rate limit replaces the
+// Gateway's on that route (spec 09 §4), so the Ranger's entry is repeated
+// here, after the caller's, and both hold (spec 16 §11).
+func Policy(namespace, route string, callers []Caller, limit Limit, gateway ...map[string]any) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{}
 	u.SetGroupVersionKind(PolicyGVK)
 	u.SetNamespace(namespace)
 	u.SetName(route + PolicySuffix)
 	target := []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", keyName: route}}
-	u.Object["spec"] = map[string]any{"targetRefs": target, "traffic": traffic(callers, limit)}
+	u.Object["spec"] = map[string]any{"targetRefs": target, "traffic": traffic(callers, limit, gateway)}
 	return u
 }
 
-func traffic(callers []Caller, limit Limit) map[string]any {
+func traffic(callers []Caller, limit Limit, gateway []map[string]any) map[string]any {
 	if len(callers) == 0 {
 		return map[string]any{"authorization": rule("Require", []any{"false"})}
 	}
@@ -67,15 +72,19 @@ func traffic(callers []Caller, limit Limit) map[string]any {
 	for _, c := range callers {
 		allow = append(allow, "jwt.iss == "+celString(c.Issuer.Issuer)+" && jwt.sub == "+celString(c.Subject))
 	}
+	local := []any{map[string]any{
+		"requests": int64(limit.RequestsPerMinute),
+		"burst":    int64(limit.Burst),
+		"unit":     "Minutes",
+		"key":      RateKey,
+	}}
+	for _, g := range gateway {
+		local = append(local, g)
+	}
 	return map[string]any{
 		"jwtAuthentication": map[string]any{"mode": "Strict", "providers": providers(callers)},
 		"authorization":     rule("Allow", allow),
-		"rateLimit": map[string]any{"local": []any{map[string]any{
-			"requests": int64(limit.RequestsPerMinute),
-			"burst":    int64(limit.Burst),
-			"unit":     "Minutes",
-			"key":      RateKey,
-		}}},
+		"rateLimit":         map[string]any{"local": local},
 		"transformation": map[string]any{"request": map[string]any{"set": []any{
 			map[string]any{keyName: HeaderCallerIssuer, "value": "jwt.iss"},
 			map[string]any{keyName: HeaderCallerSubject, "value": "jwt.sub"},

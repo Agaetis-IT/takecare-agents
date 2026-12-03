@@ -252,3 +252,27 @@ func TestCELString(t *testing.T) {
 		}
 	}
 }
+
+// The Ranger's request limit on the Rope Gateway is repeated on the route,
+// after the caller's own: a route's limit replaces the Gateway's there
+// (spec 09 §4), so without it the Ranger's limit would never bite on a
+// Rope route. With no caller nothing is limited: every call is refused.
+func TestPolicyRepeatsTheRangerLimit(t *testing.T) {
+	ranger := map[string]any{"requests": int64(600), "unit": "Minutes"}
+	local, _, err := unstructured.NestedSlice(trafficOf(t, Policy(testNamespace, testRoute, all(sample()), spec16Limit, ranger)), "rateLimit", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(local) != 2 {
+		t.Fatalf("%d local limits, want the caller's and the Ranger's", len(local))
+	}
+	if first, _ := local[0].(map[string]any); first["key"] != RateKey {
+		t.Errorf("the caller's limit is not first: %v", local[0])
+	}
+	if !yamlEqual(t, local[1], ranger) {
+		t.Errorf("the Ranger's limit is %v, want %v", local[1], ranger)
+	}
+	if _, ok := trafficOf(t, Policy(testNamespace, testRoute, nil, spec16Limit, ranger))["rateLimit"]; ok {
+		t.Error("a policy with no caller renders a limit")
+	}
+}

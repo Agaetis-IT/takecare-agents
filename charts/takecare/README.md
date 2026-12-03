@@ -119,6 +119,17 @@ These are requirements, not recommendations ([ADR 0007](../../docs/adr/0007-agen
 - **Tokens.** Public sources need none. A private one names a Secret in `tokenSecretRef` (`name`, `key`, default `token`), mounted on the releases server's pod only; the connector shows the Secret's name, never its content. With `username` (a Harbor or Artifactory robot account, `oci` and `helm` only), the token is sent as basic credentials; otherwise as a Bearer token, or `PRIVATE-TOKEN` on GitLab. A Bearer token goes to the registry only, never to a token realm: an `oci` source whose registry answers with a token realm (Docker Hub) needs `username` for its token to be used there. Give it read access to the tags, index or releases, nothing more.
 - **Components.** A `github`, `gitlab` or `endoflife` source serves only the names its `components` list, each `{match, name}`: `match` is a Map key, an image repository or a chart name of your inventory, `name` the project or product on that source.
 
+## The Rope: the Guide's endpoint outside the cluster
+
+`rope.enabled` (off by default) creates the Rope's Gateway ([spec 16 §5](../../docs/specs/16-guide.md), [ADR 0027](../../docs/adr/0027-rope-external-tls-listener.md)): TakeCare's only endpoint reachable from outside the administration cluster, through which the teams' assistants and `takecare guide` call the Guide. Off, nothing of it is rendered and nothing is exposed.
+
+- **A Gateway of its own.** `takecare-rope` has one listener, HTTPS on 443, for `rope.host` only. Only the Rope's routes attach to it, from the release namespace. The internal Gateway, which carries the model, MCP and engine routes, is never exposed: its listener, Service and NetworkPolicies do not change.
+- **Your certificate.** TLS is terminated with the Secret `rope.tls.secretName` (type `kubernetes.io/tls`) in `takecare-system`, which the chart never generates: issue it with cert-manager, for `rope.host`. Publish the host's DNS name yourself.
+- **Two ways to expose it.** `rope.service.type: LoadBalancer` gives the Rope Gateway's Service an address (with your load balancer's `rope.service.annotations`); `ClusterIP` puts it behind your ingress in **TLS passthrough** (an ingress that terminates TLS would put its own certificate in front). The Service is shaped through agentgateway's `AgentgatewayParameters`; the chart creates no Ingress.
+- **Every call is checked at the gateway** against the approved list: the caller's OIDC token from your identity provider, its issuer, audience, expiry and subject, then a request limit per caller ([ADR 0026](../../docs/adr/0026-bib-customer-oidc-jwt.md)). The gateway fetches each issuer's keys by its JWKS URL: the proxy's egress allows TCP 443 outside the cluster, the private ranges excluded, or the ranges in `rope.jwksEgress.cidrs` when your identity provider is on a private address.
+- **NetworkPolicies.** Anyone may reach the Rope's proxy on 443, and the declared metrics scrapers on its metrics port. The proxy reaches DNS, agentgateway's control plane, the operator's Rope port (`rope.backendPort`) and the JWKS egress, nothing else: never kagent, the MCP servers or the internal Gateway.
+- **The Ranger** adds its journal (with each line's caller) and, from `Practitioner`, its gateway request limit to the Rope's Gateway.
+
 ## Private registry, proxy, internal CA
 
 | Need | Values |
@@ -289,6 +300,19 @@ Mirroring every image and installing without Internet access is tracked in issue
 | ranger.models | list | `[]` | The platform's models each role kind (TakeCareDoc, TakeCareIntendant) may call, as `[{kind, allowed}]`; a kind not listed may call all. |
 | ranger.suspend | bool | `false` | Pause without deletion: no Marker is rendered. |
 | reviews.retention | string | `"8760h"` | How long an ended review of the Kiné (Completed, Failed, Dropped) is kept before the operator deletes it. Each Kiné keeps its newest ended review however old it is; Queued and Running ones are never deleted. |
+| rope | object | see the keys below | The Rope (spec 16 §5, ADR 0027): the Guide's A2A endpoint for the teams' assistants and `takecare guide`, on a Gateway of its own with one HTTPS listener for the Rope's host only. It is TakeCare's only endpoint reachable from outside the administration cluster; the internal Gateway above is never exposed. Every call is checked by the gateway against the approved list (the Bib, ADR 0026). Off: nothing of the Rope is rendered. |
+| rope.backendPort | int | `8444` | The operator's Rope port: the only backend the Rope Gateway's proxy may reach (spec 16 §5.1). |
+| rope.controlPlanePort | int | `9978` | agentgateway's control plane port (xDS), which the Rope Gateway's proxy pods reach in the release namespace. |
+| rope.enabled | bool | `false` | Create the Rope Gateway, its parameters and its NetworkPolicies. |
+| rope.host | string | `""` | REQUIRED with rope.enabled: the Rope's host (no wildcard), the listener's only hostname. Publish its DNS name yourself. |
+| rope.jwksEgress | object | see the keys below | Egress of the Rope Gateway's proxy to the issuers' JWKS URLs (the gateway fetches the keys, never the operator). A NetworkPolicy cannot name a host. |
+| rope.jwksEgress.cidrs | list | `[]` | The ranges the identity providers' JWKS URLs resolve to; empty: any address outside the cluster, excludedCIDRs left out. A provider on a private address needs its CIDR here. |
+| rope.jwksEgress.excludedCIDRs | list | `["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16"]` | Left out of the default egress (the private ranges). |
+| rope.jwksEgress.ports | list | `[443]` | The JWKS URLs' TCP ports. |
+| rope.name | string | `"takecare-rope"` | The Rope Gateway's name. Only the Rope's routes attach to it, from the release namespace. |
+| rope.service.annotations | object | `{}` | Annotations on that Service (your load balancer's own). |
+| rope.service.type | string | `"LoadBalancer"` | The Rope Gateway's Service, through agentgateway's parameters: LoadBalancer, or ClusterIP behind your ingress in TLS passthrough (no Ingress is rendered). |
+| rope.tls.secretName | string | `""` | REQUIRED with rope.enabled: the Secret (type kubernetes.io/tls) in the release namespace holding the host's certificate, which TLS is terminated with. The chart never generates it: cert-manager is the documented way. |
 | verdicts.retention | string | `"8760h"` | How long a person's verdict (TakeCareVerdict, ADR 0023) is kept before the operator deletes it, whatever its target became. |
 
 Specs: [platform](../../docs/specs/01-platform.md), [connectors](../../docs/specs/05-connectors.md), [the Doc](../../docs/specs/02-doc.md). Decisions: [ADR 0002](../../docs/adr/0002-dependencies-installed-by-the-chart.md), [ADR 0004](../../docs/adr/0004-llm-through-the-gateway.md), [ADR 0007](../../docs/adr/0007-agent-engine-kagent.md), [ADR 0008](../../docs/adr/0008-everything-is-an-mcp-connector.md).

@@ -1,0 +1,102 @@
+{{- if and .Values.rope.enabled .Values.networkPolicies.enabled }}
+# Who may reach the Rope Gateway's proxy (ADR 0027): anyone on the HTTPS
+# listener, since the teams' assistants call from outside the cluster and
+# every call is checked by the Bib (ADR 0026); and the metrics scrapers on
+# the metrics port. Nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: takecare-rope-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rope
+spec:
+  podSelector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: {{ .Values.rope.name }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 443
+    {{- with .Values.networkPolicies.metricsScrapers }}
+    - from:
+        {{- range . }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podSelector | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.networkPolicies.gatewayMetricsPort }}
+    {{- end }}
+---
+# Where the Rope Gateway's proxy may go: DNS, agentgateway's control plane
+# (xDS), the operator's Rope port, its only backend (spec 16 §5.1), and the
+# issuers' JWKS URLs. Never the internal Gateway, kagent or the MCP
+# servers: a request through the Rope reaches the operator only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: takecare-rope-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rope
+spec:
+  podSelector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: {{ .Values.rope.name }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # agentgateway's controller, by the subchart's selector labels
+    # (agentgateway.selectorLabels): no other pod of the namespace.
+    - to:
+        - podSelector:
+            matchLabels:
+              agentgateway: agentgateway
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.rope.controlPlanePort }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "takecare.operator.selectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.rope.backendPort }}
+    - to:
+        {{- with .Values.rope.jwksEgress.cidrs }}
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+        {{- else }}
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.rope.jwksEgress.excludedCIDRs | nindent 14 }}
+        {{- end }}
+      ports:
+        {{- range .Values.rope.jwksEgress.ports }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+{{- end }}

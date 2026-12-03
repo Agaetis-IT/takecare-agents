@@ -65,6 +65,10 @@ const (
 	// Journal stamps the gateway's access log lines the Ranger's journal
 	// keeps (spec 09 §7).
 	Journal = "takecare.journal"
+	// Caller is who called through the Rope (spec 16 §7, §12): on the Rope
+	// Gateway's journal lines, the token's issuer and subject; on a turn's
+	// trace, the approved list's entry name.
+	Caller = "takecare.caller"
 
 	// A survey of the Intendant (spec 10 §10): its record and trigger, on
 	// the root span; a ground listed (its connector, cluster and namespace

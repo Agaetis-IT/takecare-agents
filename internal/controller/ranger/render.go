@@ -24,6 +24,11 @@ const (
 	policyGuards  = "ranger-guards"
 	policyCaps    = "ranger-caps"
 	policyExtra   = "ranger-extra"
+	// On the Rope Gateway (spec 16 §11, ADR 0027 §6): the journal, with the
+	// caller, and the gateway request limit. No model Marker: no model
+	// route is on it.
+	policyRopeJournal = "ranger-rope-journal"
+	policyRopeLimit   = "ranger-rope-limit"
 	// Per role route: a cap per model, a refusal of a model not allowed.
 	policyCapPrefix  = "ranger-cap-"
 	policyDenyPrefix = "ranger-deny-"
@@ -42,6 +47,8 @@ const (
 	keyAction     = "action"
 	keyGroup      = "group"
 	keyMatch      = "matchExpressions"
+	keyUnit       = "unit"
+	keyTraffic    = "traffic"
 	// GatewayAPIGroup is the group of the Gateway and HTTPRoute targets.
 	gatewayAPIGroup = "gateway.networking.k8s.io"
 )
@@ -75,6 +82,58 @@ func journal() map[string]any {
 	return map[string]any{"attributes": map[string]any{"add": []any{
 		map[string]any{keyName: semconv.Journal, "expression": `"ranger"`},
 	}}}
+}
+
+// ropeJournal is the journal on the Rope Gateway: the same mark, and the
+// caller of each line, the token's issuer and subject as the Bib's limit
+// keys them. The gateway only knows the token: the approved list's entry
+// name is in the record (spec 16 §7). A line without a verified token
+// (a refused call) has no jwt, so the attribute is left out of it.
+func ropeJournal() map[string]any {
+	j := journal()
+	add, _ := j["attributes"].(map[string]any)
+	add["add"] = append(add["add"].([]any), map[string]any{keyName: semconv.Caller, "expression": `jwt.iss + " " + jwt.sub`})
+	return j
+}
+
+// RopeRequestLimit is the Ranger's gateway request limit as it holds on
+// the Rope Gateway: the requests only, since no model traffic goes there;
+// none below Practitioner, when suspended, or without a request limit
+// (spec 09 §4, spec 16 §11). A route's own limit replaces the Gateway's on
+// that route, so the Bib's policy repeats this entry (bib.Policy).
+func RopeRequestLimit(rg *v1alpha1.TakeCareRanger) (map[string]any, bool) {
+	b := rg.Spec.Caps.Gateway
+	if rg.Spec.Suspend || level(rg) == v1alpha1.LevelApprentice || b == nil || b.RequestsPerMinute == nil {
+		return nil, false
+	}
+	limit := map[string]any{"requests": int64(*b.RequestsPerMinute), keyUnit: "Minutes"}
+	if b.Burst != nil {
+		limit["burst"] = int64(*b.Burst)
+	}
+	return limit, true
+}
+
+// renderRope returns the Ranger's policies on the Rope Gateway: the
+// journal at every level, the request limit once enforcing.
+func renderRope(rg *v1alpha1.TakeCareRanger, gateway string) []policy {
+	lvl := level(rg)
+	target := targetRef("Gateway", gateway)
+	marker := func(name, pol, action string) v1alpha1.Marker {
+		return v1alpha1.Marker{Name: name, Policy: pol, Target: "Gateway/" + gateway, Action: action, Level: lvl}
+	}
+	out := []policy{{
+		name:    policyRopeJournal,
+		spec:    map[string]any{keyTargetRefs: target, "frontend": map[string]any{"accessLog": ropeJournal()}},
+		markers: []v1alpha1.Marker{marker("journal", policyRopeJournal, actionLog)},
+	}}
+	if limit, ok := RopeRequestLimit(rg); ok {
+		out = append(out, policy{
+			name:    policyRopeLimit,
+			spec:    map[string]any{keyTargetRefs: target, keyTraffic: map[string]any{"rateLimit": map[string]any{"local": []any{limit}}}},
+			markers: []v1alpha1.Marker{marker("request-limit", policyRopeLimit, actionLimit)},
+		})
+	}
+	return out
 }
 
 // policy is one rendered AgentgatewayPolicy and the Markers it carries.
@@ -146,11 +205,11 @@ func capPolicy(name string, target []any, budgets []namedBudget, marker func(str
 	for _, nb := range budgets {
 		b := nb.budget
 		if b.TokensPerHour != nil {
-			local = append(local, map[string]any{"tokens": *b.TokensPerHour, "unit": "Hours"})
+			local = append(local, map[string]any{"tokens": *b.TokensPerHour, keyUnit: "Hours"})
 			markers = append(markers, marker(nb.prefix+"budget"))
 		}
 		if b.RequestsPerMinute != nil {
-			limit := map[string]any{"requests": int64(*b.RequestsPerMinute), "unit": "Minutes"}
+			limit := map[string]any{"requests": int64(*b.RequestsPerMinute), keyUnit: "Minutes"}
 			if b.Burst != nil {
 				limit["burst"] = int64(*b.Burst)
 			}
@@ -160,7 +219,7 @@ func capPolicy(name string, target []any, budgets []namedBudget, marker func(str
 	}
 	return policy{
 		name:    name,
-		spec:    map[string]any{keyTargetRefs: target, "traffic": map[string]any{"rateLimit": map[string]any{"local": local}}},
+		spec:    map[string]any{keyTargetRefs: target, keyTraffic: map[string]any{"rateLimit": map[string]any{"local": local}}},
 		markers: markers,
 	}
 }
@@ -203,7 +262,7 @@ func routePolicies(rg *v1alpha1.TakeCareRanger, routes []modelRoute, lvl v1alpha
 			name := policyDenyPrefix + r.name
 			out = append(out, policy{
 				name:    name,
-				spec:    map[string]any{keyTargetRefs: target, "traffic": map[string]any{"authorization": require([]any{"false"})}},
+				spec:    map[string]any{keyTargetRefs: target, keyTraffic: map[string]any{"authorization": require([]any{"false"})}},
 				markers: []v1alpha1.Marker{marker("allowed-models", name, actionDeny)},
 			})
 		}

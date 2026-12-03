@@ -76,6 +76,10 @@ type Reconciler struct {
 	Recorder recorder.EventRecorder
 	// OperatorNamespace holds the Gateway and the Ranger's policies.
 	OperatorNamespace string
+	// RopeGateway is the Rope's Gateway in that namespace, when the chart
+	// creates it (rope.enabled, ADR 0027): the journal and the request
+	// limit are rendered on it too (spec 16 §11). Empty: no Rope.
+	RopeGateway string
 	// Alerts reads the gateway's counters while the Markers enforce; nil
 	// turns the alerts off.
 	Alerts *Alerts
@@ -158,8 +162,19 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 	desired := render(&rg, gateway, modelRoutes)
-	keep := map[string]bool{}
 	var pending, refused []string
+	if r.RopeGateway != "" {
+		switch found, err := r.gatewayExists(ctx, r.RopeGateway); {
+		case err != nil:
+			return ctrl.Result{}, err
+		case found:
+			desired = append(desired, renderRope(&rg, r.RopeGateway)...)
+		default:
+			// Its policies wait for it; any left from before are pruned.
+			pending = append(pending, "Gateway "+r.RopeGateway+" (not created yet)")
+		}
+	}
+	keep := map[string]bool{}
 	for _, p := range desired {
 		keep[p.name] = true
 		obj := object(policyGVK, p.name, p.spec)
@@ -251,16 +266,31 @@ func (r *Reconciler) gateway(ctx context.Context) (name, reason, message string,
 	if ref == nil || ref.Name == "" || (ref.Namespace != "" && ref.Namespace != r.OperatorNamespace) {
 		return "", ReasonGatewayMissing, "the platform names no Gateway in " + r.OperatorNamespace, nil
 	}
-	gw := &unstructured.Unstructured{}
-	gw.SetGroupVersionKind(schema.GroupVersionKind{Group: gatewayAPIGroup, Version: "v1", Kind: "Gateway"})
-	if err := r.Get(ctx, client.ObjectKey{Namespace: r.OperatorNamespace, Name: ref.Name}, gw); err != nil {
-		if apierrors.IsNotFound(err) {
-			return "", ReasonGatewayMissing, fmt.Sprintf("Gateway %s/%s does not exist", r.OperatorNamespace, ref.Name), nil
-		}
-		return "", "", "", fmt.Errorf("get Gateway %s: %w", ref.Name, err)
+	found, err := r.gatewayExists(ctx, ref.Name)
+	switch {
+	case err != nil:
+		return "", "", "", err
+	case !found:
+		return "", ReasonGatewayMissing, fmt.Sprintf("Gateway %s/%s does not exist", r.OperatorNamespace, ref.Name), nil
 	}
 	return ref.Name, "", "", nil
 }
+
+// gatewayExists says whether a Gateway of that name is in the operator
+// namespace.
+func (r *Reconciler) gatewayExists(ctx context.Context, name string) (bool, error) {
+	gw := &unstructured.Unstructured{}
+	gw.SetGroupVersionKind(gatewayGVK)
+	if err := r.Get(ctx, client.ObjectKey{Namespace: r.OperatorNamespace, Name: name}, gw); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("get Gateway %s: %w", name, err)
+	}
+	return true, nil
+}
+
+var gatewayGVK = schema.GroupVersionKind{Group: gatewayAPIGroup, Version: "v1", Kind: "Gateway"}
 
 // acceptance reads the gateway's verdict on a policy: every ancestor must
 // report both Accepted and Attached True; either False on any ancestor
@@ -440,7 +470,18 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	route := &unstructured.Unstructured{}
 	route.SetGroupVersionKind(routes.HTTPRouteGVK)
 	modelRoute := predicate.NewPredicateFuncs(func(o client.Object) bool { return o.GetLabels()[routes.ModelLabel] != "" })
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr)
+	if r.RopeGateway != "" {
+		// The Rope's Gateway may be created after the Ranger: its policies
+		// follow it.
+		gw := &unstructured.Unstructured{}
+		gw.SetGroupVersionKind(gatewayGVK)
+		rope := predicate.NewPredicateFuncs(func(o client.Object) bool {
+			return o.GetName() == r.RopeGateway && o.GetNamespace() == r.OperatorNamespace
+		})
+		b = b.Watches(gw, toMain, builder.WithPredicates(rope, predicate.GenerationChangedPredicate{}))
+	}
+	return b.
 		For(&v1alpha1.TakeCareRanger{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
 		Owns(pol).
 		Owns(backend).

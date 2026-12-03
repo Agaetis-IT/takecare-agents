@@ -99,6 +99,9 @@ type config struct {
 	// caBundle is the chart's CA bundle (Kind/name/key), which the gateway
 	// is told to trust for a url connector's https server.
 	caBundle string
+	// ropeGateway is the Rope's Gateway the chart creates with
+	// rope.enabled (ADR 0027); empty without the Rope.
+	ropeGateway string
 	// usageScrapeWait is how long after a run's end its last model calls
 	// are in Prometheus (one scrape interval, spec 02 §5).
 	usageScrapeWait time.Duration
@@ -155,6 +158,8 @@ func run(args []string) error {
 		"Image of the demo application, billing-api (required with --demo).")
 	fs.StringVar(&cfg.caBundle, "ca-bundle", "",
 		"The chart's CA bundle as ConfigMap/<name>/<key> or Secret/<name>/<key> in the operator namespace; empty: the system's roots.")
+	fs.StringVar(&cfg.ropeGateway, "rope-gateway", "",
+		"The Rope's Gateway in the operator namespace (spec 16, ADR 0027), on which the Ranger renders its journal and request limit too; empty: no Rope.")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -388,6 +393,7 @@ func setupRanger(mgr ctrl.Manager, cfg config, promClient *http.Client) error {
 	if err := (&ranger.Reconciler{
 		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace,
+		RopeGateway:       cfg.ropeGateway,
 		Alerts: &ranger.Alerts{Total: rangerAlerts, Source: func(url string) ranger.Querier {
 			return usage.Prometheus{HTTP: promClient, URL: url}
 		}},
