@@ -24,7 +24,8 @@ It does:
 - check the Map files and question files offline, with the code the Map server runs (`validate`);
 - create a local branch and a commit for the files it wrote, with the user's own Git identity and signing (§7);
 - record a person's verdict on a run, and pause or resume a role, as ADR 0023 defines them (§14);
-- create, play on and remove a training ground: a k3d cluster of its own with the demo installed (§13).
+- create, play on and remove a training ground: a k3d cluster of its own with the demo installed (§13);
+- print a completion script for zsh, bash or fish (`completion`, §3.8): it reads nothing, no settings, file or cluster, and writes only the script, to standard output.
 
 It does not:
 
@@ -122,6 +123,12 @@ A `.env` in the current directory is not read. An empty value counts as unset, i
 - **Modes**: a file that holds `TAKECARE_MODEL_API_KEY` must not be open beyond its owner (a mode wider than `0600`): the command refuses it with exit 2, naming the file and the fix (`chmod 600 <file>`), never the value. A file without the key that is too open is read, with a warning on stderr. Windows has no such modes and is not checked.
 - **Values are never shown, written or exported**: the command never prints, logs or writes a value, never writes these files, and never puts a value from a file into its own environment or into the environment of a binary it runs (§13.1).
 - **`takecare config view`** lists the files it looked for, whether each was found, and each setting set, with the source it comes from and the sources it overrides; every value is masked. `--output json` gives the same, versioned by `schemaVersion`.
+
+### 3.8 `takecare completion`
+
+`takecare completion zsh|bash|fish` prints the shell's completion script on standard output and exits 0; another shell, or none, is a usage error (exit 2). The script completes the commands, the subcommands of `training` and `config`, each command's first word where it has fixed ones (`verdict`'s kinds, a role's kind, the shells), each command's flags, and the fixed values of a flag where the command knows them (`--output text|json`, a verdict's `right|partly|wrong`, `--scenario`). It is built from the command's own command table and each command's own flag set, so that a new command or flag is completed without a change here. The scripts are plain shell, with no library: zsh's completion system (`_arguments`), bash's `complete -F`, fish's `complete`.
+
+It reads nothing: no settings (§3.7), no file, no kubeconfig, no cluster, no network; it writes only the script, to standard output. Homebrew runs it at install time to install the completions (`generate_completions_from_executable`).
 
 ## 4. The questionnaire
 
@@ -298,6 +305,7 @@ None sent anywhere. Logs go to standard error, off by default, `--verbose` to tu
 15. `verdict` creates only its record, with the actor the API returned; `pause` and `resume` change only the `takecare.agaetis.fr/paused-until` annotation of a role, and `pause` refuses a duration over 24h and the Ranger; the write client's method set holds the three operations of §14 and nothing else.
 16. An impersonated envtest with only the person ClusterRoles and the policies of ADR 0023 shows each action command working, the same commands refused without them, and a patch of a role's spec refused to a holder of `takecare-pause`.
 17. The settings files of §3.7: the three sources in their order, the environment first; a `.env` in the current directory not read; only `TAKECARE_` keys read, nothing expanded or run; a file holding the model key with a mode wider than `0600` refused with exit 2 and the value in no output; `--env-file` naming a missing file refused; `config view` masking every value; no value exported and no file written.
+18. `takecare completion zsh|bash|fish` prints a script that names every command of the command table and every flag of each, exits 0 with no kubeconfig and no settings file, and changes when a command is added to the table; another shell exits 2 (unit tests, a golden script per shell, and each shell's syntax check when it is installed).
 
 ## 12. Lots and order
 
