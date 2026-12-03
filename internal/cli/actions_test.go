@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	cmdVerdict = "verdict"
 	cmdPause   = "pause"
 	cmdResume  = "resume"
 	flagFor    = "--for"
