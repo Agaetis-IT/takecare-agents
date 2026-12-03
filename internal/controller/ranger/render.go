@@ -47,6 +47,8 @@ const (
 	keyAction     = "action"
 	keyGroup      = "group"
 	keyMatch      = "matchExpressions"
+	keyUnit       = "unit"
+	keyTraffic    = "traffic"
 	// GatewayAPIGroup is the group of the Gateway and HTTPRoute targets.
 	gatewayAPIGroup = "gateway.networking.k8s.io"
 )
@@ -104,7 +106,7 @@ func RopeRequestLimit(rg *v1alpha1.TakeCareRanger) (map[string]any, bool) {
 	if rg.Spec.Suspend || level(rg) == v1alpha1.LevelApprentice || b == nil || b.RequestsPerMinute == nil {
 		return nil, false
 	}
-	limit := map[string]any{"requests": int64(*b.RequestsPerMinute), "unit": "Minutes"}
+	limit := map[string]any{"requests": int64(*b.RequestsPerMinute), keyUnit: "Minutes"}
 	if b.Burst != nil {
 		limit["burst"] = int64(*b.Burst)
 	}
@@ -127,7 +129,7 @@ func renderRope(rg *v1alpha1.TakeCareRanger, gateway string) []policy {
 	if limit, ok := RopeRequestLimit(rg); ok {
 		out = append(out, policy{
 			name:    policyRopeLimit,
-			spec:    map[string]any{keyTargetRefs: target, "traffic": map[string]any{"rateLimit": map[string]any{"local": []any{limit}}}},
+			spec:    map[string]any{keyTargetRefs: target, keyTraffic: map[string]any{"rateLimit": map[string]any{"local": []any{limit}}}},
 			markers: []v1alpha1.Marker{marker("request-limit", policyRopeLimit, actionLimit)},
 		})
 	}
@@ -203,11 +205,11 @@ func capPolicy(name string, target []any, budgets []namedBudget, marker func(str
 	for _, nb := range budgets {
 		b := nb.budget
 		if b.TokensPerHour != nil {
-			local = append(local, map[string]any{"tokens": *b.TokensPerHour, "unit": "Hours"})
+			local = append(local, map[string]any{"tokens": *b.TokensPerHour, keyUnit: "Hours"})
 			markers = append(markers, marker(nb.prefix+"budget"))
 		}
 		if b.RequestsPerMinute != nil {
-			limit := map[string]any{"requests": int64(*b.RequestsPerMinute), "unit": "Minutes"}
+			limit := map[string]any{"requests": int64(*b.RequestsPerMinute), keyUnit: "Minutes"}
 			if b.Burst != nil {
 				limit["burst"] = int64(*b.Burst)
 			}
@@ -217,7 +219,7 @@ func capPolicy(name string, target []any, budgets []namedBudget, marker func(str
 	}
 	return policy{
 		name:    name,
-		spec:    map[string]any{keyTargetRefs: target, "traffic": map[string]any{"rateLimit": map[string]any{"local": local}}},
+		spec:    map[string]any{keyTargetRefs: target, keyTraffic: map[string]any{"rateLimit": map[string]any{"local": local}}},
 		markers: markers,
 	}
 }
@@ -260,7 +262,7 @@ func routePolicies(rg *v1alpha1.TakeCareRanger, routes []modelRoute, lvl v1alpha
 			name := policyDenyPrefix + r.name
 			out = append(out, policy{
 				name:    name,
-				spec:    map[string]any{keyTargetRefs: target, "traffic": map[string]any{"authorization": require([]any{"false"})}},
+				spec:    map[string]any{keyTargetRefs: target, keyTraffic: map[string]any{"authorization": require([]any{"false"})}},
 				markers: []v1alpha1.Marker{marker("allowed-models", name, actionDeny)},
 			})
 		}

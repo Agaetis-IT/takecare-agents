@@ -91,9 +91,9 @@ func TestRopeRequestLimit(t *testing.T) {
 		{"suspended", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner, Suspend: true, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests}}}, nil},
 		{"no gateway budget", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner}, nil},
 		{"tokens only", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{TokensPerHour: &tokens}}}, nil},
-		{"requests", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests}}},
+		{"a request limit", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests}}},
 			map[string]any{"requests": int64(30), "unit": "Minutes"}},
-		{"requests and burst", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelExpert, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests, Burst: &burst}}},
+		{"a request limit and a burst", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelExpert, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests, Burst: &burst}}},
 			map[string]any{"requests": int64(30), "burst": int64(5), "unit": "Minutes"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

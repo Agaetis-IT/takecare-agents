@@ -20,7 +20,7 @@ const (
 // ropeArgs turns the Rope on, with its REQUIRED values, over a profile.
 func ropeArgs(profile string, extra ...string) []string {
 	args := profileArgs(profile)
-	if profile == "prod" {
+	if profile == profileProd {
 		args = append(args, prodSets...)
 	}
 	args = append(args, flagSet, "rope.enabled=true", flagSet, "rope.host="+ropeHost, flagSet, "rope.tls.secretName="+ropeSecret)
@@ -54,7 +54,7 @@ func TestRopeOffRendersNothing(t *testing.T) {
 	for _, p := range profiles {
 		t.Run(p, func(t *testing.T) {
 			args := profileArgs(p)
-			if p == "prod" {
+			if p == profileProd {
 				args = append(args, prodSets...)
 			}
 			objs := render(t, releaseName, args...)

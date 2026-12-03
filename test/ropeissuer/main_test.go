@@ -19,6 +19,12 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+const (
+	claimSub = "sub"
+	claimAud = "aud"
+	claimIss = "iss"
+)
+
 // Every token verifies against the JWKS written beside it, and carries the
 // case's claims: a token the gateway refuses must be refused for its own
 // reason, never for a bad signature.
@@ -30,11 +36,11 @@ func TestTokensVerifyAgainstTheJWKS(t *testing.T) {
 	}
 	pub := readJWKS(t, dir)
 	for name, want := range map[string]map[string]any{
-		"shop":           {"sub": subjectShop, "aud": "takecare-rope", "iss": "https://issuer.smoke.test"},
-		"pay":            {"sub": subjectPay},
-		"stranger":       {"sub": subjectStranger},
-		"wrong-aud":      {"aud": "another-application"},
-		"unknown-issuer": {"iss": "https://unknown.smoke.test"},
+		"shop":           {claimSub: subjectShop, claimAud: "takecare-rope", claimIss: "https://issuer.smoke.test"},
+		"pay":            {claimSub: subjectPay},
+		"stranger":       {claimSub: subjectStranger},
+		"wrong-aud":      {claimAud: "another-application"},
+		"unknown-issuer": {claimIss: "https://unknown.smoke.test"},
 	} {
 		c := verify(t, pub, filepath.Join(dir, name+".jwt"))
 		for k, v := range want {
@@ -60,7 +66,7 @@ func TestPolicies(t *testing.T) {
 	}
 	for file, n := range map[string]int{"bib.yaml": 2, "bib-removed.yaml": 1} {
 		var p map[string]any
-		data, err := os.ReadFile(filepath.Join(dir, file))
+		data, err := os.ReadFile(filepath.Join(dir, file)) //nolint:gosec // the test's own temporary file
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +106,7 @@ func runAt(t *testing.T, dir string, now time.Time) error {
 
 func readJWKS(t *testing.T, dir string) *rsa.PublicKey {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, "jwks.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "jwks.json")) //nolint:gosec // the test's own temporary file
 	if err != nil {
 		t.Fatal(err)
 	}
