@@ -6,7 +6,7 @@ This page covers the commands shipped so far: `init`, `status`, `discover`, `rev
 
 ## Install
 
-On macOS, Homebrew is the way to install it, from the Agaetis tap, from the first final release after 0.6.0 on:
+On macOS, Homebrew is the way to install it, from the Agaetis tap, from 0.6.1 on:
 
 ```bash
 brew install agaetis-it/tap/takecare

@@ -12,7 +12,7 @@
 
 TakeCare Agents is a collection of specialised roles (AI agents and guardrails) that take care of your production alongside your teams: Kubernetes and the managed cloud services around it. They govern every AI agent, prepare for the peaks and heal incidents down to their cause. It installs at the customer's site as a **Kubernetes operator**, on an open source stack (agentgateway for every model, tool and agent call, kagent to run the agents, MCP servers as connectors), with the model of their choice. A built-in **demo mode** runs the same product on a local cluster, with a scenery and replayable incidents.
 
-> **Status: 0.6.0.** Five roles ship, each up to `Practitioner`, the highest level the product offers today:
+> **Status: 0.6.1.** Five roles ship, each up to `Practitioner`, the highest level the product offers today:
 >
 > - the **Doc** (incident diagnosis): an alert in, a sourced diagnosis published, with its trace and its cost;
 > - the **Ranger** (AI agent governance): the same rules on every agent at the gateway: a journal, masking, filtering, caps and allowed models;
@@ -39,10 +39,10 @@ helm install takecare      oci://ghcr.io/agaetis-it/charts/takecare      -n take
 From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest, with cosign v3 (or v2.6+ with `--new-bundle-format`), against the exact identity of the version you install: the release workflow at its tag (each release page shows the commands for its version):
 
 ```bash
-cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.6.0
-cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.6.0
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.1' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.6.1
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.1' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.6.1
 ```
 
 To accept any release of this repository without naming the version, replace `--certificate-identity '…'` with `--certificate-identity-regexp '^https://github\.com/Agaetis-IT/takecare-agents/\.github/workflows/release\.yaml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'`: it matches the release workflow at a version tag, and nothing else.
@@ -51,7 +51,7 @@ A cluster that an administration cluster supervises installs [`takecare-cluster`
 
 ### The `takecare` command
 
-On macOS, install it with [Homebrew](https://brew.sh), from the Agaetis tap, from the first final release after 0.6.0 on:
+On macOS, install it with [Homebrew](https://brew.sh), from the Agaetis tap, from 0.6.1 on:
 
 ```bash
 brew install agaetis-it/tap/takecare
@@ -60,30 +60,30 @@ takecare version
 
 The formula installs the release's own binary, for Apple silicon or Intel, and checks it against the SHA-256 of the release's signed checksums file: the release workflow verifies that signature before it writes the formula. `brew upgrade takecare` follows each final release; release candidates are not in the tap.
 
-On Linux and Windows, each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command on `amd64` and `arm64`: archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt` (the macOS archives are attached too, for the formula). Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.6.0 on Linux amd64:
+On Linux and Windows, each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command on `amd64` and `arm64`: archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt` (the macOS archives are attached too, for the formula). Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.6.1 on Linux amd64:
 
 ```bash
-gh release download v0.6.0 --repo Agaetis-IT/takecare-agents -p 'takecare-0.6.0-linux-amd64.tar.gz' -p 'takecare-0.6.0-checksums.txt'
-sha256sum -c --ignore-missing takecare-0.6.0-checksums.txt
-tar -xzf takecare-0.6.0-linux-amd64.tar.gz
-install -m 0755 takecare-0.6.0-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
+gh release download v0.6.1 --repo Agaetis-IT/takecare-agents -p 'takecare-0.6.1-linux-amd64.tar.gz' -p 'takecare-0.6.1-checksums.txt'
+sha256sum -c --ignore-missing takecare-0.6.1-checksums.txt
+tar -xzf takecare-0.6.1-linux-amd64.tar.gz
+install -m 0755 takecare-0.6.1-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
 takecare version
 ```
 
 From 0.6.0, the checksums file is signed too, keyless with cosign, and its signature is attached as `takecare-<version>-checksums.txt.sigstore.json`. Download it with the checksums file, check the signature with cosign v3 (or v2.6+ with `--new-bundle-format`), then the archive against the checksums file:
 
 ```bash
-cosign verify-blob --bundle takecare-0.6.0-checksums.txt.sigstore.json \
-  --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0' \
+cosign verify-blob --bundle takecare-0.6.1-checksums.txt.sigstore.json \
+  --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.1' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  takecare-0.6.0-checksums.txt
-sha256sum -c --ignore-missing takecare-0.6.0-checksums.txt
+  takecare-0.6.1-checksums.txt
+sha256sum -c --ignore-missing takecare-0.6.1-checksums.txt
 ```
 
 On any system, Go builds it from source (the module path is lower case):
 
 ```bash
-go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.6.0
+go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.6.1
 ```
 
 Its settings, the model key of `takecare training` among them, come from the environment, a file named with `--env-file`, or your user file `~/.config/takecare/env` (`~/Library/Application Support/takecare/env` on macOS), kept at mode `0600`; a `.env` in the current directory is not read ([settings](docs/how-to/takecare-command.md#settings-and-the-model-key)).
