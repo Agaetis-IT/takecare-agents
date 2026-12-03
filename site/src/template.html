@@ -847,6 +847,35 @@ status:
     - type: Recorded
       status: "True"
   traceID: 4bf92f3577b34da6a3ce929d0e0e4736`},
+ {kind:"TakeCareApprovedList", card:"corde", sub:"La liste approuvée, une seule, nommée main : les émetteurs OIDC acceptés et les appelants du Guide, chacun avec son émetteur, son sujet et sa nature (Assistant ou Person). Appliquée par votre GitOps, l'opérateur ne fait que la lire ; aucun appelant n'est encore servi.", spec:"../specs/16-guide.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareApprovedList
+metadata:
+  name: main  # the only name accepted
+spec:
+  issuers:  # at most 8
+    - name: corp-idp
+      issuer: https://idp.example.com/realms/teams  # the token's iss, exactly
+      jwksURL: https://idp.example.com/realms/teams/protocol/openid-connect/certs
+      discoveryURL: https://idp.example.com/realms/teams/.well-known/openid-configuration
+      audience: takecare-rope
+      maxTokenLifetimeMinutes: 15
+  callers:  # at most 64
+    - name: team-shop-assistant
+      kind: Assistant  # Assistant | Person
+      issuer: corp-idp
+      subject: 8c1d2f0e-shop-assistant
+    - name: alice
+      kind: Person
+      issuer: corp-idp
+      subject: 41b7e9a2-alice
+status:
+  observedGeneration: 1
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: Accepted
+  issuers: 1
+  callers: 2`},
  {kind:"TakeCareConnector", card:"sac", sub:"Un accès du Sac : un serveur MCP derrière la passerelle, avec ses outils classés read, propose ou act.", spec:"05-connectors.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareConnector
 metadata:
