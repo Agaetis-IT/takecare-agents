@@ -36,6 +36,7 @@ import (
 	takecarev1alpha1 "github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/alerts"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
+	"github.com/agaetis-it/takecare-agents/internal/controller/approvedlist"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 	"github.com/agaetis-it/takecare-agents/internal/controller/demo"
 	"github.com/agaetis-it/takecare-agents/internal/controller/intendant"
@@ -430,6 +431,9 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	}
 	if err := setupRanger(mgr, cfg, promClient); err != nil {
 		return nil, err
+	}
+	if err := (&approvedlist.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		return nil, fmt.Errorf("set up the approved list controller: %w", err)
 	}
 	mcpClient, err := httpclient.FromEnv(30 * time.Second).New()
 	if err != nil {

@@ -27,12 +27,20 @@ rules:
 - apiGroups:
   - takecare.agaetis.fr
   resources:
+  - takecareapprovedlists
   - takecareplatforms
   - takecarerangers
   verbs:
   - get
   - list
   - watch
+- apiGroups:
+  - takecare.agaetis.fr
+  resources:
+  - takecareapprovedlists/status
+  - takecarerangers/status
+  verbs:
+  - patch
 - apiGroups:
   - takecare.agaetis.fr
   resourceNames:
@@ -48,12 +56,6 @@ rules:
   - takecareplatforms/status
   verbs:
   - update
-- apiGroups:
-  - takecare.agaetis.fr
-  resources:
-  - takecarerangers/status
-  verbs:
-  - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
