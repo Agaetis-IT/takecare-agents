@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.6.1] - 2026-12-03
+## [0.6.2] - 2026-12-03
 
-A patch release of 0.6.0: the `takecare` command installs on macOS with Homebrew from the Agaetis tap (`brew install agaetis-it/tap/takecare`), `verdict`, `pause` and `resume` warn on a version skew with the cluster, and `takecare config view` shows the settings that hold no secret. The API, the charts' values and the roles are unchanged; there is no upgrade note.
+Version 0.6.1 was tagged but never published: its release run failed while pushing the charts, a read-after-write race of the registry, so it has no release page, no signed artifacts and no Homebrew formula. 0.6.2 carries the same changes, plus a fix to the release workflow, which now retries the charts' pushes and the images' digest reads. A patch release of 0.6.0: the `takecare` command installs on macOS with Homebrew from the Agaetis tap (`brew install agaetis-it/tap/takecare`), `verdict`, `pause` and `resume` warn on a version skew with the cluster, and `takecare config view` shows the settings that hold no secret. The API, the charts' values and the roles are unchanged; there is no upgrade note.
 
 ### Added
 
