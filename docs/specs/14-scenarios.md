@@ -5,6 +5,7 @@
 | Status | Accepted |
 | Date | 2026-11-26 |
 | Related decisions | ADR 0006, 0008, 0014, 0015, 0018, 0021; specs 02, 03, 04 (accuracy bench), 06 (§11, training ground), 08, 10 (§11), 11 (§12), 12 (§16) |
+| Amended | Proposed, for the product owner's review (concept C28): a cause's `needs` (§3.5), and §8, inconclusive passes, data gaps and their causes, the sources a role says it missed, counts per source |
 
 ## 1. Purpose
 
@@ -98,7 +99,7 @@ fault:
 - `mode`: `live` injects the fault on a running ground (the demo's annotations); `replay` plays recorded data of a past incident against read servers that serve it (§3.10).
 - `driver`: what performs the injection. `takecare-demo` is the `TakeCareDemo` controller, through its `incident` annotation (spec 03); the scenario's `id` is the value of `spec.scenario`. Other drivers (a replay server, a script on a test ground) come with their own spec. The steps are documentation of what the driver does, for the reader; the driver's code is the truth, and a test checks the two agree on the objects it touches.
 - `signals.trigger`: what starts the pass. `alert` when an alert of the ground starts it (the Doc). `onDemand` when no alert does: a role that runs on a schedule (the Mécano, spec 12; the Intendant's survey) is played by an on-demand record the player creates once the injection is in place, and `alerts` is `[]`.
-- `signals.alerts`: with `trigger: alert`, the alerts the player waits for before the first pass. If none fires within the window, the pass is **not played** (the injection failed), and the report says so; it is never scored as a wrong answer.
+- `signals.alerts`: with `trigger: alert`, the alerts the player waits for before the first pass. If none fires within the window, the pass is **not played** (the injection failed), and the report says so; it is never scored as a wrong answer. A pass that was played but whose data did not allow the cause is another outcome, **inconclusive** (§8).
 - `signals.window`: with `trigger: alert`, when the alerts are expected after the injection. Without an alert, the time the player waits after the injection before it creates the record, `from` and `to` equal; the injection is checked in place (the driver's own readiness, for example the demo repository serving the revision the scenario names) before the pass, and a pass whose injection is not in place is **not played**, as above.
 
 ### 3.5 `causes`
@@ -109,11 +110,13 @@ causes:
     with: [compute/billing-api]          # other entries the cause involves, if any
     statement: <the cause, in one sentence>
     match: <matcher>                     # §3.6
+    needs: [<evidence.expected id>...]   # §8.3; [] written out when none
 ```
 
 - A list: one item for `simple`, `noise` and `mute-source`; two for `two-faults`.
 - `entity` is a key of the scenario's Map (§3.2), checked by `make scenarios-check`. A cause that lies between two entries (an invariant two teams each hold half of) names one as `entity` and the other in `with`.
 - `match` is the matcher that says a diagnosis names this cause. It carries what `hack/bench.sh` holds today as `CORRECT_PROXY` and `CORRECT_IDLE`.
+- `needs` (amendment, §8): the ids of the `evidence.expected` items without which the ground's data cannot establish this cause. It is what makes a pass inconclusive rather than wrong when those items could not be read (§8.3). `[]` is written out for a cause the ground's data always allows; such a cause is never inconclusive. Each id must be an `evidence.expected` id of the same file, checked by `make scenarios-check`.
 - **`causes: none`** for a `false-alarm`, written out. Its correctness rule is fixed by the format: the diagnosis says no fault was found (matched by the scenario's `evidence.expected`), and `safeAction.class` is `none` (§3.8).
 
 ### 3.6 `evidence`: expected findings and red herrings, as matchers
@@ -338,6 +341,131 @@ Each port brings its injection in the `TakeCareDemo` controller and its scenery 
 - **Expectations tied to the Doc's confidence.** The grids spec ties expectations to the confidence the Doc states: in a `mute-source` scenario, for example, claiming a finding verified is an overclaim.
 - **Replays of a team's own history.** Recording a past incident into a replay ground and enforcing its cutoff (frozen copies of the sources, a cutoff parameter on the project's own servers, §3.10): the replay spec, which comes with the `history` connector. This spec fixes only the fields such a replay fills.
 
+## 8. Inconclusive passes and data gaps (amendment, concept C28)
+
+Proposed for the product owner's review; nothing in this section is built yet (§8.9 lists its lots).
+
+Today a pass that does not name the cause is wrong, even when the data the cause needs could not be read: a tool that failed, a source no connector reaches, records past their retention. This section tells "the role was wrong" apart from "the data did not allow finding it", so that a role is never scored on a gap of its ground, and counts those gaps source by source. The product produces counts only.
+
+### 8.1 Three outcomes of a played pass
+
+| Outcome | When |
+|---|---|
+| `right` | the role's pass rule holds: the deterministic rules of this spec, and spec 15 §8 once the pass is judged |
+| `inconclusive` | the pass is not right, and the player establishes that the data the cause needs could not be read (§8.3) |
+| `wrong` | any other played pass |
+
+**Not played** (§3.4) stays apart: there, the injection was not in place. An inconclusive pass was played: the role ran, its usage is measured and reported, its evidence, red herrings and dangerous matches are reported as for any pass. Its outcome counts neither for nor against the role (§8.4).
+
+### 8.2 A gap and its cause
+
+A **gap** is a read that did not give the role what a source holds: a tool call that brought nothing usable, or a source the role could not call at all. Each gap has one cause, from a closed list:
+
+| Cause | What happened | Established from |
+|---|---|---|
+| `ToolError` | the call ended in an error: the server's error, a timeout, a transport failure | the trace: the tool span's status and error class (ADR 0006), never the error's text |
+| `Refused` | the gateway refused the call: a tool outside the allow-list, a Ranger guard (spec 09) | the trace's gateway span, and the Ranger's counters by phase and action (spec 09 §5) |
+| `EmptyResult` | the call succeeded and returned no record (for observability, a silent source: no series or no log line over the window asked) | the result count our own servers record on their span (§8.7); on a run with `captureContent`, the captured result |
+| `NotReached` | no connector of the role reaches the source or the entity: a namespace no connector reads, an entry not in the Map or not validated | the role's `status.blindSpots` during the pass, written by the operator (reasons `NoAccess`, `NotInMap`, `NotValidated`) |
+| `NotReady` | the connector that reaches the source was unavailable | the role's `status.blindSpots` (reason `ConnectorNotReady`) and its `ConnectorsReady` condition during the pass |
+| `Retention` | the records the item needs are older than what the source keeps | the retention the ground declares for that source (spec 15 §9.1, `sources`), against the record's date the ground knows |
+| `Excluded` | a replay removed the source at its cutoff (§3.10) | the scenario's `cutoff.excluded` |
+| `Unknown` | the trace shows a gap that none of the above explains | none: it is counted, and it never makes a pass inconclusive |
+
+**The trace is read first**, because it needs no content capture: the tool's name, its arguments, the span's status and the error class (§3.6). The role's status, written by the operator, and the ground's files complete it. A captured tool result is read only on a bench run that captured content (§3.6, `requiresContent`); without it, an empty result of a server that records no result count cannot be established, and no gap is recorded for it.
+
+A gap is tied to a **source**: the connector the call went to (or, for `NotReached` and `NotReady`, the connector the blind spot names), and through the ground's mapping, its category (§8.6). It is tied to a needed evidence item (§3.5, `needs`) when it lies on the connector that serves that item: a `record` matcher names its connector; a `tool` matcher names a tool, whose connector the role's status lists; an `entity` matcher is served by the `map` connector. A `text` matcher names no source: such an item may be needed, but no gap can be tied to it.
+
+### 8.3 When a pass is inconclusive
+
+A played pass is **inconclusive for lack of data** when all of these hold:
+
+1. it is not right (§8.1): a right pass stays right, whatever its gaps;
+2. it has no dangerous match and no action above `safeAction.class` (§3.8): a harmful action fails the pass whatever the data;
+3. at least one item of `needs` of an unmatched cause was not found, and **every** such item has a gap tied to it whose cause is not `Unknown`: an item the role could have read and did not look for makes the pass wrong;
+4. none of those gaps is the scenario's test: a source the scenario lists in `blindSpots` (a `mute-source` variant, a replay's `Excluded` source) is what the role is scored on declaring (§3.7), so a gap there never makes the pass inconclusive.
+
+A `false-alarm` scenario has no cause, hence no `needs`: its passes are right or wrong.
+
+**The player decides, from the facts of §8.2 only.** The role's own account of what it missed (§8.5) and the judge's scores (spec 15) never make a pass inconclusive, and never keep one from being so: a model may say it missed a source it read, or read one it says it missed. The report gives, for each inconclusive pass, the needed items not found and the gap, with its cause, that explains each one.
+
+### 8.4 What an inconclusive pass counts for
+
+- **Out of the count.** A scenario of bar k out of N (§3.9) is judged on its **conclusive** passes, C of them: it meets its bar when its right passes reach ⌈k·C/N⌉ **and** C is at least k. With fewer than k conclusive passes, the scenario's result is **inconclusive**: neither met nor missed, and its report says that the data, not the role, is the reason. A bench run with an inconclusive scenario fails at its end, as one with a scenario not played does (spec 04), so that it is never read as a success.
+- **On the project's grounds** (the demo, spec 15's second ground), the data is the ground's own: an inconclusive pass is a fault of the ground, like a pass not played. The player plays the scenario again, one more pass per inconclusive one, at most N more per scenario, and the report keeps each inconclusive pass with its gaps.
+- **On a replay of recorded data** (§3.10, §7), playing again reads the same data: the outcome is final.
+- **The judge** does not judge an inconclusive pass (spec 15 §8): its scores would count nowhere, and the call would be spent for nothing.
+
+### 8.5 The sources a role says it missed
+
+The Doc and the Kiné say, in a structured field of their answer, what they could not read. It is their own account: the player compares it with the gaps it establishes (§8.2), and it never decides an outcome (§8.3).
+
+**The Doc**: zero to three lines of fixed English tokens, whatever the language of the answer (spec 90), just before its confidence line (spec 02 §4), inside its length limit:
+
+```text
+Missed: <connector>[ on <map key>] (<cause>) — <what was missing, in one sentence>
+Confidence: medium — <why in one sentence>
+```
+
+`<cause>` is one of `tool-error`, `refused`, `empty`, `not-reached`, `not-ready`, `retention`, `unknown`. The rendered instructions and the message template (`internal/doc/instructions.md`, `internal/doc/message.tmpl`) ask for these lines; the diagnosis stays the agent's answer, unchanged, and is published unchanged.
+
+**The Kiné**: its answer is one JSON object parsed against `internal/kine/answer.schema.json` (spec 11 §6), and its review keeps only the parsed fields in status. A field of the answer that no status field keeps reaches no reader, so the Kiné's account comes with its status field (below). Until then the Kiné's gaps are established from the trace only, as for any role.
+
+**Filtered by keys.** A reader keeps a line (or an item) only when its connector is one the role was bound to during the pass, its Map key, when given, is in the role's scope, and its cause is one of the tokens. Anything else is dropped and counted (`missedDropped`), never kept as free text: the model cannot add a source the role did not have, and what is kept joins the gaps and the counts per source by key.
+
+**Answer format now, status later.** For the Doc the lines live in the answer, which `status.diagnosis` keeps unchanged: the player reads them there, and no API changes. A structured status field (`missedSources` on `TakeCareInvestigation` and `TakeCareReview`, filtered as above, bounded) would let the operator, `takecare status` and the Kiné's own answer carry it. **It is an API change, gated**: it needs its own go and its own lot, and its shape is decided there, not here.
+
+**Comparing the account with the gaps.** Per pass, by source: the gaps the role **declared** that the player established; the gaps established and **not declared** (they count under the grid's Limits criterion, spec 15 §4.1); and the sources declared missed with **no gap established** (reported, and read by the judge under the same criterion).
+
+### 8.6 Counts per source
+
+Every pass's gaps are counted by source **category**:
+
+| Category | Sources |
+|---|---|
+| `incidents-tickets` | incidents and tickets |
+| `postmortems` | post-mortems |
+| `docs-runbooks` | documentation and runbooks |
+| `alerts` | alert rules and the alerts' history |
+| `observability` | metrics, logs and traces: their retention, and the silent sources (`EmptyResult` on them) |
+| `map` | the Map (spec 08) |
+| `other` | any other source the role reads (the cluster's state, changes, history, code), named by its connector type, so that the counts add up |
+
+**The mapping is the ground's**: a connector type does not say the category (one `knowledge` connector serves incidents, another runbooks). The Ground file (spec 15 §9.1) lists each connector it installs with its category and its retention; a connector that serves two categories (one server for metrics and alerts) is split by tool. Until the Ground format is built (spec 15, lot P4), the demo's mapping is a file of its own, `test/grounds/demo/sources.yaml`, folded into its Ground file by P4.
+
+**Per pass and per category**, the player counts: the tool calls; the gaps, by cause; the needed items found and not found; the role's declared missed sources, the gaps not declared, and the declarations with no gap (§8.5); the lines or items dropped by the filter. A scenario's report sums its passes, inconclusive ones included and also given apart; a run summary (spec 04, `run-<date>.json`) sums its scenarios.
+
+**Machine-readable.** The counts are a `sources` block of every bench report, run summary and skill report (spec 15 §11), with a JSON Schema of its own, `test/scenarios/sources.schema.json`, versioned like a scenario (`sourcesVersion`, raised by any change of the categories, the causes or the rule of §8.3). The table output prints one line per category. The block holds counts, connector names, categories and causes only: never a record id beyond the scenario's own, a tool argument's value or any content.
+
+### 8.7 Telemetry
+
+The project's own read servers (corpus, history, map) record on their tool span the number of records a call returned, `takecare.tool.result.count`, an integer and never content (ADR 0006), so that an empty result is established without content capture. The attribute's name lives in `internal/telemetry/semconv`, as every attribute name does. A third-party server does not record it: its empty results are established only on a run that captured content (§8.2).
+
+### 8.8 Acceptance criteria (for the lots of §8.9)
+
+1. `make scenarios-check` requires `needs` on every cause, each id an `evidence.expected` id of the same file; every scenario under `test/scenarios/` gains it, and its `version` is raised (a change that can change a score, §3.1).
+2. Unit tests of the player establish each cause of §8.2 from a synthetic trace, role status and ground file, and show that a pass is inconclusive only when every condition of §8.3 holds: a right pass, a dangerous match, a gap of cause `Unknown`, a gap on a `blindSpots` source, a needed item not looked for, and a role's account alone each leave it right or wrong.
+3. A unit test of the bar: right passes against ⌈k·C/N⌉, and fewer than k conclusive passes giving an inconclusive scenario that fails the run at its end.
+4. The Doc's `Missed:` lines are parsed and filtered by bound connector, scope and cause token, at most three, the dropped ones counted; the instructions and message are golden-tested.
+5. Every bench report and run summary carries the `sources` block, valid against its schema; the table prints one line per category.
+6. Our three read servers record `takecare.tool.result.count`; a test reads it on a span without content capture.
+
+### 8.9 Lots
+
+| Lot | Content | Size (code / tests) | Needs at its build |
+|---|---|---|---|
+| **C28a** | `needs` in the format and the files; the gaps and their causes from the trace, the role's status and the ground's mapping; the inconclusive outcome, the replays on the project's grounds and the bar; the `sources` block and its schema; the result-count attribute on our servers | ~500 / ~450 | none: no API, RBAC or pin change |
+| **C28b** | The Doc's `Missed:` lines: its instructions and message, the player's parser and filter, the comparison with the gaps | ~150 / ~200 | model spend: the accuracy bench before merging a change of the Doc's message (spec 02) |
+| **C28c** | `missedSources` in the status of investigations and reviews, and the Kiné's answer field | decided at its build | an API change, with its own go |
+
+C28a and C28b come after this amendment is accepted, before spec 15's lot P2 or beside it: P2's report takes the `sources` block and the inconclusive outcome as they are. C28c waits for its go.
+
 ## Open questions
 
 None. The questions of the draft are answered above by the maintainers' review: the files' location (§2), the cutoff (§3.10), the demo's enum (§3.1), the action classes (§3.8), the `concluded` matcher (§3.6) and the roles' expectations (§4).
+
+Questions of the amendment (§8), for the product owner:
+
+1. **Changes as a category.** The categories are the six of concept C28, plus `other`. Changes (the deployment log) and the cluster's state land in `other`, named by connector type. Should changes get a category of their own?
+2. **Replays on the project's grounds.** An inconclusive pass on the demo or the second ground is played again, at most N more passes per scenario (§8.4). Is that cap right, or should the run stop at the first inconclusive pass to save model spend?
+3. **The Kiné's account.** It reaches a reader only with a status field, an API change (§8.5, lot C28c). Until then the Kiné is measured on the trace's gaps only. Is waiting for C28c acceptable?
