@@ -29,5 +29,7 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0023](0023-human-actions.md) | A human action is a Kubernetes write the person makes with their own identity | Accepted |
 | [0024](0024-judge-engine.md) | The Psy's judge is our own Go code calling the model through the gateway; agentevals stays out of the product | Proposed |
 | [0025](0025-demo-grafana-interim.md) | The demo's Grafana is interim; its dashboards are the ones the embedded stack will load | Proposed |
+| [0026](0026-bib-customer-oidc-jwt.md) | The Bib of a caller is the customer's OIDC JWT, checked by the gateway at every call | Proposed |
+| [0027](0027-rope-external-tls-listener.md) | The Rope is exposed on a Gateway of its own, with one external TLS listener for the Rope's host only | Proposed |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.
