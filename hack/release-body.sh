@@ -72,6 +72,12 @@ body() {
     printf -- "- \`oci://%s/charts/%s --version %s\`\n" "$registry" "$chart" "$version"
   done
   printf '\nThe takecare command (linux, darwin, windows; amd64, arm64), attached below with takecare-%s-checksums.txt and one SBOM per binary, or:\n\n' "$version"
+  # A final release's formula reaches the tap (release workflow, job
+  # publish the Homebrew formula) once that job is approved and has run,
+  # after this page exists; a release candidate's never does.
+  if [[ "$version" != *-* ]]; then
+    printf -- "- on macOS, \`brew install agaetis-it/tap/takecare\`, once the Agaetis tap is updated to this release (its formula job runs after the release page, on approval)\n"
+  fi
   printf -- "- \`go install github.com/agaetis-it/takecare-agents/cmd/takecare@v%s\`\n" "$version"
   printf '\nSBOMs (SPDX 2.3 JSON, one per image and architecture, and one per takecare binary), attached below.\n'
   # The verification commands, for the checksums file (then the archives

@@ -51,22 +51,23 @@ A cluster that an administration cluster supervises installs [`takecare-cluster`
 
 ### The `takecare` command
 
-Each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command for Linux, macOS (`darwin`) and Windows, on `amd64` and `arm64`: six archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt`. Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.6.0 on Linux amd64:
+On macOS, install it with [Homebrew](https://brew.sh), from the Agaetis tap, from the first final release after 0.6.0 on:
 
 ```bash
-gh release download v0.6.0 --repo Agaetis-IT/takecare-agents -p 'takecare-0.6.0-linux-amd64.tar.gz' -p 'takecare-0.6.0-checksums.txt'
-sha256sum -c --ignore-missing takecare-0.6.0-checksums.txt   # on macOS: shasum -a 256 -c --ignore-missing takecare-0.6.0-checksums.txt
-tar -xzf takecare-0.6.0-linux-amd64.tar.gz
-install -m 0755 takecare-0.6.0-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
+brew install agaetis-it/tap/takecare
 takecare version
 ```
 
-Its settings, the model key of `takecare training` among them, come from the environment, a file named with `--env-file`, or your user file `~/.config/takecare/env` (`~/Library/Application Support/takecare/env` on macOS), kept at mode `0600`; a `.env` in the current directory is not read ([settings](docs/how-to/takecare-command.md#settings-and-the-model-key)).
+The formula installs the release's own binary, for Apple silicon or Intel, and checks it against the SHA-256 of the release's signed checksums file: the release workflow verifies that signature before it writes the formula. `brew upgrade takecare` follows each final release; release candidates are not in the tap.
 
-Or with Go (the module path is lower case):
+On Linux and Windows, each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command on `amd64` and `arm64`: archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt` (the macOS archives are attached too, for the formula). Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.6.0 on Linux amd64:
 
 ```bash
-go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.6.0
+gh release download v0.6.0 --repo Agaetis-IT/takecare-agents -p 'takecare-0.6.0-linux-amd64.tar.gz' -p 'takecare-0.6.0-checksums.txt'
+sha256sum -c --ignore-missing takecare-0.6.0-checksums.txt
+tar -xzf takecare-0.6.0-linux-amd64.tar.gz
+install -m 0755 takecare-0.6.0-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
+takecare version
 ```
 
 From 0.6.0, the checksums file is signed too, keyless with cosign, and its signature is attached as `takecare-<version>-checksums.txt.sigstore.json`. Download it with the checksums file, check the signature with cosign v3 (or v2.6+ with `--new-bundle-format`), then the archive against the checksums file:
@@ -79,7 +80,13 @@ cosign verify-blob --bundle takecare-0.6.0-checksums.txt.sigstore.json \
 sha256sum -c --ignore-missing takecare-0.6.0-checksums.txt
 ```
 
-**macOS**: the binaries are not notarized by Apple yet. When macOS blocks `takecare` with a warning that it cannot verify it, check the archive against the checksums file first, then allow it as Apple documents for an app from an unknown developer: in System Settings, Privacy & Security, click Open Anyway for `takecare`, and confirm with your password ([Apple's guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). A Homebrew tap and a krew plugin are planned, not available yet.
+On any system, Go builds it from source (the module path is lower case):
+
+```bash
+go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.6.0
+```
+
+Its settings, the model key of `takecare training` among them, come from the environment, a file named with `--env-file`, or your user file `~/.config/takecare/env` (`~/Library/Application Support/takecare/env` on macOS), kept at mode `0600`; a `.env` in the current directory is not read ([settings](docs/how-to/takecare-command.md#settings-and-the-model-key)).
 
 First use (`status` reads the cluster of your current kube context with your own rights; `init` works on files only):
 

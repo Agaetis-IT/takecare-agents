@@ -1,0 +1,3 @@
+Added
+
+- The `takecare` command installs on macOS with Homebrew, `brew install agaetis-it/tap/takecare`, from the Agaetis tap: at each final release, the release workflow verifies the signature of the checksums file, then writes the formula `Formula/takecare.rb` with the SHA-256 of the macOS and Linux archives. Homebrew is now the only documented install on macOS, and the paragraph on allowing an unnotarized binary in System Settings is gone; the `darwin` archives stay attached to the release, the direct download stays documented for Linux and Windows, and `go install` for every system. Decided by the product owner.

@@ -51,6 +51,9 @@ on:
       - hack/sbom.sh
       - hack/sbom-test.sh
       - hack/takecare-dist.sh
+      - hack/homebrew-formula.sh
+      - hack/homebrew-formula-test.sh
+      - hack/testdata/homebrew-formula/**
       - hack/testdata/sbom-image.spdx.json
       - hack/versions.env
       - hack/testdata/changelog.md
@@ -162,6 +165,15 @@ jobs:
           test "$(go list -m)" = github.com/agaetis-it/takecare-agents
           make takecare-dist RELEASE_VERSION=0.0.0-dryrun
           ls -l bin/dist
+      # The Homebrew formula a final tag writes, from the checksums just
+      # built; nothing is pushed (no key on a pull request).
+      - if: steps.changes.outputs.heavy == 'true'
+        name: the Homebrew formula
+        run: |
+          set -euo pipefail
+          sed 's/-0\.0\.0-dryrun-/-0.0.0-/' bin/dist/takecare-0.0.0-dryrun-checksums.txt >"$RUNNER_TEMP/checksums.txt"
+          hack/homebrew-formula.sh 0.0.0 "$RUNNER_TEMP/checksums.txt" | tee "$RUNNER_TEMP/takecare.rb"
+          test "$(grep -c '^ *sha256 "[0-9a-f]\{64\}"$' "$RUNNER_TEMP/takecare.rb")" -eq 4
       # Fetched and checked against its pinned sha256 as the release does;
       # nothing is signed (no OIDC token on a pull request).
       - if: steps.changes.outputs.heavy == 'true'
@@ -595,3 +607,107 @@ jobs:
           mkdir -p bin/sigstore
           base64 -d <<<"$BUNDLE" >"bin/sigstore/takecare-${VERSION}-checksums.txt.sigstore.json"
           hack/release-page.sh final
+
+  # The Homebrew formula (docs/release.md), at a final tag only, once its
+  # release page exists: hack/homebrew-formula.sh writes Formula/takecare.rb
+  # from the release's checksums file, and the job commits it, alone, to
+  # Agaetis-IT/homebrew-tap. contents: read only; the tap is written with
+  # its deploy key, a secret of the environment release (v* tags only), and
+  # over SSH against github.com's pinned host key (hack/versions.env). The
+  # checksums file is verified against its signature, with the version's
+  # exact identity, before any of its SHA-256 is read. A failure here
+  # leaves the release published: re-run this job alone from the run's page
+  # (docs/release.md, "When a release fails").
+  homebrew-formula:
+    name: publish the Homebrew formula (final)
+    needs: [check, sign, release-page-final]
+    if: needs.check.outputs.prerelease == 'false'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      REPO: ${{ github.repository }}
+      SIGNED_CHECKSUMS_SHA256: ${{ needs.sign.outputs.checksums-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: cosign
+        run: |
+          set -euo pipefail
+          source hack/versions.env
+          [[ "$(uname -sm)" == "Linux x86_64" ]]
+          hack/fetch-tool.sh cosign "$COSIGN_VERSION" \
+            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64" \
+            "$COSIGN_SHA256_LINUX_AMD64" "" "bin/cosign-${COSIGN_VERSION}"
+          "bin/cosign-${COSIGN_VERSION}" version
+      # The published checksums file and its signature, verified as a user
+      # would; nothing below reads a SHA-256 before this step passed.
+      - name: verify the release's checksums file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source hack/versions.env
+          [[ "$GITHUB_REF" == "refs/tags/v${VERSION}" && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+            { echo "version ${VERSION} is not this final tag's" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "v${VERSION}" --repo "$REPO" --dir "$RUNNER_TEMP/release" \
+            -p "takecare-${VERSION}-checksums.txt" -p "takecare-${VERSION}-checksums.txt.sigstore.json"
+          "bin/cosign-${COSIGN_VERSION}" verify-blob \
+            --certificate-identity "$(hack/release-body.sh identity "$VERSION")" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --bundle "$RUNNER_TEMP/release/takecare-${VERSION}-checksums.txt.sigstore.json" \
+            "$RUNNER_TEMP/release/takecare-${VERSION}-checksums.txt"
+          # And it is the very file the sign job signed in this run.
+          got="$(sha256sum "$RUNNER_TEMP/release/takecare-${VERSION}-checksums.txt" | cut -d' ' -f1)"
+          [[ "$SIGNED_CHECKSUMS_SHA256" =~ ^[0-9a-f]{64}$ && "$got" == "$SIGNED_CHECKSUMS_SHA256" ]] ||
+            { echo "the published checksums file (${got}) is not the one signed in this run (${SIGNED_CHECKSUMS_SHA256})" >&2; exit 1; }
+      # The formula, and each archive it names, answering on the release.
+      - name: the formula
+        run: |
+          set -euo pipefail
+          hack/homebrew-formula.sh "$VERSION" "$RUNNER_TEMP/release/takecare-${VERSION}-checksums.txt" >"$RUNNER_TEMP/takecare.rb"
+          urls="$(sed -nE 's/^ *url "(.+)"$/\1/p' "$RUNNER_TEMP/takecare.rb")"
+          [[ "$(wc -l <<<"$urls")" -eq 4 ]] || { echo "the formula does not name four archives" >&2; exit 1; }
+          while read -r url; do
+            curl -fsSIL --retry 3 -o /dev/null "$url"
+            echo "answers: ${url}"
+          done <<<"$urls"
+          cat "$RUNNER_TEMP/takecare.rb"
+      # Only Formula/takecare.rb changes in the tap, in one commit with a
+      # fixed message; the same formula again (a re-run) commits nothing.
+      - name: push the formula to the tap
+        env:
+          DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          source hack/versions.env
+          [[ -n "$DEPLOY_KEY" ]] || { echo "no HOMEBREW_TAP_DEPLOY_KEY in the environment release" >&2; exit 1; }
+          ssh_dir="$RUNNER_TEMP/tap-ssh"
+          mkdir -m 700 "$ssh_dir"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          (umask 077 && printf '%s\n' "$DEPLOY_KEY" >"$ssh_dir/id")
+          echo "github.com ssh-ed25519 ${GITHUB_SSH_HOST_ED25519}" >"$ssh_dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i ${ssh_dir}/id -o IdentitiesOnly=yes -o UserKnownHostsFile=${ssh_dir}/known_hosts -o StrictHostKeyChecking=yes"
+          git clone --depth 1 --branch main git@github.com:Agaetis-IT/homebrew-tap.git "$RUNNER_TEMP/tap"
+          cd "$RUNNER_TEMP/tap"
+          mkdir -p Formula
+          cp "$RUNNER_TEMP/takecare.rb" Formula/takecare.rb
+          git add Formula/takecare.rb
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "Formula/takecare.rb already holds takecare ${VERSION}: nothing to push"
+            exit 0
+          fi
+          if [[ "$(git status --porcelain)" != "$(git status --porcelain -- Formula/takecare.rb)" ||
+            "$(git diff --cached --name-only)" != Formula/takecare.rb ]]; then
+            git status --porcelain >&2
+            echo "something other than Formula/takecare.rb changed in the tap" >&2
+            exit 1
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "takecare ${VERSION}"
+          git push origin HEAD:main
+          echo "pushed takecare ${VERSION} to Agaetis-IT/homebrew-tap: $(git rev-parse HEAD)"
