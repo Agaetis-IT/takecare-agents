@@ -20,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	kevents "k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -138,6 +139,9 @@ type workerFixture struct {
 	// the backstop's; both before start.
 	wrap  func(client.Client) client.Client
 	grace time.Duration
+	// worker is the client the worker reads through, the manager's
+	// cache; set by start.
+	worker client.Reader
 }
 
 // startWorker runs the admission controller and the worker on envtest, with
@@ -195,6 +199,7 @@ func startWorker(t *testing.T, scripts map[string][]poll) *workerFixture {
 		if f.wrap != nil {
 			wc = f.wrap(wc)
 		}
+		f.worker = wc
 		w := &Worker{
 			Client: wc, Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"), Queue: queue,
 			Executor:   &runs.Executor{Engine: f.engine, Role: docName, Metrics: f.runs, Interval: 5 * time.Millisecond},
@@ -307,6 +312,24 @@ func (f *workerFixture) waitPhase(t *testing.T, name string, want v1alpha1.RunPh
 	return nil
 }
 
+// waitDocSeen waits until the worker's client, the manager's cache, sees
+// the Doc in the state seen asks for: a write through f.c reaches that
+// cache only when its watch event does, and the worker reads the Doc from
+// there.
+func (f *workerFixture) waitDocSeen(t *testing.T, what string, seen func(*v1alpha1.TakeCareDoc) bool) {
+	t.Helper()
+	var d v1alpha1.TakeCareDoc
+	err := wait.PollUntilContextTimeout(context.Background(), 10*time.Millisecond, 20*time.Second, true, func(ctx context.Context) (bool, error) {
+		if err := f.worker.Get(ctx, client.ObjectKey{Namespace: ns, Name: docName}, &d); err != nil {
+			return false, err
+		}
+		return seen(&d), nil
+	})
+	if err != nil {
+		t.Fatalf("the worker's cache did not see %s: %v", what, err)
+	}
+}
+
 // rootSpan returns the ended invoke_agent doc span of a trace.
 func (f *workerFixture) rootSpan(t *testing.T, traceID string) tracetest.SpanStub {
 	t.Helper()
@@ -415,6 +438,10 @@ func TestRunConfidence(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The worker reads the Doc from its cache: a record created before the
+	// cache sees the blind spot would run against the Doc without it, and
+	// rightly stay High.
+	f.waitDocSeen(t, "the blind spot", func(d *v1alpha1.TakeCareDoc) bool { return len(d.Status.BlindSpots) > 0 })
 	f.investigation(t, "doc-blind", nil)
 	blind := f.waitPhase(t, "doc-blind", v1alpha1.PhaseCompleted)
 	if blind.Status.Confidence != v1alpha1.ConfidenceMedium || !blind.Status.ConfidenceCapped {
