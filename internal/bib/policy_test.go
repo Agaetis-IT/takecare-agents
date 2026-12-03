@@ -24,7 +24,7 @@ const (
 var spec16Limit = Limit{RequestsPerMinute: 10, Burst: 3}
 
 func all(list *v1alpha1.TakeCareApprovedList) []Caller {
-	var wants []Want
+	wants := make([]Want, 0, len(list.Spec.Callers))
 	for _, c := range list.Spec.Callers {
 		wants = append(wants, Want{Name: c.Name, Kind: c.Kind})
 	}

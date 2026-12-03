@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -30,7 +29,7 @@ func approvedIssuer(name, host string) v1alpha1.ApprovedIssuer {
 // approvedList is spec 16 §8's example.
 func approvedList(name string) *v1alpha1.TakeCareApprovedList {
 	return &v1alpha1.TakeCareApprovedList{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 		Spec: v1alpha1.TakeCareApprovedListSpec{
 			Issuers: []v1alpha1.ApprovedIssuer{approvedIssuer(corpIDP, "idp.example.com")},
 			Callers: []v1alpha1.ApprovedCaller{

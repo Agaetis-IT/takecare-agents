@@ -27,6 +27,9 @@ const (
 // URL holds no space, so the key is unambiguous (spec 16 §5.5).
 const RateKey = `jwt.iss + " " + jwt.sub`
 
+// keyName is the name field of a target and of a header.
+const keyName = "name"
+
 // PolicySuffix names the Bib's policy after the route it targets.
 const PolicySuffix = "-bib"
 
@@ -50,7 +53,7 @@ func Policy(namespace, route string, callers []Caller, limit Limit) *unstructure
 	u.SetGroupVersionKind(PolicyGVK)
 	u.SetNamespace(namespace)
 	u.SetName(route + PolicySuffix)
-	target := []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": route}}
+	target := []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", keyName: route}}
 	u.Object["spec"] = map[string]any{"targetRefs": target, "traffic": traffic(callers, limit)}
 	return u
 }
@@ -74,8 +77,8 @@ func traffic(callers []Caller, limit Limit) map[string]any {
 			"key":      RateKey,
 		}}},
 		"transformation": map[string]any{"request": map[string]any{"set": []any{
-			map[string]any{"name": HeaderCallerIssuer, "value": "jwt.iss"},
-			map[string]any{"name": HeaderCallerSubject, "value": "jwt.sub"},
+			map[string]any{keyName: HeaderCallerIssuer, "value": "jwt.iss"},
+			map[string]any{keyName: HeaderCallerSubject, "value": "jwt.sub"},
 		}}},
 	}
 }

@@ -73,13 +73,10 @@ func Report(list *v1alpha1.TakeCareApprovedList) {
 	list.Status.Callers = count(len(list.Spec.Callers))
 }
 
-// count is n as a status count; the API server bounds the lists far
+// count is n as a status count: the API server bounds the lists far
 // below int32.
 func count(n int) int32 {
-	if n > math.MaxInt32 {
-		return math.MaxInt32
-	}
-	return int32(n)
+	return int32(min(n, math.MaxInt32)) //nolint:gosec // bounded by min
 }
 
 // SetupWithManager registers the controller: a change of the list's spec

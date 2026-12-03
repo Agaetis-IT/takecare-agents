@@ -18,20 +18,23 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
-const listName = "main"
+const (
+	listName = "main"
+	corpIDP  = "corp-idp"
+)
 
 func list(generation int64) *v1alpha1.TakeCareApprovedList {
 	base := "https://idp.example.com/realms/teams"
 	return &v1alpha1.TakeCareApprovedList{
-		ObjectMeta: metav1.ObjectMeta{Name: listName, Generation: generation},
+		Name: listName, Generation: generation,
 		Spec: v1alpha1.TakeCareApprovedListSpec{
 			Issuers: []v1alpha1.ApprovedIssuer{{
-				Name: "corp-idp", Issuer: base, JWKSURL: base + "/certs",
+				Name: corpIDP, Issuer: base, JWKSURL: base + "/certs",
 				DiscoveryURL: base + "/.well-known/openid-configuration", Audience: "takecare-rope",
 			}},
 			Callers: []v1alpha1.ApprovedCaller{
-				{Name: "team-shop-assistant", Kind: v1alpha1.CallerAssistant, Issuer: "corp-idp", Subject: "shop"},
-				{Name: "alice", Kind: v1alpha1.CallerPerson, Issuer: "corp-idp", Subject: "alice"},
+				{Name: "team-shop-assistant", Kind: v1alpha1.CallerAssistant, Issuer: corpIDP, Subject: "shop"},
+				{Name: "alice", Kind: v1alpha1.CallerPerson, Issuer: corpIDP, Subject: "alice"},
 			},
 		},
 	}
@@ -105,7 +108,7 @@ func TestReconcile(t *testing.T) {
 	var patches int
 	c := newClient(t, &patches, list(1))
 	r := &Reconciler{Client: c}
-	req := ctrl.Request{NamespacedName: client.ObjectKey{Name: listName}}
+	req := ctrl.Request{Name: listName}
 	for range 2 {
 		if _, err := r.Reconcile(ctx, req); err != nil {
 			t.Fatal(err)
@@ -122,7 +125,7 @@ func TestReconcile(t *testing.T) {
 		t.Errorf("status %+v", got.Status)
 	}
 
-	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: "absent"}}); err != nil {
+	if _, err := r.Reconcile(ctx, ctrl.Request{Name: "absent"}); err != nil {
 		t.Errorf("a missing list: %v", err)
 	}
 }

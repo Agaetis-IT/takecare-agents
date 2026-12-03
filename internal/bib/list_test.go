@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
 const (
+	wantJWKS   = "jwksURL is not an https URL"
 	corpIDP    = "corp-idp"
 	partnerIDP = "partner-idp"
 	shopBot    = "team-shop-assistant"
@@ -37,7 +37,7 @@ func caller(name string, kind v1alpha1.CallerKind, iss, subject string) v1alpha1
 // sample is spec 16 §8's list, with a second issuer.
 func sample() *v1alpha1.TakeCareApprovedList {
 	return &v1alpha1.TakeCareApprovedList{
-		ObjectMeta: metav1.ObjectMeta{Name: ListName},
+		Name: ListName,
 		Spec: v1alpha1.TakeCareApprovedListSpec{
 			Issuers: []v1alpha1.ApprovedIssuer{issuer(corpIDP, "idp.example.com"), issuer(partnerIDP, "partner.example.org")},
 			Callers: []v1alpha1.ApprovedCaller{
@@ -78,13 +78,13 @@ func TestValidate(t *testing.T) {
 		}, "issuer corp-idp-2: its iss is already listed"},
 		{"an http JWKS URL", func(l *v1alpha1.TakeCareApprovedList) {
 			l.Spec.Issuers[0].JWKSURL = "http://idp.example.com/certs"
-		}, "jwksURL is not an https URL"},
+		}, wantJWKS},
 		{"a JWKS URL with a query", func(l *v1alpha1.TakeCareApprovedList) {
 			l.Spec.Issuers[0].JWKSURL = "https://idp.example.com/certs?x=1"
-		}, "jwksURL is not an https URL"},
+		}, wantJWKS},
 		{"a JWKS URL with credentials", func(l *v1alpha1.TakeCareApprovedList) {
 			l.Spec.Issuers[0].JWKSURL = "https://user@idp.example.com/certs"
-		}, "jwksURL is not an https URL"},
+		}, wantJWKS},
 		{"an issuer without a host", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].Issuer = "https:///realms" }, "issuer is not an https URL"},
 		{"an http discovery URL", func(l *v1alpha1.TakeCareApprovedList) {
 			l.Spec.Issuers[0].DiscoveryURL = "http://idp.example.com/.well-known/openid-configuration"
