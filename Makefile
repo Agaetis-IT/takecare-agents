@@ -110,6 +110,7 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/whats-new-check-test.sh
 	hack/pr-label-test.sh
 	hack/release-body-test.sh
+	hack/homebrew-formula-test.sh
 	@# setup-envtest installs its binaries read-only: writable, a worktree's bin/ can be removed.
 	"$(SETUP_ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(abspath $(LOCALBIN))" >/dev/null && chmod -R u+w "$(LOCALBIN)/k8s"
 	@# The path is captured on its own, so that a failed setup-envtest stops
@@ -246,9 +247,10 @@ changelog-assemble-test: ## Check hack/changelog-assemble.sh and hack/changelog-
 	hack/changelog-assemble-test.sh
 
 .PHONY: release-notes-test
-release-notes-test: ## Check hack/release-notes.sh against its fixture, and the release's body (hack/release-body.sh).
+release-notes-test: ## Check hack/release-notes.sh against its fixture, the release's body (hack/release-body.sh) and the Homebrew formula (hack/homebrew-formula.sh).
 	hack/release-notes-test.sh
 	hack/release-body-test.sh
+	hack/homebrew-formula-test.sh
 
 .PHONY: fetch-tool-test
 fetch-tool-test: ## Check that hack/fetch-tool.sh installs a download only when its sha256 matches the pin, archive or bare binary.
