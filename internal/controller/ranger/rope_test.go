@@ -130,13 +130,13 @@ func TestInternalJournalHasNoCaller(t *testing.T) {
 func TestRopeGatewayFollowed(t *testing.T) {
 	h := startRope(t, nil, ropeGateway)
 	requests := int32(60)
-	no := false
 	h.must(h.c.Create(h.ctx, &v1alpha1.TakeCareRanger{Name: Name, Spec: v1alpha1.TakeCareRangerSpec{
-		Level:     v1alpha1.LevelPractitioner,
-		Filtering: v1alpha1.Filtering{Shipped: &no},
-		Caps:      v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests}},
+		Level: v1alpha1.LevelPractitioner,
+		Caps:  v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests}},
 	}}))
-	for _, p := range []string{policyJournal, policyCaps} {
+	// The guards are always rendered: the masking of the shipped shapes
+	// does not depend on the filtering's switch.
+	for _, p := range []string{policyCaps, policyGuards, policyJournal} {
 		h.eventually(p, func() (bool, string) { _, err := h.policy(p); return err == nil, fmt.Sprint(err) })
 		h.accept(p, true, "")
 	}
@@ -149,7 +149,7 @@ func TestRopeGatewayFollowed(t *testing.T) {
 	}
 
 	h.gateway(ropeGateway)
-	want := []string{policyCaps, policyJournal, policyRopeJournal, policyRopeLimit}
+	want := []string{policyCaps, policyGuards, policyJournal, policyRopeJournal, policyRopeLimit}
 	h.eventually("the Rope's policies", func() (bool, string) {
 		got := h.policies()
 		return slices.Equal(got, want), fmt.Sprint(got)
@@ -171,6 +171,6 @@ func TestRopeGatewayFollowed(t *testing.T) {
 	h.update(func(rg *v1alpha1.TakeCareRanger) { rg.Spec.Level = v1alpha1.LevelApprentice })
 	h.eventually("the Rope's limit pruned", func() (bool, string) {
 		got := h.policies()
-		return slices.Equal(got, []string{policyJournal, policyRopeJournal}), fmt.Sprint(got)
+		return slices.Equal(got, []string{policyGuards, policyJournal, policyRopeJournal}), fmt.Sprint(got)
 	})
 }
