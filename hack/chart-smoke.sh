@@ -10,7 +10,8 @@
 # is reachable through the gateway only. Never touches the user's kube
 # context: the cluster's kubeconfig is written under ./bin.
 # Then installs the workload-cluster chart (ADR 0016) and reads its front.
-# Usage: hack/chart-smoke.sh [up|install|fixtures|upgrade|url|cluster|job-a|job-b|status|mask-test|down|all]
+# Then turns the Rope on (spec 16 §14) and checks the Bib on its Gateway.
+# Usage: hack/chart-smoke.sh [up|install|fixtures|upgrade|url|cluster|rope|job-a|job-b|status|mask-test|down|all]
 # job-a and job-b are the two halves of all, one per CI job (see the end).
 set -euo pipefail
 
@@ -97,7 +98,7 @@ RANGER_MODELS_SAVED=""
 RANGER_MODELS_TOUCHED=""
 # shellcheck source=hack/run-window.sh
 source hack/run-window.sh
-trap 'c1_cleanup 2>/dev/null || true; url_cleanup 2>/dev/null || true; kubectl delete namespace smoke-foreign --ignore-not-found --wait=false --request-timeout=5s >/dev/null 2>&1 || true; rm -f "$DIAG"; kubectl -n "$NS" delete agentgatewaypolicy smoke-override --ignore-not-found --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_CAPS_SAVED" ]] || kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_MODELS_TOUCHED" ]] || ranger_models_restore >/dev/null 2>&1 || true; power_guard' EXIT
+trap 'c1_cleanup 2>/dev/null || true; url_cleanup 2>/dev/null || true; rope_cleanup 2>/dev/null || true; kubectl delete namespace smoke-foreign --ignore-not-found --wait=false --request-timeout=5s >/dev/null 2>&1 || true; rm -f "$DIAG"; kubectl -n "$NS" delete agentgatewaypolicy smoke-override --ignore-not-found --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_CAPS_SAVED" ]] || kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_MODELS_TOUCHED" ]] || ranger_models_restore >/dev/null 2>&1 || true; power_guard' EXIT
 check() { # NAME COMMAND...: PASS when the command succeeds
   local name="$1"; shift
   checks=$((checks + 1))
@@ -1833,6 +1834,197 @@ cluster_chart() {
   assert_checks "$CHECKS_EXPECTED"
 }
 
+# The Rope (spec 16 §14, ADR 0026, ADR 0027): the chart's Rope Gateway
+# turned on, behind it a stub where the operator's Rope endpoint goes (the
+# fake Slack image in its Rope mode, also serving the test issuer's JWKS),
+# and the Bib rendered with the operator's own builder for a test issuer
+# whose key is made here at each run (test/ropeissuer): nothing of it is in
+# the repository. Each call runs from a pod, through the Rope Gateway's
+# Service, over TLS with a certificate of the smoke's CA.
+ROPE_HOST=rope.smoke.test
+ROPE_DIR="${PWD}/bin/${CLUSTER}-rope"
+ROPE_STUB=smoke-rope-stub
+ROPE_IP=""
+
+rope_cleanup() {
+  kubectl -n "$NS" delete pod/smoke-rope-curl deploy/"$ROPE_STUB" service/"$ROPE_STUB" httproute/smoke-rope agentgatewaypolicy/smoke-rope-bib \
+    configmap/smoke-rope-jwks --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
+  rm -rf "$ROPE_DIR"
+}
+
+# rope_call TOKEN PATH [CURL ARGS...] prints the status code of one POST
+# through the Rope Gateway, with the case's token (none for "-").
+rope_call() {
+  local token="$1" path="$2" auth=()
+  shift 2
+  [[ "$token" == - ]] || auth=(-H "Authorization: Bearer $(cat "${ROPE_DIR}/${token}.jwt")")
+  kubectl -n "$NS" exec smoke-rope-curl -- curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
+    --resolve "${ROPE_HOST}:443:${ROPE_IP}" --cacert /ca/ca.crt -X POST ${auth[@]+"${auth[@]}"} "$@" "https://${ROPE_HOST}${path}"
+}
+
+# rope_is CODE TOKEN [PATH]: one call answers CODE.
+rope_is() { [[ "$(rope_call "$2" "${3:-/rope/smoke/}")" == "$1" ]]; }
+
+# rope_becomes CODE TOKEN: within 90 s a call answers CODE (the gateway
+# follows a changed policy, and fetches the keys, asynchronously).
+rope_becomes() {
+  local _ got=""
+  for _ in $(seq 45); do
+    got="$(rope_call "$2" /rope/smoke/ 2>/dev/null || true)"
+    [[ "$got" == "$1" ]] && return 0
+    sleep 2
+  done
+  echo "the last call answered ${got:-nothing}, want $1" >>"$DIAG"
+  return 1
+}
+
+# rope_seen_forged: a caller header the client forges is replaced by the
+# token's, and the token itself never reaches the backend.
+rope_seen_forged() {
+  local seen
+  seen="$(kubectl -n "$NS" exec smoke-rope-curl -- curl -sS --max-time 10 --resolve "${ROPE_HOST}:443:${ROPE_IP}" --cacert /ca/ca.crt -X POST \
+    -H "Authorization: Bearer $(cat "${ROPE_DIR}/shop.jwt")" -H "x-takecare-caller-subject: forged" -H "x-takecare-caller-issuer: https://forged.test" \
+    "https://${ROPE_HOST}/rope/smoke/")" || return 1
+  echo "the backend saw ${seen}" >>"$DIAG"
+  [[ "$seen" == "{\"issuer\":\"${ROPE_ISSUER}\",\"subject\":\"${ROPE_SHOP}\",\"token\":false}" ]]
+}
+
+# rope_limited: one caller over its limit gets 429 within ten calls.
+rope_limited() {
+  local _
+  for _ in $(seq 10); do
+    [[ "$(rope_call shop /rope/smoke/)" == 429 ]] && return 0
+  done
+  return 1
+}
+
+# rope_internal_path is a path of a route on the internal Gateway.
+rope_internal_path() {
+  kubectl -n "$NS" get httproutes -o jsonpath='{.items[?(@.spec.parentRefs[0].name=="agentgateway-proxy")].spec.rules[0].matches[0].path.value}' | tr ' ' '\n' | grep -m1 '^/'
+}
+
+# rope_marker NAME: the Ranger lists the Marker on the Rope Gateway.
+rope_marker() {
+  local _
+  for _ in $(seq 30); do
+    kubectl get takecareranger main -o jsonpath='{range .status.markers[*]}{.name} {.target}{"\n"}{end}' | grep -qx "$1 Gateway/takecare-rope" && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# rope_journal: the Rope Gateway's access log names the caller.
+rope_journal() {
+  kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=takecare-rope --tail=500 | grep 'takecare.journal' | grep 'takecare.caller' | grep -q "$ROPE_SHOP"
+}
+
+# rope_gone: with the Rope off, its Gateway and the Ranger's policies on it
+# are gone.
+rope_gone() {
+  local _
+  for _ in $(seq 60); do
+    [[ -z "$(kubectl -n "$NS" get gateway/takecare-rope agentgatewaypolicy/ranger-rope-journal agentgatewaypolicy/ranger-rope-limit --ignore-not-found -o name)" ]] && return 0
+    sleep 2
+  done
+  return 1
+}
+
+rope_gateway() {
+  checks=0 failed=0
+  log "the Rope (spec 16): its Gateway, the Bib of a test issuer, a stub behind it"
+  rope_cleanup
+  smoke_ca
+  mkdir -p "$ROPE_DIR"
+  (
+    cd "$ROPE_DIR"
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${ROPE_HOST}" -keyout rope.key -out rope.csr
+    printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$ROPE_HOST" >rope.ext
+    openssl x509 -req -in rope.csr -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" -CAcreateserial -days 2 -extfile rope.ext -out rope.crt
+  ) >/dev/null 2>&1
+  kubectl -n "$NS" create secret tls smoke-rope-tls --cert="${ROPE_DIR}/rope.crt" --key="${ROPE_DIR}/rope.key" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  go run ./test/ropeissuer -out "$ROPE_DIR" -jwks-url "http://${ROPE_STUB}.${NS}.svc.cluster.local:8080/jwks.json" -namespace "$NS" -route smoke-rope
+  # shellcheck disable=SC1091
+  source "${ROPE_DIR}/subjects.env"
+  kubectl -n "$NS" create configmap smoke-rope-jwks --from-file=jwks.json="${ROPE_DIR}/jwks.json" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  # The stub listens on 8080 in the pod network: the proxy's JWKS egress
+  # is opened to it, as a customer opens it to a private identity provider.
+  "$HELM" upgrade takecare charts/takecare -n "$NS" --reuse-values \
+    --set rope.enabled=true --set rope.host="$ROPE_HOST" --set rope.tls.secretName=smoke-rope-tls --set rope.service.type=ClusterIP \
+    --set 'rope.jwksEgress.cidrs={10.42.0.0/16}' --set 'rope.jwksEgress.ports={8080}' --wait --timeout 5m
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ${ROPE_STUB}, namespace: ${NS} }
+spec:
+  selector: { matchLabels: { app: ${ROPE_STUB} } }
+  template:
+    metadata: { labels: { app: ${ROPE_STUB} } }
+    spec:
+      containers:
+        - name: stub
+          image: ${FAKE_SLACK_IMAGE}
+          args: [--rope-jwks-file=/jwks/jwks.json, --listen=:8080]
+          volumeMounts: [{ name: jwks, mountPath: /jwks }]
+      volumes: [{ name: jwks, configMap: { name: smoke-rope-jwks } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ${ROPE_STUB}, namespace: ${NS} }
+spec:
+  selector: { app: ${ROPE_STUB} }
+  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: smoke-rope, namespace: ${NS} }
+spec:
+  parentRefs: [{ name: takecare-rope, sectionName: https }]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /rope/smoke/ } }]
+      backendRefs: [{ name: ${ROPE_STUB}, port: 8080 }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: smoke-rope-curl, namespace: ${NS} }
+spec:
+  containers:
+    - name: curl
+      image: ${SMOKE_CURL_IMAGE}
+      command: [sleep, "900"]
+      volumeMounts: [{ name: ca, mountPath: /ca }]
+  volumes: [{ name: ca, configMap: { name: smoke-ca } }]
+YAML
+  kubectl apply -f "${ROPE_DIR}/bib.yaml" >/dev/null
+  kubectl -n "$NS" rollout status "deploy/${ROPE_STUB}" --timeout=120s >/dev/null
+  kubectl -n "$NS" wait pod/smoke-rope-curl --for=condition=Ready --timeout=120s >/dev/null
+  check "the Rope Gateway is Programmed, with its certificate" \
+    kubectl -n "$NS" wait gateway/takecare-rope --for=condition=Programmed --timeout=180s
+  check "its Service is the ClusterIP the values ask for, through agentgateway's parameters" \
+    test "$(kubectl -n "$NS" get service takecare-rope -o jsonpath='{.spec.type}')" = ClusterIP
+  ROPE_IP="$(kubectl -n "$NS" get service takecare-rope -o jsonpath='{.spec.clusterIP}')"
+  check "a listed caller's valid token passes (200)" rope_becomes 200 shop
+  check "a forged caller header is replaced by the token's, and the token never reaches the backend" rope_seen_forged
+  check "no token: 401" rope_is 401 -
+  check "a token for another audience: 401" rope_is 401 wrong-aud
+  check "an expired token: 401" rope_is 401 expired
+  check "a token of an issuer not listed: 401" rope_is 401 unknown-issuer
+  check "a valid token of a subject not listed: 403" rope_is 403 stranger
+  check "an internal Gateway's route is not served through the Rope Gateway (404)" \
+    rope_is 404 shop "$(rope_internal_path)"
+  check "a caller over its limit gets 429" rope_limited
+  check "while another caller of the same route is still served (200)" rope_is 200 pay
+  check "the Ranger's journal is on the Rope Gateway" rope_marker journal
+  check "the Ranger's request limit is on it too (Practitioner)" rope_marker request-limit
+  check "the Rope Gateway's journal names the caller" rope_journal
+  kubectl apply -f "${ROPE_DIR}/bib-removed.yaml" >/dev/null
+  check "a caller removed from the list is refused at its next call (403)" rope_becomes 403 pay
+  rope_cleanup
+  "$HELM" upgrade takecare charts/takecare -n "$NS" --reuse-values --set rope.enabled=false --wait --timeout 5m
+  kubectl -n "$NS" delete secret smoke-rope-tls --ignore-not-found >/dev/null
+  check "rope off: its Gateway and the Ranger's policies on it are gone" rope_gone
+  assert_checks "$CHECKS_EXPECTED"
+}
+
 status() {
   "$HELM" list -n "$NS"
   kubectl get pods -n "$NS" -o wide
@@ -1936,10 +2128,10 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=260 CHECKS_UPGRADE=260 CHECKS_URL=8 CHECKS_CLUSTER=5
+CHECKS_INSTALL=260 CHECKS_UPGRADE=260 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=17
 CHECKS_JOB_A=$CHECKS_INSTALL
-CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER))
-CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER))
+CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
+CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 split_total() { # JOB COUNT
   echo "checks: ${2} in ${1}, $((CHECKS_JOB_A + CHECKS_JOB_B)) in job-a and job-b together, ${CHECKS_ALL} in all"
   [[ $((CHECKS_JOB_A + CHECKS_JOB_B)) -eq "$CHECKS_ALL" ]]
@@ -1955,8 +2147,9 @@ case "${1:-all}" in
   down) down ;;
   cluster) CHECKS_EXPECTED=$CHECKS_CLUSTER cluster_chart ;;
   url) CHECKS_EXPECTED=$CHECKS_URL url_connector ;;
+  rope) CHECKS_EXPECTED=$CHECKS_ROPE rope_gateway ;;
   job-a) mask_test; up; CHECKS_EXPECTED=$CHECKS_INSTALL install; split_total job-a "$CHECKS_JOB_A" ;;
-  job-b) mask_test; up; install_charts; upgrade_fixtures; CHECKS_EXPECTED=$CHECKS_UPGRADE upgrade; CHECKS_EXPECTED=$CHECKS_URL url_connector; CHECKS_EXPECTED=$CHECKS_CLUSTER cluster_chart; split_total job-b "$CHECKS_JOB_B" ;;
-  all) mask_test; up; CHECKS_EXPECTED=$CHECKS_INSTALL install; CHECKS_EXPECTED=$CHECKS_UPGRADE upgrade; CHECKS_EXPECTED=$CHECKS_URL url_connector; CHECKS_EXPECTED=$CHECKS_CLUSTER cluster_chart ;;
-  *) echo "usage: $0 [up|install|fixtures|upgrade|url|cluster|job-a|job-b|status|mask-test|down|all]"; exit 2 ;;
+  job-b) mask_test; up; install_charts; upgrade_fixtures; CHECKS_EXPECTED=$CHECKS_UPGRADE upgrade; CHECKS_EXPECTED=$CHECKS_URL url_connector; CHECKS_EXPECTED=$CHECKS_CLUSTER cluster_chart; CHECKS_EXPECTED=$CHECKS_ROPE rope_gateway; split_total job-b "$CHECKS_JOB_B" ;;
+  all) mask_test; up; CHECKS_EXPECTED=$CHECKS_INSTALL install; CHECKS_EXPECTED=$CHECKS_UPGRADE upgrade; CHECKS_EXPECTED=$CHECKS_URL url_connector; CHECKS_EXPECTED=$CHECKS_CLUSTER cluster_chart; CHECKS_EXPECTED=$CHECKS_ROPE rope_gateway ;;
+  *) echo "usage: $0 [up|install|fixtures|upgrade|url|cluster|rope|job-a|job-b|status|mask-test|down|all]"; exit 2 ;;
 esac

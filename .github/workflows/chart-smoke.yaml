@@ -18,6 +18,8 @@ on:
       - internal/guard/**
       - cmd/**
       - test/fakeslack/**
+      - test/ropeissuer/**
+      - internal/bib/**
       - Dockerfile
       - .dockerignore
       - go.mod
@@ -32,6 +34,8 @@ on:
       - internal/guard/**
       - cmd/**
       - test/fakeslack/**
+      - test/ropeissuer/**
+      - internal/bib/**
       - Dockerfile
       - .dockerignore
       - go.mod
@@ -70,7 +74,7 @@ jobs:
             timeout: 25
           - phase: job-b
             name: upgrade on k3d, ADR 0007 checks, customer connector and front
-            # About 14 minutes.
+            # About 14 minutes, then the Rope's checks (spec 16 §14).
             timeout: 30
     timeout-minutes: ${{ matrix.timeout }}
     steps:

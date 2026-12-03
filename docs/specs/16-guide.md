@@ -301,6 +301,8 @@ The engine changes are in lot G5b only (§6.2). The lead-climber mode needs none
 | The gateway request limit | the Rope Gateway | the Ranger's gateway request limit, extended to this Gateway, from `Practitioner` |
 | The Guide's own routes | the internal Gateway | as every role: its A2A route (the operator only), its model route with the Ranger's caps and allowed models, its MCP routes with their allow-lists |
 
+As built in G2: a route's rate limit replaces the Gateway's on that route (§4 of spec 09), so the Bib's policy repeats the Ranger's gateway request limit after the caller's own limit, and the Ranger also renders it on the Rope Gateway itself; the journal's caller is the token's issuer and subject (`takecare.caller`), since the gateway does not know the approved list's entry names; the NetworkPolicy that admits only the Rope Gateway's proxy to the operator's Rope port comes with that port (G3b), since a policy selecting the operator's pods closes their other ports.
+
 The full mode adds no route and no policy in 1.0: `takecare guide` comes through the same Rope route and Bib as an assistant. The Rope's policies are rendered by the Guide's controller. The Ranger's allowed-models and caps accept the kind `TakeCareGuide` (spec 09 §2).
 
 ## 12. Telemetry and metrics

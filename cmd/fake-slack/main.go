@@ -11,6 +11,10 @@
 // --customer-tls-listen with --customer-tls-cert and --customer-tls-key
 // (a leaf signed by a CA: the gateway refuses a self-signed certificate
 // used as the server's own).
+//
+// With --rope-jwks-file it is instead the smoke's Rope stub (spec 16 §14):
+// the test issuer's JWKS at /jwks.json and, at /rope/, what reached the
+// operator's place behind the Rope Gateway, on --listen.
 package main
 
 import (
@@ -45,6 +49,7 @@ func run(args []string) error {
 	customerTLSListen := fs.String("customer-tls-listen", ":8443", "Address of the customer server's TLS listener.")
 	customerTLSCert := fs.String("customer-tls-cert", "/tls/tls.crt", "The customer server's certificate.")
 	customerTLSKey := fs.String("customer-tls-key", "/tls/tls.key", "The customer server's private key.")
+	ropeJWKSFile := fs.String("rope-jwks-file", "", "Serve the smoke's Rope stub with this JWKS instead of Slack.")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -53,6 +58,10 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if *ropeJWKSFile != "" {
+		rope := &fakeslack.Rope{JWKSFile: *ropeJWKSFile}
+		return serve(ctx, &http.Server{Addr: *listen, Handler: rope.Handler(), ReadHeaderTimeout: 10 * time.Second}, nil)
+	}
 	if *customerHeader != "" {
 		customer := &fakeslack.Customer{Header: *customerHeader, KeyFile: *customerKeyFile, Logger: slog.Default()}
 		tlsServer := &http.Server{Addr: *customerTLSListen, Handler: customer.Handler(), ReadHeaderTimeout: 10 * time.Second}
