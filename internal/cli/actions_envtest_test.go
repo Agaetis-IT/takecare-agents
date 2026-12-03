@@ -73,6 +73,75 @@ func TestActionsAsPerson(t *testing.T) {
 	t.Run("verdict", func(t *testing.T) { checkVerdicts(ctx, t, admin, alicePath, kubeconfigAs(t, env.Admin, personBot)) })
 	t.Run("pause and resume", func(t *testing.T) { checkPause(ctx, t, admin, alicePath, doc, ranger) })
 	t.Run("without rights", func(t *testing.T) { checkNoRights(ctx, t, kubeconfigAs(t, env.Admin, "nobody@example.com")) })
+	t.Run("version skew", func(t *testing.T) { checkActionSkew(ctx, t, admin, alicePath) })
+}
+
+// checkActionSkew: the action commands warn on a version skew as the
+// reading commands do, once the action is done, and never fail on it. A
+// person who cannot list the platforms gets no warning and no error.
+func checkActionSkew(ctx context.Context, t *testing.T, admin client.Client, alicePath string) {
+	const (
+		flagYes         = "--yes"
+		kindClusterRole = "ClusterRole"
+		platformName    = "main" // a singleton
+		ahead           = "v0.8.0"
+		warning         = "takecare: warning: takecare v0.8.0 and TakeCare 0.6.0 in the cluster are more than one minor version apart"
+	)
+	platform := &v1alpha1.TakeCarePlatform{Name: platformName, Labels: map[string]string{versionLabel: "0.6.0"},
+		Spec: v1alpha1.TakeCarePlatformSpec{Models: []v1alpha1.ModelSpec{{Name: "default", BaseURL: "https://models.example/v1",
+			Model: "m", APIKeySecretRef: v1alpha1.SecretKeyRef{Name: "model", Key: "apiKey"}}}}}
+	if err := admin.Create(ctx, platform); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without the right to list takecareplatforms: silent, exit 0.
+	code, _, stderr := runActionAt(ctx, ahead, alicePath, cmdResume, docRef)
+	if code != ExitOK || stderr != "" {
+		t.Errorf("resume without platform rights: exit %d, stderr %q", code, stderr)
+	}
+
+	// With the reader's right on the platforms, every action warns.
+	for _, obj := range []client.Object{
+		&rbacv1.ClusterRole{Name: "platform-reader", Rules: []rbacv1.PolicyRule{{APIGroups: []string{v1alpha1.GroupVersion.Group},
+			Resources: []string{"takecareplatforms"}, Verbs: []string{verbGet, verbList}}}},
+		&rbacv1.ClusterRoleBinding{Name: "alice-platform-reader",
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kindClusterRole, Name: "platform-reader"},
+			Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: rbacv1.UserKind, Name: person}}},
+	} {
+		if err := admin.Create(ctx, obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+		_, _, stderr := runActionAt(ctx, ahead, alicePath, cmdResume, docRef)
+		return strings.Contains(stderr, warning), nil
+	}); err != nil {
+		t.Fatalf("the platform reader's right never applied: %v", err)
+	}
+	for _, args := range [][]string{
+		{cmdVerdict, invRef, valRight},
+		{cmdPause, docRef, flagFor, "1h", flagYes},
+		{cmdResume, docRef},
+	} {
+		code, out, stderr := runActionAt(ctx, ahead, alicePath, args...)
+		if code != ExitOK || !strings.HasPrefix(stderr, warning) || strings.Count(stderr, "\n") != 1 || strings.Contains(out, "warning") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q; want exit 0 and one warning line on stderr", args, code, out, stderr)
+		}
+		// --output json: stdout is the JSON alone, with the field; stderr stays empty.
+		code, out, stderr = runActionAt(ctx, ahead, alicePath, append(args, flagOutput, outputJSON)...)
+		var res Action
+		if err := json.Unmarshal([]byte(out), &res); err != nil || code != ExitOK || stderr != "" ||
+			res.VersionSkew == nil || res.VersionSkew.CLI != ahead || res.VersionSkew.Cluster != "0.6.0" {
+			t.Errorf("%v --output json: exit %d, %v, stdout %q, stderr %q", args, code, err, out, stderr)
+		}
+	}
+
+	// One minor apart, or a dev build: nothing.
+	for _, v := range []string{"v0.7.3", "v0.5.9", devel, ""} {
+		if code, _, stderr := runActionAt(ctx, v, alicePath, cmdResume, docRef); code != ExitOK || stderr != "" {
+			t.Errorf("takecare %q: exit %d, stderr %q", v, code, stderr)
+		}
+	}
 }
 
 // checkVerdicts creates verdicts as alice, and as a ServiceAccount.
@@ -180,8 +249,13 @@ func checkNoRights(ctx context.Context, t *testing.T, nobody string) {
 }
 
 func runAction(ctx context.Context, kubeconfig string, args ...string) (code int, stdout, stderr string) {
+	return runActionAt(ctx, "", kubeconfig, args...)
+}
+
+// runActionAt runs an action command as a takecare of version cliVersion.
+func runActionAt(ctx context.Context, cliVersion, kubeconfig string, args ...string) (code int, stdout, stderr string) {
 	var out, errOut bytes.Buffer
-	a := &app{stdout: &out, stderr: &errOut, now: time.Now}
+	a := &app{stdout: &out, stderr: &errOut, now: time.Now, cliVersion: cliVersion}
 	code = a.run(ctx, append(args, flagKubecfg, kubeconfig))
 	return code, out.String(), errOut.String()
 }
