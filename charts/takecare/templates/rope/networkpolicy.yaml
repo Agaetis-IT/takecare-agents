@@ -65,8 +65,13 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+    # agentgateway's controller, by the subchart's selector labels
+    # (agentgateway.selectorLabels): no other pod of the namespace.
     - to:
-        - podSelector: {}
+        - podSelector:
+            matchLabels:
+              agentgateway: agentgateway
+              app.kubernetes.io/instance: {{ .Release.Name }}
       ports:
         - protocol: TCP
           port: {{ .Values.rope.controlPlanePort }}

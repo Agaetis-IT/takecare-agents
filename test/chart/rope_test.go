@@ -194,6 +194,19 @@ func TestRopeNetworkPolicies(t *testing.T) {
 			}
 		}
 	}
+	// The control plane is agentgateway's controller only, by the
+	// subchart's selector labels, never every pod of the namespace.
+	cp := egress[1].(map[string]any)["to"].([]any)
+	if len(cp) != 1 {
+		t.Fatalf("control-plane egress %v", cp)
+	}
+	if l, _, _ := unstructured.NestedStringMap(cp[0].(map[string]any), "podSelector", "matchLabels"); len(l) != 2 ||
+		l["agentgateway"] != "agentgateway" || l["app.kubernetes.io/instance"] != releaseName {
+		t.Errorf("control-plane egress selects %v", l)
+	}
+	if p := egress[1].(map[string]any)["ports"].([]any)[0].(map[string]any)["port"]; p != int64(9978) {
+		t.Errorf("control-plane port %v", p)
+	}
 	operator := egress[2].(map[string]any)
 	if p := operator["ports"].([]any)[0].(map[string]any)["port"]; p != int64(8444) {
 		t.Errorf("operator port %v", p)
