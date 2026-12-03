@@ -62,6 +62,8 @@ Commands:
   training  the demo on a k3d cluster of your own:
             training up|incident|follow|verdict|reset|down
   config    config view: the TAKECARE_ settings and the files they come from, values masked
+  completion
+            completion zsh|bash|fish: print a shell completion script
   version   print the version, the commit and the Go version
 
 Settings (TAKECARE_*, the model key among them) come from the environment,
@@ -89,6 +91,11 @@ type app struct {
 	settings *settings
 	// trainer, when set, changes a training run's trainer (tests).
 	trainer func(*training.Trainer)
+	// table, when set, replaces the command table (tests).
+	table []cmd
+	// describe, when set, receives each command's flag set instead of
+	// parsing it: the command stops there, before any I/O (completion.go).
+	describe func(*flag.FlagSet)
 }
 
 // Run runs the command line args (without the program name) and returns
@@ -117,36 +124,61 @@ func (a *app) run(ctx context.Context, args []string) int {
 		_, _ = fmt.Fprint(a.stderr, usage)
 		return ExitError
 	}
-	switch args[0] {
-	case "init":
-		return a.init(ctx, args[1:])
-	case "status":
-		return a.status(ctx, args[1:])
-	case "discover":
-		return a.discover(ctx, args[1:])
-	case "review":
-		return a.review(ctx, args[1:])
-	case "validate":
-		return a.validate(args[1:])
-	case "verdict":
-		return a.verdict(ctx, args[1:])
-	case "pause":
-		return a.pause(ctx, args[1:])
-	case "resume":
-		return a.resume(ctx, args[1:])
-	case "training":
-		return a.training(ctx, args[1:])
-	case "config":
-		return a.config(args[1:])
-	case "version":
-		return a.version(args[1:])
-	default:
-		if isHelp(args[0]) {
-			_, _ = fmt.Fprint(a.stdout, usage)
-			return ExitOK
+	for _, c := range a.commandList() {
+		if c.name == args[0] {
+			return c.run(a, ctx, args[1:])
 		}
-		_, _ = fmt.Fprintf(a.stderr, "takecare: unknown command %q\n\n%s", args[0], usage)
-		return ExitError
+	}
+	if isHelp(args[0]) {
+		_, _ = fmt.Fprint(a.stdout, usage)
+		return ExitOK
+	}
+	_, _ = fmt.Fprintf(a.stderr, "takecare: unknown command %q\n\n%s", args[0], usage)
+	return ExitError
+}
+
+// cmd is one command of the table that both dispatches a command line
+// and writes the shell completion scripts (completion.go): a command
+// missing here neither runs nor completes.
+type cmd struct {
+	name, summary string
+	run           func(a *app, ctx context.Context, args []string) int
+	// words are completed as the first argument.
+	words []string
+	// subs are subcommands with flags of their own: each is the first
+	// argument.
+	subs []string
+}
+
+// commandList is the table the app runs: commandTable, unless a test
+// changed it.
+func (a *app) commandList() []cmd {
+	if a.table != nil {
+		return a.table
+	}
+	return commandTable()
+}
+
+// commandTable lists the commands, in the usage's order.
+func commandTable() []cmd {
+	roles := []string{"doc", "intendant", "kine", "mecano"}
+	return []cmd{
+		{name: "init", summary: "write the first files of an install, on a local branch", run: (*app).init},
+		{name: "status", summary: "show what the install says about itself", run: (*app).status},
+		{name: "discover", summary: "show an Intendant's newest survey", run: (*app).discover},
+		{name: cmdReview, summary: "turn a survey's proposals into Map files, or review a Mécano's plan", run: (*app).review},
+		{name: "validate", summary: "check the Map files and question files, offline",
+			run: func(a *app, _ context.Context, args []string) int { return a.validate(args) }},
+		{name: cmdVerdict, summary: "record your verdict on a run", run: (*app).verdict, words: targetWords()},
+		{name: "pause", summary: "pause a role for at most 24h", run: (*app).pause, words: roles},
+		{name: "resume", summary: "end a role's pause now", run: (*app).resume, words: roles},
+		{name: "training", summary: "the demo on a k3d cluster of your own", run: (*app).training, subs: trainCommands},
+		{name: "config", summary: "show the TAKECARE_ settings, values masked",
+			run: func(a *app, _ context.Context, args []string) int { return a.config(args) }, subs: []string{"view"}},
+		{name: "completion", summary: "print a shell completion script",
+			run: (*app).completion, words: completionShells},
+		{name: "version", summary: "print the version, the commit and the Go version",
+			run: func(a *app, _ context.Context, args []string) int { return a.version(args) }},
 	}
 }
 
@@ -180,6 +212,9 @@ func (a *app) newFlags(name string) *flag.FlagSet {
 // parse parses args and checks the common flags. It returns the exit code
 // to stop with, or -1 to go on.
 func (a *app) parse(fs *flag.FlagSet, c *common, args []string) int {
+	if a.described(fs) {
+		return ExitOK
+	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return ExitOK
@@ -193,6 +228,16 @@ func (a *app) parse(fs *flag.FlagSet, c *common, args []string) int {
 		return a.fail("%s: --output must be text or json, got %q", command(fs), c.output)
 	}
 	return -1
+}
+
+// described hands fs to the describe hook, when set, and tells whether
+// the command must stop.
+func (a *app) described(fs *flag.FlagSet) bool {
+	if a.describe == nil {
+		return false
+	}
+	a.describe(fs)
+	return true
 }
 
 // command is the name of the command fs parses.

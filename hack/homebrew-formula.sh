@@ -17,7 +17,11 @@
 # The formula installs the release's binary (no build from source), as
 # the Formula Cookbook's url, sha256, on_macos/on_linux and on_arm/on_intel
 # stanzas describe; Homebrew enters the archive's single top directory,
-# takecare-VERSION-OS-ARCH/, before install runs.
+# takecare-VERSION-OS-ARCH/, before install runs. It also installs the
+# shell completions with generate_completions_from_executable, which runs
+# "takecare completion bash|zsh|fish" (formula.rb's default shell
+# parameter): that command reads nothing and writes only its script on
+# stdout (spec 13 §3.8).
 set -euo pipefail
 
 version="${1:-}" checksums="${2:-}"
@@ -76,6 +80,7 @@ class Takecare < Formula
 
   def install
     bin.install "takecare"
+    generate_completions_from_executable(bin/"takecare", "completion")
     prefix.install "LICENSE", "NOTICE", "licenses"
   end
 

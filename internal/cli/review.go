@@ -89,9 +89,12 @@ func (o *reviewOpts) flags(fs *flag.FlagSet) {
 	fs.StringVar(&o.plan.note, "note", "", "with --maintenance: a note, at most 1,024 characters, never a credential")
 }
 
+// cmdReview is the review command's name.
+const cmdReview = "review"
+
 func (a *app) review(ctx context.Context, args []string) int {
 	var o reviewOpts
-	fs := a.newFlags("review")
+	fs := a.newFlags(cmdReview)
 	o.flags(fs)
 	if code := a.parse(fs, &o.common, args); code >= 0 {
 		return code

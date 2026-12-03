@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -80,6 +81,9 @@ func (o *cluster) clients() (*kubeview.Reader, *kubeact.Writer, error) {
 // arguments, and returns those, or the exit code to stop with (-1 to go
 // on).
 func (a *app) parseMixed(fs *flag.FlagSet, c *common, args []string) ([]string, int) {
+	if a.described(fs) {
+		return nil, ExitOK
+	}
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -116,6 +120,9 @@ func reference(pos []string) (kind, name string, rest []string, err error) {
 	}
 	return strings.ToLower(kind), name, rest, nil
 }
+
+// cmdVerdict is the verdict command's name.
+const cmdVerdict = "verdict"
 
 // targetKinds are the words for a verdict's target.
 var targetKinds = map[string]v1alpha1.VerdictTargetKind{
@@ -214,7 +221,7 @@ func (a *app) verdict(ctx context.Context, args []string) int {
 		value, note string
 		its         items
 	)
-	fs := a.newFlags("verdict")
+	fs := a.newFlags(cmdVerdict)
 	c.register(fs)
 	o.register(fs)
 	fs.StringVar(&value, "value", "", "right, partly or wrong (or as the argument after the name)")
@@ -266,15 +273,15 @@ func (a *app) verdict(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.fail("verdict: %v", err)
 	}
-	res := Action{Action: "verdict", Namespace: o.namespace, Kind: string(kind), Name: name,
+	res := Action{Action: cmdVerdict, Namespace: o.namespace, Kind: string(kind), Name: name,
 		Verdict: got.Name, Value: string(got.Spec.Value), Actor: got.Spec.Actor, Written: true,
 		VersionSkew: a.actionSkew(ctx, c, r)}
 	if c.output == outputJSON {
-		return a.printed(a.printJSON(res), "verdict")
+		return a.printed(a.printJSON(res), cmdVerdict)
 	}
 	_, err = fmt.Fprintf(a.stdout, "Verdict %s created: %s on %s/%s, as %s.\nThe operator records it once the run has ended (condition Recorded).\n",
 		got.Name, got.Spec.Value, kind, name, got.Spec.Actor)
-	return a.printed(err, "verdict")
+	return a.printed(err, cmdVerdict)
 }
 
 // askVerdict shows the run's result and reads the person's value.
@@ -563,4 +570,17 @@ func (a *app) printed(err error, name string) int {
 		return a.fail("%s: done, but printing the result failed: %v", name, err)
 	}
 	return ExitOK
+}
+
+// targetWords are the kinds a verdict names, without their takecare
+// aliases, sorted: the words completion offers.
+func targetWords() []string {
+	var out []string
+	for w := range targetKinds {
+		if !strings.HasPrefix(w, "takecare") {
+			out = append(out, w)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

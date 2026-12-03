@@ -2,7 +2,7 @@
 
 `takecare` is the command-line tool for the people who set up and keep a TakeCare install ([spec 13](../specs/13-tui.md)). It reads the cluster and works on files in your Git working copy. **Into a cluster it writes only your own actions** ([ADR 0023](../adr/0023-human-actions.md), spec 13 §14): a verdict on a run, and a role's pause, with your own identity. It has no other create, update, patch or delete call, no watch, no exec and no port-forward, and it never changes your kubeconfig. The one exception is `takecare training`, which writes into the k3d cluster it creates itself, and nowhere else (spec 13 §13).
 
-This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training`, `config view` and `version`.
+This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training`, `config view`, `completion` and `version`.
 
 ## Install
 
@@ -14,6 +14,36 @@ brew upgrade takecare   # later: each final release updates the formula
 ```
 
 The formula (`Formula/takecare.rb` in [Agaetis-IT/homebrew-tap](https://github.com/Agaetis-IT/homebrew-tap)) installs the release's own binary for Apple silicon or Intel, with `LICENSE`, `NOTICE` and the third-party license texts, and checks the archive against the SHA-256 of the release's checksums file. The release workflow writes it at each final release, once the checksums file's signature has verified (`docs/release.md`); release candidates are not in the tap. `brew test takecare` runs `takecare version`.
+
+Naming the formula in full, `agaetis-it/tap/takecare`, is what trusts it: Homebrew 6 loads a formula from a tap that is not Homebrew's own only once it is trusted ([Tap Trust](https://docs.brew.sh/Tap-Trust)), and installing it by its full name trusts that formula alone, not the rest of the tap. The trust is kept, so `brew upgrade takecare` needs nothing more.
+
+### Shell completion
+
+Homebrew installs the completions for zsh, bash and fish itself, from `takecare completion` (from 0.7.0 on), into its own directories: `$(brew --prefix)/share/zsh/site-functions/_takecare`, `$(brew --prefix)/etc/bash_completion.d/takecare` and `$(brew --prefix)/share/fish/vendor_completions.d/takecare.fish`. Each shell still has to look there ([Homebrew Shell Completion](https://docs.brew.sh/Shell-Completion)):
+
+- **zsh**: `eval "$(brew shellenv)"` puts Homebrew's directory on `FPATH`; it must run before `compinit`. If your `~/.zshrc` does not call `compinit` yet (Oh My Zsh calls it for you), add, after the `brew shellenv` line:
+
+  ```zsh
+  autoload -Uz compinit
+  compinit
+  ```
+
+  On a warning about insecure directories, `compaudit` lists them: remove the group and world write access from those only.
+- **bash**: install the `bash-completion@2` formula and source it from `~/.bash_profile`, as `brew info bash-completion@2` shows.
+- **fish**: Homebrew's fish finds them by itself.
+
+Without Homebrew (a release archive, `go install`, Linux), load the script the command prints, `takecare completion zsh|bash|fish`. It reads nothing, no settings, file or cluster, and writes only the script, to standard output:
+
+```bash
+# zsh: a directory of your fpath, before compinit runs in ~/.zshrc
+mkdir -p ~/.zfunc && takecare completion zsh > ~/.zfunc/_takecare   # and fpath=(~/.zfunc $fpath) in ~/.zshrc
+# bash: the bash-completion package loads it on demand
+mkdir -p ~/.local/share/bash-completion/completions && takecare completion bash > ~/.local/share/bash-completion/completions/takecare
+# fish
+mkdir -p ~/.config/fish/completions && takecare completion fish > ~/.config/fish/completions/takecare.fish
+```
+
+Or, for the current shell only: `source <(takecare completion zsh)` (after `compinit`), `source <(takecare completion bash)`, `takecare completion fish | source`. Write the script again after an upgrade, so that new commands and flags complete.
 
 On Linux and Windows, each release attaches the command on `amd64` and `arm64`: one archive per platform, `takecare-x.y.z-<os>-<arch>.tar.gz` (`.zip` for Windows), holding the binary, `LICENSE`, `NOTICE` and the third-party license texts under `licenses/`, with one SBOM per binary (`takecare-x.y.z-<os>-<arch>.spdx.json`, SPDX 2.3) and `takecare-x.y.z-checksums.txt`. The macOS archives (`darwin`) are attached too, for the formula. Check the archive against the checksums file before you unpack it, for example on Linux amd64:
 

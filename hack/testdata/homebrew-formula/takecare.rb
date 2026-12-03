@@ -30,6 +30,7 @@ class Takecare < Formula
 
   def install
     bin.install "takecare"
+    generate_completions_from_executable(bin/"takecare", "completion")
     prefix.install "LICENSE", "NOTICE", "licenses"
   end
 
