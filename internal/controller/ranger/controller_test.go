@@ -18,7 +18,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/util/retry"
@@ -48,7 +47,11 @@ type harness struct {
 
 func start(t *testing.T) *harness { t.Helper(); return startWith(t, nil) }
 
-func startWith(t *testing.T, alerts *Alerts) *harness {
+func startWith(t *testing.T, alerts *Alerts) *harness { t.Helper(); return startRope(t, alerts, "") }
+
+// startRope starts the controller with the Rope Gateway's name (the
+// chart's rope.enabled); the Gateway itself is not created.
+func startRope(t *testing.T, alerts *Alerts, rope string) *harness {
 	t.Helper()
 	env := testenv.StartOperator(t)
 	scheme := runtime.NewScheme()
@@ -65,7 +68,7 @@ func startWith(t *testing.T, alerts *Alerts) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Reconciler{Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("test"), OperatorNamespace: operatorNS, Alerts: alerts}
+	r := &Reconciler{Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("test"), OperatorNamespace: operatorNS, Alerts: alerts, RopeGateway: rope}
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
@@ -81,17 +84,23 @@ func startWith(t *testing.T, alerts *Alerts) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{t: t, c: c, ctx: ctx}
-	gw := &unstructured.Unstructured{}
-	gw.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "Gateway"})
-	gw.SetName(gatewayNm)
-	gw.SetNamespace(operatorNS)
-	gw.Object["spec"] = map[string]any{"gatewayClassName": "agentgateway", "listeners": []any{map[string]any{keyName: "http", "protocol": "HTTP", "port": int64(80)}}}
-	h.must(c.Create(ctx, gw))
+	h.gateway(gatewayNm)
 	h.must(c.Create(ctx, &v1alpha1.TakeCarePlatform{Name: Name, Spec: v1alpha1.TakeCarePlatformSpec{
 		Models:  []v1alpha1.ModelSpec{{Name: modelDefault, Model: "m", BaseURL: "https://x/v1", APIKeySecretRef: v1alpha1.SecretKeyRef{Name: "k", Key: "k"}}},
 		Gateway: v1alpha1.GatewaySpec{GatewayRef: &v1alpha1.ObjectRef{Name: gatewayNm, Namespace: operatorNS}},
 	}}))
 	return h
+}
+
+// gateway creates a Gateway in the operator namespace.
+func (h *harness) gateway(name string) {
+	h.t.Helper()
+	gw := &unstructured.Unstructured{}
+	gw.SetGroupVersionKind(gatewayGVK)
+	gw.SetName(name)
+	gw.SetNamespace(operatorNS)
+	gw.Object["spec"] = map[string]any{"gatewayClassName": "agentgateway", "listeners": []any{map[string]any{keyName: "http", "protocol": "HTTP", "port": int64(80)}}}
+	h.must(h.c.Create(h.ctx, gw))
 }
 
 func gatewayRef() map[string]any {

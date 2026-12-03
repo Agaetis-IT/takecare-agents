@@ -1,0 +1,176 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package ranger
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/golden"
+)
+
+const ropeGateway = "takecare-rope"
+
+// The Ranger's policies on the Rope Gateway at Practitioner, exactly as
+// applied (spec 16 §11, ADR 0027 §6): the journal with the caller, and the
+// gateway's request limit alone, without its token budget.
+func TestRenderRopeGolden(t *testing.T) {
+	tokens, requests, burst := int64(2000000), int32(120), int32(20)
+	rg := &v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{
+		Level: v1alpha1.LevelPractitioner,
+		Caps:  v1alpha1.Caps{Gateway: &v1alpha1.Budget{TokensPerHour: &tokens, RequestsPerMinute: &requests, Burst: &burst}},
+	}}
+	got := renderRope(rg, ropeGateway)
+	if len(got) != 2 {
+		t.Fatalf("%d policies on the Rope Gateway, want the journal and the limit", len(got))
+	}
+	for _, p := range got {
+		golden.Assert(t, "rope-"+p.name+".yaml", policyYAML(t, p))
+	}
+}
+
+// What the Rope Gateway gets by level and caps: the journal always, the
+// request limit once enforcing and only from a request limit; never a
+// guard, a token budget, a per-model Marker or an extra one.
+func TestRenderRopeByLevel(t *testing.T) {
+	tokens, requests := int64(10), int32(30)
+	both := &v1alpha1.Budget{TokensPerHour: &tokens, RequestsPerMinute: &requests}
+	for _, tc := range []struct {
+		name string
+		spec v1alpha1.TakeCareRangerSpec
+		want []string
+	}{
+		{"apprentice: the journal only", v1alpha1.TakeCareRangerSpec{Caps: v1alpha1.Caps{Gateway: both}}, []string{journalLog}},
+		{"practitioner without a request limit", v1alpha1.TakeCareRangerSpec{
+			Level: v1alpha1.LevelPractitioner, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{TokensPerHour: &tokens}},
+		}, []string{journalLog}},
+		{"practitioner with one", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner, Caps: v1alpha1.Caps{Gateway: both}}, []string{journalLog, "request-limit:Limit"}},
+		{"expert: no extra Marker on the Rope", v1alpha1.TakeCareRangerSpec{
+			Level: v1alpha1.LevelExpert, Caps: v1alpha1.Caps{Gateway: both},
+			Extra: &v1alpha1.ExtraMarkers{SourceCIDRs: []string{testCIDR}},
+		}, []string{journalLog, "request-limit:Limit"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, p := range renderRope(&v1alpha1.TakeCareRanger{Spec: tc.spec}, ropeGateway) {
+				if refs := p.spec[keyTargetRefs].([]any); len(refs) != 1 || refs[0].(map[string]any)[keyName] != ropeGateway {
+					t.Errorf("%s targets %v, want the Rope Gateway only", p.name, refs)
+				}
+				for _, m := range p.markers {
+					if m.Target != "Gateway/"+ropeGateway {
+						t.Errorf("Marker %s targets %s", m.Name, m.Target)
+					}
+					got = append(got, m.Name+":"+m.Action)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("markers %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The Ranger's entry the Bib's policy repeats on each Rope route: none
+// below Practitioner, when suspended or without a request limit; the
+// burst only when set.
+func TestRopeRequestLimit(t *testing.T) {
+	tokens, requests, burst := int64(10), int32(30), int32(5)
+	for _, tc := range []struct {
+		name string
+		spec v1alpha1.TakeCareRangerSpec
+		want map[string]any
+	}{
+		{"apprentice", v1alpha1.TakeCareRangerSpec{Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests}}}, nil},
+		{"suspended", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner, Suspend: true, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests}}}, nil},
+		{"no gateway budget", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner}, nil},
+		{"tokens only", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{TokensPerHour: &tokens}}}, nil},
+		{"requests", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelPractitioner, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests}}},
+			map[string]any{"requests": int64(30), "unit": "Minutes"}},
+		{"requests and burst", v1alpha1.TakeCareRangerSpec{Level: v1alpha1.LevelExpert, Caps: v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests, Burst: &burst}}},
+			map[string]any{"requests": int64(30), "burst": int64(5), "unit": "Minutes"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := RopeRequestLimit(&v1alpha1.TakeCareRanger{Spec: tc.spec})
+			if ok != (tc.want != nil) || len(got) != len(tc.want) {
+				t.Fatalf("limit %v (%v), want %v", got, ok, tc.want)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Errorf("%s = %v, want %v", k, got[k], v)
+				}
+			}
+		})
+	}
+}
+
+// The journal on the internal Gateway is unchanged: the caller is the
+// Rope's only.
+func TestInternalJournalHasNoCaller(t *testing.T) {
+	for _, p := range render(&v1alpha1.TakeCareRanger{}, "gw", nil) {
+		if p.name != policyJournal {
+			continue
+		}
+		add := p.spec["frontend"].(map[string]any)["accessLog"].(map[string]any)["attributes"].(map[string]any)["add"].([]any)
+		if len(add) != 1 {
+			t.Errorf("the internal journal adds %v", add)
+		}
+	}
+}
+
+// With the Rope, its policies wait for its Gateway (Ready says so), follow
+// it once created, carry the Rope's Markers, and go with the level: the
+// limit is pruned back at Apprentice, the journal stays. envtest.
+func TestRopeGatewayFollowed(t *testing.T) {
+	h := startRope(t, nil, ropeGateway)
+	requests := int32(60)
+	no := false
+	h.must(h.c.Create(h.ctx, &v1alpha1.TakeCareRanger{Name: Name, Spec: v1alpha1.TakeCareRangerSpec{
+		Level:     v1alpha1.LevelPractitioner,
+		Filtering: v1alpha1.Filtering{Shipped: &no},
+		Caps:      v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: &requests}},
+	}}))
+	for _, p := range []string{policyJournal, policyCaps} {
+		h.eventually(p, func() (bool, string) { _, err := h.policy(p); return err == nil, fmt.Sprint(err) })
+		h.accept(p, true, "")
+	}
+	rg := h.condition(v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonMarkersPending)
+	if c := meta.FindStatusCondition(rg.Status.Conditions, v1alpha1.ConditionReady); !strings.Contains(c.Message, "Gateway "+ropeGateway) {
+		t.Errorf("Ready message = %q, want the Rope Gateway named", c.Message)
+	}
+	if got := h.policies(); slices.Contains(got, policyRopeJournal) {
+		t.Fatalf("policies %v before the Rope Gateway exists", got)
+	}
+
+	h.gateway(ropeGateway)
+	want := []string{policyCaps, policyJournal, policyRopeJournal, policyRopeLimit}
+	h.eventually("the Rope's policies", func() (bool, string) {
+		got := h.policies()
+		return slices.Equal(got, want), fmt.Sprint(got)
+	})
+	for _, p := range []string{policyRopeJournal, policyRopeLimit} {
+		h.accept(p, true, "")
+	}
+	rg = h.condition(v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
+	var rope []string
+	for _, m := range rg.Status.Markers {
+		if m.Target == "Gateway/"+ropeGateway {
+			rope = append(rope, m.Name)
+		}
+	}
+	if !slices.Equal(rope, []string{"journal", "request-limit"}) {
+		t.Errorf("Markers on the Rope Gateway %v", rope)
+	}
+
+	h.update(func(rg *v1alpha1.TakeCareRanger) { rg.Spec.Level = v1alpha1.LevelApprentice })
+	h.eventually("the Rope's limit pruned", func() (bool, string) {
+		got := h.policies()
+		return slices.Equal(got, []string{policyJournal, policyRopeJournal}), fmt.Sprint(got)
+	})
+}
