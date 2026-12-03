@@ -5,7 +5,7 @@
 | Status | Proposed |
 | Date | 2026-12-03 |
 | Release | starts in 0.7.0; the whole Guide, both modes, is in 1.0 |
-| Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§13) |
+| Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec and accepted; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§13) |
 
 ## 1. Purpose
 
