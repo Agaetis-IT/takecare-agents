@@ -6,7 +6,16 @@ This page covers the commands shipped so far: `init`, `status`, `discover`, `rev
 
 ## Install
 
-From the release that carries it on, each release attaches the command for Linux, macOS (`darwin`) and Windows, on `amd64` and `arm64`: one archive per platform, `takecare-x.y.z-<os>-<arch>.tar.gz` (`.zip` for Windows), holding the binary, `LICENSE`, `NOTICE` and the third-party license texts under `licenses/`, with one SBOM per binary (`takecare-x.y.z-<os>-<arch>.spdx.json`, SPDX 2.3) and `takecare-x.y.z-checksums.txt`. Check the archive against the checksums file before you unpack it, for example on Linux amd64:
+On macOS, Homebrew is the way to install it, from the Agaetis tap, from the first final release after 0.6.0 on:
+
+```bash
+brew install agaetis-it/tap/takecare
+brew upgrade takecare   # later: each final release updates the formula
+```
+
+The formula (`Formula/takecare.rb` in [Agaetis-IT/homebrew-tap](https://github.com/Agaetis-IT/homebrew-tap)) installs the release's own binary for Apple silicon or Intel, with `LICENSE`, `NOTICE` and the third-party license texts, and checks the archive against the SHA-256 of the release's checksums file. The release workflow writes it at each final release, once the checksums file's signature has verified (`docs/release.md`); release candidates are not in the tap. `brew test takecare` runs `takecare version`.
+
+On Linux and Windows, each release attaches the command on `amd64` and `arm64`: one archive per platform, `takecare-x.y.z-<os>-<arch>.tar.gz` (`.zip` for Windows), holding the binary, `LICENSE`, `NOTICE` and the third-party license texts under `licenses/`, with one SBOM per binary (`takecare-x.y.z-<os>-<arch>.spdx.json`, SPDX 2.3) and `takecare-x.y.z-checksums.txt`. The macOS archives (`darwin`) are attached too, for the formula. Check the archive against the checksums file before you unpack it, for example on Linux amd64:
 
 ```bash
 gh release download vx.y.z --repo Agaetis-IT/takecare-agents -p 'takecare-x.y.z-linux-amd64.tar.gz' -p 'takecare-x.y.z-checksums.txt'
@@ -15,9 +24,9 @@ tar -xzf takecare-x.y.z-linux-amd64.tar.gz
 takecare-x.y.z-linux-amd64/takecare version
 ```
 
-On macOS, `shasum -a 256 -c --ignore-missing` does the same check. `gh release verify-asset vx.y.z <archive>` also checks that the archive is the one the release attests.
+`gh release verify-asset vx.y.z <archive>` also checks that the archive is the one the release attests.
 
-With Go (the version `go.mod` names, or later; `GOTOOLCHAIN=auto` fetches it), `<version>` being the tag, for example `v0.6.0`:
+On any system, Go builds it from source (the version `go.mod` names, or later; `GOTOOLCHAIN=auto` fetches it), `<version>` being the tag, for example `v0.6.0`:
 
 ```bash
 go install github.com/agaetis-it/takecare-agents/cmd/takecare@<version>

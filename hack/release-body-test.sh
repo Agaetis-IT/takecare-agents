@@ -33,11 +33,17 @@ expect "nine images" 9 "$(grep -c '^- `ghcr.io/example/takecare-agents-.*:0.6.0`
 # shellcheck disable=SC2016 # backquotes, not expansions
 expect "three charts" 3 "$(grep -c '^- `oci://ghcr.io/example/charts/.* --version 0.6.0`$' <<<"$body")"
 expect "the go install line" 1 "$(grep -c 'cmd/takecare@v0.6.0`$' <<<"$body")"
+# shellcheck disable=SC2016 # backquotes, not expansions
+expect "a final names its Homebrew formula" 1 "$(grep -c '^- on macOS, `brew install agaetis-it/tap/takecare`' <<<"$body")"
 expect "the verification names the version" 1 "$(grep -c '^cosign verify-blob --bundle takecare-0.6.0-checksums.txt.sigstore.json' <<<"$body")"
 id=https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0
 expect "every verification names the exact identity of the version" 3 "$(grep -cF -- "--certificate-identity '${id}' " <<<"$body")"
 expect "no regexp in the body" 0 "$(grep -c 'identity-regexp' <<<"$body" || true)"
 expect "no front matter left" 0 "$(grep -c '^---$\|^version:\|^date:' <<<"$body" || true)"
+
+rc_body="$(hack/release-body.sh body 0.6.0-rc.1 ghcr.io/example "$tmp/notes.md" "$tmp/wn.md")"
+expect "a release candidate names no formula" 0 "$(grep -c 'brew install' <<<"$rc_body" || true)"
+expect "a release candidate keeps its go install line" 1 "$(grep -c 'cmd/takecare@v0.6.0-rc.1`$' <<<"$rc_body")"
 
 body="$(hack/release-body.sh body 0.5.1 ghcr.io/example "$tmp/notes.md")"
 expect "without a what's new, the body opens with the changelog" '## Changelog' "$(head -n 1 <<<"$body")"
