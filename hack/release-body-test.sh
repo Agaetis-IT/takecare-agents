@@ -35,6 +35,8 @@ expect "three charts" 3 "$(grep -c '^- `oci://ghcr.io/example/charts/.* --versio
 expect "the go install line" 1 "$(grep -c 'cmd/takecare@v0.6.0`$' <<<"$body")"
 # shellcheck disable=SC2016 # backquotes, not expansions
 expect "a final names its Homebrew formula" 1 "$(grep -c '^- on macOS, `brew install agaetis-it/tap/takecare`' <<<"$body")"
+# shellcheck disable=SC2016 # backquotes, not expansions
+expect "the brew line waits for the tap update" 1 "$(grep -c '^- on macOS, `brew install agaetis-it/tap/takecare`, once the Agaetis tap is updated to this release' <<<"$body")"
 expect "the verification names the version" 1 "$(grep -c '^cosign verify-blob --bundle takecare-0.6.0-checksums.txt.sigstore.json' <<<"$body")"
 id=https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.0
 expect "every verification names the exact identity of the version" 3 "$(grep -cF -- "--certificate-identity '${id}' " <<<"$body")"
