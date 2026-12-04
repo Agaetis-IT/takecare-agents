@@ -1011,6 +1011,49 @@ status:
   phase: Completed
   counts: { findings: 4, now: 1, pullRequests: 1 }
   traceID: 0af7651916cd43dd8448eb211c80319c`},
+ {kind:"TakeCareGuide", card:"guide", sub:"Le Guide : son niveau, son terrain, ses connecteurs (la connaissance d'abord) et sa Corde, avec les assistants et les personnes de la liste approuvée qu'elle sert et leurs limites. L'opérateur rend son agent, ses routes et la route de la Corde avec le contrôle du Dossard ; l'endpoint qui répond aux appels arrive dans une prochaine version.", spec:"../specs/16-guide.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareGuide
+metadata:
+  name: platform
+  namespace: takecare-system
+spec:
+  level: Practitioner  # Expert works as Practitioner in 1.0
+  scope:
+    namespaces: [shop, payments]
+  connectors:  # by name: knowledge required; cluster, map, history optional
+    - name: runbooks
+    - name: kubernetes
+  rope:
+    callers: [team-shop-assistant]  # assistants of the approved list
+    people: [alice]                 # persons of the approved list
+    callerLimit: { requestsPerMinute: 10, burst: 3 }
+status:
+  level: Practitioner
+  rope: { url: "https://rope.example.com/rope/platform/" }
+  callers:
+    - { name: team-shop-assistant, kind: Assistant, resolution: Resolved }
+    - { name: alice, kind: Person, resolution: Resolved }`},
+ {kind:"TakeCareConversation", card:"guide", sub:"Une conversation avec le Guide : un appel d'un assistant par la Corde, ou la conversation d'une personne. Créée par l'opérateur, ses questions et ses réponses masquées, gardée 30 jours après son dernier tour.", spec:"../specs/16-guide.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareConversation
+metadata:
+  name: guide-platform-3f9a1c2e7b04d8a1
+  namespace: takecare-system
+spec:
+  guide: platform
+  mode: LeadClimber  # LeadClimber | Full
+  channel: Rope      # Rope | CLI
+  caller: team-shop-assistant
+  level: Practitioner
+status:
+  phase: Completed
+  outcome: Answered  # Answered | Asked | Refused | Failed
+  turnCount: 1
+  turns:
+    - author: team-shop-assistant
+      question: "How do I restart the payments workers?"
+      answer: "Follow the runbook payments/restart-order: …"
+      sources: [{ kind: Runbook, ref: payments/restart-order }]
+      outcome: Answered`},
  {kind:"TakeCareDemo", card:"terrain", sub:"Le Terrain d'entraînement de la démo : le décor billing-api et l'incident à rejouer.", spec:"03-demo.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareDemo
 metadata:

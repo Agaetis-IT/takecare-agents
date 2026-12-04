@@ -23,6 +23,7 @@ const (
 	claimSub = "sub"
 	claimAud = "aud"
 	claimIss = "iss"
+	caseShop = "shop"
 )
 
 // Every token verifies against the JWKS written beside it, and carries the
@@ -36,7 +37,7 @@ func TestTokensVerifyAgainstTheJWKS(t *testing.T) {
 	}
 	pub := readJWKS(t, dir)
 	for name, want := range map[string]map[string]any{
-		"shop":           {claimSub: subjectShop, claimAud: "takecare-rope", claimIss: "https://issuer.smoke.test"},
+		caseShop:         {claimSub: subjectShop, claimAud: "takecare-rope", claimIss: "https://issuer.smoke.test"},
 		"pay":            {claimSub: subjectPay},
 		"stranger":       {claimSub: subjectStranger},
 		"wrong-aud":      {claimAud: "another-application"},
@@ -54,6 +55,26 @@ func TestTokensVerifyAgainstTheJWKS(t *testing.T) {
 	}
 	if exp := int64(verify(t, pub, filepath.Join(dir, "expired.jwt"))["exp"].(float64)); exp >= now.Unix() {
 		t.Errorf("the expired token expires at %d, after now", exp)
+	}
+	// The lifetime cases (spec 16 §16, question 3): shop's subject, valid
+	// for the gateway's authentication, refused by the Allow rule alone.
+	for name, c := range map[string]map[string]any{
+		caseShop:     verify(t, pub, filepath.Join(dir, caseShop+".jwt")),
+		"long-lived": verify(t, pub, filepath.Join(dir, "long-lived.jwt")),
+		"no-iat":     verify(t, pub, filepath.Join(dir, "no-iat.jwt")),
+	} {
+		iat, hasIat := c["iat"].(float64)
+		life := int64(c["exp"].(float64) - iat)
+		switch {
+		case c[claimSub] != subjectShop:
+			t.Errorf("%s: sub %v", name, c[claimSub])
+		case name == "no-iat" && hasIat:
+			t.Error("the no-iat token carries iat")
+		case name == "long-lived" && (!hasIat || life <= 15*60):
+			t.Errorf("the long-lived token lives %d s, not past 15 minutes", life)
+		case name == caseShop && (!hasIat || life > 15*60):
+			t.Errorf("a valid token lives %d s, past 15 minutes", life)
+		}
 	}
 }
 

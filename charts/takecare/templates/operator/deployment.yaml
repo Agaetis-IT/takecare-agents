@@ -41,6 +41,8 @@ spec:
             - --review-retention={{ .Values.reviews.retention }}
             - --maintenance-retention={{ .Values.maintenances.retention }}
             - --verdict-retention={{ .Values.verdicts.retention }}
+            - --conversation-retention={{ .Values.conversations.retention }}
+            - --conversation-max-kept={{ .Values.conversations.maxKept }}
             - --usage-scrape-wait={{ .Values.operator.usageScrapeWait }}
             {{- with .Values.global.caBundle }}
             {{- if .secretName }}
@@ -51,6 +53,8 @@ spec:
             {{- end }}
             {{- if .Values.rope.enabled }}
             - --rope-gateway={{ .Values.rope.name }}
+            - --rope-host={{ .Values.rope.host }}
+            - --rope-port={{ .Values.rope.backendPort }}
             {{- end }}
             {{- if .Values.demo.enabled }}
             - --demo

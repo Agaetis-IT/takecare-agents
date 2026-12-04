@@ -21,13 +21,15 @@ const (
 	shopBot     = "team-shop-assistant"
 	payBot      = "team-payments-assistant"
 	alice       = "alice"
+	// ropeAudience is the Rope's audience in the samples.
+	ropeAudience = "takecare-rope"
 )
 
 func issuer(name, host string) v1alpha1.ApprovedIssuer {
 	base := "https://" + host + "/realms/teams"
 	return v1alpha1.ApprovedIssuer{
 		Name: name, Issuer: base, JWKSURL: base + "/protocol/openid-connect/certs",
-		DiscoveryURL: base + "/.well-known/openid-configuration", Audience: "takecare-rope", MaxTokenLifetimeMinutes: 15,
+		DiscoveryURL: base + "/.well-known/openid-configuration", Audience: ropeAudience, MaxTokenLifetimeMinutes: 15,
 	}
 }
 

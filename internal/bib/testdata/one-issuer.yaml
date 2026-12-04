@@ -14,6 +14,8 @@ spec:
       policy:
         matchExpressions:
         - jwt.iss == "https://idp.example.com/realms/teams" && jwt.sub == "8c1d2f0e-shop-assistant"
+          && has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat)
+          <= 900
     jwtAuthentication:
       mode: Strict
       providers:

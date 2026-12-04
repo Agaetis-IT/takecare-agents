@@ -207,6 +207,15 @@ reviews:
   # review however old it is; Queued and Running ones are never deleted.
   retention: 8760h
 
+conversations:
+  # -- How long a conversation with the Guide is kept after its last turn
+  # (spec 16 §9). Its questions and answers are stored masked; Queued and
+  # Running ones are never deleted.
+  retention: 720h
+  # -- How many conversations each Guide keeps at most: past it, the
+  # oldest go first, whatever their age.
+  maxKept: 5000
+
 maintenances:
   # -- How long an ended maintenance of the Mécano (Completed, Failed,
   # Dropped) is kept before the operator deletes it. Each Mécano keeps its

@@ -213,6 +213,7 @@ rules:
   - takecareconnectors/finalizers
   - takecareconnectors/status
   - takecaredocs/finalizers
+  - takecareguides/finalizers
   - takecareintendants/finalizers
   - takecarekines/finalizers
   - takecaremecanos/finalizers
@@ -222,8 +223,28 @@ rules:
 - apiGroups:
   - takecare.agaetis.fr
   resources:
+  - takecareconversations
+  - takecareinvestigations
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - watch
+- apiGroups:
+  - takecare.agaetis.fr
+  resources:
+  - takecareconversations/status
+  - takecareguides/status
+  verbs:
+  - patch
+  - update
+- apiGroups:
+  - takecare.agaetis.fr
+  resources:
   - takecaredemos
   - takecaredocs
+  - takecareguides
   - takecareintendants
   - takecarekines
   - takecaremecanos
@@ -247,16 +268,6 @@ rules:
   - takecareverdicts/status
   verbs:
   - patch
-- apiGroups:
-  - takecare.agaetis.fr
-  resources:
-  - takecareinvestigations
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - watch
 - apiGroups:
   - takecare.agaetis.fr
   resources:

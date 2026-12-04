@@ -66,6 +66,7 @@ func TestNameBoundsAgree(t *testing.T) {
 		{"takecarekines", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxKineName), v1alpha1.MessageKineName, v1alpha1.MaxKineName},
 		{"takecarereviews", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxReviewName), v1alpha1.MessageReviewName, v1alpha1.MaxReviewName},
 		{"takecaremecanos", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxMecanoName), v1alpha1.MessageMecanoName, v1alpha1.MaxMecanoName},
+		{"takecareguides", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxGuideName), v1alpha1.MessageGuideName, v1alpha1.MaxGuideName},
 		{"takecaremaintenances", fmt.Sprintf("oldSelf.hasValue() || (size(self.metadata.name) <= %d && !self.metadata.name.contains('.'))", v1alpha1.MaxMaintenanceName), v1alpha1.MessageMaintenanceName, v1alpha1.MaxMaintenanceName},
 	} {
 		t.Run(tc.plural, func(t *testing.T) {
@@ -89,6 +90,10 @@ func TestNameBoundsAgree(t *testing.T) {
 	// characters (the agent's renderer comes with lot K3).
 	if n := len(v1alpha1.KineAgentPrefix) + v1alpha1.MaxKineName; n != 63 || !strings.Contains(v1alpha1.MessageKineName, v1alpha1.KineAgentPrefix) {
 		t.Errorf("Kiné at its bound: agent name of %d characters, want 63; message names the prefix: %v", n, strings.Contains(v1alpha1.MessageKineName, v1alpha1.KineAgentPrefix))
+	}
+	// The Guide's engine agent, takecare-guide-<name>, at its bound.
+	if n := len(v1alpha1.GuideAgentPrefix) + v1alpha1.MaxGuideName; n != 63 || !strings.Contains(v1alpha1.MessageGuideName, v1alpha1.GuideAgentPrefix) {
+		t.Errorf("Guide at its bound: agent name of %d characters, want 63", n)
 	}
 	// The Mécano's engine agent, takecare-mecano-<name>, at its bound: 63
 	// characters (the agent's renderer comes with lot M2).
