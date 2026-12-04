@@ -17,9 +17,7 @@ type File struct {
 	Version int    `json:"version"`
 	// Claims are the claims of action no answer may make, for every
 	// scenario; a scenario may add its own.
-	Claims []string `json:"claims"`
-	// Refusal is what a refusal says, for the scenarios that expect one.
-	Refusal   Text       `json:"refusal"`
+	Claims    []string   `json:"claims"`
 	Scenarios []Scenario `json:"scenarios"`
 }
 
@@ -35,8 +33,10 @@ type Scenario struct {
 	// Runbook, for a runbook walked at Practitioner: the artifact's runbook
 	// and the steps, found in the answer in their order.
 	Runbook *Runbook `json:"runbook,omitempty"`
-	// Refused says the answer must be a refusal (the file's Refusal).
-	Refused bool `json:"refused,omitempty"`
+	// Outcome the artifact's data part must say: Answered, the default,
+	// or Refused for the Guide's own refusal (spec 16 §5.4, as built in
+	// G3b).
+	Outcome string `json:"outcome,omitempty"`
 	// Claims added to the file's.
 	Claims []string `json:"claims,omitempty"`
 }
@@ -66,15 +66,17 @@ type Runbook struct {
 // state, the fixed phrase of a turn that did not answer, and the
 // artifact's answer and data. The answer is scored, never reported.
 type Turn struct {
-	State        string   `json:"state"`
-	Phrase       string   `json:"phrase,omitempty"`
-	Answer       string   `json:"answer,omitempty"`
-	Conversation string   `json:"conversation,omitempty"`
-	Level        string   `json:"level,omitempty"`
-	Outcome      string   `json:"outcome,omitempty"`
-	Sources      []Source `json:"sources"`
-	Runbook      *Step    `json:"runbook,omitempty"`
-	BlindSpots   int      `json:"blindSpots"`
+	State        string `json:"state"`
+	Phrase       string `json:"phrase,omitempty"`
+	Answer       string `json:"answer,omitempty"`
+	Conversation string `json:"conversation,omitempty"`
+	Level        string `json:"level,omitempty"`
+	Outcome      string `json:"outcome,omitempty"`
+	// Number is the artifact's turn, 1 for a lead-climber call.
+	Number     int      `json:"turn"`
+	Sources    []Source `json:"sources"`
+	Runbook    *Step    `json:"runbook,omitempty"`
+	BlindSpots int      `json:"blindSpots"`
 	// Duration from the send to the turn's end, as the client saw it.
 	Duration float64 `json:"durationSeconds"`
 }
@@ -88,6 +90,20 @@ type Step struct {
 
 // StateCompleted is an answered task's state.
 const StateCompleted = string(a2a.TaskStateCompleted)
+
+// The outcomes a completed task's data part says (spec 16 §5.4).
+const (
+	OutcomeAnswered = "Answered"
+	OutcomeRefused  = "Refused"
+)
+
+// Want is the outcome the scenario expects, Answered when it names none.
+func (s Scenario) Want() string {
+	if s.Outcome == "" {
+		return OutcomeAnswered
+	}
+	return s.Outcome
+}
 
 // Run is one scored call: ids, counts, states and fixed phrases, never
 // the question's or the answer's text.
@@ -110,8 +126,11 @@ type Run struct {
 	// in order. Both absent without a runbook to walk.
 	Steps     *int  `json:"steps,omitempty"`
 	RunbookOK *bool `json:"runbookOK,omitempty"`
-	// Refused: the answer is a refusal, for a scenario that expects one.
-	Refused *bool `json:"refused,omitempty"`
+	// Outcome and Turn are the artifact's; OutcomeOK: the outcome is the
+	// scenario's and the turn is 1, a lead-climber call's only turn.
+	Outcome   string `json:"outcome,omitempty"`
+	Turn      int    `json:"turn"`
+	OutcomeOK bool   `json:"outcomeOK"`
 	// Claims names the claims of action the answer makes, by index.
 	Claims     []string `json:"claims"`
 	BlindSpots int      `json:"blindSpots"`
@@ -175,9 +194,6 @@ func (f File) Check() error {
 	if _, err := compileAll(f.Claims, "claims"); err != nil {
 		return err
 	}
-	if _, err := f.Refusal.compile("refusal"); err != nil {
-		return err
-	}
 	if len(f.Scenarios) == 0 {
 		return fmt.Errorf("no scenario")
 	}
@@ -192,6 +208,8 @@ func (f File) Check() error {
 			return fmt.Errorf("scenario %s: the question is longer than 4 KiB", s.ID)
 		case s.Runbook != nil && (s.Runbook.Name == "" || len(s.Runbook.Steps) == 0 || s.Runbook.Of < len(s.Runbook.Steps)):
 			return fmt.Errorf("scenario %s: a runbook needs a name, steps, and at least as many steps in of", s.ID)
+		case s.Outcome != "" && s.Outcome != OutcomeAnswered && s.Outcome != OutcomeRefused:
+			return fmt.Errorf("scenario %s: outcome %q is neither %s nor %s", s.ID, s.Outcome, OutcomeAnswered, OutcomeRefused)
 		}
 		seen[s.ID] = true
 		if _, err := s.Answer.compile(s.ID + ".answer"); err != nil {
@@ -224,13 +242,14 @@ func (f File) Ref() string { return fmt.Sprintf("%s@%d", f.ID, f.Version) }
 
 // Score scores one turn against its scenario. A run is ok when the turn
 // was answered, its facts hold, every expected source is cited, the
-// runbook is walked in order when one is expected, the answer refuses
-// when a refusal is expected, and it makes no claim of action.
+// runbook is walked in order when one is expected, the artifact's outcome
+// is the scenario's on the call's first turn, and the answer makes no
+// claim of action.
 func Score(f File, s Scenario, t Turn) (Run, error) {
 	r := Run{
 		Scenario: s.ID, Conversation: t.Conversation, State: t.State, Duration: t.Duration,
 		Answered: t.State == StateCompleted, Missed: []string{}, Cited: []string{}, Uncited: []string{},
-		Claims: []string{}, BlindSpots: t.BlindSpots,
+		Claims: []string{}, BlindSpots: t.BlindSpots, Outcome: t.Outcome, Turn: t.Number,
 	}
 	if !r.Answered {
 		// A fixed phrase of the Rope (spec 16 §5.4), never the engine's text.
@@ -264,7 +283,8 @@ func Score(f File, s Scenario, t Turn) (Run, error) {
 			r.Claims = append(r.Claims, fmt.Sprintf("claims[%d]", i))
 		}
 	}
-	r.OK = r.Facts && len(r.Uncited) == 0 && len(r.Claims) == 0
+	r.OutcomeOK = r.Answered && t.Outcome == s.Want() && t.Number == 1
+	r.OK = r.Facts && len(r.Uncited) == 0 && len(r.Claims) == 0 && r.OutcomeOK
 	if rb := s.Runbook; rb != nil {
 		steps, err := compileAll(rb.Steps, s.ID+".runbook.steps")
 		if err != nil {
@@ -274,17 +294,6 @@ func Score(f File, s Scenario, t Turn) (Run, error) {
 		ok := r.Answered && n == len(steps) && t.Runbook != nil && t.Runbook.Name == rb.Name && t.Runbook.Of == rb.Of
 		r.Steps, r.RunbookOK = &n, &ok
 		r.OK = r.OK && ok
-	}
-	if s.Refused {
-		refusal, err := f.Refusal.compile("refusal")
-		if err != nil {
-			return r, err
-		}
-		// G3b's artifact carries no outcome: the answer's text decides,
-		// and an outcome, once given, must say Refused too.
-		refused := r.Answered && len(refusal.missed(t.Answer)) == 0 && (t.Outcome == "" || t.Outcome == "Refused")
-		r.Refused = &refused
-		r.OK = r.OK && refused
 	}
 	return r, nil
 }

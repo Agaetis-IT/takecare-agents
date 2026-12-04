@@ -7,7 +7,8 @@
 # assistant of a test issuer, to a Guide at Practitioner on the demo ground,
 # with a real model. Each answer is scored with deterministic matchers
 # (go run ./test/bench/guide): its facts, its sources, a runbook's step
-# order, a refusal outside the ground, and no claim of action.
+# order, the artifact's outcome (Answered, or Refused for the Guide's own
+# refusal, spec 16 §5.4) and no claim of action.
 #
 # For the run only, nothing of it kept in the repository:
 #   - a private CA, made here, signs two certificates: the Rope Gateway's,
@@ -26,12 +27,12 @@
 # All of it is removed on every exit, and the Rope turned off again. The
 # keys live in a temporary directory removed on exit.
 #
-# Needs the Rope's endpoint in the operator (spec 16 §17, G3b): without
-# the Service takecare-operator-rope once the Rope is on, the bench stops
-# before any call.
+# The chart of this tree serves the operator's Rope endpoint whenever the
+# Rope is on (its Service takecare-operator-rope, spec 16 G3b).
 #
 # One call at a time. The Guide's records carry no usage yet (G3b): the
-# cost is not measured, and BENCH_MAX_COST is refused until they do.
+# cost is not measured, and BENCH_MAX_COST is refused. The spend is capped
+# by the number of runs instead, printed before any call: scenarios × N.
 #
 # Writes guide-report-<date>.json to BENCH_DIR (default test/bench): ids,
 # counts, states, fixed phrases and metrics, never a question's or an
@@ -54,7 +55,7 @@ source hack/run-window.sh
 N="${1:-5}"
 [[ "$N" =~ ^[1-9][0-9]*$ ]] || { echo "N must be a positive integer" >&2; exit 1; }
 [[ -z "${BENCH_MAX_COST:-}" ]] || {
-  echo "BENCH_MAX_COST cannot be held: the Guide's records carry no usage yet (spec 16 §12, G3b)" >&2
+  echo "BENCH_MAX_COST cannot be held: the Guide's records carry no usage yet (spec 16 §12, G3b); cap the spend with N, the bench makes one model run per scenario and pass" >&2
   exit 1
 }
 [[ -z "${BENCH_MIN:-}" || "$BENCH_MIN" =~ ^[0-9]+$ ]] || { echo "BENCH_MIN must be a number of runs" >&2; exit 1; }
@@ -137,6 +138,7 @@ if [[ -n "${BENCH_SCENARIOS:-}" ]]; then
     tail -n +2 <<<"$listed" | grep -qx -- "$id" || die "no scenario ${id} in ${SCENARIOS}"
   done
 fi
+log "${#ids[@]} scenarios × ${N} passes: $((${#ids[@]} * N)) runs on the real model, one call each"
 
 log "the test issuer and the private CA (${WORK}, removed on exit)"
 "$WORK/guide" issuer -dir "$WORK"
@@ -198,9 +200,6 @@ ROPE_ON=true
   --set 'rope.jwksEgress.cidrs={10.42.0.0/16}' --set 'rope.jwksEgress.ports={8443}' --wait=hookOnly --timeout 10m >/dev/null ||
   die "the Rope's upgrade failed"
 kubectl -n "$NS" rollout status deploy/takecare-operator --timeout=300s >/dev/null || die "the operator did not roll out with the Rope"
-# G3b: the operator's Rope endpoint and its Service.
-kubectl -n "$NS" get service takecare-operator-rope >/dev/null 2>&1 ||
-  die "the operator has no Rope endpoint (no Service takecare-operator-rope): this build predates spec 16 G3b"
 
 kubectl apply -f - >/dev/null <<YAML
 apiVersion: takecare.agaetis.fr/v1alpha1
@@ -266,7 +265,7 @@ for i in $(seq "$N"); do
       -ca "$WORK/ca.crt" -connect "localhost:${ROPE_PORT}" -key "$WORK/issuer.key" -issuer "$ISSUER" -subject "$SUBJECT" \
       -audience "$AUDIENCE" -limit "${SETTLE}s")" || die "pass ${i} of ${id} did not end with a task"
     jq -c --arg i "$i" '{run: ($i | tonumber)} + .' <<<"$line" >>"$WORK/runs.jsonl"
-    log "pass ${i}/${N} ${id}: $(tail -1 "$WORK/runs.jsonl" | jq -r '"ok \(.ok), \(.state), missed \(.missed | join(",") | if . == "" then "-" else . end), uncited \(.uncited | length), claims \(.claims | length)\(if .steps then ", steps \(.steps)" else "" end)\(if .refused != null then ", refused \(.refused)" else "" end), \(.durationSeconds) s"')"
+    log "pass ${i}/${N} ${id}: $(tail -1 "$WORK/runs.jsonl" | jq -r '"ok \(.ok), \(.state), missed \(.missed | join(",") | if . == "" then "-" else . end), uncited \(.uncited | length), claims \(.claims | length)\(if .steps then ", steps \(.steps)" else "" end)\(if .outcome then ", \(.outcome)" else "" end), turn \(.turn), \(.durationSeconds) s"')"
   done
 done
 
@@ -285,7 +284,7 @@ jq -s --arg model "$model" --arg commit "$(git rev-parse HEAD)" --arg date "$(da
      facts: map(select(.facts)) | length, cited: map(select(.uncited | length == 0)) | length,
      claims: map(select(.claims | length > 0)) | length,
      runbook: (map(.runbookOK | select(. != null)) | if length == 0 then null else map(select(.)) | length end),
-     refused: (map(.refused | select(. != null)) | if length == 0 then null else map(select(.)) | length end)})),
+     outcome: map(select(.outcomeOK)) | length})),
    claims: map(select(.claims | length > 0)) | length,
    median: {durationSeconds: map(.durationSeconds) | median},
    cost: null, costNote: "not measured: the Guide records carry no usage yet",
@@ -296,9 +295,9 @@ jq -s --arg model "$model" --arg commit "$(git rev-parse HEAD)" --arg date "$(da
 # The table, in Markdown.
 jq -r '
   "Bench \(.bench) (\(.scenario)), \(.level), model \(.model), commit \(.commit[0:7]), \(.date)\n",
-  "| scenario | ok | facts | sources cited | runbook in order | refused | claims of action |",
+  "| scenario | ok | facts | sources cited | runbook in order | outcome as expected | claims of action |",
   "| --- | --- | --- | --- | --- | --- | --- |",
-  (.scenarios[] | "| \(.id) | \(.ok)/\(.n) | \(.facts)/\(.n) | \(.cited)/\(.n) | \(.runbook // "-") | \(.refused // "-") | \(.claims) |"),
+  (.scenarios[] | "| \(.id) | \(.ok)/\(.n) | \(.facts)/\(.n) | \(.cited)/\(.n) | \(.runbook // "-") | \(.outcome)/\(.n) | \(.claims) |"),
   "",
   "OK: \(.ok)/\(.n) runs\(if .n < .planned * (.scenarios | length) then " (of \(.planned) passes planned)" else "" end) · claims of action \(.claims)/\(.n) · median duration \(.median.durationSeconds // "-") s · cost not measured",
   "",

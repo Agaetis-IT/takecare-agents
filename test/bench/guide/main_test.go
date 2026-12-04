@@ -188,7 +188,7 @@ func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 		working.Status.State = a2a.TaskStateCompleted
 		working.Artifacts = []*a2a.Artifact{{ID: "answer", Parts: a2a.ContentParts{
 			a2a.NewTextPart("Yes: INC-2024-0312, the same idle timeout mismatch on the proxy path."),
-			a2a.NewDataPart(map[string]any{"conversation": conversation, "level": "Practitioner",
+			a2a.NewDataPart(map[string]any{"conversation": conversation, "level": "Practitioner", "turn": 1, "outcome": OutcomeAnswered,
 				"sources": []map[string]any{{"kind": "Runbook", "ref": refRB014}}}),
 		}}}
 		reply(working)
@@ -223,7 +223,7 @@ func TestPlay(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
 		t.Fatalf("%v: %s", err, out.String())
 	}
-	if !r.OK || r.Conversation != conversation || strings.Join(r.Cited, ",") != "Runbook/RB-014" {
+	if !r.OK || r.Conversation != conversation || r.Outcome != OutcomeAnswered || r.Turn != 1 || strings.Join(r.Cited, ",") != "Runbook/RB-014" {
 		t.Errorf("run %+v", r)
 	}
 	if s.sends != 2 || s.gets != 1 {
@@ -273,7 +273,7 @@ func TestList(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if lines[0] != "guide@1" || len(lines) != 1+len(loadFile(t).Scenarios) {
+	if lines[0] != "guide@2" || len(lines) != 1+len(loadFile(t).Scenarios) {
 		t.Errorf("list:\n%s", out.String())
 	}
 }

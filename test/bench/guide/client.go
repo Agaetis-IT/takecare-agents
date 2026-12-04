@@ -185,6 +185,7 @@ type data struct {
 	Conversation string   `json:"conversation"`
 	Level        string   `json:"level"`
 	Outcome      string   `json:"outcome"`
+	Turn         int      `json:"turn"`
 	Sources      []Source `json:"sources"`
 	Runbook      *Step    `json:"runbook"`
 	BlindSpots   []any    `json:"blindSpots"`
@@ -205,7 +206,7 @@ func read(t *a2a.Task) Turn {
 					if d.Conversation != "" {
 						turn.Conversation = d.Conversation
 					}
-					turn.Level, turn.Outcome, turn.Runbook, turn.BlindSpots = d.Level, d.Outcome, d.Runbook, len(d.BlindSpots)
+					turn.Level, turn.Outcome, turn.Number, turn.Runbook, turn.BlindSpots = d.Level, d.Outcome, d.Turn, d.Runbook, len(d.BlindSpots)
 					turn.Sources = append(turn.Sources, d.Sources...)
 				}
 			}

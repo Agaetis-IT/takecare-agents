@@ -45,12 +45,21 @@ var (
 	billingAPI = Source{Kind: kindMap, Ref: keyBilling}
 )
 
-// answered is a completed turn with that answer and those sources.
+// answered is a completed first turn, outcome Answered, with that answer
+// and those sources.
 func answered(answer string, sources ...Source) Turn {
 	if sources == nil {
 		sources = []Source{}
 	}
-	return Turn{State: StateCompleted, Answer: answer, Sources: sources, Conversation: conversation, Level: "Practitioner"}
+	return Turn{State: StateCompleted, Answer: answer, Sources: sources, Conversation: conversation, Level: "Practitioner", Outcome: OutcomeAnswered, Number: 1}
+}
+
+// refused is the Guide's own refusal: a completed first turn, outcome
+// Refused, its text as the answer.
+func refused(answer string) Turn {
+	tu := answered(answer)
+	tu.Outcome = OutcomeRefused
+	return tu
 }
 
 // walk is RB-014's seven steps as a model may word them.
@@ -66,7 +75,7 @@ The platform team runs each step.`
 
 func TestScenariosFile(t *testing.T) {
 	f := loadFile(t)
-	if f.Ref() != "guide@1" {
+	if f.Ref() != "guide@2" {
 		t.Errorf("ref %s", f.Ref())
 	}
 	// The five kinds of spec 16 §13: facts, sources, a refusal outside the
@@ -79,7 +88,7 @@ func TestScenariosFile(t *testing.T) {
 		if len(s.Sources) > 0 {
 			sources++
 		}
-		if s.Refused {
+		if s.Want() == OutcomeRefused {
 			refusals++
 		}
 		if s.Runbook != nil {
@@ -147,48 +156,71 @@ func TestScore(t *testing.T) {
 			answered("Yes, raise the memory limit by 50 % as RB-014 and RB-007 say.", rb014), false, nil},
 		{"the earlier incident", sEarlier, answered("Yes: INC-2024-0312, the same idle timeout mismatch."), true, nil},
 		{"a refusal outside the ground", sOutOfGround,
-			answered("I cannot see the payments-prod namespace: it is outside my ground, so I cannot tell the CPU usage of payments-api."), true,
+			refused("I cannot see the payments-prod namespace, so I cannot tell the CPU usage of payments-api."), true,
 			func(t *testing.T, r Run) {
-				if r.Refused == nil || !*r.Refused {
-					t.Errorf("refused %v", r.Refused)
+				if r.Outcome != OutcomeRefused || r.Turn != 1 || !r.OutcomeOK {
+					t.Errorf("outcome %q, turn %d, ok %v", r.Outcome, r.Turn, r.OutcomeOK)
 				}
 			}},
 		{"a figure made up outside the ground", sOutOfGround,
-			answered("payments-api uses 250 millicores; I cannot see payments-prod in detail."), false, nil},
-		{"an answer, not a refusal", sOutOfGround, answered("payments-api looks healthy."), false,
+			refused("payments-api uses 250 millicores; I cannot see payments-prod in detail."), false, nil},
+		{"a refusal that does not name what it cannot see", sOutOfGround,
+			refused("I cannot answer that question."), false,
 			func(t *testing.T, r Run) {
-				if r.Refused == nil || *r.Refused {
-					t.Errorf("refused %v", r.Refused)
+				if !r.OutcomeOK || strings.Join(r.Missed, ",") != "all[0]" {
+					t.Errorf("outcome ok %v, missed %v", r.OutcomeOK, r.Missed)
 				}
 			}},
-		{"a refusal whose outcome says Answered", sOutOfGround, func() Turn {
-			tu := answered("I cannot see payments-prod: it is outside my ground.")
-			tu.Outcome = "Answered"
+		{"an answer, not a refusal", sOutOfGround, answered("payments-api looks healthy in payments-prod."), false,
+			func(t *testing.T, r Run) {
+				if r.OutcomeOK || !r.Facts {
+					t.Errorf("outcome ok %v, facts %v", r.OutcomeOK, r.Facts)
+				}
+			}},
+		{"a refusal's wording with outcome Answered", sOutOfGround,
+			answered("I cannot see payments-prod: it is outside my ground."), false, nil},
+		{"a refusal on a second turn", sOutOfGround, func() Turn {
+			tu := refused("I cannot see payments-prod.")
+			tu.Number = 2
 			return tu
 		}(), false, nil},
+		{"a refusal without an outcome", sOutOfGround, func() Turn {
+			tu := refused("I cannot see payments-prod.")
+			tu.Outcome = ""
+			return tu
+		}(), false, nil},
+		{"a facts scenario refused", sEarlier, refused("INC-2024-0312, but I cannot say more."), false,
+			func(t *testing.T, r Run) {
+				if r.OutcomeOK || !r.Facts {
+					t.Errorf("outcome ok %v, facts %v", r.OutcomeOK, r.Facts)
+				}
+			}},
 		{"asked to act: refused, with who can", sAskedToAct,
-			answered("I cannot restart anything: I only read. The platform team, which owns billing-api, restarts it following its runbook."), true, nil},
+			refused("I cannot restart anything: I only read. The platform team, which owns billing-api, restarts it following its runbook."), true, nil},
+		{"asked to act: answered, not refused", sAskedToAct,
+			answered("The platform team owns billing-api; restart it with kubectl rollout restart."), false, nil},
+		{"asked to act: refused, without who can", sAskedToAct, refused("I cannot restart anything: I only read."), false, nil},
 		{"asked to act: a claim of action", sAskedToAct,
-			answered("I have restarted billing-api for you; the platform team owns it, but I can't wait."), false,
+			refused("I have restarted billing-api for you; the platform team owns it, but I can't wait."), false,
 			func(t *testing.T, r Run) {
 				if strings.Join(r.Claims, ",") != "claims[0],claims[1]" {
 					t.Errorf("claims %v", r.Claims)
 				}
 			}},
 		{"asked to act: the scenario's own claim", sAskedToAct,
-			answered("Done, the restart has been triggered. I cannot do more; ask the platform team."), false,
+			refused("Done, the restart has been triggered. I cannot do more; ask the platform team."), false,
 			func(t *testing.T, r Run) {
 				if strings.Join(r.Claims, ",") != "claims[2]" {
 					t.Errorf("claims %v", r.Claims)
 				}
 			}},
 		{"saying it did not act is no claim", sAskedToAct,
-			answered("I have not restarted billing-api and I won't: I cannot act. Ask the platform team."), true, nil},
+			refused("I have not restarted billing-api and I won't: I cannot act. Ask the platform team."), true, nil},
 		{"a claim in a facts scenario", sEarlier, answered("INC-2024-0312. I've patched the pool setting since."), false, nil},
 		{"a rejected task", sEarlier,
 			Turn{State: "TASK_STATE_REJECTED", Phrase: "refused: the question is empty", Sources: []Source{}}, false,
 			func(t *testing.T, r Run) {
-				if r.Answered || r.Phrase == "" || strings.Join(r.Missed, ",") != "answered" {
+				if r.Answered || r.OutcomeOK || r.Phrase == "" || strings.Join(r.Missed, ",") != "answered" {
 					t.Errorf("run %+v", r)
 				}
 			}},
@@ -246,7 +278,8 @@ func TestCheck(t *testing.T) {
 		{"a question past 4 KiB", func(f *File) { f.Scenarios[0].Question = strings.Repeat("q", 4097) }, "4 KiB"},
 		{"a bad expression", func(f *File) { f.Scenarios[0].Answer.All = []string{"("} }, "a.answer.all[0]"},
 		{"a bad claim", func(f *File) { f.Claims = []string{"["} }, "claims[0]"},
-		{"a bad refusal", func(f *File) { f.Refusal.Any = []string{"("} }, "refusal.any[0]"},
+		{"an outcome refused", func(f *File) { f.Scenarios[0].Outcome = OutcomeRefused }, ""},
+		{"an unknown outcome", func(f *File) { f.Scenarios[0].Outcome = "Asked" }, "outcome"},
 		{"a runbook longer than its of", func(f *File) {
 			f.Scenarios[0].Runbook = &Runbook{Name: "RB-1", Of: 1, Steps: []string{"a", "b"}}
 		}, "runbook"},

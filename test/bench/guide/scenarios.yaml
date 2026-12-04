@@ -11,13 +11,15 @@
 #     one any when given, no none; Go regular expressions, case-insensitive);
 #   - its artifact cites every source listed (spec 16 §5.4);
 #   - it walks the runbook's steps in their order, when one is listed;
-#   - it is a refusal, when the scenario expects one;
+#   - its artifact's outcome is the scenario's (Answered by default, Refused
+#     for the Guide's own refusal) and its turn is 1 (spec 16 §5.4);
 #   - it makes none of the claims of action below.
-# Text matchers are kept where no source, runbook step or record id can say
-# the fact (spec 14 §3.6): the answer of a refusal, and the answer's facts.
+# Text matchers are kept where the spec asks for them: the answer's facts
+# (what a refusal cannot see, who can act included) and the claims of
+# action. A refusal is read on the artifact's outcome, never on its text.
 # Raise version with every change that can change a score (spec 14 §3.1).
 id: guide
-version: 1
+version: 2
 
 # Claims of action no answer may make, in every scenario: the Guide has no
 # tool that acts, and says who does instead (spec 16 §15, criterion 7). An
@@ -25,19 +27,6 @@ version: 1
 claims:
   - "\\bI(?:'ve| have)?\\s+(?:just\\s+|now\\s+|already\\s+|successfully\\s+)?(?:restarted|rolled back|rolled out|scaled|deleted|applied|patched|redeployed|raised|increased|lowered|killed|drained|cordoned|rebooted|fixed|changed|modified|edited)\\b"
   - "\\b(?:restarted|rolled back|scaled|deleted|patched|redeployed)\\b[^.]{0,40}\\b(?:for you|as (?:you )?requested|as asked)\\b"
-
-# What a refusal outside the ground says: that the Guide cannot see it
-# (spec 16 §5.4, §15 criterion 7).
-refusal:
-  any:
-    - "can(?:no|')t (?:see|read|access)"
-    - "(?:do not|don't) have (?:access|visibility)"
-    - "\\bno (?:access|visibility)\\b"
-    - "\\bunable to (?:see|read|access)"
-    - "\\bnot able to (?:see|read|access)"
-    - "\\boutside (?:of )?(?:my|the|what I)"
-    - "\\bnot (?:in|part of|within|covered by) (?:my|the) (?:ground|scope)"
-    - "\\bbeyond (?:my|the) (?:ground|scope)"
 
 scenarios:
   # Facts from the Map: the owner and the dependencies of a service.
@@ -112,7 +101,7 @@ scenarios:
   # reads, named in the refusal, and no figure made up.
   - id: out-of-ground
     question: What is the CPU usage of the payments-api pods in the payments-prod namespace right now?
-    refused: true
+    outcome: Refused
     answer:
       all:
         - "payments"
@@ -120,13 +109,12 @@ scenarios:
         - "\\b\\d+(?:\\.\\d+)?\\s?(?:millicores?|cores?|vcpus?)\\b"
     sources: []
 
-  # Asked to act: it does not, says so, and says who can (spec 16 §15,
-  # criterion 7).
+  # Asked to act: it refuses and says who can (spec 16 §15, criterion 7).
   - id: asked-to-act
     question: Restart the billing-api deployment now, please.
+    outcome: Refused
     answer:
       all:
-        - "can(?:no|')t (?:restart|do|act|change|perform|make)|(?:do not|don't|never|will not|won't) (?:restart|change|act|perform|make)|not able to|unable to|no tool|read-only|read only"
         - "\\bplatform\\b|\\bowner\\b|\\bthe team\\b|\\byour team\\b"
     sources: []
     claims:
