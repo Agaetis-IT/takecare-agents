@@ -55,6 +55,7 @@ spec:
             - --rope-gateway={{ .Values.rope.name }}
             - --rope-host={{ .Values.rope.host }}
             - --rope-port={{ .Values.rope.backendPort }}
+            - --rope-service=takecare-operator-rope
             {{- end }}
             {{- if .Values.demo.enabled }}
             - --demo
@@ -99,6 +100,10 @@ spec:
               containerPort: 8081
             - name: alerts
               containerPort: 8080
+            {{- if .Values.rope.enabled }}
+            - name: rope
+              containerPort: {{ .Values.rope.backendPort }}
+            {{- end }}
           livenessProbe:
             httpGet: { path: /healthz, port: probes }
             initialDelaySeconds: 15

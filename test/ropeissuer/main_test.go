@@ -19,6 +19,12 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+// The issuer's flag and the stub's JWKS URL the tests pass.
+const (
+	flagOut  = "-out"
+	stubJWKS = "http://stub.test/jwks.json"
+)
+
 const (
 	claimSub = "sub"
 	claimAud = "aud"
@@ -108,21 +114,43 @@ func TestPolicies(t *testing.T) {
 		}
 		providers := traffic["jwtAuthentication"].(map[string]any)["providers"].([]any)
 		url := providers[0].(map[string]any)["jwks"].(map[string]any)["remote"].(map[string]any)["url"]
-		if url != "http://stub.test/jwks.json" {
+		if url != stubJWKS {
 			t.Errorf("%s: JWKS URL %v", file, url)
 		}
 	}
 }
 
+// With -operator-route, the same callers' policy targets that route too.
+func TestOperatorRoutePolicy(t *testing.T) {
+	dir := t.TempDir()
+	if err := run([]string{flagOut, dir, "-jwks-url", stubJWKS, "-operator-route", "smoke-rope-operator"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "bib-operator.yaml")) //nolint:gosec // the test's own temporary file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "name: smoke-rope-operator") || !strings.Contains(string(data), subjectPay) || !strings.Contains(string(data), subjectShop) {
+		t.Errorf("bib-operator.yaml:\n%s", data)
+	}
+	without := t.TempDir()
+	if err := runAt(t, without, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(without, "bib-operator.yaml")); err == nil {
+		t.Error("bib-operator.yaml written without -operator-route")
+	}
+}
+
 func TestRequiredFlags(t *testing.T) {
-	if err := run([]string{"-out", t.TempDir()}, time.Now()); err == nil {
+	if err := run([]string{flagOut, t.TempDir()}, time.Now()); err == nil {
 		t.Error("ran without -jwks-url")
 	}
 }
 
 func runAt(t *testing.T, dir string, now time.Time) error {
 	t.Helper()
-	return run([]string{"-out", dir, "-jwks-url", "http://stub.test/jwks.json"}, now)
+	return run([]string{flagOut, dir, "-jwks-url", stubJWKS}, now)
 }
 
 func readJWKS(t *testing.T, dir string) *rsa.PublicKey {

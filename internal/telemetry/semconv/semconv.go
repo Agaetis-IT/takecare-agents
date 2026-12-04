@@ -70,6 +70,16 @@ const (
 	// trace, the approved list's entry name.
 	Caller = "takecare.caller"
 
+	// A turn of the Guide (spec 16 §12), on the turn's root span: the
+	// conversation's mode (lead-climber, full) and channel (rope, cli),
+	// the turn's outcome (Answered, Asked, Refused, Failed) and the
+	// number of sources the answer kept. Never the question or the answer.
+	GuideMode    = "takecare.guide.mode"
+	GuideChannel = "takecare.guide.channel"
+	GuideOutcome = "takecare.guide.outcome"
+	GuideSources = "takecare.guide.sources"
+	GuideDropped = "takecare.guide.sources_dropped"
+
 	// A survey of the Intendant (spec 10 §10): its record and trigger, on
 	// the root span; a ground listed (its connector, cluster and namespace
 	// count) or the Map read (its entry count) on their spans; a layer's

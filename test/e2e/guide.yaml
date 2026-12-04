@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The e2e Guide and the approved list it names (spec 16 §17 G3b): one
+# assistant served in lead-climber mode, and a second one listed but not
+# the Guide's caller. The issuer is under the reserved .invalid domain:
+# the e2e calls the operator's Rope endpoint directly, with the headers the
+# Rope Gateway would set, so no token is ever made or checked here (the
+# chart smoke proves the gateway's side with its own test issuer). The
+# Guide answers from the demo's runbooks only (hack/e2e.sh, guide_turn).
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareApprovedList
+metadata:
+  name: main
+spec:
+  issuers:
+    - name: e2e-idp
+      issuer: https://idp.e2e.invalid/realms/teams
+      jwksURL: https://idp.e2e.invalid/realms/teams/certs
+      discoveryURL: https://idp.e2e.invalid/realms/teams/.well-known/openid-configuration
+      audience: takecare-rope
+  callers:
+    - name: e2e-assistant
+      kind: Assistant
+      issuer: e2e-idp
+      subject: e2e-assistant-subject
+    - name: e2e-other
+      kind: Assistant
+      issuer: e2e-idp
+      subject: e2e-other-subject
+---
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareGuide
+metadata:
+  name: e2e
+  namespace: takecare-system
+spec:
+  scope:
+    namespaces: [demo-apps]
+  connectors:
+    - name: runbooks
+  rope:
+    callers: [e2e-assistant]
+    waitSeconds: 90

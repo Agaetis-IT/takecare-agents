@@ -188,13 +188,12 @@ func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (v
 		{routes.HTTPRouteGVK, RouteName(g), "parents", "parentRef"},
 		{bib.PolicyGVK, RouteName(g) + bib.PolicySuffix, "ancestors", "ancestorRef"},
 	} {
-		u := &unstructured.Unstructured{}
-		u.SetGroupVersionKind(o.gvk)
-		if err := r.Get(ctx, client.ObjectKey{Namespace: g.Namespace, Name: o.name}, u); err != nil {
-			if apierrors.IsNotFound(err) {
-				return fmt.Sprintf("%s %s is not in the cache yet", o.gvk.Kind, o.name), false, "", nil
-			}
-			return "", false, "", fmt.Errorf("get %s %s: %w", o.gvk.Kind, o.name, err)
+		u, err := r.read(ctx, o.gvk, g.Namespace, o.name)
+		if err != nil {
+			return "", false, "", err
+		}
+		if u == nil {
+			return fmt.Sprintf("%s %s is not in the cache yet", o.gvk.Kind, o.name), false, "", nil
 		}
 		items, _, _ := unstructured.NestedSlice(u.Object, "status", o.list)
 		found := false
@@ -248,6 +247,24 @@ func printable(s string) string {
 		s = string(r[:maxGatewayMessage]) + "..."
 	}
 	return s
+}
+
+// read finds one object of the namespace by listing it: the client does
+// not cache unstructured objects, so a get would go to the API server,
+// and the operator's rights on HTTPRoutes are list, watch, create, patch
+// and delete, without get (internal/routes). Nil when it is not there.
+func (r *Reconciler) read(ctx context.Context, gvk schema.GroupVersionKind, namespace, name string) (*unstructured.Unstructured, error) {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+	if err := r.List(ctx, list, client.InNamespace(namespace)); err != nil {
+		return nil, fmt.Errorf("list %s: %w", gvk.Kind, err)
+	}
+	for i := range list.Items {
+		if list.Items[i].GetName() == name {
+			return &list.Items[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func observed(cond map[string]any, generation int64) bool {

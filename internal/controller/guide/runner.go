@@ -1,0 +1,551 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package guide
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/engine"
+	guideagent "github.com/agaetis-it/takecare-agents/internal/guide"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
+	"github.com/agaetis-it/takecare-agents/internal/rope"
+	"github.com/agaetis-it/takecare-agents/internal/runs"
+	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
+)
+
+// Bounds of the queuer: how long a record the endpoint created may stay
+// without its question before it is ended, and the grace past a turn's
+// timeout before a Running one no runner holds is.
+const (
+	unwrittenGrace = 30 * time.Second
+	queuedResync   = time.Minute
+	backstopGrace  = 40 * time.Second
+	defaultTimeout = 120 * time.Second
+)
+
+// Reasons of a turn the operator ended itself, in the record only.
+const (
+	reasonUnwritten = "the endpoint did not record the question"
+	reasonAbandoned = "the operator stopped during the run and did not record its end"
+)
+
+// QueueCapacity bounds the turns queued on the leader, every Guide's:
+// each Guide's own bound is its concurrency and queue, which the endpoint
+// holds (spec 16 §5.5), at most 8 + 50.
+const QueueCapacity = 512
+
+// Turns are what the queuer and the runner share: the run queue, and the
+// turns a runner holds.
+type Turns struct {
+	Queue *runs.Queue
+
+	mu      sync.Mutex
+	held    map[types.NamespacedName]string // conversation → its Guide
+	resumed bool
+}
+
+func (t *Turns) holds(key types.NamespacedName) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.held[key]
+	return ok || !t.resumed
+}
+
+// Queuer puts the lead-climber turns the endpoint recorded in the run
+// queue, and ends the ones nobody will end: a record without its
+// question, a Running one past its timeout that no runner holds. It runs
+// on the leader, as every controller.
+type Queuer struct {
+	client.Client
+	Reader  client.Reader
+	Turns   *Turns
+	Metrics *rope.Metrics
+	Now     func() time.Time
+}
+
+func (q *Queuer) now() time.Time {
+	if q.Now != nil {
+		return q.Now()
+	}
+	return time.Now()
+}
+
+// Reconcile implements reconcile.Reconciler.
+func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var c v1alpha1.TakeCareConversation
+	if err := q.Get(ctx, req.NamespacedName, &c); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if c.Spec.Mode != v1alpha1.ModeLeadClimber {
+		return ctrl.Result{}, nil // the full mode's turns come with G5b
+	}
+	defer q.depth(ctx, &c)
+	switch c.Status.Phase {
+	case "":
+		left := c.CreationTimestamp.Add(unwrittenGrace).Sub(q.now())
+		if left > 0 {
+			return ctrl.Result{RequeueAfter: left}, nil
+		}
+		_, err := patchConversation(ctx, q.Client, q.Reader, req.NamespacedName, fail(reasonUnwritten, metav1.NewTime(q.now()), ""))
+		return ctrl.Result{}, err
+	case v1alpha1.RunQueued:
+		q.Turns.Queue.Add(req.NamespacedName, c.CreationTimestamp.Time)
+		return ctrl.Result{RequeueAfter: queuedResync}, nil
+	case v1alpha1.RunRunning:
+		return q.backstop(ctx, &c)
+	}
+	return ctrl.Result{}, nil
+}
+
+// backstop ends a Running turn past its timeout that no runner holds: a
+// leader that stopped without writing its end.
+func (q *Queuer) backstop(ctx context.Context, c *v1alpha1.TakeCareConversation) (ctrl.Result, error) {
+	timeout := defaultTimeout
+	var g v1alpha1.TakeCareGuide
+	if err := q.Get(ctx, client.ObjectKey{Namespace: c.Namespace, Name: c.Spec.Guide}, &g); err == nil && g.Spec.Rope.TimeoutSeconds > 0 {
+		timeout = time.Duration(g.Spec.Rope.TimeoutSeconds) * time.Second
+	}
+	start := c.CreationTimestamp.Time
+	if c.Status.StartedAt != nil {
+		start = c.Status.StartedAt.Time
+	}
+	bound := start.Add(timeout + backstopGrace)
+	if q.now().Before(bound) || q.Turns.holds(client.ObjectKeyFromObject(c)) {
+		return ctrl.Result{RequeueAfter: max(bound.Sub(q.now()), 0) + backstopGrace}, nil
+	}
+	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), fail(reasonAbandoned, metav1.NewTime(q.now()), rope.PhraseFailed))
+	if err == nil && ended {
+		q.Metrics.Turn(c.Spec.Guide, rope.ModeLabel(c), rope.ChannelLabel(c), string(v1alpha1.TurnFailed))
+	}
+	return ctrl.Result{}, err
+}
+
+// depth sets the Guide's queue depth from its Queued records.
+func (q *Queuer) depth(ctx context.Context, c *v1alpha1.TakeCareConversation) {
+	var list v1alpha1.TakeCareConversationList
+	if err := q.List(ctx, &list, client.InNamespace(c.Namespace), client.MatchingLabels{rope.GuideLabel: c.Spec.Guide}); err != nil {
+		return
+	}
+	n := 0
+	for i := range list.Items {
+		if list.Items[i].Status.Phase == v1alpha1.RunQueued {
+			n++
+		}
+	}
+	q.Metrics.Depth(c.Spec.Guide, n)
+}
+
+// SetupWithManager registers the queuer.
+func (q *Queuer) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).Named("takecareconversation").For(&v1alpha1.TakeCareConversation{}).Complete(q)
+}
+
+// Runner runs the queued turns, at most a Guide's concurrency at a time,
+// oldest first: one turn is one engine run (spec 16 §5.1, §10).
+type Runner struct {
+	Client client.Client
+	// Reader reads a turn and its Guide outside the cache.
+	Reader          client.Reader
+	Turns           *Turns
+	Runs            engine.Runs
+	EngineKind      string
+	EngineNamespace string
+	Interval        time.Duration
+	Clock           runs.Clock
+	Now             func() time.Time
+	RunMetrics      *runs.Metrics
+	Metrics         *rope.Metrics
+	Tracer          trace.Tracer
+	// GateRetry is how long the runner waits when every queued turn is
+	// held back by its Guide's concurrency.
+	GateRetry time.Duration
+
+	freed chan struct{}
+	wg    sync.WaitGroup
+}
+
+// NeedLeaderElection implements manager.LeaderElectionRunnable.
+func (*Runner) NeedLeaderElection() bool { return true }
+
+func (w *Runner) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
+}
+
+func (w *Runner) tracer() trace.Tracer {
+	if w.Tracer != nil {
+		return w.Tracer
+	}
+	return noop.NewTracerProvider().Tracer("")
+}
+
+// Start puts back what a stopped leader left Running, then runs turns
+// until ctx ends.
+func (w *Runner) Start(ctx context.Context) error {
+	w.freed = make(chan struct{}, 1)
+	if w.GateRetry <= 0 {
+		w.GateRetry = 5 * time.Second
+	}
+	w.Turns.mu.Lock()
+	w.Turns.held = map[types.NamespacedName]string{}
+	w.Turns.mu.Unlock()
+	defer w.wg.Wait()
+	if err := w.resume(ctx); err != nil {
+		log.FromContext(ctx).Error(err, "resume the turns left running") // the backstop ends them
+	}
+	w.Turns.mu.Lock()
+	w.Turns.resumed = true
+	w.Turns.mu.Unlock()
+	busy := map[string]bool{}
+	guideOf := map[types.NamespacedName]string{}
+	held := func(k types.NamespacedName) bool { return busy[guideOf[k]] }
+	for {
+		key, ok, err := w.Turns.Queue.NextExcept(ctx, held)
+		if err != nil {
+			return nil //nolint:nilerr // ctx ended: the manager stops
+		}
+		if ok {
+			if guide, wait := w.admit(ctx, key); wait {
+				guideOf[key], busy[guide] = guide, true
+				w.Turns.Queue.Add(key, time.Time{})
+			}
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-w.freed:
+		case <-w.Turns.Queue.Added():
+		case <-time.After(w.GateRetry):
+		}
+		clear(busy)
+	}
+}
+
+// resume puts the turns left Running back in the queue, their task kept:
+// the run follows it again, to the same deadline.
+func (w *Runner) resume(ctx context.Context) error {
+	var list v1alpha1.TakeCareConversationList
+	if err := w.Client.List(ctx, &list); err != nil {
+		return fmt.Errorf("list the conversations: %w", err)
+	}
+	for i := range list.Items {
+		c := &list.Items[i]
+		if c.Status.Phase != v1alpha1.RunRunning || c.Spec.Mode != v1alpha1.ModeLeadClimber {
+			continue
+		}
+		if _, err := patchConversation(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
+			if st.Phase != v1alpha1.RunRunning {
+				return false
+			}
+			st.Phase = v1alpha1.RunQueued
+			return true
+		}); err != nil {
+			return fmt.Errorf("put conversation %s back in the queue: %w", c.Name, err)
+		}
+		w.Turns.Queue.Add(client.ObjectKeyFromObject(c), c.CreationTimestamp.Time)
+	}
+	return nil
+}
+
+// admit starts a queued turn unless its Guide runs its concurrency
+// already; it returns that Guide and true when the turn must wait.
+func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (string, bool) {
+	var c v1alpha1.TakeCareConversation
+	switch err := w.Reader.Get(ctx, key, &c); {
+	case apierrors.IsNotFound(err):
+		return "", false
+	case err != nil:
+		log.FromContext(ctx).Error(err, "read a queued turn", "conversation", key.Name)
+		return "", true
+	case c.Status.Phase != v1alpha1.RunQueued:
+		return "", false
+	}
+	var g v1alpha1.TakeCareGuide
+	switch err := w.Reader.Get(ctx, types.NamespacedName{Namespace: c.Namespace, Name: c.Spec.Guide}, &g); {
+	case apierrors.IsNotFound(err):
+		w.end(ctx, &c, failed(rope.PhraseNotReady))
+		return "", false
+	case err != nil:
+		log.FromContext(ctx).Error(err, "read a turn's Guide", "conversation", key.Name)
+		return c.Spec.Guide, true
+	}
+	limit := max(int(g.Spec.Rope.Concurrency), 1)
+	w.Turns.mu.Lock()
+	n := 0
+	for _, held := range w.Turns.held {
+		if held == g.Name {
+			n++
+		}
+	}
+	if n >= limit {
+		w.Turns.mu.Unlock()
+		return g.Name, true
+	}
+	w.Turns.held[key] = g.Name
+	w.Turns.mu.Unlock()
+	w.wg.Go(func() {
+		defer w.release(key)
+		w.run(ctx, &c, &g)
+	})
+	return g.Name, false
+}
+
+func (w *Runner) release(key types.NamespacedName) {
+	w.Turns.mu.Lock()
+	delete(w.Turns.held, key)
+	w.Turns.mu.Unlock()
+	select {
+	case w.freed <- struct{}{}:
+	default:
+	}
+}
+
+// ending is a turn's end, before it is written.
+type ending struct {
+	outcome v1alpha1.TurnOutcome
+	phrase  string
+	answer  string
+	sources []v1alpha1.ConversationSource
+	runbook *v1alpha1.RunbookStep
+	edge    bool
+	dropped int
+}
+
+func failed(phrase string) ending { return ending{outcome: v1alpha1.TurnFailed, phrase: phrase} }
+
+// run runs one turn and writes its end; a stopped operator leaves it
+// Running, with its task, for the next leader.
+func (w *Runner) run(ctx context.Context, c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) {
+	ctx, span := rope.StartTurn(ctx, w.tracer(), c)
+	defer span.End()
+	traceID := span.SpanContext().TraceID().String()
+	logger := log.FromContext(ctx).WithValues("conversation", c.Name, "traceID", traceID)
+	started := metav1.NewTime(w.now())
+	marked, err := patchConversation(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
+		if st.Phase != v1alpha1.RunQueued {
+			return false
+		}
+		st.Phase, st.TraceID, st.Attempts = v1alpha1.RunRunning, traceID, st.Attempts+1
+		if st.StartedAt == nil {
+			st.StartedAt = &started
+		}
+		if n := len(st.Turns); n > 0 {
+			st.Turns[n-1].TraceID = traceID
+		}
+		return true
+	})
+	if err != nil || !marked {
+		if err != nil {
+			logger.Error(err, "mark the turn running")
+		}
+		return
+	}
+	if err := w.Reader.Get(ctx, client.ObjectKeyFromObject(c), c); err != nil {
+		logger.Error(err, "read the turn")
+		return
+	}
+	e := w.turn(ctx, c, g)
+	if ctx.Err() != nil {
+		return // the operator is stopping: the next leader follows the task
+	}
+	span.SetAttributes(attribute.String(semconv.GuideOutcome, string(e.outcome)), attribute.Int(semconv.GuideSources, len(e.sources)), attribute.Int(semconv.GuideDropped, e.dropped))
+	if e.outcome == v1alpha1.TurnFailed {
+		span.SetStatus(codes.Error, e.phrase)
+	}
+	w.end(ctx, c, e)
+	logger.Info("the turn ended", "outcome", e.outcome)
+}
+
+// turn asks the Guide's agent and reads its answer: masked, cut, its
+// sources checked against the run's tool calls (spec 16 §5.4, §9).
+func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) ending {
+	logger := log.FromContext(ctx).WithValues("conversation", c.Name)
+	if g.Spec.Suspend || !g.DeletionTimestamp.IsZero() || !meta.IsStatusConditionTrue(g.Status.Conditions, v1alpha1.ConditionEngineReady) || len(c.Status.Turns) == 0 {
+		return failed(rope.PhraseNotReady)
+	}
+	p, err := platformOf(ctx, w.Client)
+	if err != nil || p == nil || p.Status.GatewayURL == "" {
+		return failed(rope.PhraseNotReady)
+	}
+	tools, err := w.readTools(ctx, g)
+	if err != nil {
+		logger.Error(err, "list the Guide's tools")
+		return failed(rope.PhraseFailed)
+	}
+	question := c.Status.Turns[len(c.Status.Turns)-1].Question
+	run := engine.Run{
+		Namespace: w.EngineNamespace, Agent: guideagent.AgentName(g), GatewayURL: p.Status.GatewayURL,
+		Message: guideagent.Message(question), ConversationID: c.Name, ToolResults: tools,
+	}
+	timeout := time.Duration(g.Spec.Rope.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	out, err := w.execute(ctx, c, run, timeout)
+	switch {
+	case ctx.Err() != nil:
+		return ending{}
+	case err != nil:
+		logger.Error(err, "the run failed")
+		return failed(rope.PhraseFailed)
+	case out.TimedOut:
+		return failed(rope.PhraseTimedOut)
+	case out.Reason == engine.ReasonQuestionAsked:
+		return failed(rope.PhraseAsked)
+	case out.Outcome != engine.OutcomeCompleted:
+		return failed(rope.PhraseFailed)
+	}
+	a := guideagent.Parse(out.Text)
+	masking, err := rope.Masking(ctx, w.Client)
+	if err != nil {
+		logger.Error(err, "read the Ranger's masking")
+		return failed(rope.PhraseFailed)
+	}
+	answer, err := masking.Mask(a.Text)
+	if err != nil {
+		return failed(rope.PhraseFailed) // no text is kept that could not be masked
+	}
+	sources, dropped := guideagent.Check(a.Sources, out.Calls, out.CallsUnread)
+	outcome := v1alpha1.TurnAnswered
+	if a.Refused {
+		outcome = v1alpha1.TurnRefused // the Guide's own refusal: a completed turn
+	}
+	return ending{outcome: outcome, answer: guideagent.Cut(answer), sources: sources, runbook: a.Runbook, edge: a.Edge, dropped: dropped}
+}
+
+// execute starts the turn's task, or follows the one a stopped leader
+// recorded.
+func (w *Runner) execute(ctx context.Context, c *v1alpha1.TakeCareConversation, run engine.Run, timeout time.Duration) (runs.Outcome, error) {
+	ex := &runs.Executor{Engine: w.Runs, Role: guideagent.Kind, Metrics: w.RunMetrics, Interval: w.Interval, Clock: w.Clock}
+	deadline := runs.EngineDeadline(c.Status.StartedAt.Time, timeout)
+	record := func(ctx context.Context, taskID string) error {
+		_, err := patchConversation(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
+			st.Engine = &v1alpha1.EngineRun{Kind: w.EngineKind, Agent: run.Agent, TaskID: taskID}
+			return true
+		})
+		return err
+	}
+	var out runs.Outcome
+	var err error
+	if e := c.Status.Engine; e != nil && e.TaskID != "" && e.Agent == run.Agent {
+		out, err = ex.Follow(ctx, run, e.TaskID, deadline)
+	} else {
+		out, err = ex.Execute(ctx, run, deadline, record)
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, out.TaskID), attribute.String(semconv.RunOutcome, out.Label()))
+	return out, err
+}
+
+// readTools names the read tools the Guide's agent is given, whose calls
+// the run returns for the source check: the allow-lists G3a renders.
+func (w *Runner) readTools(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]string, error) {
+	var tools []string
+	for _, ref := range g.Spec.Connectors {
+		var c v1alpha1.TakeCareConnector
+		switch err := w.Client.Get(ctx, client.ObjectKey{Namespace: g.Namespace, Name: ref.Name}, &c); {
+		case apierrors.IsNotFound(err):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("get connector %s: %w", ref.Name, err)
+		}
+		read, _ := roleagent.Tools(&c, g.Spec.ContentTools)
+		tools = append(tools, read...)
+	}
+	return tools, nil
+}
+
+// end writes the turn's end: its outcome, its masked answer and its
+// sources, never a tool's result, the instructions or the token (spec 16
+// §9); the record's reason is a fixed phrase.
+func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e ending) {
+	key := client.ObjectKeyFromObject(c)
+	done := metav1.NewTime(w.now())
+	ended, err := patchConversation(ctx, w.Client, w.Reader, key, func(st *v1alpha1.TakeCareConversationStatus) bool {
+		if st.Phase != v1alpha1.RunRunning && st.Phase != v1alpha1.RunQueued {
+			return false
+		}
+		st.Phase = v1alpha1.RunCompleted
+		if e.outcome == v1alpha1.TurnFailed {
+			st.Phase = v1alpha1.RunFailed
+		}
+		st.Reason, st.CompletedAt, st.LastTurnTime, st.Outcome = e.phrase, &done, &done, e.outcome
+		if e.edge {
+			st.Degraded = &v1alpha1.Degradation{Reason: rope.EdgeReason}
+		}
+		if n := len(st.Turns); n > 0 {
+			t := &st.Turns[n-1]
+			t.Answer, t.Sources, t.Runbook, t.Outcome = e.answer, e.sources, e.runbook, e.outcome
+		}
+		return true
+	})
+	if err != nil {
+		log.FromContext(ctx).Error(err, "record the turn's end", "conversation", c.Name)
+		return
+	}
+	if ended {
+		w.Metrics.Turn(c.Spec.Guide, rope.ModeLabel(c), rope.ChannelLabel(c), string(e.outcome))
+		w.Metrics.Drop(c.Spec.Guide, e.dropped)
+	}
+}
+
+// fail ends a turn that will not run, with the record's reason and the
+// caller's phrase.
+func fail(reason string, now metav1.Time, phrase string) func(*v1alpha1.TakeCareConversationStatus) bool {
+	return func(st *v1alpha1.TakeCareConversationStatus) bool {
+		if st.Phase == v1alpha1.RunCompleted || st.Phase == v1alpha1.RunFailed {
+			return false
+		}
+		st.Phase, st.CompletedAt, st.LastTurnTime, st.Outcome = v1alpha1.RunFailed, &now, &now, v1alpha1.TurnFailed
+		st.Reason = reason
+		if phrase != "" {
+			st.Reason = phrase
+		}
+		if n := len(st.Turns); n > 0 {
+			st.Turns[n-1].Outcome = v1alpha1.TurnFailed
+		}
+		return true
+	}
+}
+
+// patchConversation changes a conversation's status, read fresh and
+// written under an optimistic lock; it says whether the change applied.
+func patchConversation(ctx context.Context, c client.Client, r client.Reader, key types.NamespacedName, change func(*v1alpha1.TakeCareConversationStatus) bool) (bool, error) {
+	applied := false
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var cur v1alpha1.TakeCareConversation
+		if err := r.Get(ctx, key, &cur); err != nil {
+			return err
+		}
+		before := cur.DeepCopy()
+		if applied = change(&cur.Status); !applied {
+			return nil
+		}
+		cur.Status.ObservedGeneration = cur.Generation
+		return c.Status().Patch(ctx, &cur, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+	})
+	if err != nil {
+		return false, fmt.Errorf("update conversation %s: %w", key.Name, err)
+	}
+	return applied, nil
+}
