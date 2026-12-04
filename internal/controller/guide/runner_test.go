@@ -136,7 +136,7 @@ func TestRunnerAnswers(t *testing.T) {
 	answer := "Restart it, then tell oncall.corpus@example.com.\n\n```json\n" +
 		`{"sources":[{"kind":"Runbook","ref":"rb-restart"},{"kind":"Runbook","ref":"rb-made-up"}],"edge":true}` + "\n```"
 	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: answer, Calls: []engine.ToolCall{
-		{Name: "runbooks_get", Arguments: map[string]string{"id": "rb-restart"}, Text: "secret tool result"},
+		{Name: "runbooks_get", Arguments: map[string]string{"id": rbRestart}, Text: "secret tool result"},
 	}}, readyGuide(), queuedTurn("guide-platform-00000001", "how do I restart cart?"))
 	c := f.run(t, "guide-platform-00000001")
 	if len(f.engine.asked) != 1 {
@@ -172,7 +172,7 @@ func TestRunnerAnswers(t *testing.T) {
 			t.Errorf("a log line carries %q", v)
 		}
 	}
-	if len(turn.Sources) != 1 || turn.Sources[0].Ref != "rb-restart" {
+	if len(turn.Sources) != 1 || turn.Sources[0].Ref != rbRestart {
 		t.Errorf("sources = %v", turn.Sources)
 	}
 	if turn.TraceID == "" && c.Status.TraceID == "" {
@@ -236,19 +236,19 @@ func TestRunnerRangerMasking(t *testing.T) {
 func TestRunnerMasksCitedSources(t *testing.T) {
 	email, phone := "alice.martin@example.com", "+33 6 12 34 56 78"
 	block, err := json.Marshal(map[string]any{
-		"sources": []map[string]string{{"kind": "MapEntity", "ref": "oncall " + email}, {"kind": "MapEntity", "ref": "desk " + phone}, {"kind": "Runbook", "ref": "rb-restart"}},
-		"runbook": map[string]any{"name": "call " + email, "step": 1, "of": 2},
+		"sources": []map[string]string{{fieldKind: "MapEntity", "ref": "oncall " + email}, {fieldKind: "MapEntity", "ref": "desk " + phone}, {fieldKind: "Runbook", "ref": rbRestart}},
+		"runbook": map[string]any{fieldName: "call " + email, "step": 1, "of": 2},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	result := "map entries: oncall " + email + ", desk " + phone + ", runbook rb-restart"
 	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "Ask the on-call.\n\n```json\n" + string(block) + "\n```", Calls: []engine.ToolCall{
-		{Name: "runbooks_get", Arguments: map[string]string{"id": "rb-restart"}, Text: result},
+		{Name: "runbooks_get", Arguments: map[string]string{"id": rbRestart}, Text: result},
 	}}, readyGuide(), queuedTurn("guide-platform-00000006", "who is on call?"))
 	c := f.run(t, "guide-platform-00000006")
 	turn := c.Status.Turns[0]
-	if turn.Outcome != v1alpha1.TurnAnswered || len(turn.Sources) != 1 || turn.Sources[0].Ref != "rb-restart" || turn.Runbook != nil {
+	if turn.Outcome != v1alpha1.TurnAnswered || len(turn.Sources) != 1 || turn.Sources[0].Ref != rbRestart || turn.Runbook != nil {
 		t.Fatalf("turn = %+v, want only rb-restart cited and no runbook step", turn)
 	}
 	whole, err := json.Marshal(rope.Task(&c, readyGuide()))
@@ -332,7 +332,7 @@ func TestRunnerConcurrency(t *testing.T) {
 	turn := queuedTurn("guide-platform-00000003", "q")
 	turn.CreationTimestamp = metav1.NewTime(time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC))
 	f := newRunner(t, engine.Result{}, readyGuide(), turn)
-	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: "guide-platform-running"}] = guideName
+	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: runningTurn}] = guideName
 	var stored v1alpha1.TakeCareConversation
 	if err := f.c.Get(context.Background(), client.ObjectKeyFromObject(turn), &stored); err != nil {
 		t.Fatal(err)
@@ -346,8 +346,8 @@ func TestRunnerConcurrency(t *testing.T) {
 	if created.IsZero() || !created.Equal(stored.CreationTimestamp.Time) {
 		t.Errorf("held back with %v, want its creation %v", created, stored.CreationTimestamp.Time)
 	}
-	delete(f.runner.Turns.held, types.NamespacedName{Namespace: ns, Name: "guide-platform-running"})
-	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: "guide-other-running"}] = "other"
+	delete(f.runner.Turns.held, types.NamespacedName{Namespace: ns, Name: runningTurn})
+	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: "guide-other-running"}] = otherGuide
 	if _, _, wait := f.runner.admit(context.Background(), types.NamespacedName{Namespace: ns, Name: "guide-platform-00000003"}); wait {
 		t.Error("held back by another Guide's turn")
 	}
@@ -384,7 +384,7 @@ func TestRunnerWaitsQuietlyWhileAGuideIsSaturated(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	f.runner.Turns.mu.Lock()
-	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: "guide-platform-running"}] = guideName
+	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: runningTurn}] = guideName
 	f.runner.Turns.mu.Unlock()
 	f.runner.Turns.Queue.Add(client.ObjectKeyFromObject(turn), time.Now())
 	time.Sleep(200 * time.Millisecond)

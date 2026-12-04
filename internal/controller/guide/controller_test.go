@@ -39,7 +39,12 @@ const (
 	shopBot     = "team-shop-assistant"
 	alice       = "alice"
 	ropeRoute   = "rope-guide-platform"
-	ropePolicy  = ropeRoute + bib.PolicySuffix
+	otherGuide  = "other"
+	rbRestart   = "rb-restart"
+	runningTurn = "guide-platform-running"
+	// Keys of the unstructured objects and maps the tests read.
+	fieldName, fieldKind, fieldStatus, fieldObserved = "name", "kind", "status", "observedGeneration"
+	ropePolicy                                       = ropeRoute + bib.PolicySuffix
 )
 
 // fakeEngine records what the controller asks of the engine.
@@ -54,6 +59,7 @@ func (f *fakeEngine) EnsureAgent(_ context.Context, a engine.Agent) error {
 	f.agents[a.Name] = a
 	return nil
 }
+
 // RenderedHash is the hash of the agent the engine holds, empty for none.
 func (f *fakeEngine) RenderedHash(_ context.Context, _, name string) (string, error) {
 	a, ok := f.agents[name]
@@ -233,9 +239,9 @@ func (f *fixture) acceptAt(t *testing.T, status metav1.ConditionStatus, lag int6
 			observedGen -= lag
 		}
 		_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{
-			o.parent:     map[string]any{"name": o.gate},
-			"conditions": []any{map[string]any{"type": "Accepted", "status": string(status), "reason": "Test", "message": "refused for the test", "observedGeneration": observedGen}},
-		}}, "status", o.list)
+			o.parent:     map[string]any{fieldName: o.gate},
+			"conditions": []any{map[string]any{"type": "Accepted", fieldStatus: string(status), "reason": "Test", "message": "refused for the test", fieldObserved: observedGen}},
+		}}, fieldStatus, o.list)
 		if err := f.c.Update(context.Background(), u); err != nil {
 			t.Fatal(err)
 		}
@@ -274,12 +280,12 @@ func TestReconcileRendersTheGuide(t *testing.T) {
 	route := f.get(t, routes.HTTPRouteGVK, ropeRoute)
 	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
 	rules, _, _ := unstructured.NestedSlice(route.Object, "spec", "rules")
-	if len(parents) != 1 || parents[0].(map[string]any)["name"] != ropeGW || parents[0].(map[string]any)["sectionName"] != RopeListener {
+	if len(parents) != 1 || parents[0].(map[string]any)[fieldName] != ropeGW || parents[0].(map[string]any)["sectionName"] != RopeListener {
 		t.Errorf("the Rope's route attaches to %v", parents)
 	}
 	rule, _ := rules[0].(map[string]any)
 	backend := rule["backendRefs"].([]any)[0].(map[string]any)
-	if backend["name"] != "takecare-operator-rope" || backend["port"] != int64(8444) || len(rule["backendRefs"].([]any)) != 1 {
+	if backend[fieldName] != "takecare-operator-rope" || backend["port"] != int64(8444) || len(rule["backendRefs"].([]any)) != 1 {
 		t.Errorf("the Rope's backend is %v", rule["backendRefs"])
 	}
 	if p, _, _ := unstructured.NestedString(rule["matches"].([]any)[0].(map[string]any), "path", "value"); p != "/rope/platform/" {
@@ -322,9 +328,9 @@ func TestRopeIgnoresAStaleAcceptance(t *testing.T) {
 	f.reconcile(t)
 	f.acceptAt(t, metav1.ConditionTrue, 1)
 	route := f.get(t, routes.HTTPRouteGVK, ropeRoute)
-	parents, _, _ := unstructured.NestedSlice(route.Object, "status", "parents")
+	parents, _, _ := unstructured.NestedSlice(route.Object, fieldStatus, "parents")
 	conds, _, _ := unstructured.NestedSlice(parents[0].(map[string]any), "conditions")
-	if seen, _, _ := unstructured.NestedInt64(conds[0].(map[string]any), "observedGeneration"); seen >= route.GetGeneration() {
+	if seen, _, _ := unstructured.NestedInt64(conds[0].(map[string]any), fieldObserved); seen >= route.GetGeneration() {
 		t.Fatalf("the test's Accepted is observed at %d, not behind the route's generation %d", seen, route.GetGeneration())
 	}
 	g := f.reconcile(t)
@@ -438,7 +444,7 @@ func TestRopeForeignRoute(t *testing.T) {
 	foreign.SetGroupVersionKind(routes.HTTPRouteGVK)
 	foreign.SetNamespace(ns)
 	foreign.SetName("sneaky")
-	foreign.Object["spec"] = map[string]any{"parentRefs": []any{map[string]any{"name": ropeGW}}}
+	foreign.Object["spec"] = map[string]any{"parentRefs": []any{map[string]any{fieldName: ropeGW}}}
 	f := start(t, guideFixture(), foreign)
 	f.reconcile(t)
 	f.accept(t, metav1.ConditionTrue)

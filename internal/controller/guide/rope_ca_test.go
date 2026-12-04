@@ -103,12 +103,12 @@ func TestRopePrivateCAIssuer(t *testing.T) {
 		t.Errorf("the backend's labels %v", b.GetLabels())
 	}
 	refs, _, _ := unstructured.NestedSlice(b.Object, "spec", "policies", "tls", "caCertificateRefs")
-	if len(refs) != 1 || refs[0].(map[string]any)["name"] != issuerCA {
+	if len(refs) != 1 || refs[0].(map[string]any)[fieldName] != issuerCA {
 		t.Errorf("the backend's CA %v", refs)
 	}
 	providers, _, _ := unstructured.NestedSlice(f.get(t, bib.PolicyGVK, ropePolicy).Object, "spec", "traffic", "jwtAuthentication", "providers")
 	remote, _, _ := unstructured.NestedMap(providers[0].(map[string]any), "jwks", "remote")
-	if ref, _ := remote["backendRef"].(map[string]any); ref["name"] != ropeBackend || remote["url"] != nil {
+	if ref, _ := remote["backendRef"].(map[string]any); ref[fieldName] != ropeBackend || remote["url"] != nil {
 		t.Errorf("the provider's jwks.remote %v", remote)
 	}
 	f.accept(t, metav1.ConditionTrue)
@@ -198,10 +198,10 @@ func (f *fixture) partial(t *testing.T, message string) {
 	t.Helper()
 	f.accept(t, metav1.ConditionTrue)
 	u := f.get(t, bib.PolicyGVK, ropePolicy)
-	ancestors, _, _ := unstructured.NestedSlice(u.Object, "status", "ancestors")
+	ancestors, _, _ := unstructured.NestedSlice(u.Object, fieldStatus, "ancestors")
 	accepted := ancestors[0].(map[string]any)["conditions"].([]any)[0].(map[string]any)
 	accepted["reason"], accepted["message"] = "PartiallyValid", message
-	_ = unstructured.SetNestedSlice(u.Object, ancestors, "status", "ancestors")
+	_ = unstructured.SetNestedSlice(u.Object, ancestors, fieldStatus, "ancestors")
 	if err := f.c.Update(context.Background(), u); err != nil {
 		t.Fatal(err)
 	}
@@ -249,11 +249,11 @@ func TestRopePartiallyValidIsNotReady(t *testing.T) {
 func (f *fixture) resolve(t *testing.T, status metav1.ConditionStatus, message string) {
 	t.Helper()
 	u := f.get(t, routes.HTTPRouteGVK, ropeRoute)
-	parents, _, _ := unstructured.NestedSlice(u.Object, "status", "parents")
+	parents, _, _ := unstructured.NestedSlice(u.Object, fieldStatus, "parents")
 	p := parents[0].(map[string]any)
-	p["conditions"] = append(p["conditions"].([]any), map[string]any{"type": "ResolvedRefs", "status": string(status),
-		"reason": "BackendNotFound", "message": message, "observedGeneration": u.GetGeneration()})
-	_ = unstructured.SetNestedSlice(u.Object, parents, "status", "parents")
+	p["conditions"] = append(p["conditions"].([]any), map[string]any{"type": "ResolvedRefs", fieldStatus: string(status),
+		"reason": "BackendNotFound", "message": message, fieldObserved: u.GetGeneration()})
+	_ = unstructured.SetNestedSlice(u.Object, parents, fieldStatus, "parents")
 	if err := f.c.Update(context.Background(), u); err != nil {
 		t.Fatal(err)
 	}

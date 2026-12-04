@@ -288,7 +288,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		if !ok || c.Spec.Guide == "" {
 			return nil
 		}
-		return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: c.Namespace, Name: c.Spec.Guide}}}
+		return []reconcile.Request{{Namespace: c.Namespace, Name: c.Spec.Guide}}
 	}), builder.WithPredicates(turnEnded{}))
 	for _, gvk := range routes.Kinds() {
 		u := &unstructured.Unstructured{}

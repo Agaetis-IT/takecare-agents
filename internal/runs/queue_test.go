@@ -103,8 +103,11 @@ func TestPutBackIsQuiet(t *testing.T) {
 	default:
 		t.Fatal("Add did not signal Added")
 	}
-	if !q.PutBack(key("held"), t0) || !q.PutBack(key("held"), t0) {
-		t.Fatal("PutBack refused a run that fits, or one already queued")
+	if !q.PutBack(key("held"), t0) {
+		t.Fatal("PutBack refused a run that fits")
+	}
+	if !q.PutBack(key("held"), t0) {
+		t.Fatal("PutBack refused a run already queued")
 	}
 	select {
 	case <-q.Added():

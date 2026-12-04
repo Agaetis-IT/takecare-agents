@@ -107,13 +107,13 @@ func TestAcceptedReadsWithoutGet(t *testing.T) {
 	policy.SetName(RouteName(g) + bib.PolicySuffix)
 	policy.SetGeneration(1)
 	verdict := func(ref, name string) []any {
-		accepted := map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(1)}
+		accepted := map[string]any{"type": "Accepted", fieldStatus: "True", fieldObserved: int64(1)}
 		target := map[string]any{}
-		_ = unstructured.SetNestedField(target, name, "name")
+		_ = unstructured.SetNestedField(target, name, fieldName)
 		return []any{map[string]any{ref: target, "conditions": []any{accepted}}}
 	}
-	_ = unstructured.SetNestedSlice(route.Object, verdict("parentRef", ropeGW), "status", "parents")
-	_ = unstructured.SetNestedSlice(policy.Object, verdict("ancestorRef", RouteName(g)), "status", "ancestors")
+	_ = unstructured.SetNestedSlice(route.Object, verdict("parentRef", ropeGW), fieldStatus, "parents")
+	_ = unstructured.SetNestedSlice(policy.Object, verdict("ancestorRef", RouteName(g)), fieldStatus, "ancestors")
 	c := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(route, policy).
 		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if obj.GetObjectKind().GroupVersionKind().Kind == routes.HTTPRouteGVK.Kind {

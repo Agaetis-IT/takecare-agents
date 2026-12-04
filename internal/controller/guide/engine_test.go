@@ -50,7 +50,7 @@ func TestRenderWaitsForTheTurnsInFlight(t *testing.T) {
 			}
 			// Another Guide's turn in flight holds nothing back.
 			other := turn.DeepCopy()
-			other.ResourceVersion, other.Name, other.Spec.Guide, other.Labels = "", "guide-other-0000000b", "other", map[string]string{rope.GuideLabel: "other"}
+			other.ResourceVersion, other.Name, other.Spec.Guide, other.Labels = "", "guide-other-0000000b", otherGuide, map[string]string{rope.GuideLabel: otherGuide}
 			if err := f.c.Create(context.Background(), other); err != nil {
 				t.Fatal(err)
 			}
