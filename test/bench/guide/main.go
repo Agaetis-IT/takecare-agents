@@ -7,6 +7,10 @@
 //   - guide issuer -dir DIR: makes the test issuer's key (DIR/issuer.key,
 //     0600) and its JWKS (DIR/jwks.json). DIR is the bench's temporary
 //     directory: the key is made at each run and never committed;
+//   - guide token -key FILE -issuer ISS -subject SUB [-audience AUD]
+//     [-expired]: prints one token of the test issuer, valid for five
+//     minutes from now, or expired ten minutes ago with -expired. The
+//     chart smoke and the e2e call the Rope with it (spec 16 §14);
 //   - guide list -file FILE: checks the scenarios file, prints its
 //     reference (<id>@<version>), then one scenario id per line;
 //   - guide play -file FILE -scenario ID ...: asks the scenario's question
@@ -43,7 +47,7 @@ func main() {
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: guide issuer|list|play [flags]")
+		return errors.New("usage: guide issuer|token|list|play [flags]")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -56,6 +60,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return errors.New("-dir is required")
 		}
 		return newIssuer(*dir)
+	case "token":
+		return printToken(fs, args[1:], out)
 	case "list":
 		file := fs.String("file", "test/bench/guide/scenarios.yaml", "The scenarios file.")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -74,6 +80,40 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return play(ctx, fs, args[1:], out)
 	}
 	return fmt.Errorf("unknown command %q", args[0])
+}
+
+// printToken prints one token of the test issuer: valid from now for
+// tokenLifetime, or, with -expired, one that lived ten minutes and
+// expired ten minutes ago, within the issuer's 15 minutes, so that its
+// expiry is its only fault.
+func printToken(fs *flag.FlagSet, args []string, out io.Writer) error {
+	key := fs.String("key", "", "The test issuer's key (guide issuer).")
+	iss := fs.String("issuer", "", "The token's iss.")
+	sub := fs.String("subject", "", "The token's sub.")
+	aud := fs.String("audience", "takecare-rope", "The token's aud.")
+	expired := fs.Bool("expired", false, "Make a token that has expired.")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *key == "" || *iss == "" || *sub == "" {
+		return errors.New("-key, -issuer and -subject are required")
+	}
+	k, err := readKey(*key)
+	if err != nil {
+		return fmt.Errorf("the issuer's key: %w", err)
+	}
+	now := time.Now()
+	var tok string
+	if *expired {
+		tok, err = sign(k, claims{Iss: *iss, Sub: *sub, Aud: *aud, Iat: now.Add(-20 * time.Minute), Exp: now.Add(-10 * time.Minute)})
+	} else {
+		tok, err = token(k, *iss, *sub, *aud, now)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, tok)
+	return err
 }
 
 func play(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) error {
