@@ -6,7 +6,7 @@ _takecare() {
   local key flags='' valued='' words=''
   COMPREPLY=()
   if [[ $COMP_CWORD -eq 1 ]]; then
-    COMPREPLY=($(compgen -W 'init status discover review validate verdict pause resume training config completion version' -- "$cur"))
+    COMPREPLY=($(compgen -W 'init status discover review validate verdict pause resume training guide config completion version' -- "$cur"))
     return 0
   fi
   key=${COMP_WORDS[1]}
@@ -29,6 +29,7 @@ _takecare() {
     'training verdict') flags='--accessible --env-file --name --no-color --note --output --value'; valued='--env-file --name --note --output --value'; ;;
     'training reset') flags='--accessible --env-file --name --no-color --output'; valued='--env-file --name --output'; ;;
     'training down') flags='--accessible --env-file --name --no-color --output --yes'; valued='--env-file --name --output'; ;;
+    'guide') flags='--accessible --ask --ca-file --context --continue --kubeconfig --namespace --no-color --output --url'; valued='--ask --ca-file --context --continue --kubeconfig --namespace --output --url'; ;;
     'config') words='view'; ;;
     'config view') flags='--accessible --env-file --no-color --output'; valued='--env-file --output'; ;;
     'completion') words='zsh bash fish'; ;;

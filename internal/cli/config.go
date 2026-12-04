@@ -77,6 +77,9 @@ narrower. The command reads these files and never writes them.
 A value is shown only for a setting known to hold no secret (` + accessibleEnvKey + `,
 the Slack channels); a setting whose name ends in _KEY, _TOKEN, _SECRET or
 _PASSWORD, and any setting the command does not know, is masked.
+
+` + guideTokenEnv + ` is read from the environment only: a settings file
+line holding it is ignored, with a warning naming the file and the line.
 `
 
 // ConfigView is what config view prints: the files looked for and the

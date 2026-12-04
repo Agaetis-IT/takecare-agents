@@ -36,6 +36,7 @@ complete -c takecare -n __takecare_needs_command -a verdict -d 'record your verd
 complete -c takecare -n __takecare_needs_command -a pause -d 'pause a role for at most 24h'
 complete -c takecare -n __takecare_needs_command -a resume -d 'end a role\'s pause now'
 complete -c takecare -n __takecare_needs_command -a training -d 'the demo on a k3d cluster of your own'
+complete -c takecare -n __takecare_needs_command -a guide -d 'talk with a Guide through its Rope, with your own token'
 complete -c takecare -n __takecare_needs_command -a config -d 'show the TAKECARE_ settings, values masked'
 complete -c takecare -n __takecare_needs_command -a completion -d 'print a shell completion script'
 complete -c takecare -n __takecare_needs_command -a version -d 'print the version, the commit and the Go version'
@@ -166,6 +167,17 @@ complete -c takecare -n '__takecare_is training down' -l name -x -d 'the trainin
 complete -c takecare -n '__takecare_is training down' -l no-color -d 'print no color'
 complete -c takecare -n '__takecare_is training down' -l output -x -a 'text json' -d 'output format: text or json'
 complete -c takecare -n '__takecare_is training down' -l yes -d 'delete without asking (required without a terminal)'
+
+complete -c takecare -n '__takecare_is guide' -l accessible -d 'line prompts instead of full screens'
+complete -c takecare -n '__takecare_is guide' -l ask -x -d 'ask one question and print its answer; never prompts'
+complete -c takecare -n '__takecare_is guide' -l ca-file -x -d 'a PEM bundle trusted besides the system\'s roots'
+complete -c takecare -n '__takecare_is guide' -l context -x -d 'the kubeconfig context, for this run only'
+complete -c takecare -n '__takecare_is guide' -l continue -x -d 'with --ask: the conversation to continue'
+complete -c takecare -n '__takecare_is guide' -l kubeconfig -r -F -d 'the kubeconfig file, to read the Guide\'s address (default: KUBECONFIG, then ~/.kube/config)'
+complete -c takecare -n '__takecare_is guide' -l namespace -x -d 'the Guide\'s namespace, to read its address'
+complete -c takecare -n '__takecare_is guide' -l no-color -d 'print no color'
+complete -c takecare -n '__takecare_is guide' -l output -x -a 'text json' -d 'output format: text or json'
+complete -c takecare -n '__takecare_is guide' -l url -x -d 'the Rope\'s address (default: the Guide\'s status.rope.url)'
 
 complete -c takecare -n '__takecare_first config' -a 'view'
 

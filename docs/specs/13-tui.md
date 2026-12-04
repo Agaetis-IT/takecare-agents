@@ -25,15 +25,16 @@ It does:
 - create a local branch and a commit for the files it wrote, with the user's own Git identity and signing (§7);
 - record a person's verdict on a run, and pause or resume a role, as ADR 0023 defines them (§14);
 - create, play on and remove a training ground: a k3d cluster of its own with the demo installed (§13);
-- print a completion script for zsh, bash or fish (`completion`, §3.8): it reads nothing, no settings, file or cluster, and writes only the script, to standard output.
+- print a completion script for zsh, bash or fish (`completion`, §3.8): it reads nothing, no settings, file or cluster, and writes only the script, to standard output;
+- hold a conversation with a Guide through its Rope (`guide`, spec 16 §6): it calls the Rope's public address only, over HTTPS, with the person's own token, which it holds in memory only.
 
 It does not:
 
 - create, update, patch or delete any object in a cluster, other than the human actions of §14 and, in its own training cluster only, what §13 installs; change the user's kubeconfig or its current context;
 - run Helm, `kubectl apply` or a GitOps sync against any cluster but its own training cluster (§13): for an install, it writes files, and the user's Helm or GitOps applies them;
-- call a model, an agent, the gateway or an MCP server (the training ground's roles call their model through their own gateway, in the training cluster, never the command);
+- call a model, an agent, the gateway or an MCP server (the training ground's roles call their model through their own gateway, in the training cluster, never the command). One exception: `takecare guide` calls a Guide's Rope, at its public address and no other, as a caller with the person's own token (spec 16 §6.1): no model, no MCP server, no other gateway route, no agent's A2A endpoint;
 - push to a remote, open a pull request, or hold a forge credential;
-- ask for, print or store a secret value: a question asks where a Secret lives, by name and key, never its value;
+- ask for, print or store a secret value: a question asks where a Secret lives, by name and key, never its value. One exception, for one credential: `takecare guide` holds the person's token for the Rope, read from the standard output of their own token command (§3.7), in memory only, for its calls to the Rope; it is never written to disk, a log, a process argument, an environment variable or the screen, and never asked for at the prompt;
 - send telemetry anywhere.
 
 ## 3. Commands
@@ -111,7 +112,7 @@ Run again, it loads `.takecare/answers.yaml`, asks only the questions without an
 
 ### 3.7 Settings and `takecare config view`
 
-The command's settings are the environment variables named `TAKECARE_*`: the model key of the training ground (`TAKECARE_MODEL_API_KEY`, §13.2) and `TAKECARE_ACCESSIBLE` (§3). It finds them the way `kubectl` finds its kubeconfig. Sources, highest precedence first:
+The command's settings are the environment variables named `TAKECARE_*`: the model key of the training ground (`TAKECARE_MODEL_API_KEY`, §13.2), `TAKECARE_ACCESSIBLE` (§3) and the Guide's token command (`TAKECARE_GUIDE_TOKEN_COMMAND`, below), which is read from the process environment only. It finds the others the way `kubectl` finds its kubeconfig. Sources, highest precedence first:
 
 1. the process environment, which always wins;
 2. the file named by `--env-file <path>`, else by `TAKECARE_ENV_FILE`, as `--kubeconfig` and `KUBECONFIG` name a kubeconfig; a named file that does not exist, cannot be read or is not a regular file stops the command with exit 2;
@@ -122,6 +123,7 @@ A `.env` in the current directory is not read. An empty value counts as unset, i
 - **Format**: plain `KEY=value` lines; blank lines and `#` comments are skipped; an `export` prefix is allowed; a value may be quoted with `"` or `'` and is then taken as written, with no escape; an unquoted value ends at a `#` that follows a space. Only keys that start with `TAKECARE_` are read: every other line is ignored. Nothing is expanded (`$HOME` stays `$HOME`) and nothing is run. A malformed `TAKECARE_` line stops the command with exit 2, naming the file and the line, never its content.
 - **Modes**: a file that holds `TAKECARE_MODEL_API_KEY` must not be open beyond its owner (a mode wider than `0600`): the command refuses it with exit 2, naming the file and the fix (`chmod 600 <file>`), never the value. A file without the key that is too open is read, with a warning on stderr. Windows has no such modes and is not checked.
 - **Values are never shown, written or exported**: the command never prints, logs or writes a value, never writes these files, and never puts a value from a file into its own environment or into the environment of a binary it runs (§13.1).
+- **`TAKECARE_GUIDE_TOKEN_COMMAND`**, the command that prints the person's token for `takecare guide` (spec 16 §6.1), is read from the process environment only, never from a settings file: a settings file never makes the command run a program. `takecare guide` reads no settings file; a settings file line holding the key is ignored by the commands that read one, with a warning on stderr naming the file and the line, never the value, before its value is read, and `takecare config view` shows the key from the environment only. Its value is split on spaces into a program and its arguments, with no quoting, no escape and no expansion (`$HOME` stays `$HOME`); empty fields from repeated spaces are dropped. The program is run directly, found on `PATH` when it has no `/`. An empty value is unset, and `takecare guide` stops with exit 2 naming the setting. Its environment is the process environment, unchanged: no setting value, from a file or otherwise, is added to it. Its standard error is passed to the person's terminal; its standard output is read as the token and nothing else.
 - **`takecare config view`** lists the files it looked for, whether each was found, and each setting set, with the source it comes from and the sources it overrides; every value is masked. `--output json` gives the same, versioned by `schemaVersion`.
 
 ### 3.8 `takecare completion`
@@ -240,6 +242,7 @@ Rights the user needs, documented here and in the command's how-to; the charts s
 | `status` | `get`, `list` on `takecareplatforms`, `takecaredocs`, `takecareintendants`, `takecarerangers`, `takecareconnectors`, `takecaresurveys`, `takecareinvestigations` (`takecare.agaetis.fr`) |
 | `discover` | `get`, `list` on `takecareintendants`, `takecaresurveys`, `takecareconnectors` |
 | `review` | `get`, `list` on `takecareintendants`, `takecaresurveys`; `get` on `configmaps` in the operator's namespace, for the full set |
+| `guide` | without `--url`: `get` on `takecareguides`, for the Guide's `status.rope.url` (spec 16 §6.1); `list` on `takecareplatforms` for the version skew warning only, which is skipped without it |
 | `init`, `validate`, `version` | none |
 
 Kubernetes' built-in `view` ClusterRole covers the ConfigMap read but not these kinds: the chart does not aggregate them into it. A team gives the rights with a Role or ClusterRole of its own, for example:

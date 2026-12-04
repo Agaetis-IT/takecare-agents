@@ -62,6 +62,7 @@ Commands:
   training  the demo on a k3d cluster of your own:
             training up|incident|follow|verdict|reset|down
   config    config view: the TAKECARE_ settings and the files they come from, values masked
+  guide     guide <guide>: talk with a Guide through its Rope, with your own token
   completion
             completion zsh|bash|fish: print a shell completion script
   version   print the version, the commit and the Go version
@@ -71,6 +72,8 @@ then the file --env-file or TAKECARE_ENV_FILE names, then the user's file,
 $XDG_CONFIG_HOME/takecare/env (on macOS ~/Library/Application Support/takecare/env);
 a .env in the current directory is not read. A file holding the model key
 must have mode 0600. "takecare config view" shows where each one comes from.
+TAKECARE_GUIDE_TOKEN_COMMAND, for takecare guide, is read from the
+environment only, never from a settings file.
 
 Run "takecare <command> -h" for a command's flags.
 `
@@ -96,6 +99,14 @@ type app struct {
 	// describe, when set, receives each command's flag set instead of
 	// parsing it: the command stops there, before any I/O (completion.go).
 	describe func(*flag.FlagSet)
+	// newGuideReader, when set, replaces guide's read-only client (tests).
+	newGuideReader func(kubeconfig, kubectx string) (getLister, error)
+	// guidePoll, when set, replaces the pause between two reads of a
+	// Guide's turn (tests).
+	guidePoll time.Duration
+	// signals, when set, replaces the interrupts a guide conversation
+	// follows (tests).
+	signals <-chan os.Signal
 }
 
 // Run runs the command line args (without the program name) and returns
@@ -173,6 +184,7 @@ func commandTable() []cmd {
 		{name: "pause", summary: "pause a role for at most 24h", run: (*app).pause, words: roles},
 		{name: "resume", summary: "end a role's pause now", run: (*app).resume, words: roles},
 		{name: "training", summary: "the demo on a k3d cluster of your own", run: (*app).training, subs: trainCommands},
+		{name: "guide", summary: "talk with a Guide through its Rope, with your own token", run: (*app).guide},
 		{name: "config", summary: "show the TAKECARE_ settings, values masked",
 			run: func(a *app, _ context.Context, args []string) int { return a.config(args) }, subs: []string{"view"}},
 		{name: "completion", summary: "print a shell completion script",
