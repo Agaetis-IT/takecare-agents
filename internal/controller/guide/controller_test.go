@@ -194,6 +194,13 @@ func (f *fixture) get(t *testing.T, gvk schema.GroupVersionKind, name string) *u
 // accept writes the gateway's Accepted on the Rope's route and policy.
 func (f *fixture) accept(t *testing.T, status metav1.ConditionStatus) {
 	t.Helper()
+	f.acceptAt(t, status, 0)
+}
+
+// acceptAt writes the gateway's Accepted on the Rope's route and policy;
+// the route's condition is observed lag generations behind its object.
+func (f *fixture) acceptAt(t *testing.T, status metav1.ConditionStatus, lag int64) {
+	t.Helper()
 	for _, o := range []struct {
 		gvk          schema.GroupVersionKind
 		name, list   string
@@ -203,9 +210,13 @@ func (f *fixture) accept(t *testing.T, status metav1.ConditionStatus) {
 		{bib.PolicyGVK, ropePolicy, "ancestors", "ancestorRef", ropeGW},
 	} {
 		u := f.get(t, o.gvk, o.name)
+		observedGen := u.GetGeneration()
+		if o.gvk == routes.HTTPRouteGVK {
+			observedGen -= lag
+		}
 		_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{
 			o.parent:     map[string]any{"name": o.gate},
-			"conditions": []any{map[string]any{"type": "Accepted", "status": string(status), "reason": "Test", "message": "refused for the test", "observedGeneration": u.GetGeneration()}},
+			"conditions": []any{map[string]any{"type": "Accepted", "status": string(status), "reason": "Test", "message": "refused for the test", "observedGeneration": observedGen}},
 		}}, "status", o.list)
 		if err := f.c.Update(context.Background(), u); err != nil {
 			t.Fatal(err)
@@ -282,6 +293,28 @@ func TestReconcileRendersTheGuide(t *testing.T) {
 	f.accept(t, metav1.ConditionFalse)
 	if c := cond(f.reconcile(t), v1alpha1.ConditionRopeReady); c.Reason != ReasonRopeRejected {
 		t.Errorf("RopeReady once refused: %+v", c)
+	}
+}
+
+// An Accepted the gateway wrote for an older generation of the route is
+// not its verdict on what the operator rendered: RopeReady stays False,
+// and the Guide is not Ready (spec 16 §11).
+func TestRopeIgnoresAStaleAcceptance(t *testing.T) {
+	f := start(t, guideFixture())
+	f.reconcile(t)
+	f.acceptAt(t, metav1.ConditionTrue, 1)
+	route := f.get(t, routes.HTTPRouteGVK, ropeRoute)
+	parents, _, _ := unstructured.NestedSlice(route.Object, "status", "parents")
+	conds, _, _ := unstructured.NestedSlice(parents[0].(map[string]any), "conditions")
+	if seen, _, _ := unstructured.NestedInt64(conds[0].(map[string]any), "observedGeneration"); seen >= route.GetGeneration() {
+		t.Fatalf("the test's Accepted is observed at %d, not behind the route's generation %d", seen, route.GetGeneration())
+	}
+	g := f.reconcile(t)
+	if c := cond(g, v1alpha1.ConditionRopeReady); c.Status == metav1.ConditionTrue || c.Reason != ReasonRopePending {
+		t.Errorf("RopeReady on a stale acceptance: %+v", c)
+	}
+	if cond(g, v1alpha1.ConditionReady).Status == metav1.ConditionTrue {
+		t.Error("Ready on a stale acceptance")
 	}
 }
 

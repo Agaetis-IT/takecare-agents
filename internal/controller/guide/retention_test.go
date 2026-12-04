@@ -94,3 +94,22 @@ func TestSweepByCount(t *testing.T) {
 		t.Errorf("left %v, want %v", got, want)
 	}
 }
+
+// The sweep keeps to the operator's namespace: an old conversation of the
+// same Guide name elsewhere is not its to delete, nor counted in its cap.
+func TestSweepKeepsOtherNamespaces(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	month := DefaultConversationRetention
+	mine := conversation("mine-old", guideName, v1alpha1.RunCompleted, now.Add(-2*month))
+	theirs := conversation("theirs-old", guideName, v1alpha1.RunCompleted, now.Add(-2*month))
+	theirs.Namespace = "team-shop"
+	c := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(mine, theirs).Build()
+	s := &Sweeper{Client: c, Namespace: ns, MaxKept: 1, Clock: fixedClock{now}}
+	n, err := s.Sweep(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := remaining(t, c); n != 1 || !slices.Equal(got, []string{"theirs-old"}) {
+		t.Errorf("deleted %d, left %v, want 1 and [theirs-old]", n, got)
+	}
+}
