@@ -41,7 +41,10 @@ const (
 	defaultTimeout = 120 * time.Second
 )
 
-// Reasons of a turn the operator ended itself, in the record only.
+// Reasons of a turn the operator ended itself, without a run's end: fixed
+// phrases, kept in the record's reason, which the caller reads as the
+// failed task's phrase too (rope.Task). An abandoned run is thus told apart
+// from an engine's failure (rope.PhraseFailed).
 const (
 	reasonUnwritten = "the endpoint did not record the question"
 	reasonAbandoned = "the operator stopped during the run and did not record its end"
@@ -104,7 +107,7 @@ func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 		if left > 0 {
 			return ctrl.Result{RequeueAfter: left}, nil
 		}
-		_, err := patchConversation(ctx, q.Client, q.Reader, req.NamespacedName, fail(reasonUnwritten, metav1.NewTime(q.now()), ""))
+		_, err := patchConversation(ctx, q.Client, q.Reader, req.NamespacedName, fail(reasonUnwritten, metav1.NewTime(q.now())))
 		return ctrl.Result{}, err
 	case v1alpha1.RunQueued:
 		q.Turns.Queue.Add(req.NamespacedName, c.CreationTimestamp.Time)
@@ -131,7 +134,7 @@ func (q *Queuer) backstop(ctx context.Context, c *v1alpha1.TakeCareConversation)
 	if q.now().Before(bound) || q.Turns.holds(client.ObjectKeyFromObject(c)) {
 		return ctrl.Result{RequeueAfter: max(bound.Sub(q.now()), 0) + backstopGrace}, nil
 	}
-	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), fail(reasonAbandoned, metav1.NewTime(q.now()), rope.PhraseFailed))
+	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), fail(reasonAbandoned, metav1.NewTime(q.now())))
 	if err == nil && ended {
 		q.Metrics.Turn(c.Spec.Guide, rope.ModeLabel(c), rope.ChannelLabel(c), string(v1alpha1.TurnFailed))
 	}
@@ -513,18 +516,15 @@ func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e en
 	}
 }
 
-// fail ends a turn that will not run, with the record's reason and the
-// caller's phrase.
-func fail(reason string, now metav1.Time, phrase string) func(*v1alpha1.TakeCareConversationStatus) bool {
+// fail ends a turn that will not run, or whose run nobody will end, with
+// its fixed reason.
+func fail(reason string, now metav1.Time) func(*v1alpha1.TakeCareConversationStatus) bool {
 	return func(st *v1alpha1.TakeCareConversationStatus) bool {
 		if st.Phase == v1alpha1.RunCompleted || st.Phase == v1alpha1.RunFailed {
 			return false
 		}
 		st.Phase, st.CompletedAt, st.LastTurnTime, st.Outcome = v1alpha1.RunFailed, &now, &now, v1alpha1.TurnFailed
 		st.Reason = reason
-		if phrase != "" {
-			st.Reason = phrase
-		}
 		if n := len(st.Turns); n > 0 {
 			st.Turns[n-1].Outcome = v1alpha1.TurnFailed
 		}

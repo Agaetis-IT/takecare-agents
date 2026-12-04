@@ -335,13 +335,18 @@ func TestQueuer(t *testing.T) {
 	if !f.runner.Turns.Queue.Contains(types.NamespacedName{Namespace: ns, Name: "guide-platform-q"}) {
 		t.Error("the queued turn is not in the run queue")
 	}
-	for _, n := range []string{"guide-platform-u", "guide-platform-s"} {
+	// Each keeps its own reason, an abandoned run told apart from an
+	// engine's failure, and the caller reads it.
+	for n, reason := range map[string]string{"guide-platform-u": reasonUnwritten, "guide-platform-s": reasonAbandoned} {
 		var c v1alpha1.TakeCareConversation
 		if err := f.c.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: n}, &c); err != nil {
 			t.Fatal(err)
 		}
-		if c.Status.Phase != v1alpha1.RunFailed {
-			t.Errorf("%s: phase %s, want Failed", n, c.Status.Phase)
+		if c.Status.Phase != v1alpha1.RunFailed || c.Status.Reason != reason {
+			t.Errorf("%s: phase %s, reason %q, want Failed with %q", n, c.Status.Phase, c.Status.Reason, reason)
+		}
+		if task := rope.Task(&c, readyGuide()); task.Status.State != a2a.TaskStateFailed || task.Status.Message.Parts[0].Text() != reason {
+			t.Errorf("%s: the caller reads %+v", n, task.Status)
 		}
 	}
 	if got := testutil.ToFloat64(f.metrics.Queue.WithLabelValues(guideName)); got != 1 {
