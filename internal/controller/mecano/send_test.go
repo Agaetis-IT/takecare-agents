@@ -20,6 +20,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
+	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
 // argRepository is propose_change's repository argument.
@@ -191,20 +192,60 @@ func TestRunnerLooksUpATaskBeforeSendingAgain(t *testing.T) {
 	}
 }
 
+// jumpClock is the wall clock moved forward by every wait, which it
+// does not spend: a test reaches a deadline in the runner's time without
+// waiting for it, while the collector keeps its real time.
+type jumpClock struct {
+	mu     sync.Mutex
+	offset time.Duration
+	waits  []time.Duration
+}
+
+func (c *jumpClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Add(c.offset)
+}
+
+func (c *jumpClock) After(d time.Duration) <-chan time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.offset += d
+	c.waits = append(c.waits, d)
+	ch := make(chan time.Time, 1)
+	ch <- time.Now().Add(c.offset)
+	return ch
+}
+
+func (c *jumpClock) seen() []time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.waits)
+}
+
 // The send is never made again once the engine's deadline passed: the
-// lookup still runs, the second send does not.
+// lookup still runs, the second send does not. The deadline passes on the
+// runner's clock, never on the runner's speed: the maintenance keeps its
+// default timeout, so the collector has its real half of it.
 func TestRunnerSendsNoMoreAfterTheDeadline(t *testing.T) {
 	mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
-	m := unitMecano(v1alpha1.LevelApprentice, func(m *v1alpha1.TakeCareMecano) {
-		m.Spec.Maintenance.Timeout = &metav1.Duration{Duration: 2 * time.Second}
-	})
+	m := unitMecano(v1alpha1.LevelApprentice, nil)
 	f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, m, mt)
 	f.runs.noTask = 5
-	f.w.SendRetryWait = time.Minute // past the deadline: the wait ends there
+	clock := &jumpClock{}
+	f.w.Clock, f.w.Now = clock, clock.Now
+	f.w.SendRetryWait = time.Hour // past the deadline: the wait ends there
 	f.start(t, mt)
 	st := f.wait(t, mtName, "ended", isEnded).Status
 	if starts, _, _ := f.runs.seen(); st.Phase != v1alpha1.RunFailed || starts != 1 || st.Reason != failNoTask {
 		t.Fatalf("phase %s (%s) after %d sends, want Failed (%s) after 1", st.Phase, st.Reason, starts, failNoTask)
+	}
+	f.runs.mu.Lock()
+	finds := f.runs.finds
+	f.runs.mu.Unlock()
+	engineShare := time.Duration(float64(defaultTimeout) * runs.EngineShare)
+	if waits := clock.seen(); finds != 1 || len(waits) != 1 || waits[0] <= 0 || waits[0] > engineShare {
+		t.Errorf("%d lookups after waits %v; want 1 after one wait ending at the deadline (at most %s)", finds, waits, engineShare)
 	}
 }
 
