@@ -1,0 +1,313 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"cmp"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2aclient"
+	"github.com/a2aproject/a2a-go/v2/a2aclient/agentcard"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+)
+
+// The A2A client of takecare guide on the Rope (spec 16 §5.3, §5.4, §6.2):
+// JSON-RPC, A2A 1.0, through a2a-go's client. It reaches the Rope's
+// address and no other: its transport refuses any other scheme or host and
+// every redirect, and adds the person's token only there.
+const (
+	// ropeRequestTimeout bounds one call: a send blocks on the server for
+	// at most the Guide's waitSeconds, 120 at most.
+	ropeRequestTimeout = 150 * time.Second
+	// ropePoll is the pause between two reads of a turn still running.
+	ropePoll = 2 * time.Second
+	// ropeTurnLimit bounds how long the command waits for one turn: a
+	// run's timeoutSeconds is 600 at most, plus the queue.
+	ropeTurnLimit = 15 * time.Minute
+	// maxPhrase bounds what is read of a refusal's body.
+	maxPhrase = 512
+)
+
+// The turn outcomes the command prints (spec 16 §3.2, §6.3, §6.4).
+const (
+	outcomeAnswered = "Answered"
+	outcomeAsked    = "Asked"
+	outcomeRefused  = "Refused"
+	outcomeFailed   = "Failed"
+	outcomeEnded    = "Ended"
+)
+
+// ropeRefusal is an HTTP refusal before the Rope's endpoint: the gateway's
+// 401, 403 or 429, or the operator's 429 when the Guide's queue is full.
+// phrase is the response's own text, which the command prints through the
+// printable filter.
+type ropeRefusal struct {
+	status     int
+	phrase     string
+	retryAfter string
+}
+
+func (e *ropeRefusal) Error() string {
+	msg := fmt.Sprintf("the Rope refused the call (HTTP %d)", e.status)
+	if e.phrase != "" {
+		msg += ": " + e.phrase
+	}
+	if e.retryAfter != "" {
+		msg += " (retry after " + e.retryAfter + ")"
+	}
+	return msg
+}
+
+// ropeTransport pins every request to the Rope's scheme and host and adds
+// the person's token to it.
+type ropeTransport struct {
+	host  string
+	token func() string
+	next  http.RoundTripper
+}
+
+func (t *ropeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" || req.URL.Host != t.host {
+		return nil, fmt.Errorf("takecare guide calls the Rope at https://%s only: %s://%s refused", t.host, req.URL.Scheme, req.URL.Host)
+	}
+	r := req.Clone(req.Context())
+	r.Header.Set("Authorization", "Bearer "+t.token())
+	resp, err := t.next.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxPhrase))
+		_ = resp.Body.Close()
+		phrase, _, _ := strings.Cut(strings.TrimSpace(string(body)), "\n")
+		return nil, &ropeRefusal{status: resp.StatusCode, phrase: phrase, retryAfter: resp.Header.Get("Retry-After")}
+	}
+	return resp, nil
+}
+
+// ropeEndpoint is the Guide's endpoint on the Rope: /rope/<guide>/ on the
+// Rope's address, unless the address already names it. It must be https.
+func ropeEndpoint(address, guide string) (*url.URL, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("the Rope's address %q is not a URL", address)
+	}
+	if u.Scheme != "https" {
+		return nil, fmt.Errorf("the Rope's address %q is not https: the token is sent over TLS only", address)
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("the Rope's address %q holds a user, a query or a fragment", address)
+	}
+	suffix := "/rope/" + guide
+	p := strings.TrimSuffix(u.Path, "/")
+	if !strings.HasSuffix(p, suffix) {
+		p += suffix
+	}
+	u.Path = p + "/"
+	return u, nil
+}
+
+// ropeTLS verifies the Rope against the system's roots plus the bundle
+// caFile names.
+func ropeTLS(caFile string) (*tls.Config, error) {
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile) // #nosec G304 -- the bundle the person names
+		if err != nil {
+			return nil, fmt.Errorf("--ca-file: %w", err)
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("--ca-file %s holds no PEM certificate", caFile)
+		}
+	}
+	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, nil
+}
+
+// rope is the A2A client of one Guide on the Rope.
+type rope struct {
+	endpoint *url.URL
+	http     *http.Client
+	client   *a2aclient.Client
+	poll     time.Duration
+}
+
+// newRope builds the client. token returns the token of the call being
+// made.
+func newRope(ctx context.Context, endpoint *url.URL, tlsConfig *tls.Config, token func() string, poll time.Duration) (*rope, error) {
+	base := &http.Transport{TLSClientConfig: tlsConfig, Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true}
+	hc := &http.Client{
+		Transport: &ropeTransport{host: endpoint.Host, token: token, next: base},
+		Timeout:   ropeRequestTimeout,
+		// A redirect could take the token elsewhere.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("the Rope answered with a redirect: refused")
+		},
+	}
+	c, err := a2aclient.NewFromEndpoints(ctx,
+		[]*a2a.AgentInterface{{URL: endpoint.String(), ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version}},
+		a2aclient.WithJSONRPCTransport(hc))
+	if err != nil {
+		return nil, fmt.Errorf("A2A client for the Rope: %w", err)
+	}
+	return &rope{endpoint: endpoint, http: hc, client: c, poll: poll}, nil
+}
+
+// card reads the Guide's agent card, behind the same Bib check as the
+// calls: its name is the Guide's nickname (spec 16 §5.3).
+func (r *rope) card(ctx context.Context) (*a2a.AgentCard, error) {
+	return agentcard.NewResolver(r.http).Resolve(ctx, r.endpoint.String(), agentcard.WithPath(".well-known/agent-card.json"))
+}
+
+// turnResult is what one turn returned: the artifact of spec 16 §5.4, or
+// the phrase of a turn that ended otherwise.
+type turnResult struct {
+	Conversation string
+	Turn         int
+	Outcome      string
+	Text         string
+	Sources      []ropeSource
+	Runbook      *ropeRunbook
+	BlindSpots   []v1alpha1.BlindSpot
+}
+
+// ropeSource is one source an answer cites.
+type ropeSource struct {
+	Kind string `json:"kind"`
+	Ref  string `json:"ref"`
+}
+
+// ropeRunbook is the runbook step a Practitioner's turn walked.
+type ropeRunbook struct {
+	Name string `json:"name"`
+	Step int    `json:"step"`
+	Of   int    `json:"of"`
+}
+
+// ropeData is the artifact's data part (spec 16 §5.4).
+type ropeData struct {
+	Conversation string               `json:"conversation"`
+	Turn         int                  `json:"turn"`
+	Outcome      string               `json:"outcome"`
+	Sources      []ropeSource         `json:"sources"`
+	Runbook      *ropeRunbook         `json:"runbook"`
+	BlindSpots   []v1alpha1.BlindSpot `json:"blindSpots"`
+}
+
+// ask runs one turn: a message with the conversation's contextId (none for
+// the first turn) and never a taskId, a send that blocks on the server up
+// to the Guide's waitSeconds, then reads of the task until it ends.
+func (r *rope) ask(ctx context.Context, conversation, question string) (*turnResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, ropeTurnLimit)
+	defer cancel()
+	msg := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(question))
+	msg.ContextID = conversation
+	none := 0
+	res, err := r.client.SendMessage(ctx, &a2a.SendMessageRequest{Message: msg, Config: &a2a.SendMessageConfig{HistoryLength: &none}})
+	if err != nil {
+		return nil, err
+	}
+	task, ok := res.(*a2a.Task)
+	if !ok || task.ID == "" {
+		return nil, fmt.Errorf("the Rope answered %T, not a task", res)
+	}
+	for !turnEnded(task.Status.State) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(r.poll):
+		}
+		if task, err = r.client.GetTask(ctx, &a2a.GetTaskRequest{ID: task.ID, HistoryLength: &none}); err != nil {
+			return nil, err
+		}
+	}
+	return result(task), nil
+}
+
+// turnEnded tells whether a turn's task stopped: a terminal state, or the
+// agent's question back, which ends a full-mode turn (spec 16 §6.2).
+func turnEnded(s a2a.TaskState) bool {
+	return s.Terminal() || s == a2a.TaskStateInputRequired || s == a2a.TaskStateAuthRequired
+}
+
+// result reads a task that stopped. Its texts are returned as the Rope
+// gave them: the caller prints them through the printable filter.
+func result(t *a2a.Task) *turnResult {
+	var d ropeData
+	var text []string
+	for _, art := range t.Artifacts {
+		for _, p := range art.Parts {
+			if s := p.Text(); s != "" {
+				text = append(text, s)
+			}
+			if v := p.Data(); v != nil {
+				if raw, err := json.Marshal(v); err == nil {
+					_ = json.Unmarshal(raw, &d)
+				}
+			}
+		}
+	}
+	r := &turnResult{Conversation: cmp.Or(d.Conversation, t.ContextID), Turn: d.Turn, Sources: d.Sources, Runbook: d.Runbook, BlindSpots: d.BlindSpots}
+	if len(text) == 0 && t.Status.Message != nil {
+		for _, p := range t.Status.Message.Parts {
+			if s := p.Text(); s != "" {
+				text = append(text, s)
+			}
+		}
+	}
+	r.Text = strings.Join(text, "\n")
+	switch t.Status.State {
+	case a2a.TaskStateCompleted:
+		r.Outcome = outcomeAnswered
+		if d.Outcome == outcomeRefused {
+			r.Outcome = outcomeRefused
+		}
+	case a2a.TaskStateInputRequired:
+		r.Outcome = outcomeAsked
+	case a2a.TaskStateRejected:
+		r.Outcome = outcomeRefused
+		if d.Outcome == outcomeEnded {
+			r.Outcome = outcomeEnded
+		}
+	default:
+		r.Outcome = outcomeFailed
+	}
+	return r
+}
+
+// ropeError says why a call to the Rope failed: a refusal with its
+// phrase, the server's own A2A error (an unknown conversation, a turn
+// already running), or the Rope unreachable.
+func ropeError(err error, endpoint *url.URL) string {
+	var refusal *ropeRefusal
+	var ae *a2a.Error
+	var se *agentcard.ErrStatusNotOK
+	switch {
+	case errors.As(err, &refusal):
+		return refusal.Error()
+	case errors.As(err, &se):
+		return fmt.Sprintf("the Rope answered HTTP %d for the Guide's card: is the Guide served at %s?", se.StatusCode, endpoint)
+	case errors.As(err, &ae):
+		return "the Rope refused the message: " + ae.Message
+	case errors.Is(err, context.DeadlineExceeded):
+		return "the turn did not end in time; its answer stays in the conversation's record"
+	}
+	return fmt.Sprintf("the Rope at %s cannot be reached: %v", endpoint, err)
+}

@@ -19,6 +19,7 @@ _takecare() {
         'pause:pause a role for at most 24h'
         'resume:end a role'\''s pause now'
         'training:the demo on a k3d cluster of your own'
+        'guide:talk with a Guide through its Rope, with your own token'
         'config:show the TAKECARE_ settings, values masked'
         'completion:print a shell completion script'
         'version:print the version, the commit and the Go version'
@@ -130,6 +131,19 @@ _takecare() {
           ;;
         (training)
           _takecare_training
+          ;;
+        (guide)
+          _arguments \
+            '--accessible[line prompts instead of full screens]' \
+            '--ask=[ask one question and print its answer; never prompts]:ask: ' \
+            '--ca-file=[a PEM bundle trusted besides the system'\''s roots]:ca-file: ' \
+            '--context=[the kubeconfig context, for this run only]:context: ' \
+            '--continue=[with --ask\: the conversation to continue]:continue: ' \
+            '--kubeconfig=[the kubeconfig file, to read the Guide'\''s address (default\: KUBECONFIG, then ~/.kube/config)]:kubeconfig:_files' \
+            '--namespace=[the Guide'\''s namespace, to read its address]:namespace: ' \
+            '--no-color[print no color]' \
+            '--output=[output format\: text or json]:output:(text json)' \
+            '--url=[the Rope'\''s address (default\: the Guide'\''s status.rope.url)]:url: '
           ;;
         (config)
           _takecare_config

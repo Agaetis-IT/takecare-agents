@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "guide": "platform",
+  "conversation": "guide-platform-3f9a1c2e7b04d8a1",
+  "turn": 1,
+  "outcome": "Answered",
+  "answer": "Restart[2J the pods first",
+  "sources": [
+    {
+      "kind": "Runbook",
+      "ref": "payments/]0;ownedrestart"
+    }
+  ]
+}

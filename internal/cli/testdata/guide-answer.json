@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "guide": "platform",
+  "conversation": "guide-platform-3f9a1c2e7b04d8a1",
+  "turn": 1,
+  "outcome": "Answered",
+  "answer": "Restart the payments pods in this order: api, then workers.",
+  "sources": [
+    {
+      "kind": "Runbook",
+      "ref": "payments/restart-order"
+    },
+    {
+      "kind": "Kubernetes",
+      "ref": "shop/Deployment/api"
+    }
+  ],
+  "runbook": {
+    "name": "payments/restart-order",
+    "step": 2,
+    "of": 5
+  },
+  "blindSpots": [
+    {
+      "entity": "Database/payments-db",
+      "reason": "NotCovered",
+      "message": "no connector reads it"
+    }
+  ]
+}
