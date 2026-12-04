@@ -11,20 +11,22 @@ import (
 )
 
 // Refusal reasons, the values of takecare_guide_refused_total's reason
-// (spec 16 §12). The full mode's (context-unknown, turn-running,
-// conversation-ended) come with it (G5b).
+// (spec 16 §12).
 const (
-	RefusedQueueFull     = "queue-full"
-	RefusedTooLong       = "too-long"
-	RefusedEmpty         = "empty"
-	RefusedSecretShape   = "secret-shape"
-	RefusedContextGiven  = "context-given"
-	RefusedCallerCheck   = "caller-check"
-	RefusedUnmaskable    = "unmaskable"
-	labelGuide           = "guide"
-	labelReason          = "reason"
-	labelMode, labelChan = "mode", "channel"
-	labelOutcome         = "outcome"
+	RefusedContextUnknown = "context-unknown"
+	RefusedTurnRunning    = "turn-running"
+	RefusedEnded          = "conversation-ended"
+	RefusedQueueFull      = "queue-full"
+	RefusedTooLong        = "too-long"
+	RefusedEmpty          = "empty"
+	RefusedSecretShape    = "secret-shape"
+	RefusedContextGiven   = "context-given"
+	RefusedCallerCheck    = "caller-check"
+	RefusedUnmaskable     = "unmaskable"
+	labelGuide            = "guide"
+	labelReason           = "reason"
+	labelMode, labelChan  = "mode", "channel"
+	labelOutcome          = "outcome"
 )
 
 // Metrics are the Guide's metrics (spec 16 §12). The caller is never a

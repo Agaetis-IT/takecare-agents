@@ -21,6 +21,7 @@ const (
 	ropeRecord  = "guide-platform-0a1b2c3d"
 	rb014       = "RB-014"
 	kindRunbook = "Runbook"
+	stepFour    = "Step 4 of 7."
 )
 
 // The Rope's endpoint writes what the command reads (spec 16 §5.4): the
@@ -54,8 +55,8 @@ func TestRopeTasksReadByTheCommand(t *testing.T) {
 		record *v1alpha1.TakeCareConversation
 		want   turnResult
 	}{
-		{"answered", record(v1alpha1.TurnAnswered, "Step 4 of 7.", "", true), turnResult{
-			Conversation: ropeRecord, Turn: 1, Outcome: outcomeAnswered, Text: "Step 4 of 7.",
+		{"answered", record(v1alpha1.TurnAnswered, stepFour, "", true), turnResult{
+			Conversation: ropeRecord, Turn: 1, Outcome: outcomeAnswered, Text: stepFour,
 			Sources: []ropeSource{{Kind: kindRunbook, Ref: rb014}}, Runbook: &ropeRunbook{Name: rb014, Step: 4, Of: 7},
 			BlindSpots: g.Status.BlindSpots,
 		}},
@@ -79,6 +80,53 @@ func TestRopeTasksReadByTheCommand(t *testing.T) {
 			}
 			if d := cmp.Diff(tc.want, *result(&task)); d != "" {
 				t.Errorf("the command reads (-want +got):\n%s\nfrom %s", d, wire)
+			}
+		})
+	}
+}
+
+// A conversation's turns, as the endpoint returns them in full mode (spec
+// 16 §6.2, §6.3), are read by the command: a later turn's number and its
+// context, the Guide's question back as Asked, and a message after the
+// conversation's end as Ended with its phrase.
+func TestRopeTurnTasksReadByTheCommand(t *testing.T) {
+	g := &v1alpha1.TakeCareGuide{}
+	g.Name = stubGuide
+	c := &v1alpha1.TakeCareConversation{}
+	c.Name = ropeRecord
+	c.Spec.Mode, c.Spec.Level = v1alpha1.ModeFull, v1alpha1.LevelPractitioner
+	c.Status.Phase = v1alpha1.RunCompleted
+	c.Status.Turns = []v1alpha1.ConversationTurn{
+		{Answer: stepFour, Outcome: v1alpha1.TurnAnswered, Sources: []v1alpha1.ConversationSource{{Kind: kindRunbook, Ref: rb014}}},
+		{Answer: "Which namespace, shop or payments?", Outcome: v1alpha1.TurnAsked},
+	}
+	c.Status.TurnCount = 2
+	read := func(task *a2a.Task) turnResult {
+		t.Helper()
+		wire, err := json.Marshal(task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back a2a.Task
+		if err := json.Unmarshal(wire, &back); err != nil {
+			t.Fatal(err)
+		}
+		return *result(&back)
+	}
+	for name, tc := range map[string]struct {
+		task *a2a.Task
+		want turnResult
+	}{
+		"turn 1":        {ropesrv.TurnTask(c, g, 1), turnResult{Conversation: ropeRecord, Turn: 1, Outcome: outcomeAnswered, Text: stepFour, Sources: []ropeSource{{Kind: kindRunbook, Ref: rb014}}}},
+		"asked":         {ropesrv.TurnTask(c, g, 2), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeAsked, Text: "Which namespace, shop or payments?", Sources: []ropeSource{}}},
+		"after its end": {ropesrv.EndedTask(c), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if d := cmp.Diff(tc.want, read(tc.task)); d != "" {
+				t.Errorf("the command reads (-want +got):\n%s", d)
+			}
+			if tc.task.ContextID != ropeRecord {
+				t.Errorf("context %q, want the record's name", tc.task.ContextID)
 			}
 		})
 	}

@@ -58,6 +58,8 @@ func approvedList() *v1alpha1.TakeCareApprovedList {
 			{Name: callerShop, Kind: v1alpha1.CallerAssistant, Issuer: idpName, Subject: "shop-subject"},
 			{Name: callerPay, Kind: v1alpha1.CallerAssistant, Issuer: idpName, Subject: "pay-subject"},
 			{Name: "alice", Kind: v1alpha1.CallerPerson, Issuer: idpName, Subject: "alice-subject"},
+			{Name: "carol", Kind: v1alpha1.CallerPerson, Issuer: idpName, Subject: "carol-subject"},
+			{Name: "bob", Kind: v1alpha1.CallerPerson, Issuer: idpName, Subject: "bob-subject"},
 			{Name: "unserved", Kind: v1alpha1.CallerAssistant, Issuer: idpName, Subject: "unserved-subject"},
 		},
 	}}
@@ -65,7 +67,7 @@ func approvedList() *v1alpha1.TakeCareApprovedList {
 
 func guideFixture() *v1alpha1.TakeCareGuide {
 	g := &v1alpha1.TakeCareGuide{Name: guideName, Namespace: ns, Generation: 3}
-	g.Spec.Rope = v1alpha1.GuideRope{Callers: []string{callerShop, callerPay}, People: []string{"alice"}, TimeoutSeconds: 120, WaitSeconds: 5, Concurrency: 1, Queue: new(int32(1))}
+	g.Spec.Rope = v1alpha1.GuideRope{Callers: []string{callerShop, callerPay}, People: []string{"alice", "carol"}, TimeoutSeconds: 120, WaitSeconds: 5, Concurrency: 1, Queue: new(int32(1))}
 	g.Status.Level = v1alpha1.LevelPractitioner
 	g.Status.BlindSpots = []v1alpha1.BlindSpot{{Entity: "service/ledger", Reason: "NotOnGround"}}
 	return g
@@ -281,8 +283,8 @@ func (f *fixture) conversations() []v1alpha1.TakeCareConversation {
 }
 
 // The operator's caller check (spec 16 §5.1, §14): missing, doubled or
-// forged headers, a person, an assistant the Guide does not serve and an
-// unknown Guide read the same 403; the card is behind the check.
+// forged headers, a person or an assistant the Guide does not serve and
+// an unknown Guide read the same 403; the card is behind the check.
 func TestCallerCheck(t *testing.T) {
 	f := newFixture(t)
 	card := Prefix + guideName + "/" + CardPath
@@ -291,12 +293,12 @@ func TestCallerCheck(t *testing.T) {
 	forged := as("shop-subject")
 	forged.Set(bib.HeaderCallerIssuer, "https://forged.example.test")
 	for name, h := range map[string]http.Header{
-		"no headers":        {},
-		"two subjects":      twice,
-		"a forged issuer":   forged,
-		"an unknown sub":    as("stranger"),
-		"a person":          as("alice-subject"),
-		"an unserved entry": as("unserved-subject"),
+		"no headers":         {},
+		"two subjects":       twice,
+		"a forged issuer":    forged,
+		"an unknown sub":     as("stranger"),
+		"an unserved person": as("bob-subject"),
+		"an unserved entry":  as("unserved-subject"),
 	} {
 		resp, body := f.do(http.MethodGet, card, h, nil)
 		if resp.StatusCode != http.StatusForbidden || strings.TrimSpace(string(body)) != bodyForbidden {
@@ -536,7 +538,7 @@ func TestSendReturnsAtTheWait(t *testing.T) {
 }
 
 func TestTaskStates(t *testing.T) {
-	c := &v1alpha1.TakeCareConversation{Name: "guide-platform-12345678"}
+	c := &v1alpha1.TakeCareConversation{Name: recordFixture}
 	c.Status.Turns = []v1alpha1.ConversationTurn{{Outcome: v1alpha1.TurnFailed}}
 	for phase, want := range map[v1alpha1.RunPhase]a2a.TaskState{
 		v1alpha1.RunRunning: a2a.TaskStateWorking,
