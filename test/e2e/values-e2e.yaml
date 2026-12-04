@@ -59,10 +59,11 @@ addons:
 
 # The Rope (spec 16 §17): its Gateway, the operator's Rope endpoint and
 # its NetworkPolicy. The e2e calls the Guide through the Gateway with
-# tokens of a test issuer in the pod network, whose JWKS the proxy fetches
-# on 8443 (hack/e2e.sh, guide_turn); the Gateway's certificate is signed by
-# a private CA hack/e2e.sh makes before the install, never in the
-# repository.
+# tokens of a test issuer in the pod network (hack/e2e.sh, guide_turn),
+# whose keys agentgateway's controller fetches, not the proxy: the
+# proxy's JWKS egress is left as the chart sets it. The Gateway's
+# certificate is signed by a private CA hack/e2e.sh makes before the
+# install, never in the repository.
 rope:
   enabled: true
   host: rope.e2e.test
@@ -70,9 +71,6 @@ rope:
     secretName: takecare-e2e-rope-tls
   service:
     type: ClusterIP
-  jwksEgress:
-    cidrs: [10.42.0.0/16]
-    ports: [8443]
 
 # A second scrape of the gateway's metrics, ON PURPOSE: the chart's
 # kubernetes-pods job already scrapes them, and a customer's Prometheus often

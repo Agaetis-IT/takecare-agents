@@ -685,7 +685,7 @@ guide_turn() {
   # repository (gitleaks reads every commit).
   key="$(printf -- '-----%s %s %s-----\nMIIEe2e\n' BEGIN 'RSA PRIVATE' KEY)"
   out="$(rope_rpc e2e-assistant-subject "$(rope_send - e2e-secret "Is this key still valid? ${key}")")"
-  name="$(sed '$d' <<<"$out" | jq -r '(.result.task // .result).id // empty')"
+  name="$(sed '$d' <<<"$out" | jq -r '(.result.task // .result).id // empty' 2>/dev/null)" || name=""
   check "a question carrying a secret shape is refused: a rejected task, its record Refused with no text kept (spec 16 §9)" \
     bash -c "[[ \$(sed '\$d' <<<\"\$1\" | jq -r '(.result.task // .result).status.state') == TASK_STATE_REJECTED ]] && kubectl -n $NS get takecareconversation \"\$2\" -o json | jq -e '.status.outcome == \"Refused\" and (.status.turns | length) == 1 and ((.status.turns[0].question // \"\") == \"\") and ((.status.turns[0].answer // \"\") == \"\") and (tostring | contains(\"PRIVATE\") | not)' >/dev/null" _ "$out" "${name:-none}"
   # The call: answered within the Guide's wait, or followed with GetTask.
