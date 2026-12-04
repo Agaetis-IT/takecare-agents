@@ -427,11 +427,15 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 		return failed(rope.PhraseFailed) // no text is kept that could not be masked
 	}
 	sources, dropped := guideagent.Check(a.Sources, out.Calls, out.CallsUnread)
+	sources, runbook, masked, err := guideagent.MaskCited(sources, a.Runbook, masking.Mask)
+	if err != nil {
+		return failed(rope.PhraseFailed) // nothing is cited that could not be masked
+	}
 	outcome := v1alpha1.TurnAnswered
 	if a.Refused {
 		outcome = v1alpha1.TurnRefused // the Guide's own refusal: a completed turn
 	}
-	return ending{outcome: outcome, answer: guideagent.Cut(answer), sources: sources, runbook: a.Runbook, edge: a.Edge, dropped: dropped}
+	return ending{outcome: outcome, answer: guideagent.Cut(answer), sources: sources, runbook: runbook, edge: a.Edge, dropped: dropped + masked}
 }
 
 // execute starts the turn's task, or follows the one a stopped leader

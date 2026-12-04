@@ -226,6 +226,46 @@ func TestRunnerRangerMasking(t *testing.T) {
 	}
 }
 
+// What the answer cites is masked like its text (spec 16 §9): a source a
+// tool result holds, but whose ref the masking changes, is dropped and
+// counted, and so is a runbook step whose name it changes; neither reaches
+// the record nor the artifact.
+func TestRunnerMasksCitedSources(t *testing.T) {
+	email, phone := "alice.martin@example.com", "+33 6 12 34 56 78"
+	block, err := json.Marshal(map[string]any{
+		"sources": []map[string]string{{"kind": "MapEntity", "ref": "oncall " + email}, {"kind": "MapEntity", "ref": "desk " + phone}, {"kind": "Runbook", "ref": "rb-restart"}},
+		"runbook": map[string]any{"name": "call " + email, "step": 1, "of": 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := "map entries: oncall " + email + ", desk " + phone + ", runbook rb-restart"
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "Ask the on-call.\n\n```json\n" + string(block) + "\n```", Calls: []engine.ToolCall{
+		{Name: "runbooks_get", Arguments: map[string]string{"id": "rb-restart"}, Text: result},
+	}}, readyGuide(), queuedTurn("guide-platform-00000006", "who is on call?"))
+	c := f.run(t, "guide-platform-00000006")
+	turn := c.Status.Turns[0]
+	if turn.Outcome != v1alpha1.TurnAnswered || len(turn.Sources) != 1 || turn.Sources[0].Ref != "rb-restart" || turn.Runbook != nil {
+		t.Fatalf("turn = %+v, want only rb-restart cited and no runbook step", turn)
+	}
+	whole, err := json.Marshal(rope.Task(&c, readyGuide()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"alice.martin", "12 34 56"} {
+		if strings.Contains(string(record), v) || strings.Contains(string(whole), v) {
+			t.Errorf("%q reached the record or the artifact", v)
+		}
+	}
+	if got := testutil.ToFloat64(f.metrics.Dropped.WithLabelValues(guideName)); got != 2 {
+		t.Errorf("dropped %v, want 2", got)
+	}
+}
+
 func TestRunnerFailures(t *testing.T) {
 	notReady := readyGuide()
 	notReady.Status.Conditions = nil
