@@ -19,6 +19,8 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
 
 const (
@@ -65,6 +68,7 @@ type fixture struct {
 	c       client.Client
 	srv     *httptest.Server
 	metrics *Metrics
+	spans   *tracetest.SpanRecorder
 }
 
 func newFixture(t *testing.T, objs ...client.Object) *fixture {
@@ -83,9 +87,11 @@ func newFixture(t *testing.T, objs ...client.Object) *fixture {
 	// after a few polls, with no sleep in the test.
 	var tick atomic.Int64
 	start := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	spans := tracetest.NewSpanRecorder()
 	server := &Server{Reader: c, Writer: c, Namespace: ns, Host: "rope.example.test", Metrics: m, Poll: time.Millisecond,
-		Now: func() time.Time { return start.Add(time.Duration(tick.Add(1)) * time.Second) }}
-	f := &fixture{t: t, c: c, srv: httptest.NewServer(server), metrics: m}
+		Tracer: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)).Tracer("test"),
+		Now:    func() time.Time { return start.Add(time.Duration(tick.Add(1)) * time.Second) }}
+	f := &fixture{t: t, c: c, srv: httptest.NewServer(server), metrics: m, spans: spans}
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -327,6 +333,25 @@ func TestSendRefusals(t *testing.T) {
 			}
 			if got := testutil.ToFloat64(f.metrics.Refused.WithLabelValues(guideName, tc.reason)); got != 1 {
 				t.Errorf("refusals %v", got)
+			}
+			// One trace for the turn, ended, naming the record and the
+			// caller's entry, and holding nothing of the question.
+			ended := f.spans.Ended()
+			if len(ended) != 1 || ended[0].Name() != "invoke_agent guide" {
+				t.Fatalf("%d spans ended, want one invoke_agent guide", len(ended))
+			}
+			attrs := map[string]string{}
+			for _, kv := range ended[0].Attributes() {
+				attrs[string(kv.Key)] = kv.Value.String()
+				if strings.Contains(kv.Value.String(), "rotate") {
+					t.Errorf("attribute %s holds the question", kv.Key)
+				}
+			}
+			for k, want := range map[string]string{semconv.GenAIConversationID: list[0].Name, semconv.Caller: callerShop,
+				semconv.GuideMode: "lead-climber", semconv.GuideChannel: "rope", semconv.GuideOutcome: string(v1alpha1.TurnRefused)} {
+				if attrs[k] != want {
+					t.Errorf("span %s = %q, want %q", k, attrs[k], want)
+				}
 			}
 		})
 	}
