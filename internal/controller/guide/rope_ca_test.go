@@ -5,12 +5,23 @@ package guide
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"strings"
 	"testing"
+	"time"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -28,6 +39,25 @@ func privateList() *v1alpha1.TakeCareApprovedList {
 	l.Spec.Issuers[0].JWKSURL = "https://idp.takecare-system.svc:8443/realms/teams/certs"
 	l.Spec.Issuers[0].CAConfigMap = issuerCA
 	return l
+}
+
+// testCA is a self-signed CA certificate in PEM, made at run time.
+func testCA(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "corp-idp test CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
 func caConfigMap(data map[string]string) *corev1.ConfigMap {
@@ -61,7 +91,7 @@ func (f *fixture) backendExists(t *testing.T) bool {
 // policy, controlled by the Guide and labeled with it, and the policy
 // fetches the keys through it, never by URL.
 func TestRopePrivateCAIssuer(t *testing.T) {
-	f := start(t, guideFixture(), caConfigMap(map[string]string{bib.CAKey: "-----BEGIN CERTIFICATE-----"}))
+	f := start(t, guideFixture(), caConfigMap(map[string]string{bib.CAKey: testCA(t)}))
 	f.setList(t, func(l *v1alpha1.TakeCareApprovedList) { l.Spec = privateList().Spec })
 	f.reconcile(t)
 	b := f.get(t, bib.BackendGVK, ropeBackend)
@@ -128,7 +158,7 @@ func TestRopeReportsAMissingCA(t *testing.T) {
 
 // Without the Rope, the backends go with the route and the policy.
 func TestRopeOffRemovesTheBackends(t *testing.T) {
-	f := start(t, guideFixture(), caConfigMap(map[string]string{bib.CAKey: "x"}))
+	f := start(t, guideFixture(), caConfigMap(map[string]string{bib.CAKey: testCA(t)}))
 	f.setList(t, func(l *v1alpha1.TakeCareApprovedList) { l.Spec = privateList().Spec })
 	f.reconcile(t)
 	if !f.backendExists(t) {
@@ -138,5 +168,129 @@ func TestRopeOffRemovesTheBackends(t *testing.T) {
 	f.reconcile(t)
 	if f.backendExists(t) {
 		t.Error("the backend is left without the Rope")
+	}
+}
+
+// A CA bundle agentgateway cannot parse is reported as such and read
+// again; the policy and the backend stay rendered.
+func TestRopeReportsAnInvalidCA(t *testing.T) {
+	for _, bundle := range []string{"not a certificate", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"} {
+		f := start(t, guideFixture(), caConfigMap(map[string]string{bib.CAKey: bundle}))
+		f.setList(t, func(l *v1alpha1.TakeCareApprovedList) { l.Spec = privateList().Spec })
+		f.reconcile(t)
+		f.accept(t, metav1.ConditionTrue)
+		g := f.reconcile(t)
+		c := cond(g, v1alpha1.ConditionRopeReady)
+		if c.Status != metav1.ConditionFalse || c.Reason != ReasonIssuerCAInvalid || !strings.Contains(c.Message, "corp-idp (ConfigMap corp-idp-ca: ca.crt is not PEM certificates)") {
+			t.Errorf("RopeReady with %q: %+v", bundle, c)
+		}
+		if !f.backendExists(t) {
+			t.Error("the backend is not rendered")
+		}
+	}
+}
+
+// partial marks the Bib policy Accepted True with agentgateway's reason
+// PartiallyValid and the given message, as v1.7.0 does when it drops an
+// issuer whose keys it cannot resolve.
+func (f *fixture) partial(t *testing.T, message string) {
+	t.Helper()
+	f.accept(t, metav1.ConditionTrue)
+	u := f.get(t, bib.PolicyGVK, ropePolicy)
+	ancestors, _, _ := unstructured.NestedSlice(u.Object, "status", "ancestors")
+	accepted := ancestors[0].(map[string]any)["conditions"].([]any)[0].(map[string]any)
+	accepted["reason"], accepted["message"] = "PartiallyValid", message
+	_ = unstructured.SetNestedSlice(u.Object, ancestors, "status", "ancestors")
+	if err := f.c.Update(context.Background(), u); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A policy the gateway accepts only in part is not a ready Rope: an
+// issuer's tokens are refused. RopeReady says so with the gateway's
+// message, on one printable line and bounded, and the Guide is read again.
+func TestRopePartiallyValidIsNotReady(t *testing.T) {
+	f := start(t, guideFixture())
+	f.reconcile(t)
+	// agentgateway v1.7.0's words (plugins testdata trafficpolicy/
+	// jwt-remote-url-missing-persisted-keyset.yaml), joined by errors.Join,
+	// with a terminal escape, a bidirectional override and a long tail.
+	keys := `jwks keyset for "https://idp.example.com/realms/teams/certs" isn't available (not yet fetched or fetch failed)`
+	f.partial(t, keys+"\nsecond\x1b[31m error\u202e\t"+strings.Repeat("x", 2000))
+	g := f.reconcile(t)
+	c := cond(g, v1alpha1.ConditionRopeReady)
+	if c.Status != metav1.ConditionFalse || c.Reason != ReasonPartiallyValid {
+		t.Fatalf("RopeReady with a policy valid in part: %+v", c)
+	}
+	if !strings.Contains(c.Message, keys+" second[31m error xxx") {
+		t.Errorf("the gateway's message is not carried on one line: %q", c.Message)
+	}
+	if strings.ContainsFunc(c.Message, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+		t.Errorf("the message keeps a control or format character: %q", c.Message)
+	}
+	if n := len([]rune(c.Message)); n > 1000 {
+		t.Errorf("the message is not bounded: %d runes", n)
+	}
+	res, err := f.r.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: guideName})
+	if err != nil || res.RequeueAfter != requeueNotReady {
+		t.Errorf("not read again: %+v, %v", res, err)
+	}
+
+	// Fully valid again: the Rope is ready.
+	f.accept(t, metav1.ConditionTrue)
+	if c := cond(f.reconcile(t), v1alpha1.ConditionRopeReady); c.Status != metav1.ConditionTrue {
+		t.Errorf("RopeReady once the policy is valid: %+v", c)
+	}
+}
+
+// The prune deletes only the backends this Guide controls: one carrying
+// the Guide's Rope label but controlled by another Guide, by another kind
+// or by nothing stays.
+func TestRopePruneKeepsBackendsItDoesNotControl(t *testing.T) {
+	const uid = types.UID("guide-uid")
+	g := guideFixture()
+	g.UID = uid
+	foreign := func(name string, ref *metav1.OwnerReference) client.Object {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(bib.BackendGVK)
+		u.SetNamespace(ns)
+		u.SetName(name)
+		u.SetLabels(map[string]string{RopeLabel: guideName})
+		if ref != nil {
+			u.SetOwnerReferences([]metav1.OwnerReference{*ref})
+		}
+		return u
+	}
+	ctl := func(kind string, uid types.UID) *metav1.OwnerReference {
+		return &metav1.OwnerReference{APIVersion: v1alpha1.GroupVersion.String(), Kind: kind, Name: guideName, UID: uid, Controller: new(true)}
+	}
+	kept := map[string]client.Object{
+		ropePolicy + "-other-guide": foreign(ropePolicy+"-other-guide", ctl(v1alpha1.KindTakeCareGuide, "other-uid")),
+		ropePolicy + "-other-kind":  foreign(ropePolicy+"-other-kind", ctl("TakeCareDoc", uid)),
+		ropePolicy + "-no-owner":    foreign(ropePolicy+"-no-owner", nil),
+	}
+	objs := make([]client.Object, 0, 2+len(kept))
+	objs = append(objs, g, caConfigMap(map[string]string{bib.CAKey: testCA(t)}))
+	for _, o := range kept {
+		objs = append(objs, o)
+	}
+	f := start(t, objs...)
+	f.setList(t, func(l *v1alpha1.TakeCareApprovedList) { l.Spec = privateList().Spec })
+	f.reconcile(t)
+	if !f.backendExists(t) {
+		t.Fatal("no backend rendered")
+	}
+	// The issuer back on the system's roots: the Guide's own backend goes.
+	f.setList(t, func(l *v1alpha1.TakeCareApprovedList) { l.Spec = approved(l.Spec.Callers...).Spec })
+	f.reconcile(t)
+	if f.backendExists(t) {
+		t.Error("the Guide's own backend is left")
+	}
+	for name := range kept {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(bib.BackendGVK)
+		if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, u); err != nil {
+			t.Errorf("backend %s: %v", name, err)
+		}
 	}
 }
