@@ -36,6 +36,10 @@ func TestParse(t *testing.T) {
 	if d := cmp.Diff(want, got); d != "" {
 		t.Errorf("Parse (-want +got):\n%s", d)
 	}
+	refusal := Parse("I cannot see that.\n\n```json\n{\"sources\": [], \"refused\": true}\n```")
+	if d := cmp.Diff(Answer{Text: "I cannot see that.", Refused: true}, refusal); d != "" {
+		t.Errorf("Parse of a refusal (-want +got):\n%s", d)
+	}
 	for name, in := range map[string]string{
 		"no block":        "Just an answer.",
 		"two blocks":      "A\n```json\n{}\n```\nB\n```json\n{}\n```",

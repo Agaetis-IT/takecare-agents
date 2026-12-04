@@ -36,6 +36,10 @@ type Answer struct {
 	// Edge says the answer rests on what the Guide cannot see: the
 	// artifact then names the Guide's blind spots.
 	Edge bool
+	// Refused says the answer is the Guide's refusal: a question outside
+	// its ground, or one asking it to act (spec 16 §5.4). The turn's
+	// outcome is then Refused, its text kept as the answer.
+	Refused bool
 }
 
 // block is the answer's json block, as the instructions describe it.
@@ -49,7 +53,8 @@ type block struct {
 		Step int32  `json:"step"`
 		Of   int32  `json:"of"`
 	} `json:"runbook"`
-	Edge bool `json:"edge"`
+	Edge    bool `json:"edge"`
+	Refused bool `json:"refused"`
 }
 
 var kinds = []string{"Runbook", "MapEntity", "KubernetesObject"}
@@ -66,7 +71,7 @@ func Parse(text string) Answer {
 	if json.Unmarshal([]byte(body), &b) != nil {
 		return Answer{Text: strings.TrimSpace(withoutBlock(text))}
 	}
-	a := Answer{Text: strings.TrimSpace(withoutBlock(text)), Edge: b.Edge}
+	a := Answer{Text: strings.TrimSpace(withoutBlock(text)), Edge: b.Edge, Refused: b.Refused}
 	for _, s := range b.Sources {
 		if !slices.Contains(kinds, s.Kind) || s.Ref == "" || len(s.Ref) > 512 || !utf8.ValidString(s.Ref) {
 			continue

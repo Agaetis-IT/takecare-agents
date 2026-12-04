@@ -370,7 +370,7 @@ func (w *Runner) run(ctx context.Context, c *v1alpha1.TakeCareConversation, g *v
 		return // the operator is stopping: the next leader follows the task
 	}
 	span.SetAttributes(attribute.String(semconv.GuideOutcome, string(e.outcome)), attribute.Int(semconv.GuideSources, len(e.sources)), attribute.Int(semconv.GuideDropped, e.dropped))
-	if e.outcome != v1alpha1.TurnAnswered {
+	if e.outcome == v1alpha1.TurnFailed {
 		span.SetStatus(codes.Error, e.phrase)
 	}
 	w.end(ctx, c, e)
@@ -427,7 +427,11 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 		return failed(rope.PhraseFailed) // no text is kept that could not be masked
 	}
 	sources, dropped := guideagent.Check(a.Sources, out.Calls, out.CallsUnread)
-	return ending{outcome: v1alpha1.TurnAnswered, answer: guideagent.Cut(answer), sources: sources, runbook: a.Runbook, edge: a.Edge, dropped: dropped}
+	outcome := v1alpha1.TurnAnswered
+	if a.Refused {
+		outcome = v1alpha1.TurnRefused // the Guide's own refusal: a completed turn
+	}
+	return ending{outcome: outcome, answer: guideagent.Cut(answer), sources: sources, runbook: a.Runbook, edge: a.Edge, dropped: dropped}
 }
 
 // execute starts the turn's task, or follows the one a stopped leader

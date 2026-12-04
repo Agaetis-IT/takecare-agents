@@ -41,8 +41,31 @@ const (
 // message finds the same record (spec 16 §3.2). 6 + 48 + 1 + 8
 // characters: a Guide's name is at most 48.
 func Name(guide, caller, messageID string) string {
-	sum := sha256.Sum256([]byte(caller + "\x00" + messageID))
+	sum := messageSum(caller, messageID)
 	return "guide-" + guide + "-" + hex.EncodeToString(sum[:4])
+}
+
+// MessageLabel holds, on a lead-climber record, a longer digest of its
+// caller and message id (Digest), set at create: two messages whose names
+// collide on Name's 32 bits are told apart by it, so that a send never
+// returns another message's task.
+const MessageLabel = "takecare.agaetis.fr/message"
+
+// Digest is the value of a record's MessageLabel: 128 bits of the sum
+// Name keeps 32 of, in 32 hex characters (a label value holds 63).
+func Digest(caller, messageID string) string {
+	sum := messageSum(caller, messageID)
+	return hex.EncodeToString(sum[:16])
+}
+
+func messageSum(caller, messageID string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(caller + "\x00" + messageID))
+}
+
+// sameMessage says whether a record found under a send's name is that
+// send's own: the same Guide, caller and message digest.
+func sameMessage(c *v1alpha1.TakeCareConversation, guide, caller, digest string) bool {
+	return c.Spec.Guide == guide && c.Spec.Caller == caller && c.Labels[MessageLabel] == digest
 }
 
 // Masking reads the Ranger named main and builds the record's masking
@@ -92,9 +115,12 @@ func Task(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) *a2a.Task
 		status(a2a.TaskStateSubmitted, "")
 	case c.Status.Phase == v1alpha1.RunRunning:
 		status(a2a.TaskStateWorking, "")
-	case turn != nil && turn.Outcome == v1alpha1.TurnRefused:
+	case turn != nil && turn.Outcome == v1alpha1.TurnRefused && c.Status.Reason != "":
+		// The endpoint refused the question: a fixed phrase, no text kept.
 		status(a2a.TaskStateRejected, c.Status.Reason)
-	case c.Status.Phase == v1alpha1.RunCompleted && turn != nil && turn.Outcome == v1alpha1.TurnAnswered:
+	case c.Status.Phase == v1alpha1.RunCompleted && turn != nil && (turn.Outcome == v1alpha1.TurnAnswered || turn.Outcome == v1alpha1.TurnRefused):
+		// An answer, or the Guide's own refusal (a question outside its
+		// ground, or one asking it to act): the artifact, its outcome said.
 		status(a2a.TaskStateCompleted, "")
 		t.Artifacts = []*a2a.Artifact{artifact(c, g, turn)}
 	default:
@@ -112,7 +138,10 @@ func artifact(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, turn 
 	for _, s := range turn.Sources {
 		sources = append(sources, map[string]any{"kind": s.Kind, "ref": s.Ref})
 	}
-	data := map[string]any{"sources": sources, "conversation": c.Name, "level": string(c.Spec.Level)}
+	data := map[string]any{
+		"sources": sources, "conversation": c.Name, "level": string(c.Spec.Level),
+		"turn": max(int(c.Status.TurnCount), len(c.Status.Turns)), "outcome": string(turn.Outcome),
+	}
 	if turn.Runbook != nil {
 		data["runbook"] = map[string]any{"name": turn.Runbook.Name, "step": turn.Runbook.Step, "of": turn.Runbook.Of}
 	}

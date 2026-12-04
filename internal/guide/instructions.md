@@ -60,9 +60,10 @@ The request says when it comes from a person in a conversation: what was said be
 End every answer with one fenced json block, alone on its lines and after everything else, which lists what your answer cites:
 
 ```json
-{"sources": [{"kind": "Runbook", "ref": "<runbook id>"}], "runbook": {"name": "<runbook id>", "step": 1, "of": 3}, "edge": false}
+{"sources": [{"kind": "Runbook", "ref": "<runbook id>"}], "runbook": {"name": "<runbook id>", "step": 1, "of": 3}, "edge": false, "refused": false}
 ```
 
 - `sources`: each runbook (`Runbook`, its id), Map entry (`MapEntity`, its key) or Kubernetes object (`KubernetesObject`, `Kind/namespace/name`) your answer cites, as you read it from a tool. Cite only what a tool returned in this conversation: anything else is removed.
 - `runbook`: when you walk a runbook, its id, the step you give and how many it has; leave it out otherwise.
 - `edge`: true when your answer rests on something you cannot see.
+- `refused`: true when your answer is a refusal: a question outside your ground, or one asking you to act.

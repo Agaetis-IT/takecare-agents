@@ -49,13 +49,13 @@ func (h *handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 		h.s.Metrics.Refuse(g.Name, RefusedContextGiven)
 		return nil, errContextGiven
 	}
-	name := Name(g.Name, c.caller.Name, m.ID)
+	name, digest := Name(g.Name, c.caller.Name, m.ID), Digest(c.caller.Name, m.ID)
 	if conv, found, err := h.get(ctx, name); err != nil {
 		return nil, err
 	} else if found {
 		// A send retried with the same message: its own record, never
-		// another caller's.
-		if conv.Spec.Caller != c.caller.Name || conv.Spec.Guide != g.Name {
+		// another caller's or another message's.
+		if !sameMessage(conv, g.Name, c.caller.Name, digest) {
 			return nil, errReused
 		}
 		return h.wait(ctx, conv)
@@ -87,7 +87,7 @@ func (h *handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 			return nil, errQueueFull
 		}
 	}
-	conv, err := h.create(ctx, name, masked, reason, phrase)
+	conv, err := h.create(ctx, name, digest, masked, reason, phrase)
 	if err != nil {
 		return nil, err
 	}
@@ -99,18 +99,18 @@ func (h *handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 
 // create writes the record and its first turn: the masked question, or,
 // for a refused one, no text and the turn's end at once (spec 16 §9).
-func (h *handler) create(ctx context.Context, name, masked, reason, phrase string) (*v1alpha1.TakeCareConversation, error) {
+func (h *handler) create(ctx context.Context, name, digest, masked, reason, phrase string) (*v1alpha1.TakeCareConversation, error) {
 	c := callOf(ctx)
 	g := c.guide
 	conv := &v1alpha1.TakeCareConversation{
-		Name: name, Namespace: h.s.Namespace, Labels: map[string]string{v1alpha1.LabelRole: "guide", GuideLabel: g.Name},
+		Name: name, Namespace: h.s.Namespace, Labels: map[string]string{v1alpha1.LabelRole: "guide", GuideLabel: g.Name, MessageLabel: digest},
 		Spec: v1alpha1.TakeCareConversationSpec{Guide: g.Name, Mode: v1alpha1.ModeLeadClimber, Channel: v1alpha1.ChannelRope, Caller: c.caller.Name, Level: g.Status.Level},
 	}
 	if err := h.s.Writer.Create(ctx, conv); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			// A concurrent send of the same message: its record stands.
 			existing, found, gerr := h.get(ctx, name)
-			if gerr != nil || !found || existing.Spec.Caller != c.caller.Name {
+			if gerr != nil || !found || !sameMessage(existing, g.Name, c.caller.Name, digest) {
 				return nil, errReused
 			}
 			return existing, nil
