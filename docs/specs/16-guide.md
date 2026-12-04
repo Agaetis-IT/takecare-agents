@@ -296,6 +296,8 @@ The Guide's kagent agent is rendered like the Kiné's (spec 11 §9): its instruc
 
 The engine changes are in lot G5b only (§6.2). The lead-climber mode needs none: one run per call, as the other roles.
 
+As built in 0.7.0: as the Kiné's, a changed rendering of the Guide's agent waits while a turn of the Guide is in flight, `Queued` or `Running`, at most until the deadline of the last one (its start, or its creation while it waits, plus `rope.timeoutSeconds`): kagent rolls the agent's pod on any change, and the turn's task would go with it. `EngineReady` stays True with reason `RenderPending`, naming the turn and the deadline; a turn's end wakes the Guide. The Guide's status has no `renderPendingSince` (a CRD change): the message carries the deadline only.
+
 ## 11. The gateway
 
 | What | Where | Policy |

@@ -5,6 +5,9 @@ package guide
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -51,8 +54,19 @@ func (f *fakeEngine) EnsureAgent(_ context.Context, a engine.Agent) error {
 	f.agents[a.Name] = a
 	return nil
 }
-func (*fakeEngine) RenderedHash(context.Context, string, string) (string, error) { return "", nil }
-func (*fakeEngine) Hash(engine.Agent) string                                     { return "" }
+// RenderedHash is the hash of the agent the engine holds, empty for none.
+func (f *fakeEngine) RenderedHash(_ context.Context, _, name string) (string, error) {
+	a, ok := f.agents[name]
+	if !ok {
+		return "", nil
+	}
+	return f.Hash(a), nil
+}
+
+func (*fakeEngine) Hash(a engine.Agent) string {
+	b, _ := json.Marshal(a)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
 func (f *fakeEngine) AgentReadiness(context.Context, string, string) (engine.Readiness, error) {
 	return engine.Readiness{Ready: f.ready, Reason: "NotReady", Message: "the pod is starting"}, nil
 }
