@@ -40,7 +40,7 @@ REAL_MODEL_API_KEY="${TAKECARE_MODEL_API_KEY:-}"
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=83
+CHECKS_EXPECTED=84
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -657,7 +657,8 @@ guide_turn() {
   kubectl -n "$E2E_NS" create configmap e2e-rope-issuer-jwks --from-file=jwks.json="${ROPE_DIR}/jwks.json" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   kubectl -n "$NS" create configmap e2e-rope-issuer-ca --from-file=ca.crt="${ROPE_DIR}/ca.crt" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   sed "s/:TAG$/:$(fakes_tag)/" test/e2e/guide.yaml | kubectl apply -f - >/dev/null
-  kubectl -n "$E2E_NS" rollout status deployment/e2e-rope-issuer --timeout=120s >/dev/null || true
+  check "the Guide's test issuer serves its keys over https in the pod network (its rollout)" \
+    kubectl -n "$E2E_NS" rollout status deployment/e2e-rope-issuer --timeout=120s
   check "the e2e Guide's agent is ready in the engine, on the runbooks connector (spec 16 §3.1)" \
     bash -c "for _ in \$(seq 60); do [[ \$($g='{.status.conditions[?(@.type==\"EngineReady\")].status} {.status.conditions[?(@.type==\"ConnectorsReady\")].status}') == 'True True' ]] && exit 0; sleep 5; done; exit 1"
   check "the e2e Guide's Rope is ready: its route and Bib accepted, its issuer's CA found by caConfigMap (spec 16 §8, §11)" \
@@ -714,6 +715,8 @@ guide_turn() {
   [[ "$failed" -eq "$before" ]] && return
   echo "--- the e2e Guide"
   kubectl -n "$NS" get takecareguide e2e -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
+  echo "--- the test issuer's pods"
+  kubectl -n "$E2E_NS" get pods -l app=e2e-rope-issuer -o wide || true
   echo "--- the conversations (no text)"
   kubectl -n "$NS" get takecareconversations -o json | jq -c '.items[] | {name: .metadata.name, caller: .spec.caller, phase: .status.phase,
     outcome: .status.outcome, reason: .status.reason, turns: [.status.turns[]? | {outcome, sources, runbook}]}' || true

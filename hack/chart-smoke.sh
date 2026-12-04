@@ -2165,11 +2165,14 @@ rope_gateway() {
   # shellcheck disable=SC1091
   source "${ROPE_DIR}/subjects.env"
   kubectl -n "$NS" create configmap smoke-rope-jwks --from-file=jwks.json="${ROPE_DIR}/jwks.json" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  # The stub listens on 8080 and the Guide's issuer on 8443 in the pod
-  # network: the proxy's JWKS egress is opened to them, as a customer opens
-  # it to a private identity provider.
+  # agentgateway's controller fetches both issuers' keys, the stub's on
+  # 8080 and the Guide's issuer's on 8443, and hands them to the proxy
+  # (v1.7.0, controller/pkg/agentgateway/jwks): the chart puts no egress
+  # policy on the controller, so nothing opens for the fetch. The proxy's
+  # JWKS egress is opened on 8080 in the pod network for another reason:
+  # the stub is also the smoke route's backend, which the proxy calls.
   rope_upgrade --set rope.enabled=true --set rope.host="$ROPE_HOST" --set rope.tls.secretName=smoke-rope-tls --set rope.service.type=ClusterIP \
-    --set 'rope.jwksEgress.cidrs={10.42.0.0/16}' --set 'rope.jwksEgress.ports={8080,8443}'
+    --set 'rope.jwksEgress.cidrs={10.42.0.0/16}' --set 'rope.jwksEgress.ports={8080}'
   kubectl apply -f - >/dev/null <<YAML
 apiVersion: apps/v1
 kind: Deployment
