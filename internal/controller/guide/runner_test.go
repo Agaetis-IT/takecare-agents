@@ -399,6 +399,55 @@ func TestRunnerWaitsQuietlyWhileAGuideIsSaturated(t *testing.T) {
 	}
 }
 
+// A turn held back by its Guide's concurrency goes back in the queue with
+// its creation, so that it keeps its place behind an older turn: a zero
+// time would put it ahead of every turn queued before it (spec 16 §10).
+func TestRunnerHeldBackTurnKeepsItsPlace(t *testing.T) {
+	t0 := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	// The newer turn sorts first by name: only its creation keeps it
+	// behind the older one.
+	newer := queuedTurn("guide-platform-0000000a", "q")
+	newer.CreationTimestamp = metav1.NewTime(t0.Add(time.Minute))
+	older := queuedTurn("guide-platform-0000000b", "q")
+	older.CreationTimestamp = metav1.NewTime(t0)
+	f := newRunner(t, engine.Result{}, readyGuide(), newer, older)
+	reads := &countingReader{Reader: f.c}
+	f.runner.Reader, f.runner.GateRetry = reads, time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = f.runner.Start(ctx)
+	}()
+	for !func() bool { f.runner.Turns.mu.Lock(); defer f.runner.Turns.mu.Unlock(); return f.runner.Turns.resumed }() {
+		time.Sleep(time.Millisecond)
+	}
+	f.runner.Turns.mu.Lock()
+	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: runningTurn}] = guideName
+	f.runner.Turns.mu.Unlock()
+	// The newer turn is the one the runner takes and holds back.
+	f.runner.Turns.Queue.Add(client.ObjectKeyFromObject(newer), newer.CreationTimestamp.Time)
+	deadline := time.Now().Add(10 * time.Second)
+	for reads.n.Load() < 2 || !f.runner.Turns.Queue.Contains(client.ObjectKeyFromObject(newer)) {
+		if time.Now().After(deadline) {
+			t.Fatal("the newer turn was not held back and put back")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	// The older turn arrives once the newer one is back in the queue: it
+	// is still served first.
+	f.runner.Turns.Queue.Add(client.ObjectKeyFromObject(older), older.CreationTimestamp.Time)
+	first, ok, err := f.runner.Turns.Queue.NextExcept(context.Background(), nil)
+	if err != nil || !ok {
+		t.Fatalf("next = %v, %v", ok, err)
+	}
+	if first != client.ObjectKeyFromObject(older) {
+		t.Errorf("served %s first, want the older turn %s", first.Name, older.Name)
+	}
+}
+
 // The queuer queues what the endpoint recorded, ends a record left
 // without its question, and a Running turn past its bound that no runner
 // holds.
