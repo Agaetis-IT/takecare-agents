@@ -26,6 +26,11 @@ var (
 	httpsURL  = regexp.MustCompile(`^https://[^\s/?#@]+(/[^\s?#]*)?$`)
 	printable = regexp.MustCompile(`^[!-~]+$`)
 	dnsName   = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
+	// caJWKS is the CRD's rule on the jwksURL of an issuer with a
+	// caConfigMap: a host without a colon (a name or an IPv4 address),
+	// then a port from 1 to 65535 when there is one. One regular
+	// expression, as the API server's CEL cost budget allows.
+	caJWKS = regexp.MustCompile(`^https://[^/?#@:]+(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/|$)`)
 )
 
 // Validate reads the list with the rules of spec 16 §8 and returns the
@@ -93,6 +98,8 @@ func validIssuer(i v1alpha1.ApprovedIssuer) error {
 		return fmt.Errorf("issuer %s: maxTokenLifetimeMinutes is not between 1 and 60", i.Name)
 	case i.CAConfigMap != "" && (len(i.CAConfigMap) > 253 || !dnsName.MatchString(i.CAConfigMap)):
 		return fmt.Errorf("issuer %s: caConfigMap is not a ConfigMap name", i.Name)
+	case i.CAConfigMap != "" && !caJWKS.MatchString(i.JWKSURL):
+		return fmt.Errorf("issuer %s: with caConfigMap, jwksURL's port is not a number from 1 to 65535 after a host name or an IPv4 address", i.Name)
 	case i.CAConfigMap != "":
 		if _, err := ParseJWKS(i.JWKSURL); err != nil {
 			return fmt.Errorf("issuer %s: %w", i.Name, err)

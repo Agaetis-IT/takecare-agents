@@ -107,6 +107,10 @@ func TestApprovedListValidation(t *testing.T) {
 			l.Spec.Issuers[0].CAConfigMap = corpCA
 			l.Spec.Issuers[0].JWKSURL = "https://idp.example.com:https/certs"
 		}, wantCAPort},
+		{"a private CA on an IPv6 literal", func(l *v1alpha1.TakeCareApprovedList) {
+			l.Spec.Issuers[0].CAConfigMap = corpCA
+			l.Spec.Issuers[0].JWKSURL = "https://[fd00::7]:8443/certs"
+		}, wantCAPort},
 		{"no CA, any port the URL pattern takes", func(l *v1alpha1.TakeCareApprovedList) {
 			l.Spec.Issuers[0].JWKSURL = "https://idp.example.com:65536/certs"
 		}, ""},

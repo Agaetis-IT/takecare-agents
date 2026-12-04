@@ -205,6 +205,9 @@ func TestValidateCAConfigMap(t *testing.T) {
 		{"a port out of range", func(i *v1alpha1.ApprovedIssuer) {
 			i.JWKSURL = "https://idp.ns.svc:70000/keys"
 		}, "port is not a number"},
+		{"a leading zero", func(i *v1alpha1.ApprovedIssuer) { i.JWKSURL = "https://idp.ns.svc:08443/keys" }, "port is not a number"},
+		{"an IPv6 literal", func(i *v1alpha1.ApprovedIssuer) { i.JWKSURL = "https://[fd00::7]:8443/keys" }, "IPv4 address"},
+		{"the highest port, no path", func(i *v1alpha1.ApprovedIssuer) { i.JWKSURL = "https://10.0.0.7:65535" }, ""},
 		{"no CA, the same port", func(i *v1alpha1.ApprovedIssuer) {
 			i.CAConfigMap, i.JWKSURL = "", "https://idp.ns.svc:70000/keys"
 		}, ""},
