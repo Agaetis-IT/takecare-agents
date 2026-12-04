@@ -17,6 +17,7 @@ on:
       - internal/front/**
       - internal/guard/**
       - internal/bib/**
+      - internal/rope/**
       - internal/controller/ranger/**
       - cmd/**
       - test/fakeslack/**
@@ -34,6 +35,7 @@ on:
       - internal/front/**
       - internal/guard/**
       - internal/bib/**
+      - internal/rope/**
       - internal/controller/ranger/**
       - cmd/**
       - test/fakeslack/**
