@@ -6,11 +6,19 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,7 +30,6 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -48,6 +55,8 @@ const (
 	keyRef          = "ref"
 	flagURL         = "--url"
 	cmdGuide        = "guide"
+	flagAccessible  = "--accessible"
+	keyError        = "error"
 )
 
 // The stub Rope: an A2A JSON-RPC server behind TLS that checks the
@@ -58,11 +67,20 @@ const (
 	// hostile holds a terminal escape, a bidirectional override and a
 	// zero-width space: none may reach the output.
 	hostile = "Restart\x1b[2J the\u202e pods\u200b first"
+	// hostileBell adds a bell, for the texts the server sends besides the
+	// answer: a refusal's phrase, an A2A error, the card's name, the
+	// conversation's id.
+	hostileBell = hostile + "\x07"
 )
 
 type stubRope struct {
 	srv   *httptest.Server
 	token string
+	// valid, when set, decides which tokens pass instead of token alone,
+	// given the number of sends already received.
+	valid func(token string, sends int) bool
+	// cardName is the agent card's name.
+	cardName string
 
 	mu     sync.Mutex
 	sends  []*a2a.Message
@@ -75,7 +93,7 @@ type stubRope struct {
 
 func newStubRope(t *testing.T, token string) *stubRope {
 	t.Helper()
-	s := &stubRope{token: token, turns: map[string]int{}, sent: make(chan string, 16)}
+	s := &stubRope{token: token, cardName: "Sherpa", turns: map[string]int{}, sent: make(chan string, 16)}
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.srv.Close)
 	return s
@@ -96,15 +114,22 @@ func (s *stubRope) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	s.mu.Lock()
 	s.bodies = append(s.bodies, r.URL.String()+"\n"+string(body))
+	sends := len(s.sends)
 	s.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer "+s.token {
+	auth := r.Header.Get("Authorization")
+	ok := auth == "Bearer "+s.token
+	if s.valid != nil {
+		tok, bearer := strings.CutPrefix(auth, "Bearer ")
+		ok = bearer && s.valid(tok, sends)
+	}
+	if !ok {
 		http.Error(w, "authentication failed", http.StatusUnauthorized)
 		return
 	}
 	base := "/rope/" + stubGuide + "/"
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == base+".well-known/agent-card.json":
-		writeJSON(w, &a2a.AgentCard{Name: "Sherpa", Description: "the platform's Guide", Version: "1"})
+		writeJSON(w, &a2a.AgentCard{Name: s.cardName, Description: "the platform's Guide", Version: "1"})
 	case r.Method == http.MethodPost && r.URL.Path == base:
 		s.rpc(w, body)
 	default:
@@ -145,6 +170,11 @@ func (s *stubRope) rpc(w http.ResponseWriter, body []byte) {
 		switch q {
 		case "401":
 			http.Error(w, "authentication failed", http.StatusUnauthorized)
+		case "401-hostile":
+			http.Error(w, hostileBell, http.StatusUnauthorized)
+		case "busy-hostile":
+			writeJSON(w, map[string]any{keyJSONRPC: jsonrpcVersion, "id": req.ID,
+				keyError: map[string]any{keyCode: -32602, keyMessage: hostileBell}})
 		case "403":
 			http.Error(w, "authorization failed", http.StatusForbidden)
 		case "429":
@@ -154,7 +184,7 @@ func (s *stubRope) rpc(w http.ResponseWriter, body []byte) {
 			http.Redirect(w, &http.Request{}, "https://elsewhere.invalid/", http.StatusFound)
 		case "busy":
 			writeJSON(w, map[string]any{keyJSONRPC: jsonrpcVersion, "id": req.ID,
-				"error": map[string]any{keyCode: -32602, keyMessage: "a turn of this conversation is running"}})
+				keyError: map[string]any{keyCode: -32602, keyMessage: "a turn of this conversation is running"}})
 		default:
 			reply(a2a.StreamResponse{Event: s.task(p.Message, q)})
 		}
@@ -172,13 +202,16 @@ func (s *stubRope) rpc(w http.ResponseWriter, body []byte) {
 		}
 		reply(t)
 	default:
-		writeJSON(w, map[string]any{keyJSONRPC: jsonrpcVersion, "id": req.ID, "error": map[string]any{keyCode: -32601, keyMessage: "unsupported"}})
+		writeJSON(w, map[string]any{keyJSONRPC: jsonrpcVersion, "id": req.ID, keyError: map[string]any{keyCode: -32601, keyMessage: "unsupported"}})
 	}
 }
 
 // task is the turn's task, by question.
 func (s *stubRope) task(m *a2a.Message, q string) *a2a.Task {
 	ctxID := cmpOrString(m.ContextID, stubConversation)
+	if q == "hostile-context" {
+		ctxID = "guide-" + hostileBell
+	}
 	s.mu.Lock()
 	s.turns[ctxID]++
 	turn := s.turns[ctxID]
@@ -250,22 +283,28 @@ const (
 )
 
 // TestGuideTokenHelper is the token command of the tests: it records its
-// arguments, its environment and each run in helperDirEnv, says something
-// on stderr, prints helperTokenEnv and exits with helperExitEnv.
+// arguments, its environment's digest (key names and hashes, never a
+// value) and each run in helperDirEnv, says something on stderr, prints
+// helperTokenEnv and exits with helperExitEnv. helperTokenEnv may list
+// tokens separated by commas: the n-th run prints the n-th, the last one
+// after.
 func TestGuideTokenHelper(t *testing.T) {
 	if os.Getenv(helperEnv) != "1" {
 		t.Skip("run as the token command of the guide tests only")
 	}
 	dir := os.Getenv(helperDirEnv)
 	args, _ := json.Marshal(os.Args[1:])
-	env, _ := json.Marshal(os.Environ())
+	env, _ := json.Marshal(envDigest(os.Environ()))
+	before, _ := os.ReadFile(filepath.Join(dir, "runs")) //nolint:gosec // the test's own temporary directory
+	tokens := strings.Split(os.Getenv(helperTokenEnv), ",")
+	tok := tokens[min(strings.Count(string(before), "run"), len(tokens)-1)]
 	_ = os.WriteFile(filepath.Join(dir, "args"), args, 0o600)                                   //nolint:gosec // the test's own temporary directory
 	_ = os.WriteFile(filepath.Join(dir, "env"), env, 0o600)                                     //nolint:gosec // the test's own temporary directory
 	f, _ := os.OpenFile(filepath.Join(dir, "runs"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // the test's own temporary directory
 	_, _ = f.WriteString("run\n")
 	_ = f.Close()
 	_, _ = fmt.Fprintln(os.Stderr, "token helper: signing in")
-	_, _ = fmt.Fprintln(os.Stdout, os.Getenv(helperTokenEnv))
+	_, _ = fmt.Fprintln(os.Stdout, tok)
 	code := 0
 	if os.Getenv(helperExitEnv) != "" {
 		code = 3
@@ -376,6 +415,136 @@ func TestGuideAskOutcomes(t *testing.T) {
 	}
 }
 
+// A token that expires during a turn is fetched again before the turn's
+// next request: the send passes with the first token, the reads of the
+// turn past waitSeconds need the second, and the turn is answered.
+func TestGuideTokenRefreshDuringTurn(t *testing.T) {
+	t0 := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	short, long := testJWT(t0.Add(90*time.Second)), testJWT(t0.Add(time.Hour))
+	dir := guideEnv(t, short+","+long)
+	s := newStubRope(t, short)
+	// The first token passes for the send only: the gateway refuses it
+	// once it expired, at the turn's reads.
+	s.valid = func(tok string, sends int) bool { return tok == long || (tok == short && sends == 0) }
+	a, out, errOut := guideApp(strings.NewReader(""), false)
+	// Two minutes pass once the send is in: the first token then expires
+	// within the refresh window.
+	a.now = func() time.Time {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(s.sends) == 0 {
+			return t0
+		}
+		return t0.Add(2 * time.Minute)
+	}
+	if code := a.run(t.Context(), s.args(t, flagAsk, qSlow)); code != ExitOK {
+		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out.String(), "answered after a while") {
+		t.Errorf("no answer:\n%s", out)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "runs")) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "run"); n != 2 {
+		t.Errorf("the token command ran %d times, want 2", n)
+	}
+	noToken(t, short, out.String(), errOut.String())
+	noToken(t, long, out.String(), errOut.String())
+}
+
+// Every text the server sends besides the answer goes through the
+// printable filter too: the gateway's refusal phrase, the endpoint's A2A
+// error, the agent card's name in the byline, and the conversation's id
+// in the footer.
+func TestGuideHostileServerText(t *testing.T) {
+	token := testJWT(time.Now().Add(time.Hour))
+	cases := []struct {
+		name, input string
+		args        []string
+		code        int
+		want        string
+	}{
+		{"refusal phrase", "", []string{flagAsk, "401-hostile"}, ExitError, "HTTP 401): Restart[2J the pods first"},
+		{"a2a error", "", []string{flagAsk, "busy-hostile"}, ExitError, "the Rope refused the message: Restart[2J the pods first"},
+		{"conversation id", "", []string{flagAsk, "hostile-context"}, ExitOK, "conversation guide-Restart[2J the pods first, turn 1"},
+		{"card name", "/exit\n", []string{flagAccessible}, ExitOK, "Guide/platform"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			guideEnv(t, token)
+			s := newStubRope(t, token)
+			s.cardName = hostileBell
+			a, out, errOut := guideApp(strings.NewReader(tc.input), tc.input != "")
+			code := a.run(t.Context(), s.args(t, tc.args...))
+			got := out.String() + errOut.String()
+			if code != tc.code {
+				t.Fatalf("exit %d, want %d\n%q", code, tc.code, got)
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("output lacks %q:\n%q", tc.want, got)
+			}
+			for _, bad := range []string{"\x1b", "\u202e", "\u200b", "\x07"} {
+				if strings.Contains(got, bad) {
+					t.Errorf("%q reached the output:\n%q", bad, got)
+				}
+			}
+		})
+	}
+}
+
+// TLS is verified: a Rope whose certificate no trusted authority signed,
+// without --ca-file or with another authority's bundle, stops the command
+// with 2 before any request reaches it.
+func TestGuideTLSUnknownAuthority(t *testing.T) {
+	token := testJWT(time.Now().Add(time.Hour))
+	other := otherCAFile(t)
+	for name, extra := range map[string][]string{"no ca-file": nil, "another authority": {flagCAFile, other}} {
+		t.Run(name, func(t *testing.T) {
+			guideEnv(t, token)
+			s := newStubRope(t, token)
+			args := append([]string{cmdGuide, stubGuide, flagURL, s.srv.URL, flagAsk, qAnswer}, extra...)
+			a, out, errOut := guideApp(strings.NewReader(""), false)
+			if code := a.run(t.Context(), args); code != ExitError {
+				t.Fatalf("exit %d, want 2\n%s%s", code, out, errOut)
+			}
+			// x509's reason: "signed by unknown authority" from Go's
+			// verifier, "is not trusted" from macOS's.
+			if e := errOut.String(); !strings.Contains(e, "cannot be reached") || !strings.Contains(e, "x509:") {
+				t.Errorf("stderr lacks the certificate's reason:\n%s", e)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if len(s.bodies) != 0 || len(s.sends) != 0 {
+				t.Errorf("%d requests reached the Rope's handler, want none", len(s.bodies))
+			}
+		})
+	}
+}
+
+// otherCAFile writes a self-signed authority that did not sign the
+// stub's certificate.
+func otherCAFile(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "another authority"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "other-ca.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // The first message carries no taskId and no contextId; --continue sends
 // the conversation's contextId and still no taskId.
 func TestGuideContinue(t *testing.T) {
@@ -467,7 +636,7 @@ func TestGuideInteractive(t *testing.T) {
 	guideEnv(t, token)
 	s := newStubRope(t, token)
 	a, out, errOut := guideApp(strings.NewReader("answer\n\n  \nrefuse\n/exit\nnever sent\n"), true)
-	if code := a.run(t.Context(), s.args(t, "--accessible")); code != ExitOK {
+	if code := a.run(t.Context(), s.args(t, flagAccessible)); code != ExitOK {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
 	if len(s.sends) != 2 {
@@ -502,7 +671,7 @@ func TestGuideInteractiveEnds(t *testing.T) {
 			guideEnv(t, token)
 			s := newStubRope(t, token)
 			a, out, errOut := guideApp(strings.NewReader(tc.input), tc.terminal)
-			if code := a.run(t.Context(), s.args(t, "--accessible")); code != tc.code {
+			if code := a.run(t.Context(), s.args(t, flagAccessible)); code != tc.code {
 				t.Fatalf("exit %d, want %d\n%s%s", code, tc.code, out, errOut)
 			}
 		})
@@ -520,7 +689,7 @@ func TestGuideInterrupts(t *testing.T) {
 	a, out, errOut := guideApp(in, true)
 	a.signals = signals
 	done := make(chan int, 1)
-	go func() { done <- a.run(context.Background(), s.args(t, "--accessible")) }()
+	go func() { done <- a.run(context.Background(), s.args(t, flagAccessible)) }()
 	if _, err := io.WriteString(typed, "hang\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -570,6 +739,10 @@ func TestGuideUsageErrors(t *testing.T) {
 		{"continue alone", []string{cmdGuide, stubGuide, "--continue", "c"}, "--continue needs --ask"},
 		{"json conversation", []string{cmdGuide, stubGuide, outputFlag, outputJSON}, "--output json needs --ask"},
 		{"http address", []string{cmdGuide, stubGuide, flagAsk, "x", flagURL, "http://rope.example"}, "is not https"},
+		// The token command comes from the environment only: no flag
+		// gives it or the token itself (spec 13 §3.7, spec 16 §6.1).
+		{"token-command flag", []string{cmdGuide, stubGuide, "--token-command", "x", flagAsk, "x"}, "flag provided but not defined: -token-command"},
+		{"token flag", []string{cmdGuide, stubGuide, "--token", "x", flagAsk, "x"}, "flag provided but not defined: -token"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -619,9 +792,9 @@ func TestGuideTokenCommand(t *testing.T) {
 	if !slices.Equal(args, want) {
 		t.Errorf("arguments %q, want %q", args, want)
 	}
-	// Compared by key and value, reported by key only: an environment
-	// may hold secrets.
-	got, proc := slices.Sorted(slices.Values(env)), slices.Sorted(slices.Values(os.Environ()))
+	// Compared by key and hash, reported by key only: an environment may
+	// hold secrets, and the helper never records a value.
+	got, proc := slices.Sorted(slices.Values(env)), slices.Sorted(slices.Values(envDigest(os.Environ())))
 	if !slices.Equal(got, proc) {
 		t.Errorf("the token command's environment differs from the process's in %q", envDiff(got, proc))
 	}
@@ -639,6 +812,19 @@ func TestGuideTokenCommand(t *testing.T) {
 	}
 }
 
+// envDigest is an environment as key names and hashes: each entry
+// becomes KEY=<sha256 of the whole entry>, so that two environments
+// compare without either value being written or printed.
+func envDigest(environ []string) []string {
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		k, _, _ := strings.Cut(kv, "=")
+		sum := sha256.Sum256([]byte(kv))
+		out = append(out, k+"="+hex.EncodeToString(sum[:]))
+	}
+	return out
+}
+
 // envDiff names the keys whose entries differ between two environments,
 // never their values.
 func envDiff(a, b []string) []string {
@@ -651,6 +837,31 @@ func envDiff(a, b []string) []string {
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
+}
+
+// envDiff and envDigest print key names only: a secret-shaped value,
+// assembled at run time, reaches neither.
+func TestEnvDiffNamesKeysOnly(t *testing.T) {
+	secret := strings.Join([]string{"sk", "ant", "api03", strings.Repeat("Qx7", 12)}, "-")
+	other := strings.Join([]string{"ghp", strings.Repeat("Z9k", 12)}, "_")
+	a := []string{"HOME=/home/a", "TAKECARE_TEST_SECRET=" + secret, "ONLY_A=" + other}
+	b := []string{"HOME=/home/a", "TAKECARE_TEST_SECRET=" + other}
+	want := []string{"ONLY_A", "TAKECARE_TEST_SECRET"}
+	for name, diff := range map[string][]string{"raw": envDiff(a, b), "digest": envDiff(envDigest(a), envDigest(b))} {
+		if !slices.Equal(diff, want) {
+			t.Errorf("%s: %d keys, want %q", name, len(diff), want)
+		}
+		for _, k := range diff {
+			if strings.Contains(k, secret) || strings.Contains(k, other) || strings.Contains(k, "=") {
+				t.Errorf("%s: an entry holds more than a key name", name)
+			}
+		}
+	}
+	for _, d := range envDigest(a) {
+		if strings.Contains(d, secret) || strings.Contains(d, other) || strings.Contains(d, "/home/a") {
+			t.Error("a digest holds a value")
+		}
+	}
 }
 
 // unsetenv removes key from the process environment for the test.
@@ -822,11 +1033,14 @@ type fakeGuideReader struct {
 
 func (f *fakeGuideReader) Get(_ context.Context, key client.ObjectKey, obj client.Object) error {
 	f.gets++
-	u, ok := obj.(*unstructured.Unstructured)
-	if !ok || u.GroupVersionKind() != guideKind || key != (client.ObjectKey{Namespace: "takecare-system", Name: stubGuide}) {
+	g, ok := obj.(*v1alpha1.TakeCareGuide)
+	if !ok || key != (client.ObjectKey{Namespace: "takecare-system", Name: stubGuide}) {
 		return fmt.Errorf("unexpected get %T %v", obj, key)
 	}
-	return unstructured.SetNestedField(u.Object, f.url, "status", "rope", "url")
+	if f.url != "" {
+		g.Status.Rope = &v1alpha1.GuideRopeStatus{URL: f.url}
+	}
+	return nil
 }
 
 func (f *fakeGuideReader) List(_ context.Context, list client.ObjectList, _ ...client.ListOption) error {
@@ -888,7 +1102,7 @@ func TestGuideWritesNoFile(t *testing.T) {
 	s := newStubRope(t, token)
 	ca := s.caFile(t)
 	a, out, errOut := guideApp(strings.NewReader("answer\n"), true)
-	if code := a.run(t.Context(), []string{cmdGuide, stubGuide, flagURL, s.srv.URL, flagCAFile, ca, "--accessible"}); code != ExitOK {
+	if code := a.run(t.Context(), []string{cmdGuide, stubGuide, flagURL, s.srv.URL, flagCAFile, ca, flagAccessible}); code != ExitOK {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
 	var written []string
@@ -910,7 +1124,7 @@ func TestRopeTransportPinsTheHost(t *testing.T) {
 		sent++
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}")), Header: http.Header{}}, nil
 	})
-	tr := &ropeTransport{host: "rope.example", token: func() string { return "test-value" }, next: next}
+	tr := &ropeTransport{host: "rope.example", token: func(context.Context) (string, error) { return "test-value", nil }, next: next}
 	for _, u := range []string{"https://elsewhere.example/rope/platform/", "http://rope.example/rope/platform/", "https://rope.example:8443/"} {
 		req, _ := http.NewRequest(http.MethodGet, u, nil)
 		if _, err := tr.RoundTrip(req); err == nil {

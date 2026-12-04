@@ -13,6 +13,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,8 +60,11 @@ func splitTokenCommand(v string) []string {
 	return argv
 }
 
-// tokenSource runs the token command and keeps its token in memory.
+// tokenSource runs the token command and keeps its token in memory. The
+// Rope's transport asks it for the token before every request, so a turn
+// that outlives its token gets a fresh one; mu orders those asks.
 type tokenSource struct {
+	mu   sync.Mutex
 	argv []string
 	// stderr receives the token command's standard error: the person's
 	// terminal.
@@ -84,6 +88,8 @@ func newTokenSource(getenv func(string) string, stderr io.Writer, now func() tim
 // token returns the token, running the token command first when none is
 // held or the one held expires within tokenRefresh.
 func (s *tokenSource) token(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.value != "" && (s.expiry.IsZero() || s.expiry.Sub(s.now()) > tokenRefresh) {
 		return s.value, nil
 	}
@@ -93,6 +99,13 @@ func (s *tokenSource) token(ctx context.Context) (string, error) {
 	}
 	s.value, s.expiry = v, jwtExpiry(v)
 	return s.value, nil
+}
+
+// current is the token held, empty when none: what scrub hides.
+func (s *tokenSource) current() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.value
 }
 
 // run runs the token command directly, found on PATH when it has no /,

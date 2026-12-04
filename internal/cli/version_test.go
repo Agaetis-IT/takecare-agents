@@ -68,7 +68,7 @@ func TestVersionCommand(t *testing.T) {
 		t.Errorf("version --output json = %+v", b)
 	}
 	out.Reset()
-	if got := a.run(t.Context(), []string{cmdVersion, "--no-color", "--accessible"}); got != ExitOK {
+	if got := a.run(t.Context(), []string{cmdVersion, "--no-color", flagAccessible}); got != ExitOK {
 		t.Fatalf("exit %d, stderr %q", got, errOut.String())
 	}
 	if !strings.HasPrefix(out.String(), "takecare "+b.Version+"\n") {

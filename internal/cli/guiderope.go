@@ -73,10 +73,12 @@ func (e *ropeRefusal) Error() string {
 }
 
 // ropeTransport pins every request to the Rope's scheme and host and adds
-// the person's token to it.
+// the person's token to it, asked for before each request: a token that
+// expires during a turn is fetched again before the next read of the turn
+// (spec 16 §6.1).
 type ropeTransport struct {
 	host  string
-	token func() string
+	token func(context.Context) (string, error)
 	next  http.RoundTripper
 }
 
@@ -84,8 +86,12 @@ func (t *ropeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" || req.URL.Host != t.host {
 		return nil, fmt.Errorf("takecare guide calls the Rope at https://%s only: %s://%s refused", t.host, req.URL.Scheme, req.URL.Host)
 	}
+	tok, err := t.token(req.Context())
+	if err != nil {
+		return nil, err
+	}
 	r := req.Clone(req.Context())
-	r.Header.Set("Authorization", "Bearer "+t.token())
+	r.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := t.next.RoundTrip(r)
 	if err != nil {
 		return nil, err
@@ -150,8 +156,8 @@ type rope struct {
 }
 
 // newRope builds the client. token returns the token of the call being
-// made.
-func newRope(ctx context.Context, endpoint *url.URL, tlsConfig *tls.Config, token func() string, poll time.Duration) (*rope, error) {
+// made, fetched again when it expires soon.
+func newRope(ctx context.Context, endpoint *url.URL, tlsConfig *tls.Config, token func(context.Context) (string, error), poll time.Duration) (*rope, error) {
 	base := &http.Transport{TLSClientConfig: tlsConfig, Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true}
 	hc := &http.Client{
 		Transport: &ropeTransport{host: endpoint.Host, token: token, next: base},

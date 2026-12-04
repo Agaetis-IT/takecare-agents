@@ -16,8 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -60,10 +58,6 @@ the token command failing and the Rope's 401, 403 and 429 included.
 
 // guideSchemaVersion versions the shape of guide --output json.
 const guideSchemaVersion = 1
-
-// guideKind is the Guide's kind, read as an unstructured object: the
-// command needs one field of its status.
-var guideKind = schema.GroupVersionKind{Group: v1alpha1.GroupVersion.Group, Version: v1alpha1.GroupVersion.Version, Kind: "TakeCareGuide"}
 
 // guideName is a Guide's name: a DNS label of at most 48 characters
 // (spec 16 §3.1), which the endpoint's path carries.
@@ -136,7 +130,7 @@ func (a *app) guide(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.fail("guide: %v", err)
 	}
-	r, err := newRope(ctx, endpoint, tlsConfig, func() string { return tokens.value }, a.guidePollInterval())
+	r, err := newRope(ctx, endpoint, tlsConfig, tokens.token, a.guidePollInterval())
 	if err != nil {
 		return a.fail("guide: %v", err)
 	}
@@ -179,12 +173,14 @@ func (a *app) ropeAddress(ctx context.Context, name string, o guideOpts) (string
 	if err != nil {
 		return "", nil, fmt.Errorf("read the Guide's address (or give --url): %w", err)
 	}
-	g := &unstructured.Unstructured{}
-	g.SetGroupVersionKind(guideKind)
+	g := &v1alpha1.TakeCareGuide{}
 	if err := r.Get(ctx, client.ObjectKey{Namespace: o.namespace, Name: name}, g); err != nil {
 		return "", nil, fmt.Errorf("read the Guide %s/%s (or give --url): %w", o.namespace, name, err)
 	}
-	address, _, _ := unstructured.NestedString(g.Object, "status", "rope", "url")
+	var address string
+	if g.Status.Rope != nil {
+		address = g.Status.Rope.URL
+	}
 	if address == "" {
 		return "", nil, fmt.Errorf("the Guide %s/%s has no Rope address in its status (status.rope.url): is spec.rope set and RopeReady true?", o.namespace, name)
 	}
@@ -226,10 +222,12 @@ type guideSession struct {
 
 // fail prints why the session cannot go on, the token scrubbed from it.
 func (s *guideSession) fail(format string, args ...any) int {
-	return s.a.fail("%s", scrub(fmt.Sprintf("guide: "+format, args...), s.tokens.value))
+	return s.a.fail("%s", scrub(fmt.Sprintf("guide: "+format, args...), s.tokens.current()))
 }
 
-// turn fetches a fresh token when needed, then runs one turn.
+// turn fetches a fresh token when needed, so that a failing token command
+// stops the turn before its send, then runs one turn; the transport asks
+// again before each of the turn's requests.
 func (s *guideSession) turn(ctx context.Context, question string) (*turnResult, error) {
 	if _, err := s.tokens.token(ctx); err != nil {
 		return nil, err
@@ -272,7 +270,7 @@ func (s *guideSession) one(ctx context.Context) int {
 // message, or the Rope's refusal, error or absence.
 func (s *guideSession) errText(err error) string {
 	if te, ok := errors.AsType[*tokenError](err); ok {
-		return te.Error()
+		return kubeview.Printable(te.Error())
 	}
 	return kubeview.Printable(ropeError(err, s.rope.endpoint))
 }
