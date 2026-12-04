@@ -43,8 +43,8 @@ const (
 	rbRestart   = "rb-restart"
 	runningTurn = "guide-platform-running"
 	// Keys of the unstructured objects and maps the tests read.
-	fieldName, fieldKind, fieldStatus, fieldObserved = "name", "kind", "status", "observedGeneration"
-	ropePolicy                                       = ropeRoute + bib.PolicySuffix
+	fieldName, fieldKind, fieldStatus, fieldObserved, fieldType = "name", "kind", "status", "observedGeneration", "type"
+	ropePolicy                                                  = ropeRoute + bib.PolicySuffix
 )
 
 // fakeEngine records what the controller asks of the engine.
@@ -240,7 +240,7 @@ func (f *fixture) acceptAt(t *testing.T, status metav1.ConditionStatus, lag int6
 		}
 		_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{
 			o.parent:     map[string]any{fieldName: o.gate},
-			"conditions": []any{map[string]any{"type": "Accepted", fieldStatus: string(status), "reason": "Test", "message": "refused for the test", fieldObserved: observedGen}},
+			"conditions": []any{map[string]any{fieldType: "Accepted", fieldStatus: string(status), "reason": "Test", "message": "refused for the test", fieldObserved: observedGen}},
 		}}, fieldStatus, o.list)
 		if err := f.c.Update(context.Background(), u); err != nil {
 			t.Fatal(err)

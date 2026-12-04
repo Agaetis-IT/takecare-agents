@@ -107,7 +107,7 @@ func TestAcceptedReadsWithoutGet(t *testing.T) {
 	policy.SetName(RouteName(g) + bib.PolicySuffix)
 	policy.SetGeneration(1)
 	verdict := func(ref, name string) []any {
-		accepted := map[string]any{"type": "Accepted", fieldStatus: "True", fieldObserved: int64(1)}
+		accepted := map[string]any{fieldType: "Accepted", fieldStatus: "True", fieldObserved: int64(1)}
 		target := map[string]any{}
 		_ = unstructured.SetNestedField(target, name, fieldName)
 		return []any{map[string]any{ref: target, "conditions": []any{accepted}}}

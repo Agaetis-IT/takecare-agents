@@ -236,8 +236,8 @@ func TestRunnerRangerMasking(t *testing.T) {
 func TestRunnerMasksCitedSources(t *testing.T) {
 	email, phone := "alice.martin@example.com", "+33 6 12 34 56 78"
 	block, err := json.Marshal(map[string]any{
-		"sources": []map[string]string{{fieldKind: "MapEntity", "ref": "oncall " + email}, {fieldKind: "MapEntity", "ref": "desk " + phone}, {fieldKind: "Runbook", "ref": rbRestart}},
-		"runbook": map[string]any{fieldName: "call " + email, "step": 1, "of": 2},
+		"sources": []v1alpha1.ConversationSource{{Kind: "MapEntity", Ref: "oncall " + email}, {Kind: "MapEntity", Ref: "desk " + phone}, {Kind: "Runbook", Ref: rbRestart}},
+		"runbook": v1alpha1.RunbookStep{Name: "call " + email, Step: 1, Of: 2},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -251,7 +251,7 @@ func (f *fixture) resolve(t *testing.T, status metav1.ConditionStatus, message s
 	u := f.get(t, routes.HTTPRouteGVK, ropeRoute)
 	parents, _, _ := unstructured.NestedSlice(u.Object, fieldStatus, "parents")
 	p := parents[0].(map[string]any)
-	p["conditions"] = append(p["conditions"].([]any), map[string]any{"type": "ResolvedRefs", fieldStatus: string(status),
+	p["conditions"] = append(p["conditions"].([]any), map[string]any{fieldType: "ResolvedRefs", fieldStatus: string(status),
 		"reason": "BackendNotFound", "message": message, fieldObserved: u.GetGeneration()})
 	_ = unstructured.SetNestedSlice(u.Object, parents, fieldStatus, "parents")
 	if err := f.c.Update(context.Background(), u); err != nil {
