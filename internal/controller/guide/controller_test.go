@@ -282,7 +282,7 @@ func TestReconcileRendersTheGuide(t *testing.T) {
 	}
 	f.accept(t, metav1.ConditionTrue)
 	g = f.reconcile(t)
-	if c := cond(g, v1alpha1.ConditionRopeReady); c.Status != metav1.ConditionTrue || !strings.Contains(c.Message, "ResolvedRefs False") {
+	if c := cond(g, v1alpha1.ConditionRopeReady); c.Status != metav1.ConditionTrue || strings.Contains(c.Message, "ResolvedRefs") || strings.Contains(c.Message, "until") {
 		t.Errorf("RopeReady once accepted: %+v", c)
 	}
 	if c := cond(g, v1alpha1.ConditionReady); c.Status != metav1.ConditionTrue {

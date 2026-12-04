@@ -28,14 +28,15 @@ import (
 
 // RopeReady reasons.
 const (
-	ReasonRopeOff          = "RopeOff"
-	ReasonRopePending      = "Pending"
-	ReasonRopeRejected     = "Rejected"
-	ReasonCallerUnresolved = "CallerUnresolved"
-	ReasonForeignRoute     = "ForeignRoute"
-	ReasonIssuerCAMissing  = "IssuerCAMissing"
-	ReasonIssuerCAInvalid  = "IssuerCAInvalid"
-	ReasonPartiallyValid   = "PolicyPartiallyValid"
+	ReasonRopeOff           = "RopeOff"
+	ReasonRopePending       = "Pending"
+	ReasonRopeRejected      = "Rejected"
+	ReasonCallerUnresolved  = "CallerUnresolved"
+	ReasonForeignRoute      = "ForeignRoute"
+	ReasonIssuerCAMissing   = "IssuerCAMissing"
+	ReasonIssuerCAInvalid   = "IssuerCAInvalid"
+	ReasonPartiallyValid    = "PolicyPartiallyValid"
+	ReasonBackendUnresolved = "BackendUnresolved"
 )
 
 // maxGatewayMessage bounds the gateway's own words repeated in RopeReady.
@@ -121,7 +122,7 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 	if err != nil {
 		return 0, err
 	}
-	verdict, rejected, partial, err := r.accepted(ctx, g)
+	verdict, rejected, partial, backend, err := r.accepted(ctx, g)
 	if err != nil {
 		return 0, err
 	}
@@ -132,6 +133,10 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 		st.set(v1alpha1.ConditionRopeReady, false, ReasonRopeRejected, verdict)
 	case verdict != "":
 		st.set(v1alpha1.ConditionRopeReady, false, ReasonRopePending, verdict)
+		return requeueNotReady, nil
+	case backend != "":
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonBackendUnresolved,
+			"the gateway cannot resolve the Rope route's backend, the operator's Rope Service, so no call reaches the endpoint: "+backend)
 		return requeueNotReady, nil
 	case len(missing) > 0:
 		st.set(v1alpha1.ConditionRopeReady, false, ReasonIssuerCAMissing, fmt.Sprintf(
@@ -150,7 +155,7 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 			"left out of the Rope's policy, the others are served: %s", strings.Join(unresolved, ", ")))
 	default:
 		st.set(v1alpha1.ConditionRopeReady, true, ReasonReady, fmt.Sprintf(
-			"the Rope's route and its Bib policy are accepted by the gateway, for %d caller(s); until the operator serves the Rope's endpoint, the route's backend stays unresolved (ResolvedRefs False), which is expected", len(callers)))
+			"the Rope's route and its Bib policy are accepted by the gateway, for %d caller(s)", len(callers)))
 	}
 	return 0, nil
 }
@@ -174,13 +179,15 @@ func (r *Reconciler) route(g *v1alpha1.TakeCareGuide) *unstructured.Unstructured
 
 // accepted reads the gateway's verdict on the route and its policy: empty
 // when both are Accepted at their generation, otherwise why not, and
-// whether the gateway refused one. Only Accepted counts: the backend's
-// resolution is not the Rope's check. An Accepted True with reason
+// whether the gateway refused one. The route's ResolvedRefs False at its
+// generation means the gateway cannot reach the operator's Rope Service:
+// backend carries the gateway's message, made printable and bounded. A
+// route without ResolvedRefs is not held back by it. An Accepted True with reason
 // PartiallyValid means the gateway dropped a part it could not resolve,
 // such as an issuer whose keys it cannot fetch, whose tokens it then
 // refuses (agentgateway v1.7.0, PolicyConditionMap): partial carries the
 // gateway's message, made printable and bounded.
-func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (verdict string, rejected bool, partial string, err error) {
+func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (verdict string, rejected bool, partial, backend string, err error) {
 	for _, o := range []struct {
 		gvk                schema.GroupVersionKind
 		name, list, parent string
@@ -190,10 +197,10 @@ func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (v
 	} {
 		u, err := r.read(ctx, o.gvk, g.Namespace, o.name)
 		if err != nil {
-			return "", false, "", err
+			return "", false, "", "", err
 		}
 		if u == nil {
-			return fmt.Sprintf("%s %s is not in the cache yet", o.gvk.Kind, o.name), false, "", nil
+			return fmt.Sprintf("%s %s is not in the cache yet", o.gvk.Kind, o.name), false, "", "", nil
 		}
 		items, _, _ := unstructured.NestedSlice(u.Object, "status", o.list)
 		found := false
@@ -205,13 +212,19 @@ func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (v
 			conds, _, _ := unstructured.NestedSlice(m, "conditions")
 			for _, c := range conds {
 				cond, _ := c.(map[string]any)
-				if cond["type"] != "Accepted" || !observed(cond, u.GetGeneration()) {
+				if !observed(cond, u.GetGeneration()) {
+					continue
+				}
+				reason, _ := cond["reason"].(string)
+				msg, _ := cond["message"].(string)
+				if cond["type"] == "ResolvedRefs" && o.gvk == routes.HTTPRouteGVK && cond["status"] != "True" && backend == "" {
+					backend = fmt.Sprintf("%s %s: %s %s", o.gvk.Kind, o.name, printable(reason), printable(msg))
+				}
+				if cond["type"] != "Accepted" {
 					continue
 				}
 				if cond["status"] != "True" {
-					reason, _ := cond["reason"].(string)
-					msg, _ := cond["message"].(string)
-					return fmt.Sprintf("the gateway refuses %s %s: %s %s", o.gvk.Kind, o.name, printable(reason), printable(msg)), true, "", nil
+					return fmt.Sprintf("the gateway refuses %s %s: %s %s", o.gvk.Kind, o.name, printable(reason), printable(msg)), true, "", "", nil
 				}
 				if msg, _ := cond["message"].(string); cond["reason"] == partiallyValid && partial == "" {
 					partial = fmt.Sprintf("%s %s: %s", o.gvk.Kind, o.name, printable(msg))
@@ -220,10 +233,10 @@ func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (v
 			}
 		}
 		if !found {
-			return fmt.Sprintf("the gateway has not accepted %s %s yet", o.gvk.Kind, o.name), false, "", nil
+			return fmt.Sprintf("the gateway has not accepted %s %s yet", o.gvk.Kind, o.name), false, "", "", nil
 		}
 	}
-	return "", false, partial, nil
+	return "", false, partial, backend, nil
 }
 
 // partiallyValid is agentgateway's reason for a policy accepted in part
