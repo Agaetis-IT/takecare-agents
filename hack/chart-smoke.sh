@@ -1972,14 +1972,16 @@ rope_operator() {
 }
 
 # rope_port_closed: a pod that is not the Rope's proxy cannot reach the
-# operator's Rope port (its NetworkPolicy): the connection times out, curl
-# exit 28, and nothing else counts (a refused connection or an answer is
-# not this policy's work).
+# operator's Rope port (its NetworkPolicy): no connection is made, curl
+# exit 7 (k3s' policy controller rejects the packet) or 28 (a controller
+# that drops it). An answer of any status fails. The check before this one
+# reached the same port through the Rope Gateway, so a refusal here is the
+# policy's, not a port nobody listens on.
 rope_port_closed() {
   local rc=0
   kubectl -n "$NS" exec smoke-rope-curl -- curl -sS -o /dev/null --connect-timeout 5 --max-time 8 -X POST \
     "http://takecare-operator-rope.${NS}.svc.cluster.local:8444/rope/smoke-op/" >/dev/null 2>&1 || rc=$?
-  [[ "$rc" == 28 ]] || { echo "  the operator's Rope port from another pod: curl exit ${rc}, want 28 (timed out)" >>"$DIAG"; return 1; }
+  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the operator's Rope port from another pod: curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
 }
 
 # rope_alerts_open: the same pod still reaches the operator's alert
