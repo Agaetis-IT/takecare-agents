@@ -1,0 +1,3 @@
+Added
+
+- An approved-list issuer can sit behind a private CA: its new optional field `caConfigMap` names a ConfigMap of the operator's namespace whose `ca.crt` holds the CA's PEM bundle. For such an issuer, the Guide's Bib policy fetches the keys through an `AgentgatewayBackend` that the Guide renders and owns (`rope-guide-<guide>-bib-<issuer>`), connecting to the `jwksURL`'s host and port with TLS verified by that CA alone, through `jwks.remote.backendRef` and `jwksPath` instead of `jwks.remote.url`. Issuers without the field are rendered as before, against the gateway's system roots. `RopeReady` is False with reason `IssuerCAMissing` while the ConfigMap or its key is missing; the operator only checks that they are there and never reads a Secret.
