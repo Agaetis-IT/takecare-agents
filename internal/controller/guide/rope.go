@@ -9,12 +9,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/util/cert"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -32,7 +34,12 @@ const (
 	ReasonCallerUnresolved = "CallerUnresolved"
 	ReasonForeignRoute     = "ForeignRoute"
 	ReasonIssuerCAMissing  = "IssuerCAMissing"
+	ReasonIssuerCAInvalid  = "IssuerCAInvalid"
+	ReasonPartiallyValid   = "PolicyPartiallyValid"
 )
+
+// maxGatewayMessage bounds the gateway's own words repeated in RopeReady.
+const maxGatewayMessage = 512
 
 // RopeLabel names the Guide a Rope route and its policy belong to.
 const RopeLabel = "takecare.agaetis.fr/rope"
@@ -105,7 +112,7 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 	if err := r.pruneBackends(ctx, g, backends); err != nil {
 		return 0, err
 	}
-	missing, err := r.missingCAs(ctx, g.Namespace, callers)
+	missing, invalid, err := r.issuerCAs(ctx, g.Namespace, callers)
 	if err != nil {
 		return 0, err
 	}
@@ -114,7 +121,7 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 	if err != nil {
 		return 0, err
 	}
-	verdict, rejected, err := r.accepted(ctx, g)
+	verdict, rejected, partial, err := r.accepted(ctx, g)
 	if err != nil {
 		return 0, err
 	}
@@ -129,6 +136,14 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 	case len(missing) > 0:
 		st.set(v1alpha1.ConditionRopeReady, false, ReasonIssuerCAMissing, fmt.Sprintf(
 			"the gateway cannot fetch the keys of these issuers, so their callers' tokens are refused: %s", strings.Join(missing, ", ")))
+		return requeueNotReady, nil
+	case len(invalid) > 0:
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonIssuerCAInvalid, fmt.Sprintf(
+			"the gateway cannot use the CA of these issuers, so their callers' tokens are refused: %s", strings.Join(invalid, ", ")))
+		return requeueNotReady, nil
+	case partial != "":
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonPartiallyValid,
+			"the gateway serves the Rope's Bib policy only in part, so some callers' tokens are refused (an issuer's keys not fetched yet or not fetchable, its CA not signing its host...), the others are served: "+partial)
 		return requeueNotReady, nil
 	case len(unresolved) > 0:
 		st.set(v1alpha1.ConditionRopeReady, false, ReasonCallerUnresolved, fmt.Sprintf(
@@ -160,8 +175,12 @@ func (r *Reconciler) route(g *v1alpha1.TakeCareGuide) *unstructured.Unstructured
 // accepted reads the gateway's verdict on the route and its policy: empty
 // when both are Accepted at their generation, otherwise why not, and
 // whether the gateway refused one. Only Accepted counts: the backend's
-// resolution is not the Rope's check.
-func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (string, bool, error) {
+// resolution is not the Rope's check. An Accepted True with reason
+// PartiallyValid means the gateway dropped a part it could not resolve,
+// such as an issuer whose keys it cannot fetch, whose tokens it then
+// refuses (agentgateway v1.7.0, PolicyConditionMap): partial carries the
+// gateway's message, made printable and bounded.
+func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (verdict string, rejected bool, partial string, err error) {
 	for _, o := range []struct {
 		gvk                schema.GroupVersionKind
 		name, list, parent string
@@ -173,9 +192,9 @@ func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (s
 		u.SetGroupVersionKind(o.gvk)
 		if err := r.Get(ctx, client.ObjectKey{Namespace: g.Namespace, Name: o.name}, u); err != nil {
 			if apierrors.IsNotFound(err) {
-				return fmt.Sprintf("%s %s is not in the cache yet", o.gvk.Kind, o.name), false, nil
+				return fmt.Sprintf("%s %s is not in the cache yet", o.gvk.Kind, o.name), false, "", nil
 			}
-			return "", false, fmt.Errorf("get %s %s: %w", o.gvk.Kind, o.name, err)
+			return "", false, "", fmt.Errorf("get %s %s: %w", o.gvk.Kind, o.name, err)
 		}
 		items, _, _ := unstructured.NestedSlice(u.Object, "status", o.list)
 		found := false
@@ -191,16 +210,44 @@ func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (s
 					continue
 				}
 				if cond["status"] != "True" {
-					return fmt.Sprintf("the gateway refuses %s %s: %v %v", o.gvk.Kind, o.name, cond["reason"], cond["message"]), true, nil
+					reason, _ := cond["reason"].(string)
+					msg, _ := cond["message"].(string)
+					return fmt.Sprintf("the gateway refuses %s %s: %s %s", o.gvk.Kind, o.name, printable(reason), printable(msg)), true, "", nil
+				}
+				if msg, _ := cond["message"].(string); cond["reason"] == partiallyValid && partial == "" {
+					partial = fmt.Sprintf("%s %s: %s", o.gvk.Kind, o.name, printable(msg))
 				}
 				found = true
 			}
 		}
 		if !found {
-			return fmt.Sprintf("the gateway has not accepted %s %s yet", o.gvk.Kind, o.name), false, nil
+			return fmt.Sprintf("the gateway has not accepted %s %s yet", o.gvk.Kind, o.name), false, "", nil
 		}
 	}
-	return "", false, nil
+	return "", false, partial, nil
+}
+
+// partiallyValid is agentgateway's reason for a policy accepted in part
+// (PolicyReasonPartiallyValid).
+const partiallyValid = "PartiallyValid"
+
+// printable folds a message the gateway wrote onto one line, without
+// control or format characters, and bounds it: agentgateway joins its
+// errors with line breaks, and they may quote what a manifest holds.
+func printable(s string) string {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			if unicode.IsSpace(r) {
+				return ' '
+			}
+			return -1
+		}
+		return r
+	}, s)), " ")
+	if r := []rune(s); len(r) > maxGatewayMessage {
+		s = string(r[:maxGatewayMessage]) + "..."
+	}
+	return s
 }
 
 func observed(cond map[string]any, generation int64) bool {
@@ -268,16 +315,17 @@ func (r *Reconciler) approvedList(ctx context.Context) (*v1alpha1.TakeCareApprov
 	return &l, nil
 }
 
-// missingCAs names the issuers the callers use whose caConfigMap is not in
-// the namespace, or holds no CA bundle under bib.CAKey. The ConfigMap is
-// read by name, uncached (the operator does not watch ConfigMaps): a Guide
-// that names one is read again until it is there.
-func (r *Reconciler) missingCAs(ctx context.Context, namespace string, callers []bib.Caller) ([]string, error) {
+// issuerCAs names the issuers the callers use whose caConfigMap is not in
+// the namespace, or holds no CA bundle under bib.CAKey (missing), and
+// those whose bundle is not PEM certificates (invalid), checked as
+// agentgateway v1.7.0 checks it (cacert.Resolve: cert.ParseCertsPEM). The
+// ConfigMap is read by name, uncached (the operator does not watch
+// ConfigMaps): a Guide that names one is read again until it is right.
+func (r *Reconciler) issuerCAs(ctx context.Context, namespace string, callers []bib.Caller) (missing, invalid []string, err error) {
 	reader := r.Reader
 	if reader == nil {
 		reader = r.Client
 	}
-	var out []string
 	seen := map[string]bool{}
 	for _, c := range callers {
 		i := c.Issuer
@@ -288,15 +336,20 @@ func (r *Reconciler) missingCAs(ctx context.Context, namespace string, callers [
 		var cm corev1.ConfigMap
 		switch err := reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: i.CAConfigMap}, &cm); {
 		case apierrors.IsNotFound(err):
-			out = append(out, fmt.Sprintf("%s (ConfigMap %s not found)", i.Name, i.CAConfigMap))
+			missing = append(missing, fmt.Sprintf("%s (ConfigMap %s not found)", i.Name, i.CAConfigMap))
 		case err != nil:
-			return nil, fmt.Errorf("get the CA ConfigMap %s of issuer %s: %w", i.CAConfigMap, i.Name, err)
+			return nil, nil, fmt.Errorf("get the CA ConfigMap %s of issuer %s: %w", i.CAConfigMap, i.Name, err)
 		case strings.TrimSpace(cm.Data[bib.CAKey]) == "":
-			out = append(out, fmt.Sprintf("%s (ConfigMap %s has no %s)", i.Name, i.CAConfigMap, bib.CAKey))
+			missing = append(missing, fmt.Sprintf("%s (ConfigMap %s has no %s)", i.Name, i.CAConfigMap, bib.CAKey))
+		default:
+			if _, perr := cert.ParseCertsPEM([]byte(cm.Data[bib.CAKey])); perr != nil {
+				invalid = append(invalid, fmt.Sprintf("%s (ConfigMap %s: %s is not PEM certificates)", i.Name, i.CAConfigMap, bib.CAKey))
+			}
 		}
 	}
-	slices.Sort(out)
-	return out, nil
+	slices.Sort(missing)
+	slices.Sort(invalid)
+	return missing, invalid, nil
 }
 
 // pruneBackends deletes the Guide's Bib backends it no longer renders,
