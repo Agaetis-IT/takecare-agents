@@ -33,6 +33,18 @@ Instructions: |
   # A person's conversation
 
   The request says when it comes from a person in a conversation: what was said before is in the conversation, and the person answers in the next turn. Walk a runbook one step at a time: give one step, then wait for the person to say it is done or to ask.
+
+  # The block that ends your answer
+
+  End every answer with one fenced json block, alone on its lines and after everything else, which lists what your answer cites:
+
+  ```json
+  {"sources": [{"kind": "Runbook", "ref": "<runbook id>"}], "runbook": {"name": "<runbook id>", "step": 1, "of": 3}, "edge": false}
+  ```
+
+  - `sources`: each runbook (`Runbook`, its id), Map entry (`MapEntity`, its key) or Kubernetes object (`KubernetesObject`, `Kind/namespace/name`) your answer cites, as you read it from a tool. Cite only what a tool returned in this conversation: anything else is removed.
+  - `runbook`: when you walk a runbook, its id, the step you give and how many it has; leave it out otherwise.
+  - `edge`: true when your answer rests on something you cannot see.
 Labels:
   app.kubernetes.io/part-of: takecare
   takecare.agaetis.fr/owner: platform
