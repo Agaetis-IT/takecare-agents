@@ -859,6 +859,7 @@ spec:
       discoveryURL: https://idp.example.com/realms/teams/.well-known/openid-configuration
       audience: takecare-rope
       maxTokenLifetimeMinutes: 15
+      # caConfigMap: corp-idp-ca  # behind a private CA: its ca.crt, in the operator's namespace
   callers:  # at most 64
     - name: team-shop-assistant
       kind: Assistant  # Assistant | Person

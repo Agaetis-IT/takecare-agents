@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -30,6 +31,7 @@ const (
 	ReasonRopeRejected     = "Rejected"
 	ReasonCallerUnresolved = "CallerUnresolved"
 	ReasonForeignRoute     = "ForeignRoute"
+	ReasonIssuerCAMissing  = "IssuerCAMissing"
 )
 
 // RopeLabel names the Guide a Rope route and its policy belong to.
@@ -56,8 +58,9 @@ func Path(g *v1alpha1.TakeCareGuide) string { return "/rope/" + g.Name + "/" }
 
 // rope resolves the Guide's audience in the approved list and renders its
 // route on the Rope Gateway with the Bib's policy, policy first, so that
-// the route never stands without its check (ADR 0026 §3). It sets
-// RopeReady, status.callers and status.rope.url.
+// the route never stands without its check (ADR 0026 §3), and the backends
+// of the issuers behind a private CA before the policy that names them. It
+// sets RopeReady, status.callers and status.rope.url.
 func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *status) (time.Duration, error) {
 	list, err := r.approvedList(ctx)
 	if err != nil {
@@ -91,12 +94,20 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 	rope := g.Spec.Rope.CallerLimit
 	policy := bib.Policy(g.Namespace, RouteName(g), callers, bib.Limit{RequestsPerMinute: rope.RequestsPerMinute, Burst: rope.BurstOrDefault()}, gateway...)
 	route := r.route(g)
-	for _, o := range []*unstructured.Unstructured{policy, route} {
+	backends := bib.Backends(g.Namespace, RouteName(g), callers)
+	for _, o := range append(backends, policy, route) {
 		o.SetLabels(map[string]string{"app.kubernetes.io/part-of": "takecare", "app.kubernetes.io/managed-by": apply.FieldOwner, RopeLabel: g.Name})
 		o.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(g, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareGuide))})
 		if err := apply.Strict(ctx, r.Client, o); err != nil {
 			return 0, err
 		}
+	}
+	if err := r.pruneBackends(ctx, g, backends); err != nil {
+		return 0, err
+	}
+	missing, err := r.missingCAs(ctx, g.Namespace, callers)
+	if err != nil {
+		return 0, err
 	}
 	st.url = "https://" + r.Rope.Host + Path(g)
 	foreign, err := r.foreignRoutes(ctx, g.Namespace)
@@ -114,6 +125,10 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 		st.set(v1alpha1.ConditionRopeReady, false, ReasonRopeRejected, verdict)
 	case verdict != "":
 		st.set(v1alpha1.ConditionRopeReady, false, ReasonRopePending, verdict)
+		return requeueNotReady, nil
+	case len(missing) > 0:
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonIssuerCAMissing, fmt.Sprintf(
+			"the gateway cannot fetch the keys of these issuers, so their callers' tokens are refused: %s", strings.Join(missing, ", ")))
 		return requeueNotReady, nil
 	case len(unresolved) > 0:
 		st.set(v1alpha1.ConditionRopeReady, false, ReasonCallerUnresolved, fmt.Sprintf(
@@ -253,8 +268,65 @@ func (r *Reconciler) approvedList(ctx context.Context) (*v1alpha1.TakeCareApprov
 	return &l, nil
 }
 
-// removeRope deletes the Guide's Rope route, then its policy: the route
-// never stands without its check.
+// missingCAs names the issuers the callers use whose caConfigMap is not in
+// the namespace, or holds no CA bundle under bib.CAKey. The ConfigMap is
+// read by name, uncached (the operator does not watch ConfigMaps): a Guide
+// that names one is read again until it is there.
+func (r *Reconciler) missingCAs(ctx context.Context, namespace string, callers []bib.Caller) ([]string, error) {
+	reader := r.Reader
+	if reader == nil {
+		reader = r.Client
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range callers {
+		i := c.Issuer
+		if i.CAConfigMap == "" || seen[i.Name] {
+			continue
+		}
+		seen[i.Name] = true
+		var cm corev1.ConfigMap
+		switch err := reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: i.CAConfigMap}, &cm); {
+		case apierrors.IsNotFound(err):
+			out = append(out, fmt.Sprintf("%s (ConfigMap %s not found)", i.Name, i.CAConfigMap))
+		case err != nil:
+			return nil, fmt.Errorf("get the CA ConfigMap %s of issuer %s: %w", i.CAConfigMap, i.Name, err)
+		case strings.TrimSpace(cm.Data[bib.CAKey]) == "":
+			out = append(out, fmt.Sprintf("%s (ConfigMap %s has no %s)", i.Name, i.CAConfigMap, bib.CAKey))
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// pruneBackends deletes the Guide's Bib backends it no longer renders,
+// once the policy that named them is applied.
+func (r *Reconciler) pruneBackends(ctx context.Context, g *v1alpha1.TakeCareGuide, keep []*unstructured.Unstructured) error {
+	wanted := map[string]bool{}
+	for _, b := range keep {
+		wanted[b.GetName()] = true
+	}
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(bib.BackendGVK.GroupVersion().WithKind(bib.BackendGVK.Kind + "List"))
+	if err := r.List(ctx, list, client.InNamespace(g.Namespace), client.MatchingLabels{RopeLabel: g.Name}); err != nil {
+		return fmt.Errorf("list the Bib's backends: %w", err)
+	}
+	for i := range list.Items {
+		u := &list.Items[i]
+		ctl := metav1.GetControllerOfNoCopy(u)
+		if wanted[u.GetName()] || ctl == nil || ctl.Kind != v1alpha1.KindTakeCareGuide || ctl.UID != g.UID {
+			continue
+		}
+		if err := r.Delete(ctx, u); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("delete %s %s: %w", bib.BackendGVK.Kind, u.GetName(), err)
+		}
+	}
+	return nil
+}
+
+// removeRope deletes the Guide's Rope route, then its policy, then its
+// backends: the route never stands without its check, nor the policy
+// without the backends it names.
 func (r *Reconciler) removeRope(ctx context.Context, g *v1alpha1.TakeCareGuide) error {
 	for _, o := range []struct {
 		gvk  schema.GroupVersionKind
@@ -268,5 +340,5 @@ func (r *Reconciler) removeRope(ctx context.Context, g *v1alpha1.TakeCareGuide) 
 			return fmt.Errorf("delete %s %s: %w", o.gvk.Kind, o.name, err)
 		}
 	}
-	return nil
+	return r.pruneBackends(ctx, g, nil)
 }

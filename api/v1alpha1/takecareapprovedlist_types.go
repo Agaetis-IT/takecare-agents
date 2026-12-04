@@ -33,6 +33,7 @@ type TakeCareApprovedListSpec struct {
 // ApprovedIssuer is one identity provider of the customer. Its keys are
 // fetched by the gateway from jwksURL, never by the operator, and no key
 // is stored here.
+// +kubebuilder:validation:XValidation:rule="!has(self.caConfigMap) || self.jwksURL.matches('^https://[^/?#@:]+(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/|$)')",message="with caConfigMap, jwksURL's port, when given, is a number from 1 to 65535, after a host name or an IPv4 address: the gateway reaches the host through a backend of that port"
 type ApprovedIssuer struct {
 	// DNS-1123 label, unique in the list, named by callers.
 	// +kubebuilder:validation:MinLength=1
@@ -71,6 +72,20 @@ type ApprovedIssuer struct {
 	// +kubebuilder:default=15
 	// +optional
 	MaxTokenLifetimeMinutes int32 `json:"maxTokenLifetimeMinutes,omitempty"`
+
+	// The name of a ConfigMap, in the operator's namespace, whose ca.crt
+	// key holds the PEM bundle of the private CA that signs the
+	// certificate of jwksURL's host. Set it for an issuer behind a private
+	// CA: the gateway then fetches the keys through a backend that
+	// verifies the host with this CA alone. Empty: the gateway verifies
+	// the host against its system's trusted roots. The gateway reads the
+	// bundle; the operator only checks that the ConfigMap and its key are
+	// there.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +optional
+	CAConfigMap string `json:"caConfigMap,omitempty"`
 }
 
 // CallerKind says how a caller is served (spec 16 §5.2).

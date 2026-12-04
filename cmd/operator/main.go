@@ -449,7 +449,7 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client) error {
 		return fmt.Errorf("add the conversation retention: %w", err)
 	}
 	if err := (&guide.Reconciler{
-		Client: mgr.GetClient(), OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
 		Rope:   guide.Rope{Gateway: cfg.ropeGateway, Host: cfg.ropeHost, Service: cfg.ropeService, Port: int32(cfg.ropePort)}, //nolint:gosec // checked as a port
