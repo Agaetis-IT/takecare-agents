@@ -429,7 +429,7 @@ fakellm-record: ## Replace the fake model's fixtures with a real model's convers
 
 ##@ Demo (spec 03; never changes your kube context)
 
-.PHONY: demo-up demo-scenario demo-incident demo-verdict demo-maintenance demo-bench demo-bench-scenarios demo-bench-intendant demo-bench-kine demo-bench-mecano demo-screens demo-screens-stop demo-reset demo-down
+.PHONY: demo-up demo-scenario demo-incident demo-verdict demo-maintenance demo-bench demo-bench-scenarios demo-bench-intendant demo-bench-kine demo-bench-mecano demo-bench-guide demo-screens demo-screens-stop demo-reset demo-down
 demo-up: ## Create the k3d demo and install everything (TAKECARE_MODEL_API_KEY; DEMO_IMAGES=build until the first release).
 	hack/demo.sh up
 demo-scenario: ## Play another scenario from a healthy scenery: SCENARIO=proxy-timeout|bad-config-rollout|missing-secret-key.
@@ -451,6 +451,8 @@ demo-bench-kine: ## Kiné bench: N silent reviews at Practitioner of a fixed inv
 	hack/bench-kine.sh $(N)
 demo-bench-mecano: ## Mécano bench: N silent maintenances at Practitioner, scored against test/scenarios/removed-api-upgrade.yaml; a pull request opened fails a run (BENCH_MIN=k fails under k; BENCH_MAX_COST=usd stops before the cap; PROPOSE=1 measures non-silent runs and their draft pull requests, no bar).
 	hack/bench-mecano.sh $(if $(PROPOSE),--propose) $(N)
+demo-bench-guide: ## Guide bench: N passes of each question of test/bench/guide/scenarios.yaml through the Rope, as an assistant of a test issuer made at run time, scored by deterministic matchers (BENCH_MIN=k fails a scenario under k; BENCH_SCENARIOS="id ..." plays only those; needs the Rope endpoint).
+	hack/bench-guide.sh $(N)
 demo-screens: ## Port-forward Prometheus, Alertmanager, Jaeger and Grafana, and print the URLs.
 	hack/demo.sh screens
 demo-screens-stop: ## Stop the port-forwards demo-screens started.

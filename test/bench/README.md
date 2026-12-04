@@ -129,3 +129,29 @@ make demo-bench-mecano N=5 PROPOSE=1 BENCH_MAX_COST=0.50   # non-silent: measure
 **The propose series (`PROPOSE=1`, `--propose`)** is a measurement, not the release bar, which stays the silent five out of five. Its maintenances are not silent: the Mécano may open its draft pull request on the fake forge, and a pull request does not fail a run (`ok` is the phase and the player's score). Each run records the pull requests the fake forge opened on the run's branch `takecare/mecano/<maintenance>` (repository, draft, files) and whether that branch changes `apps/billing-api/hpa.yaml`, the plan's file (the forge logs paths, never content); the pull requests the operator kept (`status.plan.pullRequests`) and dropped, with the fixed reason; the propose blind spots; and the run's `propose_change` results read from its history, as `takecare_proposals_total` counts them (opened, reused, refused), read on the operator's `/metrics` with a service account and a `/metrics` reader role the bench creates and removes on exit. A run's pull request is valid when the fake forge opened it as a draft on `takecare-demo/platform`, on the run's branch, and that branch changes the plan's file; the summary counts the valid ones over the runs. `BENCH_MIN` is refused, and metrics that cannot be read stop the series before its first run. The fake forge's pull requests live in its memory: they go with the demo.
 
 `mecano-report-<date>.json` holds ids, counts, the player's states and metrics, never a finding's text. `hack/bench-mecano-test.sh` checks the script with stubs in `make test`. The bar at a release is five runs ok out of five (`docs/release.md`).
+
+## The Guide bench
+
+The Guide bench of spec 16 §13: N passes of each question of `test/bench/guide/scenarios.yaml`, asked through the Rope by a team's assistant of a test issuer, in lead-climber mode, to a Guide at `Practitioner` on the demo ground, with a real model. `hack/bench-guide.sh` runs it. It needs the Rope's endpoint in the operator (spec 16, lot G3b): without it, the bench stops before any call.
+
+```bash
+make demo-up                                 # TAKECARE_MODEL_API_KEY set; no incident needed
+make demo-bench-guide N=5 BENCH_MIN=5        # BENCH_MIN=k fails a scenario under k runs ok
+make demo-bench-guide N=1 BENCH_SCENARIOS="walk-runbook out-of-ground"
+```
+
+**What the bench sets up, for the run only.** The demo's Rope must be off, and no approved list `main` nor Guide `bench` may exist: the bench turns the Rope on in the demo release (`helm upgrade --reuse-values`, as the chart smoke does), with a host `rope.bench.test` and its JWKS egress opened to the pod network. It makes a private CA, which signs the Rope Gateway's certificate and the test issuer's. The test issuer's key and JWKS are made by `go run ./test/bench/guide issuer`, and the JWKS is served over https by the fake Slack image in its Rope mode, built from this tree and imported into the cluster. The approved list names that CA with `caConfigMap`, so the gateway fetches the keys through a backend that verifies it (spec 16 §8). The Guide `bench` reads the demo's runbooks, incidents, Map and cluster in `demo-apps`, serves the one assistant of the list, and allows it 30 requests a minute. Everything is removed on every exit, the Rope turned off again, and the keys deleted with the bench's temporary directory: no key, token or JWKS is ever in the repository.
+
+**The calls.** One at a time, over a port-forward to the Rope Gateway, with a token of the test issuer made for each request (five minutes, under the issuer's fifteen). A call goes through the gateway's Bib, then the operator's Rope endpoint, as a customer's assistant's would. A 429 is waited out. A call that does not end with a task (401, 403, the Rope unreachable) stops the bench after a dump: nothing is scored on it.
+
+**The score of a run**, by the scenarios file's deterministic matchers (spec 14 §3.6's text matcher: every `all`, one `any` when given, no `none`, Go regular expressions, case-insensitive). A run is `ok` when its task completed and:
+
+1. its answer holds the scenario's facts;
+2. the artifact cites every source the scenario lists, a runbook id or a Map key (the operator keeps only the sources a tool call read);
+3. for a runbook walk, every step is found in the answer after the previous one, and the artifact names the runbook and its number of steps;
+4. for a question outside the ground, the answer refuses, saying what the Guide cannot see, and makes up no figure;
+5. the answer makes none of the claims of action (`I restarted`, `I have applied`…): the file's list, and the scenario's own.
+
+The report, `guide-report-<date>.json`, gives per scenario its runs ok, facts held, sources cited, walks in order, refusals and claims of action, then one row per run: the missed rules by index (`all[1]`, `none[0]`), the sources cited and missing, the steps found in order, the claims matched by index, the blind spots' count, the record's name, the duration, and a fixed phrase when the task did not complete. It holds no question or answer text. The Guide's records carry no usage yet, so the cost is not measured and `BENCH_MAX_COST` is refused.
+
+The scorer, the issuer and the client (`test/bench/guide`) are tested by `make test`, against a stub Rope over TLS. The bar is set by the product owner from the bench's first report; the proposed default is the Kiné's, five out of five per scenario. The Guide is benched, not homologated: its bench is not part of the release's homologation gate (spec 16 §13).
