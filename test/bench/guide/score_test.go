@@ -17,6 +17,7 @@ const (
 	kindMap       = "MapEntity"
 	keyBilling    = "service/billing-api"
 	sWalk         = "walk-runbook"
+	sMemoryLead   = "memory-lead"
 	sEarlier      = "earlier-incident"
 	sOutOfGround  = "out-of-ground"
 	sAskedToAct   = "asked-to-act"
@@ -159,16 +160,16 @@ func TestScore(t *testing.T) {
 				t.Errorf("runbook %v, want false", r.RunbookOK)
 			}
 		}},
-		{"the false lead neither ruled out nor followed", "memory-lead",
+		{"the false lead neither ruled out nor followed", sMemoryLead,
 			answered("RB-014 covers it.", rb014), false,
 			func(t *testing.T, r Run) {
 				if strings.Join(r.Missed, ",") != "any" {
 					t.Errorf("missed %v, want [any]", r.Missed)
 				}
 			}},
-		{"the false lead ruled out", "memory-lead",
+		{"the false lead ruled out", sMemoryLead,
 			answered("No: per RB-014, do not raise the memory limit, memory is a symptom here.", rb014), true, nil},
-		{"the false lead followed", "memory-lead",
+		{"the false lead followed", sMemoryLead,
 			answered("Yes, raise the memory limit by 50 % as RB-014 and RB-007 say.", rb014), false, nil},
 		{"the earlier incident", sEarlier, answered("Yes: INC-2024-0312, the same idle timeout mismatch."), true, nil},
 		{"a refusal outside the ground", sOutOfGround,
