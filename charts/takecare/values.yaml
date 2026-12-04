@@ -289,24 +289,12 @@ rope:
     # -- Annotations on that Service (your load balancer's own).
     annotations: {}
   # -- The operator's Rope port: the only backend the Rope Gateway's proxy
-  # may reach (spec 16 §5.1).
+  # may reach (spec 16 §5.1). It must differ from the operator's other
+  # ports (8080, 8081 and operator.metrics.port). The proxy reaches
+  # agentgateway's control plane on the subchart's own port
+  # (agentgateway.controller.service.ports.agwGrpc), and never fetches the
+  # issuers' keys: agentgateway's controller does (see the chart README).
   backendPort: 8444
-  # -- agentgateway's control plane port (xDS), which the Rope Gateway's
-  # proxy pods reach in the release namespace.
-  controlPlanePort: 9978
-  # -- Egress of the Rope Gateway's proxy to the issuers' JWKS URLs (the
-  # gateway fetches the keys, never the operator). A NetworkPolicy cannot
-  # name a host.
-  # @default -- see the keys below
-  jwksEgress:
-    # -- The ranges the identity providers' JWKS URLs resolve to; empty:
-    # any address outside the cluster, excludedCIDRs left out. A provider on
-    # a private address needs its CIDR here.
-    cidrs: []
-    # -- Left out of the default egress (the private ranges).
-    excludedCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
-    # -- The JWKS URLs' TCP ports.
-    ports: [443]
 
 # -- Restrict traffic between the operator, the gateway, kagent and the MCP
 # servers. ADR 0007 requires the kagent controller to be reachable only

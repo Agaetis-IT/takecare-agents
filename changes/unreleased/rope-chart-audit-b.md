@@ -1,0 +1,5 @@
+Changed
+
+- The Rope (`rope.enabled`) now requires the chart's NetworkPolicies: the chart refuses to render it with `networkPolicies.enabled=false`, since the operator's Rope port trusts the caller headers the gateway sets and only the Rope Gateway's proxy may reach it (ADR 0026 §4). It also requires the bundled agentgateway (`agentgateway.enabled`), and refuses a `rope.backendPort` equal to 8080, 8081 or `operator.metrics.port`.
+- The Rope Gateway's proxy reaches agentgateway's control plane on the subchart's own port, `agentgateway.controller.service.ports.agwGrpc`, instead of a copy of it.
+- Removed `rope.jwksEgress` and the Rope proxy's egress rule it rendered (TCP 443 outside the cluster). The proxy never fetches the identity providers' keys: agentgateway's controller does, and hands them to the proxy. Allow agentgateway's controller pod, in `takecare-system`, DNS and TCP to each identity provider's JWKS host and port (443 by default); the chart puts no egress policy on it. `rope.controlPlanePort` is removed too. Both values existed only in builds that were never released, so no released install sets them; keep NetworkPolicies on to turn the Rope on.
