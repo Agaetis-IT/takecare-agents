@@ -19,8 +19,8 @@
 #     caConfigMap, so the gateway fetches the keys through a backend that
 #     verifies that CA (spec 16 §8);
 #   - the Rope, turned on in the demo release (helm upgrade --reuse-values,
-#     as hack/chart-smoke.sh does), its JWKS egress opened to the pod
-#     network;
+#     as hack/chart-smoke.sh does); agentgateway's controller fetches the
+#     issuer's keys, so the Rope's proxy needs no egress for them;
 #   - the approved list main (one assistant of the test issuer) and the
 #     TakeCareGuide bench, which reads the demo's runbooks, incidents, Map
 #     and cluster in demo-apps.
@@ -196,8 +196,7 @@ kubectl -n "$NS" rollout status deployment/"$ISSUER_NAME" --timeout=120s >/dev/n
 log "turning the demo's Rope on (${ROPE_HOST})"
 ROPE_ON=true
 "$HELM" upgrade takecare charts/takecare -n "$NS" --reuse-values --set rope.enabled=true --set rope.host="$ROPE_HOST" \
-  --set rope.tls.secretName=bench-guide-rope-tls --set rope.service.type=ClusterIP \
-  --set 'rope.jwksEgress.cidrs={10.42.0.0/16}' --set 'rope.jwksEgress.ports={8443}' --wait=hookOnly --timeout 10m >/dev/null ||
+  --set rope.tls.secretName=bench-guide-rope-tls --set rope.service.type=ClusterIP --wait=hookOnly --timeout 10m >/dev/null ||
   die "the Rope's upgrade failed"
 kubectl -n "$NS" rollout status deploy/takecare-operator --timeout=300s >/dev/null || die "the operator did not roll out with the Rope"
 

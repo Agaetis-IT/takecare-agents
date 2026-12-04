@@ -60,8 +60,8 @@ addons:
 # The Rope (spec 16 §17): its Gateway, the operator's Rope endpoint and
 # its NetworkPolicy. The e2e calls the Guide through the Gateway with
 # tokens of a test issuer in the pod network (hack/e2e.sh, guide_turn),
-# whose keys agentgateway's controller fetches, not the proxy: the
-# proxy's JWKS egress is left as the chart sets it. The Gateway's
+# whose keys agentgateway's controller fetches, not the proxy, which
+# has no egress outside the cluster. The Gateway's
 # certificate is signed by a private CA hack/e2e.sh makes before the
 # install, never in the repository.
 rope:
