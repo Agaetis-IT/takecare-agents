@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/go-logr/logr/funcr"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -115,7 +118,7 @@ func (f *runnerFixture) run(t *testing.T, name string) v1alpha1.TakeCareConversa
 		defer f.mu.Unlock()
 		fmt.Fprintln(f.logs, prefix, args)
 	}, funcr.Options{Verbosity: 10})
-	if _, wait := f.runner.admit(log.IntoContext(context.Background(), logger), key); wait {
+	if _, _, wait := f.runner.admit(log.IntoContext(context.Background(), logger), key); wait {
 		t.Fatal("the turn was held back")
 	}
 	f.runner.wg.Wait()
@@ -266,6 +269,34 @@ func TestRunnerMasksCitedSources(t *testing.T) {
 	}
 }
 
+// A turn a stopped leader left Running is followed again in the trace it
+// recorded: one trace per turn, never a second root (spec 16 §12).
+func TestRunnerResumedTurnKeepsItsTrace(t *testing.T) {
+	const recorded = "0af7651916cd43dd8448eb211c80319c"
+	resumed := queuedTurn("guide-platform-00000007", "q")
+	resumed.Status.TraceID, resumed.Status.Attempts = recorded, 1
+	resumed.Status.Turns[0].TraceID = recorded
+	fresh := queuedTurn("guide-platform-00000008", "q")
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "Restart it."}, readyGuide(), resumed, fresh)
+	spans := tracetest.NewSpanRecorder()
+	f.runner.Tracer = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)).Tracer("test")
+	c := f.run(t, resumed.Name)
+	ended := spans.Ended()
+	if len(ended) != 1 {
+		t.Fatalf("%d spans ended, want one", len(ended))
+	}
+	if got := ended[0].SpanContext().TraceID().String(); got != recorded || !ended[0].Parent().IsRemote() {
+		t.Errorf("the resumed turn's span is in trace %s (remote parent %v), want %s", got, ended[0].Parent().IsRemote(), recorded)
+	}
+	if c.Status.TraceID != recorded || c.Status.Turns[0].TraceID != recorded {
+		t.Errorf("the record's trace became %s, %s", c.Status.TraceID, c.Status.Turns[0].TraceID)
+	}
+	f.run(t, fresh.Name)
+	if ended := spans.Ended(); len(ended) != 2 || ended[1].Parent().IsValid() {
+		t.Errorf("a first attempt opens no root of its own: %d spans", len(ended))
+	}
+}
+
 func TestRunnerFailures(t *testing.T) {
 	notReady := readyGuide()
 	notReady.Status.Conditions = nil
@@ -298,18 +329,74 @@ func TestRunnerFailures(t *testing.T) {
 // A Guide runs at most its concurrency at a time; another Guide's turn
 // is not held back by it.
 func TestRunnerConcurrency(t *testing.T) {
-	f := newRunner(t, engine.Result{}, readyGuide(), queuedTurn("guide-platform-00000003", "q"))
+	turn := queuedTurn("guide-platform-00000003", "q")
+	turn.CreationTimestamp = metav1.NewTime(time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC))
+	f := newRunner(t, engine.Result{}, readyGuide(), turn)
 	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: "guide-platform-running"}] = guideName
-	guide, wait := f.runner.admit(context.Background(), types.NamespacedName{Namespace: ns, Name: "guide-platform-00000003"})
+	var stored v1alpha1.TakeCareConversation
+	if err := f.c.Get(context.Background(), client.ObjectKeyFromObject(turn), &stored); err != nil {
+		t.Fatal(err)
+	}
+	guide, created, wait := f.runner.admit(context.Background(), types.NamespacedName{Namespace: ns, Name: "guide-platform-00000003"})
 	if !wait || guide != guideName {
 		t.Errorf("admit = %s, %v: want held back by %s's concurrency", guide, wait, guideName)
 	}
+	// A turn held back keeps its place: it goes back with its creation,
+	// oldest first, never with a zero time.
+	if created.IsZero() || !created.Equal(stored.CreationTimestamp.Time) {
+		t.Errorf("held back with %v, want its creation %v", created, stored.CreationTimestamp.Time)
+	}
 	delete(f.runner.Turns.held, types.NamespacedName{Namespace: ns, Name: "guide-platform-running"})
 	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: "guide-other-running"}] = "other"
-	if _, wait := f.runner.admit(context.Background(), types.NamespacedName{Namespace: ns, Name: "guide-platform-00000003"}); wait {
+	if _, _, wait := f.runner.admit(context.Background(), types.NamespacedName{Namespace: ns, Name: "guide-platform-00000003"}); wait {
 		t.Error("held back by another Guide's turn")
 	}
 	f.runner.wg.Wait()
+}
+
+// countingReader counts the runner's reads, which go to the API server.
+type countingReader struct {
+	client.Reader
+	n atomic.Int64
+}
+
+func (c *countingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	c.n.Add(1)
+	return c.Reader.Get(ctx, key, obj, opts...)
+}
+
+// A turn held back by its Guide's concurrency waits for a turn's end, a
+// new turn or the gate's retry: the runner does not admit it again in a
+// loop, reading the API server each time, while the Guide is saturated.
+func TestRunnerWaitsQuietlyWhileAGuideIsSaturated(t *testing.T) {
+	turn := queuedTurn("guide-platform-00000009", "q")
+	f := newRunner(t, engine.Result{}, readyGuide(), turn)
+	reads := &countingReader{Reader: f.c}
+	f.runner.Reader, f.runner.GateRetry = reads, time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = f.runner.Start(ctx)
+	}()
+	// Wait for Start to have reset its holds, then saturate the Guide.
+	for !func() bool { f.runner.Turns.mu.Lock(); defer f.runner.Turns.mu.Unlock(); return f.runner.Turns.resumed }() {
+		time.Sleep(time.Millisecond)
+	}
+	f.runner.Turns.mu.Lock()
+	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: "guide-platform-running"}] = guideName
+	f.runner.Turns.mu.Unlock()
+	f.runner.Turns.Queue.Add(client.ObjectKeyFromObject(turn), time.Now())
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	<-done
+	// One admission: the turn and its Guide read once.
+	if n := reads.n.Load(); n > 4 {
+		t.Errorf("%d reads while the Guide is saturated, want the one admission's", n)
+	}
+	if !f.runner.Turns.Queue.Contains(client.ObjectKeyFromObject(turn)) {
+		t.Error("the held-back turn left the queue")
+	}
 }
 
 // The queuer queues what the endpoint recorded, ends a record left

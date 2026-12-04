@@ -89,3 +89,34 @@ func TestNextWakesOnAdd(t *testing.T) {
 		t.Fatal("Next did not wake on Add")
 	}
 }
+
+// PutBack queues a held-back run in its place, bounded as Add, without
+// signaling Added; Add, which every role's queuer uses, still signals.
+func TestPutBackIsQuiet(t *testing.T) {
+	q := NewQueue(2)
+	t0 := time.Now()
+	if !q.Add(key("new"), t0.Add(time.Second)) {
+		t.Fatal("Add refused a run")
+	}
+	select {
+	case <-q.Added():
+	default:
+		t.Fatal("Add did not signal Added")
+	}
+	if !q.PutBack(key("held"), t0) || !q.PutBack(key("held"), t0) {
+		t.Fatal("PutBack refused a run that fits, or one already queued")
+	}
+	select {
+	case <-q.Added():
+		t.Error("PutBack signaled Added")
+	default:
+	}
+	if q.PutBack(key("third"), t0) {
+		t.Error("PutBack passed the queue's bound")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if first, err := q.Next(ctx); err != nil || first.Name != "held" {
+		t.Errorf("first = %v, %v; want held, put back with its older creation", first, err)
+	}
+}
