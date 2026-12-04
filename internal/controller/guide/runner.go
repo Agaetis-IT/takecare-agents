@@ -5,6 +5,7 @@ package guide
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -69,10 +70,11 @@ func (t *Turns) holds(key types.NamespacedName) bool {
 	return ok || !t.resumed
 }
 
-// Queuer puts the lead-climber turns the endpoint recorded in the run
-// queue, and ends the ones nobody will end: a record without its
-// question, a Running one past its timeout that no runner holds. It runs
-// on the leader, as every controller.
+// Queuer puts the turns the endpoint recorded in the run queue, and ends
+// the ones nobody will end: a record without its question, a Running one
+// past its timeout that no runner holds. It ends a full-mode conversation
+// at its Guide's maxTurns or after idleHours without a turn (spec 16
+// §6.3). It runs on the leader, as every controller.
 type Queuer struct {
 	client.Client
 	Reader  client.Reader
@@ -94,9 +96,6 @@ func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 	if err := q.Get(ctx, req.NamespacedName, &c); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if c.Spec.Mode != v1alpha1.ModeLeadClimber {
-		return ctrl.Result{}, nil // the full mode's turns come with G5b
-	}
 	defer q.depth(ctx, &c)
 	switch c.Status.Phase {
 	case "":
@@ -111,8 +110,40 @@ func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 		return ctrl.Result{RequeueAfter: queuedResync}, nil
 	case v1alpha1.RunRunning:
 		return q.backstop(ctx, &c)
+	case v1alpha1.RunCompleted, v1alpha1.RunFailed:
+		if c.Spec.Mode == v1alpha1.ModeFull {
+			return q.endConversation(ctx, &c)
+		}
 	}
 	return ctrl.Result{}, nil
+}
+
+// endConversation writes Ended on a conversation whose last turn has
+// ended once it reaches its Guide's maxTurns or idleHours, and reads it
+// again at its idle end otherwise. Its Guide gone, the conversation ends:
+// no turn can follow.
+func (q *Queuer) endConversation(ctx context.Context, c *v1alpha1.TakeCareConversation) (ctrl.Result, error) {
+	var g v1alpha1.TakeCareGuide
+	err := q.Get(ctx, client.ObjectKey{Namespace: c.Namespace, Name: c.Spec.Guide}, &g)
+	switch {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return ctrl.Result{}, err
+	case !rope.Ended(c, &g, q.now()):
+		return ctrl.Result{RequeueAfter: max(rope.IdleEnd(c, &g).Sub(q.now()), time.Second)}, nil
+	}
+	gone := err != nil
+	_, err = patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
+		if st.Phase != v1alpha1.RunCompleted && st.Phase != v1alpha1.RunFailed {
+			return false // a turn was added meanwhile, or it ended already
+		}
+		if !gone && !rope.Ended(&v1alpha1.TakeCareConversation{ObjectMeta: c.ObjectMeta, Status: *st}, &g, q.now()) {
+			return false
+		}
+		st.Phase = v1alpha1.ConversationEnded
+		return true
+	})
+	return ctrl.Result{}, err
 }
 
 // backstop ends a Running turn past its timeout that no runner holds: a
@@ -251,7 +282,7 @@ func (w *Runner) resume(ctx context.Context) error {
 	}
 	for i := range list.Items {
 		c := &list.Items[i]
-		if c.Status.Phase != v1alpha1.RunRunning || c.Spec.Mode != v1alpha1.ModeLeadClimber {
+		if c.Status.Phase != v1alpha1.RunRunning {
 			continue
 		}
 		if _, err := patchConversation(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
@@ -393,10 +424,17 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 		logger.Error(err, "list the Guide's tools")
 		return failed(rope.PhraseFailed)
 	}
-	question := c.Status.Turns[len(c.Status.Turns)-1].Question
+	n := len(c.Status.Turns)
+	question := c.Status.Turns[n-1].Question
 	run := engine.Run{
 		Namespace: w.EngineNamespace, Agent: guideagent.AgentName(g), GatewayURL: p.Status.GatewayURL,
 		Message: guideagent.Message(question), ConversationID: c.Name, ToolResults: tools,
+	}
+	if c.Spec.Mode == v1alpha1.ModeFull {
+		// One engine context per conversation, the record's name: kagent
+		// keeps its session, the turns before (spec 16 §6.2). The turn's
+		// message id is its task id, by which a lost send is found again.
+		run.Message, run.ContextID, run.MessageID, run.AskBack = guideagent.MessageFull(question), c.Name, rope.TaskID(c.Name, n), true
 	}
 	timeout := time.Duration(g.Spec.Rope.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
@@ -413,20 +451,33 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 		return failed(rope.PhraseTimedOut)
 	case out.Reason == engine.ReasonQuestionAsked:
 		return failed(rope.PhraseAsked)
-	case out.Outcome != engine.OutcomeCompleted:
+	case out.Outcome != engine.OutcomeCompleted && out.Outcome != engine.OutcomeAsked:
 		return failed(rope.PhraseFailed)
 	}
-	a := guideagent.Parse(out.Text)
 	masking, err := rope.Masking(ctx, w.Client)
 	if err != nil {
 		logger.Error(err, "read the Ranger's masking")
 		return failed(rope.PhraseFailed)
 	}
+	if out.Outcome == engine.OutcomeAsked {
+		// The Guide's question back ends a full-mode turn: kept masked,
+		// like an answer (spec 16 §6.2, D7). It cites nothing.
+		asked, err := masking.Mask(out.Text)
+		if err != nil {
+			return failed(rope.PhraseFailed)
+		}
+		return ending{outcome: v1alpha1.TurnAsked, answer: guideagent.Cut(asked)}
+	}
+	a := guideagent.Parse(out.Text)
 	answer, err := masking.Mask(a.Text)
 	if err != nil {
 		return failed(rope.PhraseFailed) // no text is kept that could not be masked
 	}
-	sources, dropped := guideagent.Check(a.Sources, out.Calls, out.CallsUnread)
+	var earlier []v1alpha1.ConversationSource
+	for _, t := range c.Status.Turns[:n-1] {
+		earlier = append(earlier, t.Sources...)
+	}
+	sources, dropped := guideagent.CheckIn(a.Sources, out.Calls, out.CallsUnread, earlier)
 	outcome := v1alpha1.TurnAnswered
 	if a.Refused {
 		outcome = v1alpha1.TurnRefused // the Guide's own refusal: a completed turn
@@ -448,13 +499,71 @@ func (w *Runner) execute(ctx context.Context, c *v1alpha1.TakeCareConversation, 
 	}
 	var out runs.Outcome
 	var err error
-	if e := c.Status.Engine; e != nil && e.TaskID != "" && e.Agent == run.Agent {
+	switch e := c.Status.Engine; {
+	case e != nil && e.TaskID != "" && e.Agent == run.Agent:
 		out, err = ex.Follow(ctx, run, e.TaskID, deadline)
-	} else {
+	case run.MessageID != "":
+		out, err = w.send(ctx, c, ex, run, deadline, record)
+	default:
 		out, err = ex.Execute(ctx, run, deadline, record)
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, out.TaskID), attribute.String(semconv.RunOutcome, out.Label()))
 	return out, err
+}
+
+// TaskFinder looks up the task a send opened, by its context and its
+// message id (engine.Run.ContextID, MessageID), after a send whose answer
+// was lost: the task's ID, "" when the engine holds none, an error when
+// it cannot tell (kagent0103.Runs.FindTask).
+type TaskFinder interface {
+	FindTask(ctx context.Context, r engine.Run) (string, error)
+}
+
+// send starts a full-mode turn's run, whose context holds the
+// conversation's earlier tasks too. The send is recorded first, its task
+// still unknown (status.engine without a task id): a send whose answer
+// was lost, or one a stopped leader made, is found again by the context
+// and the turn's message id rather than sent twice; a lookup that cannot
+// tell ends the turn Failed.
+func (w *Runner) send(ctx context.Context, c *v1alpha1.TakeCareConversation, ex *runs.Executor, run engine.Run, deadline time.Time, record runs.Recorder) (runs.Outcome, error) {
+	finder, _ := w.Runs.(TaskFinder)
+	find := func() (string, error) {
+		if finder == nil {
+			return "", errors.New("the engine cannot look a sent task up")
+		}
+		return finder.FindTask(ctx, run)
+	}
+	if e := c.Status.Engine; e != nil && e.Agent == run.Agent {
+		// Sent before a restart, its task not recorded.
+		taskID, err := find()
+		switch {
+		case err != nil:
+			return runs.Outcome{}, fmt.Errorf("look up the turn's task sent before a restart: %w", err)
+		case taskID != "":
+			if err := record(ctx, taskID); err != nil {
+				return runs.Outcome{TaskID: taskID}, err
+			}
+			return ex.Follow(ctx, run, taskID, deadline)
+		}
+	} else if err := record(ctx, ""); err != nil {
+		return runs.Outcome{}, err
+	}
+	out, err := ex.Execute(ctx, run, deadline, record)
+	if err == nil || out.TaskID != "" || ctx.Err() != nil {
+		return out, err
+	}
+	taskID, ferr := find()
+	switch {
+	case ferr != nil:
+		return out, fmt.Errorf("the send failed (%w) and its task could not be looked up: %w", err, ferr)
+	case taskID == "":
+		return out, err
+	}
+	log.FromContext(ctx).Info("the send got no answer but the engine took its task: followed, not sent again", "conversation", c.Name, "task", taskID)
+	if err := record(ctx, taskID); err != nil {
+		return runs.Outcome{TaskID: taskID}, err
+	}
+	return ex.Follow(ctx, run, taskID, deadline)
 }
 
 // readTools names the read tools the Guide's agent is given, whose calls

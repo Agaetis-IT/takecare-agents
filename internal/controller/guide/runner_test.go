@@ -46,7 +46,7 @@ func (e *turnEngine) Start(_ context.Context, r engine.Run) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.asked = append(e.asked, r)
-	return "task-1", nil
+	return firstTask, nil
 }
 
 func (e *turnEngine) Poll(context.Context, engine.Run, string) (engine.Result, bool, error) {

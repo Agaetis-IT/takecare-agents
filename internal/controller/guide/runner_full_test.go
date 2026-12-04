@@ -1,0 +1,218 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package guide
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/rope"
+)
+
+// firstTask is the task turnEngine's sends open.
+const firstTask = "task-1"
+
+// personTurn is a person's full-mode record whose last turn of n is
+// queued, the ones before answered.
+func personTurn(name string, n int) *v1alpha1.TakeCareConversation {
+	c := queuedTurn(name, "")
+	c.Spec.Mode, c.Spec.Channel, c.Spec.Caller = v1alpha1.ModeFull, v1alpha1.ChannelCLI, alice
+	c.Status.Turns = nil
+	for i := range n {
+		c.Status.Turns = append(c.Status.Turns, v1alpha1.ConversationTurn{Time: metav1.Now(), Author: alice, Question: "question " + string(rune('1'+i)), Answer: "answer", Outcome: v1alpha1.TurnAnswered})
+	}
+	last := &c.Status.Turns[n-1]
+	last.Question, last.Answer, last.Outcome = "and the next step?", "", ""
+	c.Status.TurnCount = int32(n) //nolint:gosec // a test's few turns
+	return c
+}
+
+// A full-mode turn runs in the conversation's own engine context, the
+// record's name, with the turn's task id as its message id, and keeps the
+// Guide's question back; a lead-climber run carries none of it (spec 16
+// §6.2).
+func TestRunnerFullTurn(t *testing.T) {
+	answer := "Step 2 of 3: check the pool.\n\n```json\n" + `{"sources":[],"runbook":{"name":"rb-restart","step":2,"of":3}}` + "\n```"
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: answer}, readyGuide(), personTurn("guide-platform-0000000a", 2), queuedTurn("guide-platform-0000000b", "q"))
+	c := f.run(t, "guide-platform-0000000a")
+	f.run(t, "guide-platform-0000000b")
+	if len(f.engine.asked) != 2 {
+		t.Fatalf("%d runs", len(f.engine.asked))
+	}
+	full, lead := f.engine.asked[0], f.engine.asked[1]
+	if full.ContextID != c.Name || full.MessageID != rope.TaskID(c.Name, 2) || !full.AskBack || !strings.Contains(full.Message, "A person asks") || !strings.Contains(full.Message, "and the next step?") {
+		t.Errorf("the full-mode run = %+v", full)
+	}
+	if lead.ContextID != "" || lead.MessageID != "" || lead.AskBack || !strings.Contains(lead.Message, "A team's assistant asks") {
+		t.Errorf("the lead-climber run = %+v: one turn, no context of its own", lead)
+	}
+	turn := c.Status.Turns[1]
+	if c.Status.Phase != v1alpha1.RunCompleted || turn.Outcome != v1alpha1.TurnAnswered || turn.Runbook == nil || turn.Runbook.Step != 2 || c.Status.Turns[0].Answer != "answer" {
+		t.Fatalf("status = %+v", c.Status)
+	}
+	if c.Status.Engine == nil || c.Status.Engine.TaskID != firstTask {
+		t.Errorf("engine = %+v, want the turn's task recorded", c.Status.Engine)
+	}
+	if got := testutil.ToFloat64(f.metrics.Turns.WithLabelValues(guideName, "full", "cli", "Answered")); got != 1 {
+		t.Errorf("full-mode turns %v, want 1", got)
+	}
+	task := rope.TurnTask(&c, readyGuide(), 2)
+	if task.ID != a2a.TaskID(c.Name+".2") || task.ContextID != c.Name || task.Status.State != a2a.TaskStateCompleted || len(task.Artifacts) != 1 {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+// The Guide's question back ends a full-mode turn Asked, its text kept
+// masked (spec 16 §6.2, D7); the task is input-required with it.
+func TestRunnerFullAsked(t *testing.T) {
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeAsked, Text: "Which namespace? Or mail oncall.corpus@example.com."}, readyGuide(), personTurn("guide-platform-0000000c", 1))
+	c := f.run(t, "guide-platform-0000000c")
+	turn := c.Status.Turns[0]
+	if c.Status.Phase != v1alpha1.RunCompleted || c.Status.Outcome != v1alpha1.TurnAsked || turn.Outcome != v1alpha1.TurnAsked {
+		t.Fatalf("status = %+v", c.Status)
+	}
+	if !strings.HasPrefix(turn.Answer, "Which namespace?") || strings.Contains(turn.Answer, "oncall.corpus") || !strings.Contains(turn.Answer, "<EMAIL_ADDRESS>") {
+		t.Errorf("the question back = %q, want it kept masked", turn.Answer)
+	}
+	task := rope.TurnTask(&c, readyGuide(), 1)
+	if task.Status.State != a2a.TaskStateInputRequired || task.Status.Message == nil || task.Status.Message.Parts[0].Text() != turn.Answer {
+		t.Errorf("task = %+v, want input-required with the masked question", task.Status)
+	}
+	if strings.Contains(f.logged(), "Which namespace") {
+		t.Error("a log line carries the question back")
+	}
+	if got := testutil.ToFloat64(f.metrics.Turns.WithLabelValues(guideName, "full", "cli", "Asked")); got != 1 {
+		t.Errorf("asked turns %v, want 1", got)
+	}
+}
+
+// lostEngine loses the answer of its sends and finds their tasks by
+// context and message id.
+type lostEngine struct {
+	turnEngine
+	lose    bool
+	found   string
+	findErr error
+	finds   []engine.Run
+}
+
+func (e *lostEngine) Start(ctx context.Context, r engine.Run) (string, error) {
+	if _, err := e.turnEngine.Start(ctx, r); err != nil || e.lose {
+		return "", errors.New("the send's answer was lost")
+	}
+	return firstTask, nil
+}
+
+func (e *lostEngine) FindTask(_ context.Context, r engine.Run) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.finds = append(e.finds, r)
+	return e.found, e.findErr
+}
+
+// A full-mode send whose answer was lost, or which a stopped leader made
+// without recording its task, is found again by the conversation's
+// context and the turn's message id, never sent twice; a lookup that
+// cannot tell ends the turn (spec 16 §6.2).
+func TestRunnerFullLostSend(t *testing.T) {
+	answered := engine.Result{Outcome: engine.OutcomeCompleted, Text: "Done reading.\n\n```json\n{\"sources\":[]}\n```"}
+	cases := []struct {
+		name      string
+		lose      bool
+		sent      bool // a send was recorded before a restart
+		found     string
+		findErr   error
+		starts    int
+		outcome   v1alpha1.TurnOutcome
+		taskAfter string
+	}{
+		{"the answer lost, the task found", true, false, "task-9", nil, 1, v1alpha1.TurnAnswered, "task-9"},
+		{"the answer lost, no task", true, false, "", nil, 1, v1alpha1.TurnFailed, ""},
+		{"the answer lost, the lookup failed", true, false, "", errors.New("down"), 1, v1alpha1.TurnFailed, ""},
+		{"sent before a restart, the task found", false, true, "task-7", nil, 0, v1alpha1.TurnAnswered, "task-7"},
+		{"sent before a restart, no task", false, true, "", nil, 1, v1alpha1.TurnAnswered, firstTask},
+		{"sent before a restart, the lookup failed", false, true, "", errors.New("down"), 0, v1alpha1.TurnFailed, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := personTurn("guide-platform-0000000d", 1)
+			if tc.sent {
+				conv.Status.Engine = &v1alpha1.EngineRun{Kind: engineKagent, Agent: "takecare-guide-" + guideName}
+			}
+			f := newRunner(t, answered, readyGuide(), conv)
+			e := &lostEngine{result: answered, lose: tc.lose, found: tc.found, findErr: tc.findErr}
+			f.runner.Runs = e
+			c := f.run(t, conv.Name)
+			if len(e.asked) != tc.starts {
+				t.Errorf("%d sends, want %d", len(e.asked), tc.starts)
+			}
+			if len(e.finds) != 1 || e.finds[0].ContextID != conv.Name || e.finds[0].MessageID != rope.TaskID(conv.Name, 1) {
+				t.Errorf("lookups = %+v, want one by the context and the turn's message id", e.finds)
+			}
+			if c.Status.Turns[0].Outcome != tc.outcome {
+				t.Errorf("outcome %s, want %s (%s)", c.Status.Turns[0].Outcome, tc.outcome, c.Status.Reason)
+			}
+			if tc.taskAfter != "" && (c.Status.Engine == nil || c.Status.Engine.TaskID != tc.taskAfter) {
+				t.Errorf("engine = %+v, want task %s", c.Status.Engine, tc.taskAfter)
+			}
+		})
+	}
+}
+
+// The queuer ends a conversation at its Guide's maxTurns or after
+// idleHours without a turn, never while a turn runs, and reads it again
+// at its idle end (spec 16 §6.3).
+func TestQueuerEndsConversations(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	g := readyGuide()
+	g.Spec.Rope.Conversation = v1alpha1.GuideConversation{MaxTurns: 3, IdleHours: 24}
+	ended := func(name string, n int, last time.Time) *v1alpha1.TakeCareConversation {
+		c := personTurn(name, n)
+		c.Status.Phase, c.Status.Turns[n-1].Outcome = v1alpha1.RunCompleted, v1alpha1.TurnAnswered
+		c.Status.LastTurnTime = &metav1.Time{Time: last}
+		return c
+	}
+	full := ended("guide-platform-full", 3, now.Add(-time.Minute))
+	idle := ended("guide-platform-idle", 1, now.Add(-25*time.Hour))
+	open := ended("guide-platform-open", 2, now.Add(-time.Hour))
+	running := personTurn("guide-platform-running", 3)
+	running.Status.Phase, running.Status.StartedAt = v1alpha1.RunRunning, &metav1.Time{Time: now}
+	lead := queuedTurn("guide-platform-lead", "q")
+	lead.Status.Phase, lead.Status.LastTurnTime = v1alpha1.RunCompleted, &metav1.Time{Time: now.Add(-100 * time.Hour)}
+	f := newRunner(t, engine.Result{}, g, full, idle, open, running, lead)
+	f.runner.Turns.resumed = true
+	f.runner.Turns.held[types.NamespacedName{Namespace: ns, Name: running.Name}] = guideName
+	q := &Queuer{Client: f.c, Reader: f.c, Turns: f.runner.Turns, Metrics: f.metrics, Now: func() time.Time { return now }}
+	want := map[string]v1alpha1.RunPhase{
+		full.Name: v1alpha1.ConversationEnded, idle.Name: v1alpha1.ConversationEnded,
+		open.Name: v1alpha1.RunCompleted, running.Name: v1alpha1.RunRunning, lead.Name: v1alpha1.RunCompleted,
+	}
+	for name, phase := range want {
+		res, err := q.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c v1alpha1.TakeCareConversation
+		if err := f.c.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: name}, &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Status.Phase != phase {
+			t.Errorf("%s: phase %s, want %s", name, c.Status.Phase, phase)
+		}
+		if name == open.Name && res.RequeueAfter != 23*time.Hour {
+			t.Errorf("the open conversation is read again in %s, want at its idle end (23h)", res.RequeueAfter)
+		}
+	}
+}

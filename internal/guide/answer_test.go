@@ -108,3 +108,27 @@ func TestMessageCarriesTheQuestion(t *testing.T) {
 		t.Errorf("Message = %q", m)
 	}
 }
+
+// In a conversation, a source an earlier turn kept is kept again without
+// a call of this turn's run; any other still needs one (spec 16 §6.2).
+func TestCheckIn(t *testing.T) {
+	earlier := []v1alpha1.ConversationSource{{Kind: kindRunbook, Ref: rbEarlier}}
+	sources := []v1alpha1.ConversationSource{{Kind: kindRunbook, Ref: rbEarlier}, {Kind: kindRunbook, Ref: "rb-new"}, {Kind: kindRunbook, Ref: rbRead}}
+	calls := []engine.ToolCall{{Name: runbooksGet, Arguments: map[string]string{"id": rbRead}}}
+	kept, dropped := CheckIn(sources, calls, "", earlier)
+	if len(kept) != 2 || kept[0].Ref != rbEarlier || kept[1].Ref != rbRead || dropped != 1 {
+		t.Errorf("kept %v, dropped %d; want rb-earlier and rb-read, 1 dropped", kept, dropped)
+	}
+	if kept, dropped := CheckIn(sources, nil, "the history could not be read", earlier); len(kept) != 1 || kept[0].Ref != rbEarlier || dropped != 2 {
+		t.Errorf("unread calls: kept %v, dropped %d; want rb-earlier only", kept, dropped)
+	}
+	if kept, _ := Check(sources, nil, ""); len(kept) != 0 {
+		t.Errorf("Check keeps %v without a call", kept)
+	}
+}
+
+const (
+	rbRead      = "rb-read"
+	rbEarlier   = "rb-earlier"
+	runbooksGet = "runbooks_get"
+)
