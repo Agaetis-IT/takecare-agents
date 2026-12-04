@@ -33,8 +33,8 @@ func approvedList(name string) *v1alpha1.TakeCareApprovedList {
 		Spec: v1alpha1.TakeCareApprovedListSpec{
 			Issuers: []v1alpha1.ApprovedIssuer{approvedIssuer(corpIDP, "idp.example.com")},
 			Callers: []v1alpha1.ApprovedCaller{
-				{Name: "team-shop-assistant", Kind: v1alpha1.CallerAssistant, Issuer: corpIDP, Subject: "8c1d2f0e-shop-assistant"},
-				{Name: "alice", Kind: v1alpha1.CallerPerson, Issuer: corpIDP, Subject: "41b7e9a2-alice"},
+				{Name: callerShop, Kind: v1alpha1.CallerAssistant, Issuer: corpIDP, Subject: "8c1d2f0e-shop-assistant"},
+				{Name: personAlice, Kind: v1alpha1.CallerPerson, Issuer: corpIDP, Subject: "41b7e9a2-alice"},
 			},
 		},
 	}
@@ -54,7 +54,7 @@ func TestApprovedListValidation(t *testing.T) {
 			l.Spec.Callers = append(l.Spec.Callers, v1alpha1.ApprovedCaller{Name: "shop-again", Kind: v1alpha1.CallerAssistant, Issuer: corpIDP, Subject: "8c1d2f0e-shop-assistant"})
 		}, "an issuer and a subject name one caller only"},
 		{"a caller's name twice", func(l *v1alpha1.TakeCareApprovedList) {
-			l.Spec.Callers = append(l.Spec.Callers, v1alpha1.ApprovedCaller{Name: "alice", Kind: v1alpha1.CallerPerson, Issuer: corpIDP, Subject: "another"})
+			l.Spec.Callers = append(l.Spec.Callers, v1alpha1.ApprovedCaller{Name: personAlice, Kind: v1alpha1.CallerPerson, Issuer: corpIDP, Subject: "another"})
 		}, wantDuplicate},
 		{"an unknown issuer", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Issuer = "other-idp" }, "a caller's issuer names an entry of issuers"},
 		{"callers without issuers", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers = nil }, "a caller's issuer names an entry of issuers"},
@@ -77,7 +77,7 @@ func TestApprovedListValidation(t *testing.T) {
 		{"no audience", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].Audience = "" }, "audience"},
 		{"a lifetime past an hour", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].MaxTokenLifetimeMinutes = 61 }, "maxTokenLifetimeMinutes"},
 		{"a caller without a kind", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Kind = "" }, "kind"},
-		{"a caller of another kind", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Kind = "Group" }, "Unsupported value"},
+		{"a caller of another kind", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Kind = "Group" }, wantUnsupported},
 		{"a subject with a space", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Subject = "a b" }, "subject"},
 		{"an empty subject", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers[0].Subject = "" }, "subject"},
 		{"an empty JWKS URL", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].JWKSURL = "" }, "jwksURL"},

@@ -42,7 +42,8 @@ type Limit struct {
 // Policy is the Bib's check on one HTTPRoute of the namespace (spec 16
 // §11): JWT authentication in Strict mode, one provider per issuer the
 // callers use, with its audience and its keys' URL; an Allow rule with
-// one expression per caller, matching issuer and subject together; one
+// one expression per caller, matching issuer and subject together and
+// bounding the token's lifetime by its issuer's maxTokenLifetimeMinutes; one
 // local limit keyed by issuer and subject; and the caller headers. On the
 // gateway these run in that order: authentication, authorization, the
 // limit, then the transformation, so a refused call is never counted and
@@ -70,7 +71,7 @@ func traffic(callers []Caller, limit Limit, gateway []map[string]any) map[string
 	callers = slices.SortedFunc(slices.Values(callers), func(a, b Caller) int { return cmp.Compare(a.Name, b.Name) })
 	allow := make([]any, 0, len(callers))
 	for _, c := range callers {
-		allow = append(allow, "jwt.iss == "+celString(c.Issuer.Issuer)+" && jwt.sub == "+celString(c.Subject))
+		allow = append(allow, "jwt.iss == "+celString(c.Issuer.Issuer)+" && jwt.sub == "+celString(c.Subject)+" && "+Lifetime(c.Issuer.MaxTokenLifetimeMinutes))
 	}
 	local := []any{map[string]any{
 		"requests": int64(limit.RequestsPerMinute),
@@ -113,6 +114,25 @@ func providers(callers []Caller) []any {
 		})
 	}
 	return out
+}
+
+// DefaultTokenLifetimeMinutes is maxTokenLifetimeMinutes' default, for an
+// issuer stored without it (spec 16 §8).
+const DefaultTokenLifetimeMinutes = 15
+
+// Lifetime is the bound on a token's lifetime, exp - iat, in seconds
+// (spec 16 §16, question 3; ADR 0026 §5). agentgateway 1.7.0 can require
+// exp but not iat (validation.requiredClaims takes exp, nbf, aud and sub),
+// so the expression requires iat itself. Its JSON numbers reach CEL as
+// uint, whose subtraction fails below zero: both are made int first, and
+// exp must not precede iat, or a negative difference would pass the bound
+// whatever the token's real lifetime. A token without iat, issued after
+// its expiry, or living longer, matches no Allow expression: 403.
+func Lifetime(minutes int32) string {
+	if minutes <= 0 {
+		minutes = DefaultTokenLifetimeMinutes
+	}
+	return "has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat) <= " + strconv.Itoa(int(minutes)*60)
 }
 
 // rule is an authorization rule: Allow passes when one expression holds,

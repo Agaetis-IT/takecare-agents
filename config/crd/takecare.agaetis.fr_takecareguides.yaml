@@ -1,0 +1,442 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+    helm.sh/resource-policy: keep
+  name: takecareguides.takecare.agaetis.fr
+spec:
+  group: takecare.agaetis.fr
+  names:
+    categories:
+    - takecare
+    kind: TakeCareGuide
+    listKind: TakeCareGuideList
+    plural: takecareguides
+    shortNames:
+    - tcguide
+    singular: takecareguide
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.level
+      name: Level
+      type: string
+    - jsonPath: .spec.displayName
+      name: Nickname
+      priority: 1
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="RopeReady")].status
+      name: Rope
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TakeCareGuide is the Guide: it answers the teams' questions on their
+          infrastructure and walks them through their runbooks, read-only.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              TakeCareGuideSpec configures the Guide (spec 16): it answers the teams'
+              questions on the ground of its scope, read-only, for the callers and the
+              people its Rope serves.
+            properties:
+              connectors:
+                description: |-
+                  Connectors given to the Guide's agent, by name; each is bound as
+                  the types it declares among knowledge, cluster, map and history. A
+                  knowledge connector is required (spec 16 §3.1).
+                items:
+                  description: GuideConnector names one TakeCareConnector of the operator
+                    namespace.
+                  properties:
+                    name:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 16
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              contentTools:
+                description: |-
+                  Tools classed content (their result carries payload: logs, object
+                  contents, ConfigMap data) the role may use, at every level; a
+                  content tool not listed here never enters the role's allow-list
+                  (ADR 0014 §5). Not enforced yet.
+                items:
+                  minLength: 1
+                  type: string
+                maxItems: 50
+                type: array
+                x-kubernetes-list-type: set
+              displayName:
+                description: |-
+                  A nickname for the role, shown as "nickname · role" in its posts,
+                  its reports and the takecare status; its name, labels, trace
+                  attributes and identity stay the resource's. Never a real
+                  colleague's first name (not enforced). Printable: no control or
+                  format character (an emoji built with a zero-width joiner is
+                  refused), no letter that shows nothing. Escaped where a message
+                  would read markup.
+                maxLength: 32
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: displayName must be printable, on one line
+                  rule: '!self.matches(r''[\p{C}\p{Zl}\p{Zp}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}]'')'
+              level:
+                default: Apprentice
+                description: Intervention level. Defaults to Apprentice.
+                enum:
+                - Apprentice
+                - Practitioner
+                - Expert
+                type: string
+              model:
+                description: Overrides the model declared in the TakeCarePlatform.
+                properties:
+                  name:
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                required:
+                - name
+                type: object
+              rope:
+                description: The Guide's A2A endpoint and who may call it (spec 16
+                  §5).
+                properties:
+                  callerLimit:
+                    default: {}
+                    description: |-
+                      GuideCallerLimit is one rate for every caller of the Guide, one bucket
+                      each, at the gateway (spec 16 §5.5).
+                    properties:
+                      burst:
+                        default: 3
+                        description: Calls beyond the rate a bucket holds; zero means
+                          none.
+                        format: int32
+                        maximum: 20
+                        minimum: 0
+                        type: integer
+                      requestsPerMinute:
+                        default: 10
+                        format: int32
+                        maximum: 120
+                        minimum: 1
+                        type: integer
+                    type: object
+                  callers:
+                    default: []
+                    description: |-
+                      Lead climber: assistants of the approved list (kind Assistant), one
+                      turn per call.
+                    items:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                  concurrency:
+                    default: 2
+                    description: Runs at a time for this Guide.
+                    format: int32
+                    maximum: 8
+                    minimum: 1
+                    type: integer
+                  conversation:
+                    default: {}
+                    description: GuideConversation bounds a full-mode conversation
+                      (spec 16 §6.3).
+                    properties:
+                      idleHours:
+                        default: 24
+                        description: A conversation with no turn for this long ends.
+                        format: int32
+                        maximum: 168
+                        minimum: 1
+                        type: integer
+                      maxTurns:
+                        default: 20
+                        format: int32
+                        maximum: 50
+                        minimum: 1
+                        type: integer
+                    type: object
+                  people:
+                    default: []
+                    description: |-
+                      Full mode: persons of the approved list (kind Person), through
+                      takecare guide.
+                    items:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                  queue:
+                    default: 10
+                    description: Calls waiting beyond them; zero means none waits.
+                    format: int32
+                    maximum: 50
+                    minimum: 0
+                    type: integer
+                  timeoutSeconds:
+                    default: 120
+                    description: One run's deadline.
+                    format: int32
+                    maximum: 600
+                    minimum: 30
+                    type: integer
+                  waitSeconds:
+                    default: 60
+                    description: How long a send blocks before it returns a working
+                      task.
+                    format: int32
+                    maximum: 120
+                    minimum: 5
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: the Rope serves at least one caller or one person
+                  rule: size(self.callers) + size(self.people) > 0
+                - message: rope.waitSeconds is at most rope.timeoutSeconds
+                  rule: self.waitSeconds <= self.timeoutSeconds
+              scope:
+                description: |-
+                  What the role works on: namespaces, Map entries, or both. Each kind
+                  says which selectors it accepts (spec 06 §1).
+                properties:
+                  entities:
+                    description: |-
+                      Map entries in scope, by key (spec 08); only validated entries
+                      count. Routing by entity lands with ADR 0015's intake.
+                    items:
+                      description: |-
+                        EntityKey is a Map entry's key, type/name, with one of spec 08's eleven
+                        type prefixes.
+                      maxLength: 253
+                      pattern: ^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                      type: string
+                    maxItems: 200
+                    type: array
+                    x-kubernetes-list-type: set
+                  namespaces:
+                    description: Namespaces the role may read (and, at the Expert
+                      level, modify).
+                    items:
+                      description: Namespace is a Kubernetes namespace name.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+                x-kubernetes-validations:
+                - message: 'scope needs at least one selector: namespaces or entities'
+                  rule: (has(self.namespaces) && size(self.namespaces) > 0) || (has(self.entities)
+                    && size(self.entities) > 0)
+              suspend:
+                description: 'Pause without deletion: the role stops handling anything.'
+                type: boolean
+            required:
+            - connectors
+            - rope
+            - scope
+            type: object
+            x-kubernetes-validations:
+            - message: spec.rope.callers and spec.rope.people name at most 64 entries
+                together
+              rule: size(self.rope.callers) + size(self.rope.people) <= 64
+          status:
+            description: TakeCareGuideStatus is the observed state of the Guide.
+            properties:
+              blindSpots:
+                description: |-
+                  Entities of the scope the role cannot read, filled from coverage
+                  (ADR 0014 §2); empty until coverage is computed.
+                items:
+                  description: BlindSpot is an entity of the scope the role cannot
+                    read.
+                  properties:
+                    entity:
+                      description: |-
+                        EntityKey is a Map entry's key, type/name, with one of spec 08's eleven
+                        type prefixes.
+                      maxLength: 253
+                      pattern: ^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                      type: string
+                    message:
+                      type: string
+                    reason:
+                      description: BlindSpotReason says why an entity is not covered.
+                      enum:
+                      - NoAccess
+                      - ConnectorNotReady
+                      - NotInMap
+                      - NotValidated
+                      type: string
+                  required:
+                  - entity
+                  - reason
+                  type: object
+                maxItems: 200
+                type: array
+                x-kubernetes-list-map-keys:
+                - entity
+                x-kubernetes-list-type: map
+              callers:
+                description: |-
+                  Each entry the Guide names, assistant or person, and its resolution
+                  in the approved list: one of Resolved, NotInList, IssuerMissing,
+                  WrongKind. An entry not resolved is left out of the Rope's policy.
+                items:
+                  description: GuideCallerStatus is one named entry and its resolution.
+                  properties:
+                    kind:
+                      description: CallerKind says how a caller is served (spec 16
+                        §5.2).
+                      enum:
+                      - Assistant
+                      - Person
+                      type: string
+                    name:
+                      type: string
+                    resolution:
+                      type: string
+                  required:
+                  - kind
+                  - name
+                  - resolution
+                  type: object
+                maxItems: 128
+                type: array
+                x-kubernetes-list-type: atomic
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              level:
+                description: Effective level, which differs from spec.level when the
+                  requested one is not supported.
+                enum:
+                - Apprentice
+                - Practitioner
+                - Expert
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              rope:
+                description: GuideRopeStatus is the Rope as rendered.
+                properties:
+                  url:
+                    description: |-
+                      The Rope's public address, from the chart's host; empty without the
+                      Rope.
+                    type: string
+                type: object
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'a Guide''s name is at most 48 characters: its engine agent takecare-guide-<name>
+            is a Kubernetes service name (63)'
+          optionalOldSelf: true
+          rule: oldSelf.hasValue() || size(self.metadata.name) <= 48
+    served: true
+    storage: true
+    subresources:
+      status: {}
