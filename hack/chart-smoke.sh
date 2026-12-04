@@ -1848,6 +1848,7 @@ ROPE_IP=""
 
 rope_cleanup() {
   kubectl -n "$NS" delete pod/smoke-rope-curl deploy/"$ROPE_STUB" service/"$ROPE_STUB" httproute/smoke-rope agentgatewaypolicy/smoke-rope-bib \
+    httproute/smoke-rope-operator agentgatewaypolicy/smoke-rope-operator-bib \
     configmap/smoke-rope-jwks --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
   rm -rf "$ROPE_DIR"
 }
@@ -1959,6 +1960,40 @@ rope_upgrade() {
   return 1
 }
 
+# rope_operator: a listed caller's call through the Rope Gateway reaches
+# the operator's Rope endpoint, on the route the smoke points at it (no
+# TakeCareGuide here: the e2e runs a Guide's call): the operator answers
+# its own 403 for a Guide it does not know, where a blocked port would be
+# the gateway's 503.
+rope_operator() {
+  local got
+  got="$(rope_call pay /rope/smoke-op/ -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{}}')" || return 1
+  [[ "$got" == 403 ]] || { echo "  the operator's Rope endpoint through the Rope Gateway answered ${got}, want its 403" >>"$DIAG"; return 1; }
+}
+
+# rope_port_closed: a pod that is not the Rope's proxy cannot reach the
+# operator's Rope port (its NetworkPolicy): no connection is made, curl
+# exit 7 (k3s' policy controller rejects the packet) or 28 (a controller
+# that drops it). An answer of any status fails. The check before this one
+# reached the same port through the Rope Gateway, so a refusal here is the
+# policy's, not a port nobody listens on.
+rope_port_closed() {
+  local rc=0
+  kubectl -n "$NS" exec smoke-rope-curl -- curl -sS -o /dev/null --connect-timeout 5 --max-time 8 -X POST \
+    "http://takecare-operator-rope.${NS}.svc.cluster.local:8444/rope/smoke-op/" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the operator's Rope port from another pod: curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
+}
+
+# rope_alerts_open: the same pod still reaches the operator's alert
+# webhook, which answers 401 without its token: the policy on the
+# operator's pods closed nothing but the Rope port.
+rope_alerts_open() {
+  local got
+  got="$(kubectl -n "$NS" exec smoke-rope-curl -- curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST \
+    "http://takecare-alerts.${NS}.svc.cluster.local:8080/v1/alerts")" || return 1
+  [[ "$got" == 401 ]] || { echo "  the alert webhook from another pod answered ${got}, want 401" >>"$DIAG"; return 1; }
+}
+
 # rope_gone: with the Rope off, its Gateway and the Ranger's policies on it
 # are gone.
 rope_gone() {
@@ -1983,7 +2018,7 @@ rope_gateway() {
     openssl x509 -req -in rope.csr -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" -CAcreateserial -days 2 -extfile rope.ext -out rope.crt
   ) >/dev/null 2>&1
   kubectl -n "$NS" create secret tls smoke-rope-tls --cert="${ROPE_DIR}/rope.crt" --key="${ROPE_DIR}/rope.key" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  go run ./test/ropeissuer -out "$ROPE_DIR" -jwks-url "http://${ROPE_STUB}.${NS}.svc.cluster.local:8080/jwks.json" -namespace "$NS" -route smoke-rope
+  go run ./test/ropeissuer -out "$ROPE_DIR" -jwks-url "http://${ROPE_STUB}.${NS}.svc.cluster.local:8080/jwks.json" -namespace "$NS" -route smoke-rope -operator-route smoke-rope-operator
   # shellcheck disable=SC1091
   source "${ROPE_DIR}/subjects.env"
   kubectl -n "$NS" create configmap smoke-rope-jwks --from-file=jwks.json="${ROPE_DIR}/jwks.json" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -2023,6 +2058,15 @@ spec:
     - matches: [{ path: { type: PathPrefix, value: /rope/smoke/ } }]
       backendRefs: [{ name: ${ROPE_STUB}, port: 8080 }]
 ---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: smoke-rope-operator, namespace: ${NS} }
+spec:
+  parentRefs: [{ name: takecare-rope, sectionName: https }]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /rope/smoke-op/ } }]
+      backendRefs: [{ name: takecare-operator-rope, port: 8444 }]
+---
 apiVersion: v1
 kind: Pod
 metadata: { name: smoke-rope-curl, namespace: ${NS} }
@@ -2035,6 +2079,7 @@ spec:
   volumes: [{ name: ca, configMap: { name: smoke-ca } }]
 YAML
   kubectl apply -f "${ROPE_DIR}/bib.yaml" >/dev/null
+  kubectl apply -f "${ROPE_DIR}/bib-operator.yaml" >/dev/null
   kubectl -n "$NS" rollout status "deploy/${ROPE_STUB}" --timeout=120s >/dev/null
   kubectl -n "$NS" wait pod/smoke-rope-curl --for=condition=Ready --timeout=120s >/dev/null
   check "the Rope Gateway is Programmed, with its certificate" \
@@ -2044,6 +2089,9 @@ YAML
   ROPE_IP="$(kubectl -n "$NS" get service takecare-rope -o jsonpath='{.spec.clusterIP}')"
   check "a listed caller's valid token passes (200)" rope_becomes 200 shop
   check "a forged caller header is replaced by the token's, and the token never reaches the backend" rope_seen_forged
+  check "a listed caller reaches the operator's Rope endpoint through the Rope Gateway" rope_operator
+  check "a pod that is not the Rope's proxy cannot reach the operator's Rope port" rope_port_closed
+  check "while the operator's alert webhook still answers it (401 without its token)" rope_alerts_open
   check "no token: 401" rope_is 401 -
   check "a token for another audience: 401" rope_is 401 wrong-aud
   check "an expired token: 401" rope_is 401 expired
@@ -2170,7 +2218,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=260 CHECKS_UPGRADE=260 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=19
+CHECKS_INSTALL=260 CHECKS_UPGRADE=260 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=22
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

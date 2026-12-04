@@ -40,7 +40,7 @@ REAL_MODEL_API_KEY="${TAKECARE_MODEL_API_KEY:-}"
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=73
+CHECKS_EXPECTED=82
 FIXTURES=test/fakellm/testdata/e2e
 
 log() { printf '\033[1;34m==>\033[0m %s %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -419,6 +419,7 @@ run() {
   hack/preload-images.sh pull
   hack/preload-images.sh import takecare-demo
   fakes
+  rope_tls
   # An image that cannot be pulled stops the install with its pod's events
   # instead of the ten minutes of --wait (hack/preload-images.sh watch);
   # either one failing fails the setup.
@@ -568,6 +569,7 @@ run() {
   # fake model.
   kine_review "$inv"
   mecano_maintenance
+  guide_turn
   if [[ "$checks" -ne "$CHECKS_EXPECTED" || "$failed" -ne 0 ]]; then
     echo "checks: ${checks} run (expected ${CHECKS_EXPECTED}), ${failed} failed"
     local d
@@ -578,6 +580,106 @@ run() {
     exit 1
   fi
   echo "checks: ${checks} run, all passed"
+}
+
+# rope_tls makes the e2e Rope Gateway's certificate before the install
+# (test/e2e/values-e2e.yaml): self-signed, for its host, made at each run
+# and never in the repository. Nothing calls through the Gateway in the
+# e2e; the chart smoke does, with its own CA.
+rope_tls() {
+  local dir="${PWD}/bin/demo/rope-tls"
+  mkdir -p "$dir"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=rope.e2e.test" \
+    -addext "subjectAltName=DNS:rope.e2e.test" -keyout "${dir}/tls.key" -out "${dir}/tls.crt" >/dev/null 2>&1
+  kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS" >/dev/null
+  kubectl -n "$NS" create secret tls takecare-e2e-rope-tls --cert="${dir}/tls.crt" --key="${dir}/tls.key" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  rm -rf "$dir"
+}
+
+# rope_rpc SUBJECT BODY posts one JSON-RPC call to the operator's Rope
+# endpoint of the e2e Guide, through the port-forward guide_turn opened,
+# with the caller headers the Rope Gateway sets from a checked token (the
+# issuer and subject of test/e2e/guide.yaml); no SUBJECT ("-"): none. It
+# prints the HTTP status, then the body.
+rope_rpc() {
+  local hdr=()
+  [[ "$1" == - ]] || hdr=(-H "x-takecare-caller-issuer: https://idp.e2e.invalid/realms/teams" -H "x-takecare-caller-subject: $1")
+  curl -sS --max-time 120 -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' ${hdr[@]+"${hdr[@]}"} \
+    --data-binary "$2" http://localhost:18984/rope/e2e/
+}
+
+# rope_send SUBJECT ID QUESTION: a SendMessage's JSON-RPC body.
+rope_send() {
+  jq -cn --arg id "$2" --arg q "$3" '{jsonrpc: "2.0", id: 1, method: "SendMessage", params: {message: {messageId: $id, role: "ROLE_USER", parts: [{text: $q}]}}}'
+}
+
+# guide_turn plays the Guide's e2e step (spec 16 §17 G3b): the e2e Guide
+# on the demo's runbooks, one assistant's lead-climber call to the
+# operator's Rope endpoint over a port-forward, answered by the fake
+# model in two calls (test/fakellm/testdata/e2e/guide-answer.json). It
+# checks the record and its one turn (masked question, answer, the source
+# a call read kept and the one no call read dropped, the runbook step),
+# the task's artifact, the trace in Jaeger, and the refusals: no caller
+# headers, a listed assistant that is not the Guide's caller, and a
+# question carrying a secret shape, refused with no text kept. On a
+# failure it prints the Guide's conditions, the records (no text) and
+# the fake model's unknown requests.
+guide_turn() {
+  local before="$failed" g="kubectl -n $NS get takecareguide e2e -o jsonpath" out code task name key pf
+  log "the e2e Guide: a lead-climber call to the operator's Rope endpoint"
+  kubectl apply -f test/e2e/guide.yaml >/dev/null
+  check "the e2e Guide's agent is ready in the engine, on the runbooks connector (spec 16 §3.1)" \
+    bash -c "for _ in \$(seq 60); do [[ \$($g='{.status.conditions[?(@.type==\"EngineReady\")].status} {.status.conditions[?(@.type==\"ConnectorsReady\")].status}') == 'True True' ]] && exit 0; sleep 5; done; exit 1"
+  kubectl -n "$NS" port-forward svc/takecare-operator-rope 18984:8444 >/dev/null 2>&1 &
+  pf=$!
+  for _ in $(seq 20); do curl -s -o /dev/null --max-time 2 http://localhost:18984/ && break; sleep 1; done
+  # The refusals first: none of them may reach the model.
+  out="$(rope_rpc - "$(rope_send - e2e-none 'Who owns billing-api?')")"
+  check "a call without the caller headers is refused (403) and writes no record (spec 16 §5.1)" \
+    test "$(tail -1 <<<"$out") $(kubectl -n "$NS" get takecareconversations -o name | wc -l | tr -d ' ')" = "403 0"
+  out="$(rope_rpc e2e-other-subject "$(rope_send - e2e-other 'Who owns billing-api?')")"
+  check "a listed assistant that is not the Guide's caller is refused (403) and writes no record (spec 16 §5.1)" \
+    test "$(tail -1 <<<"$out") $(kubectl -n "$NS" get takecareconversations -o name | wc -l | tr -d ' ')" = "403 0"
+  # The secret shape is assembled here, never written whole in the
+  # repository (gitleaks reads every commit).
+  key="$(printf -- '-----%s %s %s-----\nMIIEe2e\n' BEGIN 'RSA PRIVATE' KEY)"
+  out="$(rope_rpc e2e-assistant-subject "$(rope_send - e2e-secret "Is this key still valid? ${key}")")"
+  name="$(sed '$d' <<<"$out" | jq -r '(.result.task // .result).id // empty')"
+  check "a question carrying a secret shape is refused: a rejected task, its record Refused with no text kept (spec 16 §9)" \
+    bash -c "[[ \$(sed '\$d' <<<\"\$1\" | jq -r '(.result.task // .result).status.state') == TASK_STATE_REJECTED ]] && kubectl -n $NS get takecareconversation \"\$2\" -o json | jq -e '.status.outcome == \"Refused\" and (.status.turns | length) == 1 and ((.status.turns[0].question // \"\") == \"\") and ((.status.turns[0].answer // \"\") == \"\") and (tostring | contains(\"PRIVATE\") | not)' >/dev/null" _ "$out" "${name:-none}"
+  # The call: answered within the Guide's wait, or followed with GetTask.
+  out="$(rope_rpc e2e-assistant-subject "$(rope_send - e2e-call 'Who should we look at for the 504s of billing-api? Mail me at oncall.e2e@example.com')")"
+  code="$(tail -1 <<<"$out")"
+  task="$(sed '$d' <<<"$out" | jq -c '.result.task // .result // {}' 2>/dev/null)" || task='{}'
+  name="$(jq -r '.id // empty' <<<"$task")"
+  for _ in $(seq 36); do
+    [[ "$(jq -r '.status.state // empty' <<<"$task")" =~ ^TASK_STATE_(COMPLETED|FAILED|REJECTED)$ ]] && break
+    sleep 5
+    task="$(rope_rpc e2e-assistant-subject "$(jq -cn --arg t "${name:-none}" '{jsonrpc: "2.0", id: 2, method: "GetTask", params: {id: $t}}')" | sed '$d' | jq -c '.result // {}' 2>/dev/null)" || task='{}'
+    [[ -n "$task" ]] || task='{}'
+  done
+  local get="kubectl -n $NS get takecareconversation ${name:-none} -o jsonpath"
+  check "the call is answered: 200, a completed task with one artifact, the answer and its data (spec 16 §5.4)" \
+    bash -c "[[ '$code' == 200 ]] && jq -e '.status.state == \"TASK_STATE_COMPLETED\" and (.artifacts | length) == 1 and (.artifacts[0].parts[0].text | contains(\"RB-014\")) and (.artifacts[0].parts[0].text | contains(\"\`\`\`json\") | not) and .artifacts[0].parts[1].data.sources == [{\"kind\": \"Runbook\", \"ref\": \"RB-014\"}] and .artifacts[0].parts[1].data.runbook.name == \"RB-014\"' <<<\"\$1\" >/dev/null" _ "$task"
+  check "its record: LeadClimber on the Rope, the caller's entry, one Answered turn, the email masked in the question (spec 16 §3.2, §9)" \
+    bash -c "[[ \$($get='{.spec.guide} {.spec.mode} {.spec.channel} {.spec.caller} {.status.phase} {.status.outcome} {.status.turnCount}') == 'e2e LeadClimber Rope e2e-assistant Completed Answered 1' ]] && kubectl -n $NS get takecareconversation ${name:-none} -o json | jq -e '(.status.turns[0].question | contains(\"<EMAIL_ADDRESS>\")) and (tostring | contains(\"oncall.e2e@example.com\") | not)' >/dev/null"
+  check "the source a call read is kept and the one no call read is dropped; the runbook step is recorded (spec 16 §5.4)" \
+    bash -c "kubectl -n $NS get takecareconversation ${name:-none} -o json | jq -e '.status.turns[0].sources == [{\"kind\": \"Runbook\", \"ref\": \"RB-014\"}] and .status.turns[0].runbook == {\"name\": \"RB-014\", \"step\": 4, \"of\": 7}' >/dev/null"
+  check "the turn's invoke_agent guide trace is in Jaeger (spec 16 §10)" \
+    bash -c "kubectl -n $NS port-forward svc/jaeger 18687:16686 >/dev/null 2>&1 & p=\$!; sleep 2; t=\$($get='{.status.traceID}'); r=1; for _ in \$(seq 12); do curl -s http://localhost:18687/api/traces/\$t | grep -q '\"operationName\":\"invoke_agent guide\"' && { r=0; break; }; sleep 5; done; kill \$p; exit \$r"
+  kill "$pf" 2>/dev/null || true
+  check "the operator's log has no forbidden line after the Guide's turns" operator_not_forbidden
+  [[ "$failed" -eq "$before" ]] && return
+  echo "--- the e2e Guide"
+  kubectl -n "$NS" get takecareguide e2e -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
+  echo "--- the conversations (no text)"
+  kubectl -n "$NS" get takecareconversations -o json | jq -c '.items[] | {name: .metadata.name, caller: .spec.caller, phase: .status.phase,
+    outcome: .status.outcome, reason: .status.reason, turns: [.status.turns[]? | {outcome, sources, runbook}]}' || true
+  echo "--- the fake model's unknown requests"
+  kubectl -n "$E2E_NS" logs deployment/fake-llm | grep 'unknown request' | tail -5 || true
+  echo "--- the operator's lines on the Guide"
+  kubectl -n "$NS" logs deploy/takecare-operator 2>/dev/null | grep -i -e guide -e rope | grep -v '"Starting ' | tail -20 | cut -c1-600 || true
 }
 
 # kine_review INV first brings the demo back: the Intendant's removal

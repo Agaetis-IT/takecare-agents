@@ -12,7 +12,9 @@
 //     the issuer's 15 minutes) and no-iat (a listed caller's, without iat);
 //   - bib.yaml, the Bib's policy on the smoke's route, rendered with the
 //     operator's own builder (internal/bib) for shop and pay, and
-//     bib-removed.yaml, the same once pay is removed from the list;
+//     bib-removed.yaml, the same once pay is removed from the list, and,
+//     with -operator-route, bib-operator.yaml, the same callers' policy on
+//     the smoke's route to the operator's Rope endpoint;
 //   - subjects.env, the callers' issuer and subjects, for the smoke's checks.
 //
 // The key never leaves the process: nothing of it is written, and the
@@ -56,8 +58,8 @@ func main() {
 }
 
 type options struct {
-	out, issuer, jwksURL, audience, namespace, route string
-	requests, burst                                  int
+	out, issuer, jwksURL, audience, namespace, route, operatorRoute string
+	requests, burst                                                 int
 }
 
 func run(args []string, now time.Time) error {
@@ -69,6 +71,7 @@ func run(args []string, now time.Time) error {
 	fs.StringVar(&o.audience, "audience", "takecare-rope", "The Rope's audience.")
 	fs.StringVar(&o.namespace, "namespace", "takecare-system", "The route's namespace.")
 	fs.StringVar(&o.route, "route", "smoke-rope", "The HTTPRoute the Bib's policy targets.")
+	fs.StringVar(&o.operatorRoute, "operator-route", "", "A second HTTPRoute, to the operator's Rope endpoint, given the same callers' policy; none when empty.")
 	fs.IntVar(&o.requests, "requests", 2, "Each caller's requests per minute.")
 	fs.IntVar(&o.burst, "burst", 1, "Each caller's burst.")
 	if err := fs.Parse(args); err != nil {
@@ -121,6 +124,13 @@ func write(o options, key *rsa.PrivateKey, now time.Time) error {
 			return err
 		}
 		files[name] = out
+	}
+	if o.operatorRoute != "" {
+		out, err := yaml.Marshal(bib.Policy(o.namespace, o.operatorRoute, []bib.Caller{shop, pay}, limit).Object)
+		if err != nil {
+			return err
+		}
+		files["bib-operator.yaml"] = out
 	}
 	files["subjects.env"] = fmt.Appendf(nil, "ROPE_ISSUER=%s\nROPE_SHOP=%s\nROPE_PAY=%s\n", o.issuer, subjectShop, subjectPay)
 	for name, data := range files {

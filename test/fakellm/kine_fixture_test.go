@@ -21,11 +21,11 @@ import (
 // listed in contentTools, and ask_user, which kagent gives every agent.
 var kineTools = []string{
 	"incidents_search", "incidents_get", "incidents_recent",
-	"runbooks_search", "runbooks_get", "runbooks_recent",
+	"runbooks_search", toolRunbooksGet, "runbooks_recent",
 	"support_search", "support_get", "support_recent",
 	"deployments_search", "deployments_get", "deployments_recent",
 	"investigations_list", "reviews_list", "maintenances_list", "investigation_get", "review_get",
-	"ask_user",
+	toolAskUser,
 }
 
 // The hand-written e2e fixture of the Kiné's review (spec 11 §13): its one
@@ -42,10 +42,10 @@ func TestKineReviewFixture(t *testing.T) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	if f.Source != "hand-written" || len(f.Exchanges) != 1 {
+	if f.Source != sourceHand || len(f.Exchanges) != 1 {
 		t.Fatalf("source %q, %d exchanges: want hand-written, 1", f.Source, len(f.Exchanges))
 	}
-	req := Request{Model: "e2e-doc", Messages: []Message{{Role: "system"}, {Role: "user"}}}
+	req := Request{Model: modelE2E, Messages: []Message{{Role: "system"}, {Role: "user"}}}
 	for _, name := range kineTools {
 		var tool Tool
 		tool.Function.Name = name

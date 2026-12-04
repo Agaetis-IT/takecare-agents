@@ -1,0 +1,85 @@
+{
+  "source": "hand-written",
+  "date": "2026-12-04",
+  "description": "The e2e Guide's answer to a lead-climber call through the Rope (spec 16 §17 G3b): the first call reads the runbook RB-014, the second answers with the block that ends it, citing RB-014, which the call read, and RB-099, which no call read and the operator drops. offered is the hash of the Guide's four tools: the corpus's runbooks tools and kagent's ask_user.",
+  "exchanges": [
+    {
+      "fingerprint": {
+        "model": "e2e-doc",
+        "roles": [
+          "system",
+          "user"
+        ],
+        "called": [],
+        "offered": "f02af7e1164a1f9d"
+      },
+      "response": {
+        "id": "e2e-guide-1",
+        "object": "chat.completion",
+        "created": 1796342401,
+        "model": "e2e-doc",
+        "choices": [
+          {
+            "index": 0,
+            "finish_reason": "tool_calls",
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "call_1_1",
+                  "type": "function",
+                  "function": {
+                    "name": "runbooks_get",
+                    "arguments": "{\"id\": \"RB-014\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 2100,
+          "completion_tokens": 40,
+          "total_tokens": 2140
+        }
+      }
+    },
+    {
+      "fingerprint": {
+        "model": "e2e-doc",
+        "roles": [
+          "system",
+          "user",
+          "assistant",
+          "tool"
+        ],
+        "called": [
+          "runbooks_get"
+        ],
+        "offered": "f02af7e1164a1f9d"
+      },
+      "response": {
+        "id": "e2e-guide-2",
+        "object": "chat.completion",
+        "created": 1796342402,
+        "model": "e2e-doc",
+        "choices": [
+          {
+            "index": 0,
+            "finish_reason": "stop",
+            "message": {
+              "role": "assistant",
+              "content": "billing-api's errors match RB-014, connection pool exhaustion: an element of the network path closes idle connections before the application's pool recycles them.\n\nStep 4 of 7: compare the shortest idle timeout on the path (the DBProxy's idleClientTimeout among them) with the pool's idle recycling of billing-api, logged at pod start. Check that the pool's is the shorter before step 5.\n\nThe team applies every step; I change nothing.\n\n```json\n{\"sources\": [{\"kind\": \"Runbook\", \"ref\": \"RB-014\"}, {\"kind\": \"Runbook\", \"ref\": \"RB-099\"}], \"runbook\": {\"name\": \"RB-014\", \"step\": 4, \"of\": 7}, \"edge\": false}\n```"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 2600,
+          "completion_tokens": 180,
+          "total_tokens": 2780
+        }
+      }
+    }
+  ]
+}

@@ -57,6 +57,19 @@ addons:
           app: fake-slack
         port: 8080
 
+# The Rope (spec 16 §17 G3b): its Gateway, the operator's Rope endpoint
+# and its NetworkPolicy. The e2e calls the endpoint over a port-forward,
+# with the headers the Gateway sets (hack/e2e.sh, guide_turn); the
+# Gateway's certificate is a self-signed one hack/e2e.sh makes before the
+# install, never in the repository.
+rope:
+  enabled: true
+  host: rope.e2e.test
+  tls:
+    secretName: takecare-e2e-rope-tls
+  service:
+    type: ClusterIP
+
 # A second scrape of the gateway's metrics, ON PURPOSE: the chart's
 # kubernetes-pods job already scrapes them, and a customer's Prometheus often
 # does it twice (a PodMonitor and an annotation job). The operator's usage

@@ -4,6 +4,7 @@
 package chart
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -248,4 +249,87 @@ func TestRopeRefusesIncompleteValues(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The operator's Rope endpoint (spec 16 §5.1, §11): its Service, the
+// operator's --rope-service, its container port, and the NetworkPolicy
+// that lets only the Rope Gateway's proxy reach that port while the
+// operator's other ports stay open to anyone, as without a policy (the
+// alert webhook, the metrics, the probes).
+func TestRopeOperatorEndpoint(t *testing.T) {
+	for _, p := range profiles {
+		t.Run(p, func(t *testing.T) {
+			objs := render(t, releaseName, ropeArgs(p)...)
+			svc := named(objs, "Service", "takecare-operator-rope")
+			if svc == nil {
+				t.Fatal("no operator Rope Service")
+			}
+			ports, _, _ := unstructured.NestedSlice(svc.Object, "spec", "ports")
+			if len(ports) != 1 || ports[0].(map[string]any)["port"] != int64(8444) || ports[0].(map[string]any)["targetPort"] != "rope" {
+				t.Errorf("Service ports %v", ports)
+			}
+			sel, _, _ := unstructured.NestedStringMap(svc.Object, "spec", "selector")
+			pods, _, _ := unstructured.NestedStringMap(named(objs, "Deployment", "takecare-operator").Object, "spec", "selector", "matchLabels")
+			if len(sel) == 0 || !maps.Equal(sel, pods) {
+				t.Errorf("Service selector %v, the operator's pods %v", sel, pods)
+			}
+			if !slices.Contains(operatorArgs(t, objs), "--rope-service=takecare-operator-rope") {
+				t.Errorf("the operator is not told its Rope Service: %v", operatorArgs(t, objs))
+			}
+			np := named(objs, "NetworkPolicy", "takecare-operator-rope")
+			if np == nil {
+				t.Fatal("no NetworkPolicy on the operator's Rope port")
+			}
+			npSel, _, _ := unstructured.NestedStringMap(np.Object, "spec", "podSelector", "matchLabels")
+			if !maps.Equal(npSel, sel) {
+				t.Errorf("the policy selects %v, the Service %v", npSel, sel)
+			}
+			if types, _, _ := unstructured.NestedStringSlice(np.Object, "spec", "policyTypes"); !slices.Equal(types, []string{"Ingress"}) {
+				t.Errorf("policyTypes %v: the operator's egress must stay as it is", types)
+			}
+			rules, _, _ := unstructured.NestedSlice(np.Object, "spec", "ingress")
+			if len(rules) != 2 {
+				t.Fatalf("%d ingress rules, want the Rope's and the open ports'", len(rules))
+			}
+			rope := rules[0].(map[string]any)
+			from, _ := rope["from"].([]any)
+			if len(from) != 1 {
+				t.Fatalf("the Rope port admits %d peers, want the Rope proxy only", len(from))
+			}
+			peer := from[0].(map[string]any)
+			if _, ok := peer["namespaceSelector"]; ok {
+				t.Error("the Rope port admits another namespace")
+			}
+			if l, _, _ := unstructured.NestedStringMap(peer, "podSelector", "matchLabels"); len(l) != 1 || l["gateway.networking.k8s.io/gateway-name"] != ropeName {
+				t.Errorf("the Rope port admits %v", l)
+			}
+			if got := rulePorts(rope); !slices.Equal(got, []int64{8444}) {
+				t.Errorf("the Rope rule's ports %v", got)
+			}
+			open := rules[1].(map[string]any)
+			if _, ok := open["from"]; ok {
+				t.Error("the operator's other ports gained a source restriction")
+			}
+			if got := rulePorts(open); !slices.Equal(got, []int64{8080, 8081, 8443}) {
+				t.Errorf("open ports %v, want the alerts, the probes and the metrics", got)
+			}
+			if slices.Contains(rulePorts(open), 8444) {
+				t.Error("the Rope port is open to anyone")
+			}
+		})
+	}
+	objs := render(t, releaseName, ropeArgs("demo", flagSet, "networkPolicies.enabled=false")...)
+	if named(objs, "NetworkPolicy", "takecare-operator-rope") != nil || named(objs, "Service", "takecare-operator-rope") == nil {
+		t.Error("without networkPolicies: the Service only")
+	}
+}
+
+func rulePorts(rule map[string]any) []int64 {
+	ps, _ := rule["ports"].([]any)
+	out := make([]int64, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, p.(map[string]any)["port"].(int64))
+	}
+	slices.Sort(out)
+	return out
 }
