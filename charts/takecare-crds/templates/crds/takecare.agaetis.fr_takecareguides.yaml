@@ -146,6 +146,8 @@ spec:
                     properties:
                       burst:
                         default: 3
+                        description: Calls beyond the rate a bucket holds; zero means
+                          none.
                         format: int32
                         maximum: 20
                         minimum: 0
@@ -209,7 +211,7 @@ spec:
                     x-kubernetes-list-type: set
                   queue:
                     default: 10
-                    description: Calls waiting beyond them.
+                    description: Calls waiting beyond them; zero means none waits.
                     format: int32
                     maximum: 50
                     minimum: 0

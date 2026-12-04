@@ -125,7 +125,7 @@ func guideFixture() *v1alpha1.TakeCareGuide {
 	g.Spec.Connectors = []v1alpha1.GuideConnector{{Name: connRunbook}, {Name: connKube}}
 	g.Spec.Rope = v1alpha1.GuideRope{
 		Callers: []string{shopBot}, People: []string{alice},
-		CallerLimit: v1alpha1.GuideCallerLimit{RequestsPerMinute: 10, Burst: 3},
+		CallerLimit: v1alpha1.GuideCallerLimit{RequestsPerMinute: 10},
 	}
 	return g
 }

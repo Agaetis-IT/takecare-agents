@@ -76,9 +76,11 @@ func TestGuideValidation(t *testing.T) {
 		{"a timeout below 30 s", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.TimeoutSeconds, g.Spec.Rope.WaitSeconds = 29, 5 }, "timeoutSeconds"},
 		{"a wait past the timeout", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.TimeoutSeconds, g.Spec.Rope.WaitSeconds = 60, 61 }, "waitSeconds is at most"},
 		{"a concurrency of 9", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.Concurrency = 9 }, "concurrency"},
-		{"a queue of 51", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.Queue = 51 }, "queue"},
+		{"a queue of 0", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.Queue = new(int32(0)) }, ""},
+		{"a queue of 51", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.Queue = new(int32(51)) }, "queue"},
 		{"121 requests a minute", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.CallerLimit.RequestsPerMinute = 121 }, "requestsPerMinute"},
-		{"a burst of 21", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.CallerLimit.Burst = 21 }, "burst"},
+		{"a burst of 0", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.CallerLimit.Burst = new(int32(0)) }, ""},
+		{"a burst of 21", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.CallerLimit.Burst = new(int32(21)) }, "burst"},
 		{"51 turns", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.Conversation.MaxTurns = 51 }, "maxTurns"},
 		{"an idle week and an hour", func(g *v1alpha1.TakeCareGuide) { g.Spec.Rope.Conversation.IdleHours = 169 }, "idleHours"},
 		{caseUnknownLevel, func(g *v1alpha1.TakeCareGuide) { g.Spec.Level = badLevel }, wantLevel},
@@ -112,9 +114,9 @@ func TestGuideDefaults(t *testing.T) {
 		{"timeoutSeconds", r.TimeoutSeconds, 120},
 		{"waitSeconds", r.WaitSeconds, 60},
 		{"concurrency", r.Concurrency, 2},
-		{"queue", r.Queue, 10},
+		{"queue", orMinusOne(r.Queue), 10},
 		{"callerLimit.requestsPerMinute", r.CallerLimit.RequestsPerMinute, 10},
-		{"callerLimit.burst", r.CallerLimit.Burst, 3},
+		{"callerLimit.burst", orMinusOne(r.CallerLimit.Burst), 3},
 		{"conversation.maxTurns", r.Conversation.MaxTurns, 20},
 		{"conversation.idleHours", r.Conversation.IdleHours, 24},
 	} {
@@ -125,6 +127,14 @@ func TestGuideDefaults(t *testing.T) {
 	if got.Spec.Level != v1alpha1.LevelApprentice {
 		t.Errorf("level = %q, want Apprentice", got.Spec.Level)
 	}
+}
+
+// orMinusOne reads a defaulted pointer: -1 when the API server left it nil.
+func orMinusOne(p *int32) int32 {
+	if p == nil {
+		return -1
+	}
+	return *p
 }
 
 func conversationFixture() *v1alpha1.TakeCareConversation {

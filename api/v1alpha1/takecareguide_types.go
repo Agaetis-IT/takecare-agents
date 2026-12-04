@@ -68,7 +68,7 @@ type GuideRope struct {
 	// +kubebuilder:default={}
 	// +listType=set
 	// +optional
-	Callers []string `json:"callers"`
+	Callers []string `json:"callers,omitempty"`
 
 	// Full mode: persons of the approved list (kind Person), through
 	// takecare guide.
@@ -78,43 +78,43 @@ type GuideRope struct {
 	// +kubebuilder:default={}
 	// +listType=set
 	// +optional
-	People []string `json:"people"`
+	People []string `json:"people,omitempty"`
 
 	// One run's deadline.
 	// +kubebuilder:validation:Minimum=30
 	// +kubebuilder:validation:Maximum=600
 	// +kubebuilder:default=120
 	// +optional
-	TimeoutSeconds int32 `json:"timeoutSeconds"`
+	TimeoutSeconds int32 `json:"timeoutSeconds,omitempty"`
 
 	// How long a send blocks before it returns a working task.
 	// +kubebuilder:validation:Minimum=5
 	// +kubebuilder:validation:Maximum=120
 	// +kubebuilder:default=60
 	// +optional
-	WaitSeconds int32 `json:"waitSeconds"`
+	WaitSeconds int32 `json:"waitSeconds,omitempty"`
 
 	// Runs at a time for this Guide.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=8
 	// +kubebuilder:default=2
 	// +optional
-	Concurrency int32 `json:"concurrency"`
+	Concurrency int32 `json:"concurrency,omitempty"`
 
-	// Calls waiting beyond them.
+	// Calls waiting beyond them; zero means none waits.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=50
 	// +kubebuilder:default=10
 	// +optional
-	Queue int32 `json:"queue"`
+	Queue *int32 `json:"queue,omitempty"`
 
 	// +kubebuilder:default={}
 	// +optional
-	CallerLimit GuideCallerLimit `json:"callerLimit"`
+	CallerLimit GuideCallerLimit `json:"callerLimit,omitzero"`
 
 	// +kubebuilder:default={}
 	// +optional
-	Conversation GuideConversation `json:"conversation"`
+	Conversation GuideConversation `json:"conversation,omitzero"`
 }
 
 // GuideCallerLimit is one rate for every caller of the Guide, one bucket
@@ -124,12 +124,36 @@ type GuideCallerLimit struct {
 	// +kubebuilder:validation:Maximum=120
 	// +kubebuilder:default=10
 	// +optional
-	RequestsPerMinute int32 `json:"requestsPerMinute"`
+	RequestsPerMinute int32 `json:"requestsPerMinute,omitempty"`
+	// Calls beyond the rate a bucket holds; zero means none.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=20
 	// +kubebuilder:default=3
 	// +optional
-	Burst int32 `json:"burst"`
+	Burst *int32 `json:"burst,omitempty"`
+}
+
+// The defaults of the Rope fields that accept zero, so they are pointers: a
+// nil one, from a client that left it out, reads as the CRD default.
+const (
+	DefaultGuideQueue int32 = 10
+	DefaultGuideBurst int32 = 3
+)
+
+// QueueOrDefault is the queue, nil read as DefaultGuideQueue.
+func (r GuideRope) QueueOrDefault() int32 {
+	if r.Queue == nil {
+		return DefaultGuideQueue
+	}
+	return *r.Queue
+}
+
+// BurstOrDefault is the burst, nil read as DefaultGuideBurst.
+func (l GuideCallerLimit) BurstOrDefault() int32 {
+	if l.Burst == nil {
+		return DefaultGuideBurst
+	}
+	return *l.Burst
 }
 
 // GuideConversation bounds a full-mode conversation (spec 16 §6.3).
@@ -138,13 +162,13 @@ type GuideConversation struct {
 	// +kubebuilder:validation:Maximum=50
 	// +kubebuilder:default=20
 	// +optional
-	MaxTurns int32 `json:"maxTurns"`
+	MaxTurns int32 `json:"maxTurns,omitempty"`
 	// A conversation with no turn for this long ends.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=168
 	// +kubebuilder:default=24
 	// +optional
-	IdleHours int32 `json:"idleHours"`
+	IdleHours int32 `json:"idleHours,omitempty"`
 }
 
 // TakeCareGuideStatus is the observed state of the Guide.

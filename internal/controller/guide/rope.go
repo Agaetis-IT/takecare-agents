@@ -89,7 +89,7 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 		gateway = append(gateway, limit)
 	}
 	rope := g.Spec.Rope.CallerLimit
-	policy := bib.Policy(g.Namespace, RouteName(g), callers, bib.Limit{RequestsPerMinute: rope.RequestsPerMinute, Burst: rope.Burst}, gateway...)
+	policy := bib.Policy(g.Namespace, RouteName(g), callers, bib.Limit{RequestsPerMinute: rope.RequestsPerMinute, Burst: rope.BurstOrDefault()}, gateway...)
 	route := r.route(g)
 	for _, o := range []*unstructured.Unstructured{policy, route} {
 		o.SetLabels(map[string]string{"app.kubernetes.io/part-of": "takecare", "app.kubernetes.io/managed-by": apply.FieldOwner, RopeLabel: g.Name})
