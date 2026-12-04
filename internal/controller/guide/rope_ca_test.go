@@ -197,12 +197,10 @@ func (f *fixture) partial(t *testing.T, message string) {
 	t.Helper()
 	f.accept(t, metav1.ConditionTrue)
 	u := f.get(t, bib.PolicyGVK, ropePolicy)
-	_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{
-		"ancestorRef": map[string]any{"name": ropeGW},
-		"conditions": []any{map[string]any{
-			"type": "Accepted", "status": "True", "reason": "PartiallyValid", "message": message, "observedGeneration": u.GetGeneration(),
-		}},
-	}}, "status", "ancestors")
+	ancestors, _, _ := unstructured.NestedSlice(u.Object, "status", "ancestors")
+	accepted := ancestors[0].(map[string]any)["conditions"].([]any)[0].(map[string]any)
+	accepted["reason"], accepted["message"] = "PartiallyValid", message
+	_ = unstructured.SetNestedSlice(u.Object, ancestors, "status", "ancestors")
 	if err := f.c.Update(context.Background(), u); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +231,7 @@ func TestRopePartiallyValidIsNotReady(t *testing.T) {
 	if n := len([]rune(c.Message)); n > 1000 {
 		t.Errorf("the message is not bounded: %d runes", n)
 	}
-	res, err := f.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: guideName}})
+	res, err := f.r.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: guideName})
 	if err != nil || res.RequeueAfter != requeueNotReady {
 		t.Errorf("not read again: %+v, %v", res, err)
 	}
@@ -271,7 +269,8 @@ func TestRopePruneKeepsBackendsItDoesNotControl(t *testing.T) {
 		ropePolicy + "-other-kind":  foreign(ropePolicy+"-other-kind", ctl("TakeCareDoc", uid)),
 		ropePolicy + "-no-owner":    foreign(ropePolicy+"-no-owner", nil),
 	}
-	objs := []client.Object{g, caConfigMap(map[string]string{bib.CAKey: testCA(t)})}
+	objs := make([]client.Object, 0, 2+len(kept))
+	objs = append(objs, g, caConfigMap(map[string]string{bib.CAKey: testCA(t)}))
 	for _, o := range kept {
 		objs = append(objs, o)
 	}
