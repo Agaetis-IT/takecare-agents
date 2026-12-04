@@ -103,9 +103,11 @@ func printToken(fs *flag.FlagSet, args []string, out io.Writer) error {
 		return fmt.Errorf("the issuer's key: %w", err)
 	}
 	now := time.Now()
-	tok, err := token(k, *iss, *sub, *aud, now)
+	var tok string
 	if *expired {
 		tok, err = sign(k, claims{Iss: *iss, Sub: *sub, Aud: *aud, Iat: now.Add(-20 * time.Minute), Exp: now.Add(-10 * time.Minute)})
+	} else {
+		tok, err = token(k, *iss, *sub, *aud, now)
 	}
 	if err != nil {
 		return err
