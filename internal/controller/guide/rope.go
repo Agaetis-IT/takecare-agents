@@ -1,0 +1,272 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package guide
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/apply"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/controller/ranger"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
+)
+
+// RopeReady reasons.
+const (
+	ReasonRopeOff          = "RopeOff"
+	ReasonRopePending      = "Pending"
+	ReasonRopeRejected     = "Rejected"
+	ReasonCallerUnresolved = "CallerUnresolved"
+	ReasonForeignRoute     = "ForeignRoute"
+)
+
+// RopeLabel names the Guide a Rope route and its policy belong to.
+const RopeLabel = "takecare.agaetis.fr/rope"
+
+// RopeListener is the Rope Gateway's one listener (the chart's, ADR 0027).
+const RopeListener = "https"
+
+// Rope is where the Guides' Rope routes go: the Rope Gateway, its public
+// host, and the operator's Rope Service and port, the routes' backend. All
+// four come from the chart; Gateway is empty without the Rope.
+type Rope struct {
+	Gateway string
+	Host    string
+	Service string
+	Port    int32
+}
+
+// RouteName names a Guide's Rope route; its Bib policy adds bib.PolicySuffix.
+func RouteName(g *v1alpha1.TakeCareGuide) string { return "rope-guide-" + g.Name }
+
+// Path is a Guide's prefix on the Rope (spec 16 §11).
+func Path(g *v1alpha1.TakeCareGuide) string { return "/rope/" + g.Name + "/" }
+
+// rope resolves the Guide's audience in the approved list and renders its
+// route on the Rope Gateway with the Bib's policy, policy first, so that
+// the route never stands without its check (ADR 0026 §3). It sets
+// RopeReady, status.callers and status.rope.url.
+func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *status) (time.Duration, error) {
+	list, err := r.approvedList(ctx)
+	if err != nil {
+		return 0, err
+	}
+	wants := make([]bib.Want, 0, len(g.Spec.Rope.Callers)+len(g.Spec.Rope.People))
+	for _, n := range g.Spec.Rope.Callers {
+		wants = append(wants, bib.Want{Name: n, Kind: v1alpha1.CallerAssistant})
+	}
+	for _, n := range g.Spec.Rope.People {
+		wants = append(wants, bib.Want{Name: n, Kind: v1alpha1.CallerPerson})
+	}
+	callers, entries := bib.Resolve(list, wants)
+	var unresolved []string
+	for _, e := range entries {
+		st.callers = append(st.callers, v1alpha1.GuideCallerStatus{Name: e.Name, Kind: e.Kind, Resolution: string(e.Resolution)})
+		if e.Resolution != bib.Resolved {
+			unresolved = append(unresolved, fmt.Sprintf("%s (%s)", e.Name, e.Resolution))
+		}
+	}
+	if r.Rope.Gateway == "" {
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonRopeOff, "no Rope Gateway: the chart's rope.enabled is off, so no caller reaches the Guide")
+		return 0, r.removeRope(ctx, g)
+	}
+	var gateway []map[string]any
+	if limit, ok, err := r.rangerLimit(ctx); err != nil {
+		return 0, err
+	} else if ok {
+		gateway = append(gateway, limit)
+	}
+	rope := g.Spec.Rope.CallerLimit
+	policy := bib.Policy(g.Namespace, RouteName(g), callers, bib.Limit{RequestsPerMinute: rope.RequestsPerMinute, Burst: rope.Burst}, gateway...)
+	route := r.route(g)
+	for _, o := range []*unstructured.Unstructured{policy, route} {
+		o.SetLabels(map[string]string{"app.kubernetes.io/part-of": "takecare", "app.kubernetes.io/managed-by": apply.FieldOwner, RopeLabel: g.Name})
+		o.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(g, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareGuide))})
+		if err := apply.Strict(ctx, r.Client, o); err != nil {
+			return 0, err
+		}
+	}
+	st.url = "https://" + r.Rope.Host + Path(g)
+	foreign, err := r.foreignRoutes(ctx, g.Namespace)
+	if err != nil {
+		return 0, err
+	}
+	verdict, rejected, err := r.accepted(ctx, g)
+	if err != nil {
+		return 0, err
+	}
+	switch {
+	case len(foreign) > 0:
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonForeignRoute, "routes not rendered for a Guide attach to the Rope Gateway, which takes the Rope's routes only (ADR 0027 §2): "+strings.Join(foreign, ", "))
+	case rejected:
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonRopeRejected, verdict)
+	case verdict != "":
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonRopePending, verdict)
+		return requeueNotReady, nil
+	case len(unresolved) > 0:
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonCallerUnresolved, fmt.Sprintf(
+			"left out of the Rope's policy, the others are served: %s", strings.Join(unresolved, ", ")))
+	default:
+		st.set(v1alpha1.ConditionRopeReady, true, ReasonReady, fmt.Sprintf(
+			"the Rope's route and its Bib policy are accepted by the gateway, for %d caller(s); until the operator serves the Rope's endpoint, the route's backend stays unresolved (ResolvedRefs False), which is expected", len(callers)))
+	}
+	return 0, nil
+}
+
+// route is the Guide's HTTPRoute on the Rope Gateway, to the operator's
+// Rope Service: its only parent, its only backend.
+func (r *Reconciler) route(g *v1alpha1.TakeCareGuide) *unstructured.Unstructured {
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(routes.HTTPRouteGVK)
+	u.SetNamespace(g.Namespace)
+	u.SetName(RouteName(g))
+	u.Object["spec"] = map[string]any{
+		"parentRefs": []any{map[string]any{"group": routes.HTTPRouteGVK.Group, "kind": "Gateway", "name": r.Rope.Gateway, "sectionName": RopeListener}},
+		"rules": []any{map[string]any{
+			"matches":     []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": Path(g)}}},
+			"backendRefs": []any{map[string]any{"name": r.Rope.Service, "port": int64(r.Rope.Port)}},
+		}},
+	}
+	return u
+}
+
+// accepted reads the gateway's verdict on the route and its policy: empty
+// when both are Accepted at their generation, otherwise why not, and
+// whether the gateway refused one. Only Accepted counts: the backend's
+// resolution is not the Rope's check.
+func (r *Reconciler) accepted(ctx context.Context, g *v1alpha1.TakeCareGuide) (string, bool, error) {
+	for _, o := range []struct {
+		gvk                schema.GroupVersionKind
+		name, list, parent string
+	}{
+		{routes.HTTPRouteGVK, RouteName(g), "parents", "parentRef"},
+		{bib.PolicyGVK, RouteName(g) + bib.PolicySuffix, "ancestors", "ancestorRef"},
+	} {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(o.gvk)
+		if err := r.Get(ctx, client.ObjectKey{Namespace: g.Namespace, Name: o.name}, u); err != nil {
+			if apierrors.IsNotFound(err) {
+				return fmt.Sprintf("%s %s is not in the cache yet", o.gvk.Kind, o.name), false, nil
+			}
+			return "", false, fmt.Errorf("get %s %s: %w", o.gvk.Kind, o.name, err)
+		}
+		items, _, _ := unstructured.NestedSlice(u.Object, "status", o.list)
+		found := false
+		for _, it := range items {
+			m, _ := it.(map[string]any)
+			if name, _, _ := unstructured.NestedString(m, o.parent, "name"); name != r.Rope.Gateway && name != RouteName(g) {
+				continue
+			}
+			conds, _, _ := unstructured.NestedSlice(m, "conditions")
+			for _, c := range conds {
+				cond, _ := c.(map[string]any)
+				if cond["type"] != "Accepted" || !observed(cond, u.GetGeneration()) {
+					continue
+				}
+				if cond["status"] != "True" {
+					return fmt.Sprintf("the gateway refuses %s %s: %v %v", o.gvk.Kind, o.name, cond["reason"], cond["message"]), true, nil
+				}
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Sprintf("the gateway has not accepted %s %s yet", o.gvk.Kind, o.name), false, nil
+		}
+	}
+	return "", false, nil
+}
+
+func observed(cond map[string]any, generation int64) bool {
+	switch v := cond["observedGeneration"].(type) {
+	case int64:
+		return v == generation
+	case float64:
+		return int64(v) == generation
+	}
+	return false
+}
+
+// foreignRoutes names the HTTPRoutes of the namespace that attach to the
+// Rope Gateway and are not a Guide's Rope route.
+func (r *Reconciler) foreignRoutes(ctx context.Context, namespace string) ([]string, error) {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(routes.HTTPRouteGVK.GroupVersion().WithKind("HTTPRouteList"))
+	if err := r.List(ctx, list, client.InNamespace(namespace)); err != nil {
+		return nil, fmt.Errorf("list the routes: %w", err)
+	}
+	var out []string
+	for i := range list.Items {
+		u := &list.Items[i]
+		if ctrlRef := metav1.GetControllerOfNoCopy(u); u.GetLabels()[RopeLabel] != "" && ctrlRef != nil && ctrlRef.Kind == v1alpha1.KindTakeCareGuide {
+			continue
+		}
+		parents, _, _ := unstructured.NestedSlice(u.Object, "spec", "parentRefs")
+		if slices.ContainsFunc(parents, func(p any) bool {
+			m, _ := p.(map[string]any)
+			ns, _ := m["namespace"].(string)
+			return m["name"] == r.Rope.Gateway && (ns == "" || ns == r.OperatorNamespace)
+		}) {
+			out = append(out, u.GetName())
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// rangerLimit is the Ranger's request limit on the Rope Gateway, which the
+// Bib's policy repeats: a route's limit replaces the Gateway's (G2).
+func (r *Reconciler) rangerLimit(ctx context.Context) (map[string]any, bool, error) {
+	var list v1alpha1.TakeCareRangerList
+	if err := r.List(ctx, &list); err != nil {
+		return nil, false, fmt.Errorf("list the Rangers: %w", err)
+	}
+	for i := range list.Items {
+		if list.Items[i].Name == "main" {
+			limit, ok := ranger.RopeRequestLimit(&list.Items[i])
+			return limit, ok, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// approvedList is the list named main, nil when there is none.
+func (r *Reconciler) approvedList(ctx context.Context) (*v1alpha1.TakeCareApprovedList, error) {
+	var l v1alpha1.TakeCareApprovedList
+	if err := r.Get(ctx, client.ObjectKey{Name: bib.ListName}, &l); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get the approved list: %w", err)
+	}
+	return &l, nil
+}
+
+// removeRope deletes the Guide's Rope route, then its policy: the route
+// never stands without its check.
+func (r *Reconciler) removeRope(ctx context.Context, g *v1alpha1.TakeCareGuide) error {
+	for _, o := range []struct {
+		gvk  schema.GroupVersionKind
+		name string
+	}{{routes.HTTPRouteGVK, RouteName(g)}, {bib.PolicyGVK, RouteName(g) + bib.PolicySuffix}} {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(o.gvk)
+		u.SetNamespace(g.Namespace)
+		u.SetName(o.name)
+		if err := r.Delete(ctx, u); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("delete %s %s: %w", o.gvk.Kind, o.name, err)
+		}
+	}
+	return nil
+}

@@ -39,6 +39,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/controller/approvedlist"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 	"github.com/agaetis-it/takecare-agents/internal/controller/demo"
+	"github.com/agaetis-it/takecare-agents/internal/controller/guide"
 	"github.com/agaetis-it/takecare-agents/internal/controller/intendant"
 	"github.com/agaetis-it/takecare-agents/internal/controller/investigation"
 	"github.com/agaetis-it/takecare-agents/internal/controller/kine"
@@ -102,6 +103,15 @@ type config struct {
 	// ropeGateway is the Rope's Gateway the chart creates with
 	// rope.enabled (ADR 0027); empty without the Rope.
 	ropeGateway string
+	// ropeHost, ropeService and ropePort are the Rope's public host and the
+	// operator's Rope Service and port, its routes' backend (spec 16 §11).
+	ropeHost    string
+	ropeService string
+	ropePort    int
+	// conversationRetention is how long a conversation is kept after its
+	// last turn, and conversationMaxKept how many per Guide (spec 16 §9).
+	conversationRetention time.Duration
+	conversationMaxKept   int
 	// usageScrapeWait is how long after a run's end its last model calls
 	// are in Prometheus (one scrape interval, spec 02 §5).
 	usageScrapeWait time.Duration
@@ -160,6 +170,16 @@ func run(args []string) error {
 		"The chart's CA bundle as ConfigMap/<name>/<key> or Secret/<name>/<key> in the operator namespace; empty: the system's roots.")
 	fs.StringVar(&cfg.ropeGateway, "rope-gateway", "",
 		"The Rope's Gateway in the operator namespace (spec 16, ADR 0027), on which the Ranger renders its journal and request limit too; empty: no Rope.")
+	fs.StringVar(&cfg.ropeHost, "rope-host", "",
+		"The Rope's public host (the chart's rope.host), for each Guide's status.rope.url.")
+	fs.StringVar(&cfg.ropeService, "rope-service", "takecare-operator-rope",
+		"The operator's Rope Service in the operator namespace, the backend of the Guides' Rope routes.")
+	fs.IntVar(&cfg.ropePort, "rope-port", 8444,
+		"The operator's Rope port, on that Service.")
+	fs.DurationVar(&cfg.conversationRetention, "conversation-retention", guide.DefaultConversationRetention,
+		"How long a conversation is kept after its last turn (spec 16 §9).")
+	fs.IntVar(&cfg.conversationMaxKept, "conversation-max-kept", guide.DefaultConversationMaxKept,
+		"How many conversations each Guide keeps at most; past it, the oldest go first.")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -174,6 +194,12 @@ func run(args []string) error {
 	}
 	if cfg.verdictRetention <= 0 {
 		return errors.New("verdict-retention must be positive")
+	}
+	if cfg.conversationRetention <= 0 || cfg.conversationMaxKept <= 0 {
+		return errors.New("conversation-retention and conversation-max-kept must be positive")
+	}
+	if cfg.ropePort < 1 || cfg.ropePort > 65535 || (cfg.ropeGateway != "" && cfg.ropeHost == "") {
+		return errors.New("rope-port must be a port, and rope-host is required with rope-gateway")
 	}
 
 	scheme, err := newScheme()
@@ -412,6 +438,27 @@ func setupApprovedList(mgr ctrl.Manager) error {
 	return nil
 }
 
+// setupGuide sets up the Guide (spec 16): its controller (conditions,
+// connectors, routes, agent, the Rope's route with the Bib) and the
+// retention of its conversations.
+func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client) error {
+	if err := mgr.Add(&guide.Sweeper{
+		Client: mgr.GetClient(), Namespace: cfg.operatorNamespace,
+		Retention: cfg.conversationRetention, MaxKept: cfg.conversationMaxKept,
+	}); err != nil {
+		return fmt.Errorf("add the conversation retention: %w", err)
+	}
+	if err := (&guide.Reconciler{
+		Client: mgr.GetClient(), OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
+		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
+		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
+		Rope:   guide.Rope{Gateway: cfg.ropeGateway, Host: cfg.ropeHost, Service: cfg.ropeService, Port: int32(cfg.ropePort)}, //nolint:gosec // checked as a port
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Guide controller: %w", err)
+	}
+	return nil
+}
+
 // setupControllers wires every controller and runnable on the manager, in
 // production and in the startup test alike: a type a controller watches
 // that the scheme does not know fails here, not on the cluster.
@@ -585,7 +632,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		a2a: a2aClient, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
-		setupApprovedList(mgr)); err != nil {
+		setupApprovedList(mgr), setupGuide(mgr, cfg, mcpClient)); err != nil {
 		return nil, err
 	}
 	caBundle, err := parseCABundle(cfg.caBundle)
