@@ -124,13 +124,15 @@ const DefaultTokenLifetimeMinutes = 15
 // (spec 16 §16, question 3; ADR 0026 §5). agentgateway 1.7.0 can require
 // exp but not iat (validation.requiredClaims takes exp, nbf, aud and sub),
 // so the expression requires iat itself. Its JSON numbers reach CEL as
-// uint, whose subtraction fails below zero: both are made int first. A
-// token without iat, or living longer, matches no Allow expression: 403.
+// uint, whose subtraction fails below zero: both are made int first, and
+// exp must not precede iat, or a negative difference would pass the bound
+// whatever the token's real lifetime. A token without iat, issued after
+// its expiry, or living longer, matches no Allow expression: 403.
 func Lifetime(minutes int32) string {
 	if minutes <= 0 {
 		minutes = DefaultTokenLifetimeMinutes
 	}
-	return "has(jwt.iat) && int(jwt.exp) - int(jwt.iat) <= " + strconv.Itoa(int(minutes)*60)
+	return "has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat) <= " + strconv.Itoa(int(minutes)*60)
 }
 
 // rule is an authorization rule: Allow passes when one expression holds,

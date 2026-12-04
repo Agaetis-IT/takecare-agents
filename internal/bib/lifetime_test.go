@@ -31,7 +31,7 @@ func TestPolicyBoundsTokenLifetime(t *testing.T) {
 		if strings.Contains(e, "partner.example.org") {
 			want = "<= 300"
 		}
-		if !strings.HasSuffix(e, " && has(jwt.iat) && int(jwt.exp) - int(jwt.iat) "+want) {
+		if !strings.HasSuffix(e, " && has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat) "+want) {
 			t.Errorf("expression %q does not bound the lifetime %s", e, want)
 		}
 	}
@@ -39,7 +39,8 @@ func TestPolicyBoundsTokenLifetime(t *testing.T) {
 
 // The expression as the gateway reads it: agentgateway 1.7.0 gives JSON
 // numbers to CEL as uint (its serde serializer), and a uint subtraction
-// below zero is an error, which the Allow rule reads as no match. cel-go
+// below zero is an error, which the Allow rule reads as no match; the
+// expression makes them int, so it refuses an exp before iat itself. cel-go
 // stands in for the gateway's CEL engine; the chart smoke runs the
 // long-lived and iat-less tokens against the pinned gateway.
 func TestLifetimeExpression(t *testing.T) {
@@ -70,7 +71,8 @@ func TestLifetimeExpression(t *testing.T) {
 		{"one second more", map[string]any{claimIat: iat, claimExp: iat + 901}, false},
 		{"an hour", map[string]any{claimIat: iat, claimExp: iat + 3600}, false},
 		{"no iat", map[string]any{claimExp: iat + 60}, false},
-		{"exp before iat", map[string]any{claimIat: iat, claimExp: iat - 60}, true},
+		{"exp before iat", map[string]any{claimIat: iat, claimExp: iat - 60}, false},
+		{"iat far past exp", map[string]any{claimIat: iat + 10*365*86400, claimExp: iat + 86400}, false},
 		{"numbers as doubles", map[string]any{claimIat: float64(iat), claimExp: float64(iat + 600)}, true},
 		{"another subject", map[string]any{claimIat: iat, claimExp: iat + 60, "sub": "bob"}, false},
 	} {
