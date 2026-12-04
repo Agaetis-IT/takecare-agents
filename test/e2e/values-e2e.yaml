@@ -57,10 +57,12 @@ addons:
           app: fake-slack
         port: 8080
 
-# The Rope (spec 16 §17 G3b): its Gateway, the operator's Rope endpoint
-# and its NetworkPolicy. The e2e calls the endpoint over a port-forward,
-# with the headers the Gateway sets (hack/e2e.sh, guide_turn); the
-# Gateway's certificate is a self-signed one hack/e2e.sh makes before the
+# The Rope (spec 16 §17): its Gateway, the operator's Rope endpoint and
+# its NetworkPolicy. The e2e calls the Guide through the Gateway with
+# tokens of a test issuer in the pod network (hack/e2e.sh, guide_turn),
+# whose keys agentgateway's controller fetches, not the proxy: the
+# proxy's JWKS egress is left as the chart sets it. The Gateway's
+# certificate is signed by a private CA hack/e2e.sh makes before the
 # install, never in the repository.
 rope:
   enabled: true

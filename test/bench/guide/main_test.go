@@ -35,6 +35,10 @@ const (
 	flagFile     = "-file"
 	flagScenario = "-scenario"
 	cmdPlay      = "play"
+	cmdToken     = "token"
+	flagIssuer   = "-issuer"
+	flagSubject  = "-subject"
+	flagKey      = "-key"
 )
 
 // The issuer: a key, its JWKS, and tokens the JWKS verifies, with the
@@ -215,7 +219,7 @@ func TestPlay(t *testing.T) {
 	var out bytes.Buffer
 	err := run(context.Background(), []string{cmdPlay, flagFile, scenariosFile, flagScenario, sEarlier,
 		"-endpoint", stubEndpoint, "-ca", ca, "-connect", strings.TrimPrefix(s.srv.URL, "https://"),
-		"-key", filepath.Join(dir, keyFile), "-issuer", benchIssuer, "-subject", benchSubject, "-limit", "1m"}, &out)
+		flagKey, filepath.Join(dir, keyFile), flagIssuer, benchIssuer, flagSubject, benchSubject, "-limit", "1m"}, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +265,7 @@ func TestPlayRefused(t *testing.T) {
 	var out bytes.Buffer
 	err := run(context.Background(), []string{cmdPlay, flagScenario, sEarlier, flagFile, scenariosFile,
 		"-endpoint", stubEndpoint, "-ca", ca, "-connect", strings.TrimPrefix(s.URL, "https://"),
-		"-key", filepath.Join(other, keyFile), "-issuer", benchIssuer, "-subject", benchSubject}, &out)
+		flagKey, filepath.Join(other, keyFile), flagIssuer, benchIssuer, flagSubject, benchSubject}, &out)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 401") || out.Len() != 0 {
 		t.Errorf("error %v, output %q", err, out.String())
 	}
@@ -278,8 +282,40 @@ func TestList(t *testing.T) {
 	}
 }
 
+// guide token prints a token the issuer's JWKS verifies, valid now, or
+// expired with -expired, its lifetime within the issuer's 15 minutes.
+func TestToken(t *testing.T) {
+	dir := t.TempDir()
+	if err := newIssuer(dir); err != nil {
+		t.Fatal(err)
+	}
+	pub := jwksKey(t, dir)
+	for _, expired := range []bool{false, true} {
+		args := []string{cmdToken, flagKey, filepath.Join(dir, keyFile), flagIssuer, benchIssuer, flagSubject, benchSubject}
+		if expired {
+			args = append(args, "-expired")
+		}
+		var out bytes.Buffer
+		now := time.Now().Unix()
+		if err := run(context.Background(), args, &out); err != nil {
+			t.Fatal(err)
+		}
+		c := verify(t, pub, strings.TrimSpace(out.String()))
+		if c["iss"] != benchIssuer || c["sub"] != benchSubject || c["aud"] != benchAud {
+			t.Errorf("expired %v: claims %v", expired, c)
+		}
+		iat, exp := int64(c["iat"].(float64)), int64(c["exp"].(float64))
+		if exp-iat > 15*60 || exp <= iat || iat > now {
+			t.Errorf("expired %v: iat %d, exp %d", expired, iat, exp)
+		}
+		if valid := exp > now; valid == expired {
+			t.Errorf("expired %v: exp %d at %d", expired, exp, now)
+		}
+	}
+}
+
 func TestRunRefusesBadArgs(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"issuer"}, {cmdPlay, flagScenario, "x"}, {"list", flagFile, "missing.yaml"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"issuer"}, {cmdToken, flagIssuer, "x", flagSubject, "y"}, {cmdToken, flagKey, "missing.key", flagIssuer, "x", flagSubject, "y"}, {cmdPlay, flagScenario, "x"}, {"list", flagFile, "missing.yaml"}} {
 		if err := run(context.Background(), args, io.Discard); err == nil {
 			t.Errorf("%v: no error", args)
 		}
