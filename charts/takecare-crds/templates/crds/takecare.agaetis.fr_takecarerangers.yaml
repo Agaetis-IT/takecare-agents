@@ -286,6 +286,7 @@ spec:
                     kind:
                       enum:
                       - TakeCareDoc
+                      - TakeCareGuide
                       - TakeCareIntendant
                       - TakeCareKine
                       - TakeCareMecano
