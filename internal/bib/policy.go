@@ -27,8 +27,12 @@ const (
 // URL holds no space, so the key is unambiguous (spec 16 §5.5).
 const RateKey = `jwt.iss + " " + jwt.sub`
 
-// keyName is the name field of a target and of a header.
-const keyName = "name"
+// keyName is the name field of a target, a reference and a header;
+// keyKind the kind field of a target and a reference.
+const (
+	keyName = "name"
+	keyKind = "kind"
+)
 
 // PolicySuffix names the Bib's policy after the route it targets.
 const PolicySuffix = "-bib"
@@ -41,7 +45,8 @@ type Limit struct {
 
 // Policy is the Bib's check on one HTTPRoute of the namespace (spec 16
 // §11): JWT authentication in Strict mode, one provider per issuer the
-// callers use, with its audience and its keys' URL; an Allow rule with
+// callers use, with its audience and its keys' URL, or, for an issuer
+// behind a private CA, its keys' backend (Backends); an Allow rule with
 // one expression per caller, matching issuer and subject together and
 // bounding the token's lifetime by its issuer's maxTokenLifetimeMinutes; one
 // local limit keyed by issuer and subject; and the caller headers. On the
@@ -59,12 +64,12 @@ func Policy(namespace, route string, callers []Caller, limit Limit, gateway ...m
 	u.SetGroupVersionKind(PolicyGVK)
 	u.SetNamespace(namespace)
 	u.SetName(route + PolicySuffix)
-	target := []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", keyName: route}}
-	u.Object["spec"] = map[string]any{"targetRefs": target, "traffic": traffic(callers, limit, gateway)}
+	target := []any{map[string]any{"group": "gateway.networking.k8s.io", keyKind: "HTTPRoute", keyName: route}}
+	u.Object["spec"] = map[string]any{"targetRefs": target, "traffic": traffic(route, callers, limit, gateway)}
 	return u
 }
 
-func traffic(callers []Caller, limit Limit, gateway []map[string]any) map[string]any {
+func traffic(route string, callers []Caller, limit Limit, gateway []map[string]any) map[string]any {
 	if len(callers) == 0 {
 		return map[string]any{"authorization": rule("Require", []any{"false"})}
 	}
@@ -83,7 +88,7 @@ func traffic(callers []Caller, limit Limit, gateway []map[string]any) map[string
 		local = append(local, g)
 	}
 	return map[string]any{
-		"jwtAuthentication": map[string]any{"mode": "Strict", "providers": providers(callers)},
+		"jwtAuthentication": map[string]any{"mode": "Strict", "providers": providers(route, callers)},
 		"authorization":     rule("Allow", allow),
 		"rateLimit":         map[string]any{"local": local},
 		"transformation": map[string]any{"request": map[string]any{"set": []any{
@@ -95,21 +100,27 @@ func traffic(callers []Caller, limit Limit, gateway []map[string]any) map[string
 
 // providers is one provider per issuer the callers use, by issuer name.
 // The token must carry the issuer's audience and an expiry; the gateway
-// fetches the keys by URL and removes the token before the backend.
-func providers(callers []Caller) []any {
+// fetches the keys and removes the token before the backend. An issuer
+// without a caConfigMap has its keys fetched by URL, as it always was; one
+// with a caConfigMap through its backend (Backends), at the URL's path.
+func providers(route string, callers []Caller) []any {
 	var out []any
-	seen := map[string]bool{}
-	byName := slices.SortedFunc(slices.Values(callers), func(a, b Caller) int { return cmp.Compare(a.Issuer.Name, b.Issuer.Name) })
-	for _, c := range byName {
-		i := c.Issuer
-		if seen[i.Name] {
-			continue
+	for _, i := range issuers(callers) {
+		jwks := map[string]any{"url": i.JWKSURL}
+		if i.CAConfigMap != "" {
+			t, ok := privateCA(i)
+			if !ok {
+				continue
+			}
+			jwks = map[string]any{
+				"backendRef": map[string]any{"group": BackendGVK.Group, keyKind: BackendGVK.Kind, keyName: BackendName(route, i.Name), "port": t.Port},
+				"jwksPath":   t.Path,
+			}
 		}
-		seen[i.Name] = true
 		out = append(out, map[string]any{
 			"issuer":     i.Issuer,
 			"audiences":  []any{i.Audience},
-			"jwks":       map[string]any{"remote": map[string]any{"url": i.JWKSURL}},
+			"jwks":       map[string]any{"remote": jwks},
 			"validation": map[string]any{"requiredClaims": []any{"exp"}},
 		})
 	}

@@ -25,6 +25,7 @@ var (
 	dnsLabel  = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 	httpsURL  = regexp.MustCompile(`^https://[^\s/?#@]+(/[^\s?#]*)?$`)
 	printable = regexp.MustCompile(`^[!-~]+$`)
+	dnsName   = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 )
 
 // Validate reads the list with the rules of spec 16 §8 and returns the
@@ -90,6 +91,12 @@ func validIssuer(i v1alpha1.ApprovedIssuer) error {
 		return fmt.Errorf("issuer %s: audience is empty or not printable ASCII", i.Name)
 	case i.MaxTokenLifetimeMinutes != 0 && (i.MaxTokenLifetimeMinutes < 1 || i.MaxTokenLifetimeMinutes > 60):
 		return fmt.Errorf("issuer %s: maxTokenLifetimeMinutes is not between 1 and 60", i.Name)
+	case i.CAConfigMap != "" && (len(i.CAConfigMap) > 253 || !dnsName.MatchString(i.CAConfigMap)):
+		return fmt.Errorf("issuer %s: caConfigMap is not a ConfigMap name", i.Name)
+	case i.CAConfigMap != "":
+		if _, err := ParseJWKS(i.JWKSURL); err != nil {
+			return fmt.Errorf("issuer %s: %w", i.Name, err)
+		}
 	}
 	return nil
 }
