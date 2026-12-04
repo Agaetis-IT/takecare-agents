@@ -7,8 +7,9 @@
 //   - jwks.json, the key's public half, which the smoke's stub serves at
 //     the JWKS URL the gateway fetches;
 //   - one token per case, <case>.jwt: shop and pay (two listed callers),
-//     stranger (the issuer's, a subject not listed), wrong-aud, expired and
-//     unknown-issuer (signed by the same key);
+//     stranger (the issuer's, a subject not listed), wrong-aud, expired,
+//     unknown-issuer (signed by the same key), and long-lived (an hour, past
+//     the issuer's 15 minutes) and no-iat (a listed caller's, without iat);
 //   - bib.yaml, the Bib's policy on the smoke's route, rendered with the
 //     operator's own builder (internal/bib) for shop and pay, and
 //     bib-removed.yaml, the same once pay is removed from the list;
@@ -100,6 +101,8 @@ func write(o options, key *rsa.PrivateKey, now time.Time) error {
 		"wrong-aud":      {Iss: o.issuer, Sub: subjectShop, Aud: "another-application", Exp: valid},
 		"expired":        {Iss: o.issuer, Sub: subjectShop, Aud: o.audience, Exp: now.Add(-10 * time.Minute)},
 		"unknown-issuer": {Iss: "https://unknown.smoke.test", Sub: subjectShop, Aud: o.audience, Exp: valid},
+		"long-lived":     {Iss: o.issuer, Sub: subjectShop, Aud: o.audience, Exp: now.Add(time.Hour)},
+		"no-iat":         {Iss: o.issuer, Sub: subjectShop, Aud: o.audience, Exp: valid, NoIat: true},
 	} {
 		c.Iat = now.Add(-time.Minute)
 		tok, err := sign(key, c)
@@ -131,6 +134,7 @@ func write(o options, key *rsa.PrivateKey, now time.Time) error {
 type claims struct {
 	Iss, Sub, Aud string
 	Iat, Exp      time.Time
+	NoIat         bool
 }
 
 // sign returns the RS256 token of the claims.
@@ -139,7 +143,11 @@ func sign(key *rsa.PrivateKey, c claims) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	payload, err := json.Marshal(map[string]any{"iss": c.Iss, "sub": c.Sub, "aud": c.Aud, "iat": c.Iat.Unix(), "exp": c.Exp.Unix()})
+	body := map[string]any{"iss": c.Iss, "sub": c.Sub, "aud": c.Aud, "iat": c.Iat.Unix(), "exp": c.Exp.Unix()}
+	if c.NoIat {
+		delete(body, "iat")
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return "", err
 	}

@@ -2049,6 +2049,8 @@ YAML
   check "an expired token: 401" rope_is 401 expired
   check "a token of an issuer not listed: 401" rope_is 401 unknown-issuer
   check "a valid token of a subject not listed: 403" rope_is 403 stranger
+  check "a listed caller's token living past its issuer's lifetime: 403" rope_is 403 long-lived
+  check "a listed caller's token without iat: 403" rope_is 403 no-iat
   check "an internal Gateway's route is not served through the Rope Gateway (404)" \
     rope_is 404 shop "$(rope_internal_path)"
   check "a caller over its limit gets 429" rope_limited
@@ -2168,7 +2170,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=260 CHECKS_UPGRADE=260 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=17
+CHECKS_INSTALL=260 CHECKS_UPGRADE=260 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=19
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

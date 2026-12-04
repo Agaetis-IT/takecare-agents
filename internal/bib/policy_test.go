@@ -212,7 +212,7 @@ func TestPolicyAuthenticationIsStrict(t *testing.T) {
 	}
 	for _, p := range providers {
 		m, _ := p.(map[string]any)
-		if aud, _ := m["audiences"].([]any); len(aud) != 1 || aud[0] != "takecare-rope" {
+		if aud, _ := m["audiences"].([]any); len(aud) != 1 || aud[0] != ropeAudience {
 			t.Errorf("provider %v: audiences %v", m["issuer"], m["audiences"])
 		}
 		claims, _, _ := unstructured.NestedSlice(m, "validation", "requiredClaims")
