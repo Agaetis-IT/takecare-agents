@@ -155,7 +155,7 @@ Ends a caller can see:
 | HTTP 401 | no token, a bad signature, an unknown issuer, a wrong audience, an expired token (the gateway) | the gateway's `authentication failed` |
 | HTTP 403 | a valid token whose issuer and subject are not a caller of this Guide (the gateway); or the operator's own check fails | `authorization failed` |
 | HTTP 429 | the caller's limit (the gateway), or the Guide's queue is full (the operator, with `Retry-After`) | the limit's message |
-| task `rejected` | the question is empty, longer than 4 KiB, or carries a secret shape of the Ranger's shipped list or of the customer's filtering patterns (§9) | a fixed phrase naming the rule, never the match |
+| task `rejected` | the question is empty, longer than 4 KiB as sent or once masked (a mask is longer than what it hides), or carries a secret shape of the Ranger's shipped list or of the customer's filtering patterns (§9) | a fixed phrase naming the rule, never the match |
 | task `completed` | an answer, a runbook's steps, or a refusal: a question outside the ground, or one asking the Guide to act | the artifact above |
 | task `failed` | the run failed, timed out, or the agent asked a question back (no turn can follow, D5) | a fixed phrase per reason; the engine's text is never returned (ADR 0006) |
 

@@ -74,8 +74,14 @@ func (h *handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 	case rule != "":
 		reason, phrase = RefusedSecretShape, fmt.Sprintf(PhraseSecretShape, rule)
 	default:
-		if masked, err = masking.Mask(question); err != nil {
+		switch masked, err = masking.Mask(question); {
+		case err != nil:
 			reason, phrase = RefusedUnmaskable, PhraseUnmaskable
+		case len(masked) > v1alpha1.MaxQuestionBytes:
+			// The masks are longer than what they hide: a question under
+			// the bound as sent may pass it once masked, and the record
+			// could not hold it. No text is kept.
+			masked, reason, phrase = "", RefusedTooLong, PhraseTooLong
 		}
 	}
 	if reason == "" {

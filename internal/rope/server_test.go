@@ -421,6 +421,9 @@ func TestSendRefusals(t *testing.T) {
 	}{
 		{"empty", "  ", RefusedEmpty, a2a.TaskStateRejected},
 		{"too long", strings.Repeat("x", v1alpha1.MaxQuestionBytes+1), RefusedTooLong, a2a.TaskStateRejected},
+		// Under 4 KiB as sent, past it once each email is masked: the
+		// record could not hold it (spec 16 §5.5).
+		{"too long once masked", strings.Repeat("a@b.cd ", (v1alpha1.MaxQuestionBytes-1)/7), RefusedTooLong, a2a.TaskStateRejected},
 		{"secret shape", "rotate " + secret + " please", RefusedSecretShape, a2a.TaskStateRejected},
 	}
 	for _, tc := range cases {
