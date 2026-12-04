@@ -16,6 +16,8 @@ import (
 const (
 	corpIDP      = "corp-idp"
 	wantHTTPSURL = "should match '^https://"
+	corpCA       = "corp-idp-ca"
+	wantCAPort   = "jwksURL's port"
 )
 
 func approvedIssuer(name, host string) v1alpha1.ApprovedIssuer {
@@ -87,6 +89,31 @@ func TestApprovedListValidation(t *testing.T) {
 				l.Spec.Issuers = append(l.Spec.Issuers, approvedIssuer(fmt.Sprintf("idp-%d", i), fmt.Sprintf("idp%d.example.com", i)))
 			}
 		}, "issuers"},
+		{"an issuer behind a private CA", func(l *v1alpha1.TakeCareApprovedList) {
+			l.Spec.Issuers[0].CAConfigMap = corpCA
+			l.Spec.Issuers[0].JWKSURL = "https://idp.takecare-system.svc:8443/realms/teams/certs"
+		}, ""},
+		{"a private CA on the default port", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].CAConfigMap = "corp.idp-ca" }, ""},
+		{"a CA ConfigMap that is not a name", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Issuers[0].CAConfigMap = "Corp_CA" }, "caConfigMap"},
+		{"a private CA on port 0", func(l *v1alpha1.TakeCareApprovedList) {
+			l.Spec.Issuers[0].CAConfigMap = corpCA
+			l.Spec.Issuers[0].JWKSURL = "https://idp.example.com:0/certs"
+		}, wantCAPort},
+		{"a private CA past port 65535", func(l *v1alpha1.TakeCareApprovedList) {
+			l.Spec.Issuers[0].CAConfigMap = corpCA
+			l.Spec.Issuers[0].JWKSURL = "https://idp.example.com:65536/certs"
+		}, wantCAPort},
+		{"a private CA on a named port", func(l *v1alpha1.TakeCareApprovedList) {
+			l.Spec.Issuers[0].CAConfigMap = corpCA
+			l.Spec.Issuers[0].JWKSURL = "https://idp.example.com:https/certs"
+		}, wantCAPort},
+		{"a private CA on an IPv6 literal", func(l *v1alpha1.TakeCareApprovedList) {
+			l.Spec.Issuers[0].CAConfigMap = corpCA
+			l.Spec.Issuers[0].JWKSURL = "https://[fd00::7]:8443/certs"
+		}, wantCAPort},
+		{"no CA, any port the URL pattern takes", func(l *v1alpha1.TakeCareApprovedList) {
+			l.Spec.Issuers[0].JWKSURL = "https://idp.example.com:65536/certs"
+		}, ""},
 		{"64 callers", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers = callers(64) }, ""},
 		{"65 callers", func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers = callers(65) }, "callers"},
 	}

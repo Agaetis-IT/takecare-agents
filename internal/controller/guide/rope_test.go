@@ -122,14 +122,14 @@ func TestAcceptedReadsWithoutGet(t *testing.T) {
 			return c.Get(ctx, key, obj, opts...)
 		}}).Build()
 	r := &Reconciler{Client: c, OperatorNamespace: g.Namespace, Rope: Rope{Gateway: ropeGW}}
-	why, refused, err := r.accepted(context.Background(), g)
-	if err != nil || refused || why != "" {
-		t.Fatalf("accepted = %q, %v, %v; want both accepted, read without a get", why, refused, err)
+	why, refused, partial, err := r.accepted(context.Background(), g)
+	if err != nil || refused || why != "" || partial != "" {
+		t.Fatalf("accepted = %q, %v, %q, %v; want both accepted, read without a get", why, refused, partial, err)
 	}
 	if err := c.Delete(context.Background(), route); err != nil {
 		t.Fatal(err)
 	}
-	if why, _, err := r.accepted(context.Background(), g); err != nil || why == "" {
+	if why, _, _, err := r.accepted(context.Background(), g); err != nil || why == "" {
 		t.Errorf("no route: %q, %v; want a reason and no error", why, err)
 	}
 }

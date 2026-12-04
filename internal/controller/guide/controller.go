@@ -59,6 +59,9 @@ const requeueNotReady = 30 * time.Second
 // endpoint does (G3b).
 type Reconciler struct {
 	client.Client
+	// Reader reads what the operator does not cache, the issuers' CA
+	// ConfigMaps; the Client when nil.
+	Reader            client.Reader
 	OperatorNamespace string
 	EngineNamespace   string
 	Engine            engine.Agents

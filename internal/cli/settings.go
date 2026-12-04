@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/agaetis-it/takecare-agents/internal/training"
@@ -47,7 +48,7 @@ const (
 )
 
 // knownSettings are the settings the command reads.
-var knownSettings = []string{training.ModelKeyEnv, accessibleEnvKey}
+var knownSettings = []string{training.ModelKeyEnv, accessibleEnvKey, guideTokenEnv}
 
 // settingsFile is one settings file the command looked for.
 type settingsFile struct {
@@ -58,6 +59,15 @@ type settingsFile struct {
 	// Warning is set when the file is open beyond its owner.
 	Warning string `json:"warning,omitempty"`
 	values  map[string]string
+	// ignored are the lines holding a setting read from the environment
+	// only (envOnlySettings).
+	ignored []ignoredLine
+}
+
+// ignoredLine is a settings file line the command does not read.
+type ignoredLine struct {
+	line int
+	key  string
 }
 
 // settings are the files read, highest precedence first.
@@ -108,6 +118,10 @@ func (a *app) readSettings(flagPath string) error {
 	for _, f := range s.files {
 		if f.Warning != "" {
 			_, _ = fmt.Fprintf(a.stderr, "takecare: warning: %s\n", f.Warning)
+		}
+		for _, l := range f.ignored {
+			_, _ = fmt.Fprintf(a.stderr, "takecare: warning: settings file %s, line %d: %s is read from the environment only: the line is ignored\n",
+				f.Path, l.line, l.key)
 		}
 	}
 	a.settings = s
@@ -174,7 +188,7 @@ func readSettingsFile(kind, path string, required bool) (settingsFile, error) {
 	if len(data) > maxSettingsFile {
 		return f, fmt.Errorf("settings file %s: larger than %d bytes", path, maxSettingsFile)
 	}
-	if f.values, err = parseSettings(string(data)); err != nil {
+	if f.values, f.ignored, err = parseSettingsLines(string(data)); err != nil {
 		return f, fmt.Errorf("settings file %s: %w", path, err)
 	}
 	f.Found = true
@@ -197,7 +211,16 @@ func readSettingsFile(kind, path string, required bool) (settingsFile, error) {
 // ignored. Nothing is expanded and nothing is run. An error names the
 // line, never its value.
 func parseSettings(data string) (map[string]string, error) {
+	values, _, err := parseSettingsLines(data)
+	return values, err
+}
+
+// parseSettingsLines is parseSettings, with the lines it ignored because
+// their setting is read from the environment only: such a line is skipped
+// before its value is read, whatever it holds.
+func parseSettingsLines(data string) (map[string]string, []ignoredLine, error) {
 	values := map[string]string{}
+	var ignored []ignoredLine
 	sc := bufio.NewScanner(strings.NewReader(data))
 	sc.Buffer(make([]byte, 0, 4096), maxSettingsFile)
 	for n := 1; sc.Scan(); n++ {
@@ -213,12 +236,16 @@ func parseSettings(data string) (map[string]string, error) {
 		if !strings.HasPrefix(key, settingPrefix) {
 			continue
 		}
+		if slices.Contains(envOnlySettings, key) {
+			ignored = append(ignored, ignoredLine{line: n, key: key})
+			continue
+		}
 		if !ok || !validSettingKey(key) {
-			return nil, fmt.Errorf("line %d: not a TAKECARE_NAME=value line", n)
+			return nil, nil, fmt.Errorf("line %d: not a TAKECARE_NAME=value line", n)
 		}
 		v, err := settingValue(strings.TrimSpace(raw))
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %s: %w", n, key, err)
+			return nil, nil, fmt.Errorf("line %d: %s: %w", n, key, err)
 		}
 		if v == "" {
 			delete(values, key)
@@ -227,9 +254,9 @@ func parseSettings(data string) (map[string]string, error) {
 		values[key] = v
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return values, nil
+	return values, ignored, nil
 }
 
 // validSettingKey: TAKECARE_ then upper-case letters, digits and _.

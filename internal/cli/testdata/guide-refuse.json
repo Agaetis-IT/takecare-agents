@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "guide": "platform",
+  "conversation": "guide-platform-3f9a1c2e7b04d8a1",
+  "turn": 1,
+  "outcome": "Refused",
+  "answer": "payments-db is outside my ground: I cannot see it.",
+  "sources": []
+}
