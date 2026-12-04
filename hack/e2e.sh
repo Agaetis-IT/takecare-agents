@@ -40,7 +40,13 @@ REAL_MODEL_API_KEY="${TAKECARE_MODEL_API_KEY:-}"
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=82
+CHECKS_EXPECTED=83
+# The Rope's private CA, the Guide's test issuer and its key, made at each
+# run under bin/ (rope_tls, guide_turn), never in the repository.
+ROPE_DIR="${PWD}/bin/demo/rope"
+ROPE_HOST=rope.e2e.test
+ROPE_ISSUER_HOST=e2e-rope-issuer.takecare-e2e.svc.cluster.local
+ROPE_ISSUER="https://${ROPE_ISSUER_HOST}:8443"
 FIXTURES=test/fakellm/testdata/e2e
 
 log() { printf '\033[1;34m==>\033[0m %s %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -582,31 +588,41 @@ run() {
   echo "checks: ${checks} run, all passed"
 }
 
-# rope_tls makes the e2e Rope Gateway's certificate before the install
-# (test/e2e/values-e2e.yaml): self-signed, for its host, made at each run
-# and never in the repository. Nothing calls through the Gateway in the
-# e2e; the chart smoke does, with its own CA.
+# rope_tls makes, before the install (test/e2e/values-e2e.yaml), a private
+# CA and two certificates it signs: the e2e Rope Gateway's, for its host,
+# and the Guide's test issuer's (guide_turn). The CA's key is removed at
+# once; the rest stays under ROPE_DIR until the Guide's step.
 rope_tls() {
-  local dir="${PWD}/bin/demo/rope-tls"
-  mkdir -p "$dir"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=rope.e2e.test" \
-    -addext "subjectAltName=DNS:rope.e2e.test" -keyout "${dir}/tls.key" -out "${dir}/tls.crt" >/dev/null 2>&1
+  rm -rf "$ROPE_DIR"
+  mkdir -p "$ROPE_DIR"
+  (
+    cd "$ROPE_DIR"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=takecare-e2e-ca -keyout ca.key -out ca.crt
+    for host in "$ROPE_HOST" "$ROPE_ISSUER_HOST"; do
+      openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${host}" -keyout "${host}.key" -out "${host}.csr"
+      printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$host" >"${host}.ext"
+      openssl x509 -req -in "${host}.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile "${host}.ext" -out "${host}.crt"
+    done
+    rm -f ca.key
+  ) >/dev/null 2>&1
   kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS" >/dev/null
-  kubectl -n "$NS" create secret tls takecare-e2e-rope-tls --cert="${dir}/tls.crt" --key="${dir}/tls.key" \
+  kubectl -n "$NS" create secret tls takecare-e2e-rope-tls --cert="${ROPE_DIR}/${ROPE_HOST}.crt" --key="${ROPE_DIR}/${ROPE_HOST}.key" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  rm -rf "$dir"
 }
 
-# rope_rpc SUBJECT BODY posts one JSON-RPC call to the operator's Rope
-# endpoint of the e2e Guide, through the port-forward guide_turn opened,
-# with the caller headers the Rope Gateway sets from a checked token (the
-# issuer and subject of test/e2e/guide.yaml); no SUBJECT ("-"): none. It
-# prints the HTTP status, then the body.
+# rope_rpc SUBJECT BODY posts one JSON-RPC call to the e2e Guide through
+# the Rope Gateway (its Service, port-forwarded by guide_turn, over TLS
+# verified with the run's CA), with a token of the test issuer for
+# SUBJECT, made for this call; no SUBJECT ("-"): no token. It prints the
+# HTTP status, then the body.
 rope_rpc() {
-  local hdr=()
-  [[ "$1" == - ]] || hdr=(-H "x-takecare-caller-issuer: https://idp.e2e.invalid/realms/teams" -H "x-takecare-caller-subject: $1")
-  curl -sS --max-time 120 -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' ${hdr[@]+"${hdr[@]}"} \
-    --data-binary "$2" http://localhost:18984/rope/e2e/
+  local auth=() tok
+  if [[ "$1" != - ]]; then
+    tok="$("${ROPE_DIR}/guide" token -key "${ROPE_DIR}/issuer.key" -issuer "$ROPE_ISSUER" -subject "$1")" || return 1
+    auth=(-H "Authorization: Bearer ${tok}")
+  fi
+  curl -sS --max-time 120 -w '\n%{http_code}' --resolve "${ROPE_HOST}:18984:127.0.0.1" --cacert "${ROPE_DIR}/ca.crt" \
+    -X POST -H 'Content-Type: application/json' ${auth[@]+"${auth[@]}"} --data-binary "$2" "https://${ROPE_HOST}:18984/rope/e2e/"
 }
 
 # rope_send SUBJECT ID QUESTION: a SendMessage's JSON-RPC body.
@@ -615,31 +631,55 @@ rope_send() {
 }
 
 # guide_turn plays the Guide's e2e step (spec 16 §17 G3b): the e2e Guide
-# on the demo's runbooks, one assistant's lead-climber call to the
-# operator's Rope endpoint over a port-forward, answered by the fake
-# model in two calls (test/fakellm/testdata/e2e/guide-answer.json). It
-# checks the record and its one turn (masked question, answer, the source
-# a call read kept and the one no call read dropped, the runbook step),
-# the task's artifact, the trace in Jaeger, and the refusals: no caller
-# headers, a listed assistant that is not the Guide's caller, and a
+# on the demo's runbooks, one assistant's lead-climber call through the
+# Rope Gateway with a real token, answered by the fake model in two calls
+# (test/fakellm/testdata/e2e/guide-answer.json). The token's issuer is a
+# test issuer made here (the Guide bench's, test/bench/guide): its key
+# made at each run, its JWKS served over https by the fake Slack image in
+# its Rope mode, with a certificate of the run's private CA, which the
+# approved list names with caConfigMap (spec 16 §8). No port-forward
+# reaches the operator: the only one is to the Rope Gateway's Service. It
+# checks the Guide's RopeReady, the record and its one turn (masked
+# question, answer, the source a call read kept and the one no call read
+# dropped, the runbook step), the task's artifact, the trace in Jaeger,
+# and the refusals: no token (the gateway's 401, where the operator would
+# answer 403), a listed assistant that is not the Guide's caller, and a
 # question carrying a secret shape, refused with no text kept. On a
-# failure it prints the Guide's conditions, the records (no text) and
-# the fake model's unknown requests.
+# failure it prints the Guide's conditions, the records (no text), the
+# fake model's unknown requests and the Rope Gateway's last lines.
 guide_turn() {
   local before="$failed" g="kubectl -n $NS get takecareguide e2e -o jsonpath" out code task name key pf
-  log "the e2e Guide: a lead-climber call to the operator's Rope endpoint"
-  kubectl apply -f test/e2e/guide.yaml >/dev/null
+  log "the e2e Guide: a lead-climber call through the Rope Gateway, with a token of a test issuer"
+  go build -o "${ROPE_DIR}/guide" ./test/bench/guide
+  "${ROPE_DIR}/guide" issuer -dir "$ROPE_DIR"
+  kubectl -n "$E2E_NS" create secret tls e2e-rope-issuer-tls --cert="${ROPE_DIR}/${ROPE_ISSUER_HOST}.crt" --key="${ROPE_DIR}/${ROPE_ISSUER_HOST}.key" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$E2E_NS" create configmap e2e-rope-issuer-jwks --from-file=jwks.json="${ROPE_DIR}/jwks.json" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$NS" create configmap e2e-rope-issuer-ca --from-file=ca.crt="${ROPE_DIR}/ca.crt" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  sed "s/:TAG$/:$(fakes_tag)/" test/e2e/guide.yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$E2E_NS" rollout status deployment/e2e-rope-issuer --timeout=120s >/dev/null || true
   check "the e2e Guide's agent is ready in the engine, on the runbooks connector (spec 16 §3.1)" \
     bash -c "for _ in \$(seq 60); do [[ \$($g='{.status.conditions[?(@.type==\"EngineReady\")].status} {.status.conditions[?(@.type==\"ConnectorsReady\")].status}') == 'True True' ]] && exit 0; sleep 5; done; exit 1"
-  kubectl -n "$NS" port-forward svc/takecare-operator-rope 18984:8444 >/dev/null 2>&1 &
+  check "the e2e Guide's Rope is ready: its route and Bib accepted, its issuer's CA found by caConfigMap (spec 16 §8, §11)" \
+    bash -c "for _ in \$(seq 60); do [[ \$($g='{.status.conditions[?(@.type==\"RopeReady\")].status}') == True ]] && exit 0; sleep 5; done; exit 1"
+  kubectl -n "$NS" port-forward svc/takecare-rope 18984:443 >/dev/null 2>&1 &
   pf=$!
-  for _ in $(seq 20); do curl -s -o /dev/null --max-time 2 http://localhost:18984/ && break; sleep 1; done
-  # The refusals first: none of them may reach the model.
+  for _ in $(seq 20); do
+    curl -s -o /dev/null --max-time 2 --resolve "${ROPE_HOST}:18984:127.0.0.1" --cacert "${ROPE_DIR}/ca.crt" "https://${ROPE_HOST}:18984/" && break
+    sleep 1
+  done
+  # The refusals first: none of them may reach the model. A listed
+  # caller's first call may still meet a gateway that has not fetched the
+  # issuer's keys: the no-token call is the gateway's either way.
   out="$(rope_rpc - "$(rope_send - e2e-none 'Who owns billing-api?')")"
-  check "a call without the caller headers is refused (403) and writes no record (spec 16 §5.1)" \
-    test "$(tail -1 <<<"$out") $(kubectl -n "$NS" get takecareconversations -o name | wc -l | tr -d ' ')" = "403 0"
-  out="$(rope_rpc e2e-other-subject "$(rope_send - e2e-other 'Who owns billing-api?')")"
-  check "a listed assistant that is not the Guide's caller is refused (403) and writes no record (spec 16 §5.1)" \
+  check "a call without a token is refused by the Rope Gateway (401) and writes no record (spec 16 §5.1)" \
+    test "$(tail -1 <<<"$out") $(kubectl -n "$NS" get takecareconversations -o name | wc -l | tr -d ' ')" = "401 0"
+  for _ in $(seq 30); do
+    out="$(rope_rpc e2e-other-subject "$(rope_send - e2e-other 'Who owns billing-api?')")"
+    [[ "$(tail -1 <<<"$out")" == 401 ]] || break
+    sleep 3
+  done
+  check "a listed assistant that is not the Guide's caller is refused by the Rope Gateway (403) and writes no record (spec 16 §5.1)" \
     test "$(tail -1 <<<"$out") $(kubectl -n "$NS" get takecareconversations -o name | wc -l | tr -d ' ')" = "403 0"
   # The secret shape is assembled here, never written whole in the
   # repository (gitleaks reads every commit).
@@ -670,6 +710,7 @@ guide_turn() {
     bash -c "kubectl -n $NS port-forward svc/jaeger 18687:16686 >/dev/null 2>&1 & p=\$!; sleep 2; t=\$($get='{.status.traceID}'); r=1; for _ in \$(seq 12); do curl -s http://localhost:18687/api/traces/\$t | grep -q '\"operationName\":\"invoke_agent guide\"' && { r=0; break; }; sleep 5; done; kill \$p; exit \$r"
   kill "$pf" 2>/dev/null || true
   check "the operator's log has no forbidden line after the Guide's turns" operator_not_forbidden
+  rm -rf "$ROPE_DIR"
   [[ "$failed" -eq "$before" ]] && return
   echo "--- the e2e Guide"
   kubectl -n "$NS" get takecareguide e2e -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
@@ -680,6 +721,8 @@ guide_turn() {
   kubectl -n "$E2E_NS" logs deployment/fake-llm | grep 'unknown request' | tail -5 || true
   echo "--- the operator's lines on the Guide"
   kubectl -n "$NS" logs deploy/takecare-operator 2>/dev/null | grep -i -e guide -e rope | grep -v '"Starting ' | tail -20 | cut -c1-600 || true
+  echo "--- the Rope Gateway's last lines"
+  kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=takecare-rope --tail=10 2>/dev/null | cut -c1-600 || true
 }
 
 # kine_review INV first brings the demo back: the Intendant's removal
