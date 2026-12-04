@@ -4,10 +4,21 @@
 package guide
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
 // A Go client that leaves the Rope's optional fields out must send none of
@@ -77,5 +88,48 @@ func TestRopeZeroOrDefault(t *testing.T) {
 	}
 	if got := rope.CallerLimit.BurstOrDefault(); got != 0 {
 		t.Errorf("zero burst = %d, want 0", got)
+	}
+}
+
+// The operator may list HTTPRoutes but not get them (internal/routes),
+// and the client does not cache unstructured objects: the Rope's verdict
+// is read by listing, so a refused get never fails the reconcile.
+func TestAcceptedReadsWithoutGet(t *testing.T) {
+	g := guideFixture()
+	route := &unstructured.Unstructured{}
+	route.SetGroupVersionKind(routes.HTTPRouteGVK)
+	route.SetNamespace(g.Namespace)
+	route.SetName(RouteName(g))
+	route.SetGeneration(1)
+	policy := &unstructured.Unstructured{}
+	policy.SetGroupVersionKind(bib.PolicyGVK)
+	policy.SetNamespace(g.Namespace)
+	policy.SetName(RouteName(g) + bib.PolicySuffix)
+	policy.SetGeneration(1)
+	verdict := func(ref, name string) []any {
+		accepted := map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(1)}
+		target := map[string]any{}
+		_ = unstructured.SetNestedField(target, name, "name")
+		return []any{map[string]any{ref: target, "conditions": []any{accepted}}}
+	}
+	_ = unstructured.SetNestedSlice(route.Object, verdict("parentRef", ropeGW), "status", "parents")
+	_ = unstructured.SetNestedSlice(policy.Object, verdict("ancestorRef", RouteName(g)), "status", "ancestors")
+	c := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(route, policy).
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if obj.GetObjectKind().GroupVersionKind().Kind == routes.HTTPRouteGVK.Kind {
+				return apierrors.NewForbidden(schema.GroupResource{Group: routes.HTTPRouteGVK.Group, Resource: "httproutes"}, key.Name, errors.New("no get"))
+			}
+			return c.Get(ctx, key, obj, opts...)
+		}}).Build()
+	r := &Reconciler{Client: c, OperatorNamespace: g.Namespace, Rope: Rope{Gateway: ropeGW}}
+	why, refused, err := r.accepted(context.Background(), g)
+	if err != nil || refused || why != "" {
+		t.Fatalf("accepted = %q, %v, %v; want both accepted, read without a get", why, refused, err)
+	}
+	if err := c.Delete(context.Background(), route); err != nil {
+		t.Fatal(err)
+	}
+	if why, _, err := r.accepted(context.Background(), g); err != nil || why == "" {
+		t.Errorf("no route: %q, %v; want a reason and no error", why, err)
 	}
 }
