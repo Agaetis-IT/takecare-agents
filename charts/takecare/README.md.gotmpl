@@ -121,7 +121,7 @@ These are requirements, not recommendations ([ADR 0007](../../docs/adr/0007-agen
 
 ## The Rope: the Guide's endpoint outside the cluster
 
-`rope.enabled` (off by default) creates the Rope's Gateway ([spec 16 §5](../../docs/specs/16-guide.md), [ADR 0027](../../docs/adr/0027-rope-external-tls-listener.md)): TakeCare's only endpoint reachable from outside the administration cluster, through which the teams' assistants and `takecare guide` call the Guide. Off, nothing of it is rendered and nothing is exposed.
+`rope.enabled` (off by default) creates the Rope's Gateway ([spec 16 §5](../../docs/specs/16-guide.md), [ADR 0027](../../docs/adr/0027-rope-external-tls-listener.md)): TakeCare's only endpoint reachable from outside the administration cluster, through which the teams' assistants call the Guide; people will call it with `takecare guide` once the Rope's full mode is there, which is [coming](../../docs/how-to/guide.md#talking-with-it-yourself-coming). Off, nothing of it is rendered and nothing is exposed. How the teams use the Guide, and its bench: [docs/how-to/guide.md](../../docs/how-to/guide.md).
 
 **The Guide's assurance.** In 1.0 the Guide is benched, not homologated. Its bench checks, with deterministic matchers on the demo ground, the facts and sources of its answers, its refusals outside its ground, the order of a runbook's steps and that it never claims to have acted. No judge scores its answers, and it is not part of the release's homologation gate. Its bench is `make demo-bench-guide` ([spec 16 §13](../../docs/specs/16-guide.md)).
 
