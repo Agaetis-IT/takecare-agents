@@ -115,6 +115,8 @@ Not scanned: a tool call's arguments (`ToolInput`: the gateway warns that a mask
 
 On the Gateway, a request limit counts every request through it, MCP and A2A calls included; a token budget counts only the model answers.
 
+**The Rope Gateway** (ADR 0027, spec 16 §11). When the Rope is on, the Ranger also targets the Rope's Gateway, `takecare-rope`, with two Markers: the journal (from `Apprentice`) and the gateway request limit (from `Practitioner`). No other Marker goes there: the Rope's calls reach only the operator, whose own model and tool calls go through the internal Gateway, where every Marker applies. On the Rope, each Guide's route carries its own rate limit (the caller's), which replaces the Gateway's on that route, so the Guide's Bib policy repeats the Ranger's request limit on each route: the limit holds **per Guide route**, each route with a bucket of its own, not once for the whole Rope Gateway (with k Guides, up to k times the limit).
+
 On a route that carries a per-model cap, a route-level rate limit replaces the gateway's (agentgateway 1.6: a more specific traffic policy wins the whole field), so the Ranger repeats the gateway's budget in that route's cap, with its own Marker lines (`gateway-budget`, `gateway-request-limit`): both hold on that route, each counted on that route alone, and the stricter answers first. The gateway budget is therefore one budget shared by the routes without a model cap, plus one copy per capped route, each per proxy replica: it is not a ceiling on the gateway's total traffic; the total can reach the gateway budget once for the uncapped routes together and once more for each capped route. A shared ceiling needs the gateway's global rate limit service (§10). A changed limit starts from a fresh bucket (measured on agentgateway 1.6.0, per proxy replica): a change to a cap resets what was consumed under it.
 
 The Ranger counts a Marker as enforced when every ancestor of its policy reports both `Accepted` and `Attached` True; either False refuses it, and a missing or Unknown one leaves it pending. The pair proves the plain failures only (a policy the gateway refuses, a target gone), not enforcement: a field can be dropped, or the proxy keep an older configuration, while both stay True (spec 10 §8 is why the Intendant proves its call rule with a canary).
@@ -143,9 +145,13 @@ It does not read any request (the gateway does); it does not evaluate answers (t
 
 Every request through the gateway is logged by the gateway's access log, with its route, identity when there is one, status and usage, never the content (ADR 0006: content follows `captureContent`). The gateway logs every request by itself; the journal Marker stamps each line with the Ranger's attribute (`takecare.journal="ranger"`), so that what it covers can be told from what it does not. The traces stay the Logbook (the Psy's); the journal is the Ranger's.
 
+On the Rope Gateway (§4), each line also carries the caller, `takecare.caller`: the token's issuer and subject (`jwt.iss + " " + jwt.sub`), since the gateway does not know the approved list's entry names. In the Guide's full mode the subject is a person's identifier. These lines are kept as long as the customer's log pipeline keeps the proxy's logs, not by any retention of TakeCare's (spec 16 §9, §12).
+
 ## 8. The customer's agents
 
 An agent of the customer, or of a vendor, is governed once its calls go through the gateway: its model calls (the gateway's OpenAI-compatible endpoint, which alone holds the provider key), its MCP calls (TakeCare's read-only servers and the Map, or the vendor's own servers registered as connectors), later its agent-to-agent calls. That needs an exposure of the gateway outside the administration cluster (TLS) and an identity per external agent (an API key first, the Bib later): a row of its own after the Ranger's build, with its ADR. Until then the Ranger covers what reaches the gateway.
+
+The Rope (ADR 0027, spec 16) opens part of this: the Rope's host only, on a Gateway of its own, for the Guide's A2A endpoint, with the Bib checked at every call (ADR 0026). It exposes no model, MCP or engine route, and admits no customer agent's model or tool calls: the rest of this section stays to come.
 
 ## 9. Acceptance criteria
 

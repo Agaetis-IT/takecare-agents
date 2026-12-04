@@ -149,9 +149,9 @@ func TestRopeServiceClusterIP(t *testing.T) {
 }
 
 // The Rope proxy's NetworkPolicies: anyone on 443 and the scrapers on the
-// metrics port, nothing else in; out, DNS, the control plane, the
-// operator's Rope port and the JWKS egress only: no rule reaches kagent,
-// the internal Gateway or another namespace's pods.
+// metrics port, nothing else in; out, DNS, the control plane and the
+// operator's Rope port only: no rule reaches kagent, the internal Gateway,
+// another namespace's pods or an address outside the cluster.
 func TestRopeNetworkPolicies(t *testing.T) {
 	objs := render(t, releaseName, ropeArgs("demo")...)
 	in := named(objs, "NetworkPolicy", "takecare-rope-ingress")
@@ -177,9 +177,11 @@ func TestRopeNetworkPolicies(t *testing.T) {
 		t.Errorf("ingress ports %v, want 443 and the metrics port", ports)
 	}
 	egress, _, _ := unstructured.NestedSlice(out.Object, "spec", "egress")
-	if len(egress) != 4 {
-		t.Fatalf("%d egress rules, want DNS, control plane, operator, JWKS", len(egress))
+	if len(egress) != 3 {
+		t.Fatalf("%d egress rules, want DNS, control plane, operator", len(egress))
 	}
+	// Nothing outside the cluster: agentgateway's controller fetches the
+	// issuers' keys, never the proxy (v1.7.0, controller/pkg/agentgateway/jwks).
 	for _, r := range egress {
 		for _, to := range r.(map[string]any)["to"].([]any) {
 			peer := to.(map[string]any)
@@ -188,12 +190,13 @@ func TestRopeNetworkPolicies(t *testing.T) {
 					t.Errorf("egress reaches namespace %v", l)
 				}
 			}
-			if ip, ok := peer["ipBlock"].(map[string]any); ok {
-				if except, _ := ip["except"].([]any); ip["cidr"] == "0.0.0.0/0" && len(except) == 0 {
-					t.Error("JWKS egress to every address, the cluster's included")
-				}
+			if ip, ok := peer["ipBlock"]; ok {
+				t.Errorf("egress to an address range %v", ip)
 			}
 		}
+	}
+	if dns := egress[0].(map[string]any); !slices.Equal(rulePorts(dns), []int64{53, 53}) {
+		t.Errorf("DNS ports %v", rulePorts(dns))
 	}
 	// The control plane is agentgateway's controller only, by the
 	// subchart's selector labels, never every pod of the namespace.
@@ -205,24 +208,19 @@ func TestRopeNetworkPolicies(t *testing.T) {
 		l["agentgateway"] != "agentgateway" || l["app.kubernetes.io/instance"] != releaseName {
 		t.Errorf("control-plane egress selects %v", l)
 	}
-	if p := egress[1].(map[string]any)["ports"].([]any)[0].(map[string]any)["port"]; p != int64(9978) {
-		t.Errorf("control-plane port %v", p)
+	if p := rulePorts(egress[1].(map[string]any)); !slices.Equal(p, []int64{9978}) {
+		t.Errorf("control-plane ports %v", p)
 	}
 	operator := egress[2].(map[string]any)
-	if p := operator["ports"].([]any)[0].(map[string]any)["port"]; p != int64(8444) {
-		t.Errorf("operator port %v", p)
+	if p := rulePorts(operator); !slices.Equal(p, []int64{8444}) {
+		t.Errorf("operator ports %v", p)
 	}
-	// A private identity provider: its CIDR only.
-	objs = render(t, releaseName, ropeArgs("demo", flagSet, "rope.jwksEgress.cidrs={10.20.0.0/16}")...)
+	// The control plane's port is the subchart's own, not a copy: it
+	// follows the subchart's value, as the controller's container port does.
+	objs = render(t, releaseName, ropeArgs("demo", flagSet, "agentgateway.controller.service.ports.agwGrpc=9979")...)
 	egress, _, _ = unstructured.NestedSlice(named(objs, "NetworkPolicy", "takecare-rope-egress").Object, "spec", "egress")
-	jwks := egress[3].(map[string]any)["to"].([]any)
-	if len(jwks) != 1 || jwks[0].(map[string]any)["ipBlock"].(map[string]any)["cidr"] != "10.20.0.0/16" {
-		t.Errorf("JWKS egress %v", jwks)
-	}
-	// Without NetworkPolicies, none.
-	objs = render(t, releaseName, ropeArgs("demo", flagSet, "networkPolicies.enabled=false")...)
-	if named(objs, "NetworkPolicy", "takecare-rope-egress") != nil {
-		t.Error("networkPolicies.enabled=false still renders the Rope's")
+	if p := rulePorts(egress[1].(map[string]any)); !slices.Equal(p, []int64{9979}) {
+		t.Errorf("control-plane ports %v with the subchart's port at 9979", p)
 	}
 }
 
@@ -238,6 +236,12 @@ func TestRopeRefusesIncompleteValues(t *testing.T) {
 		{"no TLS Secret", append(profileArgs("demo"), flagSet, "rope.enabled=true", flagSet, "rope.host=h.example.com"), "rope.tls.secretName is REQUIRED"},
 		{"another Service type", ropeArgs("demo", flagSet, "rope.service.type=NodePort"), "rope.service.type must be"},
 		{"the internal Gateway's name", ropeArgs("demo", flagSet, "rope.name=agentgateway-proxy"), "rope.name must differ"},
+		{"no NetworkPolicies, demo", ropeArgs("demo", flagSet, "networkPolicies.enabled=false"), "rope.enabled needs networkPolicies.enabled"},
+		{"no NetworkPolicies, prod", ropeArgs(profileProd, flagSet, "networkPolicies.enabled=false"), "trusts the gateway's caller headers"},
+		{"the alert webhook's port", ropeArgs("demo", flagSet, "rope.backendPort=8080"), "rope.backendPort (8080) must differ"},
+		{"the probes' port", ropeArgs("demo", flagSet, "rope.backendPort=8081"), "rope.backendPort (8081) must differ"},
+		{"the metrics port", ropeArgs("demo", flagSet, "rope.backendPort=9443", flagSet, "operator.metrics.port=9443"), "rope.backendPort (9443) must differ"},
+		{"without the bundled agentgateway", ropeArgs("demo", flagSet, "agentgateway.enabled=false"), "rope.enabled needs the bundled agentgateway"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := helmTemplate(t, releaseName, releaseNamespace, tc.args...).CombinedOutput()
@@ -318,10 +322,8 @@ func TestRopeOperatorEndpoint(t *testing.T) {
 			}
 		})
 	}
-	objs := render(t, releaseName, ropeArgs("demo", flagSet, "networkPolicies.enabled=false")...)
-	if named(objs, "NetworkPolicy", "takecare-operator-rope") != nil || named(objs, "Service", "takecare-operator-rope") == nil {
-		t.Error("without networkPolicies: the Service only")
-	}
+	// Without NetworkPolicies the Rope is refused (TestRopeRefusesIncompleteValues):
+	// nothing would keep other pods off the Rope port.
 }
 
 func rulePorts(rule map[string]any) []int64 {

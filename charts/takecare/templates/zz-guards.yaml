@@ -51,6 +51,12 @@ reverse path order, so this file, last by name, is evaluated first.
 {{- if eq .name $.Values.gateway.name }}
 {{- fail "rope.name must differ from gateway.name: the Rope has a Gateway of its own, the internal one is never exposed (ADR 0027)" }}
 {{- end }}
+{{- if not $.Values.networkPolicies.enabled }}
+{{- fail "rope.enabled needs networkPolicies.enabled: the operator's Rope port trusts the gateway's caller headers, so only the Rope Gateway's proxy may reach it (ADR 0026 §4)" }}
+{{- end }}
+{{- if has (int .backendPort) (list 8080 8081 (int $.Values.operator.metrics.port)) }}
+{{- fail (printf "rope.backendPort (%v) must differ from the operator's other ports: 8080 (the alert webhook), 8081 (the probes) and operator.metrics.port (%v)" .backendPort $.Values.operator.metrics.port) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if and .Values.ranger.create .Values.ranger.extra (ne .Values.ranger.level "Expert") }}
