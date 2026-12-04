@@ -29,6 +29,11 @@ import (
 
 const guideUsage = `takecare guide: talk with a Guide in your terminal, through its Rope (spec 16 §6).
 
+Coming: a person cannot converse with a Guide yet. Until the Rope's full
+mode, the Rope answers a person with 403, and this command exits 2. A
+team's assistant can already delegate a question to a Guide through its
+Rope.
+
 Usage:
   takecare guide <guide> [--url U] [--ca-file F]                        an interactive conversation
   takecare guide <guide> --ask "<question>" [--continue <conversation>]  one question, for a script

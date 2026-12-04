@@ -1,0 +1,4 @@
+Added
+
+- The Guide's bench, `make demo-bench-guide N=5` (spec 16 §13). It asks questions on the demo ground through the Rope, as a team's assistant of a test issuer. The issuer's key, its JWKS served over https and the private CA it is named with (`caConfigMap`) are made at each run and never kept. Deterministic matchers score each answer: its facts, the sources its artifact cites, the order of a runbook's steps, its refusals (the artifact's outcome), and that it never claims to have acted. The report follows the other benches' format, without text. The bench does not gate a release: its bar is set by the product owner after its first report. In 1.0 the Guide is benched, not homologated, and the chart's README and the Guide's documentation (`docs/how-to/guide.md`) say so.
+- `takecare guide` says in its help, and the Guide's documentation says, that a person cannot converse with a Guide yet: until the Rope's full mode, the Rope answers a person with 403.

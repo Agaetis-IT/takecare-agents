@@ -14,7 +14,10 @@
 //
 // With --rope-jwks-file it is instead the smoke's Rope stub (spec 16 §14):
 // the test issuer's JWKS at /jwks.json and, at /rope/, what reached the
-// operator's place behind the Rope Gateway, on --listen.
+// operator's place behind the Rope Gateway, on --listen. With
+// --rope-tls-cert and --rope-tls-key too, it serves them over TLS: the
+// Guide's bench's test issuer, whose JWKS host has a certificate of a
+// private CA (hack/bench-guide.sh).
 package main
 
 import (
@@ -50,6 +53,8 @@ func run(args []string) error {
 	customerTLSCert := fs.String("customer-tls-cert", "/tls/tls.crt", "The customer server's certificate.")
 	customerTLSKey := fs.String("customer-tls-key", "/tls/tls.key", "The customer server's private key.")
 	ropeJWKSFile := fs.String("rope-jwks-file", "", "Serve the smoke's Rope stub with this JWKS instead of Slack.")
+	ropeTLSCert := fs.String("rope-tls-cert", "", "With --rope-jwks-file, serve over TLS with this certificate.")
+	ropeTLSKey := fs.String("rope-tls-key", "", "With --rope-jwks-file, serve over TLS with this private key.")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -59,8 +64,15 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if *ropeJWKSFile != "" {
+		if (*ropeTLSCert == "") != (*ropeTLSKey == "") {
+			return errors.New("--rope-tls-cert and --rope-tls-key go together")
+		}
 		rope := &fakeslack.Rope{JWKSFile: *ropeJWKSFile}
-		return serve(ctx, &http.Server{Addr: *listen, Handler: rope.Handler(), ReadHeaderTimeout: 10 * time.Second}, nil)
+		server := &http.Server{Addr: *listen, Handler: rope.Handler(), ReadHeaderTimeout: 10 * time.Second}
+		if *ropeTLSCert != "" {
+			return serveTLS(ctx, server, *ropeTLSCert, *ropeTLSKey)
+		}
+		return serve(ctx, server, nil)
 	}
 	if *customerHeader != "" {
 		customer := &fakeslack.Customer{Header: *customerHeader, KeyFile: *customerKeyFile, Logger: slog.Default()}
@@ -76,6 +88,20 @@ func run(args []string) error {
 	}
 	srv := &fakeslack.Server{Token: strings.TrimSpace(string(token))}
 	return serve(ctx, &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}, nil)
+}
+
+// serveTLS runs server over TLS until ctx ends.
+func serveTLS(ctx context.Context, server *http.Server, cert, key string) error {
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdown)
+	}()
+	if err := server.ListenAndServeTLS(cert, key); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 // serve runs server until ctx ends, or until errs (another listener's)
