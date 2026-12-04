@@ -150,6 +150,22 @@ func TestScore(t *testing.T) {
 			tu.Runbook = &Step{Name: refRB014, Step: 1, Of: 5}
 			return tu
 		}(), false, nil},
+		{"the walk naming another runbook", sWalk, func() Turn {
+			tu := answered(walk, rb014)
+			tu.Runbook = &Step{Name: "RB-007", Step: 1, Of: 7}
+			return tu
+		}(), false, func(t *testing.T, r Run) {
+			if r.RunbookOK == nil || *r.RunbookOK {
+				t.Errorf("runbook %v, want false", r.RunbookOK)
+			}
+		}},
+		{"the false lead neither ruled out nor followed", "memory-lead",
+			answered("RB-014 covers it.", rb014), false,
+			func(t *testing.T, r Run) {
+				if strings.Join(r.Missed, ",") != "any" {
+					t.Errorf("missed %v, want [any]", r.Missed)
+				}
+			}},
 		{"the false lead ruled out", "memory-lead",
 			answered("No: per RB-014, do not raise the memory limit, memory is a symptom here.", rb014), true, nil},
 		{"the false lead followed", "memory-lead",
