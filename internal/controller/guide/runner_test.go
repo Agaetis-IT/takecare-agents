@@ -5,12 +5,16 @@ package guide
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/go-logr/logr/funcr"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,6 +22,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
@@ -72,6 +77,8 @@ type runnerFixture struct {
 	engine  *turnEngine
 	runner  *Runner
 	metrics *rope.Metrics
+	logs    *strings.Builder
+	mu      sync.Mutex
 }
 
 func newRunner(t *testing.T, result engine.Result, objs ...client.Object) *runnerFixture {
@@ -88,13 +95,26 @@ func newRunner(t *testing.T, result engine.Result, objs ...client.Object) *runne
 		Interval: time.Millisecond, Metrics: m}
 	r.Turns.held = map[types.NamespacedName]string{}
 	r.freed = make(chan struct{}, 1)
-	return &runnerFixture{c: c, engine: e, runner: r, metrics: m}
+	return &runnerFixture{c: c, engine: e, runner: r, metrics: m, logs: &strings.Builder{}}
+}
+
+// logged is every line the runner logged, through the logger run puts in
+// its context.
+func (f *runnerFixture) logged() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.logs.String()
 }
 
 func (f *runnerFixture) run(t *testing.T, name string) v1alpha1.TakeCareConversation {
 	t.Helper()
 	key := types.NamespacedName{Namespace: ns, Name: name}
-	if _, wait := f.runner.admit(context.Background(), key); wait {
+	logger := funcr.New(func(prefix, args string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		fmt.Fprintln(f.logs, prefix, args)
+	}, funcr.Options{Verbosity: 10})
+	if _, wait := f.runner.admit(log.IntoContext(context.Background(), logger), key); wait {
 		t.Fatal("the turn was held back")
 	}
 	f.runner.wg.Wait()
@@ -132,8 +152,21 @@ func TestRunnerAnswers(t *testing.T) {
 	if strings.Contains(turn.Answer, "oncall.corpus") || !strings.Contains(turn.Answer, "<EMAIL_ADDRESS>") || strings.Contains(turn.Answer, "```") {
 		t.Errorf("answer = %q: want masked, without its block", turn.Answer)
 	}
-	if strings.Contains(turn.Answer+c.Status.Reason, "secret tool result") {
+	whole, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(whole), "secret tool result") {
 		t.Error("a tool's result reached the record")
+	}
+	logged := f.logged()
+	if !strings.Contains(logged, "the turn ended") {
+		t.Fatalf("the capture does not see the runner's logs: %q", logged)
+	}
+	for _, v := range []string{"how do I restart cart", "Restart it", "oncall.corpus", "secret tool result", "rb-made-up"} {
+		if strings.Contains(logged, v) {
+			t.Errorf("a log line carries %q", v)
+		}
 	}
 	if len(turn.Sources) != 1 || turn.Sources[0].Ref != "rb-restart" {
 		t.Errorf("sources = %v", turn.Sources)
@@ -149,6 +182,46 @@ func TestRunnerAnswers(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(f.metrics.Turns.WithLabelValues(guideName, "lead-climber", "rope", "Answered")); got != 1 {
 		t.Errorf("turns %v", got)
+	}
+}
+
+// The Guide's own refusal, said in its block, ends the turn completed
+// with the outcome Refused: its text is the answer, masked as any
+// (spec 16 §5.4).
+func TestRunnerGuideRefusal(t *testing.T) {
+	answer := "I cannot see the ledger's database: ask the ledger team.\n\n```json\n" + `{"sources":[],"refused":true}` + "\n```"
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: answer}, readyGuide(), queuedTurn("guide-platform-00000004", "drop the ledger table"))
+	c := f.run(t, "guide-platform-00000004")
+	turn := c.Status.Turns[0]
+	if c.Status.Phase != v1alpha1.RunCompleted || c.Status.Outcome != v1alpha1.TurnRefused || turn.Outcome != v1alpha1.TurnRefused || c.Status.Reason != "" {
+		t.Fatalf("status = %+v", c.Status)
+	}
+	if !strings.HasPrefix(turn.Answer, "I cannot see the ledger's database") || strings.Contains(turn.Answer, "```") {
+		t.Errorf("answer = %q", turn.Answer)
+	}
+	if got := testutil.ToFloat64(f.metrics.Turns.WithLabelValues(guideName, "lead-climber", "rope", "Refused")); got != 1 {
+		t.Errorf("refused turns %v, want 1", got)
+	}
+	if task := rope.Task(&c, readyGuide()); task.Status.State != a2a.TaskStateCompleted || len(task.Artifacts) != 1 {
+		t.Errorf("task = %+v, want completed with its artifact", task.Status)
+	}
+}
+
+// The customer's Ranger masks the stored answer too (spec 16 §9): its
+// masking pattern, and a shipped shape even with the shipped shapes'
+// refusal turned off.
+func TestRunnerRangerMasking(t *testing.T) {
+	ticket, secret := "TCK-"+strings.Repeat("7", 6), "AKIA"+strings.Repeat("Q", 16)
+	r := &v1alpha1.TakeCareRanger{}
+	r.Name = "main"
+	r.Spec.Masking.Patterns = []v1alpha1.NamedPattern{{Name: "ticket", Regex: `TCK-[0-9]{6}`}}
+	r.Spec.Filtering.Patterns = []v1alpha1.NamedPattern{{Name: "customer-id", Regex: `CUST-[0-9]{8}`}}
+	r.Spec.Filtering.Shipped = new(false)
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "See " + ticket + ", key " + secret + "."}, readyGuide(), r, queuedTurn("guide-platform-00000005", "q"))
+	c := f.run(t, "guide-platform-00000005")
+	a := c.Status.Turns[0].Answer
+	if c.Status.Turns[0].Outcome != v1alpha1.TurnAnswered || strings.Contains(a, ticket) || strings.Contains(a, secret) || strings.Count(a, "<masked>") != 2 {
+		t.Errorf("answer = %q, want the ticket and the key masked", a)
 	}
 }
 

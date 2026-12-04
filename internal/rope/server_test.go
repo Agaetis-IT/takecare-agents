@@ -7,24 +7,32 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/go-logr/logr/funcr"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
@@ -69,9 +77,95 @@ type fixture struct {
 	srv     *httptest.Server
 	metrics *Metrics
 	spans   *tracetest.SpanRecorder
+	logs    *logBuffer
+}
+
+// logBuffer keeps every log line of a fixture, the operator's (logr) and
+// a2a-go's (slog), at every level.
+type logBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// captureLogs puts a logr logger writing to the buffer in every request's
+// context and makes it slog's default for the test.
+func captureLogs(t *testing.T, srv *httptest.Server) *logBuffer {
+	t.Helper()
+	buf := &logBuffer{}
+	logger := funcr.New(func(prefix, args string) { fmt.Fprintln(buf, prefix, args) }, funcr.Options{Verbosity: 10})
+	srv.Config.BaseContext = func(net.Listener) context.Context { return log.IntoContext(context.Background(), logger) }
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return buf
+}
+
+// token is a bearer token's shape, assembled at run time: the gateway
+// checks it, the operator never reads it, and nothing keeps it.
+var token = strings.Join([]string{"eyJ" + strings.Repeat("h", 20), "eyJ" + strings.Repeat("p", 24), strings.Repeat("s", 16)}, ".")
+
+// leaks names where a value appears among what the endpoint wrote: the
+// records whole, the spans' names and attributes, and the logs.
+func (f *fixture) leaks(values ...string) []string {
+	f.t.Helper()
+	records, err := json.Marshal(f.conversations())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return f.leaksIn(string(records), values...)
+}
+
+// traced names where a value appears in the spans and the logs, where no
+// question or answer goes even masked (spec 16 §12).
+func (f *fixture) traced(values ...string) []string {
+	f.t.Helper()
+	return f.leaksIn("", values...)
+}
+
+func (f *fixture) leaksIn(records string, values ...string) []string {
+	f.t.Helper()
+	var spans strings.Builder
+	for _, s := range f.spans.Ended() {
+		spans.WriteString(s.Name())
+		for _, kv := range s.Attributes() {
+			fmt.Fprintf(&spans, " %s=%s", kv.Key, kv.Value.Emit())
+		}
+		for _, e := range s.Events() {
+			fmt.Fprintf(&spans, " %s %v", e.Name, e.Attributes)
+		}
+		fmt.Fprintf(&spans, " %s\n", s.Status().Description)
+	}
+	var out []string
+	for _, v := range values {
+		for where, text := range map[string]string{"records": records, "spans": spans.String(), "logs": f.logs.String()} {
+			if strings.Contains(text, v) {
+				out = append(out, fmt.Sprintf("%q in the %s", v, where))
+			}
+		}
+	}
+	return out
 }
 
 func newFixture(t *testing.T, objs ...client.Object) *fixture {
+	t.Helper()
+	return newFixtureReading(t, nil, objs...)
+}
+
+// newFixtureReading is newFixture whose server reads through reader when
+// it is not nil (a fault injected in the reads).
+func newFixtureReading(t *testing.T, reader func(client.Client) client.Reader, objs ...client.Object) *fixture {
 	t.Helper()
 	s := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(s); err != nil {
@@ -88,17 +182,25 @@ func newFixture(t *testing.T, objs ...client.Object) *fixture {
 	var tick atomic.Int64
 	start := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	spans := tracetest.NewSpanRecorder()
-	server := &Server{Reader: c, Writer: c, Namespace: ns, Host: "rope.example.test", Metrics: m, Poll: time.Millisecond,
+	var r client.Reader = c
+	if reader != nil {
+		r = reader(c)
+	}
+	server := &Server{Reader: r, Writer: c, Namespace: ns, Host: "rope.example.test", Metrics: m, Poll: time.Millisecond,
 		Tracer: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)).Tracer("test"),
 		Now:    func() time.Time { return start.Add(time.Duration(tick.Add(1)) * time.Second) }}
-	f := &fixture{t: t, c: c, srv: httptest.NewServer(server), metrics: m, spans: spans}
+	f := &fixture{t: t, c: c, srv: httptest.NewUnstartedServer(server), metrics: m, spans: spans}
+	f.logs = captureLogs(t, f.srv)
+	f.srv.Start()
 	t.Cleanup(f.srv.Close)
 	return f
 }
 
-// as are the headers the gateway sets for a caller's token.
+// as are the headers the gateway sets for a caller's token, with the
+// token itself, which the gateway passes on.
 func as(subject string) http.Header {
 	h := http.Header{}
+	h.Set("Authorization", "Bearer "+token)
 	h.Set(bib.HeaderCallerIssuer, issuerURL)
 	h.Set(bib.HeaderCallerSubject, subject)
 	return h
@@ -298,6 +400,15 @@ func TestSendAnswered(t *testing.T) {
 	if own.task(t).Status.State != a2a.TaskStateCompleted {
 		t.Error("the owner's get is not the completed task")
 	}
+	// Neither the token nor the question is kept, traced or logged; the
+	// answer is in the record only.
+	wire, _ := json.Marshal(task)
+	if strings.Contains(string(wire), token) {
+		t.Error("the task carries the token")
+	}
+	for _, l := range append(f.leaks(token, "oncall.corpus"), f.traced("who owns cart", "Restart it.")...) {
+		t.Error(l)
+	}
 }
 
 // What a lead-climber call may not carry is refused, and what the record
@@ -352,6 +463,22 @@ func TestSendRefusals(t *testing.T) {
 				if attrs[k] != want {
 					t.Errorf("span %s = %q, want %q", k, attrs[k], want)
 				}
+			}
+			// The refusal is logged by its reason, never with the
+			// question or the token.
+			if !strings.Contains(f.logs.String(), "a Rope call was refused") {
+				t.Error("the refusal was not logged: the capture does not see the endpoint's logs")
+			}
+			wire, _ := json.Marshal(task)
+			if strings.Contains(string(wire), token) {
+				t.Error("the task carries the token")
+			}
+			leaks := []string{token}
+			if tc.reason == RefusedSecretShape {
+				leaks = append(leaks, secret, "rotate")
+			}
+			for _, l := range f.leaks(leaks...) {
+				t.Error(l)
 			}
 		})
 	}
@@ -423,5 +550,114 @@ func TestTaskStates(t *testing.T) {
 		if want == a2a.TaskStateFailed && task.Status.Message.Parts[0].Text() != PhraseTimedOut {
 			t.Errorf("failed with %q", task.Status.Message.Parts[0].Text())
 		}
+	}
+}
+
+// The customer's Ranger reaches the record (spec 16 §9, spec 09 §2): its
+// masking patterns mask the stored question, its filtering patterns
+// refuse by their name, and with the shipped shapes turned off a shipped
+// shape is not refused, though it is still masked wholly.
+func TestSendRangerMasking(t *testing.T) {
+	ticket, customer := "TCK-"+strings.Repeat("7", 6), "CUST-"+strings.Repeat("4", 8)
+	secret := "AKIA" + strings.Repeat("Q", 16)
+	r := rangerFixture()
+	cases := []struct {
+		name, question string
+		state          a2a.TaskState
+		absent         []string
+		phrase         string
+	}{
+		{"a masking pattern", "close " + ticket + " please", a2a.TaskStateSubmitted, []string{ticket}, ""},
+		{"a filtering pattern", "who is " + customer + "?", a2a.TaskStateRejected, []string{customer, "who is"}, "customer-id"},
+		{"a shipped shape, turned off", "rotate " + secret, a2a.TaskStateSubmitted, []string{secret}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, r.DeepCopy())
+			_, reply := f.rpc(as("shop-subject"), "SendMessage", send(tc.question, "m-ranger"))
+			task := reply.task(t)
+			if task.Status.State != tc.state {
+				t.Fatalf("state %s, want %s", task.Status.State, tc.state)
+			}
+			if tc.phrase != "" && !strings.Contains(task.Status.Message.Parts[0].Text(), tc.phrase) {
+				t.Errorf("the phrase %q does not name the rule %s", task.Status.Message.Parts[0].Text(), tc.phrase)
+			}
+			for _, l := range f.leaks(tc.absent...) {
+				t.Error(l)
+			}
+			q := f.conversations()[0].Status.Turns[0].Question
+			if tc.state == a2a.TaskStateSubmitted && !strings.Contains(q, "<masked>") {
+				t.Errorf("the stored question %q is not masked", q)
+			}
+		})
+	}
+}
+
+// rangerFixture is a customer's Ranger: one masking pattern, one
+// filtering pattern, the shipped shapes turned off.
+func rangerFixture() *v1alpha1.TakeCareRanger {
+	r := &v1alpha1.TakeCareRanger{}
+	r.Name = "main"
+	r.Spec.Masking.Patterns = []v1alpha1.NamedPattern{{Name: "ticket", Regex: `TCK-[0-9]{6}`}}
+	r.Spec.Filtering.Patterns = []v1alpha1.NamedPattern{{Name: "customer-id", Regex: `CUST-[0-9]{8}`}}
+	r.Spec.Filtering.Shipped = new(false)
+	return r
+}
+
+// missFirst reads through to the client, but answers not found to the
+// first read of one name: a concurrent send's record created between the
+// endpoint's read and its create.
+type missFirst struct {
+	client.Reader
+	name   string
+	missed atomic.Bool
+}
+
+func (m *missFirst) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if key.Name == m.name && m.missed.CompareAndSwap(false, true) {
+		return apierrors.NewNotFound(v1alpha1.GroupVersion.WithResource("takecareconversations").GroupResource(), key.Name)
+	}
+	return m.Reader.Get(ctx, key, obj, opts...)
+}
+
+// Two messages whose names collide on Name's 32 bits are told apart by
+// the record's digest: the second is refused, never given the first's
+// task, whether the endpoint finds the record or meets it at create.
+func TestSendNameCollision(t *testing.T) {
+	name := Name(guideName, callerShop, "m-2")
+	// The record of another message of the same caller, under m-2's name.
+	other := &v1alpha1.TakeCareConversation{Name: name, Namespace: ns,
+		Labels: map[string]string{GuideLabel: guideName, MessageLabel: Digest(callerShop, "m-other")},
+		Spec:   v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeLeadClimber, Channel: v1alpha1.ChannelRope, Caller: callerShop}}
+	other.Status.Phase = v1alpha1.RunCompleted
+	other.Status.Turns = []v1alpha1.ConversationTurn{{Question: "another question", Answer: "another answer", Outcome: v1alpha1.TurnAnswered}}
+	other.Status.Outcome = v1alpha1.TurnAnswered
+	for name, reader := range map[string]func(client.Client) client.Reader{
+		"found":         nil,
+		"at the create": func(c client.Client) client.Reader { return &missFirst{Reader: c, name: name} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixtureReading(t, reader, other.DeepCopy())
+			_, r := f.rpc(as("shop-subject"), "SendMessage", send("my question", "m-2"))
+			if r.Error == nil || !strings.Contains(r.Error.Message, "already used") {
+				t.Fatalf("a colliding message: %s %+v, want the reused refusal", r.Result, r.Error)
+			}
+			if strings.Contains(string(r.Result), "another answer") {
+				t.Error("the colliding message got another message's answer")
+			}
+		})
+	}
+	// The same message again is its own record.
+	f := newFixture(t)
+	first := Name(guideName, callerShop, "m-3")
+	_, r := f.rpc(as("shop-subject"), "SendMessage", send("hello", "m-3"))
+	if r.task(t).ID != a2a.TaskID(first) || f.conversations()[0].Labels[MessageLabel] != Digest(callerShop, "m-3") {
+		t.Fatalf("the record lacks its digest: %+v", f.conversations()[0].Labels)
+	}
+	if _, r := f.rpc(as("shop-subject"), "SendMessage", send("hello", "m-3")); r.task(t).ID != a2a.TaskID(first) {
+		t.Error("a retried send was refused")
+	}
+	if len(Digest(callerShop, "m-3")) != 32 {
+		t.Errorf("digest %q, want 32 hex characters", Digest(callerShop, "m-3"))
 	}
 }
