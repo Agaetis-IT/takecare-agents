@@ -54,6 +54,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/httpclient"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/roleinfo"
+	"github.com/agaetis-it/takecare-agents/internal/rope"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry"
 	"github.com/agaetis-it/takecare-agents/internal/usage"
@@ -439,9 +440,10 @@ func setupApprovedList(mgr ctrl.Manager) error {
 }
 
 // setupGuide sets up the Guide (spec 16): its controller (conditions,
-// connectors, routes, agent, the Rope's route with the Bib) and the
-// retention of its conversations.
-func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client) error {
+// connectors, routes, agent, the Rope's route with the Bib), the
+// retention of its conversations, and with the Rope its endpoint, on
+// every replica, and its turns, queued and run on the leader.
+func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns) error {
 	if err := mgr.Add(&guide.Sweeper{
 		Client: mgr.GetClient(), Namespace: cfg.operatorNamespace,
 		Retention: cfg.conversationRetention, MaxKept: cfg.conversationMaxKept,
@@ -455,6 +457,30 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client) error {
 		Rope:   guide.Rope{Gateway: cfg.ropeGateway, Host: cfg.ropeHost, Service: cfg.ropeService, Port: int32(cfg.ropePort)}, //nolint:gosec // checked as a port
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Guide controller: %w", err)
+	}
+	if cfg.ropeGateway == "" {
+		return nil // no Rope: no endpoint, and no call to run
+	}
+	metrics, err := rope.NewMetrics(crmetrics.Registry)
+	if err != nil {
+		return err
+	}
+	turns := &guide.Turns{Queue: runs.NewQueue(guide.QueueCapacity)}
+	if err := (&guide.Queuer{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Turns: turns, Metrics: metrics}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the turn queue: %w", err)
+	}
+	if err := mgr.Add(&guide.Runner{
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Turns: turns,
+		Runs: &kagent0103.Runs{HTTP: rr.a2a}, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
+		RunMetrics: rr.metrics, Metrics: metrics, Tracer: rr.tracer,
+	}); err != nil {
+		return fmt.Errorf("add the turn runner: %w", err)
+	}
+	if err := mgr.Add(&alertServer{addr: fmt.Sprintf(":%d", cfg.ropePort), pattern: rope.Prefix, name: "the Rope's endpoint", handler: &rope.Server{
+		Reader: mgr.GetClient(), Writer: mgr.GetClient(), Namespace: cfg.operatorNamespace, Host: cfg.ropeHost,
+		Metrics: metrics, Tracer: rr.tracer,
+	}}); err != nil {
+		return fmt.Errorf("add the Rope's endpoint: %w", err)
 	}
 	return nil
 }
@@ -632,7 +658,10 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		a2a: a2aClient, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
-		setupApprovedList(mgr), setupGuide(mgr, cfg, mcpClient)); err != nil {
+		setupApprovedList(mgr), setupGuide(mgr, cfg, mcpClient, roleRuns{
+			a2a: a2aClient, metrics: runMetrics,
+			tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/guide"),
+		})); err != nil {
 		return nil, err
 	}
 	caBundle, err := parseCABundle(cfg.caBundle)
@@ -747,6 +776,9 @@ func runGatewayAPICRDs(args []string) error {
 type alertServer struct {
 	addr    string
 	handler http.Handler
+	// pattern is the mux's pattern, /v1/alerts when empty; name says
+	// what failed.
+	pattern, name string
 }
 
 // NeedLeaderElection keeps the webhook on every replica.
@@ -758,7 +790,11 @@ func (s *alertServer) Start(ctx context.Context) error {
 		return nil
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/v1/alerts", s.handler)
+	pattern, name := s.pattern, s.name
+	if pattern == "" {
+		pattern, name = "/v1/alerts", "alert intake"
+	}
+	mux.Handle(pattern, s.handler)
 	srv := &http.Server{Addr: s.addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	errs := make(chan error, 1)
 	go func() { errs <- srv.ListenAndServe() }()
@@ -771,7 +807,7 @@ func (s *alertServer) Start(ctx context.Context) error {
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
-		return fmt.Errorf("alert intake: %w", err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
 }
 
