@@ -15,8 +15,8 @@ package guide
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareguides/finalizers,verbs=update,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareguides/status,verbs=update;patch,namespace=takecare-system
 //
-// The conversations: deleted by the retention, created and written by the
-// Rope's endpoint (G3b).
+// The conversations: created by the Rope's endpoint, their status written
+// by the endpoint, the queuer and the runner, deleted by the retention.
 //
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareconversations,verbs=get;list;watch;create;delete,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareconversations/status,verbs=update;patch,namespace=takecare-system

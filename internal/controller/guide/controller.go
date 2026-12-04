@@ -5,8 +5,9 @@
 // conditions, its connectors and their coverage of its ground, its routes
 // on the internal Gateway and its agent in the engine, the Rope's route on
 // the Rope Gateway with the Bib's policy, and the retention of its
-// conversations (§9). The Rope's endpoint, which answers the calls, is the
-// operator's (lot G3b).
+// conversations (§9); and the lead-climber turns the Rope's endpoint
+// (internal/rope) records: the Queuer queues them, the Runner runs them
+// (§5.1, §10).
 package guide
 
 import (
@@ -56,7 +57,7 @@ const (
 const requeueNotReady = 30 * time.Second
 
 // Reconciler reconciles TakeCareGuides. It answers no call: the Rope's
-// endpoint does (G3b).
+// endpoint does, and the Runner runs the turns.
 type Reconciler struct {
 	client.Client
 	// Reader reads what the operator does not cache, the issuers' CA
