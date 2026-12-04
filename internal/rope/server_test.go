@@ -140,7 +140,7 @@ func (f *fixture) leaksIn(records string, values ...string) []string {
 	for _, s := range f.spans.Ended() {
 		spans.WriteString(s.Name())
 		for _, kv := range s.Attributes() {
-			fmt.Fprintf(&spans, " %s=%s", kv.Key, kv.Value.Emit())
+			fmt.Fprintf(&spans, " %s=%s", kv.Key, kv.Value.String())
 		}
 		for _, e := range s.Events() {
 			fmt.Fprintf(&spans, " %s %v", e.Name, e.Attributes)

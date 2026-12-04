@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	rangerctl "github.com/agaetis-it/takecare-agents/internal/controller/ranger"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/rope"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
@@ -213,7 +214,7 @@ func TestRunnerGuideRefusal(t *testing.T) {
 func TestRunnerRangerMasking(t *testing.T) {
 	ticket, secret := "TCK-"+strings.Repeat("7", 6), "AKIA"+strings.Repeat("Q", 16)
 	r := &v1alpha1.TakeCareRanger{}
-	r.Name = "main"
+	r.Name = rangerctl.Name
 	r.Spec.Masking.Patterns = []v1alpha1.NamedPattern{{Name: "ticket", Regex: `TCK-[0-9]{6}`}}
 	r.Spec.Filtering.Patterns = []v1alpha1.NamedPattern{{Name: "customer-id", Regex: `CUST-[0-9]{8}`}}
 	r.Spec.Filtering.Shipped = new(false)
