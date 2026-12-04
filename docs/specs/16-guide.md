@@ -144,7 +144,7 @@ The task id is derived from the record's name, so a task survives an operator re
 A completed task with one artifact, and nothing else:
 
 - a text part: the Guide's answer, masked (§9);
-- a data part: `sources` (each a runbook id, a Map key or a Kubernetes object reference the answer cites), `conversation` (the record's name), `level`, and `blindSpots` when the answer rests on the edge of the ground.
+- a data part: `sources` (each a runbook id, a Map key or a Kubernetes object reference the answer cites), `conversation` (the record's name), `level`, and `blindSpots` when the answer rests on the edge of the ground. For the command's output (§6.4), it also carries `turn` (the turn's number in its conversation), `outcome` (`Answered`, or `Refused` for a refusal) and, when a runbook step was walked, `runbook` (`name`, `step`, `of`); each source is a `kind` and a `ref`.
 
 The operator keeps only the sources a tool call of the run actually read: the answer block (`internal/answerblock`) lists them, the run's tool calls are read back (`engine.Run.ToolResults`), and a source no call read is dropped and counted (`takecare_guide_sources_dropped_total`). The caller never receives the Map's or the Topo's tools, a raw tool result, the Guide's instructions, another caller's record, or the model's name.
 
@@ -180,7 +180,7 @@ In 1.0 the full mode's channel is the `takecare` command (spec 13): `takecare gu
   - **No shell.** The value is split on spaces into a program and its arguments, with no quoting, no escape and no expansion (`$HOME` stays `$HOME`); empty fields from repeated spaces are dropped. The program is run directly, found on `PATH` when it has no `/`. An empty value is unset, and `takecare guide` stops with exit 2 naming the setting.
   - **Its environment is the process environment**, unchanged: no setting value, from a file or otherwise, is added to it (spec 13 §3.7). Its standard error is passed to the person's terminal; its standard output is read as the token and nothing else.
   - **The token is held in memory only** (spec 13 §2, "ask for, print or store a secret value", amended for this one credential): never written to disk, a log, a process argument, an environment variable or the screen, and never asked for at the prompt. The command keeps it only for its calls to the Rope.
-- **The address.** `--url` gives the Rope's address; without it, the command reads the Guide's `status.rope.url` with the person's kubeconfig (only that call reaches the cluster, and the version-skew warning of spec 13 §3 applies to it). TLS is verified against the system's roots, plus the bundle `--ca-file` names.
+- **The address.** `--url` gives the Rope's address; without it, the command reads the Guide's `status.rope.url` with the person's kubeconfig (only that call reaches the cluster, and the version-skew warning of spec 13 §3 applies to it). TLS is verified against the system's roots, plus the bundle `--ca-file` names. The address is the Rope's base: the command calls `/rope/<guide>/` on it, unless it already ends with that path; it must be `https`, and the command refuses a redirect.
 
 ### 6.2 The conversation over the Rope
 
@@ -196,13 +196,13 @@ A conversation is one A2A context and one record; each turn is one message, one 
 ### 6.3 Turns and bounds
 
 - One turn runs at a time per conversation; the command sends the next question only once the turn has ended.
-- A conversation ends after `spec.rope.conversation.maxTurns` turns or `idleHours` without a turn: the record's phase becomes `Ended`, and a later message in it is answered with a fixed phrase inviting a new conversation.
+- A conversation ends after `spec.rope.conversation.maxTurns` turns or `idleHours` without a turn: the record's phase becomes `Ended`, and a later message in it is answered with a fixed phrase inviting a new conversation: a `rejected` task whose data part carries `outcome: Ended`.
 - The Guide's `concurrency`, `queue` and `callerLimit` bound the turns of all its conversations and calls together: a person is one caller, with its own bucket.
 - The person's identity is the subject of their token, matched to their entry in the approved list, which the turn names. Who may talk is who the list names and the Guide's `people` serves.
 
 ### 6.4 The command's interface
 
-- **Interactive.** `takecare guide <guide>` needs a terminal on standard input. It prints the Guide's byline ("nickname · role", spec 06 §1), reads a question per line, shows that the turn runs, then prints the answer, the sources it cites and, at `Practitioner`, the runbook step walked (`step 2 of 5`). An empty line is ignored; `/exit`, end of input or `Ctrl-C` between turns ends the session; `Ctrl-C` during a turn stops waiting, and the turn ends on the server as it would without the command. Every text the Guide returns, the answer, the sources and the step, is printed through the printable filter (`kubeview.Printable`, as `takecare training follow`): model text never reaches the terminal raw. `--accessible` prints plain lines with no spinner (spec 13 §3).
+- **Interactive.** `takecare guide <guide>` needs a terminal on standard input. It prints the Guide's byline ("nickname · role", spec 06 §1; the nickname is the `name` of the Guide's agent card, §5.3), reads a question per line, shows that the turn runs, then prints the answer, the sources it cites and, at `Practitioner`, the runbook step walked (`step 2 of 5`). An empty line is ignored; `/exit`, end of input or `Ctrl-C` between turns ends the session; `Ctrl-C` during a turn stops waiting, and the turn ends on the server as it would without the command. Every text the Guide returns, the answer, the sources and the step, is printed through the printable filter (`kubeview.Printable`, as `takecare training follow`): model text never reaches the terminal raw. `--accessible` prints plain lines with no spinner (spec 13 §3).
 - **One question.** `takecare guide <guide> --ask "<question>"` runs one turn and prints its answer; `--continue <conversation>` sends it into an open conversation of the same person, so that a script can hold several turns. It never prompts.
 - **Exit codes** (spec 13 §3): 0 when the turn ended `Answered` or `Asked`, and when an interactive session ends normally; 1 when the turn ended `Refused` (outside the ground, a secret shape, a request to act) or `Failed`, or the conversation had ended; 2 when the command could not run: a usage error, no terminal for an interactive session, the token command failing, the gateway's 401, 403 or 429, the Rope unreachable.
 - **`--output json`**, for one question only (an interactive session refuses it with exit 2): one object, versioned by `schemaVersion`:
