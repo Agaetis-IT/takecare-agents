@@ -28,7 +28,7 @@ const toolPodsList = "pods_list"
 var mecanoTools = []string{
 	"file_get", "files_list", "manifests_index", "repositories_list",
 	"events_list", "namespaces_list", "pods_get", toolPodsList, "pods_list_in_namespace", "pods_top", "resources_get", "resources_list",
-	"ask_user",
+	toolAskUser,
 }
 
 // The hand-written e2e fixture of the Mécano's maintenances (spec 12
@@ -49,11 +49,11 @@ func TestMecanoMaintenanceFixture(t *testing.T) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	if f.Source != "hand-written" || len(f.Exchanges) != 3 {
+	if f.Source != sourceHand || len(f.Exchanges) != 3 {
 		t.Fatalf("source %q, %d exchanges: want hand-written, 3", f.Source, len(f.Exchanges))
 	}
 	req := func(propose bool, roles ...string) Fingerprint {
-		r := Request{Model: "e2e-doc"}
+		r := Request{Model: modelE2E}
 		for _, role := range roles {
 			m := Message{Role: role}
 			if role == "assistant" {
