@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-12-08
+## [0.7.0] - 2026-12-05
 
 The Guide release: the Guide, the role that answers your teams' questions from your runbooks and your ground, in lead-climber mode. Your teams' assistants ask it one question per call through the Rope, the Guide's A2A endpoint behind a Gateway of its own, the only one exposed outside the cluster, in TLS (ADR 0027); each call carries the caller's Bib, an OIDC token from your identity provider, checked at every call against the approved list, `TakeCareApprovedList` (ADR 0026). The Guide reads only, never acts, and keeps each call as a `TakeCareConversation` record, masked. It comes with its bench (`make demo-bench-guide`), which does not gate the release yet, and with shell completion for the `takecare` command. A person's own conversations with a Guide through `takecare guide` are coming: until then the Rope answers a person with 403. The upgrade adds three kinds, so `takecare-crds` is upgraded first; the Rope is off by default (`rope.enabled`) and, once on, needs the chart's NetworkPolicies and the bundled agentgateway.
 
