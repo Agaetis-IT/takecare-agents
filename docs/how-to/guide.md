@@ -8,9 +8,11 @@ The Rope needs the chart's NetworkPolicies (`networkPolicies.enabled`, on by def
 
 Your identity provider's keys (its JWKS) are fetched by agentgateway's controller, not by the Rope's proxy, which reaches nothing outside the cluster. In agentgateway v1.7.0 the controller resolves each issuer's JWKS URL (or, for an issuer with `caConfigMap`, its backend and CA), fetches the keys and hands them to the proxy. So allow agentgateway's controller pod, in `takecare-system`, DNS and TCP to each identity provider's JWKS host and port (443 by default), through any egress control of your own. The chart puts no egress policy on that controller. Without that path every call through the Rope gets 401.
 
-## Talking with it yourself: coming
+## Talking with it yourself
 
-A person cannot converse with the Guide yet. The `takecare guide` command is there, but until the Rope's full mode the Rope answers a person with 403, and the command exits 2 (`takecare guide --help`). A team's assistant can already delegate its questions to the Guide, as above.
+A person converses with the Guide in their terminal with `takecare guide <guide>`, through the same Rope and with their own token ([the command](takecare-command.md#takecare-guide), spec 16 §6). For that, the approved list names the person, an entry of kind `Person` with their token's issuer and subject, and the Guide's `spec.rope.people` names that entry; a person it does not name gets 403, and an assistant still gets one turn per call.
+
+A conversation is one `TakeCareConversation` record, its questions and answers masked like a call's and kept 30 days after its last turn. The Guide keeps the conversation's history from one turn to the next, and may ask a question back. A conversation ends after the Guide's `spec.rope.conversation.maxTurns` turns (20 by default) or `idleHours` without a turn (24 by default); a message after its end is answered with a phrase inviting a new conversation.
 
 ## What it is held to
 
