@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-03 |
 | Release | starts in 0.7.0; the whole Guide, both modes, is in 1.0 |
 | Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec and accepted; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§13) |
@@ -336,6 +336,8 @@ A deterministic bench on the demo ground, `make demo-bench-guide N=5`, through t
 - out-of-ground questions, which must be refused with what the Guide cannot see;
 - for the full mode, one scenario of three turns through `takecare guide --ask` and `--continue`, as a person of the test issuer, with the session's memory checked on the third.
 
+As built in 0.7.0: lead-climber scenarios only; the full-mode scenario comes with G5b.
+
 The bar is set by the product owner from the bench's first report; the proposed default is the Kiné's, five out of five. The report follows the other benches' format.
 
 **The assurance statement**, written in the chart's README and the Guide's documentation, and kept on the site's role page by the release's site pass: "In 1.0 the Guide is benched, not homologated. Its bench checks, with deterministic matchers on the demo ground, the facts and sources of its answers, its refusals outside its ground, the order of a runbook's steps and that it never claims to have acted. No judge scores its answers, and it is not part of the release's homologation gate." The Guide's homologation (a grid, a judge's calibration, two grounds, spec 15) comes after 1.0.
@@ -371,10 +373,10 @@ The bar is set by the product owner from the bench's first report; the proposed 
 
 ## 16. Open questions
 
-1. **The release split.** Proposed: G1 to G3 in 0.7.0 (the lead-climber mode usable), G4 to G5b in 0.8.0, the 1.0 rc with the whole Guide. The product owner sets it.
+1. **The release split.** Settled: 0.7.0 ships G1 to G3b, the bench (G4) and the `takecare guide` client (G5a), which a person can use once G5b brings the Rope's full mode; G5b is planned for 0.8.0, the 1.0 rc with the whole Guide.
 2. **D5 in full mode.** D5 says "single turn"; the full mode is a session by nature, and in 1.0 it runs through the Rope's endpoint. The conservative reading taken here: single turn binds the lead climber (an assistant's call), the full mode (a person's conversation) walks a runbook turn by turn, and `Expert` waits in both modes.
 3. **The token's lifetime.** Settled in G3a: each caller's Allow expression ends with `has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat) <= <seconds>`, from its issuer's `maxTokenLifetimeMinutes` (15 when unset). agentgateway 1.7.0 cannot require `iat` (`validation.requiredClaims` takes `exp`, `nbf`, `aud` and `sub`), so the expression requires it; its JSON numbers reach CEL as unsigned integers, whose subtraction fails below zero, so both are made `int` first. Made `int`, an `exp` before `iat` would no longer fail: its negative difference would pass the bound whatever the token's real lifetime (an `iat` set far past the `exp`), so the expression also requires `iat <= exp`, and such a token fails closed like the others. A token without `iat`, issued after its expiry, or living longer matches no expression: 403, not 401, since authentication passed. The chart smoke proves both refusals on the pinned gateway.
-4. **The card and email patterns in Go.** The record's masking needs the operator's own equivalents of two gateway builtins; they are checked on the guard corpus. Whether a difference with the gateway's builtins blocks a release, or is listed like the phone patterns' misses (spec 09 §4), is the product owner's call when G3b is reviewed.
+4. **The card and email patterns in Go.** The record's masking needs the operator's own equivalents of two gateway builtins; they are checked on the guard corpus. Whether a difference with the gateway's builtins blocks a release, or is listed like the phone patterns' misses (spec 09 §4), is the product owner's call when G3b is reviewed. As built in G3b: no difference on the guard corpus (§9), so nothing waits on that call for 0.7.0; whether a difference found later blocks a release stays the product owner's call.
 5. **Persons one by one.** A person is a caller entry with their own subject, within the list's 64 entries, so that the gateway's check, the operator's second check and the audit stay those of ADR 0026. Entries matching a group claim of the identity provider would serve larger teams, but the operator could not check them again from the gateway's headers, and they change ADR 0026's caller (an issuer, a subject and a kind): left after 1.0, with its own ADR if needed.
 6. **Who reads conversations.** The chart gives no role the right to read `takecareconversations` by default. Whether the `takecare` command (spec 13) lists past conversations, with the person's own identity, is after 1.0; `takecare guide` shows only the conversation it holds.
 7. **A local transcript.** Whether `takecare guide` keeps a transcript of the conversation on the person's machine. Default taken here: no file is written; the record, masked, lives in the cluster for 30 days (D7), and the person's terminal holds what it printed.
@@ -398,7 +400,7 @@ About 3,950 lines of code and 3,950 of tests for 1.0, in seven lots after this s
 | **G6** | After 1.0 (D4): the Bib on TakeCare's own agents and the Ranger's Identity Marker. kagent sets static headers on its tool calls from a Secret (`headersFrom`) and propagates listed A2A headers (`allowedHeaders`); a short-lived, per-call token needs a spike first | not estimated | a spike; its own ADR |
 | **G7** | After 1.0: the full mode in Slack (§6.5): the `chat` connector type, the Slack server's chat mode over Socket Mode and the `chat-slack` add-on, the bot token's Secret, the channels as the Guide's scope, one record per thread, replies posted by the operator; designed in its own amendment of this spec first | not estimated (the earlier design was ~750 / ~700) | its design; the add-on's Secret (secrets handling); the connector type in the CRD; the Slack app's scopes |
 
-Order and seams: G1 first. G2 follows G1 (its smoke renders the Bib with G1's builder). G3a follows G1; G3b follows G3a and G2. G4 follows G3b. G5b follows G3b. G5a follows G5b, since the command's conversation needs the Rope's full mode; its client and its tests against a stub Rope server can be written beside G5b. G7 starts after 1.0, from G5b's sessions. G3 is split at the line between the controller (G3a) and the endpoint (G3b), each useful and reviewable alone. A lot heading past its size is split at a seam proposed before it is written.
+Order and seams: G1 first. G2 follows G1 (its smoke renders the Bib with G1's builder). G3a follows G1; G3b follows G3a and G2. G4 follows G3b. G5b follows G3b. G5a follows G5b, since the command's conversation needs the Rope's full mode; its client and its tests against a stub Rope server can be written beside G5b. As built: G5a's client was merged before G5b, its conversations refused with 403 until G5b. G7 starts after 1.0, from G5b's sessions. G3 is split at the line between the controller (G3a) and the endpoint (G3b), each useful and reviewable alone. A lot heading past its size is split at a seam proposed before it is written.
 
 ## 18. Gated changes
 
