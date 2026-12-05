@@ -12,13 +12,14 @@
 
 TakeCare Agents is a collection of specialised roles (AI agents and guardrails) that take care of your production alongside your teams: Kubernetes and the managed cloud services around it. They govern every AI agent, prepare for the peaks and heal incidents down to their cause. It installs at the customer's site as a **Kubernetes operator**, on an open source stack (agentgateway for every model, tool and agent call, kagent to run the agents, MCP servers as connectors), with the model of their choice. A built-in **demo mode** runs the same product on a local cluster, with a scenery and replayable incidents.
 
-> **Status: 0.6.2.** Five roles ship, each up to `Practitioner`, the highest level the product offers today:
+> **Status: 0.7.0.** Six roles ship, each up to `Practitioner`, the highest level the product offers today:
 >
 > - the **Doc** (incident diagnosis): an alert in, a sourced diagnosis published, with its trace and its cost;
 > - the **Ranger** (AI agent governance): the same rules on every agent at the gateway: a journal, masking, filtering, caps and allowed models;
 > - the **Intendant** (infra inventory and mapping): it surveys the ground and proposes what the Map lacks;
 > - the **Kiné** (problem management): after each incident, it finds the recurrences and the corrective actions still undone, and at `Practitioner` drafts the post-mortem;
-> - the **Mécano** (lifecycle management): it surveys versions, end of support, removed APIs and certificates on the clusters and in your Git, and at `Practitioner` proposes its plan as draft pull requests, which your teams review and merge.
+> - the **Mécano** (lifecycle management): it surveys versions, end of support, removed APIs and certificates on the clusters and in your Git, and at `Practitioner` proposes its plan as draft pull requests, which your teams review and merge;
+> - the **Guide** (team upskilling): it answers your teams' AI assistants through the Rope, read-only, with its sources, and at `Practitioner` walks them through a runbook's steps, in lead-climber mode ([how-to](docs/how-to/guide.md)). A person's own conversations through `takecare guide` are coming.
 >
 > The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster; from 0.6.0, `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)), and `training`, the demo on a k3d cluster of your own from the released and signed images and charts; from 0.7.0, `completion`, and `guide`, a client of a Guide's Rope (a person's conversations are coming). The Coach and the Nutri are not built yet. The nine images (the operator; the report, Map, front, history, code, releases and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
 
@@ -36,13 +37,15 @@ helm install takecare-crds oci://ghcr.io/agaetis-it/charts/takecare-crds -n take
 helm install takecare      oci://ghcr.io/agaetis-it/charts/takecare      -n takecare-system -f my-values.yaml
 ```
 
+From 0.7.0, the Guide's Rope, the only entry exposed outside the cluster, is off by default (`rope.enabled`); it needs the chart's NetworkPolicies and the bundled agentgateway, and an upgrade from 0.6.x upgrades `takecare-crds` first for its kinds ([the Guide](docs/how-to/guide.md), [CHANGELOG](CHANGELOG.md)).
+
 From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest, with cosign v3 (or v2.6+ with `--new-bundle-format`), against the exact identity of the version you install: the release workflow at its tag (each release page shows the commands for its version):
 
 ```bash
-cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.2' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.6.2
-cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.2' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.6.2
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.7.0' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.7.0
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.7.0' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.7.0
 ```
 
 To accept any release of this repository without naming the version, replace `--certificate-identity '…'` with `--certificate-identity-regexp '^https://github\.com/Agaetis-IT/takecare-agents/\.github/workflows/release\.yaml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'`: it matches the release workflow at a version tag, and nothing else.
@@ -65,27 +68,27 @@ From 0.7.0 on, the formula also installs the shell completions for zsh, bash and
 On Linux and Windows, each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command on `amd64` and `arm64`: archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt` (the macOS archives are attached too, for the formula). Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.6.2 on Linux amd64:
 
 ```bash
-gh release download v0.6.2 --repo Agaetis-IT/takecare-agents -p 'takecare-0.6.2-linux-amd64.tar.gz' -p 'takecare-0.6.2-checksums.txt'
-sha256sum -c --ignore-missing takecare-0.6.2-checksums.txt
-tar -xzf takecare-0.6.2-linux-amd64.tar.gz
-install -m 0755 takecare-0.6.2-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
+gh release download v0.7.0 --repo Agaetis-IT/takecare-agents -p 'takecare-0.7.0-linux-amd64.tar.gz' -p 'takecare-0.7.0-checksums.txt'
+sha256sum -c --ignore-missing takecare-0.7.0-checksums.txt
+tar -xzf takecare-0.7.0-linux-amd64.tar.gz
+install -m 0755 takecare-0.7.0-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
 takecare version
 ```
 
 From 0.6.0, the checksums file is signed too, keyless with cosign, and its signature is attached as `takecare-<version>-checksums.txt.sigstore.json`. Download it with the checksums file, check the signature with cosign v3 (or v2.6+ with `--new-bundle-format`), then the archive against the checksums file:
 
 ```bash
-cosign verify-blob --bundle takecare-0.6.2-checksums.txt.sigstore.json \
-  --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.6.2' \
+cosign verify-blob --bundle takecare-0.7.0-checksums.txt.sigstore.json \
+  --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.7.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  takecare-0.6.2-checksums.txt
-sha256sum -c --ignore-missing takecare-0.6.2-checksums.txt
+  takecare-0.7.0-checksums.txt
+sha256sum -c --ignore-missing takecare-0.7.0-checksums.txt
 ```
 
 On any system, Go builds it from source (the module path is lower case):
 
 ```bash
-go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.6.2
+go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.7.0
 ```
 
 Its settings, the model key of `takecare training` among them, come from the environment, a file named with `--env-file`, or your user file `~/.config/takecare/env` (`~/Library/Application Support/takecare/env` on macOS), kept at mode `0600`; a `.env` in the current directory is not read ([settings](docs/how-to/takecare-command.md#settings-and-the-model-key)).
@@ -121,7 +124,7 @@ Nine roles, each with its own job, in three pillars of three. Each role has a ni
 
 Agents: Intendant, Coach, Nutri, Guide, Doc, Kiné, Mécano. Guardrails, which are not agents and apply to every agent, vendors' agents included: Ranger and Psy.
 
-Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; and the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests; and the **Guide**, which answers the teams' assistants through the Rope, read-only, in lead-climber mode (a person's conversations through `takecare guide` are coming). Each goes up to `Practitioner`.
+Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests; and the **Guide**, which answers the teams' assistants through the Rope, read-only, in lead-climber mode (a person's conversations through `takecare guide` are coming). Each goes up to `Practitioner`.
 
 ## The principle: the level is declared
 
@@ -176,7 +179,7 @@ Alertmanager ──webhook──▶ takecare-operator ──A2A task──▶ ka
 every investigation = one OpenTelemetry trace (GenAI semantic conventions) ──▶ OTLP
 ```
 
-The diagram follows the Doc; the Intendant, the Kiné and the Mécano run the same way, on kagent behind the gateway. A2A calls, tool calls and model calls all go through agentgateway.
+The diagram follows the Doc; the Intendant, the Kiné, the Mécano and the Guide run the same way, on kagent behind the gateway. A2A calls, tool calls and model calls all go through agentgateway. The Guide is also reached from outside: your teams' assistants call it through the Rope, an A2A endpoint of the operator behind a Gateway of its own, in TLS, each call carrying its Bib, an OIDC token checked against the approved list ([ADR 0026](docs/adr/0026-bib-customer-oidc-jwt.md), [ADR 0027](docs/adr/0027-rope-external-tls-listener.md)).
 
 - **`takecare-operator`** (Go, kubebuilder) translates TakeCare resources into building-block configuration and RBAC, triggers investigations and publishes their results. It installs nothing and does not reason itself.
 - **kagent** runs the agents ([ADR 0007](docs/adr/0007-agent-engine-kagent.md), confirmed by [spike 001](docs/spikes/001-kagent-doc-engine.md)). Agents talk to each other over **A2A** ([ADR 0009](docs/adr/0009-agents-talk-over-a2a.md)).
@@ -206,6 +209,8 @@ The demo also runs an Intendant ([spec 10](docs/specs/10-intendant.md)), which s
 And it runs a Kiné ([spec 11](docs/specs/11-kine.md)) at `Apprentice`: two minutes after the Doc's investigation ends, it reviews the incident against TakeCare's history, the post-mortems, the runbooks and the support tickets, and records in the review's status the root cause, whether the incident happened before, and the earlier corrective actions still undone. `make demo-verdict` prints it after the diagnosis; `kubectl -n takecare-system get takecarereviews` lists the reviews. At `Apprentice` nothing is posted. `make demo-bench-kine N=5` runs its bench at `Practitioner` with a real model (see `test/bench/README.md`).
 
 And a Mécano ([spec 12](docs/specs/12-mecano.md)) at `Apprentice`: `make demo-maintenance` asks it to take stock of `demo-apps`, comparing what runs with what a demo Git repository declares (an HPA on a removed apiVersion, cert-manager out of support, an image behind what runs) and with the end-of-support dataset shipped with the release. The repository and a fake forge run in the cluster, over HTTPS with a CA `make demo-up` makes; nothing reaches a real forge. `make demo-bench-mecano N=5` runs its bench at `Practitioner` with a real model (see `test/bench/README.md`).
+
+The Guide is not part of the default demo: `make demo-bench-guide N=5` sets up its Rope and a test issuer on the demo cluster and asks its questions through the Rope, as a team's assistant ([the Guide](docs/how-to/guide.md#its-bench)).
 
 `DEMO_IMAGES=build` builds the images from this tree and imports them into the cluster. Without it, `demo-up` pulls the images of the version the charts name, the latest release, from the registry. A second `make demo-up` changes nothing and takes seconds. With `TAKECARE_SLACK_BOT_TOKEN` and `TAKECARE_SLACK_ONCALL_CHANNEL` (and optionally `TAKECARE_SLACK_REVIEW_CHANNEL`), diagnoses are posted to Slack; without them they go to the report server's log, and `make demo-verdict` reads them from the investigation. `make demo-bench N=5` runs the accuracy bench on the ongoing incident (see `test/bench/README.md`).
 
