@@ -63,6 +63,7 @@ Commands:
             training up|incident|follow|verdict|reset|down
   config    config view: the TAKECARE_ settings and the files they come from, values masked
   guide     guide <guide>: talk with a Guide through its Rope, with your own token
+            (a person's conversations are coming)
   completion
             completion zsh|bash|fish: print a shell completion script
   version   print the version, the commit and the Go version

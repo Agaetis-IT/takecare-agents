@@ -20,7 +20,7 @@ TakeCare Agents is a collection of specialised roles (AI agents and guardrails) 
 > - the **Kiné** (problem management): after each incident, it finds the recurrences and the corrective actions still undone, and at `Practitioner` drafts the post-mortem;
 > - the **Mécano** (lifecycle management): it surveys versions, end of support, removed APIs and certificates on the clusters and in your Git, and at `Practitioner` proposes its plan as draft pull requests, which your teams review and merge.
 >
-> The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster; from 0.6.0, `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)), and `training`, the demo on a k3d cluster of your own from the released and signed images and charts. The other roles are not built yet. The nine images (the operator; the report, Map, front, history, code, releases and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
+> The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster; from 0.6.0, `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)), and `training`, the demo on a k3d cluster of your own from the released and signed images and charts; from 0.7.0, `completion`, and `guide`, a client of a Guide's Rope (a person's conversations are coming). The Coach and the Nutri are not built yet. The nine images (the operator; the report, Map, front, history, code, releases and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
 
 ## Installation
 
@@ -121,7 +121,7 @@ Nine roles, each with its own job, in three pillars of three. Each role has a ni
 
 Agents: Intendant, Coach, Nutri, Guide, Doc, Kiné, Mécano. Guardrails, which are not agents and apply to every agent, vendors' agents included: Ranger and Psy.
 
-Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; and the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests. Each goes up to `Practitioner`.
+Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; and the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests; and the **Guide**, which answers the teams' assistants through the Rope, read-only, in lead-climber mode (a person's conversations through `takecare guide` are coming). Each goes up to `Practitioner`.
 
 ## The principle: the level is declared
 
@@ -230,11 +230,12 @@ The demo caps each role's route to its model at 2,000,000 tokens an hour (`range
 | [`docs/specs/10-intendant.md`](docs/specs/10-intendant.md) | The Intendant: the survey, discovery through the connectors, proposals for the Map, the inventory of agents and connectors |
 | [`docs/specs/11-kine.md`](docs/specs/11-kine.md) | The Kiné (shipped in 0.5.0): reviews after each incident, recurrences and corrective actions tracked across reviews, the `history` connector |
 | [`docs/specs/12-mecano.md`](docs/specs/12-mecano.md) | The Mécano (shipped in 0.6.0): the inventory of what runs live and what Git declares, drift, end of support, and at `Practitioner` the upgrade plan as a draft pull request, the product's first write |
-| [`docs/specs/13-tui.md`](docs/specs/13-tui.md) | The TUI: the `takecare` command (init, status, review, discover, validate, verdict, pause, resume, training): it reads the cluster, works on files and a local commit in the user's Git, and writes only a person's own actions (ADR 0023) |
+| [`docs/specs/13-tui.md`](docs/specs/13-tui.md) | The TUI: the `takecare` command (init, status, review, discover, validate, verdict, pause, resume, training, completion, guide): it reads the cluster, works on files and a local commit in the user's Git, and writes only a person's own actions (ADR 0023) |
 | [`docs/specs/14-scenarios.md`](docs/specs/14-scenarios.md) | Scenarios (draft): one format for the demo, the benches and the training ground |
 | [`docs/specs/15-psy-homologation.md`](docs/specs/15-psy-homologation.md) | The Psy for 1.0: scoring grids, a calibrated judge, test grounds, homologation and the release gate |
-| [`docs/specs/16-guide.md`](docs/specs/16-guide.md) | The Guide (draft): lead climber through the Rope, full mode in the `takecare` command (Slack after 1.0), the Bib, the conversation record and the bench |
-| [`docs/how-to/takecare-command.md`](docs/how-to/takecare-command.md) | The `takecare` command: install, the rights it reads and acts with, `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume` and `version` |
+| [`docs/specs/16-guide.md`](docs/specs/16-guide.md) | The Guide (lead-climber mode shipped in 0.7.0): lead climber through the Rope, full mode in the `takecare` command (Slack after 1.0), the Bib, the conversation record and the bench |
+| [`docs/how-to/takecare-command.md`](docs/how-to/takecare-command.md) | The `takecare` command: install, the rights it reads and acts with, `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training`, `completion`, `guide` and `version` |
+| [`docs/how-to/guide.md`](docs/how-to/guide.md) | The Guide: the Rope, what your network must allow, its bench |
 | [`docs/how-to/review-proposals.md`](docs/how-to/review-proposals.md) | Reviewing the Intendant's proposals and turning them into a Map pull request |
 | [`docs/spikes/001-kagent-doc-engine.md`](docs/spikes/001-kagent-doc-engine.md) | Spike 001: can kagent run the Doc as well as HolmesGPT? |
 | [`docs/specs/90-agent-output-localization.md`](docs/specs/90-agent-output-localization.md) | Localized agent output (deferred) |
