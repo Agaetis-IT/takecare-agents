@@ -54,6 +54,23 @@ func (q *Queue) Add(key types.NamespacedName, created time.Time) bool {
 	return true
 }
 
+// PutBack queues a run its caller took and holds back, with its creation
+// so that it keeps its place, without signaling Added: the caller waits
+// for what frees it, and its own put-back must not wake it at once. It
+// returns false when the queue is full.
+func (q *Queue) PutBack(key types.NamespacedName, created time.Time) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if _, ok := q.pending[key]; ok {
+		return true
+	}
+	if len(q.pending) >= q.capacity {
+		return false
+	}
+	q.pending[key] = created
+	return true
+}
+
 // Added is signaled when a run is added: a caller held back by
 // NextExcept waits on it for a run that may not be.
 func (q *Queue) Added() <-chan struct{} { return q.signal }

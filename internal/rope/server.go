@@ -123,8 +123,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // check is the operator's caller check (spec 16 §5.1): the issuer and the
 // subject the gateway set from the token, one value each, must be an
 // entry of the approved list of kind Assistant that this Guide serves. A
-// Person is served by the full mode, which is not built yet (G5b): it is
-// refused here. Nothing the client sends otherwise counts.
+// Person is served by the full mode, which comes with lot G5b: until then
+// it is refused here. Nothing the client sends otherwise counts.
 func (s *Server) check(ctx context.Context, name string, h http.Header) (*v1alpha1.TakeCareGuide, bib.Caller, bool) {
 	var g v1alpha1.TakeCareGuide
 	if err := s.Reader.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: name}, &g); err != nil {

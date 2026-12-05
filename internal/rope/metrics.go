@@ -49,7 +49,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "takecare_guide_refused_total", Help: "Calls the Rope's endpoint refused, by reason.",
 		}, []string{labelGuide, labelReason}),
 		Dropped: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "takecare_guide_sources_dropped_total", Help: "Sources an answer cited that no tool call of its run read.",
+			Name: "takecare_guide_sources_dropped_total", Help: "Sources an answer cited that no tool call of its run read, or that the Ranger's masking changes.",
 		}, []string{labelGuide}),
 		Queue: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "takecare_guide_queue_depth", Help: "Turns of the Guide waiting for a run.",
@@ -105,7 +105,7 @@ func (m *Metrics) Turn(guide, mode, channel, outcome string) {
 	}
 }
 
-// Drop counts the sources a run did not read.
+// Drop counts the sources a run did not read or the masking changed.
 func (m *Metrics) Drop(guide string, n int) {
 	if m != nil && n > 0 {
 		m.Dropped.WithLabelValues(guide).Add(float64(n))

@@ -26,6 +26,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
 const (
@@ -102,12 +103,12 @@ func TestRopePrivateCAIssuer(t *testing.T) {
 		t.Errorf("the backend's labels %v", b.GetLabels())
 	}
 	refs, _, _ := unstructured.NestedSlice(b.Object, "spec", "policies", "tls", "caCertificateRefs")
-	if len(refs) != 1 || refs[0].(map[string]any)["name"] != issuerCA {
+	if len(refs) != 1 || refs[0].(map[string]any)[fieldName] != issuerCA {
 		t.Errorf("the backend's CA %v", refs)
 	}
 	providers, _, _ := unstructured.NestedSlice(f.get(t, bib.PolicyGVK, ropePolicy).Object, "spec", "traffic", "jwtAuthentication", "providers")
 	remote, _, _ := unstructured.NestedMap(providers[0].(map[string]any), "jwks", "remote")
-	if ref, _ := remote["backendRef"].(map[string]any); ref["name"] != ropeBackend || remote["url"] != nil {
+	if ref, _ := remote["backendRef"].(map[string]any); ref[fieldName] != ropeBackend || remote["url"] != nil {
 		t.Errorf("the provider's jwks.remote %v", remote)
 	}
 	f.accept(t, metav1.ConditionTrue)
@@ -197,10 +198,10 @@ func (f *fixture) partial(t *testing.T, message string) {
 	t.Helper()
 	f.accept(t, metav1.ConditionTrue)
 	u := f.get(t, bib.PolicyGVK, ropePolicy)
-	ancestors, _, _ := unstructured.NestedSlice(u.Object, "status", "ancestors")
+	ancestors, _, _ := unstructured.NestedSlice(u.Object, fieldStatus, "ancestors")
 	accepted := ancestors[0].(map[string]any)["conditions"].([]any)[0].(map[string]any)
 	accepted["reason"], accepted["message"] = "PartiallyValid", message
-	_ = unstructured.SetNestedSlice(u.Object, ancestors, "status", "ancestors")
+	_ = unstructured.SetNestedSlice(u.Object, ancestors, fieldStatus, "ancestors")
 	if err := f.c.Update(context.Background(), u); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +241,52 @@ func TestRopePartiallyValidIsNotReady(t *testing.T) {
 	f.accept(t, metav1.ConditionTrue)
 	if c := cond(f.reconcile(t), v1alpha1.ConditionRopeReady); c.Status != metav1.ConditionTrue {
 		t.Errorf("RopeReady once the policy is valid: %+v", c)
+	}
+}
+
+// resolve writes the gateway's ResolvedRefs on the Rope's route, next to
+// its Accepted.
+func (f *fixture) resolve(t *testing.T, status metav1.ConditionStatus, message string) {
+	t.Helper()
+	u := f.get(t, routes.HTTPRouteGVK, ropeRoute)
+	parents, _, _ := unstructured.NestedSlice(u.Object, fieldStatus, "parents")
+	p := parents[0].(map[string]any)
+	p["conditions"] = append(p["conditions"].([]any), map[string]any{fieldType: "ResolvedRefs", fieldStatus: string(status),
+		"reason": "BackendNotFound", "message": message, fieldObserved: u.GetGeneration()})
+	_ = unstructured.SetNestedSlice(u.Object, parents, fieldStatus, "parents")
+	if err := f.c.Update(context.Background(), u); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A route the gateway accepts but whose backend it cannot resolve (the
+// operator's Rope Service missing or on another port) reaches nothing:
+// RopeReady is False with BackendUnresolved and the gateway's words, on
+// one printable line and bounded, and the Guide is read again.
+func TestRopeBackendUnresolvedIsNotReady(t *testing.T) {
+	f := start(t, guideFixture())
+	f.reconcile(t)
+	f.accept(t, metav1.ConditionTrue)
+	f.resolve(t, metav1.ConditionFalse, "service takecare-system/takecare-operator-rope not found\n\x1b[31m"+strings.Repeat("x", 2000))
+	g := f.reconcile(t)
+	c := cond(g, v1alpha1.ConditionRopeReady)
+	if c.Status != metav1.ConditionFalse || c.Reason != ReasonBackendUnresolved || !strings.Contains(c.Message, "takecare-operator-rope not found [31mxxx") {
+		t.Fatalf("RopeReady with an unresolved backend: %+v", c)
+	}
+	if strings.ContainsFunc(c.Message, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) || len([]rune(c.Message)) > 1000 {
+		t.Errorf("the message is not printable and bounded: %q", c.Message)
+	}
+	if cond(g, v1alpha1.ConditionReady).Status == metav1.ConditionTrue {
+		t.Error("Ready with an unresolved backend")
+	}
+	res, err := f.r.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: guideName})
+	if err != nil || res.RequeueAfter != requeueNotReady {
+		t.Errorf("not read again: %+v, %v", res, err)
+	}
+	f.accept(t, metav1.ConditionTrue)
+	f.resolve(t, metav1.ConditionTrue, "")
+	if c := cond(f.reconcile(t), v1alpha1.ConditionRopeReady); c.Status != metav1.ConditionTrue {
+		t.Errorf("RopeReady once the backend resolves: %+v", c)
 	}
 }
 

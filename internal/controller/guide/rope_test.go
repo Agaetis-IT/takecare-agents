@@ -107,13 +107,13 @@ func TestAcceptedReadsWithoutGet(t *testing.T) {
 	policy.SetName(RouteName(g) + bib.PolicySuffix)
 	policy.SetGeneration(1)
 	verdict := func(ref, name string) []any {
-		accepted := map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(1)}
+		accepted := map[string]any{fieldType: "Accepted", fieldStatus: "True", fieldObserved: int64(1)}
 		target := map[string]any{}
-		_ = unstructured.SetNestedField(target, name, "name")
+		_ = unstructured.SetNestedField(target, name, fieldName)
 		return []any{map[string]any{ref: target, "conditions": []any{accepted}}}
 	}
-	_ = unstructured.SetNestedSlice(route.Object, verdict("parentRef", ropeGW), "status", "parents")
-	_ = unstructured.SetNestedSlice(policy.Object, verdict("ancestorRef", RouteName(g)), "status", "ancestors")
+	_ = unstructured.SetNestedSlice(route.Object, verdict("parentRef", ropeGW), fieldStatus, "parents")
+	_ = unstructured.SetNestedSlice(policy.Object, verdict("ancestorRef", RouteName(g)), fieldStatus, "ancestors")
 	c := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(route, policy).
 		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if obj.GetObjectKind().GroupVersionKind().Kind == routes.HTTPRouteGVK.Kind {
@@ -122,14 +122,14 @@ func TestAcceptedReadsWithoutGet(t *testing.T) {
 			return c.Get(ctx, key, obj, opts...)
 		}}).Build()
 	r := &Reconciler{Client: c, OperatorNamespace: g.Namespace, Rope: Rope{Gateway: ropeGW}}
-	why, refused, partial, err := r.accepted(context.Background(), g)
-	if err != nil || refused || why != "" || partial != "" {
-		t.Fatalf("accepted = %q, %v, %q, %v; want both accepted, read without a get", why, refused, partial, err)
+	why, refused, partial, backend, err := r.accepted(context.Background(), g)
+	if err != nil || refused || why != "" || partial != "" || backend != "" {
+		t.Fatalf("accepted = %q, %v, %q, %q, %v; want both accepted, read without a get", why, refused, partial, backend, err)
 	}
 	if err := c.Delete(context.Background(), route); err != nil {
 		t.Fatal(err)
 	}
-	if why, _, _, err := r.accepted(context.Background(), g); err != nil || why == "" {
+	if why, _, _, _, err := r.accepted(context.Background(), g); err != nil || why == "" {
 		t.Errorf("no route: %q, %v; want a reason and no error", why, err)
 	}
 }
