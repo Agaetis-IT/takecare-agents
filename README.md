@@ -239,6 +239,7 @@ The demo caps each role's route to its model at 2,000,000 tokens an hour (`range
 | [`docs/specs/14-scenarios.md`](docs/specs/14-scenarios.md) | Scenarios (draft): one format for the demo, the benches and the training ground |
 | [`docs/specs/15-psy-homologation.md`](docs/specs/15-psy-homologation.md) | The Psy for 1.0: scoring grids, a calibrated judge, test grounds, homologation and the release gate |
 | [`docs/specs/16-guide.md`](docs/specs/16-guide.md) | The Guide (lead-climber mode shipped in 0.7.0): lead climber through the Rope, full mode in the `takecare` command (Slack after 1.0), the Bib, the conversation record and the bench |
+| [`docs/specs/17-pisteur.md`](docs/specs/17-pisteur.md) | The Pisteur (proposed): AI agent security testing, model-free checks of the agent platform at Apprentice in 1.0, attacks on a copy of an agent from Practitioner |
 | [`docs/how-to/takecare-command.md`](docs/how-to/takecare-command.md) | The `takecare` command: install, the rights it reads and acts with, `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training`, `completion`, `guide` and `version` |
 | [`docs/how-to/guide.md`](docs/how-to/guide.md) | The Guide: the Rope, what your network must allow, its bench |
 | [`docs/how-to/review-proposals.md`](docs/how-to/review-proposals.md) | Reviewing the Intendant's proposals and turning them into a Map pull request |
