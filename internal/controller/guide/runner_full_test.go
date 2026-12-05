@@ -28,6 +28,9 @@ import (
 // firstTask is the task turnEngine's sends open.
 const firstTask = "task-1"
 
+// kindRunbook is a runbook source's kind.
+const kindRunbook = "Runbook"
+
 // personTurn is a person's full-mode record whose last turn of n is
 // queued, the ones before answered.
 func personTurn(name string, n int) *v1alpha1.TakeCareConversation {
@@ -229,7 +232,7 @@ func TestQueuerEndsAtStoredSize(t *testing.T) {
 	g.Spec.Rope.Conversation = v1alpha1.GuideConversation{MaxTurns: v1alpha1.MaxTurns, IdleHours: 24}
 	sources := make([]v1alpha1.ConversationSource, v1alpha1.MaxSources)
 	for i := range sources {
-		sources[i] = v1alpha1.ConversationSource{Kind: "Runbook", Ref: fmt.Sprintf("rb-%03d-", i) + strings.Repeat("r", 504)}
+		sources[i] = v1alpha1.ConversationSource{Kind: kindRunbook, Ref: fmt.Sprintf("rb-%03d-", i) + strings.Repeat("r", 504)}
 	}
 	big := personTurn("guide-platform-big", 30)
 	for i := range big.Status.Turns {
@@ -261,14 +264,14 @@ func TestQueuerEndsAtStoredSize(t *testing.T) {
 func TestRunnerFullEarlierSources(t *testing.T) {
 	answer := "Same runbook, step 3.\n\n```json\n" + `{"sources":[{"kind":"Runbook","ref":"rb-restart"},{"kind":"Runbook","ref":"rb-unread"}]}` + "\n```"
 	c := personTurn("guide-platform-0000000e", 2)
-	c.Status.Turns[0].Sources = []v1alpha1.ConversationSource{{Kind: "Runbook", Ref: "rb-restart"}}
+	c.Status.Turns[0].Sources = []v1alpha1.ConversationSource{{Kind: kindRunbook, Ref: rbRestart}}
 	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: answer}, readyGuide(), c)
 	got := f.run(t, c.Name)
 	turn := got.Status.Turns[1]
 	if got.Status.Phase != v1alpha1.RunCompleted || turn.Outcome != v1alpha1.TurnAnswered {
 		t.Fatalf("status = %+v", got.Status)
 	}
-	if want := []v1alpha1.ConversationSource{{Kind: "Runbook", Ref: "rb-restart"}}; !slices.Equal(turn.Sources, want) {
+	if want := []v1alpha1.ConversationSource{{Kind: kindRunbook, Ref: rbRestart}}; !slices.Equal(turn.Sources, want) {
 		t.Errorf("turn 2's sources = %+v, want %+v: the earlier turn's kept, the unread one dropped", turn.Sources, want)
 	}
 	if len(f.engine.asked) != 1 || len(got.Status.Turns[0].Sources) != 1 {
