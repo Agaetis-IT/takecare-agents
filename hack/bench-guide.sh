@@ -13,6 +13,10 @@
 # For the run only, nothing of it kept in the repository:
 #   - a private CA, made here, signs two certificates: the Rope Gateway's,
 #     for its host, and the test issuer's JWKS host's;
+#     their keys are P-256 written on the named curve (`genpkey -pkeyopt
+#     ec_param_enc:named_curve`) and signed with SHA-256: macOS's LibreSSL
+#     otherwise writes explicit curve parameters and signs with SHA-1, which
+#     Go and kubectl refuse, as hack/demo-forge.sh explains;
 #   - the test issuer: an RSA key made here, its JWKS served over https in
 #     the demo cluster by the fake Slack image in its Rope mode, built from
 #     this tree and imported; the approved list names its CA with
@@ -145,11 +149,13 @@ log "the test issuer and the private CA (${WORK}, removed on exit)"
 "$WORK/guide" issuer -dir "$WORK"
 (
   cd "$WORK"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=bench-guide-ca -keyout ca.key -out ca.crt
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out ca.key
+  openssl req -x509 -new -key ca.key -sha256 -days 1 -subj /CN=bench-guide-ca -out ca.crt
   for host in "$ROPE_HOST" "$ISSUER_HOST"; do
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${host}" -keyout "${host}.key" -out "${host}.csr"
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out "${host}.key"
+    openssl req -new -key "${host}.key" -sha256 -subj "/CN=${host}" -out "${host}.csr"
     printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$host" >"${host}.ext"
-    openssl x509 -req -in "${host}.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile "${host}.ext" -out "${host}.crt"
+    openssl x509 -req -in "${host}.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -sha256 -extfile "${host}.ext" -out "${host}.crt"
   done
 ) >/dev/null 2>&1 || die "openssl could not make the bench's CA and certificates"
 
