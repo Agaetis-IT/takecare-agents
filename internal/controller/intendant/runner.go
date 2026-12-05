@@ -396,12 +396,14 @@ func (w *Runner) Start(ctx context.Context) error {
 			return nil //nolint:nilerr // ctx ended: the manager stops
 		}
 		if ok {
-			if owner, busy := w.admit(ctx, key); busy {
+			if owner, created, busy := w.admit(ctx, key); busy {
 				ownerOf[key], blocked[owner] = owner, true
 				// It was just taken out, so it fits back; if the queuer
 				// filled the place meanwhile, the survey stays Queued and
-				// the queuer's resync puts it back within a minute.
-				w.Queue.Add(key, time.Time{})
+				// the queuer's resync puts it back within a minute. Its
+				// place kept, oldest first, and quietly: Added would wake
+				// this loop at once to admit it again, without end.
+				w.Queue.PutBack(key, created)
 				continue
 			}
 			delete(ownerOf, key)
@@ -445,26 +447,28 @@ func (w *Runner) resume(ctx context.Context) error {
 }
 
 // admit starts a queued survey unless its Intendant already runs one; it
-// returns that Intendant and true when the survey must wait.
-func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.NamespacedName, bool) {
+// returns that Intendant, the survey's creation and true when the survey
+// must wait.
+func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.NamespacedName, time.Time, bool) {
 	var s v1alpha1.TakeCareSurvey
 	switch err := w.Reader.Get(ctx, key, &s); {
 	case apierrors.IsNotFound(err):
-		return types.NamespacedName{}, false
+		return types.NamespacedName{}, time.Time{}, false
 	case err != nil:
 		// Put back, the runner waits: a failed read must not lose it.
 		log.FromContext(ctx).Error(err, "read a queued survey", "survey", key.Name)
-		return types.NamespacedName{}, true
+		return types.NamespacedName{}, time.Time{}, true
 	case s.Status.Phase != v1alpha1.RunQueued:
-		return types.NamespacedName{}, false
+		return types.NamespacedName{}, time.Time{}, false
 	}
+	created := s.CreationTimestamp.Time
 	owner := types.NamespacedName{Namespace: s.Namespace, Name: s.Spec.IntendantRef.Name}
 	switch w.adopt(ctx, &s, owner) {
 	case adoptRetry:
 		// Put back: an error reading or patching must not lose the survey.
-		return owner, true
+		return owner, created, true
 	case adoptFailed:
-		return types.NamespacedName{}, false
+		return types.NamespacedName{}, created, false
 	}
 	w.mu.Lock()
 	busy, held := w.running[owner]
@@ -485,7 +489,7 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 			log.FromContext(ctx).Error(err, "say why the survey waits", "survey", key.Name)
 		}
 	}
-	return owner, held
+	return owner, created, held
 }
 
 // adopt checks a queued survey's Intendant before the survey starts: a

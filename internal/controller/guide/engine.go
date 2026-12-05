@@ -10,21 +10,29 @@ import (
 	"strings"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	guideagent "github.com/agaetis-it/takecare-agents/internal/guide"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
+	"github.com/agaetis-it/takecare-agents/internal/rope"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
-// ReasonAgentNoTool (EngineReady): no connector gives the agent a tool.
-const ReasonAgentNoTool = "NoTool"
+// EngineReady reasons.
+const (
+	// ReasonAgentNoTool: no connector gives the agent a tool.
+	ReasonAgentNoTool = "NoTool"
+	// ReasonRenderPending: a new rendering of the agent waits for the
+	// Guide's turns in flight to end.
+	ReasonRenderPending = "RenderPending"
+)
 
 // renderAgent writes the Guide's model configuration and its agent in the
 // engine, its routes being rendered (spec 16 §10). The agent is rendered
-// at the level the Guide works at, for the modes its Rope serves. A
-// rendering deferred while a run goes on comes with the runs (G3b): until
-// then no run of a Guide exists.
+// at the level the Guide works at, for the modes its Rope serves. A new
+// rendering waits while a turn of the Guide is in flight (hold).
 func (r *Reconciler) renderAgent(ctx context.Context, g *v1alpha1.TakeCareGuide, p *v1alpha1.TakeCarePlatform, role routes.Role, b binding, model string, st *status) (time.Duration, error) {
 	switch {
 	case model == "":
@@ -57,6 +65,9 @@ func (r *Reconciler) renderAgent(ctx context.Context, g *v1alpha1.TakeCareGuide,
 	if err != nil {
 		return 0, err
 	}
+	if wait, err := r.hold(ctx, g, desired, st); err != nil || wait > 0 {
+		return wait, err
+	}
 	if err := r.Engine.EnsureAgent(ctx, desired); err != nil {
 		return 0, err
 	}
@@ -70,6 +81,64 @@ func (r *Reconciler) renderAgent(ctx context.Context, g *v1alpha1.TakeCareGuide,
 	}
 	st.set(v1alpha1.ConditionEngineReady, true, ReasonReady, "the agent "+name+" is ready in the engine")
 	return 0, nil
+}
+
+// hold says how long a new rendering of the agent must wait: the engine
+// holds another rendering and a turn of the Guide is Queued or Running
+// before its deadline. kagent 0.10.6 rolls the agent's Deployment on any
+// change of its rendering, and the old pod takes the turn's task with it
+// (spec 11 §9, spec 16 §10). EngineReady stays True with RenderPending
+// naming the turn and the deadline; the reconcile looks again at the
+// deadline, and the turn's end wakes it sooner. Zero means apply now.
+func (r *Reconciler) hold(ctx context.Context, g *v1alpha1.TakeCareGuide, desired engine.Agent, st *status) (time.Duration, error) {
+	current, err := r.Engine.RenderedHash(ctx, desired.Namespace, desired.Name)
+	if err != nil {
+		return 0, err
+	}
+	if current == "" || current == r.Engine.Hash(desired) {
+		return 0, nil
+	}
+	turn, until, err := r.inFlightUntil(ctx, g)
+	if err != nil {
+		return 0, err
+	}
+	if turn == "" || !st.now.Before(until) {
+		return 0, nil
+	}
+	st.set(v1alpha1.ConditionEngineReady, true, ReasonRenderPending, fmt.Sprintf(
+		"a new rendering of the agent waits for turn %s to end, at most until %s (its timeout); the gateway's policies already apply it",
+		turn, until.UTC().Format(time.RFC3339)))
+	return until.Sub(st.now) + time.Second, nil
+}
+
+// inFlightUntil returns the Guide's turn in flight, Queued or Running,
+// that ends last and its deadline: its start, or its creation while it
+// waits, plus the Guide's timeout. None when no turn is in flight.
+func (r *Reconciler) inFlightUntil(ctx context.Context, g *v1alpha1.TakeCareGuide) (string, time.Time, error) {
+	var list v1alpha1.TakeCareConversationList
+	if err := r.List(ctx, &list, client.InNamespace(g.Namespace), client.MatchingLabels{rope.GuideLabel: g.Name}); err != nil {
+		return "", time.Time{}, fmt.Errorf("list the conversations of %s: %w", g.Name, err)
+	}
+	timeout := time.Duration(g.Spec.Rope.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	var name string
+	var until time.Time
+	for i := range list.Items {
+		c := &list.Items[i]
+		if c.Spec.Guide != g.Name || (c.Status.Phase != v1alpha1.RunQueued && c.Status.Phase != v1alpha1.RunRunning) {
+			continue
+		}
+		start := c.CreationTimestamp.Time
+		if c.Status.StartedAt != nil {
+			start = c.Status.StartedAt.Time
+		}
+		if end := start.Add(timeout); end.After(until) {
+			name, until = c.Name, end
+		}
+	}
+	return name, until, nil
 }
 
 // removeEngine deletes the Guide's agent and model configuration.

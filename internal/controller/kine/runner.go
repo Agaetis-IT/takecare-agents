@@ -149,9 +149,11 @@ func (w *Runner) Start(ctx context.Context) error {
 			return nil //nolint:nilerr // ctx ended: the manager stops
 		}
 		if ok {
-			if owner, busy := w.admit(ctx, key); busy {
+			if owner, created, busy := w.admit(ctx, key); busy {
 				ownerOf[key], blocked[owner] = owner, true
-				w.Queue.Add(key, time.Time{})
+				// Its place kept, oldest first, and quietly: Added would
+				// wake this loop at once to admit it again, without end.
+				w.Queue.PutBack(key, created)
 			} else {
 				delete(ownerOf, key)
 			}
@@ -192,32 +194,34 @@ func (w *Runner) resume(ctx context.Context) ([]v1alpha1.TakeCareReview, error) 
 }
 
 // admit starts a queued review unless its Kiné already runs one; it
-// returns that Kiné and true when the review must wait.
-func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.NamespacedName, bool) {
+// returns that Kiné, the review's creation and true when the review must
+// wait.
+func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.NamespacedName, time.Time, bool) {
 	var rv v1alpha1.TakeCareReview
 	switch err := w.Reader.Get(ctx, key, &rv); {
 	case apierrors.IsNotFound(err):
-		return types.NamespacedName{}, false
+		return types.NamespacedName{}, time.Time{}, false
 	case err != nil:
 		log.FromContext(ctx).Error(err, "read a queued review", "review", key.Name)
-		return types.NamespacedName{}, true
+		return types.NamespacedName{}, time.Time{}, true
 	case rv.Status.Phase != v1alpha1.RunQueued:
-		return types.NamespacedName{}, false
+		return types.NamespacedName{}, time.Time{}, false
 	}
+	created := rv.CreationTimestamp.Time
 	owner := types.NamespacedName{Namespace: rv.Namespace, Name: rv.Spec.KineRef.Name}
 	k, ok, retry := w.adopt(ctx, &rv, owner)
 	if retry {
-		return owner, true
+		return owner, created, true
 	}
 	if !ok {
-		return types.NamespacedName{}, false
+		return types.NamespacedName{}, created, false
 	}
 	if ps := pause.Read(k.Annotations, k.Status.Pause, w.now()); ps.Honored() {
 		// It waits Queued for the pause's end (ADR 0023).
 		if _, err := w.patch(ctx, &rv, waitingFor(ps.Waiting("Kiné", owner.Name))); err != nil {
 			log.FromContext(ctx).Error(err, "say why the review waits", "review", key.Name)
 		}
-		return owner, true
+		return owner, created, true
 	}
 	w.mu.Lock()
 	busy, held := w.running[owner]
@@ -238,7 +242,7 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 			log.FromContext(ctx).Error(err, "say why the review waits", "review", key.Name)
 		}
 	}
-	return owner, held
+	return owner, created, held
 }
 
 // adopt checks a queued review's Kiné: a review whose Kiné does not exist

@@ -36,9 +36,11 @@ spec:
     {{- end }}
 ---
 # Where the Rope Gateway's proxy may go: DNS, agentgateway's control plane
-# (xDS), the operator's Rope port, its only backend (spec 16 §5.1), and the
-# issuers' JWKS URLs. Never the internal Gateway, kagent or the MCP
-# servers: a request through the Rope reaches the operator only.
+# (xDS) and the operator's Rope port, its only backend (spec 16 §5.1).
+# Nothing outside the cluster: agentgateway's controller fetches the
+# issuers' keys and hands them to the proxy (v1.7.0,
+# controller/pkg/agentgateway/jwks). Never the internal Gateway, kagent or
+# the MCP servers: a request through the Rope reaches the operator only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -66,7 +68,8 @@ spec:
         - protocol: TCP
           port: 53
     # agentgateway's controller, by the subchart's selector labels
-    # (agentgateway.selectorLabels): no other pod of the namespace.
+    # (agentgateway.selectorLabels) and on the subchart's own port: no
+    # other pod of the namespace.
     - to:
         - podSelector:
             matchLabels:
@@ -74,7 +77,7 @@ spec:
               app.kubernetes.io/instance: {{ .Release.Name }}
       ports:
         - protocol: TCP
-          port: {{ .Values.rope.controlPlanePort }}
+          port: {{ required "rope.enabled needs the bundled agentgateway (agentgateway.enabled): the Rope proxy's egress names its controller by the subchart's labels and port" (dig "controller" "service" "ports" "agwGrpc" nil .Values.agentgateway) }}
     - to:
         - podSelector:
             matchLabels:
@@ -82,21 +85,4 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.rope.backendPort }}
-    - to:
-        {{- with .Values.rope.jwksEgress.cidrs }}
-        {{- range . }}
-        - ipBlock:
-            cidr: {{ . }}
-        {{- end }}
-        {{- else }}
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              {{- toYaml .Values.rope.jwksEgress.excludedCIDRs | nindent 14 }}
-        {{- end }}
-      ports:
-        {{- range .Values.rope.jwksEgress.ports }}
-        - protocol: TCP
-          port: {{ . }}
-        {{- end }}
 {{- end }}

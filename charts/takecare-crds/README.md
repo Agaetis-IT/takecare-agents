@@ -1,6 +1,6 @@
 # takecare-crds
 
-Chart version 0.6.2, application version 0.6.2.
+Chart version 0.7.0, application version 0.7.0.
 
 The CRDs of TakeCare Agents and of the third-party building blocks it configures. Install and upgrade it **before** the [`takecare`](../takecare/README.md) chart.
 
@@ -14,7 +14,7 @@ The CRDs of TakeCare Agents and of the third-party building blocks it configures
 
 | CRDs | Source | Condition |
 |---|---|---|
-| `takecare.agaetis.fr`: `TakeCarePlatform`, `TakeCareConnector`, `TakeCareDoc`, `TakeCareInvestigation`, `TakeCareDemo` | this repository | always |
+| `takecare.agaetis.fr`: every TakeCare kind, roles, records and settings (`kubectl get crd \| grep takecare.agaetis.fr` lists them) | this repository | always |
 | `agentgateway.dev` | the `agentgateway-crds` chart | `agentgateway.enabled` |
 | `kagent.dev` | the `kagent-crds` chart | `kagent.enabled` |
 | Gateway API, standard channel | the hook job, from the copy embedded in the operator image | `gatewayAPI.install` is not `never` |

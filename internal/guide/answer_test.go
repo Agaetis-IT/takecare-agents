@@ -4,6 +4,7 @@
 package guide
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -87,6 +88,24 @@ func TestCheckKeepsOnlyWhatACallRead(t *testing.T) {
 	}
 	if kept, dropped := Check(many, manyCalls, ""); len(kept) != v1alpha1.MaxSources || dropped != 8 {
 		t.Errorf("40 read sources: kept %d, dropped %d", len(kept), dropped)
+	}
+}
+
+// MaskCited drops what the masking changes, keeps the rest as written,
+// and keeps nothing when the masking fails.
+func TestMaskCited(t *testing.T) {
+	mask := func(s string) (string, error) { return strings.ReplaceAll(s, "secret", "<masked>"), nil }
+	sources := []v1alpha1.ConversationSource{{Kind: kindRunbook, Ref: runbookRestart}, {Kind: "MapEntity", Ref: "secret owner"}}
+	kept, rb, dropped, err := MaskCited(sources, &v1alpha1.RunbookStep{Name: runbookRestart, Step: 1, Of: 1}, mask)
+	if err != nil || dropped != 1 || len(kept) != 1 || kept[0].Ref != runbookRestart || rb == nil {
+		t.Errorf("kept %v, runbook %v, dropped %d, err %v", kept, rb, dropped, err)
+	}
+	if _, rb, _, _ := MaskCited(nil, &v1alpha1.RunbookStep{Name: "secret runbook", Step: 1, Of: 1}, mask); rb != nil {
+		t.Errorf("runbook %v, want dropped", rb)
+	}
+	broken := func(string) (string, error) { return "", errors.New("unmaskable") }
+	if kept, rb, _, err := MaskCited(sources, &v1alpha1.RunbookStep{Name: runbookRestart, Step: 1, Of: 1}, broken); err == nil || kept != nil || rb != nil {
+		t.Errorf("a failed masking kept %v, %v", kept, rb)
 	}
 }
 

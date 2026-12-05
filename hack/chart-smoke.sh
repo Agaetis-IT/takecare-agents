@@ -10,7 +10,8 @@
 # is reachable through the gateway only. Never touches the user's kube
 # context: the cluster's kubeconfig is written under ./bin.
 # Then installs the workload-cluster chart (ADR 0016) and reads its front.
-# Then turns the Rope on (spec 16 §14) and checks the Bib on its Gateway.
+# Then turns the Rope on (spec 16 §14) and checks the Bib on its Gateway,
+# then a Guide's real route with an https issuer behind a private CA.
 # Usage: hack/chart-smoke.sh [up|install|fixtures|upgrade|url|cluster|rope|job-a|job-b|status|mask-test|down|all]
 # job-a and job-b are the two halves of all, one per CI job (see the end).
 set -euo pipefail
@@ -1835,21 +1836,39 @@ cluster_chart() {
 }
 
 # The Rope (spec 16 §14, ADR 0026, ADR 0027): the chart's Rope Gateway
-# turned on, behind it a stub where the operator's Rope endpoint goes (the
-# fake Slack image in its Rope mode, also serving the test issuer's JWKS),
-# and the Bib rendered with the operator's own builder for a test issuer
-# whose key is made here at each run (test/ropeissuer): nothing of it is in
-# the repository. Each call runs from a pod, through the Rope Gateway's
+# turned on, in two parts.
+#   - The gateway's own checks: behind it a stub (the fake Slack image in
+#     its Rope mode, also serving the test issuer's JWKS over http) that
+#     echoes what reaches it, and the Bib rendered with the operator's own
+#     builder for a test issuer (test/ropeissuer). The chart lets the
+#     Rope's proxy reach the operator only, so a smoke-only NetworkPolicy
+#     adds the stub on 8080 as a backend.
+#   - A Guide's real route (rope_guide): a TakeCareGuide and the approved
+#     list main, rendered by the operator, its route to the operator's Rope
+#     endpoint; its issuer serves its JWKS over https with a certificate of
+#     a private CA, named by the list's caConfigMap (spec 16 §8), the same
+#     kind of issuer as the Guide bench's (test/bench/guide).
+# Every key, CA and token is made here at each run: nothing of it is in the
+# repository. Each call runs from a pod, through the Rope Gateway's
 # Service, over TLS with a certificate of the smoke's CA.
 ROPE_HOST=rope.smoke.test
 ROPE_DIR="${PWD}/bin/${CLUSTER}-rope"
 ROPE_STUB=smoke-rope-stub
 ROPE_IP=""
+ROPE_GUIDE=smoke-guide
+ROPE_GUIDE_ISSUER=smoke-rope-issuer
+ROPE_GUIDE_ISSUER_HOST="${ROPE_GUIDE_ISSUER}.${NS}.svc.cluster.local"
+ROPE_GUIDE_ISSUER_URL="https://${ROPE_GUIDE_ISSUER_HOST}:8443"
+# An address outside the cluster that serves TCP 443 (Cloudflare's
+# resolver): the Rope's proxy must not reach it, while another pod does.
+ROPE_OUTSIDE=1.1.1.1
 
 rope_cleanup() {
-  kubectl -n "$NS" delete pod/smoke-rope-curl deploy/"$ROPE_STUB" service/"$ROPE_STUB" httproute/smoke-rope agentgatewaypolicy/smoke-rope-bib \
-    httproute/smoke-rope-operator agentgatewaypolicy/smoke-rope-operator-bib \
-    configmap/smoke-rope-jwks --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
+  kubectl -n "$NS" delete takecareguide "$ROPE_GUIDE" --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
+  kubectl delete takecareapprovedlist main --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
+  kubectl -n "$NS" delete pod/smoke-rope-curl pod/smoke-rope-egress-probe deploy/"$ROPE_STUB" service/"$ROPE_STUB" httproute/smoke-rope \
+    agentgatewaypolicy/smoke-rope-bib networkpolicy/smoke-rope-stub configmap/smoke-rope-jwks deploy/"$ROPE_GUIDE_ISSUER" service/"$ROPE_GUIDE_ISSUER" secret/"$ROPE_GUIDE_ISSUER"-tls \
+    configmap/"$ROPE_GUIDE_ISSUER"-jwks configmap/"$ROPE_GUIDE_ISSUER"-ca --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
   rm -rf "$ROPE_DIR"
 }
 
@@ -1866,12 +1885,12 @@ rope_call() {
 # rope_is CODE TOKEN [PATH]: one call answers CODE.
 rope_is() { [[ "$(rope_call "$2" "${3:-/rope/smoke/}")" == "$1" ]]; }
 
-# rope_becomes CODE TOKEN: within 90 s a call answers CODE (the gateway
-# follows a changed policy, and fetches the keys, asynchronously).
+# rope_becomes CODE TOKEN [PATH]: within 90 s a call answers CODE (the
+# gateway follows a changed policy, and fetches the keys, asynchronously).
 rope_becomes() {
   local _ got=""
   for _ in $(seq 45); do
-    got="$(rope_call "$2" /rope/smoke/ 2>/dev/null || true)"
+    got="$(rope_call "$2" "${3:-/rope/smoke/}" 2>/dev/null || true)"
     [[ "$got" == "$1" ]] && return 0
     sleep 2
   done
@@ -1960,15 +1979,47 @@ rope_upgrade() {
   return 1
 }
 
-# rope_operator: a listed caller's call through the Rope Gateway reaches
-# the operator's Rope endpoint, on the route the smoke points at it (no
-# TakeCareGuide here: the e2e runs a Guide's call): the operator answers
-# its own 403 for a Guide it does not know, where a blocked port would be
-# the gateway's 503.
-rope_operator() {
-  local got
-  got="$(rope_call pay /rope/smoke-op/ -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{}}')" || return 1
-  [[ "$got" == 403 ]] || { echo "  the operator's Rope endpoint through the Rope Gateway answered ${got}, want its 403" >>"$DIAG"; return 1; }
+# guide_token NAME SUBJECT [-expired]: a token of the Guide's issuer for
+# SUBJECT, into ROPE_DIR/NAME.jwt, valid five minutes (guide token):
+# made just before the calls that send it.
+guide_token() {
+  local name="$1" sub="$2"
+  shift 2
+  "${ROPE_DIR}/guide" token -key "${ROPE_DIR}/issuer/issuer.key" -issuer "$ROPE_GUIDE_ISSUER_URL" -subject "$sub" "$@" >"${ROPE_DIR}/${name}.jwt"
+}
+
+# rope_guide_rope STATUS [REASON]: within 180 s the Guide's RopeReady has
+# STATUS, and REASON when given, at the Guide's generation.
+rope_guide_rope() {
+  local _ got="" want="$1 ${2:-}" gen observed st reason
+  for _ in $(seq 90); do
+    got="$(kubectl -n "$NS" get takecareguide "$ROPE_GUIDE" -o jsonpath='{.metadata.generation} {.status.observedGeneration} {.status.conditions[?(@.type=="RopeReady")].status} {.status.conditions[?(@.type=="RopeReady")].reason}' 2>/dev/null || true)"
+    read -r gen observed st reason <<<"$got"
+    [[ -n "$gen" && "$gen" == "$observed" && "$st ${2:+$reason}" == "$want" ]] && return 0
+    sleep 2
+  done
+  echo "  the Guide's RopeReady: ${got:-none}, want ${want}; $(kubectl -n "$NS" get takecareguide "$ROPE_GUIDE" -o jsonpath='{.status.conditions[?(@.type=="RopeReady")].message}' 2>/dev/null | cut -c1-400)" >>"$DIAG"
+  return 1
+}
+
+# rope_guide_card: within 90 s a listed caller's valid token reaches the
+# operator's Rope endpoint through the Guide's route: the operator's own
+# agent card of the Guide (200), which names its issuer's discovery URL,
+# served only after the operator's caller check (spec 16 §5.3). A stub,
+# the gateway's 503 or a 401 is not it.
+rope_guide_card() {
+  local _ out="" http=""
+  for _ in $(seq 45); do
+    out="$(kubectl -n "$NS" exec smoke-rope-curl -- curl -sS -w '\n%{http_code}' --max-time 10 --resolve "${ROPE_HOST}:443:${ROPE_IP}" --cacert /ca/ca.crt \
+      -H "Authorization: Bearer $(cat "${ROPE_DIR}/g-shop.jwt")" "https://${ROPE_HOST}/rope/${ROPE_GUIDE}/.well-known/agent-card.json" 2>/dev/null || true)"
+    http="$(tail -1 <<<"$out")"
+    [[ "$http" == 200 ]] && break
+    sleep 2
+  done
+  sed '$d' <<<"$out" | jq -e --arg n "Guide ${ROPE_GUIDE}" --arg u "${ROPE_GUIDE_ISSUER_URL}/.well-known/openid-configuration" \
+    '.name == $n and (tostring | contains($u))' >/dev/null 2>&1 && [[ "$http" == 200 ]] && return 0
+  echo "  the Guide's card through the Rope Gateway: ${http:-no answer}, $(sed '$d' <<<"$out" | head -c 300)" >>"$DIAG"
+  return 1
 }
 
 # rope_port_closed: a pod that is not the Rope's proxy cannot reach the
@@ -1980,7 +2031,7 @@ rope_operator() {
 rope_port_closed() {
   local rc=0
   kubectl -n "$NS" exec smoke-rope-curl -- curl -sS -o /dev/null --connect-timeout 5 --max-time 8 -X POST \
-    "http://takecare-operator-rope.${NS}.svc.cluster.local:8444/rope/smoke-op/" >/dev/null 2>&1 || rc=$?
+    "http://takecare-operator-rope.${NS}.svc.cluster.local:8444/rope/${ROPE_GUIDE}/" >/dev/null 2>&1 || rc=$?
   [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the operator's Rope port from another pod: curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
 }
 
@@ -1994,6 +2045,28 @@ rope_alerts_open() {
   [[ "$got" == 401 ]] || { echo "  the alert webhook from another pod answered ${got}, want 401" >>"$DIAG"; return 1; }
 }
 
+# rope_no_outside: the Rope's proxy opens no connection outside the
+# cluster (its NetworkPolicy has no rule for it: agentgateway's controller
+# fetches the issuers' keys). The probe is a pod with the proxy's label
+# only, so the Rope's policies (and the smoke's) select it while the
+# Gateway's Service, which also selects on its name and instance, does
+# not. It must time out (curl exit 28: the policy drops the packet) or be
+# refused (7); any answer fails. The control, smoke-rope-curl, has no
+# policy and must connect: without it a cluster with no way out would
+# pass.
+rope_no_outside() {
+  local rc=0
+  kubectl -n "$NS" exec smoke-rope-curl -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${ROPE_OUTSIDE}/" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == 0 ]] || { echo "  the control pod could not reach ${ROPE_OUTSIDE}:443 (curl exit ${rc}): the check cannot tell" >>"$DIAG"; return 1; }
+  kubectl -n "$NS" run smoke-rope-egress-probe --image="$SMOKE_CURL_IMAGE" --restart=Never \
+    --labels=gateway.networking.k8s.io/gateway-name=takecare-rope --command -- sleep 300 >/dev/null || return 1
+  kubectl -n "$NS" wait pod/smoke-rope-egress-probe --for=condition=Ready --timeout=120s >/dev/null || return 1
+  rc=0
+  kubectl -n "$NS" exec smoke-rope-egress-probe -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${ROPE_OUTSIDE}/" >/dev/null 2>&1 || rc=$?
+  kubectl -n "$NS" delete pod/smoke-rope-egress-probe --wait=false >/dev/null 2>&1 || true
+  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the Rope's proxy to ${ROPE_OUTSIDE}:443: curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
+}
+
 # rope_gone: with the Rope off, its Gateway and the Ranger's policies on it
 # are gone.
 rope_gone() {
@@ -2003,6 +2076,103 @@ rope_gone() {
     sleep 2
   done
   return 1
+}
+
+# rope_guide replaces the stub and its route with a Guide's real route
+# (spec 16 §11): the approved list main names an https issuer behind a
+# private CA, made here, with caConfigMap; the Guide serves one of its two
+# callers. Its RopeReady is first False for the CA's missing ConfigMap,
+# while the gateway refuses the issuer's tokens, then True once the
+# ConfigMap is there, and a valid token reaches the operator.
+rope_guide() {
+  log "the Rope: a Guide's real route, its issuer behind a private CA (caConfigMap)"
+  kubectl -n "$NS" delete httproute/smoke-rope agentgatewaypolicy/smoke-rope-bib deploy/"$ROPE_STUB" service/"$ROPE_STUB" configmap/smoke-rope-jwks \
+    --ignore-not-found --request-timeout=30s >/dev/null
+  mkdir -p "${ROPE_DIR}/issuer"
+  go build -o "${ROPE_DIR}/guide" ./test/bench/guide
+  "${ROPE_DIR}/guide" issuer -dir "${ROPE_DIR}/issuer"
+  (
+    cd "${ROPE_DIR}/issuer"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=smoke-rope-issuer-ca -keyout ca.key -out ca.crt
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${ROPE_GUIDE_ISSUER_HOST}" -keyout tls.key -out tls.csr
+    printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$ROPE_GUIDE_ISSUER_HOST" >tls.ext
+    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt
+  ) >/dev/null 2>&1
+  kubectl -n "$NS" create secret tls "${ROPE_GUIDE_ISSUER}-tls" --cert="${ROPE_DIR}/issuer/tls.crt" --key="${ROPE_DIR}/issuer/tls.key" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$NS" create configmap "${ROPE_GUIDE_ISSUER}-jwks" --from-file=jwks.json="${ROPE_DIR}/issuer/jwks.json" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ${ROPE_GUIDE_ISSUER}, namespace: ${NS} }
+spec:
+  selector: { matchLabels: { app: ${ROPE_GUIDE_ISSUER} } }
+  template:
+    metadata: { labels: { app: ${ROPE_GUIDE_ISSUER} } }
+    spec:
+      containers:
+        - name: issuer
+          image: ${FAKE_SLACK_IMAGE}
+          args: [--rope-jwks-file=/jwks/jwks.json, --listen=:8443, --rope-tls-cert=/tls/tls.crt, --rope-tls-key=/tls/tls.key]
+          volumeMounts: [{ name: jwks, mountPath: /jwks }, { name: tls, mountPath: /tls }]
+      volumes:
+        - { name: jwks, configMap: { name: ${ROPE_GUIDE_ISSUER}-jwks } }
+        - { name: tls, secret: { secretName: ${ROPE_GUIDE_ISSUER}-tls } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ${ROPE_GUIDE_ISSUER}, namespace: ${NS} }
+spec:
+  selector: { app: ${ROPE_GUIDE_ISSUER} }
+  ports: [{ name: https, port: 8443, targetPort: 8443 }]
+---
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareApprovedList
+metadata: { name: main }
+spec:
+  issuers:
+    - name: smoke
+      issuer: ${ROPE_GUIDE_ISSUER_URL}
+      jwksURL: ${ROPE_GUIDE_ISSUER_URL}/jwks.json
+      discoveryURL: ${ROPE_GUIDE_ISSUER_URL}/.well-known/openid-configuration
+      audience: takecare-rope
+      caConfigMap: ${ROPE_GUIDE_ISSUER}-ca
+  callers:
+    - { name: smoke-shop, kind: Assistant, issuer: smoke, subject: ${ROPE_SHOP} }
+    - { name: smoke-pay, kind: Assistant, issuer: smoke, subject: ${ROPE_PAY} }
+---
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareGuide
+metadata: { name: ${ROPE_GUIDE}, namespace: ${NS} }
+spec:
+  scope: { namespaces: [demo-apps] }
+  connectors: [{ name: runbooks }]
+  rope:
+    callers: [smoke-shop]
+    callerLimit: { requestsPerMinute: 60, burst: 20 }
+YAML
+  kubectl -n "$NS" rollout status "deploy/${ROPE_GUIDE_ISSUER}" --timeout=120s >/dev/null
+  guide_token g-shop "$ROPE_SHOP"
+  check "without its issuer's CA ConfigMap, the Guide's RopeReady is False (IssuerCAMissing)" rope_guide_rope False IssuerCAMissing
+  check "meanwhile the gateway refuses a listed caller's valid token of that issuer (401)" rope_becomes 401 g-shop "/rope/${ROPE_GUIDE}/"
+  kubectl -n "$NS" create configmap "${ROPE_GUIDE_ISSUER}-ca" --from-file=ca.crt="${ROPE_DIR}/issuer/ca.crt" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  check "with the CA's ConfigMap, the Guide's RopeReady is True" rope_guide_rope True
+  guide_token g-shop "$ROPE_SHOP"
+  guide_token g-pay "$ROPE_PAY"
+  guide_token g-stranger smoke-stranger
+  guide_token g-expired "$ROPE_SHOP" -expired
+  check "a listed caller's valid token reaches the operator through the Guide's route (its card, 200)" rope_guide_card
+  check "a pod that is not the Rope's proxy cannot reach the operator's Rope port" rope_port_closed
+  check "while the operator's alert webhook still answers it (401 without its token)" rope_alerts_open
+  check "the Guide's route, no token: 401" rope_is 401 - "/rope/${ROPE_GUIDE}/"
+  check "the Guide's route, an expired token: 401" rope_is 401 g-expired "/rope/${ROPE_GUIDE}/"
+  check "the Guide's route, a valid token of a subject not in the approved list: 403" rope_is 403 g-stranger "/rope/${ROPE_GUIDE}/"
+  check "the Guide's route, a listed caller this Guide does not serve: 403" rope_is 403 g-pay "/rope/${ROPE_GUIDE}/"
+  # The Guide first, while the operator still knows the Rope: its
+  # finalizer removes its route, its policy and its issuer's backend.
+  kubectl -n "$NS" delete takecareguide "$ROPE_GUIDE" --ignore-not-found --timeout=120s >/dev/null || true
 }
 
 rope_gateway() {
@@ -2018,14 +2188,17 @@ rope_gateway() {
     openssl x509 -req -in rope.csr -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" -CAcreateserial -days 2 -extfile rope.ext -out rope.crt
   ) >/dev/null 2>&1
   kubectl -n "$NS" create secret tls smoke-rope-tls --cert="${ROPE_DIR}/rope.crt" --key="${ROPE_DIR}/rope.key" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  go run ./test/ropeissuer -out "$ROPE_DIR" -jwks-url "http://${ROPE_STUB}.${NS}.svc.cluster.local:8080/jwks.json" -namespace "$NS" -route smoke-rope -operator-route smoke-rope-operator
+  go run ./test/ropeissuer -out "$ROPE_DIR" -jwks-url "http://${ROPE_STUB}.${NS}.svc.cluster.local:8080/jwks.json" -namespace "$NS" -route smoke-rope
   # shellcheck disable=SC1091
   source "${ROPE_DIR}/subjects.env"
   kubectl -n "$NS" create configmap smoke-rope-jwks --from-file=jwks.json="${ROPE_DIR}/jwks.json" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  # The stub listens on 8080 in the pod network: the proxy's JWKS egress
-  # is opened to it, as a customer opens it to a private identity provider.
-  rope_upgrade --set rope.enabled=true --set rope.host="$ROPE_HOST" --set rope.tls.secretName=smoke-rope-tls --set rope.service.type=ClusterIP \
-    --set 'rope.jwksEgress.cidrs={10.42.0.0/16}' --set 'rope.jwksEgress.ports={8080}'
+  # agentgateway's controller fetches both issuers' keys, the stub's on
+  # 8080 and the Guide's issuer's on 8443, and hands them to the proxy
+  # (v1.7.0, controller/pkg/agentgateway/jwks): the chart puts no egress
+  # policy on the controller, and the proxy's has no rule for the keys.
+  # The smoke-only NetworkPolicy smoke-rope-stub below opens the proxy's
+  # egress to the stub, the smoke route's backend, and nothing else.
+  rope_upgrade --set rope.enabled=true --set rope.host="$ROPE_HOST" --set rope.tls.secretName=smoke-rope-tls --set rope.service.type=ClusterIP
   kubectl apply -f - >/dev/null <<YAML
 apiVersion: apps/v1
 kind: Deployment
@@ -2058,14 +2231,15 @@ spec:
     - matches: [{ path: { type: PathPrefix, value: /rope/smoke/ } }]
       backendRefs: [{ name: ${ROPE_STUB}, port: 8080 }]
 ---
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: { name: smoke-rope-operator, namespace: ${NS} }
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: smoke-rope-stub, namespace: ${NS} }
 spec:
-  parentRefs: [{ name: takecare-rope, sectionName: https }]
-  rules:
-    - matches: [{ path: { type: PathPrefix, value: /rope/smoke-op/ } }]
-      backendRefs: [{ name: takecare-operator-rope, port: 8444 }]
+  podSelector: { matchLabels: { gateway.networking.k8s.io/gateway-name: takecare-rope } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app: ${ROPE_STUB} } } }]
+      ports: [{ protocol: TCP, port: 8080 }]
 ---
 apiVersion: v1
 kind: Pod
@@ -2074,12 +2248,11 @@ spec:
   containers:
     - name: curl
       image: ${SMOKE_CURL_IMAGE}
-      command: [sleep, "900"]
+      command: [sleep, "1800"]
       volumeMounts: [{ name: ca, mountPath: /ca }]
   volumes: [{ name: ca, configMap: { name: smoke-ca } }]
 YAML
   kubectl apply -f "${ROPE_DIR}/bib.yaml" >/dev/null
-  kubectl apply -f "${ROPE_DIR}/bib-operator.yaml" >/dev/null
   kubectl -n "$NS" rollout status "deploy/${ROPE_STUB}" --timeout=120s >/dev/null
   kubectl -n "$NS" wait pod/smoke-rope-curl --for=condition=Ready --timeout=120s >/dev/null
   check "the Rope Gateway is Programmed, with its certificate" \
@@ -2089,9 +2262,6 @@ YAML
   ROPE_IP="$(kubectl -n "$NS" get service takecare-rope -o jsonpath='{.spec.clusterIP}')"
   check "a listed caller's valid token passes (200)" rope_becomes 200 shop
   check "a forged caller header is replaced by the token's, and the token never reaches the backend" rope_seen_forged
-  check "a listed caller reaches the operator's Rope endpoint through the Rope Gateway" rope_operator
-  check "a pod that is not the Rope's proxy cannot reach the operator's Rope port" rope_port_closed
-  check "while the operator's alert webhook still answers it (401 without its token)" rope_alerts_open
   check "no token: 401" rope_is 401 -
   check "a token for another audience: 401" rope_is 401 wrong-aud
   check "an expired token: 401" rope_is 401 expired
@@ -2106,8 +2276,10 @@ YAML
   check "the Ranger's journal is on the Rope Gateway" rope_marker journal
   check "the Ranger's request limit is on it too (Practitioner)" rope_marker request-limit
   check "the Rope Gateway's journal names the caller" rope_journal
+  check "the Rope's proxy cannot open TCP 443 outside the cluster, while another pod can" rope_no_outside
   kubectl apply -f "${ROPE_DIR}/bib-removed.yaml" >/dev/null
   check "a caller removed from the list is refused at its next call (403)" rope_becomes 403 pay
+  rope_guide
   rope_cleanup
   rope_upgrade --set rope.enabled=false
   kubectl -n "$NS" delete secret smoke-rope-tls --ignore-not-found >/dev/null
@@ -2218,7 +2390,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=260 CHECKS_UPGRADE=260 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=22
+CHECKS_INSTALL=260 CHECKS_UPGRADE=260 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=30
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

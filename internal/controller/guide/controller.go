@@ -5,8 +5,9 @@
 // conditions, its connectors and their coverage of its ground, its routes
 // on the internal Gateway and its agent in the engine, the Rope's route on
 // the Rope Gateway with the Bib's policy, and the retention of its
-// conversations (§9). The Rope's endpoint, which answers the calls, is the
-// operator's (lot G3b).
+// conversations (§9); and the lead-climber turns the Rope's endpoint
+// (internal/rope) records: the Queuer queues them, the Runner runs them
+// (§5.1, §10).
 package guide
 
 import (
@@ -56,7 +57,7 @@ const (
 const requeueNotReady = 30 * time.Second
 
 // Reconciler reconciles TakeCareGuides. It answers no call: the Rope's
-// endpoint does (G3b).
+// endpoint does, and the Runner runs the turns.
 type Reconciler struct {
 	client.Client
 	// Reader reads what the operator does not cache, the issuers' CA
@@ -281,6 +282,14 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.TakeCarePlatform{}, all, changed).
 		Watches(&v1alpha1.TakeCareApprovedList{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&v1alpha1.TakeCareRanger{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{}))
+	// A turn's end wakes its Guide: a rendering held back by it applies.
+	b = b.Watches(&v1alpha1.TakeCareConversation{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
+		c, ok := o.(*v1alpha1.TakeCareConversation)
+		if !ok || c.Spec.Guide == "" {
+			return nil
+		}
+		return []reconcile.Request{{Namespace: c.Namespace, Name: c.Spec.Guide}}
+	}), builder.WithPredicates(turnEnded{}))
 	for _, gvk := range routes.Kinds() {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(gvk)
@@ -327,6 +336,22 @@ func (statusChanged) Update(e event.UpdateEvent) bool {
 		return ok && fmt.Sprint(a.Status) != fmt.Sprint(b.Status)
 	}
 	return false
+}
+
+// turnEnded passes the updates that end a conversation's turn: Queued or
+// Running before, neither after. A record's creation or deletion wakes
+// nothing.
+type turnEnded struct{ predicate.Funcs }
+
+func (turnEnded) Create(event.CreateEvent) bool   { return false }
+func (turnEnded) Delete(event.DeleteEvent) bool   { return false }
+func (turnEnded) Generic(event.GenericEvent) bool { return false }
+
+func (turnEnded) Update(e event.UpdateEvent) bool {
+	a, ok := e.ObjectOld.(*v1alpha1.TakeCareConversation)
+	b, okNew := e.ObjectNew.(*v1alpha1.TakeCareConversation)
+	inFlight := func(p v1alpha1.RunPhase) bool { return p == v1alpha1.RunQueued || p == v1alpha1.RunRunning }
+	return ok && okNew && inFlight(a.Status.Phase) && !inFlight(b.Status.Phase)
 }
 
 // status collects one reconciliation's verdicts before they are written.

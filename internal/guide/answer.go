@@ -161,6 +161,37 @@ func holds(c engine.ToolCall, v string) bool {
 	return strings.Contains(c.Text, v)
 }
 
+// MaskCited passes what the answer cites through the Ranger's masking
+// before it is stored or sent (spec 16 §9): a source is cited only when
+// it holds no value the masking hides, so one the masking changes is
+// dropped and counted; so is a runbook step whose name it changes. A
+// masking error keeps nothing: the turn fails.
+func MaskCited(sources []v1alpha1.ConversationSource, runbook *v1alpha1.RunbookStep, mask func(string) (string, error)) ([]v1alpha1.ConversationSource, *v1alpha1.RunbookStep, int, error) {
+	var kept []v1alpha1.ConversationSource
+	dropped := 0
+	for _, s := range sources {
+		m, err := mask(s.Ref)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		if m != s.Ref {
+			dropped++
+			continue
+		}
+		kept = append(kept, s)
+	}
+	if runbook != nil {
+		m, err := mask(runbook.Name)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		if m != runbook.Name {
+			runbook = nil
+		}
+	}
+	return kept, runbook, dropped, nil
+}
+
 // Cut bounds an answer at the record's 16 KiB, on a character's boundary,
 // with CutNote when it cut.
 func Cut(text string) string {

@@ -36,7 +36,8 @@ var sources = map[v1alpha1.ConnectorType]string{
 }
 
 // Skill is the Guide's A2A skill on its engine agent (ADR 0009); the
-// Rope's card, with one skill per behavior, is the operator's (G3b).
+// Rope's card, with one skill per behavior, is the endpoint's
+// (internal/rope).
 var Skill = engine.Skill{
 	ID:          "answer",
 	Description: "Answer a team's question on its infrastructure from what the tools read, with the sources, or guide it through a runbook's steps; read-only, never acts.",

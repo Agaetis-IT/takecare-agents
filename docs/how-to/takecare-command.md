@@ -2,7 +2,7 @@
 
 `takecare` is the command-line tool for the people who set up and keep a TakeCare install ([spec 13](../specs/13-tui.md)). It reads the cluster and works on files in your Git working copy. **Into a cluster it writes only your own actions** ([ADR 0023](../adr/0023-human-actions.md), spec 13 §14): a verdict on a run, and a role's pause, with your own identity. It has no other create, update, patch or delete call, no watch, no exec and no port-forward, and it never changes your kubeconfig. The one exception is `takecare training`, which writes into the k3d cluster it creates itself, and nowhere else (spec 13 §13).
 
-This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training`, `config view`, `completion` and `version`.
+This page covers the commands shipped so far: `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training`, `config view`, `completion`, `guide` and `version`.
 
 ## Install
 
@@ -107,7 +107,8 @@ It reads with your own rights. The charts ship no role for it: give the people w
 | `review --maintenance` | `get` on `takecaremaintenances` and `takecaremecanos`; for a verdict, the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace |
 | `verdict` | the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace; `get` on the investigation, review or maintenance to show it when you give no value |
 | `pause`, `resume` | the chart's `takecare-pause` ClusterRole (or `takecare-actions`), bound in the operator's namespace |
-| `init`, `validate`, `version` | none |
+| `guide` | without `--url`: `get` on `takecareguides`, for the Guide's `status.rope.url` (spec 16 §6.1); `list` on `takecareplatforms` for the version skew warning only, which is skipped without it |
+| `init`, `validate`, `completion`, `version` | none |
 
 Kubernetes' built-in `view` ClusterRole does not cover the TakeCare kinds. For example:
 
@@ -124,7 +125,7 @@ rules:
 
 Bind it to a group with a `ClusterRoleBinding`. The platform and the Ranger are cluster-scoped, which is why the example is a ClusterRole.
 
-**Version skew.** A `takecare` works with a cluster whose TakeCare is at most one minor version older or newer than itself, in the same major version, as `kubectl` does with its API server: `takecare` 0.6 works with TakeCare 0.5, 0.6 and 0.7. The commands that reach a cluster (`status`, `discover`, `review`, `verdict`, `pause` and `resume`) read the version the chart wrote on the `TakeCarePlatform`, its `app.kubernetes.io/version` label. Beyond that skew, they print one warning line on stderr (with `--output json`, a `versionSkew` field in the JSON instead, and nothing on stderr) and go on: the warning never changes the exit code, and `verdict`, `pause` and `resume` check only once their action is done. Install the `takecare` of the cluster's version. A dev build checks nothing. Without the right to list `takecareplatforms`, which only `status` needs otherwise, the commands skip the check and say nothing. The check calls nothing outside the cluster, and `takecare` never updates itself.
+**Version skew.** A `takecare` works with a cluster whose TakeCare is at most one minor version older or newer than itself, in the same major version, as `kubectl` does with its API server: `takecare` 0.6 works with TakeCare 0.5, 0.6 and 0.7. The commands that reach a cluster (`status`, `discover`, `review`, `verdict`, `pause`, `resume`, and `guide` when it reads the Guide's address) read the version the chart wrote on the `TakeCarePlatform`, its `app.kubernetes.io/version` label. Beyond that skew, they print one warning line on stderr (with `--output json`, a `versionSkew` field in the JSON instead, and nothing on stderr) and go on: the warning never changes the exit code, and `verdict`, `pause` and `resume` check only once their action is done. Install the `takecare` of the cluster's version. A dev build checks nothing. Without the right to list `takecareplatforms`, which only `status` needs otherwise, the commands skip the check and say nothing. The check calls nothing outside the cluster, and `takecare` never updates itself.
 
 ## `takecare init`
 
@@ -313,6 +314,28 @@ takecare training down
 - **`Ctrl-C`** during `up` is forwarded to `helm`, which records its release as failed and ends (it is killed only after 30 seconds); the next `up` installs again. A release `helm` left pending (killed before it ended, or an `up` still running elsewhere) stops the next `up` before it installs: it names the command that clears it, `helm uninstall` for a release never installed, `helm rollback` otherwise, with the training cluster's own kubeconfig, and runs neither itself. During a wait (`up`, `incident`, `verdict`), it says it was interrupted.
 
 It writes only into the cluster it created, with that cluster's own kubeconfig: it never reads yours, never merges into it and never changes its current context, and it refuses `--kubeconfig` and `--context`. It keeps every file it writes in its state directory, `helm`'s and `cosign`'s caches included (`HELM_CACHE_HOME`, `HELM_CONFIG_HOME`, `HELM_DATA_HOME` and `TUF_ROOT` point under it for the binaries it runs, whatever yours say). It records the cluster it created in that directory (`$XDG_STATE_HOME/takecare/training/<name>/`, `~/.local/state/…` on Linux without it, `~/Library/Application Support/takecare/training/<name>/` on macOS, `%AppData%\takecare\training\<name>\` on Windows), with the cluster's kubeconfig (`kubeconfig`, which `takecare status --kubeconfig` reads), and marks the cluster's nodes with a label of its own: every `training` command but a first `up` refuses a cluster of that name that it did not create. In that cluster, `up` applies only the demo's namespace, its Secrets and ConfigMap and the demo's objects, `incident` writes only the demo's scenario and incident annotation, `follow` writes nothing, and `verdict` writes only your verdict. The model key goes from the environment or your settings file to the cluster's Secret in the request's body: never to another file, a log, a process argument or the screen. A dev build (no release version) has no signed images to install: `up` says so and stops; from a checkout, use `make demo-up`.
+
+## `takecare guide`
+
+Coming: a person cannot converse with a Guide yet; until the Rope's full mode the Rope answers a person with 403 and the command exits 2 ([the Guide](guide.md#talking-with-it-yourself-coming)). A team's assistant can already delegate a question to a Guide through its Rope.
+
+```bash
+takecare guide <guide> [--url U] [--ca-file F]                        # an interactive conversation
+takecare guide <guide> --ask "<question>" [--continue <conversation>]  # one question, for a script
+takecare guide <guide> --ask "<question>" --output json                # a stable shape, versioned by schemaVersion
+```
+
+It calls the Guide's Rope with your own token and reaches no other address ([spec 16](../specs/16-guide.md) §6). The address is `--url`, else the Guide's `status.rope.url`, read with your kubeconfig (`--namespace`, `takecare-system` by default; `--kubeconfig`, `--context`). TLS is verified against the system's roots plus `--ca-file`. It writes nothing to any cluster and no file, and every text the Guide returns goes through the printable filter.
+
+**The token.** `TAKECARE_GUIDE_TOKEN_COMMAND` names the command that prints your token on its standard output. It is read from the process environment only, never from a settings file (spec 13 §3.7). Its value is split on spaces into a program and its arguments, with no shell, quoting or expansion; the program is found on `PATH` when it has no `/`, and its standard error goes to your terminal. It runs again before a turn when the token expires within a minute. The token is held in memory only: never written, logged or printed. Unset or empty, the command stops with exit 2 naming the setting.
+
+In a conversation, a line is a question; `/exit`, the end of input or Ctrl-C between turns ends it; Ctrl-C during a turn stops waiting for it, and the turn ends on the server as it would without the command. `--output json` needs `--ask`.
+
+| Code | Meaning for `guide` |
+| ---- | ------------------- |
+| 0 | the turn was answered, or the Guide asked a question back; a conversation ended normally |
+| 1 | the turn was refused or failed, or the conversation had ended |
+| 2 | the command could not run: a usage error, the Guide's address it could not read, the token command failing, and the Rope's 401, 403 and 429 |
 
 ## `takecare config view`
 

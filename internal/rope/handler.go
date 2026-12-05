@@ -112,8 +112,14 @@ func (h *handler) screen(ctx context.Context, question string) (masked, reason, 
 	case rule != "":
 		return "", RefusedSecretShape, fmt.Sprintf(PhraseSecretShape, rule), nil
 	}
-	if masked, err = masking.Mask(question); err != nil {
+	switch masked, err = masking.Mask(question); {
+	case err != nil:
 		return "", RefusedUnmaskable, PhraseUnmaskable, nil
+	case len(masked) > v1alpha1.MaxQuestionBytes:
+		// The masks are longer than what they hide: a question under the
+		// bound as sent may pass it once masked, and the record could not
+		// hold it. No text is kept.
+		return "", RefusedTooLong, PhraseTooLong, nil
 	}
 	return masked, "", "", nil
 }
