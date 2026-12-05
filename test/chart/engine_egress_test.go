@@ -13,7 +13,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-const engineAgentsEgress = "takecare-engine-agents-egress"
+const (
+	engineAgentsEgress = "takecare-engine-agents-egress"
+	// agentLabel is the app label kagent 0.10.6 sets on every agent pod.
+	agentLabel  = "kagent"
+	profileDemo = "demo"
+)
 
 // egressPeer is one egress rule, flattened for comparison: the peer's
 // namespace (empty: the policy's own), its pod labels and its ports.
@@ -39,13 +44,13 @@ func engineEgressPeers(t *testing.T, objs []*unstructured.Unstructured) []egress
 	// kagent 0.10.6 labels every agent pod app=kagent and nothing else of
 	// its chart (translator/agent/manifest_builder.go): the controller
 	// and the database keep their own egress.
-	if diff := cmp.Diff(map[string]string{"app": "kagent"}, np.Spec.PodSelector.MatchLabels); diff != "" || len(np.Spec.PodSelector.MatchExpressions) != 0 {
+	if diff := cmp.Diff(map[string]string{"app": agentLabel}, np.Spec.PodSelector.MatchLabels); diff != "" || len(np.Spec.PodSelector.MatchExpressions) != 0 {
 		t.Errorf("%s selects (-want +got):\n%s", np.Name, diff)
 	}
 	if len(np.Spec.PolicyTypes) != 1 || np.Spec.PolicyTypes[0] != networkingv1.PolicyTypeEgress {
 		t.Errorf("%s policyTypes %v, want [Egress]", np.Name, np.Spec.PolicyTypes)
 	}
-	var peers []egressPeer
+	peers := make([]egressPeer, 0, len(np.Spec.Egress))
 	for i, r := range np.Spec.Egress {
 		if len(r.To) != 1 {
 			t.Fatalf("egress rule %d has %d peers, want 1: a rule with none admits every destination", i, len(r.To))
@@ -81,7 +86,7 @@ func engineEgressPeers(t *testing.T, objs []*unstructured.Unstructured) []egress
 var (
 	dnsPeer     = egressPeer{"kube-system", map[string]string{"k8s-app": "kube-dns"}, []string{"UDP/53", "TCP/53"}}
 	gatewayPeer = egressPeer{releaseNamespace, map[string]string{"gateway.networking.k8s.io/gateway-name": "agentgateway-proxy"}, []string{"TCP/80"}}
-	kagentPeer  = egressPeer{"", map[string]string{"app.kubernetes.io/name": "kagent", "app.kubernetes.io/component": "controller"}, []string{"TCP/8083"}}
+	kagentPeer  = egressPeer{"", map[string]string{"app.kubernetes.io/name": agentLabel, "app.kubernetes.io/component": "controller"}, []string{"TCP/8083"}}
 )
 
 // The engine's agent pods reach DNS, the gateway and the kagent controller
@@ -97,8 +102,8 @@ func TestEngineAgentsEgress(t *testing.T) {
 		args []string
 		want []egressPeer
 	}{
-		{"prod", prod, []egressPeer{dnsPeer, gatewayPeer, kagentPeer}},
-		{"demo", profileArgs("demo"), []egressPeer{dnsPeer, gatewayPeer, kagentPeer, collector}},
+		{profileProd, prod, []egressPeer{dnsPeer, gatewayPeer, kagentPeer}},
+		{profileDemo, profileArgs(profileDemo), []egressPeer{dnsPeer, gatewayPeer, kagentPeer, collector}},
 		{"prod with a collector", append(append([]string{}, prod...),
 			flagSet, "kagent.otel.tracing.exporter.otlp.endpoint=http://otel.observability.svc:4317",
 			flagSet, "networkPolicies.engineAgentsEgress.otlp.namespace=observability",
@@ -122,7 +127,7 @@ func TestEngineAgentsEgress(t *testing.T) {
 func TestEngineAgentsEgressToggles(t *testing.T) {
 	for _, set := range []string{"networkPolicies.engineAgentsEgress.enabled=false", "networkPolicies.enabled=false", "kagent.enabled=false"} {
 		t.Run(set, func(t *testing.T) {
-			if named(render(t, releaseName, append(profileArgs("demo"), flagSet, set)...), "NetworkPolicy", engineAgentsEgress) != nil {
+			if named(render(t, releaseName, append(profileArgs(profileDemo), flagSet, set)...), "NetworkPolicy", engineAgentsEgress) != nil {
 				t.Errorf("%s still renders %s", set, engineAgentsEgress)
 			}
 		})
