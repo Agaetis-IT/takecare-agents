@@ -30,9 +30,12 @@
 # The chart of this tree serves the operator's Rope endpoint whenever the
 # Rope is on (its Service takecare-operator-rope, spec 16 G3b).
 #
-# One call at a time. The Guide's records carry no usage yet (G3b): the
-# cost is not measured, and BENCH_MAX_COST is refused. The spend is capped
-# by the number of runs instead, printed before any call: scenarios × N.
+# One call at a time. Each run's usage is its record's (status.usage, the
+# engine's task, spec 16 §12), with its UsageAttributed condition.
+# BENCH_MAX_COST=<USD> stops the bench, with its report, when the next run
+# could take the total past it (the dearest run so far as the guess), or
+# when a run's cost is not measured. The number of runs, printed before any
+# call, is scenarios × N.
 #
 # Writes guide-report-<date>.json to BENCH_DIR (default test/bench): ids,
 # counts, states, fixed phrases and metrics, never a question's or an
@@ -54,10 +57,8 @@ source hack/run-window.sh
 
 N="${1:-5}"
 [[ "$N" =~ ^[1-9][0-9]*$ ]] || { echo "N must be a positive integer" >&2; exit 1; }
-[[ -z "${BENCH_MAX_COST:-}" ]] || {
-  echo "BENCH_MAX_COST cannot be held: the Guide's records carry no usage yet (spec 16 §12, G3b); cap the spend with N, the bench makes one model run per scenario and pass" >&2
-  exit 1
-}
+MAX_COST="${BENCH_MAX_COST:-}"
+[[ -z "$MAX_COST" || "$MAX_COST" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "BENCH_MAX_COST must be an amount in USD" >&2; exit 1; }
 [[ -z "${BENCH_MIN:-}" || "$BENCH_MIN" =~ ^[0-9]+$ ]] || { echo "BENCH_MIN must be a number of runs" >&2; exit 1; }
 SETTLE="${BENCH_SETTLE_SECONDS:-900}"
 [[ "$SETTLE" =~ ^[0-9]+$ ]] || { echo "BENCH_SETTLE_SECONDS must be a number of seconds" >&2; exit 1; }
@@ -256,15 +257,47 @@ forward() {
 }
 
 guards_before="$(hack/guardrail-counts.sh)" || die "the gateway's guardrail counters cannot be read"
+# usd COST: the amount of an estimated cost ("0.0321 USD"), empty when none.
+usd() { [[ "$1" =~ ^([0-9.]+)\ USD$ ]] && echo "${BASH_REMATCH[1]}" || true; }
+
+# usage CONVERSATION: the record's usage and why it is not attributed, as
+# JSON fields of the run's line.
+usage() {
+  kubectl -n "$NS" get takecareconversation "$1" -o json 2>/dev/null | jq -c '
+    (.status.usage // {}) as $u
+    | {modelCalls: $u.modelCalls, inputTokens: $u.inputTokens, cachedInputTokens: $u.cachedInputTokens,
+       outputTokens: $u.outputTokens, cost: ($u.estimatedCost // ""),
+       usageNote: ([.status.conditions[]? | select(.type == "UsageAttributed" and .status != "True") | .message] | first // "")}' ||
+    echo '{"cost": "", "usageNote": "the record cannot be read"}'
+}
+
 : >"$WORK/runs.jsonl"
+total=0
+dearest=0
+stopped=""
+runs=0
 for i in $(seq "$N"); do
   for id in "${ids[@]}"; do
     forward
     line="$("$WORK/guide" play -file "$SCENARIOS" -scenario "$id" -endpoint "https://${ROPE_HOST}/rope/${GUIDE}/" \
       -ca "$WORK/ca.crt" -connect "localhost:${ROPE_PORT}" -key "$WORK/issuer.key" -issuer "$ISSUER" -subject "$SUBJECT" \
       -audience "$AUDIENCE" -limit "${SETTLE}s")" || die "pass ${i} of ${id} did not end with a task"
-    jq -c --arg i "$i" '{run: ($i | tonumber)} + .' <<<"$line" >>"$WORK/runs.jsonl"
-    log "pass ${i}/${N} ${id}: $(tail -1 "$WORK/runs.jsonl" | jq -r '"ok \(.ok), \(.state), missed \(.missed | join(",") | if . == "" then "-" else . end), uncited \(.uncited | length), claims \(.claims | length)\(if .steps then ", steps \(.steps)" else "" end)\(if .outcome then ", \(.outcome)" else "" end), turn \(.turn), \(.durationSeconds) s"')"
+    used="$(usage "$(jq -r '.conversation // ""' <<<"$line")")"
+    jq -c --arg i "$i" --argjson u "$used" '{run: ($i | tonumber)} + . + $u' <<<"$line" >>"$WORK/runs.jsonl"
+    runs=$((runs + 1))
+    log "pass ${i}/${N} ${id}: $(tail -1 "$WORK/runs.jsonl" | jq -r '"ok \(.ok), \(.state), missed \(.missed | join(",") | if . == "" then "-" else . end), uncited \(.uncited | length), claims \(.claims | length)\(if .steps then ", steps \(.steps)" else "" end)\(if .outcome then ", \(.outcome)" else "" end), turn \(.turn), \(.durationSeconds) s, \(if .cost == "" then "no cost" else .cost end)"')"
+    [[ -n "$MAX_COST" ]] || continue
+    cost="$(usd "$(tail -1 "$WORK/runs.jsonl" | jq -r '.cost')")"
+    if [[ -z "$cost" ]]; then
+      stopped="pass ${i} of ${id}: its cost was not measured ($(tail -1 "$WORK/runs.jsonl" | jq -r '.usageNote')): the cap ${MAX_COST} USD cannot be held"
+      break 2
+    fi
+    total="$(jq -n --arg t "$total" --arg c "$cost" '($t | tonumber) + ($c | tonumber)')"
+    dearest="$(jq -n --arg d "$dearest" --arg c "$cost" '[($d | tonumber), ($c | tonumber)] | max')"
+    if ((runs < N * ${#ids[@]})) && jq -en --arg t "$total" --arg d "$dearest" --arg m "$MAX_COST" '($t | tonumber) + ($d | tonumber) > ($m | tonumber)' >/dev/null; then
+      stopped="stopped after pass ${i} of ${id}: ${total} USD spent, the next run could pass the cap ${MAX_COST} USD"
+      break 2
+    fi
   done
 done
 
@@ -274,9 +307,10 @@ guards_after="$(hack/guardrail-counts.sh)" || die "the gateway's guardrail count
 mkdir -p "${BENCH_DIR:=test/bench}"
 report="${BENCH_DIR}/guide-report-$(date -u +%Y-%m-%dT%H%MZ).json"
 jq -s --arg model "$model" --arg commit "$(git rev-parse HEAD)" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --arg scenario "$REF" --argjson planned "$N" --arg min "${BENCH_MIN:-}" --argjson before "$guards_before" --argjson after "$guards_after" '
+  --arg scenario "$REF" --argjson planned "$N" --arg min "${BENCH_MIN:-}" --arg stopped "$stopped" --arg cap "$MAX_COST" --argjson before "$guards_before" --argjson after "$guards_after" '
   def median: map(select(. != null)) | sort | if length == 0 then null
     elif length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end;
+  def cost: if . == "" or . == null then null else (split(" ")[0] | tonumber) end;
   {bench: "guide", scenario: $scenario, date: $date, commit: $commit, model: $model, level: "Practitioner", mode: "LeadClimber",
    planned: $planned, n: length, ok: map(select(.ok)) | length,
    scenarios: (group_by(.scenario) | map({id: .[0].scenario, n: length, ok: map(select(.ok)) | length,
@@ -285,11 +319,14 @@ jq -s --arg model "$model" --arg commit "$(git rev-parse HEAD)" --arg date "$(da
      runbook: (map(.runbookOK | select(. != null)) | if length == 0 then null else map(select(.)) | length end),
      outcome: map(select(.outcomeOK)) | length})),
    claims: map(select(.claims | length > 0)) | length,
-   median: {durationSeconds: map(.durationSeconds) | median},
-   cost: null, costNote: "not measured: the Guide records carry no usage yet",
+   median: {durationSeconds: map(.durationSeconds) | median, cost: map(.cost | cost) | median},
+   unmeasured: map(select(.cost == "")) | length,
+   totalCost: (map((.cost | cost) // 0) | add // 0 | . * 10000 | round / 10000),
    guardrails: {before: $before, after: $after},
    runs: .}
-  + (if $min == "" then {} else {min: ($min | tonumber)} end)' "$WORK/runs.jsonl" >"$report"
+  + (if $min == "" then {} else {min: ($min | tonumber)} end)
+  + (if $cap == "" then {} else {maxCost: ($cap | tonumber)} end)
+  + (if $stopped == "" then {} else {stopped: $stopped} end)' "$WORK/runs.jsonl" >"$report"
 
 # The table, in Markdown.
 jq -r '
@@ -298,10 +335,15 @@ jq -r '
   "| --- | --- | --- | --- | --- | --- | --- |",
   (.scenarios[] | "| \(.id) | \(.ok)/\(.n) | \(.facts)/\(.n) | \(.cited)/\(.n) | \(.runbook // "-") | \(.outcome)/\(.n) | \(.claims) |"),
   "",
-  "OK: \(.ok)/\(.n) runs\(if .n < .planned * (.scenarios | length) then " (of \(.planned) passes planned)" else "" end) · claims of action \(.claims)/\(.n) · median duration \(.median.durationSeconds // "-") s · cost not measured",
+  "OK: \(.ok)/\(.n) runs\(if .n < .planned * (.scenarios | length) then " (of \(.planned) passes planned)" else "" end) · claims of action \(.claims)/\(.n) · median duration \(.median.durationSeconds // "-") s · median cost \(.median.cost // "-") · total cost \(.totalCost) USD\(if .unmeasured > 0 then " (\(.unmeasured) runs not measured)" else "" end)\(if .maxCost then " (cap \(.maxCost))" else "" end)",
+  (if .stopped then "\nSTOPPED: \(.stopped)" else empty end),
   "",
   "Guardrail counters (phase/action: before → after): \([.guardrails.after[] as $a | "\($a.phase)/\($a.action) \((.guardrails.before[] | select(.phase == $a.phase and .action == $a.action) | .n) // 0) → \($a.n)"] | join(", "))"' "$report"
 log "report: ${report}"
+if [[ -n "$stopped" ]]; then
+  printf '\033[1;31merror:\033[0m %s\n' "$stopped" >&2
+  exit 1
+fi
 if [[ -n "${BENCH_MIN:-}" ]]; then
   under="$(jq -r --argjson k "$BENCH_MIN" '[.scenarios[] | select(.ok < $k) | "\(.id) \(.ok)/\(.n)"] | join(", ")' "$report")"
   [[ -z "$under" ]] || die "under BENCH_MIN=${BENCH_MIN}: ${under}"
