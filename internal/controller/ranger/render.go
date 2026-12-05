@@ -85,14 +85,15 @@ func journal() map[string]any {
 }
 
 // ropeJournal is the journal on the Rope Gateway: the same mark, and the
-// caller of each line, the token's issuer and subject as the Bib's limit
-// keys them. The gateway only knows the token: the approved list's entry
-// name is in the record (spec 16 §7). A line without a verified token
+// caller's identity on each line, the token's issuer and subject as the
+// Bib's limit keys them, under a key of its own (spec 09 §7). The gateway
+// only knows the token: the approved list's entry name is in the record
+// and on the turn's trace, under takecare.caller (spec 16 §7, §12). A line without a verified token
 // (a refused call) has no jwt, so the attribute is left out of it.
 func ropeJournal() map[string]any {
 	j := journal()
 	add, _ := j["attributes"].(map[string]any)
-	add["add"] = append(add["add"].([]any), map[string]any{keyName: semconv.Caller, "expression": `jwt.iss + " " + jwt.sub`})
+	add["add"] = append(add["add"].([]any), map[string]any{keyName: semconv.CallerIdentity, "expression": `jwt.iss + " " + jwt.sub`})
 	return j
 }
 

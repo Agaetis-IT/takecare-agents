@@ -14,6 +14,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/golden"
+	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
 
 const ropeGateway = "takecare-rope"
@@ -33,6 +34,40 @@ func TestRenderRopeGolden(t *testing.T) {
 	}
 	for _, p := range got {
 		golden.Assert(t, "rope-"+p.name+".yaml", policyYAML(t, p))
+	}
+}
+
+// The Rope Gateway's journal lines name the caller by the token's issuer
+// and subject under takecare.caller_identity, never under takecare.caller,
+// which on a turn's trace is the approved list's entry name (spec 09 §7):
+// one key, one kind of value. At every level, since the journal is there
+// from Apprentice on.
+func TestRopeJournalCallerKey(t *testing.T) {
+	for _, level := range []v1alpha1.Level{v1alpha1.LevelApprentice, v1alpha1.LevelPractitioner, v1alpha1.LevelExpert} {
+		t.Run(string(level), func(t *testing.T) {
+			var added []any
+			for _, p := range renderRope(&v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{Level: level}}, ropeGateway) {
+				if p.name != policyRopeJournal {
+					continue
+				}
+				log := p.spec["frontend"].(map[string]any)["accessLog"].(map[string]any)
+				added = log["attributes"].(map[string]any)["add"].([]any)
+			}
+			keys := map[string]string{}
+			for _, a := range added {
+				m := a.(map[string]any)
+				keys[m[keyName].(string)] = m["expression"].(string)
+			}
+			if got, want := keys[semconv.CallerIdentity], `jwt.iss + " " + jwt.sub`; got != want {
+				t.Errorf("%s = %q, want %q", semconv.CallerIdentity, got, want)
+			}
+			if expr, ok := keys[semconv.Caller]; ok {
+				t.Errorf("the journal sets %s = %q: that key is the approved list's entry name", semconv.Caller, expr)
+			}
+			if len(keys) != 2 || keys[semconv.Journal] == "" {
+				t.Errorf("journal attributes %v, want the mark and the caller's identity only", keys)
+			}
+		})
 	}
 }
 

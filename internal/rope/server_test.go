@@ -467,6 +467,7 @@ func TestSendRefusals(t *testing.T) {
 					t.Errorf("span %s = %q, want %q", k, attrs[k], want)
 				}
 			}
+			noTokenIdentity(t, attrs, "shop-subject")
 			// The refusal is logged by its reason, never with the
 			// question or the token.
 			if !strings.Contains(f.logs.String(), "a Rope call was refused") {
@@ -503,6 +504,16 @@ func TestSendRefusals(t *testing.T) {
 		if _, r := f.rpc(as("shop-subject"), method, map[string]any{"id": "x"}); r.Error == nil {
 			t.Errorf("%s answered without an error", method)
 		}
+	}
+}
+
+// noTokenIdentity fails when a turn's span carries the token's issuer and
+// subject: the trace names the approved list's entry (takecare.caller),
+// the identity is the journal's, under a key of its own (spec 09 §7).
+func noTokenIdentity(t *testing.T, attrs map[string]string, subject string) {
+	t.Helper()
+	if v, ok := attrs[semconv.CallerIdentity]; ok || strings.Contains(attrs[semconv.Caller], subject) {
+		t.Errorf("the span carries the token's identity: %s = %q, %s = %q", semconv.CallerIdentity, v, semconv.Caller, attrs[semconv.Caller])
 	}
 }
 

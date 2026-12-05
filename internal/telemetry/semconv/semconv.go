@@ -65,10 +65,15 @@ const (
 	// Journal stamps the gateway's access log lines the Ranger's journal
 	// keeps (spec 09 §7).
 	Journal = "takecare.journal"
-	// Caller is who called through the Rope (spec 16 §7, §12): on the Rope
-	// Gateway's journal lines, the token's issuer and subject; on a turn's
-	// trace, the approved list's entry name.
+	// Caller is who called through the Rope as the approved list names
+	// it, the entry's name, on a turn's trace (spec 16 §7, §12).
 	Caller = "takecare.caller"
+	// CallerIdentity is who called through the Rope as the token names
+	// it, its issuer and subject ("iss sub"), on the Rope Gateway's
+	// journal lines (spec 09 §7): the gateway knows the token, not the
+	// entry names. Never the token itself. A key of its own, so that one
+	// key never holds two kinds of value.
+	CallerIdentity = "takecare.caller_identity"
 
 	// A turn of the Guide (spec 16 §12), on the turn's root span: the
 	// conversation's mode (lead-climber, full) and channel (rope, cli),
