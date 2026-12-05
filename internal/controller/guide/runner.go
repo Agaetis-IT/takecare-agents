@@ -31,6 +31,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/rope"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // Bounds of the queuer: how long a record the endpoint created may stay
@@ -50,6 +51,14 @@ const (
 const (
 	reasonUnwritten = "the endpoint did not record the question"
 	reasonAbandoned = "the operator stopped during the run and did not record its end"
+)
+
+// Why a record's usage is not attributed (UsageAttributed=False): no turn
+// reached the engine yet, or an earlier turn's usage is unknown, so the
+// conversation's sum is.
+const (
+	usageNotRun   = "no turn of the conversation ran on the engine"
+	usageMeasured = "usage from the engine's task, summed over the conversation's turns"
 )
 
 // QueueCapacity bounds the turns queued on the leader, every Guide's:
@@ -208,7 +217,9 @@ type Runner struct {
 	Now             func() time.Time
 	RunMetrics      *runs.Metrics
 	Metrics         *rope.Metrics
-	Tracer          trace.Tracer
+	// UsageMetrics count each turn's usage once, where its end is written.
+	UsageMetrics *usage.Metrics
+	Tracer       trace.Tracer
 	// GateRetry is how long the runner waits when every queued turn is
 	// held back by its Guide's concurrency.
 	GateRetry time.Duration
@@ -369,6 +380,12 @@ type ending struct {
 	runbook *v1alpha1.RunbookStep
 	edge    bool
 	dropped int
+	// ran says the turn reached the engine: its usage is then the run's,
+	// or unknown (why in unknown), never nothing.
+	ran     bool
+	usage   *engine.Usage
+	unknown string
+	pricing *v1alpha1.Pricing
 }
 
 func failed(phrase string) ending { return ending{outcome: v1alpha1.TurnFailed, phrase: phrase} }
@@ -437,7 +454,7 @@ func recordedParent(traceID string) (trace.SpanContext, bool) {
 
 // turn asks the Guide's agent and reads its answer: masked, cut, its
 // sources checked against the run's tool calls (spec 16 §5.4, §9).
-func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) ending {
+func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) (e ending) {
 	logger := log.FromContext(ctx).WithValues("conversation", c.Name)
 	if g.Spec.Suspend || !g.DeletionTimestamp.IsZero() || !meta.IsStatusConditionTrue(g.Status.Conditions, v1alpha1.ConditionEngineReady) || len(c.Status.Turns) == 0 {
 		return failed(rope.PhraseNotReady)
@@ -455,7 +472,7 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 	question := c.Status.Turns[n-1].Question
 	run := engine.Run{
 		Namespace: w.EngineNamespace, Agent: guideagent.AgentName(g), GatewayURL: p.Status.GatewayURL,
-		Message: guideagent.Message(question), ConversationID: c.Name, ToolResults: tools,
+		Message: guideagent.Message(question), ConversationID: c.Name, ToolResults: tools, ReadUsage: true,
 	}
 	if c.Spec.Mode == v1alpha1.ModeFull {
 		// One engine context per conversation, the record's name: kagent
@@ -468,6 +485,11 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 		timeout = defaultTimeout
 	}
 	out, err := w.execute(ctx, c, run, timeout)
+	defer func() {
+		// Whatever the turn's end, its run's usage goes with it.
+		e.ran, e.pricing = true, pricingOf(p, g)
+		e.usage, e.unknown = runUsage(out, err)
+	}()
 	switch {
 	case ctx.Err() != nil:
 		return ending{}
@@ -514,6 +536,85 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 		outcome = v1alpha1.TurnRefused // the Guide's own refusal: a completed turn
 	}
 	return ending{outcome: outcome, answer: guideagent.Cut(answer), sources: sources, runbook: runbook, edge: a.Edge, dropped: dropped + masked}
+}
+
+// runUsage is a run's usage as the engine's task reported it, or why it
+// is unknown.
+func runUsage(out runs.Outcome, err error) (*engine.Usage, string) {
+	switch {
+	case err != nil:
+		return nil, "the run's end was not read"
+	case out.TimedOut:
+		return nil, "the turn timed out: the engine may go on with its task"
+	case out.Usage != nil:
+		return out.Usage, ""
+	case out.UsageUnread != "":
+		return nil, out.UsageUnread
+	}
+	return nil, "the engine reported no usage"
+}
+
+// pricingOf is the pricing of the Guide's model, nil when it has none.
+func pricingOf(p *v1alpha1.TakeCarePlatform, g *v1alpha1.TakeCareGuide) *v1alpha1.Pricing {
+	name, _, _ := roleagent.Model(p, g.Spec.Model)
+	for _, m := range p.Spec.Models {
+		if m.Name == name && name != "" {
+			return m.Pricing
+		}
+	}
+	return nil
+}
+
+// attributeUsage adds a turn's usage to its record's (spec 16 §12): the
+// conversation's sum of its turns, approximate when one of them is, with
+// UsageAttributed. A turn whose usage is unknown makes the sum unknown,
+// for this turn and the ones after it: never a smaller number. A turn
+// that never reached the engine used nothing. It returns the turn's own
+// priced usage, which the counters add once.
+func attributeUsage(st *v1alpha1.TakeCareConversationStatus, e ending, generation int64) *v1alpha1.Usage {
+	cond := meta.FindStatusCondition(st.Conditions, v1alpha1.ConditionUsageAttributed)
+	set := func(status metav1.ConditionStatus, reason, message string) {
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: v1alpha1.ConditionUsageAttributed, Status: status, Reason: reason, Message: message, ObservedGeneration: generation})
+	}
+	if !e.ran {
+		if cond == nil {
+			set(metav1.ConditionFalse, v1alpha1.ReasonNotMeasured, usageNotRun)
+		}
+		return nil
+	}
+	var turn *v1alpha1.Usage
+	unknown := e.unknown
+	if e.usage != nil {
+		u := e.usage
+		rec, err := usage.Record(usage.Counters{ModelCalls: float64(u.ModelCalls), Input: float64(u.InputTokens), CacheRead: float64(u.CachedInputTokens), Output: float64(u.OutputTokens)}, e.pricing, false)
+		if err != nil {
+			unknown = "not priced: " + err.Error()
+		} else {
+			turn = &rec
+		}
+	}
+	n := len(st.Turns)
+	switch sumKnown := cond == nil || cond.Status == metav1.ConditionTrue || cond.Message == usageNotRun; {
+	case turn == nil:
+		st.Usage = nil
+		set(metav1.ConditionFalse, v1alpha1.ReasonNotMeasured, fmt.Sprintf("turn %d: %s", n, unknown))
+	case !sumKnown:
+		st.Usage = nil // an earlier turn's usage is unknown: so is the sum
+	default:
+		sum, approximate := usage.Of(*turn), turn.Approximate
+		if st.Usage != nil {
+			sum, approximate = sum.Plus(usage.Of(*st.Usage)), approximate || st.Usage.Approximate
+		}
+		rec, err := usage.Record(sum, e.pricing, approximate)
+		if err != nil { // priced once already: not reached
+			st.Usage = nil
+			set(metav1.ConditionFalse, v1alpha1.ReasonNotMeasured, fmt.Sprintf("turn %d: not priced: %s", n, err))
+			return turn
+		}
+		st.Usage = &rec
+		set(metav1.ConditionTrue, v1alpha1.ReasonMeasured, usageMeasured)
+	}
+	return turn
 }
 
 // execute starts the turn's task, or follows the one a stopped leader
@@ -621,10 +722,12 @@ func (w *Runner) readTools(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]st
 func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e ending) {
 	key := client.ObjectKeyFromObject(c)
 	done := metav1.NewTime(w.now())
+	var turnUsage *v1alpha1.Usage
 	ended, err := patchConversation(ctx, w.Client, w.Reader, key, func(st *v1alpha1.TakeCareConversationStatus) bool {
 		if st.Phase != v1alpha1.RunRunning && st.Phase != v1alpha1.RunQueued {
 			return false
 		}
+		turnUsage = attributeUsage(st, e, c.Generation)
 		st.Phase = v1alpha1.RunCompleted
 		if e.outcome == v1alpha1.TurnFailed {
 			st.Phase = v1alpha1.RunFailed
@@ -646,6 +749,7 @@ func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e en
 	if ended {
 		w.Metrics.Turn(c.Spec.Guide, rope.ModeLabel(c), rope.ChannelLabel(c), string(e.outcome))
 		w.Metrics.Drop(c.Spec.Guide, e.dropped)
+		w.UsageMetrics.Count(v1alpha1.KindTakeCareGuide, c.Spec.Guide, turnUsage)
 	}
 }
 
@@ -661,6 +765,9 @@ func fail(reason string, now metav1.Time) func(*v1alpha1.TakeCareConversationSta
 		if n := len(st.Turns); n > 0 {
 			st.Turns[n-1].Outcome = v1alpha1.TurnFailed
 		}
+		// An abandoned turn's run may have used the model; an unwritten
+		// one never ran.
+		attributeUsage(st, ending{ran: reason == reasonAbandoned, unknown: "its end was not recorded"}, 0)
 		return true
 	}
 }
