@@ -467,6 +467,11 @@ func TestSendRefusals(t *testing.T) {
 					t.Errorf("span %s = %q, want %q", k, attrs[k], want)
 				}
 			}
+			// The trace names the entry, never the token's issuer and
+			// subject: those are the journal's, under a key of their own.
+			if v, ok := attrs[semconv.CallerIdentity]; ok || strings.Contains(attrs[semconv.Caller], "shop-subject") {
+				t.Errorf("the span carries the token's identity: %s = %q, %s = %q", semconv.CallerIdentity, v, semconv.Caller, attrs[semconv.Caller])
+			}
 			// The refusal is logged by its reason, never with the
 			// question or the token.
 			if !strings.Contains(f.logs.String(), "a Rope call was refused") {

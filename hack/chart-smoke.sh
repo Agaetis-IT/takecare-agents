@@ -1953,7 +1953,7 @@ rope_journal() {
   for _ in $(seq 30); do
     rope_call pay /rope/smoke/ >/dev/null 2>&1 || true
     lines="$(kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=takecare-rope --tail=500 2>/dev/null || true)"
-    awk -v who="$ROPE_PAY" 'index($0, "takecare.journal") && index($0, "takecare.caller") && index($0, who) { found = 1 } END { exit !found }' <<<"$lines" && return 0
+    awk -v who="$ROPE_PAY" 'index($0, "takecare.journal") && index($0, "takecare.caller_identity") && index($0, who) { found = 1 } END { exit !found }' <<<"$lines" && return 0
     sleep 2
   done
   { echo "  the Rope Gateway's last log lines:"; tail -5 <<<"$lines" | dump_lines | sed 's/^/  /'; } >>"$DIAG"

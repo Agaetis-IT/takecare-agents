@@ -145,7 +145,7 @@ It does not read any request (the gateway does); it does not evaluate answers (t
 
 Every request through the gateway is logged by the gateway's access log, with its route, identity when there is one, status and usage, never the content (ADR 0006: content follows `captureContent`). The gateway logs every request by itself; the journal Marker stamps each line with the Ranger's attribute (`takecare.journal="ranger"`), so that what it covers can be told from what it does not. The traces stay the Logbook (the Psy's); the journal is the Ranger's.
 
-On the Rope Gateway (§4), each line also carries the caller, `takecare.caller`: the token's issuer and subject (`jwt.iss + " " + jwt.sub`), since the gateway does not know the approved list's entry names. In the Guide's full mode the subject is a person's identifier. These lines are kept as long as the customer's log pipeline keeps the proxy's logs, not by any retention of TakeCare's (spec 16 §9, §12).
+On the Rope Gateway (§4), each line also carries the caller's identity, `takecare.caller_identity`: the token's issuer and subject (`jwt.iss + " " + jwt.sub`), since the gateway does not know the approved list's entry names. The entry's name is `takecare.caller`, on the turn's trace (spec 16 §12): one key per kind of value, so that a query on either key never mixes the two. In 0.7.x the journal used `takecare.caller` for the identity too. Never the token itself. In the Guide's full mode the subject is a person's identifier. These lines are kept as long as the customer's log pipeline keeps the proxy's logs, not by any retention of TakeCare's (spec 16 §9, §12).
 
 ## 8. The customer's agents
 
