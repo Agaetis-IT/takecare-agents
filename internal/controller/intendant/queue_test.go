@@ -22,6 +22,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
+// keeper is the Intendant of the queue tests.
+const keeper = "keeper"
+
 // queueFixture is a fake API with an Intendant and one survey of it in
 // phase.
 func queueFixture(t *testing.T, phase v1alpha1.RunPhase) (client.Client, types.NamespacedName) {
@@ -30,7 +33,7 @@ func queueFixture(t *testing.T, phase v1alpha1.RunPhase) (client.Client, types.N
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	in := &v1alpha1.TakeCareIntendant{Name: "keeper", Namespace: ns}
+	in := &v1alpha1.TakeCareIntendant{Name: keeper, Namespace: ns}
 	s := &v1alpha1.TakeCareSurvey{Name: "survey-b", Namespace: ns, CreationTimestamp: metav1.NewTime(testStart)}
 	s.Spec.IntendantRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareIntendant, Name: in.Name}
 	s.Status.Phase = phase
@@ -115,7 +118,7 @@ func (r *flakyReader) Get(ctx context.Context, key client.ObjectKey, obj client.
 func TestAdmitPutsBackOnAFailedRead(t *testing.T) {
 	c, key := queueFixture(t, v1alpha1.RunQueued)
 	w := &Runner{Client: c, Reader: &flakyReader{Reader: c}, running: map[types.NamespacedName]types.NamespacedName{}}
-	if _, wait := w.admit(context.Background(), key); !wait {
+	if _, _, wait := w.admit(context.Background(), key); !wait {
 		t.Error("a failed read dropped the survey")
 	}
 }
@@ -125,9 +128,9 @@ func TestAdmitPutsBackOnAFailedRead(t *testing.T) {
 // survey that left Queued.
 func TestWaitingReasons(t *testing.T) {
 	c, key := queueFixture(t, v1alpha1.RunQueued)
-	owner := types.NamespacedName{Namespace: ns, Name: "keeper"}
+	owner := types.NamespacedName{Namespace: ns, Name: keeper}
 	w := &Runner{Client: c, Reader: c, running: map[types.NamespacedName]types.NamespacedName{owner: {Namespace: ns, Name: "survey-a"}}}
-	if got, wait := w.admit(context.Background(), key); !wait || got != owner {
+	if got, _, wait := w.admit(context.Background(), key); !wait || got != owner {
 		t.Fatalf("admit = %v, %t", got, wait)
 	}
 	if st := survey(t, c, key); st.Reason != "IntendantBusy: the Intendant keeper runs survey survey-a" {

@@ -253,7 +253,7 @@ func TestHeldUntilTheRunEnds(t *testing.T) {
 			})
 			w = &Runner{Client: c, Reader: c, running: map[types.NamespacedName]types.NamespacedName{}}
 			w.resumed.Store(true)
-			if _, busy := w.admit(context.Background(), key); busy {
+			if _, _, busy := w.admit(context.Background(), key); busy {
 				t.Fatal("admit: busy")
 			}
 			w.wg.Wait()
