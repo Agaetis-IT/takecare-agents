@@ -6,6 +6,7 @@ package rope
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -346,5 +347,78 @@ func TestParseTaskID(t *testing.T) {
 		if name != want.name || turn != want.turn || ok != want.ok {
 			t.Errorf("%q: %q %d %v, want %+v", id, name, turn, ok, want)
 		}
+	}
+}
+
+// bigTurns is n answered turns each as large as the CRD allows: a 4 KiB
+// question, a 16 KiB answer and 32 sources of 512 bytes, about 37 KB
+// once stored.
+func bigTurns(n int) []v1alpha1.ConversationTurn {
+	sources := make([]v1alpha1.ConversationSource, v1alpha1.MaxSources)
+	for i := range sources {
+		sources[i] = v1alpha1.ConversationSource{Kind: "Runbook", Ref: fmt.Sprintf("%03d", i) + strings.Repeat("r", 509)}
+	}
+	turns := make([]v1alpha1.ConversationTurn, n)
+	for i := range turns {
+		turns[i] = v1alpha1.ConversationTurn{Author: personAlice, Question: strings.Repeat("q", 4096), Answer: strings.Repeat("a", 16384), Sources: sources, Outcome: v1alpha1.TurnAnswered}
+	}
+	return turns
+}
+
+// A conversation ends once its stored turns reach MaxStoredBytes, well
+// under maxTurns, so that its record stays under the cluster store's
+// object limit; below it, it goes on (spec 16 §6.3).
+func TestEndedAtStoredSize(t *testing.T) {
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	g := &v1alpha1.TakeCareGuide{}
+	g.Spec.Rope.Conversation.MaxTurns = v1alpha1.MaxTurns
+	for _, tc := range []struct {
+		turns int
+		want  string
+	}{
+		{turns: 1, want: ""},
+		{turns: 27, want: ""},
+		{turns: 29, want: EndStoredSize},
+	} {
+		c := &v1alpha1.TakeCareConversation{}
+		c.Status.Phase, c.Status.LastTurnTime, c.Status.Turns = v1alpha1.RunCompleted, &metav1.Time{Time: now.Add(-time.Minute)}, bigTurns(tc.turns)
+		size := StoredBytes(c)
+		if got := EndCause(c, g, now); got != tc.want || Ended(c, g, now) != (tc.want != "") {
+			t.Errorf("%d turns (%d bytes): cause %q, want %q", tc.turns, size, got, tc.want)
+		}
+		if tc.want == "" && size >= MaxStoredBytes || tc.want != "" && size < MaxStoredBytes {
+			t.Errorf("%d turns: %d bytes, on the wrong side of %d", tc.turns, size, MaxStoredBytes)
+		}
+		// A turn running never ends it.
+		c.Status.Phase = v1alpha1.RunRunning
+		if EndCause(c, g, now) != "" {
+			t.Errorf("%d turns: a running turn ended", tc.turns)
+		}
+	}
+}
+
+// A message into a conversation whose stored turns reached the bound is
+// answered as ended, with no turn recorded, as after maxTurns.
+func TestFullEndsAtStoredSize(t *testing.T) {
+	conv := &v1alpha1.TakeCareConversation{Name: "guide-platform-44444444", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
+	conv.Status.Phase, conv.Status.LastTurnTime, conv.Status.Turns = v1alpha1.RunCompleted, new(metav1.Now()), bigTurns(30)
+	f := newFixture(t, conv)
+	var g v1alpha1.TakeCareGuide
+	if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: guideName}, &g); err != nil {
+		t.Fatal(err)
+	}
+	g.Spec.Rope.Conversation.MaxTurns = v1alpha1.MaxTurns
+	if err := f.c.Update(context.Background(), &g); err != nil {
+		t.Fatal(err)
+	}
+	_, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("one more", "m-big", conv.Name, ""))
+	ended := r.task(t)
+	if ended.Status.State != a2a.TaskStateRejected || ended.Status.Message.Parts[0].Text() != PhraseEnded || len(ended.Artifacts) != 1 {
+		t.Fatalf("a conversation past its stored size: %+v", ended.Status)
+	}
+	data, _ := json.Marshal(ended.Artifacts[0].Parts[0].Data())
+	if !strings.Contains(string(data), `"outcome":"Ended"`) || !strings.Contains(string(data), `"turn":30`) || len(f.record(conv.Name).Status.Turns) != 30 || refusals(f, RefusedEnded) != 1 {
+		t.Errorf("the ended answer %s, %d turns", data, len(f.record(conv.Name).Status.Turns))
 	}
 }
