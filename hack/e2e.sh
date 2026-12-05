@@ -277,11 +277,13 @@ workload_cluster() {
   log "the workload cluster east (takecare-cluster in ${ens})"
   (
     cd "$dir"
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=e2e-ca -keyout ca.key -out ca.crt
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out ca.key
+    openssl req -x509 -new -key ca.key -sha256 -days 1 -subj /CN=e2e-ca -out ca.crt
     leaf() { # NAME SAN USAGE
-      openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$1" -keyout "$1.key" -out "$1.csr"
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out "$1.key"
+      openssl req -new -key "$1.key" -sha256 -subj "/CN=$1" -out "$1.csr"
       printf 'subjectAltName=DNS:%s\nextendedKeyUsage=%s\n' "$2" "$3" >"$1.ext"
-      openssl x509 -req -in "$1.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile "$1.ext" -out "$1.crt"
+      openssl x509 -req -in "$1.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -sha256 -extfile "$1.ext" -out "$1.crt"
     }
     leaf front "$host" serverAuth
     leaf admin admin.e2e.internal clientAuth
@@ -597,11 +599,13 @@ rope_tls() {
   mkdir -p "$ROPE_DIR"
   (
     cd "$ROPE_DIR"
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=takecare-e2e-ca -keyout ca.key -out ca.crt
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out ca.key
+    openssl req -x509 -new -key ca.key -sha256 -days 2 -subj /CN=takecare-e2e-ca -out ca.crt
     for host in "$ROPE_HOST" "$ROPE_ISSUER_HOST"; do
-      openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${host}" -keyout "${host}.key" -out "${host}.csr"
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out "${host}.key"
+      openssl req -new -key "${host}.key" -sha256 -subj "/CN=${host}" -out "${host}.csr"
       printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$host" >"${host}.ext"
-      openssl x509 -req -in "${host}.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile "${host}.ext" -out "${host}.crt"
+      openssl x509 -req -in "${host}.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -sha256 -extfile "${host}.ext" -out "${host}.crt"
     done
     rm -f ca.key
   ) >/dev/null 2>&1
