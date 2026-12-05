@@ -156,3 +156,12 @@ func TestForRoute(t *testing.T) {
 type fakeSource struct{}
 
 func (fakeSource) Snapshot(context.Context) (Counters, error) { return Counters{}, nil }
+
+// A record's usage goes on as a sum: its counters back, plus a run's.
+func TestOfPlus(t *testing.T) {
+	recorded := v1alpha1.Usage{ModelCalls: 2, InputTokens: 4700, CachedInputTokens: 600, OutputTokens: 230, EstimatedCost: "0.0174 USD"}
+	got := Of(recorded).Plus(Counters{ModelCalls: 1, Input: 2900, Output: 90})
+	if want := (Counters{ModelCalls: 3, Input: 7600, CacheRead: 600, Output: 320}); got != want {
+		t.Errorf("sum %+v, want %+v", got, want)
+	}
+}

@@ -183,6 +183,10 @@ type Run struct {
 	// Result.Calls, read from the engine's record of the run; none: no
 	// call is read.
 	ToolResults []string
+	// ReadUsage asks for the run's usage as the engine's task reports it,
+	// read once the task is over (Result.Usage): the Guide's turns, whose
+	// runs overlap on one model route (spec 16 §12).
+	ReadUsage bool
 }
 
 // Outcome is how a run ended, as the engine reports it.
@@ -223,6 +227,21 @@ type Result struct {
 	// CallsUnread says why the calls could not be read, empty when they
 	// were: an unread record is never taken for "no call".
 	CallsUnread string
+	// Usage is what the run's model calls used, as the engine's task
+	// reports them, on a run with ReadUsage; nil when the engine reported
+	// none, UsageUnread then saying why. Never a guess: an unread or
+	// partial report is nil, not a smaller number.
+	Usage       *Usage
+	UsageUnread string
+}
+
+// Usage is a run's model calls and tokens, as the engine counted them.
+type Usage struct {
+	ModelCalls int64
+	// InputTokens include the cached ones.
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
 }
 
 // ToolCall is one tool call of a run and its result.

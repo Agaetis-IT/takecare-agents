@@ -207,6 +207,17 @@ func Record(d Counters, pricing *v1alpha1.Pricing, approximate bool) (v1alpha1.U
 	return u, nil
 }
 
+// Of is a recorded usage's counters: a record's sum of runs goes on from
+// it (the Guide's conversation, spec 16 §12).
+func Of(u v1alpha1.Usage) Counters {
+	return Counters{ModelCalls: float64(u.ModelCalls), Input: float64(u.InputTokens), CacheRead: float64(u.CachedInputTokens), Output: float64(u.OutputTokens)}
+}
+
+// Plus is the sum of two runs' counters.
+func (c Counters) Plus(d Counters) Counters {
+	return Counters{ModelCalls: c.ModelCalls + d.ModelCalls, Input: c.Input + d.Input, CacheRead: c.CacheRead + d.CacheRead, Output: c.Output + d.Output}
+}
+
 func perMTok(d v1alpha1.Decimal) (float64, error) {
 	v, err := strconv.ParseFloat(string(d), 64)
 	if err != nil {
