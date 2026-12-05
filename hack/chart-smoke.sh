@@ -286,10 +286,12 @@ smoke_ca() {
     mkdir -p "$CA_DIR"
     (
       cd "$CA_DIR"
-      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=smoke-ca -keyout ca.key -out ca.crt
-      openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${CUSTOMER_HOST}" -keyout customer.key -out customer.csr
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out ca.key
+      openssl req -x509 -new -key ca.key -sha256 -days 2 -subj /CN=smoke-ca -out ca.crt
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out customer.key
+      openssl req -new -key customer.key -sha256 -subj "/CN=${CUSTOMER_HOST}" -out customer.csr
       printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$CUSTOMER_HOST" >customer.ext
-      openssl x509 -req -in customer.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile customer.ext -out customer.crt
+      openssl x509 -req -in customer.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -sha256 -extfile customer.ext -out customer.crt
     ) >/dev/null 2>&1
   fi
   kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -1771,11 +1773,13 @@ cluster_chart() {
   log "takecare-cluster with certificates from ${dir}"
   (
     cd "$dir"
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=smoke-ca -keyout ca.key -out ca.crt
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out ca.key
+    openssl req -x509 -new -key ca.key -sha256 -days 1 -subj /CN=smoke-ca -out ca.crt
     leaf() { # NAME SAN USAGE
-      openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$1" -keyout "$1.key" -out "$1.csr"
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out "$1.key"
+      openssl req -new -key "$1.key" -sha256 -subj "/CN=$1" -out "$1.csr"
       printf 'subjectAltName=DNS:%s\nextendedKeyUsage=%s\n' "$2" "$3" >"$1.ext"
-      openssl x509 -req -in "$1.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile "$1.ext" -out "$1.crt"
+      openssl x509 -req -in "$1.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -sha256 -extfile "$1.ext" -out "$1.crt"
     }
     leaf front "$host" serverAuth
     leaf admin admin.smoke.internal clientAuth
@@ -2093,10 +2097,12 @@ rope_guide() {
   "${ROPE_DIR}/guide" issuer -dir "${ROPE_DIR}/issuer"
   (
     cd "${ROPE_DIR}/issuer"
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=smoke-rope-issuer-ca -keyout ca.key -out ca.crt
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${ROPE_GUIDE_ISSUER_HOST}" -keyout tls.key -out tls.csr
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out ca.key
+    openssl req -x509 -new -key ca.key -sha256 -days 2 -subj /CN=smoke-rope-issuer-ca -out ca.crt
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out tls.key
+    openssl req -new -key tls.key -sha256 -subj "/CN=${ROPE_GUIDE_ISSUER_HOST}" -out tls.csr
     printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$ROPE_GUIDE_ISSUER_HOST" >tls.ext
-    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt
+    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -sha256 -extfile tls.ext -out tls.crt
   ) >/dev/null 2>&1
   kubectl -n "$NS" create secret tls "${ROPE_GUIDE_ISSUER}-tls" --cert="${ROPE_DIR}/issuer/tls.crt" --key="${ROPE_DIR}/issuer/tls.key" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -2183,9 +2189,10 @@ rope_gateway() {
   mkdir -p "$ROPE_DIR"
   (
     cd "$ROPE_DIR"
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${ROPE_HOST}" -keyout rope.key -out rope.csr
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out rope.key
+    openssl req -new -key rope.key -sha256 -subj "/CN=${ROPE_HOST}" -out rope.csr
     printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$ROPE_HOST" >rope.ext
-    openssl x509 -req -in rope.csr -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" -CAcreateserial -days 2 -extfile rope.ext -out rope.crt
+    openssl x509 -req -in rope.csr -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" -CAcreateserial -days 2 -sha256 -extfile rope.ext -out rope.crt
   ) >/dev/null 2>&1
   kubectl -n "$NS" create secret tls smoke-rope-tls --cert="${ROPE_DIR}/rope.crt" --key="${ROPE_DIR}/rope.key" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   go run ./test/ropeissuer -out "$ROPE_DIR" -jwks-url "http://${ROPE_STUB}.${NS}.svc.cluster.local:8080/jwks.json" -namespace "$NS" -route smoke-rope

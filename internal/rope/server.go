@@ -122,9 +122,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // check is the operator's caller check (spec 16 §5.1): the issuer and the
 // subject the gateway set from the token, one value each, must be an
-// entry of the approved list of kind Assistant that this Guide serves. A
-// Person is served by the full mode, which comes with lot G5b: until then
-// it is refused here. Nothing the client sends otherwise counts.
+// entry of the approved list that this Guide serves: an Assistant its
+// spec.rope.callers names (lead climber), or a Person its spec.rope.people
+// names (full mode). The entry's kind comes from the list, never from
+// what the client sends.
 func (s *Server) check(ctx context.Context, name string, h http.Header) (*v1alpha1.TakeCareGuide, bib.Caller, bool) {
 	var g v1alpha1.TakeCareGuide
 	if err := s.Reader.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: name}, &g); err != nil {
@@ -166,9 +167,18 @@ func (s *Server) serveCard(ctx context.Context, w http.ResponseWriter, g *v1alph
 	if g.Status.Level == v1alpha1.LevelPractitioner || g.Status.Level == v1alpha1.LevelExpert {
 		skills = append(skills, a2a.AgentSkill{ID: "walk-runbook", Name: "walk-runbook", Description: "Returns a runbook's steps in their order, each with what to check before the next; the team executes every step.", Tags: []string{"read-only"}})
 	}
+	description := "Answers the teams' questions on their infrastructure and guides them through their runbooks, read-only."
+	switch {
+	case len(g.Spec.Rope.Callers) > 0 && len(g.Spec.Rope.People) > 0:
+		description += " One turn per call for a team's assistant; a conversation, turn after turn, for a person."
+	case len(g.Spec.Rope.People) > 0:
+		description += " A conversation, turn after turn: the contextId the first turn returns names it."
+	default:
+		description += " One turn per call."
+	}
 	card := a2a.AgentCard{
 		Name:                 name,
-		Description:          "Answers the teams' questions on their infrastructure and guides them through their runbooks, read-only. One turn per call.",
+		Description:          description,
 		Version:              strconv.FormatInt(g.Generation, 10),
 		SupportedInterfaces:  []*a2a.AgentInterface{a2a.NewAgentInterface("https://"+s.Host+Prefix+g.Name+"/", a2a.TransportProtocolJSONRPC)},
 		Capabilities:         a2a.AgentCapabilities{},
@@ -191,8 +201,9 @@ func (s *Server) serveCard(ctx context.Context, w http.ResponseWriter, g *v1alph
 	_ = json.NewEncoder(w).Encode(&card)
 }
 
-// callers are the Guide's assistants resolved in the approved list: the
-// gateway's own Allow rule, read again (spec 16 §5.1). No list: none.
+// callers are the Guide's assistants and persons resolved in the
+// approved list: the gateway's own Allow rule, read again (spec 16 §5.1).
+// No list: none.
 func (s *Server) callers(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]bib.Caller, error) {
 	var list v1alpha1.TakeCareApprovedList
 	if err := s.Reader.Get(ctx, client.ObjectKey{Name: bib.ListName}, &list); err != nil {
@@ -201,9 +212,12 @@ func (s *Server) callers(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]bib.
 		}
 		return nil, fmt.Errorf("get the approved list: %w", err)
 	}
-	wants := make([]bib.Want, 0, len(g.Spec.Rope.Callers))
+	wants := make([]bib.Want, 0, len(g.Spec.Rope.Callers)+len(g.Spec.Rope.People))
 	for _, n := range g.Spec.Rope.Callers {
 		wants = append(wants, bib.Want{Name: n, Kind: v1alpha1.CallerAssistant})
+	}
+	for _, n := range g.Spec.Rope.People {
+		wants = append(wants, bib.Want{Name: n, Kind: v1alpha1.CallerPerson})
 	}
 	callers, _ := bib.Resolve(&list, wants)
 	return callers, nil

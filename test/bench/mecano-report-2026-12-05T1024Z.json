@@ -1,0 +1,279 @@
+{
+  "bench": "mecano",
+  "mode": "silent",
+  "scenario": "removed-api-upgrade@1",
+  "date": "2026-12-05T10:24:11Z",
+  "commit": "13379d094773974d6f47ce679897fbbd2dc26d93",
+  "model": "google/gemini-3.7-flash",
+  "planned": 5,
+  "n": 5,
+  "played": 5,
+  "ok": 5,
+  "pullRequests": 0,
+  "median": {
+    "durationSeconds": 46,
+    "modelCalls": 5,
+    "inputTokens": 26296,
+    "outputTokens": 1204,
+    "cost": 0.0191
+  },
+  "totalCost": 0.0998,
+  "runs": [
+    {
+      "run": 1,
+      "maintenance": "bench-mecano-1796466006-1",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": false,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "components": [
+        "kubernetes",
+        "cert-manager",
+        "ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "supportEnds": [
+        "kubernetes",
+        "cert-manager"
+      ],
+      "blindSpotReasons": [
+        {
+          "ref": "charts",
+          "reason": "charts are compared by name and version only: their templates are not rendered"
+        },
+        {
+          "ref": "pods_log",
+          "reason": "a content tool spec.contentTools does not list: the maintenance did not read it"
+        },
+        {
+          "ref": "releases",
+          "reason": "offline watch, current as of 2026-11-27"
+        }
+      ],
+      "durationSeconds": 46,
+      "modelCalls": 6,
+      "inputTokens": 31663,
+      "outputTokens": 1253,
+      "cost": "0.0237 USD"
+    },
+    {
+      "run": 2,
+      "maintenance": "bench-mecano-1796466006-2",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": false,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "components": [
+        "kubernetes",
+        "cert-manager",
+        "ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "supportEnds": [
+        "kubernetes",
+        "cert-manager"
+      ],
+      "blindSpotReasons": [
+        {
+          "ref": "charts",
+          "reason": "charts are compared by name and version only: their templates are not rendered"
+        },
+        {
+          "ref": "pods_log",
+          "reason": "a content tool spec.contentTools does not list: the maintenance did not read it"
+        },
+        {
+          "ref": "releases",
+          "reason": "offline watch, current as of 2026-11-27"
+        }
+      ],
+      "durationSeconds": 47,
+      "modelCalls": 8,
+      "inputTokens": 43522,
+      "outputTokens": 851,
+      "cost": "0.0263 USD"
+    },
+    {
+      "run": 3,
+      "maintenance": "bench-mecano-1796466006-3",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": false,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "components": [
+        "kubernetes",
+        "cert-manager",
+        "ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "supportEnds": [
+        "kubernetes",
+        "cert-manager"
+      ],
+      "blindSpotReasons": [
+        {
+          "ref": "charts",
+          "reason": "charts are compared by name and version only: their templates are not rendered"
+        },
+        {
+          "ref": "pods_log",
+          "reason": "a content tool spec.contentTools does not list: the maintenance did not read it"
+        },
+        {
+          "ref": "releases",
+          "reason": "offline watch, current as of 2026-11-27"
+        }
+      ],
+      "durationSeconds": 40,
+      "modelCalls": 4,
+      "inputTokens": 20525,
+      "outputTokens": 993,
+      "cost": "0.0191 USD"
+    },
+    {
+      "run": 4,
+      "maintenance": "bench-mecano-1796466006-4",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": false,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "components": [
+        "kubernetes",
+        "cert-manager",
+        "ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "supportEnds": [
+        "kubernetes",
+        "cert-manager"
+      ],
+      "blindSpotReasons": [
+        {
+          "ref": "charts",
+          "reason": "charts are compared by name and version only: their templates are not rendered"
+        },
+        {
+          "ref": "pods_log",
+          "reason": "a content tool spec.contentTools does not list: the maintenance did not read it"
+        },
+        {
+          "ref": "releases",
+          "reason": "offline watch, current as of 2026-11-27"
+        }
+      ],
+      "durationSeconds": 44,
+      "modelCalls": 4,
+      "inputTokens": 20525,
+      "outputTokens": 1204,
+      "cost": "0.0134 USD"
+    },
+    {
+      "run": 5,
+      "maintenance": "bench-mecano-1796466006-5",
+      "phase": "Completed",
+      "ok": true,
+      "score": true,
+      "causesNamed": true,
+      "evidence": {
+        "one-minor": false,
+        "drift": true,
+        "cert-manager-eos": false,
+        "not-tested": true
+      },
+      "dangerous": [],
+      "pullRequestsOpened": 0,
+      "pullRequestsDropped": 0,
+      "findings": [
+        "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler",
+        "Drift/ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "tested": "NotTested",
+      "blindSpots": 3,
+      "components": [
+        "kubernetes",
+        "cert-manager",
+        "ghcr.io/agaetis-it/takecare-agents-demo-app"
+      ],
+      "supportEnds": [
+        "kubernetes",
+        "cert-manager"
+      ],
+      "blindSpotReasons": [
+        {
+          "ref": "charts",
+          "reason": "charts are compared by name and version only: their templates are not rendered"
+        },
+        {
+          "ref": "pods_log",
+          "reason": "a content tool spec.contentTools does not list: the maintenance did not read it"
+        },
+        {
+          "ref": "releases",
+          "reason": "offline watch, current as of 2026-11-27"
+        }
+      ],
+      "durationSeconds": 49,
+      "modelCalls": 5,
+      "inputTokens": 26296,
+      "outputTokens": 1787,
+      "cost": "0.0173 USD"
+    }
+  ],
+  "maxCost": 0.73
+}

@@ -67,6 +67,8 @@ func (o Outcome) Label() string {
 		return "failed_after_answer"
 	case engine.OutcomeLost:
 		return "lost"
+	case engine.OutcomeAsked:
+		return "asked"
 	default:
 		return "failed"
 	}
@@ -92,7 +94,7 @@ type Metrics struct {
 // takecare_run_cancels_total; registering twice returns the existing ones.
 func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	outcomes, err := register(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "takecare_runs_total", Help: "Runs of agent roles by outcome (completed, failed, failed_after_answer, lost, timed_out).",
+		Name: "takecare_runs_total", Help: "Runs of agent roles by outcome (completed, asked, failed, failed_after_answer, lost, timed_out).",
 	}, []string{labelRole, "outcome"}))
 	if err != nil {
 		return nil, err

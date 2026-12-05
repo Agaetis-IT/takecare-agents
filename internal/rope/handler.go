@@ -35,19 +35,36 @@ var (
 // task; every other operation is refused as unsupported (spec 16 §5.3).
 type handler struct{ s *Server }
 
-// SendMessage writes the call's record and waits for its turn, at most
-// the Guide's waitSeconds, then returns the task as it stands; the caller
-// reads it again with get.
+// SendMessage serves a send: from an assistant, a lead-climber call, one
+// turn (spec 16 §5.3); from a person, a turn of a full-mode conversation
+// (§6.2, sendFull). The kind is the approved list's, never the client's.
 func (h *handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
 	c := callOf(ctx)
-	g := c.guide
 	m := req.Message
 	if m == nil || m.ID == "" {
 		return nil, errNoMessage
 	}
+	if c.caller.Kind == v1alpha1.CallerPerson {
+		return h.sendFull(ctx, m)
+	}
 	if m.TaskID != "" || m.ContextID != "" {
-		h.s.Metrics.Refuse(g.Name, RefusedContextGiven)
+		h.s.Metrics.Refuse(c.guide.Name, RefusedContextGiven)
 		return nil, errContextGiven
+	}
+	return h.open(ctx, m, v1alpha1.ModeLeadClimber)
+}
+
+// open writes the record a message opens, a lead-climber call or a
+// conversation's first turn, and waits for that turn, at most the Guide's
+// waitSeconds, then returns its task as it stands; the caller reads it
+// again with get. The record's name comes from the caller and the message
+// id, so that a send retried with the same message finds its record.
+func (h *handler) open(ctx context.Context, m *a2a.Message, mode v1alpha1.ConversationMode) (a2a.SendMessageResult, error) {
+	c := callOf(ctx)
+	g := c.guide
+	turn := 0 // the lead climber's task is its record's
+	if mode == v1alpha1.ModeFull {
+		turn = 1
 	}
 	name, digest := Name(g.Name, c.caller.Name, m.ID), Digest(c.caller.Name, m.ID)
 	if conv, found, err := h.get(ctx, name); err != nil {
@@ -55,94 +72,157 @@ func (h *handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 	} else if found {
 		// A send retried with the same message: its own record, never
 		// another caller's or another message's.
-		if !sameMessage(conv, g.Name, c.caller.Name, digest) {
+		if !sameMessage(conv, g.Name, c.caller.Name, digest) || conv.Spec.Mode != mode {
 			return nil, errReused
 		}
-		return h.wait(ctx, conv)
+		return h.wait(ctx, conv, turn)
 	}
-	question := text(m)
-	masking, err := Masking(ctx, h.s.Reader)
+	masked, reason, phrase, err := h.screen(ctx, text(m))
 	if err != nil {
-		return nil, internal(ctx, err, "read the Ranger or the conversations")
-	}
-	masked, reason, phrase := "", "", ""
-	switch rule := masking.Refused(question); {
-	case strings.TrimSpace(question) == "":
-		reason, phrase = RefusedEmpty, PhraseEmpty
-	case len(question) > v1alpha1.MaxQuestionBytes:
-		reason, phrase = RefusedTooLong, PhraseTooLong
-	case rule != "":
-		reason, phrase = RefusedSecretShape, fmt.Sprintf(PhraseSecretShape, rule)
-	default:
-		switch masked, err = masking.Mask(question); {
-		case err != nil:
-			reason, phrase = RefusedUnmaskable, PhraseUnmaskable
-		case len(masked) > v1alpha1.MaxQuestionBytes:
-			// The masks are longer than what they hide: a question under
-			// the bound as sent may pass it once masked, and the record
-			// could not hold it. No text is kept.
-			masked, reason, phrase = "", RefusedTooLong, PhraseTooLong
-		}
+		return nil, err
 	}
 	if reason == "" {
-		if full, err := h.full(ctx, g); err != nil {
-			return nil, internal(ctx, err, "read the Ranger or the conversations")
-		} else if full {
-			c.tooMany = true
-			h.s.Metrics.Refuse(g.Name, RefusedQueueFull)
-			return nil, errQueueFull
+		if err := h.admit(ctx); err != nil {
+			return nil, err
 		}
 	}
-	conv, err := h.create(ctx, name, digest, masked, reason, phrase)
+	conv, err := h.create(ctx, name, digest, mode, masked, reason, phrase)
 	if err != nil {
 		return nil, err
 	}
 	if reason != "" {
-		return Task(conv, g), nil
+		return taskOf(conv, g, turn), nil
 	}
-	return h.wait(ctx, conv)
+	return h.wait(ctx, conv, turn)
+}
+
+// screen masks a question for the record, or says why it is refused with
+// no text kept (spec 16 §5.4, §9): empty, too long, a secret shape, or a
+// customer's pattern that cannot run.
+func (h *handler) screen(ctx context.Context, question string) (masked, reason, phrase string, err error) {
+	masking, err := Masking(ctx, h.s.Reader)
+	if err != nil {
+		return "", "", "", internal(ctx, err, "read the Ranger or the conversations")
+	}
+	switch rule := masking.Refused(question); {
+	case strings.TrimSpace(question) == "":
+		return "", RefusedEmpty, PhraseEmpty, nil
+	case len(question) > v1alpha1.MaxQuestionBytes:
+		return "", RefusedTooLong, PhraseTooLong, nil
+	case rule != "":
+		return "", RefusedSecretShape, fmt.Sprintf(PhraseSecretShape, rule), nil
+	}
+	switch masked, err = masking.Mask(question); {
+	case err != nil:
+		return "", RefusedUnmaskable, PhraseUnmaskable, nil
+	case len(masked) > v1alpha1.MaxQuestionBytes:
+		// The masks are longer than what they hide: a question under the
+		// bound as sent may pass it once masked, and the record could not
+		// hold it. No text is kept.
+		return "", RefusedTooLong, PhraseTooLong, nil
+	}
+	return masked, "", "", nil
+}
+
+// admit refuses a turn beyond the Guide's concurrency and queue: HTTP 429
+// with Retry-After, and no record.
+func (h *handler) admit(ctx context.Context) error {
+	c := callOf(ctx)
+	full, err := h.full(ctx, c.guide)
+	if err != nil {
+		return internal(ctx, err, "read the Ranger or the conversations")
+	}
+	if full {
+		c.tooMany = true
+		h.s.Metrics.Refuse(c.guide.Name, RefusedQueueFull)
+		return errQueueFull
+	}
+	return nil
+}
+
+// taskOf is the task of a record's turn: the record's own for a
+// lead-climber call (turn 0), the turn's for a conversation.
+func taskOf(conv *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, turn int) *a2a.Task {
+	if turn == 0 {
+		return Task(conv, g)
+	}
+	return TurnTask(conv, g, turn)
 }
 
 // create writes the record and its first turn: the masked question, or,
 // for a refused one, no text and the turn's end at once (spec 16 §9).
-func (h *handler) create(ctx context.Context, name, digest, masked, reason, phrase string) (*v1alpha1.TakeCareConversation, error) {
+func (h *handler) create(ctx context.Context, name, digest string, mode v1alpha1.ConversationMode, masked, reason, phrase string) (*v1alpha1.TakeCareConversation, error) {
 	c := callOf(ctx)
 	g := c.guide
+	channel := v1alpha1.ChannelRope
+	if mode == v1alpha1.ModeFull {
+		channel = v1alpha1.ChannelCLI // the takecare command, in 1.0 (spec 16 §3.2)
+	}
 	conv := &v1alpha1.TakeCareConversation{
 		Name: name, Namespace: h.s.Namespace, Labels: map[string]string{v1alpha1.LabelRole: "guide", GuideLabel: g.Name, MessageLabel: digest},
-		Spec: v1alpha1.TakeCareConversationSpec{Guide: g.Name, Mode: v1alpha1.ModeLeadClimber, Channel: v1alpha1.ChannelRope, Caller: c.caller.Name, Level: g.Status.Level},
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: g.Name, Mode: mode, Channel: channel, Caller: c.caller.Name, Level: g.Status.Level},
 	}
 	if err := h.s.Writer.Create(ctx, conv); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			// A concurrent send of the same message: its record stands.
 			existing, found, gerr := h.get(ctx, name)
-			if gerr != nil || !found || !sameMessage(existing, g.Name, c.caller.Name, digest) {
+			if gerr != nil || !found || !sameMessage(existing, g.Name, c.caller.Name, digest) || existing.Spec.Mode != mode {
 				return nil, errReused
 			}
 			return existing, nil
 		}
 		return nil, internal(ctx, err, "create the conversation")
 	}
-	now := metav1.NewTime(h.s.now())
 	before := conv.DeepCopy()
-	turn := v1alpha1.ConversationTurn{Time: now, Author: c.caller.Name, Question: masked}
-	conv.Status.Phase = v1alpha1.RunQueued
-	if reason != "" {
-		ctx, span := StartTurn(ctx, h.s.tracer(), conv)
-		turn.Question, turn.Outcome, turn.TraceID = "", v1alpha1.TurnRefused, span.SpanContext().TraceID().String()
-		span.SetAttributes(attribute.String(semconv.GuideOutcome, string(v1alpha1.TurnRefused)))
-		span.End()
-		conv.Status.Phase, conv.Status.Reason, conv.Status.CompletedAt = v1alpha1.RunCompleted, phrase, &now
-		conv.Status.Outcome, conv.Status.LastTurnTime, conv.Status.TraceID = v1alpha1.TurnRefused, &now, turn.TraceID
-		h.s.Metrics.Refuse(g.Name, reason)
-		h.s.Metrics.Turn(g.Name, ModeLabel(conv), ChannelLabel(conv), string(v1alpha1.TurnRefused))
-		log.FromContext(ctx).Info("a Rope call was refused", "conversation", conv.Name, "reason", reason, "traceID", turn.TraceID)
-	}
-	conv.Status.Turns, conv.Status.TurnCount = []v1alpha1.ConversationTurn{turn}, 1
+	r := h.refusal(ctx, conv, reason, phrase)
+	addTurn(&conv.Status, c.caller.Name, metav1.NewTime(h.s.now()), masked, r)
 	if err := h.s.Writer.Status().Patch(ctx, conv, client.MergeFrom(before)); err != nil {
 		return nil, internal(ctx, err, "record the question")
 	}
+	h.refused(ctx, conv, r)
 	return conv, nil
+}
+
+// refusal is a question the endpoint refused: its counter's reason, the
+// caller's phrase, and the trace of its turn.
+type refusal struct{ reason, phrase, traceID string }
+
+// refusal opens and ends the refused turn's own span (spec 16 §12); nil
+// when the question is not refused.
+func (h *handler) refusal(ctx context.Context, conv *v1alpha1.TakeCareConversation, reason, phrase string) *refusal {
+	if reason == "" {
+		return nil
+	}
+	_, span := StartTurn(ctx, h.s.tracer(), conv)
+	span.SetAttributes(attribute.String(semconv.GuideOutcome, string(v1alpha1.TurnRefused)))
+	span.End()
+	return &refusal{reason: reason, phrase: phrase, traceID: span.SpanContext().TraceID().String()}
+}
+
+// refused counts and logs a refused turn once it is written.
+func (h *handler) refused(ctx context.Context, conv *v1alpha1.TakeCareConversation, r *refusal) {
+	if r == nil {
+		return
+	}
+	h.s.Metrics.Refuse(conv.Spec.Guide, r.reason)
+	h.s.Metrics.Turn(conv.Spec.Guide, ModeLabel(conv), ChannelLabel(conv), string(v1alpha1.TurnRefused))
+	log.FromContext(ctx).Info("a Rope call was refused", "conversation", conv.Name, "reason", r.reason, "traceID", r.traceID)
+}
+
+// addTurn appends a turn to a record's status: Queued with its masked
+// question, or, refused, ended at once with no text. The record's run
+// fields are the new turn's: a conversation's next turn starts afresh.
+func addTurn(st *v1alpha1.TakeCareConversationStatus, author string, now metav1.Time, masked string, r *refusal) {
+	turn := v1alpha1.ConversationTurn{Time: now, Author: author, Question: masked}
+	st.Phase, st.Reason, st.Outcome, st.TraceID = v1alpha1.RunQueued, "", "", ""
+	st.StartedAt, st.CompletedAt, st.Engine, st.Degraded, st.Attempts = nil, nil, nil, nil, 0
+	if r != nil {
+		turn.Question, turn.Outcome, turn.TraceID = "", v1alpha1.TurnRefused, r.traceID
+		st.Phase, st.Reason, st.CompletedAt = v1alpha1.RunCompleted, r.phrase, &now
+		st.Outcome, st.LastTurnTime, st.TraceID = v1alpha1.TurnRefused, &now, r.traceID
+	}
+	st.Turns = append(st.Turns, turn)
+	st.TurnCount = int32(len(st.Turns)) //nolint:gosec // at most v1alpha1.MaxTurns
 }
 
 // full says whether the Guide holds concurrency + queue turns not ended
@@ -170,19 +250,23 @@ func Active(ctx context.Context, c client.Reader, namespace, guide string) (int,
 	return n, nil
 }
 
-// wait reads the record until its turn ends or the Guide's waitSeconds
-// pass, counted from the record's creation.
-func (h *handler) wait(ctx context.Context, conv *v1alpha1.TakeCareConversation) (a2a.SendMessageResult, error) {
+// wait reads the record until the turn ends (turn 0: the lead climber's
+// one) or the Guide's waitSeconds pass, counted from the turn's question.
+func (h *handler) wait(ctx context.Context, conv *v1alpha1.TakeCareConversation, turn int) (a2a.SendMessageResult, error) {
 	g := callOf(ctx).guide
 	poll := h.s.Poll
 	if poll <= 0 {
 		poll = DefaultPoll
 	}
-	deadline := conv.CreationTimestamp.Add(time.Duration(g.Spec.Rope.WaitSeconds) * time.Second)
-	if conv.CreationTimestamp.IsZero() {
-		deadline = h.s.now().Add(time.Duration(g.Spec.Rope.WaitSeconds) * time.Second)
+	from := conv.CreationTimestamp.Time
+	if turn > 0 && len(conv.Status.Turns) >= turn {
+		from = conv.Status.Turns[turn-1].Time.Time
 	}
-	for !terminal(conv) && h.s.now().Before(deadline) {
+	if from.IsZero() {
+		from = h.s.now()
+	}
+	deadline := from.Add(time.Duration(g.Spec.Rope.WaitSeconds) * time.Second)
+	for !turnEnded(conv, turn) && h.s.now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -194,7 +278,7 @@ func (h *handler) wait(ctx context.Context, conv *v1alpha1.TakeCareConversation)
 			conv = latest
 		}
 	}
-	return Task(conv, g), nil
+	return taskOf(conv, g, turn), nil
 }
 
 func (h *handler) get(ctx context.Context, name string) (*v1alpha1.TakeCareConversation, bool, error) {
@@ -208,18 +292,31 @@ func (h *handler) get(ctx context.Context, name string) (*v1alpha1.TakeCareConve
 	return &conv, true, nil
 }
 
-// GetTask returns the caller's own task of this Guide; any other is not
-// found (A2A 1.0 §3.3.2: never reveal what the caller may not see).
+// GetTask returns the caller's own task of this Guide, a lead-climber
+// call's or a turn of its conversation; any other is not found (A2A 1.0
+// §3.3.2: never reveal what the caller may not see).
 func (h *handler) GetTask(ctx context.Context, req *a2a.GetTaskRequest) (*a2a.Task, error) {
 	c := callOf(ctx)
-	conv, found, err := h.get(ctx, string(req.ID))
+	name, turn, ok := ParseTaskID(string(req.ID))
+	if !ok {
+		return nil, a2a.ErrTaskNotFound
+	}
+	// An assistant's tasks are lead-climber calls, a person's are turns.
+	mode := v1alpha1.ModeLeadClimber
+	if c.caller.Kind == v1alpha1.CallerPerson {
+		mode = v1alpha1.ModeFull
+	}
+	if (turn > 0) != (mode == v1alpha1.ModeFull) {
+		return nil, a2a.ErrTaskNotFound
+	}
+	conv, found, err := h.get(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if !found || conv.Spec.Guide != c.guide.Name || conv.Spec.Caller != c.caller.Name || conv.Spec.Mode != v1alpha1.ModeLeadClimber {
+	if !found || conv.Spec.Guide != c.guide.Name || conv.Spec.Caller != c.caller.Name || conv.Spec.Mode != mode || turn > len(conv.Status.Turns) {
 		return nil, a2a.ErrTaskNotFound
 	}
-	return Task(conv, c.guide), nil
+	return taskOf(conv, c.guide, turn), nil
 }
 
 // internal logs a failure of the operator's own and returns the bare

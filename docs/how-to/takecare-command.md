@@ -317,7 +317,7 @@ It writes only into the cluster it created, with that cluster's own kubeconfig: 
 
 ## `takecare guide`
 
-Coming: a person cannot converse with a Guide yet; until the Rope's full mode the Rope answers a person with 403 and the command exits 2 ([the Guide](guide.md#talking-with-it-yourself-coming)). A team's assistant can already delegate a question to a Guide through its Rope.
+A person converses with a Guide that serves them: the approved list names them as an entry of kind `Person`, and the Guide's `spec.rope.people` names that entry ([the Guide](guide.md#talking-with-it-yourself)). Anyone else gets the Rope's 403, and the command exits 2.
 
 ```bash
 takecare guide <guide> [--url U] [--ca-file F]                        # an interactive conversation

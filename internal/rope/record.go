@@ -8,6 +8,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,6 +38,8 @@ const (
 	PhraseFailed      = "the Guide's run failed"
 	PhraseTimedOut    = "the Guide's run timed out"
 	PhraseAsked       = "the Guide asked a question back, which a lead-climber call cannot answer"
+	PhraseRefused     = "refused: the question was not kept"
+	PhraseEnded       = "this conversation has ended: start a new one"
 )
 
 // Name is a lead-climber call's record: the Guide, then a hash of the
@@ -92,7 +98,8 @@ func Masking(ctx context.Context, c client.Reader) (*ranger.Text, error) {
 }
 
 // Task is the A2A task of a lead-climber record (spec 16 §5.4): its id and
-// context are the record's name; a completed one holds one artifact, the
+// context are the record's name (a conversation's turns have theirs,
+// TurnTask); a completed one holds one artifact, the
 // masked answer and its data, and nothing else.
 func Task(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) *a2a.Task {
 	t := &a2a.Task{ID: a2a.TaskID(c.Name), ContextID: c.Name}
@@ -122,7 +129,7 @@ func Task(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) *a2a.Task
 		// An answer, or the Guide's own refusal (a question outside its
 		// ground, or one asking it to act): the artifact, its outcome said.
 		status(a2a.TaskStateCompleted, "")
-		t.Artifacts = []*a2a.Artifact{artifact(c, g, turn)}
+		t.Artifacts = []*a2a.Artifact{artifact(c, g, turn, max(int(c.Status.TurnCount), len(c.Status.Turns)), true)}
 	default:
 		phrase := c.Status.Reason
 		if phrase == "" {
@@ -133,19 +140,22 @@ func Task(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) *a2a.Task
 	return t
 }
 
-func artifact(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, turn *v1alpha1.ConversationTurn) *a2a.Artifact {
+// artifact is a turn's one artifact: its masked answer and its data. The
+// blind spots are the record's last turn's only (edge): its status says
+// whether that answer rests on them.
+func artifact(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, turn *v1alpha1.ConversationTurn, n int, edge bool) *a2a.Artifact {
 	sources := make([]map[string]any, 0, len(turn.Sources))
 	for _, s := range turn.Sources {
 		sources = append(sources, map[string]any{"kind": s.Kind, "ref": s.Ref})
 	}
 	data := map[string]any{
 		"sources": sources, "conversation": c.Name, "level": string(c.Spec.Level),
-		"turn": max(int(c.Status.TurnCount), len(c.Status.Turns)), "outcome": string(turn.Outcome),
+		"turn": n, "outcome": string(turn.Outcome),
 	}
 	if turn.Runbook != nil {
 		data["runbook"] = map[string]any{"name": turn.Runbook.Name, "step": turn.Runbook.Step, "of": turn.Runbook.Of}
 	}
-	if d := c.Status.Degraded; d != nil && d.Reason == EdgeReason && g != nil && len(g.Status.BlindSpots) > 0 {
+	if d := c.Status.Degraded; edge && d != nil && d.Reason == EdgeReason && g != nil && len(g.Status.BlindSpots) > 0 {
 		spots := make([]map[string]any, 0, len(g.Status.BlindSpots))
 		for _, b := range g.Status.BlindSpots {
 			spots = append(spots, map[string]any{"entity": string(b.Entity), "reason": string(b.Reason)})
@@ -155,7 +165,171 @@ func artifact(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, turn 
 	return &a2a.Artifact{ID: answerName, Name: answerName, Parts: a2a.ContentParts{a2a.NewTextPart(turn.Answer), a2a.NewDataPart(data)}}
 }
 
-// terminal says whether a record's turn has ended.
+// terminal says whether a record's last turn has ended: a conversation
+// that ended has no turn running either.
 func terminal(c *v1alpha1.TakeCareConversation) bool {
-	return c.Status.Phase == v1alpha1.RunCompleted || c.Status.Phase == v1alpha1.RunFailed
+	switch c.Status.Phase {
+	case v1alpha1.RunCompleted, v1alpha1.RunFailed, v1alpha1.ConversationEnded:
+		return true
+	}
+	return false
+}
+
+// turnEnded says whether a record's turn has ended: turn 0 is a
+// lead-climber call's one; a conversation's turn n has ended once a later
+// one exists or the record's last turn has.
+func turnEnded(c *v1alpha1.TakeCareConversation, n int) bool {
+	if n == 0 || len(c.Status.Turns) == n {
+		return terminal(c)
+	}
+	return len(c.Status.Turns) > n
+}
+
+// taskSep joins a conversation's name and a turn's number in the turn's
+// task id: a record's name, a Guide's name included, holds no dot.
+const taskSep = "."
+
+// TaskID is the task id of a conversation's turn n (from 1): the record's
+// name and the turn's number, so that the task survives an operator
+// restart (spec 16 §5.3). It is also the A2A message id of the turn's run
+// on the engine, by which a send whose answer was lost is found again in
+// the conversation's context (§6.2).
+func TaskID(conversation string, n int) string {
+	return conversation + taskSep + strconv.Itoa(n)
+}
+
+// maxName is a record name's length: a Kubernetes label value's.
+const maxName = 63
+
+// ParseTaskID reads a task id: a lead-climber record's name (turn 0), or a
+// conversation's name and a turn's number. ok is false for anything else.
+func ParseTaskID(id string) (name string, turn int, ok bool) {
+	name, n, full := strings.Cut(id, taskSep)
+	if len(name) > maxName || !recordName.MatchString(name) {
+		return "", 0, false
+	}
+	if !full {
+		return name, 0, true
+	}
+	turn, err := strconv.Atoi(n)
+	if err != nil || turn < 1 || turn > v1alpha1.MaxTurns || strconv.Itoa(turn) != n {
+		return "", 0, false
+	}
+	return name, turn, true
+}
+
+var recordName = regexp.MustCompile(`^guide-[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+// TurnTask is the A2A task of a conversation's turn n (spec 16 §6.2): its
+// context is the record's name. A turn that ended with an answer, or with
+// the Guide's own refusal, is completed with the lead climber's artifact;
+// the Guide's question back is input-required, its text in the status
+// message and the artifact; a question the endpoint refused is rejected
+// with its fixed phrase; any other end is failed with a fixed phrase.
+func TurnTask(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, n int) *a2a.Task {
+	t := &a2a.Task{ID: a2a.TaskID(TaskID(c.Name, n)), ContextID: c.Name}
+	if n < 1 || n > len(c.Status.Turns) {
+		t.Status = a2a.TaskStatus{State: a2a.TaskStateUnspecified}
+		return t
+	}
+	turn := &c.Status.Turns[n-1]
+	last := n == len(c.Status.Turns)
+	when := turn.Time.Time
+	if last && c.Status.CompletedAt != nil {
+		when = c.Status.CompletedAt.Time
+	}
+	status := func(state a2a.TaskState, phrase string) {
+		t.Status = a2a.TaskStatus{State: state, Timestamp: new(when.UTC())}
+		if phrase != "" {
+			t.Status.Message = &a2a.Message{ID: string(t.ID) + "-status", Role: a2a.MessageRoleAgent, TaskID: t.ID, ContextID: c.Name, Parts: a2a.ContentParts{a2a.NewTextPart(phrase)}}
+		}
+	}
+	// The record's reason is its last turn's.
+	reason := func(fallback string) string {
+		if last && c.Status.Reason != "" {
+			return c.Status.Reason
+		}
+		return fallback
+	}
+	switch {
+	case last && (c.Status.Phase == "" || c.Status.Phase == v1alpha1.RunQueued):
+		status(a2a.TaskStateSubmitted, "")
+	case last && c.Status.Phase == v1alpha1.RunRunning:
+		status(a2a.TaskStateWorking, "")
+	case turn.Outcome == v1alpha1.TurnRefused && turn.Question == "" && turn.Answer == "":
+		// The endpoint refused the question: a fixed phrase, no text kept.
+		status(a2a.TaskStateRejected, reason(PhraseRefused))
+	case turn.Outcome == v1alpha1.TurnAnswered || turn.Outcome == v1alpha1.TurnRefused:
+		status(a2a.TaskStateCompleted, "")
+		t.Artifacts = []*a2a.Artifact{artifact(c, g, turn, n, last)}
+	case turn.Outcome == v1alpha1.TurnAsked:
+		// The Guide's question back ends the turn (spec 16 §6.2): the
+		// person answers it in the conversation's next message.
+		status(a2a.TaskStateInputRequired, turn.Answer)
+		t.Artifacts = []*a2a.Artifact{artifact(c, g, turn, n, last)}
+	default:
+		status(a2a.TaskStateFailed, reason(PhraseFailed))
+	}
+	return t
+}
+
+// EndedTask answers a message sent into a conversation that has ended
+// (spec 16 §6.3): a rejected task with the fixed phrase inviting a new
+// conversation, its data part saying Ended. No turn is recorded for it.
+func EndedTask(c *v1alpha1.TakeCareConversation) *a2a.Task {
+	t := &a2a.Task{ID: a2a.TaskID(c.Name + taskSep + "ended"), ContextID: c.Name}
+	t.Status = a2a.TaskStatus{State: a2a.TaskStateRejected, Message: &a2a.Message{
+		ID: string(t.ID) + "-status", Role: a2a.MessageRoleAgent, TaskID: t.ID, ContextID: c.Name, Parts: a2a.ContentParts{a2a.NewTextPart(PhraseEnded)},
+	}}
+	t.Artifacts = []*a2a.Artifact{{ID: answerName, Name: answerName, Parts: a2a.ContentParts{a2a.NewDataPart(map[string]any{
+		"conversation": c.Name, "turn": len(c.Status.Turns), "outcome": string(v1alpha1.ConversationEnded), "level": string(c.Spec.Level),
+	})}}}
+	return t
+}
+
+// Defaults of a conversation's bounds, as the CRD's (spec 16 §3.1).
+const (
+	DefaultMaxTurns  = 20
+	DefaultIdleHours = 24
+)
+
+// MaxTurns is the Guide's turns per conversation, its default when unset.
+func MaxTurns(g *v1alpha1.TakeCareGuide) int {
+	n := int(g.Spec.Rope.Conversation.MaxTurns)
+	if n <= 0 {
+		n = DefaultMaxTurns
+	}
+	return min(n, v1alpha1.MaxTurns)
+}
+
+// IdleEnd is when a conversation with no turn running ends for want of a
+// turn: its last turn's end plus the Guide's idleHours.
+func IdleEnd(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) time.Time {
+	h := int(g.Spec.Rope.Conversation.IdleHours)
+	if h <= 0 {
+		h = DefaultIdleHours
+	}
+	last := c.CreationTimestamp.Time
+	switch {
+	case c.Status.LastTurnTime != nil:
+		last = c.Status.LastTurnTime.Time
+	case c.Status.CompletedAt != nil:
+		last = c.Status.CompletedAt.Time
+	case len(c.Status.Turns) > 0:
+		last = c.Status.Turns[len(c.Status.Turns)-1].Time.Time
+	}
+	return last.Add(time.Duration(h) * time.Hour)
+}
+
+// Ended says whether a full-mode conversation has ended (spec 16 §6.3):
+// its phase says so, or, with no turn running, it holds the Guide's
+// maxTurns turns or had none for idleHours. A turn running never ends it.
+func Ended(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, now time.Time) bool {
+	switch c.Status.Phase {
+	case v1alpha1.ConversationEnded:
+		return true
+	case v1alpha1.RunCompleted, v1alpha1.RunFailed:
+		return len(c.Status.Turns) >= MaxTurns(g) || !now.Before(IdleEnd(c, g))
+	}
+	return false
 }
