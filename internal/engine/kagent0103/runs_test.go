@@ -50,6 +50,7 @@ type fakeA2A struct {
 	// sentContext is the contextId the send carried; listing is how
 	// ListTasks answers: one, none, two, foreign, not-found, paged.
 	sentContext string
+	sentMessage string
 	listing     string
 	listed      json.RawMessage
 }
@@ -66,7 +67,17 @@ const (
 	kParts          = "parts"
 	kRole           = "role"
 	toolPropose     = "propose_change"
-	kRepository     = "repository"
+	roleAgent       = "ROLE_AGENT"
+	askedQuestion   = "Which namespace, shop or payments?"
+
+	endingInputRequired = "input-required"
+	endingAuthRequired  = "auth-required"
+	listingForeign      = "foreign"
+	listingPaged        = "paged"
+	listingConversation = "conversation"
+	listingTwice        = "conversation-twice"
+	listingUnread       = "conversation-unread"
+	kRepository         = "repository"
 )
 
 func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +113,7 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "SendMessage":
 		var p struct {
 			Message struct {
+				ID        string `json:"messageId"`
 				ContextID string `json:"contextId"`
 				Parts     []struct {
 					Text string `json:"text"`
@@ -117,7 +129,7 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.sent = p.Message.Parts[0].Text
 		}
 		f.returnIm = p.Configuration.ReturnImmediately
-		f.sentContext = p.Message.ContextID
+		f.sentContext, f.sentMessage = p.Message.ContextID, p.Message.ID
 		f.mu.Unlock()
 		reply(map[string]any{"task": task("TASK_STATE_SUBMITTED", nil, "")})
 	case "GetTask":
@@ -165,9 +177,21 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(t)
 		case "canceled":
 			reply(task("TASK_STATE_CANCELED", nil, questionMarker+" canceled"))
-		case "input-required":
+		case endingInputRequired:
 			reply(task("TASK_STATE_INPUT_REQUIRED", nil, questionMarker+" which namespace holds the billing database?"))
-		case "auth-required":
+		case "input-required-ask-user":
+			// kagent's ask_user, paused for its confirmation: the
+			// status message carries function calls, no text.
+			t := task("TASK_STATE_INPUT_REQUIRED", nil, "")
+			call := map[string]any{"name": "adk_request_confirmation", "id": "c-2", kArgs: map[string]any{
+				"originalFunctionCall": map[string]any{"name": "ask_user", "id": "c-1", kArgs: map[string]any{"questions": []any{
+					map[string]any{"question": askedQuestion, "choices": []any{"shop", "payments"}},
+				}}},
+				"toolConfirmation": map[string]any{"hint": askedQuestion, "payload": map[string]any{"token": questionMarker}},
+			}}
+			t["status"].(map[string]any)["message"] = map[string]any{kMessageID: "s-2", kRole: roleAgent, kParts: []any{map[string]any{"data": call}}}
+			reply(t)
+		case endingAuthRequired:
 			reply(task("TASK_STATE_AUTH_REQUIRED", nil, questionMarker+" may I read the secret db-credentials?"))
 		case endingLost:
 			fail(-32001, "task not found")
@@ -213,10 +237,28 @@ func (f *fakeA2A) list(params json.RawMessage, reply func(any), fail func(int, s
 		page["tasks"], page["totalSize"] = []any{}, 0
 	case "two":
 		page["tasks"], page["totalSize"] = []any{of(p.ContextID, taskID), of(p.ContextID, "second")}, 2
-	case "foreign":
+	case listingForeign:
 		page["tasks"], page["totalSize"] = []any{of("another-context", taskID)}, 1
-	case "paged":
+	case listingPaged:
 		page["tasks"], page["totalSize"], page["nextPageToken"] = []any{}, 3, "Mw"
+	case listingConversation, listingUnread, listingTwice:
+		// A conversation's context: one task per turn, each opened by
+		// its turn's message.
+		turn := func(id, message string) map[string]any {
+			t := of(p.ContextID, id)
+			if f.listing != listingUnread || id != "t-2" {
+				t["history"] = []any{
+					map[string]any{kMessageID: message, kRole: "ROLE_USER", kParts: []any{map[string]any{partText: "q"}}},
+					map[string]any{kMessageID: "agent-" + id, kRole: roleAgent, kParts: []any{map[string]any{partText: "a"}}},
+				}
+			}
+			return t
+		}
+		second := p.ContextID + ".2"
+		if f.listing == listingTwice {
+			second = p.ContextID + ".3"
+		}
+		page["tasks"], page["totalSize"] = []any{turn("t-1", p.ContextID+".1"), turn("t-2", second), turn("t-3", p.ContextID+".3")}, 3
 	default:
 		// kagent 0.10.6 on a context it never stored: the session's
 		// read fails (task_query_store.go).
@@ -230,7 +272,7 @@ func (f *fakeA2A) list(params json.RawMessage, reply func(any), fail func(int, s
 func task(state string, artifacts []string, statusText string) map[string]any {
 	t := map[string]any{"id": taskID, "contextId": "4a16f2bf-f304-46cf-8dec-92149dabb0bc", "status": map[string]any{"state": state, "timestamp": "2026-10-30T10:58:30Z"}}
 	if statusText != "" {
-		t["status"].(map[string]any)["message"] = map[string]any{"messageId": "s-1", "role": "ROLE_AGENT", "parts": []any{map[string]any{"text": statusText}}}
+		t["status"].(map[string]any)["message"] = map[string]any{"messageId": "s-1", "role": roleAgent, "parts": []any{map[string]any{"text": statusText}}}
 	}
 	arts := make([]any, 0, len(artifacts))
 	for i, a := range artifacts {
@@ -326,8 +368,8 @@ func TestPollEndings(t *testing.T) {
 		{ending: "canceled", want: engine.OutcomeFailed, reason: "the task stopped in state TASK_STATE_CANCELED"},
 		{ending: endingLost, want: engine.OutcomeLost, unknown: true},
 		// A question the agent asked is the agent's text: the state only.
-		{ending: "input-required", want: engine.OutcomeFailed, reason: "the agent asked a question (input-required); the question is not kept"},
-		{ending: "auth-required", want: engine.OutcomeFailed, reason: "the agent asked for an authorization (auth-required); the request is not kept"},
+		{ending: endingInputRequired, want: engine.OutcomeFailed, reason: "the agent asked a question (input-required); the question is not kept"},
+		{ending: endingAuthRequired, want: engine.OutcomeFailed, reason: "the agent asked for an authorization (auth-required); the request is not kept"},
 	} {
 		t.Run(tc.ending, func(t *testing.T) {
 			srv, g := startFake(t, &fakeA2A{ending: tc.ending})
@@ -469,7 +511,7 @@ func callHistory() []any {
 		return map[string]any{"data": v, "metadata": map[string]any{"kagent_type": kind, "adk_author": "takecare_mecano"}}
 	}
 	msg := func(id string, parts ...any) map[string]any {
-		return map[string]any{kMessageID: id, kRole: "ROLE_AGENT", kParts: parts}
+		return map[string]any{kMessageID: id, kRole: roleAgent, kParts: parts}
 	}
 	text := func(s string, isErr bool) map[string]any {
 		return map[string]any{"content": []any{map[string]any{"type": partText, partText: s}}, "isError": isErr}
@@ -547,8 +589,8 @@ func TestFindTaskByTheSendsContext(t *testing.T) {
 		{listing: "one", want: taskID},
 		{listing: "none"},
 		{listing: "two", fails: true},
-		{listing: "foreign", fails: true},
-		{listing: "paged", fails: true},
+		{listing: listingForeign, fails: true},
+		{listing: listingPaged, fails: true},
 		{listing: "not-found", fails: true},
 	} {
 		t.Run(tc.listing, func(t *testing.T) {
@@ -572,5 +614,83 @@ func TestFindTaskByTheSendsContext(t *testing.T) {
 	r.ContextID = ""
 	if _, err := g.FindTask(context.Background(), r); err == nil {
 		t.Error("a send without a context cannot be looked up")
+	}
+}
+
+// A conversation's context holds a task per turn: a send carries its own
+// message id, and FindTask finds its task by the context and that id,
+// reading the tasks' history; "" when every history is read and none
+// holds it, an error when one is not returned or two hold it (spec 16
+// §6.2).
+func TestFindTaskByTheSendsMessage(t *testing.T) {
+	const ctxID = "guide-platform-12345678"
+	f := &fakeA2A{ending: endingCompleted}
+	srv, g := startFake(t, f)
+	r := run(srv.URL)
+	r.ContextID, r.MessageID = ctxID, ctxID+".2"
+	if _, err := g.Start(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if f.sentContext != ctxID || f.sentMessage != ctxID+".2" {
+		t.Fatalf("sent context %q, message %q", f.sentContext, f.sentMessage)
+	}
+	for _, tc := range []struct {
+		listing, message, want string
+		fails                  bool
+	}{
+		{listing: listingConversation, message: ctxID + ".2", want: "t-2"},
+		{listing: listingConversation, message: ctxID + ".4"},
+		{listing: listingConversation, message: "agent-t-1"},
+		{listing: listingUnread, message: ctxID + ".4", fails: true},
+		{listing: listingTwice, message: ctxID + ".3", fails: true},
+		{listing: listingForeign, message: ctxID + ".1", fails: true},
+		{listing: listingPaged, message: ctxID + ".1", fails: true},
+	} {
+		t.Run(tc.listing+" "+tc.message, func(t *testing.T) {
+			f.listing, r.MessageID = tc.listing, tc.message
+			got, err := g.FindTask(context.Background(), r)
+			if got != tc.want || (err != nil) != tc.fails {
+				t.Fatalf("FindTask = %q, %v; want %q, failure %v", got, err, tc.want, tc.fails)
+			}
+			var p struct {
+				ContextID     string `json:"contextId"`
+				HistoryLength *int   `json:"historyLength"`
+				PageSize      int    `json:"pageSize"`
+			}
+			if err := json.Unmarshal(f.listed, &p); err != nil || p.ContextID != ctxID || p.HistoryLength != nil || p.PageSize != findPageSize {
+				t.Errorf("ListTasks params %s: want the context, the histories and one page of %d", f.listed, findPageSize)
+			}
+		})
+	}
+}
+
+// The agent's question back is the run's normal end when the run says
+// so (the Guide's full mode): its text, or the questions of kagent's
+// ask_user call, never the call's other arguments. Without AskBack it
+// stays a failure with no text (TestPollEndings).
+func TestPollAskBack(t *testing.T) {
+	for ending, want := range map[string]string{
+		endingInputRequired:       questionMarker + " which namespace holds the billing database?",
+		"input-required-ask-user": askedQuestion,
+	} {
+		t.Run(ending, func(t *testing.T) {
+			srv, g := startFake(t, &fakeA2A{ending: ending})
+			r := run(srv.URL)
+			r.AskBack = true
+			res, err := pollUntilDone(t, g, r)
+			if err != nil || res.Outcome != engine.OutcomeAsked || res.Text != want {
+				t.Errorf("result = %+v, %v; want Asked with %q", res, err, want)
+			}
+			r.AskBack = false
+			if res, _ := pollUntilDone(t, g, r); res.Outcome != engine.OutcomeFailed || res.Text != "" {
+				t.Errorf("without AskBack: %+v", res)
+			}
+		})
+	}
+	srv, g := startFake(t, &fakeA2A{ending: endingAuthRequired})
+	r := run(srv.URL)
+	r.AskBack = true
+	if res, _ := pollUntilDone(t, g, r); res.Outcome != engine.OutcomeFailed || strings.Contains(res.Text+res.Reason, questionMarker) {
+		t.Errorf("auth-required with AskBack: %+v, want a failure with no text", res)
 	}
 }

@@ -1,0 +1,45 @@
+{
+  "source": "hand-written",
+  "date": "2026-12-04",
+  "description": "The second turn of the e2e person's conversation with the Guide in full mode (spec 16 §17 G5b): the first turn is guide-answer.json's two calls, and the engine's session gives this call the whole conversation, the first turn's question, runbook read and answer, then the next question. It answers from what the conversation read, citing RB-014, which the first turn kept, and walks the runbook's next step. offered is the hash of the Guide's four tools: the corpus's runbooks tools and kagent's ask_user.",
+  "exchanges": [
+    {
+      "fingerprint": {
+        "model": "e2e-doc",
+        "roles": [
+          "system",
+          "user",
+          "assistant",
+          "tool",
+          "assistant",
+          "user"
+        ],
+        "called": [
+          "runbooks_get"
+        ],
+        "offered": "f02af7e1164a1f9d"
+      },
+      "response": {
+        "id": "e2e-guide-conversation-1",
+        "object": "chat.completion",
+        "created": 1796342403,
+        "model": "e2e-doc",
+        "choices": [
+          {
+            "index": 0,
+            "finish_reason": "stop",
+            "message": {
+              "role": "assistant",
+              "content": "Step 5 of 7 of RB-014: since the path's idle timeout is the shorter, set the pool's idle recycling below it in billing-api's configuration, then watch the 504s for ten minutes before step 6.\n\nThe team applies the change; I change nothing.\n\n```json\n{\"sources\": [{\"kind\": \"Runbook\", \"ref\": \"RB-014\"}], \"runbook\": {\"name\": \"RB-014\", \"step\": 5, \"of\": 7}, \"edge\": false}\n```"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 2900,
+          "completion_tokens": 90,
+          "total_tokens": 2990
+        }
+      }
+    }
+  ]
+}

@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The e2e Guide, the approved list it names and its test issuer (spec 16
-# §17): one assistant served in lead-climber mode, and a second one listed
-# but not the Guide's caller. The e2e calls the Guide through the Rope
-# Gateway with tokens of the test issuer (hack/e2e.sh, guide_turn): the
+# §17 G3b, G5b): one assistant served in lead-climber mode, a second one
+# listed but not the Guide's caller, and one person served in full mode,
+# whose conversations end after two turns. The e2e calls the Guide
+# through the Rope Gateway with tokens of the test issuer (hack/e2e.sh, guide_turn): the
 # fake Slack image in its Rope mode serves the issuer's JWKS over https,
 # with a certificate of the run's private CA, which the list names with
 # caConfigMap (spec 16 §8). The key, the CA, the certificates and the
@@ -92,6 +93,10 @@ spec:
       kind: Assistant
       issuer: e2e-idp
       subject: e2e-other-subject
+    - name: e2e-person
+      kind: Person
+      issuer: e2e-idp
+      subject: e2e-person-subject
 ---
 apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareGuide
@@ -105,4 +110,7 @@ spec:
     - name: runbooks
   rope:
     callers: [e2e-assistant]
+    people: [e2e-person]
     waitSeconds: 90
+    conversation:
+      maxTurns: 2

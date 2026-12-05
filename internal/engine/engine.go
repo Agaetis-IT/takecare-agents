@@ -163,10 +163,22 @@ type Run struct {
 	// ConversationID ties the run's spans and the gateway's together
 	// (ADR 0006): the record's name.
 	ConversationID string
-	// ContextID, when set, is the A2A context the send opens: one per
-	// send, so that a send whose answer was lost can be looked up by it
-	// (TaskFinder). Empty: the engine picks one.
+	// ContextID, when set, is the A2A context the send opens or goes on
+	// with: one per send for a role's one-shot run, so that a send whose
+	// answer was lost can be looked up by it (TaskFinder); one per
+	// conversation for the Guide's full mode, whose runs share the
+	// engine's session (spec 16 §6.2). Empty: the engine picks one.
 	ContextID string
+	// MessageID, when set, is the A2A message ID of the send: a context
+	// holding several tasks finds the send's own by it. Empty: the client
+	// picks one, and a lookup expects one task in the context.
+	MessageID string
+	// AskBack says the agent's question back (input-required) is a normal
+	// end of the run, its text returned in Result.Text (OutcomeAsked): the
+	// Guide's full mode only, whose record keeps it masked (spec 16 §6.2,
+	// D7). Unset, the question stays a failure whose text is never kept
+	// (ReasonQuestionAsked, ADR 0006).
+	AskBack bool
 	// ToolResults names the tools whose calls a completed run returns in
 	// Result.Calls, read from the engine's record of the run; none: no
 	// call is read.
@@ -192,6 +204,9 @@ const (
 	OutcomeFailedAfterAnswer Outcome = "FailedAfterAnswer"
 	// OutcomeLost: the engine no longer knows the task (a restart lost it).
 	OutcomeLost Outcome = "Lost"
+	// OutcomeAsked: the agent asked a question back (input-required) on a
+	// run with AskBack; Result.Text is the question.
+	OutcomeAsked Outcome = "Asked"
 )
 
 // Result is the end of a run.

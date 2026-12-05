@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -119,6 +120,9 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 	}
 	msg := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(r.Message))
 	msg.ContextID = r.ContextID
+	if r.MessageID != "" {
+		msg.ID = r.MessageID
+	}
 	res, err := c.SendMessage(ctx, &a2a.SendMessageRequest{Message: msg, Config: &a2a.SendMessageConfig{ReturnImmediately: true}})
 	if err != nil {
 		return "", fmt.Errorf("send the run to %s: %w", r.Agent, err)
@@ -133,7 +137,11 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 // FindTask reads the tasks of the send's context (r.ContextID), after a
 // send whose answer was lost: the task's ID when the engine holds exactly
 // one, "" when it answers none. Any other answer is an error, the caller
-// cannot tell whether the send took.
+// cannot tell whether the send took. With r.MessageID, the context may
+// hold the tasks of earlier sends (the Guide's conversation, spec 16
+// §6.2): the send's own task is the one whose history holds that message
+// (a2a-go's task store keeps the message that opened a task in its
+// history), "" when every task's history is read and none holds it.
 //
 // kagent 0.10.6 answers ListTasks from its task store, filtered by
 // contextId (go/core/internal/a2a/task_query_store.go), and its python
@@ -151,9 +159,16 @@ func (g *Runs) FindTask(ctx context.Context, r engine.Run) (string, error) {
 		return "", err
 	}
 	none := 0
-	res, err := c.ListTasks(ctx, &a2a.ListTasksRequest{ContextID: r.ContextID, HistoryLength: &none})
+	req := &a2a.ListTasksRequest{ContextID: r.ContextID, HistoryLength: &none}
+	if r.MessageID != "" {
+		req.HistoryLength, req.PageSize = nil, findPageSize
+	}
+	res, err := c.ListTasks(ctx, req)
 	if err != nil {
 		return "", readError(err, int(status.Load()))
+	}
+	if r.MessageID != "" {
+		return byMessage(res, r)
 	}
 	var ids []string
 	for _, t := range res.Tasks {
@@ -170,6 +185,40 @@ func (g *Runs) FindTask(ctx context.Context, r engine.Run) (string, error) {
 		return ids[0], nil
 	}
 	return "", nil
+}
+
+// findPageSize is the page FindTask asks for: kagent 0.10.6 serves at most
+// 100 tasks a page (go/core/internal/a2a/task_query_store.go), more than a
+// conversation's 50 turns.
+const findPageSize = 100
+
+// byMessage finds, among a context's tasks, the one a message opened.
+func byMessage(res *a2a.ListTasksResponse, r engine.Run) (string, error) {
+	if res.NextPageToken != "" {
+		return "", fmt.Errorf("the engine's list for context %s is not on one page", r.ContextID)
+	}
+	var ids []string
+	for _, t := range res.Tasks {
+		if t == nil || t.ContextID != r.ContextID || t.ID == "" {
+			return "", fmt.Errorf("the engine's list for context %s holds another context's task", r.ContextID)
+		}
+		if len(t.History) == 0 {
+			// A task whose history is not returned could be the send's.
+			return "", fmt.Errorf("the engine returned task %s of context %s without its history", t.ID, r.ContextID)
+		}
+		if slices.ContainsFunc(t.History, func(m *a2a.Message) bool {
+			return m != nil && m.ID == r.MessageID && m.Role == a2a.MessageRoleUser
+		}) {
+			ids = append(ids, string(t.ID))
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", nil
+	case 1:
+		return ids[0], nil
+	}
+	return "", fmt.Errorf("the engine holds %d tasks for message %s", len(ids), r.MessageID)
 }
 
 // Poll implements engine.Runs.
@@ -190,6 +239,9 @@ func (g *Runs) Poll(ctx context.Context, r engine.Run, taskID string) (engine.Re
 		return engine.Result{}, false, nil
 	}
 	res := outcome(task)
+	if r.AskBack && task.Status.State == a2a.TaskStateInputRequired {
+		res = asked(task)
+	}
 	if res.Outcome == engine.OutcomeCompleted && len(r.ToolResults) > 0 {
 		// The calls come from the whole history, read once the task is
 		// over: the follow above reads none of it.
@@ -273,6 +325,62 @@ func outcome(t *a2a.Task) engine.Result {
 	default:
 		return engine.Result{Outcome: engine.OutcomeFailed, Text: answer, Reason: fmt.Sprintf("the task stopped in state %s", t.Status.State)}
 	}
+}
+
+// asked reads the agent's question back on a run with AskBack (the
+// Guide's full mode, spec 16 §6.2): the status message's text, else the
+// questions of kagent's ask_user call it carries, as a function call or
+// inside the confirmation kagent asks for it (kagent-adk 0.10.6,
+// tools/ask_user_tool.py: args.questions[].question). Nothing else of the
+// message is read: no tool argument, no payload.
+func asked(t *a2a.Task) engine.Result {
+	var lines []string
+	if m := t.Status.Message; m != nil {
+		if text := strings.TrimSpace(partsText(m.Parts)); text != "" {
+			lines = append(lines, text)
+		}
+		for _, p := range m.Parts {
+			if len(lines) > 0 || p == nil {
+				break
+			}
+			if d, ok := p.Content.(a2a.Data); ok {
+				m, _ := d.Value.(map[string]any)
+				lines = append(lines, askUserQuestions(m)...)
+			}
+		}
+	}
+	if len(lines) == 0 {
+		return engine.Result{Outcome: engine.OutcomeFailed, Reason: "the agent asked a question back without its text"}
+	}
+	return engine.Result{Outcome: engine.OutcomeAsked, Text: strings.Join(slices.Compact(lines), "\n")}
+}
+
+// askUserQuestions are the questions of an ask_user call in a function
+// call's data: {"name": "ask_user", "args": {"questions": [...]}}, or the
+// confirmation's {"name": "adk_request_confirmation", "args":
+// {"originalFunctionCall": {that call}}}.
+func askUserQuestions(data map[string]any) []string {
+	if data == nil {
+		return nil
+	}
+	args, _ := data["args"].(map[string]any)
+	switch data["name"] {
+	case "adk_request_confirmation":
+		orig, _ := args["originalFunctionCall"].(map[string]any)
+		return askUserQuestions(orig)
+	case "ask_user":
+		qs, _ := args["questions"].([]any)
+		var out []string
+		for _, q := range qs {
+			if m, ok := q.(map[string]any); ok {
+				if s, ok := m["question"].(string); ok && strings.TrimSpace(s) != "" {
+					out = append(out, strings.TrimSpace(s))
+				}
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // A failed task's status message is kagent's str(exception) or an ADK

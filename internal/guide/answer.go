@@ -26,6 +26,15 @@ func Message(question string) string {
 		"<question>\n" + question + "\n</question>"
 }
 
+// MessageFull is what the Guide's agent is asked for a turn of a person's
+// conversation (spec 16 §6.2, §10): the question, said to come from a
+// person who answers in the next turn. What was said before is the
+// engine's session. The question is the record's, already masked.
+func MessageFull(question string) string {
+	return "A person asks the question below, in a conversation with you: what was said before is in this conversation, and the person answers you in the next turn.\n\n" +
+		"<question>\n" + question + "\n</question>"
+}
+
 // Answer is what the operator reads of the agent's text.
 type Answer struct {
 	// Text is the answer without its block.
@@ -102,10 +111,18 @@ func withoutBlock(text string) string {
 // same call. When the calls could not be read, nothing can be checked and
 // every source is dropped.
 func Check(sources []v1alpha1.ConversationSource, calls []engine.ToolCall, unread string) ([]v1alpha1.ConversationSource, int) {
+	return CheckIn(sources, calls, unread, nil)
+}
+
+// CheckIn is Check for a turn of a conversation (spec 16 §6.2): a source
+// an earlier turn of it kept was read by a call of that turn's run, in
+// this conversation, and is kept again without a call of this one.
+func CheckIn(sources []v1alpha1.ConversationSource, calls []engine.ToolCall, unread string, earlier []v1alpha1.ConversationSource) ([]v1alpha1.ConversationSource, int) {
 	var kept []v1alpha1.ConversationSource
 	dropped := 0
 	for _, s := range sources {
-		if unread != "" || len(kept) >= v1alpha1.MaxSources || slices.Contains(kept, s) || !read(s, calls) {
+		known := slices.Contains(earlier, s)
+		if len(kept) >= v1alpha1.MaxSources || slices.Contains(kept, s) || !known && (unread != "" || !read(s, calls)) {
 			dropped++
 			continue
 		}
