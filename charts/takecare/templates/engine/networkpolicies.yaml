@@ -94,4 +94,78 @@ spec:
         - protocol: TCP
           port: 5432
 {{- end }}
+{{- with .Values.networkPolicies.engineAgentsEgress }}
+{{- if .enabled }}
+{{- $tracing := $.Values.kagent.otel.tracing }}
+{{- if and $tracing.enabled $tracing.exporter.otlp.endpoint (not .otlp) }}
+{{- fail "networkPolicies.engineAgentsEgress.otlp is REQUIRED when kagent.otel.tracing sends the engine's spans: the agent pods' egress names the collector (namespace, podSelector, port); without it their spans are dropped. Or set networkPolicies.engineAgentsEgress.enabled=false" }}
+{{- end }}
+---
+# Where the engine's agent pods may go (ADR 0004, ADR 0008): the gateway,
+# for every model and tool call; the kagent controller, which they call
+# back (KAGENT_URL, port 8083: sessions, tasks, A2A to other agents); DNS;
+# and the collector, when one is set (the controller copies its OTEL_*
+# into the agent pods). Nothing outside the cluster: an agent that tried
+# to bypass the gateway gets no connection. kagent 0.10.6 labels every
+# agent pod app=kagent (translator/agent/manifest_builder.go).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: takecare-engine-agents-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "takecare.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: kagent
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The gateway's proxy pods: model and MCP tool calls.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "takecare.gatewayNamespace" $ }}
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: {{ include "takecare.gatewayName" $ }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.gateway.port }}
+    # The kagent controller.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/component: controller
+      ports:
+        - protocol: TCP
+          port: 8083
+    {{- with .otlp }}
+    # The collector, for the agents' spans.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | default $.Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podSelector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .port }}
+    {{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
