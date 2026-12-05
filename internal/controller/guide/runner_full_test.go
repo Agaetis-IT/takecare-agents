@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -251,5 +252,26 @@ func TestQueuerEndsAtStoredSize(t *testing.T) {
 	}
 	if l := logs.String(); !strings.Contains(l, `"cause"="stored-size"`) || !strings.Contains(l, `"conversation"="guide-platform-big"`) || strings.Contains(l, "qqqq") || strings.Contains(l, "rb-000") {
 		t.Errorf("the end's log line = %q, want its cause and no content", l)
+	}
+}
+
+// In a conversation, a source an earlier turn kept is kept again when a
+// later answer cites it with no call of this turn's run; a source no turn
+// read is still dropped (spec 16 §6.3, the earlier sources CheckIn gets).
+func TestRunnerFullEarlierSources(t *testing.T) {
+	answer := "Same runbook, step 3.\n\n```json\n" + `{"sources":[{"kind":"Runbook","ref":"rb-restart"},{"kind":"Runbook","ref":"rb-unread"}]}` + "\n```"
+	c := personTurn("guide-platform-0000000e", 2)
+	c.Status.Turns[0].Sources = []v1alpha1.ConversationSource{{Kind: "Runbook", Ref: "rb-restart"}}
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: answer}, readyGuide(), c)
+	got := f.run(t, c.Name)
+	turn := got.Status.Turns[1]
+	if got.Status.Phase != v1alpha1.RunCompleted || turn.Outcome != v1alpha1.TurnAnswered {
+		t.Fatalf("status = %+v", got.Status)
+	}
+	if want := []v1alpha1.ConversationSource{{Kind: "Runbook", Ref: "rb-restart"}}; !slices.Equal(turn.Sources, want) {
+		t.Errorf("turn 2's sources = %+v, want %+v: the earlier turn's kept, the unread one dropped", turn.Sources, want)
+	}
+	if len(f.engine.asked) != 1 || len(got.Status.Turns[0].Sources) != 1 {
+		t.Errorf("%d runs, turn 1's sources %+v", len(f.engine.asked), got.Status.Turns[0].Sources)
 	}
 }
