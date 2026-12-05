@@ -40,7 +40,7 @@ REAL_MODEL_API_KEY="${TAKECARE_MODEL_API_KEY:-}"
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=88
+CHECKS_EXPECTED=90
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
