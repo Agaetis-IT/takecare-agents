@@ -192,7 +192,28 @@ The choices and their reasons are in the [ADRs](docs/adr/).
 
 ## Demo mode
 
-The same product on a local k3d cluster, with the `billing-api` scenery and the `proxy-timeout` incident ([spec 03](docs/specs/03-demo.md)). The demo never changes your kube context: its kubeconfig is `bin/takecare-demo.kubeconfig`.
+The same product on a local k3d cluster, with the `billing-api` scenery and three replayable incidents (`proxy-timeout`, `bad-config-rollout`, `missing-secret-key`; [spec 03](docs/specs/03-demo.md), [spec 14](docs/specs/14-scenarios.md)). The demo never changes your kube context.
+
+### With the `takecare` command
+
+[`takecare training`](docs/how-to/takecare-command.md#takecare-training) installs the demo without a checkout, from the signed images and charts of the command's own version, on a k3d cluster of its own with its own kubeconfig. Install the command first ([The `takecare` command](#the-takecare-command)); it needs Docker with at least 6 GiB of memory, k3d 5.9.0 or later, Helm 4.3.1 or later (Helm 4 only) and cosign v3, and checks them first.
+
+```bash
+export TAKECARE_MODEL_API_KEY=...   # or in your user settings file, at mode 0600; a .env in the current directory is not read
+takecare config view                # where each setting comes from, secrets masked
+takecare training up                # checks the signatures, then the cluster, TakeCare with the demo profile, the scenery and the roles
+takecare training incident          # triggers the failure and prints when its alerts are expected
+takecare training follow            # the alert, the investigation, the Doc's diagnosis and its publication, as they happen
+takecare training verdict           # the diagnosis scored against the scenario, then your own verdict, recorded in the training cluster
+takecare training reset             # puts the scenery back in shape; incident --scenario <id> switches to another incident
+takecare training down              # deletes the cluster and its state directory, after asking
+```
+
+`takecare training` does not post to Slack: diagnoses stay in the report server's log, and `follow` shows them. The screens, the Mécano's maintenance, the benches and Slack are run from a checkout, below.
+
+### From a checkout (contributors)
+
+From a clone of this repository, `make` runs the same demo from the code. Its kubeconfig is `bin/takecare-demo.kubeconfig`.
 
 ```bash
 export TAKECARE_MODEL_API_KEY=...   # or in a .env file (git-ignored), never written to the repository
@@ -214,7 +235,7 @@ The Guide is not part of the default demo: `make demo-bench-guide N=5` sets up i
 
 `DEMO_IMAGES=build` builds the images from this tree and imports them into the cluster. Without it, `demo-up` pulls the images of the version the charts name, the latest release, from the registry. A second `make demo-up` changes nothing and takes seconds. With `TAKECARE_SLACK_BOT_TOKEN` and `TAKECARE_SLACK_ONCALL_CHANNEL` (and optionally `TAKECARE_SLACK_REVIEW_CHANNEL`), diagnoses are posted to Slack; without them they go to the report server's log, and `make demo-verdict` reads them from the investigation. `make demo-bench N=5` runs the accuracy bench on the ongoing incident (see `test/bench/README.md`).
 
-Prerequisites: Docker with at least 6 GiB of memory (the stack uses about 4 GiB idle and up to 4.62 GiB during incidents and runs, measured on k3d with Grafana's dashboards and the Intendant's agent pass), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
+Prerequisites from a checkout: Docker with at least 6 GiB of memory (the stack uses about 4 GiB idle and up to 4.62 GiB during incidents and runs, measured on k3d with Grafana's dashboards and the Intendant's agent pass), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
 
 The demo caps each role's route to its model at 2,000,000 tokens an hour (`ranger.caps.models` in `charts/takecare/values-demo.yaml`), so that a run the engine cannot cancel stays bounded; the benches stay far below it.
 
