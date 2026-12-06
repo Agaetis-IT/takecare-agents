@@ -510,7 +510,7 @@ func TestAddonRBACIsReadOnly(t *testing.T) {
 	// exactly get, list and watch.
 	e2e := render(t, releaseName, append(profileArgs("demo"), "-f", filepath.Join(repoRoot, "test", "e2e", "values-e2e.yaml"))...)
 	checkAddonRBAC(t, e2e)
-	want := &rbacv1.PolicyRule{APIGroups: []string{"kagent.dev"}, Resources: []string{"agents"}, Verbs: []string{verbGet, verbList, verbWatch}}
+	want := &rbacv1.PolicyRule{APIGroups: []string{kagentGroup}, Resources: []string{"agents"}, Verbs: []string{verbGet, verbList, verbWatch}}
 	if diff := cmp.Diff(want, kagentAgentsRule(t, e2e)); diff != "" {
 		t.Errorf("the e2e's rule on kagent Agents (-want +got):\n%s", diff)
 	}
@@ -532,7 +532,7 @@ func TestAddonSandboxAgentsOptIn(t *testing.T) {
 	}
 	objs := render(t, releaseName, append(profileArgs("demo"), "-f", values)...)
 	checkAddonRBAC(t, objs)
-	want := &rbacv1.PolicyRule{APIGroups: []string{"kagent.dev"}, Resources: []string{"sandboxagents"}, Verbs: []string{verbGet, verbList, verbWatch}}
+	want := &rbacv1.PolicyRule{APIGroups: []string{kagentGroup}, Resources: []string{"sandboxagents"}, Verbs: []string{verbGet, verbList, verbWatch}}
 	if diff := cmp.Diff(want, kagentAgentsRule(t, objs)); diff != "" {
 		t.Errorf("the opt-in's rule on kagent SandboxAgents (-want +got):\n%s", diff)
 	}
@@ -547,7 +547,7 @@ func kagentAgentsRule(t *testing.T, objs []*unstructured.Unstructured) *rbacv1.P
 			continue
 		}
 		for _, r := range rulesByRole(t, []*unstructured.Unstructured{o})[kindRole+"/"+o.GetName()] {
-			if slices.Contains(r.APIGroups, "kagent.dev") {
+			if slices.Contains(r.APIGroups, kagentGroup) {
 				return &r
 			}
 		}

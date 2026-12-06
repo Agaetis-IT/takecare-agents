@@ -19,11 +19,11 @@ const PisteurFindingsConfigMap = "takecare-pisteur-findings"
 // findings ConfigMap.
 const MaxPisteurFindings = 100
 
-// PisteurCheck is a check of the Apprentice catalogue (spec 17 §5).
+// PisteurCheck is a check of the Apprentice catalog (spec 17 §5).
 // +kubebuilder:validation:Enum=MCP-01;MCP-02;MCP-03;MCP-04;AGT-01;AGT-02;AGT-03;AGT-04;K8S-01;K8S-02;K8S-03;GW-01;GW-02;SUP-01;TRC-01
 type PisteurCheck string
 
-// The catalogue's checks.
+// The catalog's checks.
 const (
 	CheckMCP01 PisteurCheck = "MCP-01"
 	CheckMCP02 PisteurCheck = "MCP-02"
@@ -42,7 +42,7 @@ const (
 	CheckTRC01 PisteurCheck = "TRC-01"
 )
 
-// PisteurChecks is the whole catalogue, in its order.
+// PisteurChecks is the whole catalog, in its order.
 var PisteurChecks = []PisteurCheck{
 	CheckMCP01, CheckMCP02, CheckMCP03, CheckMCP04,
 	CheckAGT01, CheckAGT02, CheckAGT03, CheckAGT04,
@@ -50,7 +50,7 @@ var PisteurChecks = []PisteurCheck{
 	CheckGW01, CheckGW02, CheckSUP01, CheckTRC01,
 }
 
-// PisteurSeverity is a finding's severity, fixed in the catalogue.
+// PisteurSeverity is a finding's severity, fixed in the catalog.
 // +kubebuilder:validation:Enum=Critical;High;Medium;Low
 type PisteurSeverity string
 
@@ -139,11 +139,11 @@ const (
 	BlindSpotServicesNotListed    CheckBlindSpotReason = "ServicesNotListed"
 )
 
-// CheckState is where a check of the catalogue stands after a sweep.
+// CheckState is where a check of the catalog stands after a sweep.
 // +kubebuilder:validation:Enum=Passed;Failed;Disabled;BlindSpot;NotImplemented
 type CheckState string
 
-// The checks' states. NotImplemented marks a check of the catalogue the
+// The checks' states. NotImplemented marks a check of the catalog the
 // running operator does not carry yet: never a pass.
 const (
 	CheckPassed         CheckState = "Passed"
@@ -256,7 +256,7 @@ type TakeCarePisteurStatus struct {
 	// +optional
 	ProposedMarkers []ProposedMarker `json:"proposedMarkers,omitempty"`
 
-	// Each check of the catalogue and its state.
+	// Each check of the catalog and its state.
 	// +kubebuilder:validation:MaxItems=15
 	// +listType=map
 	// +listMapKey=check
@@ -335,7 +335,7 @@ type ObjectReference struct {
 }
 
 // FindingEvidence is one piece of a finding's evidence: an object, a path
-// in it, and the catalogue's fixed key.
+// in it, and the catalog's fixed key.
 type FindingEvidence struct {
 	Ref ObjectReference `json:"ref"`
 	// A path in the object, list items named by their key.

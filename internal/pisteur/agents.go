@@ -214,7 +214,7 @@ func ParseAllowList(expr string) []string {
 		return nil
 	}
 	out := []string{}
-	for _, q := range strings.Split(strings.TrimSuffix(inner, "]"), ", ") {
+	for q := range strings.SplitSeq(strings.TrimSuffix(inner, "]"), ", ") {
 		t, err := strconv.Unquote(q)
 		if err != nil {
 			return nil

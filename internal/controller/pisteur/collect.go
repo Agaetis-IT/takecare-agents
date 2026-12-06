@@ -24,9 +24,14 @@ import (
 // The kagent kinds the collector reads in the engine's namespace, at
 // v1alpha2 (kagent 0.10.6).
 var (
-	AgentGVK        = schema.GroupVersionKind{Group: "kagent.dev", Version: "v1alpha2", Kind: "Agent"}
-	SandboxAgentGVK = schema.GroupVersionKind{Group: "kagent.dev", Version: "v1alpha2", Kind: "SandboxAgent"}
-	modelConfigGVK  = schema.GroupVersionKind{Group: "kagent.dev", Version: "v1alpha2", Kind: "ModelConfig"}
+	AgentGVK        = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "Agent"}
+	SandboxAgentGVK = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "SandboxAgent"}
+	modelConfigGVK  = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "ModelConfig"}
+)
+
+const (
+	kagentGroup   = "kagent.dev"
+	kagentVersion = "v1alpha2"
 )
 
 // kagentDefaultModelConfig is the ModelConfig an agent naming none uses.

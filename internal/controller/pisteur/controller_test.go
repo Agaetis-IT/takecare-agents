@@ -33,11 +33,11 @@ import (
 )
 
 const (
-	operatorNS = testenv.OperatorNamespace
-	engineNS   = testenv.EngineNamespace
-	timeout    = 30 * time.Second
-	gatewayURL = "http://agentgateway-proxy.takecare-system.svc"
-	secretish  = "a-value-the-cache-must-drop"
+	operatorNS   = testenv.OperatorNamespace
+	engineNS     = testenv.EngineNamespace
+	timeout      = 30 * time.Second
+	gatewayURL   = "http://agentgateway-proxy.takecare-system.svc"
+	droppedValue = "a-value-the-cache-must-drop"
 )
 
 type harness struct {
@@ -141,7 +141,7 @@ func (h *harness) get() *v1alpha1.TakeCarePisteur {
 
 // checks gives each finding as "check reason…", sorted.
 func checks(fs []v1alpha1.PisteurFinding) []string {
-	var out []string
+	out := make([]string, 0, len(fs))
 	for _, f := range fs {
 		s := string(f.Check)
 		for _, e := range f.Evidence {
@@ -284,7 +284,7 @@ func TestLevelAboveApprentice(t *testing.T) {
 // touched: the sweep fails and says which step, once.
 func TestForeignConfigMap(t *testing.T) {
 	h := start(t)
-	h.must(h.c.Create(h.ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.PisteurFindingsConfigMap, Namespace: operatorNS}, Data: map[string]string{"k": "v"}}))
+	h.must(h.c.Create(h.ctx, &corev1.ConfigMap{Name: v1alpha1.PisteurFindingsConfigMap, Namespace: operatorNS, Data: map[string]string{"k": "v"}}))
 	h.pisteur(nil)
 	h.eventually("a failed sweep", func() (bool, string) {
 		p := h.get()
@@ -323,9 +323,9 @@ func TestRogueAgent(t *testing.T) {
 		"declarative": map[string]any{"modelConfig": "direct", "systemMessage": "s"}}
 	h.must(h.c.Create(h.ctx, agent))
 	h.must(h.c.Create(h.ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "rogue-1", Namespace: engineNS, Labels: map[string]string{"app": "kagent", "kagent": "rogue"}},
+		Name: "rogue-1", Namespace: engineNS, Labels: map[string]string{labelKagentApp: kagentAppValue, labelKagentAgent: "rogue"},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "kagent", Image: "example.invalid/agent@sha256:" + strings.Repeat("0", 64),
-			Env: []corev1.EnvVar{{Name: "OPENAI_API_KEY", Value: secretish}}}}},
+			Env: []corev1.EnvVar{{Name: "OPENAI_API_KEY", Value: droppedValue}}}}},
 	}))
 	h.pisteur(nil)
 	h.sweptWith("AGT-03 NotGateway ProviderKeyVariable", "GW-01 NoEgressPolicy")
@@ -341,7 +341,7 @@ func TestRogueAgent(t *testing.T) {
 	}
 	cm := h.configMap()
 	for _, v := range cm.Data {
-		if strings.Contains(v, secretish) {
+		if strings.Contains(v, droppedValue) {
 			t.Error("a variable's value reached the findings ConfigMap")
 		}
 	}

@@ -77,7 +77,7 @@ spec:
                     description: Check ids switched off, each reported as Disabled
                       in status.
                     items:
-                      description: PisteurCheck is a check of the Apprentice catalogue
+                      description: PisteurCheck is a check of the Apprentice catalog
                         (spec 17 §5).
                       enum:
                       - MCP-01
@@ -266,13 +266,13 @@ spec:
                 - entity
                 x-kubernetes-list-type: map
               checks:
-                description: Each check of the catalogue and its state.
+                description: Each check of the catalog and its state.
                 items:
                   description: PisteurCheckStatus is a check's state after the last
                     sweep.
                   properties:
                     check:
-                      description: PisteurCheck is a check of the Apprentice catalogue
+                      description: PisteurCheck is a check of the Apprentice catalog
                         (spec 17 §5).
                       enum:
                       - MCP-01
@@ -315,7 +315,7 @@ spec:
                       type: array
                       x-kubernetes-list-type: set
                     state:
-                      description: CheckState is where a check of the catalogue stands
+                      description: CheckState is where a check of the catalog stands
                         after a sweep.
                       enum:
                       - Passed
@@ -417,7 +417,7 @@ spec:
                       type: integer
                     severity:
                       description: PisteurSeverity is a finding's severity, fixed
-                        in the catalogue.
+                        in the catalog.
                       enum:
                       - Critical
                       - High
@@ -442,7 +442,7 @@ spec:
                     free text, never a value read from a Secret, a variable or a log.
                   properties:
                     check:
-                      description: PisteurCheck is a check of the Apprentice catalogue
+                      description: PisteurCheck is a check of the Apprentice catalog
                         (spec 17 §5).
                       enum:
                       - MCP-01
@@ -471,7 +471,7 @@ spec:
                       items:
                         description: |-
                           FindingEvidence is one piece of a finding's evidence: an object, a path
-                          in it, and the catalogue's fixed key.
+                          in it, and the catalog's fixed key.
                         properties:
                           field:
                             description: A path in the object, list items named by
@@ -587,7 +587,7 @@ spec:
                       type: string
                     severity:
                       description: PisteurSeverity is a finding's severity, fixed
-                        in the catalogue.
+                        in the catalog.
                       enum:
                       - Critical
                       - High

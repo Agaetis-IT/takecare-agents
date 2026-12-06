@@ -15,19 +15,19 @@ import (
 // Spec 17 §5.2: no variable's value survives the cache's transform, in any
 // kind of container; the names stay, in their containers.
 func TestStripEnvValues(t *testing.T) {
-	const secretish = "value-that-must-not-survive"
+	const dropped = "value-that-must-not-survive"
 	env := func() []corev1.EnvVar {
 		return []corev1.EnvVar{
-			{Name: "OPENAI_API_KEY", Value: secretish},
-			{Name: "FROM_SECRET", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-				LocalObjectReference: corev1.LocalObjectReference{Name: secretish}, Key: secretish,
+			{Name: envOpenAIKey, Value: dropped},
+			{Name: envFromSecret, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+				Name: dropped, Key: dropped,
 			}}},
 		}
 	}
 	p := &corev1.Pod{Spec: corev1.PodSpec{
 		InitContainers:      []corev1.Container{{Name: "setup", Env: env()}},
-		Containers:          []corev1.Container{{Name: "kagent", Env: env()}},
-		EphemeralContainers: []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug", Env: env()}}},
+		Containers:          []corev1.Container{{Name: engNS, Env: env()}},
+		EphemeralContainers: []corev1.EphemeralContainer{{Name: "debug", Env: env()}},
 	}}
 	out, err := StripEnvValues(p)
 	if err != nil {
@@ -37,12 +37,12 @@ func TestStripEnvValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), secretish) || strings.Contains(string(raw), "valueFrom") {
+	if strings.Contains(string(raw), dropped) || strings.Contains(string(raw), "valueFrom") {
 		t.Errorf("a value survived the transform: %s", raw)
 	}
 	want := []EnvName{
-		{Container: "spec.initContainers[setup]", Name: "OPENAI_API_KEY"}, {Container: "spec.initContainers[setup]", Name: "FROM_SECRET"},
-		{Container: "spec.containers[kagent]", Name: "OPENAI_API_KEY"}, {Container: "spec.containers[kagent]", Name: "FROM_SECRET"},
+		{Container: containerSetup, Name: envOpenAIKey}, {Container: containerSetup, Name: envFromSecret},
+		{Container: containerKagent, Name: envOpenAIKey}, {Container: containerKagent, Name: envFromSecret},
 	}
 	if diff := cmp.Diff(want, PodEnv(out.(*corev1.Pod))); diff != "" {
 		t.Errorf("names (-want +got):\n%s", diff)

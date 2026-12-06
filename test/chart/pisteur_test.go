@@ -72,10 +72,10 @@ func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
 		APIKeySecret: platform.DummyKeySecretName,
 	}
 	inv.Agents = []pisteur.Agent{{
-		Ref:         v1alpha1.ObjectReference{Group: "kagent.dev", Kind: "Agent", Namespace: engineNamespace, Name: agent},
+		Ref:         v1alpha1.ObjectReference{Group: kagentGroup, Kind: "Agent", Namespace: engineNamespace, Name: agent},
 		ModelConfig: agent,
 		Role:        &pisteur.Role{Kind: "doc", Name: doc.Name, Namespace: releaseNamespace, Level: v1alpha1.LevelApprentice},
-		Pods: []pisteur.Pod{{Name: agent + "-1", Labels: map[string]string{"app": agentLabel, "kagent": agent}, Env: []pisteur.EnvName{
+		Pods: []pisteur.Pod{{Name: agent + "-1", Labels: map[string]string{agentSelectorKey: agentLabel, "kagent": agent}, Env: []pisteur.EnvName{
 			{Container: "spec.containers[kagent]", Name: "OPENAI_API_KEY"},
 			{Container: "spec.containers[kagent]", Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},
 		}}},

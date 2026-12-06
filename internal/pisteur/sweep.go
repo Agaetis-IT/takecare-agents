@@ -18,7 +18,7 @@ type Result struct {
 	// Findings are every open finding of the enabled checks, sorted by
 	// severity, check and object, the floor not applied.
 	Findings []v1alpha1.PisteurFinding
-	// Checks is each check of the catalogue and its state.
+	// Checks is each check of the catalog and its state.
 	Checks []v1alpha1.PisteurCheckStatus
 	// Markers are the Ranger changes that would close findings.
 	Markers []v1alpha1.ProposedMarker
@@ -28,7 +28,7 @@ type Result struct {
 // namespace of the scope the sweep could not read is their blind spot.
 var agentChecksIDs = []v1alpha1.PisteurCheck{v1alpha1.CheckAGT01, v1alpha1.CheckAGT03, v1alpha1.CheckAGT04, v1alpha1.CheckGW01}
 
-// Sweep runs the catalogue's enabled checks on an inventory.
+// Sweep runs the catalog's enabled checks on an inventory.
 func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
 	var all []v1alpha1.PisteurFinding
 	all = append(all, agentChecks(inv)...)
@@ -47,7 +47,7 @@ func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
 		}
 	}
 	res := Result{Findings: all}
-	for _, c := range Catalogue {
+	for _, c := range Catalog {
 		st := v1alpha1.PisteurCheckStatus{Check: c.ID}
 		for _, f := range all {
 			if f.Check == c.ID {
@@ -88,14 +88,14 @@ func Sort(fs []v1alpha1.PisteurFinding) {
 	})
 }
 
-// Counts are the open findings by family and severity, in the catalogue's
+// Counts are the open findings by family and severity, in the catalog's
 // order.
 func Counts(fs []v1alpha1.PisteurFinding) []v1alpha1.PisteurCount {
 	n := map[v1alpha1.PisteurCount]int32{}
 	for _, f := range fs {
 		n[v1alpha1.PisteurCount{Family: f.Family, Severity: f.Severity}]++
 	}
-	var out []v1alpha1.PisteurCount
+	out := make([]v1alpha1.PisteurCount, 0, len(n))
 	for k, v := range n {
 		k.Open = v
 		out = append(out, k)

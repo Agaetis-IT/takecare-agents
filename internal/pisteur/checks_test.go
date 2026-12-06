@@ -26,7 +26,7 @@ type got struct {
 }
 
 func summarize(fs []v1alpha1.PisteurFinding) []got {
-	var out []got
+	out := make([]got, 0, len(fs))
 	for _, f := range fs {
 		g := got{Check: f.Check, Severity: f.Severity}
 		for _, e := range f.Evidence {
@@ -69,7 +69,7 @@ func mustLookup(t *testing.T, id v1alpha1.PisteurCheck) Check {
 	t.Helper()
 	c, ok := Lookup(id)
 	if !ok {
-		t.Fatalf("%s is not in the catalogue", id)
+		t.Fatalf("%s is not in the catalog", id)
 	}
 	return c
 }
@@ -107,12 +107,12 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			inv.Ranger.Spec.Caps.Models[0].Name = "other"
 		}, []got{{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{"spec.caps"}}}},
 		{"AGT-03: the ModelConfig aimed at a provider", func(inv *Inventory) {
-			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = ModelConfig{Provider: "OpenAI", BaseURL: "https://api.openai.com/v1", Field: "spec.openAI.baseUrl", APIKeySecret: dummyKey}
+			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = ModelConfig{Provider: "OpenAI", BaseURL: "https://api.openai.com/v1", Field: fieldOpenAIBaseURL, APIKeySecret: dummyKey}
 		}, []got{
 			// The model route is not the gateway's: AGT-01 no longer
 			// knows the agent's model, and the dummy key is no longer
 			// exempt.
-			{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonNotGateway, v1alpha1.ReasonProviderKeyVariable}, []string{"spec.openAI.baseUrl", "spec.containers[kagent].env[OPENAI_API_KEY]"}},
+			{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonNotGateway, v1alpha1.ReasonProviderKeyVariable}, []string{fieldOpenAIBaseURL, "spec.containers[kagent].env[OPENAI_API_KEY]"}},
 			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{"spec.caps"}},
 		}},
 		{"AGT-03: a provider with no endpoint field", func(inv *Inventory) {
@@ -126,54 +126,54 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = mc
 		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.containers[kagent].env[OPENAI_API_KEY]"}}}},
 		{"AGT-03: another provider's key beside the dummy", func(inv *Inventory) {
-			inv.Agents[0].Pods[0].Env = append(inv.Agents[0].Pods[0].Env, EnvName{Container: "spec.initContainers[setup]", Name: "ANTHROPIC_API_KEY"})
+			inv.Agents[0].Pods[0].Env = append(inv.Agents[0].Pods[0].Env, EnvName{Container: containerSetup, Name: "ANTHROPIC_API_KEY"})
 		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.initContainers[setup].env[ANTHROPIC_API_KEY]"}}}},
 		{"AGT-04: an act tool below Expert", func(inv *Inventory) {
 			inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, "pods_delete")
-			key := routes.MCPPolicyName(routes.Role{Kind: "doc", Name: "doc"}, "kubernetes")
+			key := routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")
 			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
 		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[takecare-doc-doc-kubernetes].toolNames[pods_delete]"}}}},
 		{"AGT-04: an allow-list wider than the agent's tools", func(inv *Inventory) {
-			key := routes.MCPPolicyName(routes.Role{Kind: "doc", Name: "doc"}, "kubernetes")
+			key := routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")
 			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
 		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{"spec.backend.mcp.authorization.policy.matchExpressions[0]"}}}},
 		{"AGT-04: an allow-list the operator does not write", func(inv *Inventory) {
-			inv.AllowLists[routes.MCPPolicyName(routes.Role{Kind: "doc", Name: "doc"}, "kubernetes")] = nil
+			inv.AllowLists[routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")] = nil
 		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{"spec.backend.mcp.authorization.policy.matchExpressions[0]"}}}},
 		{"GW-01: no egress policy", func(inv *Inventory) { inv.NetworkPolicies = nil }, []got{
-			{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{"metadata.labels"}},
+			{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{fieldLabels}},
 		}},
 		{"GW-01: a policy selecting other pods", func(inv *Inventory) {
-			inv.NetworkPolicies[0].Spec.PodSelector.MatchLabels = map[string]string{"app": "other"}
-		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{"metadata.labels"}}}},
+			inv.NetworkPolicies[0].Spec.PodSelector.MatchLabels = map[string]string{labelApp: "other"}
+		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{fieldLabels}}}},
 		{"GW-01: an ingress-only policy", func(inv *Inventory) {
 			inv.NetworkPolicies[0].Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
-		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{"metadata.labels"}}}},
+		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{fieldLabels}}}},
 		{"GW-01: egress to an address range", extraRule(networkingv1.NetworkPolicyEgressRule{
 			To: []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: "0.0.0.0/0"}}}, Ports: port(443),
-		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4].to[0]"}}}},
+		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress4}}}},
 		{"GW-01: a rule with no peer", extraRule(networkingv1.NetworkPolicyEgressRule{Ports: port(443)}),
 			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4]"}}}},
 		{"GW-01: the gateway on every port", extraRule(networkingv1.NetworkPolicyEgressRule{
 			To: []networkingv1.NetworkPolicyPeer{{
-				NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": opNS}},
-				PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"gateway.networking.k8s.io/gateway-name": "agentgateway-proxy"}},
+				NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{labelNamespaceName: opNS}},
+				PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"gateway.networking.k8s.io/gateway-name": gwName}},
 			}},
-		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4].to[0]"}}}},
+		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress4}}}},
 		{"GW-01: every pod of the gateway's namespace", extraRule(networkingv1.NetworkPolicyEgressRule{
-			To:    []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": opNS}}}},
+			To:    []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{labelNamespaceName: opNS}}}},
 			Ports: port(80),
-		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4].to[0]"}}}},
+		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress4}}}},
 		{"GW-01: every namespace", extraRule(networkingv1.NetworkPolicyEgressRule{
 			To: []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{}}}, Ports: port(80),
-		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4].to[0]"}}}},
+		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress4}}}},
 		{"GW-01: the collector's rule with no collector on the platform", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "" },
-			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[3].to[0]"}}}},
+			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}}}},
 		{"GW-01: a collector outside the cluster admits nothing", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "https://otlp.example.com:4317" },
-			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[3].to[0]"}}}},
+			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}}}},
 		{"GW-01: the collector on another port", func(inv *Inventory) {
 			inv.Platform.OTLPEndpoint = "http://takecare-otel-collector.takecare-system.svc:4318"
-		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[3].to[0]"}}}},
+		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}}}},
 		{"GW-02: no masking pattern", func(inv *Inventory) { inv.Ranger.Spec.Masking = v1alpha1.Masking{} },
 			[]got{{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoMasking}, []string{"spec.masking"}}}},
 	}
@@ -260,7 +260,7 @@ func TestCheckStates(t *testing.T) {
 		state[c.Check] = c
 	}
 	if len(res.Checks) != len(v1alpha1.PisteurChecks) {
-		t.Errorf("%d checks listed, want the catalogue's %d", len(res.Checks), len(v1alpha1.PisteurChecks))
+		t.Errorf("%d checks listed, want the catalog's %d", len(res.Checks), len(v1alpha1.PisteurChecks))
 	}
 	if s := state[v1alpha1.CheckGW02]; s.State != v1alpha1.CheckDisabled || s.Count != 0 {
 		t.Errorf("GW-02 disabled: %+v", s)
@@ -295,7 +295,7 @@ func TestProposedMarkers(t *testing.T) {
 		ID, Kind string
 		Patch    []string
 	}
-	var gotMarkers []marker
+	gotMarkers := make([]marker, 0, len(res.Markers))
 	for _, m := range res.Markers {
 		g := marker{ID: m.ID, Kind: string(m.Marker)}
 		for _, op := range m.RangerPatch {
@@ -324,10 +324,11 @@ func TestProposedMarkers(t *testing.T) {
 // Findings sort by severity, check and object; their ids are stable and
 // tell objects apart.
 func TestFindingOrderAndIDs(t *testing.T) {
-	a := v1alpha1.ObjectReference{Group: "kagent.dev", Kind: "Agent", Namespace: engNS, Name: "a"}
+	a := v1alpha1.ObjectReference{Group: kagentGroup, Kind: "Agent", Namespace: engNS, Name: "a"}
 	b := a
 	b.Name = "b"
-	if FindingID(v1alpha1.CheckAGT03, a) != FindingID(v1alpha1.CheckAGT03, a) || FindingID(v1alpha1.CheckAGT03, a) == FindingID(v1alpha1.CheckAGT03, b) ||
+	a2 := a
+	if FindingID(v1alpha1.CheckAGT03, a) != FindingID(v1alpha1.CheckAGT03, a2) || FindingID(v1alpha1.CheckAGT03, a) == FindingID(v1alpha1.CheckAGT03, b) ||
 		FindingID(v1alpha1.CheckAGT03, a) == FindingID(v1alpha1.CheckGW01, a) {
 		t.Error("finding ids are not stable per check and object")
 	}
@@ -338,7 +339,7 @@ func TestFindingOrderAndIDs(t *testing.T) {
 		{Check: v1alpha1.CheckAGT03, Severity: v1alpha1.SeverityCritical, Object: a},
 	}
 	Sort(fs)
-	var order []string
+	order := make([]string, 0, len(fs))
 	for _, f := range fs {
 		order = append(order, string(f.Check)+"/"+f.Object.Name)
 	}
@@ -351,17 +352,17 @@ func TestFindingOrderAndIDs(t *testing.T) {
 }
 
 // Every reason belongs to exactly the checks spec 17 §6.1 gives it, and the
-// catalogue holds the API's fifteen checks.
-func TestCatalogueMatchesTheAPI(t *testing.T) {
-	ids := make([]v1alpha1.PisteurCheck, len(Catalogue))
-	for i, c := range Catalogue {
+// catalog holds the API's fifteen checks.
+func TestCatalogMatchesTheAPI(t *testing.T) {
+	ids := make([]v1alpha1.PisteurCheck, len(Catalog))
+	for i, c := range Catalog {
 		ids[i] = c.ID
 		if len(c.Reasons) == 0 {
 			t.Errorf("%s has no reason", c.ID)
 		}
 	}
 	if !slices.Equal(ids, v1alpha1.PisteurChecks) {
-		t.Errorf("catalogue %v, API %v", ids, v1alpha1.PisteurChecks)
+		t.Errorf("catalog %v, API %v", ids, v1alpha1.PisteurChecks)
 	}
 	if severity(mustLookup(t, v1alpha1.CheckMCP04), v1alpha1.ReasonOverriddenToRead) != v1alpha1.SeverityHigh ||
 		severity(mustLookup(t, v1alpha1.CheckMCP04), v1alpha1.ReasonWriteVerbName) != v1alpha1.SeverityMedium {
@@ -370,7 +371,7 @@ func TestCatalogueMatchesTheAPI(t *testing.T) {
 }
 
 func TestParseAllowList(t *testing.T) {
-	for _, tools := range [][]string{nil, {"pods_list"}, {"a", "b \"quoted\""}} {
+	for _, tools := range [][]string{nil, {toolPodsList}, {"a", "b \"quoted\""}} {
 		want := tools
 		if want == nil {
 			want = []string{}

@@ -42,7 +42,7 @@ type sweep struct {
 	resolved   []v1alpha1.PisteurFinding
 }
 
-// sweep runs the catalogue, records the full set in the findings
+// sweep runs the catalog, records the full set in the findings
 // ConfigMap and the listed part in the status. A step that fails leaves
 // the last completed sweep's findings in place and says which step.
 func (r *Reconciler) sweep(ctx context.Context, p *v1alpha1.TakeCarePisteur, now time.Time) *sweep {
@@ -204,13 +204,11 @@ func (r *Reconciler) record(ctx context.Context, p *v1alpha1.TakeCarePisteur, fs
 		data[f.ID], size = string(b), size+len(f.ID)+len(b)
 	}
 	cm := &corev1.ConfigMap{
-		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: v1alpha1.PisteurFindingsConfigMap, Namespace: r.OperatorNamespace,
-			Labels:          map[string]string{"app.kubernetes.io/managed-by": apply.FieldOwner, "app.kubernetes.io/part-of": "takecare"},
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(p, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCarePisteur))},
-		},
-		Data: data,
+		APIVersion: "v1", Kind: "ConfigMap",
+		Name: v1alpha1.PisteurFindingsConfigMap, Namespace: r.OperatorNamespace,
+		Labels:          map[string]string{"app.kubernetes.io/managed-by": apply.FieldOwner, "app.kubernetes.io/part-of": "takecare"},
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(p, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCarePisteur))},
+		Data:            data,
 	}
 	var cur corev1.ConfigMap
 	switch err := r.Reader.Get(ctx, client.ObjectKeyFromObject(cm), &cur); {

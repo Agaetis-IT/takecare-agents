@@ -6,6 +6,7 @@ package pisteur
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -105,12 +106,7 @@ func governsEgress(np *networkingv1.NetworkPolicy) bool {
 	if len(np.Spec.PolicyTypes) == 0 {
 		return len(np.Spec.Egress) > 0
 	}
-	for _, t := range np.Spec.PolicyTypes {
-		if t == networkingv1.PolicyTypeEgress {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(np.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
 }
 
 func selects(sel *metav1.LabelSelector, set map[string]string) bool {

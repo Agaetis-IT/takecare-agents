@@ -13,6 +13,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
 
+// labelCheck is the metrics' label holding a check's id.
+const labelCheck = "check"
+
 // Metrics are the Pisteur's (spec 17 §12): gauges of the last completed
 // sweep, counters of resolved findings and sweeps, and the sweeps'
 // duration.
@@ -29,11 +32,11 @@ type Metrics struct {
 func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	m := &Metrics{
 		Findings: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: semconv.MetricPisteurFindings,
-			Help: "Open findings of the Pisteur's last completed sweep, by family, severity and check."}, []string{"family", "severity", "check"}),
+			Help: "Open findings of the Pisteur's last completed sweep, by family, severity and check."}, []string{"family", "severity", labelCheck}),
 		Resolved: prometheus.NewCounterVec(prometheus.CounterOpts{Name: semconv.MetricPisteurResolved,
-			Help: "Findings of the Pisteur no longer seen at a sweep, by family and check."}, []string{"family", "check"}),
+			Help: "Findings of the Pisteur no longer seen at a sweep, by family and check."}, []string{"family", labelCheck}),
 		BlindSpots: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: semconv.MetricPisteurBlindSpots,
-			Help: "1 per check and blind spot reason of the Pisteur's last completed sweep: what it could not read."}, []string{"check", "reason"}),
+			Help: "1 per check and blind spot reason of the Pisteur's last completed sweep: what it could not read."}, []string{labelCheck, "reason"}),
 		Sweeps: prometheus.NewCounterVec(prometheus.CounterOpts{Name: semconv.MetricPisteurSweeps,
 			Help: "Sweeps of the Pisteur, by outcome: completed, failed."}, []string{"outcome"}),
 		Duration: prometheus.NewHistogram(prometheus.HistogramOpts{Name: semconv.MetricPisteurSweepDuration,

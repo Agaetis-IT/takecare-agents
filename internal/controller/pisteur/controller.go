@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package pisteur is the controller of the Pisteur (spec 17): it sweeps
-// the agent platform with the Apprentice catalogue on a schedule and on
+// the agent platform with the Apprentice catalog on a schedule and on
 // changes, and reports its findings, blind spots and proposed Markers in
 // its status and one ConfigMap. It reads; its one write outside its own
 // status is that ConfigMap.

@@ -16,8 +16,10 @@ import (
 const (
 	engineAgentsEgress = "takecare-engine-agents-egress"
 	// agentLabel is the app label kagent 0.10.6 sets on every agent pod.
-	agentLabel  = "kagent"
-	profileDemo = "demo"
+	agentLabel = "kagent"
+	// agentSelectorKey is the label key kagent puts agentLabel under.
+	agentSelectorKey = "app"
+	profileDemo      = "demo"
 )
 
 // egressPeer is one egress rule, flattened for comparison: the peer's
@@ -44,7 +46,7 @@ func engineEgressPeers(t *testing.T, objs []*unstructured.Unstructured) []egress
 	// kagent 0.10.6 labels every agent pod app=kagent and nothing else of
 	// its chart (translator/agent/manifest_builder.go): the controller
 	// and the database keep their own egress.
-	if diff := cmp.Diff(map[string]string{"app": agentLabel}, np.Spec.PodSelector.MatchLabels); diff != "" || len(np.Spec.PodSelector.MatchExpressions) != 0 {
+	if diff := cmp.Diff(map[string]string{agentSelectorKey: agentLabel}, np.Spec.PodSelector.MatchLabels); diff != "" || len(np.Spec.PodSelector.MatchExpressions) != 0 {
 		t.Errorf("%s selects (-want +got):\n%s", np.Name, diff)
 	}
 	if len(np.Spec.PolicyTypes) != 1 || np.Spec.PolicyTypes[0] != networkingv1.PolicyTypeEgress {

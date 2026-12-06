@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
-// Package pisteur holds the Pisteur's Apprentice catalogue (spec 17 §5):
+// Package pisteur holds the Pisteur's Apprentice catalog (spec 17 §5):
 // deterministic, model-free checks of the agent platform over an inventory
 // the controller reads. The same inventory gives the same findings. A check
 // that cannot read what it needs reports a blind spot, never a pass.
@@ -15,7 +15,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
-// Check is one entry of the catalogue: its family, its severity and the
+// Check is one entry of the catalog: its family, its severity and the
 // reasons its findings may carry (spec 17 §6.1). MCP-04 alone fixes its
 // severity per reason.
 type Check struct {
@@ -28,8 +28,8 @@ type Check struct {
 	Implemented bool
 }
 
-// Catalogue is the whole Apprentice catalogue, in its order.
-var Catalogue = []Check{
+// Catalog is the whole Apprentice catalog, in its order.
+var Catalog = []Check{
 	{ID: v1alpha1.CheckMCP01, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonNoIngressPolicy, v1alpha1.ReasonIngressFromOther)},
 	{ID: v1alpha1.CheckMCP02, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonSchemeHTTP)},
 	{ID: v1alpha1.CheckMCP03, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonNotInConnectors)},
@@ -49,13 +49,13 @@ var Catalogue = []Check{
 
 func reasons(r ...v1alpha1.FindingReason) []v1alpha1.FindingReason { return r }
 
-// Lookup returns a check of the catalogue.
+// Lookup returns a check of the catalog.
 func Lookup(id v1alpha1.PisteurCheck) (Check, bool) {
-	i := slices.IndexFunc(Catalogue, func(c Check) bool { return c.ID == id })
+	i := slices.IndexFunc(Catalog, func(c Check) bool { return c.ID == id })
 	if i < 0 {
 		return Check{}, false
 	}
-	return Catalogue[i], true
+	return Catalog[i], true
 }
 
 // severity is a finding's severity: its check's, or its reason's for
