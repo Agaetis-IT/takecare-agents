@@ -451,7 +451,7 @@ demo-bench-kine: ## Kiné bench: N silent reviews at Practitioner of a fixed inv
 	hack/bench-kine.sh $(N)
 demo-bench-mecano: ## Mécano bench: N silent maintenances at Practitioner, scored against test/scenarios/removed-api-upgrade.yaml; a pull request opened fails a run (BENCH_MIN=k fails under k; BENCH_MAX_COST=usd stops before the cap; PROPOSE=1 measures non-silent runs and their draft pull requests, no bar).
 	hack/bench-mecano.sh $(if $(PROPOSE),--propose) $(N)
-demo-bench-guide: ## Guide bench: N passes of each question of test/bench/guide/scenarios.yaml through the Rope, as an assistant of a test issuer made at run time, scored by deterministic matchers (BENCH_MIN=k fails a scenario under k; BENCH_SCENARIOS="id ..." plays only those; needs the Rope endpoint).
+demo-bench-guide: ## Guide bench: N passes of each question of test/bench/guide/scenarios.yaml through the Rope, as an assistant of a test issuer made at run time, scored by deterministic matchers (BENCH_MIN=k fails a scenario under k; BENCH_SCENARIOS="id ..." plays only those; BENCH_MAX_COST=usd stops before the cap; needs the Rope endpoint).
 	hack/bench-guide.sh $(N)
 demo-screens: ## Port-forward Prometheus, Alertmanager, Jaeger and Grafana, and print the URLs.
 	hack/demo.sh screens

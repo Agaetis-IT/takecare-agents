@@ -56,19 +56,22 @@ type fakeA2A struct {
 }
 
 const (
-	taskID          = "4818fe0d-d26d-4427-9179-0271ee08229b"
-	endingCompleted = "completed"
-	endingLost      = "lost"
-	endingNever     = "never"
-	endingCalls     = "completed-calls"
-	kMessageID      = "messageId"
-	kArgs           = "args"
-	kResponse       = "response"
-	kParts          = "parts"
-	kRole           = "role"
-	toolPropose     = "propose_change"
-	roleAgent       = "ROLE_AGENT"
-	askedQuestion   = "Which namespace, shop or payments?"
+	taskID            = "4818fe0d-d26d-4427-9179-0271ee08229b"
+	endingCompleted   = "completed"
+	endingLost        = "lost"
+	endingNever       = "never"
+	endingCalls       = "completed-calls"
+	endingUsage       = "completed-usage"
+	endingUsageUnread = "completed-usage-unread"
+	kMessageID        = "messageId"
+	kArgs             = "args"
+	kResponse         = "response"
+	kParts            = "parts"
+	kRole             = "role"
+	toolPropose       = "propose_change"
+	roleAgent         = "ROLE_AGENT"
+	roleUser          = "ROLE_USER"
+	askedQuestion     = "Which namespace, shop or payments?"
 
 	endingInputRequired = "input-required"
 	endingAuthRequired  = "auth-required"
@@ -133,71 +136,7 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		reply(map[string]any{"task": task("TASK_STATE_SUBMITTED", nil, "")})
 	case "GetTask":
-		n := f.reads.Add(1)
-		if n <= f.cutReads {
-			hj, _ := w.(http.Hijacker)
-			conn, _, _ := hj.Hijack()
-			_ = conn.Close()
-			return
-		}
-		if n == f.cutReads+1 && f.ending != endingNever && f.ending != endingLost {
-			reply(task("TASK_STATE_WORKING", nil, ""))
-			return
-		}
-		switch f.ending {
-		case endingCompleted:
-			reply(task("TASK_STATE_COMPLETED", []string{"Root cause: the proxy's idle timeout is shorter than the pool's."}, ""))
-		case endingCalls:
-			var p struct {
-				HistoryLength *int `json:"historyLength"`
-			}
-			_ = json.Unmarshal(req.Params, &p)
-			t := task("TASK_STATE_COMPLETED", []string{"{}"}, "")
-			if p.HistoryLength == nil {
-				t["history"] = callHistory()
-			}
-			reply(t)
-		case "completed-empty":
-			reply(task("TASK_STATE_COMPLETED", nil, ""))
-		case "failed-after-answer":
-			reply(task("TASK_STATE_FAILED", []string{"Root cause: the proxy's idle timeout."}, "Error code: 500 - "+questionMarker))
-		case "failed":
-			reply(task("TASK_STATE_FAILED", nil, "Error code: 401 - {'error': {'message': 'Missing Authentication header "+questionMarker+"', 'code': 401}}"))
-		case "failed-ranger":
-			reply(task("TASK_STATE_FAILED", nil, "Error code: 403 - {'error': {'message': '"+ranger.RejectMessage+"', 'echo': '"+questionMarker+"'}}"))
-		case "failed-limited":
-			reply(task("TASK_STATE_FAILED", nil, "Error code: 429 - {'error': '"+questionMarker+" rate limited'}"))
-		case "failed-code":
-			t := task("TASK_STATE_FAILED", nil, questionMarker+" the model stopped")
-			t["status"].(map[string]any)["message"].(map[string]any)["metadata"] = map[string]any{"kagent_error_code": "MAX_TOKENS"}
-			reply(t)
-		case "failed-code-text":
-			t := task("TASK_STATE_FAILED", nil, "boom")
-			t["status"].(map[string]any)["message"].(map[string]any)["metadata"] = map[string]any{"kagent_error_code": questionMarker}
-			reply(t)
-		case "canceled":
-			reply(task("TASK_STATE_CANCELED", nil, questionMarker+" canceled"))
-		case endingInputRequired:
-			reply(task("TASK_STATE_INPUT_REQUIRED", nil, questionMarker+" which namespace holds the billing database?"))
-		case "input-required-ask-user":
-			// kagent's ask_user, paused for its confirmation: the
-			// status message carries function calls, no text.
-			t := task("TASK_STATE_INPUT_REQUIRED", nil, "")
-			call := map[string]any{"name": "adk_request_confirmation", "id": "c-2", kArgs: map[string]any{
-				"originalFunctionCall": map[string]any{"name": "ask_user", "id": "c-1", kArgs: map[string]any{"questions": []any{
-					map[string]any{"question": askedQuestion, "choices": []any{"shop", "payments"}},
-				}}},
-				"toolConfirmation": map[string]any{"hint": askedQuestion, "payload": map[string]any{"token": questionMarker}},
-			}}
-			t["status"].(map[string]any)["message"] = map[string]any{kMessageID: "s-2", kRole: roleAgent, kParts: []any{map[string]any{"data": call}}}
-			reply(t)
-		case endingAuthRequired:
-			reply(task("TASK_STATE_AUTH_REQUIRED", nil, questionMarker+" may I read the secret db-credentials?"))
-		case endingLost:
-			fail(-32001, "task not found")
-		case endingNever:
-			reply(task("TASK_STATE_WORKING", nil, ""))
-		}
+		f.getTask(w, req.Params, reply, fail)
 	case "ListTasks":
 		f.list(req.Params, reply, fail)
 	case "CancelTask":
@@ -212,6 +151,77 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		fail(-32601, "method not found")
+	}
+}
+
+// getTask answers GetTask as f.ending says.
+func (f *fakeA2A) getTask(w http.ResponseWriter, params json.RawMessage, reply func(any), fail func(int, string)) {
+	n := f.reads.Add(1)
+	if n <= f.cutReads {
+		hj, _ := w.(http.Hijacker)
+		conn, _, _ := hj.Hijack()
+		_ = conn.Close()
+		return
+	}
+	if n == f.cutReads+1 && f.ending != endingNever && f.ending != endingLost {
+		reply(task("TASK_STATE_WORKING", nil, ""))
+		return
+	}
+	switch f.ending {
+	case endingCompleted:
+		reply(task("TASK_STATE_COMPLETED", []string{"Root cause: the proxy's idle timeout is shorter than the pool's."}, ""))
+	case endingCalls:
+		var p struct {
+			HistoryLength *int `json:"historyLength"`
+		}
+		_ = json.Unmarshal(params, &p)
+		t := task("TASK_STATE_COMPLETED", []string{"{}"}, "")
+		if p.HistoryLength == nil {
+			t["history"] = callHistory()
+		}
+		reply(t)
+	case endingUsage, endingUsageUnread:
+		f.usageTask(params, reply, fail)
+	case "completed-empty":
+		reply(task("TASK_STATE_COMPLETED", nil, ""))
+	case "failed-after-answer":
+		reply(task("TASK_STATE_FAILED", []string{"Root cause: the proxy's idle timeout."}, "Error code: 500 - "+questionMarker))
+	case "failed":
+		reply(task("TASK_STATE_FAILED", nil, "Error code: 401 - {'error': {'message': 'Missing Authentication header "+questionMarker+"', 'code': 401}}"))
+	case "failed-ranger":
+		reply(task("TASK_STATE_FAILED", nil, "Error code: 403 - {'error': {'message': '"+ranger.RejectMessage+"', 'echo': '"+questionMarker+"'}}"))
+	case "failed-limited":
+		reply(task("TASK_STATE_FAILED", nil, "Error code: 429 - {'error': '"+questionMarker+" rate limited'}"))
+	case "failed-code":
+		t := task("TASK_STATE_FAILED", nil, questionMarker+" the model stopped")
+		t["status"].(map[string]any)["message"].(map[string]any)["metadata"] = map[string]any{"kagent_error_code": "MAX_TOKENS"}
+		reply(t)
+	case "failed-code-text":
+		t := task("TASK_STATE_FAILED", nil, "boom")
+		t["status"].(map[string]any)["message"].(map[string]any)["metadata"] = map[string]any{"kagent_error_code": questionMarker}
+		reply(t)
+	case "canceled":
+		reply(task("TASK_STATE_CANCELED", nil, questionMarker+" canceled"))
+	case endingInputRequired:
+		reply(task("TASK_STATE_INPUT_REQUIRED", nil, questionMarker+" which namespace holds the billing database?"))
+	case "input-required-ask-user":
+		// kagent's ask_user, paused for its confirmation: the
+		// status message carries function calls, no text.
+		t := task("TASK_STATE_INPUT_REQUIRED", nil, "")
+		call := map[string]any{"name": "adk_request_confirmation", "id": "c-2", kArgs: map[string]any{
+			"originalFunctionCall": map[string]any{"name": "ask_user", "id": "c-1", kArgs: map[string]any{"questions": []any{
+				map[string]any{"question": askedQuestion, "choices": []any{"shop", "payments"}},
+			}}},
+			"toolConfirmation": map[string]any{"hint": askedQuestion, "payload": map[string]any{"token": questionMarker}},
+		}}
+		t["status"].(map[string]any)["message"] = map[string]any{kMessageID: "s-2", kRole: roleAgent, kParts: []any{map[string]any{"data": call}}}
+		reply(t)
+	case endingAuthRequired:
+		reply(task("TASK_STATE_AUTH_REQUIRED", nil, questionMarker+" may I read the secret db-credentials?"))
+	case endingLost:
+		fail(-32001, "task not found")
+	case endingNever:
+		reply(task("TASK_STATE_WORKING", nil, ""))
 	}
 }
 
@@ -248,7 +258,7 @@ func (f *fakeA2A) list(params json.RawMessage, reply func(any), fail func(int, s
 			t := of(p.ContextID, id)
 			if f.listing != listingUnread || id != "t-2" {
 				t["history"] = []any{
-					map[string]any{kMessageID: message, kRole: "ROLE_USER", kParts: []any{map[string]any{partText: "q"}}},
+					map[string]any{kMessageID: message, kRole: roleUser, kParts: []any{map[string]any{partText: "q"}}},
 					map[string]any{kMessageID: "agent-" + id, kRole: roleAgent, kParts: []any{map[string]any{partText: "a"}}},
 				}
 			}
@@ -517,7 +527,7 @@ func callHistory() []any {
 		return map[string]any{"content": []any{map[string]any{"type": partText, partText: s}}, "isError": isErr}
 	}
 	return []any{
-		map[string]any{kMessageID: "u-1", kRole: "ROLE_USER", kParts: []any{map[string]any{partText: "Maintenance."}}},
+		map[string]any{kMessageID: "u-1", kRole: roleUser, kParts: []any{map[string]any{partText: "Maintenance."}}},
 		msg("m-1",
 			data("function_call", map[string]any{"id": "c1", keyName: toolPropose, kArgs: map[string]any{kRepository: "acme/shop", "branch": "takecare/mecano/m-1", "files": []any{}}}),
 			data("function_call", map[string]any{"id": "c2", keyName: toolPropose, kArgs: map[string]any{kRepository: "acme/sandbox"}}),

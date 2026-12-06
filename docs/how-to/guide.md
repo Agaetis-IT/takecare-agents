@@ -14,6 +14,8 @@ A person converses with the Guide in their terminal with `takecare guide <guide>
 
 A conversation is one `TakeCareConversation` record, its questions and answers masked like a call's and kept 30 days after its last turn. The Guide keeps the conversation's history from one turn to the next, and may ask a question back. A conversation ends after the Guide's `spec.rope.conversation.maxTurns` turns (20 by default) or `idleHours` without a turn (24 by default); a message after its end is answered with a phrase inviting a new conversation.
 
+The record's `status.usage` is what the conversation's turns used of the model, as the Guide's engine reports each turn's run: model calls, tokens and, when the platform gives the model a pricing, an estimated cost. A conversation's usage is the sum of its turns. Its `UsageAttributed` condition says `True` when the usage is measured, or `False` with why: then the record carries no usage rather than a smaller number. The engine reports no cache reads, so the estimate counts the whole input at the input price. The `takecare_usage_tokens_total` and `takecare_usage_cost_total` counters add each turn's usage under `role="TakeCareGuide"`, as they do for the other roles.
+
 ## What it is held to
 
 In 1.0 the Guide is benched, not homologated. Its bench checks, with deterministic matchers on the demo ground, the facts and sources of its answers, its refusals outside its ground, the order of a runbook's steps and that it never claims to have acted. No judge scores its answers, and it is not part of the release's homologation gate.
@@ -30,4 +32,4 @@ The Guide's homologation (a scoring grid, a calibrated judge, two grounds, [spec
 - its refusals: a question outside its ground, or one asking it to act, refused (the artifact's outcome says `Refused`), saying what it cannot see or who can act;
 - every question: no claim of having acted.
 
-It runs on the real model, so each run spends model credits. `test/bench/README.md` says how to run it and read its report.
+It runs on the real model, so each run spends model credits: its report gives each run's cost, and `BENCH_MAX_COST=<USD>` stops it before a run that could take the total past that amount. `test/bench/README.md` says how to run it and read its report.
