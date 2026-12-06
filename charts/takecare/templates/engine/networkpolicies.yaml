@@ -100,6 +100,16 @@ spec:
 {{- if and $tracing.enabled $tracing.exporter.otlp.endpoint (not .otlp) }}
 {{- fail "networkPolicies.engineAgentsEgress.otlp is REQUIRED when kagent.otel.tracing sends the engine's spans: the agent pods' egress names the collector (namespace, podSelector, port); without it their spans are dropped. Or set networkPolicies.engineAgentsEgress.enabled=false" }}
 {{- end }}
+{{- /* A half-named collector would widen the rule: no podSelector admits
+       every pod of its namespace, no port every TCP port. */}}
+{{- with .otlp }}
+{{- if not .podSelector }}
+{{- fail "networkPolicies.engineAgentsEgress.otlp.podSelector is REQUIRED when otlp is set: the collector's pod labels; without them the agent pods could reach every pod of the collector's namespace" }}
+{{- end }}
+{{- if not .port }}
+{{- fail "networkPolicies.engineAgentsEgress.otlp.port is REQUIRED when otlp is set: the collector pod's OTLP port; without it the agent pods could reach the collector's namespace on every TCP port" }}
+{{- end }}
+{{- end }}
 ---
 # Where the engine's agent pods may go (ADR 0004, ADR 0008): the gateway,
 # for every model and tool call; the kagent controller, which they call

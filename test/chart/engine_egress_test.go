@@ -148,3 +148,51 @@ func TestEngineAgentsEgressNeedsTheCollector(t *testing.T) {
 	// Turning the policy off is the other way out.
 	render(t, releaseName, append(args, flagSet, "networkPolicies.engineAgentsEgress.enabled=false")...)
 }
+
+// A half-named collector refuses to render rather than widen the rule:
+// with no podSelector the agents would reach every pod of the collector's
+// namespace, with no port every TCP port of the selected pods. The check
+// holds whether tracing is on or not, since the rule renders from otlp.
+func TestEngineAgentsEgressNeedsAWholeCollector(t *testing.T) {
+	const (
+		otlpNamespace = "networkPolicies.engineAgentsEgress.otlp.namespace=observability"
+		otlpPods      = "networkPolicies.engineAgentsEgress.otlp.podSelector.app=otel"
+		otlpPort      = "networkPolicies.engineAgentsEgress.otlp.port=4317"
+		noPods        = "otlp.podSelector is REQUIRED"
+		noPort        = "otlp.port is REQUIRED"
+	)
+	prod := append(profileArgs(profileProd), prodSets...)
+	tests := []struct {
+		name, missing string
+		sets          []string
+	}{
+		{"namespace alone", noPods, []string{otlpNamespace}},
+		{"no podSelector", noPods, []string{otlpNamespace, otlpPort}},
+		{"port alone", noPods, []string{otlpPort}},
+		{"no port", noPort, []string{otlpNamespace, otlpPods}},
+	}
+	for _, tt := range tests {
+		for _, tracing := range []bool{false, true} {
+			args := append([]string{}, prod...)
+			if tracing {
+				args = append(args, flagSet, "kagent.otel.tracing.exporter.otlp.endpoint=http://otel.observability.svc:4317")
+			}
+			for _, s := range tt.sets {
+				args = append(args, flagSet, s)
+			}
+			name := tt.name
+			if tracing {
+				name += ", tracing on"
+			}
+			t.Run(name, func(t *testing.T) {
+				out, err := helmTemplate(t, releaseName, releaseNamespace, args...).CombinedOutput()
+				if err == nil {
+					t.Fatal("the chart rendered a collector rule with a key missing")
+				}
+				if !strings.Contains(string(out), "networkPolicies.engineAgentsEgress."+tt.missing) {
+					t.Errorf("the failure does not name the missing key %q:\n%s", tt.missing, out)
+				}
+			})
+		}
+	}
+}

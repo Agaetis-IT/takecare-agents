@@ -67,7 +67,7 @@ Deployment concerns are **chart values**, not API fields, because they are about
 | `global.imageRegistry`, `global.imagePullSecrets` | Private registry or mirror | ghcr.io | ghcr.io |
 | `operator.replicas` | High availability (leader election) | 2 | 1 |
 | `networkPolicies.enabled` | Restrict traffic between TakeCare, the gateway, kagent and the MCP servers (ADR 0007 requires it in both profiles) | true | true |
-| `networkPolicies.engineAgentsEgress` (`enabled`, `otlp`) | The engine's agent pods (kagent's `app: kagent`) reach DNS, the gateway, the kagent controller (8083) and the collector named by `otlp` only, nothing outside the cluster: an agent cannot bypass the gateway (ADR 0004, 0008). `otlp` is required when `kagent.otel.tracing` has an endpoint: the chart refuses to render otherwise | on, no collector | on, the demo collector |
+| `networkPolicies.engineAgentsEgress` (`enabled`, `otlp`) | The engine's agent pods (kagent's `app: kagent`) reach DNS, the gateway, the kagent controller (8083) and the collector named by `otlp` only, nothing outside the cluster: an agent cannot bypass the gateway (ADR 0004, 0008). `otlp` is required when `kagent.otel.tracing` has an endpoint, and once set needs both `podSelector` and `port`: the chart refuses to render otherwise | on, no collector | on, the demo collector |
 | `prometheusOperator.enabled` | Create a `ServiceMonitor` for the gateway (cost attribution needs its metrics) | auto-detected | false |
 | `addons.*` | MCP servers packaged with TakeCare (spec 05) | as chosen by the customer | demo set |
 

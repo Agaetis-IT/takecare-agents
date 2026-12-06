@@ -325,7 +325,10 @@ networkPolicies:
     # (the kagent controller copies its OTEL_* settings into the agent
     # pods): `namespace` (default: the release's), `podSelector` and the
     # pod's `port`. REQUIRED when kagent.otel.tracing has an endpoint;
-    # empty: no rule.
+    # once set, `podSelector` and `port` are both REQUIRED; empty: no
+    # rule. The chart detects tracing through kagent.otel.tracing only: an
+    # OTEL_EXPORTER_OTLP_ENDPOINT set in kagent.controller.env is not
+    # seen, so set `otlp` yourself or the agents' spans are dropped.
     otlp: {}
     #  namespace: observability
     #  podSelector:
