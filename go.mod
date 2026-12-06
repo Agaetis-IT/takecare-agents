@@ -2,7 +2,7 @@ module github.com/agaetis-it/takecare-agents
 
 go 1.27.0
 
-toolchain go1.27.1
+toolchain go1.27.4
 
 require (
 	charm.land/bubbletea/v2 v2.2.0
