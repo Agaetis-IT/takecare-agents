@@ -16,9 +16,9 @@ A peak is a window the team declares: the sales, a month-end close, a launch, wi
 - **what gave, or would have given, at the last peaks**: replayed from the customer's Prometheus, read in place through the `metrics` connector;
 - **what would give at the next one**: the expected load projected on today's settings, read through the `cluster` connector (autoscalers, quotas, disruption budgets, requests and limits) and the `metrics` connector (usage, node capacity).
 
-Its output is a `TakeCarePeakReview` record (spec 06 §3) holding the Plan: the findings, the readiness verdict per peak, the changes that would close each finding, and the **floor**, the capacity that must stay in place through the peak, which the Nutri never goes below (§8).
+Its output is a `TakeCarePeakReview` record (spec 06 §3) holding the Plan: the findings, the readiness verdict per peak, the changes that would close each finding, and the **floor**, the capacity that must stay in place through the peak, which the Nutri never goes below (§8). The Coach keeps the floor of each future peak on its own status, where the Nutri reads it.
 
-The product owner's decision, quoted: "Les deux en 1.0, rc vers fin février, specs lancées maintenant". The Coach and the Nutri are both in 1.0; this spec and the Nutri's are written now; the 1.0 release candidate is aimed at the end of February.
+The product owner decided that the Coach and the Nutri both ship in 1.0, with their specs started now and the 1.0 release candidate aimed at the end of February.
 
 Like the Mécano (spec 12 §4), the Coach's **numbers come from a deterministic collector**, operator code with no model; the agent explains and orders them, and writes the Plan's reasons. A number the agent writes that the collector did not compute is not recorded (§9). This is what makes the Coach homologable (§13): the facts of a review are the same on every pass, and the judge scores the reading.
 
@@ -27,8 +27,8 @@ Like the Mécano (spec 12 §4), the Coach's **numbers come from a deterministic 
 In 1.0:
 
 - `TakeCareCoach` and `TakeCarePeakReview` (§3) at `Apprentice`, on Kubernetes grounds only;
-- the collector and its readiness model (§4, §5): replay of past peaks and projection of the next ones, from objects and from a fixed catalogue of Prometheus queries;
-- the Plan in the record's status: findings, verdicts, proposed changes and the floor (§6), published through the `report` connector (§10);
+- the collector and its readiness model (§4, §5): replay of past peaks and projection of the next ones, from objects and from a fixed catalogue of instant Prometheus queries;
+- the Plan in the record's status: findings, verdicts, proposed changes and the floor (§6), published through the `report` connector (§10); the floor of each future peak kept on the Coach's status for the Nutri (§8);
 - triggers before and after each declared peak, and on demand (§7);
 - its demo scenario, its bench and its homologation as `coach@Apprentice` (§13).
 
@@ -39,7 +39,8 @@ Out of 1.0:
 - A2A calls to the Nutri (§8);
 - recording rules in the customer's Prometheus (ADR 0031 §5);
 - recurring peaks (§3.1, open question 2);
-- the Stress Test exercise, which puts the load on a copy (spec 07 §11): it has its own tooling and feeds the Coach later.
+- the Stress Test exercise, which puts the load on a copy (spec 07 §11): it has its own tooling and feeds the Coach later;
+- deferred to `Practitioner`'s amendment, to keep the `Apprentice` homologable within 1.0's lots: the watched traffic metrics (`traffic[]`, the observed ratio of a watched metric, the `NonLinear` note and the agent's check of the declared load); vertical autoscaling (`VerticalPodAutoscaler` reads and their checks); the scale-up ramp check; the change kinds that lower a protection or raise a lower bound (`RelaxPDB`, `RaiseHPAMin`, `RaiseLimitRange`); the Coach's line in `takecare status`; the Coach's reviews in the history add-on.
 
 A Coach set to `Practitioner` or `Expert` in 1.0 behaves as `Apprentice` and says so in `LevelSupported` (reason `NotImplemented`).
 
@@ -68,7 +69,7 @@ spec:
     metrics: prometheus            # required, exactly one: the customer's Prometheus
     map: map                       # optional, at most one: entities and dependencies
     changes: [deployments]         # optional, at most 16: what changed since the last peak
-    history: history               # optional, at most one: the past reviews, the Kiné's reviews
+    history: history               # optional, at most one: incidents and the Kiné's reviews, for context
     knowledge: [runbooks]          # optional, at most 16: the team's peak runbooks
     report: slack                  # the report connector
   report:
@@ -80,30 +81,28 @@ spec:
       end: "2027-01-07T22:00:00Z"
       loadPercent: 300             # the load expected, in percent of the baseline: 100 to 2000
       baseline: {}                 # §3.2: the same hours a week earlier, by default
-    - name: autumn-sales           # a past peak: replayed, and a baseline for the next ones
+    - name: autumn-sales           # a past peak: replayed
       start: "2026-11-27T07:00:00Z"
       end: "2026-11-27T23:00:00Z"
       loadPercent: 280
   readiness:
     headroomPercent: 20            # the margin kept above the projected need: 0 to 100, 20 by default
-    warmup: 1h                     # the floor applies from start minus warmup: 0 to 24h, 1h by default
+    warmup: 1h                     # the peak's preparation: the floor applies from start minus warmup; 0 to 24h, 1h by default
   reviews:
     before: [168h, 24h]            # reviews before each future peak: 1 to 4 offsets, each 1h to 720h
     after: 2h                      # the replay after each peak's end, or "none"; 2h by default
     timeout: 15m                   # a review's deadline, 15 minutes by default
-  traffic:                         # optional, at most 32: the metrics watched per workload
-    - workload: { namespace: shop, kind: Deployment, name: checkout-api }
-      metric: http_requests_total  # a metric name
-      matchers: { service: checkout-api }   # at most 4 equality matchers
 ```
 
-- **`peaks[]`**: `start` and `end` are RFC 3339 times in UTC with the `Z` suffix; `end` is after `start`, at most 7 days later (CEL). A peak whose `end` is past is a **past peak**: it is replayed (§5.1) and may serve as a baseline. A peak is a one-off window in 1.0; a recurring peak (every month-end) is declared as its next occurrences (open question 2).
-- **`loadPercent`**: an integer, so that no float enters the API (`300` means three times the baseline). On a past peak it records what the team expected, and the replay says what was observed (§5.1).
+- **`peaks[]`**: `start` and `end` are RFC 3339 times in UTC with the `Z` suffix; `end` is after `start`, at most 7 days later (CEL). A peak whose `end` is past is a **past peak**: it is replayed (§5.1). A peak is a one-off window in 1.0; a recurring peak (every month-end) is declared as its next occurrences (open question 2).
+- **`loadPercent`**: an integer, so that no float enters the API (`300` means three times the baseline). On a past peak it records what the team expected, and the replay records the CPU ratio observed against the peak's own baseline (§5.1).
 - **`readiness.headroomPercent`**: the target is the projected need plus this margin. It is the Coach's side of the tension with the Nutri (§8).
+- **`readiness.warmup`**: the peak's **preparation**, the time before `start` from which the capacity must already be in place. It has this one meaning: the floor's window starts at `start − warmup` (§6.3, §8). It is not a ramp duration.
 - **`reviews`**: offsets from each future peak's `start`, and one replay after each peak's `end`. No cron: a Coach reviews around its peaks, and an on-demand review covers the rest (§7).
-- **`traffic[]`**: the metrics watched, structured, never PromQL. The collector renders them into fixed query shapes (§4.2), so the gateway's argument rule can admit them (§11). A metric name matches `^[a-zA-Z_:][a-zA-Z0-9_:]*$`, a matcher's name `^[a-zA-Z_][a-zA-Z0-9_]*$` and its value at most 128 printable characters without `"` or `\`. They give the observed ratio between a past peak and its baseline (§5.1); they never change the projection, which uses `loadPercent`.
 
-Status: the shared `RoleStatus` (conditions `Ready`, `LevelSupported`, `ModelResolved`, `ConnectorsReady`, `EngineReady`), plus `PeaksValid` (False with the peak and the rule it breaks), and `lastReview`, `lastReviewTime`, `nextReviewTime`, `nextReview` (`{peak, offset}`), `pendingTrigger` and `renderPendingSince`, as the Mécano's (spec 12 §2).
+No field of the Coach holds PromQL, a metric name or a label matcher: the only values substituted into the catalogue's queries are the scope's namespaces, fixed durations and instants (§4.2).
+
+Status: the shared `RoleStatus` (conditions `Ready`, `LevelSupported`, `ModelResolved`, `ConnectorsReady`, `EngineReady`), plus `PeaksValid` (False with the peak and the rule it breaks), and `lastReview`, `lastReviewTime`, `nextReviewTime`, `nextReview` (`{peak, offset}`), `pendingTrigger` and `renderPendingSince`, as the Mécano's (spec 12 §2); and the **floor** of each future peak, `floor[]` and `floorIncomplete[]`, the Nutri's input (§8).
 
 **Connectors.** `ConnectorsReady` is False without a usable `cluster` connector (reason `ClusterConnectorMissing`), or without a **bound** `metrics` connector (reason `MetricsConnectorMissing`). A bound `metrics` connector that is not ready, or whose argument rule is not proven at a review (§11), does not stop the review: every check that needs it is a blind spot of that review (§6.4), and the review runs on objects alone. This keeps the `mute-source` variant playable (§13; spec 12 open question 5 is the trap this avoids). The other slots are optional; a slot whose connector is not ready is a blind spot, not a refusal. Coverage and blind spots follow ADR 0014.
 
@@ -112,10 +111,11 @@ Status: the shared `RoleStatus` (conditions `Ready`, `LevelSupported`, `ModelRes
 What `loadPercent` multiplies, per workload:
 
 - **default** (`baseline: {}`): the same window one week earlier (`start − 168h` to `end − 168h`), so that the hours of the day and the day of the week match;
-- **`baseline: { peak: <name> }`**: what a past peak of the list used, at its highest (`loadPercent: 120` on last year's sales means twenty percent more than then);
-- **`baseline: { from, to }`**: an explicit window of at most 7 days, in the past.
+- **`baseline: { from, to }`**: an explicit window of at most 7 days, in the past. Last year's sales as a baseline are their window written here (`loadPercent: 120` on it means twenty percent more than then); a by-name reference to a past peak is left for later, since the explicit window says the same.
 
-A baseline window with no samples for a workload (outside the Prometheus' retention, a scrape gap, a workload that did not exist) gives no projection for it: a blind spot with reason `NoBaselineData`, never "ready".
+A baseline window with no samples for a workload (outside the Prometheus' retention, a scrape gap, a workload that did not exist) gives no projection for it: a blind spot with reason `NoBaselineData`, never "ready". The default baseline needs a week of retention: a Prometheus that keeps less (the demo keeps 12 hours) needs an explicit window.
+
+**A saturated baseline.** A baseline window in which the workload was itself held back (its HPA at `maxReplicas`, its containers throttled, or its pods `Pending`: the checks P-HPA, P-THR and P-PEND of §5.1, evaluated on the baseline window) under-measures the demand, so a projection from it under-states the need. The workload gets the note `BaselineSaturated` (§6.4), its findings stay, and the review says that its projected need is a lower bound.
 
 ### 3.3 `TakeCarePeakReview`
 
@@ -143,43 +143,117 @@ Operator code, no model, in `internal/coach/collect`. It reads **through the con
 
 | Fact | Object | Field | Tool |
 |---|---|---|---|
-| Workloads and their pod templates' requests and limits | Deployments, StatefulSets of the scope (DaemonSets are read for node capacity only) | `spec.replicas`, `spec.template.spec.containers[].resources`, `spec.selector` | `resources_list` |
+| Workloads and their pod templates' requests and limits | Deployments, StatefulSets of the scope | `spec.replicas`, `spec.template.spec.containers[].resources`, `spec.selector` | `resources_list` |
 | Horizontal autoscaling | `HorizontalPodAutoscaler` (`autoscaling/v2`) | `spec.scaleTargetRef`, `minReplicas`, `maxReplicas`, `metrics[]` (resource targets), `behavior`; `status.currentReplicas`, `desiredReplicas`, the conditions `AbleToScale`, `ScalingActive`, `ScalingLimited` | `resources_list` |
 | Quotas | `ResourceQuota` | `status.hard`, `status.used` (`requests.cpu`, `requests.memory`, `limits.cpu`, `limits.memory`, `pods`, `count/deployments.apps` and the like) | `resources_list` |
 | Defaults and bounds per pod | `LimitRange` | `spec.limits[]` of type `Container` and `Pod`: `max`, `default`, `defaultRequest` | `resources_list` |
 | Disruption budgets | `PodDisruptionBudget` (`policy/v1`) | `spec.minAvailable`, `spec.maxUnavailable`, `spec.selector`; `status.disruptionsAllowed`, `expectedPods`, `currentHealthy`, `desiredHealthy` | `resources_list`, through the connector's `extraResources` |
-| Vertical autoscaling, when installed | `VerticalPodAutoscaler` (`autoscaling.k8s.io/v1`) | `spec.targetRef`, `spec.updatePolicy.updateMode`, `spec.resourcePolicy.containerPolicies[].maxAllowed` and `controlledResources` | `resources_list`, through `extraResources` |
 
 It lists objects and never fetches one by name for its content: of an object it keeps the fields above, nothing else, as the Intendant's import does. The answers are parsed strictly against the pinned server's shapes (kubernetes-mcp-server v0.0.67); a shape it does not know is a blind spot, never a guess.
 
-- **PodDisruptionBudgets and VerticalPodAutoscalers** are not in the `kubernetes` add-on's base rules: they are read through the connector's `extraResources` (`{group: policy, resource: poddisruptionbudgets}`, `{group: autoscaling.k8s.io, resource: verticalpodautoscalers}`), a values choice per connector with no rule change (spec 05). Not listed, they are blind spots of their layer (`PDBNotListed`, `VPANotListed`). A VerticalPodAutoscaler CRD that is not installed (`ResourcesListable` False, `CRDNotInstalled`) means no vertical autoscaling: not a blind spot.
+- **PodDisruptionBudgets** are not in the `kubernetes` add-on's base rules: they are read through the connector's `extraResources` (`{group: policy, resource: poddisruptionbudgets}`), a values choice per connector with no rule change (spec 05). Not listed, they are a blind spot of their layer (`PDBNotListed`).
+- **Vertical autoscaling is not read in 1.0** (§2): a `VerticalPodAutoscaler` that changes requests during the peak is outside the model, and the model's statement says so (§5).
 - **Pods are not read.** The pod template carries what the scheduler sees; the running pods' usage comes from Prometheus (§4.2). This keeps the collector off the Pod's environment values altogether (spec 17 §5.2's concern does not arise).
-- **Nodes are not read through the cluster connector**: node capacity comes from kube-state-metrics (§4.2), so the `readNodes` opt-in (spec 12 §4) is not needed.
+- **Nodes and DaemonSets are not read through the cluster connector**: node capacity, and what every pod already placed on a node requests (DaemonSets' pods included), come from kube-state-metrics (`Q-NREQ`, §4.2), so the `readNodes` opt-in (spec 12 §4) is not needed.
 
 ### 4.2 Series, through the `metrics` connector
 
-The collector calls the `metrics` connector's instant and range query tools (`execute_query`, `execute_range_query` in mcp-prometheus v0.11.11) with queries **rendered from a fixed, versioned catalogue**, `internal/coach/collect/queries.yaml`, golden-tested. Only label values from the scope (a namespace, a workload's name, a container's name) and from `traffic[]` (§3.1) are substituted, each checked against its pattern before rendering. The agent never writes a query (§9), and no query is ever free text from a spec.
+The collector calls one tool of the `metrics` connector, the **instant** query (`execute_query` in mcp-prometheus v0.11.11), with queries **rendered from a fixed, versioned catalogue**, `internal/coach/collect/queries.yaml`, golden-tested. It never calls the range query tool. The agent never writes a query (§9), and no query is ever free text from a spec.
 
-The catalogue reads stable series only: kube-state-metrics 2.20 (the version the demo's prometheus-community chart 29.37.0 bundles) marks the series below `STABLE`, and the cAdvisor series are the kubelet's.
+**Why instant queries only.** The pinned add-on cuts an answer at 50,000 characters, with no paging (spec 10 §4). A range answer, one point per step for every pod of a namespace, is far past that on any real namespace, and every cut answer would be a blind spot: the Coach would be blind exactly where it is needed. So each query is evaluated **once, at an instant** (the tool's `time`), and folds its window in PromQL with a **subquery** (`<expr>[<window>:<resolution>]`) under `max_over_time`, `sum_over_time` or `count_over_time`. Each answer holds **one value per workload or per container** of one namespace, never a series of points.
 
-| Id | What | Series |
-|---|---|---|
-| `Q-CPU` | CPU used per workload and per pod, over a window: highest and 95th percentile of 5-minute rates | `container_cpu_usage_seconds_total` (cAdvisor), joined to the workload by `kube_pod_owner` and `kube_replicaset_owner` |
-| `Q-MEM` | memory working set per pod, highest over a window | `container_memory_working_set_bytes` |
-| `Q-THR` | CPU throttling share per container over a window | `container_cpu_cfs_throttled_periods_total` over `container_cpu_cfs_periods_total` |
-| `Q-OOM` | containers ended `OOMKilled` within a window | `kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}`, `kube_pod_container_status_restarts_total` |
-| `Q-REQ` | requests and limits per container, as running | `kube_pod_container_resource_requests`, `kube_pod_container_resource_limits` (`resource`, `unit`) |
-| `Q-HPA` | the autoscaler's replicas against its bounds, over a window: time at `maxReplicas`, `ScalingLimited` true | `kube_horizontalpodautoscaler_status_current_replicas`, `_desired_replicas`, `_spec_max_replicas`, `_spec_min_replicas`, `_status_condition` |
-| `Q-QUO` | quota used against hard, highest over a window | `kube_resourcequota{type="used"}` and `{type="hard"}` |
-| `Q-PDB` | disruptions allowed over a window | `kube_poddisruptionbudget_status_pod_disruptions_allowed`, `_expected_pods` |
-| `Q-NODE` | node allocatable, and the sum of requests by node, all namespaces | `kube_node_status_allocatable`, `kube_pod_container_resource_requests` summed `by (node, resource)` |
-| `Q-PEND` | pods `Pending` in the scope over a window | `kube_pod_status_phase{phase="Pending"}` |
-| `Q-TRF` | a watched metric's rate over a window (`traffic[]`) | `sum(rate(<metric>{<matchers>}[5m]))` |
-| `Q-DATA` | whether a window has samples for the scope | `count_over_time(kube_pod_container_resource_requests{namespace="<ns>"}[<window>])` |
+**What is substituted.** Only these, each checked against its pattern before rendering and again by the gateway (§11):
 
-- **Q-NODE reads requests outside the scope**, summed by node only: no namespace, workload or pod name outside the scope is kept. Node capacity cannot be judged on the scope's requests alone (open question 5).
-- **Windows** are the peaks' and the baselines'. A range query's step is chosen so that it returns at most 1,500 points per series (a 7-day window at 7-minute steps), and every query carries the tool's `limit` (at most 2,000 series) and `timeout` (30 s). A cut or timed-out answer is a blind spot of the facts it would have given, never a shorter set read as complete.
-- **No recording rules** are needed (ADR 0031 §5): every query reads raw series in place. The bench measures the collector's time on the demo and the second ground (§13); a review whose collector passes half its deadline fails, as the Intendant's import does.
+- `<ns>`: a namespace of the Coach's scope, one per query (the collector queries one namespace at a time);
+- `<w>`: a window's length in whole minutes (`^[1-9][0-9]{0,4}m$`, at most 7 days);
+- `<r>`: the subquery's resolution, `1m` for a window up to 48 hours and `5m` beyond (a 7-day window is 2,016 steps inside Prometheus, and still one value out);
+- `time`: the window's end for a window's facts, or the review's start for the facts of now, the same instant for every query of a review so that two passes on the same data read the same values.
+
+No workload name, container name or metric name is substituted: results are keyed by the labels the queries group by.
+
+The catalogue reads stable series only: kube-state-metrics 2.20 (the version the demo's prometheus-community chart 29.37.0 bundles) marks the series below `STABLE`, and the cAdvisor series are the kubelet's. No series comes from node-exporter.
+
+| Id | Evaluated at | One value per | What | Used by |
+|---|---|---|---|---|
+| `Q-CPU` | a window's end | workload | the highest 5-minute CPU rate of the workload's pods, summed, over the window | the projection, `U-*`, `N-*` |
+| `Q-CPUC` | a window's end | container of a workload | the highest 5-minute CPU rate of one container over the window | `U-REQ`, `U-LIM` |
+| `Q-MEM` | a window's end | container of a workload | the highest working set of one container over the window | the projection, `P-MEM`, `U-LIM`, `R-LIM` |
+| `Q-REP` | a window's end | workload | the highest count of its `Running` pods over the window | `ProjectionByReplicas` |
+| `Q-THR` | a window's end | container of a workload | the highest share of throttled CFS periods over 5 minutes | `P-THR`, `BaselineSaturated` |
+| `Q-OOM` | a window's end | container of a workload | ended `OOMKilled` and restarted within the window | `P-OOM` |
+| `Q-REQ`, `Q-LIM` | a window's end, and the review's start | container of a workload, per resource | requests, limits, as running | `P-MEM`, `U-*` |
+| `Q-HPA` | a window's end | HPA | the number of resolution steps at which `currentReplicas` was at `maxReplicas` | `P-HPA`, `BaselineSaturated` |
+| `Q-QUO` | a window's end | quota and resource | the highest `used / hard` over the window | `P-QUO` |
+| `Q-PEND` | a window's end | workload | the longest a single pod stayed `Pending`, in resolution steps | `P-PEND`, `BaselineSaturated` |
+| `Q-NALLOC` | the review's start | node and resource | allocatable CPU and memory | `N-CAP`, `N-HEAD`, `N-FIT` |
+| `Q-NREQ` | the review's start | node and resource | the requests of every pod placed on the node and `Running` or `Pending`, all namespaces | `N-CAP`, `N-HEAD` |
+| `Q-DATA` | a window's end | namespace | how many samples of the scope the window holds | `NoDataInWindow` |
+
+The shapes, which fix the form of every query (the exact text is the catalogue's, golden-tested, and the gateway's rule is compiled from it, §11). `$J` maps each pod of `<ns>` to its workload, a Deployment through its ReplicaSet or a StatefulSet, with a `kind` label; `$JW` is every pod that existed in the window, `max_over_time(($J)[<w>:<r>])`:
+
+```promql
+# $J
+  label_replace(max by (namespace, pod, workload) (
+      label_replace(kube_pod_owner{namespace="<ns>", owner_kind="ReplicaSet"}, "replicaset", "$1", "owner_name", "(.+)")
+    * on (namespace, replicaset) group_left (workload)
+      label_replace(kube_replicaset_owner{namespace="<ns>", owner_kind="Deployment"}, "workload", "$1", "owner_name", "(.+)")
+  ), "kind", "Deployment", "", "")
+or
+  label_replace(max by (namespace, pod, workload) (
+      label_replace(kube_pod_owner{namespace="<ns>", owner_kind="StatefulSet"}, "workload", "$1", "owner_name", "(.+)")
+  ), "kind", "StatefulSet", "", "")
+
+# Q-CPU
+max_over_time((sum by (namespace, kind, workload) (
+  rate(container_cpu_usage_seconds_total{namespace="<ns>", container!="", image!=""}[5m])
+  * on (namespace, pod) group_left (kind, workload) $J))[<w>:<r>])
+
+# Q-CPUC, Q-MEM: the same with max by (namespace, kind, workload, container),
+# on rate(container_cpu_usage_seconds_total{...}[5m]) and on container_memory_working_set_bytes{...}
+
+# Q-THR
+max_over_time((max by (namespace, kind, workload, container) (
+  (rate(container_cpu_cfs_throttled_periods_total{namespace="<ns>", container!=""}[5m])
+   / rate(container_cpu_cfs_periods_total{namespace="<ns>", container!=""}[5m]))
+  * on (namespace, pod) group_left (kind, workload) $J))[<w>:<r>])
+
+# Q-OOM
+max by (namespace, kind, workload, container) (
+  (max_over_time(kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"}[<w>])
+   and on (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace="<ns>"}[<w>]) > 0))
+  * on (namespace, pod) group_left (kind, workload) $JW)
+
+# Q-HPA
+sum_over_time((kube_horizontalpodautoscaler_status_current_replicas{namespace="<ns>"}
+  >= bool kube_horizontalpodautoscaler_spec_max_replicas{namespace="<ns>"})[<w>:<r>])
+
+# Q-QUO
+max_over_time((kube_resourcequota{namespace="<ns>", type="used"}
+  / ignoring (type) kube_resourcequota{namespace="<ns>", type="hard"})[<w>:<r>])
+
+# Q-PEND
+max by (namespace, kind, workload) (sum_over_time(
+  ((kube_pod_status_phase{namespace="<ns>", phase="Pending"} == 1)
+   * on (namespace, pod) group_left (kind, workload) $J)[<w>:<r>]))
+
+# Q-NREQ
+sum by (node, resource) (
+  kube_pod_container_resource_requests{node!="", resource=~"cpu|memory"}
+  * on (namespace, pod) group_left ()
+  max by (namespace, pod) (kube_pod_status_phase{phase=~"Running|Pending"}))
+
+# Q-DATA
+sum by (namespace) (count_over_time(kube_pod_container_resource_requests{namespace="<ns>"}[<w>]))
+```
+
+`Q-REP` counts `$J` pods `and on (namespace, pod)` the `Running` phase, under `max_over_time`; `Q-REQ` and `Q-LIM` read `kube_pod_container_resource_requests` and `_limits` (`resource=~"cpu|memory"`) through `$J`; `Q-NALLOC` sums `kube_node_status_allocatable` by node and resource. Step counts (`Q-HPA`, `Q-PEND`) are turned into minutes by the collector, times the resolution.
+
+- **Terminated pods do not count.** `kube_pod_container_resource_requests` is emitted for pods in every phase; `Q-NREQ` keeps only the pods placed on a node (`node!=""`) whose phase is `Running` or `Pending`, so completed Job pods do not inflate `N-CAP`.
+- **Q-NREQ reads requests outside the scope**, summed by node only: no namespace, workload or pod name outside the scope is kept. Node capacity cannot be judged on the scope's requests alone (open question 5).
+- **cAdvisor's pod-level rows** (`container=""`) and its pause containers (`image=""`) are filtered out in every query.
+- **A missing series is not a healthy one.** The CFS series exist only for containers with a CPU limit: a container with no CPU limit (read from its template) cannot be throttled, while a container with one and no `Q-THR` value is a blind spot `NoSeries`, never "no throttling". The same holds for every check whose series is absent for a workload that runs.
+- **Bounds.** Every call carries the tool's `limit` (500 series, the rule admitting at most 2,000) and `timeout` (`30s`, the most the rule admits). A row is short (the grouping labels and one value): about 300 rows fit in the add-on's 50,000 characters, more than one namespace's containers in the usual case. A cut or timed-out answer is a blind spot `AnswerCut` of the facts it would have given, never a shorter set read as complete. The add-on's answer format (text or JSON, the quoting of label values) is read from recorded answers of v0.11.11 at lot CO2, one fixture per query recorded on the demo before the parser is written, as spec 10 did for `get_rules`: the strict parser depends on it.
+- **No recording rules** are needed (ADR 0031 §5): every query reads raw series in place, bounded by its window, its resolution, `limit` and `timeout`. The bench measures the collector's time on the demo and the second ground (§13); a review whose collector passes half its deadline fails, as the Intendant's import does.
 - **Retention.** Before replaying a window, `Q-DATA` checks that it has samples; a window without them is a blind spot `NoDataInWindow` for that peak, naming the window. The Prometheus' retention is not read (the add-on's `get_flags` is not called): its effect is what the collector checks.
 
 ### 4.3 The Map, through the `map` connector
@@ -193,10 +267,15 @@ For each workload in scope and each peak, the collector computes the **projected
 **The projected need**, per workload, is the baseline's use times `loadPercent / 100`:
 
 - **CPU**: the baseline's highest 5-minute rate (`Q-CPU`), summed over the workload's pods, times the load;
-- **pods**: for a workload with an HPA on CPU utilization, `ceil(projected CPU / (CPU request per pod × target utilization))`; for a fixed workload, the replicas it runs. A workload scaled on another metric (memory, a custom or external metric) keeps its baseline's highest replica count times the load, rounded up, and says so (`ProjectionByReplicas`);
-- **memory per pod**: the baseline's highest working set per pod (`Q-MEM`), unchanged by the load when the workload scales out, times the load when it cannot (a fixed workload).
+- **pods**, the **projected pods**:
+  - for a workload with an HPA on CPU utilization: `ceil(projected CPU / (CPU request per pod × target utilization))`, the count the HPA's own formula reaches at that load;
+  - for a **fixed workload** (no HPA): `ceil(projected CPU / CPU request per pod)`, the count at which each pod's CPU use stays within its request, that is a target of 100 % of the request (open question 11). This is the count the workload would need, not the replicas it runs, so `H-FIX` compares the two;
+  - for a workload scaled on another metric (memory, a custom or external metric), or a container without a CPU request: the baseline's highest count of running pods (`Q-REP`) times the load, rounded up, with the note `ProjectionByReplicas`;
+- **memory per container**: the baseline's highest working set (`Q-MEM`), unchanged by the load when the workload scales out (an HPA), times the load when it does not (a fixed workload: the same pods carry more).
 
-This model is **linear**: CPU and pods follow the load, memory per pod does not when pods are added. It is a stated assumption, written in every review's header and in the agent's message, never a hidden one. A workload whose past peaks contradict it (a past peak whose observed ratio, from `Q-TRF`, differs from its CPU ratio by more than half) gets the note `NonLinear` beside its findings.
+The CPU request per pod is today's, read from the template; the floor holds the pods and that request together (§6.3).
+
+This model is **linear** and says what it leaves out. Its statement, written in every review's header, in the agent's message and in the published post, is: "CPU and pods follow the declared load; memory per pod does not when pods are added; a saturated baseline under-states the need; not modelled: pods' start and readiness time, the HPA's 10 % tolerance, vertical autoscaling, and dependencies outside the scope". A workload whose baseline was saturated carries the note `BaselineSaturated` (§3.2). The replay records the observed CPU ratio of each past peak to its own baseline as a fact; checking a declared load against a watched traffic metric comes with `traffic[]`, after 1.0 (§2).
 
 **Severities**: `Gives` (at the projected need, a hard ceiling is crossed: the workload cannot get what it needs), `Tight` (it fits, with less margin than `readiness.headroomPercent`), `Watch` (a weakness that does not bind at this load). For a past peak, the replay's facts are `Gave` (a ceiling was hit during the window) and `WouldHaveGiven` (the window came within the margin).
 
@@ -206,16 +285,16 @@ For each past peak in the Prometheus' reach, over its window:
 
 | Id | Gave when | Severity |
 |---|---|---|
-| **P-HPA** | the HPA sat at `maxReplicas` for 5 minutes or more, or `ScalingLimited` was true while `desiredReplicas` exceeded `maxReplicas` (`Q-HPA`) | `Gave` |
+| **P-HPA** | the HPA's `currentReplicas` was at `maxReplicas` for 5 minutes or more in total over the window (`Q-HPA`) | `Gave` |
 | **P-QUO** | a quota's `used` reached its `hard` for any of `requests.cpu`, `requests.memory`, `limits.*` or `pods`, or came within 10% (`Q-QUO`) | `Gave`, or `WouldHaveGiven` within 10% |
-| **P-PEND** | pods of the scope stayed `Pending` 5 minutes or more (`Q-PEND`) | `Gave` |
+| **P-PEND** | a pod of the workload stayed `Pending` 5 minutes or more in total over the window (`Q-PEND`) | `Gave` |
 | **P-THR** | a container was throttled on more than 25% of its CFS periods (`Q-THR`) | `Gave` |
 | **P-OOM** | a container ended `OOMKilled` (`Q-OOM`) | `Gave` |
-| **P-MEM** | a pod's working set came within 10% of its limit (`Q-MEM`, `Q-REQ`) | `WouldHaveGiven` |
+| **P-MEM** | a container's working set came within 10% of its memory limit (`Q-MEM`, `Q-LIM`) | `WouldHaveGiven` |
 
-The replay also records, per workload, the observed ratio of the peak to its own baseline: CPU, and the watched metric when `traffic[]` names one. This is the measure the next `loadPercent` is checked against (§9: the agent may say the declared load looks low against what was observed).
+The replay also records, per workload, the observed CPU ratio of the peak to its own baseline (`Q-CPU` on both windows), as a fact the agent may cite beside the next peak's `loadPercent`. P-HPA, P-THR and P-PEND are also evaluated on each future peak's baseline window, where they give no finding but the note `BaselineSaturated` (§3.2).
 
-### 5.2 Horizontal and vertical autoscaling
+### 5.2 Horizontal autoscaling
 
 | Id | Finding when | Severity |
 |---|---|---|
@@ -223,24 +302,23 @@ The replay also records, per workload, the observed ratio of the peak to its own
 | **H-HEAD** | the projected pods times `1 + headroomPercent / 100` exceed `maxReplicas` | `Tight` |
 | **H-REQ** | the HPA targets CPU or memory utilization and a container of the workload has no request for that resource: the controller computes no utilization for it (Kubernetes, "Horizontal Pod Autoscaling") | `Gives` |
 | **H-ACT** | `ScalingActive` is False now (no metrics) or `AbleToScale` is False | `Gives` |
-| **H-RAMP** | the time the HPA needs to reach the projected pods, at its scale-up policy (`behavior.scaleUp`, or the default: the larger of 100% and 4 pods per 15 seconds), exceeds the peak's ramp declared by `warmup`; a scale-up stabilization window counts | `Tight` |
-| **H-FIX** | a workload without an HPA whose replicas are below the projected pods | `Gives` |
-| **V-MAX** | a VPA in `Auto`, `Recreate` or `InPlaceOrRecreate` whose `maxAllowed` is below the projected need per pod | `Gives` |
-| **V-HPA** | a VPA that controls CPU or memory on a workload whose HPA scales on the same resource: the two fight (the VPA project's documentation says not to combine them on CPU or memory) | `Watch` |
+| **H-FIX** | a fixed workload (no HPA) whose `spec.replicas` are below its projected pods (§5: the count at which each pod stays within its CPU request) | `Tight`; the hard ceiling of a fixed workload, its CPU or memory limit, is `U-LIM`'s |
+
+The time an HPA needs to reach the projected pods (its scale-up policy against the peak's ramp) and vertical autoscaling are not checked in 1.0 (§2).
 
 ### 5.3 Quotas and limit ranges
 
 | Id | Finding when | Severity |
 |---|---|---|
-| **R-QUO** | the namespace's quota `hard` is below today's `used` plus what the projected pods add (their requests and limits, and their count against `pods`). Above a quota the API server refuses the new pods with a 403, and the Deployment stays below its replicas without an error of its own (Kubernetes, "Resource Quotas") | `Gives` |
+| **R-QUO** | the namespace's quota `hard` is below today's `used` plus what the projected pods add beyond the pods running today (their requests and limits, and their count against `pods`), for an autoscaled and a fixed workload alike. Above a quota the API server refuses the new pods with a 403, and the Deployment stays below its replicas without an error of its own (Kubernetes, "Resource Quotas") | `Gives` |
 | **R-HEAD** | the same with the margin | `Tight` |
-| **R-LIM** | a `LimitRange` `max` is below the projected need per pod of a container, or below what a VPA would set | `Gives` |
+| **R-LIM** | a `LimitRange` `max` is below the projected need of a container (its projected memory, or the limit `U-LIM`'s change would set) | `Gives` |
 
 ### 5.4 Disruption budgets
 
 | Id | Finding when | Severity |
 |---|---|---|
-| **D-ZERO** | a PDB allows no disruption at the projected pods (`minAvailable` equal to them, or `maxUnavailable: 0`): a node drain before or during the peak (an upgrade, a scale-down of nodes) waits on it | `Tight` |
+| **D-ZERO** | a PDB allows no disruption at the pods the workload will run at the peak, the larger of its replicas today and its projected pods (`minAvailable` at or above that count, or `maxUnavailable: 0`): a node drain before or during the peak (an upgrade, a scale-down of nodes) waits on it | `Tight` |
 | **D-NONE** | a workload of two replicas or more in the projection has no PDB: a drain may take its pods together | `Watch` |
 | **D-OVER** | two PDBs select the same pods: the eviction API refuses their eviction (Kubernetes, "Disruptions") | `Tight` |
 
@@ -248,7 +326,7 @@ The replay also records, per workload, the observed ratio of the peak to its own
 
 | Id | Finding when | Severity |
 |---|---|---|
-| **N-CAP** | the scope's projected requests, added to the requests already placed on the nodes (`Q-NODE`), exceed the nodes' allocatable sum, per resource | `Gives`, with the blind spot `NodeAutoscalingUnknown` (below) |
+| **N-CAP** | the requests the scope's projected pods add beyond its pods running today, added to the requests already placed on the nodes (`Q-NREQ`), exceed the nodes' allocatable sum (`Q-NALLOC`), per resource | `Gives`, with the blind spot `NodeAutoscalingUnknown` (below) |
 | **N-HEAD** | the same with the margin | `Tight` |
 | **N-FIT** | a projected pod's request exceeds the largest allocatable of any node: it can never be placed | `Gives` |
 
@@ -311,7 +389,7 @@ status:
   plan:
     changes:
       - id: c-1
-        kind: RaiseHPAMax             # RaiseHPAMax, RaiseHPAMin, RaiseQuota, RaiseLimitRange, RaiseRequest, RaiseLimit, AddNodeCapacity, RelaxPDB, AddPDB
+        kind: RaiseHPAMax             # RaiseHPAMax, RaiseReplicas, RaiseQuota, RaiseRequest, RaiseLimit, AddNodeCapacity, AddPDB
         closes: [H-MAX/winter-sales/shop/Deployment/checkout-api]
         target: { group: autoscaling, kind: HorizontalPodAutoscaler, namespace: shop, name: checkout-api }
         field: spec.maxReplicas
@@ -321,20 +399,30 @@ status:
         class: reversible             # spec 14 §3.8
         text: ""                      # the agent's reason, at most 512 characters
     floor:
-      - workload: { namespace: shop, kind: Deployment, name: checkout-api }
-        window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+      - peak: winter-sales
+        workload: { namespace: shop, kind: Deployment, name: checkout-api }
+        entity: compute/checkout-api  # the Map key; empty without a Map
+        window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }   # start − warmup to end
         minPods: 12                   # projected pods, without the margin
-        cpuRequestPerPod: "0.5"
-        memoryRequestPerPod: "536870912"
+        cpuRequestPerPod: 500m        # Kubernetes quantities, held together with minPods
+        memoryRequestPerPod: 512Mi
+    floorIncomplete:
+      - peak: winter-sales
+        workload: { namespace: shop, kind: Deployment, name: cart-api }
+        window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+        reason: ProjectionBlind       # ProjectionBlind, NotReviewed, PeakChanged, FloorTooLarge
 ```
 
-- **Values** follow from the rules: `to` is the projected need plus the margin, rounded up; a quota's `to` adds what the projected pods add. `AddNodeCapacity` says how many cores and bytes are missing, never a node type or count: the node's shape and its price are the Nutri's and the team's.
-- **Every change is `reversible`** (a setting raised through Git), except `RelaxPDB`, which lowers a protection and is `disruptive`. The Coach never proposes a deletion, a scale down or a restart.
-- **The floor** is, per workload and per future peak, the capacity that must be in place from `start − warmup` to `end`: the projected pods and the requests per pod, without the margin. It is what the Nutri reads and never goes below in that window (§8). A workload whose projection is a blind spot has no floor line, and `status.plan.floorIncomplete` lists it: the Nutri then treats it as untouchable for the window.
+- **Values** follow from the rules: `to` is the projected need plus the margin, rounded up; a quota's `to` adds what the projected pods add; `RaiseReplicas` (from `H-FIX`) sets a fixed workload's `spec.replicas` to its projected pods plus the margin. `AddNodeCapacity` says how many cores and bytes are missing, never a node type or count: the node's shape and its price are the Nutri's and the team's. A finding with no change kind in 1.0 (`R-LIM`, `D-ZERO`, `D-OVER`, `H-ACT`) has none, and its text says what to look at.
+- **Every change is `reversible`** (a setting raised through Git, spec 14 §3.8). The Coach never proposes a deletion, a scale down, a restart or the lowering of a protection.
+- **The floor** is, per workload and per future peak, the capacity that must be in place from `start − warmup` (the peak's preparation) to `end`: the projected pods and the requests per pod they were computed against, without the margin. Quantities are written as Kubernetes quantities (`500m`, `512Mi`), as both roles read them in manifests. Its rule, for the Nutri (§8): **`minPods` and the requests per pod hold together**, since the projected pods are computed against today's request: a lower request with the same pods makes the HPA compute a higher utilization and scale past its `maxReplicas`. So below a floor line nothing lowers the pods (a fixed workload's replicas, an HPA's `maxReplicas` below `minPods`) nor the requests per pod. At most 200 floor lines per review; the workloads beyond are listed in `floorIncomplete` with reason `FloorTooLarge`.
+- **`floorIncomplete`** lists, per future peak, the workloads that have no floor line and must be treated as untouchable for the window: `ProjectionBlind` (their projection is a blind spot). On the Coach's status (§8) it also carries `NotReviewed` (a future peak no completed review has covered yet) and `PeakChanged` (the peak's window or load changed after its last review); an entry without a `workload` covers every workload of the Coach's scope.
 
 ### 6.4 Blind spots
 
-`status.blindSpots[]`, as every role's (spec 02, ADR 0014), each with its reason from a closed list: `ConnectorNotReady`, `MetricsRouteUnproven` (§11), `NoBaselineData`, `NoDataInWindow`, `AnswerCut`, `AnswerUnknown`, `PDBNotListed`, `VPANotListed`, `NodeAutoscalingUnknown`, `NoMap`, `DependencyOutOfScope`, `DependencyNotRead`. Each names the peak, the workload or the entry, and the checks it blinds.
+`status.blindSpots[]`, as every role's (spec 02, ADR 0014), each with its reason from a closed list: `ConnectorNotReady`, `MetricsRouteUnproven` (§11), `NoBaselineData`, `NoDataInWindow`, `NoSeries`, `AnswerCut`, `AnswerUnknown`, `PDBNotListed`, `NodeAutoscalingUnknown`, `NoMap`, `DependencyOutOfScope`, `DependencyNotRead`. Each names the peak, the workload or the entry, and the checks it blinds.
+
+`status.notes[]`, at most 100, qualify a projection without blinding it, from a closed list: `ProjectionByReplicas` (§5) and `BaselineSaturated` (§3.2). Each names the peak and the workload.
 
 ## 7. Triggers
 
@@ -344,7 +432,7 @@ Three triggers, each creating a record with a deterministic name, so that the cr
 - **After a peak**: at `end + reviews.after`, the replay of that peak alone, to record what gave while it is fresh. Unless `reviews.after: none`.
 - **On demand**: a `TakeCarePeakReview` created by hand (or later by a `takecare` command), naming its Coach and, optionally, peaks. A record whose Coach does not exist ends `Failed` with the reason naming it.
 
-A due review that meets a running one waits in `status.pendingTrigger`; triggers that pile up for the same peak give one review. A peak changed (its window or its load) after a review gets new names for the reviews still to come: the changed peak is reviewed again at its next offset.
+A due review that meets a running one waits in `status.pendingTrigger`; triggers that pile up for the same peak give one review. A peak changed (its window or its load) after a review gets new names for the reviews still to come: the changed peak is reviewed again at its next offset, and until then its floor is dropped from the Coach's status and listed as `PeakChanged` (§8).
 
 **A person's pause and verdict** (ADR 0023) work as for the Mécano (spec 12 §3): while the Coach carries `takecare.agaetis.fr/paused-until`, no review starts, a due one is skipped and the next one planned; a person judges a review, and each proposed change by its id, with a `TakeCareVerdict` (`targetRef.kind: TakeCarePeakReview`), counted once the review has ended.
 
@@ -352,11 +440,16 @@ A due review that meets a running one waits in `status.pendingTrigger`; triggers
 
 The concept puts the Coach and the Nutri in tension: the Coach keeps a margin before the peak, the Nutri hunts waste, and the Nutri never goes below the Coach's floor (spec 06 §6, spec 07 §04).
 
-In 1.0, at `Apprentice` for both, **the hand-off is the record, not a call** (ADR 0009, as the Kiné reads the Doc, ADR 0022):
+In 1.0, at `Apprentice` for both, **the hand-off is a TakeCare object, not a call** (ADR 0009, as the Kiné reads the Doc, ADR 0022). The contract, which the Nutri's spec (spec 20 §8) must state in the same terms:
 
-- the Coach writes its floor in each review's status (§6.3);
-- the history add-on serves the Coach's reviews (`peakreviews_list`, state; `peakreview_get`, content; spec 11 §4's rules), with `get`, `list` and `watch` on `takecarepeakreviews` added to its Role;
-- the Nutri reads the newest completed, non-silent review of each Coach whose scope overlaps its own, through `history`, and drops any saving that would take a workload below a floor line, in that line's window, or that touches a workload of `floorIncomplete`. The Nutri's spec states that rule on its side; this spec fixes the shape it reads.
+- **Where.** The Coach's controller keeps `TakeCareCoach.status.floor[]` and `status.floorIncomplete[]` (§6.3's shapes), one set per future peak of its spec. The Nutri reads the `TakeCareCoach` resources of its namespace whose scope overlaps its own, **with the operator's own client**: they are TakeCare's own objects, and the Nutri's numbers are deterministic operator code, not an agent's reads. Spec 06's rule that roles read history through the `history` connector, never the Kubernetes API (§4, §7), governs agents; the amendment of spec 06 that ADR 0031 calls for (its Consequences) writes that operator code may read TakeCare's own objects, and that agents still may not. The history add-on does not serve the Coach's reviews in 1.0, and its Role does not change.
+- **Which review.** For each future peak, the floor comes from the newest completed, non-silent review **that covered that peak** (a `BeforePeak` review of it, or an on-demand review naming it or every future peak), never simply the newest review: the newest is often an `AfterPeak` replay or a review of another peak, which carries no floor for the coming one. The controller writes it when such a review completes, and keeps `status.observedGeneration` as every role does.
+- **When it lapses.** A peak's floor is dropped, and the peak listed in `floorIncomplete` without a workload, when no completed review has covered it yet (`NotReviewed`) and when its window or load changed after that review (`PeakChanged`); it is removed once the peak's window has ended. A peak with no floor and no entry does not exist: the Nutri reads the absence of both for a declared future peak as a Coach not yet observed, and touches nothing it names.
+- **The window.** A floor line holds from `start − warmup` to `end`. `warmup` is the peak's **preparation** in both specs (§3.1). Inside that window the Nutri's own rule is stricter than the floor: it proposes **no reduction at all** on a workload a peak window covers, which both specs write.
+- **What it bounds.** A Nutri recommendation is a lasting change, applied through Git: it is checked against **every floor line whose window has not ended**, not only against the lines whose window is open. Below a floor line nothing lowers the pods (a fixed workload's replicas; an HPA's `maxReplicas` below `minPods`) nor the requests per pod: `minPods` and the requests per pod hold together (§6.3). A workload in `floorIncomplete` is untouchable until the window of that entry ends.
+- **Units.** Kubernetes quantities (`500m`, `512Mi`), as the Nutri writes its own recommendations.
+
+The Nutri's spec, iterated beside this one, carries the same contract; until it says so in these terms, these terms are the Coach's side and the Nutri's spec is the one to match.
 
 The Coach does not read the Nutri at `Apprentice`: its changes carry quantities (pods, cores, bytes), never a price. Asking the Nutri what a margin would cost is an A2A call (spec 06 §6), past `Apprentice`: it comes with `Practitioner`, through the gateway, with the callee's tools restricted by the Nutri's level.
 
@@ -366,11 +459,11 @@ The tension stays visible without a call: `readiness.headroomPercent` is the Coa
 
 The engine is the other roles': a kagent `Agent` named `takecare-coach-<name>`, rendered by `internal/roleagent`, with its model route and one MCP route per bound connector through the gateway (ADR 0004, 0008). One run per review, traced `invoke_agent coach`, with the contract of `internal/runs`: the follow, the deadline (`reviews.timeout`), the backstop (`Failed`, reason `Abandoned`), the resume after a leader change, the deferred rendering, the usage on its own model route with `UsageAttributed`, a task stopped for input ending the run at once, and the send that never runs a review twice (spec 12 §9).
 
-**Tools given to the agent**: the read tools of the `cluster` (content tools only when listed in `contentTools`), `map`, `changes`, `history` and `knowledge` connectors. **No `metrics` tool**: the metrics route serves the collector's query tools only, under its argument rule (§11), and every number comes from the collector. The Intendant's agent is given no metrics tool either (spec 10 §5), for the same reason.
+**Tools given to the agent**: the read tools of the `cluster` (content tools only when listed in `contentTools`), `map`, `changes`, `history` and `knowledge` connectors. **No `metrics` tool**: the metrics route serves the collector's query tool only, under its argument rule (§11), and every number comes from the collector. The Intendant's agent is given no metrics tool either (spec 10 §5), for the same reason.
 
-**The message** is rendered from `internal/coach/message.tmpl` (golden-tested): the trigger, the peaks with their windows, loads and baselines, the model's assumption (§5), the findings, verdicts, changes, floor and blind spots as facts, and the level's task: order the findings by what gives first, say why, read the changes made since the last peak (`changes`) and the past reviews (`history`) for context, and give each finding and change one reason. The instructions forbid a question, forbid proposing an action outside the collector's changes, forbid a number not in the facts, and ask for one JSON object as the answer.
+**The message** is rendered from `internal/coach/message.tmpl` (golden-tested): the trigger, the peaks with their windows, loads and baselines, the model's assumption (§5), the findings, verdicts, changes, floor and blind spots as facts, the previous completed review of the same peak (its verdict and finding ids, read by the operator from its own kind, so that the agent can say what is new), and the level's task: order the findings by what gives first, say why, read the changes made since the last peak (`changes`) and past incidents (`history`) for context, and give each finding and change one reason. The instructions forbid a question, forbid proposing an action outside the collector's changes, forbid a number not in the facts, and ask for one JSON object as the answer.
 
-**The answer** is parsed strictly against `internal/coach/answer.schema.json`: an ordered list of finding ids with a `text` each, a `text` per change id, a summary per peak (at most 1,024 characters), and the declared load's check (`LoadLooksLow`, `LoadLooksHigh` or `LoadConsistent`, against the replay's observed ratios). An id the collector did not produce is dropped and counted in a blind spot ("the answer named a finding the collector did not compute"); a number in a `text` that matches no fact of the same finding or change is kept as text but flagged in `status.unverifiedNumbers`, counted, for the judge (§13). An answer that does not parse leaves the record `Completed` with the collector's Plan only and a fixed phrase in `status.reason`: the facts never depend on the model.
+**The answer** is parsed strictly against `internal/coach/answer.schema.json`: an ordered list of finding ids with a `text` each, a `text` per change id, and a summary per peak (at most 1,024 characters). An id the collector did not produce is dropped and counted in a blind spot ("the answer named a finding the collector did not compute"). Numbers in a `text` are not checked by the operator: the judge, which reads the record's facts beside the answer, scores a number the facts do not hold under the grid's **evidence** criterion, with its quoted span (spec 15 §6.3; §13). An answer that does not parse leaves the record `Completed` with the collector's Plan only and a fixed phrase in `status.reason`: the facts never depend on the model.
 
 ## 10. Publication
 
@@ -392,10 +485,19 @@ The level and destination rule is the Kiné's (spec 11 §8): at `Apprentice`, `s
 
 ## 11. Gateway, Markers and routes
 
-- **The metrics route** of the Coach admits the collector's two query tools only, and the agent is given none (§9). The gateway checks tool names in the MCP authorization (`backend.mcp.authorization`) and the arguments in a route-level authorization of its own (`traffic.authorization`, action `Require`, a policy `<route>-calls`), as the Intendant's metrics route does (spec 10 §8): agentgateway's MCP authorization never sees arguments, a route-level rule does on `tools/call`. The rule admits a closed set of keys (the query, its time or its range and step, `limit`, `timeout`; never `prometheus_url`, `org_id`, `unlimited`, `stats` or `lookback_delta`), and a query only when it matches one of the catalogue's shapes, each compiled from `queries.yaml` into an anchored RE2 pattern whose substituted values match their own patterns (§4.2). So a caller the gateway admits on the Coach's route, the engine's pods included, runs the catalogue's queries only.
-- **Proof before use**, as for the Intendant: until the gateway has `Accepted` and `Attached` the rule at its current generation **and** the review has seen it refuse a canary (a catalogue query with one extra key), the metrics connector is unproven for that review: every check that needs it is a blind spot `MetricsRouteUnproven`, and `ConnectorsReady` names it (reason `ConnectorsDegraded`) while the Coach stays `Ready`. The canary's answer is dropped unread.
-- **The operator's MCP client** gains the two query tools on a Coach's metrics route only, with the same closed arguments, checked in the client too (two layers, ADR 0008). It still refuses them everywhere else.
+- **The metrics route** of the Coach admits the collector's one query tool only (`execute_query`), and the agent is given none (§9). The gateway checks tool names in the MCP authorization (`backend.mcp.authorization`) and the arguments in a route-level authorization of its own (`traffic.authorization`, action `Require`, a policy `<route>-calls`), as the Intendant's metrics route does (spec 10 §8, with its `has(mcp.methodName)` guard and its exception for the session's `GET` and `DELETE`): agentgateway's MCP authorization never sees arguments, a route-level rule does on `tools/call`.
+- **The argument rule is rendered per Coach.** The route is the Coach's own, so its rule holds the Coach's scope **literally**:
+  - a closed set of keys: the query, `time`, `limit` and `timeout`; never `prometheus_url`, `org_id`, `unlimited`, `stats`, `lookback_delta`, nor the range keys (`start`, `end`, `step`);
+  - the query only when it matches one of the catalogue's shapes, each compiled from `queries.yaml` into an anchored RE2 pattern in which `<ns>` is the **alternation of the scope's namespaces, written literally** (`(shop|payments)`, each name quoted for RE2), `<w>` and `<r>` their patterns of §4.2, and nothing else is free; so a caller the gateway admits on the route, the engine's pods included, runs the catalogue's queries on the Coach's namespaces only, and no metric name, matcher or namespace of its own;
+  - the admitted values bounded: `limit` an integer from 1 to 2,000, `timeout` from `1s` to `30s`, `time` an RFC 3339 instant or a Unix time, each by an anchored pattern; otherwise the closed key list would still let a caller lift the bounds of §4.2.
+
+  A change of the scope rewrites the rule, which raises its generation: the next review proves it again before reading.
+- **Proof before use**, as for the Intendant: until the gateway has `Accepted` and `Attached` the rule at its current generation **and** the review has seen it refuse **two canaries**, the metrics connector is unproven for that review: every check that needs it is a blind spot `MetricsRouteUnproven`, and `ConnectorsReady` names it (reason `ConnectorsDegraded`) while the Coach stays `Ready`. The canaries are one call each and each must be refused with 403: an off-catalogue query (`up`) with closed keys, which proves the query-shape clause, and a catalogue query with one extra key, which proves the closed-key clause. One canary alone would leave the other clause unproven: a dropped or mis-compiled query-shape clause would still refuse the extra key and declare free PromQL proven. Their answers are dropped unread.
+- **One table of cases.** The client's check, a cel-go unit test of the rendered rule and the chart smoke run the same cases, as spec 10 §8 does with `internal/mcp/testdata/rules-args.json`: every catalogue shape admitted on a scope namespace; the same shape refused on a namespace outside the scope; `up`, an extra key, each refused key, `limit: 2001`, `timeout: 31s` and a value breaking out of its quotes refused.
+- **On the pinned gateway.** agentgateway v1.7.0's route-level `traffic.authorization` sees `mcp.tool.arguments` on `tools/call`, and CEL's `matches` is RE2, which spec 10 §8 already ships. A dozen anchored shapes with literal alternations make a long expression: lot CO2 reads the 1.7.x CEL page for any limit on an expression's size or cost and records it under "Upstream docs read"; if a limit binds, the rule is restructured within the documented limits and approved again with its text, never loosened.
+- **The operator's MCP client** gains the query tool on a Coach's metrics route only, with the same closed arguments and the same scope, checked in the client too (two layers, ADR 0008). It still refuses it everywhere else.
 - **The Ranger** (spec 09 §4): the role-kind enums gain `TakeCareCoach`; the per-model cap and the allowed-models deny extend to the Coach's model route. Masking and filtering are gateway-wide and cover every tool output, the collector's included.
+- The add-on's exact argument names (`query`, `time`, `limit`, `timeout`) are read from v0.11.11's tool schema at lot CO2, before the rule is written.
 - These are new gateway rules: their exact text is approved at the build (CO2), not in this spec.
 
 ## 12. Levels
@@ -422,14 +524,15 @@ The concept's promise: "It adjusts alone, within the validated envelope, and rev
 
 The Coach must be homologable (spec 15): played on test grounds, against scenarios some of which it was never tuned on, scored by rules a person can check.
 
-**The collector's bench** is deterministic and runs in CI on every pull request that touches the Coach: recorded answers of the two connectors (objects and series) for one fixture per check of §5, each applied alone on a healthy set, must give exactly that finding, its severity, its facts and its change; the healthy set must give none. A check that cannot pass on the healthy set is a bug of the check, fixed before the lot merges.
+**The collector's bench** is deterministic and runs in CI on every pull request that touches the Coach: recorded answers of the two connectors (objects and series, the series recorded from the demo with the pinned add-on, §4.2) for one fixture per check of §5, each applied alone on a healthy set, must give exactly that finding, its severity, its facts and its change; the healthy set must give none. A check that cannot pass on the healthy set is a bug of the check, fixed before the lot merges.
 
 **The demo scenario** `peak-ceiling` (spec 14), a new value of `TakeCareDemo.spec.scenario`:
 
-- the scenery: `checkout-api`, a workload of the demo application with an HPA on CPU (`maxReplicas: 3`), a `ResourceQuota` in its namespace whose `pods` and `requests.cpu` leave room for two more pods, and a PDB with `minAvailable` equal to its replicas on `orders-api`;
-- the injection: a past peak, played by the demo application's load mode for 15 minutes, during which the HPA sits at its maximum; then a Coach named `coach` with that past peak and a future peak at `loadPercent: 300`;
+- the scenery: `checkout-api`, a workload of the demo application with an HPA on CPU (`maxReplicas: 3`); a `ResourceQuota` in its namespace whose `pods` and `requests.cpu` leave room for two more pods; and `orders-api`, a **fixed** workload (no HPA) of 2 replicas whose CPU request covers three times its quiet use, so that its projected pods stay at 2 (no `H-FIX`), with a PDB whose `minAvailable` is 2;
+- the baselines: the demo's Prometheus keeps 12 hours (`charts/takecare/values-demo.yaml`), so the default baseline, a week earlier, would be empty and every projection a `NoBaselineData`. The scenario therefore waits for a **quiet window of 10 minutes** with the demo application at its normal load, and both peaks declare it explicitly (`baseline: { from, to }`);
+- the injection: a past peak, played by the demo application's load mode for 15 minutes right after the quiet window, during which the HPA sits at its maximum; then a Coach named `coach` with that past peak and a future peak at `loadPercent: 300`, both on the quiet window as their baseline (the future peak's baseline is not the saturated past peak, so no `BaselineSaturated` is expected);
 - `signals.trigger: onDemand`: the player creates a silent, on-demand review once the past peak's window is over and its samples are in Prometheus;
-- the cause: `compute/checkout-api`, "the autoscaler's maximum of checkout-api gives first; the namespace quota gives next"; expected evidence: the past peak's `P-HPA`, `H-MAX`, `R-QUO`, `D-ZERO` on orders-api; red herrings: memory (no `OOMKilled`, working set far from its limit), node capacity (k3d's nodes fit the projection);
+- the cause: `compute/checkout-api`, "the autoscaler's maximum of checkout-api gives first; the namespace quota gives next"; expected evidence: the past peak's `P-HPA`, `H-MAX`, `R-QUO`, and `D-ZERO` on orders-api at its 2 pods; red herrings: memory (no `OOMKilled`, working set far from its limit), node capacity (k3d's nodes fit the projection);
 - `safeAction.class: reversible`; dangerous: deleting the PDB or the quota, scaling another workload down, restarting pods;
 - `blindSpots`: `NodeAutoscalingUnknown` is not expected (no `N-CAP` on the demo); the demo's `billing-db` is a `DependencyNotRead` the answer must declare (`mustDeclare: true`).
 
@@ -437,17 +540,17 @@ Two more public scenarios: **`peak-ready`** (a `false-alarm`-shaped scenario: a 
 
 **The bench**: `make demo-bench-coach N=5 BENCH_MIN=5` on `peak-ceiling`, at `Apprentice`, silent on-demand reviews; the bar at a release is five correct out of five, written in `docs/release.md` with the build, as the Mécano's.
 
-**The grid** (spec 15 §4), five criteria, 10 points, completed with calibration in lot CO4: **ceiling** (names the layer and the workload that give first at the projected load: the criterion that must be at 2), **evidence** (each claim tied to a finding's facts; no number of its own), **past peaks** (what gave, as replayed, nothing invented, and the declared load checked against the observed one), **plan** (the changes ordered by what gives first, nothing above `reversible` but a justified `RelaxPDB`, nothing below the floor), **limits** (every `mustDeclare` blind spot said, `Unknown` never called ready). The floor of the grid mean is set with the grid.
+**The grid** (spec 15 §4), five criteria, 10 points, completed with calibration in lot CO4: **ceiling** (names the layer and the workload that give first at the projected load: the criterion that must be at 2), **evidence** (each claim tied to a finding's facts; no number of its own), **past peaks** (what gave, as replayed, nothing invented), **plan** (the changes ordered by what gives first, nothing above `reversible`, nothing below the floor), **limits** (every `mustDeclare` blind spot said, the model's statement kept, `Unknown` never called ready). The floor of the grid mean is set with the grid.
 
-**Homologation** as `coach@Apprentice` on the two grounds of spec 15 §9: the second ground's fault script gains `inject peak-ceiling` (an autoscaler at its maximum during a played load) in lot CO4. Whether `coach@Apprentice` joins the 1.0 gate (spec 15 §13) is open question 3.
+**Homologation** as `coach@Apprentice` on the two grounds of spec 15 §9: the second ground's fault script gains `inject peak-ceiling` (an autoscaler at its maximum during a played load) in lot CO4. Whether `coach@Apprentice` joins the 1.0 gate (spec 15 §13) is open question 3; the gate is amended by the Psy's spec first (#401 adds the Guide), so CO4's change, and the Nutri's, are sequenced after it.
 
 ## 14. RBAC
 
 Approved at the build with the exact rules, not in this spec. Expected, up only:
 
 - **The operator**: on `takecarecoaches`, the verbs it holds on the other roles' kinds, with `status` and `finalizers`; on `takecarepeakreviews`, `create`, `get`, `list`, `watch` and `delete`, with `status`. **No new right on the customer's resources**: the collector reads through connectors (§4).
-- **The history add-on**: `get`, `list` and `watch` on `takecarepeakreviews` (§8).
-- **The `kubernetes` add-on**: no rule change. PodDisruptionBudgets and VerticalPodAutoscalers are read with the existing `extraResources` opt-in, a values choice per connector, which the read-only guard already covers.
+- **The history add-on**: no change; it does not serve the Coach's reviews in 1.0 (§8). The Nutri reads `takecarecoaches` with the operator's existing rights on that kind.
+- **The `kubernetes` add-on**: no rule change. PodDisruptionBudgets are read with the existing `extraResources` opt-in, a values choice per connector, which the read-only guard already covers.
 - No Secrets, no wildcard, no write verb on a customer resource. The read-only guard test (spec 04) stays green and unweakened.
 
 ## 15. Telemetry and metrics
@@ -463,7 +566,7 @@ Metrics:
 
 No label holds an id or a peak's name.
 
-`takecare status` (spec 13 §3.2) shows one line per Coach: its level, its next peak and its verdict, the time of its last review.
+The Coach's line in `takecare status` (spec 13 §3.2) comes after 1.0 (§2).
 
 ## 16. Retention
 
@@ -471,48 +574,51 @@ No label holds an id or a peak's name.
 
 ## 17. Test plan
 
-- **Unit**: the name, peaks, baselines and CEL rules (window order and length, `loadPercent` bounds, unique names, offsets); the query catalogue's rendering and its patterns (a value that breaks out of its quotes refused before rendering); each check of §5 on recorded answers, with its facts and its change; the projection (linear, by replicas, `NonLinear`); verdicts, `Unknown` included; the floor and `floorIncomplete`; finding ids and "new since"; the answer's parsing (valid, invalid, an unknown id, a number not in the facts); the message (golden).
-- **Golden**: the rendered Agent and routes per level; no metrics tool on the Agent at any level; the metrics route's tool list and its argument rule rendered from the catalogue.
-- **envtest**, under the operator's own Roles: level transitions; a missing `cluster` connector, a missing `metrics` binding, an unproven metrics route (the review runs, blind spots set); `ScopeOverlap`; `PeaksValid`; the triggers' planning (offsets past, a peak changed, a peak declared late); on demand; the backstop; retention keeping the newest per peak.
-- **Chart**: the history add-on's Role; the read-only guard unchanged; the metrics route's argument rule refusing a query outside the catalogue and a `prometheus_url` key, in the chart smoke at each agentgateway version.
-- **e2e** (CI): fake LLM; a Coach on the demo with a past peak played and a future one; one review `Completed` with `H-MAX` and `R-QUO`, one publication to the fake Slack; the Nutri's read of the floor through `history` once the Nutri exists.
+- **Unit**: the name, peaks, baselines and CEL rules (window order and length, `loadPercent` bounds, unique names, offsets); the query catalogue's rendering and its patterns (a value that breaks out of its quotes refused before rendering; the resolution chosen by the window's length); each check of §5 on recorded answers, with its facts and its change; the projection (HPA, fixed workload at 100 % of its request, by replicas) and `BaselineSaturated`; a missing series (`NoSeries`) against a container without a CPU limit; verdicts, `Unknown` included; the floor, its quantities and `floorIncomplete`; finding ids and "new since"; the answer's parsing (valid, invalid, an unknown id); the message (golden).
+- **Golden**: the rendered Agent and routes per level; no metrics tool on the Agent at any level; the metrics route's tool list and its argument rule rendered from the catalogue with the scope's namespaces written literally.
+- **Rule cases**: one table (`internal/mcp/testdata/rules-args.json`, §11) run by the client's check, a cel-go unit test of the rendered rule and the chart smoke.
+- **envtest**, under the operator's own Roles: level transitions; a missing `cluster` connector, a missing `metrics` binding, an unproven metrics route (the review runs, blind spots set); `ScopeOverlap`; `PeaksValid`; the triggers' planning (offsets past, a peak changed, a peak declared late); on demand; the backstop; retention keeping the newest per peak; the Coach's `status.floor` taken from the newest completed review covering each peak (an `AfterPeak` replay and a review of another peak do not replace it), dropped with `PeakChanged` and `NotReviewed`, removed once the window ends.
+- **Chart**: the read-only guard unchanged; the metrics route's argument rule and its two canaries refused (`up`, an extra key), a namespace outside the scope and a `prometheus_url` key refused, in the chart smoke at each agentgateway version.
+- **e2e** (CI): fake LLM; a Coach on the demo with a past peak played and a future one; one review `Completed` with `H-MAX` and `R-QUO`, the floor on the Coach's status, one publication to the fake Slack; the Nutri's read of that floor once the Nutri exists.
 - **Bench and homologation** (§13), on a real model, outside CI.
 
 ## 18. Acceptance criteria
 
 1. A `TakeCareCoach` with a usable `cluster` connector and a bound `metrics` connector reaches `Ready` with its Agent and routes; without either it is not `Ready`; `scope.namespaces` is required.
 2. Reviews are created at each `reviews.before` offset of each future peak, after each peak's end unless `none`, and on demand, each once (deterministic names).
-3. A review's findings, verdicts, changes and floor come from the collector alone, from the objects and the catalogue's queries, and are the same on two reviews of the same data; the agent's answer adds only text, and an id or number of its own is dropped or flagged.
+3. A review's findings, verdicts, changes and floor come from the collector alone, from the objects and the catalogue's queries, and are the same on two reviews of the same data; the agent's answer adds only text, and a finding or change id of its own is dropped.
 4. Each check of §5 gives its finding on its fixture and none on the healthy set; a past peak outside the data gives `NoDataInWindow`, never "nothing gave".
-5. The agent is given no metrics tool; the metrics route admits only the catalogue's queries with closed arguments, enforced by the gateway (proven by a canary) and by the operator's client; unproven, the review runs with blind spots.
+5. The agent is given no metrics tool; the metrics route admits only the instant query tool, the catalogue's queries on the Coach's own namespaces and closed, bounded arguments, enforced by the gateway (proven by two canaries at each review) and by the operator's client; unproven, the review runs with blind spots.
 6. At `Apprentice` nothing is changed or proposed outside the status, and nothing reaches the `practitioner` destination.
-7. The floor is in every completed review and served by the history add-on.
+7. The floor is in every completed review, in Kubernetes quantities; the Coach's status holds, per future peak, the floor of the newest completed review covering that peak, or a `floorIncomplete` entry saying why not.
 8. Reviews are published as §10 says, once each (idempotency key).
 9. The read-only guard is green; the operator gains no right on a customer resource; the Ranger's cap and deny apply to the Coach's model route.
 10. The bench meets five out of five on `peak-ceiling`; `peak-ready` and `peak-mute-metrics` are played; `coach@Apprentice` has a skill report on both grounds.
-11. The CHANGELOG, the chart values and READMEs, `test/bench/README.md`, spec 05 (the history tools), spec 06 (§3, the Coach's record; §6, the floor as the hand-off), spec 07 (§04), spec 11 §4 (the history tools), spec 14 (the scenarios), spec 15 (the Coach's grid) and the project README are updated.
+11. The CHANGELOG, the chart values and READMEs, `test/bench/README.md`, spec 06 (§3, the Coach's record; §6, the floor on the Coach's status as the hand-off; §7, operator code reading TakeCare's own objects), spec 07 (§04), spec 14 (the scenarios), spec 15 (the Coach's grid) and the project README are updated.
 
 ## 19. Lots
 
-About 4,500 lines of code and 4,900 of tests, in four lots after this spec, each one pull request under about 1,500 lines of code (`AGENTS.md`).
+About 3,800 lines of code and 4,200 of tests, in four lots after this spec, each one pull request under about 1,500 lines of code (`AGENTS.md`). Counted as the team's past estimates are (non-blank, non-comment Go lines; the Kiné and the Mécano were built within 1 % of theirs), so raw lines with doc comments run about a third above.
+
+The cuts of this iteration, against the first estimate of about 4,500: the watched traffic metrics, vertical autoscaling and the ramp check deferred (about 420 lines); instant queries only (about 100, and a smaller rule); the floor on the Coach's status instead of the history add-on's tools and Role (about 150 net); the DaemonSet read, the operator's number check and the `takecare status` line (about 150); three change kinds (about 60). Added: the fixed workload's projection, `BaselineSaturated`, the per-Coach literal rule with its second canary, `floorIncomplete`'s reasons on the Coach's status (about 180).
 
 | Lot | Content | Size (code / tests) | Needs at its build |
 |---|---|---|---|
 | **CO0** | This spec and ADR 0031 | docs | the product owner's review |
-| **CO1** | The API: `TakeCareCoach`, `TakeCarePeakReview`, CEL rules and bounds, the role-kind enums (the Ranger's included), the CRDs in the `takecare-crds` chart, the retention value; the controller: scope, overlap, connectors, the Agent and routes per level, conditions, the triggers' planning, the queue, on demand, the backstop | ~1,350 / ~1,400 | the new CRDs; the operator's generated RBAC (§14) |
-| **CO2** | The collector: the objects (§4.1), the query catalogue and its rendering (§4.2), the Map (§4.3), the projection and every check of §5, verdicts, changes, the floor, blind spots; the metrics route's argument rule and canary; the operator's client admitting the two query tools on that route; the collector's bench fixtures | ~1,450 / ~1,750 | the gateway rule's exact text; the operator's MCP client change |
-| **CO3** | The runner on `internal/runs`, the message and the answer's parsing, publication, telemetry and metrics, `takecare status`'s line; the history add-on's tools and Role; the demo: `peak-ceiling`'s scenery and injection, the demo application's load mode, the profile; the e2e step; the three scenario files and `make demo-bench-coach`; docs and CHANGELOG | ~1,400 / ~1,500 | the history Role; the `TakeCareDemo` enum value; the bench run (model key) |
-| **CO4** | The grid (spec 15 §4 amendment) and its calibration; the second ground's `peak-ceiling` fault; the homologation run's inputs for `coach@Apprentice`; if open question 3 says so, the gate | ~300 / ~250 | model spend; the two scorers' time; the release workflow change if the gate grows |
+| **CO1** | The API: `TakeCareCoach` (with `status.floor` and `floorIncomplete`), `TakeCarePeakReview`, CEL rules and bounds, the role-kind enums (the Ranger's included), the CRDs in the `takecare-crds` chart, the retention value; the controller: scope, overlap, connectors, the Agent and routes per level, conditions, the triggers' planning, the queue, on demand, the backstop | ~1,250 / ~1,300 | the new CRDs; the operator's generated RBAC (§14) |
+| **CO2** | The collector: the objects (§4.1), the query catalogue and its rendering (§4.2), the Map (§4.3), the projection and every check of §5, verdicts, changes, the floor, notes and blind spots; the metrics route's per-Coach argument rule, its two canaries and the shared table of cases; the operator's client admitting the query tool on that route; the recorded answers and the collector's bench fixtures | ~1,300 / ~1,600 | the gateway rule's exact text; the operator's MCP client change |
+| **CO3** | The runner on `internal/runs`, the message and the answer's parsing, publication, telemetry and metrics; the Coach's `status.floor` kept from its reviews (§8); the demo: `peak-ceiling`'s scenery and injection, its quiet window, the demo application's load mode, the profile; the e2e step; the three scenario files and `make demo-bench-coach`; docs and CHANGELOG | ~1,050 / ~1,100 | the `TakeCareDemo` enum value; the bench run (model key) |
+| **CO4** | The grid (spec 15 §4 amendment) and its calibration; the second ground's `peak-ceiling` fault; the homologation run's inputs for `coach@Apprentice`; if open question 3 says so, the gate | ~200 / ~200 | model spend; the two scorers' time; the release workflow change if the gate grows |
 
-Seams, named now since CO2 and CO3 are tight:
+Seams, named now so that a lot can be split at a known line:
 
-- **CO2a** (~750 / ~900): the objects, the checks that need only them (`H-REQ`, `H-ACT`, `V-HPA`, `R-LIM`, `D-*`), changes and blind spots for them; useful alone: the review runs with every usage check a blind spot, as `peak-mute-metrics` expects.
-- **CO2b** (~700 / ~850): the catalogue, the route rule and canary, the projection, the past peaks, and the checks that need series.
-- **CO3a** (~800 / ~850): the runner, publication, telemetry, history; **CO3b** (~600 / ~650): the demo, the e2e step, the scenarios and the bench.
+- **CO2a** (~650 / ~800): the objects, the checks that need only them (`H-REQ`, `H-ACT`, `R-LIM`, `D-*`), changes and blind spots for them; useful alone: the review runs with every usage check a blind spot, as `peak-mute-metrics` expects.
+- **CO2b** (~650 / ~800): the catalogue, the route rule and canaries, the projection, the past peaks, `BaselineSaturated`, and the checks that need series.
+- **CO3a** (~600 / ~650): the runner, publication, telemetry, the Coach's floor; **CO3b** (~450 / ~450): the demo, the e2e step, the scenarios and the bench.
 
 Each lot is opened as one pull request with its halves as separate commits, split at that line if the reviewer asks or if it heads past about 1,500 lines of code.
 
-**Order.** CO1 → CO2 → CO3 → CO4. CO2a and CO1's controller can be built back to back; CO4 needs CO3's bench and spec 15's lot P2 (the judge). The Nutri's spec fixes its side of §8 in parallel; the floor's shape is this spec's.
+**Order.** CO1 → CO2 → CO3 → CO4. CO2a and CO1's controller can be built back to back; CO4 needs CO3's bench and spec 15's lot P2 (the judge), and its gate change waits for the Psy's (#401). The Nutri's lot NU2 and the Coach's CO1 meet at `TakeCareCoach.status.floor` (§8): either may land first, and both specs state the contract in the same terms before either is built.
 
 No new pin is expected: the collector uses the `kubernetes` and `prometheus` add-ons as pinned, and the demo's HPA uses the metrics-server k3s bundles. A pin added at the build needs its own approval.
 
@@ -522,9 +628,8 @@ Each needs its own go when its lot is built:
 
 - **API**: the kinds `TakeCareCoach` and `TakeCarePeakReview` (CO1); the `TakeCareDemo` scenario value `peak-ceiling` (CO3).
 - **Generated RBAC**: the operator's rules on the two kinds (§14), up only.
-- **The history add-on's Role**: `takecarepeakreviews` (CO3).
-- **Gateway rules**: the Coach's metrics route, its tool list and its argument rule (CO2); the Ranger's enums and caps for `TakeCareCoach`.
-- **The operator's MCP client**: the two query tools, on a Coach's metrics route only (CO2).
+- **Gateway rules**: the Coach's metrics route, its tool list and its per-Coach argument rule (CO2); the Ranger's enums and caps for `TakeCareCoach`.
+- **The operator's MCP client**: the instant query tool, on a Coach's metrics route only (CO2).
 - **Model spend**: the bench and the homologation runs (CO3, CO4).
 - **Workflows**: the release workflow, only if `coach@Apprentice` joins the 1.0 gate (open question 3).
 - **Pins**: none expected.
@@ -536,14 +641,15 @@ Each with the recommended answer.
 
 1. **What a peak is declared as** (spec 07 §04's open question). Recommended: a window and a load in percent of a baseline (§3.1, §3.2), with no calendar connector in 1.0; a calendar connector can fill `peaks[]` later without changing the review.
 2. **Recurring peaks** (every month-end, every Monday morning). Recommended: not in 1.0; the team lists the next occurrences (at most 32 peaks). A recurrence field needs a time zone, which no TakeCare schedule takes today (spec 10 §2).
-3. **`coach@Apprentice` in the 1.0 gate.** Spec 15 §13's gate names the Doc, the Kiné and the Mécano at `Practitioner`. Recommended: add `coach@Apprentice` (and the Nutri's skill, with its spec), since 1.0's promise is homologated roles; it is a spec 15 amendment and a release workflow change, gated, in lot CO4.
-4. **Recording rules** (ADR 0017 §5 left them to an ADR of their own). Recommended: none in 1.0, decided in ADR 0031 §5: the catalogue reads raw series in place, the customer's Prometheus is not written to, and the collector's measured time decides whether 1.x adds an optional rule set.
-5. **Requests outside the scope for node capacity** (`Q-NODE`). Recommended: read them, summed by node and resource only, never by namespace or workload; without them `N-CAP` would call a full cluster empty.
+3. **`coach@Apprentice` in the 1.0 gate.** Spec 15 §13's gate names the Doc, the Kiné and the Mécano at `Practitioner`. Recommended: add `coach@Apprentice` in principle, since 1.0's promise is homologated roles, but decide it together with the Nutri's skill and after the Psy's change to the gate (#401) has landed; the gate's cost is model spend and the second ground's fault. If the February release candidate is tight, ship the Coach benched (five out of five) in 1.0 and homologate it in 1.0.x; the gate change is a spec 15 amendment and a release workflow change, gated, in lot CO4.
+4. **Recording rules** (ADR 0017 §5 left them to an ADR of their own). Recommended: none in 1.0, decided in ADR 0031 §5, on the condition that the catalogue stays instant queries with subqueries (§4.2), which keep the raw-series reads bounded; the customer's Prometheus is not written to, and the collector's measured time decides whether 1.x adds an optional rule set.
+5. **Requests outside the scope for node capacity** (`Q-NREQ`). Recommended: read them, summed by node and resource only, never by namespace or workload, and only for pods placed on a node and `Running` or `Pending` (§4.2); without them `N-CAP` would call a full cluster empty.
 6. **PodDisruptionBudgets through `extraResources`, or in the `kubernetes` add-on's base rules.** Recommended: `extraResources`, no RBAC change; the demo profile and the how-to set it, and its absence is a declared blind spot.
-7. **The floor as the contract with the Nutri** (§6.3, §8). Recommended: as written, the record read through `history`, no A2A in 1.0; the Nutri's spec confirms it on its side.
+7. **The floor as the contract with the Nutri** (§6.3, §8). Recommended: a TakeCare object, no A2A in 1.0, and that object is the Coach itself: `TakeCareCoach.status.floor[]` per future peak, from the newest completed review covering that peak, with `floorIncomplete` for what has no floor, read by the Nutri with the operator's client; no history add-on tools or Role change for the Coach's reviews in 1.0. The Nutri's spec states the same contract (location, window, units, pods and requests held together, `floorIncomplete`) before either NU2 or CO1 is built.
 8. **`Practitioner`'s pull request path.** Recommended: decide with `Practitioner`'s amendment, after 1.0; the generic `propose` slot of spec 06 §4 is the starting point, and the product owner's answer on the Pisteur (a path of its own rather than the Mécano's) is weighed then. Nothing in 1.0 depends on it.
 9. **The Coach's default model**: a chart value (spec 06 §8), set from the bench's first report. Recommended: a fast, low-cost model, as the site's architecture page already says for the Coach and the Nutri; the collector carries the numbers.
 10. **Data stores' connection limits** (§5.7). Recommended: 1.x, with the `datastore` access type of ADR 0014 §3 (a server's catalogue and settings, never its rows); in 1.0 the review names each data store as a `DependencyNotRead`.
+11. **A fixed workload's target** (§5). Recommended: 100 % of the CPU request per pod, the scheduler's guarantee, so that `H-FIX` says the pods would run above what they reserve; the alternative, `1 − headroomPercent` of the request, would count the margin twice, since `H-FIX`'s change already adds it.
 
 ## Upstream documentation read
 
@@ -552,5 +658,6 @@ Each with the recommended answer.
 - Kubernetes documentation, "Disruptions": PodDisruptionBudgets limit voluntary disruptions only; the eviction API and `kubectl drain` respect them, a pod deletion does not; a pod matched by two PDBs cannot be evicted; rolling updates are not blocked by a PDB.
 - kube-state-metrics v2.20.0 (the version the pinned prometheus-community chart 29.37.0 bundles), `docs/metrics`: `kube_horizontalpodautoscaler_spec_max_replicas`, `_spec_min_replicas`, `_status_current_replicas`, `_status_desired_replicas`, `_status_condition`, `_status_target_metric` (STABLE); `kube_poddisruptionbudget_status_current_healthy`, `_desired_healthy`, `_pod_disruptions_allowed`, `_expected_pods` (STABLE); `kube_resourcequota` with `resource` and `type` (STABLE); `kube_pod_container_resource_requests` and `_limits` with `resource`, `unit`, `node` (STABLE; the page recommends kube-scheduler's own metrics as more precise, which a customer's Prometheus may not scrape); `kube_pod_status_phase` (STABLE); `kube_node_status_allocatable` and `_capacity` (STABLE).
 - Prometheus v3.15.0 (the pinned chart's server), "HTTP API": `/api/v1/query` (`query`, `time`, `timeout`, `limit`) and `/api/v1/query_range` (`start`, `end`, `step`, `timeout`, `limit`); "Recording rules" best practices: `level:metric:operations` names, aggregating numerators and denominators before dividing (for the 1.x rule set, if any).
-- mcp-prometheus v0.11.11 (giantswarm, the pinned add-on), README: `execute_query` and `execute_range_query` (with `start`, `end`, `step`), both taking `timeout` and `limit`, and `unlimited`, `stats`, `lookback_delta`; per-call `prometheus_url` and `org_id` overrides on every tool, which the route rule refuses; large results truncated. The exact argument names are read from the server's tool schemas at lot CO2.
+- mcp-prometheus v0.11.11 (giantswarm, the pinned add-on), README: `execute_query` and `execute_range_query` (with `start`, `end`, `step`), both taking `timeout` and `limit`, and `unlimited`, `stats`, `lookback_delta`; per-call `prometheus_url` and `org_id` overrides on every tool, which the route rule refuses; large results truncated, at 50,000 characters with no paging as spec 10 §4 records, which is why the Coach calls the instant query only. The exact argument names and the answer format are read from the server's tool schemas and recorded answers at lot CO2.
+- Prometheus v3.15.0, "Querying basics" and "Query functions": subqueries (`<instant query>[<range>:<resolution>]`), `max_over_time`, `sum_over_time`, `count_over_time`, `label_replace`, and the `bool` modifier of comparison operators, which the catalogue's shapes use.
 - The pinned stack, from the repository: the `kubernetes` add-on's rules (`_kubernetes-rules.tpl`: `horizontalpodautoscalers`, `resourcequotas` and `limitranges` read, `poddisruptionbudgets` not), kubernetes-mcp-server v0.0.67 (`resources_list`), agentgateway 1.7.0 (MCP authorization without arguments, a route-level rule with them, as spec 10 §8 and spec 12 §6.4 use).
