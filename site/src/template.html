@@ -901,6 +901,34 @@ status:
       reason: Accepted
   issuers: 1
   callers: 2`},
+ {kind:"TakeCareEquipmentList", card:"campdebase", sub:"La liste d'équipement, une seule, nommée main : les serveurs MCP admis, chacun par son add-on ou son URL avec les empreintes des jeux d'outils relus, et les empreintes des instructions de chaque rôle. Appliquée par votre GitOps, l'opérateur ne fait que la lire ; en Audit, par défaut, il dit ce que Enforce refuserait. Aucun rôle n'est encore filtré par elle.", spec:"18-base-camp-list.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareEquipmentList
+metadata:
+  name: main  # the only name accepted
+spec:
+  enforcement: Audit  # Audit (default) | Enforce
+  mcpServers:  # at most 64
+    - name: kubernetes
+      addon: kubernetes  # an add-on by name, or a url
+      toolsDigests:  # 1 to 4, from each connector's status.toolsDigest
+        - sha256:4c85044b6a90b7c06fcbc6435ec0f083b53f00c07f24e6a2f60531d80fd11c62
+    - name: shop-runbooks
+      url: https://runbooks.shop.example.internal/mcp
+      toolsDigests:
+        - sha256:9b1f0c2d7e4a5b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e
+  instructions:  # each role's, from config/equipment/digests.yaml
+    - role: Doc  # Doc | Kine | Mecano | Guide | Intendant
+      digests:
+        - sha256:2aa077b6bd761c6ad5fe2bfdabda34ecdfde886e35c3c89c9c943dcbe880bcb2
+status:
+  observedGeneration: 1
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: Accepted
+  mcpServers: 2
+  instructions: 1
+  refused: 0`},
  {kind:"TakeCareConnector", card:"sac", sub:"Un accès du Sac : un serveur MCP derrière la passerelle, avec ses outils classés read, propose ou act.", spec:"05-connectors.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareConnector
 metadata:
