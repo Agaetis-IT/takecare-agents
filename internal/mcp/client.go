@@ -135,14 +135,34 @@ type Endpoint struct {
 	Namespaces []string
 }
 
-// Tool is a discovered tool and what its annotations say.
+// Tool is a discovered tool: the fields go-sdk decodes that its tool-set
+// digest pins (ADR 0029, spec 18 §3.2), and what its annotations say.
+// icons and _meta, display and transport data, are not kept.
 type Tool struct {
 	Name        string
+	Title       string
 	Description string
+	// InputSchema and OutputSchema are the schemas as go-sdk decodes them
+	// (map[string]any); nil when absent.
+	InputSchema  any
+	OutputSchema any
+	// Annotations are the keys of go-sdk's ToolAnnotations; nil when the
+	// server sent none.
+	Annotations *sdk.ToolAnnotations
 	// Annotated is false when the server sent no annotations at all: such a
 	// tool is classed act (spec 05).
 	Annotated    bool
 	ReadOnlyHint bool
+}
+
+// FromSDK keeps of a tool go-sdk decoded what Tool holds.
+func FromSDK(t *sdk.Tool) Tool {
+	tool := Tool{Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema, OutputSchema: t.OutputSchema}
+	if t.Annotations != nil {
+		a := *t.Annotations
+		tool.Annotations, tool.Annotated, tool.ReadOnlyHint = &a, true, a.ReadOnlyHint
+	}
+	return tool
 }
 
 // Client talks to MCP servers over Streamable HTTP with the operator's
@@ -151,7 +171,9 @@ type Client struct {
 	HTTP *http.Client
 }
 
-// ListTools returns every tool the server advertises.
+// ListTools returns every tool the server advertises, every page followed,
+// sorted by name. A name the server sends twice is returned twice: the
+// tool-set digest refuses it (spec 18 §3.2).
 func (c *Client) ListTools(ctx context.Context, ep Endpoint) ([]Tool, error) {
 	session, err := c.connect(ctx, ep)
 	if err != nil {
@@ -166,12 +188,7 @@ func (c *Client) ListTools(ctx context.Context, ep Endpoint) ([]Tool, error) {
 			return nil, fmt.Errorf("tools/list on %s: %w", ep.URL, err)
 		}
 		for _, t := range res.Tools {
-			tool := Tool{Name: t.Name, Description: t.Description}
-			if t.Annotations != nil {
-				tool.Annotated = true
-				tool.ReadOnlyHint = t.Annotations.ReadOnlyHint
-			}
-			tools = append(tools, tool)
+			tools = append(tools, FromSDK(t))
 		}
 		if res.NextCursor == "" {
 			break
