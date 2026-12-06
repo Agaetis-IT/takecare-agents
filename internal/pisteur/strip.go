@@ -7,18 +7,30 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
+// lastApplied is the annotation kubectl apply writes: the whole object as
+// applied, variables' values included.
+const lastApplied = "kubectl.kubernetes.io/last-applied-configuration"
+
 // StripEnvValues is the operator cache's transform for Pods (spec 17
 // §5.2): it keeps each variable's name and drops its value and valueFrom
 // as the Pod is decoded, before anything is kept, compared, hashed or
-// logged. Anything that is not a Pod passes unchanged.
+// logged. Of valueFrom it keeps only a secretKeyRef's Secret name, a name
+// and not a value, so that AGT-03 can tell the engine's dummy key apart. It
+// drops kubectl's last-applied annotation, which repeats the values.
+// Anything that is not a Pod passes unchanged.
 func StripEnvValues(obj any) (any, error) {
 	p, ok := obj.(*corev1.Pod)
 	if !ok {
 		return obj, nil
 	}
+	delete(p.Annotations, lastApplied)
 	strip := func(env []corev1.EnvVar) {
 		for i := range env {
-			env[i].Value, env[i].ValueFrom = "", nil
+			var from *corev1.EnvVarSource
+			if r := env[i].ValueFrom; r != nil && r.SecretKeyRef != nil && r.SecretKeyRef.Name != "" {
+				from = &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Name: r.SecretKeyRef.Name}}
+			}
+			env[i].Value, env[i].ValueFrom = "", from
 		}
 	}
 	for i := range p.Spec.InitContainers {
@@ -33,13 +45,17 @@ func StripEnvValues(obj any) (any, error) {
 	return p, nil
 }
 
-// PodEnv lists a Pod's variables by name, each with its container's path,
-// ephemeral containers included.
+// PodEnv lists a Pod's variables by name, each with its container's path
+// and the Secret it is taken from, ephemeral containers included.
 func PodEnv(p *corev1.Pod) []EnvName {
 	var out []EnvName
 	add := func(path, name string, env []corev1.EnvVar) {
 		for _, e := range env {
-			out = append(out, EnvName{Container: path + "[" + name + "]", Name: e.Name})
+			v := EnvName{Container: path + "[" + name + "]", Name: e.Name}
+			if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
+				v.Secret = e.ValueFrom.SecretKeyRef.Name
+			}
+			out = append(out, v)
 		}
 	}
 	for _, c := range p.Spec.InitContainers {

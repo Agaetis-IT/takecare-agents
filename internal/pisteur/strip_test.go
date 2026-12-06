@@ -13,18 +13,23 @@ import (
 )
 
 // Spec 17 §5.2: no variable's value survives the cache's transform, in any
-// kind of container; the names stay, in their containers.
+// kind of container, nor kubectl's last-applied annotation that repeats
+// them; the names stay, in their containers, with a secretKeyRef's Secret
+// name and nothing else of its source.
 func TestStripEnvValues(t *testing.T) {
 	const dropped = "value-that-must-not-survive"
 	env := func() []corev1.EnvVar {
 		return []corev1.EnvVar{
 			{Name: envOpenAIKey, Value: dropped},
 			{Name: envFromSecret, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-				Name: dropped, Key: dropped,
+				Name: "the-secret", Key: dropped,
 			}}},
+			{Name: "FROM_FIELD", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: dropped}}},
 		}
 	}
-	p := &corev1.Pod{Spec: corev1.PodSpec{
+	p := &corev1.Pod{Annotations: map[string]string{
+		"kubectl.kubernetes.io/last-applied-configuration": `{"env":[{"value":"` + dropped + `"}]}`, "kept": "yes",
+	}, Spec: corev1.PodSpec{
 		InitContainers:      []corev1.Container{{Name: "setup", Env: env()}},
 		Containers:          []corev1.Container{{Name: engNS, Env: env()}},
 		EphemeralContainers: []corev1.EphemeralContainer{{Name: "debug", Env: env()}},
@@ -37,13 +42,15 @@ func TestStripEnvValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), dropped) || strings.Contains(string(raw), "valueFrom") {
+	if strings.Contains(string(raw), dropped) || strings.Contains(string(raw), "last-applied") || strings.Contains(string(raw), "fieldRef") {
 		t.Errorf("a value survived the transform: %s", raw)
 	}
-	want := []EnvName{
-		{Container: containerSetup, Name: envOpenAIKey}, {Container: containerSetup, Name: envFromSecret},
-		{Container: containerKagent, Name: envOpenAIKey}, {Container: containerKagent, Name: envFromSecret},
-		{Container: containerDebug, Name: envOpenAIKey}, {Container: containerDebug, Name: envFromSecret},
+	if out.(*corev1.Pod).Annotations["kept"] != "yes" {
+		t.Error("the transform dropped another annotation")
+	}
+	want := make([]EnvName, 0, 9)
+	for _, c := range []string{containerSetup, containerKagent, containerDebug} {
+		want = append(want, EnvName{Container: c, Name: envOpenAIKey}, EnvName{Container: c, Name: envFromSecret, Secret: "the-secret"}, EnvName{Container: c, Name: "FROM_FIELD"})
 	}
 	if diff := cmp.Diff(want, PodEnv(out.(*corev1.Pod))); diff != "" {
 		t.Errorf("names (-want +got):\n%s", diff)

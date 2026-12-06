@@ -30,7 +30,7 @@ kubectl get takecarepisteur main -o jsonpath='{.status.findings}'
 kubectl -n takecare-system get configmap takecare-pisteur-findings -o yaml   # every finding, one key per id
 ```
 
-A finding holds keys and references only: its check, severity, the object, and evidence as an object, a field path and a fixed reason. It never holds a value read from a Secret or a variable: the operator drops every variable's value as it reads a pod. `status.proposedMarkers` holds the Ranger changes that would close findings, as patches on the Ranger's spec: review one, then change the Ranger's resource yourself. The Pisteur never applies them.
+A finding holds keys and references only: its check, severity, the object, and evidence as an object, a field path and a fixed reason. It never holds a value read from a Secret or a variable: the operator drops every variable's value, and kubectl's last-applied annotation that repeats them, as it reads a pod; it keeps a variable's name and, for one taken from a Secret key, the Secret's name. `status.proposedMarkers` holds the Ranger changes that would close findings, as patches on the Ranger's spec: review one, then change the Ranger's resource yourself. The Pisteur never applies them.
 
 Blind spots are said, never counted as passes: `AGT-02` is one (`BibNotAvailable`) until TakeCare's agents carry a Bib. A namespace of the scope beyond TakeCare's is one too (`ConnectorMissing`): it is not read through a `kubernetes` connector yet. So is `AGT-03` when an agent's pod takes variables from a whole Secret (`EnvFromNotInspected`, see below). The `Degraded` condition names the namespaces.
 

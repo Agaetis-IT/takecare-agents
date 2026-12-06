@@ -86,7 +86,7 @@ func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
 		ModelConfig: agent,
 		Role:        &pisteur.Role{Kind: "doc", Name: doc.Name, Namespace: releaseNamespace, Level: doc.Spec.Level},
 		Pods: []pisteur.Pod{{Name: agent + "-1", Labels: map[string]string{agentSelectorKey: agentLabel, "kagent": agent}, Env: []pisteur.EnvName{
-			{Container: "spec.containers[kagent]", Name: "OPENAI_API_KEY"},
+			{Container: "spec.containers[kagent]", Name: "OPENAI_API_KEY", Secret: platform.DummyKeySecretName},
 			{Container: "spec.containers[kagent]", Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},
 		}}},
 	}}

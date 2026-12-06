@@ -4,6 +4,8 @@
 package pisteur
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/url"
 	"slices"
 	"strconv"
@@ -98,7 +100,8 @@ func platformModel(inv *Inventory, a *Agent) string {
 // directModel is AGT-03: the agent's ModelConfig names a base URL that is
 // not the gateway's, or its pods carry a provider's key by name. The one
 // variable kagent sets, in its kagent container, from a ModelConfig that
-// reaches the gateway with the engine's dummy key is not one: the gateway
+// reaches the gateway with the engine's dummy key, and takes from that
+// Secret by name (a secretKeyRef, adk_api_translator.go), is not one: the gateway
 // holds the provider's key, the pod holds the dummy (ADR 0004). The same
 // name in any other container is a finding.
 func directModel(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
@@ -124,7 +127,7 @@ func directModel(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	for _, p := range a.Pods {
 		for _, e := range p.Env {
 			field := e.Container + ".env[" + e.Name + "]"
-			if (e.Name == exempt && e.Container == injectedContainer) || seen[field] || !slices.Contains(ProviderKeyVariables, e.Name) {
+			if (e.Name == exempt && e.Container == injectedContainer && e.Secret == inv.DummyKeySecret) || seen[field] || !slices.Contains(ProviderKeyVariables, e.Name) {
 				continue
 			}
 			seen[field] = true
@@ -154,15 +157,15 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	}
 	ref := a.Ref
 	var ev []v1alpha1.FindingEvidence
-	for _, t := range a.Tools {
+	for i, t := range a.Tools {
 		connector := strings.TrimPrefix(t.Server, a.Ref.Name+"-")
 		c := inv.Connectors[connector]
 		if c == nil {
 			continue
 		}
-		for _, name := range t.Names {
+		for j, name := range t.Names {
 			if !allowed(classOf(c, name), name, r) {
-				ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.declarative.tools[" + t.Server + "].toolNames[" + name + "]", Reason: v1alpha1.ReasonClassAboveLevel})
+				ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.declarative.tools[" + fieldKey(t.Server, i) + "].toolNames[" + fieldKey(name, j) + "]", Reason: v1alpha1.ReasonClassAboveLevel})
 			}
 		}
 		policy := routes.MCPPolicyName(routes.Role{Kind: r.Kind, Name: r.Name, Namespace: r.Namespace}, connector)
@@ -178,6 +181,22 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 		}
 	}
 	return ev
+}
+
+// maxFieldKey bounds a list item's key in an evidence field: two keys and
+// the fixed path stay under the field's 512 characters (the API's bound),
+// whatever names a person writes on an agent (kagent bounds none of them).
+const maxFieldKey = 200
+
+// fieldKey names a list item in an evidence field by its key, or, past
+// maxFieldKey, by its index and a short hash of the key: still the same
+// item at each sweep, never a status the API refuses.
+func fieldKey(key string, index int) string {
+	if len(key) <= maxFieldKey {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "#" + strconv.Itoa(index) + "~" + hex.EncodeToString(sum[:4])
 }
 
 // classOf is a tool's class in its connector's status; a tool the status

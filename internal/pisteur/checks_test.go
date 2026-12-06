@@ -5,6 +5,8 @@ package pisteur
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -16,6 +18,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
+
+// fieldKagentOpenAIKey is the provider key variable kagent injects.
+const fieldKagentOpenAIKey = "spec.containers[kagent].env[OPENAI_API_KEY]"
 
 // got is what a check found: its reasons and evidence fields, in order.
 type got struct {
@@ -112,7 +117,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			// The model route is not the gateway's: AGT-01 no longer
 			// knows the agent's model, and the dummy key is no longer
 			// exempt.
-			{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonNotGateway, v1alpha1.ReasonProviderKeyVariable}, []string{fieldOpenAIBaseURL, "spec.containers[kagent].env[OPENAI_API_KEY]"}},
+			{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonNotGateway, v1alpha1.ReasonProviderKeyVariable}, []string{fieldOpenAIBaseURL, fieldKagentOpenAIKey}},
 			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{"spec.caps"}},
 		}},
 		{"AGT-03: a provider with no endpoint field", func(inv *Inventory) {
@@ -124,7 +129,13 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			mc := inv.ModelConfigs[NamespacedName{engNS, docAgent}]
 			mc.APIKeySecret = "real-openai-key"
 			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = mc
-		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.containers[kagent].env[OPENAI_API_KEY]"}}}},
+		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{fieldKagentOpenAIKey}}}},
+		{"AGT-03: the provider key the pod takes from another Secret", func(inv *Inventory) {
+			inv.Agents[0].Pods[0].Env[0].Secret = "real-openai-key"
+		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{fieldKagentOpenAIKey}}}},
+		{"AGT-03: the provider key as a literal value", func(inv *Inventory) {
+			inv.Agents[0].Pods[0].Env[0].Secret = ""
+		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{fieldKagentOpenAIKey}}}},
 		{"AGT-03: another provider's key beside the dummy", func(inv *Inventory) {
 			inv.Agents[0].Pods[0].Env = append(inv.Agents[0].Pods[0].Env, EnvName{Container: containerSetup, Name: "ANTHROPIC_API_KEY"})
 		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.initContainers[setup].env[ANTHROPIC_API_KEY]"}}}},
@@ -422,5 +433,40 @@ func TestParseAllowList(t *testing.T) {
 		if got := ParseAllowList(expr); got != nil {
 			t.Errorf("%q read as an allow-list: %v", expr, got)
 		}
+	}
+}
+
+// kagent bounds no tool or server name, the evidence field holds 512
+// characters: a 600-character tool name, the very case AGT-04 hunts, is
+// named by its index and a short hash, the same at every sweep, and two
+// such names stay apart.
+func TestLongToolNameStaysUnderTheFieldBound(t *testing.T) {
+	long := func(c string) string { return strings.Repeat(c, 600) }
+	fields := func() []string {
+		inv := healthy()
+		inv.Agents[0].Tools[0].Server = docAgent + "-kubernetes"
+		inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, long("x"), long("y"))
+		var out []string
+		for _, f := range Sweep(inv, nil).Findings {
+			for _, e := range f.Evidence {
+				if e.Reason == v1alpha1.ReasonClassAboveLevel {
+					out = append(out, e.Field)
+				}
+			}
+		}
+		return out
+	}
+	first := fields()
+	if len(first) != 2 || first[0] == first[1] {
+		t.Fatalf("fields %q, want two distinct", first)
+	}
+	for i, f := range first {
+		want := "spec.declarative.tools[takecare-doc-doc-kubernetes].toolNames[#" + strconv.Itoa(i+2) + "~"
+		if len(f) > 512 || !strings.HasPrefix(f, want) {
+			t.Errorf("field %q (%d characters), want under 512 starting %q", f, len(f), want)
+		}
+	}
+	if diff := cmp.Diff(first, fields()); diff != "" {
+		t.Errorf("fields not stable (-first +second):\n%s", diff)
 	}
 }

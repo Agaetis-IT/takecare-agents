@@ -62,7 +62,7 @@ func healthy() *Inventory {
 				Name:   docAgent + "-7d9f",
 				Labels: map[string]string{labelApp: engNS, engNS: docAgent},
 				Env: []EnvName{
-					{Container: containerKagent, Name: envOpenAIKey},
+					{Container: containerKagent, Name: envOpenAIKey, Secret: dummyKey},
 					{Container: containerKagent, Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},
 				},
 			}},

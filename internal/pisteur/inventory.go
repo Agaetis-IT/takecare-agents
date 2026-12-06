@@ -109,6 +109,9 @@ type EnvName struct {
 	// spec.ephemeralContainers[debug].
 	Container string
 	Name      string
+	// Secret is the Secret a secretKeyRef takes the value from, by name;
+	// empty for any other source.
+	Secret string
 }
 
 // ModelConfig is what AGT-03 reads of a kagent ModelConfig.
