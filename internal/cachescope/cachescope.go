@@ -20,6 +20,7 @@ import (
 
 	takecarev1alpha1 "github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
+	"github.com/agaetis-it/takecare-agents/internal/pisteur"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -30,11 +31,15 @@ import (
 func Options(operatorNS, engineNS string, gatewayKinds []schema.GroupVersionKind) cache.Options {
 	operator := map[string]cache.Config{operatorNS: {}}
 	engine := map[string]cache.Config{engineNS: {}}
+	both := map[string]cache.Config{operatorNS: {}, engineNS: {}}
 	byObject := map[client.Object]cache.ByObject{
-		&corev1.Secret{}:                          {Namespaces: operator},
-		&corev1.ConfigMap{}:                       {Namespaces: engine},
-		&corev1.Service{}:                         {Namespaces: operator},
-		&networkingv1.NetworkPolicy{}:             {Namespaces: engine},
+		&corev1.Secret{}:              {Namespaces: operator},
+		&corev1.ConfigMap{}:           {Namespaces: engine},
+		&corev1.Service{}:             {Namespaces: operator},
+		&networkingv1.NetworkPolicy{}: {Namespaces: both},
+		// The engine's agents' pods, for the Pisteur (spec 17 §5): each
+		// variable's value is dropped as the pod is decoded.
+		&corev1.Pod{}:                             {Namespaces: engine, Transform: pisteur.StripEnvValues},
 		&appsv1.Deployment{}:                      {Namespaces: operator},
 		&discoveryv1.EndpointSlice{}:              {Namespaces: operator},
 		&takecarev1alpha1.TakeCareConnector{}:     {Namespaces: operator},

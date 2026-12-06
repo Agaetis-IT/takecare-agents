@@ -657,13 +657,34 @@ upgrade() {
   verify
 }
 
+# egress_closed NAMESPACE POD URL: the probe POD gets no connection to URL
+# (curl exit 7, refused, or 28, timed out) within 30 tries a second apart.
+# k3s' embedded policy controller (kube-router) programs a new pod's
+# rules after the pod starts: under the smoke's pod churn a probe that is
+# already Ready may still get out on its first tries, then is cut within
+# about a second. Kubernetes allows this window ("Pod lifecycle" in the
+# NetworkPolicy concepts). A policy that never applies still fails: the
+# probe connects on every try. The last exit is written to stdout.
+egress_closed() {
+  local ns="$1" pod="$2" url="$3" rc _
+  for _ in $(seq 30); do
+    rc=0
+    kubectl -n "$ns" exec "$pod" -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "$url" >/dev/null 2>&1 || rc=$?
+    [[ "$rc" == 7 || "$rc" == 28 ]] && { echo "$rc"; return 0; }
+    sleep 1
+  done
+  echo "$rc"
+  return 1
+}
+
 # engine_agent_egress AGENT: an engine agent pod opens no connection
 # outside the cluster (takecare-engine-agents-egress: DNS, the gateway,
 # the kagent controller and the collector only, ADR 0004, 0008), and
 # still reaches the gateway. The probe is a pod with the agents' label
 # (kagent 0.10.6: app=kagent), so the policy selects it while no
 # Deployment or Service does. Outside, it must time out (curl exit 28: the
-# policy drops the packet) or be refused (7); any answer fails. The
+# policy drops the packet) or be refused (7) once its policy is in place
+# (egress_closed); an answer on every try fails. The
 # control, smoke-a2a in the same namespace, carries no agent label and
 # must connect: without it a cluster with no way out would pass.
 engine_agent_egress() {
@@ -679,12 +700,11 @@ engine_agent_egress() {
     kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
     return 1
   fi
-  rc=0
-  kubectl -n kagent exec smoke-agent-egress-probe -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${outside}/" >/dev/null 2>&1 || rc=$?
+  rc="$(egress_closed kagent smoke-agent-egress-probe "https://${outside}/")" || true
   got="$(kubectl -n kagent exec smoke-agent-egress-probe -- curl -s -o /dev/null -m 10 -w '%{http_code}' \
     "http://agentgateway-proxy.${NS}.svc/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
   kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  an agent pod to ${outside}:443: curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
+  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  an agent pod to ${outside}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
   [[ "$got" == 200 ]] || { echo "  an agent pod to the gateway's A2A route: ${got:-no answer}, want 200" >>"$DIAG"; return 1; }
 }
 
@@ -1532,8 +1552,14 @@ EOF
     test "$(kubectl auth can-i update takecareconnectors.takecare.agaetis.fr --subresource=finalizers -n default --as="$op")" = no
   check "the operator cannot update the platform main itself" \
     test "$(kubectl auth can-i update takecareplatforms.takecare.agaetis.fr/main --as="$op")" = no
-  check "the operator cannot list kagent SandboxAgents in kagent" \
-    test "$(kubectl auth can-i list sandboxagents.kagent.dev -n kagent --as="$op")" = no
+  # The Pisteur lists the engine's SandboxAgents at each sweep, without a
+  # watch, and nowhere else (spec 17 §8).
+  check "the operator can list kagent SandboxAgents in kagent" \
+    kubectl auth can-i list sandboxagents.kagent.dev -n kagent --as="$op"
+  check "the operator cannot watch kagent SandboxAgents in kagent" \
+    test "$(kubectl auth can-i watch sandboxagents.kagent.dev -n kagent --as="$op")" = no
+  check "the operator cannot list kagent SandboxAgents in demo-apps" \
+    test "$(kubectl auth can-i list sandboxagents.kagent.dev -n demo-apps --as="$op")" = no
   check "without the opt-in, the kubernetes add-on cannot list kagent SandboxAgents in demo-apps" \
     test "$(kubectl auth can-i list sandboxagents.kagent.dev -n demo-apps --as="system:serviceaccount:${NS}:takecare-addon-kubernetes")" = no
   human_actions
@@ -2088,7 +2114,8 @@ rope_alerts_open() {
 # only, so the Rope's policies (and the smoke's) select it while the
 # Gateway's Service, which also selects on its name and instance, does
 # not. It must time out (curl exit 28: the policy drops the packet) or be
-# refused (7); any answer fails. The control, smoke-rope-curl, has no
+# refused (7) once its policy is in place (egress_closed); an answer on
+# every try fails. The control, smoke-rope-curl, has no
 # policy and must connect: without it a cluster with no way out would
 # pass.
 rope_no_outside() {
@@ -2098,10 +2125,9 @@ rope_no_outside() {
   kubectl -n "$NS" run smoke-rope-egress-probe --image="$SMOKE_CURL_IMAGE" --restart=Never \
     --labels=gateway.networking.k8s.io/gateway-name=takecare-rope --command -- sleep 300 >/dev/null || return 1
   kubectl -n "$NS" wait pod/smoke-rope-egress-probe --for=condition=Ready --timeout=120s >/dev/null || return 1
-  rc=0
-  kubectl -n "$NS" exec smoke-rope-egress-probe -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${ROPE_OUTSIDE}/" >/dev/null 2>&1 || rc=$?
+  rc="$(egress_closed "$NS" smoke-rope-egress-probe "https://${ROPE_OUTSIDE}/")" || true
   kubectl -n "$NS" delete pod/smoke-rope-egress-probe --wait=false >/dev/null 2>&1 || true
-  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the Rope's proxy to ${ROPE_OUTSIDE}:443: curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
+  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the Rope's proxy to ${ROPE_OUTSIDE}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
 }
 
 # rope_gone: with the Rope off, its Gateway and the Ranger's policies on it
@@ -2430,7 +2456,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=261 CHECKS_UPGRADE=261 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=30
+CHECKS_INSTALL=263 CHECKS_UPGRADE=263 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=30
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
