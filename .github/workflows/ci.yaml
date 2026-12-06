@@ -101,6 +101,42 @@ jobs:
       # and checksums pinned in hack/versions.env.
       - run: make chart-lint chart-template
 
+  vulncheck:
+    name: vulncheck (govulncheck, Go code)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # govulncheck pinned in hack/versions.env; it reads vuln.go.dev and
+      # fails on any known vulnerability the code calls, the standard
+      # library's included (the toolchain in go.mod).
+      - run: make vulncheck
+
+  chart-scan:
+    name: chart scan (Trivy, rendered charts)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The pinned chart archives, restored when the pins are the same (spec
+      # 04): make chart-deps then downloads only what is missing.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: charts/*/charts
+          key: chart-deps-${{ hashFiles('hack/versions.env', 'charts/*/Chart.lock') }}
+      # Trivy is downloaded by the Makefile at the version and checksum
+      # pinned in hack/versions.env, and runs with its embedded checks only.
+      # Every finding is triaged in hack/chart-scan/triage.txt.
+      - run: make chart-scan-test chart-scan
+
   licenses:
     name: licenses (NOTICE up to date, no copyleft)
     runs-on: ubuntu-24.04
