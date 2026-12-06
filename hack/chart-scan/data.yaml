@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# Data for Trivy's checks in make chart-scan (hack/chart-scan.sh).
+#
+# KSV-0125 (images from trusted registries only): the registries the charts
+# pull from, each named by a pin in hack/versions.env or a chart dependency
+# locked in Chart.lock. An image from any other registry fails the scan.
+# Trivy matches the end of the image's first path element: an image written
+# without its registry (jaegertracing/jaeger) is not trusted.
+ksv0125:
+  trusted_registries:
+    - ghcr.io
+    - quay.io
+    - registry.k8s.io
+    - docker.io
+    - cr.agentgateway.dev
+    - gsoci.azurecr.io

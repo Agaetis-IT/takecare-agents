@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# Triage of Trivy's misconfiguration findings on the rendered charts
+# (make chart-scan, hack/chart-scan.sh, spec 04). One line per item: the
+# check, the rendered object (Kind/namespace/name, or Kind/name when
+# cluster-scoped), then "later: <what>" (a later pull request fixes it) or
+# "accepted: <why>" (it stays by design). A finding with no line here fails
+# the scan, and so does a line no finding matches any more: remove it with
+# the fix. Never a line without its object.
+#
+# The scan covers every file make chart-template renders: the production
+# and demo profiles, the values takecare init writes, the demo with
+# Prometheus Operator, the CRDs chart and the workload-cluster chart.
+# "demo profile only" marks an object only the demo profile renders.
+
+KSV-0001 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0001 Deployment/takecare-system/prometheus-server                 later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0003 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0003 Deployment/takecare-system/prometheus-server                 later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0004 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0004 Deployment/takecare-system/prometheus-server                 later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0011 Deployment/takecare-cluster/takecare-cluster                 accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-grafana/grafana                          accepted: CPU not limited, like TakeCare's own workloads (demo profile only)
+KSV-0011 Deployment/takecare-system/jaeger                            accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/kube-state-metrics                accepted: CPU not limited, like TakeCare's own workloads (demo profile only)
+KSV-0011 Deployment/takecare-system/otel-collector                    accepted: CPU not limited, like TakeCare's own workloads (demo profile only)
+KSV-0011 Deployment/takecare-system/prometheus-server                 accepted: CPU not limited, like TakeCare's own workloads (demo profile only)
+KSV-0011 Deployment/takecare-system/takecare-addon-code               accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-code-propose       accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-corpus-deployments accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-corpus-incidents   accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-corpus-runbooks    accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-corpus-support     accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-corpus-vendor      accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-history            accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-kubernetes         accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-map                accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-prometheus         accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-report-log         accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-addon-report-slack       accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-agentgateway             later: set resources through the agentgateway chart's values, with its memory limit (KSV-0018)
+KSV-0011 Deployment/takecare-system/takecare-fake-forge               accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Deployment/takecare-system/takecare-operator                 accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 Job/takecare-system/takecare-crds-gateway-api-crds           accepted: CPU requested, not limited, like every TakeCare workload (a CPU limit throttles); memory is limited
+KSV-0011 StatefulSet/takecare-system/alertmanager                     accepted: CPU not limited, like TakeCare's own workloads (demo profile only)
+KSV-0012 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0014 Deployment/kagent/kagent-postgresql                          accepted: kagent's bundled PostgreSQL writes outside its data volume (demo profile only)
+KSV-0014 Deployment/takecare-system/jaeger                            later: readOnlyRootFilesystem, with an emptyDir for what Jaeger writes (demo profile only)
+KSV-0014 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0014 Deployment/takecare-system/prometheus-server                 later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0015 Deployment/takecare-system/kube-state-metrics                later: set requests and a memory limit in values-demo.yaml (demo profile only)
+KSV-0015 Deployment/takecare-system/prometheus-server                 later: set requests and a memory limit in values-demo.yaml (demo profile only)
+KSV-0015 StatefulSet/takecare-system/alertmanager                     later: set requests and a memory limit in values-demo.yaml (demo profile only)
+KSV-0016 Deployment/takecare-system/kube-state-metrics                later: set requests and a memory limit in values-demo.yaml (demo profile only)
+KSV-0016 Deployment/takecare-system/prometheus-server                 later: set requests and a memory limit in values-demo.yaml (demo profile only)
+KSV-0016 StatefulSet/takecare-system/alertmanager                     later: set requests and a memory limit in values-demo.yaml (demo profile only)
+KSV-0018 Deployment/takecare-system/kube-state-metrics                later: set requests and a memory limit in values-demo.yaml (demo profile only)
+KSV-0018 Deployment/takecare-system/prometheus-server                 later: set requests and a memory limit in values-demo.yaml (demo profile only)
+KSV-0018 Deployment/takecare-system/takecare-agentgateway             later: set a memory limit through the agentgateway chart's values
+KSV-0018 StatefulSet/takecare-system/alertmanager                     later: set requests and a memory limit in values-demo.yaml (demo profile only)
+KSV-0020 Deployment/kagent/kagent-controller                          accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it
+KSV-0020 Deployment/kagent/kagent-postgresql                          accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it (demo profile only)
+KSV-0020 Deployment/kagent/kagent-ui                                  accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it
+KSV-0020 Deployment/takecare-cluster/takecare-cluster                 later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-grafana/grafana                          accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it (demo profile only)
+KSV-0020 Deployment/takecare-system/jaeger                            later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/otel-collector                    accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it (demo profile only)
+KSV-0020 Deployment/takecare-system/takecare-addon-code               later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-code-propose       later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-corpus-deployments later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-corpus-incidents   later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-corpus-runbooks    later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-corpus-support     later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-corpus-vendor      later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-history            later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-kubernetes         later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-map                later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-report-log         later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-addon-report-slack       later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-agentgateway             accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it
+KSV-0020 Deployment/takecare-system/takecare-fake-forge               later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Deployment/takecare-system/takecare-operator                 later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0020 Job/takecare-system/takecare-crds-gateway-api-crds           later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/kagent/kagent-controller                          accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it
+KSV-0021 Deployment/kagent/kagent-postgresql                          accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it (demo profile only)
+KSV-0021 Deployment/kagent/kagent-ui                                  accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it
+KSV-0021 Deployment/takecare-cluster/takecare-cluster                 later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-grafana/grafana                          accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it (demo profile only)
+KSV-0021 Deployment/takecare-system/jaeger                            later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/otel-collector                    accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it (demo profile only)
+KSV-0021 Deployment/takecare-system/takecare-addon-code               later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-code-propose       later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-corpus-deployments later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-corpus-incidents   later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-corpus-runbooks    later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-corpus-support     later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-corpus-vendor      later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-history            later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-kubernetes         later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-map                later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-prometheus         later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-report-log         later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-addon-report-slack       later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-agentgateway             accepted: the third-party image's own non-root user, set by its chart; TakeCare does not override it
+KSV-0021 Deployment/takecare-system/takecare-fake-forge               later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Deployment/takecare-system/takecare-operator                 later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0021 Job/takecare-system/takecare-crds-gateway-api-crds           later: runAsNonRoot is set; also pin runAsUser and runAsGroup above 10000 in the pod's securityContext
+KSV-0030 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0030 Deployment/takecare-system/prometheus-server                 later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0030 Deployment/takecare-system/takecare-agentgateway             later: set the pod's and container's securityContext through the agentgateway chart's values
+KSV-0041 ClusterRole/agentgateway-takecare-system                     accepted: the agentgateway chart's own RBAC, its controller deploys and configures the gateway proxies (ADR 0001, ADR 0002)
+KSV-0041 ClusterRole/agentgateway-takecare-system-deployer            accepted: the agentgateway chart's own RBAC, its controller deploys and configures the gateway proxies (ADR 0001, ADR 0002)
+KSV-0041 ClusterRole/kube-state-metrics                               later: drop the secrets collector of kube-state-metrics in values-demo.yaml (demo profile only)
+KSV-0048 ClusterRole/agentgateway-takecare-system-deployer            accepted: the agentgateway chart's own RBAC, its controller deploys and configures the gateway proxies (ADR 0001, ADR 0002)
+KSV-0048 Role/demo-apps/takecare-operator-demo                        accepted: the scenery's objects, each named in resourceNames (spec 03) (demo profile only)
+KSV-0048 Role/takecare-system/takecare-operator                       accepted: patches the add-on Deployments it configures (get, list, watch, patch; no create or delete)
+KSV-0049 ClusterRole/agentgateway-takecare-system-deployer            accepted: the agentgateway chart's own RBAC, its controller deploys and configures the gateway proxies (ADR 0001, ADR 0002)
+KSV-0049 Role/demo-apps/takecare-operator-demo                        accepted: the scenery's objects, each named in resourceNames (spec 03) (demo profile only)
+KSV-0049 Role/kagent/takecare-operator                                accepted: writes the engine agents' ConfigMaps in the engine's namespace (ADR 0007)
+KSV-0049 Role/takecare-system/agentgateway-takecare-system-local      accepted: the agentgateway chart's own RBAC, its controller deploys and configures the gateway proxies (ADR 0001, ADR 0002)
+KSV-0049 Role/takecare-system/takecare-operator                       accepted: creates and deletes the Intendant's proposal ConfigMaps (spec 10)
+KSV-0049 Role/takecare-system/takecare-operator-demo                  accepted: the scenery's objects, each named in resourceNames (spec 03) (demo profile only)
+KSV-0056 ClusterRole/agentgateway-takecare-system-deployer            accepted: the agentgateway chart's own RBAC, its controller deploys and configures the gateway proxies (ADR 0001, ADR 0002)
+KSV-0056 Role/demo-apps/takecare-operator-demo                        accepted: the scenery's objects, each named in resourceNames (spec 03) (demo profile only)
+KSV-01010 ConfigMap/kagent/kagent-controller                          accepted: false positive, OTEL_EXPORTER_OTLP_TRACES_TIMEOUT is a timeout, not a secret
+KSV-01010 ConfigMap/takecare-system/takecare-demo-map                 accepted: false positive, key names a Map file in the ConfigMap's items, not a secret (demo profile only)
+KSV-0104 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0104 Deployment/takecare-system/prometheus-server                 later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0104 Deployment/takecare-system/takecare-agentgateway             later: set the pod's and container's securityContext through the agentgateway chart's values
+KSV-0106 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0106 Deployment/takecare-system/prometheus-server                 later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0112 Role/kagent/kagent-getter-role                               accepted: the kagent chart's own Role on its kagent.dev resources in its namespace (ADR 0007)
+KSV-0112 Role/kagent/kagent-writer-role                               accepted: the kagent chart's own Role on its kagent.dev resources in its namespace (ADR 0007)
+KSV-0113 Role/kagent/takecare-operator                                accepted: get on one named Secret, the engine's dummy model key (ADR 0004)
+KSV-0113 Role/takecare-grafana/grafana                                accepted: the grafana chart's dashboards sidecar reads its own namespace (demo profile only)
+KSV-0113 Role/takecare-system/agentgateway-takecare-system-local      accepted: the agentgateway chart's own RBAC, its controller deploys and configures the gateway proxies (ADR 0001, ADR 0002)
+KSV-0113 Role/takecare-system/takecare-operator                       accepted: reads the connectors' credential Secrets in its own namespace (get, list, watch; no write)
+KSV-0117 Deployment/takecare-system/takecare-fake-forge               accepted: the fake forge listens on 443 like a real forge's URL, non-root through the unprivileged-port sysctl (demo profile only)
+KSV-0118 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0118 Deployment/takecare-system/takecare-agentgateway             later: set the pod's and container's securityContext through the agentgateway chart's values
+KSV-0125 Deployment/takecare-system/jaeger                            later: name docker.io in the image, which Trivy cannot otherwise trust (demo profile only)
+KSV-0125 Deployment/takecare-system/otel-collector                    later: name docker.io in the image, which Trivy cannot otherwise trust (demo profile only)
