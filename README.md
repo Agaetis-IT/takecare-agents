@@ -19,9 +19,9 @@ TakeCare Agents is a collection of specialised roles (AI agents and guardrails) 
 > - the **Intendant** (infra inventory and mapping): it surveys the ground and proposes what the Map lacks;
 > - the **Kiné** (problem management): after each incident, it finds the recurrences and the corrective actions still undone, and at `Practitioner` drafts the post-mortem;
 > - the **Mécano** (lifecycle management): it surveys versions, end of support, removed APIs and certificates on the clusters and in your Git, and at `Practitioner` proposes its plan as draft pull requests, which your teams review and merge;
-> - the **Guide** (team upskilling): it answers your teams' AI assistants through the Rope, read-only, with its sources, and at `Practitioner` walks them through a runbook's steps, in lead-climber mode ([how-to](docs/how-to/guide.md)). A person's own conversations through `takecare guide` are coming.
+> - the **Guide** (team upskilling): it answers your teams' AI assistants through the Rope, read-only, with its sources, and at `Practitioner` walks them through a runbook's steps, in lead-climber mode ([how-to](docs/how-to/guide.md)). From 0.8.0, it also holds a person's own conversations through `takecare guide`, in full mode.
 >
-> The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster; from 0.6.0, `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)), and `training`, the demo on a k3d cluster of your own from the released and signed images and charts; from 0.7.0, `completion`, and `guide`, a client of a Guide's Rope (a person's conversations are coming). The Coach and the Nutri are not built yet. The nine images (the operator; the report, Map, front, history, code, releases and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
+> The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster; from 0.6.0, `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)), and `training`, the demo on a k3d cluster of your own from the released and signed images and charts; from 0.7.0, `completion`, and `guide`, a client of a Guide's Rope (a person's conversations from 0.8.0). The Coach and the Nutri are not built yet. The nine images (the operator; the report, Map, front, history, code, releases and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
 
 ## Installation
 
@@ -124,7 +124,7 @@ Nine roles, each with its own job, in three pillars of three. Each role has a ni
 
 Agents: Intendant, Coach, Nutri, Guide, Doc, Kiné, Mécano. Guardrails, which are not agents and apply to every agent, vendors' agents included: Ranger and Psy.
 
-Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests; and the **Guide**, which answers the teams' assistants through the Rope, read-only, in lead-climber mode (a person's conversations through `takecare guide` are coming). Each goes up to `Practitioner`.
+Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests; and the **Guide**, which answers the teams' assistants through the Rope, read-only, in lead-climber mode (and, from 0.8.0, a person's conversations through `takecare guide`). Each goes up to `Practitioner`.
 
 ## The principle: the level is declared
 
@@ -192,7 +192,28 @@ The choices and their reasons are in the [ADRs](docs/adr/).
 
 ## Demo mode
 
-The same product on a local k3d cluster, with the `billing-api` scenery and the `proxy-timeout` incident ([spec 03](docs/specs/03-demo.md)). The demo never changes your kube context: its kubeconfig is `bin/takecare-demo.kubeconfig`.
+The same product on a local k3d cluster, with the `billing-api` scenery and three replayable incidents (`proxy-timeout`, `bad-config-rollout`, `missing-secret-key`; [spec 03](docs/specs/03-demo.md), [spec 14](docs/specs/14-scenarios.md)). The demo never changes your kube context.
+
+### With the `takecare` command
+
+[`takecare training`](docs/how-to/takecare-command.md#takecare-training) installs the demo without a checkout, from the signed images and charts of the command's own version, on a k3d cluster of its own with its own kubeconfig. Install the command first ([The `takecare` command](#the-takecare-command)); it needs Docker with at least 6 GiB of memory, k3d 5.9.0 or later, Helm 4.3.1 or later (Helm 4 only) and cosign v3, and checks them first.
+
+```bash
+export TAKECARE_MODEL_API_KEY=...   # or in your user settings file, at mode 0600; a .env in the current directory is not read
+takecare config view                # where each setting comes from, secrets masked
+takecare training up                # checks the signatures, then the cluster, TakeCare with the demo profile, the scenery and the roles
+takecare training incident          # triggers the failure and prints when its alerts are expected
+takecare training follow            # the alert, the investigation, the Doc's diagnosis and its publication, as they happen
+takecare training verdict           # the diagnosis scored against the scenario, then your own verdict, recorded in the training cluster
+takecare training reset             # puts the scenery back in shape; incident --scenario <id> switches to another incident
+takecare training down              # deletes the cluster and its state directory, after asking
+```
+
+`takecare training` does not post to Slack: diagnoses stay in the report server's log, and `follow` shows them. The screens, the Mécano's maintenance, the benches and Slack are run from a checkout, below.
+
+### From a checkout (contributors)
+
+From a clone of this repository, `make` runs the same demo from the code. Its kubeconfig is `bin/takecare-demo.kubeconfig`.
 
 ```bash
 export TAKECARE_MODEL_API_KEY=...   # or in a .env file (git-ignored), never written to the repository
@@ -214,7 +235,7 @@ The Guide is not part of the default demo: `make demo-bench-guide N=5` sets up i
 
 `DEMO_IMAGES=build` builds the images from this tree and imports them into the cluster. Without it, `demo-up` pulls the images of the version the charts name, the latest release, from the registry. A second `make demo-up` changes nothing and takes seconds. With `TAKECARE_SLACK_BOT_TOKEN` and `TAKECARE_SLACK_ONCALL_CHANNEL` (and optionally `TAKECARE_SLACK_REVIEW_CHANNEL`), diagnoses are posted to Slack; without them they go to the report server's log, and `make demo-verdict` reads them from the investigation. `make demo-bench N=5` runs the accuracy bench on the ongoing incident (see `test/bench/README.md`).
 
-Prerequisites: Docker with at least 6 GiB of memory (the stack uses about 4 GiB idle and up to 4.62 GiB during incidents and runs, measured on k3d with Grafana's dashboards and the Intendant's agent pass), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
+Prerequisites from a checkout: Docker with at least 6 GiB of memory (the stack uses about 4 GiB idle and up to 4.62 GiB during incidents and runs, measured on k3d with Grafana's dashboards and the Intendant's agent pass), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
 
 The demo caps each role's route to its model at 2,000,000 tokens an hour (`ranger.caps.models` in `charts/takecare/values-demo.yaml`), so that a run the engine cannot cancel stays bounded; the benches stay far below it.
 
