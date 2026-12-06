@@ -5,6 +5,7 @@ package pisteur
 
 import (
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
@@ -41,8 +42,33 @@ type Inventory struct {
 	// to, by Service name and port: for the collector's rule (§5.4).
 	ServicePorts map[string]map[int32]int32
 
+	// MCPServers are the MCP servers of TakeCare's namespaces the sweep
+	// sees: the Services of the operator's namespace a connector names or
+	// that say they serve MCP, and the engine's RemoteMCPServers.
+	MCPServers []MCPServer
+	// The Roles and RoleBindings of TakeCare's two namespaces.
+	Roles        []rbacv1.Role
+	RoleBindings []rbacv1.RoleBinding
+
 	// NotRead are the namespaces of the scope the sweep could not read.
 	NotRead []string
+}
+
+// MCPServer is an MCP server: a Service, whose pods are read, or a kagent
+// RemoteMCPServer, read by its URL.
+type MCPServer struct {
+	Ref v1alpha1.ObjectReference
+	// URL is a RemoteMCPServer's spec.url; empty for a Service.
+	URL string
+	// Field is the path in the object that makes it an MCP server: the
+	// URL, the port named mcp or the label; empty for a Service a
+	// connector names.
+	Field string
+	// Connector names the TakeCareConnector that names this server; empty
+	// when none does.
+	Connector string
+	// Pods are the pods a Service selects.
+	Pods []Pod
 }
 
 // NamespacedName names a namespaced object.
@@ -93,13 +119,25 @@ type Role struct {
 // Pod is an agent's pod: its labels and its variables' names. The
 // collector drops every value before the pod reaches the inventory.
 type Pod struct {
-	Name   string
-	Labels map[string]string
+	Name      string
+	Namespace string
+	Labels    map[string]string
+	// ServiceAccount is the ServiceAccount the pod runs as.
+	ServiceAccount string
+	// Images are its containers' and init containers' images.
+	Images []Image
 	Env    []EnvName
 	// SecretEnvFrom are the paths of the containers that take variables
 	// from a whole Secret (envFrom): their names are not in the pod spec,
 	// so AGT-03 cannot read them.
 	SecretEnvFrom []string
+}
+
+// Image is the image a container names, with the container's path in the
+// pod: spec.containers[server], spec.initContainers[setup].
+type Image struct {
+	Container string
+	Image     string
 }
 
 // EnvName is a variable of a container, by name only.

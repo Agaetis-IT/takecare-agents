@@ -94,7 +94,7 @@ func bypass(inv *Inventory, a *Agent, dests []destination) []v1alpha1.FindingEvi
 			}
 		}
 		if selecting == 0 {
-			add(v1alpha1.FindingEvidence{Ref: v1alpha1.ObjectReference{Kind: "Pod", Namespace: a.Ref.Namespace, Name: p.Name}, Field: "metadata.labels", Reason: v1alpha1.ReasonNoEgressPolicy})
+			add(v1alpha1.FindingEvidence{Ref: podRef(a.Ref.Namespace, p.Name), Field: "metadata.labels", Reason: v1alpha1.ReasonNoEgressPolicy})
 		}
 	}
 	return ev

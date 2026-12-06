@@ -70,6 +70,22 @@ func PodEnv(p *corev1.Pod) []EnvName {
 	return out
 }
 
+// NewPod is what the checks read of a Pod: its name, labels, ServiceAccount,
+// images and variables' names.
+func NewPod(p *corev1.Pod) Pod {
+	out := Pod{
+		Name: p.Name, Namespace: p.Namespace, Labels: p.Labels, ServiceAccount: p.Spec.ServiceAccountName,
+		Env: PodEnv(p), SecretEnvFrom: PodSecretEnvFrom(p),
+	}
+	for _, c := range p.Spec.InitContainers {
+		out.Images = append(out.Images, Image{Container: "spec.initContainers[" + c.Name + "]", Image: c.Image})
+	}
+	for _, c := range p.Spec.Containers {
+		out.Images = append(out.Images, Image{Container: "spec.containers[" + c.Name + "]", Image: c.Image})
+	}
+	return out
+}
+
 // PodSecretEnvFrom lists the paths of a Pod's containers that take
 // variables from a whole Secret (envFrom): the variables' names live in the
 // Secret, which the Pisteur never reads.

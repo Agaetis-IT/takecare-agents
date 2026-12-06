@@ -24,15 +24,25 @@ type Result struct {
 	Markers []v1alpha1.ProposedMarker
 }
 
-// agentChecksIDs are the checks that read the agents of a namespace: a
-// namespace of the scope the sweep could not read is their blind spot.
-var agentChecksIDs = []v1alpha1.PisteurCheck{v1alpha1.CheckAGT01, v1alpha1.CheckAGT03, v1alpha1.CheckAGT04, v1alpha1.CheckGW01}
+// namespaceChecksIDs are the checks that read the agents or the MCP
+// servers of a namespace: a namespace of the scope the sweep could not
+// read is their blind spot. The K8S checks carry it always (below).
+var namespaceChecksIDs = []v1alpha1.PisteurCheck{
+	v1alpha1.CheckMCP01, v1alpha1.CheckMCP02, v1alpha1.CheckMCP03, v1alpha1.CheckAGT01, v1alpha1.CheckAGT03, v1alpha1.CheckAGT04,
+	v1alpha1.CheckGW01, v1alpha1.CheckSUP01, v1alpha1.CheckTRC01,
+}
+
+// rightsChecksIDs are K8S-01 to K8S-03.
+var rightsChecksIDs = []v1alpha1.PisteurCheck{v1alpha1.CheckK8S01, v1alpha1.CheckK8S02, v1alpha1.CheckK8S03}
 
 // Sweep runs the catalog's enabled checks on an inventory.
 func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
 	var all []v1alpha1.PisteurFinding
+	all = append(all, mcpChecks(inv)...)
 	all = append(all, agentChecks(inv)...)
+	all = append(all, rightsChecks(inv)...)
 	all = append(all, gatewayChecks(inv)...)
+	all = append(all, workloadChecks(inv)...)
 	all = slices.DeleteFunc(all, func(f v1alpha1.PisteurFinding) bool { return slices.Contains(disabled, f.Check) })
 	Sort(all)
 
@@ -41,8 +51,19 @@ func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
 		// would fail AGT-02: a blind spot, never a finding (spec 17 §5.2).
 		v1alpha1.CheckAGT02: {v1alpha1.BlindSpotBibNotAvailable},
 	}
+	// The operator lists no Service in the engine's namespace: an MCP
+	// server there that is not a RemoteMCPServer is not seen (spec 17 §5).
+	for _, id := range append([]v1alpha1.PisteurCheck{v1alpha1.CheckMCP01, v1alpha1.CheckMCP03}, rightsChecksIDs...) {
+		blind[id] = append(blind[id], v1alpha1.BlindSpotServicesNotListed)
+	}
+	// ClusterRoleBindings, and RoleBindings to a ClusterRole other than
+	// cluster-admin, are read through a kubernetes connector from lot PT2
+	// only (spec 17 §5.3).
+	for _, id := range rightsChecksIDs {
+		blind[id] = append(blind[id], v1alpha1.BlindSpotConnectorMissing)
+	}
 	if len(inv.NotRead) > 0 {
-		for _, id := range agentChecksIDs {
+		for _, id := range namespaceChecksIDs {
 			blind[id] = append(blind[id], v1alpha1.BlindSpotConnectorMissing)
 		}
 	}
