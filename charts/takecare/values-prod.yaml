@@ -51,6 +51,9 @@ platform:
 networkPolicies:
   enabled: true            # keep on; requires a CNI that enforces NetworkPolicies
   metricsScrapers: []      # REQUIRED for usage and cost: your Prometheus pods, e.g. {namespace: monitoring, podSelector: {app.kubernetes.io/name: prometheus}}
+  engineAgentsEgress:
+    enabled: true          # keep on: the engine's agent pods reach only DNS, the gateway, the kagent controller and the collector
+    otlp: {}               # REQUIRED when kagent.otel.tracing has an endpoint: your collector's pods, e.g. {namespace: observability, podSelector: {app.kubernetes.io/name: opentelemetry-collector}, port: 4317}
 
 addons:
   kubernetes:

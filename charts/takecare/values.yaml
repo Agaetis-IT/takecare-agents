@@ -312,6 +312,28 @@ networkPolicies:
   #      app.kubernetes.io/name: prometheus
   # -- The gateway's metrics port (agentgateway's proxy).
   gatewayMetricsPort: 15020
+  # -- Where the engine's agent pods (kagent's `app: kagent` label) may
+  # open connections (ADR 0004, ADR 0008): DNS, the gateway, the kagent
+  # controller and, when set, the collector. Nothing outside the cluster:
+  # an agent cannot bypass the gateway.
+  # @default -- see the keys below
+  engineAgentsEgress:
+    # -- Render the agent pods' egress NetworkPolicy (with
+    # networkPolicies.enabled and kagent.enabled).
+    enabled: true
+    # -- The OpenTelemetry Collector's pods the agents send their spans to
+    # (the kagent controller copies its OTEL_* settings into the agent
+    # pods): `namespace` (default: the release's), `podSelector` and the
+    # pod's `port`. REQUIRED when kagent.otel.tracing has an endpoint;
+    # once set, `podSelector` and `port` are both REQUIRED; empty: no
+    # rule. The chart detects tracing through kagent.otel.tracing only: an
+    # OTEL_EXPORTER_OTLP_ENDPOINT set in kagent.controller.env is not
+    # seen, so set `otlp` yourself or the agents' spans are dropped.
+    otlp: {}
+    #  namespace: observability
+    #  podSelector:
+    #    app.kubernetes.io/name: opentelemetry-collector
+    #  port: 4317
 
 # ---------------------------------------------------------------------------
 

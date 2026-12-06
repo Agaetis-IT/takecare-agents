@@ -40,7 +40,7 @@ REAL_MODEL_API_KEY="${TAKECARE_MODEL_API_KEY:-}"
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=88
+CHECKS_EXPECTED=90
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -738,6 +738,9 @@ guide_turn() {
     bash -c "[[ \$($get='{.spec.guide} {.spec.mode} {.spec.channel} {.spec.caller} {.status.phase} {.status.outcome} {.status.turnCount}') == 'e2e LeadClimber Rope e2e-assistant Completed Answered 1' ]] && kubectl -n $NS get takecareconversation ${name:-none} -o json | jq -e '(.status.turns[0].question | contains(\"<EMAIL_ADDRESS>\")) and (tostring | contains(\"oncall.e2e@example.com\") | not)' >/dev/null"
   check "the source a call read is kept and the one no call read is dropped; the runbook step is recorded (spec 16 §5.4)" \
     bash -c "kubectl -n $NS get takecareconversation ${name:-none} -o json | jq -e '.status.turns[0].sources == [{\"kind\": \"Runbook\", \"ref\": \"RB-014\"}] and .status.turns[0].runbook == {\"name\": \"RB-014\", \"step\": 4, \"of\": 7}' >/dev/null"
+  want="$(fixture_usage guide-answer)"
+  check "its usage is its run's, as the engine's task reports it, exactly the fixture's (${want}), and UsageAttributed (spec 16 §12)" \
+    bash -c "kubectl -n $NS get takecareconversation ${name:-none} -o json | jq -e --arg w '$want' '\"\\(.status.usage.inputTokens) \\(.status.usage.outputTokens) \\(.status.usage.modelCalls)\" == \$w and (.status.usage.estimatedCost // \"\" | test(\"^[0-9.]+ USD$\")) and ([.status.conditions[] | select(.type == \"UsageAttributed\") | .status] == [\"True\"])' >/dev/null"
   check "the turn's invoke_agent guide trace is in Jaeger (spec 16 §10)" \
     bash -c "kubectl -n $NS port-forward svc/jaeger 18687:16686 >/dev/null 2>&1 & p=\$!; sleep 2; t=\$($get='{.status.traceID}'); r=1; for _ in \$(seq 12); do curl -s http://localhost:18687/api/traces/\$t | grep -q '\"operationName\":\"invoke_agent guide\"' && { r=0; break; }; sleep 5; done; kill \$p; exit \$r"
   # The full mode: a person's conversation, two turns, then its end.
@@ -750,6 +753,9 @@ guide_turn() {
     bash -c "jq -e --arg c \"\$2\" '.status.state == \"TASK_STATE_COMPLETED\" and .id == (\$c + \".2\") and .contextId == \$c and (.artifacts[0].parts[0].text | contains(\"Step 5 of 7\")) and .artifacts[0].parts[1].data.turn == 2 and .artifacts[0].parts[1].data.sources == [{\"kind\": \"Runbook\", \"ref\": \"RB-014\"}] and .artifacts[0].parts[1].data.runbook.step == 5' <<<\"\$1\" >/dev/null" _ "$t2" "${conv:-none}"
   check "one record holds the conversation: Full on the CLI channel, the person's entry, two Answered turns with a trace each, Ended at maxTurns (spec 16 §3.2, §6.3, §12)" \
     bash -c "for _ in \$(seq 12); do kubectl -n $NS get takecareconversation \"\$1\" -o json | jq -e '[.spec.mode, .spec.channel, .spec.caller, .status.phase, .status.turnCount] == [\"Full\", \"CLI\", \"e2e-person\", \"Ended\", 2] and ([.status.turns[].outcome] == [\"Answered\", \"Answered\"]) and (.status.turns[0].traceID | length) == 32 and (.status.turns[1].traceID | length) == 32 and .status.turns[0].traceID != .status.turns[1].traceID' >/dev/null && exit 0; sleep 5; done; exit 1" _ "${conv:-none}"
+  want="$(jq -rs '[.[].exchanges[].response.usage] | "\(map(.prompt_tokens) | add) \(map(.completion_tokens) | add) \(length)"' "$FIXTURES/guide-answer.json" "$FIXTURES/guide-conversation.json")"
+  check "the conversation's usage is the sum of its two turns' runs, exactly the fixtures' (${want}), and UsageAttributed (spec 16 §12)" \
+    bash -c "kubectl -n $NS get takecareconversation \"\$1\" -o json | jq -e --arg w '$want' '\"\\(.status.usage.inputTokens) \\(.status.usage.outputTokens) \\(.status.usage.modelCalls)\" == \$w and ([.status.conditions[] | select(.type == \"UsageAttributed\") | .status] == [\"True\"])' >/dev/null" _ "${conv:-none}"
   out="$(rope_rpc e2e-person-subject "$(rope_send_in e2e-conv-3 "${conv:-none}" 'One more question?')")"
   check "a message after maxTurns is rejected with the ended phrase and outcome Ended, and adds no turn (spec 16 §6.3)" \
     bash -c "sed '\$d' <<<\"\$1\" | jq -e '(.result.task // .result) | .status.state == \"TASK_STATE_REJECTED\" and .artifacts[0].parts[0].data.outcome == \"Ended\"' >/dev/null && [[ \$(kubectl -n $NS get takecareconversation \"\$2\" -o jsonpath='{.status.turnCount}') == 2 ]]" _ "$out" "${conv:-none}"
