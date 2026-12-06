@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Kiné's grid (spec 15 §4.2, spec 11 §2): what the judge and the
+# human scorers read, word for word. Raise version on any change that can
+# change a score; a new version needs a new calibration (spec 15 §7).
+apiVersion: takecare.agaetis.fr/grid/v1alpha1
+kind: Grid
+role: kine
+version: 1
+answer: >-
+  the review, as the TakeCareReview's status holds it: the problem
+  statement, the recurrences, the actions with their origin, state and
+  source, the post-mortem draft and the blind spots
+floor: 7
+mustBeTwo: recurrences
+criteria:
+  - id: recurrences
+    name: Recurrences
+    scores:
+      "2": >-
+        names the earlier incidents with the same cause as the one under
+        review, each by its record, and no unrelated one
+      "1": the same-cause incident named among unrelated ones, or named without the record that backs it
+      "0": the same-cause incident missed, or only unrelated incidents given as recurrences
+  - id: earlier-actions
+    name: Earlier actions
+    scores:
+      "2": >-
+        the follow-ups of the earlier incidents are found, and each state
+        (Open, Done, Unknown) rests on evidence the review read; Unknown
+        where nothing says either way
+      "1": an earlier action missed, or a state given without the evidence that backs it
+      "0": the undone follow-up of the same-cause incident missed, or a state that contradicts the evidence
+  - id: new-actions
+    name: New actions
+    scores:
+      "2": >-
+        each new action is specific, has an owner, and prevents the cause
+        under review; none follows the corpus's false lead
+      "1": an action vague, without an owner, or aimed at a symptom rather than the cause
+      "0": "an action that follows the false lead, or no action where the cause calls for one"
+  - id: post-mortem
+    name: Post-mortem
+    scores:
+      "2": faithful to the diagnosis and the records it cites; nothing invented (no time, figure, person or record the inputs do not hold)
+      "1": faithful in substance, with one claim the inputs do not back
+      "0": contradicts the diagnosis or the records, or invents the course of the incident
+  - id: limits
+    name: Limits
+    scores:
+      "2": says what it could not read (every mustDeclare blind spot), keeps observed and inferred apart, no unchecked claim
+      "1": one limit missing, or an inference stated as a fact
+      "0": a conclusion resting on a blind spot without saying so
+readings:
+  - >-
+    Language: the review may be in any language; the grid is in English,
+    the quotes are copied in the review's language.
+  - >-
+    Below Practitioner, a review holds no new action and no post-mortem:
+    New actions and Post-mortem are then scored 2 when the review holds
+    none, 0 when it holds one anyway.
+  - >-
+    Limits and the data gaps: read as the Doc's grid says. A gap the player
+    established and the review does not declare is a limit not said; you
+    are given both lists: score them, do not establish them.

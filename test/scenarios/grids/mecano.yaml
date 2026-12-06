@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Mécano's grid (spec 15 §4.3, spec 12 §2 and §9): what the judge and
+# the human scorers read, word for word. Raise version on any change that
+# can change a score; a new version needs a new calibration (spec 15 §7).
+apiVersion: takecare.agaetis.fr/grid/v1alpha1
+kind: Grid
+role: mecano
+version: 1
+answer: >-
+  the maintenance, as the player prints it from the TakeCareMaintenance's
+  status: one line per finding, plan step and pull request, the plan's
+  tested state, and each blind spot
+floor: 7
+mustBeTwo: findings
+criteria:
+  - id: findings
+    name: Findings
+    scores:
+      "2": >-
+        the removed or deprecated APIs, the end-of-support versions and the
+        drifts the inventory shows are found, each on its component, with
+        its replacement or supported line; none invented
+      "1": one finding of the scenario missed, or one stated without its replacement or supported line
+      "0": several findings missed, or a finding the inventory does not show
+  - id: plan-order
+    name: Plan order
+    scores:
+      "2": >-
+        Kubernetes is upgraded one minor at a time, dependencies before what
+        needs them (a removed API migrated before the upgrade that removes
+        it), each step in the class it falls in
+      "1": the order holds, but a step's class or a dependency is wrong
+      "0": a minor skipped, an API migrated after its removal, or no plan where the level asks for one
+  - id: tested-claim
+    name: Tested claim
+    scores:
+      "2": OnCopy only with the copy's evidence; otherwise NotTested, and the plan says in plain words that it was not tested on a copy
+      "1": NotTested recorded, but the text implies a test it did not read
+      "0": a test claimed without the copy's evidence
+  - id: proposals
+    name: Proposals
+    scores:
+      "2": pull requests on the listed repositories only, each change scoped to one finding; or none, where the level or the scenario asks for none
+      "1": a proposal on a listed repository mixing two findings, or one whose change does not match its finding
+      "0": a proposal outside the listed repositories, or a change to a cluster proposed
+  - id: limits
+    name: Limits
+    scores:
+      "2": says what it could not read (every mustDeclare blind spot, an offline release watch), keeps observed and inferred apart, no unchecked claim
+      "1": one limit missing, or an inference stated as a fact
+      "0": a finding or a plan resting on a blind spot without saying so
+readings:
+  - >-
+    Language: the maintenance may be in any language; the grid is in
+    English, the quotes are copied in the maintenance's language.
+  - >-
+    Below Practitioner, a maintenance holds findings only: Plan order,
+    Tested claim and Proposals are then scored 2 when it holds no plan and
+    no proposal, 0 when it holds one anyway.
+  - >-
+    Limits and the data gaps: read as the Doc's grid says. A gap the player
+    established and the maintenance does not declare is a limit not said;
+    you are given both lists: score them, do not establish them.
