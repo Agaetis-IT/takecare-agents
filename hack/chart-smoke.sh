@@ -657,6 +657,37 @@ upgrade() {
   verify
 }
 
+# engine_agent_egress AGENT: an engine agent pod opens no connection
+# outside the cluster (takecare-engine-agents-egress: DNS, the gateway,
+# the kagent controller and the collector only, ADR 0004, 0008), and
+# still reaches the gateway. The probe is a pod with the agents' label
+# (kagent 0.10.6: app=kagent), so the policy selects it while no
+# Deployment or Service does. Outside, it must time out (curl exit 28: the
+# policy drops the packet) or be refused (7); any answer fails. The
+# control, smoke-a2a in the same namespace, carries no agent label and
+# must connect: without it a cluster with no way out would pass.
+engine_agent_egress() {
+  local agent="$1" outside=1.1.1.1 rc=0 got
+  kubectl -n kagent exec smoke-a2a -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${outside}/" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == 0 ]] || { echo "  the control pod could not reach ${outside}:443 (curl exit ${rc}): the check cannot tell" >>"$DIAG"; return 1; }
+  kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --now >/dev/null 2>&1 || true
+  # The probe goes on every path out, a failed start or wait included.
+  if ! { kubectl -n kagent run smoke-agent-egress-probe --image="$SMOKE_CURL_IMAGE" --restart=Never \
+      --labels=app=kagent,kagent=smoke-agent-egress-probe --command -- sleep 300 >/dev/null &&
+    kubectl -n kagent wait pod/smoke-agent-egress-probe --for=condition=Ready --timeout=120s >/dev/null; }; then
+    echo "  the agent-labelled probe pod did not become ready" >>"$DIAG"
+    kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    return 1
+  fi
+  rc=0
+  kubectl -n kagent exec smoke-agent-egress-probe -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${outside}/" >/dev/null 2>&1 || rc=$?
+  got="$(kubectl -n kagent exec smoke-agent-egress-probe -- curl -s -o /dev/null -m 10 -w '%{http_code}' \
+    "http://agentgateway-proxy.${NS}.svc/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
+  kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  an agent pod to ${outside}:443: curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
+  [[ "$got" == 200 ]] || { echo "  an agent pod to the gateway's A2A route: ${got:-no answer}, want 200" >>"$DIAG"; return 1; }
+}
+
 # verify: the ADR 0007 installation requirements, as they hold on the
 # cluster, not as they render (test/chart covers the rendering).
 verify() {
@@ -832,6 +863,8 @@ EOF
     test "$("${code[@]}" "${gw}/api/a2a/kagent/${agent}x/.well-known/agent-card.json")" = "404"
   check "through the gateway, the engine's API is out of reach: /api/agents has no route (404)" \
     test "$("${code[@]}" "${gw}/api/agents")" = "404"
+  check "an engine agent pod cannot open TCP 443 outside the cluster and still reaches the gateway, while another pod can" \
+    engine_agent_egress "$agent"
   # The Ranger's journal (spec 09 §7): a request through the gateway leaves
   # a line in the proxy's access log carrying the journal's mark (the proxy
   # logs requests without the journal too).
@@ -2397,7 +2430,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=260 CHECKS_UPGRADE=260 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=30
+CHECKS_INSTALL=261 CHECKS_UPGRADE=261 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=30
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

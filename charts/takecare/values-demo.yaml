@@ -43,6 +43,13 @@ networkPolicies:
       podSelector:
         app.kubernetes.io/name: prometheus
         app.kubernetes.io/component: server
+  # The agent pods send their spans to the demo collector (kagent.otel below).
+  engineAgentsEgress:
+    otlp:
+      namespace: takecare-system
+      podSelector:
+        app.kubernetes.io/name: opentelemetry-collector
+      port: 4317
 
 # The demo's connectors (spec 03, spec 05): the scenery namespaces, the ACK
 # DBProxy the Doc must read, and ConfigMaps as an explicit choice (the demo
