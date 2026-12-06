@@ -113,8 +113,8 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  ('<span class="badge"><span>licence</span>', '<span class="badge"><span>license</span>'),
  ('<span class="c"># k3d, TakeCare, le décor, le Doc</span>', '<span class="c"># k3d, TakeCare, the scenery, the Doc</span>'),
  ('<span class="c"># la panne ; l\'alerte ~2 min 30 après</span>', '<span class="c"># the failure; the alert ~2 min 30 later</span>'),
- ('<span class="c"># le diagnostic du Doc, avec son coût</span>', '<span class="c"># the Doc\'s diagnosis, with its cost</span>'),
- ('>Copier le git clone</button>', '>Copy the git clone</button>'),
+ ('<span class="c"># le diagnostic du Doc, noté, et votre verdict</span>', '<span class="c"># the Doc\'s diagnosis, scored, and your verdict</span>'),
+ ('>Copier le brew install</button>', '>Copy the brew install</button>'),
  ('<div class="sec-head"><p class="eyebrow">Le staff</p><h2>Neuf rôles. Trois piliers. Un deck.</h2><p class="lead">Sept agents IA et deux garde-fous, chacun avec son nom métier, son surnom et son matériel. Le Doc, le Ranger, l\'Intendant, le Kiné et le Mécano fonctionnent déjà ; les quatre autres rôles ne sont pas encore codés.</p></div>',
   '<div class="sec-head"><p class="eyebrow">The staff</p><h2>Nine roles. Three pillars. One deck.</h2><p class="lead">Seven AI agents and two guardrails, each with its job title, its nickname and its equipment. The Doc, the Ranger, the Intendant, the Kiné and the Mécano already work; the four other roles are not coded yet.</p></div>'),
  ('<p class="eyebrow">Les règles · la progression</p><h2>Au départ, personne n\'a les clés du camion.</h2><p class="lead">Mis à l\'épreuve, pas à pas : un agent gagne son autonomie comme un nouveau '
@@ -275,12 +275,12 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
   '0004), et la passerelle mesure le coût de chaque appel. Les profils ci-dessous sont une illustration, <b>à mesurer</b> : seule la règle du Psy est écrite dans les specs.</p></div>',
   '<div class="sec-head" style="margin-top:4rem"><p class="eyebrow">A model per role</p><h2>Each role has its job, so its model.</h2><p class="lead">The model is chosen role by role (ADR 0004), and '
   "the gateway measures the cost of every call. The profiles below are an illustration, <b>still to be measured</b>: only the Psy's rule is written in the specs.</p></div>"),
- ('<div class="sec-head"><p class="eyebrow">Getting started · mode démo</p><h2>Le Doc en action, sur votre poste.</h2><p class="lead">Le même produit, sur un cluster k3d local, avec un décor '
-  "(<code>billing-api</code>) et un incident qu'on rejoue (<code>proxy-timeout</code>). La démo ne touche jamais à votre contexte kube : elle a son propre kubeconfig, "
-  '<code>bin/takecare-demo.kubeconfig</code>.</p></div>',
-  '<div class="sec-head"><p class="eyebrow">Getting started · demo mode</p><h2>The Doc in action, on your machine.</h2><p class="lead">The same product, on a local k3d cluster, with a scenery '
-  '(<code>billing-api</code>) and an incident we replay (<code>proxy-timeout</code>). The demo never touches your kube context: it has its own kubeconfig, '
-  '<code>bin/takecare-demo.kubeconfig</code>.</p></div>'),
+ ('<div class="sec-head"><p class="eyebrow">Getting started · mode démo</p><h2>Le Doc en action, sur votre poste.</h2><p class="lead">Le même produit, sur un cluster k3d à vous, avec un décor '
+  "(<code>billing-api</code>) et trois incidents qu'on rejoue. La commande <code>takecare</code> l'installe sans le dépôt, depuis les images et les charts signés de sa version, et ne touche jamais "
+  "à votre contexte kube : son cluster a son propre kubeconfig, dans le dossier d'état de la commande.</p></div>",
+  '<div class="sec-head"><p class="eyebrow">Getting started · demo mode</p><h2>The Doc in action, on your machine.</h2><p class="lead">The same product, on a k3d cluster of your own, with a scenery '
+  "(<code>billing-api</code>) and three incidents we replay. The <code>takecare</code> command installs it without the repository, from the signed images and charts of its version, and never touches "
+  "your kube context: its cluster has its own kubeconfig, in the command's state directory.</p></div>"),
  ('<span class="c"># une clé de modèle, ou un fichier .env ignoré par git</span>', '<span class="c"># a model key, or a .env file ignored by git</span>'),
  ('<span class="c"># cluster, TakeCare, décor, Doc, Kiné, Mécano</span>', '<span class="c"># cluster, TakeCare, scenery, Doc, Kiné, Mécano</span>'),
  ('<span class="c"># le diagnostic, la revue du Kiné, leur consommation</span>', '<span class="c"># the diagnosis, the Kiné\'s review, their usage</span>'),
@@ -288,18 +288,53 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  ('<span class="c"># le banc de précision, sur l\'incident en cours</span>', '<span class="c"># the accuracy bench, on the current incident</span>'),
  ('<span class="c"># le décor remis en état</span>', '<span class="c"># the scenery restored</span>'),
  ('<span class="c"># on range tout</span>', '<span class="c"># tidy everything up</span>'),
- ('<p class="note">Les images et les charts de la dernière release sont sur <code>ghcr.io/agaetis-it</code> ; <code>DEMO_IMAGES=build</code> construit les images depuis le code et les importe dans le cluster. Un second <code>make demo-up</code> ne change rien et prend quelques secondes. Sans le dépôt, <code>takecare training up</code> installe la même démo depuis les images et les charts signés de sa version, après en avoir vérifié les signatures.</p>',
-  '<p class="note">The images and charts of the latest release are on <code>ghcr.io/agaetis-it</code>; <code>DEMO_IMAGES=build</code> builds the images from the code and imports them into the cluster. A second <code>make demo-up</code> changes nothing and takes a few seconds. Without the repository, <code>takecare training up</code> installs the same demo from the signed images and charts of its version, once it has checked their signatures.</p>'),
- ('<p class="eyebrow" style="margin-bottom:.8rem">Prérequis</p><ul class="todo" style="--x:0"><li>Docker, avec au moins 6 Go de mémoire (la pile en prend environ 4 Gio au repos et au plus 4,6 Gio pendant un incident)</li><li>k3d, kubectl, make</li><li>Helm 4 : téléchargé par le Makefile</li><li>Une clé pour un modèle compatible OpenAI</li></ul>',
-  '<p class="eyebrow" style="margin-bottom:.8rem">Prerequisites</p><ul class="todo" style="--x:0"><li>Docker, with at least 6 GB of memory (the stack uses about 4 GiB idle and up to 4.6 GiB during an incident)</li><li>k3d, kubectl, make</li><li>Helm 4: downloaded by the Makefile</li><li>A key for an OpenAI-compatible model</li></ul>'),
- ('<p class="eyebrow" style="margin-bottom:.8rem">En option : Slack</p><p style="color:var(--mute);font-size:.94rem">Avec <code>TAKECARE_SLACK_BOT_TOKEN</code> et '
-  "<code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (et <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> pour le canal de relecture d'un Apprenti), les diagnostics partent sur Slack. Sans, ils restent dans le "
-  "journal du serveur de publication, et <code>make demo-verdict</code> les lit dans l'enquête.</p>",
-  '<p class="eyebrow" style="margin-bottom:.8rem">Optional: Slack</p><p style="color:var(--mute);font-size:.94rem">With <code>TAKECARE_SLACK_BOT_TOKEN</code> and '
-  "<code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (and <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> for an Apprentice's review channel), diagnoses go to Slack. Without them, they stay in the publishing "
-  "server's log, and <code>make demo-verdict</code> reads them from the investigation.</p>"),
+ ('<span class="c"># macOS ; Linux et Windows : l\'archive de la release</span>', '<span class="c"># macOS; Linux and Windows: the release archive</span>'),
+ ('<span class="c"># la clé de modèle : l\'environnement, ou votre fichier de réglages en 0600</span>',
+  '<span class="c"># the model key: the environment, or your settings file at mode 0600</span>'),
+ ('<span class="c"># d\'où vient chaque réglage, les secrets masqués</span>', '<span class="c"># where each setting comes from, secrets masked</span>'),
+ ('<span class="c"># les signatures vérifiées, puis le cluster, TakeCare, le décor, les rôles</span>',
+  '<span class="c"># the signatures checked, then the cluster, TakeCare, the scenery, the roles</span>'),
+ ('<span class="c"># la panne ; l\'heure attendue de l\'alerte</span>', '<span class="c"># the failure; when the alert is expected</span>'),
+ ('<span class="c"># l\'alerte, l\'enquête, le diagnostic, sa publication</span>', '<span class="c"># the alert, the investigation, the diagnosis, its publication</span>'),
+ ('<span class="c"># le diagnostic noté, puis votre verdict</span>', '<span class="c"># the diagnosis scored, then your verdict</span>'),
+ ('<span class="c"># un autre incident</span>', '<span class="c"># another incident</span>'),
+ ('<p class="note">Trois incidents : <code>proxy-timeout</code>, <code>bad-config-rollout</code> et <code>missing-secret-key</code>. Relancé, <code>up</code> ne change rien de ce qui est à jour ; '
+  "<code>down</code> nomme ce qu'il supprime et demande avant. La commande n'écrit que dans le cluster qu'elle a créé, et votre verdict y reste. La clé de modèle va de l'environnement ou de "
+  "votre fichier de réglages au Secret du cluster, jamais dans un autre fichier, un journal ou à l'écran. Ce fichier est <code>~/.config/takecare/env</code> "
+  "(<code>~/Library/Application Support/takecare/env</code> sur macOS), en mode <code>0600</code>, ou celui que nomme <code>--env-file</code> ; un <code>.env</code> du dossier courant n'est pas lu.</p>",
+  '<p class="note">Three incidents: <code>proxy-timeout</code>, <code>bad-config-rollout</code> and <code>missing-secret-key</code>. Run again, <code>up</code> changes nothing that is current; '
+  "<code>down</code> names what it deletes and asks first. The command writes only into the cluster it created, and your verdict stays there. The model key goes from the environment or "
+  "your settings file to the cluster's Secret, never to another file, a log or the screen. That file is <code>~/.config/takecare/env</code> "
+  "(<code>~/Library/Application Support/takecare/env</code> on macOS), at mode <code>0600</code>, or the one <code>--env-file</code> names; a <code>.env</code> in the current directory is not read.</p>"),
+ ('<span class="c"># l\'archive de votre plateforme et le fichier de sommes signé, ici Linux amd64</span>',
+  '<span class="c"># your platform\'s archive and the signed checksums file, here Linux amd64</span>'),
+ ('<p class="note">Chaque release joint la commande pour Linux, macOS et Windows, en <code>amd64</code> et <code>arm64</code> (une archive <code>.zip</code> pour Windows), avec le fichier de sommes et sa signature cosign. '
+  "La formule Homebrew vérifie l'archive contre ce fichier de sommes, dont la release a vérifié la signature. Avec Go, sur tout système : ",
+  '<p class="note">Each release attaches the command for Linux, macOS and Windows, on <code>amd64</code> and <code>arm64</code> (a <code>.zip</code> archive for Windows), with the checksums file and its cosign signature. '
+  'The Homebrew formula checks the archive against that checksums file, whose signature the release verified. With Go, on any system: '),
+ ('<p class="eyebrow" style="margin-bottom:.8rem">Prérequis</p><ul class="todo" style="--x:0"><li>Docker, avec au moins 6 Go de mémoire (la pile en prend environ 4 Gio au repos et au plus 4,6 Gio pendant un incident)</li>'
+  "<li>k3d 5.9.0 ou plus, Helm 4.3.1 ou plus (Helm 4 seulement) et cosign v3, dans le <code>PATH</code> : <code>up</code> les vérifie d'abord, et nomme ce qui manque</li><li>Une clé pour un modèle compatible OpenAI</li></ul>",
+  '<p class="eyebrow" style="margin-bottom:.8rem">Prerequisites</p><ul class="todo" style="--x:0"><li>Docker, with at least 6 GB of memory (the stack uses about 4 GiB idle and up to 4.6 GiB during an incident)</li>'
+  '<li>k3d 5.9.0 or later, Helm 4.3.1 or later (Helm 4 only) and cosign v3, on your <code>PATH</code>: <code>up</code> checks them first, and names what is missing</li><li>A key for an OpenAI-compatible model</li></ul>'),
+ ('<p class="eyebrow" style="margin-bottom:.8rem">En option : Slack</p><p style="color:var(--mute);font-size:.94rem"><code>takecare training</code> ne poste pas sur Slack : les diagnostics restent dans le '
+  "journal du serveur de publication, et <code>takecare training follow</code> les montre à mesure qu'ils sont publiés. Pour les voir partir sur Slack, lancez la démo depuis le dépôt (ci-dessous) avec "
+  "<code>TAKECARE_SLACK_BOT_TOKEN</code> et <code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (et <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> pour le canal de relecture d'un Apprenti).</p>",
+  '<p class="eyebrow" style="margin-bottom:.8rem">Optional: Slack</p><p style="color:var(--mute);font-size:.94rem"><code>takecare training</code> does not post to Slack: diagnoses stay in the '
+  "publishing server's log, and <code>takecare training follow</code> shows them as they are published. To see them go to Slack, run the demo from the repository (below) with "
+  "<code>TAKECARE_SLACK_BOT_TOKEN</code> and <code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (and <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> for an Apprentice's review channel).</p>"),
  ('<p class="eyebrow" style="margin-bottom:.8rem">En production</p><p style="color:var(--mute);font-size:.94rem">Deux charts : <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> d\'abord (jamais désinstallé tant que TakeCare tourne), puis <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> avec <code>values-prod.yaml</code>, chaque valeur à fournir marquée <code>REQUIRED</code>. Lisez le README de chaque chart avant d\'installer ; les charts sont publiés depuis la 0.1.0, et signés avec cosign, comme les images, depuis la 0.6.0 : le README donne la commande qui le vérifie. Depuis la 0.7.0, la Corde du Guide est désactivée par défaut (<code>rope.enabled</code>) ; elle exige les NetworkPolicies du chart, et <code>takecare-crds</code>, mis à jour d\'abord, apporte ses ressources.</p>',
   '<p class="eyebrow" style="margin-bottom:.8rem">In production</p><p style="color:var(--mute);font-size:.94rem">Two charts: <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> first (never uninstalled while TakeCare runs), then <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> with <code>values-prod.yaml</code>, every value to provide marked <code>REQUIRED</code>. Read each chart\'s README before installing; the charts are published since 0.1.0, and signed with cosign, as the images are, since 0.6.0: the README gives the command that checks it. Since 0.7.0, the Guide\'s Rope is off by default (<code>rope.enabled</code>); it needs the chart\'s NetworkPolicies, and <code>takecare-crds</code>, upgraded first, brings its kinds.</p>'),
+ ('<div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Depuis le dépôt · contributeurs</p><h2>La démo depuis le code.</h2><p class="lead">Avec un clone du dépôt, <code>make</code> lance la même démo, '
+  "et ce que <code>takecare training</code> n'offre pas : les images construites depuis le code, les écrans, la maintenance du Mécano, les bancs et Slack. Son kubeconfig est <code>bin/takecare-demo.kubeconfig</code>.</p></div>",
+  '<div class="sec-head" style="margin-top:4rem"><p class="eyebrow">From the repository · contributors</p><h2>The demo from the code.</h2><p class="lead">With a clone of the repository, <code>make</code> runs the same demo, '
+  'and what <code>takecare training</code> does not offer: images built from the code, the screens, the Mécano\'s maintenance, the benches and Slack. Its kubeconfig is <code>bin/takecare-demo.kubeconfig</code>.</p></div>'),
+ ('<p class="note">Il faut en plus kubectl et make ; Helm 4 est téléchargé par le Makefile. Sans <code>DEMO_IMAGES=build</code>, <code>make demo-up</code> installe les images de la dernière release, depuis <code>ghcr.io/agaetis-it</code> ; '
+  "avec, il construit les images depuis le code et les importe dans le cluster. Un second <code>make demo-up</code> ne change rien et prend quelques secondes. Avec les variables Slack, les diagnostics partent sur Slack ; sans, "
+  "<code>make demo-verdict</code> les lit dans l'enquête.</p>",
+  '<p class="note">It also needs kubectl and make; Helm 4 is downloaded by the Makefile. Without <code>DEMO_IMAGES=build</code>, <code>make demo-up</code> installs the images of the latest release, from <code>ghcr.io/agaetis-it</code>; '
+  'with it, it builds the images from the code and imports them into the cluster. A second <code>make demo-up</code> changes nothing and takes a few seconds. With the Slack variables, diagnoses go to Slack; without them, '
+  '<code>make demo-verdict</code> reads them from the investigation.</p>'),
+ ('target="_blank" rel="noopener">La commande takecare, en détail ↗</a>', 'target="_blank" rel="noopener">The takecare command, in detail ↗</a>'),
  ('target="_blank" rel="noopener">Le README, à jour ↗</a>', 'target="_blank" rel="noopener">The README, up to date ↗</a>'),
  ('sub:"Le Camp de base : modèles, passerelle, moteur, télémétrie. Une seule instance, rendue par le chart. Le matériel des agents vient du Git du client, par une liste approuvée (ADR 0019, prévue)."',
   'sub:"Base camp: models, gateway, engine, telemetry. A single instance, rendered by the chart. The agents\' equipment comes from the customer\'s Git, through an approved list (ADR 0019, planned)."'),

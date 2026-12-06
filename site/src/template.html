@@ -552,15 +552,15 @@ function oldHome(){
     </div>
     <div>
       <div class="term" role="group" aria-label="Terminal">
-        <div class="bar"><i></i><i></i><i></i><span>~/src</span></div>
-<pre><span class="p">$</span> git clone ${REPO}.git && cd takecare-agents
+        <div class="bar"><i></i><i></i><i></i><span>~</span></div>
+<pre><span class="p">$</span> brew install agaetis-it/tap/takecare
 <span class="p">$</span> export TAKECARE_MODEL_API_KEY=…
-<span class="p">$</span> make demo-up DEMO_IMAGES=build   <span class="c"># k3d, TakeCare, le décor, le Doc</span>
-<span class="p">$</span> make demo-incident                <span class="c"># la panne ; l'alerte ~2 min 30 après</span>
-<span class="p">$</span> make demo-verdict                 <span class="c"># le diagnostic du Doc, avec son coût</span>
+<span class="p">$</span> takecare training up         <span class="c"># k3d, TakeCare, le décor, le Doc</span>
+<span class="p">$</span> takecare training incident   <span class="c"># la panne ; l'alerte ~2 min 30 après</span>
+<span class="p">$</span> takecare training verdict    <span class="c"># le diagnostic du Doc, noté, et votre verdict</span>
 <span class="p">$</span> <span class="cursor"></span></pre>
       </div>
-      <p style="margin-top:.7rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap"><button class="copy" id="cp" type="button">Copier le git clone</button><code id="clone">git clone ${REPO}.git</code></p>
+      <p style="margin-top:.7rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap"><button class="copy" id="cp" type="button">Copier le brew install</button><code id="clone">brew install agaetis-it/tap/takecare</code></p>
     </div>
   </div></section>
 
@@ -731,10 +731,41 @@ function archi(){
 
 function demarrer(){
   return `<section><div class="wrap">
-    <div class="sec-head"><p class="eyebrow">Getting started · mode démo</p><h2>Le Doc en action, sur votre poste.</h2><p class="lead">Le même produit, sur un cluster k3d local, avec un décor (<code>billing-api</code>) et un incident qu'on rejoue (<code>proxy-timeout</code>). La démo ne touche jamais à votre contexte kube : elle a son propre kubeconfig, <code>bin/takecare-demo.kubeconfig</code>.</p></div>
+    <div class="sec-head"><p class="eyebrow">Getting started · mode démo</p><h2>Le Doc en action, sur votre poste.</h2><p class="lead">Le même produit, sur un cluster k3d à vous, avec un décor (<code>billing-api</code>) et trois incidents qu'on rejoue. La commande <code>takecare</code> l'installe sans le dépôt, depuis les images et les charts signés de sa version, et ne touche jamais à votre contexte kube : son cluster a son propre kubeconfig, dans le dossier d'état de la commande.</p></div>
     <div>
       <div>
-        <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare-agents</span></div>
+        <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare training</span></div>
+<pre><span class="p">$</span> brew install agaetis-it/tap/takecare    <span class="c"># macOS ; Linux et Windows : l'archive de la release</span>
+<span class="c"># la clé de modèle : l'environnement, ou votre fichier de réglages en 0600</span>
+<span class="p">$</span> export TAKECARE_MODEL_API_KEY=…
+<span class="p">$</span> takecare config view                     <span class="c"># d'où vient chaque réglage, les secrets masqués</span>
+<span class="p">$</span> takecare training up                     <span class="c"># les signatures vérifiées, puis le cluster, TakeCare, le décor, les rôles</span>
+<span class="p">$</span> takecare training incident               <span class="c"># la panne ; l'heure attendue de l'alerte</span>
+<span class="p">$</span> takecare training follow                 <span class="c"># l'alerte, l'enquête, le diagnostic, sa publication</span>
+<span class="p">$</span> takecare training verdict                <span class="c"># le diagnostic noté, puis votre verdict</span>
+<span class="p">$</span> takecare training reset                  <span class="c"># le décor remis en état</span>
+<span class="p">$</span> takecare training incident --scenario bad-config-rollout   <span class="c"># un autre incident</span>
+<span class="p">$</span> takecare training down                   <span class="c"># on range tout</span></pre></div>
+        <p class="note">Trois incidents : <code>proxy-timeout</code>, <code>bad-config-rollout</code> et <code>missing-secret-key</code>. Relancé, <code>up</code> ne change rien de ce qui est à jour ; <code>down</code> nomme ce qu'il supprime et demande avant. La commande n'écrit que dans le cluster qu'elle a créé, et votre verdict y reste. La clé de modèle va de l'environnement ou de votre fichier de réglages au Secret du cluster, jamais dans un autre fichier, un journal ou à l'écran. Ce fichier est <code>~/.config/takecare/env</code> (<code>~/Library/Application Support/takecare/env</code> sur macOS), en mode <code>0600</code>, ou celui que nomme <code>--env-file</code> ; un <code>.env</code> du dossier courant n'est pas lu.</p>
+        <div class="term" style="margin-top:1.4rem"><div class="bar"><i></i><i></i><i></i><span>Linux</span></div>
+<pre><span class="c"># l'archive de votre plateforme et le fichier de sommes signé, ici Linux amd64</span>
+<span class="p">$</span> gh release download v&lt;version&gt; --repo Agaetis-IT/takecare-agents -p 'takecare-&lt;version&gt;-linux-amd64.tar.gz' -p 'takecare-&lt;version&gt;-checksums.txt*'
+<span class="p">$</span> cosign verify-blob --bundle takecare-&lt;version&gt;-checksums.txt.sigstore.json \\
+    --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v&lt;version&gt;' \\
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com takecare-&lt;version&gt;-checksums.txt
+<span class="p">$</span> sha256sum -c --ignore-missing takecare-&lt;version&gt;-checksums.txt
+<span class="p">$</span> tar -xzf takecare-&lt;version&gt;-linux-amd64.tar.gz
+<span class="p">$</span> install -m 0755 takecare-&lt;version&gt;-linux-amd64/takecare ~/.local/bin/takecare</pre></div>
+        <p class="note">Chaque release joint la commande pour Linux, macOS et Windows, en <code>amd64</code> et <code>arm64</code> (une archive <code>.zip</code> pour Windows), avec le fichier de sommes et sa signature cosign. La formule Homebrew vérifie l'archive contre ce fichier de sommes, dont la release a vérifié la signature. Avec Go, sur tout système : <code>go install github.com/agaetis-it/takecare-agents/cmd/takecare@v&lt;version&gt;</code>.</p>
+      </div>
+<div class="gs3">
+        <div class="panel"><p class="eyebrow" style="margin-bottom:.8rem">Prérequis</p><ul class="todo" style="--x:0"><li>Docker, avec au moins 6 Go de mémoire (la pile en prend environ 4 Gio au repos et au plus 4,6 Gio pendant un incident)</li><li>k3d 5.9.0 ou plus, Helm 4.3.1 ou plus (Helm 4 seulement) et cosign v3, dans le <code>PATH</code> : <code>up</code> les vérifie d'abord, et nomme ce qui manque</li><li>Une clé pour un modèle compatible OpenAI</li></ul></div>
+        <div class="panel"><p class="eyebrow" style="margin-bottom:.8rem">En option : Slack</p><p style="color:var(--mute);font-size:.94rem"><code>takecare training</code> ne poste pas sur Slack : les diagnostics restent dans le journal du serveur de publication, et <code>takecare training follow</code> les montre à mesure qu'ils sont publiés. Pour les voir partir sur Slack, lancez la démo depuis le dépôt (ci-dessous) avec <code>TAKECARE_SLACK_BOT_TOKEN</code> et <code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (et <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> pour le canal de relecture d'un Apprenti).</p></div>
+        <div class="panel"><p class="eyebrow" style="margin-bottom:.8rem">En production</p><p style="color:var(--mute);font-size:.94rem">Deux charts : <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> d'abord (jamais désinstallé tant que TakeCare tourne), puis <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> avec <code>values-prod.yaml</code>, chaque valeur à fournir marquée <code>REQUIRED</code>. Lisez le README de chaque chart avant d'installer ; les charts sont publiés depuis la 0.1.0, et signés avec cosign, comme les images, depuis la 0.6.0 : le README donne la commande qui le vérifie. Depuis la 0.7.0, la Corde du Guide est désactivée par défaut (<code>rope.enabled</code>) ; elle exige les NetworkPolicies du chart, et <code>takecare-crds</code>, mis à jour d'abord, apporte ses ressources.</p></div>
+      </div>
+    </div>
+    <div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Depuis le dépôt · contributeurs</p><h2>La démo depuis le code.</h2><p class="lead">Avec un clone du dépôt, <code>make</code> lance la même démo, et ce que <code>takecare training</code> n'offre pas : les images construites depuis le code, les écrans, la maintenance du Mécano, les bancs et Slack. Son kubeconfig est <code>bin/takecare-demo.kubeconfig</code>.</p></div>
+    <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare-agents</span></div>
 <pre><span class="p">$</span> git clone ${REPO}.git
 <span class="p">$</span> cd takecare-agents
 <span class="c"># une clé de modèle, ou un fichier .env ignoré par git</span>
@@ -750,15 +781,8 @@ function demarrer(){
 <span class="p">$</span> make demo-bench-mecano N=5        <span class="c"># le banc du Mécano, sur le dépôt en retard</span>
 <span class="p">$</span> make demo-reset                   <span class="c"># le décor remis en état</span>
 <span class="p">$</span> make demo-down                    <span class="c"># on range tout</span></pre></div>
-        <p class="note">Les images et les charts de la dernière release sont sur <code>ghcr.io/agaetis-it</code> ; <code>DEMO_IMAGES=build</code> construit les images depuis le code et les importe dans le cluster. Un second <code>make demo-up</code> ne change rien et prend quelques secondes. Sans le dépôt, <code>takecare training up</code> installe la même démo depuis les images et les charts signés de sa version, après en avoir vérifié les signatures.</p>
-      </div>
-      <div class="gs3">
-        <div class="panel"><p class="eyebrow" style="margin-bottom:.8rem">Prérequis</p><ul class="todo" style="--x:0"><li>Docker, avec au moins 6 Go de mémoire (la pile en prend environ 4 Gio au repos et au plus 4,6 Gio pendant un incident)</li><li>k3d, kubectl, make</li><li>Helm 4 : téléchargé par le Makefile</li><li>Une clé pour un modèle compatible OpenAI</li></ul></div>
-        <div class="panel"><p class="eyebrow" style="margin-bottom:.8rem">En option : Slack</p><p style="color:var(--mute);font-size:.94rem">Avec <code>TAKECARE_SLACK_BOT_TOKEN</code> et <code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (et <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> pour le canal de relecture d'un Apprenti), les diagnostics partent sur Slack. Sans, ils restent dans le journal du serveur de publication, et <code>make demo-verdict</code> les lit dans l'enquête.</p></div>
-        <div class="panel"><p class="eyebrow" style="margin-bottom:.8rem">En production</p><p style="color:var(--mute);font-size:.94rem">Deux charts : <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> d'abord (jamais désinstallé tant que TakeCare tourne), puis <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> avec <code>values-prod.yaml</code>, chaque valeur à fournir marquée <code>REQUIRED</code>. Lisez le README de chaque chart avant d'installer ; les charts sont publiés depuis la 0.1.0, et signés avec cosign, comme les images, depuis la 0.6.0 : le README donne la commande qui le vérifie. Depuis la 0.7.0, la Corde du Guide est désactivée par défaut (<code>rope.enabled</code>) ; elle exige les NetworkPolicies du chart, et <code>takecare-crds</code>, mis à jour d'abord, apporte ses ressources.</p></div>
-      </div>
-    </div>
-    <p style="margin-top:1.6rem"><a class="btn pri" href="${REPO}#demo-mode" target="_blank" rel="noopener">Le README, à jour ↗</a></p>
+    <p class="note">Il faut en plus kubectl et make ; Helm 4 est téléchargé par le Makefile. Sans <code>DEMO_IMAGES=build</code>, <code>make demo-up</code> installe les images de la dernière release, depuis <code>ghcr.io/agaetis-it</code> ; avec, il construit les images depuis le code et les importe dans le cluster. Un second <code>make demo-up</code> ne change rien et prend quelques secondes. Avec les variables Slack, les diagnostics partent sur Slack ; sans, <code>make demo-verdict</code> les lit dans l'enquête.</p>
+    <p style="margin-top:1.6rem;display:flex;gap:.6rem;flex-wrap:wrap"><a class="btn pri" href="${REPO}/blob/main/docs/how-to/takecare-command.md#takecare-training" target="_blank" rel="noopener">La commande takecare, en détail ↗</a><a class="btn" href="${REPO}#demo-mode" target="_blank" rel="noopener">Le README, à jour ↗</a></p>
   </div></section>`;
 }
 
