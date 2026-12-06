@@ -43,6 +43,7 @@ func addKnownTypes(s *runtime.Scheme) error {
 		&TakeCareMaintenance{}, &TakeCareMaintenanceList{},
 		&TakeCareVerdict{}, &TakeCareVerdictList{},
 		&TakeCareApprovedList{}, &TakeCareApprovedListList{},
+		&TakeCareEquipmentList{}, &TakeCareEquipmentListList{},
 		&TakeCareGuide{}, &TakeCareGuideList{},
 		&TakeCareConversation{}, &TakeCareConversationList{},
 		&TakeCarePisteur{}, &TakeCarePisteurList{},

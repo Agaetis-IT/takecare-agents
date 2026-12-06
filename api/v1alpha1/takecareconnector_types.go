@@ -348,6 +348,14 @@ type TakeCareConnectorStatus struct {
 	// The Map revision a map add-on serves, read from its status page.
 	// +optional
 	MapRevision string `json:"mapRevision,omitempty"`
+
+	// The digest of the server's tool set, the same in both sessions of
+	// the last discovery round (ADR 0029, spec 18 §3.2); empty when the
+	// tool set is not pinnable (condition ToolsPinned).
+	// +kubebuilder:validation:Pattern=`^(sha256:[0-9a-f]{64})?$`
+	// +kubebuilder:validation:MaxLength=71
+	// +optional
+	ToolsDigest string `json:"toolsDigest,omitempty"`
 }
 
 // ToolStatus is a discovered tool and its class.
