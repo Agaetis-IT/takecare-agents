@@ -30,6 +30,7 @@ const (
 	nsList       = "namespaces_list"
 	toolPodsList = "pods_list"
 	toolPodsLog  = "pods_log"
+	toolEvents   = "events_list"
 	typeObject   = "object"
 	argNamespace = "namespace"
 )
@@ -86,7 +87,7 @@ func TestListToolsKeepsThePinnedFields(t *testing.T) {
 		return &sdk.CallToolResult{}, nil
 	}
 	server.AddTool(full, handler)
-	server.AddTool(&sdk.Tool{Name: "events_list", InputSchema: objectSchema()}, handler)
+	server.AddTool(&sdk.Tool{Name: toolEvents, InputSchema: objectSchema()}, handler)
 	srv := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true}))
 	t.Cleanup(srv.Close)
 	c := &Client{HTTP: &http.Client{Timeout: 5 * time.Second}}
@@ -95,7 +96,7 @@ func TestListToolsKeepsThePinnedFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Tool{
-		{Name: "events_list", InputSchema: objectSchema()},
+		{Name: toolEvents, InputSchema: objectSchema()},
 		{
 			Name: toolPodsList, Title: "List pods", Description: "Lists the pods.",
 			InputSchema:  objectSchema(argNamespace, "label"),
@@ -118,7 +119,7 @@ func TestListToolsKeepsANameTwiceAcrossPages(t *testing.T) {
 	handler := func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{}, nil
 	}
-	server.AddTool(&sdk.Tool{Name: "events_list", Description: "first page", InputSchema: objectSchema()}, handler)
+	server.AddTool(&sdk.Tool{Name: toolEvents, Description: "first page", InputSchema: objectSchema()}, handler)
 	server.AddTool(&sdk.Tool{Name: toolPodsList, Description: "second page", InputSchema: objectSchema()}, handler)
 	var pages atomic.Int32
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
@@ -127,7 +128,7 @@ func TestListToolsKeepsANameTwiceAcrossPages(t *testing.T) {
 			if list, ok := res.(*sdk.ListToolsResult); ok && err == nil {
 				pages.Add(1)
 				for i, tool := range list.Tools {
-					if tool.Name == "events_list" {
+					if tool.Name == toolEvents {
 						renamed := *tool
 						renamed.Name = toolPodsList
 						list.Tools[i] = &renamed
