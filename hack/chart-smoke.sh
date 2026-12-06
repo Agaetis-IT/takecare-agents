@@ -671,14 +671,19 @@ engine_agent_egress() {
   kubectl -n kagent exec smoke-a2a -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${outside}/" >/dev/null 2>&1 || rc=$?
   [[ "$rc" == 0 ]] || { echo "  the control pod could not reach ${outside}:443 (curl exit ${rc}): the check cannot tell" >>"$DIAG"; return 1; }
   kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --now >/dev/null 2>&1 || true
-  kubectl -n kagent run smoke-agent-egress-probe --image="$SMOKE_CURL_IMAGE" --restart=Never \
-    --labels=app=kagent,kagent=smoke-agent-egress-probe --command -- sleep 300 >/dev/null || return 1
-  kubectl -n kagent wait pod/smoke-agent-egress-probe --for=condition=Ready --timeout=120s >/dev/null || return 1
+  # The probe goes on every path out, a failed start or wait included.
+  if ! { kubectl -n kagent run smoke-agent-egress-probe --image="$SMOKE_CURL_IMAGE" --restart=Never \
+      --labels=app=kagent,kagent=smoke-agent-egress-probe --command -- sleep 300 >/dev/null &&
+    kubectl -n kagent wait pod/smoke-agent-egress-probe --for=condition=Ready --timeout=120s >/dev/null; }; then
+    echo "  the agent-labelled probe pod did not become ready" >>"$DIAG"
+    kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    return 1
+  fi
   rc=0
   kubectl -n kagent exec smoke-agent-egress-probe -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${outside}/" >/dev/null 2>&1 || rc=$?
   got="$(kubectl -n kagent exec smoke-agent-egress-probe -- curl -s -o /dev/null -m 10 -w '%{http_code}' \
     "http://agentgateway-proxy.${NS}.svc/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
-  kubectl -n kagent delete pod smoke-agent-egress-probe --wait=false >/dev/null 2>&1 || true
+  kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
   [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  an agent pod to ${outside}:443: curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
   [[ "$got" == 200 ]] || { echo "  an agent pod to the gateway's A2A route: ${got:-no answer}, want 200" >>"$DIAG"; return 1; }
 }
