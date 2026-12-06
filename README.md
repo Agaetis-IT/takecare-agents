@@ -285,10 +285,12 @@ make chart-template  # render both profiles, validate with kubeconform
 make test        # unit + golden + envtest + chart tests
 make licenses    # dependency license check, regenerates NOTICE
 make gitleaks    # secret scan
+make vulncheck   # known vulnerabilities the Go code calls (govulncheck)
+make chart-scan  # misconfigurations of the rendered charts (Trivy), against hack/chart-scan/triage.txt
 make docker-buildx   # operator image, amd64 + arm64
 ```
 
-Prerequisites: Go (version in `go.mod`), Docker, make. Every pinned version lives in [`hack/versions.env`](hack/versions.env); the linters run from pinned images, the Go tools, Helm 4 and kubeconform are installed into `./bin` (Helm runs with its own repository config there, never yours).
+Prerequisites: Go (version in `go.mod`), Docker, make. Every pinned version lives in [`hack/versions.env`](hack/versions.env); the linters run from pinned images, the Go tools, Helm 4, kubeconform and Trivy are installed into `./bin` (Helm runs with its own repository config there, never yours).
 
 The charts live in [`charts/`](charts/) ([Installation](#installation) says the order). `values-prod.yaml` is the template a customer fills, every value to set marked `# REQUIRED`; `values-demo.yaml` is complete.
 
