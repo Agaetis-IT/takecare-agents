@@ -28,6 +28,7 @@ rules:
   - takecare.agaetis.fr
   resources:
   - takecareapprovedlists
+  - takecarepisteurs
   - takecareplatforms
   - takecarerangers
   verbs:
@@ -38,6 +39,7 @@ rules:
   - takecare.agaetis.fr
   resources:
   - takecareapprovedlists/status
+  - takecarepisteurs/status
   - takecarerangers/status
   verbs:
   - patch
@@ -46,6 +48,7 @@ rules:
   resourceNames:
   - main
   resources:
+  - takecarepisteurs/finalizers
   - takecareplatforms/finalizers
   - takecarerangers/finalizers
   verbs:
@@ -71,6 +74,14 @@ rules:
   - create
   - delete
   - patch
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - ""
   resourceNames:
@@ -102,6 +113,12 @@ rules:
   - patch
   - watch
 - apiGroups:
+  - kagent.dev
+  resources:
+  - sandboxagents
+  verbs:
+  - list
+- apiGroups:
   - networking.k8s.io
   resources:
   - networkpolicies
@@ -123,6 +140,14 @@ rules:
   - create
   - delete
   - get
+- apiGroups:
+  - ""
+  resourceNames:
+  - takecare-pisteur-findings
+  resources:
+  - configmaps
+  verbs:
+  - patch
 - apiGroups:
   - ""
   resources:
@@ -198,6 +223,13 @@ rules:
   - delete
   - list
   - patch
+  - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - list
   - watch
 - apiGroups:
   - takecare.agaetis.fr

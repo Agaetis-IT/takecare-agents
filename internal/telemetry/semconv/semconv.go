@@ -120,6 +120,17 @@ const (
 	MaintenancePullRequests = "takecare.maintenance.pull_requests"
 	MaintenanceConnector    = "takecare.maintenance.connector"
 
+	// A sweep of the Pisteur (spec 17 §12), on the root span "pisteur
+	// sweep": its outcome, the open findings in all, and the counts by
+	// family and severity as "family/severity=n"; a check's id, state and
+	// count on that check's span. Never an evidence value.
+	PisteurOutcome    = "takecare.pisteur.outcome"
+	PisteurOpen       = "takecare.pisteur.open"
+	PisteurCounts     = "takecare.pisteur.counts"
+	PisteurCheck      = "takecare.pisteur.check"
+	PisteurCheckState = "takecare.pisteur.check.state"
+	PisteurCheckCount = "takecare.pisteur.check.count"
+
 	// The call rule's canary (spec 10 §8), on its span: what the gateway
 	// did (refused, let-through, pending) and the tools/call's HTTP status
 	// (0 when none came back), the OpenTelemetry HTTP attribute.
@@ -176,6 +187,23 @@ const (
 	// and the propose server's result read from the run's history:
 	// opened, reused or refused.
 	MetricProposals = "takecare_proposals_total"
+)
+
+// The Pisteur's metrics (spec 17 §12). No label holds an id.
+const (
+	// MetricPisteurFindings is the open findings of the last completed
+	// sweep, per family, severity and check: the Psy's report reads it.
+	MetricPisteurFindings = "takecare_pisteur_findings"
+	// MetricPisteurResolved counts the findings resolved, per family and
+	// check.
+	MetricPisteurResolved = "takecare_pisteur_findings_resolved_total"
+	// MetricPisteurBlindSpots is 1 per check and blind spot reason of the
+	// last completed sweep.
+	MetricPisteurBlindSpots = "takecare_pisteur_blind_spots"
+	// MetricPisteurSweeps counts the sweeps, per outcome.
+	MetricPisteurSweeps = "takecare_pisteur_sweeps_total"
+	// MetricPisteurSweepDuration is how long the sweeps take.
+	MetricPisteurSweepDuration = "takecare_pisteur_sweep_duration_seconds"
 )
 
 // The staff's metrics, for the dashboards: what each role is now, and what
