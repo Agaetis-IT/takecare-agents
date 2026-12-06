@@ -22,11 +22,8 @@ const maxRegistrationSet = 200
 // the generation is a number, or "absent" for a bound connector that does
 // not exist.
 func splitEntry(e string) (key, gen string) {
-	i := strings.LastIndexByte(e, ' ')
-	if i < 0 {
-		return e, ""
-	}
-	return e[:i], e[i+1:]
+	key, gen, _ = strings.CutLast(e, " ")
+	return key, gen
 }
 
 // storedSet is the set a survey's spec keeps: nil past the bound.
