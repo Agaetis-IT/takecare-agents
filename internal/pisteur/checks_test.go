@@ -128,6 +128,15 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		{"AGT-03: another provider's key beside the dummy", func(inv *Inventory) {
 			inv.Agents[0].Pods[0].Env = append(inv.Agents[0].Pods[0].Env, EnvName{Container: containerSetup, Name: "ANTHROPIC_API_KEY"})
 		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.initContainers[setup].env[ANTHROPIC_API_KEY]"}}}},
+		{"AGT-03: the dummy key's variable in an init container", func(inv *Inventory) {
+			inv.Agents[0].Pods[0].Env = append(inv.Agents[0].Pods[0].Env, EnvName{Container: containerSetup, Name: envOpenAIKey})
+		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.initContainers[setup].env[OPENAI_API_KEY]"}}}},
+		{"AGT-03: the dummy key's variable in a sidecar", func(inv *Inventory) {
+			inv.Agents[0].Pods[0].Env = append(inv.Agents[0].Pods[0].Env, EnvName{Container: containerSidecar, Name: envOpenAIKey})
+		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.containers[proxy].env[OPENAI_API_KEY]"}}}},
+		{"AGT-03: a provider's key in an ephemeral container", func(inv *Inventory) {
+			inv.Agents[0].Pods[0].Env = append(inv.Agents[0].Pods[0].Env, EnvName{Container: containerDebug, Name: envOpenAIKey})
+		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.ephemeralContainers[debug].env[OPENAI_API_KEY]"}}}},
 		{"AGT-04: an act tool below Expert", func(inv *Inventory) {
 			inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, "pods_delete")
 			key := routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")
@@ -280,6 +289,35 @@ func TestCheckStates(t *testing.T) {
 		if f.Check == v1alpha1.CheckGW02 {
 			t.Error("a disabled check gave a finding")
 		}
+	}
+}
+
+// AGT-03 cannot read the variables a whole Secret brings: a blind spot,
+// never a pass, and its reason stays beside a finding (spec 17 §5.2).
+func TestEnvFromIsABlindSpot(t *testing.T) {
+	agt03 := func(res Result) v1alpha1.PisteurCheckStatus {
+		i := slices.IndexFunc(res.Checks, func(c v1alpha1.PisteurCheckStatus) bool { return c.Check == v1alpha1.CheckAGT03 })
+		return res.Checks[i]
+	}
+	inv := healthy()
+	if s := agt03(Sweep(inv, nil)); s.State != v1alpha1.CheckPassed || len(s.Reasons) != 0 {
+		t.Errorf("AGT-03 on the healthy platform: %+v", s)
+	}
+	inv.Agents[0].Pods[0].SecretEnvFrom = []string{containerKagent}
+	want := []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotEnvFromNotInspected}
+	res := Sweep(inv, nil)
+	if s := agt03(res); s.State != v1alpha1.CheckBlindSpot || !slices.Equal(s.Reasons, want) {
+		t.Errorf("AGT-03 with an envFrom Secret: %+v", s)
+	}
+	if len(res.Findings) != 0 {
+		t.Errorf("an envFrom Secret gave findings: %v", summarize(res.Findings))
+	}
+	inv.Agents[0].Pods[0].Env = append(inv.Agents[0].Pods[0].Env, EnvName{Container: containerSetup, Name: "ANTHROPIC_API_KEY"})
+	if s := agt03(Sweep(inv, nil)); s.State != v1alpha1.CheckFailed || !slices.Equal(s.Reasons, want) {
+		t.Errorf("AGT-03 failed with an envFrom Secret: %+v", s)
+	}
+	if s := agt03(Sweep(inv, []v1alpha1.PisteurCheck{v1alpha1.CheckAGT03})); s.State != v1alpha1.CheckDisabled || len(s.Reasons) != 0 {
+		t.Errorf("AGT-03 disabled: %+v", s)
 	}
 }
 

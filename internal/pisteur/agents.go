@@ -24,6 +24,10 @@ var injectedKey = map[string]string{
 	"OpenAI": "OPENAI_API_KEY", "Anthropic": "ANTHROPIC_API_KEY", "AzureOpenAI": "AZURE_OPENAI_API_KEY", "Gemini": "GOOGLE_API_KEY",
 }
 
+// injectedContainer is the one container kagent 0.10.6 gives that variable:
+// the agent's own, named kagent (manifest_builder.go at tag v0.10.6).
+const injectedContainer = "spec.containers[kagent]"
+
 var (
 	rangerRef = v1alpha1.ObjectReference{Group: v1alpha1.GroupVersion.Group, Kind: "TakeCareRanger", Name: "main"}
 	policyGK  = struct{ group, kind string }{"agentgateway.dev", "AgentgatewayPolicy"}
@@ -93,9 +97,10 @@ func platformModel(inv *Inventory, a *Agent) string {
 
 // directModel is AGT-03: the agent's ModelConfig names a base URL that is
 // not the gateway's, or its pods carry a provider's key by name. The one
-// variable kagent sets from a ModelConfig that reaches the gateway with the
-// engine's dummy key is not one: the gateway holds the provider's key, the
-// pod holds the dummy (ADR 0004).
+// variable kagent sets, in its kagent container, from a ModelConfig that
+// reaches the gateway with the engine's dummy key is not one: the gateway
+// holds the provider's key, the pod holds the dummy (ADR 0004). The same
+// name in any other container is a finding.
 func directModel(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	mc, ok := inv.ModelConfigs[NamespacedName{a.Ref.Namespace, a.ModelConfig}]
 	if !ok || inv.Platform == nil || inv.Platform.GatewayURL == "" {
@@ -119,7 +124,7 @@ func directModel(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	for _, p := range a.Pods {
 		for _, e := range p.Env {
 			field := e.Container + ".env[" + e.Name + "]"
-			if e.Name == exempt || seen[field] || !slices.Contains(ProviderKeyVariables, e.Name) {
+			if (e.Name == exempt && e.Container == injectedContainer) || seen[field] || !slices.Contains(ProviderKeyVariables, e.Name) {
 				continue
 			}
 			seen[field] = true

@@ -310,8 +310,9 @@ spec:
                         - BibNotAvailable
                         - NotAKagentAgent
                         - ServicesNotListed
+                        - EnvFromNotInspected
                         type: string
-                      maxItems: 7
+                      maxItems: 8
                       type: array
                       x-kubernetes-list-type: set
                     state:

@@ -35,6 +35,8 @@ const (
 	fieldEgress4       = "spec.egress[4].to[0]"
 	containerKagent    = "spec.containers[kagent]"
 	containerSetup     = "spec.initContainers[setup]"
+	containerSidecar   = "spec.containers[proxy]"
+	containerDebug     = "spec.ephemeralContainers[debug]"
 )
 
 // healthy is a TakeCare platform as the demo profile runs it: a Doc's agent

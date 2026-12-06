@@ -125,7 +125,7 @@ const (
 
 // CheckBlindSpotReason says why a check could not read what it needs: a
 // closed list, disjoint from the findings' reasons (spec 17 §6.3).
-// +kubebuilder:validation:Enum=ConnectorMissing;ConnectorUnreachable;RBACOptInMissing;KagentKindNotListed;BibNotAvailable;NotAKagentAgent;ServicesNotListed
+// +kubebuilder:validation:Enum=ConnectorMissing;ConnectorUnreachable;RBACOptInMissing;KagentKindNotListed;BibNotAvailable;NotAKagentAgent;ServicesNotListed;EnvFromNotInspected
 type CheckBlindSpotReason string
 
 // The checks' blind spot reasons.
@@ -137,6 +137,11 @@ const (
 	BlindSpotBibNotAvailable      CheckBlindSpotReason = "BibNotAvailable"
 	BlindSpotNotAKagentAgent      CheckBlindSpotReason = "NotAKagentAgent"
 	BlindSpotServicesNotListed    CheckBlindSpotReason = "ServicesNotListed"
+	// BlindSpotEnvFromNotInspected: an agent's pod takes variables from a
+	// whole Secret (envFrom); their names are in the Secret, which the
+	// Pisteur never reads, so AGT-03 cannot say whether a provider's key
+	// is among them.
+	BlindSpotEnvFromNotInspected CheckBlindSpotReason = "EnvFromNotInspected"
 )
 
 // CheckState is where a check of the catalog stands after a sweep.
@@ -379,7 +384,7 @@ type PisteurCheckStatus struct {
 	// +optional
 	Count int32 `json:"count,omitempty"`
 	// Why the check could not read everything it needs.
-	// +kubebuilder:validation:MaxItems=7
+	// +kubebuilder:validation:MaxItems=8
 	// +listType=set
 	// +optional
 	Reasons []CheckBlindSpotReason `json:"reasons,omitempty"`

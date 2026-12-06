@@ -33,17 +33,48 @@ func StripEnvValues(obj any) (any, error) {
 	return p, nil
 }
 
-// PodEnv lists a Pod's variables by name, each with its container's path.
+// PodEnv lists a Pod's variables by name, each with its container's path,
+// ephemeral containers included.
 func PodEnv(p *corev1.Pod) []EnvName {
 	var out []EnvName
-	add := func(path string, cs []corev1.Container) {
-		for _, c := range cs {
-			for _, e := range c.Env {
-				out = append(out, EnvName{Container: path + "[" + c.Name + "]", Name: e.Name})
+	add := func(path, name string, env []corev1.EnvVar) {
+		for _, e := range env {
+			out = append(out, EnvName{Container: path + "[" + name + "]", Name: e.Name})
+		}
+	}
+	for _, c := range p.Spec.InitContainers {
+		add("spec.initContainers", c.Name, c.Env)
+	}
+	for _, c := range p.Spec.Containers {
+		add("spec.containers", c.Name, c.Env)
+	}
+	for _, c := range p.Spec.EphemeralContainers {
+		add("spec.ephemeralContainers", c.Name, c.Env)
+	}
+	return out
+}
+
+// PodSecretEnvFrom lists the paths of a Pod's containers that take
+// variables from a whole Secret (envFrom): the variables' names live in the
+// Secret, which the Pisteur never reads.
+func PodSecretEnvFrom(p *corev1.Pod) []string {
+	var out []string
+	add := func(path, name string, from []corev1.EnvFromSource) {
+		for _, f := range from {
+			if f.SecretRef != nil {
+				out = append(out, path+"["+name+"]")
+				return
 			}
 		}
 	}
-	add("spec.initContainers", p.Spec.InitContainers)
-	add("spec.containers", p.Spec.Containers)
+	for _, c := range p.Spec.InitContainers {
+		add("spec.initContainers", c.Name, c.EnvFrom)
+	}
+	for _, c := range p.Spec.Containers {
+		add("spec.containers", c.Name, c.EnvFrom)
+	}
+	for _, c := range p.Spec.EphemeralContainers {
+		add("spec.ephemeralContainers", c.Name, c.EnvFrom)
+	}
 	return out
 }

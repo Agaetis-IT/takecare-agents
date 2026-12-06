@@ -46,6 +46,9 @@ func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
 			blind[id] = append(blind[id], v1alpha1.BlindSpotConnectorMissing)
 		}
 	}
+	if secretEnvFrom(inv) && !slices.Contains(disabled, v1alpha1.CheckAGT03) {
+		blind[v1alpha1.CheckAGT03] = append(blind[v1alpha1.CheckAGT03], v1alpha1.BlindSpotEnvFromNotInspected)
+	}
 	res := Result{Findings: all}
 	for _, c := range Catalog {
 		st := v1alpha1.PisteurCheckStatus{Check: c.ID}
@@ -73,6 +76,19 @@ func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
 	}
 	res.Markers = markers(inv, res.Findings)
 	return res
+}
+
+// secretEnvFrom says whether an agent's pod takes variables from a whole
+// Secret: AGT-03 cannot read their names (spec 17 §5.2).
+func secretEnvFrom(inv *Inventory) bool {
+	for _, a := range inv.Agents {
+		for _, p := range a.Pods {
+			if len(p.SecretEnvFrom) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Sort orders findings by severity, check and object.

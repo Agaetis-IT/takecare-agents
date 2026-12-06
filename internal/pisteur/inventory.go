@@ -96,12 +96,17 @@ type Pod struct {
 	Name   string
 	Labels map[string]string
 	Env    []EnvName
+	// SecretEnvFrom are the paths of the containers that take variables
+	// from a whole Secret (envFrom): their names are not in the pod spec,
+	// so AGT-03 cannot read them.
+	SecretEnvFrom []string
 }
 
 // EnvName is a variable of a container, by name only.
 type EnvName struct {
 	// Container is the container's path in the pod, by name:
-	// spec.containers[kagent], spec.initContainers[setup].
+	// spec.containers[kagent], spec.initContainers[setup],
+	// spec.ephemeralContainers[debug].
 	Container string
 	Name      string
 }
