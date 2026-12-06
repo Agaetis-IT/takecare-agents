@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +103,53 @@ func TestListToolsKeepsThePinnedFields(t *testing.T) {
 			Annotations:  &sdk.ToolAnnotations{Title: "Pods", ReadOnlyHint: true, OpenWorldHint: &yes},
 			Annotated:    true, ReadOnlyHint: true,
 		},
+	}
+	if diff := cmp.Diff(want, tools); diff != "" {
+		t.Errorf("tools (-want +got):\n%s", diff)
+	}
+}
+
+// A name split across two pages is kept twice, one tool per page, so that
+// the tool-set digest sees it and refuses the server (spec 18 §3.2). The
+// SDK's server keeps one tool per name: a middleware renames the first
+// page's tool.
+func TestListToolsKeepsANameTwiceAcrossPages(t *testing.T) {
+	server := sdk.NewServer(&sdk.Implementation{Name: "fake", Version: "0"}, &sdk.ServerOptions{PageSize: 1})
+	handler := func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{}, nil
+	}
+	server.AddTool(&sdk.Tool{Name: "events_list", Description: "first page", InputSchema: objectSchema()}, handler)
+	server.AddTool(&sdk.Tool{Name: toolPodsList, Description: "second page", InputSchema: objectSchema()}, handler)
+	var pages atomic.Int32
+	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			res, err := next(ctx, method, req)
+			if list, ok := res.(*sdk.ListToolsResult); ok && err == nil {
+				pages.Add(1)
+				for i, tool := range list.Tools {
+					if tool.Name == "events_list" {
+						renamed := *tool
+						renamed.Name = toolPodsList
+						list.Tools[i] = &renamed
+					}
+				}
+			}
+			return res, err
+		}
+	})
+	srv := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true}))
+	t.Cleanup(srv.Close)
+	c := &Client{HTTP: &http.Client{Timeout: 5 * time.Second}}
+	tools, err := c.ListTools(context.Background(), Endpoint{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pages.Load(); got != 2 {
+		t.Fatalf("%d pages listed, want 2: the name is not split across pages", got)
+	}
+	want := []Tool{
+		{Name: toolPodsList, Description: "first page", InputSchema: objectSchema()},
+		{Name: toolPodsList, Description: "second page", InputSchema: objectSchema()},
 	}
 	if diff := cmp.Diff(want, tools); diff != "" {
 		t.Errorf("tools (-want +got):\n%s", diff)
