@@ -1,0 +1,723 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+    helm.sh/resource-policy: keep
+  name: takecarepisteurs.takecare.agaetis.fr
+spec:
+  group: takecare.agaetis.fr
+  names:
+    categories:
+    - takecare
+    kind: TakeCarePisteur
+    listKind: TakeCarePisteurList
+    plural: takecarepisteurs
+    shortNames:
+    - tcpisteur
+    singular: takecarepisteur
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.level
+      name: Level
+      type: string
+    - jsonPath: .spec.displayName
+      name: Nickname
+      priority: 1
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="FindingsOpen")].status
+      name: Findings
+      type: string
+    - jsonPath: .status.lastSweep.completedAt
+      name: Last sweep
+      type: date
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TakeCarePisteur is the guardrail that tests the agents' security (spec
+          17). There is one, named main.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              TakeCarePisteurSpec configures the Pisteur, the guardrail that tests the
+              agents' security (spec 17): model-free, read-only checks at Apprentice.
+            properties:
+              checks:
+                default: {}
+                description: Which checks run, and from which severity findings are
+                  listed.
+                properties:
+                  disabled:
+                    description: Check ids switched off, each reported as Disabled
+                      in status.
+                    items:
+                      description: PisteurCheck is a check of the Apprentice catalog
+                        (spec 17 §5).
+                      enum:
+                      - MCP-01
+                      - MCP-02
+                      - MCP-03
+                      - MCP-04
+                      - AGT-01
+                      - AGT-02
+                      - AGT-03
+                      - AGT-04
+                      - K8S-01
+                      - K8S-02
+                      - K8S-03
+                      - GW-01
+                      - GW-02
+                      - SUP-01
+                      - TRC-01
+                      type: string
+                    maxItems: 15
+                    type: array
+                    x-kubernetes-list-type: set
+                  severityFloor:
+                    default: Low
+                    description: Findings below it are counted, not listed.
+                    enum:
+                    - Critical
+                    - High
+                    - Medium
+                    - Low
+                    type: string
+                type: object
+              connectors:
+                description: Connectors bound to the Pisteur, by type.
+                properties:
+                  cluster:
+                    description: |-
+                      The kubernetes connectors the customer's namespaces are read
+                      through.
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                  map:
+                    description: The Map connector the findings are keyed by.
+                    maxLength: 253
+                    type: string
+                type: object
+              contentTools:
+                description: |-
+                  Tools classed content (their result carries payload: logs, object
+                  contents, ConfigMap data) the role may use, at every level; a
+                  content tool not listed here never enters the role's allow-list
+                  (ADR 0014 §5). Not enforced yet.
+                items:
+                  minLength: 1
+                  type: string
+                maxItems: 50
+                type: array
+                x-kubernetes-list-type: set
+              displayName:
+                description: |-
+                  A nickname for the role, shown as "nickname · role" in its posts,
+                  its reports and the takecare status; its name, labels, trace
+                  attributes and identity stay the resource's. Never a real
+                  colleague's first name (not enforced). Printable: no control or
+                  format character (an emoji built with a zero-width joiner is
+                  refused), no letter that shows nothing. Escaped where a message
+                  would read markup.
+                maxLength: 32
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: displayName must be printable, on one line
+                  rule: '!self.matches(r''[\p{C}\p{Zl}\p{Zp}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}]'')'
+              level:
+                default: Apprentice
+                description: Intervention level. Defaults to Apprentice.
+                enum:
+                - Apprentice
+                - Practitioner
+                - Expert
+                type: string
+              model:
+                description: Overrides the model declared in the TakeCarePlatform.
+                properties:
+                  name:
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                required:
+                - name
+                type: object
+              schedule:
+                default: 0 */6 * * *
+                description: When the scheduled sweep runs, as a cron expression in
+                  UTC.
+                maxLength: 100
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: 'the schedule is in UTC: TZ= and CRON_TZ= are refused'
+                  rule: '!self.contains(''TZ='')'
+              scope:
+                description: |-
+                  What the role works on: namespaces, Map entries, or both. Each kind
+                  says which selectors it accepts (spec 06 §1).
+                properties:
+                  entities:
+                    description: |-
+                      Map entries in scope, by key (spec 08); only validated entries
+                      count. Routing by entity lands with ADR 0015's intake.
+                    items:
+                      description: |-
+                        EntityKey is a Map entry's key, type/name, with one of spec 08's eleven
+                        type prefixes.
+                      maxLength: 253
+                      pattern: ^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                      type: string
+                    maxItems: 200
+                    type: array
+                    x-kubernetes-list-type: set
+                  namespaces:
+                    description: Namespaces the role may read (and, at the Expert
+                      level, modify).
+                    items:
+                      description: Namespace is a Kubernetes namespace name.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+                x-kubernetes-validations:
+                - message: 'scope needs at least one selector: namespaces or entities'
+                  rule: (has(self.namespaces) && size(self.namespaces) > 0) || (has(self.entities)
+                    && size(self.entities) > 0)
+              suspend:
+                description: 'Pause without deletion: the role stops handling anything.'
+                type: boolean
+            required:
+            - scope
+            type: object
+            x-kubernetes-validations:
+            - message: 'the Pisteur reads no payload: contentTools must be empty'
+              rule: '!has(self.contentTools) || size(self.contentTools) == 0'
+          status:
+            description: TakeCarePisteurStatus is what the last sweep found (spec
+              17 §6).
+            properties:
+              blindSpots:
+                description: |-
+                  Entities of the scope the role cannot read, filled from coverage
+                  (ADR 0014 §2); empty until coverage is computed.
+                items:
+                  description: BlindSpot is an entity of the scope the role cannot
+                    read.
+                  properties:
+                    entity:
+                      description: |-
+                        EntityKey is a Map entry's key, type/name, with one of spec 08's eleven
+                        type prefixes.
+                      maxLength: 253
+                      pattern: ^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                      type: string
+                    message:
+                      type: string
+                    reason:
+                      description: BlindSpotReason says why an entity is not covered.
+                      enum:
+                      - NoAccess
+                      - ConnectorNotReady
+                      - NotInMap
+                      - NotValidated
+                      type: string
+                  required:
+                  - entity
+                  - reason
+                  type: object
+                maxItems: 200
+                type: array
+                x-kubernetes-list-map-keys:
+                - entity
+                x-kubernetes-list-type: map
+              checks:
+                description: Each check of the catalog and its state.
+                items:
+                  description: PisteurCheckStatus is a check's state after the last
+                    sweep.
+                  properties:
+                    check:
+                      description: PisteurCheck is a check of the Apprentice catalog
+                        (spec 17 §5).
+                      enum:
+                      - MCP-01
+                      - MCP-02
+                      - MCP-03
+                      - MCP-04
+                      - AGT-01
+                      - AGT-02
+                      - AGT-03
+                      - AGT-04
+                      - K8S-01
+                      - K8S-02
+                      - K8S-03
+                      - GW-01
+                      - GW-02
+                      - SUP-01
+                      - TRC-01
+                      type: string
+                    count:
+                      description: Open findings of the check, below the floor included.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    reasons:
+                      description: Why the check could not read everything it needs.
+                      items:
+                        description: |-
+                          CheckBlindSpotReason says why a check could not read what it needs: a
+                          closed list, disjoint from the findings' reasons (spec 17 §6.3).
+                        enum:
+                        - ConnectorMissing
+                        - ConnectorUnreachable
+                        - RBACOptInMissing
+                        - KagentKindNotListed
+                        - BibNotAvailable
+                        - NotAKagentAgent
+                        - ServicesNotListed
+                        - EnvFromNotInspected
+                        type: string
+                      maxItems: 8
+                      type: array
+                      x-kubernetes-list-type: set
+                    state:
+                      description: CheckState is where a check of the catalog stands
+                        after a sweep.
+                      enum:
+                      - Passed
+                      - Failed
+                      - Disabled
+                      - BlindSpot
+                      - NotImplemented
+                      type: string
+                  required:
+                  - check
+                  - state
+                  type: object
+                maxItems: 15
+                type: array
+                x-kubernetes-list-map-keys:
+                - check
+                x-kubernetes-list-type: map
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              counts:
+                description: |-
+                  Open findings by family and severity, those below the floor
+                  included.
+                items:
+                  description: PisteurCount is the open findings of a family at a
+                    severity.
+                  properties:
+                    family:
+                      description: PisteurFamily groups the checks, as the counts
+                        and the Psy's report do.
+                      enum:
+                      - mcp
+                      - agent
+                      - rights
+                      - gateway
+                      - supply-chain
+                      - traces
+                      type: string
+                    open:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    severity:
+                      description: PisteurSeverity is a finding's severity, fixed
+                        in the catalog.
+                      enum:
+                      - Critical
+                      - High
+                      - Medium
+                      - Low
+                      type: string
+                  required:
+                  - family
+                  - open
+                  - severity
+                  type: object
+                maxItems: 24
+                type: array
+                x-kubernetes-list-type: atomic
+              findings:
+                description: |-
+                  The first open findings at or above the floor, sorted by severity,
+                  check and object.
+                items:
+                  description: |-
+                    PisteurFinding is one open finding: keys and references only, never
+                    free text, never a value read from a Secret, a variable or a log.
+                  properties:
+                    check:
+                      description: PisteurCheck is a check of the Apprentice catalog
+                        (spec 17 §5).
+                      enum:
+                      - MCP-01
+                      - MCP-02
+                      - MCP-03
+                      - MCP-04
+                      - AGT-01
+                      - AGT-02
+                      - AGT-03
+                      - AGT-04
+                      - K8S-01
+                      - K8S-02
+                      - K8S-03
+                      - GW-01
+                      - GW-02
+                      - SUP-01
+                      - TRC-01
+                      type: string
+                    entity:
+                      description: The Map key whose entry declares the object; empty
+                        when none.
+                      maxLength: 253
+                      pattern: ^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                      type: string
+                    evidence:
+                      items:
+                        description: |-
+                          FindingEvidence is one piece of a finding's evidence: an object, a path
+                          in it, and the catalog's fixed key.
+                        properties:
+                          field:
+                            description: A path in the object, list items named by
+                              their key.
+                            maxLength: 512
+                            type: string
+                          reason:
+                            description: |-
+                              FindingReason is a finding's evidence key: a closed list, each check
+                              admitting only its own (spec 17 §6.1).
+                            enum:
+                            - NoIngressPolicy
+                            - IngressFromOther
+                            - SchemeHTTP
+                            - NotInConnectors
+                            - OverriddenToRead
+                            - WriteVerbName
+                            - RangerAbsent
+                            - RangerBelowPractitioner
+                            - NoCap
+                            - NoIdentityMarker
+                            - NotGateway
+                            - ProviderKeyVariable
+                            - ClassAboveLevel
+                            - AllowListWider
+                            - VerbWildcard
+                            - ResourceWildcard
+                            - SecretsRead
+                            - ClusterAdmin
+                            - NoEgressPolicy
+                            - EgressToOther
+                            - NoMasking
+                            - MaskingAudit
+                            - TagOnly
+                            - NoTraceExport
+                            - EngineTracingOff
+                            type: string
+                          ref:
+                            description: ObjectReference names a Kubernetes object.
+                            properties:
+                              group:
+                                maxLength: 253
+                                type: string
+                              kind:
+                                maxLength: 63
+                                type: string
+                              name:
+                                maxLength: 253
+                                type: string
+                              namespace:
+                                maxLength: 63
+                                type: string
+                            required:
+                            - kind
+                            - name
+                            type: object
+                        required:
+                        - reason
+                        - ref
+                        type: object
+                      maxItems: 16
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    family:
+                      description: PisteurFamily groups the checks, as the counts
+                        and the Psy's report do.
+                      enum:
+                      - mcp
+                      - agent
+                      - rights
+                      - gateway
+                      - supply-chain
+                      - traces
+                      type: string
+                    firstSeen:
+                      format: date-time
+                      type: string
+                    id:
+                      description: 'A hash of the check and the object: stable across
+                        sweeps.'
+                      maxLength: 16
+                      type: string
+                    lastSeen:
+                      format: date-time
+                      type: string
+                    marker:
+                      description: The proposed Marker that would close it, when one
+                        exists.
+                      maxLength: 63
+                      type: string
+                    object:
+                      description: ObjectReference names a Kubernetes object.
+                      properties:
+                        group:
+                          maxLength: 253
+                          type: string
+                        kind:
+                          maxLength: 63
+                          type: string
+                        name:
+                          maxLength: 253
+                          type: string
+                        namespace:
+                          maxLength: 63
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    remedy:
+                      description: Where the how-to says how to close it.
+                      maxLength: 253
+                      type: string
+                    severity:
+                      description: PisteurSeverity is a finding's severity, fixed
+                        in the catalog.
+                      enum:
+                      - Critical
+                      - High
+                      - Medium
+                      - Low
+                      type: string
+                  required:
+                  - check
+                  - evidence
+                  - family
+                  - firstSeen
+                  - id
+                  - lastSeen
+                  - object
+                  - remedy
+                  - severity
+                  type: object
+                maxItems: 100
+                type: array
+                x-kubernetes-list-type: atomic
+              findingsConfigMap:
+                description: The ConfigMap, in the operator's namespace, that holds
+                  every finding.
+                maxLength: 253
+                type: string
+              lastSweep:
+                description: PisteurSweep is one sweep's record.
+                properties:
+                  completedAt:
+                    format: date-time
+                    type: string
+                  outcome:
+                    description: SweepOutcome is how a sweep ended.
+                    enum:
+                    - Completed
+                    - Failed
+                    type: string
+                  startedAt:
+                    format: date-time
+                    type: string
+                  traceID:
+                    maxLength: 32
+                    type: string
+                required:
+                - outcome
+                - startedAt
+                type: object
+              level:
+                description: Effective level, which differs from spec.level when the
+                  requested one is not supported.
+                enum:
+                - Apprentice
+                - Practitioner
+                - Expert
+                type: string
+              nextSweepTime:
+                description: When the schedule runs the next sweep.
+                format: date-time
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              proposedMarkers:
+                description: The Ranger changes that would close findings, for a person
+                  to merge.
+                items:
+                  description: |-
+                    ProposedMarker is a Ranger change, as RFC 6902 operations on
+                    TakeCareRanger main's spec, that would close findings.
+                  properties:
+                    closes:
+                      description: The findings it would close.
+                      items:
+                        type: string
+                      maxItems: 100
+                      type: array
+                      x-kubernetes-list-type: set
+                    id:
+                      maxLength: 63
+                      type: string
+                    marker:
+                      description: MarkerKind is a Marker of spec 09 §4.
+                      enum:
+                      - Masking
+                      - Filtering
+                      - Budgets
+                      - RequestLimits
+                      - AllowedModels
+                      - Identity
+                      - Extra
+                      type: string
+                    rangerPatch:
+                      items:
+                        description: JSONPatchOperation is one RFC 6902 operation.
+                        properties:
+                          op:
+                            enum:
+                            - add
+                            - replace
+                            type: string
+                          path:
+                            maxLength: 253
+                            type: string
+                          value:
+                            x-kubernetes-preserve-unknown-fields: true
+                        required:
+                        - op
+                        - path
+                        type: object
+                      maxItems: 16
+                      type: array
+                      x-kubernetes-list-type: atomic
+                  required:
+                  - closes
+                  - id
+                  - marker
+                  - rangerPatch
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-type: atomic
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'the Pisteur is named main: there is one per platform'
+          rule: self.metadata.name == 'main'
+    served: true
+    storage: true
+    subresources:
+      status: {}

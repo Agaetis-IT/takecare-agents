@@ -949,6 +949,30 @@ status:
     - { name: filtering, policy: ranger-guards, target: Gateway/agentgateway-proxy, action: Reject }
     - { name: masking, policy: ranger-guards, target: Gateway/agentgateway-proxy, action: Mask }
     - { name: budget, policy: ranger-caps, target: Gateway/agentgateway-proxy, action: Limit }`},
+ {kind:"TakeCarePisteur", card:"ranger", sub:"Le Pisteur : son niveau, son périmètre, son rythme, les vérifications coupées et le seuil de gravité. Garde-fou voisin du Ranger, il regarde la plateforme d'agents comme un attaquant et dit où elle cède ; à l'Apprenti, il lit et signale, sans rien changer.", spec:"17-pisteur.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCarePisteur
+metadata:
+  name: main              # cluster-scoped, one per platform
+spec:
+  level: Apprentice       # reads and reports, changes nothing
+  scope:
+    namespaces: [takecare-system]
+  schedule: "0 */6 * * *" # UTC
+  checks:
+    disabled: []
+    severityFloor: Low
+status:
+  conditions:
+    - type: Ready
+    - type: FindingsOpen
+    - type: Degraded
+  checks:
+    - { check: AGT-03, state: Passed }
+    - { check: GW-01, state: Failed, count: 1 }
+    - { check: AGT-02, state: BlindSpot, reasons: [BibNotAvailable] }
+  findings:
+    - { id: f-33a511fd, check: GW-01, severity: High, family: gateway }
+  findingsConfigMap: takecare-pisteur-findings`},
  {kind:"TakeCareIntendant", card:"intendant", sub:"L'Intendant : son niveau, son périmètre, ses connecteurs. Il relève le terrain par les connecteurs de cluster, recense les agents et les connecteurs en circulation, et propose les entrées de la Carte ; au Compagnon, un résumé des propositions part vers la relecture.", spec:"10-intendant.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareIntendant
 metadata:

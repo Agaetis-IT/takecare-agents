@@ -112,7 +112,7 @@ func TestRunRefusesANonPositiveMaintenanceRetention(t *testing.T) {
 // staticMapper answers from the scheme alone: no API server is needed to
 // build the manager and register the controllers.
 func staticMapper(scheme *runtime.Scheme) meta.RESTMapper {
-	clusterScoped := map[string]bool{"TakeCarePlatform": true, "CustomResourceDefinition": true, "Namespace": true,
+	clusterScoped := map[string]bool{"TakeCarePlatform": true, "TakeCareRanger": true, "TakeCarePisteur": true, "CustomResourceDefinition": true, "Namespace": true,
 		"ClusterRole": true, "ClusterRoleBinding": true, "Node": true, "PersistentVolume": true, "SubjectAccessReview": true}
 	m := meta.NewDefaultRESTMapper(nil)
 	for gvk := range scheme.AllKnownTypes() {
@@ -204,7 +204,8 @@ func TestEveryNamespacedTakeCareKindIsScoped(t *testing.T) {
 		}
 	}
 	for kind := range scheme.KnownTypes(takecarev1alpha1.GroupVersion) {
-		clusterScoped := kind == reflect.TypeFor[takecarev1alpha1.TakeCarePlatform]().Name() || kind == reflect.TypeFor[takecarev1alpha1.TakeCareRanger]().Name()
+		clusterScoped := kind == reflect.TypeFor[takecarev1alpha1.TakeCarePlatform]().Name() || kind == reflect.TypeFor[takecarev1alpha1.TakeCareRanger]().Name() ||
+			kind == reflect.TypeFor[takecarev1alpha1.TakeCarePisteur]().Name()
 		if !strings.HasPrefix(kind, "TakeCare") || strings.HasSuffix(kind, "List") || clusterScoped {
 			continue
 		}
