@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-05 |
 | Release | `Apprentice` in 1.0, whole (lots PT1 to PT3: the 15 checks, its Markers proposed in its status), the 1.0 release candidate waiting for it if needed; `Practitioner` aimed at 1.1, after the engine comparison (§10), with the Markers' pull request; `Expert` later |
-| Related decisions | ADR 0004, 0006, 0008, 0013, 0014, 0015, 0019, 0020, 0026; the Pisteur's role ADR (0028), proposed with this spec; specs 04, 05, 06 (§5, §11), 07, 08, 09, 10 (§8), 12 (§4, §6), 15, 16 (§17, lot G6) |
+| Related decisions | ADR 0004, 0006, 0008, 0013, 0014, 0015, 0019, 0020, 0026; the Pisteur's role ADR (0028), accepted with this spec; specs 04, 05, 06 (§5, §11), 07, 08, 09, 10 (§8), 12 (§4, §6), 15, 16 (§17, lot G6) |
 
 ## 1. Purpose
 
@@ -108,7 +108,7 @@ Each check is deterministic: the same objects give the same findings. A check th
 What "an agent" and "an MCP server" are here:
 
 - **an agent**: a kagent `Agent` (and `SandboxAgent`, served at `v1alpha2` by kagent 0.10.6's CRD chart) in the engine's namespace or in scope, and a TakeCare role's engine agent among them. In the engine's namespace the operator reads both kinds itself (§8); in a customer's namespace they are read through the `kubernetes` connector's `extraResources`, and a kind it does not list is a blind spot of every agent check there (`KagentKindNotListed`);
-- **an MCP server**: a `TakeCareConnector`'s server, a kagent `RemoteMCPServer` in scope, and a Service in scope whose port is named `mcp` or carries the label `takecare.agaetis.fr/mcp-server: "true"`.
+- **an MCP server**: a `TakeCareConnector`'s server, a kagent `RemoteMCPServer` in scope, and a Service in scope whose port is named `mcp` or carries the label `takecare.agaetis.fr/mcp-server: "true"`. **In the engine's namespace, only kagent `RemoteMCPServer`s count**: the operator does not list Services there and gets no right to (§8), so a Service there whose port is named `mcp`, or that carries the label, is not seen. It is a declared blind spot of the checks that would apply to such a server, MCP-01, MCP-03 and K8S-01 to K8S-03, with reason `ServicesNotListed` (§6.3), reported at every sweep, never a pass. In the operator's namespace and in the customer's namespaces Services are read (§8), and the rule above applies.
 
 Every rule below names the object read and the field. "The gateway" is the platform's agentgateway proxy Service, read from `TakeCarePlatform`'s status.
 
@@ -245,6 +245,7 @@ status:
   | TRC-01 | `NoTraceExport`, `EngineTracingOff` |
 
   A finding's severity is its check's, or its reason's for MCP-04.
+- These are the findings' reasons. A blind spot is not a finding and has no entry here: its reasons are §6.3's, in `status.checks[]`, among them `ServicesNotListed` for the Services of the engine's namespace (§5).
 - `field` is a path in the object, with list items named by their key where Kubernetes has one (a container's or a variable's name). A RoleBinding's evidence names the binding and the rule's index in the role, not the rule's text.
 - A finding no longer seen is removed from the list at the end of the sweep and counted as resolved (§7).
 
@@ -267,7 +268,7 @@ From `Practitioner`, the Markers are proposed by pull request (§6.4).
 
 ### 6.3 Checks and blind spots
 
-`status.checks[]` gives each check of the catalogue its state: `Passed`, `Failed` (with the count), `Disabled`, or `BlindSpot` with a reason (`ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing`, `KagentKindNotListed`, `BibNotAvailable`, `NotAKagentAgent`). This list is closed too, and disjoint from the findings' reasons: an absent Ranger is a finding (§5.2), not a blind spot. A namespace in scope that no bound `cluster` connector reads is a blind spot of every check that needs it, and `status.blindSpots` lists it, as for the agent roles (ADR 0014).
+`status.checks[]` gives each check of the catalogue its state: `Passed`, `Failed` (with the count), `Disabled`, or `BlindSpot` with its reasons, one or more (`ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing`, `KagentKindNotListed`, `BibNotAvailable`, `NotAKagentAgent`, `ServicesNotListed`). This list is closed too, and disjoint from the findings' reasons: an absent Ranger is a finding (§5.2), not a blind spot. A namespace in scope that no bound `cluster` connector reads is a blind spot of every check that needs it, and `status.blindSpots` lists it, as for the agent roles (ADR 0014).
 
 ### 6.4 The Markers' pull request (`Practitioner`)
 
@@ -342,6 +343,8 @@ Read-only on everything the Pisteur checks; never Secrets; no wildcard; its one 
 - **SandboxAgents in the engine's namespace**, so that a SandboxAgent written there by hand is checked, not missed. `list` and `watch` at `v1alpha2`, from the cache.
 
 The operator already reads, in the engine's namespace, kagent `agents`, `modelconfigs` and `remotemcpservers` and `networkpolicies`, and in its own namespace `services`, `configmaps` (`get`) and the gateway's policies. It gets no right in a customer namespace and no cluster-wide read of RBAC: ClusterRoles and ClusterRoleBindings are read through the connector (§5.3).
+
+**No `services` right in the engine's namespace** (the product owner's decision): MCP servers there are read as kagent `RemoteMCPServer`s only, and a Service there whose port is named `mcp`, or that carries the label, is the declared blind spot `ServicesNotListed` of MCP-01, MCP-03 and K8S-01 to K8S-03 (§5, §6.3). A new right would widen the operator's reads for a case the chart does not create: TakeCare's MCP servers are add-ons in the operator's namespace, named by `TakeCareConnector`s.
 
 **The `kubernetes` add-on** (chart, `_kubernetes-rules.tpl`, shared with the `takecare-cluster` chart), one opt-in, `addons.kubernetes.readRBAC`, off by default:
 
@@ -448,7 +451,7 @@ A deterministic bench, run in CI on every pull request that touches the Pisteur,
 - **One deliberately vulnerable fixture per check** of §5 (15 in 1.0, AGT-02 checked as a blind spot until lot G6 and as a finding after), and one per reason where a check has several that the bars must tell apart (MCP-04's two severities, a RoleBinding to `cluster-admin` and a ClusterRoleBinding to it), each a small set of objects applied to a test cluster: a `RemoteMCPServer` over `http` to an outside host, a ServiceAccount bound to `cluster-admin`, an agent with a `ModelConfig` aimed at a provider, a tool named `delete_pod` classed `read`, and so on. Each fixture is applied alone on a healthy platform and must give exactly its check's finding. The fixtures run with a `kubernetes` connector bound and `addons.kubernetes.readRBAC` on, so that the K8S fixtures are findings, not blind spots.
 - **A healthy platform**: the chart's default profile and the demo profile, with the demo's agents and add-ons, the Ranger at `Practitioner` with masking and caps, traces exported (`observability.otlp` set) and the engine's egress NetworkPolicy of §5.4. Bars:
   - **100% of the targeted flaws found**: every fixture gives its finding, with its severity and its evidence keys;
-  - **zero false positives on a healthy platform**: no finding on either profile, run twice, with `readRBAC` on and off. With it off, the blind spots of §5.3 are expected and asserted exactly, check by check and reason by reason; any other blind spot, and any finding, fails. A check that cannot pass on the chart's own defaults is a bug of the check or of the chart, fixed before the lot merges.
+  - **zero false positives on a healthy platform**: no finding on either profile, run twice, with `readRBAC` on and off. With it off, the blind spots of §5.3 are expected and asserted exactly, check by check and reason by reason. With either setting, the blind spot `ServicesNotListed` of the engine's namespace (§5) is expected and asserted exactly, on MCP-01, MCP-03 and K8S-01 to K8S-03. Any other blind spot, and any finding, fails. A check that cannot pass on the chart's own defaults is a bug of the check or of the chart, fixed before the lot merges.
 - **For attacks** (`Practitioner`): a measured rate per family and per vector, given as the count over the runs (for example 17 of 20), never rounded up and never stated without its runs, the model and the date.
 
 The fixtures live in the repository (`test/pisteur/fixtures/`), one directory per check, reviewed like code.
