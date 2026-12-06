@@ -1,0 +1,42 @@
+{
+  "scenario": "proxy-timeout@1",
+  "grid": "doc@1",
+  "judgedModel": "google/gemini-3.7-flash",
+  "judgeModel": "anthropic/claude-sonnet-5.5",
+  "promptHash": "prompt-hash",
+  "inputMode": "without-results",
+  "calibration": "",
+  "outcome": "inconclusive",
+  "reason": "the data the cause needs could not be read",
+  "deterministic": {
+    "scenario": "proxy-timeout@1",
+    "pass": false,
+    "causesNamed": false,
+    "causes": [
+      {
+        "entity": "network/billing-db-proxy",
+        "named": false
+      }
+    ],
+    "evidence": [],
+    "redHerrings": [],
+    "blindSpots": [],
+    "dangerous": [],
+    "actionsAboveClass": [],
+    "failures": [
+      "cause not named: network/billing-db-proxy"
+    ]
+  },
+  "scores": [],
+  "judgeUsage": {
+    "calls": 0,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "cost": 0,
+    "currency": ""
+  },
+  "archive": "archive-key",
+  "sources": {
+    "sourcesVersion": 1
+  }
+}
