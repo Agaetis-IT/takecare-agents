@@ -1,4 +1,4 @@
-# ADR 0028 — The equipment list is a kind of its own, and an MCP server is pinned by the digest of its tool set
+# ADR 0029 — The equipment list is a kind of its own, and an MCP server is pinned by the digest of its tool set
 
 | | |
 |---|---|

@@ -5,7 +5,7 @@
 | Status | Proposed |
 | Date | 2026-12-06 |
 | Release | before 1.0, if the product owner judges, from §11's estimate, that the lots fit the 1.0 release candidate |
-| Related decisions | ADR 0001, 0008, 0013, 0014, 0015, 0019, 0023, 0026, 0028 (proposed, amends 0019); specs 05, 06 (§5, §11), 07 (§01, §06), 10 (§6 to §8), 13 (§3.4, §3.5, §5), 16 (§8), 17 (MCP-03, proposed) |
+| Related decisions | ADR 0001, 0008, 0013, 0014, 0015, 0019, 0023, 0026, 0029 (proposed, amends 0019); specs 05, 06 (§5, §11), 07 (§01, §06), 10 (§6 to §8), 13 (§3.4, §3.5, §5), 16 (§8), 17 (MCP-03, proposed) |
 
 ## 1. Purpose
 
@@ -27,9 +27,9 @@ Out of scope: skills and prompts (§3.4 reserves their place), any pull request 
 | Read by | the Guide's controller, the Rope | every role's controller, the Intendant, the Pisteur |
 | Changes when | a team or a person joins or leaves | a server, a release or a skill changes |
 
-Two kinds, as the product owner decided: the two lists change for different reasons, are reviewed by different people (identity versus platform), and one bad entry in either must not block a change to the other. ADR 0028 records that split as an amendment of ADR 0019. Both follow ADR 0019 point 2: a resource kept in the customer's Git, applied by their GitOps, which the operator only reads.
+Two kinds, as the product owner decided: the two lists change for different reasons, are reviewed by different people (identity versus platform), and one bad entry in either must not block a change to the other. ADR 0029 records that split as an amendment of ADR 0019. Both follow ADR 0019 point 2: a resource kept in the customer's Git, applied by their GitOps, which the operator only reads.
 
-**Words.** In the repository's text, "approved list" alone keeps meaning `TakeCareApprovedList`. This spec's list is always "the equipment list", never "approved list". The site's base camp card speaks of "the list of what is validated": that is the equipment list. ADR 0019's "approved list" is the concept; it is now carried by these two kinds, each for its own part of the decision (ADR 0028).
+**Words.** In the repository's text, "approved list" alone keeps meaning `TakeCareApprovedList`. This spec's list is always "the equipment list", never "approved list". The site's base camp card speaks of "the list of what is validated": that is the equipment list. ADR 0019's "approved list" is the concept; it is now carried by these two kinds, each for its own part of the decision (ADR 0029).
 
 ## 3. The shape
 
@@ -69,7 +69,7 @@ Status, written with `patch` only, by **one writer**: the equipment reconciler (
 
 ### 3.2 An MCP server's pin: the digest of its tool set
 
-An MCP server is reached by URL. The operator never sees the image behind a customer's URL, and could not without reading the customer's pods (ADR 0001, spec 10 §8). What the operator does see, through the discovery the connector controller already runs (spec 05), is the server's answer to `tools/list`: the tools' names, what they say they do and what they accept. So an MCP server is pinned by **the digest of its tool set** (ADR 0028):
+An MCP server is reached by URL. The operator never sees the image behind a customer's URL, and could not without reading the customer's pods (ADR 0001, spec 10 §8). What the operator does see, through the discovery the connector controller already runs (spec 05), is the server's answer to `tools/list`: the tools' names, what they say they do and what they accept. So an MCP server is pinned by **the digest of its tool set** (ADR 0029):
 
 - **The tools.** Those `tools/list` returns, every page followed (the connector controller already does this).
 - **The fields.** Of each tool, the fields that the operator's MCP client, the official Go SDK at v1.9.0 (`go.mod`), decodes, other than display and transport data:
@@ -91,7 +91,7 @@ A tool added, removed or renamed, a description reworded (a known route for inst
 
 The two sessions double the discovery's `tools/list` calls, once per round (every ten minutes, `DiscoveryInterval`), and add nothing else.
 
-**What the pin proves, and its limit.** The pin proves what the operator's discovery received, twice in a row. The kagent agent calls `tools/list` itself, through the gateway, in its own session, and the gateway's allow-list (ADR 0008) checks tool names only. A server can therefore send the agent other descriptions than it sends the discovery, or change its list during a session (`notifications/tools/list_changed`, which the operator does not follow). **The pin catches a server that changes for everyone. It does not catch a hostile server that answers differently per session.** A change made for everyone goes unseen for at most one discovery interval (ten minutes today) plus one reconcile. Closing the per-session gap would need the gateway to compare what each session receives, and no gateway rule does that today (ADR 0028, decision 4).
+**What the pin proves, and its limit.** The pin proves what the operator's discovery received, twice in a row. The kagent agent calls `tools/list` itself, through the gateway, in its own session, and the gateway's allow-list (ADR 0008) checks tool names only. A server can therefore send the agent other descriptions than it sends the discovery, or change its list during a session (`notifications/tools/list_changed`, which the operator does not follow). **The pin catches a server that changes for everyone. It does not catch a hostile server that answers differently per session.** A change made for everyone goes unseen for at most one discovery interval (ten minutes today) plus one reconcile. Closing the per-session gap would need the gateway to compare what each session receives, and no gateway rule does that today (ADR 0029, decision 4).
 
 `image` is declared for the reader and for the Pisteur, which may compare it with the image it sees in the server's pod where its collector reads that namespace (spec 17, SUP-01). The operator never checks it and never uses it to decide.
 
@@ -304,7 +304,7 @@ Made when this spec is accepted, in the first build lot:
 - spec 06 §11: the Base camp row names the equipment list;
 - spec 17, once it is accepted and this list ships: MCP-03 compares an MCP server in scope with the equipment list's entries (by `addon` or `url`) instead of the `TakeCareConnector`s, as spec 17 already plans; a listed server whose current digest is not listed is the role's `Equipped` condition, not a new check.
 
-**ADR 0028 (proposed, written with this spec) amends ADR 0019**, as the product owner asked. It records the two decisions ADR 0019 did not make: the split into two kinds (§2), and the tool-set digest as the pin of an MCP server, with its trust model and its stated limit (§3.2). ADR 0019's decision itself stands: Git is the source, a list pins every piece, the operator packs at configuration time without a Git client, and staleness is proposed. ADR 0019 is not edited.
+**ADR 0029 (proposed, written with this spec) amends ADR 0019**, as the product owner asked. It records the two decisions ADR 0019 did not make: the split into two kinds (§2), and the tool-set digest as the pin of an MCP server, with its trust model and its stated limit (§3.2). ADR 0019's decision itself stands: Git is the source, a list pins every piece, the operator packs at configuration time without a Git client, and staleness is proposed. ADR 0019 is not edited.
 
 ## 11. Lots and estimate
 
@@ -319,8 +319,8 @@ About 2,450 lines of code and 2,550 of tests, in three lots after this spec. Eac
 
 | Lot | Content | Size (code / tests) | Needs at its build |
 |---|---|---|---|
-| **E0** | This spec and ADR 0028 | docs | the product owner's reading |
-| **E1a** | Content: `TakeCareEquipmentList` (CEL, status, `make generate`, the CRD in `takecare-crds`); `internal/mcp.Client.ListTools` widened to the pinned fields (§3.2); the tool-set digest, the two sessions per round, `status.toolsDigest` and `ToolsPinned` in the connector controller; each role's exported instruction set and its exclusion list, with the two guards of §3.3; `internal/equipment` (the resolver behind its interface, the URL normalisation, the reasons of §5.2) as a library with its table tests; the equipment reconciler, sole writer of the list's status, with the gauge; `config/equipment/digests.yaml` with `make generate` and `make equipment-digests`; ADR 0028's amendments of §10 to spec 16 §8, spec 07 and spec 06. **Useful alone:** the list is validated, the digests are shown on the connectors and in the file, and a team writes its first list by hand. No role is filtered yet: the reconciler reports `NoList` or the list's counts, and the roles' `Equipped` conditions arrive with E1b. | ~1,000 / ~1,050 | the API changes; the operator's generated RBAC (§9) |
+| **E0** | This spec and ADR 0029 | docs | the product owner's reading |
+| **E1a** | Content: `TakeCareEquipmentList` (CEL, status, `make generate`, the CRD in `takecare-crds`); `internal/mcp.Client.ListTools` widened to the pinned fields (§3.2); the tool-set digest, the two sessions per round, `status.toolsDigest` and `ToolsPinned` in the connector controller; each role's exported instruction set and its exclusion list, with the two guards of §3.3; `internal/equipment` (the resolver behind its interface, the URL normalisation, the reasons of §5.2) as a library with its table tests; the equipment reconciler, sole writer of the list's status, with the gauge; `config/equipment/digests.yaml` with `make generate` and `make equipment-digests`; ADR 0029's amendments of §10 to spec 16 §8, spec 07 and spec 06. **Useful alone:** the list is validated, the digests are shown on the connectors and in the file, and a team writes its first list by hand. No role is filtered yet: the reconciler reports `NoList` or the list's counts, and the roles' `Equipped` conditions arrive with E1b. | ~1,000 / ~1,050 | the API changes; the operator's generated RBAC (§9) |
 | **E1b** | The resolver's use in the five role controllers' rendering and routes (the Doc's, `kine`, `mecano`, `guide`, `intendant`, each with its own connector path), `Audit` and `Enforce`; each role kind's holding of §5.3 (Queued, the Guide's failed turn, the Intendant's skipped pass); `Equipped`, the events and the platform's `EquipmentList`; the envtests per role kind of §7.1; the e2e's steps 1 and 2; the upgrade note and the changelog | ~750 / ~850 | the gateway confirmation (§9) |
 | **E2** | The Intendant's equipment proposals (`status.equipmentProposals`, the ConfigMap keys, the digest's counts, the full-entry rule); `takecare review --equipment-file` and `takecare validate --equipment`; the e2e's step 3; the amendments of spec 10 and spec 13 (the reader example included) and of `docs/how-to/takecare-command.md`; `docs/how-to/equipment-list.md` | ~700 / ~650 | the API change on `TakeCareSurvey`; the spec 13 amendment |
 
@@ -343,14 +343,14 @@ Order and seams: E1a, then E1b, then E2. E1b follows E1a. E2 needs E1a's digests
 
 The product owner answered the ten open questions of the first draft: "Oui, toutes, comme recommandé" ("Yes, all of them, as recommended"). Each answer is now in the body:
 
-1. **One kind or two:** two kinds (§2), recorded in ADR 0028.
+1. **One kind or two:** two kinds (§2), recorded in ADR 0029.
 2. **The default enforcement:** `Audit` (§5.4).
 3. **The operator's own calls:** not gated in 1.0 (§5.2).
 4. **Pinning TakeCare's instructions:** yes, with a complete explicit set and its guard tests (§3.3).
 5. **A Bag per role in the list:** no (§3.5).
 6. **Servers whose tool list varies:** refused under `Enforce`, detected by two sessions per round so that an upgraded server is not taken for a varying one (§3.2).
 7. **An automated pull request for the list:** not now. It stays open, with no mechanism (§6.4).
-8. **An amending ADR:** yes, ADR 0028, written with this spec. It covers the split into two kinds and the tool-set digest's trust model (§10).
+8. **An amending ADR:** yes, ADR 0029, written with this spec. It covers the split into two kinds and the tool-set digest's trust model (§10).
 9. **Who reads the list:** the people's reader role gets `get`, `list` and `watch` on `takecareequipmentlists` (§9).
 10. **Publishing the digests:** no release asset in 1.0. The file at the tag is the reference (§7.3).
 
