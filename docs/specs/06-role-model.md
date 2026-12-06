@@ -123,7 +123,7 @@ Exercises hand nothing to the operator: what a Bootcamp or a Handover reveals be
 Already in place: `RoleCommonSpec.model`, the `takecare.role` and `takecare.level` attributes on the root span (ADR 0006), cost from the gateway's spans of the run's trace (spike 001). What the collection adds:
 
 - the recommended model per role is a **chart value**, not an API field (the concept: one recommended model per role, replaceable; the bench of spec 04 is what justifies it);
-- the Psy's judge is **never the model it judges** (concept, 2026-10-28): a CEL rule on `TakeCarePsy` refuses it when both are known.
+- the Psy's judge is **never the model it judges** (concept, 2026-10-28). Amended (spec 15b §5.1, proposed): a `TakeCarePsy` cannot see the judged roles' models in CEL, so the kind's controller checks it before any judge call, with the family rule of spec 15 §6.1: a role on the judge's model or of its family is not judged, and `JudgeReady` names it.
 
 ## 9. Concept → build mapping (replaces the roadmap of spec 00)
 

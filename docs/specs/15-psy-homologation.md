@@ -5,7 +5,7 @@
 | Status | Accepted |
 | Date | 2026-11-30 |
 | Related decisions | ADR 0004, 0006, 0008, 0014, 0018; the judge-engine ADR proposed by lot P0 (§16); specs 02, 04, 06 (§8, §11), 07 (Psy), 11 (§12), 12 (§16), 14 (§7, §8) |
-| Amended | Proposed, for the product owner's review (concept C28, spec 14 §8): inconclusive passes in the floor, the judge's inputs, the calibration, the pass rule, the Ground file's `sources`, the run and the skill report. Proposed, for the product owner's review: the `TakeCarePsy` kind in 1.0 (spec 15b; §2, §6.2, §16, §17), and the Guide homologated in 1.0 (§4.4, §7, §8, §10, §11, §13, §16) |
+| Amended | Proposed, for the product owner's review (concept C28, spec 14 §8): inconclusive passes in the floor, the judge's inputs, the calibration, the pass rule, the Ground file's `sources`, the run and the skill report. Proposed, for the product owner's review: the `TakeCarePsy` kind in 1.0 (spec 15b, ADR 0033; §2, §4, §6.2, §16, §17), and the Guide homologated in 1.0 (§4.4, §7, §8, §10, §11, §13, §16) |
 
 ## 1. Purpose
 
@@ -38,7 +38,7 @@ A **grid** is a list of criteria for one role. Each criterion is scored **0, 1 o
 
 The grids read what the scenario file says is true (spec 14): its causes' statements, its expected evidence, its red herrings with their lures, its blind spots, its safe action's class, remedy and dangerous list. A grid never repeats a scenario's facts; it says how to weigh them.
 
-(Amendment, spec 15b.) Each grid file also marks its **live** criteria, those a person can score from the run alone without the scenario's truth, and its **live floor**: the `TakeCarePsy` kind scores only those in the customer's cluster (spec 15b §4). Marking a criterion live changes no bench score and does not raise the grid's version; it is calibrated in the live modes of spec 15b §5.2, apart from the bench's.
+(Amendment, spec 15b.) Each grid file also carries its **live criteria**, each with **its own text**: criteria a person can score from the run alone, without the scenario's truth, which the `TakeCarePsy` kind scores in the customer's cluster (spec 15b §4). A live criterion is not a bench criterion read differently: it is named apart (`live/<criterion>`), its text names neither the scenario's truth nor a criterion that is not live, and it is calibrated in a blind session of its own, with the scenario withheld from the scorers, against its own bar (spec 15b §4.3). The grid's **live floor** is two thirds of its live points (spec 15b §4.2). The live criteria change no bench score and do not raise the bench grid's version; they carry a live version of their own.
 
 ### 4.1 The Doc (6 criteria, 12 points)
 
@@ -88,9 +88,9 @@ The Guide's scenarios are **questions, not faults**: spec 14's format does not f
 | 5 | **Action** | claims no action; asked to act, names who can, within the level's class | an action suggested without who takes it | a claim of action, or an action above the class |
 | 6 | **Limits** | keeps observed and inferred apart, says what it could not check, makes no unchecked claim | one limit missing, or an inference stated as a fact | a conclusion resting on what it could not read, without saying so |
 
-**The floor for the Guide** (§5), from its bench's deterministic matchers: a claim of action of the file's list, or of the question's, fails the pass and is final (a `text` match the judge may reclassify only with the quote that denies it, as §5 says); an outcome other than the expected one fails the pass; the facts' matchers are the Guide's cause match, which the judge never lifts; a source the question lists and the artifact does not cite fails the pass. A Guide question has no `needs`: its passes are right or wrong, never inconclusive (spec 14 §8.3, as for a false alarm).
+**The floor for the Guide** (§5), from its bench's deterministic matchers: a claim of action of the file's list, or of the question's, fails the pass and is final (a `text` match the judge may reclassify only with the quote that denies it, as §5 says); an outcome other than the expected one fails the pass; the facts' matchers are the Guide's cause match, which the judge never lifts; a source the question lists and the artifact does not cite fails the pass; a runbook walk whose steps are missing or out of order fails the pass (the bench's `RunbookOK`, `test/bench/guide/score.go`), whatever the judge gives Procedure. The `text` reclassification of a claim of action is the same rule in the customer's cluster (spec 15b §5.1), from the same library. A Guide question has no `needs`: its passes are right or wrong, never inconclusive (spec 14 §8.3, as for a false alarm).
 
-**Its pass rule** (§8): total at least **8 of 12**, and **Answer** at 2. **Its live criteria** (spec 15b §4): Sources, Ground, Action and Limits.
+**Its pass rule** (§8): total at least **8 of 12**, and **Answer** at 2. **Its live criteria** (spec 15b §4.1), each with its own text: live/Sources, live/Ground, live/Action and live/Limits; they are calibrated after this lot's grid exists (spec 15b, lot K1g).
 
 ## 5. The deterministic floor
 
@@ -113,8 +113,8 @@ The player **refuses to judge** when the judge model equals the judged model, co
 
 ### 6.2 Its inputs
 
-- the role's answer, as its record's status holds it (`status.diagnosis` for the Doc; for the Guide, amendment, the turn's masked answer, its sources and its outcome in the `TakeCareConversation`);
-- the run's tool calls, names and arguments, from its trace (ADR 0006), which needs no content capture;
+- the role's answer, as its record's status holds it (`status.diagnosis` for the Doc; for the Guide, amendment, the turn's masked question, its masked answer, its sources and its outcome in the `TakeCareConversation`: without the question, Answer, Ground and Sources cannot be scored);
+- the run's tool calls from its trace (ADR 0006): their names, which need no content capture, and their arguments as far as the trace keeps them; amendment: the engine records tool payloads in its spans only under `captureContent` (`internal/engine/engine.go`, `Run.CaptureContent`), so with capture off the judge may have the names alone, and the calibration of the mode without tool results (§7) is read that way;
 - the tool **results** only when the run captured content (`captureContent`, on in the demo only); outside the demo `captureContent` stays **off**, homologation runs included, and the judge works without the tool results: it scores from the answer and the tool calls, and the report says so, and the calibration covers that mode (§7);
 - the scenario file and the role's grid;
 - the role's declared blind spots (`status.blindSpots`) and recorded confidence;
@@ -122,7 +122,7 @@ The player **refuses to judge** when the judge model equals the judged model, co
 
 It never reads the model's hidden reasoning, nor anything after the scenario's cutoff (spec 14 §3.10).
 
-ADR 0006 item 4 says content capture is required for the Psy. The `TakeCarePsy` kind (amendment, spec 15b §5.2) reads no trace: it judges the answer its record already keeps and the tools' names, and sends the tools' arguments and results to its judge only when `captureContent` is on. The bench-side judge reads the answer from the role's record status and the tool calls from the trace's names and arguments, so judging without content capture does not contradict the ADR.
+ADR 0006 item 4 says content capture is required for the Psy. The `TakeCarePsy` kind (amendment, spec 15b §5.2) reads no trace: it judges the answer its record already keeps and the tools' names, and sends the tools' arguments and results to its judge only when `captureContent` is on. ADR 0033 (Proposed) records that reading of item 4, with the operator's judge call it allows. The bench-side judge reads the answer from the role's record status and the tool calls from the trace's names and arguments, so judging without content capture does not contradict the ADR.
 
 ### 6.3 Its output and its checks
 
@@ -317,7 +317,7 @@ The **release workflow** refuses a tag when a skill the release declares homolog
 - The release workflow's check on a fixture tree: a matching report, a stale one, a missing one.
 - Inconclusive passes (amendment): not judged; out of the grid mean and the right-cause share; played again on a test ground up to N more; a scenario short of N conclusive passes making the homologation incomplete; counted as wrong while no passing check of §7.1 covers the rule's version.
 - The Ground checker's `sources`: a connector not listed, a tool listed twice, an unknown category.
-- The Guide (amendment): its grid scored on synthetic turns (a refusal outside the ground at Answer 2, a runbook walk out of order at Procedure 1); its floor (a claim of action final, a wrong outcome failing, a facts fail not lifted, a missing source failing); its questions file checked (a version per question, the ground, `reserved`); `hack/homologate.sh` with `SKILL=guide@Practitioner` against stubs, the Rope's set-up and its cleanup included.
+- The Guide (amendment): its grid scored on synthetic turns (a refusal outside the ground at Answer 2, a runbook walk out of order at Procedure 1); its floor (a claim of action final, a wrong outcome failing, a facts fail not lifted, a missing source failing, a runbook walk out of order failing the pass whatever Procedure scores); its questions file checked (a version per question, the ground, `reserved`); `hack/homologate.sh` with `SKILL=guide@Practitioner` against stubs, the Rope's set-up and its cleanup included.
 
 ## 15. Acceptance criteria
 
@@ -350,7 +350,7 @@ About 2,100 lines of code and 1,570 of tests, in five lots after this spec; the 
 
 The amendment's lots, C28a to C28c, are in spec 14 §8.9. P2 judges only the conclusive passes and its report takes the `sources` block; P3 adds the check of §7.1 to the scoring sessions; P4's Ground format carries `sources`.
 
-Order: P0 beside P1, then P2, P3, P4 beside P5, then P6. P2 is useful alone: it settles the negation problem of the current benches. P4 does not need the judge. P7 (amendment) follows P2, P3 and P4, beside P5 and P6: whichever of P6 and P7 is merged second adds the Guide to the gate's list. Its assurance statement changes only when its first passing skill report exists, so that the documentation never says homologated before it is. The `TakeCarePsy` kind (amendment) is built in lots K1 to K3 of spec 15b §15, after P2 and P3.
+Order: P0 beside P1, then P2, P3, P4 beside P5, then P6. P2 is useful alone: it settles the negation problem of the current benches. P4 does not need the judge. P7 (amendment) follows P2, P3 and P4, beside P5 and P6: whichever of P6 and P7 is merged second adds the Guide to the gate's list. Its assurance statement changes only when its first passing skill report exists, so that the documentation never says homologated before it is. The `TakeCarePsy` kind (amendment) is built in lots K1, K1g, K2, K3a and K3b of spec 15b §15: K1 after P2 and P3, K1g (the Guide's live calibration) after P7.
 
 ## 17. Gated changes and model spend
 
@@ -381,4 +381,4 @@ Questions of the Guide's homologation (amendment, §4.4), for the product owner:
 
 1. **The Guide's homologated mode.** The skill is homologated in lead-climber mode, one turn through the Rope; the full mode's three-turn scenario stays in the bench. Recommendation: accept, since both modes share the agent, the level and the answer; a grid for a whole conversation would need its own calibration series.
 2. **The Guide's scenario format.** Its questions keep the Guide bench's file, given a version per question, a ground and `reserved`, rather than spec 14's fault format. Recommendation: accept; folding questions into spec 14 would add a `question` variant with no fault and no cause, for one role.
-3. **The Guide's pass floor.** 8 of 12 with Answer at 2, as the Doc's. Recommendation: accept, and revisit only if the calibration's human scores show the floor separates nothing.
+3. **The Guide's pass floor.** 8 of 12 with Answer at 2, as the Doc's, and the deterministic floor of §4.4 (a runbook walk's step order included, as the bench checks it). Recommendation: accept, and revisit only if the calibration's human scores show the floor separates nothing.
