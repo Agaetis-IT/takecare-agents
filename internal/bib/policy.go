@@ -106,6 +106,13 @@ func traffic(route string, callers []Caller, limit Limit, gateway []map[string]a
 // so another policy's Allow "true" would widen an Allow past the list;
 // every Require must hold, so it cannot. Several Require entries would
 // AND, so a second caller would never pass (ADR 0030, decision 10).
+//
+// Known limit, as built: the AgentgatewayPolicy CRD (v1.7.0) caps one
+// matchExpressions item at 16384 characters, and the single Require
+// carries every caller, so long issuers and subjects reach it below the
+// list's 64 entries. On overflow the API server refuses the apply, the
+// previous rule stays in force and the reconcile reports the error. Lot
+// B0b (a size guard, grouping by issuer) closes it before 0.8.0.
 func clauses(callers []Caller) []string {
 	out := make([]string, 0, len(callers))
 	for _, c := range callers {
