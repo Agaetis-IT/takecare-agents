@@ -14,6 +14,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 )
 
 //go:embed instructions.md
@@ -72,18 +73,10 @@ func (a Agent) Instructions() (string, error) {
 			lines = append(lines, sources[t])
 		}
 	}
-	scope := a.Guide.Spec.Scope
-	in := make([]string, 0, len(scope.Namespaces)+len(scope.Entities))
-	for _, ns := range scope.Namespaces {
-		in = append(in, fmt.Sprintf("The namespace `%s`.", ns))
-	}
-	for _, e := range scope.Entities {
-		in = append(in, fmt.Sprintf("The entity `%s`.", e))
-	}
 	rope := a.Guide.Spec.Rope
 	var out bytes.Buffer
 	if err := instructions.Execute(&out, map[string]any{
-		"Sources": lines, "Scope": in, "BlindSpots": a.BlindSpots,
+		"Sources": lines, "Scope": roleagent.ScopeSentences(a.Guide.Spec.Scope), "BlindSpots": a.BlindSpots,
 		"Practitioner": a.Level != v1alpha1.LevelApprentice,
 		"LeadClimber":  len(rope.Callers) > 0, "Full": len(rope.People) > 0,
 	}); err != nil {

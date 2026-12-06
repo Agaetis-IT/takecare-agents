@@ -8,11 +8,11 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"text/template"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/mecano/eos"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 )
 
 //go:embed message.tmpl
@@ -50,23 +50,13 @@ type Request struct {
 // Message renders the maintenance's request to the agent (spec 12 §9):
 // the facts and the task, never a finding.
 func Message(r Request) (string, error) {
-	scope := make([]string, 0, len(r.Scope.Namespaces)+len(r.Scope.Entities))
-	for _, ns := range r.Scope.Namespaces {
-		scope = append(scope, "the namespace "+string(ns))
-	}
-	for _, e := range r.Scope.Entities {
-		scope = append(scope, "the entity "+string(e))
-	}
-	if len(scope) == 0 {
-		scope = []string{"none"}
-	}
 	inv, err := json.MarshalIndent(r.Inventory, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("render the maintenance's inventory: %w", err)
 	}
 	var out bytes.Buffer
 	if err := message.Execute(&out, map[string]any{
-		"Name": r.Maintenance.Name, "Trigger": string(r.Maintenance.Spec.Trigger), "Scope": strings.Join(scope, ", "),
+		"Name": r.Maintenance.Name, "Trigger": string(r.Maintenance.Spec.Trigger), "Scope": roleagent.ScopeLine(r.Scope),
 		"Components": r.Maintenance.Spec.Components, "DatasetDate": r.DatasetDate, "ClusterVersion": r.ClusterVersion,
 		"Inventory": string(inv), "BlindSpots": r.BlindSpots,
 		"Practitioner": r.Level != v1alpha1.LevelApprentice, "Repositories": r.Repositories,

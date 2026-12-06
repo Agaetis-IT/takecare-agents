@@ -15,6 +15,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 )
 
 //go:embed instructions.md
@@ -56,15 +57,8 @@ func Instructions(scope v1alpha1.Scope, types map[v1alpha1.ConnectorType]bool) (
 			lines = append(lines, s.text)
 		}
 	}
-	in := make([]string, 0, len(scope.Namespaces)+len(scope.Entities))
-	for _, ns := range scope.Namespaces {
-		in = append(in, fmt.Sprintf("The namespace `%s`.", ns))
-	}
-	for _, e := range scope.Entities {
-		in = append(in, fmt.Sprintf("The entity `%s`.", e))
-	}
 	var out bytes.Buffer
-	if err := instructions.Execute(&out, map[string]any{"Sources": lines, "Scope": in}); err != nil {
+	if err := instructions.Execute(&out, map[string]any{"Sources": lines, "Scope": roleagent.ScopeSentences(scope)}); err != nil {
 		return "", fmt.Errorf("render the Intendant's instructions: %w", err)
 	}
 	return out.String(), nil

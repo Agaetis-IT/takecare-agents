@@ -98,8 +98,7 @@ func (c *collector) index(ctx context.Context, s Source) error {
 		}
 		c.gitRead = true
 		if ix.Omitted > 0 || len(ix.Skipped) > 0 {
-			c.blindSpot(s.Connector+":"+r.Name, fmt.Sprintf("%d documents past the index's bound and %d files not indexed (templates or too large): what they declare is not compared",
-				ix.Omitted, len(ix.Skipped)+ix.SkippedOmitted))
+			c.blindSpot(s.Connector+":"+r.Name, fmt.Sprintf(reasonUnindexed, ix.Omitted, len(ix.Skipped)+ix.SkippedOmitted))
 		}
 		c.git = append(c.git, overridden(s.Connector, ix)...)
 	}

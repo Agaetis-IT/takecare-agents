@@ -18,6 +18,13 @@ import (
 //go:embed message.tmpl
 var messageSource string
 
+// The run message's fixed words: parts of the Doc's instruction set (spec
+// 18 §3.3).
+const (
+	unnamedService = "an unnamed service"
+	otherAlert     = "%s (fired %s)"
+)
+
 var message = template.Must(template.New("message.tmpl").Funcs(template.FuncMap{"join": strings.Join}).Parse(messageSource))
 
 // Run turns an investigation into a run of the Doc's agent: the second of
@@ -50,7 +57,7 @@ func Message(inv *v1alpha1.TakeCareInvestigation) (string, error) {
 		service = a.Workload
 	}
 	if service == "" {
-		service = "an unnamed service"
+		service = unnamedService
 	}
 	description := a.Annotations["description"]
 	if description == "" {
@@ -58,7 +65,7 @@ func Message(inv *v1alpha1.TakeCareInvestigation) (string, error) {
 	}
 	others := make([]string, 0, len(inv.Status.Alerts))
 	for _, g := range inv.Status.Alerts {
-		others = append(others, fmt.Sprintf("%s (fired %s)", g.Name, g.FiredAt.UTC().Format(time.RFC3339)))
+		others = append(others, fmt.Sprintf(otherAlert, g.Name, g.FiredAt.UTC().Format(time.RFC3339)))
 	}
 	var out bytes.Buffer
 	if err := message.Execute(&out, map[string]any{
