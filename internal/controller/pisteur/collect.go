@@ -140,6 +140,12 @@ func (r *Reconciler) collect(ctx context.Context, p *v1alpha1.TakeCarePisteur) (
 		}
 		inv.ServicePorts[s.Name] = ports
 	}
+	if err := r.collectMCPServers(ctx, inv, services.Items); err != nil {
+		return nil, err
+	}
+	if err := r.collectRBAC(ctx, inv); err != nil {
+		return nil, err
+	}
 	return inv, nil
 }
 
@@ -212,7 +218,7 @@ func (r *Reconciler) agent(ctx context.Context, o *unstructured.Unstructured, ki
 	}
 	for i := range pods {
 		if pods[i].Labels[labelKagentAgent] == o.GetName() {
-			a.Pods = append(a.Pods, pisteur.Pod{Name: pods[i].Name, Labels: pods[i].Labels, Env: pisteur.PodEnv(&pods[i]), SecretEnvFrom: pisteur.PodSecretEnvFrom(&pods[i])})
+			a.Pods = append(a.Pods, pisteur.NewPod(&pods[i]))
 		}
 	}
 	role, err := r.role(ctx, o.GetLabels())

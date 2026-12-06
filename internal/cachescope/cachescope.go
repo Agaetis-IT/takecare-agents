@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -37,9 +38,13 @@ func Options(operatorNS, engineNS string, gatewayKinds []schema.GroupVersionKind
 		&corev1.ConfigMap{}:           {Namespaces: engine},
 		&corev1.Service{}:             {Namespaces: operator},
 		&networkingv1.NetworkPolicy{}: {Namespaces: both},
-		// The engine's agents' pods, for the Pisteur (spec 17 §5): each
-		// variable's value is dropped as the pod is decoded.
-		&corev1.Pod{}:                             {Namespaces: engine, Transform: pisteur.StripEnvValues},
+		// The engine's agents' pods and the add-ons', for the Pisteur
+		// (spec 17 §5): each variable's value is dropped as the pod is
+		// decoded.
+		&corev1.Pod{}: {Namespaces: both, Transform: pisteur.StripEnvValues},
+		// The Roles and RoleBindings the Pisteur's K8S checks read.
+		&rbacv1.Role{}:                            {Namespaces: both},
+		&rbacv1.RoleBinding{}:                     {Namespaces: both},
 		&appsv1.Deployment{}:                      {Namespaces: operator},
 		&discoveryv1.EndpointSlice{}:              {Namespaces: operator},
 		&takecarev1alpha1.TakeCareConnector{}:     {Namespaces: operator},
