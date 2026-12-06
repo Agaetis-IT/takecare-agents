@@ -1,0 +1,265 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package pisteur
+
+import (
+	"context"
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
+	"github.com/agaetis-it/takecare-agents/internal/pisteur"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
+)
+
+// The kagent kinds the collector reads in the engine's namespace, at
+// v1alpha2 (kagent 0.10.6).
+var (
+	AgentGVK        = schema.GroupVersionKind{Group: "kagent.dev", Version: "v1alpha2", Kind: "Agent"}
+	SandboxAgentGVK = schema.GroupVersionKind{Group: "kagent.dev", Version: "v1alpha2", Kind: "SandboxAgent"}
+	modelConfigGVK  = schema.GroupVersionKind{Group: "kagent.dev", Version: "v1alpha2", Kind: "ModelConfig"}
+)
+
+// kagentDefaultModelConfig is the ModelConfig an agent naming none uses.
+const kagentDefaultModelConfig = "default-model-config"
+
+// kagent 0.10.6 labels every agent pod with these, the second carrying
+// the agent's name (translator/agent/manifest_builder.go).
+const (
+	labelKagentApp   = "app"
+	labelKagentAgent = "kagent"
+	kagentAppValue   = "kagent"
+)
+
+// endpointFields are the provider's endpoint field of a ModelConfig, by
+// provider (kagent 0.10.6's modelconfig_types.go); a provider not listed
+// has none and is reached at its vendor's own address.
+var endpointFields = map[string][]string{
+	"OpenAI":      {"openAI", "baseUrl"},
+	"Anthropic":   {"anthropic", "baseUrl"},
+	"AzureOpenAI": {"azureOpenAI", "azureEndpoint"},
+	"Ollama":      {"ollama", "host"},
+}
+
+// roleKinds maps the role label of an engine agent to its kind, for its
+// level and act tools.
+var roleKinds = map[string]func() client.Object{
+	"doc":       func() client.Object { return &v1alpha1.TakeCareDoc{} },
+	"kine":      func() client.Object { return &v1alpha1.TakeCareKine{} },
+	"mecano":    func() client.Object { return &v1alpha1.TakeCareMecano{} },
+	"intendant": func() client.Object { return &v1alpha1.TakeCareIntendant{} },
+	"guide":     func() client.Object { return &v1alpha1.TakeCareGuide{} },
+}
+
+// collect reads, from the operator's cache, what the checks need. A
+// namespace of the scope beyond TakeCare's two is not read yet: the
+// collector through the kubernetes connector comes with lot PT2.
+func (r *Reconciler) collect(ctx context.Context, p *v1alpha1.TakeCarePisteur) (*pisteur.Inventory, error) {
+	inv := &pisteur.Inventory{
+		OperatorNamespace: r.OperatorNamespace, EngineNamespace: r.EngineNamespace,
+		DummyKeySecret: platform.DummyKeySecretName,
+		ModelConfigs:   map[pisteur.NamespacedName]pisteur.ModelConfig{},
+		Connectors:     map[string]*v1alpha1.TakeCareConnector{},
+		AllowLists:     map[string][]string{},
+		ServicePorts:   map[string]map[int32]int32{},
+	}
+	for _, ns := range p.Spec.Scope.Namespaces {
+		if s := string(ns); s != r.OperatorNamespace && s != r.EngineNamespace {
+			inv.NotRead = append(inv.NotRead, s)
+		}
+	}
+	var pl v1alpha1.TakeCarePlatform
+	switch err := r.Get(ctx, client.ObjectKey{Name: Name}, &pl); {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return nil, fmt.Errorf("get the platform: %w", err)
+	default:
+		inv.Platform = &pisteur.Platform{GatewayURL: pl.Status.GatewayURL}
+		if ref := pl.Spec.Gateway.GatewayRef; ref != nil {
+			inv.Platform.Gateway = ref.Name
+		}
+		if o := pl.Spec.Observability.OTLP; o != nil {
+			inv.Platform.OTLPEndpoint = o.Endpoint
+		}
+	}
+	var rg v1alpha1.TakeCareRanger
+	switch err := r.Get(ctx, client.ObjectKey{Name: Name}, &rg); {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return nil, fmt.Errorf("get the Ranger: %w", err)
+	default:
+		inv.Ranger = &rg
+	}
+	if err := r.collectModelConfigs(ctx, inv); err != nil {
+		return nil, err
+	}
+	if err := r.collectAgents(ctx, inv); err != nil {
+		return nil, err
+	}
+	var connectors v1alpha1.TakeCareConnectorList
+	if err := r.List(ctx, &connectors, client.InNamespace(r.OperatorNamespace)); err != nil {
+		return nil, fmt.Errorf("list the connectors: %w", err)
+	}
+	for i := range connectors.Items {
+		inv.Connectors[connectors.Items[i].Name] = &connectors.Items[i]
+	}
+	if err := r.collectAllowLists(ctx, inv); err != nil {
+		return nil, err
+	}
+	for _, ns := range []string{r.OperatorNamespace, r.EngineNamespace} {
+		var nps networkingv1.NetworkPolicyList
+		if err := r.List(ctx, &nps, client.InNamespace(ns)); err != nil {
+			return nil, fmt.Errorf("list the NetworkPolicies of %s: %w", ns, err)
+		}
+		inv.NetworkPolicies = append(inv.NetworkPolicies, nps.Items...)
+	}
+	var services corev1.ServiceList
+	if err := r.List(ctx, &services, client.InNamespace(r.OperatorNamespace)); err != nil {
+		return nil, fmt.Errorf("list the Services of %s: %w", r.OperatorNamespace, err)
+	}
+	for _, s := range services.Items {
+		ports := map[int32]int32{}
+		for _, sp := range s.Spec.Ports {
+			if sp.TargetPort.Type == 0 && sp.TargetPort.IntVal != 0 {
+				ports[sp.Port] = sp.TargetPort.IntVal
+			}
+		}
+		inv.ServicePorts[s.Name] = ports
+	}
+	return inv, nil
+}
+
+func (r *Reconciler) collectModelConfigs(ctx context.Context, inv *pisteur.Inventory) error {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(modelConfigGVK.GroupVersion().WithKind(modelConfigGVK.Kind + "List"))
+	if err := r.List(ctx, list, client.InNamespace(r.EngineNamespace)); err != nil {
+		return fmt.Errorf("list the ModelConfigs: %w", err)
+	}
+	for _, o := range list.Items {
+		mc := pisteur.ModelConfig{}
+		mc.Provider, _, _ = unstructured.NestedString(o.Object, "spec", "provider")
+		mc.APIKeySecret, _, _ = unstructured.NestedString(o.Object, "spec", "apiKeySecret")
+		if f, ok := endpointFields[mc.Provider]; ok {
+			if v, _, _ := unstructured.NestedString(o.Object, append([]string{"spec"}, f...)...); v != "" {
+				mc.BaseURL, mc.Field = v, "spec."+f[0]+"."+f[1]
+			}
+		}
+		inv.ModelConfigs[pisteur.NamespacedName{Namespace: o.GetNamespace(), Name: o.GetName()}] = mc
+	}
+	return nil
+}
+
+func (r *Reconciler) collectAgents(ctx context.Context, inv *pisteur.Inventory) error {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(r.EngineNamespace), client.MatchingLabels{labelKagentApp: kagentAppValue}); err != nil {
+		return fmt.Errorf("list the agents' pods: %w", err)
+	}
+	for _, gvk := range []schema.GroupVersionKind{AgentGVK, SandboxAgentGVK} {
+		list := &unstructured.UnstructuredList{}
+		list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+		switch err := r.List(ctx, list, client.InNamespace(r.EngineNamespace)); {
+		case meta.IsNoMatchError(err):
+			continue
+		case err != nil:
+			return fmt.Errorf("list the %ss: %w", gvk.Kind, err)
+		}
+		for i := range list.Items {
+			a, err := r.agent(ctx, &list.Items[i], gvk.Kind, pods.Items)
+			if err != nil {
+				return err
+			}
+			inv.Agents = append(inv.Agents, a)
+		}
+	}
+	return nil
+}
+
+func (r *Reconciler) agent(ctx context.Context, o *unstructured.Unstructured, kind string, pods []corev1.Pod) (pisteur.Agent, error) {
+	a := pisteur.Agent{Ref: v1alpha1.ObjectReference{Group: AgentGVK.Group, Kind: kind, Namespace: o.GetNamespace(), Name: o.GetName()}}
+	a.ModelConfig, _, _ = unstructured.NestedString(o.Object, "spec", "declarative", "modelConfig")
+	if a.ModelConfig == "" {
+		a.ModelConfig = kagentDefaultModelConfig
+	}
+	tools, _, _ := unstructured.NestedSlice(o.Object, "spec", "declarative", "tools")
+	for _, t := range tools {
+		tm, _ := t.(map[string]any)
+		server, _, _ := unstructured.NestedString(tm, "mcpServer", "name")
+		names, _, _ := unstructured.NestedStringSlice(tm, "mcpServer", "toolNames")
+		if server != "" {
+			a.Tools = append(a.Tools, pisteur.AgentTools{Server: server, Names: names})
+		}
+	}
+	for i := range pods {
+		if pods[i].Labels[labelKagentAgent] == o.GetName() {
+			a.Pods = append(a.Pods, pisteur.Pod{Name: pods[i].Name, Labels: pods[i].Labels, Env: pisteur.PodEnv(&pods[i])})
+		}
+	}
+	role, err := r.role(ctx, o.GetLabels())
+	a.Role = role
+	return a, err
+}
+
+// role is the TakeCare role an engine agent's owner labels name, with the
+// level it works at; nil for any other agent, or a role gone.
+func (r *Reconciler) role(ctx context.Context, l map[string]string) (*pisteur.Role, error) {
+	newObj, ok := roleKinds[l[v1alpha1.LabelRole]]
+	if !ok || l["takecare.agaetis.fr/owner"] == "" {
+		return nil, nil
+	}
+	obj := newObj()
+	switch err := r.Get(ctx, client.ObjectKey{Namespace: l["takecare.agaetis.fr/owner-ns"], Name: l["takecare.agaetis.fr/owner"]}, obj); {
+	case apierrors.IsNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("get the role of an engine agent: %w", err)
+	}
+	out := &pisteur.Role{Kind: l[v1alpha1.LabelRole], Name: obj.GetName(), Namespace: obj.GetNamespace()}
+	switch o := obj.(type) {
+	case *v1alpha1.TakeCareDoc:
+		out.Level, out.ActTools = o.Status.Level, o.Spec.ActTools
+	case *v1alpha1.TakeCareKine:
+		out.Level = o.Status.Level
+	case *v1alpha1.TakeCareMecano:
+		out.Level = o.Status.Level
+	case *v1alpha1.TakeCareIntendant:
+		out.Level = o.Status.Level
+	case *v1alpha1.TakeCareGuide:
+		out.Level = o.Status.Level
+	}
+	if out.Level == "" {
+		out.Level = v1alpha1.LevelApprentice
+	}
+	return out, nil
+}
+
+// collectAllowLists reads the MCP authorization policies the operator
+// renders: their one expression, an allow-list as routes.Expression
+// writes it, or nil when it is anything else.
+func (r *Reconciler) collectAllowLists(ctx context.Context, inv *pisteur.Inventory) error {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(routes.PolicyGVK.GroupVersion().WithKind(routes.PolicyGVK.Kind + "List"))
+	if err := r.List(ctx, list, client.InNamespace(r.OperatorNamespace), client.HasLabels{routes.RoleLabel}); err != nil {
+		return fmt.Errorf("list the role policies: %w", err)
+	}
+	for _, o := range list.Items {
+		exprs, found, _ := unstructured.NestedStringSlice(o.Object, "spec", "backend", "mcp", "authorization", "policy", "matchExpressions")
+		if !found {
+			continue
+		}
+		var tools []string
+		if len(exprs) == 1 {
+			tools = pisteur.ParseAllowList(exprs[0])
+		}
+		inv.AllowLists[o.GetName()] = tools
+	}
+	return nil
+}

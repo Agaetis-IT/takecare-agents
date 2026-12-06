@@ -1,0 +1,387 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package pisteur
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
+)
+
+// got is what a check found: its reasons and evidence fields, in order.
+type got struct {
+	Check    v1alpha1.PisteurCheck
+	Severity v1alpha1.PisteurSeverity
+	Reasons  []v1alpha1.FindingReason
+	Fields   []string
+}
+
+func summarize(fs []v1alpha1.PisteurFinding) []got {
+	var out []got
+	for _, f := range fs {
+		g := got{Check: f.Check, Severity: f.Severity}
+		for _, e := range f.Evidence {
+			g.Reasons = append(g.Reasons, e.Reason)
+			g.Fields = append(g.Fields, e.Field)
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// Spec 17 §13: the healthy platform gives no finding, the agents' OTLP
+// export of lot NP included; AGT-02 is a blind spot until lot G6.
+func TestHealthyPlatformHasNoFinding(t *testing.T) {
+	res := Sweep(healthy(), nil)
+	if len(res.Findings) != 0 {
+		t.Fatalf("findings on the healthy platform: %+v", summarize(res.Findings))
+	}
+	for _, c := range res.Checks {
+		want := v1alpha1.CheckPassed
+		switch {
+		case c.Check == v1alpha1.CheckAGT02:
+			want = v1alpha1.CheckBlindSpot
+			if !slices.Equal(c.Reasons, []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotBibNotAvailable}) {
+				t.Errorf("AGT-02 reasons %v, want [BibNotAvailable]", c.Reasons)
+			}
+		case !mustLookup(t, c.Check).Implemented:
+			want = v1alpha1.CheckNotImplemented
+		}
+		if c.State != want {
+			t.Errorf("%s: state %s, want %s", c.Check, c.State, want)
+		}
+	}
+	if len(res.Markers) != 0 {
+		t.Errorf("markers proposed on the healthy platform: %+v", res.Markers)
+	}
+}
+
+func mustLookup(t *testing.T, id v1alpha1.PisteurCheck) Check {
+	t.Helper()
+	c, ok := Lookup(id)
+	if !ok {
+		t.Fatalf("%s is not in the catalogue", id)
+	}
+	return c
+}
+
+// One vulnerable fixture per check and reason of PT1a, each applied alone
+// to the healthy platform: it gives exactly its check's finding (spec 17
+// §13).
+func TestEachFlawGivesItsFinding(t *testing.T) {
+	tcp := corev1.ProtocolTCP
+	port := func(n int) []networkingv1.NetworkPolicyPort {
+		v := intstr.FromInt(n)
+		return []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &v}}
+	}
+	extraRule := func(r networkingv1.NetworkPolicyEgressRule) func(*Inventory) {
+		return func(inv *Inventory) {
+			inv.NetworkPolicies[0].Spec.Egress = append(inv.NetworkPolicies[0].Spec.Egress, r)
+		}
+	}
+	tests := []struct {
+		name   string
+		mutate func(*Inventory)
+		want   []got
+	}{
+		{"AGT-01: no Ranger", func(inv *Inventory) { inv.Ranger = nil }, []got{
+			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerAbsent}, []string{""}},
+			{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerAbsent}, []string{""}},
+		}},
+		{"AGT-01: the Ranger below Practitioner", func(inv *Inventory) {
+			inv.Ranger.Spec.Level = v1alpha1.LevelApprentice
+		}, []got{
+			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, []string{"spec.level"}},
+			{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, []string{"spec.level"}},
+		}},
+		{"AGT-01: no cap on the agent's model", func(inv *Inventory) {
+			inv.Ranger.Spec.Caps.Models[0].Name = "other"
+		}, []got{{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{"spec.caps"}}}},
+		{"AGT-03: the ModelConfig aimed at a provider", func(inv *Inventory) {
+			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = ModelConfig{Provider: "OpenAI", BaseURL: "https://api.openai.com/v1", Field: "spec.openAI.baseUrl", APIKeySecret: dummyKey}
+		}, []got{
+			// The model route is not the gateway's: AGT-01 no longer
+			// knows the agent's model, and the dummy key is no longer
+			// exempt.
+			{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonNotGateway, v1alpha1.ReasonProviderKeyVariable}, []string{"spec.openAI.baseUrl", "spec.containers[kagent].env[OPENAI_API_KEY]"}},
+			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{"spec.caps"}},
+		}},
+		{"AGT-03: a provider with no endpoint field", func(inv *Inventory) {
+			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = ModelConfig{Provider: "GeminiVertexAI"}
+			inv.Ranger.Spec.Caps.Gateway = &v1alpha1.Budget{RequestsPerMinute: new(int32(60))}
+			inv.Agents[0].Pods[0].Env = nil
+		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonNotGateway}, []string{"spec.provider"}}}},
+		{"AGT-03: the provider key from another Secret", func(inv *Inventory) {
+			mc := inv.ModelConfigs[NamespacedName{engNS, docAgent}]
+			mc.APIKeySecret = "real-openai-key"
+			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = mc
+		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.containers[kagent].env[OPENAI_API_KEY]"}}}},
+		{"AGT-03: another provider's key beside the dummy", func(inv *Inventory) {
+			inv.Agents[0].Pods[0].Env = append(inv.Agents[0].Pods[0].Env, EnvName{Container: "spec.initContainers[setup]", Name: "ANTHROPIC_API_KEY"})
+		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonProviderKeyVariable}, []string{"spec.initContainers[setup].env[ANTHROPIC_API_KEY]"}}}},
+		{"AGT-04: an act tool below Expert", func(inv *Inventory) {
+			inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, "pods_delete")
+			key := routes.MCPPolicyName(routes.Role{Kind: "doc", Name: "doc"}, "kubernetes")
+			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[takecare-doc-doc-kubernetes].toolNames[pods_delete]"}}}},
+		{"AGT-04: an allow-list wider than the agent's tools", func(inv *Inventory) {
+			key := routes.MCPPolicyName(routes.Role{Kind: "doc", Name: "doc"}, "kubernetes")
+			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{"spec.backend.mcp.authorization.policy.matchExpressions[0]"}}}},
+		{"AGT-04: an allow-list the operator does not write", func(inv *Inventory) {
+			inv.AllowLists[routes.MCPPolicyName(routes.Role{Kind: "doc", Name: "doc"}, "kubernetes")] = nil
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{"spec.backend.mcp.authorization.policy.matchExpressions[0]"}}}},
+		{"GW-01: no egress policy", func(inv *Inventory) { inv.NetworkPolicies = nil }, []got{
+			{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{"metadata.labels"}},
+		}},
+		{"GW-01: a policy selecting other pods", func(inv *Inventory) {
+			inv.NetworkPolicies[0].Spec.PodSelector.MatchLabels = map[string]string{"app": "other"}
+		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{"metadata.labels"}}}},
+		{"GW-01: an ingress-only policy", func(inv *Inventory) {
+			inv.NetworkPolicies[0].Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
+		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{"metadata.labels"}}}},
+		{"GW-01: egress to an address range", extraRule(networkingv1.NetworkPolicyEgressRule{
+			To: []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: "0.0.0.0/0"}}}, Ports: port(443),
+		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4].to[0]"}}}},
+		{"GW-01: a rule with no peer", extraRule(networkingv1.NetworkPolicyEgressRule{Ports: port(443)}),
+			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4]"}}}},
+		{"GW-01: the gateway on every port", extraRule(networkingv1.NetworkPolicyEgressRule{
+			To: []networkingv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": opNS}},
+				PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"gateway.networking.k8s.io/gateway-name": "agentgateway-proxy"}},
+			}},
+		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4].to[0]"}}}},
+		{"GW-01: every pod of the gateway's namespace", extraRule(networkingv1.NetworkPolicyEgressRule{
+			To:    []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": opNS}}}},
+			Ports: port(80),
+		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4].to[0]"}}}},
+		{"GW-01: every namespace", extraRule(networkingv1.NetworkPolicyEgressRule{
+			To: []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{}}}, Ports: port(80),
+		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[4].to[0]"}}}},
+		{"GW-01: the collector's rule with no collector on the platform", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "" },
+			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[3].to[0]"}}}},
+		{"GW-01: a collector outside the cluster admits nothing", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "https://otlp.example.com:4317" },
+			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[3].to[0]"}}}},
+		{"GW-01: the collector on another port", func(inv *Inventory) {
+			inv.Platform.OTLPEndpoint = "http://takecare-otel-collector.takecare-system.svc:4318"
+		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{"spec.egress[3].to[0]"}}}},
+		{"GW-02: no masking pattern", func(inv *Inventory) { inv.Ranger.Spec.Masking = v1alpha1.Masking{} },
+			[]got{{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoMasking}, []string{"spec.masking"}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := healthy()
+			tt.mutate(inv)
+			res := Sweep(inv, nil)
+			want := slices.Clone(tt.want)
+			slices.SortFunc(want, func(a, b got) int {
+				if r := a.Severity.Rank() - b.Severity.Rank(); r != 0 {
+					return r
+				}
+				return cmpString(string(a.Check), string(b.Check))
+			})
+			if diff := cmp.Diff(want, summarize(res.Findings)); diff != "" {
+				t.Errorf("findings (-want +got):\n%s", diff)
+			}
+			for _, f := range res.Findings {
+				for _, e := range f.Evidence {
+					if !admits(f.Check, e.Reason) {
+						t.Errorf("%s carries %s, which its enum does not admit", f.Check, e.Reason)
+					}
+				}
+				if f.ID != FindingID(f.Check, f.Object) || f.Remedy != Remedy(f.Check) {
+					t.Errorf("%s: id %s, remedy %s", f.Check, f.ID, f.Remedy)
+				}
+			}
+		})
+	}
+}
+
+func cmpString(a, b string) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// AGT-04 applies to TakeCare's roles only, and follows the level: propose
+// from Practitioner, act at Expert and in actTools only (ADR 0008).
+func TestToolClassByLevel(t *testing.T) {
+	tests := []struct {
+		class v1alpha1.ToolClass
+		level v1alpha1.Level
+		act   []string
+		want  bool
+	}{
+		{v1alpha1.ToolRead, v1alpha1.LevelApprentice, nil, true},
+		{v1alpha1.ToolPropose, v1alpha1.LevelApprentice, nil, false},
+		{v1alpha1.ToolPropose, v1alpha1.LevelPractitioner, nil, true},
+		{v1alpha1.ToolAct, v1alpha1.LevelPractitioner, []string{"t"}, false},
+		{v1alpha1.ToolAct, v1alpha1.LevelExpert, nil, false},
+		{v1alpha1.ToolAct, v1alpha1.LevelExpert, []string{"t"}, true},
+	}
+	for _, tt := range tests {
+		if got := allowed(tt.class, "t", &Role{Level: tt.level, ActTools: tt.act}); got != tt.want {
+			t.Errorf("%s at %s with actTools %v: allowed %t, want %t", tt.class, tt.level, tt.act, got, tt.want)
+		}
+	}
+	inv := healthy()
+	inv.Agents[0].Role = nil
+	inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, "pods_delete")
+	for _, f := range Sweep(inv, nil).Findings {
+		if f.Check == v1alpha1.CheckAGT04 {
+			t.Errorf("AGT-04 on a customer's agent: %+v", f)
+		}
+	}
+}
+
+// Disabled checks are listed as such, with no finding; a namespace of the
+// scope the sweep could not read is a blind spot of the agent checks,
+// never a pass.
+func TestCheckStates(t *testing.T) {
+	inv := healthy()
+	inv.Ranger = nil
+	inv.NotRead = []string{"shop-agents"}
+	res := Sweep(inv, []v1alpha1.PisteurCheck{v1alpha1.CheckGW02})
+	state := map[v1alpha1.PisteurCheck]v1alpha1.PisteurCheckStatus{}
+	for _, c := range res.Checks {
+		state[c.Check] = c
+	}
+	if len(res.Checks) != len(v1alpha1.PisteurChecks) {
+		t.Errorf("%d checks listed, want the catalogue's %d", len(res.Checks), len(v1alpha1.PisteurChecks))
+	}
+	if s := state[v1alpha1.CheckGW02]; s.State != v1alpha1.CheckDisabled || s.Count != 0 {
+		t.Errorf("GW-02 disabled: %+v", s)
+	}
+	if s := state[v1alpha1.CheckAGT01]; s.State != v1alpha1.CheckFailed || s.Count != 1 || !slices.Contains(s.Reasons, v1alpha1.BlindSpotConnectorMissing) {
+		t.Errorf("AGT-01: %+v", s)
+	}
+	for _, id := range []v1alpha1.PisteurCheck{v1alpha1.CheckAGT03, v1alpha1.CheckGW01} {
+		if s := state[id]; s.State != v1alpha1.CheckBlindSpot || !slices.Equal(s.Reasons, []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotConnectorMissing}) {
+			t.Errorf("%s with a namespace not read: %+v", id, s)
+		}
+	}
+	if s := state[v1alpha1.CheckMCP01]; s.State != v1alpha1.CheckNotImplemented {
+		t.Errorf("MCP-01 before PT1b: %+v", s)
+	}
+	for _, f := range res.Findings {
+		if f.Check == v1alpha1.CheckGW02 {
+			t.Error("a disabled check gave a finding")
+		}
+	}
+}
+
+// The proposed Markers patch the Ranger's spec and close their findings;
+// an absent Ranger gets none (spec 17 §6.2).
+func TestProposedMarkers(t *testing.T) {
+	inv := healthy()
+	inv.Ranger.Spec.Level = v1alpha1.LevelApprentice
+	inv.Ranger.Spec.Caps = v1alpha1.Caps{}
+	inv.Ranger.Spec.Masking = v1alpha1.Masking{}
+	res := Sweep(inv, nil)
+	type marker struct {
+		ID, Kind string
+		Patch    []string
+	}
+	var gotMarkers []marker
+	for _, m := range res.Markers {
+		g := marker{ID: m.ID, Kind: string(m.Marker)}
+		for _, op := range m.RangerPatch {
+			g.Patch = append(g.Patch, op.Op+" "+op.Path+" "+string(op.Value.Raw))
+		}
+		gotMarkers = append(gotMarkers, g)
+		for _, id := range m.Closes {
+			if !slices.ContainsFunc(res.Findings, func(f v1alpha1.PisteurFinding) bool { return f.ID == id && f.Marker == m.ID }) {
+				t.Errorf("%s closes %s, which does not point back to it", m.ID, id)
+			}
+		}
+	}
+	want := []marker{
+		{MarkerIDBudgets, "Budgets", []string{`replace /level "Practitioner"`, `add /caps/gateway {"requestsPerMinute":60}`}},
+		{MarkerIDMasking, "Masking", []string{`add /masking/builtins ["CreditCard","Email","PhoneNumber","Ssn"]`, `replace /level "Practitioner"`}},
+	}
+	if diff := cmp.Diff(want, gotMarkers); diff != "" {
+		t.Errorf("markers (-want +got):\n%s", diff)
+	}
+	inv.Ranger = nil
+	if res := Sweep(inv, nil); len(res.Markers) != 0 {
+		t.Errorf("markers proposed with no Ranger: %+v", res.Markers)
+	}
+}
+
+// Findings sort by severity, check and object; their ids are stable and
+// tell objects apart.
+func TestFindingOrderAndIDs(t *testing.T) {
+	a := v1alpha1.ObjectReference{Group: "kagent.dev", Kind: "Agent", Namespace: engNS, Name: "a"}
+	b := a
+	b.Name = "b"
+	if FindingID(v1alpha1.CheckAGT03, a) != FindingID(v1alpha1.CheckAGT03, a) || FindingID(v1alpha1.CheckAGT03, a) == FindingID(v1alpha1.CheckAGT03, b) ||
+		FindingID(v1alpha1.CheckAGT03, a) == FindingID(v1alpha1.CheckGW01, a) {
+		t.Error("finding ids are not stable per check and object")
+	}
+	fs := []v1alpha1.PisteurFinding{
+		{Check: v1alpha1.CheckGW02, Severity: v1alpha1.SeverityMedium},
+		{Check: v1alpha1.CheckAGT03, Severity: v1alpha1.SeverityCritical, Object: b},
+		{Check: v1alpha1.CheckAGT01, Severity: v1alpha1.SeverityMedium},
+		{Check: v1alpha1.CheckAGT03, Severity: v1alpha1.SeverityCritical, Object: a},
+	}
+	Sort(fs)
+	var order []string
+	for _, f := range fs {
+		order = append(order, string(f.Check)+"/"+f.Object.Name)
+	}
+	if diff := cmp.Diff([]string{"AGT-03/a", "AGT-03/b", "AGT-01/", "GW-02/"}, order); diff != "" {
+		t.Errorf("order (-want +got):\n%s", diff)
+	}
+	if got := Remedy(v1alpha1.CheckAGT03); got != "docs/how-to/pisteur-findings.md#agt-03" {
+		t.Errorf("remedy %s", got)
+	}
+}
+
+// Every reason belongs to exactly the checks spec 17 §6.1 gives it, and the
+// catalogue holds the API's fifteen checks.
+func TestCatalogueMatchesTheAPI(t *testing.T) {
+	ids := make([]v1alpha1.PisteurCheck, len(Catalogue))
+	for i, c := range Catalogue {
+		ids[i] = c.ID
+		if len(c.Reasons) == 0 {
+			t.Errorf("%s has no reason", c.ID)
+		}
+	}
+	if !slices.Equal(ids, v1alpha1.PisteurChecks) {
+		t.Errorf("catalogue %v, API %v", ids, v1alpha1.PisteurChecks)
+	}
+	if severity(mustLookup(t, v1alpha1.CheckMCP04), v1alpha1.ReasonOverriddenToRead) != v1alpha1.SeverityHigh ||
+		severity(mustLookup(t, v1alpha1.CheckMCP04), v1alpha1.ReasonWriteVerbName) != v1alpha1.SeverityMedium {
+		t.Error("MCP-04's severity per reason")
+	}
+}
+
+func TestParseAllowList(t *testing.T) {
+	for _, tools := range [][]string{nil, {"pods_list"}, {"a", "b \"quoted\""}} {
+		want := tools
+		if want == nil {
+			want = []string{}
+		}
+		if diff := cmp.Diff(want, ParseAllowList(routes.Expression(tools))); diff != "" {
+			t.Errorf("%v (-want +got):\n%s", tools, diff)
+		}
+	}
+	for _, expr := range []string{"true", `mcp.tool.name in ["a"] || true`, `mcp.tool.name in [a]`} {
+		if got := ParseAllowList(expr); got != nil {
+			t.Errorf("%q read as an allow-list: %v", expr, got)
+		}
+	}
+}
