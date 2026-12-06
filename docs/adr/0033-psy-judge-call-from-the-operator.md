@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-06 |
 | Relates to | ADR 0001 (an exception to it), ADR 0004, ADR 0006 (reads its item 4), ADR 0007, ADR 0009, ADR 0024 (extends it to the kind), ADR 0030 (amends its decision 5); specs 06 (§8), 15 (§6), 15b |
 

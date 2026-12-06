@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Status | Proposed, for the product owner's review |
+| Status | Accepted |
 | Date | 2026-12-06 |
 | Release | 1.0 |
-| Related decisions | ADR 0001 (ADR 0033's exception), 0004, 0006, 0008, 0013, 0014, 0024 (Proposed), 0030, 0033 (Proposed, with this spec); specs 02 (§4), 06 (§1, §5, §8), 07 (§03 Psy), 09, 11, 12, 14 (§8), 15 (the grids, the judge, the calibration), 16 |
+| Related decisions | ADR 0001 (ADR 0033's exception), 0004, 0006, 0008, 0013, 0014, 0024 (Proposed), 0030, 0033 (proposed with this spec and accepted); specs 02 (§4), 06 (§1, §5, §8), 07 (§03 Psy), 09, 11, 12, 14 (§8), 15 (the grids, the judge, the calibration), 16 |
 
 ## 1. Purpose
 
@@ -15,7 +15,7 @@ The product owner's decision, quoted: "Aussi TakeCarePsy en 1.0 (~1 500 lignes e
 
 **Why a spec of its own, 15b, rather than a section of spec 15.** Spec 15 is the bench's side: grids, the judge's contract, calibration, grounds, homologation and the release gate, built in the scenario player and read by the release. The kind is an operator role: an API, a controller, generated RBAC, chart values, metrics and its own acceptance, as specs 11, 12 and 16 are for theirs. It reuses spec 15's grids, judge and calibration method by reference and changes none of their bench rules, so spec 15 keeps one subject and the kind can be reviewed and accepted on its own. It takes the number 15b, not a new one, because it is the same role on the same grids.
 
-**The judge's call is the operator's**: an exception to ADR 0001, narrow (one tool-less call per judged run, through the gateway and the judge library), proposed with this spec as ADR 0033. That ADR also records how the kind reads ADR 0006, item 4: the kind runs with `captureContent` off (§5.2).
+**The judge's call is the operator's**: an exception to ADR 0001, narrow (one tool-less call per judged run, through the gateway and the judge library), proposed with this spec and accepted as ADR 0033. That ADR also records how the kind reads ADR 0006, item 4: the kind runs with `captureContent` off (§5.2).
 
 ## 2. What the Psy does in 1.0
 
@@ -327,6 +327,10 @@ About 1,750 lines of code and 1,850 of tests, in five lots after this spec, each
 | **K3b** | Telemetry: the Psy's trace and its span link, the evaluation events, `spanID` in the runs' common status and on the Guide's turn, written by each role's runner | ~200 / ~240 | `spanID` (API) |
 
 Order and seams: K1 after spec 15's P2 and P3 (it moves P2's code and extends P3's tool). K1g after P7, beside K2 and K3: until it is merged, the Guide is a judged role that is not calibrated, and is not judged (§5.3), so nothing waits for it. K2 can be written beside K1, its readiness reading the combinations once K1 is merged. K3a follows K1 and K2; K3b follows K3a, or is written beside it once K2 is merged. Each is useful alone: K1 gives the bench the live reading and a judge library; K1g the Guide's live calibration; K2 a kind that says whether the judge can run; K3a the scores; K3b the scores in the traces. On the 1.0 critical path, P2 → P3 → K1 → K3a and P2 → P3 → P4 → P7 → K1g each add scorer sessions to the same two scorers; a mid-January release candidate holds only if P2 and P3 start now.
+
+## Settled
+
+- **Langfuse or our traces** (spec 06's and spec 07 §03's open question). Settled by the product owner: the Psy keeps its own judge (ADR 0024, ADR 0033) and reads no trace backend (§2.1). A customer already running Langfuse can receive TakeCare's traces through their own OpenTelemetry pipeline, since Langfuse ingests OTLP (ADR 0006); the docs lot documents it later. Langfuse stays on the weekly upstream watch.
 
 ## Open questions
 

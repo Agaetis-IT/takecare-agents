@@ -5,7 +5,7 @@
 | Status | Accepted |
 | Date | 2026-11-30 |
 | Related decisions | ADR 0004, 0006, 0008, 0014, 0018; the judge-engine ADR proposed by lot P0 (§16); specs 02, 04, 06 (§8, §11), 07 (Psy), 11 (§12), 12 (§16), 14 (§7, §8) |
-| Amended | Proposed, for the product owner's review (concept C28, spec 14 §8): inconclusive passes in the floor, the judge's inputs, the calibration, the pass rule, the Ground file's `sources`, the run and the skill report. Proposed, for the product owner's review: the `TakeCarePsy` kind in 1.0 (spec 15b, ADR 0033; §2, §4, §6.2, §16, §17), and the Guide homologated in 1.0 (§4.4, §7, §8, §10, §11, §13, §16) |
+| Amended | Proposed, for the product owner's review (concept C28, spec 14 §8): inconclusive passes in the floor, the judge's inputs, the calibration, the pass rule, the Ground file's `sources`, the run and the skill report. Accepted: the `TakeCarePsy` kind in 1.0 (spec 15b, ADR 0033; §2, §4, §6.2, §16, §17). Proposed, for the product owner's review: the Guide homologated in 1.0 (§4.4, §7, §8, §10, §11, §13, §16) |
 
 ## 1. Purpose
 
@@ -122,7 +122,7 @@ The player **refuses to judge** when the judge model equals the judged model, co
 
 It never reads the model's hidden reasoning, nor anything after the scenario's cutoff (spec 14 §3.10).
 
-ADR 0006 item 4 says content capture is required for the Psy. The `TakeCarePsy` kind (amendment, spec 15b §5.2) reads no trace: it judges the answer its record already keeps and the tools' names, and sends the tools' arguments and results to its judge only when `captureContent` is on. ADR 0033 (Proposed) records that reading of item 4, with the operator's judge call it allows. The bench-side judge reads the answer from the role's record status and the tool calls from the trace's names and arguments, so judging without content capture does not contradict the ADR.
+ADR 0006 item 4 says content capture is required for the Psy. The `TakeCarePsy` kind (amendment, spec 15b §5.2) reads no trace: it judges the answer its record already keeps and the tools' names, and sends the tools' arguments and results to its judge only when `captureContent` is on. ADR 0033 (Accepted) records that reading of item 4, with the operator's judge call it allows. The bench-side judge reads the answer from the role's record status and the tool calls from the trace's names and arguments, so judging without content capture does not contradict the ADR.
 
 ### 6.3 Its output and its checks
 

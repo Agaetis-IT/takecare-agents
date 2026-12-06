@@ -42,9 +42,9 @@ Template: nature · business name · the promise (recto of the card) · trigger 
 - **Trigger**: every completed run (a record reaching `Completed`). **Reads**: the records' outputs and their traces (ADR 0006: that is what the traces were designed for).
 - **Produces**: `TakeCareEvaluation`: a score and a verdict per run; at `Expert`, a hold on a record's publication (the record keeps its result in status, a human is told) and, as the coarse control, a `suspend` on a drifting role.
 - **Levels**: `Apprentice` "It re-reads past exchanges and spots hallucinations, loops and drifts, without touching anything" · `Practitioner` "It evaluates the answers, flags the gaps and proposes corrections: you validate" · `Expert` "It blocks or flags an out-of-frame answer, according to your validated criteria".
-- **Build**: `TakeCarePsy`, with a **judge model** that is never the model it judges (CEL rule, spec 06 §8). Langfuse (concept) or our own traces: to decide at step 2. The only guardrail with a model and a record kind. The hold and the suspend are deterministic decisions on the judge's score against validated thresholds, taken in the generic publishing path (spec 06 §5). Its scoring on the Doc reuses the bench's two columns (chain rule, decisive evidence read) from spike 001.
+- **Build**: `TakeCarePsy`, with a **judge model** that is never the model it judges (CEL rule, spec 06 §8). Langfuse (concept) or our own traces: settled by spec 15b, its own judge (ADR 0024, ADR 0033), with TakeCare's traces sent to a customer's Langfuse through their OpenTelemetry pipeline when they run one. The only guardrail with a model and a record kind. The hold and the suspend are deterministic decisions on the judge's score against validated thresholds, taken in the generic publishing path (spec 06 §5). Its scoring on the Doc reuses the bench's two columns (chain rule, decisive evidence read) from spike 001.
 - **Partners**: Ranger, Doc, Intendant. **Step**: **2**.
-- **Open**: Langfuse or traces; what "drift" is measured against (the bench's golden runs, a rolling baseline); who is paged when a role is paused.
+- **Open**: what "drift" is measured against (the bench's golden runs, a rolling baseline); who is paged when a role is paused.
 
 ## 04 Coach — Peak readiness
 
