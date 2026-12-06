@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-06 |
 | Release | before 1.0, if the product owner judges, from §11's estimate, that the lots fit the 1.0 release candidate |
-| Related decisions | ADR 0001, 0008, 0013, 0014, 0015, 0019, 0023, 0026, 0029 (proposed, amends 0019); specs 05, 06 (§5, §11), 07 (§01, §06), 10 (§6 to §8), 13 (§3.4, §3.5, §5), 16 (§8), 17 (MCP-03, proposed) |
+| Related decisions | ADR 0001, 0008, 0013, 0014, 0015, 0019, 0023, 0026, 0029 (amends 0019); specs 05, 06 (§5, §11), 07 (§01, §06), 10 (§6 to §8), 13 (§3.4, §3.5, §5), 16 (§8), 17 (MCP-03) |
 
 ## 1. Purpose
 
@@ -304,7 +304,7 @@ Made when this spec is accepted, in the first build lot:
 - spec 06 §11: the Base camp row names the equipment list;
 - spec 17, once it is accepted and this list ships: MCP-03 compares an MCP server in scope with the equipment list's entries (by `addon` or `url`) instead of the `TakeCareConnector`s, as spec 17 already plans; a listed server whose current digest is not listed is the role's `Equipped` condition, not a new check.
 
-**ADR 0029 (proposed, written with this spec) amends ADR 0019**, as the product owner asked. It records the two decisions ADR 0019 did not make: the split into two kinds (§2), and the tool-set digest as the pin of an MCP server, with its trust model and its stated limit (§3.2). ADR 0019's decision itself stands: Git is the source, a list pins every piece, the operator packs at configuration time without a Git client, and staleness is proposed. ADR 0019 is not edited.
+**ADR 0029 (written with this spec) amends ADR 0019**, as the product owner asked. It records the two decisions ADR 0019 did not make: the split into two kinds (§2), and the tool-set digest as the pin of an MCP server, with its trust model and its stated limit (§3.2). ADR 0019's decision itself stands: Git is the source, a list pins every piece, the operator packs at configuration time without a Git client, and staleness is proposed. ADR 0019 is not edited.
 
 ## 11. Lots and estimate
 
@@ -354,7 +354,7 @@ The product owner answered the ten open questions of the first draft: "Oui, tout
 9. **Who reads the list:** the people's reader role gets `get`, `list` and `watch` on `takecareequipmentlists` (§9).
 10. **Publishing the digests:** no release asset in 1.0. The file at the tag is the reference (§7.3).
 
-No question is left open in this spec. One reading is for the reviewer: the chart ships no reader role, so decision 9 is carried by the documented `takecare-reader` example of spec 13 §6 and its how-to (§9). Shipping a ClusterRole in the chart instead would be a change to the chart's RBAC, which this spec does not make.
+No question is left open in this spec. Decision 9 takes the conservative reading the product owner chose: the chart ships no reader role, so the documented `takecare-reader` example of spec 13 §6 and its how-to gain `get`, `list` and `watch` on `takecareequipmentlists` (§9), and the chart's RBAC does not change.
 
 ## Upstream documentation read
 

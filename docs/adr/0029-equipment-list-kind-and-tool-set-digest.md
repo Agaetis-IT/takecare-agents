@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-06 |
 | Amends | ADR 0019 (point 2: the list's shape and its kind; what pins an MCP server) |
 | Relates to | ADR 0001, ADR 0008, ADR 0014, ADR 0026; specs 05, 06 (§11), 10, 13, 16 (§8), 18 |
