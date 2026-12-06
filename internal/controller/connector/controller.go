@@ -12,6 +12,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -42,6 +43,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/apply"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/guard"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
@@ -180,6 +182,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			st.set(ConditionReadOnlyGuard, true, ReasonNotApplicable, "not a cluster connector")
 			st.set(ConditionResourcesListable, true, ReasonNotApplicable, "not a cluster connector")
 		}
+	} else {
+		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "not evaluated: the connector's endpoint is not usable")
 	}
 	r.mapCurrent(ctx, &c, st)
 	for _, t := range []string{v1alpha1.ConditionReachable, v1alpha1.ConditionToolsDiscovered, ConditionBackendAccepted, ConditionReadOnlyGuard, ConditionResourcesListable} {
@@ -413,9 +417,11 @@ func (r *Reconciler) discover(ctx context.Context, c *v1alpha1.TakeCareConnector
 	if err != nil {
 		st.set(v1alpha1.ConditionReachable, false, ReasonUnreachable, err.Error())
 		st.set(v1alpha1.ConditionToolsDiscovered, false, ReasonUnreachable, "tools/list failed")
+		st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "tools/list failed")
 		return
 	}
 	st.set(v1alpha1.ConditionReachable, true, ReasonReady, fmt.Sprintf("tools/list succeeded on %s", ep.URL))
+	r.pin(ctx, st, ep, tools)
 	if slices.Contains(c.Spec.Types, v1alpha1.ConnectorReport) {
 		// Never classified, never given to agents: the operator calls them.
 		st.tools = nil
@@ -464,6 +470,38 @@ func (r *Reconciler) discover(ctx context.Context, c *v1alpha1.TakeCareConnector
 	r.classChanges(c, statuses)
 	st.tools, st.overrides, st.discovered = statuses, changes, true
 	st.set(v1alpha1.ConditionToolsDiscovered, true, ReasonDiscovered, fmt.Sprintf("%d tool(s) classified", len(statuses)))
+}
+
+// pin computes the tool set's digest (ADR 0029, spec 18 §3.2) from the
+// round's first answer and a second, in a session of its own: the same
+// digest twice pins the server; two digests, or a name twice, leave it with
+// no digest. A server that changed since the last round but answers the
+// same twice gets its new digest.
+func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, first []mcp.Tool) {
+	st.toolsDigest = ""
+	digest, err := equipment.ToolSetDigest(first)
+	if err == nil {
+		var second []mcp.Tool
+		if second, err = r.MCP.ListTools(ctx, ep); err != nil {
+			st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "the second session's tools/list failed: "+err.Error())
+			return
+		}
+		var again string
+		if again, err = equipment.ToolSetDigest(second); err == nil && again != digest {
+			st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonToolsVary,
+				fmt.Sprintf("two sessions of one discovery round listed two tool sets (%s, then %s): the server is not pinnable", digest, again))
+			return
+		}
+	}
+	switch {
+	case errors.Is(err, equipment.ErrDuplicateToolName):
+		st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonDuplicateToolName, err.Error()+": the server is not pinnable")
+	case err != nil:
+		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "the tool set has no digest: "+err.Error())
+	default:
+		st.toolsDigest = digest
+		st.set(v1alpha1.ConditionToolsPinned, true, v1alpha1.ReasonToolsPinned, "the same tool set in both sessions of the discovery round: "+digest)
+	}
 }
 
 // classChanges says, once, each tool whose class changed from what the
@@ -704,6 +742,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, c *v1alpha1.TakeCareConnec
 		c.Status.LastDiscovery = &now
 	}
 	c.Status.Conditions = st.conditions
+	c.Status.ToolsDigest = st.toolsDigest
 	if st.mapRevision != "" {
 		c.Status.MapRevision = st.mapRevision
 	}
@@ -722,6 +761,8 @@ type status struct {
 	generation int64
 	// mapRevision is the revision a map add-on serves, when it said.
 	mapRevision string
+	// toolsDigest is the round's tool-set digest, empty when not pinned.
+	toolsDigest string
 }
 
 func (s *status) set(condType string, ok bool, reason, message string) {
