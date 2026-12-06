@@ -8,6 +8,9 @@
 # gateway resolves it. A judge entry adds how the player calls it:
 # temperature (omitted when the provider does not take one for that
 # model) and its price per million tokens, for the judge's cost.
+# default marks the judge the player uses when none is named, one per
+# provider at most; another listed judge is named with -judge-model or
+# JUDGE_MODEL, and is checked against the judged model the same way.
 apiVersion: takecare.agaetis.fr/grid/v1alpha1
 kind: Models
 models:
@@ -21,6 +24,7 @@ models:
     model: anthropic/claude-sonnet-5.5
     family: claude
     judge:
+      default: true
       pricing:
         inputPerMTok: "2"
         outputPerMTok: "10"

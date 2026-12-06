@@ -6,6 +6,7 @@
   "promptHash": "prompt-hash",
   "inputMode": "without-results",
   "calibration": "",
+  "uncalibrated": true,
   "outcome": "right",
   "deterministic": {
     "scenario": "proxy-timeout@1",

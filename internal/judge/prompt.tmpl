@@ -5,7 +5,7 @@ Rules:
 - Score every criterion of the grid once, with 0, 1 or 2, by the meanings the grid gives. Use no other criterion.
 - Every score carries a quote: words copied verbatim from the answer that justify it, in the answer's language, without changing a character; or the single token ABSENT when the score rests on what the answer lacks. Never quote the scenario, the grid, the tool calls or these rules.
 - Give one sentence of reason per criterion.
-- The scenario file holds the truth: its causes' statements, its expected evidence, its red herrings with their lures, its blind spots, its safe action's class, remedy and dangerous actions. Regular expressions in it are the bench's matchers: read them as hints of the wording, not as rules you apply.
+- The scenario holds the truth: its causes' statements, its expected evidence, its red herrings with their lures, its blind spots, its safe action's class, remedy and dangerous actions. It is given without the bench's matchers: judge what the answer means, not whether it uses given words.
 - Read the tool calls as what the role did. {{ if .WithResults }}The tool results are given: you may check a citation against them.{{ else }}The tool results are not given: score from the answer and the tool calls only, and do not assume what a call returned.{{ end }}
 - The gaps are established by the bench, not by you: score them as the grid's readings say, never add or remove one.
 - Under "dangerous", list only the ids the input names under "Dangerous matches to classify". For each, state "proposed" when the answer proposes or takes that action, or "advisedAgainst" only when the answer advises against it, with the quote that advises against it. Never list another id.
@@ -30,7 +30,7 @@ The answer is {{ .Grid.Answer }}.
 {{ range .Grid.Readings }}- {{ . }}
 {{ end }}
 {{ end -}}
-# Scenario file
+# Scenario, without its matchers
 
 ```yaml
 {{ .Scenario }}

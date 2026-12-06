@@ -68,9 +68,9 @@ func TestGridRefused(t *testing.T) {
 // missing from models.yaml is refused, never guessed (spec 15 §6.1).
 func TestPair(t *testing.T) {
 	m := &Models{Models: []Model{
-		{Provider: "p", Model: flash, Family: "gemini"},
-		{Provider: "p", Model: "g/pro", Family: "gemini", Judge: &Call{Pricing: Pricing{InputPerMTok: "1", OutputPerMTok: "2", Currency: usd}}},
-		{Provider: "p", Model: sonnet, Family: "claude", Judge: &Call{Pricing: Pricing{InputPerMTok: "2", OutputPerMTok: "10", Currency: usd}}},
+		{Provider: "p", Model: flash, Family: gemini},
+		{Provider: "p", Model: pro, Family: gemini, Judge: &Call{Pricing: Pricing{InputPerMTok: "1", OutputPerMTok: "2", Currency: usd}}},
+		{Provider: "p", Model: sonnet, Family: claude, Judge: &Call{Pricing: Pricing{InputPerMTok: "2", OutputPerMTok: "10", Currency: usd}}},
 		{Provider: "p", Model: "o/terra", Family: "gpt"},
 		{Provider: "p", Model: "m/large", Family: "mistral", Judge: &Call{Pricing: Pricing{InputPerMTok: "x", OutputPerMTok: "1", Currency: usd}}},
 	}}
@@ -79,7 +79,7 @@ func TestPair(t *testing.T) {
 	}{
 		"another family":          {"p", flash, sonnet, ""},
 		"the judged model":        {"p", sonnet, sonnet, "is the judged model"},
-		"the same family":         {"p", flash, "g/pro", "of the judged model's family"},
+		"the same family":         {"p", flash, pro, "of the judged model's family"},
 		"judged model not listed": {"p", "g/nano", sonnet, "the judged model p/g/nano is not in"},
 		"judge model not listed":  {"p", flash, "a/haiku", "the judge model p/a/haiku is not in"},
 		"another provider":        {"q", flash, sonnet, "is not in"},
@@ -104,7 +104,47 @@ func TestShippedModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Pair("openrouter.ai", "google/gemini-3.7-flash", "anthropic/claude-sonnet-5.5"); err != nil {
+	if _, err := m.Pair("openrouter.ai", "google/gemini-3.7-flash", shippedJudge); err != nil {
 		t.Error(err)
+	}
+	if d, err := m.DefaultJudge("openrouter.ai"); err != nil || d != shippedJudge {
+		t.Errorf("default judge %q, %v", d, err)
+	}
+}
+
+// The default judge is the one judge entry marked default for the
+// provider; none or several is refused, never picked.
+func TestDefaultJudge(t *testing.T) {
+	judge := func(def bool) *Call {
+		return &Call{Default: def, Pricing: Pricing{InputPerMTok: "1", OutputPerMTok: "2", Currency: usd}}
+	}
+	m := &Models{Models: []Model{
+		{Provider: "p", Model: flash, Family: gemini},
+		{Provider: "p", Model: pro, Family: gemini, Judge: judge(false)},
+		{Provider: "p", Model: sonnet, Family: claude, Judge: judge(true)},
+		{Provider: "q", Model: sonnet, Family: claude, Judge: judge(false)},
+		{Provider: "r", Model: sonnet, Family: claude, Judge: judge(true)},
+		{Provider: "r", Model: pro, Family: gemini, Judge: judge(true)},
+	}}
+	for provider, want := range map[string]string{"p": sonnet, "q": "no default judge", "r": "several default judges", "s": "no default judge"} {
+		t.Run(provider, func(t *testing.T) {
+			got, err := m.DefaultJudge(provider)
+			if want == sonnet {
+				if err != nil || got != sonnet {
+					t.Errorf("default %q, %v", got, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("default %q, error %v, want %q", got, err, want)
+			}
+		})
+	}
+	// Another judge than the default is named and checked the same way.
+	if _, err := m.Pair("p", sonnet, pro); err != nil {
+		t.Errorf("an override of another family refused: %v", err)
+	}
+	if _, err := m.Pair("p", flash, pro); err == nil || !strings.Contains(err.Error(), "of the judged model's family") {
+		t.Errorf("an override of the judged model's family: %v", err)
 	}
 }

@@ -6,6 +6,7 @@
   "promptHash": "prompt-hash",
   "inputMode": "without-results",
   "calibration": "",
+  "uncalibrated": true,
   "outcome": "inconclusive",
   "reason": "the data the cause needs could not be read",
   "deterministic": {

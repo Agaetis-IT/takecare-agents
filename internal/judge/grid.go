@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"sigs.k8s.io/yaml"
 
@@ -126,6 +127,9 @@ type Model struct {
 
 // Call is how the player calls a judge model.
 type Call struct {
+	// Default marks the provider's default judge, used when no judge
+	// model is named: one per provider at most.
+	Default bool `json:"default,omitempty"`
 	// Temperature is sent when set: the lowest the provider takes.
 	Temperature *float64 `json:"temperature,omitempty"`
 	Pricing     Pricing  `json:"pricing"`
@@ -187,6 +191,26 @@ func (m *Models) Pair(provider, judged, judge string) (*Model, error) {
 		}
 	}
 	return b, nil
+}
+
+// DefaultJudge is the provider's judge model when none is named: the one
+// judge entry marked default. Another judge is named with -judge-model
+// or JUDGE_MODEL, and Pair checks it the same way.
+func (m *Models) DefaultJudge(provider string) (string, error) {
+	var found []string
+	for _, e := range m.Models {
+		if e.Provider == provider && e.Judge != nil && e.Judge.Default {
+			found = append(found, e.Model)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("no default judge for the provider %s in test/scenarios/grids/models.yaml: name one with -judge-model", provider)
+	case 1:
+		return found[0], nil
+	default:
+		return "", fmt.Errorf("models.yaml: several default judges for the provider %s: %s", provider, strings.Join(found, ", "))
+	}
 }
 
 // family is the family of a model the provider answered with, "" when

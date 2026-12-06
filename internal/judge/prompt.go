@@ -13,6 +13,8 @@ import (
 	"strings"
 	"text/template"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/agaetis-it/takecare-agents/internal/player"
 )
 
@@ -32,7 +34,8 @@ func PromptHash() string {
 // model's hidden reasoning.
 type Input struct {
 	Grid *Grid
-	// Scenario is the scenario file, as written.
+	// Scenario is the scenario's facts, without its matchers
+	// (ScenarioFacts).
 	Scenario string
 	// Answer is the role's answer as its record's status holds it.
 	Answer string
@@ -78,6 +81,43 @@ func (g Gap) String() string {
 		s += ": " + strings.Join(g.Items, ", ")
 	}
 	return s
+}
+
+// matcherKeys are the scenario's matchers (spec 14): the deterministic
+// floor's, never the judge's. The judge must not see the expected strings.
+var matcherKeys = map[string]bool{"match": true, "concluded": true}
+
+// ScenarioFacts is the scenario file as the judge reads it: its facts
+// (causes' statements, evidence and red herring ids, lures, blind spots,
+// the safe action) without its matchers, nor the file's comments, which
+// explain the matchers.
+func ScenarioFacts(raw []byte) (string, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return "", fmt.Errorf("the scenario: %w", err)
+	}
+	stripMatchers(&doc)
+	out, err := yaml.Marshal(&doc)
+	if err != nil {
+		return "", fmt.Errorf("the scenario: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func stripMatchers(n *yaml.Node) {
+	n.HeadComment, n.LineComment, n.FootComment = "", "", ""
+	if n.Kind == yaml.MappingNode {
+		kept := n.Content[:0]
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if !matcherKeys[n.Content[i].Value] {
+				kept = append(kept, n.Content[i], n.Content[i+1])
+			}
+		}
+		n.Content = kept
+	}
+	for _, c := range n.Content {
+		stripMatchers(c)
+	}
 }
 
 // Messages renders the system and user messages of the call.

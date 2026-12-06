@@ -6,6 +6,7 @@
   "promptHash": "prompt-hash",
   "inputMode": "without-results",
   "calibration": "",
+  "uncalibrated": true,
   "outcome": "wrong",
   "reason": "inconclusive, counted wrong: no passing check of the inconclusive rule covers its sourcesVersion (spec 15 §7.1)",
   "deterministic": {

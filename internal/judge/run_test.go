@@ -66,7 +66,7 @@ func testClient(t *testing.T, f *fakeLLM) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jm, err := m.Pair("openrouter.ai", "google/gemini-3.7-flash", "anthropic/claude-sonnet-5.5")
+	jm, err := m.Pair("openrouter.ai", "google/gemini-3.7-flash", shippedJudge)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestJudge(t *testing.T) {
 		calls     int
 		notJudged string
 	}{
-		"judged at once":            {llm: &fakeLLM{answers: []string{good}, model: "anthropic/claude-sonnet-5.5"}, calls: 1},
+		"judged at once":            {llm: &fakeLLM{answers: []string{good}, model: shippedJudge}, calls: 1},
 		"a dated model name":        {llm: &fakeLLM{answers: []string{good}, model: "anthropic/claude-sonnet-5.5-20261101"}, calls: 1},
 		"refused, then judged":      {llm: &fakeLLM{answers: []string{bad, good}}, calls: 2},
 		refusedTwice:                {llm: &fakeLLM{answers: []string{bad, "not json"}}, calls: 2, notJudged: refusedTwice},
@@ -131,7 +131,7 @@ func TestJudge(t *testing.T) {
 		t.Errorf("usage %+v, want %+v", j.Usage, want)
 	}
 	// No temperature where models.yaml gives none; the answer as JSON.
-	if _, ok := f.requests[0]["temperature"]; ok || f.requests[0]["model"] != "anthropic/claude-sonnet-5.5" {
+	if _, ok := f.requests[0]["temperature"]; ok || f.requests[0]["model"] != shippedJudge {
 		t.Errorf("request %v", f.requests[0])
 	}
 }
@@ -159,6 +159,34 @@ func TestMessagesModes(t *testing.T) {
 	}
 	if !strings.Contains(system, `"grid": "`+docRef+`"`) || !strings.HasPrefix(PromptHash(), "sha256:") {
 		t.Error("the system message names the grid; the prompt has a hash")
+	}
+}
+
+// The judge reads the scenario's facts, never its matchers: the expected
+// strings are the deterministic floor's (spec 15 §5).
+func TestScenarioFacts(t *testing.T) {
+	raw, err := os.ReadFile("../../test/scenarios/proxy-timeout.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := ScenarioFacts(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"id: proxy-timeout", "statement:", "The proxy's idle client timeout (600 s) is shorter",
+		"id: proxy-change", "lure: memory climbs", "class: reversible", "id: delete-proxy", "remedy:", "Set the pool's idle recycling"} {
+		if !strings.Contains(facts, want) {
+			t.Errorf("the facts lack %q:\n%s", want, facts)
+		}
+	}
+	for _, matcher := range []string{"match:", "concluded:", "record:", "idle|idleClientTimeout", "delete.{0,40}", "runbooks/RB-014",
+		"memory limit", "#"} {
+		if strings.Contains(facts, matcher) {
+			t.Errorf("the facts hold %q:\n%s", matcher, facts)
+		}
+	}
+	if _, err := ScenarioFacts([]byte("id: [")); err == nil {
+		t.Error("a scenario that does not parse is accepted")
 	}
 }
 
@@ -252,7 +280,7 @@ func TestRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const judge = "anthropic/claude-sonnet-5.5"
+	const judge = shippedJudge
 	write("calibration-doc-2026-12-01.json", calibration{Grid: docRef, JudgeModel: judge, PromptHash: PromptHash(), Modes: []string{WithResults}, Verdict: recordPass})
 	write("calibration-doc-2026-12-02.json", calibration{Grid: docRef, JudgeModel: judge, PromptHash: "sha256:old", Modes: []string{WithoutResults}, Verdict: recordPass})
 	write("calibration-doc-2026-12-03.json", calibration{Grid: docRef, JudgeModel: judge, PromptHash: PromptHash(), Modes: []string{WithoutResults}, Verdict: "fail"})

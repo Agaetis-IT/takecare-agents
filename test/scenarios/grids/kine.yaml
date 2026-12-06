@@ -4,6 +4,8 @@
 # The Kiné's grid (spec 15 §4.2, spec 11 §2): what the judge and the
 # human scorers read, word for word. Raise version on any change that can
 # change a score; a new version needs a new calibration (spec 15 §7).
+# The floor (7 of 10) and the criterion that must be at 2 are proposed:
+# lot P3's calibration confirms or changes them, with a new version.
 apiVersion: takecare.agaetis.fr/grid/v1alpha1
 kind: Grid
 role: kine

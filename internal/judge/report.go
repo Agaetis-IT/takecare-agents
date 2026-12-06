@@ -35,7 +35,10 @@ type Report struct {
 	// Calibration is the record that covers this judge, "" when it ran
 	// uncalibrated, for a calibration only (spec 15 §7).
 	Calibration string `json:"calibration"`
-	Outcome     string `json:"outcome"`
+	// Uncalibrated: no record covers this judge; the pass feeds a
+	// calibration and never counts for a bar.
+	Uncalibrated bool   `json:"uncalibrated,omitempty"`
+	Outcome      string `json:"outcome"`
 	// Reason says why a pass is inconclusive, not judged, or counted wrong
 	// with the gate of spec 15 §7.1 closed.
 	Reason        string         `json:"reason,omitempty"`
@@ -75,7 +78,8 @@ type Run struct {
 // deterministic score, which the judge never lifts.
 func (r *Run) Pass(ctx context.Context, in Input, captured []string, det *player.Result) (*Report, *Entry, error) {
 	rep := &Report{Scenario: r.Scenario.Ref(), Grid: r.Grid.Ref(), JudgedModel: r.JudgedModel, JudgeModel: r.Client.Judge.Model,
-		PromptHash: PromptHash(), InputMode: r.Mode, Calibration: r.Calibration, Deterministic: det, Scores: []CriterionRef{}}
+		PromptHash: PromptHash(), InputMode: r.Mode, Calibration: r.Calibration, Uncalibrated: r.Calibration == "", Deterministic: det,
+		Scores: []CriterionRef{}}
 	e := &Entry{At: r.Now(), Scenario: rep.Scenario, Grid: rep.Grid, JudgedModel: r.JudgedModel, JudgeModel: rep.JudgeModel,
 		PromptHash: rep.PromptHash, InputMode: r.Mode, Answer: in.Answer, Tools: in.Tools, Results: captured,
 		BlindSpots: in.BlindSpots, Confidence: in.Confidence, Gaps: in.Gaps, Deterministic: det}
@@ -124,6 +128,9 @@ func (r *Run) Pass(ctx context.Context, in Input, captured []string, det *player
 func Text(rep *Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "judge %s on %s: %s", rep.Scenario, rep.Grid, rep.Outcome)
+	if rep.Uncalibrated {
+		b.WriteString(" (uncalibrated)")
+	}
 	if rep.Reason != "" {
 		fmt.Fprintf(&b, " (%s)", rep.Reason)
 	}
@@ -144,7 +151,7 @@ func Text(rep *Report) string {
 	}
 	calibration := rep.Calibration
 	if calibration == "" {
-		calibration = "none: for a calibration only"
+		calibration = "none, uncalibrated: for a calibration only, never for a bar"
 	}
 	fmt.Fprintf(&b, "  judge: %s, %s, calibration %s; %d call(s), %.4f %s\n", rep.JudgeModel, rep.InputMode, calibration,
 		rep.JudgeUsage.Calls, rep.JudgeUsage.Cost, rep.JudgeUsage.Currency)

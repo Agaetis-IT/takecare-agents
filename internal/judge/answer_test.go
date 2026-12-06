@@ -29,6 +29,10 @@ const (
 	keyState      = "state"
 	flash         = "g/flash"
 	sonnet        = "a/sonnet"
+	pro           = "g/pro"
+	claude        = "claude"
+	gemini        = "gemini"
+	shippedJudge  = "anthropic/claude-sonnet-5.5"
 	refusedTwice  = "refused twice"
 )
 

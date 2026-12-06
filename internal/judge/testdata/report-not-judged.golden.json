@@ -6,6 +6,7 @@
   "promptHash": "prompt-hash",
   "inputMode": "without-results",
   "calibration": "",
+  "uncalibrated": true,
   "outcome": "notJudged",
   "reason": "the judge's answer was refused twice",
   "deterministic": {

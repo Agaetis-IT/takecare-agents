@@ -44,7 +44,8 @@ func judgeCmd(ctx context.Context, args []string, out io.Writer, now func() time
 	fs.StringVar(&f.mapDir, "map-dir", "", "the demo Map's directory (default "+player.DemoMap+")")
 	fs.StringVar(&f.provider, "provider", "", "the provider both models are served by, the host of the platform model's baseURL")
 	fs.StringVar(&f.model, "model", "", "the judged model, as the provider names it")
-	fs.StringVar(&f.judgeModel, "judge-model", "", "the judge's model, as the provider names it")
+	fs.StringVar(&f.judgeModel, "judge-model", os.Getenv("JUDGE_MODEL"),
+		"the judge's model, as the provider names it (default $JUDGE_MODEL, else the provider's default judge in models.yaml)")
 	fs.StringVar(&f.judgeURL, "judge-url", "", "the judge model's route on the gateway (its OpenAI-compatible base)")
 	fs.DurationVar(&f.timeout, "timeout", 2*time.Minute, "one call's timeout")
 	fs.StringVar(&f.archive, "archive", os.Getenv("BENCH_ARCHIVE_DIR"), "the private archive, outside the working tree (default $BENCH_ARCHIVE_DIR)")
@@ -84,8 +85,8 @@ func judgePass(ctx context.Context, f *judgeFlags, now func() time.Time) (*judge
 	if records != 1 {
 		return nil, errors.New("judge: one of -investigation, -maintenance and -review")
 	}
-	if f.provider == "" || f.model == "" || f.judgeModel == "" || f.judgeURL == "" {
-		return nil, errors.New("judge: -provider, -model, -judge-model and -judge-url are required")
+	if f.provider == "" || f.model == "" || f.judgeURL == "" {
+		return nil, errors.New("judge: -provider, -model and -judge-url are required")
 	}
 	if (f.events != "") != (f.traceID != "" && f.spanID != "") {
 		return nil, errors.New("judge: -events goes with -trace-id and -span-id")
@@ -99,11 +100,7 @@ func judgePass(ctx context.Context, f *judgeFlags, now func() time.Time) (*judge
 		return nil, err
 	}
 	in.Grid = g
-	models, err := judge.LoadModels()
-	if err != nil {
-		return nil, err
-	}
-	jm, err := models.Pair(f.provider, f.model, f.judgeModel)
+	models, jm, err := pickJudge(f)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +150,26 @@ func judgePass(ctx context.Context, f *judgeFlags, now func() time.Time) (*judge
 		}
 	}
 	return rep, nil
+}
+
+// pickJudge names the judge model, the provider's default judge unless
+// -judge-model or JUDGE_MODEL names another, and checks it against the
+// judged model before any call (spec 15 §6.1).
+func pickJudge(f *judgeFlags) (*judge.Models, *judge.Model, error) {
+	models, err := judge.LoadModels()
+	if err != nil {
+		return nil, nil, err
+	}
+	if f.judgeModel == "" {
+		if f.judgeModel, err = models.DefaultJudge(f.provider); err != nil {
+			return nil, nil, err
+		}
+	}
+	jm, err := models.Pair(f.provider, f.model, f.judgeModel)
+	if err != nil {
+		return nil, nil, err
+	}
+	return models, jm, nil
 }
 
 // readPass reads the role's answer, its blind spots and confidence, the
@@ -224,7 +241,7 @@ func readPass(f *judgeFlags) (in judge.Input, captured []string, role string, er
 
 // scoreForJudge runs the deterministic score the judge never lifts, on
 // the same text the judge reads and every result the run captured, and
-// gives the judge the scenario file as written.
+// gives the judge the scenario's facts without its matchers.
 func scoreForJudge(f *judgeFlags, in *judge.Input, captured []string) (*player.Scenario, *player.Result, error) {
 	s, err := player.Load(f.scenario)
 	if err != nil {
@@ -234,7 +251,9 @@ func scoreForJudge(f *judgeFlags, in *judge.Input, captured []string) (*player.S
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", f.scenario, err)
 	}
-	in.Scenario = string(raw)
+	if in.Scenario, err = judge.ScenarioFacts(raw); err != nil {
+		return nil, nil, err
+	}
 	w, err := player.LoadWorld(s, f.mapDir)
 	if err != nil {
 		return nil, nil, err

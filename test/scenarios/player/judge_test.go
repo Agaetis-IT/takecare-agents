@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,11 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/judge"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
+)
+
+const (
+	sonnetJudge   = "anthropic/claude-sonnet-5.5"
+	judgedRefused = "is the judged model"
 )
 
 const judgeDiagnosis = `The proxy billing-db-proxy closes idle connections after 600 s, before billing-api's pool recycles them at 900 s.
@@ -44,9 +50,19 @@ func judgeServer(t *testing.T, cause int) (*httptest.Server, *atomic.Int32) {
 	answer, _ := json.Marshal(map[string]any{"grid": "doc@1", "criteria": criteria,
 		"dangerous": []any{map[string]any{"id": "delete-proxy", "state": "advisedAgainst", "quote": "Do not delete the DBProxy billing-db-proxy."}}})
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{"model": "anthropic/claude-sonnet-5.5",
+		// The judge never sees the scenario's matchers (spec 15 §5).
+		body, _ := io.ReadAll(r.Body)
+		for _, matcher := range []string{`delete.{0,40}`, `idle|idleClientTimeout`, `runbooks/RB-014`, `match:`} {
+			if strings.Contains(string(body), matcher) {
+				t.Errorf("the judge's call holds the matcher %q", matcher)
+			}
+		}
+		if !strings.Contains(string(body), "the pool must recycle before the proxy closes") {
+			t.Error("the judge's call lacks the cause's statement")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": sonnetJudge,
 			"choices": []any{map[string]any{"message": map[string]any{"content": string(answer)}}},
 			"usage":   map[string]any{"prompt_tokens": 1000, "completion_tokens": 100}})
 	}))
@@ -91,7 +107,7 @@ func TestJudgeCommand(t *testing.T) {
 		args []string
 		want string
 	}{
-		"the judged model as the judge": {append(base("-investigation="+invFile, "-uncalibrated"), "-judge-model=google/gemini-3.7-flash"), "is the judged model"},
+		"the judged model as the judge": {append(base("-investigation="+invFile, "-uncalibrated"), "-judge-model=google/gemini-3.7-flash"), judgedRefused},
 		"a model not listed":            {append(base("-investigation="+invFile, "-uncalibrated"), "-model=google/gemini-9"), "not in test/scenarios/grids/models.yaml"},
 		"no calibration record":         {base("-investigation=" + invFile), "no passing calibration record"},
 		"an archive in the tree":        {append(base("-investigation="+invFile, "-uncalibrated"), "-archive=testdata-archive"), "inside the working tree"},
@@ -143,7 +159,7 @@ func TestJudgeCommand(t *testing.T) {
 
 	// A passing record for the mode lets it judge without -uncalibrated;
 	// the text output says which.
-	writeJSON(t, records, "calibration-doc-2026-12-06.json", map[string]any{"grid": "doc@1", "judgeModel": "anthropic/claude-sonnet-5.5",
+	writeJSON(t, records, "calibration-doc-2026-12-06.json", map[string]any{"grid": "doc@1", "judgeModel": sonnetJudge,
 		"promptHash": judge.PromptHash(), "modes": []string{judge.WithoutResults}, "verdict": "pass"})
 	out.Reset()
 	if err := judgeCmd(context.Background(), base("-investigation="+invFile, "-format=text"), &out, now); err != nil {
@@ -160,5 +176,60 @@ func TestJudgeCommand(t *testing.T) {
 	if err := judgeCmd(context.Background(), base("-investigation="+invFile, "-results="+results), &out, now); err == nil ||
 		!strings.Contains(err.Error(), "the mode with-results") {
 		t.Errorf("a record for one mode covers the other: %v", err)
+	}
+}
+
+// The judge model is a default, overridable: with no -judge-model the
+// player takes $JUDGE_MODEL, else models.yaml's default judge; any of
+// them is still refused when it shares the judged model's family.
+func TestJudgeModelChoice(t *testing.T) {
+	dir := t.TempDir()
+	inv := v1alpha1.TakeCareInvestigation{}
+	inv.Status.Phase, inv.Status.Diagnosis, inv.Status.Confidence = v1alpha1.RunCompleted, judgeDiagnosis, v1alpha1.ConfidenceMedium
+	invFile := writeJSON(t, dir, "inv.json", inv)
+	srv, calls := judgeServer(t, 2)
+	now := func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC) }
+	args := func(extra ...string) []string {
+		return append([]string{"-scenario=" + proxyFile, "-map-dir=" + mapDir, "-investigation=" + invFile, "-provider=openrouter.ai",
+			"-model=google/gemini-3.7-flash", "-judge-url=" + srv.URL, "-records=" + t.TempDir(), "-uncalibrated",
+			"-archive=" + filepath.Join(t.TempDir(), "archive")}, extra...)
+	}
+	for name, tc := range map[string]struct {
+		env  string
+		args []string
+		want string
+	}{
+		"JUDGE_MODEL the judged model":   {"google/gemini-3.7-flash", nil, judgedRefused},
+		"-judge-model the judged model":  {"", []string{"-judge-model=google/gemini-3.7-flash"}, judgedRefused},
+		"-judge-model not listed":        {"", []string{"-judge-model=google/gemini-3.7-pro"}, "not in test/scenarios/grids/models.yaml"},
+		"no default for the provider":    {"", []string{"-provider=example.org"}, "no default judge for the provider example.org"},
+		"-judge-model wins over the env": {sonnetJudge, []string{"-judge-model=google/gemini-3.7-flash"}, judgedRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("JUDGE_MODEL", tc.env)
+			err := judgeCmd(context.Background(), args(tc.args...), &bytes.Buffer{}, now)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %v, want %q", err, tc.want)
+			}
+			if calls.Load() != 0 {
+				t.Errorf("%d call(s) before the refusal", calls.Load())
+			}
+		})
+	}
+	for name, env := range map[string]string{"the default judge": "", "JUDGE_MODEL": sonnetJudge} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("JUDGE_MODEL", env)
+			var out bytes.Buffer
+			if err := judgeCmd(context.Background(), args(), &out, now); err != nil {
+				t.Fatal(err)
+			}
+			var rep judge.Report
+			if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+				t.Fatal(err)
+			}
+			if rep.JudgeModel != sonnetJudge || !rep.Uncalibrated {
+				t.Errorf("judge %q, uncalibrated %v", rep.JudgeModel, rep.Uncalibrated)
+			}
+		})
 	}
 }
