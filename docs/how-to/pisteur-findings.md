@@ -32,9 +32,9 @@ kubectl -n takecare-system get configmap takecare-pisteur-findings -o yaml   # e
 
 A finding holds keys and references only: its check, severity, the object, and evidence as an object, a field path and a fixed reason. It never holds a value read from a Secret or a variable: the operator drops every variable's value as it reads a pod. `status.proposedMarkers` holds the Ranger changes that would close findings, as patches on the Ranger's spec: review one, then change the Ranger's resource yourself. The Pisteur never applies them.
 
-Blind spots are said, never counted as passes: `AGT-02` is one (`BibNotAvailable`) until TakeCare's agents carry a Bib. A namespace of the scope beyond TakeCare's is one too (`ConnectorMissing`): it is not read through a `kubernetes` connector yet. The `Degraded` condition names them.
+Blind spots are said, never counted as passes: `AGT-02` is one (`BibNotAvailable`) until TakeCare's agents carry a Bib. A namespace of the scope beyond TakeCare's is one too (`ConnectorMissing`): it is not read through a `kubernetes` connector yet. So is `AGT-03` when an agent's pod takes variables from a whole Secret (`EnvFromNotInspected`, see below). The `Degraded` condition names the namespaces.
 
-The Pisteur checks NetworkPolicies as objects. It cannot tell whether your CNI enforces them, as the platform cannot.
+The Pisteur checks Kubernetes NetworkPolicies as objects. It cannot tell whether your CNI enforces them, as the platform cannot. It does not see a pod on the host's network (`hostNetwork: true`), which NetworkPolicies do not apply to, nor a CNI's own policy kinds (Cilium's or Calico's, for example).
 
 ## AGT-01
 
@@ -55,7 +55,9 @@ The proposed Marker `m-budgets` does both: it raises the level, and adds a gatew
 **Model reached directly** (Critical). Reasons:
 
 - `NotGateway`: the agent's `ModelConfig` names a base URL that is not the gateway's, or a provider with no base URL. Point it at the gateway's model route, as TakeCare's own roles do ([ADR 0004](../adr/0004-llm-through-the-gateway.md)), and keep the egress policy of GW-01.
-- `ProviderKeyVariable`: a pod of the agent carries a provider's key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`), named by the evidence's field. Remove it: the gateway holds the provider's key. The one variable kagent sets from a `ModelConfig` aimed at the gateway with the engine's dummy key Secret is not a finding.
+- `ProviderKeyVariable`: a pod of the agent carries a provider's key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`), named by the evidence's field. Remove it: the gateway holds the provider's key. The one variable kagent sets, in the agent's own container `kagent`, from a `ModelConfig` aimed at the gateway with the engine's dummy key Secret is not a finding; the same variable in an init container, a sidecar or an ephemeral container is.
+
+AGT-03 reads the variables a pod spec names, in every kind of container. A container with `envFrom` from a Secret takes the Secret's keys as variables, and the Pisteur never reads a Secret: AGT-03 reports the blind spot `EnvFromNotInspected` in `status.checks[]`, with or without findings. Name the variables the agent needs one by one (`env` with `valueFrom.secretKeyRef`), and keep provider keys out of its pods.
 
 ## AGT-04
 
