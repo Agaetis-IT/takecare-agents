@@ -34,5 +34,6 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0028](0028-pisteur-role.md) | The Pisteur is a guardrail role that tests the agents' security, model-free at Apprentice and only ever on a copy | Accepted |
 | [0029](0029-equipment-list-kind-and-tool-set-digest.md) | The equipment list is a kind of its own, and an MCP server is pinned by the digest of its tool set (amends ADR 0019) | Accepted |
 | [0030](0030-bib-sidecar-for-takecare-agents.md) | The Bib of TakeCare's own agents is a projected ServiceAccount token, presented by an agentgateway sidecar and checked by the gateway at every call (amends ADR 0026) | Accepted |
+| [0032](0032-nutri-role.md) | The Nutri weighs Kubernetes waste from the cluster's metrics, with figures the operator computes, Apprentice first; the cloud bill waits for 1.x | Proposed |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.
