@@ -5,7 +5,8 @@
 | Status | Accepted |
 | Date | 2026-12-03 |
 | Release | starts in 0.7.0 (lead climber); the full mode in 0.8.0; the whole Guide, both modes, is in 1.0 |
-| Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec and accepted; the Bib sidecar ADR (0030), proposed with lot G6's plan and accepted; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§13), 17 (AGT-02, AGT-03) |
+| Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec and accepted; the Bib sidecar ADR (0030), proposed with lot G6's plan and accepted; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§4.4, §13), 15b, 17 (AGT-02, AGT-03) |
+| Amended | Proposed, for the product owner's review: the Guide homologated in 1.0 (D6, §2, §13, §15, §17, §18; spec 15 §4.4) |
 
 ## 1. Purpose
 
@@ -27,7 +28,7 @@ The decisions, as decided:
 | D3 | The Bib is the customer's OIDC JWT, checked by the gateway at every call (ADR 0026). |
 | D4 | The Bib on TakeCare's own agents comes before 1.0, in a lot of its own (G6), after a spike: a projected ServiceAccount token presented by an agentgateway sidecar (ADR 0030, accepted), rendered at every Ranger level as a floor, declared at entry and attested by the Intendant. It replaces the earlier "no Bib on TakeCare's own agents in 1.0". With it, before 1.0, the Rope's caller rule becomes a single `Require` (ADR 0030, decision 10; lot B0). |
 | D5 | Levels in 1.0: `Apprentice` and `Practitioner`, a single turn per Rope call. |
-| D6 | The Guide's assurance in 1.0 is a deterministic bench, not a homologation, and the documentation says so. |
+| D6 | Amended: the Guide is homologated in 1.0 (spec 15 §4.4, §13): a grid, a calibrated judge, two grounds, the release gate. Its deterministic bench stays the tuning measure between releases, and the documentation says which is which. It replaces "the Guide's assurance in 1.0 is a deterministic bench, not a homologation". |
 | D7 | The question and the answer are kept in the record, masked, for 30 days. |
 | D8 | A caller is revoked by a pull request on the approved list, and tokens are short-lived. |
 | D9 | The Rope is exposed on an external TLS listener for the Rope's host only (ADR 0027). |
@@ -40,13 +41,13 @@ In 1.0:
 - the Rope: the operator's A2A endpoint, its route, its Bib check and its caps, on a Gateway of its own exposed in TLS (§5, ADR 0027);
 - the full mode in the `takecare` command: `takecare guide`, a conversation in the terminal, through the Rope with the person's own Bib, one record and one session per conversation (§6);
 - `Apprentice` and `Practitioner` in both modes (§4);
-- the Guide's bench (G4) and its assurance statement (§13);
+- the Guide's bench (G4), its homologation (`guide@Practitioner`, lead-climber mode, spec 15 lot P7) and its assurance statement (§13);
 - the Bib on TakeCare's own agents, every role's included, and the Ranger's Identity Marker on it (D4, lot G6, §17.1).
 
 Out of 1.0:
 
 - the `Expert` level ("he hands over": the team leads, the Guide belays, stages situations and debriefs). A Guide set to `Expert` behaves as `Practitioner` and says so in `LevelSupported`;
-- the Guide's homologation and its place in the release gate (D6, spec 15 §13);
+- the homologation of the full mode's conversations (several turns): its scenario stays in the bench (spec 15 §13);
 - several turns through the Rope (D5), streaming, push notifications, an MCP surface (D2);
 - the full mode in Slack (Socket Mode inbound, the bot token, the channel scope, one record per thread): lot G7, after 1.0 (§6.5); chats other than Slack (Teams), direct messages, and channels shared with other organisations;
 - the customer's own agents' model and MCP calls through the gateway: the rest of X1 (spec 09 §8). ADR 0027 opens the Rope's host only.
@@ -344,7 +345,7 @@ As built in 0.7.0: lead-climber scenarios only. G5b (0.8.0) brings the full mode
 
 The bar is set by the product owner from the bench's first report; the proposed default is the Kiné's, five out of five. The report follows the other benches' format.
 
-**The assurance statement**, written in the chart's README and the Guide's documentation, and kept on the site's role page by the release's site pass: "In 1.0 the Guide is benched, not homologated. Its bench checks, with deterministic matchers on the demo ground, the facts and sources of its answers, its refusals outside its ground, the order of a runbook's steps and that it never claims to have acted. No judge scores its answers, and it is not part of the release's homologation gate." The Guide's homologation (a grid, a judge's calibration, two grounds, spec 15) comes after 1.0.
+**The assurance statement**, written in the chart's README and the Guide's documentation, and kept on the site's role page by the release's site pass. Amended (D6): the Guide is homologated in 1.0 (spec 15 §4.4, §13), and the statement becomes: "In 1.0 the Guide is homologated at `Practitioner`, in lead-climber mode: its answers are played on two test grounds, public and reserved questions, scored by deterministic matchers and by a judge calibrated against people on its grid, and its skill report is part of the release's homologation gate. Its bench checks the same matchers on the demo ground between releases. The full mode's conversations are benched, not homologated." Lot P7 of spec 15 writes it, once the Guide's first passing skill report exists; until then the documentation keeps the statement it has today, "In 1.0 the Guide is benched, not homologated", since it is what is true.
 
 ## 14. Test plan
 
@@ -372,7 +373,7 @@ The bar is set by the product owner from the bench's first report; the proposed 
 9. A question carrying a secret shape is refused and its text is not kept; questions and answers are stored masked at every Ranger level.
 10. Conversations are deleted 30 days after their last turn, and beyond the count cap.
 11. Every turn is one trace with the record's name as conversation id and the caller named.
-12. The Guide's bench meets the bar the product owner sets, and the assurance statement is in the chart's README and the Guide's documentation.
+12. The Guide's bench meets the bar the product owner sets, and the assurance statement is in the chart's README and the Guide's documentation. Amended: `guide@Practitioner` has a homologated skill report from both grounds (spec 15 §15, criterion 11), and the statement says so.
 13. The read-only guard and the e2e's checks of the other roles stay green.
 
 ## 16. Open questions
@@ -389,7 +390,7 @@ The bar is set by the product owner from the bench's first report; the proposed 
 
 ## 17. Lots
 
-About 5,360 lines of code and 5,570 of tests for 1.0, in eleven lots after this spec (G6's four included), each one pull request under about 1,500 lines of code (`AGENTS.md`).
+About 5,360 lines of code and 5,570 of tests for 1.0, in eleven lots after this spec (G6's four included), each one pull request under about 1,500 lines of code (`AGENTS.md`). The Guide's homologation (amendment) is spec 15's lot P7, listed below and counted there.
 
 | Lot | Content | Size (code / tests) | Needs at its build |
 |---|---|---|---|
@@ -402,6 +403,7 @@ About 5,360 lines of code and 5,570 of tests for 1.0, in eleven lots after this 
 | **G5a** | The CLI channel: `takecare guide` (§6.1, §6.4): the interactive conversation and `--ask` / `--continue`, the token command, the Rope's address from `--url` or the Guide's status, the A2A client on the Rope, the printable filter on every printed text, exit codes and the `--output json` shape; the amendments of spec 13 §2 and §3.7; the e2e conversation and the full-mode bench scenario | ~350 / ~350 | the spec 13 §2 amendment (the command calls the Rope, holds the token in memory); the spec 13 §3.7 amendment (the setting `TAKECARE_GUIDE_TOKEN_COMMAND`, environment only); model spend for its bench scenario |
 | **G5b** | Engine sessions (one context per conversation, lookup by context and message id, `Asked` for the Guide); the Rope's full mode for persons (the context returned and accepted, one turn at a time, ends), the full-mode runner, the record's turns, telemetry | ~750 / ~750 | the conversation content in records (D7, decided) |
 | **G6** | Before 1.0 (D4): the Bib on TakeCare's own agents and the Ranger's Identity Marker, in four lots, B0 to B3 (§17.1), after the desk and live spikes; B0 hardens the Rope's Bib first | ~1,410 / ~1,620 | ADR 0030 accepted; the gated items of §17.1 |
+| **P7** | (amendment, spec 15 §16) The Guide homologated: its grid, floor and calibration series, its questions made homologation scenarios on both grounds, `hack/homologate.sh` for `guide@Practitioner`, the gate's list, and the assurance statement in `docs/how-to/guide.md`, the chart's README and `test/bench/README.md` | ~400 / ~300 | model spend; the two scorers' time; the release workflow's list of skills |
 | **G7** | After 1.0: the full mode in Slack (§6.5): the `chat` connector type, the Slack server's chat mode over Socket Mode and the `chat-slack` add-on, the bot token's Secret, the channels as the Guide's scope, one record per thread, replies posted by the operator; designed in its own amendment of this spec first | not estimated (the earlier design was ~750 / ~700) | its design; the add-on's Secret (secrets handling); the connector type in the CRD; the Slack app's scopes |
 
 Order and seams: G1 first. G2 follows G1 (its smoke renders the Bib with G1's builder). G3a follows G1; G3b follows G3a and G2. G4 follows G3b. G5b follows G3b. G5a follows G5b, since the command's conversation needs the Rope's full mode; its client and its tests against a stub Rope server can be written beside G5b. As built: G5a's client was merged before G5b, its conversations refused with 403 until G5b, which ships in 0.8.0. G6 follows ADR 0030's acceptance; its lots go in the order B0, B1, B2, B3 (§17.1). G7 starts after 1.0, from G5b's sessions. G3 is split at the line between the controller (G3a) and the endpoint (G3b), each useful and reviewable alone. A lot heading past its size is split at a seam proposed before it is written.
@@ -467,8 +469,8 @@ Each needs its own go when its lot is built:
 - **The `takecare` command** (G5a): spec 13 §2 amended for the one call it gains, to the Rope's public address with the person's token, and for that token, held in memory only, never printed or stored (§6.1); spec 13 §3.7 amended for the setting `TAKECARE_GUIDE_TOKEN_COMMAND`, read from the process environment only, never from a settings file, split on spaces into a program and its arguments with no quoting and no shell, and run with the process environment and no setting value added. Its writes do not change: the `AGENTS.md` rule on the command's writes and its write client's method-set test stay as they are.
 - **`captureContent` and stored content**: questions and answers in records, masked, 30 days (D7, decided); traces unchanged.
 - **Pins**: none expected for G1 to G5b; agentgateway 1.7.0 and kagent 0.10.6 as pinned. G6 adds the agentgateway data-plane image's digest (§17.1).
-- **Workflows**: none in 1.0 (the Guide is not in the homologation gate, D6); the bench runs on demand like the others.
-- **Model spend**: the Guide's bench runs.
+- **Workflows**: amended, the Guide added to the release workflow's list of homologated skills (spec 15 lot P7, D6); the bench runs on demand like the others.
+- **Model spend**: the Guide's bench runs; amended, its calibration's and its homologation's runs (spec 15 §17).
 - **Lot G6** (before 1.0): the image pin, the gateway rules (the Rope's single `Require`, and the operator's subject on every route it calls included), the chart's sidecar values, readiness probe and operator token, the API's conditions and inventory fields, and the operator reading its own token, as §17.1 names them; no generated RBAC.
 - **After 1.0, with G7**: the connector type `chat`; the chat-slack add-on's Secret, its app-level and bot tokens referenced by name (secrets handling); the Slack app's scopes.
 
