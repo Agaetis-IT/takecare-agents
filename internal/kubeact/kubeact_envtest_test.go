@@ -13,6 +13,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -75,10 +76,18 @@ func TestWriterUnderPolicies(t *testing.T) {
 		!strings.Contains(err1.Error(), "spec.actor must be your own Kubernetes username") || !strings.Contains(err1.Error(), "admission policy") {
 		t.Errorf("a forged actor: %v", err1)
 	}
-	// A spec change through the pause's patch.
+	// A spec change through the pause's patch. Admitted before the policy
+	// applies, it is undone: the next try must change the spec again, or
+	// the policy would see no change and admit it.
 	var err2 error
 	_ = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
 		err2 = w.patch(ctx, role, []byte(`{"spec":{"suspend":true}}`))
+		if err2 == nil {
+			undo := client.RawPatch(types.MergePatchType, []byte(`{"spec":{"suspend":false}}`))
+			if err := admin.Patch(ctx, kine.DeepCopy(), undo); err != nil {
+				return false, err
+			}
+		}
 		return err2 != nil && strings.Contains(err2.Error(), "takecare-pause-only"), nil
 	})
 	if !errors.As(err2, &refused) || !strings.Contains(err2.Error(), "the spec changes through its pull request") {

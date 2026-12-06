@@ -47,6 +47,10 @@ func TestOperatorRunsUnderTheChartRoles(t *testing.T) {
 				return c.List(ctx, &corev1.SecretList{}, client.InNamespace(OperatorNamespace))
 			},
 			"list the cluster-scoped Platforms": func() error { return c.List(ctx, &v1alpha1.TakeCarePlatformList{}) },
+			// The Pisteur reads the add-ons' pods (spec 17 §8).
+			"list Pods in the operator namespace": func() error {
+				return c.List(ctx, &corev1.PodList{}, client.InNamespace(OperatorNamespace))
+			},
 		}
 		for name, do := range allowed {
 			if err := do(); err != nil {
@@ -56,9 +60,7 @@ func TestOperatorRunsUnderTheChartRoles(t *testing.T) {
 		refused := map[string]func() error{
 			"list Intendants cluster-wide":         func() error { return c.List(ctx, &v1alpha1.TakeCareIntendantList{}) },
 			"list Secrets in the engine namespace": func() error { return c.List(ctx, &corev1.SecretList{}, client.InNamespace(EngineNamespace)) },
-			"list Pods in the operator namespace": func() error {
-				return c.List(ctx, &corev1.PodList{}, client.InNamespace(OperatorNamespace))
-			},
+			"list Pods cluster-wide":               func() error { return c.List(ctx, &corev1.PodList{}) },
 			"delete a Secret in the operator namespace": func() error {
 				return c.Delete(ctx, &corev1.Secret{Namespace: OperatorNamespace, Name: "any"})
 			},
