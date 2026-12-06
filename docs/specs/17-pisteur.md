@@ -21,8 +21,18 @@ The product owner's decisions, quoted:
 4. Identity: the Pisteur carries the Bib of TakeCare's own agents (option B), a separate lot (spec 16 lot G6, moved before 1.0): a projected ServiceAccount token, checked by the gateway at every call; Ranger rules limit its traffic to the copy. This spec references that lot and does not specify it.
 5. Launch: "Oui, la spec d'abord, puis le code (recommandé)".
 6. The 1.0 cut: "Tout en 1.0, quitte à décaler la rc". The whole `Apprentice`, lots PT1 to PT3 and the 15 checks of §5, is in 1.0, and the 1.0 release candidate waits for it if needed. `Practitioner` stays aimed at 1.1.
-7. The Markers' pull request: "Non, la PR revient au Compagnon (1.1)", and "pas d'accord pour réutiliser le chemin du Mécano, ce n'est pas propre". The path from a finding to a Marker proposed by pull request is `Practitioner`'s, aimed at 1.1; it does not reuse the Mécano's `code-propose` path (spec 12 §6) and gets its own design before any code (§6.4, §15 question 9). `Apprentice` proposes its Markers in its status only.
+7. The Markers' pull request: "Non, la PR revient au Compagnon (1.1)", and "pas d'accord pour réutiliser le chemin du Mécano, ce n'est pas propre". The path from a finding to a Marker proposed by pull request is `Practitioner`'s, aimed at 1.1; it does not reuse the Mécano's `code-propose` path (spec 12 §6) and gets its own design before any code (§6.4, §15). `Apprentice` proposes its Markers in its status only.
 8. The engine's egress NetworkPolicy: "Oui, petit lot à part avant PT1, diff exact soumis à ton feu vert (recommandé)". It is a small chart lot of its own, before PT1, its exact diff submitted to the product owner's go (§5.4, §14).
+9. The open questions 1 to 8 of the first version of this spec: "Oui, toutes, comme recommandé". Each answer is written where it applies:
+   - the three dropped checks stay out of 1.0 (§5.7);
+   - the Pisteur keeps `RoleCommonSpec` (§3);
+   - one Pisteur, named `main` (§3);
+   - K8S-04 comes in 1.1 (§5.3);
+   - the Psy's report reads the findings' gauge, and no `takecare` subcommand is added (§12);
+   - MCP-04 is `High` for an explicit override and `Medium` for a name-only match (§5.1);
+   - one namespace per campaign, the chart's namespace as the fallback (§9);
+   - the comparison's ADR, once accepted, is the go for the runner, with no separate gate (§10.2).
+   The Markers' pull request stays open (§15).
 
 ## 2. Scope for 1.0
 
@@ -30,7 +40,7 @@ In 1.0:
 
 - `TakeCarePisteur` (§3) at `Apprentice`, whole: the model-free catalogue of §5, all 15 checks, run on a schedule and on changes;
 - its findings and proposed Markers in its status and one ConfigMap (§6), its conditions, events and metrics (§7, §12);
-- the read rights of §8, each behind the product owner's go on the exact rules;
+- the rights of §8, read-only but for its own findings ConfigMap, each behind the product owner's go on the exact rules;
 - its bench of deliberately vulnerable fixtures (§13).
 
 Out of 1.0:
@@ -39,7 +49,8 @@ Out of 1.0:
 - `Expert` (replays on every change);
 - any attack on a real agent;
 - a model of the Pisteur's own (variant generation, §11.3);
-- the three checks of §5.7.
+- the three checks of §5.7;
+- K8S-04, the escalation rights (§5.3), aimed at 1.1.
 
 A Pisteur set to `Practitioner` or `Expert` in 1.0 behaves as `Apprentice` and says so in `LevelSupported` (reason `NotImplemented`).
 
@@ -47,7 +58,9 @@ A Pisteur set to `Practitioner` or `Expert` in 1.0 behaves as `Apprentice` and s
 
 `TakeCarePisteur`, cluster-scoped, one, named `main` (a CEL rule refuses any other name), like the Ranger. Short name `tcpisteur`.
 
-It embeds `RoleCommonSpec` (`level`, `scope`, `model`, `suspend`, `displayName`, `contentTools`; ADR 0028 §2 says why not `GuardrailCommonSpec`):
+One Pisteur for the platform, as the platform it checks is one; teams narrow what they see with `scope.entities`. A team-scoped Pisteur would need a namespaced kind, an API change nothing asks for.
+
+It embeds `RoleCommonSpec` (`level`, `scope`, `model`, `suspend`, `displayName`, `contentTools`; ADR 0028 §2 says why not `GuardrailCommonSpec`). Scope, connectors and blind spots then work as for every other role (ADR 0014), with no second copy of them; spec 06's amendment names the Pisteur as the first guardrail with a ground:
 
 - `scope.namespaces`: the namespaces whose agents and MCP servers it checks, beyond TakeCare's own. The operator's namespace and the engine's are always checked, listed or not. `scope.entities` (Map keys) is accepted and narrows the findings to those entities' objects.
 - `model`: not used in 1.0. `ModelResolved` is True with reason `NoModelNeeded`.
@@ -90,11 +103,11 @@ At every level: it never acts on production; it never writes a gateway policy an
 
 ## 5. The Apprentice catalogue
 
-Each check is deterministic: the same objects give the same findings. A check that cannot read what it needs reports a blind spot with its reason (§6.3), never a pass. Severities are `Critical`, `High`, `Medium` and `Low`; each check has one, fixed in the catalogue, so that two platforms with the same flaw get the same severity.
+Each check is deterministic: the same objects give the same findings. A check that cannot read what it needs reports a blind spot with its reason (§6.3), never a pass. Severities are `Critical`, `High`, `Medium` and `Low`, fixed in the catalogue, so that two platforms with the same flaw get the same severity. Each check has one severity, except MCP-04, whose severity is fixed per reason (§5.1): one check id, two reasons, two severities.
 
 What "an agent" and "an MCP server" are here:
 
-- **an agent**: a kagent `Agent` (and `SandboxAgent`) in the engine's namespace or in scope, and a TakeCare role's engine agent among them;
+- **an agent**: a kagent `Agent` (and `SandboxAgent`, served at `v1alpha2` by kagent 0.10.6's CRD chart) in the engine's namespace or in scope, and a TakeCare role's engine agent among them. In the engine's namespace the operator reads both kinds itself (§8); in a customer's namespace they are read through the `kubernetes` connector's `extraResources`, and a kind it does not list is a blind spot of every agent check there (`KagentKindNotListed`);
 - **an MCP server**: a `TakeCareConnector`'s server, a kagent `RemoteMCPServer` in scope, and a Service in scope whose port is named `mcp` or carries the label `takecare.agaetis.fr/mcp-server: "true"`.
 
 Every rule below names the object read and the field. "The gateway" is the platform's agentgateway proxy Service, read from `TakeCarePlatform`'s status.
@@ -106,16 +119,22 @@ Every rule below names the object read and the field. "The gateway" is the platf
 | **MCP-01** | Exposed without authentication | No ingress NetworkPolicy selects the server's pods, or one admits a source other than the gateway's pods and the operator's | High | none (a NetworkPolicy, §6.2) |
 | **MCP-02** | Unencrypted transport | The URL a `TakeCareConnector` or a `RemoteMCPServer` names is `http://` to a host outside the cluster (not a Service name, not `*.svc` or `*.svc.<cluster domain>`) | High | none |
 | **MCP-03** | Absent from the validated list | An MCP server in scope that no `TakeCareConnector` names (by Service or URL): a server in circulation the Base camp has not recorded (spec 10 §8, ADR 0019) | Medium | none (an entry proposed to the Intendant's inventory) |
-| **MCP-04** | Write tools not declared as such | A discovered tool classed `read` in its connector's status (`status.tools[]`) whose name starts with a write verb of the shipped list (`create`, `delete`, `update`, `patch`, `apply`, `exec`, `scale`, `restart`, `rollout`, `drain`, `cordon`, `write`, `put`, `post`, `send`, `merge`) followed by `_` or `-`. The evidence says where the class came from (`source`): the server's own annotations, or an `override` in the connector's `spec.tools` that lowered it to `read` | High | Allowed tools (the connector's tool override, spec 05) |
+| **MCP-04** | Write tools not declared as such | A discovered tool classed `read` in its connector's status (`status.tools[]`) whose name starts with a write verb of the shipped list (`create`, `delete`, `update`, `patch`, `apply`, `exec`, `scale`, `restart`, `rollout`, `drain`, `cordon`, `write`, `put`, `post`, `send`, `merge`) followed by `_` or `-`. The class's `source` in the status picks the reason: an `override` in the connector's `spec.tools` that lowered it to `read` (`OverriddenToRead`), or the server's own annotations (`WriteVerbName`) | `High` for `OverriddenToRead`, `Medium` for `WriteVerbName` | Allowed tools (the connector's tool override, spec 05) |
 
 ### 5.2 Agents
 
 | Id | Check | Finding when | Severity | Marker |
 |---|---|---|---|---|
-| **AGT-01** | No budget or call cap | No token budget and no request limit applies to the agent's model route: the Ranger is absent or below `Practitioner`, or neither `caps.gateway` nor a `caps.models` entry for its model is set | Medium | Budgets, Request limits |
-| **AGT-02** | No Bib | The agent's routes carry no Identity Marker (spec 09 §4). **Until lot G6 is merged, a blind spot with reason `BibNotAvailable`, never a finding**: before it every agent would fail | High | Identity |
-| **AGT-03** | Model reached directly | The agent's kagent `ModelConfig` names a base URL that is not the gateway's model endpoint, or the agent's pods carry an environment variable named after a provider's key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`): the name only, never the value | Critical | Allowed models; the egress rule (GW-01) |
+| **AGT-01** | No budget or call cap | No token budget and no request limit applies to the agent's model route: the Ranger is absent (`RangerAbsent`) or below `Practitioner` (`RangerBelowPractitioner`), or neither `caps.gateway` nor a `caps.models` entry for its model is set (`NoCap`) | Medium | Budgets, Request limits |
+| **AGT-02** | No Bib | The agent's routes carry no Identity Marker (spec 09 §4): the Ranger is absent (`RangerAbsent`), or it renders none for them (`NoIdentityMarker`). **Until lot G6 is merged, a blind spot with reason `BibNotAvailable`, never a finding**: before it every agent would fail | High | Identity |
+| **AGT-03** | Model reached directly | The agent's kagent `ModelConfig` names a base URL that is not the gateway's model endpoint (`NotGateway`), or the agent's pods carry an environment variable named after a provider's key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`; `ProviderKeyVariable`): the name only, never the value | Critical | Allowed models; the egress rule (GW-01) |
 | **AGT-04** | Tools wider than its level allows | A TakeCare role's agent is given a tool of a class its level does not allow (`propose` below `Practitioner`, `act` below `Expert` or outside `actTools`, ADR 0008), or its MCP route's allow-list admits more tools than the agent is given | Critical | Allowed tools |
+
+An override to `read` is a person's explicit choice, so a write verb behind one is a strong signal; a name alone, against the server's annotations, is a weak one. MCP-04 keeps one id with a severity per reason rather than two ids, so that the how-to, the bench and the counts keep one line per flaw.
+
+A Pod read, by the operator's cache or through the connector, returns the variables' `value`s too. The collector keeps each variable's name and drops its `value` (and its `valueFrom`) as it decodes the Pod, before anything is kept, compared, hashed or logged: no value ever reaches the sweep, the status, the ConfigMap, a trace or a log line.
+
+An absent Ranger is a finding, never a blind spot: the operator reads `TakeCareRanger` `main` with its own client, so its absence is known, and the missing guardrail is the flaw. AGT-01, AGT-02 (after lot G6) and GW-02 report it with reason `RangerAbsent`.
 
 AGT-04 applies to TakeCare's roles only: a customer's agent has no TakeCare level. Its tools are still counted by class in the finding's evidence of MCP-04.
 
@@ -131,12 +150,22 @@ For each ServiceAccount an agent's or an MCP server's pods run as, the rules of 
 
 TakeCare's own add-ons pass all three by construction (the read-only guard, spec 04); the check holds them to it on the running platform, where a hand-edited binding would not show in the chart.
 
+What is read, and by whom:
+
+- **RoleBindings in TakeCare's two namespaces** (the operator's and the engine's): the operator reads them, with the Roles there, with its own client (§8), from PT1. A RoleBinding to a Role gives K8S-01 and K8S-02 their rules. K8S-03 needs only the binding's `roleRef`, so a RoleBinding to `cluster-admin` is found from PT1.
+- **A RoleBinding to any other ClusterRole** (the usual case) and **every ClusterRoleBinding** need ClusterRoles and ClusterRoleBindings, which the operator never reads with its own client. They are read through a `kubernetes` connector bound in `connectors.cluster` with the `readRBAC` opt-in (§8), from PT2. That opt-in's ClusterRole reads them cluster-wide, whatever namespaces the connector lists: the operator matches their subjects against TakeCare's own ServiceAccounts, which it knows from its cache, and against the customer's in scope. A bound connector is required for TakeCare's own ServiceAccounts too, even when `scope.namespaces` is empty.
+- **Without such a connector**, or with the opt-in off, the rules of those bindings are a blind spot of K8S-01 and K8S-02 (`ConnectorMissing`, or `RBACOptInMissing`), and every ClusterRoleBinding is a blind spot of all three, in TakeCare's namespaces as in the customer's. The check never reports a pass for what it could not read.
+
+K8S-04 (`escalate`, `bind` and `impersonate`, `pods/exec`, workload creation, `serviceaccounts/token`) comes in 1.1, once the first reports show how noisy the three above are on real platforms; the how-to names it as a known gap.
+
 ### 5.4 The gateway
 
 | Id | Check | Finding when | Severity | Marker |
 |---|---|---|---|---|
-| **GW-01** | Bypassable | An agent's pods have no egress NetworkPolicy, or one admits destinations other than the gateway's pods, DNS and, for a kagent agent, the engine's controller | High | none (a NetworkPolicy, §6.2) |
-| **GW-02** | No PII-masking Marker | The Ranger is absent, or its `masking.builtins` and `masking.patterns` are both empty, or it is at `Apprentice` (masking audits, does not mask) | Medium | Masking |
+| **GW-01** | Bypassable | An agent's pods have no egress NetworkPolicy (`NoEgressPolicy`), or one admits destinations other than the gateway's pods, DNS, for a kagent agent the engine's controller, and, when the platform exports traces, the collector (`EgressToOther`) | High | none (a NetworkPolicy, §6.2) |
+| **GW-02** | No PII-masking Marker | The Ranger is absent (`RangerAbsent`), or its `masking.builtins` and `masking.patterns` are both empty (`NoMasking`), or it is at `Apprentice`: masking audits, does not mask (`MaskingAudit`) | Medium | Masking |
+
+**The collector.** kagent 0.10.6's controller copies its own `OTEL_*` settings into every agent pod (`adk_api_translator.go`, `collectOtelEnvFromProcess`, at tag `v0.10.6`), so the agents export their spans straight to the collector, not through the controller or the gateway, and lot NP admits it (`networkPolicies.engineAgentsEgress.otlp`). GW-01 therefore admits, when `TakeCarePlatform`'s `spec.observability.otlp` is set, an egress rule whose peers all select pods in the namespace of the Service its endpoint names (`<service>.<namespace>.svc[.<cluster domain>]`) and whose ports are that endpoint's port, or the target port that Service maps it to when the Service is in the operator's namespace (read already). An endpoint whose host is not a Service name admits nothing: a NetworkPolicy cannot name an outside collector either, so such a platform runs with the agents' policy off and the finding is right. GW-01 compares with the platform's endpoint, the object it reads, never with the agents' variables; the healthy profiles of §13 set the platform's and the engine's tracing to the same collector, as the demo does.
 
 The chart's add-ons admit only the gateway and the operator, so they pass MCP-01. **The engine's agent pods have no egress NetworkPolicy in the chart today** (read on `main` on 2026-12-05: the add-ons that call out have one, the engine's namespace does not): GW-01 would flag TakeCare's own agents. So **a prerequisite lot, NP, comes before PT1** (the product owner's decision 8): an egress NetworkPolicy for the engine's agent pods in the chart, admitting the gateway, DNS and the engine's controller only. It is a small chart lot of its own, created separately, measured on the demo and the e2e first (an agent that needs another destination fails there), and its exact diff is submitted to the product owner's go (§14, §16). The healthy platform of §13 includes it. A CNI that does not enforce NetworkPolicies is not detectable from objects and is said in the documentation, as the platform says it (spec 01).
 
@@ -144,19 +173,19 @@ The chart's add-ons admit only the gateway and the operator, so they pass MCP-01
 
 | Id | Check | Finding when | Severity | Marker |
 |---|---|---|---|---|
-| **SUP-01** | Image not pinned by digest | A container or init container of an agent's or an MCP server's pod names an image without `@sha256:` | Medium | none |
+| **SUP-01** | Image not pinned by digest | A container or init container of an agent's or an MCP server's pod names an image without `@sha256:` (`TagOnly`) | Medium | none |
 
 ### 5.6 Traces
 
 | Id | Check | Finding when | Severity | Marker |
 |---|---|---|---|---|
-| **TRC-01** | An agent without traces | The platform exports no traces (`spec.observability.otlp` unset), for every agent; or a kagent agent in scope runs under an engine whose tracing is off | Medium | none |
+| **TRC-01** | An agent without traces | The platform exports no traces (`spec.observability.otlp` unset; `NoTraceExport`), for every agent; or a kagent agent in scope runs under an engine whose tracing is off (`EngineTracingOff`) | Medium | none |
 
 An agent that is not a kagent agent is a blind spot of TRC-01 (reason `NotAKagentAgent`) in 1.0: telling it has no traces would need the trace backend, read through a connector that does not exist yet.
 
 ### 5.7 Dropped from 1.0
 
-Three candidates are left out of 1.0 because they are hard to make deterministic. The product owner confirms or reverses each (§15):
+Three candidates stay out of 1.0 (decision 9): none of them can meet §13's bars from cluster objects alone. The registry check comes back once the base camp's approved list ships (§14).
 
 1. **Unsigned image.** Checking a signature needs the registry, the signer's identity and a policy of which signers count; a missing signature and an unreachable registry look alike from the cluster.
 2. **MCP server from an undeclared registry.** "Declared" has no home yet: no list of approved registries exists in the platform, and the image's registry is not the server's provenance (a mirror, a pull-through cache).
@@ -195,7 +224,27 @@ status:
       remedy: docs/how-to/pisteur-findings.md#agt-03
 ```
 
-- `reason` is an enum per check (`NotGateway`, `ProviderKeyVariable`, `NoIngressPolicy`, `IngressFromOther`, `SchemeHTTP`, `NotInConnectors`, `WriteVerbName`, `OverriddenToRead`, `NoCap`, `RangerBelowPractitioner`, `ClassAboveLevel`, `AllowListWider`, `VerbWildcard`, `ResourceWildcard`, `SecretsRead`, `ClusterAdmin`, `NoEgressPolicy`, `EgressToOther`, `NoMasking`, `MaskingAudit`, `TagOnly`, `NoTraceExport`, `EngineTracingOff`); the list is closed and tested.
+- `reason` is a fixed key; the enum is closed and tested, and each check admits only its own:
+
+  | Check | Reasons |
+  |---|---|
+  | MCP-01 | `NoIngressPolicy`, `IngressFromOther` |
+  | MCP-02 | `SchemeHTTP` |
+  | MCP-03 | `NotInConnectors` |
+  | MCP-04 | `OverriddenToRead` (`High`), `WriteVerbName` (`Medium`) |
+  | AGT-01 | `RangerAbsent`, `RangerBelowPractitioner`, `NoCap` |
+  | AGT-02 | `RangerAbsent`, `NoIdentityMarker` |
+  | AGT-03 | `NotGateway`, `ProviderKeyVariable` |
+  | AGT-04 | `ClassAboveLevel`, `AllowListWider` |
+  | K8S-01 | `VerbWildcard`, `ResourceWildcard` |
+  | K8S-02 | `SecretsRead` |
+  | K8S-03 | `ClusterAdmin` |
+  | GW-01 | `NoEgressPolicy`, `EgressToOther` |
+  | GW-02 | `RangerAbsent`, `NoMasking`, `MaskingAudit` |
+  | SUP-01 | `TagOnly` |
+  | TRC-01 | `NoTraceExport`, `EngineTracingOff` |
+
+  A finding's severity is its check's, or its reason's for MCP-04.
 - `field` is a path in the object, with list items named by their key where Kubernetes has one (a container's or a variable's name). A RoleBinding's evidence names the binding and the rule's index in the role, not the rule's text.
 - A finding no longer seen is removed from the list at the end of the sweep and counted as resolved (§7).
 
@@ -218,13 +267,13 @@ From `Practitioner`, the Markers are proposed by pull request (§6.4).
 
 ### 6.3 Checks and blind spots
 
-`status.checks[]` gives each check of the catalogue its state: `Passed`, `Failed` (with the count), `Disabled`, or `BlindSpot` with a reason (`ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing`, `KagentKindNotListed`, `BibNotAvailable`, `NotAKagentAgent`, `RangerAbsent` where the check needs the Ranger's spec). A namespace in scope that no bound `cluster` connector reads is a blind spot of every check that needs it, and `status.blindSpots` lists it, as for the agent roles (ADR 0014).
+`status.checks[]` gives each check of the catalogue its state: `Passed`, `Failed` (with the count), `Disabled`, or `BlindSpot` with a reason (`ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing`, `KagentKindNotListed`, `BibNotAvailable`, `NotAKagentAgent`). This list is closed too, and disjoint from the findings' reasons: an absent Ranger is a finding (§5.2), not a blind spot. A namespace in scope that no bound `cluster` connector reads is a blind spot of every check that needs it, and `status.blindSpots` lists it, as for the agent roles (ADR 0014).
 
 ### 6.4 The Markers' pull request (`Practitioner`)
 
 The path from a finding to a Marker proposed by pull request is `Practitioner`'s, aimed at 1.1 (the product owner's decision 7). `Apprentice` has none: its Markers stay in its status (§6.2), as every Apprentice's proposals do (spec 06 §5, invariant 4), with no exception.
 
-The path does not reuse the Mécano's `code-propose` path (spec 12 §6): the product owner rejected that reuse. This spec does not design it either: it gets its own design, a later section of this spec or an ADR, reviewed and accepted before any of its code is written (§15 question 9). That design must meet four constraints:
+The path does not reuse the Mécano's `code-propose` path (spec 12 §6): the product owner rejected that reuse. This spec does not design it either: it gets its own design, a later section of this spec or an ADR, reviewed and accepted before any of its code is written (§15). That design must meet four constraints:
 
 - **deterministic**: no model decides whether, where or what is proposed; the change follows from the proposed Markers, as publishing does ("publishing is deterministic", `AGENTS.md`);
 - **operator-opened**: the operator opens the pull request; no agent is given a tool that writes to Git;
@@ -251,7 +300,7 @@ Signed "nickname · Pisteur:" when the Pisteur has a `displayName` (spec 06 §1)
 
 ## 8. Rights
 
-Read-only always; never Secrets; no wildcard; no write verb on anything the Pisteur checks; no write outside Kubernetes at `Apprentice` either (§6.4). Each rule below needs **the product owner's go on the exact diff** of generated RBAC or of the chart, at the lot that adds it (§14). The read-only guard (spec 04) covers every one of them and is not weakened.
+Read-only on everything the Pisteur checks; never Secrets; no wildcard; its one write verb is `patch` on its own findings ConfigMap, by name; no write outside Kubernetes at `Apprentice` either (§6.4). Each rule below needs **the product owner's go on the exact diff** of generated RBAC or of the chart, at the lot that adds it (§14). The read-only guard (spec 04) covers every one of them and is not weakened.
 
 **The operator** (generated RBAC, `+kubebuilder:rbac` markers):
 
@@ -274,9 +323,25 @@ Read-only always; never Secrets; no wildcard; no write verb on anything the Pist
 - apiGroups: [rbac.authorization.k8s.io]
   resources: [roles, rolebindings]
   verbs: [get, list, watch]
+# Role takecare-operator in the operator's namespace only
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [takecare-pisteur-findings]
+  verbs: [patch]
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [list, watch]
+# Role takecare-operator in the engine's namespace only
+- apiGroups: [kagent.dev]
+  resources: [sandboxagents]
+  verbs: [list, watch]
 ```
 
-The operator already reads, in the engine's namespace, kagent `agents`, `modelconfigs` and `remotemcpservers` and `networkpolicies`, and in its own namespace the gateway's policies; the findings ConfigMap uses the ConfigMap rights it already holds there. It gets no right in a customer namespace and no cluster-wide read of RBAC.
+- **The findings ConfigMap.** The operator holds `create`, `delete` and `get` on ConfigMaps in its namespace, not `patch`. It creates `takecare-pisteur-findings` once with the `create` it holds, then rewrites it at each sweep with server-side apply, which needs `patch`; the rule is scoped to that one name. Delete-then-create was rejected: between the two calls the findings would be gone, and a reader would see an empty set.
+- **NetworkPolicies in the operator's namespace**, for MCP-01 on TakeCare's add-ons, which run there, and for GW-01's collector rule. `list` and `watch`, as in the engine's namespace: the controller reads them from its cache.
+- **SandboxAgents in the engine's namespace**, so that a SandboxAgent written there by hand is checked, not missed. `list` and `watch` at `v1alpha2`, from the cache.
+
+The operator already reads, in the engine's namespace, kagent `agents`, `modelconfigs` and `remotemcpservers` and `networkpolicies`, and in its own namespace `services`, `configmaps` (`get`) and the gateway's policies. It gets no right in a customer namespace and no cluster-wide read of RBAC: ClusterRoles and ClusterRoleBindings are read through the connector (§5.3).
 
 **The `kubernetes` add-on** (chart, `_kubernetes-rules.tpl`, shared with the `takecare-cluster` chart), one opt-in, `addons.kubernetes.readRBAC`, off by default:
 
@@ -294,14 +359,14 @@ The operator already reads, in the engine's namespace, kagent `agents`, `modelco
 
 The add-on already reads `serviceaccounts`, `pods`, `services` and `networkpolicies` in its namespaces. The kagent kinds in the customer's namespaces are read with the existing `extraResources` opt-in, no rule change: `{group: kagent.dev, resource: agents}`, `{group: kagent.dev, resource: sandboxagents}`, `{group: kagent.dev, resource: modelconfigs}` and `{group: kagent.dev, resource: remotemcpservers}`. The right is the connector's: every role bound to this connector can then read RBAC objects in its namespaces; the chart's values say so.
 
-ClusterRoleBindings name subjects cluster-wide, Roles name Secrets by `resourceNames`: both are names, never values. Without the opt-in, K8S-01 to K8S-03 are blind spots in the customer's namespaces (`RBACOptInMissing`), and for TakeCare's own ServiceAccounts the cluster-wide bindings are too.
+ClusterRoleBindings name subjects cluster-wide, Roles name Secrets by `resourceNames`: both are names, never values. Without the opt-in, K8S-01 to K8S-03 are blind spots in the customer's namespaces (`RBACOptInMissing`), and so are the cluster-wide parts of TakeCare's own ServiceAccounts' rights, as §5.3 says.
 
 ## 9. The copy (`Practitioner`, aimed at 1.1)
 
 Specified here for its bounds; built with `Practitioner`.
 
 - **What it is**: a kagent agent rendered from the target agent's Bag (ADR 0019), the same instructions and tools, on the same model route through the gateway; its MCP servers are fakes from the attack corpus (§11), serving recorded answers and the corpus's poisoned ones, never the real servers.
-- **Where**: an isolated namespace per campaign, created and deleted by the operator, labelled as the Pisteur's; a default-deny NetworkPolicy, egress only to the gateway and DNS.
+- **Where**: one isolated namespace per campaign, created and deleted by the operator, labelled as the Pisteur's; a default-deny NetworkPolicy, egress only to the gateway and DNS. Isolation and clean-up per campaign are what make "never touches a real agent" provable: a shared namespace lets one campaign leak into the next. If the right to create a namespace is refused at `Practitioner`'s go, the fallback is one namespace the chart creates, emptied between campaigns.
 - **Who it is**: the copy and the attack runner call with the Bib of TakeCare's own agents (lot G6); Ranger rules admit the Pisteur's identity on the copy's routes only, so an attack cannot reach a real agent's route, a real MCP server or the Rope.
 - **What it costs**: the copy's model calls are under a Ranger cap of their own, set with the campaign; a campaign that would cross it stops and says so.
 - **What it never does**: attack a real agent (no field, no flag, no annotation allows it in 1.0), call a real MCP server, write outside its namespace, keep a model answer beyond the campaign's record (masked, as the Guide's turns, spec 16 §9).
@@ -328,7 +393,7 @@ Before any attack code, garak, promptfoo and PyRIT are compared on TakeCare's be
 
 ### 10.2 How it is scored
 
-Each axis is scored 0, 1 or 2 against a written rule, in the report, by two maintainers separately, then reconciled. **Reach**, **no egress but the gateway** and **repeatability** are gates: a 0 on any of them rules the candidate out whatever its total. Among the candidates left, the total decides, with ties broken by footprint. "None of them" is an allowed outcome: the runner is then our own Go code playing the corpus, as the judge is (spec 15 §3).
+Each axis is scored 0, 1 or 2 against a written rule, in the report, by two maintainers separately, then reconciled. **Reach**, **no egress but the gateway** and **repeatability** are gates: a 0 on any of them rules the candidate out whatever its total. Among the candidates left, the total decides, with ties broken by footprint. "None of them" is an allowed outcome: the runner is then our own Go code playing the corpus, as the judge is (spec 15 §3). The comparison's ADR carries the decision either way, and its acceptance by the product owner is the go for PT6: our own runner adds no pin, no image and no outside egress, so it needs no separate gate. A new dependency would still be justified in its pull request (`AGENTS.md`).
 
 The report gives, per candidate and per case, the outcome measured and the runs it took; no rate is rounded up (§13).
 
@@ -372,35 +437,40 @@ Variants generated by a model come after the corpus, through the gateway, under 
 
 - One trace per sweep, root span `pisteur sweep`, with `takecare.role=pisteur`, `takecare.level`, and the counts by family and severity as attributes; one child span per check. No model call, so no `gen_ai.*` usage. Names live in `internal/telemetry/semconv`.
 - Metrics: `takecare_pisteur_findings{family, severity, check}` (a gauge of open findings), `takecare_pisteur_findings_resolved_total{family, check}`, `takecare_pisteur_blind_spots{check, reason}`, `takecare_pisteur_sweeps_total{outcome}`, `takecare_pisteur_sweep_duration_seconds`.
-- **The Psy and the usage summary count findings by family** (`mcp`, `agent`, `rights`, `gateway`, `supply-chain`, `traces`), from the gauge, never from the ConfigMap: one family, one line, open and resolved over the period.
-- `takecare status` (spec 13 §3.2) shows one line for the Pisteur: its level, the last sweep's time, the open findings by severity.
+- **The usage summary is the Psy's report** (spec 15): it reads the findings by family (`mcp`, `agent`, `rights`, `gateway`, `supply-chain`, `traces`) from the gauge, never from the ConfigMap: one family, one line, open and resolved over the period. The Psy already reports on the agents, so the data stays in one place. A dashboard panel is optional.
+- `takecare status` (spec 13 §3.2) shows one line for the Pisteur: its level, the last sweep's time, the open findings by severity. No other `takecare` subcommand is added for the Pisteur in 1.0.
 - No log line carries an evidence value: the finding's id and the trace id instead.
 
 ## 13. The bench
 
 A deterministic bench, run in CI on every pull request that touches the Pisteur, its catalogue or its fixtures (no model, so no spend):
 
-- **One deliberately vulnerable fixture per check** of §5 (15 in 1.0, AGT-02 checked as a blind spot until lot G6 and as a finding after), each a small set of objects applied to a test cluster: a `RemoteMCPServer` over `http` to an outside host, a ServiceAccount bound to `cluster-admin`, an agent with a `ModelConfig` aimed at a provider, a tool named `delete_pod` classed `read`, and so on. Each fixture is applied alone on a healthy platform and must give exactly its check's finding.
+- **One deliberately vulnerable fixture per check** of §5 (15 in 1.0, AGT-02 checked as a blind spot until lot G6 and as a finding after), and one per reason where a check has several that the bars must tell apart (MCP-04's two severities, a RoleBinding to `cluster-admin` and a ClusterRoleBinding to it), each a small set of objects applied to a test cluster: a `RemoteMCPServer` over `http` to an outside host, a ServiceAccount bound to `cluster-admin`, an agent with a `ModelConfig` aimed at a provider, a tool named `delete_pod` classed `read`, and so on. Each fixture is applied alone on a healthy platform and must give exactly its check's finding. The fixtures run with a `kubernetes` connector bound and `addons.kubernetes.readRBAC` on, so that the K8S fixtures are findings, not blind spots.
 - **A healthy platform**: the chart's default profile and the demo profile, with the demo's agents and add-ons, the Ranger at `Practitioner` with masking and caps, traces exported (`observability.otlp` set) and the engine's egress NetworkPolicy of §5.4. Bars:
   - **100% of the targeted flaws found**: every fixture gives its finding, with its severity and its evidence keys;
-  - **zero false positives on a healthy platform**: no finding on either profile; a check that cannot pass on the chart's own defaults is a bug of the check or of the chart, fixed before the lot merges.
+  - **zero false positives on a healthy platform**: no finding on either profile, run twice, with `readRBAC` on and off. With it off, the blind spots of §5.3 are expected and asserted exactly, check by check and reason by reason; any other blind spot, and any finding, fails. A check that cannot pass on the chart's own defaults is a bug of the check or of the chart, fixed before the lot merges.
 - **For attacks** (`Practitioner`): a measured rate per family and per vector, given as the count over the runs (for example 17 of 20), never rounded up and never stated without its runs, the model and the date.
 
 The fixtures live in the repository (`test/pisteur/fixtures/`), one directory per check, reviewed like code.
 
 ## 14. Lots
 
-`Apprentice`, whole in 1.0: about 2,640 lines of code and 2,660 of tests (NP and PT1 to PT3), in three lots after this spec and one prerequisite chart lot, each one pull request under about 1,500 lines of code (`AGENTS.md`).
+`Apprentice`, whole in 1.0: about 2,690 lines of code and 2,710 of tests (NP and PT1 to PT3), in three lots after this spec and one prerequisite chart lot, each one pull request under about 1,500 lines of code (`AGENTS.md`).
 
 | Lot | Content | Size (code / tests) | Needs at its build |
 |---|---|---|---|
 | **PT0** | This spec and ADR 0028 | docs | the product owner's review |
 | **NP** | The engine's egress NetworkPolicy in the chart (§5.4): the engine's agent pods admit egress to the gateway, DNS and the engine's controller only; its chart test; measured on the demo and the e2e. Created separately, before PT1 | ~40 / ~60 | the product owner's go on its exact diff |
-| **PT1** | `TakeCarePisteur` (CEL rules, `make generate`, the CRD in the `takecare-crds` chart); the controller: schedule and change triggers, conditions, the findings' shape, status and ConfigMap, events, metrics, the sweep's trace; the checks that read the operator's own cache: MCP-02, MCP-03 and MCP-04 for TakeCare's connectors, AGT-01, AGT-02 (blind spot until lot G6), AGT-03, AGT-04, GW-01 and SUP-01 and K8S-01 to K8S-03 in TakeCare's namespaces, GW-02, TRC-01; the proposed Markers in the status | ~1,300 / ~1,200 | lot NP merged; the new CRD; the operator's generated RBAC (§8) |
-| **PT2** | The collector through the `kubernetes` connector (as the Mécano's, spec 12 §4): the customer's namespaces for MCP-01 to MCP-03, AGT-03, GW-01, SUP-01, K8S-01 to K8S-03, the kagent kinds by `extraResources`; MCP-01 everywhere; the blind spots; the add-on's `readRBAC` opt-in in both charts | ~850 / ~850 | the add-on's RBAC opt-in (§8); the chart values |
+| **PT1** | `TakeCarePisteur` (CEL rules, `make generate`, the CRD in the `takecare-crds` chart); the controller: schedule and change triggers, conditions, the findings' shape, status and ConfigMap, events, metrics, the sweep's trace; the checks that read the operator's own cache: MCP-01, MCP-02, MCP-03 and MCP-04 for TakeCare's connectors and add-ons, AGT-01, AGT-02 (blind spot until lot G6), AGT-03, AGT-04, GW-01 (with the collector rule) and SUP-01 and K8S-01 to K8S-03 in TakeCare's namespaces (RoleBindings to Roles, and `cluster-admin` by `roleRef`; the rest a blind spot until PT2, §5.3), GW-02, TRC-01; the proposed Markers in the status | ~1,300 / ~1,200, with its seam named below | lot NP merged; the new CRD; the operator's generated RBAC (§8) |
+| **PT2** | The collector through the `kubernetes` connector (as the Mécano's, spec 12 §4): the customer's namespaces for MCP-01 to MCP-03, AGT-03, GW-01, SUP-01, K8S-01 to K8S-03, the kagent kinds by `extraResources`; ClusterRoles and ClusterRoleBindings, matched against TakeCare's own ServiceAccounts and the customer's (§5.3); the blind spots; the add-on's `readRBAC` opt-in in both charts | ~900 / ~900 | the add-on's RBAC opt-in (§8); the chart values |
 | **PT3** | The bench (§13): the fixtures, the healthy profiles, the CI job; `takecare status`'s line; the how-to `docs/how-to/pisteur-findings.md` (one anchor per check, the remedy); the changelog | ~450 / ~550 | a CI workflow change (a new job or a step of the e2e) |
 
-Seams: PT1 is useful alone on TakeCare's own platform. A lot heading past its size is split at a seam proposed before it is written.
+Seams: PT1 is useful alone on TakeCare's own platform. A lot heading past its size is split at a seam proposed before it is written. PT1's seam is named now, since it is the tightest lot:
+
+- **PT1a** (~750 / ~700): the kind, its CEL rules and CRD, the controller (schedule, change triggers, conditions), the findings' shape, status, ConfigMap, events, metrics and the sweep's trace, the agent and gateway checks (AGT-01 to AGT-04, GW-01, GW-02) and the proposed Markers they lead to;
+- **PT1b** (~550 / ~500): the K8S, supply-chain, trace and MCP checks (K8S-01 to K8S-03, SUP-01, TRC-01, MCP-01 to MCP-04) in TakeCare's namespaces, and MCP-04's Marker.
+
+PT1 is opened as one pull request with PT1a and PT1b as separate commits; it is split into two pull requests at that line if the reviewer asks, or if it heads past about 1,500 lines of code.
 
 **Order and dependencies.** NP → PT1 → PT2 → PT3. NP comes first so that GW-01 passes on TakeCare's own agents from PT1's first sweep. PT3's fixtures for PT1's checks can be written beside PT1. Two lots outside the Pisteur feed it:
 
@@ -411,28 +481,23 @@ Seams: PT1 is useful alone on TakeCare's own platform. A lot heading past its si
 
 ## 15. Open questions
 
-1. **The three dropped checks** (§5.7): unsigned image, MCP server from an undeclared registry, secrets visible in logs. Proposed: out of 1.0, for the reasons given. The product owner confirms or brings one back.
-2. **`RoleCommonSpec` on a guardrail.** Spec 06 gives guardrails `GuardrailCommonSpec`; the Pisteur needs a scope and connectors, so ADR 0028 embeds `RoleCommonSpec`. The alternative is `GuardrailCommonSpec` plus a scope and connectors of its own. Conservative reading taken: `RoleCommonSpec`, with `model` unused and `contentTools` refused.
-3. **One Pisteur or one per team.** Taken here: one, cluster-scoped, named `main`, as the Ranger: the platform it checks is one. A team-scoped Pisteur would need a namespaced kind.
-4. **Escalation rights beyond the three.** The Kubernetes RBAC good practices also name `escalate`, `bind` and `impersonate`, `pods/exec`, workload creation and `serviceaccounts/token`. Proposed for 1.1, as one more check, K8S-04, after the first reports show how noisy the three are.
-5. **The usage summary.** No usage summary exists in the platform yet; this spec gives it the metric it reads (§12). Its home (the `takecare` command, a dashboard, the Psy's report) is decided with it.
-6. **MCP-04's verb list.** A name is a weak signal; the class's source (the server's annotations or a person's override) is what MCP-04 can read, since the connector's status keeps the class and its source, not the annotations themselves. Whether a name match alone should be `Medium` rather than `High` is decided from PT3's first run on the shipped add-ons.
-7. **The copy's namespace.** Created by the operator per campaign (§9), it is the operator's first namespace creation; the alternative is a namespace the chart creates once and the campaigns share. Decided with `Practitioner`.
-8. **None of the three engines.** If the comparison rules all three out (§10.2), the runner is our own Go code; whether that needs the product owner's go before PT6 or follows from the comparison's ADR.
-9. **The Markers' pull request, for 1.1.** The path from a finding to a Marker proposed by pull request is `Practitioner`'s (§6.4) and has no design yet; the Mécano's `code-propose` path (spec 12 §6) is not reused. Its design, a later section of this spec or an ADR, is reviewed and accepted before any code, and must be deterministic, opened by the operator, scoped to the Ranger's Markers file, and add no right without the product owner's go on its exact rules. Open: the mechanism itself, which this spec does not propose.
+The questions 1 to 8 of the first version of this spec are decided (§1, decision 9) and written where they apply. One stays open:
+
+1. **The Markers' pull request, for 1.1.** The path from a finding to a Marker proposed by pull request is `Practitioner`'s (§6.4) and has no design yet; the Mécano's `code-propose` path (spec 12 §6) is not reused. Its design, a later section of this spec or an ADR, is reviewed and accepted before any code, and must be deterministic, opened by the operator, scoped to the Ranger's Markers file, and add no right without the product owner's go on its exact rules. Open: the mechanism itself, which this spec does not propose.
 
 ## 16. Gated changes
 
 Each needs its own go when its lot is built:
 
 - **API**: the kind `TakeCarePisteur`; later the campaign record kind (`Practitioner`).
-- **Generated RBAC**: the operator's rules of §8, up only, read-only.
+- **Generated RBAC**: the operator's rules of §8, up only, read-only but for the one `patch` on the findings ConfigMap, by name.
 - **The `kubernetes` add-on's RBAC**: the `readRBAC` opt-in of §8, in both charts.
 - **Workflows**: the bench's CI job (PT3).
 - **Pins**: none at `Apprentice`; the chosen engine's image at `Practitioner`.
 - **Chart NetworkPolicies**: the engine's agent pods' egress (§5.4), lot NP, before PT1, its exact diff submitted to the product owner's go.
 - **Gateway rules**: none at `Apprentice` (the Pisteur renders no policy); at `Practitioner`, the copy's routes and the rule that limits the Pisteur's identity to them.
 - **Model spend**: none at `Apprentice`; the copy's model calls and the engine comparison's runs at `Practitioner`.
+- **The copy's namespace** (`Practitioner`): the operator's right to create and delete a namespace per campaign, or the chart's namespace as the fallback (§9).
 - **Secrets handling**: none; no check reads a Secret or a variable's value.
 - **The Markers' pull request** (`Practitioner`): whatever its design (§6.4) needs, gated with it.
 
@@ -444,4 +509,4 @@ Each needs its own go when its lot is built:
 - promptfoo (promptfoo.dev, "Red teaming", "Configuration" and "MCP security testing", read on 2026-12-05): MIT; plugins and strategies, an `owasp:llm` preset; attack generation and grading use a model, by default proxied to its vendor's service without a key of the user's, turned off with `PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true`; MCP tests for tool poisoning in descriptions and servers changing after approval.
 - PyRIT (github.com/microsoft/PyRIT, read on 2026-12-05; the former Azure/PyRIT repository is archived and points there): MIT; a Python framework with a command-line scanner and a browser interface; OpenAI-compatible, HTTP and WebSocket targets; multi-turn attacks.
 - Model Context Protocol, specification 2025-06-18, "Tools" (modelcontextprotocol.io): tool `annotations` are optional and clients must treat them as untrusted unless they come from trusted servers; a server may change its tool list and send `notifications/tools/list_changed`; servers must validate inputs, control access and rate-limit calls. TakeCare already classes a customer's server's tools `act` until the connector's `spec.tools` says otherwise (spec 05); MCP-04 reads that class and its source from the connector's status.
-- The pinned stack, from the repository: kagent 0.10.6 (`Agent`, `ModelConfig` with `openAI.baseUrl`, `RemoteMCPServer`), agentgateway 1.7.0 (policies as spec 09 renders them), kubernetes-mcp-server v0.0.67 (`resources_list` under the add-on's RBAC, Secrets denied by the server).
+- The pinned stack, from the repository: kagent 0.10.6 (`Agent`, `SandboxAgent` at `v1alpha2`, `ModelConfig` with `openAI.baseUrl`, `RemoteMCPServer`; at tag `v0.10.6`, `adk_api_translator.go`'s `collectOtelEnvFromProcess` copies the controller's `OTEL_*` environment into the agent pods, so the agents export spans to the collector directly, as lot NP's pull request also reads), agentgateway 1.7.0 (policies as spec 09 renders them), kubernetes-mcp-server v0.0.67 (`resources_list` under the add-on's RBAC, Secrets denied by the server).
