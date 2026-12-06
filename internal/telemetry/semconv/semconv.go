@@ -206,6 +206,11 @@ const (
 	MetricPisteurSweepDuration = "takecare_pisteur_sweep_duration_seconds"
 )
 
+// MetricEquipmentRefused is the number of roles, per kind (TakeCareDoc…)
+// and piece (mcpServer, instructions), with a piece the equipment list
+// left out, or would under Audit (spec 18 §5.5).
+const MetricEquipmentRefused = "takecare_equipment_refused"
+
 // The staff's metrics, for the dashboards: what each role is now, and what
 // its runs cost. A role is named by its kind, in the label `role` like on
 // the Doc's and the runs' metrics, and its name, never an id; `name`

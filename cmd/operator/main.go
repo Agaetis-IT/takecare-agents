@@ -39,6 +39,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/controller/approvedlist"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 	"github.com/agaetis-it/takecare-agents/internal/controller/demo"
+	"github.com/agaetis-it/takecare-agents/internal/controller/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/controller/guide"
 	"github.com/agaetis-it/takecare-agents/internal/controller/intendant"
 	"github.com/agaetis-it/takecare-agents/internal/controller/investigation"
@@ -465,6 +466,19 @@ func setupApprovedList(mgr ctrl.Manager) error {
 	return nil
 }
 
+// setupEquipmentList reports the equipment list's status and the refused
+// gauge (spec 18 §3.1, §5.5): the operator only reads the list.
+func setupEquipmentList(mgr ctrl.Manager, cfg config) error {
+	refused, err := equipment.NewRefusedGauge(crmetrics.Registry)
+	if err != nil {
+		return err
+	}
+	if err := (&equipment.Reconciler{Client: mgr.GetClient(), OperatorNamespace: cfg.operatorNamespace, Refused: refused}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the equipment list controller: %w", err)
+	}
+	return nil
+}
+
 // setupGuide sets up the Guide (spec 16): its controller (conditions,
 // connectors, routes, agent, the Rope's route with the Bib), the
 // retention of its conversations, and with the Rope its endpoint, on
@@ -679,12 +693,13 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		return nil, err
 	}
 	// The Mécano, then the verdicts on the runs of the Doc, the Kiné and
-	// the Mécano (ADR 0023), and the approved list (spec 16 §8).
+	// the Mécano (ADR 0023), the approved list (spec 16 §8) and the
+	// equipment list (spec 18).
 	if err := errors.Join(setupMecano(mgr, cfg, mcpClient, gatewayClient, roleRuns{
 		a2a: a2aClient, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
-		setupApprovedList(mgr), setupGuide(mgr, cfg, mcpClient, roleRuns{
+		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupGuide(mgr, cfg, mcpClient, roleRuns{
 			a2a: a2aClient, metrics: runMetrics,
 			tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/guide"),
 		})); err != nil {

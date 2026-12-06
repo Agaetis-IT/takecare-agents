@@ -28,6 +28,7 @@ rules:
   - takecare.agaetis.fr
   resources:
   - takecareapprovedlists
+  - takecareequipmentlists
   - takecarepisteurs
   - takecareplatforms
   - takecarerangers
@@ -39,6 +40,7 @@ rules:
   - takecare.agaetis.fr
   resources:
   - takecareapprovedlists/status
+  - takecareequipmentlists/status
   - takecarepisteurs/status
   - takecarerangers/status
   verbs:
