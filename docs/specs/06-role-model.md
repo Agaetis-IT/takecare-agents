@@ -177,7 +177,7 @@ The cards name things the product already has; one vocabulary for labels, CRD de
 | Le Carnet d'entretien | Service log | versions, end of support, planned upgrades, component by component | Mécano |
 | Le Plan | Plan | the capacity plan of a peak | Coach |
 | La Ration | Ration | the validated cost envelope, never exceeded at Expert | Nutri |
-| Le Camp de base | Base camp | `TakeCarePlatform` and what the customer's Git holds (ADR 0019); it records the validated equipment, each piece living in its own brick (Markers in agentgateway, Logbooks in the trace backend, the Map in the customer's Git). Never "Basecamp" in a public name (a 37signals trademark) | kept by the Intendant |
+| Le Camp de base | Base camp | `TakeCarePlatform` and what the customer's Git holds (ADR 0019); it records the validated equipment in the equipment list, `TakeCareEquipmentList` (spec 18, ADR 0029), each piece living in its own brick (Markers in agentgateway, Logbooks in the trace backend, the Map in the customer's Git). Never "Basecamp" in a public name (a 37signals trademark) | kept by the Intendant |
 | Le Terrain d'entraînement | Training ground | the replay and simulation bench; the demo mode is its first version; replaying the customer's history needs the `history` connector (step 2) | all |
 
 ## Open questions
