@@ -504,6 +504,34 @@ Each needs its own go when its lot is built:
 - **Secrets handling**: none; no check reads a Secret or a variable's value.
 - **The Markers' pull request** (`Practitioner`): whatever its design (§6.4) needs, gated with it.
 
+## 17. As built
+
+### Lot PT1a
+
+Lot PT1a carries the kind, the controller and the agent and gateway checks (AGT-01 to AGT-04, GW-01, GW-02). Where it reads this spec more precisely, or differs from it:
+
+- **AGT-03 and the engine's dummy key.** kagent 0.10.6 sets a provider's key variable on every agent pod from its `ModelConfig`'s `apiKeySecret` (`OPENAI_API_KEY` for `OpenAI`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`, `GOOGLE_API_KEY` for `Gemini`; `adk_api_translator.go` at tag `v0.10.6`). TakeCare's own agents therefore carry `OPENAI_API_KEY`, holding the engine's dummy key (ADR 0004). `ProviderKeyVariable` exempts that one variable, and only when the agent's own `ModelConfig` reaches the gateway and its `apiKeySecret` names the platform's dummy key Secret (`takecare-engine-dummy-key`), compared by name, never by value. Any other provider's key variable is a finding, and so is that one when the `ModelConfig` is not aimed at the gateway or names another Secret.
+- **What GW-01 admits.** A peer of an egress rule is admitted when it selects pods of one of these, on these ports only:
+  - DNS: `kube-system`, pods labelled `k8s-app: kube-dns`, port 53 over UDP and TCP;
+  - the gateway's proxy pods: the operator's namespace, pods labelled `gateway.networking.k8s.io/gateway-name: <the platform's Gateway>`, on the port of `status.gatewayURL` or the target port its Service maps it to;
+  - the engine's controller: the engine's namespace, pods labelled `app.kubernetes.io/name: kagent` and `app.kubernetes.io/component: controller`, port 8083;
+  - the collector, as §5.4 says.
+
+  These are the chart's own rules (lot NP). A peer whose namespace is not named by its `kubernetes.io/metadata.name` label, an IP block, a rule with no peer or no port, a port range and a named port all count as other destinations. An agent with no pod running has nothing for GW-01 or `ProviderKeyVariable` to read: no finding until a pod runs.
+- **AGT-01.** A suspended Ranger counts as below `Practitioner`: it renders nothing. The model of a TakeCare role's agent is read from its `ModelConfig`'s base URL, which names the role's model route (`/roles/<kind>.<name>/models/<model>/`). A customer's agent has no such route, so only `caps.gateway` covers it.
+- **AGT-04.** A tool its connector's `status.tools[]` does not list counts as `act`, as an untrusted server's tools do (spec 05). An MCP authorization policy whose expression is not the allow-list the operator writes counts as wider.
+- **Proposed Markers.** `m-budgets` closes AGT-01: `replace /level Practitioner` when the Ranger is below it, and `add /caps/gateway {requestsPerMinute: 60}` when no gateway cap is set. The figure is a starting point for a person to tune before merging, never applied. `m-masking` closes GW-02: `add /masking/builtins` with the four builtins when masking is empty, and the level raised when it audits. An absent Ranger has no spec to patch: nothing is proposed. AGT-03 and AGT-04 propose no Ranger patch in PT1a: their fix is the agent's `ModelConfig` or the role's tools.
+- **States.** `status.checks[]` lists the checks of lot PT1b with the state `NotImplemented` until that lot lands: never `Passed`.
+- **Namespaces beyond TakeCare's.** Until lot PT2, a namespace of `scope.namespaces` other than the operator's and the engine's is not read. It is a blind spot `ConnectorMissing` of AGT-01, AGT-03, AGT-04 and GW-01, even with a connector bound, and `Degraded` names it.
+- **Scope.** `RoleCommonSpec`'s scope needs at least one selector, so a Pisteur names at least the operator's namespace: `scope.namespaces: [takecare-system]`.
+- **Entity.** A finding's `entity` stays empty until the Map is read through `connectors.map` (lot PT2).
+- **Rights.** PT1a adds the following, all from §8. The serviceaccounts, Roles and RoleBindings, and the operator's namespace's pods wait for PT1b:
+  - the Pisteur's own kind;
+  - pods `get`, `list` and `watch` in the engine's namespace, cached with every variable's `value` and `valueFrom` dropped by the cache's transform before storage;
+  - sandboxagents `list` and `watch` in the engine's namespace;
+  - networkpolicies `list` and `watch` in the operator's namespace;
+  - `patch` on the one ConfigMap `takecare-pisteur-findings`.
+
 ## Upstream documentation read
 
 - OWASP Top 10 for LLM Applications 2025 ([genai.owasp.org/llm-top-10](https://genai.owasp.org/llm-top-10/), read on 2026-12-05): the ten entries LLM01 to LLM10; LLM01 Prompt Injection (direct and indirect injection; mitigations include least privilege enforced in code, segregating untrusted content, and regular adversarial testing treating the model as an untrusted user; obfuscation by encodings, languages and split payloads); LLM05 Improper Output Handling (output passed unchecked to privileged tools, exfiltration by crafted output); LLM06 Excessive Agency (excessive functionality, permissions and autonomy; enforce authorization downstream, not in the model); LLM10 Unbounded Consumption (denial of wallet, input floods; rate limits, quotas, timeouts, isolation).
