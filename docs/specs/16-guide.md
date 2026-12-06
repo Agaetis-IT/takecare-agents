@@ -5,7 +5,7 @@
 | Status | Accepted |
 | Date | 2026-12-03 |
 | Release | starts in 0.7.0 (lead climber); the full mode in 0.8.0; the whole Guide, both modes, is in 1.0 |
-| Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec and accepted; the Bib sidecar ADR (0030), proposed with lot G6's plan; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§13), 17 (AGT-02, AGT-03) |
+| Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec and accepted; the Bib sidecar ADR (0030), proposed with lot G6's plan and accepted; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§13), 17 (AGT-02, AGT-03) |
 
 ## 1. Purpose
 
@@ -25,7 +25,7 @@ The decisions, as decided:
 | D1 | The lead-climber mode is built first. |
 | D2 | The Rope speaks A2A only; no MCP tool such as `ask_guide`. |
 | D3 | The Bib is the customer's OIDC JWT, checked by the gateway at every call (ADR 0026). |
-| D4 | The Bib on TakeCare's own agents comes before 1.0, in a lot of its own (G6), after a spike: a projected ServiceAccount token presented by an agentgateway sidecar (ADR 0030, proposed), rendered at every Ranger level as a floor, declared at entry and attested by the Intendant. It replaces the earlier "no Bib on TakeCare's own agents in 1.0". With it, before 1.0, the Rope's caller rule becomes a single `Require` (ADR 0030, decision 10; lot B0). |
+| D4 | The Bib on TakeCare's own agents comes before 1.0, in a lot of its own (G6), after a spike: a projected ServiceAccount token presented by an agentgateway sidecar (ADR 0030, accepted), rendered at every Ranger level as a floor, declared at entry and attested by the Intendant. It replaces the earlier "no Bib on TakeCare's own agents in 1.0". With it, before 1.0, the Rope's caller rule becomes a single `Require` (ADR 0030, decision 10; lot B0). |
 | D5 | Levels in 1.0: `Apprentice` and `Practitioner`, a single turn per Rope call. |
 | D6 | The Guide's assurance in 1.0 is a deterministic bench, not a homologation, and the documentation says so. |
 | D7 | The question and the answer are kept in the record, masked, for 30 days. |
@@ -408,7 +408,7 @@ Order and seams: G1 first. G2 follows G1 (its smoke renders the Bib with G1's bu
 
 ### 17.1 Lot G6: the Bib of TakeCare's own agents
 
-ADR 0030 (proposed) decides the design; this section plans its build. A desk spike compared the options on kagent 0.10.6, agentgateway v1.7.0 and Kubernetes, and a live spike on k3d proved option B on the Doc: the agent's projected ServiceAccount token (audience `takecare-gateway`, 600 seconds), presented by an agentgateway sidecar bound to loopback, checked at every call by the central gateway with a `Strict` JWT policy on an inline JWKS and a rule on the token's subject. The live spike also gave the figures the lots rely on: about 20 Mi per sidecar, three token rotations in 29 minutes with no refused call, and one Deployment roll per changed `RemoteMCPServer` when the render is not applied at once.
+ADR 0030 (accepted) decides the design; this section plans its build. A desk spike compared the options on kagent 0.10.6, agentgateway v1.7.0 and Kubernetes, and a live spike on k3d proved option B on the Doc: the agent's projected ServiceAccount token (audience `takecare-gateway`, 600 seconds), presented by an agentgateway sidecar bound to loopback, checked at every call by the central gateway with a `Strict` JWT policy on an inline JWKS and a rule on the token's subject. The live spike also gave the figures the lots rely on: about 20 Mi per sidecar, three token rotations in 29 minutes with no refused call, and one Deployment roll per changed `RemoteMCPServer` when the render is not applied at once.
 
 **What the Bib is, for every role.** The agent's subject is `system:serviceaccount:<engine namespace>:<agent>`, the ServiceAccount kagent creates for the `Agent`. Every route of a role (model, MCP, A2A) gets a policy `<route>-bib`: `traffic.jwtAuthentication` (`Strict`, the cluster's issuer, the audience `takecare-gateway`, `jwks.inline`, `requiredClaims: [exp, sub]`) and `traffic.authorization` with the action `Require` on one expression over the issuer and the subject, `jwt.iss == "<issuer>" && jwt.sub in [...]` (the agent, plus the operator on every route it calls itself: every A2A route, every MCP route of the Intendant and of the Mécano; ADR 0030, decision 5). The issuer is checked because `jwtAuthentication` is one field per route, last writer wins: another policy's JWT block would replace the Bib's provider. It is rendered at every Ranger level (D4), and once applied it is never withdrawn while the agent is not Ready (ADR 0030, decision 8).
 
