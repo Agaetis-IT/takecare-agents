@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -321,15 +322,55 @@ func IdleEnd(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide) time.T
 	return last.Add(time.Duration(h) * time.Hour)
 }
 
-// Ended says whether a full-mode conversation has ended (spec 16 §6.3):
-// its phase says so, or, with no turn running, it holds the Guide's
-// maxTurns turns or had none for idleHours. A turn running never ends it.
-func Ended(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, now time.Time) bool {
+// MaxStoredBytes bounds a conversation's stored turns (spec 16 §6.3):
+// at 1 MiB a conversation ends, so that its record, with one more turn
+// of the largest size the CRD allows, stays under the cluster store's
+// default 1.5 MiB limit on an object; past it, the write of a turn's end
+// would fail and the conversation would be stuck until its idle end.
+const MaxStoredBytes = 1 << 20
+
+// StoredBytes is the size of a conversation's turns, encoded as the API
+// server stores them.
+func StoredBytes(c *v1alpha1.TakeCareConversation) int {
+	b, err := json.Marshal(c.Status.Turns)
+	if err != nil {
+		return MaxStoredBytes // cannot happen with these types; ends it
+	}
+	return len(b)
+}
+
+// Why a full-mode conversation has ended (spec 16 §6.3), as EndCause
+// says it.
+const (
+	EndPhase      = "ended"
+	EndMaxTurns   = "max-turns"
+	EndStoredSize = "stored-size"
+	EndIdle       = "idle"
+)
+
+// EndCause says why a full-mode conversation has ended, or "" while it is
+// open: its phase says so, or, with no turn running, it holds the Guide's
+// maxTurns turns, its stored turns reached MaxStoredBytes, or it had no
+// turn for idleHours. A turn running never ends it.
+func EndCause(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, now time.Time) string {
 	switch c.Status.Phase {
 	case v1alpha1.ConversationEnded:
-		return true
+		return EndPhase
 	case v1alpha1.RunCompleted, v1alpha1.RunFailed:
-		return len(c.Status.Turns) >= MaxTurns(g) || !now.Before(IdleEnd(c, g))
+		switch {
+		case len(c.Status.Turns) >= MaxTurns(g):
+			return EndMaxTurns
+		case StoredBytes(c) >= MaxStoredBytes:
+			return EndStoredSize
+		case !now.Before(IdleEnd(c, g)):
+			return EndIdle
+		}
 	}
-	return false
+	return ""
+}
+
+// Ended says whether a full-mode conversation has ended: EndCause names
+// a cause.
+func Ended(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, now time.Time) bool {
+	return EndCause(c, g, now) != ""
 }

@@ -6,15 +6,19 @@ package guide
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/go-logr/logr/funcr"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
@@ -23,6 +27,9 @@ import (
 
 // firstTask is the task turnEngine's sends open.
 const firstTask = "task-1"
+
+// kindRunbook is a runbook source's kind.
+const kindRunbook = "Runbook"
 
 // personTurn is a person's full-mode record whose last turn of n is
 // queued, the ones before answered.
@@ -214,5 +221,60 @@ func TestQueuerEndsConversations(t *testing.T) {
 		if name == open.Name && res.RequeueAfter != 23*time.Hour {
 			t.Errorf("the open conversation is read again in %s, want at its idle end (23h)", res.RequeueAfter)
 		}
+	}
+}
+
+// The queuer ends a conversation whose stored turns reached the bound,
+// under maxTurns, and logs why with no content (spec 16 §6.3).
+func TestQueuerEndsAtStoredSize(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	g := readyGuide()
+	g.Spec.Rope.Conversation = v1alpha1.GuideConversation{MaxTurns: v1alpha1.MaxTurns, IdleHours: 24}
+	sources := make([]v1alpha1.ConversationSource, v1alpha1.MaxSources)
+	for i := range sources {
+		sources[i] = v1alpha1.ConversationSource{Kind: kindRunbook, Ref: fmt.Sprintf("rb-%03d-", i) + strings.Repeat("r", 504)}
+	}
+	big := personTurn("guide-platform-big", 30)
+	for i := range big.Status.Turns {
+		big.Status.Turns[i] = v1alpha1.ConversationTurn{Author: alice, Question: strings.Repeat("q", 4096), Answer: strings.Repeat("a", 16384), Sources: sources, Outcome: v1alpha1.TurnAnswered}
+	}
+	big.Status.Phase, big.Status.LastTurnTime = v1alpha1.RunCompleted, &metav1.Time{Time: now.Add(-time.Minute)}
+	f := newRunner(t, engine.Result{}, g, big)
+	var logs strings.Builder
+	logger := funcr.New(func(prefix, args string) { fmt.Fprintln(&logs, prefix, args) }, funcr.Options{})
+	q := &Queuer{Client: f.c, Reader: f.c, Turns: f.runner.Turns, Metrics: f.metrics, Now: func() time.Time { return now }}
+	if _, err := q.Reconcile(log.IntoContext(context.Background(), logger), ctrl.Request{Namespace: ns, Name: big.Name}); err != nil {
+		t.Fatal(err)
+	}
+	var c v1alpha1.TakeCareConversation
+	if err := f.c.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: big.Name}, &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.Status.Phase != v1alpha1.ConversationEnded || len(c.Status.Turns) != 30 {
+		t.Errorf("phase %s with %d turns, want Ended with 30", c.Status.Phase, len(c.Status.Turns))
+	}
+	if l := logs.String(); !strings.Contains(l, `"cause"="stored-size"`) || !strings.Contains(l, `"conversation"="guide-platform-big"`) || strings.Contains(l, "qqqq") || strings.Contains(l, "rb-000") {
+		t.Errorf("the end's log line = %q, want its cause and no content", l)
+	}
+}
+
+// In a conversation, a source an earlier turn kept is kept again when a
+// later answer cites it with no call of this turn's run; a source no turn
+// read is still dropped (spec 16 §6.3, the earlier sources CheckIn gets).
+func TestRunnerFullEarlierSources(t *testing.T) {
+	answer := "Same runbook, step 3.\n\n```json\n" + `{"sources":[{"kind":"Runbook","ref":"rb-restart"},{"kind":"Runbook","ref":"rb-unread"}]}` + "\n```"
+	c := personTurn("guide-platform-0000000e", 2)
+	c.Status.Turns[0].Sources = []v1alpha1.ConversationSource{{Kind: kindRunbook, Ref: rbRestart}}
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: answer}, readyGuide(), c)
+	got := f.run(t, c.Name)
+	turn := got.Status.Turns[1]
+	if got.Status.Phase != v1alpha1.RunCompleted || turn.Outcome != v1alpha1.TurnAnswered {
+		t.Fatalf("status = %+v", got.Status)
+	}
+	if want := []v1alpha1.ConversationSource{{Kind: kindRunbook, Ref: rbRestart}}; !slices.Equal(turn.Sources, want) {
+		t.Errorf("turn 2's sources = %+v, want %+v: the earlier turn's kept, the unread one dropped", turn.Sources, want)
+	}
+	if len(f.engine.asked) != 1 || len(got.Status.Turns[0].Sources) != 1 {
+		t.Errorf("%d runs, turn 1's sources %+v", len(f.engine.asked), got.Status.Turns[0].Sources)
 	}
 }
