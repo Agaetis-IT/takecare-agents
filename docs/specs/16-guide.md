@@ -5,7 +5,7 @@
 | Status | Accepted |
 | Date | 2026-12-03 |
 | Release | starts in 0.7.0 (lead climber); the full mode in 0.8.0; the whole Guide, both modes, is in 1.0 |
-| Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec and accepted; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§13) |
+| Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec and accepted; the Bib sidecar ADR (0030), proposed with lot G6's plan; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§13) |
 
 ## 1. Purpose
 
@@ -25,7 +25,7 @@ The decisions, as decided:
 | D1 | The lead-climber mode is built first. |
 | D2 | The Rope speaks A2A only; no MCP tool such as `ask_guide`. |
 | D3 | The Bib is the customer's OIDC JWT, checked by the gateway at every call (ADR 0026). |
-| D4 | No Bib on TakeCare's own agents in 1.0. |
+| D4 | The Bib on TakeCare's own agents comes before 1.0, in a lot of its own (G6), after a spike: a projected ServiceAccount token presented by an agentgateway sidecar (ADR 0030, proposed), rendered at every Ranger level as a floor, declared at entry and attested by the Intendant. It replaces the earlier "no Bib on TakeCare's own agents in 1.0". |
 | D5 | Levels in 1.0: `Apprentice` and `Practitioner`, a single turn per Rope call. |
 | D6 | The Guide's assurance in 1.0 is a deterministic bench, not a homologation, and the documentation says so. |
 | D7 | The question and the answer are kept in the record, masked, for 30 days. |
@@ -40,12 +40,12 @@ In 1.0:
 - the Rope: the operator's A2A endpoint, its route, its Bib check and its caps, on a Gateway of its own exposed in TLS (§5, ADR 0027);
 - the full mode in the `takecare` command: `takecare guide`, a conversation in the terminal, through the Rope with the person's own Bib, one record and one session per conversation (§6);
 - `Apprentice` and `Practitioner` in both modes (§4);
-- the Guide's bench (G4) and its assurance statement (§13).
+- the Guide's bench (G4) and its assurance statement (§13);
+- the Bib on TakeCare's own agents, every role's included, and the Ranger's Identity Marker on it (D4, lot G6, §17.1).
 
 Out of 1.0:
 
 - the `Expert` level ("he hands over": the team leads, the Guide belays, stages situations and debriefs). A Guide set to `Expert` behaves as `Practitioner` and says so in `LevelSupported`;
-- the Bib on TakeCare's own agents and the Ranger's Identity Marker (D4, lot G6, after 1.0);
 - the Guide's homologation and its place in the release gate (D6, spec 15 §13);
 - several turns through the Rope (D5), streaming, push notifications, an MCP surface (D2);
 - the full mode in Slack (Socket Mode inbound, the bot token, the channel scope, one record per thread): lot G7, after 1.0 (§6.5); chats other than Slack (Teams), direct messages, and channels shared with other organisations;
@@ -389,7 +389,7 @@ The bar is set by the product owner from the bench's first report; the proposed 
 
 ## 17. Lots
 
-About 3,950 lines of code and 3,950 of tests for 1.0, in seven lots after this spec, each one pull request under about 1,500 lines of code (`AGENTS.md`).
+About 4,900 lines of code and 5,250 of tests for 1.0, in ten lots after this spec (G6's three included), each one pull request under about 1,500 lines of code (`AGENTS.md`).
 
 | Lot | Content | Size (code / tests) | Needs at its build |
 |---|---|---|---|
@@ -401,10 +401,51 @@ About 3,950 lines of code and 3,950 of tests for 1.0, in seven lots after this s
 | **G4** | The Guide's bench (`make demo-bench-guide`, scenarios, matchers, the demo's test issuer, report), the assurance statement, docs and changelog | ~450 / ~350 | model spend for the bench's runs |
 | **G5a** | The CLI channel: `takecare guide` (§6.1, §6.4): the interactive conversation and `--ask` / `--continue`, the token command, the Rope's address from `--url` or the Guide's status, the A2A client on the Rope, the printable filter on every printed text, exit codes and the `--output json` shape; the amendments of spec 13 §2 and §3.7; the e2e conversation and the full-mode bench scenario | ~350 / ~350 | the spec 13 §2 amendment (the command calls the Rope, holds the token in memory); the spec 13 §3.7 amendment (the setting `TAKECARE_GUIDE_TOKEN_COMMAND`, environment only); model spend for its bench scenario |
 | **G5b** | Engine sessions (one context per conversation, lookup by context and message id, `Asked` for the Guide); the Rope's full mode for persons (the context returned and accepted, one turn at a time, ends), the full-mode runner, the record's turns, telemetry | ~750 / ~750 | the conversation content in records (D7, decided) |
-| **G6** | After 1.0 (D4): the Bib on TakeCare's own agents and the Ranger's Identity Marker. kagent sets static headers on its tool calls from a Secret (`headersFrom`) and propagates listed A2A headers (`allowedHeaders`); a short-lived, per-call token needs a spike first | not estimated | a spike; its own ADR |
+| **G6** | Before 1.0 (D4): the Bib on TakeCare's own agents and the Ranger's Identity Marker, in three lots, B1 to B3 (§17.1), after the desk and live spikes | ~950 / ~1,300 | ADR 0030 accepted; the gated items of §17.1 |
 | **G7** | After 1.0: the full mode in Slack (§6.5): the `chat` connector type, the Slack server's chat mode over Socket Mode and the `chat-slack` add-on, the bot token's Secret, the channels as the Guide's scope, one record per thread, replies posted by the operator; designed in its own amendment of this spec first | not estimated (the earlier design was ~750 / ~700) | its design; the add-on's Secret (secrets handling); the connector type in the CRD; the Slack app's scopes |
 
-Order and seams: G1 first. G2 follows G1 (its smoke renders the Bib with G1's builder). G3a follows G1; G3b follows G3a and G2. G4 follows G3b. G5b follows G3b. G5a follows G5b, since the command's conversation needs the Rope's full mode; its client and its tests against a stub Rope server can be written beside G5b. As built: G5a's client was merged before G5b, its conversations refused with 403 until G5b, which ships in 0.8.0. G7 starts after 1.0, from G5b's sessions. G3 is split at the line between the controller (G3a) and the endpoint (G3b), each useful and reviewable alone. A lot heading past its size is split at a seam proposed before it is written.
+Order and seams: G1 first. G2 follows G1 (its smoke renders the Bib with G1's builder). G3a follows G1; G3b follows G3a and G2. G4 follows G3b. G5b follows G3b. G5a follows G5b, since the command's conversation needs the Rope's full mode; its client and its tests against a stub Rope server can be written beside G5b. As built: G5a's client was merged before G5b, its conversations refused with 403 until G5b, which ships in 0.8.0. G6 follows ADR 0030's acceptance; its lots go in the order B1, B2, B3 (§17.1). G7 starts after 1.0, from G5b's sessions. G3 is split at the line between the controller (G3a) and the endpoint (G3b), each useful and reviewable alone. A lot heading past its size is split at a seam proposed before it is written.
+
+### 17.1 Lot G6: the Bib of TakeCare's own agents
+
+ADR 0030 (proposed) decides the design; this section plans its build. A desk spike compared the options on kagent 0.10.6, agentgateway v1.7.0 and Kubernetes, and a live spike on k3d proved option B on the Doc: the agent's projected ServiceAccount token (audience `takecare-gateway`, 600 seconds), presented by an agentgateway sidecar bound to loopback, checked at every call by the central gateway with a `Strict` JWT policy on an inline JWKS and a rule on the token's subject. The live spike also gave the figures the lots rely on: about 20 Mi per sidecar, three token rotations in 29 minutes with no refused call, and one Deployment roll per changed `RemoteMCPServer` when the render is not applied at once.
+
+**What the Bib is, for every role.** The agent's subject is `system:serviceaccount:<engine namespace>:<agent>`, the ServiceAccount kagent creates for the `Agent`. Every route of a role (model, MCP, A2A) gets a policy `<route>-bib`: `traffic.jwtAuthentication` (`Strict`, the cluster's issuer, the audience `takecare-gateway`, `jwks.inline`, `requiredClaims: [exp, sub]`) and `traffic.authorization` with the action `Require` on `jwt.sub` (the agent, plus the operator where it calls the route itself). It is rendered at every Ranger level (D4).
+
+**Declared at entry, attested by the Intendant.** This is how the product owner's wording maps to the build:
+
+- *Declared at entry*: when a role's agent enters (its role resource created, or its render changed), the role's controller declares its Bib in one apply: the `Agent`'s sidecar and projected token, its `ModelConfig` and `RemoteMCPServer`s on the sidecar's loopback address, and its subject in the `Require` rule of each of its routes' `<route>-bib` policies. Nothing else declares a Bib: a pod that is not the agent's has no token of that subject. kagent creates the ServiceAccount and the kubelet issues the token; TakeCare mints nothing.
+- *Attested by the Intendant*: at each survey, the Intendant's inventory (spec 10 §8) lists each TakeCare agent with its subject and whether its Bib is in force (`Bib: InForce`, `Pending` or `Missing`), from the operator's cache: the role's routes, their `<route>-bib` policies accepted by the gateway with the agent's subject, and the agent's `Agent` carrying the sidecar. A drift is an inventory line, never a write: a role route without its Bib policy, a policy whose subject is not its agent's, an `Agent` without the sidecar. The Intendant hands nothing, and spec 06 §11's row changes from "handed by the Intendant, checked by the Ranger" to "declared at entry, attested by the Intendant, checked by the gateway at every level".
+
+| Lot | Content | Size (code / tests) | Needs at its build |
+|---|---|---|---|
+| **B1** | The machinery and the Doc. The image pin and its tests; the chart's sidecar values and the operator's flags. The issuer and JWKS reader (the operator's own identity, at start and every 5 minutes, the last good keys kept) and the platform's `BibReady`. The sidecar's `ConfigMap` in the engine namespace. The engine render shared by every role (`Agent` volumes and container, `ModelConfig` `baseUrl`, `RemoteMCPServer` `url` and discovery label, the render hash, one apply, the policies once the agent is Ready). The `<route>-bib` policy builder in `internal/bib`. The Doc wired: its model and MCP routes, its readiness. Golden files, envtest (the JWKS re-render when the keys change, `BibReady`), the chart smoke on the Doc's routes, the e2e investigation through the sidecar | ~450 / ~600 | ADR 0030 accepted; the image pin; the gateway rules (the Doc's Bib policies); the chart values; the `BibReady` condition |
+| **B2** | The other roles and the operator's own Bib. The Kiné, the Mécano, the Intendant's survey agent and the Guide's agent on B1's render, each with its readiness. The operator's projected token in its own pod and its gateway client reading the file at each call, its subject admitted on the routes it calls itself (the Intendant's metrics route, the Mécano's propose route), so that their canaries pass the Bib and still prove the call rule behind it. The Intendant's attestation in its inventory, with its drift lines. Golden files, envtest, the canaries' tests, the chart smoke per role | ~300 / ~450 | the gateway rules (every role's Bib policies); the chart's operator token; the Intendant's inventory fields; the operator reading its own token |
+| **B3** | The A2A routes and the Ranger. Every role's A2A route requires the operator's subject (runs and agent-card checks, through B2's client). The Ranger's Identity Marker on the Bib: at `Expert`, its per-agent budgets keyed on `jwt.sub`, the subject in its journal, `LevelSupported` no longer reporting the Bib as missing. The amendments of specs 06 §11, 07 §01, 09 §3 and §4, 10 §8 and 01. Golden files, envtest, the chart smoke on an A2A route and on an `Expert` limit | ~200 / ~250 | the gateway rules (the A2A rule, the limit's key); the Ranger's status |
+
+Order and seams: B1 first: it carries everything the others reuse and is useful alone, since the Doc is the role most often run. B2 follows B1. B3 follows B2, whose operator token it needs; it is the one part the live spike did not prove (the operator's own token on A2A), so B3 starts with a short live check on k3d of an A2A call through the gateway with the operator's token, 401 without it and 403 with an agent's. If B1 heads past its size, the engine render and the policy builder are one seam, the JWKS reader and `BibReady` the other.
+
+**Gated items**, each named in the lot's brief with the product owner's go:
+
+- **Pin** (B1): a new line in `hack/versions.env`, the agentgateway data-plane image by digest (`cr.agentgateway.dev/agentgateway:v1.7.0@sha256:…`, read from the running gateway's image), copied into the chart by `make chart-sync`. A unit test holds that its tag is `AGENTGATEWAY_VERSION`; the chart smoke checks that its digest is the running gateway proxy's image.
+- **Gateway rules** (B1, B2, B3): the `<route>-bib` policies on every role's model, MCP and A2A routes (JWT authentication, `Require` on the subject); the operator's subject on the Intendant's metrics route, the Mécano's propose route and every A2A route; the Ranger's limit keyed on `jwt.sub` at `Expert`.
+- **Chart** (B1, B2): the sidecar's image (from the pin) and resources (requests 10m CPU and 32 Mi, limit 128 Mi), passed to the operator as flags; the operator's `Deployment` gaining a projected token volume (audience `takecare-gateway`, 600 seconds). No new CRD field and no new value a user must set.
+- **API** (B1, B2, B3): the condition `BibReady` on `TakeCarePlatform`; the Bib's state in each role's readiness; the Intendant's inventory items gaining the agent's subject and its Bib state; the Ranger's `LevelSupported` at `Expert`. No new `spec` field: the Bib has no switch, since it is a floor at every level.
+- **Generated RBAC**: none. The operator already writes the kagent objects, the engine namespace's `ConfigMap`s and the gateway's policies, and reads the discovery documents through Kubernetes' default binding. The read-only guard is unchanged; a lot that finds it needs a right stops and asks.
+- **Secrets handling**: no Secret. The operator reads its own projected token file (B2) at each call and never logs, stores or traces it; agents' tokens are read by their sidecar only.
+- **Not gated, stated**: NetworkPolicies are unchanged (the sidecar reaches the gateway, which the engine's egress policy already allows; loopback is not filtered); no workflow changes; no model spend beyond the e2e's fake model and one optional demo incident.
+
+**Acceptance criteria**, checked by the chart smoke on the pinned gateway and by the e2e:
+
+1. On a role's model and MCP routes: the agent's token 200; another agent's 403; no token 401; a token of the API's audience 401; an expired token 401 past the leeway.
+2. A route whose other policy carries an `Allow` that admits everything still refuses another agent's token (the Bib's `Require` holds).
+3. The e2e's investigation completes through the sidecar, and every model and MCP log line of the Doc's routes carries its subject.
+4. The JWKS is re-rendered when the keys change (envtest), and `BibReady` is False with its reason while the discovery documents cannot be read.
+5. An agent's render applied once rolls its Deployment once.
+6. The Intendant's and the Mécano's canaries are refused by the call rule (403 from the rule's policy, not from the Bib), with the operator's token.
+7. (B3) An A2A run with the operator's token completes; without it 401, with an agent's 403.
+
+**Open points for the lots**: whether the sidecar's readiness address is bound to the pod's address so that the kubelet can probe it (it serves health only, no route), or left on loopback with no probe; whether a failed first call while the sidecar starts needs a retry in the agent's first run.
 
 ## 18. Gated changes
 
@@ -417,9 +458,10 @@ Each needs its own go when its lot is built:
 - **Secrets handling**: none in the cluster for 1.0. The person's token in `takecare guide`, from their own token command, held in memory only and never written, logged or printed (§6.1).
 - **The `takecare` command** (G5a): spec 13 §2 amended for the one call it gains, to the Rope's public address with the person's token, and for that token, held in memory only, never printed or stored (§6.1); spec 13 §3.7 amended for the setting `TAKECARE_GUIDE_TOKEN_COMMAND`, read from the process environment only, never from a settings file, split on spaces into a program and its arguments with no quoting and no shell, and run with the process environment and no setting value added. Its writes do not change: the `AGENTS.md` rule on the command's writes and its write client's method-set test stay as they are.
 - **`captureContent` and stored content**: questions and answers in records, masked, 30 days (D7, decided); traces unchanged.
-- **Pins**: none expected; agentgateway 1.7.0 and kagent 0.10.6 as pinned.
+- **Pins**: none expected for G1 to G5b; agentgateway 1.7.0 and kagent 0.10.6 as pinned. G6 adds the agentgateway data-plane image's digest (§17.1).
 - **Workflows**: none in 1.0 (the Guide is not in the homologation gate, D6); the bench runs on demand like the others.
 - **Model spend**: the Guide's bench runs.
+- **Lot G6** (before 1.0): the image pin, the gateway rules, the chart's sidecar values and operator token, the API's conditions and inventory fields, and the operator reading its own token, as §17.1 names them; no generated RBAC.
 - **After 1.0, with G7**: the connector type `chat`; the chat-slack add-on's Secret, its app-level and bot tokens referenced by name (secrets handling); the Slack app's scopes.
 
 ## Upstream documentation read
@@ -428,4 +470,5 @@ Each needs its own go when its lot is built:
 - a2a-go v2.9.0, as `go.mod` pins it: the `a2aclient` package, whose JSON-RPC client the operator already uses for the engine, and which `takecare guide` uses for the Rope (send a message with a `contextId`, get a task).
 - kagent 0.10.6 (`v0.10.6` tag): the architecture notes on data flow and A2A sub-agents: the A2A `contextId` becomes the ADK session id, the `x-user-id` header scopes a session to a user; the `Agent` API's `allowedHeaders` (A2A request headers propagated to MCP tool calls) and `headersFrom` (static headers from a Secret or a ConfigMap).
 - A2A 1.0.0 (a2a-protocol.org, specification): §3.4.1 to §3.4.3 (`contextId`: a server may refuse a client's context, must refuse a mismatching `taskId` and `contextId`), §3.2.2 and §4.1.3 (task states; `input-required` and `auth-required` interrupted), §3.3.2 (refuse missing credentials; never reveal resources the client may not see), §4.5.5 (`openIdConnect` scheme), §7.1 to §7.6 (encrypted transport, credentials in headers on every request, every request authenticated).
+- For G6 (ADR 0030), at the pinned tags: kagent `v0.10.6`, `go/api/v1alpha2/agent_types.go` (`SharedDeploymentSpec`: `volumes`, `volumeMounts`, `extraContainers`, `serviceAccountName`), `go/core/pkg/consts/labels.go` (`kagent.dev/discovery`), the manifest builder's projected token volume; agentgateway `v1.7.0`, `crates/agentgateway/src/types/local.rs` (standalone configuration: `bindAddress`, `backendAuth.key` from a watched file), `crates/agentgateway/src/http/auth/mod.rs` (the bearer header set, a value replaced), `crates/agentgateway/src/http/authorization.rs` (rules merged across policies: a `Deny` denies, every `Require` must hold, `Allow` rules OR'd), `controller/api/v1alpha1/agentgateway/agentgateway_policy_types.go` (`JWTAuthentication`, `JWKS.inline` up to 64 KiB, `requiredClaims`; traffic policies merged field by field, authorization rules merged); Kubernetes, "Configure Service Accounts for Pods" (projected tokens: `audience`, `expirationSeconds` of at least 600, refreshed past 80% of their lifetime; its section on service account issuer discovery: the discovery documents and the default `system:service-account-issuer-discovery` binding to every ServiceAccount).
 - Slack, for G7 after 1.0: "Using Socket Mode" and `apps.connections.open` (docs.slack.dev): an app-level token in the `Authorization` header returns a temporary WebSocket URL; each envelope acknowledged by its `envelope_id`; up to ten connections with events spread over them; `warning` and `refresh_requested` disconnects; no public endpoint; Socket Mode apps are not listed in Slack's public marketplace.
