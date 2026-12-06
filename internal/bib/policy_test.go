@@ -73,13 +73,50 @@ func trafficOf(t *testing.T, u *unstructured.Unstructured) map[string]any {
 	return tr
 }
 
-func allowOf(t *testing.T, u *unstructured.Unstructured) []string {
+// requireOf is the rendered rule's single expression; it fails the test
+// unless the rule is one Require with exactly one expression (ADR 0030,
+// decision 10).
+func requireOf(t *testing.T, u *unstructured.Unstructured) string {
 	t.Helper()
-	exprs, _, err := unstructured.NestedStringSlice(trafficOf(t, u), "authorization", "policy", "matchExpressions")
+	tr := trafficOf(t, u)
+	if a, _, _ := unstructured.NestedString(tr, "authorization", "action"); a != "Require" {
+		t.Fatalf("the rule's action is %q, want Require", a)
+	}
+	exprs, _, err := unstructured.NestedStringSlice(tr, "authorization", "policy", "matchExpressions")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return exprs
+	if len(exprs) != 1 {
+		t.Fatalf("%d Require expressions, want exactly one: several would AND", len(exprs))
+	}
+	return exprs[0]
+}
+
+// clausesOf is the rendered rule's per-caller clauses, after checking that
+// its expression ORs exactly the clauses the callers give, in order.
+func clausesOf(t *testing.T, callers []Caller, limit Limit) []string {
+	t.Helper()
+	expr := requireOf(t, Policy(testNamespace, testRoute, callers, limit))
+	want := slices.SortedFunc(slices.Values(callers), func(a, b Caller) int { return strings.Compare(a.Name, b.Name) })
+	c := clauses(want)
+	if joined := "(" + strings.Join(c, ") || (") + ")"; expr != joined {
+		t.Fatalf("the expression\n%s\nis not the callers' clauses ORed\n%s", expr, joined)
+	}
+	return c
+}
+
+// ADR 0030, decision 10: the Rope's rule is one Require, never an Allow,
+// which another policy's Allow on the Gateway, listener, route or Service
+// would widen, and never one Require per caller, which would AND.
+func TestPolicyIsOneRequire(t *testing.T) {
+	for name, callers := range map[string][]Caller{"one caller": all(sample())[:1], "three callers": all(sample()), "no caller": nil} {
+		t.Run(name, func(t *testing.T) {
+			expr := requireOf(t, Policy(testNamespace, testRoute, callers, spec16Limit))
+			if n := len(callers); n > 0 && strings.Count(expr, ") || (") != n-1 {
+				t.Errorf("%d callers ORed in %q", n, expr)
+			}
+		})
+	}
 }
 
 // The policy targets the route it is named after, in the namespace given.
@@ -108,15 +145,15 @@ func yamlEqual(t *testing.T, a, b any) bool {
 	return string(x) == string(y)
 }
 
-// 64 callers: 64 Allow expressions, and still exactly one local limit,
-// keyed by issuer and subject (spec 16 §5.5: agentgateway bounds the
-// local and conditional lists to 16 entries).
+// 64 callers: one Require ORing 64 clauses, and still exactly one local
+// limit, keyed by issuer and subject (spec 16 §5.5: agentgateway bounds
+// the local and conditional lists to 16 entries).
 func TestPolicySixtyFourCallers(t *testing.T) {
 	l := sample()
 	l.Spec.Callers = manyCallers(MaxCallers)
 	u := Policy(testNamespace, testRoute, all(l), spec16Limit)
-	if got := len(allowOf(t, u)); got != MaxCallers {
-		t.Errorf("%d Allow expressions, want %d", got, MaxCallers)
+	if got := len(clausesOf(t, all(l), spec16Limit)); got != MaxCallers {
+		t.Errorf("%d clauses, want %d", got, MaxCallers)
 	}
 	local, _, err := unstructured.NestedSlice(trafficOf(t, u), "rateLimit", "local")
 	if err != nil {
@@ -138,12 +175,12 @@ func TestPolicySixtyFourCallers(t *testing.T) {
 // Spec 16 §14, D8: a caller removed from the list disappears from the
 // rendered rule; the others stay.
 func TestPolicyCallerRemoved(t *testing.T) {
-	before := allowOf(t, Policy(testNamespace, testRoute, all(sample()), spec16Limit))
+	before := clausesOf(t, all(sample()), spec16Limit)
 	l := sample()
 	l.Spec.Callers = slices.DeleteFunc(l.Spec.Callers, func(c v1alpha1.ApprovedCaller) bool { return c.Name == shopBot })
-	after := allowOf(t, Policy(testNamespace, testRoute, all(l), spec16Limit))
+	after := clausesOf(t, all(l), spec16Limit)
 	if len(after) != len(before)-1 {
-		t.Fatalf("%d expressions after the removal, want %d", len(after), len(before)-1)
+		t.Fatalf("%d clauses after the removal, want %d", len(after), len(before)-1)
 	}
 	for _, e := range after {
 		if strings.Contains(e, "8c1d2f0e-shop-assistant") {
@@ -156,8 +193,8 @@ func TestPolicyCallerRemoved(t *testing.T) {
 	if a, _, _ := unstructured.NestedString(tr, "authorization", "action"); a != "Require" {
 		t.Errorf("with no caller the rule is %q, want Require", a)
 	}
-	if got := allowOf(t, Policy(testNamespace, testRoute, nil, spec16Limit)); !slices.Equal(got, []string{"false"}) {
-		t.Errorf("with no caller the expressions are %v, want [false]", got)
+	if got := requireOf(t, Policy(testNamespace, testRoute, nil, spec16Limit)); got != "false" {
+		t.Errorf("with no caller the expression is %q, want false", got)
 	}
 	for _, k := range []string{"jwtAuthentication", "rateLimit", "transformation"} {
 		if _, ok := tr[k]; ok {
@@ -166,12 +203,12 @@ func TestPolicyCallerRemoved(t *testing.T) {
 	}
 }
 
-// Each expression matches the issuer and the subject together: a token of
-// one issuer cannot pass as the same subject of another.
+// Each clause matches the issuer and the subject together: a token of one
+// issuer cannot pass as the same subject of another.
 func TestPolicyMatchesIssuerAndSubjectTogether(t *testing.T) {
-	for _, e := range allowOf(t, Policy(testNamespace, testRoute, all(sample()), spec16Limit)) {
+	for _, e := range clausesOf(t, all(sample()), spec16Limit) {
 		if !strings.HasPrefix(e, "jwt.iss == ") || !strings.Contains(e, " && jwt.sub == ") {
-			t.Errorf("expression %q does not match issuer and subject together", e)
+			t.Errorf("clause %q does not match issuer and subject together", e)
 		}
 	}
 }

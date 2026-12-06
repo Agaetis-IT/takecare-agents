@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -46,10 +47,11 @@ type Limit struct {
 // Policy is the Bib's check on one HTTPRoute of the namespace (spec 16
 // §11): JWT authentication in Strict mode, one provider per issuer the
 // callers use, with its audience and its keys' URL, or, for an issuer
-// behind a private CA, its keys' backend (Backends); an Allow rule with
-// one expression per caller, matching issuer and subject together and
-// bounding the token's lifetime by its issuer's maxTokenLifetimeMinutes; one
-// local limit keyed by issuer and subject; and the caller headers. On the
+// behind a private CA, its keys' backend (Backends); a Require rule with
+// one expression ORing one clause per caller, each matching issuer and
+// subject together and bounding the token's lifetime by its issuer's
+// maxTokenLifetimeMinutes (ADR 0030, decision 10); one local limit keyed
+// by issuer and subject; and the caller headers. On the
 // gateway these run in that order: authentication, authorization, the
 // limit, then the transformation, so a refused call is never counted and
 // the headers come from a token already checked. With no caller, the
@@ -74,10 +76,6 @@ func traffic(route string, callers []Caller, limit Limit, gateway []map[string]a
 		return map[string]any{"authorization": rule("Require", []any{"false"})}
 	}
 	callers = slices.SortedFunc(slices.Values(callers), func(a, b Caller) int { return cmp.Compare(a.Name, b.Name) })
-	allow := make([]any, 0, len(callers))
-	for _, c := range callers {
-		allow = append(allow, "jwt.iss == "+celString(c.Issuer.Issuer)+" && jwt.sub == "+celString(c.Subject)+" && "+Lifetime(c.Issuer.MaxTokenLifetimeMinutes))
-	}
 	local := []any{map[string]any{
 		"requests": int64(limit.RequestsPerMinute),
 		"burst":    int64(limit.Burst),
@@ -89,13 +87,31 @@ func traffic(route string, callers []Caller, limit Limit, gateway []map[string]a
 	}
 	return map[string]any{
 		"jwtAuthentication": map[string]any{"mode": "Strict", "providers": providers(route, callers)},
-		"authorization":     rule("Allow", allow),
+		"authorization":     rule("Require", []any{"(" + strings.Join(clauses(callers), ") || (") + ")"}),
 		"rateLimit":         map[string]any{"local": local},
 		"transformation": map[string]any{"request": map[string]any{"set": []any{
 			map[string]any{keyName: HeaderCallerIssuer, "value": "jwt.iss"},
 			map[string]any{keyName: HeaderCallerSubject, "value": "jwt.sub"},
 		}}},
 	}
+}
+
+// clauses is one clause per caller, in the callers' order: its issuer and
+// its subject together, and its token's lifetime bound.
+//
+// The Rope's rule is one Require whose single expression ORs them, never
+// an Allow: agentgateway v1.7.0 merges the authorization rules of every
+// policy that applies to the route, the Gateway's, the listener's and the
+// backend Service's included, and any Allow among them admits the call,
+// so another policy's Allow "true" would widen an Allow past the list;
+// every Require must hold, so it cannot. Several Require entries would
+// AND, so a second caller would never pass (ADR 0030, decision 10).
+func clauses(callers []Caller) []string {
+	out := make([]string, 0, len(callers))
+	for _, c := range callers {
+		out = append(out, "jwt.iss == "+celString(c.Issuer.Issuer)+" && jwt.sub == "+celString(c.Subject)+" && "+Lifetime(c.Issuer.MaxTokenLifetimeMinutes))
+	}
+	return out
 }
 
 // providers is one provider per issuer the callers use, by issuer name.
@@ -138,7 +154,7 @@ const DefaultTokenLifetimeMinutes = 15
 // uint, whose subtraction fails below zero: both are made int first, and
 // exp must not precede iat, or a negative difference would pass the bound
 // whatever the token's real lifetime. A token without iat, issued after
-// its expiry, or living longer, matches no Allow expression: 403.
+// its expiry, or living longer, matches no caller's clause: 403.
 func Lifetime(minutes int32) string {
 	if minutes <= 0 {
 		minutes = DefaultTokenLifetimeMinutes
@@ -146,8 +162,8 @@ func Lifetime(minutes int32) string {
 	return "has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat) <= " + strconv.Itoa(int(minutes)*60)
 }
 
-// rule is an authorization rule: Allow passes when one expression holds,
-// Require when every one does.
+// rule is an authorization rule; the Bib only renders Require, which
+// passes when every one of its expressions holds.
 func rule(action string, exprs []any) map[string]any {
 	return map[string]any{"action": action, "policy": map[string]any{"matchExpressions": exprs}}
 }
