@@ -14,6 +14,7 @@ import (
 func InstructionSet() []equipment.Part {
 	parts := []equipment.Part{
 		{Name: "internal/kine/instructions.md", Text: instructionsSource},
+		{Name: "internal/kine/agent.go#description", Text: description},
 		{Name: "internal/kine/message.tmpl", Text: messageSource},
 		{Name: "internal/kine/answer.schema.json", Text: string(answerSchemaSource)},
 	}

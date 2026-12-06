@@ -15,6 +15,7 @@ import (
 func InstructionSet() []equipment.Part {
 	parts := []equipment.Part{
 		{Name: "internal/doc/instructions.md", Text: instructionsSource},
+		{Name: "internal/doc/agent.go#description", Text: description},
 		{Name: "internal/doc/message.tmpl", Text: messageSource},
 		{Name: "internal/doc/run.go#unnamedService", Text: unnamedService},
 		{Name: "internal/doc/run.go#otherAlert", Text: otherAlert},

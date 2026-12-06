@@ -14,7 +14,10 @@ import (
 // included: its digest pins the Guide's instructions in the equipment
 // list.
 func InstructionSet() []equipment.Part {
-	parts := []equipment.Part{{Name: "internal/guide/instructions.md", Text: instructionsSource}}
+	parts := []equipment.Part{
+		{Name: "internal/guide/instructions.md", Text: instructionsSource},
+		{Name: "internal/guide/agent.go#description", Text: description},
+	}
 	for _, t := range Types {
 		parts = append(parts, equipment.Part{Name: "internal/guide/agent.go#sources." + string(t), Text: sources[t]})
 	}

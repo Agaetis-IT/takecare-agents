@@ -33,6 +33,11 @@ var Skill = engine.Skill{
 	Tags:        []string{"inventory", "map", "read-only"},
 }
 
+// description is the engine agent's description. kagent 0.10.6's ADK
+// runtime writes it into the system instruction, so it reaches the model
+// and is a part of the instruction set.
+const description = "TakeCare Intendant: reads the ground read-only and proposes what a survey's import cannot see."
+
 // AgentName names the engine's agent of an Intendant. The engine namespace
 // is shared, the Intendant's name is unique in the operator namespace.
 func AgentName(in *v1alpha1.TakeCareIntendant) string { return v1alpha1.IntendantAgentPrefix + in.Name }
@@ -89,7 +94,7 @@ func (a Agent) Render() (engine.Agent, error) {
 	return engine.Agent{
 		Name:           AgentName(a.Intendant),
 		Namespace:      a.EngineNamespace,
-		Description:    "TakeCare Intendant: reads the ground read-only and proposes what a survey's import cannot see.",
+		Description:    description,
 		Instructions:   text,
 		Model:          a.Model,
 		Tools:          a.Tools,

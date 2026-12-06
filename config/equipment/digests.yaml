@@ -11,9 +11,9 @@
 # proves. Any other profile, or an add-on whose values changed, has digests
 # of its own: take them from its connectors' status.toolsDigest.
 instructions:
-  Doc: sha256:2aa077b6bd761c6ad5fe2bfdabda34ecdfde886e35c3c89c9c943dcbe880bcb2
-  Kine: sha256:54cbc4dafd91e0b5a0612d01567e38ab4a31c198490ab5dcaeaca5a723ef9f78
-  Mecano: sha256:4b350ec0740a9753cce637c638003b7cb6c7d2a9dd4d0c4f508f11f0cfa700b7
-  Guide: sha256:8fe6beca7495912756f3436048339964a0db66994e2c70f177687424ac5b0305
-  Intendant: sha256:5711ae5865559750c4fda580410bd8b1fb5369f2a744598876231800b406cbd4
+  Doc: sha256:b8b289697d23ec7baa301ff3157654489a7cbd5dd0b9b3357c3a2d1fddba986a
+  Kine: sha256:b7e370996d9be3ee2b0e1517436ad082f68139d69b4423d4c151e99e7d73b7c2
+  Mecano: sha256:3171633acee326ef754f860915e0511dbbc221349e0cc8c9fe54d0fa52cab5e9
+  Guide: sha256:4a2255ddc77e9e0cd4c8517219b354dc894266f837e86032edebd4d85fd4a1ce
+  Intendant: sha256:bfb366dd318f33f927b21672ac4246178300cd44fba3e83d3b2040e29be3c94b
 addons: {}

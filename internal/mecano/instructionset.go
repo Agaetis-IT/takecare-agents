@@ -16,6 +16,7 @@ import (
 func InstructionSet() []equipment.Part {
 	parts := []equipment.Part{
 		{Name: "internal/mecano/instructions.md", Text: instructionsSource},
+		{Name: "internal/mecano/agent.go#description", Text: description},
 		{Name: "internal/mecano/message.tmpl", Text: messageSource},
 		{Name: "internal/mecano/answer.schema.json", Text: string(answerSchemaSource)},
 		{Name: "internal/mecano/message.go#BranchPrefix", Text: BranchPrefix},

@@ -45,6 +45,11 @@ var Skill = engine.Skill{
 	Tags:        []string{"sre", "upskilling", "read-only"},
 }
 
+// description is the engine agent's description. kagent 0.10.6's ADK
+// runtime writes it into the system instruction, so it reaches the model
+// and is a part of the instruction set.
+const description = "TakeCare Guide: answers the teams' questions on their infrastructure and guides them through their runbooks, read-only."
+
 // AgentName names the engine's agent of a Guide.
 func AgentName(g *v1alpha1.TakeCareGuide) string { return v1alpha1.GuideAgentPrefix + g.Name }
 
@@ -96,7 +101,7 @@ func (a Agent) Render() (engine.Agent, error) {
 	return engine.Agent{
 		Name:           AgentName(a.Guide),
 		Namespace:      a.EngineNamespace,
-		Description:    "TakeCare Guide: answers the teams' questions on their infrastructure and guides them through their runbooks, read-only.",
+		Description:    description,
 		Instructions:   text,
 		Model:          a.Model,
 		Tools:          a.Tools,

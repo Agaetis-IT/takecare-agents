@@ -115,13 +115,13 @@ Instructions are TakeCare's own today. The operator renders each role's system m
 | Guide | `internal/guide/instructions.md`, and its Go-constant sentences (the Rope's turn framing included) |
 | Intendant | `internal/surveyagent/instructions.md`, and its Go-constant sentences |
 
-The shared sentences of `internal/roleagent` that a role's rendering uses are parts of that role's set. Embedded data that is not text for the model is not a part (the Mécano's end-of-support dataset, `internal/mecano/eos/dataset.yaml`), and each such file is named in the role's exclusion list with the reason.
+Each role's engine agent description is a part too: kagent 0.10.6's runtime (Google ADK 1.38.0, `flows/llm_flows/identity.py`) writes it into the system instruction. The shared sentences of `internal/roleagent` that a role's rendering uses are parts of that role's set. Embedded data that is not text for the model is not a part (the Mécano's end-of-support dataset, `internal/mecano/eos/dataset.yaml`), and each such file is named in the role's exclusion list with the reason.
 
 The digest is the SHA-256 over the parts in their order, each as its name, its length and its bytes. `config/equipment/digests.yaml` records it for each role (§7.3).
 
 **Two guard tests make the list complete, not just declared:**
 
-- **Rendered golden versus digest.** For each role, a golden file holds two values together: the SHA-256 of the instructions rendered at fixed install values (the system message and a fixed run message), and the instruction set's digest. If the rendered value changes and the digest does not, the test fails. That catches a sentence that reaches the model without being in the set. `-update` rewrites both values, and the diff shows both.
+- **Rendered golden versus digest.** For each role, a golden file holds two values together: the SHA-256 of the instructions rendered at fixed install values (the engine agent the role renders, its description and system message, and a fixed run message), and the instruction set's digest. If the rendered value changes and the digest does not, the test fails. That catches a sentence that reaches the model without being in the set. `-update` rewrites both values, and the diff shows both.
 - **Every embedded file is accounted for.** Every file a role package embeds (`go:embed`) is either in its set or in its exclusion list.
 
 A third test proves that rendering for another install changes the rendered value but not the digest.

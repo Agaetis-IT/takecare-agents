@@ -12,7 +12,10 @@ import (
 // the model's input, in a fixed order (spec 18 §3.3): its digest pins the
 // Intendant's instructions in the equipment list.
 func InstructionSet() []equipment.Part {
-	parts := []equipment.Part{{Name: "internal/surveyagent/instructions.md", Text: instructionsSource}}
+	parts := []equipment.Part{
+		{Name: "internal/surveyagent/instructions.md", Text: instructionsSource},
+		{Name: "internal/surveyagent/agent.go#description", Text: description},
+	}
 	for _, s := range sources {
 		parts = append(parts, equipment.Part{Name: "internal/surveyagent/agent.go#sources." + string(s.t), Text: s.text})
 	}

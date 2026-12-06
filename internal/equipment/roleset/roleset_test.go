@@ -24,6 +24,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
+	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/guide"
 	"github.com/agaetis-it/takecare-agents/internal/kine"
@@ -85,22 +86,37 @@ func (in install) blindSpots() []string {
 	return append(out, fmt.Sprintf(coverage.SpotEntity, "service/x", fmt.Sprintf(coverage.WhyMapNotAnswers, in.connector)))
 }
 
-// render is a role's instructions and run messages at an install's values.
+// engineTexts are what the engine agent a role renders puts in the model's
+// input: its description, which kagent 0.10.6's ADK runtime writes into
+// the system instruction, and its instructions. The agent's name comes from
+// the install, like the namespaces.
+func engineTexts(t *testing.T, render func() (engine.Agent, error)) []string {
+	t.Helper()
+	a, err := render()
+	must(t, err)
+	return []string{a.Description, a.Instructions}
+}
+
+// render is what a role's engine agent and run messages put in the model's
+// input at an install's values.
 var render = map[v1alpha1.EquipmentRole]func(t *testing.T, in install) []string{
 	v1alpha1.EquipmentRoleDoc: func(t *testing.T, in install) []string {
-		sys, err := doc.Instructions(in.namespaces, allTypes, in.blindSpots())
-		must(t, err)
+		d := &v1alpha1.TakeCareDoc{}
+		d.Name, d.Spec.Scope = "doc-1", in.scope
+		sys := engineTexts(t, doc.Agent{Doc: d, Readable: in.namespaces, Types: allTypes, BlindSpots: in.blindSpots()}.Render)
 		inv := &v1alpha1.TakeCareInvestigation{}
 		inv.Name = "inv-1"
 		inv.Spec.Alert = v1alpha1.AlertRecord{Name: "HighErrorRate", Namespace: in.namespaces[0], Annotations: map[string]string{"summary": "errors"}}
 		inv.Status.Alerts = []v1alpha1.GroupedAlert{{Name: "HighLatency", FiredAt: fired}}
 		run, err := doc.Message(inv)
 		must(t, err)
-		return []string{sys, run}
+		return append(sys, run)
 	},
 	v1alpha1.EquipmentRoleKine: func(t *testing.T, in install) []string {
-		sys, err := kine.Instructions(in.scope, v1alpha1.LevelPractitioner, allTypes, true)
-		must(t, err)
+		k := &v1alpha1.TakeCareKine{}
+		k.Name, k.Spec.Scope = "kine-1", in.scope
+		tools := []engine.ToolServer{{Connector: "history", Tools: []string{kine.DiagnosisTool}}}
+		sys := engineTexts(t, kine.Agent{Kine: k, Level: v1alpha1.LevelPractitioner, Tools: tools, Types: allTypes}.Render)
 		rv := &v1alpha1.TakeCareReview{}
 		rv.Name = "review-1"
 		rv.Spec.Trigger, rv.Spec.Incident = v1alpha1.ReviewTriggerInvestigation, "incident-1"
@@ -108,11 +124,13 @@ var render = map[v1alpha1.EquipmentRole]func(t *testing.T, in install) []string{
 		must(t, err)
 		empty, err := kine.Message(kine.Request{Review: rv, Level: v1alpha1.LevelApprentice})
 		must(t, err)
-		return []string{sys, run, empty}
+		return append(sys, run, empty)
 	},
 	v1alpha1.EquipmentRoleMecano: func(t *testing.T, in install) []string {
-		sys, err := mecano.Instructions(in.scope, v1alpha1.LevelPractitioner, allTypes, true, true)
-		must(t, err)
+		m := &v1alpha1.TakeCareMecano{}
+		m.Name, m.Spec.Scope = "mecano-1", in.scope
+		tools := []engine.ToolServer{{Connector: "code", Tools: []string{mecano.FileTool, mecano.ProposeTool}}}
+		sys := engineTexts(t, mecano.Agent{Mecano: m, Level: v1alpha1.LevelPractitioner, Tools: tools, Types: allTypes}.Render)
 		mt := &v1alpha1.TakeCareMaintenance{}
 		mt.Name = "maintenance-1"
 		mt.Spec.Trigger, mt.Spec.Components = v1alpha1.MaintenanceTriggerOnDemand, []string{"ingress-nginx"}
@@ -123,24 +141,24 @@ var render = map[v1alpha1.EquipmentRole]func(t *testing.T, in install) []string{
 		must(t, err)
 		empty, err := mecano.Message(mecano.Request{Maintenance: mt, Level: v1alpha1.LevelApprentice})
 		must(t, err)
-		return []string{sys, run, empty}
+		return append(sys, run, empty)
 	},
 	v1alpha1.EquipmentRoleGuide: func(t *testing.T, in install) []string {
 		g := &v1alpha1.TakeCareGuide{}
 		g.Name = "guide-1"
 		g.Spec.Scope, g.Spec.Rope.Callers, g.Spec.Rope.People = in.scope, []string{"shop-assistant"}, []string{"alice"}
-		sys, err := guide.Agent{Guide: g, Level: v1alpha1.LevelPractitioner, Types: allTypes, BlindSpots: in.blindSpots()}.Instructions()
-		must(t, err)
-		return []string{sys, guide.Message(in.question), guide.MessageFull(in.question)}
+		sys := engineTexts(t, guide.Agent{Guide: g, Level: v1alpha1.LevelPractitioner, Types: allTypes, BlindSpots: in.blindSpots()}.Render)
+		return append(sys, guide.Message(in.question), guide.MessageFull(in.question))
 	},
 	v1alpha1.EquipmentRoleIntendant: func(t *testing.T, in install) []string {
-		sys, err := surveyagent.Instructions(in.scope, allTypes)
-		must(t, err)
+		it := &v1alpha1.TakeCareIntendant{}
+		it.Name, it.Spec.Scope = "intendant-1", in.scope
+		sys := engineTexts(t, surveyagent.Agent{Intendant: it, Types: allTypes}.Render)
 		res := discovery.Result{
 			Layers:    []discovery.Layer{{Name: "workloads", Seen: 3, Matched: 2, Proposed: 1, NotSeen: []discovery.NotSeen{{Ref: in.connector}}}},
 			Proposals: []discovery.Proposal{{Action: v1alpha1.ProposalAdd, Key: "service/" + in.namespaces[0]}},
 		}
-		return []string{sys, surveyagent.Message(res, in.scope, in.revision), surveyagent.Message(discovery.Result{}, v1alpha1.Scope{}, "")}
+		return append(sys, surveyagent.Message(res, in.scope, in.revision), surveyagent.Message(discovery.Result{}, v1alpha1.Scope{}, ""))
 	},
 }
 
