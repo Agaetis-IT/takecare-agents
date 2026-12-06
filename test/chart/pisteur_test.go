@@ -10,15 +10,17 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/demo/manifests"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
 // Spec 17 §13: the demo profile is a healthy platform. Its rendered
-// NetworkPolicies, platform and Ranger, with the Doc's agent as the
+// NetworkPolicies, platform and Ranger, with the demo's Doc's agent as the
 // operator renders it on kagent 0.10.6 (the dummy key kagent puts in the
 // pod as OPENAI_API_KEY, the OTEL_* the controller copies in, the
 // collector's rule of lot NP), give the Pisteur's agent and gateway checks
@@ -35,8 +37,16 @@ func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
 	from(ofKind(objs, "TakeCarePlatform")[0], &pl)
 	var rg v1alpha1.TakeCareRanger
 	from(ofKind(objs, "TakeCareRanger")[0], &rg)
+	// The chart renders no Doc: the demo applies its own, from the
+	// manifests make demo-up and takecare training up apply.
+	raw, err := manifests.FS.ReadFile("doc.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var doc v1alpha1.TakeCareDoc
-	from(ofKind(objs, "TakeCareDoc")[0], &doc)
+	if err := sigsyaml.UnmarshalStrict(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
 	gw := pl.Spec.Gateway.GatewayRef.Name
 	gatewayURL := "http://" + gw + "." + releaseNamespace + ".svc"
 	inv := &pisteur.Inventory{
@@ -74,7 +84,7 @@ func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
 	inv.Agents = []pisteur.Agent{{
 		Ref:         v1alpha1.ObjectReference{Group: kagentGroup, Kind: "Agent", Namespace: engineNamespace, Name: agent},
 		ModelConfig: agent,
-		Role:        &pisteur.Role{Kind: "doc", Name: doc.Name, Namespace: releaseNamespace, Level: v1alpha1.LevelApprentice},
+		Role:        &pisteur.Role{Kind: "doc", Name: doc.Name, Namespace: releaseNamespace, Level: doc.Spec.Level},
 		Pods: []pisteur.Pod{{Name: agent + "-1", Labels: map[string]string{agentSelectorKey: agentLabel, "kagent": agent}, Env: []pisteur.EnvName{
 			{Container: "spec.containers[kagent]", Name: "OPENAI_API_KEY"},
 			{Container: "spec.containers[kagent]", Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},
