@@ -24,12 +24,14 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
 // The Pisteur's own kind, as for the Ranger (spec 17 §8).
@@ -321,7 +323,11 @@ func (r *Reconciler) events(before, p *v1alpha1.TakeCarePisteur, sw *sweep) {
 
 // findingEvents says the findings a sweep opened and resolved, as the
 // findings ConfigMap recorded them: once, whether or not the status write
-// that follows succeeds.
+// that follows succeeds. client-go's events broadcaster folds events of the
+// same type, action, reason, regarding and related object into one series
+// whatever their note, so each finding's event carries its check as the
+// action and its object as the related one: one event per finding (spec 17
+// §7).
 func (r *Reconciler) findingEvents(p *v1alpha1.TakeCarePisteur, sw *sweep) {
 	if r.Recorder == nil {
 		return
@@ -336,15 +342,33 @@ func (r *Reconciler) findingEvents(p *v1alpha1.TakeCarePisteur, sw *sweep) {
 		if f.Severity.Rank() <= v1alpha1.SeverityHigh.Rank() {
 			typ = corev1.EventTypeWarning
 		}
-		r.Recorder.Eventf(p, nil, typ, EventFindingOpened, "Sweep", "%s%s %s %s on %s %s (%s)", by, f.Check, f.Severity, f.Family, f.Object.Kind, objectName(f.Object), f.ID)
+		r.Recorder.Eventf(p, related(f.Object), typ, EventFindingOpened, string(f.Check), "%s%s %s %s on %s %s (%s)", by, f.Check, f.Severity, f.Family, f.Object.Kind, objectName(f.Object), f.ID)
 	}
 	for i, f := range sw.resolved {
 		if i == maxEvents {
 			r.Recorder.Eventf(p, nil, corev1.EventTypeNormal, EventFindingsResolved, "Sweep", "%s%d more findings resolved", by, len(sw.resolved)-maxEvents)
 			break
 		}
-		r.Recorder.Eventf(p, nil, corev1.EventTypeNormal, EventFindingResolved, "Sweep", "%s%s on %s %s resolved (%s)", by, f.Check, f.Object.Kind, objectName(f.Object), f.ID)
+		r.Recorder.Eventf(p, related(f.Object), corev1.EventTypeNormal, EventFindingResolved, string(f.Check), "%s%s on %s %s resolved (%s)", by, f.Check, f.Object.Kind, objectName(f.Object), f.ID)
 	}
+}
+
+// related is a finding's object as an event's related object. The API
+// versions are the ones the Pisteur reads; a group it does not know keeps
+// the group alone, which still tells findings apart.
+func related(o v1alpha1.ObjectReference) *corev1.ObjectReference {
+	version := map[string]string{
+		"":                          "v1",
+		"networking.k8s.io":         "v1",
+		kagentGroup:                 kagentVersion,
+		v1alpha1.GroupVersion.Group: v1alpha1.GroupVersion.Version,
+		routes.PolicyGVK.Group:      routes.PolicyGVK.Version,
+	}[o.Group]
+	apiVersion := o.Group
+	if version != "" {
+		apiVersion = schema.GroupVersion{Group: o.Group, Version: version}.String()
+	}
+	return &corev1.ObjectReference{APIVersion: apiVersion, Kind: o.Kind, Namespace: o.Namespace, Name: o.Name}
 }
 
 func objectName(o v1alpha1.ObjectReference) string {
