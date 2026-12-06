@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+
+# CodeQL code scanning of the Go code, as an advanced setup (spec 04): this
+# workflow is the one CodeQL configuration; the repository's default setup
+# is a repository setting and stays off. Actions are pinned by commit SHA.
+# The results go to the repository's code scanning alerts.
+name: codeql
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, so that queries released between two pushes run on main too.
+  schedule:
+    - cron: "27 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: codeql (go)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # security-events: write to upload the results; contents: read for the
+    # checkout. Nothing else (a public repository needs no actions: read).
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The toolchain of go.mod, before CodeQL builds the code.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: go
+          build-mode: autobuild
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:go

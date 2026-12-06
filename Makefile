@@ -37,10 +37,14 @@ HELM ?= $(LOCALBIN)/helm-$(HELM_VERSION)
 KUBECONFORM ?= $(LOCALBIN)/kubeconform-$(KUBECONFORM_VERSION)
 SYFT ?= $(LOCALBIN)/syft-$(SYFT_VERSION)
 COSIGN ?= $(LOCALBIN)/cosign-$(COSIGN_VERSION)
+GOVULNCHECK ?= $(LOCALBIN)/govulncheck-$(GOVULNCHECK_VERSION)
+TRIVY ?= $(LOCALBIN)/trivy-$(TRIVY_VERSION)
 # Host platform, for the binaries downloaded from GitHub releases.
 HOST_OS := $(shell go env GOOS)
 HOST_ARCH := $(shell go env GOARCH)
 HOST_KEY := $(shell echo $(HOST_OS)_$(HOST_ARCH) | tr a-z A-Z)
+# Trivy names its release archives after the platform its own way.
+TRIVY_PLATFORM := $(if $(filter darwin,$(HOST_OS)),macOS,Linux)-$(if $(filter amd64,$(HOST_ARCH)),64bit,ARM64)
 CHART_OUT ?= $(CURDIR)/.chart-out
 # The workload-cluster chart refuses to render without its REQUIRED values.
 CLUSTER_CHART_SETS = --set cluster.name=example --set 'cluster.namespaces={apps}' \
@@ -107,6 +111,7 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/bench-mecano-test.sh
 	hack/changelog-assemble-test.sh
 	hack/fetch-tool-test.sh
+	hack/chart-scan-test.sh
 	hack/registry-retry-test.sh
 	hack/whats-new-check-test.sh
 	hack/pr-label-test.sh
@@ -261,6 +266,10 @@ registry-retry-test: ## Check that hack/registry-retry.sh retries a registry cal
 fetch-tool-test: ## Check that hack/fetch-tool.sh installs a download only when its sha256 matches the pin, archive or bare binary.
 	hack/fetch-tool-test.sh
 
+.PHONY: chart-scan-test
+chart-scan-test: ## Check that hack/chart-scan.sh fails on an untriaged finding, a stale or reasonless triage entry, or a scan that read nothing.
+	hack/chart-scan-test.sh
+
 .PHONY: sbom-test
 sbom-test: ## Check that hack/sbom.sh refuses an empty, Go-less or wrong-architecture SBOM.
 	hack/sbom-test.sh
@@ -320,6 +329,14 @@ gitleaks: ## Scan the working tree for secrets (GITLEAKS_MODE=git scans the hist
 		$(GITLEAKS_IMAGE) $(or $(GITLEAKS_MODE),dir) --config /src/.gitleaks.toml --redact --no-banner -v /src 2>&1) || { echo "$$out"; exit 1; }; \
 	echo "$$out"; \
 	if echo "$$out" | grep -q 'scanned ~0 bytes'; then echo "gitleaks scanned nothing: failing"; exit 1; fi
+
+.PHONY: vulncheck
+vulncheck: govulncheck ## Fail on any known vulnerability the Go code calls (govulncheck, against vuln.go.dev).
+	"$(GOVULNCHECK)" ./...
+
+.PHONY: chart-scan
+chart-scan: chart-template trivy ## Scan the charts rendered by chart-template for misconfigurations (Trivy); findings triaged in hack/chart-scan/triage.txt.
+	hack/chart-scan.sh "$(TRIVY)" "$(CHART_OUT)" hack/chart-scan/triage.txt "$(LOCALBIN)/trivy-cache"
 
 .PHONY: licenses
 licenses: go-licenses ## Check dependency licenses and regenerate NOTICE; fail if it changed.
@@ -464,7 +481,7 @@ demo-down: ## Delete the demo cluster and its working files.
 
 ##@ Tools
 
-.PHONY: controller-gen golangci-lint setup-envtest go-licenses
+.PHONY: controller-gen golangci-lint setup-envtest go-licenses govulncheck
 controller-gen: $(CONTROLLER_GEN)
 golangci-lint: $(GOLANGCI_LINT)
 setup-envtest: $(SETUP_ENVTEST)
@@ -473,6 +490,8 @@ helm: $(HELM)
 kubeconform: $(KUBECONFORM)
 syft: $(SYFT)
 cosign: $(COSIGN)
+govulncheck: $(GOVULNCHECK)
+trivy: $(TRIVY)
 
 $(CONTROLLER_GEN):
 	$(call go-install-tool,$@,sigs.k8s.io/controller-tools/cmd/controller-gen,$(CONTROLLER_TOOLS_VERSION))
@@ -482,6 +501,8 @@ $(SETUP_ENVTEST):
 	$(call go-install-tool,$@,sigs.k8s.io/controller-runtime/tools/setup-envtest,$(SETUP_ENVTEST_VERSION))
 $(GO_LICENSES):
 	$(call go-install-tool,$@,github.com/google/go-licenses/v2,$(GO_LICENSES_VERSION))
+$(GOVULNCHECK):
+	$(call go-install-tool,$@,golang.org/x/vuln/cmd/govulncheck,$(GOVULNCHECK_VERSION))
 
 # go-install-tool installs a Go tool at a pinned version into $(LOCALBIN),
 # under a versioned file name so that a bump reinstalls it.
@@ -514,3 +535,8 @@ $(COSIGN):
 	hack/fetch-tool.sh cosign $(COSIGN_VERSION) \
 		"https://github.com/sigstore/cosign/releases/download/$(COSIGN_VERSION)/cosign-$(HOST_OS)-$(HOST_ARCH)" \
 		"$(COSIGN_SHA256_$(HOST_KEY))" "" "$@"
+
+$(TRIVY):
+	hack/fetch-tool.sh trivy $(TRIVY_VERSION) \
+		"https://github.com/aquasecurity/trivy/releases/download/$(TRIVY_VERSION)/trivy_$(TRIVY_VERSION:v%=%)_$(TRIVY_PLATFORM).tar.gz" \
+		"$(TRIVY_SHA256_$(HOST_KEY))" "trivy" "$@"
