@@ -62,6 +62,8 @@ func (r *Reconciler) sweep(ctx context.Context, p *v1alpha1.TakeCarePisteur, now
 		out.conditions = []metav1.Condition{{Type: ConditionSwept, Status: metav1.ConditionFalse, Reason: ReasonSweepFailed,
 			Message: fmt.Sprintf("the sweep failed at %s: %v", step, err), ObservedGeneration: p.Generation}}
 		r.Metrics.sweep(v1alpha1.SweepFailed, r.now().Sub(now).Seconds())
+		// Nothing was recorded: no transition to say.
+		out.opened, out.resolved = nil, nil
 		return out
 	}
 	inv, err := r.collect(ctx, p)
@@ -187,8 +189,8 @@ func (r *Reconciler) previous(ctx context.Context, p *v1alpha1.TakeCarePisteur) 
 }
 
 // record writes the full set into the findings ConfigMap, owned by the
-// Pisteur: created once, then rewritten by server-side apply, so that a
-// reader never sees it empty between two calls (spec 17 §8). Findings past
+// Pisteur: created, then rewritten, by server-side apply, so that a reader
+// never sees it empty between two calls (spec 17 §8). Findings past
 // the data's bound are left out, the least severe first.
 func (r *Reconciler) record(ctx context.Context, p *v1alpha1.TakeCarePisteur, fs []v1alpha1.PisteurFinding) error {
 	data := map[string]string{}
@@ -213,15 +215,14 @@ func (r *Reconciler) record(ctx context.Context, p *v1alpha1.TakeCarePisteur, fs
 	var cur corev1.ConfigMap
 	switch err := r.Reader.Get(ctx, client.ObjectKeyFromObject(cm), &cur); {
 	case apierrors.IsNotFound(err):
-		if err := r.Create(ctx, cm.DeepCopy(), client.FieldOwner(apply.FieldOwner)); err != nil {
-			return fmt.Errorf("create the ConfigMap: %w", err)
-		}
-		return nil
 	case err != nil:
 		return fmt.Errorf("get the ConfigMap: %w", err)
 	case !owned(&cur, p):
 		return errForeign
 	}
+	// Created by the same apply that rewrites it: a key written by a
+	// create would belong to another operation of the field manager, and
+	// the next apply would never remove it.
 	return apply.Strict(ctx, r.Client, cm)
 }
 

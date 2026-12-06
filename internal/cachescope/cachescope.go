@@ -73,6 +73,5 @@ func Options(operatorNS, engineNS string, gatewayKinds []schema.GroupVersionKind
 	scope(routes.Kinds(), operator)
 	scope((&kagent0103.Models{}).OwnedTypes(), engine)
 	scope((&kagent0103.Agents{}).AgentTypes(), engine)
-	scope([]schema.GroupVersionKind{{Group: "kagent.dev", Version: "v1alpha2", Kind: "SandboxAgent"}}, engine)
 	return cache.Options{ByObject: byObject}
 }

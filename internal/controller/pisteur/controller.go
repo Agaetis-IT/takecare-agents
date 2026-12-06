@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,7 +43,7 @@ import (
 // NetworkPolicies of the operator's namespace. The findings ConfigMap is
 // rewritten by server-side apply, which needs patch, on its one name.
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch,namespace=kagent
-// +kubebuilder:rbac:groups=kagent.dev,resources=sandboxagents,verbs=list;watch,namespace=kagent
+// +kubebuilder:rbac:groups=kagent.dev,resources=sandboxagents,verbs=list,namespace=kagent
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=list;watch,namespace=takecare-system
 // +kubebuilder:rbac:groups="",resources=configmaps,resourceNames=takecare-pisteur-findings,verbs=patch,namespace=takecare-system
 
@@ -96,7 +97,8 @@ var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month 
 // Reconciler sweeps the platform for the Pisteur.
 type Reconciler struct {
 	client.Client
-	// Reader reads the findings ConfigMap, which the cache does not hold.
+	// Reader reads what the cache does not hold: the findings ConfigMap
+	// and the SandboxAgents.
 	Reader   client.Reader
 	Recorder recorder.EventRecorder
 	// OperatorNamespace holds the findings ConfigMap and the add-ons;
@@ -258,17 +260,25 @@ func (r *Reconciler) connectorsNotReady(ctx context.Context, p *v1alpha1.TakeCar
 	return out, nil
 }
 
-// written writes the status, then says what a person should see; a
-// conflict on a stale status is retried without an error.
+// written writes the status when it changed, then says what a person
+// should see; a conflict on a stale status is retried without an error.
 func (r *Reconciler) written(ctx context.Context, before, p *v1alpha1.TakeCarePisteur, st *status, sw *sweep, wait time.Duration) (ctrl.Result, error) {
 	p.Status.ObservedGeneration = p.Generation
 	for _, c := range st.conditions {
 		meta.SetStatusCondition(&p.Status.Conditions, c)
 	}
+	if equality.Semantic.DeepEqual(before.Status, p.Status) {
+		// Nothing changed: no write, and no transition to say.
+		return ctrl.Result{RequeueAfter: wait}, nil
+	}
 	if err := r.Status().Patch(ctx, p, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		if apierrors.IsConflict(err) {
 			if sw != nil {
-				// The sweep's result is lost with the write: run it again.
+				// The findings ConfigMap already holds this sweep's set:
+				// its run again will not see these transitions, so they
+				// are said now. The rest of its result is lost with the
+				// write: run it again.
+				r.findingEvents(p, sw)
 				r.changed()
 			}
 			return ctrl.Result{RequeueAfter: conflictRetry}, nil
@@ -306,6 +316,17 @@ func (r *Reconciler) events(before, p *v1alpha1.TakeCarePisteur, sw *sweep) {
 	if swept != nil && swept.Status == metav1.ConditionFalse && (old == nil || old.Status != metav1.ConditionFalse) {
 		r.Recorder.Eventf(p, nil, corev1.EventTypeWarning, ReasonSweepFailed, "Sweep", "%s%s", by, swept.Message)
 	}
+	r.findingEvents(p, sw)
+}
+
+// findingEvents says the findings a sweep opened and resolved, as the
+// findings ConfigMap recorded them: once, whether or not the status write
+// that follows succeeds.
+func (r *Reconciler) findingEvents(p *v1alpha1.TakeCarePisteur, sw *sweep) {
+	if r.Recorder == nil {
+		return
+	}
+	by := byline(p)
 	for i, f := range sw.opened {
 		if i == maxEvents {
 			r.Recorder.Eventf(p, nil, corev1.EventTypeWarning, EventFindingsOpened, "Sweep", "%s%d more findings opened", by, len(sw.opened)-maxEvents)

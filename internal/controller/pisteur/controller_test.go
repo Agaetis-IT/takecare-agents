@@ -46,6 +46,7 @@ type harness struct {
 	cache   client.Client
 	ctx     context.Context
 	metrics *Metrics
+	r       *Reconciler
 }
 
 // start runs the Pisteur's controller under the operator's own Roles, with
@@ -89,7 +90,7 @@ func start(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, c: c, cache: mgr.GetClient(), ctx: ctx, metrics: metrics}
+	h := &harness{t: t, c: c, cache: mgr.GetClient(), ctx: ctx, metrics: metrics, r: r}
 	p := &v1alpha1.TakeCarePlatform{Name: Name, Spec: v1alpha1.TakeCarePlatformSpec{
 		Models:  []v1alpha1.ModelSpec{{Name: "default", Model: "m", BaseURL: "https://x/v1", APIKeySecretRef: v1alpha1.SecretKeyRef{Name: "k", Key: "k"}}},
 		Gateway: v1alpha1.GatewaySpec{GatewayRef: &v1alpha1.ObjectRef{Name: "agentgateway-proxy", Namespace: operatorNS}},
@@ -280,6 +281,35 @@ func TestLevelAboveApprentice(t *testing.T) {
 	}
 }
 
+// A reconcile that changes nothing writes nothing: the status keeps its
+// resource version.
+func TestUnchangedStatusIsNotWritten(t *testing.T) {
+	h := start(t)
+	h.pisteur(nil)
+	h.sweptWith("GW-02 RangerAbsent")
+	var rv string
+	h.eventually("no pending change, the operator's cache at the last status", func() (bool, string) {
+		h.r.mu.Lock()
+		pending := !h.r.changedAt.IsZero()
+		h.r.mu.Unlock()
+		if pending {
+			return false, "a change waits for its sweep"
+		}
+		rv = h.get().ResourceVersion
+		var cached v1alpha1.TakeCarePisteur
+		if err := h.cache.Get(h.ctx, client.ObjectKey{Name: Name}, &cached); err != nil {
+			return false, err.Error()
+		}
+		return cached.ResourceVersion == rv, cached.ResourceVersion + " != " + rv
+	})
+	if _, err := h.r.Reconcile(h.ctx, ctrl.Request{Name: Name}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.get().ResourceVersion; got != rv {
+		t.Errorf("an unchanged status was written: resource version %s, was %s", got, rv)
+	}
+}
+
 // A ConfigMap of the findings' name the Pisteur does not own is never
 // touched: the sweep fails and says which step, once.
 func TestForeignConfigMap(t *testing.T) {
@@ -325,11 +355,18 @@ func TestRogueAgent(t *testing.T) {
 	h.must(h.c.Create(h.ctx, &corev1.Pod{
 		Name: "rogue-1", Namespace: engineNS, Labels: map[string]string{labelKagentApp: kagentAppValue, labelKagentAgent: "rogue"},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "kagent", Image: "example.invalid/agent@sha256:" + strings.Repeat("0", 64),
-			Env: []corev1.EnvVar{{Name: "OPENAI_API_KEY", Value: droppedValue}}}}},
+			Env:     []corev1.EnvVar{{Name: "OPENAI_API_KEY", Value: droppedValue}},
+			EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{Name: "rogue-env"}}}}}},
 	}))
 	h.pisteur(nil)
-	h.sweptWith("AGT-03 NotGateway ProviderKeyVariable", "GW-01 NoEgressPolicy")
+	p := h.sweptWith("AGT-03 NotGateway ProviderKeyVariable", "GW-01 NoEgressPolicy")
 	h.event(EventFindingOpened, "AGT-03 Critical")
+	// The variables a whole Secret brings are not in the pod spec: AGT-03
+	// says it could not read them (spec 17 §5.2).
+	i := slices.IndexFunc(p.Status.Checks, func(c v1alpha1.PisteurCheckStatus) bool { return c.Check == v1alpha1.CheckAGT03 })
+	if i < 0 || !slices.Equal(p.Status.Checks[i].Reasons, []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotEnvFromNotInspected}) {
+		t.Errorf("AGT-03 with an envFrom Secret: %+v", p.Status.Checks)
+	}
 
 	var cached corev1.Pod
 	h.eventually("the pod in the operator's cache", func() (bool, string) {

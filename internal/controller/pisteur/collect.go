@@ -168,10 +168,17 @@ func (r *Reconciler) collectAgents(ctx context.Context, inv *pisteur.Inventory) 
 	if err := r.List(ctx, &pods, client.InNamespace(r.EngineNamespace), client.MatchingLabels{labelKagentApp: kagentAppValue}); err != nil {
 		return fmt.Errorf("list the agents' pods: %w", err)
 	}
-	for _, gvk := range []schema.GroupVersionKind{AgentGVK, SandboxAgentGVK} {
+	// Agents come from the cache; SandboxAgents straight from the API
+	// server at each sweep: a cache entry for a kind whose CRD the engine
+	// does not install would stop the operator at startup.
+	for _, src := range []struct {
+		gvk    schema.GroupVersionKind
+		reader client.Reader
+	}{{AgentGVK, r.Client}, {SandboxAgentGVK, r.Reader}} {
+		gvk := src.gvk
 		list := &unstructured.UnstructuredList{}
 		list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
-		switch err := r.List(ctx, list, client.InNamespace(r.EngineNamespace)); {
+		switch err := src.reader.List(ctx, list, client.InNamespace(r.EngineNamespace)); {
 		case meta.IsNoMatchError(err):
 			continue
 		case err != nil:
@@ -205,7 +212,7 @@ func (r *Reconciler) agent(ctx context.Context, o *unstructured.Unstructured, ki
 	}
 	for i := range pods {
 		if pods[i].Labels[labelKagentAgent] == o.GetName() {
-			a.Pods = append(a.Pods, pisteur.Pod{Name: pods[i].Name, Labels: pods[i].Labels, Env: pisteur.PodEnv(&pods[i])})
+			a.Pods = append(a.Pods, pisteur.Pod{Name: pods[i].Name, Labels: pods[i].Labels, Env: pisteur.PodEnv(&pods[i]), SecretEnvFrom: pisteur.PodSecretEnvFrom(&pods[i])})
 		}
 	}
 	role, err := r.role(ctx, o.GetLabels())

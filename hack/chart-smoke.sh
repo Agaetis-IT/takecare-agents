@@ -1532,8 +1532,14 @@ EOF
     test "$(kubectl auth can-i update takecareconnectors.takecare.agaetis.fr --subresource=finalizers -n default --as="$op")" = no
   check "the operator cannot update the platform main itself" \
     test "$(kubectl auth can-i update takecareplatforms.takecare.agaetis.fr/main --as="$op")" = no
-  check "the operator cannot list kagent SandboxAgents in kagent" \
-    test "$(kubectl auth can-i list sandboxagents.kagent.dev -n kagent --as="$op")" = no
+  # The Pisteur lists the engine's SandboxAgents at each sweep, without a
+  # watch, and nowhere else (spec 17 §8).
+  check "the operator can list kagent SandboxAgents in kagent" \
+    kubectl auth can-i list sandboxagents.kagent.dev -n kagent --as="$op"
+  check "the operator cannot watch kagent SandboxAgents in kagent" \
+    test "$(kubectl auth can-i watch sandboxagents.kagent.dev -n kagent --as="$op")" = no
+  check "the operator cannot list kagent SandboxAgents in demo-apps" \
+    test "$(kubectl auth can-i list sandboxagents.kagent.dev -n demo-apps --as="$op")" = no
   check "without the opt-in, the kubernetes add-on cannot list kagent SandboxAgents in demo-apps" \
     test "$(kubectl auth can-i list sandboxagents.kagent.dev -n demo-apps --as="system:serviceaccount:${NS}:takecare-addon-kubernetes")" = no
   human_actions
@@ -2430,7 +2436,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=261 CHECKS_UPGRADE=261 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=30
+CHECKS_INSTALL=263 CHECKS_UPGRADE=263 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=30
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
