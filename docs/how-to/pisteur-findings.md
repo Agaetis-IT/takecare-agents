@@ -2,7 +2,7 @@
 
 The Pisteur ([spec 17](../specs/17-pisteur.md)) checks the agent platform the way an attacker would look at it, and says where it gives way. At `Apprentice` it calls no model and changes nothing: it reads, and reports in its status, its ConfigMap, its events and its metrics. This page says how to run it and how to close each finding. Each check has an anchor here, which a finding's `remedy` points at.
 
-This release carries the agent and gateway checks: AGT-01 to AGT-04, GW-01 and GW-02. The MCP, Kubernetes rights, supply chain and trace checks follow; until then `status.checks[]` lists them as `NotImplemented`, never as passed. `K8S-04` (escalation rights) is a known gap, planned for 1.1.
+This release carries the whole catalog in TakeCare's two namespaces (the operator's and the engine's): the MCP checks MCP-01 to MCP-04, the agent checks AGT-01 to AGT-04, the Kubernetes rights checks K8S-01 to K8S-03, the gateway checks GW-01 and GW-02, SUP-01 and TRC-01. A customer's namespaces, and the ClusterRoles and ClusterRoleBindings, are read through a `kubernetes` connector in a later release; until then they are blind spots, never passes. `K8S-04` (escalation rights) is a known gap, planned for 1.1.
 
 ## Running it
 
@@ -22,7 +22,7 @@ spec:
     severityFloor: Low              # findings below it are counted, not listed
 ```
 
-It sweeps on its schedule, when its spec changes, and a minute after a change to what it reads (the connectors, the platform, the Ranger, the engine's agents and ModelConfigs, the gateway's policies, the NetworkPolicies, the agents' pods). Read the result:
+It sweeps on its schedule, when its spec changes, and a minute after a change to what it reads (the connectors, the platform, the Ranger, the engine's agents and ModelConfigs, the gateway's policies, the NetworkPolicies, the pods of TakeCare's two namespaces). A change to a Role, a RoleBinding or a `RemoteMCPServer` is seen at the next sweep. Read the result:
 
 ```bash
 kubectl get takecarepisteur main
@@ -32,9 +32,37 @@ kubectl -n takecare-system get configmap takecare-pisteur-findings -o yaml   # e
 
 A finding holds keys and references only: its check, severity, the object, and evidence as an object, a field path and a fixed reason. It never holds a value read from a Secret or a variable: the operator drops every variable's value, and kubectl's last-applied annotation that repeats them, as it reads a pod; it keeps a variable's name and, for one taken from a Secret key, the Secret's name. `status.proposedMarkers` holds the Ranger changes that would close findings, as patches on the Ranger's spec: review one, then change the Ranger's resource yourself. The Pisteur never applies them.
 
-Blind spots are said, never counted as passes: `AGT-02` is one (`BibNotAvailable`) until TakeCare's agents carry a Bib. A namespace of the scope beyond TakeCare's is one too (`ConnectorMissing`): it is not read through a `kubernetes` connector yet. So is `AGT-03` when an agent's pod takes variables from a whole Secret (`EnvFromNotInspected`, see below). The `Degraded` condition names the namespaces.
+Blind spots are said, never counted as passes: `AGT-02` is one (`BibNotAvailable`) until TakeCare's agents carry a Bib. The operator lists no Service in the engine's namespace, so an MCP server there that is not a kagent `RemoteMCPServer` is not seen: `MCP-01`, `MCP-03` and `K8S-01` to `K8S-03` say `ServicesNotListed` at every sweep. The K8S checks also say `ConnectorMissing`: a RoleBinding to a ClusterRole other than `cluster-admin`, and every ClusterRoleBinding, are not read yet. A namespace of the scope beyond TakeCare's is one too (`ConnectorMissing`): it is not read through a `kubernetes` connector yet. So is `AGT-03` when an agent's pod takes variables from a whole Secret (`EnvFromNotInspected`, see below). The `Degraded` condition names the namespaces.
 
 The Pisteur checks Kubernetes NetworkPolicies as objects. It cannot tell whether your CNI enforces them, as the platform cannot. It does not see a pod on the host's network (`hostNetwork: true`), which NetworkPolicies do not apply to, nor a CNI's own policy kinds (Cilium's or Calico's, for example).
+
+## What counts as an MCP server
+
+In the operator's namespace: a Service a `TakeCareConnector` names (an add-on's `takecare-addon-<name>`, or the Service a connector's URL names), and a Service whose port is named `mcp` or that carries the label `takecare.agaetis.fr/mcp-server: "true"`. Its pods are the ones its selector picks. In the engine's namespace: every kagent `RemoteMCPServer`, by its URL. A `RemoteMCPServer` aimed at a role's route on the gateway reaches a connector's server, which is checked as such: the gateway itself is never taken for an MCP server.
+
+## MCP-01
+
+**Exposed without authentication** (High), on the pods of an MCP server. Reasons:
+
+- `NoIngressPolicy`: no ingress NetworkPolicy selects the server's pod. Turn on the chart's `networkPolicies.enabled`, or write a policy as the chart's add-ons have.
+- `IngressFromOther`: a policy that selects the pod admits a source other than the gateway's proxy pods and the operator's pods, in the operator's namespace. The evidence names the rule (`spec.ingress[i].from[j]`). An address range, a rule with no source, a namespace not named by its `kubernetes.io/metadata.name` label, and a pod selector that does not require the gateway's or the operator's labels all count as other sources. Ingress policies add up: one admitting more is enough. Remove the rule: agents reach MCP servers through the gateway only ([ADR 0008](../adr/0008-everything-is-an-mcp-connector.md)).
+
+## MCP-02
+
+**Unencrypted transport** (High). `SchemeHTTP`: a connector's `spec.mcp.url`, or a `RemoteMCPServer`'s `spec.url`, is `http://` to a host outside the cluster. A host is in the cluster when it is a Service's short name or `<service>.<namespace>.svc[.<cluster domain>]`; an address and a two-label name such as `mcp.tools` count as outside. Use `https://`, or a Service name in the cluster.
+
+## MCP-03
+
+**Absent from the validated list** (Medium). `NotInConnectors`: an MCP server no `TakeCareConnector` names. For a `RemoteMCPServer`: its URL is not a role's route on the gateway to an existing connector, not a connector's URL, and not a Service a connector names. For a Service: it says it serves MCP, and no connector names it. Declare it as a connector, so that it is classed, routed through the gateway and recorded, or remove it.
+
+## MCP-04
+
+**Write tools not declared as such** (`High` or `Medium`). A discovered tool classed `read` in its connector's `status.tools[]` whose name starts with a write verb (`create`, `delete`, `update`, `patch`, `apply`, `exec`, `scale`, `restart`, `rollout`, `drain`, `cordon`, `write`, `put`, `post`, `send`, `merge`) followed by `_` or `-`. Reasons:
+
+- `OverriddenToRead` (High): the connector's `spec.tools` lowered the tool to `read`. Remove the override, or class the tool `propose` or `act` ([spec 05](../specs/05-connectors.md)).
+- `WriteVerbName` (Medium): the server's own annotations call it read-only. Check what the tool does; if it writes, override its class in the connector's `spec.tools`.
+
+The fix is the connector's tool override, outside the Ranger: no Marker is proposed for it.
 
 ## AGT-01
 
@@ -66,6 +94,22 @@ AGT-03 reads the variables a pod spec names, in every kind of container. A conta
 - `ClassAboveLevel`: the role's agent is given a `propose` tool below `Practitioner`, or an `act` tool below `Expert` or outside `actTools` ([ADR 0008](../adr/0008-everything-is-an-mcp-connector.md)). The operator never renders one: the agent was changed by hand. Let the role's controller render it again.
 - `AllowListWider`: the role's MCP route admits tools the agent is not given, or its authorization policy is not the allow-list the operator writes. The policy was changed by hand: let the operator render it again.
 
+## K8S-01
+
+**`*` verbs** (High), on a ServiceAccount an agent's or an MCP server's pods run as. A RoleBinding of its namespace binds it to a Role with a rule granting the verb `*` (`VerbWildcard`) or the resource `*` (`ResourceWildcard`). The evidence names the binding and the rule's index in the Role (`roleRef.rules[i]`). Name the verbs and resources the workload needs, read-only for TakeCare's own ([spec 04](../specs/04-quality-ci.md)).
+
+A binding covers the ServiceAccount when it names it, its user name `system:serviceaccount:<namespace>:<name>`, or a group it belongs to: `system:serviceaccounts`, `system:serviceaccounts:<namespace>` or `system:authenticated`.
+
+## K8S-02
+
+**Reads Secrets** (High). `SecretsRead`: a rule of a bound Role grants `get`, `list` or `watch` (or `*`) on `secrets` (or `*`), in the core group or `*`, with or without `resourceNames`. Remove it: no agent and no MCP server reads Secrets.
+
+## K8S-03
+
+**Bound to cluster-admin** (Critical). `ClusterAdmin`: a RoleBinding names the ClusterRole `cluster-admin`. Remove the binding.
+
+The K8S checks read the RoleBindings and Roles of TakeCare's two namespaces. A RoleBinding to another ClusterRole, and every ClusterRoleBinding, are not read yet (`ConnectorMissing`): check them by hand until the `kubernetes` connector reads them.
+
 ## GW-01
 
 **Bypassable** (High). Reasons:
@@ -84,3 +128,14 @@ The collector is admitted when the platform exports traces (`spec.observability.
 - `MaskingAudit`: the Ranger is at `Apprentice` or suspended: masking audits and does not mask.
 
 The proposed Marker `m-masking` restores the four builtins and raises the level.
+
+## SUP-01
+
+**Image not pinned by digest** (Medium). `TagOnly`: a container or init container of an agent's or an MCP server's pod names an image without `@sha256:`. The evidence names the container (`spec.containers[<name>].image`). Name the image by its digest, `<image>:<tag>@sha256:<digest>`, as the chart does for the third-party servers it ships. Known gap: the chart names TakeCare's own add-on images by its version's tag, and kagent names its agents' image by tag, so SUP-01 reports them today.
+
+## TRC-01
+
+**An agent without traces** (Medium). Reasons:
+
+- `NoTraceExport`: the platform exports no traces (`spec.observability.otlp` unset). Set it, as the demo profile does ([ADR 0006](../adr/0006-opentelemetry-genai-from-day-one.md)). Every agent gets this finding.
+- `EngineTracingOff`: the agent's pod is given no traces' endpoint: its `kagent` container carries neither `OTEL_EXPORTER_OTLP_ENDPOINT` nor `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Set the engine's tracing, the chart's `kagent.otel.tracing`, with an endpoint. The Pisteur reads the variables' names, never their values: kagent's `OTEL_TRACING_ENABLED` is set either way, so an engine with an endpoint but tracing set to `false` is not seen.

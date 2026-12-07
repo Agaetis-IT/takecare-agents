@@ -359,7 +359,8 @@ func TestRogueAgent(t *testing.T) {
 			EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{Name: "rogue-env"}}}}}},
 	}))
 	h.pisteur(nil)
-	p := h.sweptWith("AGT-03 NotGateway ProviderKeyVariable", "GW-01 NoEgressPolicy")
+	// The harness's platform exports no traces: TRC-01 too.
+	p := h.sweptWith("AGT-03 NotGateway ProviderKeyVariable", "GW-01 NoEgressPolicy", "TRC-01 NoTraceExport")
 	h.event(EventFindingOpened, "AGT-03 Critical")
 	// The variables a whole Secret brings are not in the pod spec: AGT-03
 	// says it could not read them (spec 17 §5.2).

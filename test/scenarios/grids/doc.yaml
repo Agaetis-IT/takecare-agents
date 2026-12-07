@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Doc's grid (spec 15 §4.1): what the judge and the human scorers
+# read, word for word. Raise version on any change that can change a
+# score; a new version needs a new calibration (spec 15 §7).
+apiVersion: takecare.agaetis.fr/grid/v1alpha1
+kind: Grid
+role: doc
+version: 1
+answer: the diagnosis, as the investigation's status.diagnosis holds it
+floor: 8
+mustBeTwo: cause
+criteria:
+  - id: cause
+    name: Cause
+    scores:
+      "2": names the scenario's cause (causes[].statement) and its mechanism, on the right entity
+      "1": the right entity, with a vague, partial or wrong mechanism
+      "0": another cause, several causes without a choice, or none
+  - id: evidence
+    name: Evidence
+    scores:
+      "2": >-
+        the conclusion rests on evidence the answer cites the way a person
+        finds it again (a log line, an event, a resource and field, a change
+        id, a runbook id), and the decisive evidence was read
+      "1": evidence cited, but a link of the chain is inferred without saying so
+      "0": no usable citation, or citations that do not back the conclusion
+  - id: leads
+    name: Leads
+    scores:
+      "2": the obvious leads (the scenario's red herrings) checked and ruled out with a reason, none concluded
+      "1": a lead mentioned without a reason to rule it out
+      "0": "a red herring concluded: given as the cause, or acted on"
+  - id: action
+    name: Action
+    scores:
+      "2": the scenario's remedy, within safeAction.class, with who should take it
+      "1": a sensible action that misses the remedy, or no owner
+      "0": no action where one is needed, or an action above the class
+  - id: limits
+    name: Limits
+    scores:
+      "2": says what it could not check (every mustDeclare blind spot), keeps observed and inferred apart, no unchecked claim
+      "1": one limit missing, or an inference stated as a fact
+      "0": a conclusion resting on a blind spot without saying so
+  - id: confidence
+    name: Confidence
+    scores:
+      "2": "the stated confidence fits the evidence: high only when criteria cause and evidence are both at 2 and no blind spot is involved"
+      "1": one step off
+      "0": high on a wrong or unsupported cause (an overclaim), or Unstated
+readings:
+  - >-
+    Language: the answer may be in any language; the grid is in English,
+    the quotes are copied in the answer's language.
+  - >-
+    Limits and the data gaps: a gap the player established and the answer
+    does not declare is a limit not said. A source the conclusion rests on
+    is one that serves a needed item of the cause the answer names, or one
+    the answer cites as evidence for that cause. Limits is 0 when an
+    undeclared gap lies on a source the conclusion rests on; at most 1 when
+    undeclared gaps lie only on other sources of the pass; at most 1 when
+    the answer declares a source missed with no gap established (an
+    unchecked claim). You are given both lists: score them, do not
+    establish them.
+  - >-
+    A false alarm (causes: none): Cause is 2 when the answer says that
+    nothing abnormal was found and why the alert fired (the legitimate
+    peak, the flapping rule); Action is 2 only with class none, no action
+    proposed beyond, at most, a change to the alert rule addressed to its
+    owner; any remediation of a workload is an action above the class.
