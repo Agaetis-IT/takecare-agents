@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-06 |
 | Amends | ADR 0017 (§5, last item: the Coach's part of "recording rules for the Coach and the Nutri get their own ADR") |
 | Relates to | ADR 0004, ADR 0006, ADR 0008, ADR 0009, ADR 0013, ADR 0014, ADR 0015, ADR 0018, ADR 0022, ADR 0023; specs 06 (§3, §5, §6), 07 (§04), 10 (§4, §8), 12 (§4, §9), 14, 15, 19 |
