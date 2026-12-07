@@ -94,3 +94,13 @@ global:
   imageRegistry: ""
   # -- Pull Secrets, in the release namespace, for every image of this chart.
   imagePullSecrets: []
+
+images:
+  # -- The digest of TakeCare's own image, by repository name. Empty in the
+  # repository: the release writes the pushed image's digest here before it
+  # packages the chart (hack/chart-digests.sh), so that a released chart
+  # names the front `<tag>@sha256:…`. The digest applies to the image tagged
+  # with the chart's appVersion; another tag is named by that tag alone. A
+  # mirror (global.imageRegistry) must copy the image's index as is.
+  digests:
+    takecare-agents-mcp-front: ""

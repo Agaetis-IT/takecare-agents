@@ -58,6 +58,7 @@ Then the [`takecare`](../takecare/README.md) chart.
 | global.imagePullSecrets | list | `[]` | Pull Secrets, in the release namespace, for the hook job's image. |
 | global.imageRegistry | string | `""` | Registry prefix for every image this chart pulls, for customer-internal registries (ADR 0002). Empty: the registry of each image below. |
 | image | object | `{"pullPolicy":"IfNotPresent","registry":"ghcr.io/agaetis-it","repository":"takecare-agents-operator","tag":""}` | The operator image runs the Gateway API hook job (gatewayAPI below). |
+| images.digests | object | `{"takecare-agents-operator":""}` | The digest of TakeCare's own image, by repository name. Empty in the repository: the release writes the pushed image's digest here before it packages the chart (hack/chart-digests.sh), so that a released chart names the hook job's image `<tag>@sha256:…`. The digest applies to the image tagged with the chart's appVersion; another tag is named by that tag alone. A mirror (global.imageRegistry) must copy the image's index as is. |
 | kagent | object | `{"enabled":true}` | kagent CRDs (kagent.dev), from the upstream chart. kmcp is not used by TakeCare (every MCP server is a connector behind the gateway, ADR 0008). |
 | kagent-crds.kmcp.enabled | bool | `false` | kmcp's CRDs: off. |
 | kagent-crds.substrate.enabled | bool | `false` | substrate's CRDs: off. |

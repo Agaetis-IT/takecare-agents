@@ -1,5 +1,5 @@
 {{- if and .Values.demo.enabled .Values.demo.mecano.enabled }}
-{{- $image := printf "%s/%s:%s" (.Values.global.imageRegistry | default .Values.demo.app.image.registry) .Values.demo.app.image.repository (.Values.demo.app.image.tag | default .Chart.AppVersion) }}
+{{- $image := include "takecare.ownImage" (dict "image" .Values.demo.app.image "root" $) }}
 {{- $url := printf "https://takecare-fake-forge.%s.svc" .Release.Namespace }}
 # The demo's fake forge (spec 12 §16): the demo application's image in
 # forge mode. It serves the demo repository read-only over Git's smart HTTP

@@ -61,6 +61,11 @@ func TestKagentAgentImageByDigest(t *testing.T) {
 	if !strings.HasPrefix(full, "sha256:") || len(full) != len("sha256:")+64 {
 		t.Fatalf("KAGENT_APP_FULL_DIGEST is %q, want a sha256 digest", full)
 	}
+	// The "-full" variant is another image: the slim image's digest copied
+	// here would give the agents with skills the image without them.
+	if full == env["KAGENT_APP_DIGEST"] {
+		t.Fatalf("KAGENT_APP_FULL_DIGEST is KAGENT_APP_DIGEST (%s), want the digest of the \"-full\" variant", full)
+	}
 	for _, p := range []struct {
 		name string
 		args []string

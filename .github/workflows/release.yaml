@@ -55,6 +55,8 @@ on:
       - hack/homebrew-formula-test.sh
       - hack/registry-retry.sh
       - hack/registry-retry-test.sh
+      - hack/chart-digests.sh
+      - hack/chart-digests-test.sh
       - hack/testdata/homebrew-formula/**
       - hack/testdata/sbom-image.spdx.json
       - hack/versions.env
@@ -112,6 +114,8 @@ jobs:
         run: make release-notes-test
       - if: steps.changes.outputs.heavy == 'true'
         run: make registry-retry-test
+      - if: steps.changes.outputs.heavy == 'true'
+        run: make chart-digests-test
       # The section in progress, or the one a release PR has just cut (its
       # Unreleased is then empty).
       - if: steps.changes.outputs.heavy == 'true'
@@ -138,6 +142,20 @@ jobs:
           git tag -l 'v*' | hack/release-body.sh previous-final 0.0.0-dryrun || echo "no final before 0.0.0: as expected"
       - if: steps.changes.outputs.heavy == 'true'
         run: make chart-package RELEASE_VERSION=0.0.0-dryrun
+      # The release packages the charts a second time, with the digests of
+      # the images it has just pushed (the build job). Nothing is pushed
+      # here: the same make target and the same script run on placeholder
+      # digests, one per own image the charts name.
+      - if: steps.changes.outputs.heavy == 'true'
+        name: chart packages with placeholder digests
+        run: |
+          set -euo pipefail
+          hack/chart-digests.sh names charts/takecare-crds/values.yaml charts/takecare/values.yaml charts/takecare-cluster/values.yaml |
+            while read -r image; do
+              echo "${image}@sha256:$(printf '%s' "$image" | sha256sum | cut -d' ' -f1)"
+            done >"$RUNNER_TEMP/refs.txt"
+          test "$(wc -l <"$RUNNER_TEMP/refs.txt")" -eq 9
+          make chart-package RELEASE_VERSION=0.0.0-dryrun CHART_DIGESTS="$RUNNER_TEMP/refs.txt"
       - if: steps.changes.outputs.heavy == 'true'
         run: make sbom-test
       # The release reads the pushed images; with nothing pushed, the dry run
@@ -375,6 +393,17 @@ jobs:
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for ${ref}" >&2; exit 1; }
             echo "takecare-agents-${image}@${digest}" >>"$RUNNER_TEMP/refs.txt"
           done
+      # The charts are packaged again, now that each image's digest exists:
+      # hack/chart-digests.sh writes the nine digests just read into a copy
+      # of the charts' values, so that the published charts name TakeCare's
+      # own images by digest (spec 17, SUP-01; docs/release.md). The first
+      # packaging above stays: it stops a chart that does not package or
+      # lint before anything is pushed. These packages replace its own, are
+      # linted the same way, and their values are read back against the
+      # digests. refs.txt holds only the nine images here: the charts' own
+      # lines are added by the next step.
+      - name: chart packages with the pushed images' digests
+        run: make chart-package RELEASE_VERSION="$VERSION" CHART_DIGESTS="$RUNNER_TEMP/refs.txt"
       # Each push is tried at most three times (10 s, then 30 s apart), with
       # the same package: v0.6.1 lost takecare's push to ghcr answering "not
       # found" when helm read back by digest the manifest it had just pushed,

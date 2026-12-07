@@ -44,6 +44,7 @@ The workload-cluster package of TakeCare Agents ([ADR 0016](../../docs/adr/0016-
 | front.resources | object | `{"limits":{"memory":"128Mi"},"requests":{"cpu":"10m","memory":"32Mi"}}` | Requests and limits of the front container. |
 | global.imagePullSecrets | list | `[]` | Pull Secrets, in the release namespace, for every image of this chart. |
 | global.imageRegistry | string | `""` | Replaces the registry of every image (a mirror). |
+| images.digests | object | `{"takecare-agents-mcp-front":""}` | The digest of TakeCare's own image, by repository name. Empty in the repository: the release writes the pushed image's digest here before it packages the chart (hack/chart-digests.sh), so that a released chart names the front `<tag>@sha256:…`. The digest applies to the image tagged with the chart's appVersion; another tag is named by that tag alone. A mirror (global.imageRegistry) must copy the image's index as is. |
 | mcpServer.image | string | `"quay.io/containers/kubernetes_mcp_server:v0.0.67@sha256:e47f6ccc5347e1ea6be495d8d9ab55ac8a995fe87800fb984fa770cebe14ad44"` | The kubernetes MCP server's image, pinned by digest. |
 | mcpServer.resources | object | `{"limits":{"memory":"256Mi"},"requests":{"cpu":"20m","memory":"64Mi"}}` | Requests and limits of the MCP server container. |
 | networkPolicies.enabled | bool | `true` | Ingress to the front's port only, egress to DNS and the API server. |
