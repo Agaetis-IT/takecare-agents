@@ -789,6 +789,13 @@ kagent:
     # following a card stays behind the gateway (ADR 0009, spike 001 report
     # §5.2). The operator never reads it: it builds the A2A URL itself.
     a2aBaseUrl: http://agentgateway-proxy.takecare-system.svc.cluster.local
+    # -- The agents' image, pinned by digest (spec 17, SUP-01): the tag is
+    # tag@digest, which the controller gives the agent pods as is, and the
+    # "-full" variant's digest, which it then requires for agents with
+    # skills or code execution (kagent 0.10.6 chart, controller.agentImage).
+    agentImage:
+      tag: 0.10.6@sha256:d8e8d6a53a35884c4889acf64483fd151efb17be79ace3ce5463a72379e4b5ef # pin: KAGENT_APP_IMAGE_TAG
+      fullDigest: sha256:7dff93287f6b476115ee52f615009a162d02f1020d251e1d5367fd26f0511e08 # pin: KAGENT_APP_FULL_DIGEST
   # -- The chart deploys a UI and a PostgreSQL. The UI has no place in TakeCare
   # (nothing reaches the controller but the gateway): zero replicas.
   ui:

@@ -122,16 +122,15 @@ func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
 			gap = append(gap, f.Object.Kind+"/"+f.Object.Name+" "+e.Field+" "+imageAt(inv, e))
 		}
 	}
-	// The known gap of spec 17's as-built notes, until the product owner
-	// settles §13: kagent names its agents' image by tag, and the chart
-	// names TakeCare's own add-on images by its version's tag. Any other
-	// image named by tag fails here.
+	// The known gap of spec 17's as-built notes: the chart names
+	// TakeCare's own add-on images by its version's tag, whose digest
+	// exists only once the release has pushed them. kagent's agents' image
+	// is pinned by digest. Any other image named by tag fails here.
 	version := chartAppVersion(t)
 	addon := func(service, image string) string {
 		return "Service/" + service + " spec.containers[server].image ghcr.io/agaetis-it/" + image + ":" + version
 	}
 	wantGap := []string{
-		"Agent/" + agent + " spec.containers[kagent].image ghcr.io/kagent-dev/kagent/app:" + versionsEnv(t)["KAGENT_VERSION"],
 		addon("takecare-addon-code", "takecare-agents-mcp-code"),
 		addon("takecare-addon-code-propose", "takecare-agents-mcp-code"),
 		addon("takecare-addon-corpus-deployments", "takecare-agents-mcp-corpus"),
