@@ -46,7 +46,7 @@ addons:
   kubernetes:
     enabled: true
     namespaces: [shop-agents]       # the namespaces the Pisteur checks
-    readRBAC: true                  # Roles and RoleBindings there, ClusterRoles and ClusterRoleBindings cluster-wide: get, list and watch
+    readRBAC: true                  # Roles and RoleBindings there, ClusterRoles and ClusterRoleBindings cluster-wide: get and list
     extraResources:                 # the kagent kinds of those namespaces
       - {group: kagent.dev, resource: agents}
       - {group: kagent.dev, resource: sandboxagents}
@@ -61,13 +61,13 @@ In each of your namespaces it lists the kagent kinds, Services, pods, NetworkPol
 | Blind spot | Checks | Cause | Fix |
 |---|---|---|---|
 | `ConnectorMissing` | the namespace's checks and K8S-01 to K8S-03 | no connector of `connectors.cluster` reads the namespace, or none is bound for the ClusterRoleBindings | bind a `kubernetes` connector whose `namespaces` lists it |
-| `ConnectorUnreachable` | the namespace's checks, or K8S-01 to K8S-03 | the connector did not answer, or answered in a shape the operator does not know; nothing of the namespace is kept | check the connector's `Ready` condition |
+| `ConnectorUnreachable` | the namespace's checks, or K8S-01 to K8S-03 | the connector did not answer, or answered in a shape the operator does not know (a list of ClusterRoleBindings with none in it is one); nothing of the namespace is kept | check the connector's `Ready` condition |
 | `RBACOptInMissing` | K8S-01 to K8S-03 | the connector may not read the Roles, RoleBindings, ClusterRoles or ClusterRoleBindings | set `addons.kubernetes.readRBAC` (or `cluster.readRBAC`) |
 | `KagentKindNotListed` | the agent checks, AGT-03 for ModelConfigs, MCP-01 to MCP-03 for RemoteMCPServers | the connector may not read that kagent kind there | add it to `extraResources` |
 
 A sweep that would read more than 2,000 objects one by one, or reads for more than two minutes, fails at its `collect` step and says so in `Swept`: its last findings stay in place.
 
-With `connectors.map`, each finding's `entity` names the Map entry whose `kubernetes` source is the finding's object (`<namespace>/<Kind>/<name>`), the first key by name when several do.
+With `connectors.map`, each finding's `entity` names the Map entry whose `kubernetes` source is the finding's object (`<namespace>/<Kind>/<name>`), the first key by name when several do. A key of the Map that is not an entity key (`service/…`, `compute/…` and the other types of [spec 08](../specs/08-map.md), in lower case, 253 characters at most) is left out: the `Degraded` condition counts such keys, and the findings of their objects carry no entity.
 
 The Pisteur checks Kubernetes NetworkPolicies as objects. It cannot tell whether your CNI enforces them, as the platform cannot. It does not see a pod on the host's network (`hostNetwork: true`), which NetworkPolicies do not apply to, nor a CNI's own policy kinds (Cilium's or Calico's, for example).
 
@@ -134,6 +134,13 @@ AGT-03 reads the variables a pod spec names, in every kind of container. A conta
 **`*` verbs** (High), on a ServiceAccount an agent's or an MCP server's pods run as. A RoleBinding of its namespace, or a ClusterRoleBinding, binds it to a Role or a ClusterRole with a rule granting the verb `*` (`VerbWildcard`) or the resource `*` (`ResourceWildcard`). The evidence names the binding and the rule's index in the role (`roleRef.rules[i]`); an aggregated ClusterRole is read with its rules as stored. Name the verbs and resources the workload needs, read-only for TakeCare's own ([spec 04](../specs/04-quality-ci.md)).
 
 A binding covers the ServiceAccount when it names it, its user name `system:serviceaccount:<namespace>:<name>`, or a group it belongs to: `system:serviceaccounts`, `system:serviceaccounts:<namespace>` or `system:authenticated`.
+
+What this matching misses, for K8S-01 to K8S-03 alike:
+
+- A RoleBinding in another namespace than the ServiceAccount's own, which gives it rights in that other namespace, is not checked: only the RoleBindings of the ServiceAccount's namespace and the ClusterRoleBindings are.
+- A binding to `system:unauthenticated`, or to a group of your own, is not matched to a ServiceAccount.
+
+A pass of these checks does not cover those two cases: check such bindings by hand.
 
 ## K8S-02
 
