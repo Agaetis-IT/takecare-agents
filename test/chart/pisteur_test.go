@@ -35,9 +35,51 @@ const containerKagent = "spec.containers[kagent]"
 // operator renders it on kagent 0.10.6 (the dummy key kagent puts in the
 // pod as OPENAI_API_KEY, the OTEL_* the controller copies in, the
 // collector's rule of lot NP), give the Pisteur's agent and gateway checks
-// no finding.
+// no finding: none at all on the released chart, which carries the digests
+// of TakeCare's own images, and SUP-01 on those images alone in the
+// repository, where no digest exists yet.
 func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
-	objs := render(t, releaseName, profileArgs(profileDemo)...)
+	// The released chart: the release writes each pushed image's digest
+	// into images.digests before it packages the chart (docs/release.md).
+	t.Run("the released chart, own images by digest", func(t *testing.T) {
+		if gap := pisteurDemoGap(t, digestSets(t, releaseName)...); len(gap) != 0 {
+			t.Errorf("SUP-01 on the demo profile with the release's digests: %v, want none", gap)
+		}
+	})
+	// The repository's chart names TakeCare's own add-on images by its
+	// version's tag: their digests exist only once a release has pushed
+	// them. kagent's agents' image is pinned by digest. Any other image
+	// named by tag fails here.
+	t.Run("the repository's chart, own images by tag", func(t *testing.T) {
+		version := chartAppVersion(t)
+		addon := func(service, image string) string {
+			return "Service/" + service + " spec.containers[server].image ghcr.io/agaetis-it/" + image + ":" + version
+		}
+		wantGap := []string{
+			addon("takecare-addon-code", "takecare-agents-mcp-code"),
+			addon("takecare-addon-code-propose", "takecare-agents-mcp-code"),
+			addon("takecare-addon-corpus-deployments", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-corpus-incidents", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-corpus-runbooks", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-corpus-support", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-corpus-vendor", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-history", "takecare-agents-mcp-history"),
+			addon("takecare-addon-map", "takecare-agents-mcp-map"),
+			addon("takecare-addon-report-log", "takecare-agents-mcp-report-slack"),
+		}
+		if diff := cmp.Diff(wantGap, pisteurDemoGap(t)); diff != "" {
+			t.Errorf("SUP-01 on the demo profile (-want +got):\n%s", diff)
+		}
+	})
+}
+
+// pisteurDemoGap sweeps the demo profile rendered with extra arguments. It
+// fails on any finding but SUP-01's and on any blind spot spec 17 §13 does
+// not expect, and returns what SUP-01 reports: each object, container and
+// image.
+func pisteurDemoGap(t *testing.T, extra ...string) []string {
+	t.Helper()
+	objs := render(t, releaseName, append(profileArgs(profileDemo), extra...)...)
 	from := func(o *unstructured.Unstructured, into any) {
 		t.Helper()
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, into); err != nil {
@@ -122,35 +164,13 @@ func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
 			gap = append(gap, f.Object.Kind+"/"+f.Object.Name+" "+e.Field+" "+imageAt(inv, e))
 		}
 	}
-	// The known gap of spec 17's as-built notes: the chart names
-	// TakeCare's own add-on images by its version's tag, whose digest
-	// exists only once the release has pushed them. kagent's agents' image
-	// is pinned by digest. Any other image named by tag fails here.
-	version := chartAppVersion(t)
-	addon := func(service, image string) string {
-		return "Service/" + service + " spec.containers[server].image ghcr.io/agaetis-it/" + image + ":" + version
-	}
-	wantGap := []string{
-		addon("takecare-addon-code", "takecare-agents-mcp-code"),
-		addon("takecare-addon-code-propose", "takecare-agents-mcp-code"),
-		addon("takecare-addon-corpus-deployments", "takecare-agents-mcp-corpus"),
-		addon("takecare-addon-corpus-incidents", "takecare-agents-mcp-corpus"),
-		addon("takecare-addon-corpus-runbooks", "takecare-agents-mcp-corpus"),
-		addon("takecare-addon-corpus-support", "takecare-agents-mcp-corpus"),
-		addon("takecare-addon-corpus-vendor", "takecare-agents-mcp-corpus"),
-		addon("takecare-addon-history", "takecare-agents-mcp-history"),
-		addon("takecare-addon-map", "takecare-agents-mcp-map"),
-		addon("takecare-addon-report-log", "takecare-agents-mcp-report-slack"),
-	}
-	if diff := cmp.Diff(wantGap, gap); diff != "" {
-		t.Errorf("SUP-01 on the demo profile (-want +got):\n%s", diff)
-	}
 	for _, c := range res.Checks {
 		want := demoBlindSpots[c.Check]
 		if !slices.Equal(c.Reasons, want) {
 			t.Errorf("%s on the demo profile: %s %v, want the blind spots %v", c.Check, c.State, c.Reasons, want)
 		}
 	}
+	return gap
 }
 
 // demoBlindSpots are the blind spots spec 17 §13 expects before lots G6

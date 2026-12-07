@@ -30,6 +30,24 @@ global:
     secretName: ""
     key: ca.crt
 
+images:
+  # -- The digests of TakeCare's own images, by repository name. Empty in
+  # the repository: the release writes each pushed image's digest here before
+  # it packages the chart (hack/chart-digests.sh), so that a released chart
+  # names its images `<tag>@sha256:…` (spec 17, SUP-01). A digest applies to
+  # the image tagged with the chart's appVersion; an image given another tag
+  # is named by that tag alone. A mirror (global.imageRegistry) must copy
+  # each image's index as is, so that the digest stays the same.
+  digests:
+    takecare-agents-operator: ""
+    takecare-agents-mcp-report-slack: ""
+    takecare-agents-mcp-corpus: ""
+    takecare-agents-mcp-map: ""
+    takecare-agents-mcp-history: ""
+    takecare-agents-mcp-code: ""
+    takecare-agents-mcp-releases: ""
+    takecare-agents-demo-app: ""
+
 operator:
   # -- The operator image; its tag empty: the chart's appVersion.
   image:

@@ -1,7 +1,20 @@
-{{- define "takecare.operatorImage" -}}
-{{- $registry := .Values.global.imageRegistry | default .Values.operator.image.registry -}}
-{{- $tag := .Values.operator.image.tag | default .Chart.AppVersion -}}
-{{- printf "%s/%s:%s" $registry .Values.operator.image.repository $tag -}}
+{{/*
+takecare.ownImage: one of TakeCare's own images, from its values (dict
+"image" <registry, repository, tag> "root" $), with the global registry
+override. Every own image goes through it. The release writes each pushed
+image's digest into images.digests (docs/release.md): it is added to the
+image tagged with the chart's appVersion, the one it was read from. An image
+given another tag (a local build) is named by that tag alone.
+*/}}
+{{- define "takecare.ownImage" -}}
+{{- $tag := .image.tag | default .root.Chart.AppVersion -}}
+{{- $ref := printf "%s/%s:%s" (.root.Values.global.imageRegistry | default .image.registry) .image.repository $tag -}}
+{{- $digest := get (.root.Values.images.digests | default dict) .image.repository -}}
+{{- if and $digest (eq $tag .root.Chart.AppVersion) -}}
+{{- printf "%s@%s" $ref $digest -}}
+{{- else -}}
+{{- $ref -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "takecare.labels" -}}

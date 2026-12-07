@@ -23,6 +23,17 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 
+images:
+  # -- The digest of TakeCare's own image, by repository name. Empty in the
+  # repository: the release writes the pushed image's digest here before it
+  # packages the chart (hack/chart-digests.sh), so that a released chart
+  # names the hook job's image `<tag>@sha256:…`. The digest applies to the
+  # image tagged with the chart's appVersion; another tag is named by that
+  # tag alone. A mirror (global.imageRegistry) must copy the image's index as
+  # is.
+  digests:
+    takecare-agents-operator: ""
+
 # -- Upstream Gateway API CRDs, standard channel, applied server-side by a hook
 # job (pre-install, pre-upgrade) from the copy embedded in the operator
 # binary: no Internet access needed. Many clusters already have these CRDs

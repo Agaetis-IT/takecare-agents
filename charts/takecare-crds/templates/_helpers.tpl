@@ -1,10 +1,19 @@
 {{/*
-Image of the operator, with the global registry override of ADR 0002.
+Image of the operator, TakeCare's own, with the global registry override of
+ADR 0002. The release writes the pushed image's digest into images.digests
+(docs/release.md): it is added to the image tagged with the chart's
+appVersion, the one it was read from. Another tag is named by that tag alone.
 */}}
 {{- define "takecare-crds.operatorImage" -}}
 {{- $registry := .Values.global.imageRegistry | default .Values.image.registry -}}
 {{- $tag := .Values.image.tag | default .Chart.AppVersion -}}
-{{- printf "%s/%s:%s" $registry .Values.image.repository $tag -}}
+{{- $ref := printf "%s/%s:%s" $registry .Values.image.repository $tag -}}
+{{- $digest := get (.Values.images.digests | default dict) .Values.image.repository -}}
+{{- if and $digest (eq $tag .Chart.AppVersion) -}}
+{{- printf "%s@%s" $ref $digest -}}
+{{- else -}}
+{{- $ref -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "takecare-crds.labels" -}}
