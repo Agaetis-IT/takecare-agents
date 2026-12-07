@@ -24,16 +24,16 @@ type Result struct {
 	Markers []v1alpha1.ProposedMarker
 }
 
-// namespaceChecksIDs are the checks that read the agents or the MCP
-// servers of a namespace: a namespace of the scope the sweep could not
-// read is their blind spot. The K8S checks carry it always (below).
-var namespaceChecksIDs = []v1alpha1.PisteurCheck{
+// NamespaceChecks are the checks that read the agents or the MCP servers
+// of a namespace: a namespace of the scope the sweep could not read is
+// their blind spot, and RightsChecks'.
+var NamespaceChecks = []v1alpha1.PisteurCheck{
 	v1alpha1.CheckMCP01, v1alpha1.CheckMCP02, v1alpha1.CheckMCP03, v1alpha1.CheckAGT01, v1alpha1.CheckAGT03, v1alpha1.CheckAGT04,
 	v1alpha1.CheckGW01, v1alpha1.CheckSUP01, v1alpha1.CheckTRC01,
 }
 
-// rightsChecksIDs are K8S-01 to K8S-03.
-var rightsChecksIDs = []v1alpha1.PisteurCheck{v1alpha1.CheckK8S01, v1alpha1.CheckK8S02, v1alpha1.CheckK8S03}
+// RightsChecks are K8S-01 to K8S-03.
+var RightsChecks = []v1alpha1.PisteurCheck{v1alpha1.CheckK8S01, v1alpha1.CheckK8S02, v1alpha1.CheckK8S03}
 
 // Sweep runs the catalog's enabled checks on an inventory.
 func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
@@ -45,6 +45,10 @@ func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
 	all = append(all, workloadChecks(inv)...)
 	all = slices.DeleteFunc(all, func(f v1alpha1.PisteurFinding) bool { return slices.Contains(disabled, f.Check) })
 	Sort(all)
+	for i := range all {
+		o := all[i].Object
+		all[i].Entity = inv.Entities[o.Namespace+"/"+o.Kind+"/"+o.Name]
+	}
 
 	blind := map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
 		// Until the Bib of TakeCare's agents (spec 16 lot G6), every agent
@@ -53,18 +57,28 @@ func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
 	}
 	// The operator lists no Service in the engine's namespace: an MCP
 	// server there that is not a RemoteMCPServer is not seen (spec 17 §5).
-	for _, id := range append([]v1alpha1.PisteurCheck{v1alpha1.CheckMCP01, v1alpha1.CheckMCP03}, rightsChecksIDs...) {
+	for _, id := range append([]v1alpha1.PisteurCheck{v1alpha1.CheckMCP01, v1alpha1.CheckMCP03}, RightsChecks...) {
 		blind[id] = append(blind[id], v1alpha1.BlindSpotServicesNotListed)
 	}
 	// ClusterRoleBindings, and RoleBindings to a ClusterRole other than
-	// cluster-admin, are read through a kubernetes connector from lot PT2
-	// only (spec 17 §5.3).
-	for _, id := range rightsChecksIDs {
-		blind[id] = append(blind[id], v1alpha1.BlindSpotConnectorMissing)
+	// cluster-admin, are read through a bound kubernetes connector with the
+	// readRBAC opt-in only (spec 17 §5.3).
+	add := func(r v1alpha1.CheckBlindSpotReason, ids ...v1alpha1.PisteurCheck) {
+		for _, id := range ids {
+			if !slices.Contains(blind[id], r) {
+				blind[id] = append(blind[id], r)
+			}
+		}
+	}
+	if !inv.ClusterRBACRead {
+		add(cmp.Or(inv.ClusterRBACReason, v1alpha1.BlindSpotConnectorMissing), RightsChecks...)
 	}
 	if len(inv.NotRead) > 0 {
-		for _, id := range namespaceChecksIDs {
-			blind[id] = append(blind[id], v1alpha1.BlindSpotConnectorMissing)
+		add(v1alpha1.BlindSpotConnectorMissing, append(slices.Clone(NamespaceChecks), RightsChecks...)...)
+	}
+	for _, c := range Catalog {
+		for _, r := range inv.Blind[c.ID] {
+			add(r, c.ID)
 		}
 	}
 	if secretEnvFrom(inv) && !slices.Contains(disabled, v1alpha1.CheckAGT03) {

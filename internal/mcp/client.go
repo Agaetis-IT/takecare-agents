@@ -133,6 +133,10 @@ type Endpoint struct {
 	// on that cluster, the only ones a cluster call may name.
 	Collector  bool
 	Namespaces []string
+	// Pisteur marks the Pisteur collector's endpoint (spec 17 §5.3), set
+	// only by its controller: Allowed then admits its shapes and nothing
+	// else (pisteurAllowed), in Namespaces for a namespaced kind.
+	Pisteur bool
 }
 
 // Tool is a discovered tool and what its annotations say.
@@ -195,6 +199,9 @@ func (c *Client) ListTools(ctx context.Context, ep Endpoint) ([]Tool, error) {
 func (ep Endpoint) Allowed(tool string, args map[string]any) bool {
 	if ep.Collector {
 		return ep.collectorAllowed(tool, args)
+	}
+	if ep.Pisteur {
+		return ep.pisteurAllowed(tool, args)
 	}
 	if slices.Contains(ep.Types, v1alpha1.ConnectorReport) {
 		return true

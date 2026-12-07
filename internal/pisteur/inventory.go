@@ -45,16 +45,49 @@ type Inventory struct {
 	// to, by Service name and port: for the collector's rule (§5.4).
 	ServicePorts map[string]map[int32]int32
 
-	// MCPServers are the MCP servers of TakeCare's namespaces the sweep
-	// sees: the Services of the operator's namespace a connector names or
-	// that say they serve MCP, and the engine's RemoteMCPServers.
+	// MCPServers are the MCP servers of the namespaces read: the Services
+	// of the operator's namespace and the customer's a connector names or
+	// that say they serve MCP, and the RemoteMCPServers.
 	MCPServers []MCPServer
-	// The Roles and RoleBindings of TakeCare's two namespaces.
+	// The Roles and RoleBindings of the namespaces read.
 	Roles        []rbacv1.Role
 	RoleBindings []rbacv1.RoleBinding
+	// The ClusterRoleBindings, and the ClusterRoles they or a RoleBinding
+	// bind to an agent's or an MCP server's ServiceAccount, read through a
+	// kubernetes connector with the readRBAC opt-in when ClusterRBACRead.
+	ClusterRoles        []rbacv1.ClusterRole
+	ClusterRoleBindings []rbacv1.ClusterRoleBinding
+	ClusterRBACRead     bool
+	// ClusterRBACReason says why they were not read: ConnectorMissing when
+	// empty.
+	ClusterRBACReason v1alpha1.CheckBlindSpotReason
 
-	// NotRead are the namespaces of the scope the sweep could not read.
+	// Entities maps an object, "<namespace>/<Kind>/<name>" as a Map
+	// entry's kubernetes source names it (spec 08), to the key of the
+	// entry that declares it, read through connectors.map; nil without a
+	// Map.
+	Entities map[string]v1alpha1.EntityKey
+	// MapNotRead says the bound Map could not be read: every finding's
+	// entity is empty.
+	MapNotRead bool
+
+	// NotRead are the namespaces of the scope no bound connector reads.
 	NotRead []string
+	// Blind are the other blind spots the collector met, by check: a
+	// connector it could not reach, a kind it may not list.
+	Blind map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason
+}
+
+// AddBlind records a blind spot of these checks, each reason once.
+func (inv *Inventory) AddBlind(reason v1alpha1.CheckBlindSpotReason, checks ...v1alpha1.PisteurCheck) {
+	if inv.Blind == nil {
+		inv.Blind = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{}
+	}
+	for _, c := range checks {
+		if !slices.Contains(inv.Blind[c], reason) {
+			inv.Blind[c] = append(inv.Blind[c], reason)
+		}
+	}
 }
 
 // Normalize puts what the collector read in one order, whatever order the
@@ -75,6 +108,9 @@ func (inv *Inventory) Normalize() {
 	sortObjects(inv.NetworkPolicies)
 	sortObjects(inv.Roles)
 	sortObjects(inv.RoleBindings)
+	sortObjects(inv.ClusterRoles)
+	sortObjects(inv.ClusterRoleBindings)
+	slices.Sort(inv.NotRead)
 }
 
 func compareRef(a, b v1alpha1.ObjectReference) int {

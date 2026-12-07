@@ -433,21 +433,22 @@ func setupRanger(mgr ctrl.Manager, cfg config, promClient *http.Client) error {
 
 // setupGuardrails wires the guardrails over the agent platform: the
 // Ranger, then the Pisteur that sweeps what it guards.
-func setupGuardrails(mgr ctrl.Manager, cfg config, promClient *http.Client, traces *telemetry.Provider) error {
+func setupGuardrails(mgr ctrl.Manager, cfg config, promClient, mcpClient *http.Client, traces *telemetry.Provider) error {
 	if err := setupRanger(mgr, cfg, promClient); err != nil {
 		return err
 	}
-	return setupPisteur(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/pisteur"))
+	return setupPisteur(mgr, cfg, mcpClient, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/pisteur"))
 }
 
 // setupPisteur wires the Pisteur's sweeps (spec 17).
-func setupPisteur(mgr ctrl.Manager, cfg config, tracer trace.Tracer) error {
+func setupPisteur(mgr ctrl.Manager, cfg config, mcpClient *http.Client, tracer trace.Tracer) error {
 	metrics, err := pisteur.NewMetrics(crmetrics.Registry)
 	if err != nil {
 		return err
 	}
 	if err := (&pisteur.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
+		Caller:            &mcp.Client{HTTP: mcpClient},
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Metrics: metrics, Tracer: tracer,
 	}).SetupWithManager(mgr); err != nil {
@@ -543,12 +544,12 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	if err := platformReconciler.SetupWithManager(mgr); err != nil {
 		return nil, fmt.Errorf("set up the platform controller: %w", err)
 	}
-	if err := setupGuardrails(mgr, cfg, promClient, traces); err != nil {
-		return nil, err
-	}
 	mcpClient, err := httpclient.FromEnv(30 * time.Second).New()
 	if err != nil {
 		return nil, fmt.Errorf("MCP HTTP client: %w", err)
+	}
+	if err := setupGuardrails(mgr, cfg, promClient, mcpClient, traces); err != nil {
+		return nil, err
 	}
 	if err := setupAlerts(mgr, cfg, mcpClient); err != nil {
 		return nil, err

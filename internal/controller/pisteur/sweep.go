@@ -148,7 +148,10 @@ func (r *Reconciler) sweep(ctx context.Context, p *v1alpha1.TakeCarePisteur, now
 		}
 	}
 	if len(inv.NotRead) > 0 {
-		blind = append(blind, "namespaces not read: "+strings.Join(inv.NotRead, ", "))
+		blind = append(blind, "namespaces no bound connector reads: "+strings.Join(inv.NotRead, ", "))
+	}
+	if inv.MapNotRead {
+		blind = append(blind, "the Map could not be read: the findings carry no entity")
 	}
 	if len(blind) > 0 {
 		cond(v1alpha1.ConditionDegraded, true, v1alpha1.ReasonBlindSpots, strings.Join(blind, "; "))

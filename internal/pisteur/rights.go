@@ -16,46 +16,63 @@ import (
 // clusterAdmin is the ClusterRole K8S-03 looks for by roleRef.
 const clusterAdmin = "cluster-admin"
 
+// kindClusterRole is a roleRef's kind naming a ClusterRole.
+const kindClusterRole = "ClusterRole"
+
 // account is a ServiceAccount an agent's or an MCP server's pods run as.
 type account struct{ namespace, name string }
 
 // rightsChecks runs K8S-01 to K8S-03 on each ServiceAccount an agent's or
-// an MCP server's pods run as, over the RoleBindings of its namespace:
-// a binding to a Role gives K8S-01 and K8S-02 its rules, a binding to
-// cluster-admin gives K8S-03. A binding to any other ClusterRole, and every
-// ClusterRoleBinding, are not read before lot PT2: a blind spot, said by
-// the sweep (spec 17 §5.3).
+// an MCP server's pods run as: over the RoleBindings of its namespace, to a
+// Role or a ClusterRole, and over the ClusterRoleBindings (spec 17 §5.3). A
+// binding to cluster-admin gives K8S-03 by its roleRef; any other gives
+// K8S-01 and K8S-02 the rules of its role, a ClusterRole's as stored (the
+// aggregated ones included). ClusterRoles and ClusterRoleBindings are read
+// through a kubernetes connector with the readRBAC opt-in; when they could
+// not be, the sweep says it as a blind spot and nothing here reads them.
 func rightsChecks(inv *Inventory) []v1alpha1.PisteurFinding {
 	var out []v1alpha1.PisteurFinding
 	for _, sa := range accounts(inv) {
 		ref := v1alpha1.ObjectReference{Kind: "ServiceAccount", Namespace: sa.namespace, Name: sa.name}
 		var wide, secrets, admin []v1alpha1.FindingEvidence
+		grant := func(bref v1alpha1.ObjectReference, roleRef rbacv1.RoleRef, namespace string) {
+			var rules []rbacv1.PolicyRule
+			switch {
+			case roleRef.Kind == kindClusterRole && roleRef.Name == clusterAdmin:
+				admin = append(admin, v1alpha1.FindingEvidence{Ref: bref, Field: "roleRef", Reason: v1alpha1.ReasonClusterAdmin})
+				return
+			case roleRef.Kind == "Role":
+				if role := findRole(inv, namespace, roleRef.Name); role != nil {
+					rules = role.Rules
+				}
+			case roleRef.Kind == kindClusterRole && inv.ClusterRBACRead:
+				if role := findClusterRole(inv, roleRef.Name); role != nil {
+					rules = role.Rules
+				}
+			}
+			for j, rule := range rules {
+				field := fmt.Sprintf("roleRef.rules[%d]", j)
+				if slices.Contains(rule.Verbs, rbacv1.VerbAll) {
+					wide = append(wide, v1alpha1.FindingEvidence{Ref: bref, Field: field, Reason: v1alpha1.ReasonVerbWildcard})
+				}
+				if slices.Contains(rule.Resources, rbacv1.ResourceAll) {
+					wide = append(wide, v1alpha1.FindingEvidence{Ref: bref, Field: field, Reason: v1alpha1.ReasonResourceWildcard})
+				}
+				if readsSecrets(rule) {
+					secrets = append(secrets, v1alpha1.FindingEvidence{Ref: bref, Field: field, Reason: v1alpha1.ReasonSecretsRead})
+				}
+			}
+		}
 		for i := range inv.RoleBindings {
 			rb := &inv.RoleBindings[i]
-			if rb.Namespace != sa.namespace || !slices.ContainsFunc(rb.Subjects, func(s rbacv1.Subject) bool { return binds(s, rb.Namespace, sa) }) {
-				continue
+			if rb.Namespace == sa.namespace && covers(rb.Subjects, rb.Namespace, sa) {
+				grant(v1alpha1.ObjectReference{Group: rbacv1.GroupName, Kind: "RoleBinding", Namespace: rb.Namespace, Name: rb.Name}, rb.RoleRef, rb.Namespace)
 			}
-			bref := v1alpha1.ObjectReference{Group: rbacv1.GroupName, Kind: "RoleBinding", Namespace: rb.Namespace, Name: rb.Name}
-			switch {
-			case rb.RoleRef.Kind == "ClusterRole" && rb.RoleRef.Name == clusterAdmin:
-				admin = append(admin, v1alpha1.FindingEvidence{Ref: bref, Field: "roleRef", Reason: v1alpha1.ReasonClusterAdmin})
-			case rb.RoleRef.Kind == "Role":
-				role := findRole(inv, rb.Namespace, rb.RoleRef.Name)
-				if role == nil {
-					continue
-				}
-				for j, rule := range role.Rules {
-					field := fmt.Sprintf("roleRef.rules[%d]", j)
-					if slices.Contains(rule.Verbs, rbacv1.VerbAll) {
-						wide = append(wide, v1alpha1.FindingEvidence{Ref: bref, Field: field, Reason: v1alpha1.ReasonVerbWildcard})
-					}
-					if slices.Contains(rule.Resources, rbacv1.ResourceAll) {
-						wide = append(wide, v1alpha1.FindingEvidence{Ref: bref, Field: field, Reason: v1alpha1.ReasonResourceWildcard})
-					}
-					if readsSecrets(rule) {
-						secrets = append(secrets, v1alpha1.FindingEvidence{Ref: bref, Field: field, Reason: v1alpha1.ReasonSecretsRead})
-					}
-				}
+		}
+		for i := range inv.ClusterRoleBindings {
+			crb := &inv.ClusterRoleBindings[i]
+			if covers(crb.Subjects, "", sa) {
+				grant(v1alpha1.ObjectReference{Group: rbacv1.GroupName, Kind: "ClusterRoleBinding", Name: crb.Name}, crb.RoleRef, "")
 			}
 		}
 		out = appendIf(out, v1alpha1.CheckK8S01, ref, wide)
@@ -63,6 +80,37 @@ func rightsChecks(inv *Inventory) []v1alpha1.PisteurFinding {
 		out = appendIf(out, v1alpha1.CheckK8S03, ref, admin)
 	}
 	return out
+}
+
+// ClusterRolesNeeded are the ClusterRoles, other than cluster-admin, that a
+// RoleBinding or a ClusterRoleBinding of the inventory binds to an agent's
+// or an MCP server's ServiceAccount: the ones whose rules K8S-01 and K8S-02
+// read, each once, sorted.
+func ClusterRolesNeeded(inv *Inventory) []string {
+	var out []string
+	add := func(subjects []rbacv1.Subject, ns string, ref rbacv1.RoleRef) {
+		if ref.Kind != kindClusterRole || ref.Name == clusterAdmin || slices.Contains(out, ref.Name) {
+			return
+		}
+		for _, sa := range accounts(inv) {
+			if (ns == "" || ns == sa.namespace) && covers(subjects, ns, sa) {
+				out = append(out, ref.Name)
+				return
+			}
+		}
+	}
+	for i := range inv.RoleBindings {
+		add(inv.RoleBindings[i].Subjects, inv.RoleBindings[i].Namespace, inv.RoleBindings[i].RoleRef)
+	}
+	for i := range inv.ClusterRoleBindings {
+		add(inv.ClusterRoleBindings[i].Subjects, "", inv.ClusterRoleBindings[i].RoleRef)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func covers(subjects []rbacv1.Subject, bindingNS string, sa account) bool {
+	return slices.ContainsFunc(subjects, func(s rbacv1.Subject) bool { return binds(s, bindingNS, sa) })
 }
 
 // accounts are the ServiceAccounts the agents' and the MCP servers' pods
@@ -108,6 +156,15 @@ func binds(s rbacv1.Subject, bindingNS string, sa account) bool {
 		return s.Name == "system:serviceaccounts" || s.Name == "system:serviceaccounts:"+sa.namespace || s.Name == "system:authenticated"
 	}
 	return false
+}
+
+func findClusterRole(inv *Inventory, name string) *rbacv1.ClusterRole {
+	for i := range inv.ClusterRoles {
+		if inv.ClusterRoles[i].Name == name {
+			return &inv.ClusterRoles[i]
+		}
+	}
+	return nil
 }
 
 func findRole(inv *Inventory, namespace, name string) *rbacv1.Role {
