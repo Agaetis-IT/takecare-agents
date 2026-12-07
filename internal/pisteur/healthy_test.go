@@ -4,8 +4,11 @@
 package pisteur
 
 import (
+	"strings"
+
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
@@ -59,8 +62,9 @@ func healthy() *Inventory {
 			Tools:       []AgentTools{{Server: docAgent + "-kubernetes", Names: []string{toolPodsList, toolEventsList}}},
 			Role:        doc,
 			Pods: []Pod{{
-				Name:   docAgent + "-7d9f",
+				Name: docAgent + "-7d9f", Namespace: engNS, ServiceAccount: docAgent,
 				Labels: map[string]string{labelApp: engNS, engNS: docAgent},
+				Images: []Image{{Container: containerKagent, Image: pinned("cr.kagent.dev/kagent-dev/kagent/app:0.10.6")}},
 				Env: []EnvName{
 					{Container: containerKagent, Name: envOpenAIKey, Secret: dummyKey},
 					{Container: containerKagent, Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},
@@ -70,14 +74,85 @@ func healthy() *Inventory {
 		ModelConfigs: map[NamespacedName]ModelConfig{
 			{engNS, docAgent}: {Provider: "OpenAI", BaseURL: gatewayURL + "/roles/doc.doc/models/default/v1", Field: fieldOpenAIBaseURL, APIKeySecret: dummyKey},
 		},
-		Connectors: map[string]*v1alpha1.TakeCareConnector{"kubernetes": {Status: v1alpha1.TakeCareConnectorStatus{Tools: []v1alpha1.ToolStatus{
-			{Name: toolPodsList, Class: v1alpha1.ToolRead}, {Name: toolEventsList, Class: v1alpha1.ToolRead}, {Name: "pods_delete", Class: v1alpha1.ToolAct},
-		}}}},
+		Connectors: map[string]*v1alpha1.TakeCareConnector{connKubernetes: {
+			ObjectMeta: metav1.ObjectMeta{Name: connKubernetes, Namespace: opNS},
+			Spec:       v1alpha1.TakeCareConnectorSpec{MCP: v1alpha1.MCPSpec{Addon: connKubernetes}},
+			Status: v1alpha1.TakeCareConnectorStatus{Tools: []v1alpha1.ToolStatus{
+				{Name: toolPodsList, Class: v1alpha1.ToolRead, Source: v1alpha1.ToolSourceAnnotation},
+				{Name: toolEventsList, Class: v1alpha1.ToolRead, Source: v1alpha1.ToolSourceAnnotation},
+				{Name: "pods_delete", Class: v1alpha1.ToolAct, Source: v1alpha1.ToolSourceAnnotation},
+			}},
+		}},
 		AllowLists: map[string][]string{
-			routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, "kubernetes"): {toolEventsList, toolPodsList},
+			routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connKubernetes): {toolEventsList, toolPodsList},
 		},
-		NetworkPolicies: []networkingv1.NetworkPolicy{agentsEgress(true)},
+		NetworkPolicies: []networkingv1.NetworkPolicy{agentsEgress(true), addonIngress()},
 		ServicePorts:    map[string]map[int32]int32{"takecare-otel-collector": {4317: 4317}, gwName: {80: 80}},
+		MCPServers: []MCPServer{
+			{
+				Ref: v1alpha1.ObjectReference{Kind: "Service", Namespace: opNS, Name: addonService}, Connector: connKubernetes,
+				Pods: []Pod{{
+					Name: addonService + "-5c8b", Namespace: opNS, ServiceAccount: addonService, Labels: addonLabels(),
+					Images: []Image{{Container: "spec.containers[server]", Image: pinned("quay.io/containers/kubernetes_mcp_server:v0.0.67")}},
+				}},
+			},
+			{
+				Ref: v1alpha1.ObjectReference{Group: kagentGroup, Kind: kindRemoteMCPServer, Namespace: engNS, Name: docAgent + "-" + connKubernetes},
+				URL: gatewayURL + routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connKubernetes), Field: fieldURL, Connector: connKubernetes,
+			},
+		},
+		// The add-on's read-only Role, as the chart renders it.
+		Roles: []rbacv1.Role{{
+			Name: addonService, Namespace: opNS,
+			Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"pods", "events"}, Verbs: []string{verbGet, "list", "watch"}}},
+		}},
+		RoleBindings: []rbacv1.RoleBinding{roleBinding(addonService, opNS, rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: addonService, Namespace: opNS}, "Role", addonService)},
+	}
+}
+
+const (
+	connKubernetes      = "kubernetes"
+	addonService        = "takecare-addon-kubernetes"
+	kindRemoteMCPServer = "RemoteMCPServer"
+	fieldURL            = "spec.url"
+	verbGet             = "get"
+	releaseName         = "takecare"
+	labelInstance       = "app.kubernetes.io/instance"
+)
+
+// pinned is an image named by a digest.
+func pinned(image string) string { return image + "@sha256:" + strings.Repeat("a", 64) }
+
+func addonLabels() map[string]string {
+	return map[string]string{labelAppName: releaseName, labelInstance: releaseName, "takecare.agaetis.fr/addon": connKubernetes}
+}
+
+// addonIngress is the chart's takecare.addon.ingressPolicy: the gateway's
+// pods and the operator's, on the server's port.
+func addonIngress() networkingv1.NetworkPolicy {
+	tcp := corev1.ProtocolTCP
+	port := intstr.FromInt(8080)
+	return networkingv1.NetworkPolicy{
+		Name: addonService + "-ingress", Namespace: opNS,
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: addonLabels()},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{{
+				From: []networkingv1.NetworkPolicyPeer{
+					{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{labelGatewayName: gwName}}},
+					{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{labelAppName: releaseName, labelInstance: releaseName, "app.kubernetes.io/component": "operator"}}},
+				},
+				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}},
+			}},
+		},
+	}
+}
+
+func roleBinding(name, ns string, s rbacv1.Subject, kind, role string) rbacv1.RoleBinding {
+	return rbacv1.RoleBinding{
+		Name: name, Namespace: ns,
+		Subjects: []rbacv1.Subject{s},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind, Name: role},
 	}
 }
 

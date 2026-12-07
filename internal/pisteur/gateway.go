@@ -94,7 +94,7 @@ func bypass(inv *Inventory, a *Agent, dests []destination) []v1alpha1.FindingEvi
 			}
 		}
 		if selecting == 0 {
-			add(v1alpha1.FindingEvidence{Ref: v1alpha1.ObjectReference{Kind: "Pod", Namespace: a.Ref.Namespace, Name: p.Name}, Field: "metadata.labels", Reason: v1alpha1.ReasonNoEgressPolicy})
+			add(v1alpha1.FindingEvidence{Ref: podRef(a.Ref.Namespace, p.Name), Field: "metadata.labels", Reason: v1alpha1.ReasonNoEgressPolicy})
 		}
 	}
 	return ev
@@ -226,12 +226,13 @@ func servicePorts(inv *Inventory, svc, ns string, n int32) []port {
 // service reads a URL whose host is a Service name,
 // <service>.<namespace>.svc[.<cluster domain>], and its port (the
 // scheme's when none). A host that is not a Service name gives nothing.
+// Host names are case-insensitive: the host is read in lower case.
 func service(raw string) (name, namespace string, n int32, ok bool) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" {
 		return "", "", 0, false
 	}
-	parts := strings.Split(u.Hostname(), ".")
+	parts := strings.Split(strings.ToLower(u.Hostname()), ".")
 	if len(parts) < 3 || parts[2] != "svc" {
 		return "", "", 0, false
 	}
