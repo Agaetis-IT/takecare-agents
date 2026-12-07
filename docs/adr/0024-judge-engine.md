@@ -36,6 +36,7 @@ Spike 004 tried agentevals v0.15.1, CLI only, on six traces of the demo's three 
 - A judge model needs a second entry in the platform's models and its gateway route: a chart value, a pin of the judge's model, and, where the Ranger restricts models, a gateway policy. These are gated changes, each made with its own go, in the lot that introduces the judge.
 - Where the events land is open. The demo's embedded Collector (ADR 0017) exports traces only today, and spec 15's lot P2 has no Collector change. Whether P2 adds a logs pipeline is an open question on spec 15's P2 scope and its gate; until it is settled, the report keeps the scores, which is spec 15 §6.4's fallback.
 - The judge costs one call per run instead of five. A calibration of 30 runs is about 30 judge calls, plus the investigations.
+- The `TakeCarePsy` kind, brought into 1.0 by spec 15b, uses the same engine: the judge's core moves from the player into a library both import (spec 15b §10, lot K1), with the same prompt, schema, quote check and family rule. The kind scores the runs' records and, under `captureContent`, the engine's task history, not traces, so decision 7's condition for revisiting this ADR is not met. In the kind, the operator makes the judge call itself, a narrow exception to ADR 0001 that ADR 0033 (Accepted) records, with its reading of ADR 0006 item 4.
 - We own the judge's prompt and answer schema. A change of either, or of the judge's model, means recalibrating (spec 15, D4), as with any engine.
 
 ## Rejected alternatives
