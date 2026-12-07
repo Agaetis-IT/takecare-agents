@@ -1943,7 +1943,7 @@ rope_cleanup() {
   kubectl -n "$NS" delete takecareguide "$ROPE_GUIDE" --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
   kubectl delete takecareapprovedlist main --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
   kubectl -n "$NS" delete pod/smoke-rope-curl pod/smoke-rope-egress-probe deploy/"$ROPE_STUB" service/"$ROPE_STUB" httproute/smoke-rope \
-    agentgatewaypolicy/smoke-rope-bib networkpolicy/smoke-rope-stub configmap/smoke-rope-jwks deploy/"$ROPE_GUIDE_ISSUER" service/"$ROPE_GUIDE_ISSUER" secret/"$ROPE_GUIDE_ISSUER"-tls \
+    agentgatewaypolicy/smoke-rope-bib agentgatewaypolicy/smoke-rope-open-gateway agentgatewaypolicy/smoke-rope-allow httproute/smoke-rope-allow networkpolicy/smoke-rope-stub configmap/smoke-rope-jwks deploy/"$ROPE_GUIDE_ISSUER" service/"$ROPE_GUIDE_ISSUER" secret/"$ROPE_GUIDE_ISSUER"-tls \
     configmap/"$ROPE_GUIDE_ISSUER"-jwks configmap/"$ROPE_GUIDE_ISSUER"-ca --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
   rm -rf "$ROPE_DIR"
 }
@@ -2141,6 +2141,54 @@ rope_no_outside() {
   rc="$(egress_closed "$NS" smoke-rope-egress-probe "https://${ROPE_OUTSIDE}/")" || true
   kubectl -n "$NS" delete pod/smoke-rope-egress-probe --wait=false >/dev/null 2>&1 || true
   [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the Rope's proxy to ${ROPE_OUTSIDE}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
+}
+
+# rope_open_gateway (ADR 0030, decision 10): a third party's policy on the
+# Rope Gateway, traffic.authorization Allow "true", must not widen the
+# Bib. agentgateway v1.7.0 merges every authorization rule that applies to
+# a route, the Gateway's included: a Deny denies, every Require must hold,
+# then any Allow admits (RuleSets::validate, http/authorization.rs). The
+# Bib's Require still holds, so a stranger stays 403 and both listed
+# callers pass. A Bib rendered as an Allow would let the stranger through.
+# The control route proves it on the pinned gateway at each run: its own
+# policy is the Bib's former form, an Allow naming shop only, so it refuses
+# the stranger (403) until the Gateway's Allow "true" reaches the proxy,
+# then admits it (200). The Bib's route is read only after that, so its 403
+# cannot come from a policy not yet programmed.
+rope_open_gateway() {
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: smoke-rope-allow, namespace: ${NS} }
+spec:
+  parentRefs: [{ name: takecare-rope, sectionName: https }]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /rope/smoke-allow/ } }]
+      backendRefs: [{ name: ${ROPE_STUB}, port: 8080 }]
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata: { name: smoke-rope-allow, namespace: ${NS} }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: smoke-rope-allow }]
+  traffic: { authorization: { action: Allow, policy: { matchExpressions: ['jwt.sub == "${ROPE_SHOP}"'] } } }
+YAML
+  check "the control route, its rule an Allow naming one caller, refuses a stranger (403)" rope_becomes 403 stranger /rope/smoke-allow/
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata: { name: smoke-rope-open-gateway, namespace: ${NS} }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: Gateway, name: takecare-rope }]
+  traffic: { authorization: { action: Allow, policy: { matchExpressions: ["true"] } } }
+YAML
+  check "with an Allow \"true\" on the Rope Gateway, the control route's Allow is widened: the stranger passes (200)" rope_becomes 200 stranger /rope/smoke-allow/
+  check "while the Bib's route still refuses the stranger (403): its Require holds" rope_is 403 stranger
+  # Within 90 s: an earlier check spent shop's bucket (2 a minute).
+  check "and a listed caller, shop, still passes it (200)" rope_becomes 200 shop
+  check "and the other listed caller, pay, too (200)" rope_becomes 200 pay
+  kubectl -n "$NS" delete agentgatewaypolicy/smoke-rope-open-gateway agentgatewaypolicy/smoke-rope-allow httproute/smoke-rope-allow \
+    --ignore-not-found --request-timeout=30s >/dev/null
 }
 
 # rope_gone: with the Rope off, its Gateway and the Ranger's policies on it
@@ -2356,6 +2404,7 @@ YAML
   check "the Ranger's request limit is on it too (Practitioner)" rope_marker request-limit
   check "the Rope Gateway's journal names the caller" rope_journal
   check "the Rope's proxy cannot open TCP 443 outside the cluster, while another pod can" rope_no_outside
+  rope_open_gateway
   kubectl apply -f "${ROPE_DIR}/bib-removed.yaml" >/dev/null
   check "a caller removed from the list is refused at its next call (403)" rope_becomes 403 pay
   rope_guide
@@ -2469,7 +2518,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=268 CHECKS_UPGRADE=268 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=30
+CHECKS_INSTALL=268 CHECKS_UPGRADE=268 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=35
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
