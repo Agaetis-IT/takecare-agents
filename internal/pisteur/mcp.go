@@ -192,13 +192,14 @@ func fromAdmitted(peer networkingv1.NetworkPolicyPeer, policyNS, operatorNS stri
 // plainOutside is MCP-02's rule: an http:// URL to a host outside the
 // cluster. A host is in the cluster when it is a Service's short name (no
 // dot) or <service>.<namespace>.svc[.<cluster domain>]; anything else, an
-// address and a two-label name included, is outside.
+// address and a two-label name included, is outside. The host is read in
+// lower case.
 func plainOutside(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || !strings.EqualFold(u.Scheme, "http") {
 		return false
 	}
-	h := u.Hostname()
+	h := strings.ToLower(u.Hostname())
 	if net.ParseIP(h) != nil {
 		return true
 	}

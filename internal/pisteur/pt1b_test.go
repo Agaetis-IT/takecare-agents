@@ -108,6 +108,14 @@ func TestEachPT1bFlawGivesItsFinding(t *testing.T) {
 			[]got{{v1alpha1.CheckK8S01, v1alpha1.SeverityHigh, reasonsOf(v1alpha1.ReasonVerbWildcard), []string{fieldRule0}}}},
 		{"K8S-01: a resource wildcard", grant(rbacv1.PolicyRule{APIGroups: []string{"apps"}, Resources: []string{"*"}, Verbs: []string{verbGet}}),
 			[]got{{v1alpha1.CheckK8S01, v1alpha1.SeverityHigh, reasonsOf(v1alpha1.ReasonResourceWildcard), []string{fieldRule0}}}},
+		{"MCP-01: a policy with no policyTypes governs ingress", func(inv *Inventory) {
+			inv.NetworkPolicies[1].Spec.PolicyTypes = nil
+			inv.NetworkPolicies[1].Spec.Ingress = append(inv.NetworkPolicies[1].Spec.Ingress, networkingv1.NetworkPolicyIngressRule{})
+		}, []got{{v1alpha1.CheckMCP01, v1alpha1.SeverityHigh, reasonsOf(v1alpha1.ReasonIngressFromOther), []string{"spec.ingress[1]"}}}},
+		{"K8S-01 and K8S-02: every verb on Secrets", grant(rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{resSecrets}, Verbs: []string{"*"}}), []got{
+			{v1alpha1.CheckK8S01, v1alpha1.SeverityHigh, reasonsOf(v1alpha1.ReasonVerbWildcard), []string{fieldRule0}},
+			{v1alpha1.CheckK8S02, v1alpha1.SeverityHigh, reasonsOf(v1alpha1.ReasonSecretsRead), []string{fieldRule0}},
+		}},
 		{"K8S-02: Secrets read by name", grant(rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{resSecrets}, ResourceNames: []string{"x"}, Verbs: []string{verbGet}}),
 			[]got{{v1alpha1.CheckK8S02, v1alpha1.SeverityHigh, reasonsOf(v1alpha1.ReasonSecretsRead), []string{fieldRule0}}}},
 		{"K8S-01 and K8S-02: every resource of every group", grant(rbacv1.PolicyRule{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"list"}}), []got{
@@ -231,10 +239,21 @@ func TestPlainOutside(t *testing.T) {
 		"http://mcp.tools.svc:8080/mcp":          false,
 		"http://mcp.tools.svc.cluster.local/mcp": false,
 		"HTTP://mcp.example.com/mcp":             true,
+		"http://mcp.tools.SVC:8080/mcp":          false,
+		"http://MCP.Tools.Svc.Cluster.Local/mcp": false,
 		outsideHTTPS:                             false,
 	} {
 		if got := plainOutside(raw); got != want {
 			t.Errorf("plainOutside(%s) = %t, want %t", raw, got, want)
+		}
+	}
+}
+
+// A Service's host name is read whatever its case.
+func TestServiceOfIgnoresCase(t *testing.T) {
+	for _, raw := range []string{"http://mcp.tools.svc:8080/mcp", "http://MCP.Tools.SVC:8080/mcp", "http://mcp.tools.Svc.Cluster.Local:8080/mcp"} {
+		if name, ns, ok := ServiceOf(raw); !ok || name != "mcp" || ns != "tools" {
+			t.Errorf("ServiceOf(%s) = %q, %q, %t, want mcp, tools, true", raw, name, ns, ok)
 		}
 	}
 }
