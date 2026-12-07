@@ -88,7 +88,11 @@ func TestRequireExpression(t *testing.T) {
 		{"a stranger", corp, "someone-else", 600, false},
 		{"shop's subject under the other issuer", partner, subjectShop, 600, false},
 		{"pay's subject under the first issuer", corp, subjectPay, 600, false},
+		{"alice's subject under the other issuer", partner, subjectAlice, 600, false},
+		{"an unlisted issuer", "https://other.example.net/realms/teams", subjectShop, 600, false},
+		{"a subject's prefix", corp, subjectShop[:8], 600, false},
 		{"shop's token living an hour", corp, subjectShop, 3600, false},
+		{"pay's token living an hour", partner, subjectPay, 3600, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			claims := map[string]any{claimIss: tc.iss, claimSub: tc.sub, claimIat: iat, claimExp: iat + tc.life}
