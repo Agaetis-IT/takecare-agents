@@ -373,8 +373,8 @@ addons:
     # the node objects. Never nodes/proxy, nodes/stats or nodes/log, and the
     # server's nodes_* tools stay disabled.
     readNodes: false
-    # -- Read the RBAC objects (spec 17 §8): get, list and watch on Roles
-    # and RoleBindings in the namespaces above, and on ClusterRoles and
+    # -- Read the RBAC objects (spec 17 §8): get and list, never watch, on
+    # Roles and RoleBindings in the namespaces above, and on ClusterRoles and
     # ClusterRoleBindings cluster-wide, in a ClusterRole of its own. The
     # Pisteur reads with it the rights of the agents' and MCP servers'
     # ServiceAccounts (K8S-01 to K8S-03); without it, those are blind

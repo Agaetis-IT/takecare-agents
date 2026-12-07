@@ -62,7 +62,7 @@ addons:
     extraResources: []     # custom resources the Doc must see; add {resource: configmaps} only if none holds credentials
     # contentTools: [pods_log]   # the default: log tools reach a role only when it lists them (ADR 0014)
     # readNodes: true          # lets the Mécano read the cluster's version from the nodes: get, list and watch on nodes, cluster-wide
-    # readRBAC: true           # lets the Pisteur read the agents' rights: get, list and watch on Roles, RoleBindings (these namespaces), ClusterRoles, ClusterRoleBindings (cluster-wide)
+    # readRBAC: true           # lets the Pisteur read the agents' rights: get and list on Roles, RoleBindings (these namespaces), ClusterRoles, ClusterRoleBindings (cluster-wide)
   reportSlack:
     enabled: true
     tokenSecret:

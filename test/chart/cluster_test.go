@@ -146,7 +146,7 @@ func TestClusterChartReadNodes(t *testing.T) {
 
 // The RBAC opt-in (spec 17 §8, cluster.readRBAC): off by default; when
 // on, the rule on Roles and RoleBindings in each namespace's Role, and one
-// ClusterRole with exactly get, list and watch on ClusterRoles and
+// ClusterRole with exactly get and list on ClusterRoles and
 // ClusterRoleBindings, bound to the chart's ServiceAccount alone.
 func TestClusterChartReadRBAC(t *testing.T) {
 	name := releaseName + "-rbac"

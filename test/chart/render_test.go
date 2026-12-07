@@ -457,7 +457,7 @@ const nodesClusterRole = "takecare-addon-kubernetes-nodes"
 var nodesRule = rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"nodes"}, Verbs: []string{verbGet, verbList, verbWatch}}
 
 // rbacClusterRole, clusterRBACRule and namespaceRBACRule are the kubernetes
-// add-on's readRBAC opt-in (spec 17 §8): get, list and watch on
+// add-on's readRBAC opt-in (spec 17 §8): get and list, never watch, on
 // ClusterRoles and ClusterRoleBindings cluster-wide, and on Roles and
 // RoleBindings in each namespace the add-on reads.
 const (
@@ -466,8 +466,8 @@ const (
 )
 
 var (
-	clusterRBACRule   = rbacv1.PolicyRule{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"clusterroles", "clusterrolebindings"}, Verbs: []string{verbGet, verbList, verbWatch}}
-	namespaceRBACRule = rbacv1.PolicyRule{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"roles", "rolebindings"}, Verbs: []string{verbGet, verbList, verbWatch}}
+	clusterRBACRule   = rbacv1.PolicyRule{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"clusterroles", "clusterrolebindings"}, Verbs: []string{verbGet, verbList}}
+	namespaceRBACRule = rbacv1.PolicyRule{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"roles", "rolebindings"}, Verbs: []string{verbGet, verbList}}
 )
 
 // The RBAC opt-in (spec 17 §8): off by default and in both profiles; when

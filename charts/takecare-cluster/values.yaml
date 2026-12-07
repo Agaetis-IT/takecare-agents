@@ -23,8 +23,8 @@ cluster:
   # objects. Never nodes/proxy, nodes/stats or nodes/log, and the server's
   # nodes_* tools stay disabled.
   readNodes: false
-  # -- Read the RBAC objects (spec 17 §8): get, list and watch on Roles and
-  # RoleBindings in the namespaces above, and on ClusterRoles and
+  # -- Read the RBAC objects (spec 17 §8): get and list, never watch, on
+  # Roles and RoleBindings in the namespaces above, and on ClusterRoles and
   # ClusterRoleBindings cluster-wide, in a ClusterRole of its own: the
   # rights of the agents' and MCP servers' ServiceAccounts, for the
   # Pisteur. Names and rules only, never a Secret. The right is the

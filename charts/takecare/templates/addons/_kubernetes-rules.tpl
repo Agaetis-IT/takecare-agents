@@ -51,20 +51,21 @@ above.
 {{/*
 The RBAC opt-in (readRBAC, spec 17 §8): the Roles and RoleBindings of each
 namespace the server reads, added to its Role there, and, cluster-wide in
-a ClusterRole of its own, the ClusterRoles and ClusterRoleBindings. get,
-list and watch only: names and rules, never a Secret's content. Shared by
-both charts like the rules above.
+a ClusterRole of its own, the ClusterRoles and ClusterRoleBindings. get
+and list only, never watch: the server lists and gets, and watches
+nothing. Names and rules, never a Secret's content. Shared by both charts
+like the rules above.
 */}}
 {{- define "takecare.kubernetes.rbacRules" -}}
 - apiGroups: [rbac.authorization.k8s.io]
   resources: [roles, rolebindings]
-  verbs: [get, list, watch]
+  verbs: [get, list]
 {{- end -}}
 
 {{- define "takecare.kubernetes.clusterRBACRules" -}}
 - apiGroups: [rbac.authorization.k8s.io]
   resources: [clusterroles, clusterrolebindings]
-  verbs: [get, list, watch]
+  verbs: [get, list]
 {{- end -}}
 
 {{/*
