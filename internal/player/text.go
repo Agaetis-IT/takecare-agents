@@ -35,6 +35,34 @@ func MaintenanceText(mt *v1alpha1.TakeCareMaintenance) string {
 	return b.String()
 }
 
+// ReviewText is a Kiné's review as a pass's text (spec 11 §2): the
+// problem and its recurrences, one line per action with its origin, state
+// and source, the post-mortem draft, and each blind spot.
+func ReviewText(rv *v1alpha1.TakeCareReview) string {
+	var b strings.Builder
+	st := rv.Status
+	if st.Problem != nil {
+		fmt.Fprintf(&b, "problem: %s\n", st.Problem.Statement)
+		for _, r := range st.Problem.Recurrences {
+			fmt.Fprintf(&b, "recurrence %s\n", r.Record)
+		}
+	}
+	for _, a := range st.Actions {
+		fmt.Fprintf(&b, "action %s %s %s %s", a.ID, a.Kind, a.Origin, a.State)
+		if a.Source != "" {
+			fmt.Fprintf(&b, " from %s", a.Source)
+		}
+		fmt.Fprintf(&b, ": %s\n", a.Text)
+	}
+	if st.PostMortem != "" {
+		fmt.Fprintf(&b, "post-mortem:\n%s\n", st.PostMortem)
+	}
+	for _, s := range st.BlindSpots {
+		fmt.Fprintf(&b, "blind spot %s: %s\n", s.Ref, s.Reason)
+	}
+	return b.String()
+}
+
 // Text prints a result as the verdict lines of make demo-verdict.
 func Text(r *Result) string {
 	var b strings.Builder

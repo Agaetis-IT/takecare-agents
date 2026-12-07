@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The models the benches may judge or judge with, and their family (spec
+# 15 §6.1). The player refuses a judge whose model is the judged one or of
+# the same family, and any model missing here: a family is declared, never
+# guessed. provider is the host of the platform model's baseURL, as the
+# gateway resolves it. A judge entry adds how the player calls it:
+# temperature (omitted when the provider does not take one for that
+# model) and its price per million tokens, for the judge's cost.
+# default marks the judge the player uses when none is named, one per
+# provider at most; another listed judge is named with -judge-model or
+# JUDGE_MODEL, and is checked against the judged model the same way.
+apiVersion: takecare.agaetis.fr/grid/v1alpha1
+kind: Models
+models:
+  # The demo's and the benches' model (charts/takecare/values-demo.yaml).
+  - provider: openrouter.ai
+    model: google/gemini-3.7-flash
+    family: gemini
+  # The judge (spec 15 §6.1): same provider, another family. Recorded in
+  # every calibration record (spec 15 §7); a change means recalibrating.
+  - provider: openrouter.ai
+    model: anthropic/claude-sonnet-5.5
+    family: claude
+    judge:
+      default: true
+      pricing:
+        inputPerMTok: "2"
+        outputPerMTok: "10"
+        currency: USD

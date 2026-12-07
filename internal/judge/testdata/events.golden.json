@@ -1,0 +1,65 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "takecare-scenario-player"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "logRecords": [
+            {
+              "timeUnixNano": "1796558400000000000",
+              "eventName": "gen_ai.evaluation.result",
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0123456789abcdef",
+              "attributes": [
+                {
+                  "key": "gen_ai.evaluation.name",
+                  "value": {
+                    "stringValue": "doc@1/cause"
+                  }
+                },
+                {
+                  "key": "gen_ai.evaluation.score.value",
+                  "value": {
+                    "doubleValue": 2
+                  }
+                }
+              ]
+            },
+            {
+              "timeUnixNano": "1796558400000000000",
+              "eventName": "gen_ai.evaluation.result",
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0123456789abcdef",
+              "attributes": [
+                {
+                  "key": "gen_ai.evaluation.name",
+                  "value": {
+                    "stringValue": "doc@1/limits"
+                  }
+                },
+                {
+                  "key": "gen_ai.evaluation.score.value",
+                  "value": {
+                    "doubleValue": 1
+                  }
+                }
+              ]
+            }
+          ],
+          "scope": {
+            "name": "github.com/agaetis-it/takecare-agents/internal/judge"
+          }
+        }
+      ]
+    }
+  ]
+}
