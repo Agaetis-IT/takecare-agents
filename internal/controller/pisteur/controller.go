@@ -118,6 +118,11 @@ type Reconciler struct {
 	// Debounce is DefaultDebounce when zero.
 	Debounce time.Duration
 
+	// remoteTimeout and maxGets bound what a sweep reads through its
+	// connectors: the package's constants when zero; tests lower them.
+	remoteTimeout time.Duration
+	maxGets       int
+
 	mu sync.Mutex
 	// changedAt is when the first change since the last sweep was seen.
 	changedAt time.Time

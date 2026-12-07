@@ -102,7 +102,7 @@ const (
 )
 
 var (
-	errTooMany      = fmt.Errorf("more than %d objects to read through the connectors", maxGets)
+	errTooMany      = errors.New("too many objects to read through the connectors")
 	errUnrecognized = errors.New("unrecognized answer")
 )
 
@@ -111,8 +111,10 @@ type reader struct {
 	caller Caller
 	name   string
 	ep     mcp.Endpoint
-	// gets counts the gets of the sweep, all connectors together.
+	// gets counts the gets of the sweep, all connectors together, and max
+	// bounds them.
 	gets *int
+	max  int
 	mu   *sync.Mutex
 }
 
@@ -214,10 +216,10 @@ func parseList(res mcp.Result, kind [2]string, namespace string) ([]listed, erro
 func (rd *reader) get(ctx context.Context, kind [2]string, namespace string, names []string, decode func(json.RawMessage) error) (failure, error) {
 	rd.mu.Lock()
 	*rd.gets += len(names)
-	over := *rd.gets > maxGets
+	over := *rd.gets > rd.max
 	rd.mu.Unlock()
 	if over {
-		return readOK, errTooMany
+		return readOK, fmt.Errorf("%w: more than %d", errTooMany, rd.max)
 	}
 	answers := make([]json.RawMessage, len(names))
 	fails := make([]failure, len(names))
@@ -314,7 +316,7 @@ func intoUnstructured(list *[]unstructured.Unstructured) func(json.RawMessage) e
 // namespace no bound connector reads is in NotRead; what a connector could
 // not read is a blind spot of the checks that need it, never a pass.
 func (r *Reconciler) collectRemote(ctx context.Context, p *v1alpha1.TakeCarePisteur, inv *pisteur.Inventory) error {
-	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(r.remoteTimeout, remoteTimeout))
 	defer cancel()
 	var customer []string
 	for _, ns := range p.Spec.Scope.Namespaces {
@@ -374,7 +376,7 @@ func (r *Reconciler) readers(ctx context.Context, p *v1alpha1.TakeCarePisteur, c
 			out = append(out, &reader{name: name, ep: mcp.Endpoint{Namespaces: namespaces}})
 			continue
 		}
-		out = append(out, &reader{caller: r.Caller, name: name, ep: ep, gets: gets, mu: mu})
+		out = append(out, &reader{caller: r.Caller, name: name, ep: ep, gets: gets, max: cmp.Or(r.maxGets, maxGets), mu: mu})
 	}
 	return out, nil
 }
@@ -584,8 +586,17 @@ func (rd *reader) clusterRBAC(ctx context.Context, inv *pisteur.Inventory) (v1al
 		}
 		return v1alpha1.BlindSpotConnectorUnreachable
 	}
+	items, f, err := rd.list(ctx, objClusterRoleBinding, "")
+	if err != nil || f != readOK {
+		return reason(f), err
+	}
+	if len(items) == 0 {
+		// A cluster always has ClusterRoleBindings: an answer with none is
+		// not a reading of them.
+		return v1alpha1.BlindSpotConnectorUnreachable, nil
+	}
 	var crbs []rbacv1.ClusterRoleBinding
-	if f, err := rd.listGet(ctx, objClusterRoleBinding, "", into(&crbs)); err != nil || f != readOK {
+	if f, err := rd.get(ctx, objClusterRoleBinding, "", names(items), into(&crbs)); err != nil || f != readOK {
 		return reason(f), err
 	}
 	inv.ClusterRoleBindings = crbs

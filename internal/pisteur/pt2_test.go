@@ -198,14 +198,27 @@ func TestClusterRolesNeeded(t *testing.T) {
 func TestFindingEntity(t *testing.T) {
 	inv := healthy()
 	inv.Agents[0].Pods[0].Images[0].Image = "cr.kagent.dev/kagent-dev/kagent/app:0.10.6"
-	inv.Entities = map[string]v1alpha1.EntityKey{engNS + "/Agent/" + docAgent: "agent/doc"}
+	inv.Entities = map[string]v1alpha1.EntityKey{engNS + "/Agent/" + docAgent: "service/doc"}
 	inv.MCPServers[0].Pods[0].Images[0].Image = "quay.io/x:1"
 	res := Sweep(inv, nil)
 	got := map[v1alpha1.PisteurCheck][]v1alpha1.EntityKey{}
 	for _, f := range res.Findings {
 		got[f.Check] = append(got[f.Check], f.Entity)
 	}
-	if diff := cmp.Diff(map[v1alpha1.PisteurCheck][]v1alpha1.EntityKey{v1alpha1.CheckSUP01: {"agent/doc", ""}}, got); diff != "" {
+	if diff := cmp.Diff(map[v1alpha1.PisteurCheck][]v1alpha1.EntityKey{v1alpha1.CheckSUP01: {"service/doc", ""}}, got); diff != "" {
 		t.Errorf("entities (-want +got):\n%s", diff)
+	}
+}
+
+// Normalize sorts the cluster-wide RBAC objects by name: a connector lists
+// them in the server's order, and the findings must not follow it.
+func TestNormalizeSortsClusterRBAC(t *testing.T) {
+	inv := &Inventory{
+		ClusterRoles:        []rbacv1.ClusterRole{clusterRole("view"), clusterRole("edit")},
+		ClusterRoleBindings: []rbacv1.ClusterRoleBinding{clusterBinding("b", addonSubject, "view"), clusterBinding("a", addonSubject, "edit")},
+	}
+	inv.Normalize()
+	if inv.ClusterRoles[0].Name != "edit" || inv.ClusterRoleBindings[0].Name != "a" {
+		t.Errorf("ClusterRoles from %s, ClusterRoleBindings from %s", inv.ClusterRoles[0].Name, inv.ClusterRoleBindings[0].Name)
 	}
 }

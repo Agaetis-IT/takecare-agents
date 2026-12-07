@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -48,24 +50,59 @@ const (
 	connMap     = "map"
 	refund      = "refund"
 	toolsServer = "tools"
+	// unrelatedBinding binds no agent's and no server's account.
+	unrelatedBinding = "zz-elsewhere"
+	tRoleBinding     = "RoleBinding"
+	tCRB             = "ClusterRoleBinding"
+	tService         = "Service"
+	tPod             = "Pod"
+	// hangGuard ends a call nothing canceled, so a collector without its
+	// timeout fails its test instead of holding it.
+	hangGuard = 5 * time.Second
 	// keyLiteral is a variable's value the collector must never keep.
 	keyLiteral = "literal-value-never-kept"
 )
 
 // fakeCluster answers resources_list and resources_get as
 // kubernetes-mcp-server v0.0.67 does, over a set of objects; the kinds in
-// forbidden answer "is forbidden", and unreachable fails every call.
+// forbidden answer "is forbidden", and unreachable fails every call. A
+// kind in odd answers in a shape the collector must not take for a
+// reading; hang keeps every call until its context ends.
 type fakeCluster struct {
 	objects     map[[2]string][]map[string]any
 	forbidden   map[string]bool
+	odd         map[string]oddAnswer
 	unreachable bool
+	hang        bool
 	calls       []string
 	entries     map[string][]map[string]string
 }
 
-func (f *fakeCluster) Call(_ context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
+// oddAnswer is an answer of the server's that is no reading of a kind.
+type oddAnswer int
+
+const (
+	// listNoLabels: the list's table has no Labels column.
+	listNoLabels oddAnswer = iota + 1
+	// listTextOnly: the list is text, with no structured content.
+	listTextOnly
+	// listOtherNamespace: the list's items are of another namespace.
+	listOtherNamespace
+	// getOtherObject: a get answers another object than the one asked.
+	getOtherObject
+)
+
+func (f *fakeCluster) Call(ctx context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
 	if !ep.Allowed(tool, args) {
 		return mcp.Result{}, mcp.ErrCallForbidden
+	}
+	if f.hang {
+		select {
+		case <-ctx.Done():
+			return mcp.Result{}, ctx.Err()
+		case <-time.After(hangGuard):
+			return mcp.Result{}, errors.New("the call was never canceled")
+		}
 	}
 	if f.unreachable {
 		return mcp.Result{}, errors.New("connection refused")
@@ -85,6 +122,9 @@ func (f *fakeCluster) Call(_ context.Context, ep mcp.Endpoint, tool string, args
 		for _, o := range objs {
 			if o["metadata"].(map[string]any)["name"] == name {
 				raw, _ := json.Marshal(o)
+				if f.odd[kind] == getOtherObject {
+					raw = []byte(strings.Replace(string(raw), `"name":"`+name+`"`, `"name":"another"`, 1))
+				}
 				return mcp.Result{Structured: raw}, nil
 			}
 		}
@@ -92,6 +132,9 @@ func (f *fakeCluster) Call(_ context.Context, ep mcp.Endpoint, tool string, args
 	}
 	if len(objs) == 0 {
 		return mcp.Result{}, nil
+	}
+	if f.odd[kind] == listTextOnly {
+		return mcp.Result{Text: "NAME\n" + objs[0]["metadata"].(map[string]any)["name"].(string)}, nil
 	}
 	items := make([]map[string]any, 0, len(objs))
 	for _, o := range objs {
@@ -104,6 +147,12 @@ func (f *fakeCluster) Call(_ context.Context, ep mcp.Endpoint, tool string, args
 		item := map[string]any{"apiVersion": o["apiVersion"], "kind": kind, "Name": md["name"], "Labels": strings.Join(labels, ",")}
 		if ns != "" {
 			item["Namespace"] = ns
+		}
+		switch f.odd[kind] {
+		case listNoLabels:
+			delete(item, "Labels")
+		case listOtherNamespace:
+			item["Namespace"] = "another"
 		}
 		items = append(items, item)
 	}
@@ -161,7 +210,7 @@ func (f *fakeCluster) addKagent(kind, name string, spec map[string]any) {
 // open to any pod, on an image by tag; the agent's account bound to a
 // ClusterRole reading Secrets, the server's to cluster-admin.
 func shop() *fakeCluster {
-	f := &fakeCluster{forbidden: map[string]bool{}}
+	f := &fakeCluster{forbidden: map[string]bool{}, odd: map[string]oddAnswer{}}
 	f.addKagent(tAgent, refund, map[string]any{tDeclarative: map[string]any{tModelConfig: tDirect}})
 	f.addKagent("ModelConfig", tDirect, map[string]any{tProvider: tOpenAI, tOpenAIField: map[string]any{tBaseURL: tOpenAIURL}})
 	pin := "@sha256:" + strings.Repeat("a", 64)
@@ -180,6 +229,10 @@ func shop() *fakeCluster {
 	f.add(&rbacv1.ClusterRole{Name: "secret-reader",
 		Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"get"}}}}, "rbac.authorization.k8s.io/v1", tClusterRole)
 	f.add(&rbacv1.ClusterRole{Name: "never-asked"}, "rbac.authorization.k8s.io/v1", tClusterRole)
+	// Listed before "admin": the server's order is not the names'.
+	f.add(&rbacv1.ClusterRoleBinding{Name: unrelatedBinding,
+		Subjects: []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "someone", Namespace: "elsewhere"}},
+		RoleRef:  rbacv1.RoleRef{Kind: tClusterRole, Name: "view"}}, "rbac.authorization.k8s.io/v1", "ClusterRoleBinding")
 	f.add(&rbacv1.ClusterRoleBinding{Name: "admin",
 		Subjects: []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: toolsServer, Namespace: shopNS}},
 		RoleRef:  rbacv1.RoleRef{Kind: tClusterRole, Name: tClusterAdmin}}, "rbac.authorization.k8s.io/v1", "ClusterRoleBinding")
@@ -206,6 +259,22 @@ func kubeConnector() *v1alpha1.TakeCareConnector {
 // platform of TakeCare's own, then the catalog.
 func remoteSweep(t *testing.T, f *fakeCluster, p *v1alpha1.TakeCarePisteur, objs ...*v1alpha1.TakeCareConnector) (*pisteur.Inventory, pisteur.Result) {
 	t.Helper()
+	var caller Caller
+	if f != nil {
+		caller = f
+	}
+	inv, err := remoteCollect(t, caller, p, nil, objs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Normalize()
+	return inv, pisteur.Sweep(inv, nil)
+}
+
+// remoteCollect runs the collector through the connectors, with the
+// reconciler's bounds as tune sets them.
+func remoteCollect(t *testing.T, caller Caller, p *v1alpha1.TakeCarePisteur, tune func(*Reconciler), objs ...*v1alpha1.TakeCareConnector) (*pisteur.Inventory, error) {
+	t.Helper()
 	s := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(s); err != nil {
 		t.Fatal(err)
@@ -214,9 +283,9 @@ func remoteSweep(t *testing.T, f *fakeCluster, p *v1alpha1.TakeCarePisteur, objs
 	for _, o := range objs {
 		b = b.WithObjects(o)
 	}
-	r := &Reconciler{Client: b.Build(), OperatorNamespace: operatorNS, EngineNamespace: engineNS}
-	if f != nil {
-		r.Caller = f
+	r := &Reconciler{Client: b.Build(), OperatorNamespace: operatorNS, EngineNamespace: engineNS, Caller: caller}
+	if tune != nil {
+		tune(r)
 	}
 	inv := &pisteur.Inventory{
 		OperatorNamespace: operatorNS, EngineNamespace: engineNS,
@@ -228,11 +297,7 @@ func remoteSweep(t *testing.T, f *fakeCluster, p *v1alpha1.TakeCarePisteur, objs
 	inv.Ranger.Spec.Level = v1alpha1.LevelPractitioner
 	inv.Ranger.Spec.Caps.Gateway = &v1alpha1.Budget{}
 	inv.Ranger.Spec.Masking.Builtins = []v1alpha1.MaskingBuiltin{tEmail}
-	if err := r.collectRemote(t.Context(), p, inv); err != nil {
-		t.Fatal(err)
-	}
-	inv.Normalize()
-	return inv, pisteur.Sweep(inv, nil)
+	return inv, r.collectRemote(t.Context(), p, inv)
 }
 
 func pisteurOf(namespaces []v1alpha1.Namespace, cluster []string, mapName string) *v1alpha1.TakeCarePisteur {
@@ -280,6 +345,14 @@ func TestCollectThroughTheConnector(t *testing.T) {
 	if len(inv.NotRead) != 0 || !inv.ClusterRBACRead || len(inv.Blind) != 0 {
 		t.Errorf("not read %v, cluster RBAC read %t, blind %v", inv.NotRead, inv.ClusterRBACRead, inv.Blind)
 	}
+	// Sorted by name, whatever order the server listed them in.
+	bound := make([]string, 0, len(inv.ClusterRoleBindings))
+	for _, b := range inv.ClusterRoleBindings {
+		bound = append(bound, b.Name)
+	}
+	if diff := cmp.Diff([]string{"admin", unrelatedBinding}, bound); diff != "" {
+		t.Errorf("ClusterRoleBindings (-want +got):\n%s", diff)
+	}
 	for _, c := range f.calls {
 		if strings.Contains(c, "unrelated") || strings.Contains(c, "never-asked") {
 			t.Errorf("got an object no check reads: %s", c)
@@ -307,6 +380,8 @@ func TestCollectThroughTheConnector(t *testing.T) {
 func TestRemoteBlindSpots(t *testing.T) {
 	rights := pisteur.RightsChecks
 	scope := []v1alpha1.Namespace{shopNS}
+	bound := pisteurOf(scope, []string{connKube}, "")
+	unreached := blindOf(v1alpha1.BlindSpotConnectorUnreachable, append(slices.Clone(pisteur.NamespaceChecks), rights...)...)
 	for _, tc := range []struct {
 		name      string
 		p         *v1alpha1.TakeCarePisteur
@@ -344,6 +419,32 @@ func TestRemoteBlindSpots(t *testing.T) {
 				v1alpha1.CheckGW01, v1alpha1.CheckSUP01, v1alpha1.CheckTRC01, v1alpha1.CheckMCP01, v1alpha1.CheckMCP02, v1alpha1.CheckMCP03)},
 		{name: "TakeCare's namespaces only, a connector with the opt-in", p: pisteurOf([]v1alpha1.Namespace{operatorNS}, []string{connKube}, ""),
 			conn: kubeConnector(), rbacRead: true, noFinding: true},
+		// An answer that is no reading of the namespace leaves it a blind
+		// spot, never a namespace with nothing in it.
+		{name: "pods listed without their labels", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.odd[tPod] = listNoLabels }, rbacRead: true, noFinding: true, blind: unreached},
+		{name: "a get that answers another object", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.odd[tService] = getOtherObject }, rbacRead: true, noFinding: true, blind: unreached},
+		{name: "a list of another namespace's objects", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.odd[tService] = listOtherNamespace }, rbacRead: true, noFinding: true, blind: unreached},
+		{name: "a list as text, with no structured content", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.odd[tService] = listTextOnly }, rbacRead: true, noFinding: true, blind: unreached},
+		{name: "Services forbidden", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.forbidden[tService] = true }, rbacRead: true, noFinding: true, blind: unreached},
+		{name: "NetworkPolicies forbidden", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.forbidden["NetworkPolicy"] = true }, rbacRead: true, noFinding: true, blind: unreached},
+		{name: "Pods forbidden", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.forbidden[tPod] = true }, rbacRead: true, noFinding: true, blind: unreached},
+		{name: "a kagent kind whose answer is not known", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.odd[tAgent] = listTextOnly }, rbacRead: true, noFinding: true, blind: unreached},
+		// The rights are read whole or not at all.
+		{name: "Roles readable, RoleBindings forbidden", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.forbidden[tRoleBinding] = true }, rbacRead: true,
+			blind: blindOf(v1alpha1.BlindSpotRBACOptInMissing, rights...)},
+		{name: "ClusterRoleBindings readable, ClusterRoles forbidden", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { f.forbidden[tClusterRole] = true }, rbac: v1alpha1.BlindSpotRBACOptInMissing},
+		{name: "no ClusterRoleBinding in the answer", p: bound, conn: kubeConnector(),
+			mutate: func(f *fakeCluster) { delete(f.objects, [2]string{"", tCRB}) }, rbac: v1alpha1.BlindSpotConnectorUnreachable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := shop()
@@ -361,11 +462,87 @@ func TestRemoteBlindSpots(t *testing.T) {
 			if inv.ClusterRBACRead != tc.rbacRead || inv.ClusterRBACReason != tc.rbac {
 				t.Errorf("cluster RBAC read %t reason %q, want %t %q", inv.ClusterRBACRead, inv.ClusterRBACReason, tc.rbacRead, tc.rbac)
 			}
-			if diff := cmp.Diff(tc.blind, inv.Blind); diff != "" {
+			if diff := cmp.Diff(tc.blind, inv.Blind, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("blind spots (-want +got):\n%s", diff)
 			}
 			if tc.noFinding && len(res.Findings) != 0 {
 				t.Errorf("findings of what was not read: %v", findingsOf(res))
+			}
+			if !inv.ClusterRBACRead && len(inv.ClusterRoleBindings)+len(inv.ClusterRoles) != 0 {
+				t.Errorf("cluster RBAC not read, yet %d ClusterRoleBindings and %d ClusterRoles kept", len(inv.ClusterRoleBindings), len(inv.ClusterRoles))
+			}
+		})
+	}
+}
+
+// One sweep reads through its connectors within its bounds, and fails at
+// collect past either, never a pass for what it did not read (spec 17
+// §17, lot PT2): more objects to get than its bound, a connector that keeps
+// its calls past the timeout.
+func TestRemoteBounds(t *testing.T) {
+	p := pisteurOf([]v1alpha1.Namespace{shopNS}, []string{connKube}, "")
+	t.Run("more gets than the bound", func(t *testing.T) {
+		_, err := remoteCollect(t, shop(), p, func(r *Reconciler) { r.maxGets = 3 }, kubeConnector())
+		if !errors.Is(err, errTooMany) || !strings.Contains(err.Error(), "more than 3") {
+			t.Errorf("collect: %v, want the bound on the gets", err)
+		}
+	})
+	t.Run("a connector past the timeout", func(t *testing.T) {
+		f := shop()
+		f.hang = true
+		_, err := remoteCollect(t, f, p, func(r *Reconciler) { r.remoteTimeout = time.Millisecond }, kubeConnector())
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), toolList+" on "+connKube) {
+			t.Errorf("collect: %v, want the timeout of the reads through %s", err, connKube)
+		}
+	})
+}
+
+// byConnector routes a call to the fake of its connector's add-on.
+type byConnector map[string]*fakeCluster
+
+func (b byConnector) Call(ctx context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
+	for name, f := range b {
+		if strings.Contains(ep.URL, name+"."+operatorNS+".svc") {
+			return f.Call(ctx, ep, tool, args)
+		}
+	}
+	return mcp.Result{}, errors.New("no such connector: " + ep.URL)
+}
+
+// With several connectors, the first that reads the cluster's RBAC objects
+// is the reading; when none does, a refusal says more than a silence:
+// RBACOptInMissing, whatever the connectors' order.
+func TestClusterRBACAcrossConnectors(t *testing.T) {
+	const first, second = "kube-a", "kube-b"
+	refuses := func() *fakeCluster {
+		f := shop()
+		f.forbidden[tCRB] = true
+		return f
+	}
+	silent := func() *fakeCluster { return &fakeCluster{unreachable: true} }
+	for _, tc := range []struct {
+		name string
+		a, b *fakeCluster
+		read bool
+		want v1alpha1.CheckBlindSpotReason
+	}{
+		{"a refusal, then a silence", refuses(), silent(), false, v1alpha1.BlindSpotRBACOptInMissing},
+		{"a silence, then a refusal", silent(), refuses(), false, v1alpha1.BlindSpotRBACOptInMissing},
+		{"two silences", silent(), silent(), false, v1alpha1.BlindSpotConnectorUnreachable},
+		{"a refusal, then a reading", refuses(), shop(), true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conns := make([]*v1alpha1.TakeCareConnector, 0, 2)
+			for _, name := range []string{first, second} {
+				conns = append(conns, connectorOf(name, []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster}, []v1alpha1.Namespace{}, toolList, toolGet))
+			}
+			p := pisteurOf([]v1alpha1.Namespace{operatorNS}, []string{second, first}, "")
+			inv, err := remoteCollect(t, byConnector{first: tc.a, second: tc.b}, p, nil, conns...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if inv.ClusterRBACRead != tc.read || inv.ClusterRBACReason != tc.want {
+				t.Errorf("cluster RBAC read %t reason %q, want %t %q", inv.ClusterRBACRead, inv.ClusterRBACReason, tc.read, tc.want)
 			}
 		})
 	}
@@ -381,20 +558,28 @@ func blindOf(r v1alpha1.CheckBlindSpotReason, checks ...v1alpha1.PisteurCheck) m
 
 // The findings name the Map entry whose kubernetes source is their object,
 // read through connectors.map; a Map that does not answer leaves them
-// empty and says so.
+// empty and says so. A key the API would refuse as a finding's entity
+// (v1alpha1.EntityKey) is left out, neither read nor kept, and counted: one
+// such key in a status would have the API server refuse the whole write.
 func TestFindingsKeyedByTheMap(t *testing.T) {
 	mapConn := connectorOf(connMap, []v1alpha1.ConnectorType{v1alpha1.ConnectorMap}, nil, mcp.MapListTool)
+	source := []map[string]string{{"kubernetes": shopNS + "/Agent/" + refund}}
 	for _, tc := range []struct {
 		name        string
 		unreachable bool
 		want        v1alpha1.EntityKey
-	}{{"read", false, "agent/refund"}, {"not read", true, ""}} {
+		skipped     int
+	}{{"read", false, "service/refund", 3}, {"not read", true, "", 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := shop()
 			f.entries = map[string][]map[string]string{
-				"agent/refund":   {{"kubernetes": shopNS + "/Agent/" + refund}},
-				"service/zz":     {{"kubernetes": shopNS + "/Agent/" + refund}},
+				"service/refund": source,
+				"service/zz":     source,
 				"service/absent": {{"git": "x"}},
+				// Each sorts before service/refund: kept, it would be the entity.
+				"agent/refund":   source,
+				"Service/Refund": source,
+				"service/" + strings.Repeat("a", v1alpha1.EntityKeyMaxLength): source,
 			}
 			s := runtime.NewScheme()
 			if err := v1alpha1.AddToScheme(s); err != nil {
@@ -406,8 +591,13 @@ func TestFindingsKeyedByTheMap(t *testing.T) {
 			if err := r.readEntities(t.Context(), pisteurOf(nil, nil, connMap), inv); err != nil {
 				t.Fatal(err)
 			}
-			if got := inv.Entities[shopNS+"/Agent/"+refund]; got != tc.want || inv.MapNotRead != tc.unreachable {
-				t.Errorf("entity %q, map not read %t", got, inv.MapNotRead)
+			if got := inv.Entities[shopNS+"/Agent/"+refund]; got != tc.want || inv.MapNotRead != tc.unreachable || inv.MapKeysSkipped != tc.skipped {
+				t.Errorf("entity %q, map not read %t, %d keys skipped", got, inv.MapNotRead, inv.MapKeysSkipped)
+			}
+			for _, e := range inv.Entities {
+				if !e.Valid() {
+					t.Errorf("entity %q is no key the API admits", e)
+				}
 			}
 		})
 	}

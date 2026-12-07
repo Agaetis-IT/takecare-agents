@@ -70,6 +70,10 @@ type Inventory struct {
 	// MapNotRead says the bound Map could not be read: every finding's
 	// entity is empty.
 	MapNotRead bool
+	// MapKeysSkipped counts the Map's keys that are no entity key the API
+	// admits (v1alpha1.EntityKey): left out, so the findings of their
+	// objects carry no entity.
+	MapKeysSkipped int
 
 	// NotRead are the namespaces of the scope no bound connector reads.
 	NotRead []string

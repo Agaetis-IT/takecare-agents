@@ -48,7 +48,7 @@ func (r *Reconciler) readEntities(ctx context.Context, p *v1alpha1.TakeCarePiste
 		inv.MapNotRead = true
 		return nil
 	}
-	entities, err := r.mapEntities(ctx, ep)
+	entities, skipped, err := r.mapEntities(ctx, ep)
 	switch {
 	case ctx.Err() != nil:
 		return fmt.Errorf("read the Map: %w", ctx.Err())
@@ -56,11 +56,14 @@ func (r *Reconciler) readEntities(ctx context.Context, p *v1alpha1.TakeCarePiste
 		inv.MapNotRead = true
 		return nil
 	}
-	inv.Entities = entities
+	inv.Entities, inv.MapKeysSkipped = entities, skipped
 	return nil
 }
 
-func (r *Reconciler) mapEntities(ctx context.Context, ep mcp.Endpoint) (map[string]v1alpha1.EntityKey, error) {
+// mapEntities also counts the keys it left out: a key that is no
+// v1alpha1.EntityKey would make the API server refuse the whole status, so
+// it is never read nor kept.
+func (r *Reconciler) mapEntities(ctx context.Context, ep mcp.Endpoint) (map[string]v1alpha1.EntityKey, int, error) {
 	date := r.now().UTC().Format(time.DateOnly)
 	var list struct {
 		Revision string `json:"revision"`
@@ -69,15 +72,20 @@ func (r *Reconciler) mapEntities(ctx context.Context, ep mcp.Endpoint) (map[stri
 		} `json:"entries"`
 	}
 	if err := r.mapCall(ctx, ep, map[string]any{"date": date}, &list); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(list.Entries) > maxMapEntries {
-		return nil, fmt.Errorf("%w: more than %d entries", errMap, maxMapEntries)
+		return nil, 0, fmt.Errorf("%w: more than %d entries", errMap, maxMapEntries)
 	}
+	skipped := 0
 	sources := make([][]string, len(list.Entries))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(getConcurrency)
 	for i, it := range list.Entries {
+		if !v1alpha1.EntityKey(it.Key).Valid() {
+			skipped++
+			continue
+		}
 		g.Go(func() error {
 			var e struct {
 				Revision string              `json:"revision"`
@@ -98,7 +106,7 @@ func (r *Reconciler) mapEntities(ctx context.Context, ep mcp.Endpoint) (map[stri
 		})
 	}
 	if err := g.Wait(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := map[string]v1alpha1.EntityKey{}
 	for i, it := range list.Entries {
@@ -108,7 +116,7 @@ func (r *Reconciler) mapEntities(ctx context.Context, ep mcp.Endpoint) (map[stri
 			}
 		}
 	}
-	return out, nil
+	return out, skipped, nil
 }
 
 // mapCall calls map_at and decodes its JSON answer.
