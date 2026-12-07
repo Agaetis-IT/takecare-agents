@@ -1,0 +1,3 @@
+Security
+
+- The Rope's caller rule now writes one clause per issuer, its callers' subjects in one list (`jwt.iss == "<issuer>" && jwt.sub in [...] && <lifetime>`), still in one `Require` with one expression, so it stays within the AgentgatewayPolicy CRD's 16384 characters for any list of 64 callers whose subjects hold at most 200 characters. A rule past that cap was refused by the API server while the previous rule stayed in force, so a caller removed from the approved list kept passing; the operator now never sends it: the Rope refuses every call (`Require` with the expression `false`), the Guide's `RopeReady` is False with reason `RopeRuleTooLarge`, and a Warning event says so once.

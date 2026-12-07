@@ -1562,6 +1562,19 @@ EOF
     test "$(kubectl auth can-i list sandboxagents.kagent.dev -n demo-apps --as="$op")" = no
   check "without the opt-in, the kubernetes add-on cannot list kagent SandboxAgents in demo-apps" \
     test "$(kubectl auth can-i list sandboxagents.kagent.dev -n demo-apps --as="system:serviceaccount:${NS}:takecare-addon-kubernetes")" = no
+  # The Pisteur's K8S, MCP and supply-chain checks read the add-ons' pods
+  # and the Roles and RoleBindings of TakeCare's two namespaces, nothing
+  # cluster-wide (spec 17 §8).
+  check "the operator can watch pods in ${NS}" \
+    kubectl auth can-i watch pods -n "$NS" --as="$op"
+  check "the operator can list Roles in ${NS}" \
+    kubectl auth can-i list roles.rbac.authorization.k8s.io -n "$NS" --as="$op"
+  check "the operator can watch RoleBindings in kagent" \
+    kubectl auth can-i watch rolebindings.rbac.authorization.k8s.io -n kagent --as="$op"
+  check "the operator cannot list RoleBindings in demo-apps" \
+    test "$(kubectl auth can-i list rolebindings.rbac.authorization.k8s.io -n demo-apps --as="$op")" = no
+  check "the operator cannot list ClusterRoleBindings" \
+    test "$(kubectl auth can-i list clusterrolebindings.rbac.authorization.k8s.io --as="$op")" = no
   human_actions
   assert_checks "$CHECKS_EXPECTED"
 }
@@ -2505,7 +2518,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=263 CHECKS_UPGRADE=263 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=35
+CHECKS_INSTALL=268 CHECKS_UPGRADE=268 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=35
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
