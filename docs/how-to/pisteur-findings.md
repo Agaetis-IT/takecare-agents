@@ -131,7 +131,7 @@ The proposed Marker `m-masking` restores the four builtins and raises the level.
 
 ## SUP-01
 
-**Image not pinned by digest** (Medium). `TagOnly`: a container or init container of an agent's or an MCP server's pod names an image without `@sha256:`. The evidence names the container (`spec.containers[<name>].image`). Name the image by its digest, `<image>:<tag>@sha256:<digest>`, as the chart does for the third-party servers it ships. Known gap: the chart names TakeCare's own add-on images by its version's tag, and kagent names its agents' image by tag, so SUP-01 reports them today.
+**Image not pinned by digest** (Medium). `TagOnly`: a container or init container of an agent's or an MCP server's pod names an image without `@sha256:`. The evidence names the container (`spec.containers[<name>].image`). Name the image by its digest, `<image>:<tag>@sha256:<digest>`, as the chart does for the third-party servers it ships. The chart pins kagent's agents' image by digest (`kagent.controller.agentImage`); if you mirror it with `kagent.registry`, copy the image index as is so that the digest stays the same. Known gap: the chart names TakeCare's own add-on images by its version's tag, so SUP-01 reports them today.
 
 ## TRC-01
 
