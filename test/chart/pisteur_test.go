@@ -4,10 +4,13 @@
 package chart
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -23,6 +26,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
+
+// containerKagent is the path of an agent pod's kagent container.
+const containerKagent = "spec.containers[kagent]"
 
 // Spec 17 §13: the demo profile is a healthy platform. Its rendered
 // NetworkPolicies, platform and Ranger, with the demo's Doc's agent as the
@@ -91,9 +97,9 @@ func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
 		ModelConfig: agent,
 		Role:        &pisteur.Role{Kind: "doc", Name: doc.Name, Namespace: releaseNamespace, Level: doc.Spec.Level},
 		Pods: []pisteur.Pod{{Name: agent + "-1", Namespace: engineNamespace, ServiceAccount: agent, Labels: map[string]string{agentSelectorKey: agentLabel, "kagent": agent}, Env: []pisteur.EnvName{
-			{Container: "spec.containers[kagent]", Name: "OPENAI_API_KEY", Secret: platform.DummyKeySecretName},
-			{Container: "spec.containers[kagent]", Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},
-		}}},
+			{Container: containerKagent, Name: "OPENAI_API_KEY", Secret: platform.DummyKeySecretName},
+			{Container: containerKagent, Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},
+		}, Images: []pisteur.Image{{Container: containerKagent, Image: kagentAgentImage(t, objs)}}}},
 	}}
 	addMCPServers(t, inv, objs)
 	if len(inv.MCPServers) == 0 || len(inv.RoleBindings) == 0 {
@@ -104,13 +110,41 @@ func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
 			t.Errorf("the add-on %s has no pod: MCP-01, SUP-01 and the K8S checks would pass on nothing", s.Ref.Name)
 		}
 	}
+	inv.Normalize()
 	res := pisteur.Sweep(inv, nil)
+	var gap []string
 	for _, f := range res.Findings {
-		if f.Check == v1alpha1.CheckSUP01 && ownImagesOnly(inv, f.Object) {
-			t.Logf("known gap: SUP-01 on %s, a TakeCare image named by tag", f.Object.Name)
+		if f.Check != v1alpha1.CheckSUP01 {
+			t.Errorf("finding on the demo profile: %s %v on %s", f.Check, f.Evidence, f.Object.Name)
 			continue
 		}
-		t.Errorf("finding on the demo profile: %s %v on %s", f.Check, f.Evidence, f.Object.Name)
+		for _, e := range f.Evidence {
+			gap = append(gap, f.Object.Kind+"/"+f.Object.Name+" "+e.Field+" "+imageAt(inv, e))
+		}
+	}
+	// The known gap of spec 17's as-built notes, until the product owner
+	// settles §13: kagent names its agents' image by tag, and the chart
+	// names TakeCare's own add-on images by its version's tag. Any other
+	// image named by tag fails here.
+	version := chartAppVersion(t)
+	addon := func(service, image string) string {
+		return "Service/" + service + " spec.containers[server].image ghcr.io/agaetis-it/" + image + ":" + version
+	}
+	wantGap := []string{
+		"Agent/" + agent + " spec.containers[kagent].image ghcr.io/kagent-dev/kagent/app:" + versionsEnv(t)["KAGENT_VERSION"],
+		addon("takecare-addon-code", "takecare-agents-mcp-code"),
+		addon("takecare-addon-code-propose", "takecare-agents-mcp-code"),
+		addon("takecare-addon-corpus-deployments", "takecare-agents-mcp-corpus"),
+		addon("takecare-addon-corpus-incidents", "takecare-agents-mcp-corpus"),
+		addon("takecare-addon-corpus-runbooks", "takecare-agents-mcp-corpus"),
+		addon("takecare-addon-corpus-support", "takecare-agents-mcp-corpus"),
+		addon("takecare-addon-corpus-vendor", "takecare-agents-mcp-corpus"),
+		addon("takecare-addon-history", "takecare-agents-mcp-history"),
+		addon("takecare-addon-map", "takecare-agents-mcp-map"),
+		addon("takecare-addon-report-log", "takecare-agents-mcp-report-slack"),
+	}
+	if diff := cmp.Diff(wantGap, gap); diff != "" {
+		t.Errorf("SUP-01 on the demo profile (-want +got):\n%s", diff)
 	}
 	for _, c := range res.Checks {
 		want := demoBlindSpots[c.Check]
@@ -132,25 +166,64 @@ var demoBlindSpots = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
 	v1alpha1.CheckK8S03: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
 }
 
-// ownImagesOnly says whether every image of a server's pods that SUP-01
-// finds is one TakeCare builds itself, named by the chart's appVersion and
-// no digest: a known gap of the chart, an open question of lot PT1b, not
-// hidden by the check.
-func ownImagesOnly(inv *pisteur.Inventory, o v1alpha1.ObjectReference) bool {
-	for _, s := range inv.MCPServers {
-		if s.Ref != o {
+// kagentAgentImage is the image kagent's controller gives its agents, as
+// the rendered kagent chart configures it (IMAGE_REGISTRY,
+// IMAGE_REPOSITORY and IMAGE_TAG of its controller's ConfigMap,
+// helm/kagent/templates/controller-configmap.yaml at tag v0.10.6).
+func kagentAgentImage(t *testing.T, objs []*unstructured.Unstructured) string {
+	t.Helper()
+	for _, o := range ofKind(objs, "ConfigMap") {
+		data, _, _ := unstructured.NestedStringMap(o.Object, "data")
+		if data["IMAGE_REPOSITORY"] == "" {
 			continue
 		}
-		for _, p := range s.Pods {
-			for _, img := range p.Images {
-				if !strings.Contains(img.Image, "@sha256:") && !strings.Contains(img.Image, "/takecare-agents-mcp-") {
-					return false
-				}
+		image := data["IMAGE_REGISTRY"] + "/" + data["IMAGE_REPOSITORY"] + ":" + data["IMAGE_TAG"]
+		if d := data["APP_FULL_IMAGE_DIGEST"]; d != "" && !strings.Contains(data["IMAGE_TAG"], "@") {
+			image += "@" + d
+		}
+		return image
+	}
+	t.Fatal("no kagent controller ConfigMap with IMAGE_REPOSITORY in the render")
+	return ""
+}
+
+// imageAt is the image an evidence of SUP-01 names: its pod's container.
+func imageAt(inv *pisteur.Inventory, e v1alpha1.FindingEvidence) string {
+	var pods []pisteur.Pod
+	for _, a := range inv.Agents {
+		pods = append(pods, a.Pods...)
+	}
+	for _, s := range inv.MCPServers {
+		pods = append(pods, s.Pods...)
+	}
+	for _, p := range pods {
+		if p.Namespace != e.Ref.Namespace || p.Name != e.Ref.Name {
+			continue
+		}
+		for _, img := range p.Images {
+			if img.Container+".image" == e.Field {
+				return img.Image
 			}
 		}
-		return true
 	}
-	return false
+	return "?"
+}
+
+// chartAppVersion is the takecare chart's appVersion, the tag its own
+// images default to.
+func chartAppVersion(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "charts", "takecare", "Chart.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		AppVersion string `json:"appVersion"`
+	}
+	if err := sigsyaml.Unmarshal(raw, &c); err != nil || c.AppVersion == "" {
+		t.Fatalf("appVersion of the chart: %q, %v", c.AppVersion, err)
+	}
+	return c.AppVersion
 }
 
 // addMCPServers reads, as the operator's collector does, the add-ons of a
