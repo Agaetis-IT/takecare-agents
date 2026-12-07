@@ -5,9 +5,11 @@ package bib
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -48,14 +50,15 @@ type Limit struct {
 // §11): JWT authentication in Strict mode, one provider per issuer the
 // callers use, with its audience and its keys' URL, or, for an issuer
 // behind a private CA, its keys' backend (Backends); a Require rule with
-// one expression ORing one clause per caller, each matching issuer and
-// subject together and bounding the token's lifetime by its issuer's
-// maxTokenLifetimeMinutes (ADR 0030, decision 10); one local limit keyed
-// by issuer and subject; and the caller headers. On the
-// gateway these run in that order: authentication, authorization, the
-// limit, then the transformation, so a refused call is never counted and
-// the headers come from a token already checked. With no caller, the
-// policy only refuses every call.
+// one expression ORing one clause per issuer, each matching the issuer
+// and its callers' subjects together and bounding the token's lifetime by
+// the issuer's maxTokenLifetimeMinutes (Expression; ADR 0030, decision
+// 10); one local limit keyed by issuer and subject; and the caller
+// headers. On the gateway these run in that order: authentication,
+// authorization, the limit, then the transformation, so a refused call is
+// never counted and the headers come from a token already checked. With
+// no caller, or a rule past the CRD's cap (RuleFits), the policy only
+// refuses every call.
 //
 // gateway is the Ranger's request limit on the Rope Gateway, when it has
 // one (ranger.RopeRequestLimit): a route's rate limit replaces the
@@ -72,8 +75,9 @@ func Policy(namespace, route string, callers []Caller, limit Limit, gateway ...m
 }
 
 func traffic(route string, callers []Caller, limit Limit, gateway []map[string]any) map[string]any {
-	if len(callers) == 0 {
-		return map[string]any{"authorization": rule("Require", []any{"false"})}
+	expr := Expression(callers)
+	if len(callers) == 0 || utf8.RuneCountInString(expr) > MaxExpressionLength {
+		return map[string]any{"authorization": rule("Require", []any{refuseAll})}
 	}
 	callers = slices.SortedFunc(slices.Values(callers), func(a, b Caller) int { return cmp.Compare(a.Name, b.Name) })
 	local := []any{map[string]any{
@@ -87,7 +91,7 @@ func traffic(route string, callers []Caller, limit Limit, gateway []map[string]a
 	}
 	return map[string]any{
 		"jwtAuthentication": map[string]any{"mode": "Strict", "providers": providers(route, callers)},
-		"authorization":     rule("Require", []any{"(" + strings.Join(clauses(callers), ") || (") + ")"}),
+		"authorization":     rule("Require", []any{expr}),
 		"rateLimit":         map[string]any{"local": local},
 		"transformation": map[string]any{"request": map[string]any{"set": []any{
 			map[string]any{keyName: HeaderCallerIssuer, "value": "jwt.iss"},
@@ -96,8 +100,18 @@ func traffic(route string, callers []Caller, limit Limit, gateway []map[string]a
 	}
 }
 
-// clauses is one clause per caller, in the callers' order: its issuer and
-// its subject together, and its token's lifetime bound.
+// MaxExpressionLength is the AgentgatewayPolicy CRD's bound on one
+// matchExpressions item (agentgateway v1.7.0: maxLength 16384), which the
+// API server counts in characters, not bytes.
+const MaxExpressionLength = 16384
+
+// refuseAll is the rule's expression when no caller may pass.
+const refuseAll = "false"
+
+// Expression is the Rope's rule: one expression ORing one clause per
+// issuer the callers use, by iss, each matching its iss, its callers'
+// subjects in a list, sorted, and its tokens' lifetime bound; "false"
+// with no caller. A subject is only ever matched with its own issuer.
 //
 // The Rope's rule is one Require whose single expression ORs them, never
 // an Allow: agentgateway v1.7.0 merges the authorization rules of every
@@ -107,18 +121,39 @@ func traffic(route string, callers []Caller, limit Limit, gateway []map[string]a
 // every Require must hold, so it cannot. Several Require entries would
 // AND, so a second caller would never pass (ADR 0030, decision 10).
 //
-// Known limit, as built: the AgentgatewayPolicy CRD (v1.7.0) caps one
-// matchExpressions item at 16384 characters, and the single Require
-// carries every caller, so long issuers and subjects reach it below the
-// list's 64 entries. On overflow the API server refuses the apply, the
-// previous rule stays in force and the reconcile reports the error. Lot
-// B0b (a size guard, grouping by issuer) closes it before 0.8.0.
-func clauses(callers []Caller) []string {
-	out := make([]string, 0, len(callers))
-	for _, c := range callers {
-		out = append(out, "jwt.iss == "+celString(c.Issuer.Issuer)+" && jwt.sub == "+celString(c.Subject)+" && "+Lifetime(c.Issuer.MaxTokenLifetimeMinutes))
+// The single expression carries every caller, and the CRD caps it at
+// MaxExpressionLength characters. Grouping by issuer writes each issuer
+// and its lifetime bound once, so 64 long subjects of one issuer fit;
+// the list's maxima do not. Past the cap, Policy renders Require "false"
+// instead, refusing every call, and the Guide says why (RopeReady False,
+// RopeRuleTooLarge): the API server would refuse the longer rule, and
+// the previous one would stay in force, a removed caller still passing.
+func Expression(callers []Caller) string {
+	if len(callers) == 0 {
+		return refuseAll
 	}
-	return out
+	subjects := map[string][]string{}
+	lifetimes := map[string]int32{}
+	for _, c := range callers {
+		subjects[c.Issuer.Issuer] = append(subjects[c.Issuer.Issuer], c.Subject)
+		lifetimes[c.Issuer.Issuer] = c.Issuer.MaxTokenLifetimeMinutes
+	}
+	clauses := make([]string, 0, len(subjects))
+	for _, iss := range slices.Sorted(maps.Keys(subjects)) {
+		subs := slices.Compact(slices.Sorted(slices.Values(subjects[iss])))
+		quoted := make([]string, 0, len(subs))
+		for _, s := range subs {
+			quoted = append(quoted, celString(s))
+		}
+		clauses = append(clauses, "jwt.iss == "+celString(iss)+" && jwt.sub in ["+strings.Join(quoted, ", ")+"] && "+Lifetime(lifetimes[iss]))
+	}
+	return "(" + strings.Join(clauses, ") || (") + ")"
+}
+
+// RuleFits says whether the callers' rule fits the CRD's cap; when it
+// does not, Policy refuses every call.
+func RuleFits(callers []Caller) bool {
+	return utf8.RuneCountInString(Expression(callers)) <= MaxExpressionLength
 }
 
 // providers is one provider per issuer the callers use, by issuer name.

@@ -13,7 +13,7 @@ spec:
       action: Require
       policy:
         matchExpressions:
-        - (jwt.iss == "https://idp.example.com/realms/teams" && jwt.sub == "8c1d2f0e-shop-assistant"
+        - (jwt.iss == "https://idp.example.com/realms/teams" && jwt.sub in ["8c1d2f0e-shop-assistant"]
           && has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat)
           <= 900)
     jwtAuthentication:
