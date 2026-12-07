@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
@@ -73,6 +74,8 @@ type Reconciler struct {
 	// Rope is where the Rope's routes go; its Gateway empty without the
 	// Rope (rope.enabled off).
 	Rope Rope
+	// Recorder emits the events a person should see.
+	Recorder recorder.EventRecorder
 	// Now is time.Now when nil.
 	Now func() time.Time
 }

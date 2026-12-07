@@ -479,8 +479,9 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 	if err := (&guide.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
-		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
-		Rope:   guide.Rope{Gateway: cfg.ropeGateway, Host: cfg.ropeHost, Service: cfg.ropeService, Port: int32(cfg.ropePort)}, //nolint:gosec // checked as a port
+		Lookup:   &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
+		Rope:     guide.Rope{Gateway: cfg.ropeGateway, Host: cfg.ropeHost, Service: cfg.ropeService, Port: int32(cfg.ropePort)}, //nolint:gosec // checked as a port
+		Recorder: mgr.GetEventRecorder("takecare-operator"),
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Guide controller: %w", err)
 	}

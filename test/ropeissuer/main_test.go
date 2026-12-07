@@ -106,7 +106,7 @@ func TestPolicies(t *testing.T) {
 		if authz["action"] != "Require" || len(exprs) != 1 {
 			t.Fatalf("%s: the rule is %v, want one Require expression", file, authz)
 		}
-		if got := strings.Count(exprs[0].(string), "jwt.sub == "); got != n {
+		if got := strings.Count(exprs[0].(string), `"`+subjectShop+`"`) + strings.Count(exprs[0].(string), `"`+subjectPay+`"`); got != n {
 			t.Errorf("%s: %d callers, want %d", file, got, n)
 		}
 		if file == "bib-removed.yaml" && strings.Contains(string(data), subjectPay) {
