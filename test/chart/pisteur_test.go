@@ -186,8 +186,7 @@ var demoBlindSpots = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
 }
 
 // kagentAgentImage is the image kagent's controller gives its agents, as
-// the rendered kagent chart configures it (IMAGE_REGISTRY,
-// IMAGE_REPOSITORY and IMAGE_TAG of its controller's ConfigMap,
+// the rendered kagent chart configures it (its controller's ConfigMap,
 // helm/kagent/templates/controller-configmap.yaml at tag v0.10.6).
 func kagentAgentImage(t *testing.T, objs []*unstructured.Unstructured) string {
 	t.Helper()
@@ -196,14 +195,49 @@ func kagentAgentImage(t *testing.T, objs []*unstructured.Unstructured) string {
 		if data["IMAGE_REPOSITORY"] == "" {
 			continue
 		}
-		image := data["IMAGE_REGISTRY"] + "/" + data["IMAGE_REPOSITORY"] + ":" + data["IMAGE_TAG"]
-		if d := data["APP_FULL_IMAGE_DIGEST"]; d != "" && !strings.Contains(data["IMAGE_TAG"], "@") {
-			image += "@" + d
-		}
-		return image
+		return kagentRegularAgentImage(data)
 	}
 	t.Fatal("no kagent controller ConfigMap with IMAGE_REPOSITORY in the render")
 	return ""
+}
+
+// kagentRegularAgentImage is the image kagent v0.10.6 gives a regular
+// agent, one without skills or code execution, as the Doc's is:
+// IMAGE_REGISTRY/IMAGE_REPOSITORY:IMAGE_TAG, the tag as configured, with
+// its digest when it holds one (resolveRuntimeImage in
+// go/core/internal/controller/translator/agent/deployments.go).
+// APP_FULL_IMAGE_DIGEST is the digest of the "-full" variant, another
+// image: kagent never puts it on this one.
+func kagentRegularAgentImage(data map[string]string) string {
+	return data["IMAGE_REGISTRY"] + "/" + data["IMAGE_REPOSITORY"] + ":" + data["IMAGE_TAG"]
+}
+
+// The model of kagent's agent image keeps the "-full" variant's digest off
+// the regular image: with it, a chart naming kagent's image by tag alone
+// would look pinned, and SUP-01's gap on it would go unseen.
+func TestKagentRegularAgentImage(t *testing.T) {
+	const registry, repository, tag = "registry.example", "kagent-dev/kagent/app", "0.10.6"
+	slim, full := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	for name, tc := range map[string]struct {
+		tag, fullDigest, want string
+	}{
+		"a tag alone":           {tag: tag, want: registry + "/" + repository + ":" + tag},
+		"a tag with its digest": {tag: tag + "@" + slim, want: registry + "/" + repository + ":" + tag + "@" + slim},
+		"a tag alone and the full variant's digest": {tag: tag, fullDigest: full, want: registry + "/" + repository + ":" + tag},
+		"a tag with its digest and the full variant's digest": {
+			tag: tag + "@" + slim, fullDigest: full, want: registry + "/" + repository + ":" + tag + "@" + slim,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := kagentRegularAgentImage(map[string]string{
+				"IMAGE_REGISTRY": registry, "IMAGE_REPOSITORY": repository, "IMAGE_TAG": tc.tag,
+				"APP_FULL_IMAGE_DIGEST": tc.fullDigest,
+			})
+			if got != tc.want {
+				t.Errorf("a regular agent's image: %s, want %s", got, tc.want)
+			}
+		})
+	}
 }
 
 // imageAt is the image an evidence of SUP-01 names: its pod's container.
