@@ -10,9 +10,11 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -37,6 +39,7 @@ const (
 	ReasonIssuerCAInvalid   = "IssuerCAInvalid"
 	ReasonPartiallyValid    = "PolicyPartiallyValid"
 	ReasonBackendUnresolved = "BackendUnresolved"
+	ReasonRopeRuleTooLarge  = "RopeRuleTooLarge"
 )
 
 // maxGatewayMessage bounds the gateway's own words repeated in RopeReady.
@@ -127,6 +130,13 @@ func (r *Reconciler) rope(ctx context.Context, g *v1alpha1.TakeCareGuide, st *st
 		return 0, err
 	}
 	switch {
+	case !bib.RuleFits(callers):
+		msg := fmt.Sprintf("the Rope's caller rule for %d caller(s) is %d characters, past the gateway's cap of %d, so it refuses every call: serve fewer callers or shorter subjects",
+			len(callers), utf8.RuneCountInString(bib.Expression(callers)), bib.MaxExpressionLength)
+		if c := meta.FindStatusCondition(g.Status.Conditions, v1alpha1.ConditionRopeReady); c == nil || c.Reason != ReasonRopeRuleTooLarge {
+			r.Recorder.Eventf(g, nil, corev1.EventTypeWarning, ReasonRopeRuleTooLarge, "Reconcile", "%s", msg)
+		}
+		st.set(v1alpha1.ConditionRopeReady, false, ReasonRopeRuleTooLarge, msg)
 	case len(foreign) > 0:
 		st.set(v1alpha1.ConditionRopeReady, false, ReasonForeignRoute, "routes not rendered for a Guide attach to the Rope Gateway, which takes the Rope's routes only (ADR 0027 §2): "+strings.Join(foreign, ", "))
 	case rejected:
