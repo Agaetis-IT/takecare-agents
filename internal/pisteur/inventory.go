@@ -4,6 +4,9 @@
 package pisteur
 
 import (
+	"cmp"
+	"slices"
+
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 
@@ -52,6 +55,49 @@ type Inventory struct {
 
 	// NotRead are the namespaces of the scope the sweep could not read.
 	NotRead []string
+}
+
+// Normalize puts what the collector read in one order, whatever order the
+// cache listed it in: the agents and the MCP servers by kind, namespace
+// and name, their pods, the NetworkPolicies, Roles and RoleBindings by
+// namespace and name. The same objects then give the same findings, the
+// pod an evidence names and the 16 evidences a finding keeps included
+// (spec 17 §5).
+func (inv *Inventory) Normalize() {
+	slices.SortStableFunc(inv.Agents, func(a, b Agent) int { return compareRef(a.Ref, b.Ref) })
+	for i := range inv.Agents {
+		sortPods(inv.Agents[i].Pods)
+	}
+	slices.SortStableFunc(inv.MCPServers, func(a, b MCPServer) int { return compareRef(a.Ref, b.Ref) })
+	for i := range inv.MCPServers {
+		sortPods(inv.MCPServers[i].Pods)
+	}
+	sortObjects(inv.NetworkPolicies)
+	sortObjects(inv.Roles)
+	sortObjects(inv.RoleBindings)
+}
+
+func compareRef(a, b v1alpha1.ObjectReference) int {
+	return cmp.Or(cmp.Compare(a.Group, b.Group), cmp.Compare(a.Kind, b.Kind),
+		cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+}
+
+func sortPods(pods []Pod) {
+	slices.SortStableFunc(pods, func(a, b Pod) int {
+		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+	})
+}
+
+// sortObjects sorts Kubernetes objects by namespace and name.
+func sortObjects[T any, P interface {
+	*T
+	GetNamespace() string
+	GetName() string
+}](s []T) {
+	slices.SortStableFunc(s, func(a, b T) int {
+		pa, pb := P(&a), P(&b)
+		return cmp.Or(cmp.Compare(pa.GetNamespace(), pb.GetNamespace()), cmp.Compare(pa.GetName(), pb.GetName()))
+	})
 }
 
 // MCPServer is an MCP server: a Service, whose pods are read, or a kagent

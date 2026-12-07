@@ -146,6 +146,8 @@ func (r *Reconciler) collect(ctx context.Context, p *v1alpha1.TakeCarePisteur) (
 	if err := r.collectRBAC(ctx, inv); err != nil {
 		return nil, err
 	}
+	// The cache lists in no fixed order (it ranges over a map).
+	inv.Normalize()
 	return inv, nil
 }
 
