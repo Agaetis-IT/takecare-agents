@@ -865,6 +865,19 @@ func MapEndpoint(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareCo
 	return ep, err
 }
 
+// PisteurEndpoint is where the Pisteur's collector reads a cluster
+// connector (spec 17 §5.3), like ReportEndpoint: the add-on's Service, or
+// the declared URL with its headers. StateTools are its tools classed read
+// and not content; Namespaces are the ones it may name.
+func PisteurEndpoint(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareConnector, namespaces []string) (mcp.Endpoint, error) {
+	ep, err := callEndpoint(ctx, c, conn, v1alpha1.ConnectorCluster)
+	ep.Pisteur, ep.Namespaces, ep.StateTools = true, namespaces, map[string]bool{}
+	for _, t := range conn.Status.Tools {
+		ep.StateTools[t.Name] = t.Class == v1alpha1.ToolRead && !t.Content
+	}
+	return ep, err
+}
+
 func callEndpoint(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareConnector, t v1alpha1.ConnectorType) (mcp.Endpoint, error) {
 	ep := mcp.Endpoint{Types: conn.Spec.Types, Addon: conn.Spec.MCP.Addon != ""}
 	if !slices.Contains(conn.Spec.Types, t) {

@@ -439,6 +439,9 @@ func checkAddonRule(t *testing.T, refKind, refName, sa string, r rbacv1.PolicyRu
 		if refName == nodesClusterRole && sa == "takecare-addon-kubernetes" && cmp.Equal(r, nodesRule) {
 			return
 		}
+		if refName == rbacClusterRole && sa == addonKubernetes && cmp.Equal(r, clusterRBACRule) {
+			return
+		}
 		for _, res := range r.Resources {
 			if res != "namespaces" {
 				t.Errorf("ClusterRole %s bound to %s grants %s cluster-wide; only the namespace list is, and the nodes opt-in's one rule", refName, sa, res)
@@ -452,6 +455,80 @@ func checkAddonRule(t *testing.T, refKind, refName, sa string, r rbacv1.PolicyRu
 const nodesClusterRole = "takecare-addon-kubernetes-nodes"
 
 var nodesRule = rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"nodes"}, Verbs: []string{verbGet, verbList, verbWatch}}
+
+// rbacClusterRole, clusterRBACRule and namespaceRBACRule are the kubernetes
+// add-on's readRBAC opt-in (spec 17 §8): get and list, never watch, on
+// ClusterRoles and ClusterRoleBindings cluster-wide, and on Roles and
+// RoleBindings in each namespace the add-on reads.
+const (
+	rbacClusterRole = "takecare-addon-kubernetes-rbac"
+	addonKubernetes = "takecare-addon-kubernetes"
+)
+
+var (
+	clusterRBACRule   = rbacv1.PolicyRule{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"clusterroles", "clusterrolebindings"}, Verbs: []string{verbGet, verbList}}
+	namespaceRBACRule = rbacv1.PolicyRule{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"roles", "rolebindings"}, Verbs: []string{verbGet, verbList}}
+)
+
+// The RBAC opt-in (spec 17 §8): off by default and in both profiles; when
+// on, the rule on Roles and RoleBindings in each namespace's Role, exactly,
+// and one ClusterRole with exactly its one rule, bound to the kubernetes
+// add-on's ServiceAccount alone, under the read-only guard.
+func TestAddonReadRBAC(t *testing.T) {
+	opted := func(objs []*unstructured.Unstructured) (cluster []*unstructured.Unstructured, namespaced int) {
+		for _, o := range objs {
+			switch {
+			case o.GetName() == rbacClusterRole:
+				cluster = append(cluster, o)
+			case o.GetKind() == kindRole && o.GetName() == addonKubernetes:
+				for _, r := range rulesByRole(t, []*unstructured.Unstructured{o})[kindRole+"/"+o.GetName()] {
+					if slices.Contains(r.APIGroups, rbacv1.GroupName) {
+						namespaced++
+					}
+				}
+			}
+		}
+		return cluster, namespaced
+	}
+	for name, args := range map[string][]string{
+		"the prod profile": append(profileArgs("prod"), prodSets...),
+		"the demo profile": profileArgs("demo"),
+	} {
+		if cluster, namespaced := opted(render(t, releaseName, args...)); len(cluster)+namespaced > 0 {
+			t.Errorf("%s renders the RBAC opt-in: %v, %d namespaced rules", name, objectNames(cluster), namespaced)
+		}
+	}
+	objs := render(t, releaseName, append(profileArgs("demo"), flagSet, "addons.kubernetes.readRBAC=true")...)
+	checkAddonRBAC(t, objs)
+	cluster, _ := opted(objs)
+	if len(cluster) != 2 {
+		t.Fatalf("the opt-in renders %v, want the ClusterRole and its binding", objectNames(cluster))
+	}
+	if diff := cmp.Diff([]rbacv1.PolicyRule{clusterRBACRule}, rulesByRole(t, cluster)[kindClusterRole+"/"+rbacClusterRole]); diff != "" {
+		t.Errorf("the opt-in's ClusterRole (-want +got):\n%s", diff)
+	}
+	for _, b := range ofKind(cluster, kindClusterBinding) {
+		subjects, _, _ := unstructured.NestedSlice(b.Object, "subjects")
+		if ref, _, _ := unstructured.NestedString(b.Object, "roleRef", "name"); ref != rbacClusterRole ||
+			jsonOf(subjects) != `[{"kind":"ServiceAccount","name":"`+addonKubernetes+`","namespace":"`+releaseNamespace+`"}]` {
+			t.Errorf("the binding: roleRef %s, subjects %s", ref, jsonOf(subjects))
+		}
+	}
+	roles := 0
+	for _, o := range ofKind(objs, kindRole) {
+		if o.GetName() != addonKubernetes {
+			continue
+		}
+		roles++
+		rules := rulesByRole(t, []*unstructured.Unstructured{o})[kindRole+"/"+o.GetName()]
+		if !slices.ContainsFunc(rules, func(r rbacv1.PolicyRule) bool { return cmp.Equal(r, namespaceRBACRule) }) {
+			t.Errorf("the Role in %s lacks the opt-in's rule: %v", o.GetNamespace(), rules)
+		}
+	}
+	if roles == 0 {
+		t.Error("no Role of the add-on: the check would pass on nothing")
+	}
+}
 
 // The nodes opt-in (spec 12 §4): on in the demo profile, off by default
 // and in the prod profile; when on, one ClusterRole with exactly the one
@@ -493,10 +570,10 @@ func TestAddonReadNodes(t *testing.T) {
 	}
 	subjects, _, _ := unstructured.NestedSlice(bindings[0].Object, "subjects")
 	if ref, _, _ := unstructured.NestedString(bindings[0].Object, "roleRef", "name"); ref != nodesClusterRole ||
-		jsonOf(subjects) != `[{"kind":"ServiceAccount","name":"takecare-addon-kubernetes","namespace":"`+releaseNamespace+`"}]` {
+		jsonOf(subjects) != `[{"kind":"ServiceAccount","name":"`+addonKubernetes+`","namespace":"`+releaseNamespace+`"}]` {
 		t.Errorf("the binding: roleRef %s, subjects %s", ref, jsonOf(subjects))
 	}
-	checkHardening(t, demo, "takecare-addon-kubernetes")
+	checkHardening(t, demo, addonKubernetes)
 }
 
 func TestAddonRBACIsReadOnly(t *testing.T) {
@@ -543,7 +620,7 @@ func TestAddonSandboxAgentsOptIn(t *testing.T) {
 func kagentAgentsRule(t *testing.T, objs []*unstructured.Unstructured) *rbacv1.PolicyRule {
 	t.Helper()
 	for _, o := range ofKind(objs, kindRole) {
-		if o.GetName() != "takecare-addon-kubernetes" || o.GetNamespace() != demoAppsNS {
+		if o.GetName() != addonKubernetes || o.GetNamespace() != demoAppsNS {
 			continue
 		}
 		for _, r := range rulesByRole(t, []*unstructured.Unstructured{o})[kindRole+"/"+o.GetName()] {
@@ -613,7 +690,7 @@ func checkConfigMapsAreExplicit(t *testing.T, objs []*unstructured.Unstructured)
 	defaults := render(t, releaseName, flagSet, "platform.models[0].baseURL=https://x/v1", flagSet, "platform.models[0].model=m",
 		flagSet, dbSet, flagSet, "addons.kubernetes.enabled=true", flagSet, "addons.kubernetes.namespaces={apps}")
 	for _, o := range ofKind(defaults, kindRole) {
-		if strings.HasPrefix(o.GetName(), "takecare-addon-kubernetes") {
+		if strings.HasPrefix(o.GetName(), addonKubernetes) {
 			raw, _, _ := unstructured.NestedSlice(o.Object, "rules")
 			for _, r := range raw {
 				for _, res := range r.(map[string]any)["resources"].([]any) {

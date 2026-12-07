@@ -35,6 +35,7 @@ The workload-cluster package of TakeCare Agents ([ADR 0016](../../docs/adr/0016-
 | cluster.name | string | `""` | REQUIRED: the name the administration cluster registers this cluster under (a DNS label), printed in the connector manifest. |
 | cluster.namespaces | list | `[]` | REQUIRED, at least one: the namespaces the ServiceAccount may read (get, list, watch): workloads, events, logs. |
 | cluster.readNodes | bool | `false` | Read the nodes, cluster-wide: get, list and watch on `nodes` only (spec 12 §4), for the Mécano to read this cluster's version from the kubelets. The right is the front's: every role bound to this cluster's connector (Doc, Kiné, Intendant, Mécano) can then read the node objects. Never nodes/proxy, nodes/stats or nodes/log, and the server's nodes_* tools stay disabled. |
+| cluster.readRBAC | bool | `false` | Read the RBAC objects (spec 17 §8): get and list, never watch, on Roles and RoleBindings in the namespaces above, and on ClusterRoles and ClusterRoleBindings cluster-wide, in a ClusterRole of its own: the rights of the agents' and MCP servers' ServiceAccounts, for the Pisteur. Names and rules only, never a Secret. The right is the front's: every role bound to this cluster's connector can then read these objects. |
 | front.guardInterval | string | `"10m"` | How long /guardz serves a verdict before checking again. |
 | front.image.pullPolicy | string | `"IfNotPresent"` | The front's image pull policy. |
 | front.image.registry | string | `"ghcr.io/agaetis-it"` | The registry of the front's image. |

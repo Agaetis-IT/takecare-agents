@@ -50,8 +50,9 @@ type harness struct {
 }
 
 // start runs the Pisteur's controller under the operator's own Roles, with
-// a short debounce, on a platform with a gateway URL and no Ranger.
-func start(t *testing.T) *harness {
+// a short debounce, on a platform with a gateway URL and no Ranger; tune
+// sets the reconciler before it starts.
+func start(t *testing.T, tune ...func(*Reconciler)) *harness {
 	t.Helper()
 	env := testenv.StartOperator(t)
 	scheme := runtime.NewScheme()
@@ -75,6 +76,9 @@ func start(t *testing.T) *harness {
 	r := &Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"),
 		OperatorNamespace: operatorNS, EngineNamespace: engineNS, Metrics: metrics, Debounce: time.Second,
+	}
+	for _, f := range tune {
+		f(r)
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)

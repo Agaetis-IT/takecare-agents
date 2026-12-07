@@ -391,6 +391,18 @@ addons:
     # the node objects. Never nodes/proxy, nodes/stats or nodes/log, and the
     # server's nodes_* tools stay disabled.
     readNodes: false
+    # -- Read the RBAC objects (spec 17 §8): get and list, never watch, on
+    # Roles and RoleBindings in the namespaces above, and on ClusterRoles and
+    # ClusterRoleBindings cluster-wide, in a ClusterRole of its own. The
+    # Pisteur reads with it the rights of the agents' and MCP servers'
+    # ServiceAccounts (K8S-01 to K8S-03); without it, those are blind
+    # spots. Names and rules only, never a Secret. The right is the
+    # connector's: every role bound to this connector (Doc, Kiné,
+    # Intendant, Mécano, Pisteur) can then read these objects. The Pisteur
+    # reads the kagent kinds of the namespaces above only when
+    # extraResources lists them: `{group: kagent.dev, resource: agents}`,
+    # `sandboxagents`, `modelconfigs` and `remotemcpservers`.
+    readRBAC: false
     # -- Tools whose result carries payload (ADR 0014): a role reads them only
     # when it lists them in spec.contentTools.
     contentTools: [pods_log]

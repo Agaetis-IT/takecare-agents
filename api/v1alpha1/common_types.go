@@ -4,6 +4,7 @@
 package v1alpha1
 
 import (
+	"regexp"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -174,6 +175,21 @@ type Scope struct {
 // +kubebuilder:validation:MaxLength=253
 // +kubebuilder:validation:Pattern=`^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
 type EntityKey string
+
+// EntityKeyPattern and EntityKeyMaxLength are EntityKey's markers, for the
+// code that takes a key from outside the API (a Map's answer): a test
+// keeps them equal to the generated CRD's.
+const (
+	EntityKeyPattern   = `^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
+	EntityKeyMaxLength = 253
+)
+
+var entityKeyPattern = regexp.MustCompile(EntityKeyPattern)
+
+// Valid says whether the key is one the API server admits.
+func (k EntityKey) Valid() bool {
+	return len(k) <= EntityKeyMaxLength && entityKeyPattern.MatchString(string(k))
+}
 
 // Namespace is a Kubernetes namespace name.
 // +kubebuilder:validation:MinLength=1

@@ -54,6 +54,17 @@ func ConnectorServices(inv *Inventory) map[string]string {
 	return out
 }
 
+// ConnectorNaming is the connector whose URL names a Service of a
+// namespace other than the operator's, the first by name; empty when none.
+func ConnectorNaming(inv *Inventory, svc, namespace string) string {
+	for _, name := range sortedKeys(inv.Connectors) {
+		if s, ns, _, ok := service(inv.Connectors[name].Spec.MCP.URL); ok && s == svc && ns == namespace {
+			return name
+		}
+	}
+	return ""
+}
+
 // ConnectorOf is the connector a RemoteMCPServer's URL reaches: a role's
 // MCP route at the gateway (routes.MCPPath, /mcp/<namespace>/<role>/<connector>),
 // a connector's own URL, or a Service a connector names. Empty when none.

@@ -31,7 +31,7 @@ const (
 // The schema's patterns (api/map/entry.schema.json): a Map key and a
 // knowledge source. A test keeps them equal to the schema's.
 var (
-	keyPattern       = regexp.MustCompile(`^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+	keyPattern       = regexp.MustCompile(v1alpha1.EntityKeyPattern)
 	knowledgePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[^/\s]+$`)
 )
 
