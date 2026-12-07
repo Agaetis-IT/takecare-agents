@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-06 |
-| Relates to | ADR 0001, ADR 0004, ADR 0006, ADR 0008, ADR 0009, ADR 0013, ADR 0014, ADR 0017, ADR 0018, ADR 0021, ADR 0023, ADR 0031 (the Coach); specs 02, 05, 06 (§3, §4, §5, §6, §11), 07 (§05), 09, 10 (§4, §8), 12 (§4), 15, 19 (the Coach), 20 |
+| Relates to | ADR 0001, ADR 0004, ADR 0006, ADR 0008, ADR 0009, ADR 0013, ADR 0014, ADR 0017, ADR 0018, ADR 0021, ADR 0023, ADR 0031 (the Coach, accepted); specs 02, 05, 06 (§3, §4, §5, §6, §11), 07 (§05), 09, 10 (§4, §8), 12 (§4), 15, 19 (the Coach), 20 |
 
 ## Context
 
