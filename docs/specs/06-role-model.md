@@ -123,7 +123,7 @@ Exercises hand nothing to the operator: what a Bootcamp or a Handover reveals be
 Already in place: `RoleCommonSpec.model`, the `takecare.role` and `takecare.level` attributes on the root span (ADR 0006), cost from the gateway's spans of the run's trace (spike 001). What the collection adds:
 
 - the recommended model per role is a **chart value**, not an API field (the concept: one recommended model per role, replaceable; the bench of spec 04 is what justifies it);
-- the Psy's judge is **never the model it judges** (concept, 2026-10-28): a CEL rule on `TakeCarePsy` refuses it when both are known.
+- the Psy's judge is **never the model it judges** (concept, 2026-10-28). Amended (spec 15b §5.1, accepted): a `TakeCarePsy` cannot see the judged roles' models in CEL, so the kind's controller checks it before any judge call, with the family rule of spec 15 §6.1: a role on the judge's model or of its family is not judged, and `JudgeReady` names it.
 
 ## 9. Concept → build mapping (replaces the roadmap of spec 00)
 
@@ -180,8 +180,11 @@ The cards name things the product already has; one vocabulary for labels, CRD de
 | Le Camp de base | Base camp | `TakeCarePlatform` and what the customer's Git holds (ADR 0019); it records the validated equipment, each piece living in its own brick (Markers in agentgateway, Logbooks in the trace backend, the Map in the customer's Git). Never "Basecamp" in a public name (a 37signals trademark) | kept by the Intendant |
 | Le Terrain d'entraînement | Training ground | the replay and simulation bench; the demo mode is its first version; replaying the customer's history needs the `history` connector (step 2) | all |
 
+## Settled
+
+- The Psy with Langfuse (concept) or directly on the traces we already emit (ADR 0006): settled by the product owner with spec 15b. The Psy keeps its own judge (ADR 0024, ADR 0033); a customer already running Langfuse can receive TakeCare's traces through their own OpenTelemetry pipeline (Langfuse ingests OTLP), documented later in the docs lot; Langfuse stays on the weekly upstream watch.
+
 ## Open questions
 
-- The Psy with Langfuse (concept) or directly on the traces we already emit (ADR 0006): to decide at step 2 (the Psy), after the Ranger showed what the gateway gives for free.
 - The Guide is the only conversational role: whether it runs on the same engine loop (one run per message) or needs a session (one run per conversation) is for its own spec.
 - The Nutri's perimeter (cloud cost, Kubernetes cost, model cost through the gateway) is still open on the concept side.

@@ -365,7 +365,7 @@ func TestRopePolicyCarriesTheRangerLimit(t *testing.T) {
 
 // Spec 16 §3.1, §14: each named entry resolved or not; an entry not
 // resolved is left out of the policy, the others served; a caller removed
-// from the list disappears from the Allow rule at the next reconcile.
+// from the list disappears from the rule at the next reconcile.
 func TestRopeResolvesItsAudience(t *testing.T) {
 	g := guideFixture()
 	g.Spec.Rope.Callers = []string{shopBot, alice, "gone"}
@@ -384,12 +384,18 @@ func TestRopeResolvesItsAudience(t *testing.T) {
 	if c := cond(f.reconcile(t), v1alpha1.ConditionRopeReady); c.Reason != ReasonCallerUnresolved || !strings.Contains(c.Message, "gone (NotInList)") {
 		t.Errorf("RopeReady with unresolved entries: %+v", c)
 	}
-	allow := func() []string {
-		exprs, _, _ := unstructured.NestedStringSlice(f.get(t, bib.PolicyGVK, ropePolicy).Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
-		return exprs
+	// The rule is one Require ORing one clause per resolved entry (ADR
+	// 0030, decision 10).
+	require := func() string {
+		authz, _, _ := unstructured.NestedMap(f.get(t, bib.PolicyGVK, ropePolicy).Object, "spec", "traffic", "authorization")
+		exprs, _, _ := unstructured.NestedStringSlice(authz, "policy", "matchExpressions")
+		if authz["action"] != "Require" || len(exprs) != 1 {
+			t.Fatalf("the rule is %v, want one Require expression", authz)
+		}
+		return exprs[0]
 	}
-	if n := len(allow()); n != 2 {
-		t.Errorf("%d Allow expressions, want the two resolved entries", n)
+	if n := strings.Count(require(), "jwt.sub == "); n != 2 {
+		t.Errorf("%d clauses, want the two resolved entries", n)
 	}
 	var l v1alpha1.TakeCareApprovedList
 	if err := f.c.Get(context.Background(), client.ObjectKey{Name: bib.ListName}, &l); err != nil {
@@ -400,16 +406,16 @@ func TestRopeResolvesItsAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.reconcile(t)
-	if exprs := allow(); len(exprs) != 1 || strings.Contains(exprs[0], "alice-subject") {
-		t.Errorf("after alice's removal the rule is %v", exprs)
+	if expr := require(); strings.Count(expr, "jwt.sub == ") != 1 || strings.Contains(expr, "alice-subject") {
+		t.Errorf("after alice's removal the rule is %s", expr)
 	}
 	// No list at all: the route refuses every call, never opens.
 	if err := f.c.Delete(context.Background(), &l); err != nil {
 		t.Fatal(err)
 	}
 	f.reconcile(t)
-	if exprs := allow(); !slices.Equal(exprs, []string{"false"}) {
-		t.Errorf("without the list the rule is %v, want [false]", exprs)
+	if expr := require(); expr != "false" {
+		t.Errorf("without the list the rule is %s, want false", expr)
 	}
 }
 
