@@ -96,7 +96,10 @@ sed '3s/@sha256:/@sha512:/' "$tmp/refs" >"$tmp/bad"
 bad_refs "a digest that is not sha256" 'not <own image>@sha256:<64 hex>'
 sed '3s/@.*$/@/' "$tmp/refs" >"$tmp/bad"
 bad_refs "an image without its digest" 'not <own image>@sha256:<64 hex>'
-tr 'a-f' 'A-F' <"$tmp/refs" | sed 's/@SHA256/@sha256/; s/^TAKECARE-AGENTS/takecare-agents/' >"$tmp/bad"
+# Only the 64 hex characters change: the line is refused for them alone.
+awk -F'@sha256:' '{ print $1 "@sha256:" toupper($2) }' "$tmp/refs" >"$tmp/bad"
+check "the list differs from the pushed one by the case of its hex alone" \
+  bash -c "! cmp -s '$tmp/refs' '$tmp/bad' && tr 'A-F' 'a-f' <'$tmp/bad' | cmp -s - '$tmp/refs'"
 bad_refs "a digest in upper case" 'not <own image>@sha256:<64 hex>'
 { cat "$tmp/refs"; echo "charts/takecare@$(digest chart)"; } >"$tmp/bad"
 bad_refs "a chart's reference among the images" 'not <own image>@sha256:<64 hex>'
@@ -128,6 +131,24 @@ check "a chart without a key under images.digests is refused" test "$rc" = 1
 check "the error says it would be published without a digest" grep -q 'published without a digest' "$tmp/err"
 check "the other charts are left as they were" cmp -s charts/takecare/values.yaml "$tmp/work/takecare/values.yaml"
 
+# The block ends at the next key of images: a sibling after digests is not
+# read as digests, even when one of its keys is named like an own image.
+fresh
+awk '{ print } /^    takecare-agents-operator: ""$/ { print "  mirrors:"; print "    takecare-agents-operator: \"\"" }' \
+  charts/takecare-crds/values.yaml >"$tmp/work/takecare-crds/values.yaml"
+cp "$tmp/work/takecare-crds/values.yaml" "$tmp/kept"
+check "the copy holds a sibling key after digests" \
+  test "$(grep -c '^    takecare-agents-operator: ""$' "$tmp/kept")" = 2
+# shellcheck disable=SC2046
+run write "$tmp/refs" $(files)
+check "a sibling key of images after digests does not stop the write" test "$rc" = 0
+check "the digest is written under digests" \
+  grep -qx "    takecare-agents-operator: \"$(digest takecare-agents-operator)\"" "$tmp/work/takecare-crds/values.yaml"
+check "only that line changed: the sibling's key is left as it was" \
+  test "$(diff "$tmp/kept" "$tmp/work/takecare-crds/values.yaml" | grep -c '^>' || true)" = 1
+check "the sibling's key is still empty" \
+  test "$(sed -n '/^  mirrors:$/{n;p;}' "$tmp/work/takecare-crds/values.yaml")" = '    takecare-agents-operator: ""'
+
 # The packages, as helm package lays them out: <chart>/values.yaml.
 package() { # DIR: one .tgz per chart of $tmp/work into DIR
   mkdir -p "$1"
@@ -155,6 +176,7 @@ run check "$tmp/refs" "$tmp/pinned/takecare.tgz" "$tmp/pinned/takecare-crds.tgz"
 check "a pushed image no package names fails" test "$rc" = 1
 run check "$tmp/refs" "$tmp/pinned/absent.tgz"
 check "a missing package fails" test "$rc" = 1
+check "the error says the package does not exist" grep -q "absent.tgz does not exist" "$tmp/err"
 run write "$tmp/refs"
 check "a call without a values file is refused" test "$rc" = 2
 
