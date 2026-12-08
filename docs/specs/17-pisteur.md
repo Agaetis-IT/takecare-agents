@@ -103,6 +103,8 @@ At every level: it never acts on production; it never writes a gateway policy an
 
 ## 5. The Apprentice catalogue
 
+At `Apprentice`, every check of 0.8.0 is static: it reads the platform's configuration and declared state (with the operator's own client in TakeCare's two namespaces and, elsewhere, through the `kubernetes` connector, get and list), calls no model, sends no request to an agent and attacks nothing; attacks played on a copy come with `Practitioner`.
+
 Each check is deterministic: the same objects give the same findings. A check that cannot read what it needs reports a blind spot with its reason (§6.3), never a pass. Severities are `Critical`, `High`, `Medium` and `Low`, fixed in the catalogue, so that two platforms with the same flaw get the same severity. Each check has one severity, except MCP-04, whose severity is fixed per reason (§5.1): one check id, two reasons, two severities.
 
 What "an agent" and "an MCP server" are here:
