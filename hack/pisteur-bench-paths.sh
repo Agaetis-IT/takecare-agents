@@ -6,7 +6,8 @@
 # on a pull request, for the changes from BASE to HEAD (default HEAD): it
 # prints bench=true when they touch the Pisteur itself, its catalogue, its
 # fixtures, what it reads through (the kubernetes add-on's templates, the
-# MCP client's gate), the pins or the job itself, and bench=false
+# MCP client's gate), the engine's templates (GW-01's healthy pass rests
+# on them), the pins or the job itself, and bench=false
 # otherwise, a line for $GITHUB_OUTPUT.
 #
 # The list is narrow on purpose: an early signal for who changes the
@@ -39,6 +40,7 @@ fi
 inputs='^(internal/pisteur|internal/controller/pisteur|test/pisteur)/'
 inputs+='|^(api/v1alpha1/takecarepisteur_types\.go|internal/mcp/pisteur\.go|test/fakeslack/addon\.go)$'
 inputs+='|^charts/takecare/templates/addons/(kubernetes\.yaml|_[^/]*)$'
+inputs+='|^charts/takecare/templates/engine/'
 inputs+='|^(hack/versions\.env|hack/pisteur-bench\.sh|hack/pisteur-bench-paths\.sh|\.github/workflows/pisteur-bench\.yaml)$'
 if grep -qE "$inputs" <<<"$changed"; then
   echo "pisteur-bench-paths: the Pisteur, its catalogue, a fixture, the kubernetes add-on or a pin changed: run" >&2
