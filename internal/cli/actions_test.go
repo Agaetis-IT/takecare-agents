@@ -18,22 +18,23 @@ import (
 )
 
 const (
-	cmdPause   = "pause"
-	cmdResume  = "resume"
-	flagFor    = "--for"
-	flagNote   = "--note"
-	flagItem   = "--item"
-	docName    = "doc"
-	invName    = "doc-1"
-	invRef     = "investigation/" + invName
-	docRef     = "doc/" + docName
-	valRight   = "right"
-	valWrong   = "wrong"
-	wordRanger = "ranger"
-	rangerName = "main"
-	outputYAML = "yaml"
-	wordInv    = "investigation"
-	neverIs    = "never is"
+	cmdPause    = "pause"
+	cmdResume   = "resume"
+	flagFor     = "--for"
+	flagNote    = "--note"
+	flagItem    = "--item"
+	docName     = "doc"
+	invName     = "doc-1"
+	invRef      = "investigation/" + invName
+	docRef      = "doc/" + docName
+	valRight    = "right"
+	valWrong    = "wrong"
+	wordRanger  = "ranger"
+	wordPisteur = "pisteur"
+	rangerName  = "main"
+	outputYAML  = "yaml"
+	wordInv     = "investigation"
+	neverIs     = "never is"
 )
 
 func TestReference(t *testing.T) {
@@ -71,7 +72,7 @@ func TestRoleKind(t *testing.T) {
 			t.Errorf("roleKind(%q) = %q, %v; want %q", word, got, err, want)
 		}
 	}
-	for _, word := range []string{wordRanger, "takecareranger"} {
+	for _, word := range []string{wordRanger, "takecareranger", wordPisteur, "takecarepisteur"} {
 		if _, err := roleKind(word); !errors.Is(err, kubeact.ErrNotPausable) {
 			t.Errorf("roleKind(%q): err = %v, want ErrNotPausable", word, err)
 		}
@@ -169,6 +170,9 @@ func TestActionRefusalsBeforeTheCluster(t *testing.T) {
 		{wordRanger, []string{cmdPause, wordRanger, rangerName, flagFor, "1h"}, neverIs},
 		{"ranger by kind", []string{cmdPause, "TakeCareRanger/" + rangerName, flagFor, "1h"}, neverIs},
 		{"resume a ranger", []string{cmdResume, "ranger/main"}, neverIs},
+		{wordPisteur, []string{cmdPause, wordPisteur, rangerName, flagFor, "1h"}, "the Pisteur) " + neverIs},
+		{"pisteur by kind", []string{cmdPause, "TakeCarePisteur/" + rangerName, flagFor, "1h"}, neverIs},
+		{"resume a pisteur", []string{cmdResume, "pisteur/main"}, neverIs},
 		{"unknown role", []string{cmdPause, "survey/s", flagFor, "1h"}, "unknown role"},
 		{"extra argument", []string{cmdResume, docName, docName, "more"}, "unexpected argument"},
 		{"unknown target", []string{cmdVerdict, "survey/s", valRight}, "unknown kind"},

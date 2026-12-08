@@ -79,6 +79,7 @@ func TestActionsOnly(t *testing.T) {
 		{"pause a mecano", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/namespaces/x/takecaremecanos/m", merge, true},
 		{"pause a ranger", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/takecarerangers/main", merge, false},
 		{"pause a namespaced ranger path", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/namespaces/x/takecarerangers/main", merge, false},
+		{"pause a pisteur", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/takecarepisteurs/main", merge, false},
 		{"status subresource", http.MethodPatch, docPath + "/status", merge, false},
 		{"json patch", http.MethodPatch, docPath, "application/json-patch+json", false},
 		{"apply patch", http.MethodPatch, docPath, "application/apply-patch+yaml", false},
@@ -186,6 +187,7 @@ func TestSetPauseRefusals(t *testing.T) {
 		{"now", Role{Kind: v1alpha1.KindTakeCareDoc, Name: "d"}, now, nil},
 		{"over 24h", Role{Kind: v1alpha1.KindTakeCareDoc, Name: "d"}, now.Add(MaxPause + time.Second), nil},
 		{"ranger", Role{Kind: "TakeCareRanger", Name: "main"}, now.Add(time.Hour), ErrNotPausable},
+		{"pisteur", Role{Kind: v1alpha1.KindTakeCarePisteur, Name: "p"}, now.Add(time.Hour), ErrNotPausable},
 		{"survey", Role{Kind: "TakeCareSurvey", Name: "s"}, now.Add(time.Hour), ErrNotPausable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

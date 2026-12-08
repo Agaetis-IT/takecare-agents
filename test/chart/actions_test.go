@@ -107,10 +107,91 @@ func TestPersonActionRoles(t *testing.T) {
 			if got["takecare-pause"] != nil && !policies["takecare-pause-only"] {
 				t.Error("takecare-pause is rendered without takecare-pause-only: its patch would reach the whole spec")
 			}
-			for _, p := range []string{"takecare-verdict-actor", "takecare-ranger-never-paused"} {
+			for _, p := range []string{"takecare-verdict-actor", "takecare-ranger-never-paused", "takecare-pisteur-never-paused"} {
 				if !policies[p] {
 					t.Errorf("policy %s is not rendered", p)
 				}
+			}
+		})
+	}
+}
+
+// The guardrails are never paused (ADR 0023), in both profiles: the Ranger
+// and the Pisteur each have a policy that matches every creation and update
+// of their kind, whoever asks, fails closed, denies, and names the role in
+// its refusal.
+func TestGuardrailsNeverPaused(t *testing.T) {
+	guardrails := map[string]struct{ resource, role string }{
+		"takecare-ranger-never-paused":  {"takecarerangers", "the Ranger"},
+		"takecare-pisteur-never-paused": {"takecarepisteurs", "the Pisteur"},
+	}
+	for _, profile := range profiles {
+		t.Run(profile, func(t *testing.T) {
+			args := profileArgs(profile)
+			if profile == profileProd {
+				args = append(args, prodSets...)
+			}
+			objs := render(t, releaseName, args...)
+			seen, bound := map[string]bool{}, map[string]bool{}
+			var expressions []string
+			for _, o := range ofKind(objs, "ValidatingAdmissionPolicy") {
+				g, ok := guardrails[o.GetName()]
+				if !ok {
+					continue
+				}
+				seen[o.GetName()] = true
+				if fp, _, _ := unstructured.NestedString(o.Object, "spec", "failurePolicy"); fp != "Fail" {
+					t.Errorf("%s: failurePolicy %q, want Fail", o.GetName(), fp)
+				}
+				rules, _, _ := unstructured.NestedSlice(o.Object, "spec", "matchConstraints", "resourceRules")
+				want := []any{map[string]any{
+					"apiGroups": []any{takecareGroup}, "apiVersions": []any{"*"},
+					"operations": []any{"CREATE", "UPDATE"}, "resources": []any{g.resource},
+				}}
+				if diff := cmp.Diff(want, rules); diff != "" {
+					t.Errorf("%s: resourceRules (-want +got):\n%s", o.GetName(), diff)
+				}
+				// No selector and no match condition: a cluster admin and
+				// the operator are refused as a person is.
+				mc, _, _ := unstructured.NestedMap(o.Object, "spec", "matchConstraints")
+				if len(mc) != 1 {
+					t.Errorf("%s: matchConstraints %v narrows the policy beyond its resource rule", o.GetName(), mc)
+				}
+				if _, narrowed, _ := unstructured.NestedSlice(o.Object, "spec", "matchConditions"); narrowed {
+					t.Errorf("%s: a match condition lets some requesters pause a guardrail", o.GetName())
+				}
+				validations, _, _ := unstructured.NestedSlice(o.Object, "spec", "validations")
+				if len(validations) != 1 {
+					t.Fatalf("%s: %d validations, want 1", o.GetName(), len(validations))
+				}
+				v := validations[0].(map[string]any)
+				wantMessage := "a guardrail is never paused by a person: " + g.role + " takes no takecare.agaetis.fr/paused-until"
+				if v["message"] != wantMessage || v["reason"] != "Forbidden" {
+					t.Errorf("%s: message %q, reason %v; want %q, Forbidden", o.GetName(), v["message"], v["reason"], wantMessage)
+				}
+				expressions = append(expressions, v["expression"].(string))
+			}
+			for _, o := range ofKind(objs, "ValidatingAdmissionPolicyBinding") {
+				name, _, _ := unstructured.NestedString(o.Object, "spec", "policyName")
+				if _, ok := guardrails[name]; !ok {
+					continue
+				}
+				actions, _, _ := unstructured.NestedStringSlice(o.Object, "spec", "validationActions")
+				spec, _, _ := unstructured.NestedMap(o.Object, "spec")
+				if !slices.Equal(actions, []string{"Deny"}) || len(spec) != 2 {
+					t.Errorf("binding %s: spec %v, want the policy and Deny alone, on every object", o.GetName(), spec)
+				}
+				bound[name] = true
+			}
+			for name := range guardrails {
+				if !seen[name] || !bound[name] {
+					t.Errorf("%s: policy %v, binding %v", name, seen[name], bound[name])
+				}
+			}
+			// One rule for both guardrails: the Pisteur's terms are the
+			// Ranger's, a value set before the policy included.
+			if len(expressions) == 2 && expressions[0] != expressions[1] {
+				t.Errorf("the two guardrails' expressions differ:\n%s\n%s", expressions[0], expressions[1])
 			}
 		})
 	}
