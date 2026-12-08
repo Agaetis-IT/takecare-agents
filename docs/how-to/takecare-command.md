@@ -287,7 +287,7 @@ takecare pause kine/kine --for 30m --yes
 takecare resume doc doc
 ```
 
-The role is `<kind> <name>` or `<kind>/<name>`, the kind being `doc`, `intendant`, `kine` or `mecano`. `--for` is a duration from `1s` to `24h` (`90m`, `2h`). The Ranger is never paused: the command refuses it, as the cluster does. A role already paused shows its current end and asks before it replaces it; without a terminal, pass `--yes`. A pause is not `spec.suspend`, the lasting stop, which changes through the role's pull request: neither command touches the spec.
+The role is `<kind> <name>` or `<kind>/<name>`, the kind being `doc`, `intendant`, `kine` or `mecano`. `--for` is a duration from `1s` to `24h` (`90m`, `2h`). The Ranger and the Pisteur are never paused: the command refuses them, as the cluster does. A role already paused shows its current end and asks before it replaces it; without a terminal, pass `--yes`. A pause is not `spec.suspend`, the lasting stop, which changes through the role's pull request: neither command touches the spec.
 
 `resume` removes the annotation, after showing its value; a role without one is reported, and nothing is written. Who paused or resumed a role is recorded only in the cluster's API audit log.
 

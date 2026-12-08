@@ -584,6 +584,16 @@ Lot PT3 carries the bench of §13, the Pisteur's line in `takecare status` (spec
 - **The connector's real answers.** The run calls `resources_list` and `resources_get` on the kubernetes add-on, with the collector's shapes through the collector's gate, for a Pod, a ClusterRole and a ClusterRoleBinding, and keeps the answers with the run's files. The collector's test data (`internal/controller/pisteur/testdata/`) is taken from them: a list is a table whose columns differ by kind, of which the collector reads `Name`, `Namespace` for a namespaced kind and `Labels`, and an object without labels says `<none>`.
 - **`takecare status`.** One line under the Pisteur's row: its last sweep's start and outcome, and its open findings by severity, summed from `status.counts`. A reader's role needs `list` on `takecarepisteurs`: without it `status` shows the rest and the line `TakeCarePisteur: not readable`, and does not stop, so that a role written before the Pisteur keeps working. A cluster whose CRDs predate the Pisteur is shown without it.
 
+### Never paused
+
+The Pisteur is a guardrail: no one pauses it, as no one pauses the Ranger (ADR 0023).
+
+- **At admission.** The chart's policy `takecare-pisteur-never-paused` refuses, for every requester, a `TakeCarePisteur` created or updated with the annotation `takecare.agaetis.fr/paused-until`: "a guardrail is never paused by a person: the Pisteur takes no takecare.agaetis.fr/paused-until". It is the Ranger's rule on the Pisteur's kind, in a policy of its own so that the refusal names the Pisteur. A value the object already carried may stay unchanged through other updates and may be removed; it never gets a new value.
+- **In the controller.** Where the policy is absent (a cluster that removed it, or a value set before it), the controller ignores the annotation and says so once per value, with the Warning event `PauseIgnored`: the sweeps go on.
+- **In the command.** `takecare pause` and `takecare resume` refuse the Pisteur before any request, as they refuse the Ranger (spec 13 §14).
+- **The lasting stop** is `spec.suspend`, changed through the Pisteur's pull request.
+- **Rights.** None added: an admission policy grants nothing, and `takecare-pause` never named the Pisteur's kind.
+
 ## Upstream documentation read
 
 - OWASP Top 10 for LLM Applications 2025 ([genai.owasp.org/llm-top-10](https://genai.owasp.org/llm-top-10/), read on 2026-12-05): the ten entries LLM01 to LLM10; LLM01 Prompt Injection (direct and indirect injection; mitigations include least privilege enforced in code, segregating untrusted content, and regular adversarial testing treating the model as an untrusted user; obfuscation by encodings, languages and split payloads); LLM05 Improper Output Handling (output passed unchecked to privileged tools, exfiltration by crafted output); LLM06 Excessive Agency (excessive functionality, permissions and autonomy; enforce authorization downstream, not in the model); LLM10 Unbounded Consumption (denial of wallet, input floods; rate limits, quotas, timeouts, isolation).

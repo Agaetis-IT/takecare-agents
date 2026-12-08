@@ -35,6 +35,8 @@ kubectl -n takecare-system get configmap takecare-pisteur-findings -o yaml   # e
 
 A finding holds keys and references only: its check, severity, the object, and evidence as an object, a field path and a fixed reason. It never holds a value read from a Secret or a variable: the operator drops every variable's value, and kubectl's last-applied annotation that repeats them, as it reads a pod; it keeps a variable's name and, for one taken from a Secret key, the Secret's name. `status.proposedMarkers` holds the Ranger changes that would close findings, as patches on the Ranger's spec: review one, then change the Ranger's resource yourself. The Pisteur never applies them.
 
+The Pisteur is a guardrail, so no one pauses it: the cluster refuses the annotation `takecare.agaetis.fr/paused-until` on it (the admission policy `takecare-pisteur-never-paused`), as `takecare pause` does. To stop it for long, set `spec.suspend` through its pull request.
+
 Blind spots are said, never counted as passes: `AGT-02` is one (`BibNotAvailable`) until TakeCare's agents carry a Bib. The operator lists no Service in the engine's namespace, so an MCP server there that is not a kagent `RemoteMCPServer` is not seen: `MCP-01`, `MCP-03` and `K8S-01` to `K8S-03` say `ServicesNotListed` at every sweep. The other blind spots come from what the connectors could not read ([below](#reading-your-namespaces)): `ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing` and `KagentKindNotListed`. So is `AGT-03` when an agent's pod takes variables from a whole Secret (`EnvFromNotInspected`, see below). The `Degraded` condition names the namespaces no connector reads, and says when the Map could not be read.
 
 ## A fresh install

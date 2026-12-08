@@ -1626,12 +1626,27 @@ spec:
 EOF
 }
 
+# create_paused_pisteur KEY UNTIL: asks the API server, as a cluster admin
+# and without storing anything, for a Pisteur that carries the pause
+# annotation. A server-side dry run goes through admission.
+create_paused_pisteur() {
+  kubectl create --dry-run=server -f - <<EOF
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCarePisteur
+metadata:
+  name: main
+  annotations: { $1: "$2" }
+spec:
+  scope: { namespaces: [${NS}] }
+EOF
+}
+
 # human_actions: a person's actions (ADR 0023) with the chart's
 # ClusterRoles and admission policies, as the API server admits them. A
 # person bound to takecare-actions in the release namespace creates their
 # verdict and pauses a role; a forged actor, a ServiceAccount, a spec
 # change through takecare-pause, a pause in another form and a pause of
-# the Ranger are refused, each by the policy named. Everything it creates
+# the Ranger or of the Pisteur are refused, each by the policy named. Everything it creates
 # goes at its end.
 human_actions() {
   local person=smoke-person bot="system:serviceaccount:${NS}:smoke-bot" op="system:serviceaccount:${NS}:takecare-operator"
@@ -1676,6 +1691,8 @@ EOF
     forbidden_by_rbac kubectl annotate takecareranger main "${key}=${until}" --as="$person"
   check "a cluster admin's pause of the Ranger is refused by takecare-ranger-never-paused" \
     refused_by takecare-ranger-never-paused kubectl annotate takecareranger main "${key}=${until}"
+  check "a cluster admin's paused Pisteur is refused by takecare-pisteur-never-paused" \
+    refused_by takecare-pisteur-never-paused create_paused_pisteur "$key" "$until"
   kubectl -n "$NS" delete takecareverdict smoke-verdict --ignore-not-found >/dev/null
   kubectl -n "$NS" delete takecarekine smoke-paused --ignore-not-found --wait=false >/dev/null
   kubectl -n "$NS" delete rolebinding smoke-person-actions --ignore-not-found >/dev/null

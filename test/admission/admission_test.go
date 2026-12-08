@@ -38,6 +38,7 @@ const (
 	policyActor = "takecare-verdict-actor"
 	policyPause = "takecare-pause-only"
 	policyRange = "takecare-ranger-never-paused"
+	policyPist  = "takecare-pisteur-never-paused"
 	until       = "2026-12-01T18:00:00Z"
 	settle      = 30 * time.Second
 	keyPause    = v1alpha1.AnnotationPausedUntil
@@ -130,6 +131,9 @@ func setup(t *testing.T) *fixture {
 	eventually(t, "the Ranger policy applies", func() error {
 		return refusedBy(f.admin.Create(ctx, ranger(map[string]string{keyPause: until}), dry), policyRange)
 	})
+	eventually(t, "the Pisteur policy applies", func() error {
+		return refusedBy(f.admin.Create(ctx, pisteur(map[string]string{keyPause: until}), dry), policyPist)
+	})
 	return f
 }
 
@@ -151,8 +155,24 @@ func verdict(actor string) *v1alpha1.TakeCareVerdict {
 	}
 }
 
-func ranger(annotations map[string]string) *v1alpha1.TakeCareRanger {
+func ranger(annotations map[string]string) client.Object {
 	return &v1alpha1.TakeCareRanger{Name: "main", Annotations: annotations}
+}
+
+func pisteur(annotations map[string]string) client.Object {
+	return &v1alpha1.TakeCarePisteur{
+		Name: "main", Annotations: annotations,
+		Spec: v1alpha1.TakeCarePisteurSpec{RoleCommonSpec: v1alpha1.RoleCommonSpec{Scope: v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{ns}}}},
+	}
+}
+
+// guardrails are the roles no one pauses, each with its policy.
+var guardrails = []struct {
+	role, policy string
+	new          func(annotations map[string]string) client.Object
+}{
+	{"Ranger", policyRange, ranger},
+	{"Pisteur", policyPist, pisteur},
 }
 
 func mergePatch(s string) client.Patch { return client.RawPatch(types.MergePatchType, []byte(s)) }
@@ -297,68 +317,80 @@ func TestPauseOnly(t *testing.T) {
 	}
 }
 
-func TestRangerNeverPaused(t *testing.T) {
+// TestGuardrailNeverPaused: no one pauses the Ranger or the Pisteur, at
+// its creation or after, a cluster admin included.
+func TestGuardrailNeverPaused(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	if err := refusedBy(f.admin.Create(ctx, ranger(map[string]string{keyPause: until})), policyRange); err != nil {
-		t.Errorf("a Ranger created paused: %v", err)
-	}
-	rg := ranger(nil)
-	if err := f.admin.Create(ctx, rg); err != nil {
-		t.Fatal(err)
-	}
-	if err := refusedBy(f.admin.Patch(ctx, rg.DeepCopy(), pausePatch(until)), policyRange); err != nil {
-		t.Errorf("a cluster admin pauses the Ranger: %v", err)
-	}
-	if err := f.alice.Patch(ctx, rg.DeepCopy(), pausePatch(until)); !apierrors.IsForbidden(err) {
-		t.Errorf("alice pauses the Ranger: %v, want Forbidden", err)
-	}
-	// Other annotations stay free for its maintainers.
-	if err := f.admin.Patch(ctx, rg.DeepCopy(), mergePatch(`{"metadata":{"annotations":{"owner":"sre"}}}`)); err != nil {
-		t.Errorf("another annotation on the Ranger: %v", err)
+	for _, g := range guardrails {
+		{
+			if err := refusedBy(f.admin.Create(ctx, g.new(map[string]string{keyPause: until})), g.policy); err != nil {
+				t.Errorf("a %s created paused: %v", g.role, err)
+			}
+			if err := f.admin.Create(ctx, g.new(nil)); err != nil {
+				t.Fatal(err)
+			}
+			err := f.admin.Patch(ctx, g.new(nil), pausePatch(until))
+			if refused := refusedBy(err, g.policy); refused != nil {
+				t.Errorf("a cluster admin pauses the %s: %v", g.role, refused)
+			} else if want := "the " + g.role + " takes no " + keyPause; !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal %q does not say %q", err, want)
+			}
+			if err := f.alice.Patch(ctx, g.new(nil), pausePatch(until)); !apierrors.IsForbidden(err) {
+				t.Errorf("alice pauses the %s: %v, want Forbidden", g.role, err)
+			}
+			// Other annotations stay free for its maintainers.
+			if err := f.admin.Patch(ctx, g.new(nil), mergePatch(`{"metadata":{"annotations":{"owner":"sre"}}}`)); err != nil {
+				t.Errorf("another annotation on the %s: %v", g.role, err)
+			}
+		}
 	}
 }
 
-// TestRangerAlreadyPaused: a Ranger that carries the annotation from a
-// window without the policy's binding keeps it unchanged through other
-// changes and may lose it, but never gets a new value.
-func TestRangerAlreadyPaused(t *testing.T) {
+// TestGuardrailAlreadyPaused: a Ranger or a Pisteur that carries the
+// annotation from a window without the policy's binding keeps it unchanged
+// through other changes and may lose it, but never gets a new value.
+func TestGuardrailAlreadyPaused(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	b := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
-	if err := f.admin.Get(ctx, client.ObjectKey{Name: policyRange}, b); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.admin.Delete(ctx, b.DeepCopy()); err != nil {
-		t.Fatal(err)
-	}
-	rg := ranger(map[string]string{keyPause: until})
-	eventually(t, "the Ranger policy is unbound", func() error { return f.admin.Create(ctx, rg.DeepCopy(), client.DryRunAll) })
-	if err := f.admin.Create(ctx, rg); err != nil {
-		t.Fatal(err)
-	}
-	again := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{
-		Name: b.Name, Labels: b.Labels,
-		Spec: b.Spec,
-	}
-	if err := f.admin.Create(ctx, again); err != nil {
-		t.Fatal(err)
-	}
-	later := pausePatch("2026-12-01T20:00:00Z")
-	eventually(t, "the Ranger policy applies again", func() error {
-		return refusedBy(f.admin.Patch(ctx, rg.DeepCopy(), later, client.DryRunAll), policyRange)
-	})
-	if err := refusedBy(f.admin.Patch(ctx, rg.DeepCopy(), pausePatch("2026-12-01T17:00:00Z")), policyRange); err != nil {
-		t.Errorf("an earlier value on a paused Ranger: %v", err)
-	}
-	if err := refusedBy(f.admin.Patch(ctx, rg.DeepCopy(), pausePatch("not a time")), policyRange); err != nil {
-		t.Errorf("another value on a paused Ranger: %v", err)
-	}
-	if err := f.admin.Patch(ctx, rg.DeepCopy(), mergePatch(`{"metadata":{"annotations":{"owner":"sre"}}}`)); err != nil {
-		t.Errorf("another annotation beside the same value: %v", err)
-	}
-	if err := f.admin.Patch(ctx, rg.DeepCopy(), mergePatch(fmt.Sprintf(`{"metadata":{"annotations":{%q:null}}}`, keyPause))); err != nil {
-		t.Errorf("the annotation removed: %v", err)
+	for _, g := range guardrails {
+		{
+			b := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+			if err := f.admin.Get(ctx, client.ObjectKey{Name: g.policy}, b); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.admin.Delete(ctx, b.DeepCopy()); err != nil {
+				t.Fatal(err)
+			}
+			paused := map[string]string{keyPause: until}
+			eventually(t, "the "+g.role+" policy is unbound", func() error { return f.admin.Create(ctx, g.new(paused), client.DryRunAll) })
+			if err := f.admin.Create(ctx, g.new(paused)); err != nil {
+				t.Fatal(err)
+			}
+			again := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{
+				Name: b.Name, Labels: b.Labels,
+				Spec: b.Spec,
+			}
+			if err := f.admin.Create(ctx, again); err != nil {
+				t.Fatal(err)
+			}
+			later := pausePatch("2026-12-01T20:00:00Z")
+			eventually(t, "the "+g.role+" policy applies again", func() error {
+				return refusedBy(f.admin.Patch(ctx, g.new(nil), later, client.DryRunAll), g.policy)
+			})
+			if err := refusedBy(f.admin.Patch(ctx, g.new(nil), pausePatch("2026-12-01T17:00:00Z")), g.policy); err != nil {
+				t.Errorf("an earlier value on a paused %s: %v", g.role, err)
+			}
+			if err := refusedBy(f.admin.Patch(ctx, g.new(nil), pausePatch("not a time")), g.policy); err != nil {
+				t.Errorf("another value on a paused %s: %v", g.role, err)
+			}
+			if err := f.admin.Patch(ctx, g.new(nil), mergePatch(`{"metadata":{"annotations":{"owner":"sre"}}}`)); err != nil {
+				t.Errorf("another annotation beside the same value on the %s: %v", g.role, err)
+			}
+			if err := f.admin.Patch(ctx, g.new(nil), mergePatch(fmt.Sprintf(`{"metadata":{"annotations":{%q:null}}}`, keyPause))); err != nil {
+				t.Errorf("the annotation removed from the %s: %v", g.role, err)
+			}
+		}
 	}
 }
 
@@ -385,7 +417,7 @@ func TestPolicyObjects(t *testing.T) {
 			t.Errorf("unexpected %s %s", o.GetKind(), o.GetName())
 		}
 	}
-	for _, p := range []string{policyActor, policyPause, policyRange} {
+	for _, p := range []string{policyActor, policyPause, policyRange, policyPist} {
 		if !policies[p] || !bindings[p] {
 			t.Errorf("%s: policy %v, binding %v", p, policies[p], bindings[p])
 		}
