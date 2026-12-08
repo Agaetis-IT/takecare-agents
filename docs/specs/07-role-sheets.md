@@ -33,7 +33,7 @@ Template: nature · business name · the promise (recto of the card) · trigger 
 - **Levels**: `Apprentice` "It watches what goes out, without blocking anything" · `Practitioner` "It masks, filters, caps and alerts" · `Expert` "An identity and rights per agent, tool by tool, and extra policies".
 - **Build**: `TakeCareRanger`, cluster-scoped, `GuardrailCommonSpec` (level, no namespaces, no model). Its controller renders gateway policies; most of what it needs is what the spike measured (per-route identity, tool authorisation, usage per route). The deterministic nature is the point: "a prompt will never bend it". Not an agent: no `RoleCommonSpec`, no engine. Capped costs are a promise until step 2: before the Ranger, costs are measured, not capped.
 - **Partners**: Intendant, Psy. **Step**: **2**.
-- **Open**: red-teaming toolbox seed (the spike's check-tools script: a refused tool exists upstream, a forged call is refused). The Markers, masking at the gateway included, are specified in spec 09; routing the customer's own agents through the gateway (exposure and identity) is a row of its own, X1, with its ADR.
+- **Open**: the red-teaming toolbox is the Pisteur's (sheet 03b, spec 17). The Markers, masking at the gateway included, are specified in spec 09; routing the customer's own agents through the gateway (exposure and identity) is a row of its own, X1, with its ADR.
 
 ## 03 Psy — AI agent quality control
 
@@ -48,7 +48,7 @@ Template: nature · business name · the promise (recto of the card) · trigger 
 
 ## 03b Pisteur — AI agent security testing
 
-The tenth role and the third guardrail, added after the concept's nine by the product owner's decision; its sheet is numbered 03b so that the others keep their numbers. Everything here is from spec 17.
+The tenth role and the third guardrail, added after the concept's nine by the product owner's decision; its sheet is numbered 03b so that the others keep their numbers. Everything here is from spec 17; the pillar is this spec's reading of spec 17 §1, which places the Pisteur next to the Intendant, the Ranger and the Psy.
 
 - **Nature**: guardrail. **Pillar**: Govern, next to the Intendant, the Ranger and the Psy.
 - **Promise**: "It attacks the agents itself, always on a copy, before anyone else does, and says where they give way."

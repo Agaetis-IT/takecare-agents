@@ -20,7 +20,7 @@ The record's `status.usage` is what the conversation's turns used of the model, 
 
 In 0.8.0 the Guide is benched, not homologated. Its bench checks, with deterministic matchers on the demo ground, the facts and sources of its answers, its refusals outside its ground, the order of a runbook's steps and that it never claims to have acted. No judge scores its answers yet, and no homologation gate holds a release to them.
 
-The Guide is homologated from 1.0, at `Practitioner`, in lead-climber mode (a scoring grid, a calibrated judge, two grounds: [spec 15 §4.4](../specs/15-psy-homologation.md)). Its bench stays the tuning measure between releases.
+The Guide's homologation comes with 1.0, at `Practitioner`, in lead-climber mode (a scoring grid, a calibrated judge, two grounds: [spec 15 §4.4](../specs/15-psy-homologation.md)). Its bench stays the tuning measure between releases.
 
 ## Its bench
 
