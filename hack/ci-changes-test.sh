@@ -162,6 +162,13 @@ whatsnew="$(commit docs/whats-new/0.6.0.md)"
 check "a what's new alone skips the Go jobs" false go synchronize "$changelog" "$whatsnew"
 check "a what's new builds the site" true site synchronize "$changelog" "$whatsnew"
 
+# The Pisteur's Go tests read its how-to (internal/pisteur/checks_test.go,
+# test/pisteur/bench_test.go): a change to it alone runs them.
+howto="$(commit docs/how-to/pisteur-findings.md)"
+check "the Pisteur's how-to alone runs the Go jobs" true go synchronize "$whatsnew" "$howto"
+check "the Pisteur's how-to alone skips the release dry run" false release synchronize "$whatsnew" "$howto"
+check "another how-to alone skips the Go jobs" false go synchronize "$howto" "$(commit docs/how-to/other.md)"
+
 for f in charts/takecare/Chart.yaml hack/versions.env Makefile Dockerfile .dockerignore go.mod go.sum \
   .github/workflows/ci.yaml NOTICE api/v1/x.go cmd/operator/main.go config/rbac/role.yaml demo/x.yaml docs.go; do
   prev="$(git rev-parse HEAD)"
