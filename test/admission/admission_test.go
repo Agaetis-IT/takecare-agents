@@ -323,7 +323,7 @@ func TestGuardrailNeverPaused(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	for _, g := range guardrails {
-		{
+		t.Run(g.role, func(t *testing.T) {
 			if err := refusedBy(f.admin.Create(ctx, g.new(map[string]string{keyPause: until})), g.policy); err != nil {
 				t.Errorf("a %s created paused: %v", g.role, err)
 			}
@@ -343,7 +343,7 @@ func TestGuardrailNeverPaused(t *testing.T) {
 			if err := f.admin.Patch(ctx, g.new(nil), mergePatch(`{"metadata":{"annotations":{"owner":"sre"}}}`)); err != nil {
 				t.Errorf("another annotation on the %s: %v", g.role, err)
 			}
-		}
+		})
 	}
 }
 
@@ -354,7 +354,7 @@ func TestGuardrailAlreadyPaused(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	for _, g := range guardrails {
-		{
+		t.Run(g.role, func(t *testing.T) {
 			b := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
 			if err := f.admin.Get(ctx, client.ObjectKey{Name: g.policy}, b); err != nil {
 				t.Fatal(err)
@@ -390,7 +390,7 @@ func TestGuardrailAlreadyPaused(t *testing.T) {
 			if err := f.admin.Patch(ctx, g.new(nil), mergePatch(fmt.Sprintf(`{"metadata":{"annotations":{%q:null}}}`, keyPause))); err != nil {
 				t.Errorf("the annotation removed from the %s: %v", g.role, err)
 			}
-		}
+		})
 	}
 }
 
