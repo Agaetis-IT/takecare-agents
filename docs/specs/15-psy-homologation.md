@@ -4,8 +4,8 @@
 |---|---|
 | Status | Accepted |
 | Date | 2026-11-30 |
-| Related decisions | ADR 0004, 0006, 0008, 0014, 0018; the judge-engine ADR proposed by lot P0 (§16); specs 02, 04, 06 (§8, §11), 07 (Psy), 11 (§12), 12 (§16), 14 (§7, §8) |
-| Amended | Proposed, for the product owner's review (concept C28, spec 14 §8): inconclusive passes in the floor, the judge's inputs, the calibration, the pass rule, the Ground file's `sources`, the run and the skill report. Accepted: the `TakeCarePsy` kind in 1.0 (spec 15b, ADR 0033; §2, §4, §6.2, §16, §17). Proposed, for the product owner's review: the Guide homologated in 1.0 (§4.4, §7, §8, §10, §11, §13, §16) |
+| Related decisions | ADR 0004, 0006, 0008, 0014, 0018; the judge-engine ADR (0024), proposed by lot P0 and accepted (§3, §16); specs 02, 04, 06 (§8, §11), 07 (Psy), 11 (§12), 12 (§16), 14 (§7, §8) |
+| Amended | Proposed, for the product owner's review (concept C28, spec 14 §8): inconclusive passes in the floor, the judge's inputs, the calibration, the pass rule, the Ground file's `sources`, the run and the skill report. Accepted: the `TakeCarePsy` kind in 1.0 (spec 15b, ADR 0033; §2, §4, §6.2, §16, §17). Accepted: the Guide homologated in 1.0, the product owner's decision quoted in §4.4 (§4.4, §7, §8, §10, §11, §13, §16) |
 
 ## 1. Purpose
 
@@ -28,9 +28,9 @@ The `TakeCarePsy` kind of spec 06 and spec 07 was left after 1.0 by D1. Amendmen
 
 ## 3. The engine (D2)
 
-The engine that runs the judge is decided by the judge-engine ADR that lot P0 proposes, after a trial of agentevals against this spec's needs: a grid per role, a quoted span per score, the gateway as the only path to a model (ADR 0004), output the player can read, and no service to install.
+The engine that runs the judge is decided by the judge-engine ADR, ADR 0024, which lot P0 proposed and the product owner accepted, after a trial of agentevals against this spec's needs: a grid per role, a quoted span per score, the gateway as the only path to a model (ADR 0004), output the player can read, and no service to install.
 
-**Until that ADR is accepted, and by default if it rejects the trial, the judge is our own Go code** in the scenario player: one model call per pass, through the gateway, with a fixed prompt rendered from the grid and an answer parsed strictly against a JSON Schema (§6.3). Nothing in this spec depends on the engine beyond §6.3's contract: inputs, output schema, quote check.
+**ADR 0024, accepted, keeps agentevals out of the product: the judge is our own Go code** in the scenario player: one model call per pass, through the gateway, with a fixed prompt rendered from the grid and an answer parsed strictly against a JSON Schema (§6.3). Nothing in this spec depends on the engine beyond §6.3's contract: inputs, output schema, quote check.
 
 ## 4. Grids
 
@@ -147,7 +147,7 @@ One JSON object per pass, parsed strictly against `test/scenarios/grids/judge.sc
 
 ### 6.4 Telemetry
 
-When the run's trace is kept, the player writes each criterion as a `gen_ai.evaluation.result` event parented to the evaluated `invoke_agent` span (ADR 0006 §6), with `gen_ai.evaluation.name` = `<grid>/<criterion>`, `gen_ai.evaluation.score.value`, and the quote as `gen_ai.evaluation.explanation` only under `captureContent`. The event exists from semantic conventions v1.38.0; the repository is at v1.37.0 (`internal/telemetry/semconv`), so the event needs that bump first (§16). Without it, the scores go to the report only.
+When the run's trace is kept, the player writes each criterion as a `gen_ai.evaluation.result` event parented to the evaluated `invoke_agent` span (ADR 0006 §6), with `gen_ai.evaluation.name` = `<grid>/<criterion>`, `gen_ai.evaluation.score.value`, and the quote as `gen_ai.evaluation.explanation` only under `captureContent`. The event exists from semantic conventions v1.38.0; as built, lot P2 bumped the repository's pin to it (`internal/telemetry/semconv`, §16). Without a kept trace, the scores go to the report only.
 
 ## 7. Calibration (D4)
 
