@@ -21,6 +21,8 @@ TakeCare Agents is a collection of specialised roles (AI agents and guardrails) 
 > - the **Mécano** (lifecycle management): it surveys versions, end of support, removed APIs and certificates on the clusters and in your Git, and at `Practitioner` proposes its plan as draft pull requests, which your teams review and merge;
 > - the **Guide** (team upskilling): it answers your teams' AI assistants through the Rope, read-only, with its sources, and at `Practitioner` walks them through a runbook's steps, in lead-climber mode ([how-to](docs/how-to/guide.md)). From 0.8.0, it also holds a person's own conversations through `takecare guide`, in full mode.
 >
+> From 0.8.0, the **Pisteur** (AI agent security testing) ships too, at `Apprentice` only: without a model and read-only, it checks the agent platform (MCP servers, agents, Kubernetes rights, the gateway, images, traces) and says where it gives way ([how-to](docs/how-to/pisteur-findings.md)).
+>
 > The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster; from 0.6.0, `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)), and `training`, the demo on a k3d cluster of your own from the released and signed images and charts; from 0.7.0, `completion`, and `guide`, a client of a Guide's Rope (a person's conversations from 0.8.0). The Coach and the Nutri are not built yet. The nine images (the operator; the report, Map, front, history, code, releases and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
 
 ## Installation
@@ -104,7 +106,7 @@ takecare init     # asks about your ground and writes the first files of an inst
 
 ## The staff
 
-Nine roles, each with its own job, in three pillars of three. Each role has a nickname you remember and a job name that says what it does in operations. A role can run several agents, each with its own scope (one Doc per cloud, for instance). Every agent starts as an apprentice, touching nothing.
+Ten roles, each with its own job, in three pillars: seven agents and three guardrails, the Ranger, the Psy and the Pisteur. Each role has a nickname you remember and a job name that says what it does in operations. A role can run several agents, each with its own scope (one Doc per cloud, for instance). Every agent starts as an apprentice, touching nothing.
 
 <p align="center">
   <img src="docs/assets/takecare-staff.jpg" alt="The TakeCare staff: nine role cards in three pillars (govern, prepare, heal)" width="100%">
@@ -115,6 +117,7 @@ Nine roles, each with its own job, in three pillars of three. Each role has a ni
 | **Govern**<br><sub>The agentic foundation</sub> | **Intendant** | Infra inventory and mapping | Agents and tools coming from everywhere? |
 | | **Ranger** | AI agent governance | Your agents tempted to go off-piste? |
 | | **Psy** | AI agent quality control | Agents that make up paths or go round in circles? |
+| | **Pisteur** | AI agent security testing | Would your agent platform hold against an attacker? |
 | **Prepare**<br><sub>Incident anticipation</sub> | **Coach** | Peak readiness | A peak of activity ahead? |
 | | **Nutri** | FinOps | A cloud bill that climbs without warning? |
 | | **Guide** | Team upskilling | Your team needs to level up? |
@@ -122,9 +125,9 @@ Nine roles, each with its own job, in three pillars of three. Each role has a ni
 | | **Kiné** | Problem management | A pain that comes back with every incident? |
 | | **Mécano** | Lifecycle management | A version upgrade everyone keeps postponing? |
 
-Agents: Intendant, Coach, Nutri, Guide, Doc, Kiné, Mécano. Guardrails, which are not agents and apply to every agent, vendors' agents included: Ranger and Psy.
+Agents: Intendant, Coach, Nutri, Guide, Doc, Kiné, Mécano. Guardrails, which are not agents and apply to every agent, vendors' agents included: Ranger, Psy and Pisteur.
 
-Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests; and the **Guide**, which answers the teams' assistants through the Rope, read-only, in lead-climber mode (and, from 0.8.0, a person's conversations through `takecare guide`). Each goes up to `Practitioner`.
+Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests; and the **Guide**, which answers the teams' assistants through the Rope, read-only, in lead-climber mode (and, from 0.8.0, a person's conversations through `takecare guide`). Each goes up to `Practitioner`. From 0.8.0, the **Pisteur** too, at `Apprentice` only: it checks the agent platform, read-only and without a model, and reports its findings and the Markers it would propose in its status.
 
 ## The principle: the level is declared
 
@@ -261,12 +264,13 @@ The demo caps each role's route to its model at 2,000,000 tokens an hour (`range
 | [`docs/specs/15-psy-homologation.md`](docs/specs/15-psy-homologation.md) | The Psy for 1.0: scoring grids, a calibrated judge, test grounds, homologation and the release gate |
 | [`docs/specs/15b-psy-kind.md`](docs/specs/15b-psy-kind.md) | The Psy in the customer's cluster for 1.0: the `TakeCarePsy` kind samples the roles' runs and scores them on their grids' live criteria with the calibrated judge, flags drift and never acts |
 | [`docs/specs/16-guide.md`](docs/specs/16-guide.md) | The Guide (lead-climber mode shipped in 0.7.0): lead climber through the Rope, full mode in the `takecare` command (Slack after 1.0), the Bib, the conversation record and the bench; the plan of lot G6, the Bib of TakeCare's own agents (ADR 0030, accepted) |
-| [`docs/specs/17-pisteur.md`](docs/specs/17-pisteur.md) | The Pisteur: AI agent security testing, model-free checks of the agent platform at Apprentice in 1.0, attacks on a copy of an agent from Practitioner |
+| [`docs/specs/17-pisteur.md`](docs/specs/17-pisteur.md) | The Pisteur: AI agent security testing, model-free checks of the agent platform at Apprentice from 0.8.0, attacks on a copy of an agent from Practitioner |
 | [`docs/specs/18-base-camp-list.md`](docs/specs/18-base-camp-list.md) | The base camp's equipment list: the MCP servers and instructions an agent may be equipped with, pinned in the customer's Git, applied by the operator, proposed by the Intendant |
 | [`docs/specs/19-coach.md`](docs/specs/19-coach.md) | The Coach: peak readiness on Kubernetes, Apprentice in 1.0, past peaks replayed and next peaks projected from a deterministic collector, the Plan and the floor the Nutri never goes below |
 | [`docs/specs/20-nutri.md`](docs/specs/20-nutri.md) | The Nutri: Kubernetes cost control, Apprentice in 1.0, requests against usage and forgotten resources from a deterministic collector, priced by OpenCost, against the Ration and above the Coach's floor |
 | [`docs/how-to/takecare-command.md`](docs/how-to/takecare-command.md) | The `takecare` command: install, the rights it reads and acts with, `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training`, `completion`, `guide` and `version` |
 | [`docs/how-to/guide.md`](docs/how-to/guide.md) | The Guide: the Rope, what your network must allow, its bench |
+| [`docs/how-to/pisteur-findings.md`](docs/how-to/pisteur-findings.md) | The Pisteur's findings: running it, reading your namespaces, its blind spots, and how to close each of its 15 checks |
 | [`docs/how-to/review-proposals.md`](docs/how-to/review-proposals.md) | Reviewing the Intendant's proposals and turning them into a Map pull request |
 | [`docs/spikes/001-kagent-doc-engine.md`](docs/spikes/001-kagent-doc-engine.md) | Spike 001: can kagent run the Doc as well as HolmesGPT? |
 | [`docs/specs/90-agent-output-localization.md`](docs/specs/90-agent-output-localization.md) | Localized agent output (deferred) |

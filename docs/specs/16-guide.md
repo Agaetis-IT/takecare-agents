@@ -6,7 +6,7 @@
 | Date | 2026-12-03 |
 | Release | starts in 0.7.0 (lead climber); the full mode in 0.8.0; the whole Guide, both modes, is in 1.0 |
 | Related decisions | ADR 0004, 0006, 0007, 0008, 0009, 0013, 0014, 0019, 0023; the Bib ADR (0026) and the Rope's exposure ADR (0027), proposed with this spec and accepted; the Bib sidecar ADR (0030), proposed with lot G6's plan and accepted; specs 02, 05, 06 (§1 to §5, §11), 07 (§06), 09, 10, 11 (§5), 13, 14, 15 (§4.4, §13), 15b, 17 (AGT-02, AGT-03) |
-| Amended | Proposed, for the product owner's review: the Guide homologated in 1.0 (D6, §2, §13, §15, §17, §18; spec 15 §4.4) |
+| Amended | Accepted: the Guide homologated in 1.0, the product owner's decision quoted in spec 15 §4.4 (D6, §2, §13, §15, §17, §18; spec 15 §4.4) |
 
 ## 1. Purpose
 
@@ -345,7 +345,7 @@ As built in 0.7.0: lead-climber scenarios only. G5b (0.8.0) brings the full mode
 
 The bar is set by the product owner from the bench's first report; the proposed default is the Kiné's, five out of five. The report follows the other benches' format.
 
-**The assurance statement**, written in the chart's README and the Guide's documentation, and kept on the site's role page by the release's site pass. Amended (D6): the Guide is homologated in 1.0 (spec 15 §4.4, §13), and the statement becomes: "In 1.0 the Guide is homologated at `Practitioner`, in lead-climber mode: its answers are played on two test grounds, public and reserved questions, scored by deterministic matchers and by a judge calibrated against people on its grid, and its skill report is part of the release's homologation gate. Its bench checks the same matchers on the demo ground between releases. The full mode's conversations are benched, not homologated." Lot P7 of spec 15 writes it, once the Guide's first passing skill report exists; until then the documentation keeps the statement it has today, "In 1.0 the Guide is benched, not homologated", since it is what is true.
+**The assurance statement**, written in the chart's README and the Guide's documentation, and kept on the site's role page by the release's site pass. Amended (D6): the Guide is homologated in 1.0 (spec 15 §4.4, §13), and the statement becomes: "In 1.0 the Guide is homologated at `Practitioner`, in lead-climber mode: its answers are played on two test grounds, public and reserved questions, scored by deterministic matchers and by a judge calibrated against people on its grid, and its skill report is part of the release's homologation gate. Its bench checks the same matchers on the demo ground between releases. The full mode's conversations are benched, not homologated." Lot P7 of spec 15 writes it, once the Guide's first passing skill report exists; until then the documentation says what is true of the version it ships with: in 0.8.0, "In 0.8.0 the Guide is benched, not homologated", with the homologation announced from 1.0 (spec 15 §4.4).
 
 ## 14. Test plan
 

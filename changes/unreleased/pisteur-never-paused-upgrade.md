@@ -1,0 +1,3 @@
+Upgrade note
+
+- A `TakeCarePisteur` manifest that carries the annotation `takecare.agaetis.fr/paused-until` is now refused by the cluster: `kubectl apply`, Helm or your GitOps tool fails with `ValidatingAdmissionPolicy 'takecare-pisteur-never-paused' ... denied request: a guardrail is never paused by a person: the Pisteur takes no takecare.agaetis.fr/paused-until`. The annotation never had an effect on the Pisteur. Remove it from the manifest before or after the upgrade; to stop the Pisteur, set `spec.suspend`. A Pisteur already in the cluster with the annotation keeps working and can still be updated as long as the value does not change; removing it is allowed (`kubectl annotate takecarepisteur main takecare.agaetis.fr/paused-until-`).

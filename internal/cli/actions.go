@@ -131,12 +131,13 @@ var targetKinds = map[string]v1alpha1.VerdictTargetKind{
 	"maintenance": v1alpha1.VerdictOnMaintenance, "takecaremaintenance": v1alpha1.VerdictOnMaintenance,
 }
 
-// roleKinds are the words for a role, the Ranger's included, to refuse it
-// by name.
+// roleKinds are the words for a role, the Ranger's and the Pisteur's
+// included, to refuse them by name.
 var roleKinds = map[string]string{
 	"doc": v1alpha1.KindTakeCareDoc, "intendant": v1alpha1.KindTakeCareIntendant,
 	"kine": v1alpha1.KindTakeCareKine, "kiné": v1alpha1.KindTakeCareKine,
 	"mecano": v1alpha1.KindTakeCareMecano, "mécano": v1alpha1.KindTakeCareMecano, "ranger": "TakeCareRanger",
+	"pisteur": v1alpha1.KindTakeCarePisteur,
 }
 
 func roleKind(word string) (string, error) {

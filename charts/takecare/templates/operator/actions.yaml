@@ -178,3 +178,40 @@ metadata:
 spec:
   policyName: takecare-ranger-never-paused
   validationActions: ["Deny"]
+---
+# The Pisteur is a guardrail too: no one pauses it, on the same terms as
+# the Ranger. A policy of its own, so that the refusal names the Pisteur.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-pisteur-never-paused
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["takecare.agaetis.fr"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["takecarepisteurs"]
+  variables:
+    - name: key
+      expression: "'takecare.agaetis.fr/paused-until'"
+  validations:
+    - expression: >-
+        !has(object.metadata.annotations) || !(variables.key in object.metadata.annotations) ||
+        (request.operation == 'UPDATE' && has(oldObject.metadata.annotations) && variables.key in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations[variables.key] == object.metadata.annotations[variables.key])
+      message: "a guardrail is never paused by a person: the Pisteur takes no takecare.agaetis.fr/paused-until"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-pisteur-never-paused
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-pisteur-never-paused
+  validationActions: ["Deny"]

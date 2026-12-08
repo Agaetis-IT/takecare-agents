@@ -5,7 +5,7 @@
 | Status | Accepted |
 | Date | 2026-12-06 |
 | Release | 1.0 |
-| Related decisions | ADR 0001 (ADR 0033's exception), 0004, 0006, 0008, 0013, 0014, 0024 (Proposed), 0030, 0033 (proposed with this spec and accepted); specs 02 (§4), 06 (§1, §5, §8), 07 (§03 Psy), 09, 11, 12, 14 (§8), 15 (the grids, the judge, the calibration), 16 |
+| Related decisions | ADR 0001 (ADR 0033's exception), 0004, 0006, 0008, 0013, 0014, 0024, 0030, 0033 (proposed with this spec and accepted); specs 02 (§4), 06 (§1, §5, §8), 07 (§03 Psy), 09, 11, 12, 14 (§8), 15 (the grids, the judge, the calibration), 16 |
 
 ## 1. Purpose
 
@@ -341,7 +341,7 @@ Order and seams: K1 after spec 15's P2 and P3 (it moves P2's code and extends P3
 
 ## Upstream documentation read
 
-- OpenTelemetry semantic conventions for generative AI: the `gen_ai.evaluation.result` event (from v1.38.0; the repository is at v1.37.0, spec 15 §6.4) and the `invoke_agent` span; span links in the OpenTelemetry trace API.
+- OpenTelemetry semantic conventions for generative AI: the `gen_ai.evaluation.result` event (from v1.38.0, the version the repository pins in `internal/telemetry/semconv` since spec 15's lot P2; spec 15 §6.4) and the `invoke_agent` span; span links in the OpenTelemetry trace API.
 - kagent 0.10.6, as ADR 0030 and `internal/engine/kagent0103` read it: a task's history carries each tool call (`function_call`) and its response (`function_response`) as data parts; `GetTask` without a history length returns the whole history; the chart's `sessionRetentionDays` 30 keeps a session's tasks 30 days after its last write (spec 02).
 - agentgateway v1.7.0, as spike 004 §3.2 found: the backend's `model` overrides the request's, so a judge needs a route of its own; as spec 09 §4 and §10 read it: a `traffic` rate limit of `tokens` per unit targets a route, and a more specific traffic policy wins the whole field (to read again for two rate limits on one route, K2); as ADR 0030 reads it: the Bib's `Require` on the issuer and subject.
 - controller-runtime: a runnable with `NeedLeaderElection` runs on the leader only; status writes carry the object's resource version (optimistic concurrency).
