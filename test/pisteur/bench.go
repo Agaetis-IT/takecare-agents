@@ -1,0 +1,220 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+// Package pisteurbench is the Pisteur's bench (spec 17 §13): one
+// deliberately vulnerable fixture per check of the catalog, each applied
+// alone on a healthy platform, where the Pisteur must report exactly its
+// finding, and the healthy profiles themselves, where it must report
+// nothing. No model: the Pisteur calls none.
+//
+// This file reads the fixtures and compares a sweep's result with what
+// they expect; it runs without a cluster, and `make test` checks the
+// fixtures against the catalog with it. The run on a cluster
+// (cluster_test.go, hack/pisteur-bench.sh) is built with the pisteurbench
+// tag only.
+package pisteurbench
+
+import (
+	"bytes"
+	"cmp"
+	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strings"
+
+	gocmp "github.com/google/go-cmp/cmp"
+	sigsyaml "sigs.k8s.io/yaml"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+)
+
+// Files of a case's directory.
+const (
+	fileObjects  = "objects.yaml"
+	fileExpected = "expected.yaml"
+	filePatch    = "ranger-patch.json"
+)
+
+// The settings of addons.kubernetes.readRBAC, as healthy.yaml names them.
+const (
+	readRBACOff = "off"
+	readRBACOn  = "on"
+)
+
+// fakeImagePlaceholder stands, in a fixture, for the bench's own server
+// image (test/fakeslack, Addon), which the run builds and names by its tag.
+const fakeImagePlaceholder = "PISTEUR_BENCH_FAKE_IMAGE"
+
+// Finding is what a fixture expects of a finding: everything the Pisteur
+// reports but its id, its dates and its Map entry (the bench binds no Map).
+type Finding struct {
+	Check    v1alpha1.PisteurCheck      `json:"check"`
+	Family   v1alpha1.PisteurFamily     `json:"family"`
+	Severity v1alpha1.PisteurSeverity   `json:"severity"`
+	Object   v1alpha1.ObjectReference   `json:"object"`
+	Evidence []v1alpha1.FindingEvidence `json:"evidence"`
+	Marker   string                     `json:"marker,omitempty"`
+	Remedy   string                     `json:"remedy"`
+}
+
+// BlindSpot is a check a fixture expects blind, with its exact reasons.
+type BlindSpot struct {
+	Check   v1alpha1.PisteurCheck           `json:"check"`
+	Reasons []v1alpha1.CheckBlindSpotReason `json:"reasons"`
+}
+
+// Expected is a case's expected.yaml: its findings, or the blind spot that
+// stands for the check until it can be a finding.
+type Expected struct {
+	Findings  []Finding  `json:"findings,omitempty"`
+	BlindSpot *BlindSpot `json:"blindSpot,omitempty"`
+}
+
+// Case is one fixture: a directory under fixtures/.
+type Case struct {
+	// Name is the directory, from fixtures/: "MCP-01", "K8S-03/rolebinding".
+	Name string
+	// Objects is objects.yaml, empty when the case applies none.
+	Objects []byte
+	// RangerPatch is ranger-patch.json, a merge patch of TakeCareRanger
+	// main for the case's time; empty when the case has none.
+	RangerPatch []byte
+	Expected    Expected
+}
+
+// Check is the check the case is filed under: its first path segment.
+func (c Case) Check() v1alpha1.PisteurCheck {
+	name, _, _ := strings.Cut(c.Name, "/")
+	return v1alpha1.PisteurCheck(name)
+}
+
+// LoadCases reads every case under dir of fsys, sorted by name. A
+// directory holding an expected.yaml is a case; a file it does not know
+// fails the load, so that nothing sits in a case unread.
+func LoadCases(fsys fs.FS, dir string) ([]Case, error) {
+	var cases []Case
+	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		name := strings.TrimPrefix(path.Dir(p), dir+"/")
+		i := slices.IndexFunc(cases, func(c Case) bool { return c.Name == name })
+		if i < 0 {
+			cases = append(cases, Case{Name: name})
+			i = len(cases) - 1
+		}
+		raw, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return err
+		}
+		switch path.Base(p) {
+		case fileObjects:
+			cases[i].Objects = raw
+		case filePatch:
+			cases[i].RangerPatch = bytes.TrimSpace(raw)
+		case fileExpected:
+			if err := sigsyaml.UnmarshalStrict(raw, &cases[i].Expected); err != nil {
+				return fmt.Errorf("%s: %w", p, err)
+			}
+		default:
+			return fmt.Errorf("%s: not a file of a case (%s, %s, %s)", p, fileObjects, fileExpected, filePatch)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(cases, func(a, b Case) int { return cmp.Compare(a.Name, b.Name) })
+	return cases, nil
+}
+
+// Profile is what a healthy profile shows that a released chart does not.
+type Profile struct {
+	// TreeInstall names the Services, in the operator's namespace, whose
+	// pods run TakeCare's own images. The repository's chart names them by
+	// tag, their digests existing only once a release has pushed them: on
+	// an install from the tree, SUP-01 reports each, and nothing else.
+	TreeInstall []string `json:"treeInstall"`
+}
+
+// Healthy is healthy.yaml: what the Pisteur reports on a healthy platform.
+type Healthy struct {
+	// BlindSpots are the checks' blind spots and their reasons, in the
+	// order the Pisteur lists them, by readRBAC setting ("off", "on"). A
+	// check not named has none: it must pass.
+	BlindSpots map[string]map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason `json:"blindSpots"`
+	Profiles   map[string]Profile                                                   `json:"profiles"`
+}
+
+// LoadHealthy reads healthy.yaml.
+func LoadHealthy(raw []byte) (Healthy, error) {
+	var h Healthy
+	if err := sigsyaml.UnmarshalStrict(raw, &h); err != nil {
+		return h, err
+	}
+	return h, nil
+}
+
+// Strip keeps of a reported finding what a fixture names. The Map entry is
+// kept out because the bench binds no Map: a finding with one would differ
+// by nothing a fixture can say.
+func Strip(f v1alpha1.PisteurFinding) Finding {
+	return Finding{Check: f.Check, Family: f.Family, Severity: f.Severity, Object: f.Object, Evidence: f.Evidence, Marker: f.Marker, Remedy: f.Remedy}
+}
+
+// WantChecks is the checks' table of a platform with these blind spots
+// and these findings: Failed with its count where a finding is open,
+// BlindSpot where a reason stands, Passed otherwise.
+func WantChecks(blind map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason, findings []Finding) []v1alpha1.PisteurCheckStatus {
+	var out []v1alpha1.PisteurCheckStatus
+	for _, id := range v1alpha1.PisteurChecks {
+		st := v1alpha1.PisteurCheckStatus{Check: id, State: v1alpha1.CheckPassed, Reasons: blind[id]}
+		for _, f := range findings {
+			if f.Check == id {
+				st.Count++
+			}
+		}
+		switch {
+		case st.Count > 0:
+			st.State = v1alpha1.CheckFailed
+		case len(st.Reasons) > 0:
+			st.State = v1alpha1.CheckBlindSpot
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// sortFindings orders findings by check and object, for a diff that does
+// not depend on the order they were written in.
+func sortFindings(fs []Finding) []Finding {
+	out := slices.Clone(fs)
+	slices.SortFunc(out, func(a, b Finding) int {
+		return cmp.Or(cmp.Compare(a.Check, b.Check), cmp.Compare(a.Object.Kind, b.Object.Kind),
+			cmp.Compare(a.Object.Namespace, b.Object.Namespace), cmp.Compare(a.Object.Name, b.Object.Name))
+	})
+	return out
+}
+
+// Diff compares a sweep's result with what is expected of it: the
+// findings, whatever their order, and the whole checks' table. Empty when
+// they are the same; anything else, a finding more or less, another
+// severity, another evidence key, another blind spot, is a difference.
+func Diff(want []Finding, blind map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason, got *v1alpha1.TakeCarePisteurStatus) string {
+	var have []Finding
+	for _, f := range got.Findings {
+		have = append(have, Strip(f))
+	}
+	var out strings.Builder
+	if d := gocmp.Diff(sortFindings(want), sortFindings(have)); d != "" {
+		out.WriteString("findings (-want +got):\n" + d)
+	}
+	if d := gocmp.Diff(WantChecks(blind, want), got.Checks); d != "" {
+		out.WriteString("checks (-want +got):\n" + d)
+	}
+	return out.String()
+}

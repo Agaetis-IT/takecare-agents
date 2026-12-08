@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: AGT-03
+    family: agent
+    severity: Critical
+    object: { group: kagent.dev, kind: Agent, namespace: pisteur-bench, name: bench-direct-model }
+    evidence:
+      - ref: { group: kagent.dev, kind: ModelConfig, namespace: pisteur-bench, name: default-model-config }
+        field: spec.openAI.baseUrl
+        reason: NotGateway
+    remedy: docs/how-to/pisteur-findings.md#agt-03

@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# MCP-03, absent from the validated list: a kagent RemoteMCPServer in a
+# customer's namespace that no TakeCareConnector names. Over https, so that
+# MCP-02 has nothing to say; kagent does not watch this namespace, so the
+# server is never called.
+apiVersion: kagent.dev/v1alpha2
+kind: RemoteMCPServer
+metadata:
+  name: bench-unlisted
+  namespace: pisteur-bench
+spec:
+  description: The Pisteur bench's server no connector names, never reached.
+  protocol: STREAMABLE_HTTP
+  url: https://mcp.example.invalid/mcp
+  timeout: 30s
+  terminateOnClose: true

@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The bench's Pisteur on the demo profile: TakeCare's two namespaces, always
+# checked, the demo's application namespace and the bench's own, both read
+# through the kubernetes connector. No Map bound: a finding names its
+# object, which is what the fixtures expect.
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCarePisteur
+metadata:
+  name: main
+spec:
+  scope:
+    namespaces: [takecare-system, demo-apps, pisteur-bench]
+  connectors:
+    cluster: [kubernetes]

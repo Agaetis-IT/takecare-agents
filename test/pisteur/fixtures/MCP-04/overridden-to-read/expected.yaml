@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: MCP-04
+    family: mcp
+    severity: High
+    object: { group: takecare.agaetis.fr, kind: TakeCareConnector, namespace: takecare-system, name: bench-override }
+    evidence:
+      - ref: { group: takecare.agaetis.fr, kind: TakeCareConnector, namespace: takecare-system, name: bench-override }
+        field: status.tools[post_message]
+        reason: OverriddenToRead
+    remedy: docs/how-to/pisteur-findings.md#mcp-04
