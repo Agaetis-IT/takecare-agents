@@ -4,6 +4,7 @@
 package pisteur
 
 import (
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -504,5 +505,59 @@ func TestLongToolNameStaysUnderTheFieldBound(t *testing.T) {
 	}
 	if diff := cmp.Diff(first, fields()); diff != "" {
 		t.Errorf("fields not stable (-first +second):\n%s", diff)
+	}
+}
+
+// bareDefaults is the platform the chart installs when nothing is hardened
+// (charts/takecare/values.yaml as it ships, with a model and one Doc): the
+// Ranger at Apprentice with its default masking patterns and no cap, no
+// traces' endpoint on the platform, and so neither the engine's tracing nor
+// the collector's rule in the agents' egress.
+func bareDefaults() *Inventory {
+	inv := healthy()
+	inv.Ranger.Spec.Level = v1alpha1.LevelApprentice
+	inv.Ranger.Spec.Masking.Builtins = []v1alpha1.MaskingBuiltin{"CreditCard", "Email", "PhoneNumber", "Ssn"}
+	inv.Ranger.Spec.Caps = v1alpha1.Caps{}
+	inv.Platform.OTLPEndpoint = ""
+	pod := &inv.Agents[0].Pods[0]
+	pod.Env = slices.DeleteFunc(pod.Env, func(e EnvName) bool { return slices.Contains(TraceEndpointVariables, e.Name) })
+	inv.NetworkPolicies = []networkingv1.NetworkPolicy{agentsEgress(false), addonIngress()}
+	delete(inv.ServicePorts, "takecare-otel-collector")
+	return inv
+}
+
+// A chart installed on its bare defaults is not hardened, and the Pisteur
+// says so with exactly three findings, the ones the how-to names with the
+// values that clear each (docs/how-to/pisteur-findings.md, "A fresh
+// install"): the Ranger audits without masking, no cap applies to the
+// agent, and no trace is exported. Anything more would be a check that
+// cannot pass on the chart's own defaults; anything less, a how-to that
+// promises a finding the Pisteur no longer gives.
+func TestBareDefaultsGiveExactlyThreeFindings(t *testing.T) {
+	res := Sweep(bareDefaults(), nil)
+	want := []got{
+		{Check: v1alpha1.CheckAGT01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, Fields: []string{"spec.level"}},
+		{Check: v1alpha1.CheckGW02, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, Fields: []string{"spec.level"}},
+		{Check: v1alpha1.CheckTRC01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, Fields: []string{"spec.observability.otlp"}},
+	}
+	have := summarize(res.Findings)
+	slices.SortFunc(have, func(a, b got) int { return cmpString(string(a.Check), string(b.Check)) })
+	if d := cmp.Diff(want, have); d != "" {
+		t.Errorf("findings on the chart's bare defaults (-want +got):\n%s", d)
+	}
+	// The how-to names each of the three with its reason, under one heading.
+	doc, err := os.ReadFile("../../docs/how-to/pisteur-findings.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(doc), "\n## A fresh install\n")
+	if !ok {
+		t.Fatal(`the how-to has no "A fresh install" section`)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, g := range want {
+		if name := "`" + string(g.Check) + "` `" + string(g.Reasons[0]) + "`"; !strings.Contains(section, name) {
+			t.Errorf("the how-to's fresh install section does not name %s", name)
+		}
 	}
 }
