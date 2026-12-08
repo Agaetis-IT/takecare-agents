@@ -2,13 +2,20 @@
 # SPDX-FileCopyrightText: 2026 Agaetis
 # SPDX-License-Identifier: Apache-2.0
 #
-# pisteur-bench-paths.sh BASE [HEAD] says whether the Pisteur's bench must
-# run for the changes from BASE to HEAD (default HEAD): it prints
-# bench=true when they touch the Pisteur, its catalogue, its fixtures, what
-# it reads through (the kubernetes add-on's templates, the MCP client's
-# gate), the pins or the job itself, and bench=false otherwise, a line for
-# $GITHUB_OUTPUT. The pisteur-bench workflow runs it on every pull request,
-# so that its job always reports and can be a required check (spec 17 §13).
+# pisteur-bench-paths.sh BASE [HEAD] says whether the Pisteur's bench runs
+# on a pull request, for the changes from BASE to HEAD (default HEAD): it
+# prints bench=true when they touch the Pisteur itself, its catalogue, its
+# fixtures, what it reads through (the kubernetes add-on's templates, the
+# MCP client's gate), the pins or the job itself, and bench=false
+# otherwise, a line for $GITHUB_OUTPUT.
+#
+# The list is narrow on purpose: an early signal for who changes the
+# Pisteur, not a gate. The bench's result depends on the whole product
+# (both charts, the operator, every add-on), and no list of paths covers
+# that: the whole run at each release candidate does (spec 17 §13,
+# docs/release.md). A change this list misses is therefore benched at the
+# next release candidate, not on its pull request.
+#
 # It fails, instead of saying there is nothing to run, when it cannot tell:
 # no base, a diff that fails, or no changed file at all. Renames count as a
 # deletion and an addition (--no-renames), so that a file moved out of the
@@ -37,6 +44,6 @@ if grep -qE "$inputs" <<<"$changed"; then
   echo "pisteur-bench-paths: the Pisteur, its catalogue, a fixture, the kubernetes add-on or a pin changed: run" >&2
   echo bench=true
 else
-  echo "pisteur-bench-paths: nothing the Pisteur's bench reads changed: nothing to run" >&2
+  echo "pisteur-bench-paths: the Pisteur itself did not change: nothing to run (the release candidate's run covers the rest)" >&2
   echo bench=false
 fi

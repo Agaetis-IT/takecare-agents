@@ -7,25 +7,39 @@
 # applied alone, exactly its finding (hack/pisteur-bench.sh). No model and
 # no secret: the Pisteur calls no model, the platform's model address names
 # a Service that does not exist, and nothing leaves the runner but image
-# pulls. On every pull request and every push to main, so that it can be a
-# required check: the job always runs and reports. On a pull request that
-# touches none of the Pisteur, its catalogue, its fixtures, the kubernetes
-# add-on or the pins, it passes with nothing to run, its steps skipped (a
-# workflow left out by a paths filter would never report, and a required
-# check that never reports blocks the merge).
+# pulls.
+#
+# The bench's result depends on the whole product (both charts, the
+# operator, the add-ons, the pins), which only a whole run covers. So it
+# runs whole in two cases, and the release procedure makes the first one a
+# gate (docs/release.md: no final tag before the release candidate's bench
+# is green):
+#   - on the push of a release-candidate tag (vX.Y.Z-rc.N; a final tag
+#     vX.Y.Z does not match the filter), from the tag's commit;
+#   - by hand, on any ref: gh workflow run pisteur-bench.yaml --ref <ref>.
+# It also runs on a pull request that touches the Pisteur itself (its
+# code, its catalogue, its fixtures, the kubernetes add-on's templates, the
+# pins: hack/pisteur-bench-paths.sh, a narrow list on purpose), as an early
+# signal; on any other pull request the job passes with nothing to run,
+# its steps skipped. It is not a required check and is not meant to become
+# one: a pull request outside that list merges without a bench, and the
+# release candidate's run is what covers it.
 name: pisteur-bench
 
 on:
   push:
-    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"]
+  workflow_dispatch:
   pull_request:
 
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its older run; a release
+# candidate's run and a manual run are never cancelled.
 concurrency:
   group: pisteur-bench-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   bench:
@@ -41,11 +55,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # The bench's inputs (hack/pisteur-bench-paths.sh, which fails when it
-      # cannot tell instead of passing with nothing run). Nothing to run
-      # either when every file of this push, or of the whole pull request,
-      # is one no cluster reads (bench reports, docs, the root's Markdown,
-      # the site; hack/ci-changes.sh).
+      # A release candidate's tag and a manual run are whole. On a pull
+      # request, the Pisteur's own paths (hack/pisteur-bench-paths.sh, which
+      # fails when it cannot tell instead of passing with nothing run).
+      # Nothing to run either when every file of this push, or of the whole
+      # pull request, is one no cluster reads (bench reports, docs, the
+      # root's Markdown, the site; hack/ci-changes.sh).
       - id: paths
         env:
           EVENT: ${{ github.event_name }}
@@ -72,7 +87,7 @@ jobs:
           out="$(hack/pisteur-bench-paths.sh "$BASE" HEAD)"
           echo "$out" >>"$GITHUB_OUTPUT"
           if [[ "$out" == bench=false ]]; then
-            echo "nothing the Pisteur's bench reads changed: nothing to run" >>"$GITHUB_STEP_SUMMARY"
+            echo "the Pisteur itself did not change: nothing to run (the release candidate's run covers the rest)" >>"$GITHUB_STEP_SUMMARY"
           fi
       - if: steps.paths.outputs.bench == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -128,3 +143,13 @@ jobs:
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - if: steps.paths.outputs.bench == 'true'
         run: make pisteur-bench
+      # What a failed bench recorded, kept a week: each sweep's findings
+      # and checks' table, and the kubernetes server's captured answers
+      # about the bench's own objects (bin/pisteur-bench). No Secret is
+      # read by the bench and none is written there.
+      - if: failure() && steps.paths.outputs.bench == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pisteur-bench-results
+          path: bin/pisteur-bench
+          retention-days: 7
