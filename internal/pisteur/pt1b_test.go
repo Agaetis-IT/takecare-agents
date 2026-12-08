@@ -142,7 +142,7 @@ func TestEachPT1bFlawGivesItsFinding(t *testing.T) {
 		{"TRC-01: the platform exports no traces", func(inv *Inventory) {
 			inv.Platform.OTLPEndpoint = ""
 			inv.NetworkPolicies[0] = agentsEgress(false)
-		}, []got{{v1alpha1.CheckTRC01, v1alpha1.SeverityMedium, reasonsOf(v1alpha1.ReasonNoTraceExport), []string{"spec.observability.otlp"}}}},
+		}, []got{{v1alpha1.CheckTRC01, v1alpha1.SeverityMedium, reasonsOf(v1alpha1.ReasonNoTraceExport), []string{fieldPlatformOTLP}}}},
 		{"TRC-01: the engine gives the agent no endpoint", func(inv *Inventory) {
 			inv.Agents[0].Pods[0].Env = inv.Agents[0].Pods[0].Env[:1]
 		}, []got{{v1alpha1.CheckTRC01, v1alpha1.SeverityMedium, reasonsOf(v1alpha1.ReasonEngineTracingOff), []string{containerKagent + ".env"}}}},

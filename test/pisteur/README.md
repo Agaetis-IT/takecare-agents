@@ -8,6 +8,8 @@ make pisteur-bench-down   # delete the cluster
 go test ./test/pisteur/   # the fixtures against the catalogue, no cluster (part of make test)
 ```
 
+In CI it runs whole at each release candidate's tag, where it gates the final tag (`docs/release.md`), by hand on any ref (`gh workflow run pisteur-bench.yaml --ref <ref>`), and on the pull requests that touch the Pisteur itself; it is not a required check (spec 17 §13).
+
 It shares the demo's k3d cluster name and kubeconfig (`bin/takecare-demo.kubeconfig`), so it does not run beside `make demo-up` or `make e2e`, and never touches your kube context.
 
 ## What it asserts
@@ -25,8 +27,11 @@ A directory under `fixtures/`, named after its check; two directories under it w
 | `ranger-patch.json` | a merge patch of `TakeCareRanger` `main`, when the flaw is the Ranger's own spec; its spec is put back after |
 | `expected.yaml` | `findings`, or `blindSpot` for a check that cannot be a finding yet (AGT-02 until the Bib) |
 
+A result stands only when two sweeps in a row match what is expected and report the same thing (ids, first-seen dates, order, the checks' table): a platform still moving can match once in passing. A check's blind-spot reasons are compared in the order `healthy.yaml` writes them, which is the Pisteur's.
+
 Rules the unit tests hold a case to:
 
+- its directory holds these files and nothing else, and its `expected.yaml`: a file under another name fails the load;
 - its objects live in `pisteur-bench`, or in TakeCare's two namespaces under a name that says `bench`;
 - no Secret, and no image that can be pulled: an agent's pod names an image under the reserved `.invalid` domain and selects a node that does not exist, since the Pisteur reads objects and nothing has to run;
 - its expectation is one the catalogue can produce (family, severity, a reason its check admits, the how-to's anchor);

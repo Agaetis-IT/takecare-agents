@@ -114,23 +114,19 @@ func sweep(t *testing.T) *v1alpha1.TakeCarePisteurStatus {
 	}
 }
 
-// settle sweeps until diff finds nothing to say, and returns that sweep;
-// at the deadline it fails the test with the last difference.
+// settle sweeps until diff finds nothing to say of two sweeps in a row
+// that report the same thing (Settle), and returns the second; at the
+// deadline it fails the test with the last difference.
 func settle(t *testing.T, what string, diff func(*v1alpha1.TakeCarePisteurStatus) string) *v1alpha1.TakeCarePisteurStatus {
 	t.Helper()
 	deadline := time.Now().Add(settleWait)
-	for {
-		st := sweep(t)
-		d := diff(st)
-		if d == "" {
-			return st
-		}
-		if time.Now().After(deadline) {
-			t.Errorf("%s, still after %s:\n%s", what, settleWait, d)
-			return nil
-		}
-		time.Sleep(5 * time.Second)
+	st, d := Settle(func() *v1alpha1.TakeCarePisteurStatus { return sweep(t) }, diff,
+		func() bool { return time.Now().After(deadline) }, func() { time.Sleep(5 * time.Second) })
+	if d != "" {
+		t.Errorf("%s, still after %s:\n%s", what, settleWait, d)
+		return nil
 	}
+	return st
 }
 
 // ownImages are TakeCare's own images, from the one place the release

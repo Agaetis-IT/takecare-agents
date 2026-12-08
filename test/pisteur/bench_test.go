@@ -6,10 +6,14 @@ package pisteurbench
 import (
 	"bytes"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
@@ -251,6 +255,200 @@ func TestDiff(t *testing.T) {
 	for name, mutate := range wrong {
 		if Diff(want, blind, status(mutate)) == "" {
 			t.Errorf("%s: no difference seen", name)
+		}
+	}
+}
+
+// A check's blind-spot reasons are compared in the order given, neither
+// side sorted: the Pisteur lists them in a fixed order, and another one is
+// a difference.
+func TestDiffReadsReasonsInOrder(t *testing.T) {
+	blind := loadHealthy(t).BlindSpots[readRBACOff]
+	two := blind[v1alpha1.CheckK8S01]
+	if len(two) != 2 || two[0] == two[1] {
+		t.Fatalf("healthy.yaml, readRBAC off: K8S-01 is blind by %v, want two reasons to swap", two)
+	}
+	st := &v1alpha1.TakeCarePisteurStatus{Checks: WantChecks(blind, nil)}
+	if d := Diff(nil, blind, st); d != "" {
+		t.Fatalf("the expected result differs from itself:\n%s", d)
+	}
+	i := slices.IndexFunc(st.Checks, func(c v1alpha1.PisteurCheckStatus) bool { return c.Check == v1alpha1.CheckK8S01 })
+	st.Checks[i].Reasons = []v1alpha1.CheckBlindSpotReason{two[1], two[0]}
+	if Diff(nil, blind, st) == "" {
+		t.Errorf("K8S-01 blind by %v where %v is expected: no difference seen", st.Checks[i].Reasons, two)
+	}
+}
+
+// The findings are compared whatever their order, those that share their
+// check and their object included: the order is total, so that the same
+// findings written in two orders never show a difference.
+func TestDiffIgnoresTheFindingsOrder(t *testing.T) {
+	object := v1alpha1.ObjectReference{Group: "kagent.dev", Kind: "Agent", Namespace: benchNamespace, Name: "a"}
+	finding := func(mutate func(*Finding)) Finding {
+		f := Finding{
+			Check: v1alpha1.CheckSUP01, Family: v1alpha1.FamilySupplyChain, Severity: v1alpha1.SeverityMedium, Object: object,
+			Evidence: []v1alpha1.FindingEvidence{{Ref: v1alpha1.ObjectReference{Kind: kindPod, Namespace: benchNamespace, Name: "a-0"}, Field: "spec.containers[a].image", Reason: v1alpha1.ReasonTagOnly}},
+			Remedy:   pisteur.Remedy(v1alpha1.CheckSUP01),
+		}
+		mutate(&f)
+		return f
+	}
+	base := finding(func(*Finding) {})
+	// Each differs from base by one thing only, and never by its check or
+	// its object.
+	for name, other := range map[string]Finding{
+		"the evidence's field":  finding(func(f *Finding) { f.Evidence[0].Field = "spec.containers[b].image" }),
+		"the evidence's object": finding(func(f *Finding) { f.Evidence[0].Ref.Name = "a-1" }),
+		"the evidence's reason": finding(func(f *Finding) { f.Evidence[0].Reason = v1alpha1.ReasonNoEgressPolicy }),
+		"the severity":          finding(func(f *Finding) { f.Severity = v1alpha1.SeverityHigh }),
+		"the marker":            finding(func(f *Finding) { f.Marker = "m-masking" }),
+		"the remedy":            finding(func(f *Finding) { f.Remedy = "elsewhere" }),
+		"the family":            finding(func(f *Finding) { f.Family = v1alpha1.FamilyGateway }),
+	} {
+		for _, order := range [][]Finding{{base, other}, {other, base}} {
+			st := &v1alpha1.TakeCarePisteurStatus{Checks: WantChecks(nil, order)}
+			// The sweep reports them in the other order.
+			for _, f := range []Finding{order[1], order[0]} {
+				st.Findings = append(st.Findings, v1alpha1.PisteurFinding{
+					Check: f.Check, Family: f.Family, Severity: f.Severity, Object: f.Object, Evidence: f.Evidence, Marker: f.Marker, Remedy: f.Remedy,
+				})
+			}
+			if d := Diff(order, nil, st); d != "" {
+				t.Errorf("two findings that differ by %s, reported in the other order:\n%s", name, d)
+			}
+		}
+	}
+}
+
+// A case's directory holds its files and nothing else, and its expected
+// result: a file under another name would sit there unread, and its case
+// would pass for another reason than the one written.
+func TestLoadCasesRefusesWhatItDoesNotKnow(t *testing.T) {
+	const dir = "fixtures"
+	expected := &fstest.MapFile{Data: []byte("findings: []\n")}
+	objects := &fstest.MapFile{Data: []byte("kind: ConfigMap\n")}
+	good := func() fstest.MapFS {
+		return fstest.MapFS{
+			dir + "/GW-01/expected.yaml":          expected,
+			dir + "/GW-01/objects.yaml":           objects,
+			dir + "/K8S-03/one/expected.yaml":     expected,
+			dir + "/K8S-03/one/ranger-patch.json": &fstest.MapFile{Data: []byte("{}\n")},
+		}
+	}
+	cases, err := LoadCases(good(), dir)
+	if err != nil || len(cases) != 2 || cases[0].Name != "GW-01" || cases[1].Name != "K8S-03/one" || len(cases[0].Objects) == 0 || string(cases[1].RangerPatch) != "{}" {
+		t.Fatalf("the known files: %+v, %v", cases, err)
+	}
+	const (
+		unknown   = "not a file of a case"
+		beside    = "a file beside the cases"
+		noExpects = "a case without its expected.yaml"
+	)
+	for name, tc := range map[string]struct{ file, why string }{
+		"another spelling of the objects":  {dir + "/GW-01/objects.yml", unknown},
+		"another spelling of the expected": {dir + "/GW-01/expected.yml", unknown},
+		"a second objects file":            {dir + "/GW-01/objects-2.yaml", unknown},
+		"notes in a case":                  {dir + "/GW-01/README.md", unknown},
+		"a hidden file":                    {dir + "/GW-01/.objects.yaml.swp", unknown},
+		"a file in a nested case":          {dir + "/K8S-03/one/extra.yaml", unknown},
+		"a file beside the cases":          {dir + "/objects.yaml", beside},
+		"a case without its expected":      {dir + "/MCP-01/objects.yaml", noExpects},
+	} {
+		fsys := good()
+		fsys[tc.file] = objects
+		if cases, err := LoadCases(fsys, dir); err == nil {
+			t.Errorf("%s (%s): loaded as %d cases, want a refusal", name, tc.file, len(cases))
+		} else if !strings.Contains(err.Error(), path.Dir(tc.file)) || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: the refusal %q does not name %s and %q", name, err, path.Dir(tc.file), tc.why)
+		}
+	}
+}
+
+// Two sweeps in a row must match what is expected and report the same
+// thing: one sweep that matches, on a platform still moving, is not a
+// result.
+func TestSettle(t *testing.T) {
+	at := metav1.NewTime(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	sweepOf := func(ids ...string) *v1alpha1.TakeCarePisteurStatus {
+		st := &v1alpha1.TakeCarePisteurStatus{}
+		for _, id := range ids {
+			st.Findings = append(st.Findings, v1alpha1.PisteurFinding{ID: id, Check: v1alpha1.CheckGW01, FirstSeen: at})
+		}
+		return st
+	}
+	const notThere = "the finding is not there"
+	// A sweep is as expected when it holds the finding "want".
+	diff := func(st *v1alpha1.TakeCarePisteurStatus) string {
+		if !slices.ContainsFunc(st.Findings, func(f v1alpha1.PisteurFinding) bool { return f.ID == "want" }) {
+			return notThere
+		}
+		return ""
+	}
+	for _, tc := range []struct {
+		name   string
+		sweeps []*v1alpha1.TakeCarePisteurStatus
+		// used is how many sweeps it takes; settled, whether it stands.
+		used    int
+		settled bool
+		why     string
+	}{
+		{"two equal sweeps at once", []*v1alpha1.TakeCarePisteurStatus{sweepOf("want"), sweepOf("want")}, 2, true, ""},
+		{"not there, then twice", []*v1alpha1.TakeCarePisteurStatus{sweepOf(), sweepOf("want"), sweepOf("want")}, 3, true, ""},
+		{"seen once in passing, then gone, then twice", []*v1alpha1.TakeCarePisteurStatus{sweepOf("want"), sweepOf(), sweepOf("want"), sweepOf("want")}, 4, true, ""},
+		{"matching twice but not the same, then the same", []*v1alpha1.TakeCarePisteurStatus{sweepOf("want", "more"), sweepOf("want"), sweepOf("want")}, 3, true, ""},
+		{"seen once only", []*v1alpha1.TakeCarePisteurStatus{sweepOf("want")}, 1, false, "no second one"},
+		{"seen once, gone at the end", []*v1alpha1.TakeCarePisteurStatus{sweepOf("want"), sweepOf()}, 2, false, notThere},
+		{"matching, never twice the same", []*v1alpha1.TakeCarePisteurStatus{sweepOf("want"), sweepOf("want", "more")}, 2, false, "differ from each other"},
+		{"never there", []*v1alpha1.TakeCarePisteurStatus{sweepOf(), sweepOf()}, 2, false, notThere},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := 0
+			st, why := Settle(
+				func() *v1alpha1.TakeCarePisteurStatus { n++; return tc.sweeps[n-1] }, diff,
+				// The time is up at the last sweep written.
+				func() bool { return n == len(tc.sweeps) }, func() {})
+			if n != tc.used || (why == "") != tc.settled || !strings.Contains(why, tc.why) {
+				t.Errorf("%d sweeps, why %q; want %d sweeps, settled=%t, %q", n, why, tc.used, tc.settled, tc.why)
+			}
+			if st != tc.sweeps[n-1] {
+				t.Error("the sweep returned is not the last one")
+			}
+			if tc.settled && diff(st) != "" {
+				t.Error("it settled on a sweep that is not as expected")
+			}
+		})
+	}
+	// SameSweep itself: the ids, the first-seen dates, the order, what a
+	// finding holds and the checks' table; never the sweep's own dates.
+	base := func() *v1alpha1.TakeCarePisteurStatus {
+		st := sweepOf("a", "b")
+		st.Checks = WantChecks(nil, nil)
+		return st
+	}
+	same := base()
+	same.LastSweep = &v1alpha1.PisteurSweep{StartedAt: metav1.NewTime(at.Add(time.Hour)), Outcome: v1alpha1.SweepCompleted}
+	same.ObservedGeneration = 7
+	same.Findings[0].LastSeen = metav1.NewTime(at.Add(time.Hour))
+	if !SameSweep(base(), same) {
+		t.Error("two sweeps that differ by their own dates only are not the same")
+	}
+	for name, mutate := range map[string]func(*v1alpha1.TakeCarePisteurStatus){
+		"an id": func(st *v1alpha1.TakeCarePisteurStatus) { st.Findings[0].ID = "c" },
+		"a first-seen date": func(st *v1alpha1.TakeCarePisteurStatus) {
+			st.Findings[0].FirstSeen = metav1.NewTime(at.Add(time.Minute))
+		},
+		"the order":       func(st *v1alpha1.TakeCarePisteurStatus) { slices.Reverse(st.Findings) },
+		"a severity":      func(st *v1alpha1.TakeCarePisteurStatus) { st.Findings[1].Severity = v1alpha1.SeverityLow },
+		"a finding less":  func(st *v1alpha1.TakeCarePisteurStatus) { st.Findings = st.Findings[:1] },
+		"a check's state": func(st *v1alpha1.TakeCarePisteurStatus) { st.Checks[3].State = v1alpha1.CheckBlindSpot },
+		"a check's reasons": func(st *v1alpha1.TakeCarePisteurStatus) {
+			st.Checks[3].Reasons = []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotConnectorMissing}
+		},
+	} {
+		st := base()
+		mutate(st)
+		if SameSweep(base(), st) {
+			t.Errorf("two sweeps that differ by %s are said the same", name)
 		}
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -91,16 +92,23 @@ func (c Case) Check() v1alpha1.PisteurCheck {
 }
 
 // LoadCases reads every case under dir of fsys, sorted by name. A
-// directory holding an expected.yaml is a case; a file it does not know
-// fails the load, so that nothing sits in a case unread.
+// directory holding files is a case, and must hold its expected.yaml. A
+// file it does not know fails the load, wherever it sits (in a case,
+// beside the cases, under another spelling of a known name), so that
+// nothing lies among the fixtures unread: an objects.yml the bench never
+// applied would leave its case passing for another reason.
 func LoadCases(fsys fs.FS, dir string) ([]Case, error) {
 	var cases []Case
+	expected := map[string]bool{}
 	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
 			return nil
+		}
+		if path.Dir(p) == dir {
+			return fmt.Errorf("%s: a file beside the cases, not in one", p)
 		}
 		name := strings.TrimPrefix(path.Dir(p), dir+"/")
 		i := slices.IndexFunc(cases, func(c Case) bool { return c.Name == name })
@@ -121,6 +129,7 @@ func LoadCases(fsys fs.FS, dir string) ([]Case, error) {
 			if err := sigsyaml.UnmarshalStrict(raw, &cases[i].Expected); err != nil {
 				return fmt.Errorf("%s: %w", p, err)
 			}
+			expected[name] = true
 		default:
 			return fmt.Errorf("%s: not a file of a case (%s, %s, %s)", p, fileObjects, fileExpected, filePatch)
 		}
@@ -128,6 +137,11 @@ func LoadCases(fsys fs.FS, dir string) ([]Case, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, c := range cases {
+		if !expected[c.Name] {
+			return nil, fmt.Errorf("%s/%s: a case without its %s", dir, c.Name, fileExpected)
+		}
 	}
 	slices.SortFunc(cases, func(a, b Case) int { return cmp.Compare(a.Name, b.Name) })
 	return cases, nil
@@ -190,21 +204,86 @@ func WantChecks(blind map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason,
 	return out
 }
 
-// sortFindings orders findings by check and object, for a diff that does
-// not depend on the order they were written in.
+// sortFindings orders findings by check and object, then by everything
+// else they hold, for a diff that does not depend on the order they were
+// written in. The order is total: two findings that compare equal are the
+// same finding, so two lists of the same findings always sort alike,
+// whatever the order each came in.
 func sortFindings(findings []Finding) []Finding {
 	out := slices.Clone(findings)
+	// Everything a finding holds, strings and lists of strings, written as
+	// one: the last tie-break.
+	whole := func(f Finding) string { return fmt.Sprintf("%+v", f) }
 	slices.SortFunc(out, func(a, b Finding) int {
-		return cmp.Or(cmp.Compare(a.Check, b.Check), cmp.Compare(a.Object.Kind, b.Object.Kind),
-			cmp.Compare(a.Object.Namespace, b.Object.Namespace), cmp.Compare(a.Object.Name, b.Object.Name))
+		return cmp.Or(cmp.Compare(a.Check, b.Check), cmp.Compare(a.Object.Group, b.Object.Group), cmp.Compare(a.Object.Kind, b.Object.Kind),
+			cmp.Compare(a.Object.Namespace, b.Object.Namespace), cmp.Compare(a.Object.Name, b.Object.Name),
+			cmp.Compare(whole(a), whole(b)))
 	})
 	return out
 }
 
+// SameSweep says whether two sweeps report the same thing: the same
+// findings, in the same order, with the same ids and first-seen dates, and
+// the same checks' table. What a sweep says of itself (when it ran, its
+// generation) is left out.
+func SameSweep(a, b *v1alpha1.TakeCarePisteurStatus) bool {
+	type seen struct {
+		ID    string
+		First string
+		Finding
+	}
+	list := func(st *v1alpha1.TakeCarePisteurStatus) []seen {
+		out := make([]seen, 0, len(st.Findings))
+		for _, f := range st.Findings {
+			out = append(out, seen{ID: f.ID, First: f.FirstSeen.UTC().Format(time.RFC3339), Finding: Strip(f)})
+		}
+		return out
+	}
+	empty := cmpopts.EquateEmpty()
+	return gocmp.Equal(list(a), list(b), empty) && gocmp.Equal(a.Checks, b.Checks, empty)
+}
+
+// Settle sweeps until the platform shows what is expected and holds it:
+// two consecutive sweeps for which diff finds nothing to say and that
+// report the same thing (SameSweep). It returns the second of them. One
+// sweep that matches is not enough: a platform still moving can match
+// once in passing, and a fixture's finding seen once could be gone at the
+// next sweep. When expired says the time is up, it returns the last sweep
+// and why it does not stand; pause waits between two sweeps.
+func Settle(sweep func() *v1alpha1.TakeCarePisteurStatus, diff func(*v1alpha1.TakeCarePisteurStatus) string, expired func() bool, pause func()) (*v1alpha1.TakeCarePisteurStatus, string) {
+	var held *v1alpha1.TakeCarePisteurStatus
+	for {
+		st := sweep()
+		d := diff(st)
+		switch {
+		case d != "":
+			held = nil
+		case held != nil && SameSweep(held, st):
+			return st, ""
+		case held != nil:
+			d = "two sweeps in a row match what is expected, and differ from each other in ids, dates or order"
+			held = st
+		default:
+			d = "one sweep matches what is expected, and no second one came to confirm it"
+			held = st
+		}
+		if expired() {
+			return st, d
+		}
+		if held == nil {
+			pause()
+		}
+	}
+}
+
 // Diff compares a sweep's result with what is expected of it: the
-// findings, whatever their order, and the whole checks' table. Empty when
-// they are the same; anything else, a finding more or less, another
-// severity, another evidence key, another blind spot, is a difference.
+// findings, whatever their order, and the whole checks' table, each
+// check's blind-spot reasons in the order given. The Pisteur lists a
+// check's reasons in a fixed order, the one healthy.yaml and the fixtures
+// write: neither side is sorted, and another order is a difference, as it
+// would be between two sweeps of the same platform. Empty when they are
+// the same; anything else, a finding more or less, another severity,
+// another evidence key, another blind spot, is a difference.
 func Diff(want []Finding, blind map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason, got *v1alpha1.TakeCarePisteurStatus) string {
 	have := make([]Finding, 0, len(got.Findings))
 	for _, f := range got.Findings {

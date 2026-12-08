@@ -23,6 +23,12 @@ import (
 // fieldKagentOpenAIKey is the provider key variable kagent injects.
 const fieldKagentOpenAIKey = "spec.containers[kagent].env[OPENAI_API_KEY]"
 
+// The Ranger's level and the platform's traces' endpoint, as evidence fields.
+const (
+	fieldRangerLevel  = "spec.level"
+	fieldPlatformOTLP = "spec.observability.otlp"
+)
+
 // got is what a check found: its reasons and evidence fields, in order.
 type got struct {
 	Check    v1alpha1.PisteurCheck
@@ -117,8 +123,8 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		{"AGT-01: the Ranger below Practitioner", func(inv *Inventory) {
 			inv.Ranger.Spec.Level = v1alpha1.LevelApprentice
 		}, []got{
-			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, []string{"spec.level"}},
-			{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, []string{"spec.level"}},
+			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, []string{fieldRangerLevel}},
+			{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, []string{fieldRangerLevel}},
 		}},
 		{"AGT-01: no cap on the agent's model", func(inv *Inventory) {
 			inv.Ranger.Spec.Caps.Models[0].Name = "other"
@@ -203,7 +209,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		{"GW-01: the collector's rule with no collector on the platform", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "" }, []got{
 			{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}},
 			// The platform exports no traces either.
-			{v1alpha1.CheckTRC01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, []string{"spec.observability.otlp"}},
+			{v1alpha1.CheckTRC01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, []string{fieldPlatformOTLP}},
 		}},
 		{"GW-01: a collector outside the cluster admits nothing", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "https://otlp.example.com:4317" },
 			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}}}},
@@ -536,9 +542,9 @@ func bareDefaults() *Inventory {
 func TestBareDefaultsGiveExactlyThreeFindings(t *testing.T) {
 	res := Sweep(bareDefaults(), nil)
 	want := []got{
-		{Check: v1alpha1.CheckAGT01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, Fields: []string{"spec.level"}},
-		{Check: v1alpha1.CheckGW02, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, Fields: []string{"spec.level"}},
-		{Check: v1alpha1.CheckTRC01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, Fields: []string{"spec.observability.otlp"}},
+		{Check: v1alpha1.CheckAGT01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, Fields: []string{fieldRangerLevel}},
+		{Check: v1alpha1.CheckGW02, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, Fields: []string{fieldRangerLevel}},
+		{Check: v1alpha1.CheckTRC01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, Fields: []string{fieldPlatformOTLP}},
 	}
 	have := summarize(res.Findings)
 	slices.SortFunc(have, func(a, b got) int { return cmpString(string(a.Check), string(b.Check)) })
