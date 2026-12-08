@@ -352,9 +352,9 @@ func TestGuardrailNeverPaused(t *testing.T) {
 // through other changes and may lose it, but never gets a new value.
 func TestGuardrailAlreadyPaused(t *testing.T) {
 	f := setup(t)
-	ctx := context.Background()
 	for _, g := range guardrails {
 		t.Run(g.role, func(t *testing.T) {
+			ctx := context.Background()
 			b := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
 			if err := f.admin.Get(ctx, client.ObjectKey{Name: g.policy}, b); err != nil {
 				t.Fatal(err)
