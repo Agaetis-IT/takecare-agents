@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/duration"
@@ -46,6 +47,9 @@ type Status struct {
 	Connectors     []Connector `json:"connectors"`
 	Surveys        []RunRecord `json:"surveys"`
 	Investigations []RunRecord `json:"investigations"`
+	// PisteurNotReadable is set when the reader may not list the
+	// TakeCarePisteurs: status then shows the rest, and says so.
+	PisteurNotReadable bool `json:"pisteurNotReadable,omitempty"`
 	// VersionSkew is set when takecare and the cluster are more than one
 	// minor version apart.
 	VersionSkew *VersionSkew `json:"versionSkew,omitempty"`
@@ -216,6 +220,13 @@ func readStatus(ctx context.Context, r lister, ns string) (*Status, error) {
 		// A cluster installed before the Pisteur's kind has no Pisteur:
 		// that is the whole answer, not a list status could not read.
 		if l.list == client.ObjectList(&pisteurs) && apimeta.IsNoMatchError(err) {
+			continue
+		}
+		// A reader whose role predates the Pisteur may not list it: status
+		// shows the rest and says the Pisteur is not readable, as for the
+		// kind being absent. Refused on any other kind, status stops.
+		if l.list == client.ObjectList(&pisteurs) && apierrors.IsForbidden(err) {
+			s.PisteurNotReadable = true
 			continue
 		}
 		if err != nil {
@@ -392,7 +403,7 @@ func (s *Status) write(w io.Writer, now time.Time) error {
 		}
 	}
 	b.WriteString("\nROLES\n")
-	if len(s.Roles) == 0 {
+	if len(s.Roles) == 0 && !s.PisteurNotReadable {
 		b.WriteString("  none found\n")
 	}
 	for _, r := range s.Roles {
@@ -406,6 +417,9 @@ func (s *Status) write(w io.Writer, now time.Time) error {
 		for _, x := range r.BlindSpots {
 			fmt.Fprintf(&b, "    blind spot %s: %s%s\n", x.Entity, x.Reason, suffix(x.Message))
 		}
+	}
+	if s.PisteurNotReadable {
+		b.WriteString("  TakeCarePisteur: not readable (list on takecarepisteurs is forbidden)\n")
 	}
 	b.WriteString("\nCONNECTORS\n")
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)

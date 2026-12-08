@@ -170,7 +170,7 @@ Shows what the install says about itself, for the operator's namespace (`--names
 
 - the `TakeCarePlatform` and its conditions;
 - each role (`TakeCareDoc`, `TakeCareIntendant`, `TakeCareRanger`): its level, its `Ready` condition, its other conditions that report a problem (not `True`, or `Degraded` set to `True`), and its blind spots;
-- the Pisteur (`TakeCarePisteur`), as a role, with one more line: when it last swept, how that sweep ended, and its open findings by severity. What each finding means and how to close it is in [The Pisteur's findings](pisteur-findings.md);
+- the Pisteur (`TakeCarePisteur`), as a role, with one more line: when it last swept, how that sweep ended, and its open findings by severity. What each finding means and how to close it is in [The Pisteur's findings](pisteur-findings.md). A reader whose role lacks `list` on `takecarepisteurs` sees the rest and the line `TakeCarePisteur: not readable (list on takecarepisteurs is forbidden)` instead;
 - each `TakeCareConnector`: `Ready`, its tools counted by class (`read`, `propose`, `act`), the number marked `content`, and the Map revision a `map` connector serves;
 - the five newest surveys and investigations: phase, trigger (the alert, for an investigation), age, and the reason of one that did not complete.
 

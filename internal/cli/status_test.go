@@ -10,13 +10,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -252,10 +255,84 @@ func TestStatusWithoutThePisteurKind(t *testing.T) {
 	if len(s.Roles) != 3 {
 		t.Errorf("%d roles, want the Doc, the Intendant and the Ranger", len(s.Roles))
 	}
-	_, err = readStatus(t.Context(), pisteurLists{Reader: fakeReader(t, fixtures()...), err: errors.New("forbidden")}, testNS)
-	if err == nil || err.Error() != "list takecarepisteurs in the cluster: forbidden" {
+	_, err = readStatus(t.Context(), pisteurLists{Reader: fakeReader(t, fixtures()...), err: errors.New("timeout")}, testNS)
+	if err == nil || err.Error() != "list takecarepisteurs in the cluster: timeout" {
 		t.Errorf("err = %v", err)
 	}
+}
+
+// A reader's role written before the Pisteur may not list it: status shows
+// the rest, as when the kind is absent, and says the Pisteur is not
+// readable instead of stopping. Its exit code is the rest's: what status
+// cannot read is not counted as not Ready. Forbidden on another kind still
+// stops it.
+func TestStatusPisteurForbidden(t *testing.T) {
+	forbidden := func(resource string) error {
+		return apierrors.NewForbidden(schema.GroupResource{Group: v1alpha1.GroupVersion.Group, Resource: resource}, "", errors.New("the reader may not list it"))
+	}
+	s, err := readStatus(t.Context(), pisteurLists{Reader: fakeReader(t, fixtures()...), err: forbidden("takecarepisteurs")}, testNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.PisteurNotReadable {
+		t.Error("pisteurNotReadable is not set")
+	}
+	for _, r := range s.Roles {
+		if r.Kind == v1alpha1.KindTakeCarePisteur {
+			t.Errorf("a Pisteur row %s is shown though the list was refused", r.Name)
+		}
+	}
+	all, err := readStatus(t.Context(), fakeReader(t, fixtures()...), testNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all.PisteurNotReadable {
+		t.Error("pisteurNotReadable is set though the list was read")
+	}
+	if diff := cmp.Diff(all.NotReady, s.NotReady); diff != "" {
+		t.Errorf("notReady changes when the Pisteur is not readable (-readable +refused):\n%s", diff)
+	}
+	var text bytes.Buffer
+	if err := s.write(&text, testNow); err != nil {
+		t.Fatal(err)
+	}
+	golden.Assert(t, "status-pisteur-forbidden.txt", text.Bytes())
+	a := &app{stdout: new(bytes.Buffer)}
+	if err := a.printJSON(s); err != nil {
+		t.Fatal(err)
+	}
+	if out := a.stdout.(*bytes.Buffer).String(); !strings.Contains(out, `"pisteurNotReadable": true`) {
+		t.Errorf("the JSON output does not say pisteurNotReadable:\n%s", out)
+	}
+
+	// With no role at all, the line stands alone: not "none found".
+	only := &Status{Namespace: testNS, PisteurNotReadable: true}
+	text.Reset()
+	if err := only.write(&text, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := text.String(); strings.Contains(got, "ROLES\n  none found") || !strings.Contains(got, "ROLES\n  TakeCarePisteur: not readable") {
+		t.Errorf("no role and the Pisteur not readable:\n%s", got)
+	}
+
+	// The same refusal on another kind stops status, naming it.
+	r := refusingWith{Reader: fakeReader(t, fixtures()...), err: forbidden("takecareconnectors")}
+	if _, err := readStatus(t.Context(), r, testNS); err == nil || !apierrors.IsForbidden(err) || !strings.HasPrefix(err.Error(), "list takecareconnectors in namespace "+testNS+": ") {
+		t.Errorf("forbidden on the connectors: err = %v, want status stopped", err)
+	}
+}
+
+// refusingWith answers the connectors' list with err.
+type refusingWith struct {
+	client.Reader
+	err error
+}
+
+func (r refusingWith) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*v1alpha1.TakeCareConnectorList); ok {
+		return r.err
+	}
+	return r.Reader.List(ctx, list, opts...)
 }
 
 // Spec 17 §12: the Pisteur's line gives its last sweep and its open

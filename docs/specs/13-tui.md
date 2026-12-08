@@ -61,7 +61,7 @@ Reads the cluster (§6) and shows, for the operator's namespace (`--namespace`, 
 
 - the `TakeCarePlatform`: its conditions;
 - each role (`TakeCareDoc`, `TakeCareIntendant`, `TakeCareRanger`): its nickname when it has one, as "nickname · kind" (spec 06 §1), its level, its pause (ADR 0023): the end of an honoured one, or why one was ignored, `Ready` with its reason and message, its other conditions that are not `True`, its blind spots with their reasons;
-- the `TakeCarePisteur`, as a role, with one more line (spec 17 §12): its last sweep's time and outcome, and its open findings counted by severity, as its status counts them. A cluster whose CRDs predate the kind has no Pisteur, and `status` shows the rest;
+- the `TakeCarePisteur`, as a role, with one more line (spec 17 §12): its last sweep's time and outcome, and its open findings counted by severity, as its status counts them. A cluster whose CRDs predate the kind has no Pisteur, and `status` shows the rest; a reader refused the list of `takecarepisteurs` is shown the rest too, with a line saying the Pisteur is not readable, the one list whose refusal does not stop `status`;
 - each `TakeCareConnector`: `Ready`, its tools counted by class (`read`, `propose`, `act`) and, separately, the number marked `content` (ADR 0014 §5), its Map revision for a `map` connector;
 - the five newest `TakeCareSurvey` and `TakeCareInvestigation` records: phase, trigger, age, and the reason of one that did not complete.
 
