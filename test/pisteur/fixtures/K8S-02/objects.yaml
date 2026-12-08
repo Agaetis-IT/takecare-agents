@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# K8S-02, reads Secrets: an agent's ServiceAccount bound to a Role that may
+# get Secrets. No Secret exists in the namespace, the agent never runs and
+# its pod is never scheduled (test/pisteur/base.yaml).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bench-reads-secrets
+  namespace: pisteur-bench
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bench-reads-secrets
+  namespace: pisteur-bench
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bench-reads-secrets
+  namespace: pisteur-bench
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bench-reads-secrets
+subjects:
+  - kind: ServiceAccount
+    name: bench-reads-secrets
+    namespace: pisteur-bench
+---
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: bench-reads-secrets
+  namespace: pisteur-bench
+spec:
+  type: BYO
+  description: The Pisteur bench's agent that may read Secrets, never run.
+  byo:
+    deployment:
+      image: registry.invalid/pisteur-bench/agent:1
+      replicas: 0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bench-reads-secrets-0
+  namespace: pisteur-bench
+  labels:
+    app: kagent
+    kagent: bench-reads-secrets
+spec:
+  serviceAccountName: bench-reads-secrets
+  automountServiceAccountToken: false
+  nodeSelector:
+    takecare.agaetis.fr/pisteur-bench: never-scheduled
+  containers:
+    - name: kagent
+      image: registry.invalid/pisteur-bench/agent:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      env:
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: http://otel-collector.takecare-system.svc:4317

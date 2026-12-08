@@ -37,6 +37,18 @@ A finding holds keys and references only: its check, severity, the object, and e
 
 Blind spots are said, never counted as passes: `AGT-02` is one (`BibNotAvailable`) until TakeCare's agents carry a Bib. The operator lists no Service in the engine's namespace, so an MCP server there that is not a kagent `RemoteMCPServer` is not seen: `MCP-01`, `MCP-03` and `K8S-01` to `K8S-03` say `ServicesNotListed` at every sweep. The other blind spots come from what the connectors could not read ([below](#reading-your-namespaces)): `ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing` and `KagentKindNotListed`. So is `AGT-03` when an agent's pod takes variables from a whole Secret (`EnvFromNotInspected`, see below). The `Degraded` condition names the namespaces no connector reads, and says when the Map could not be read.
 
+## A fresh install
+
+A chart installed on its bare defaults is not hardened, and the Pisteur says so. With a model and one role set, and nothing else, its first sweep shows three findings. They are true of the install, not bugs of the checks, and the chart's defaults stay as they are: you choose when to move from auditing to enforcing.
+
+| Finding | Why, on the defaults | The values that clear it |
+| --- | --- | --- |
+| `GW-02` `MaskingAudit`, once | `ranger.level` is `Apprentice`: the masking patterns are set, and audit only | `ranger.level: Practitioner` |
+| `AGT-01` `RangerBelowPractitioner`, on each agent | the same level: nothing is capped | `ranger.level: Practitioner`, with a cap: `ranger.caps.gateway`, or a `ranger.caps.models` entry for the agent's model (without one the finding becomes `NoCap`) |
+| `TRC-01` `NoTraceExport`, on each agent | `platform.observability.otlp` is unset | `platform.observability.otlp` (an endpoint and its protocol), with the engine's tracing, `kagent.otel.tracing` (without it the finding becomes `EngineTracingOff`), and the collector admitted by the agents' egress policy, `networkPolicies.engineAgentsEgress.otlp` |
+
+The sections [AGT-01](#agt-01), [GW-02](#gw-02) and [TRC-01](#trc-01) below give each reason in full. A worked example is the values file the Pisteur's bench installs the chart's defaults with, [`test/pisteur/values-default.yaml`](../../test/pisteur/values-default.yaml): a model, kagent's database, the `kubernetes` add-on, then exactly these values, with which the same platform gives no finding. Its figures (600 requests a minute on the gateway, 2,000,000 tokens an hour on the model) and its addresses are the bench's: set your own.
+
 ## Reading your namespaces
 
 The namespaces of `scope.namespaces` beyond TakeCare's two, the ClusterRoles and the ClusterRoleBindings are read through a `kubernetes` connector of `connectors.cluster`, the add-on's or one of yours declared by URL, with `resources_list` and `resources_get`. The operator itself gets no right in your namespaces and never reads ClusterRoles. Turn on in the chart:

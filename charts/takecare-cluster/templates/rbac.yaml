@@ -103,7 +103,7 @@ subjects:
 ---
 # Opt-in (cluster.readRBAC, spec 17 §8): the ClusterRoles and
 # ClusterRoleBindings, cluster-wide, for the Pisteur to read the rights of
-# the agents' and MCP servers' ServiceAccounts. get, list and watch only.
+# the agents' and MCP servers' ServiceAccounts. get and list only.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

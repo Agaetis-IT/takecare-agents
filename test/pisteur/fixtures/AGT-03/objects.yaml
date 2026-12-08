@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# AGT-03, model reached directly: a customer's agent whose ModelConfig is
+# aimed at a provider, not at the gateway. The agent names no ModelConfig,
+# so it uses kagent's default-model-config of its namespace. Neither runs:
+# kagent does not watch this namespace. The Secret named does not exist:
+# the Pisteur reads its name only.
+apiVersion: kagent.dev/v1alpha2
+kind: ModelConfig
+metadata:
+  name: default-model-config
+  namespace: pisteur-bench
+spec:
+  provider: OpenAI
+  model: bench-model
+  apiKeySecret: bench-provider
+  apiKeySecretKey: value
+  openAI:
+    baseUrl: https://api.openai.com/v1
+---
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: bench-direct-model
+  namespace: pisteur-bench
+spec:
+  type: BYO
+  description: The Pisteur bench's agent aimed at a provider, never run.
+  byo:
+    deployment:
+      image: registry.invalid/pisteur-bench/agent:1
+      replicas: 0

@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# AGT-04, tools wider than its level allows: an agent written by hand in the
+# engine's namespace with the labels of the demo Doc's own agent, given a
+# tool the history connector does not list. A tool a connector's status
+# does not list counts as act, which a Doc below Expert is never given. It
+# names the Doc's own ModelConfig, through the gateway, and has no replica:
+# no pod runs.
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: bench-wide-tools
+  namespace: kagent
+  labels:
+    takecare.agaetis.fr/role: doc
+    takecare.agaetis.fr/owner: doc
+    takecare.agaetis.fr/owner-ns: takecare-system
+spec:
+  type: Declarative
+  description: The Pisteur bench's agent with a tool above its role's level, never run.
+  declarative:
+    runtime: python
+    modelConfig: takecare-doc-doc
+    systemMessage: The Pisteur bench's agent. It never runs.
+    deployment:
+      replicas: 0
+    tools:
+      - type: McpServer
+        mcpServer:
+          apiGroup: kagent.dev
+          kind: RemoteMCPServer
+          name: bench-wide-tools-history
+          toolNames:
+            - investigations_list
+            - bench_act

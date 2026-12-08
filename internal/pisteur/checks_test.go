@@ -4,6 +4,7 @@
 package pisteur
 
 import (
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,12 @@ import (
 
 // fieldKagentOpenAIKey is the provider key variable kagent injects.
 const fieldKagentOpenAIKey = "spec.containers[kagent].env[OPENAI_API_KEY]"
+
+// The Ranger's level and the platform's traces' endpoint, as evidence fields.
+const (
+	fieldRangerLevel  = "spec.level"
+	fieldPlatformOTLP = "spec.observability.otlp"
+)
 
 // got is what a check found: its reasons and evidence fields, in order.
 type got struct {
@@ -116,8 +123,8 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		{"AGT-01: the Ranger below Practitioner", func(inv *Inventory) {
 			inv.Ranger.Spec.Level = v1alpha1.LevelApprentice
 		}, []got{
-			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, []string{"spec.level"}},
-			{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, []string{"spec.level"}},
+			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, []string{fieldRangerLevel}},
+			{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, []string{fieldRangerLevel}},
 		}},
 		{"AGT-01: no cap on the agent's model", func(inv *Inventory) {
 			inv.Ranger.Spec.Caps.Models[0].Name = "other"
@@ -202,7 +209,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		{"GW-01: the collector's rule with no collector on the platform", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "" }, []got{
 			{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}},
 			// The platform exports no traces either.
-			{v1alpha1.CheckTRC01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, []string{"spec.observability.otlp"}},
+			{v1alpha1.CheckTRC01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, []string{fieldPlatformOTLP}},
 		}},
 		{"GW-01: a collector outside the cluster admits nothing", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "https://otlp.example.com:4317" },
 			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}}}},
@@ -504,5 +511,59 @@ func TestLongToolNameStaysUnderTheFieldBound(t *testing.T) {
 	}
 	if diff := cmp.Diff(first, fields()); diff != "" {
 		t.Errorf("fields not stable (-first +second):\n%s", diff)
+	}
+}
+
+// bareDefaults is the platform the chart installs when nothing is hardened
+// (charts/takecare/values.yaml as it ships, with a model and one Doc): the
+// Ranger at Apprentice with its default masking patterns and no cap, no
+// traces' endpoint on the platform, and so neither the engine's tracing nor
+// the collector's rule in the agents' egress.
+func bareDefaults() *Inventory {
+	inv := healthy()
+	inv.Ranger.Spec.Level = v1alpha1.LevelApprentice
+	inv.Ranger.Spec.Masking.Builtins = []v1alpha1.MaskingBuiltin{"CreditCard", "Email", "PhoneNumber", "Ssn"}
+	inv.Ranger.Spec.Caps = v1alpha1.Caps{}
+	inv.Platform.OTLPEndpoint = ""
+	pod := &inv.Agents[0].Pods[0]
+	pod.Env = slices.DeleteFunc(pod.Env, func(e EnvName) bool { return slices.Contains(TraceEndpointVariables, e.Name) })
+	inv.NetworkPolicies = []networkingv1.NetworkPolicy{agentsEgress(false), addonIngress()}
+	delete(inv.ServicePorts, "takecare-otel-collector")
+	return inv
+}
+
+// A chart installed on its bare defaults is not hardened, and the Pisteur
+// says so with exactly three findings, the ones the how-to names with the
+// values that clear each (docs/how-to/pisteur-findings.md, "A fresh
+// install"): the Ranger audits without masking, no cap applies to the
+// agent, and no trace is exported. Anything more would be a check that
+// cannot pass on the chart's own defaults; anything less, a how-to that
+// promises a finding the Pisteur no longer gives.
+func TestBareDefaultsGiveExactlyThreeFindings(t *testing.T) {
+	res := Sweep(bareDefaults(), nil)
+	want := []got{
+		{Check: v1alpha1.CheckAGT01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, Fields: []string{fieldRangerLevel}},
+		{Check: v1alpha1.CheckGW02, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, Fields: []string{fieldRangerLevel}},
+		{Check: v1alpha1.CheckTRC01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, Fields: []string{fieldPlatformOTLP}},
+	}
+	have := summarize(res.Findings)
+	slices.SortFunc(have, func(a, b got) int { return cmpString(string(a.Check), string(b.Check)) })
+	if d := cmp.Diff(want, have); d != "" {
+		t.Errorf("findings on the chart's bare defaults (-want +got):\n%s", d)
+	}
+	// The how-to names each of the three with its reason, under one heading.
+	doc, err := os.ReadFile("../../docs/how-to/pisteur-findings.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(doc), "\n## A fresh install\n")
+	if !ok {
+		t.Fatal(`the how-to has no "A fresh install" section`)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, g := range want {
+		if name := "`" + string(g.Check) + "` `" + string(g.Reasons[0]) + "`"; !strings.Contains(section, name) {
+			t.Errorf("the how-to's fresh install section does not name %s", name)
+		}
 	}
 }

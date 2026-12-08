@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: K8S-02
+    family: rights
+    severity: High
+    object: { kind: ServiceAccount, namespace: pisteur-bench, name: bench-reads-secrets }
+    evidence:
+      - ref: { group: rbac.authorization.k8s.io, kind: RoleBinding, namespace: pisteur-bench, name: bench-reads-secrets }
+        field: roleRef.rules[0]
+        reason: SecretsRead
+    remedy: docs/how-to/pisteur-findings.md#k8s-02

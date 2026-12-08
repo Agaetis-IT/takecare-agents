@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: K8S-03
+    family: rights
+    severity: Critical
+    object: { kind: ServiceAccount, namespace: pisteur-bench, name: bench-admin-everywhere }
+    evidence:
+      - ref: { group: rbac.authorization.k8s.io, kind: ClusterRoleBinding, name: pisteur-bench-admin-everywhere }
+        field: roleRef
+        reason: ClusterAdmin
+    remedy: docs/how-to/pisteur-findings.md#k8s-03

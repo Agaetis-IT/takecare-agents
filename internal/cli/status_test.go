@@ -9,12 +9,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -73,6 +78,20 @@ func fixtures() []client.Object {
 		&v1alpha1.TakeCareDoc{ObjectMeta: meta("elsewhere", "other", time.Hour)},
 		&v1alpha1.TakeCareRanger{ObjectMeta: meta("main", "", time.Hour), Spec: v1alpha1.TakeCareRangerSpec{GuardrailCommonSpec: v1alpha1.GuardrailCommonSpec{Level: v1alpha1.LevelApprentice, DisplayName: "Rescue One"}},
 			Status: v1alpha1.TakeCareRangerStatus{Conditions: []metav1.Condition{readyTrue}}},
+		// The Pisteur's line: its counts summed over the families.
+		&v1alpha1.TakeCarePisteur{ObjectMeta: meta("main", "", time.Hour), Status: v1alpha1.TakeCarePisteurStatus{
+			RoleStatus: v1alpha1.RoleStatus{Level: v1alpha1.LevelApprentice, Conditions: []metav1.Condition{
+				readyTrue,
+				cond("FindingsOpen", metav1.ConditionTrue, "HighFindings", "3 findings at High or above"),
+			}},
+			LastSweep: &v1alpha1.PisteurSweep{StartedAt: metav1.NewTime(testNow.Add(-2 * time.Hour)), Outcome: v1alpha1.SweepCompleted},
+			Counts: []v1alpha1.PisteurCount{
+				{Family: v1alpha1.FamilyAgent, Severity: v1alpha1.SeverityCritical, Open: 1},
+				{Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityHigh, Open: 1},
+				{Family: v1alpha1.FamilyRights, Severity: v1alpha1.SeverityHigh, Open: 1},
+				{Family: v1alpha1.FamilyGateway, Severity: v1alpha1.SeverityMedium, Open: 4},
+			},
+		}},
 		&v1alpha1.TakeCareConnector{ObjectMeta: meta("kubernetes", testNS, time.Hour),
 			Spec: v1alpha1.TakeCareConnectorSpec{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster, v1alpha1.ConnectorLogs}},
 			Status: v1alpha1.TakeCareConnectorStatus{Conditions: []metav1.Condition{readyTrue}, Tools: []v1alpha1.ToolStatus{
@@ -203,6 +222,155 @@ func TestStatusReadError(t *testing.T) {
 	_, err := readStatus(t.Context(), r, testNS)
 	if err == nil || err.Error() != "list takecareconnectors in namespace takecare-system: forbidden" {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// pisteurLists answers the Pisteurs' list with err.
+type pisteurLists struct {
+	client.Reader
+	err error
+}
+
+func (r pisteurLists) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*v1alpha1.TakeCarePisteurList); ok {
+		return r.err
+	}
+	return r.Reader.List(ctx, list, opts...)
+}
+
+// A cluster installed before the Pisteur's kind has no Pisteur: status
+// shows the rest. Any other failure of that list stops it, as for the
+// other kinds.
+func TestStatusWithoutThePisteurKind(t *testing.T) {
+	noKind := &apimeta.NoKindMatchError{GroupKind: v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCarePisteur).GroupKind()}
+	s, err := readStatus(t.Context(), pisteurLists{Reader: fakeReader(t, fixtures()...), err: noKind}, testNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range s.Roles {
+		if r.Kind == v1alpha1.KindTakeCarePisteur || r.Sweep != nil {
+			t.Errorf("role %s/%s shown without the kind (sweep %v)", r.Kind, r.Name, r.Sweep)
+		}
+	}
+	if len(s.Roles) != 3 {
+		t.Errorf("%d roles, want the Doc, the Intendant and the Ranger", len(s.Roles))
+	}
+	_, err = readStatus(t.Context(), pisteurLists{Reader: fakeReader(t, fixtures()...), err: errors.New("timeout")}, testNS)
+	if err == nil || err.Error() != "list takecarepisteurs in the cluster: timeout" {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A reader's role written before the Pisteur may not list it: status shows
+// the rest, as when the kind is absent, and says the Pisteur is not
+// readable instead of stopping. Its exit code is the rest's: what status
+// cannot read is not counted as not Ready. Forbidden on another kind still
+// stops it.
+func TestStatusPisteurForbidden(t *testing.T) {
+	forbidden := func(resource string) error {
+		return apierrors.NewForbidden(schema.GroupResource{Group: v1alpha1.GroupVersion.Group, Resource: resource}, "", errors.New("the reader may not list it"))
+	}
+	s, err := readStatus(t.Context(), pisteurLists{Reader: fakeReader(t, fixtures()...), err: forbidden("takecarepisteurs")}, testNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.PisteurNotReadable {
+		t.Error("pisteurNotReadable is not set")
+	}
+	for _, r := range s.Roles {
+		if r.Kind == v1alpha1.KindTakeCarePisteur {
+			t.Errorf("a Pisteur row %s is shown though the list was refused", r.Name)
+		}
+	}
+	all, err := readStatus(t.Context(), fakeReader(t, fixtures()...), testNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all.PisteurNotReadable {
+		t.Error("pisteurNotReadable is set though the list was read")
+	}
+	if diff := cmp.Diff(all.NotReady, s.NotReady); diff != "" {
+		t.Errorf("notReady changes when the Pisteur is not readable (-readable +refused):\n%s", diff)
+	}
+	var text bytes.Buffer
+	if err := s.write(&text, testNow); err != nil {
+		t.Fatal(err)
+	}
+	golden.Assert(t, "status-pisteur-forbidden.txt", text.Bytes())
+	a := &app{stdout: new(bytes.Buffer)}
+	if err := a.printJSON(s); err != nil {
+		t.Fatal(err)
+	}
+	if out := a.stdout.(*bytes.Buffer).String(); !strings.Contains(out, `"pisteurNotReadable": true`) {
+		t.Errorf("the JSON output does not say pisteurNotReadable:\n%s", out)
+	}
+
+	// With no role at all, the line stands alone: not "none found".
+	only := &Status{Namespace: testNS, PisteurNotReadable: true}
+	text.Reset()
+	if err := only.write(&text, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := text.String(); strings.Contains(got, "ROLES\n  none found") || !strings.Contains(got, "ROLES\n  TakeCarePisteur: not readable") {
+		t.Errorf("no role and the Pisteur not readable:\n%s", got)
+	}
+
+	// The same refusal on another kind stops status, naming it.
+	r := refusingWith{Reader: fakeReader(t, fixtures()...), err: forbidden("takecareconnectors")}
+	if _, err := readStatus(t.Context(), r, testNS); err == nil || !apierrors.IsForbidden(err) || !strings.HasPrefix(err.Error(), "list takecareconnectors in namespace "+testNS+": ") {
+		t.Errorf("forbidden on the connectors: err = %v, want status stopped", err)
+	}
+}
+
+// refusingWith answers the connectors' list with err.
+type refusingWith struct {
+	client.Reader
+	err error
+}
+
+func (r refusingWith) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*v1alpha1.TakeCareConnectorList); ok {
+		return r.err
+	}
+	return r.Reader.List(ctx, list, opts...)
+}
+
+// Spec 17 §12: the Pisteur's line gives its last sweep and its open
+// findings by severity; before the first sweep it says so, and a Pisteur
+// that is not Ready counts as any role.
+func TestStatusPisteurLine(t *testing.T) {
+	started := metav1.NewTime(testNow.Add(-time.Minute))
+	for _, tc := range []struct {
+		name   string
+		status v1alpha1.TakeCarePisteurStatus
+		want   string
+	}{
+		{"before the first sweep", v1alpha1.TakeCarePisteurStatus{}, "no sweep yet; open findings: 0 Critical, 0 High, 0 Medium, 0 Low"},
+		{"a failed sweep keeps the last counts", v1alpha1.TakeCarePisteurStatus{
+			LastSweep: &v1alpha1.PisteurSweep{StartedAt: started, Outcome: v1alpha1.SweepFailed},
+			Counts: []v1alpha1.PisteurCount{
+				{Family: v1alpha1.FamilySupplyChain, Severity: v1alpha1.SeverityMedium, Open: 2},
+				{Family: v1alpha1.FamilyTraces, Severity: v1alpha1.SeverityMedium, Open: 1},
+				{Family: v1alpha1.FamilyAgent, Severity: v1alpha1.SeverityLow, Open: 5},
+			},
+		}, "last sweep 2026-11-24T11:59:00Z (Failed); open findings: 0 Critical, 0 High, 3 Medium, 5 Low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &v1alpha1.TakeCarePisteur{ObjectMeta: meta("main", "", 0), Status: tc.status}
+			s, err := readStatus(t.Context(), fakeReader(t, p), testNS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(s.Roles) != 1 || s.Roles[0].Sweep == nil {
+				t.Fatalf("roles = %+v", s.Roles)
+			}
+			if got := s.Roles[0].Sweep.text(); got != tc.want {
+				t.Errorf("line = %q, want %q", got, tc.want)
+			}
+			if !slices.Contains(s.NotReady, "TakeCarePisteur/main") {
+				t.Errorf("notReady = %v: a Pisteur without Ready is not Ready", s.NotReady)
+			}
+		})
 	}
 }
 

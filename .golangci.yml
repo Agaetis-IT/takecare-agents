@@ -6,9 +6,9 @@
 version: "2"
 run:
   allow-parallel-runners: true
-  # test/e2e and the guard corpus are built with their tags only; lint
-  # them like the rest.
-  build-tags: [e2e, guardcorpus]
+  # test/e2e, the guard corpus and the Pisteur's bench on a cluster are
+  # built with their tags only; lint them like the rest.
+  build-tags: [e2e, guardcorpus, pisteurbench]
 linters:
   default: none
   enable:

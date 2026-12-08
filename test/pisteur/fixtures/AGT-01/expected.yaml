@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: AGT-01
+    family: agent
+    severity: Medium
+    object: { group: kagent.dev, kind: Agent, namespace: pisteur-bench, name: bench-no-cap }
+    evidence:
+      - ref: { group: takecare.agaetis.fr, kind: TakeCareRanger, name: main }
+        field: spec.caps
+        reason: NoCap
+    marker: m-budgets
+    remedy: docs/how-to/pisteur-findings.md#agt-01

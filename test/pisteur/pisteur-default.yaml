@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The bench's objects on the default profile: a Doc, so that the engine
+# runs an agent of TakeCare's for the agent checks to read, and the
+# Pisteur, on TakeCare's two namespaces, always checked, and the bench's
+# own, read through the kubernetes connector.
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareDoc
+metadata:
+  name: doc
+  namespace: takecare-system
+spec:
+  level: Apprentice
+  scope:
+    namespaces: [pisteur-bench]
+  connectors:
+    cluster: [kubernetes]
+---
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCarePisteur
+metadata:
+  name: main
+spec:
+  scope:
+    namespaces: [takecare-system, pisteur-bench]
+  connectors:
+    cluster: [kubernetes]

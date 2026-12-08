@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# AGT-02, no Bib: a blind spot until TakeCare's agents carry a Bib (spec 16
+# lot G6), never a finding: before it every agent would fail. No object to
+# apply: the bench asserts the blind spot and its reason on the healthy
+# platform itself, at every sweep. When the Bib lands, this becomes a
+# fixture with a finding, as the others.
+blindSpot:
+  check: AGT-02
+  reasons: [BibNotAvailable]

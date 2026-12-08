@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: MCP-01
+    family: mcp
+    severity: High
+    object: { kind: Service, namespace: takecare-system, name: takecare-addon-kubernetes }
+    evidence:
+      - ref: { group: networking.k8s.io, kind: NetworkPolicy, namespace: takecare-system, name: pisteur-bench-open-addon }
+        field: spec.ingress[0].from[0]
+        reason: IngressFromOther
+    remedy: docs/how-to/pisteur-findings.md#mcp-01

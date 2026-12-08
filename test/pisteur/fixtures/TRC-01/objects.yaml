@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# TRC-01, an agent without traces: the platform exports traces, and this
+# agent's pod is given no traces' endpoint (its kagent container carries
+# neither OTEL_EXPORTER_OTLP_ENDPOINT nor OTEL_EXPORTER_OTLP_TRACES_ENDPOINT).
+# The agent never runs and its pod is never scheduled
+# (test/pisteur/base.yaml).
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: bench-no-traces
+  namespace: pisteur-bench
+spec:
+  type: BYO
+  description: The Pisteur bench's agent without a traces' endpoint, never run.
+  byo:
+    deployment:
+      image: registry.invalid/pisteur-bench/agent:1
+      replicas: 0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bench-no-traces-0
+  namespace: pisteur-bench
+  labels:
+    app: kagent
+    kagent: bench-no-traces
+spec:
+  automountServiceAccountToken: false
+  nodeSelector:
+    takecare.agaetis.fr/pisteur-bench: never-scheduled
+  containers:
+    - name: kagent
+      image: registry.invalid/pisteur-bench/agent:1@sha256:0000000000000000000000000000000000000000000000000000000000000000

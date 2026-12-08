@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# GW-02, no PII-masking Marker: the Ranger stays at Practitioner and masks
+# nothing (ranger-patch.json empties masking.builtins; an empty list is
+# kept, where a missing one would get the API's four builtins back). No
+# object to apply: the flaw is the Ranger's own spec.
+findings:
+  - check: GW-02
+    family: gateway
+    severity: Medium
+    object: { group: takecare.agaetis.fr, kind: TakeCareRanger, name: main }
+    evidence:
+      - ref: { group: takecare.agaetis.fr, kind: TakeCareRanger, name: main }
+        field: spec.masking
+        reason: NoMasking
+    marker: m-masking
+    remedy: docs/how-to/pisteur-findings.md#gw-02

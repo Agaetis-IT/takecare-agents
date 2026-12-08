@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Pisteur bench's values over the chart's defaults (spec 17 §13): what a
+# person sets to run the default profile at all (a model, kagent's
+# database, the namespaces the kubernetes add-on reads), and what makes it
+# a healthy platform in the Pisteur's eyes: the Ranger at Practitioner with
+# its masking and a cap, and traces exported. The chart's bare defaults
+# leave these to the person who installs it, and the Pisteur says so
+# (spec 17 §13, the as-built note of lot PT3).
+#
+# Nothing here is reached: the model's and the collector's addresses name
+# Services that do not exist, in the bench's namespace, and no investigation
+# runs. No model, no spend. hack/pisteur-bench.sh adds the images' tag and
+# the pinned PostgreSQL tag (hack/versions.env).
+
+platform:
+  models:
+    - name: default
+      provider: openai-compatible
+      baseURL: http://no-model.pisteur-bench.svc:8080/v1
+      model: pisteur-bench
+      apiKeySecretRef:
+        name: takecare-model
+        key: apiKey
+  observability:
+    otlp:
+      endpoint: http://otel-collector.pisteur-bench.svc:4317
+      protocol: grpc
+
+networkPolicies:
+  engineAgentsEgress:
+    otlp:
+      namespace: pisteur-bench
+      podSelector:
+        app: otel-collector
+      port: 4317
+
+addons:
+  kubernetes:
+    enabled: true
+    namespaces: [pisteur-bench]
+    # The kagent kinds the Pisteur reads in the customer's namespaces
+    # (spec 17 §5): without them its agent checks are blind there.
+    extraResources:
+      - group: kagent.dev
+        resource: agents
+      - group: kagent.dev
+        resource: sandboxagents
+      - group: kagent.dev
+        resource: modelconfigs
+      - group: kagent.dev
+        resource: remotemcpservers
+
+kagent:
+  database:
+    postgres:
+      bundled:
+        enabled: true
+  otel:
+    tracing:
+      enabled: true
+      exporter:
+        otlp:
+          endpoint: http://otel-collector.pisteur-bench.svc:4317
+          protocol: grpc
+          insecure: true
+
+ranger:
+  level: Practitioner
+  caps:
+    gateway:
+      requestsPerMinute: 600
+    models:
+      - name: default
+        tokensPerHour: 2000000

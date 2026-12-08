@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: MCP-02
+    family: mcp
+    severity: High
+    object: { group: takecare.agaetis.fr, kind: TakeCareConnector, namespace: takecare-system, name: bench-plain-http }
+    evidence:
+      - ref: { group: takecare.agaetis.fr, kind: TakeCareConnector, namespace: takecare-system, name: bench-plain-http }
+        field: spec.mcp.url
+        reason: SchemeHTTP
+    remedy: docs/how-to/pisteur-findings.md#mcp-02
