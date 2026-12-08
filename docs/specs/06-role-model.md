@@ -1,15 +1,15 @@
-# 06 — The role model: how the nine roles fit the operator
+# 06 — The role model: how the ten roles fit the operator
 
 | | |
 |---|---|
 | Status | Proposed |
 | Date | 2026-10-30 |
-| Related decisions | ADR 0001, 0003, 0004, 0007, 0008, 0009, 0022; specs 00, 01, 02, 05, 11 |
+| Related decisions | ADR 0001, 0003, 0004, 0007, 0008, 0009, 0022, 0028; specs 00, 01, 02, 05, 11, 17 |
 | Source of truth for the collection | the concept (brief of 2026-11-04, outside this repository; the README reflects it) |
 
 ## Purpose
 
-The concept settled on a collection of **nine roles** in two natures: seven **agents** and two **guardrails**. Around them, three **exercises** (Bootcamp, Stress Test, Handover) are tooling the roles practise with, not roles. The build so far (API types, charts, platform, connectors) was written for the first agent, the Doc, with a deliberately small shared core. Before the Doc's controller fixes the shape every later role will inherit, this spec says **what the nine roles have in common, where they differ, and how each nature maps onto the operator**. One page per role follows in spec 07.
+The collection counts **ten roles** in two natures: seven **agents** and three **guardrails**. The concept settled on nine; the Pisteur (spec 17, ADR 0028) is the tenth role and the third guardrail, by the product owner's decision. Around them, three **exercises** (Bootcamp, Stress Test, Handover) are tooling the roles practise with, not roles. The build so far (API types, charts, platform, connectors) was written for the first agent, the Doc, with a deliberately small shared core. Before the Doc's controller fixes the shape every later role will inherit, this spec says **what the ten roles have in common, where they differ, and how each nature maps onto the operator**. One page per role follows in spec 07.
 
 This spec replaces the roadmap of spec 00 (eleven roles, a "Checkpoint", a `TakeCareRanger` agent), which predates the collection.
 
@@ -18,10 +18,10 @@ This spec replaces the roadmap of spec 00 (eleven roles, a "Checkpoint", a `Take
 | Nature | Roles | What it is in the product | Kubernetes shape |
 |---|---|---|---|
 | **Agent** | Intendant, Coach, Nutri, Guide, Doc, Kiné, Mécano | An LLM loop (kagent, ADR 0007) with tools (connectors, ADR 0008) and instructions, run by the operator | One kind `TakeCare<Role>` embedding `RoleCommonSpec`, plus one **record kind** per role for the work it produces (§3) |
-| **Guardrail** | Ranger, Psy | A deterministic capability of the platform: gateway policies and agent identities (Ranger), evaluation of traces (Psy). **No LLM loop of its own** (the Psy's judge model evaluates, it does not act) | One kind each (`TakeCareRanger`, `TakeCarePsy`) with a **lighter** common spec: level, no scope in namespaces, no model except the Psy's judge |
+| **Guardrail** | Ranger, Psy, Pisteur | A deterministic capability of the platform: gateway policies and agent identities (Ranger), evaluation of traces (Psy), security checks of the agent platform (Pisteur, spec 17). **No LLM loop of its own** (the Psy's judge model evaluates, it does not act; the Pisteur uses no model at `Apprentice`) | One kind each (`TakeCareRanger`, `TakeCarePsy`, `TakeCarePisteur`). The Ranger and the Psy have a **lighter** common spec: level, no scope in namespaces, no model except the Psy's judge. The Pisteur is the exception: the first guardrail with a ground, it embeds `RoleCommonSpec` (ADR 0028, decision 2) |
 | **Exercise** | Bootcamp, Stress Test, Handover | What the roles practise with, run with the customer's teams on a copy or without touching anything | **No kind.** Tooling only: scenery and scenarios (as `TakeCareDemo` does), scripts, reports. An exercise may *use* agents and guardrails; it is not one |
 
-Consequence for the code: `RoleCommonSpec` stays what the agents need. Guardrails do not embed it; they get a `GuardrailCommonSpec` (level, suspend) when the first one is built (Ranger). The `LevelSupported` condition and the three-level rule (§5) apply to both.
+Consequence for the code: `RoleCommonSpec` stays what the agents need. Guardrails do not embed it; they get a `GuardrailCommonSpec` (level, suspend) when the first one is built (Ranger). One exception, the Pisteur: it has a ground, a `scope` that says whose agents and MCP servers it checks and connectors that say how it reads them, so it embeds `RoleCommonSpec` where the Ranger and the Psy embed `GuardrailCommonSpec` (ADR 0028, decision 2; spec 17 §3). Scope, connectors and blind spots then work for it as for every agent role (ADR 0014). The `LevelSupported` condition and the three-level rule (§5) apply to both.
 
 ## 1. What every agent role shares (and what the Doc already fixes)
 
@@ -132,6 +132,7 @@ Already in place: `RoleCommonSpec.model`, the `takecare.role` and `takecare.leve
 | 01 | Intendant | agent | Infra inventory and mapping | `TakeCareIntendant` | `TakeCareSurvey` | **2** (0.3.0) |
 | 02 | Ranger | guardrail | AI agent governance | `TakeCareRanger` (gateway policies, identities) | — | **2** (0.2.0) |
 | 03 | Psy | guardrail | AI agent quality control | `TakeCarePsy` (traces) | `TakeCareEvaluation` | after the Mécano at Apprentice |
+| 03b | Pisteur | guardrail | AI agent security testing | `TakeCarePisteur` (`RoleCommonSpec`, ADR 0028; model-free checks of the agent platform) | — (findings in its status and one ConfigMap) | `Apprentice` from 0.8.0 (spec 17) |
 | 04 | Coach | agent | Peak readiness | `TakeCareCoach` | `TakeCarePeakReview` | 3+ (last, with the Nutri) |
 | 05 | Nutri | agent | Cloud cost control (FinOps) | `TakeCareNutri` | `TakeCareCostReview` | 3+ (last, with the Coach) |
 | 06 | Guide | agent | Team upskilling | `TakeCareGuide` | `TakeCareConversation` | 3+ (after the Mécano) |
