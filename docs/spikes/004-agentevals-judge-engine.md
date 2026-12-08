@@ -6,7 +6,7 @@
 | Kind | Trial on a disposable demo cluster: the agentevals CLI on the Doc's recorded traces, the judge through the gateway's existing model route; no product code, chart, pin or dependency changed |
 | Question | Does agentevals fit as the engine of the Psy's judge (6 criteria scored 0 to 2, each with a quoted reason; the deterministic floor first; a judge model other than the judged agent's; `gen_ai.evaluation.result` events, ADR 0006 §6; calibration against people with a weighted kappa), or do we write our own judge in Go? |
 | Code | None committed. The harness (three eval configs, two code evaluators, a trace fetcher, aggregate scripts) ran in a pod of the cluster and was thrown away with it |
-| Decides | Nothing. It is the evidence for [ADR 0024](../adr/0024-judge-engine.md) (Proposed) |
+| Decides | Nothing. It is the evidence for [ADR 0024](../adr/0024-judge-engine.md) (Accepted) |
 
 ## 1. What to take away
 
