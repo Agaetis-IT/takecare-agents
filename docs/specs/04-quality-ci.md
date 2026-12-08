@@ -49,7 +49,7 @@ Go everywhere (current stable Go, kubebuilder v4 layout, controller-runtime), th
 | Controller | envtest | validation (CEL), reconciliation, conditions, level transitions, owner references, no write verbs | every push |
 | Chart | `helm lint` on both profiles, `helm template` + kubeconform, and the packaged charts linted at a release version by the release dry run | both profiles render and validate | every push |
 | End-to-end | k3d in GitHub Actions, fake LLM | `demo-up` → `demo-incident` (short ramp) → diagnosis published to a fake Slack → trace in the collector | PRs touching the code, charts, scripts or tests (paths in `e2e.yaml`), and `main` |
-| Accuracy bench | real model, k3d | N investigations, correctness ratio | on demand (`workflow_dispatch`) and before each release |
+| Accuracy bench | real model, k3d | N investigations, correctness ratio | on demand (`workflow_dispatch`) and before each final release, on its release candidate (`docs/release.md`) |
 
 The pinned chart archives are cached by the CI, keyed by the pins (`hack/versions.env` and the `Chart.lock` files); `make chart-deps` downloads only what is missing, a download retried three times.
 

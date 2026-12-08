@@ -34,7 +34,7 @@ On the same tag, the `site` workflow builds the product site (`make site`) from 
 
 The deploy job waits for an approval on the `github-pages` environment, which the product owner gives in the run's page. Deploys run one at a time, whatever the ref: one concurrency group `pages`, a running deploy never cancelled. GitHub keeps at most one deploy pending in that group: a newer pending deploy replaces an older pending one. Whether a deploy waiting for its approval holds the group is not documented by GitHub; approve or reject a waiting deploy before starting another.
 
-A release candidate's tag (`vx.y.z-rc.n`) also starts the `pisteur-bench` workflow, from the tag's commit: the Pisteur's bench (spec 17 §13), whole, on k3d, with no model and no secret (`contents: read`, and `checks: read` for its pull request runs). It publishes nothing, and a final tag does not start it: the final tag waits for it instead (steps 4 and 5).
+A release candidate's tag (`vx.y.z-rc.n`) also starts the `pisteur-bench` workflow, from the tag's commit: the Pisteur's bench (spec 17 §13), whole, on k3d, with no model and no secret (`contents: read`, and `checks: read`, which its job holds on every run and uses only on a pull request, where `hack/ci-changes.sh` reads the job's run at the previous head). It publishes nothing, and a final tag does not start it: the final tag waits for it instead (steps 4 and 5), and for the five benches on a real model, run from the same commit (step 1).
 
 The workflow refuses a tag that is not `v<major>.<minor>.<patch>` with an optional prerelease (`v0.1.0-rc.1`; no build metadata), a tag whose commit is not on `main`, a tag without its `CHANGELOG.md` section, from 0.6.0 a tag without its final version's what's new in both languages, a repository whose Discussions have no "Announcements" category, and a version already in the registry. A final release whose page has no discussion fails the job; it is announced by hand, never released again. Nothing published is ever replaced.
 
@@ -48,30 +48,37 @@ gh pr list --repo Agaetis-IT/takecare-agents --state merged --search "merged:>=2
 
 ## Procedure
 
-The procedure opens with the end-of-version audit, then follows the numbered steps; the audit stays unnumbered so that step 2 remains the cut, which the checks and workflows name.
+A version is released in this order:
 
-**Audit the version, once its last lot is merged, before the benches.** By the product owner's decision, every version gets an audit of its whole diff since the previous tag (`git diff vPREVIOUS origin/main`), by a second reviewer model. It comes in addition to the second reviews of the risky pull requests, and looks at what no single pull request shows, what crosses lots:
+- the end-of-version audit, below;
+- its release candidate `x.y.z-rc.n`: the cut, the merge, the tag and the checks (steps 2 to 5);
+- the benches, on that release candidate: the Pisteur's, which the tag starts by itself (step 5), and the five on a real model, run from the tag's commit (step 1);
+- the final release `x.y.z`: steps 2 to 5 again, its tag following the release candidate's commit (step 4, "The final tag follows the release candidate").
+
+The steps keep their numbers though step 1 is played between the two passes of steps 2 to 5, and the audit stays unnumbered, so that step 2 remains the cut, which the checks and workflows name.
+
+**Audit the version, once its last lot is merged, before the release candidate's cut.** By the product owner's decision, every version gets an audit of its whole diff since the previous tag (`git diff vPREVIOUS origin/main`), by a second reviewer model. It comes in addition to the second reviews of the risky pull requests, and looks at what no single pull request shows, what crosses lots:
 
 - the consistency between the code, the specs, the docs, the `CHANGELOG.md` entries (the fragments under `changes/unreleased/`) and the site;
 - the version's total security surface: the generated RBAC, the NetworkPolicies, every write path, the tokens and the Secrets;
 - the upgrade from the previous version: CRD changes, values renamed or removed, migrations, and their upgrade notes;
 - the open questions left unanswered in the version's merged pull requests.
 
-The audit is split by zone, one report per zone, so that each part stays readable: for example one per role, the CI, the charts and rights. Each report lists its findings, or says the zone was read and found clean. Every finding is fixed by a normal pull request merged before the benches start, so that nothing waits for the cut PR, which stays single.
+The audit is split by zone, one report per zone, so that each part stays readable: for example one per role, the CI, the charts and rights. Each report lists its findings, or says the zone was read and found clean. Every finding is fixed by a normal pull request merged before the release candidate is cut, so that nothing waits for its cut PR, which stays single.
 
-1. **Bench, on `main`, before the cut.** Run the five benches on a real model, as spec 04, spec 10, spec 11, spec 12 and spec 16 ask before each release, from `main`'s head once the audit's fixes are merged: the commit the cut (step 2) will be based on. They run before the cut PR is opened, on the product owner's go and within the cost cap given with it, so that the cut PR arrives complete with their reports and needs a single review:
-   - the Doc's accuracy bench on the demo's three scenarios (`make demo-bench-scenarios N=5 BENCH_BARS="proxy-timeout=5/5 bad-config-rollout=4/5 missing-secret-key=4/5"`, or the `bench` workflow, which sets those bars): each scenario is judged against its own bar, set by the product owner, never pooled: five correct out of five for `proxy-timeout`, four out of five for `bad-config-rollout` and `missing-secret-key`, revisited after their first reports. A scenario below its bar, or not played, means do not release;
+1. **Bench, on the release candidate, before the final cut.** By the product owner's decision, the five benches on a real model, which spec 04, spec 10, spec 11, spec 12 and spec 16 ask for a release, are played only before the final tag, on the version's release candidate: not on `main` before a cut, and not before a release candidate's own tag. They run once the release candidate's tag is checked (step 5), from that tag's commit, on the product owner's go and within the cost cap given with it. Run them from a checkout of the tag (`git worktree add --detach <directory> vx.y.z-rc.n`), with `make demo-up` without `DEMO_IMAGES=build`: the charts of that commit name `x.y.z-rc.n`, so the demo pulls the release candidate's published images, and the benches play what the tag released. The `bench` workflow run from the tag (`gh workflow run bench.yaml --ref vx.y.z-rc.n`) builds its images from the tag's tree instead, and plays only the Doc's three scenarios: the other four benches are runs on a machine. The reports are committed by the final cut (step 2), not on the release candidate's commit. "Do not release" below means no final tag: the release candidate stays a prerelease, the cause is fixed by a normal pull request, a new release candidate (`rc.n+1`) is cut and tagged, and the benches are played again on it as step 4 rules: all five, unless the product owner keeps an earlier release candidate's reports for some of them:
+   - the Doc's accuracy bench on the demo's three scenarios (`make demo-bench-scenarios N=5 BENCH_BARS="proxy-timeout=5/5 bad-config-rollout=4/5 missing-secret-key=4/5"`, or the `bench` workflow, which sets those bars and plays no other bench): each scenario is judged against its own bar, set by the product owner, never pooled: five correct out of five for `proxy-timeout`, four out of five for `bad-config-rollout` and `missing-secret-key`, revisited after their first reports. A scenario below its bar, or not played, means do not release;
    - the Intendant's bench (`make demo-bench-intendant N=5 BENCH_MIN=5`): the bar, set by the product owner, is five runs ok out of five; below it, do not release;
    - the Kiné's bench (`make demo-bench-kine N=5 BENCH_MIN=5`, spec 11 §12): the bar, set by the product owner, is five runs ok out of five; below it, do not release. It is revisited after its first report, as the Intendant's was;
    - the Mécano's bench (`make demo-bench-mecano N=5 BENCH_MIN=5`, spec 12 §16), on `removed-api-upgrade`: the bar is five runs ok out of five; below it, or with no maintenance played, do not release. On macOS, run the benches under `caffeinate -i`.
    - the Guide's bench (`make demo-bench-guide N=5`, spec 16 §13): its report is committed with the others; it does not gate the release until the product owner sets its bar from its first report.
-   - the Pisteur's bench (spec 17 §13) calls no model and is not one of the five: it runs by itself at the release candidate's tag (step 5). To know its result before the cut, run it by hand from `main`: `gh workflow run pisteur-bench.yaml --ref main` (any ref works);
+   - the Pisteur's bench (spec 17 §13) calls no model and is not one of the five: it runs by itself at the release candidate's tag (step 5). To know its result before the release candidate's cut, run it by hand from `main`: `gh workflow run pisteur-bench.yaml --ref main` (any ref works);
    - a bench or an e2e that ends with "INVALID: the machine slept from … to …" (hack/power-window.sh) is discarded and run again, never interpreted; a bench's report is marked invalid. Keep the lid open, on power or not.
    - a run that does not settle stops the bench after a dump of the cluster's state (`hack/dump.sh`, spec 04). The bench prints the dump's directory, outside the repository, and writes only its base name in the report, never a local path. Keep the dump and the cluster until the cause is known: do not rerun first;
    - a failed series, whether it stopped on a dump or ended under its bar, keeps its dump and its cluster until the cause is known or the maintainers decide otherwise. Copy the dump out of any temporary directory first (the default one is under `TMPDIR`, which the system may empty), and keep the series' report: the failed run is examined from them, not from a rerun.
-2. **Cut the CHANGELOG, the charts, the README and the site**, in one docs PR, based on the commit the benches ran from (step 1):
-   - commit the benches' reports under `test/bench/`, and give in the PR description each series' result against its bar, the commit it ran from and the model;
-   - run `hack/changelog-assemble.sh x.y.z YYYY-MM-DD`: it turns the entries under `## [Unreleased]` and every fragment of `changes/unreleased/` (`changes/unreleased/README.md`) into `## [x.y.z] - YYYY-MM-DD`, the upgrade notes first, then Added, Changed, Removed, Fixed and Security, each with the entries already under `## [Unreleased]` before the fragments'; it opens a new empty `## [Unreleased]` above it and deletes the fragments and the `.no-user-visible-change-*` markers. It refuses, changing nothing, an invalid fragment or no fragment at all. Then write the section's opening lines by hand (what the release is, and the summary of its upgrade notes, as in the earlier sections);
+2. **Cut the CHANGELOG, the charts, the README and the site**, in one docs PR. A release candidate's cut is based on `main`'s head once the audit's fixes are merged. A final cut is based on `main`'s head once the benches have run on the release candidate (step 1), and changes only what step 4 lets differ from the release candidate's commit:
+   - at a final release, commit the benches' reports under `test/bench/`, and give in the PR description each series' result against its bar, the release candidate's tag and the commit it ran from, and the model; a release candidate's cut carries no bench report;
+   - run `hack/changelog-assemble.sh x.y.z YYYY-MM-DD`: it turns the entries under `## [Unreleased]` and every fragment of `changes/unreleased/` (`changes/unreleased/README.md`) into `## [x.y.z] - YYYY-MM-DD`, the upgrade notes first, then Added, Changed, Removed, Fixed and Security, each with the entries already under `## [Unreleased]` before the fragments'; it opens a new empty `## [Unreleased]` above it and deletes the fragments and the `.no-user-visible-change-*` markers. It refuses, changing nothing, an invalid fragment or no fragment at all. At a final cut that follows a release candidate, it refuses for want of fragments, which the release candidate's cut deleted: write the `## [x.y.z] - YYYY-MM-DD` section by hand from the release candidates' sections (next item), under the empty `## [Unreleased]` that cut left. Then write the section's opening lines by hand (what the release is, and the summary of its upgrade notes, as in the earlier sections);
    - at a final release (no prerelease suffix), fold the entries of its release candidates' sections into the new section, grouped under Added, Changed, Fixed and Removed, so that it reads as the difference with the previous final release, and remove the release candidates' sections from `CHANGELOG.md`; their tags' release pages keep the notes they were published with. Entries that only fix a release candidate (a defect no final release had) are dropped or merged into the entry they fix. This applies from 0.3.0; earlier sections stay as published;
    - set `version` and `appVersion` of the three charts (`takecare`, `takecare-crds`, `takecare-cluster`) to `x.y.z`, a prerelease included, so that `make demo-up` from `main` installs that version's images (`make chart-docs` follows);
    - from 0.6.0, at a final release, write the what's new (`docs/whats-new/README.md`): `docs/whats-new/x.y.z.md` and its French version `site/src/whats-new/x.y.z.fr.md`, at most three highlights, the roles and their levels, what comes next in the roadmap's words; no customer's name, no gain without its measure, nothing that is not public. A release candidate's cut writes them too: its tag reads its final's. `make lint` fails on a release pull request without them, and the release workflow on a tag without them;
@@ -84,13 +91,101 @@ The audit is split by zone, one report per zone, so that each part stays readabl
 4. **Tag** the merge commit, signed like the commits, and push the tag: a maintainer does it on the product owner's explicit go for that version, never from a workflow:
 
    ```bash
-   git fetch origin && git tag -s vx.y.z origin/main -m "TakeCare Agents x.y.z" && git push origin vx.y.z
+   git fetch origin && git tag -s vx.y.z-rc.n origin/main -m "TakeCare Agents x.y.z-rc.n" && git push origin vx.y.z-rc.n
    ```
 
-   A final tag (`vx.y.z`) is pushed only once the Pisteur's bench is green on the version's release candidate (step 5). While it is red there is no final tag: the cause is fixed by a normal pull request, and a new release candidate (`rc.n+1`) is cut and tagged, whose bench decides.
+   That line is a release candidate's. A final tag is made on the commit its proof ran on, with no fetch in between: its commands are below ("The final tag follows the release candidate").
+
+   A final tag (`vx.y.z`) is pushed only once the Pisteur's bench is green on the version's latest release candidate (step 5), and the five benches on a real model have run on it, or on an earlier release candidate of the version whose reports the product owner kept (below), each at or above its bar, where it has one (step 1). While one of them is red or under its bar there is no final tag: the cause is fixed by a normal pull request, and a new release candidate (`rc.n+1`) is cut and tagged, whose benches decide.
+
+   Both gates are procedural: no workflow enforces them, and the release workflow publishes a final tag whatever the benches gave. So the maintainer's result line, given before the final tag, names for each of them its run and the commit it ran from: the `pisteur-bench` run's id (`gh run list --workflow pisteur-bench.yaml --branch vx.y.z-rc.n --json databaseId,headSha,conclusion`), and, for each of the five series, the `bench` run's id, or its report's file name when it was played on a machine, its score against its bar, the model, and the release candidate's tag and commit. Release tags are annotated, so the commit is `git rev-parse 'vx.y.z-rc.n^{commit}'`: without `^{commit}`, the command prints the tag object's id.
+
+   **The final tag follows the release candidate.** By the product owner's decision, the final tag is on the release candidate's commit, and any change of code asks for a new release candidate; documentation, the site and the changelog alone do not. The two commits cannot be the very same one: the charts must name `x.y.z` (the release workflow refuses a tag its charts do not name), the changelog folds the release candidates' sections, and the benches' reports are committed. So the rule bears on what may differ between `vx.y.z-rc.n`, the version's latest release candidate, and the commit of the final tag, which is the final cut and documentation, and nothing else:
+
+   - the benches' reports, by the names the bench scripts write directly under `test/bench/`: `report-*.json`, `run-*.json`, `intendant-report-*.json`, `kine-report-*.json`, `mecano-report-*.json`, `guide-report-*.json`, and `confidence-*.json`, which `test/bench/README.md` names though the scripts do not write it yet. No other file of `test/bench/` may differ: the judge's records there (`calibration-*.json`, `inconclusive-check-*.json`, spec 15) change how it scores, and the subdirectories hold the benches' code and expected sets;
+   - `docs/**` (the what's new included), the root's Markdown files (`CHANGELOG.md` and `README.md` among them) and `site/**`: paths `hack/ci-changes.sh` already holds, in its `go` profile, as what no Go test, image or cluster reads;
+   - the fragments and markers under `changes/unreleased/`, which the cut deletes;
+   - in each chart, `Chart.yaml`, for its `version` and `appVersion` lines only, and the generated `README.md`, which prints them.
+
+   No Go source, chart template or value, CRD, pin, instruction, scenario, script or workflow differs. The final tag still builds its images, charts and `takecare` files again, from its own commit: the rule makes them the release candidate's sources under the final version, not the same bytes, and their digests differ from the release candidate's.
+
+   Before tagging a final version, the maintainer proves it, on one commit named once: `main`'s head is read after a single fetch, and the proof and the tag both use that commit, so that nothing merged meanwhile is tagged unproven. The block prints nothing; a line printed, an error included, means no final tag on that commit:
+
+   ```bash
+   git fetch -q origin --tags || echo "fetch failed"
+   rc="$(git rev-parse 'vx.y.z-rc.n^{commit}')"
+   head="$(git rev-parse 'origin/main^{commit}')"
+   git merge-base --is-ancestor "$rc" "$head" || echo "vx.y.z-rc.n is not an ancestor of $head"
+   git show "${head}:charts/takecare/Chart.yaml" | command grep -qxF 'version: x.y.z' || echo "$head is not the final cut: its charts do not name x.y.z"
+   git diff --no-renames --name-only "$rc" "$head" |
+     command grep -vE '^(test/bench/((intendant|kine|mecano|guide)-report|report|run|confidence)-[^/]+\.json|docs/.*|[^/]+\.md|site/.*|changes/unreleased/.*|charts/[^/]+/(Chart\.yaml|README\.md))$'
+   git diff --no-color --no-ext-diff --no-renames -U0 "$rc" "$head" -- 'charts/*/Chart.yaml' |
+     command grep -E '^[+-]' | command grep -vE '^(\+\+\+ b/|--- a/)' | command grep -vE '^[+-](version|appVersion): '
+   git diff --no-renames --summary "$rc" "$head" -- 'charts/*/Chart.yaml'
+   ```
+
+   The chart line stops a proof run on the release candidate's own commit, which every other line passes in silence: a failed fetch leaves `origin/main` where the release candidate's tag read it, and a block run before the final cut is merged reads the same commit. Keep the braces in `${head}:`: zsh reads `$head:c` as a modifier. `-q` keeps the fetch's progress and updated refs off the output, not its errors. `--no-renames` matters: without it, git pairs a file moved into an allowed path with its source and prints the destination alone, so a Go file moved under `docs/` would print nothing. `--no-color` and `--no-ext-diff` keep the content check working whatever `color.ui` or `diff.external` the maintainer's git sets. The last line prints a change of mode, which the content check does not see. `command grep` runs the real `grep` whatever alias or function the shell holds. The block's `git diff` lines are first run on the final cut PR's head, before it is merged (`head="$(git rev-parse 'origin/<branch>^{commit}')"`), so that what they print is fixed in the PR; the run after the merge, on `main`, is the one that counts and the one the tag uses. `git diff --no-renames --stat "$rc" "$head"` shows the whole difference to read. Then, in the same shell and with no new fetch, the tag goes on the proven commit:
+
+   ```bash
+   git tag -s vx.y.z "$head" -m "TakeCare Agents x.y.z" && git push origin vx.y.z
+   ```
+
+   No workflow checks this rule: the maintainer who tags does, and gives the commands' result and the commit (`echo "$head"`) with the tag.
+
+   The maintainers hold every merge to `main` between the release candidate's tag and the final tag, the final cut excepted. Any other change merged after the release candidate, outside the paths above, means a new release candidate (`rc.n+1`), cut and tagged by these same steps, whose tag runs the Pisteur's bench again. The five benches on a real model are played again on it when the change touches what a bench reads: a role's instructions or message templates, the engine, the model defaults, a connector or its server, the corpus, the scenarios or the demo's scenery, the charts' templates or values, the pins. For any other change, the product owner alone decides whether the reports of the earlier release candidate stand; without that decision, the five are played again. The final cut PR then names, for each series, the release candidate it ran from.
 
 5. **Check** once the workflow is green:
-   - at a release candidate's tag, the Pisteur's bench: the `pisteur-bench` run of the tag (`gh run list --workflow pisteur-bench.yaml --branch vx.y.z-rc.n`) is green, its job having run the bench, not skipped it. It is the gate of the final tag (step 4). A red run keeps what it recorded for a week, as the artifact `pisteur-bench-results` (each sweep's findings and checks, the kubernetes server's captured answers);
+   - at a release candidate's tag, the Pisteur's bench: the `pisteur-bench` run of the tag (`gh run list --workflow pisteur-bench.yaml --branch vx.y.z-rc.n`) is green, its job having run the bench, not skipped it. It is a gate of the final tag (step 4), with the five benches on a real model, which run next, from the same commit (step 1). A red run keeps what it recorded for a week, as the artifact `pisteur-bench-results` (each sweep's findings and checks, the kubernetes server's captured answers);
+   - at a release candidate's tag, the published charts upgrade an install of the previous final release, once per release candidate, by hand: the chart smoke installs and upgrades the charts of the tree with images built on the runner, so nothing else installs the published packages, with the digests the release wrote in them, before users do. On a throwaway k3d cluster with a kubeconfig of its own, never the user's context, and with the pinned Helm 4, k3d and k3s (`hack/versions.env`): `make helm` installs Helm as `bin/helm-$HELM_VERSION`, which the commands call from the repository's root, never the `helm` of the `PATH`; k3d comes from the `PATH` and is checked against its pin. `values.yaml` is the previous final's `charts/takecare/values-prod.yaml` with every `REQUIRED` value set as a production install sets it, `kagent.otel.tracing` on with its endpoint included; `values-rc.yaml` adds what the version's upgrade notes ask for, but `networkPolicies.engineAgentsEgress.otlp`, which `otlp.yaml` holds alone (`namespace`, `podSelector`, `port`). `PREVIOUS` is the previous final version. The refused-then-applied pair of upgrades below is 0.8.0's case: the rule that requires `networkPolicies.engineAgentsEgress.otlp` when tracing is on is absent from v0.7.0's chart. Each later version replaces it by one refused upgrade per value its upgrade notes make required, each naming its value, then the upgrade with all of them applied:
+
+     ```bash
+     . hack/versions.env
+     make helm && helm="bin/helm-$HELM_VERSION"
+     k3d version | command grep -qxF "k3d version $K3D_VERSION" || echo "k3d is not the pinned $K3D_VERSION"
+     dir="$(mktemp -d)" && export KUBECONFIG="$dir/kubeconfig"
+     k3d cluster create takecare-rc-check --image "$K3S_IMAGE" \
+       --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait
+     k3d kubeconfig write takecare-rc-check --output "$KUBECONFIG"
+     charts=oci://ghcr.io/agaetis-it/charts
+     "$helm" install takecare-crds "$charts/takecare-crds" --version PREVIOUS -n takecare-system --create-namespace
+     "$helm" install takecare "$charts/takecare" --version PREVIOUS -n takecare-system -f values.yaml
+     "$helm" upgrade takecare-crds "$charts/takecare-crds" --version x.y.z-rc.n -n takecare-system
+     # Tracing on and no collector named: the chart refuses to render, and the release stays at PREVIOUS.
+     "$helm" upgrade takecare "$charts/takecare" --version x.y.z-rc.n -n takecare-system -f values.yaml -f values-rc.yaml
+     "$helm" history takecare -n takecare-system --max 1
+     # With the collector named: the upgrade is applied.
+     "$helm" upgrade takecare "$charts/takecare" --version x.y.z-rc.n -n takecare-system -f values.yaml -f values-rc.yaml -f otlp.yaml
+     kubectl get deploy,statefulset,daemonset,job -n takecare-system \
+       -o jsonpath='{range .items[*]}{range .spec.template.spec.containers[*]}{.image}{"\n"}{end}{end}' | sort -u
+     ```
+
+     At 0.8.0, the first upgrade of `takecare` must fail, naming `networkPolicies.engineAgentsEgress.otlp`, and `helm history` must show the install's revision as the last one, deployed at `PREVIOUS`: an upgrade that passes there is a defect of the release candidate. The second must succeed, and each of TakeCare's own images the workloads' pod templates name reads `…:x.y.z-rc.n@sha256:…`. The last command reads the templates of the Deployments, StatefulSets, DaemonSets and Jobs, which the upgrade has written when it returns, not the pods: without `--wait`, pods of the previous version may still run. The check is that the published packages render, apply over the previous final's objects and name their images by digest; with no model, database or Slack behind it, the pods need not all become ready, so no `--wait`.
+
+     What this check does not prove:
+
+     - that the pods become ready, or that the platform works: it has no model, database or Slack;
+     - the other architecture at run time: the cluster runs the machine's, and the pulls below only fetch the other one;
+     - the upgrade of the `takecare-cluster` chart, which is not installed here;
+     - an upgrade over TakeCare custom resources created at the previous version: none is created;
+     - the demo profile;
+     - a rollback to the previous version;
+     - the signatures, which have their own check below.
+
+     A refusal or an error beyond the expected one is fixed by a normal pull request and a new release candidate (step 4). Then pull every released image by the digest its chart names, on both architectures, and delete the cluster:
+
+     ```bash
+     for chart in takecare-crds takecare takecare-cluster; do
+       "$helm" show values "$charts/$chart" --version x.y.z-rc.n |
+         sed -n '/^  digests:/,/^[^ ]/s/^    \([a-z-]*\): "\(sha256:[0-9a-f]\{64\}\)"$/\1@\2/p'
+     done | sort -u >"$dir/images"
+     test "$(wc -l <"$dir/images")" -eq 9 || echo "the charts do not name nine images by digest"
+     while read -r image; do
+       for arch in amd64 arm64; do docker pull --platform "linux/$arch" "ghcr.io/agaetis-it/$image" || echo "FAILED: $image on $arch"; done
+     done <"$dir/images"
+     k3d cluster delete takecare-rc-check
+     ```
+
+     The maintainer's result line (step 4) names this check with the release candidate's tag;
    - the images pull on both architectures: `docker pull --platform linux/arm64 ghcr.io/agaetis-it/takecare-agents-operator:x.y.z`, then `linux/amd64`;
    - the charts pull: `helm pull oci://ghcr.io/agaetis-it/charts/takecare --version x.y.z`;
    - `make demo-up` without `DEMO_IMAGES=build` installs the released images;
@@ -102,7 +197,7 @@ The audit is split by zone, one report per zone, so that each part stays readabl
    - at a final tag, the `publish the Homebrew formula` job shows "Waiting" for the approval on the `release` environment: the product owner approves it in the run's page. Once it has run, it prints `pushed takecare x.y.z to Agaetis-IT/homebrew-tap`, the tap's `Formula/takecare.rb` names `vx.y.z`, and on a Mac `brew update && brew install agaetis-it/tap/takecare` (or `brew upgrade takecare`), then `takecare version` prints `takecare vx.y.z` and `brew test takecare` passes; a prerelease has no such job;
    - at a final tag only, the `site` run's deploy job shows "Waiting" for the approval on the `github-pages` environment: the product owner approves it in the run's page (until then, and if it is rejected, the published site stays at the previous final release). Once it has run, the published site's Reference names the tag's commit, its hero badge names the tag's version (`/fr/`, where the root redirects, and `/en/`), and its "What's new" pages and feeds (`/fr/whats-new/`, `/en/whats-new/`, `/fr/feed.xml`, `/en/feed.xml`) list the version; at a prerelease, the `site` run only built the site, and the published one is still the last final release's. A final tag is where publishing is first exercised: if the published site does not name the tag's version, read the line `site deploy decided:` in the tag's `site` run (its build job, with the reason the script gave), then run the `site` workflow by hand from the tag.
 
-**Every version goes through a release candidate** (`vx.y.z-rc.1`, with its own `## [x.y.z-rc.1]` section), by these same steps: its tag is what runs the Pisteur's bench on the whole product, and the final tag waits for that run to be green (steps 4 and 5). The bench's result depends on both charts, the operator, the add-ons and the pins together, which no pull request's check covers: pull requests run it only when they touch the Pisteur itself, and it is not a required check. A release candidate also rehearses the whole chain (registry login, nine images on two architectures, three charts, the release page), which cannot be proven otherwise. The GitHub release is then marked as a prerelease. The final cut folds that section into the final one (step 2); the release candidates' tags and chart packages stay on GitHub and in the registry.
+**Every version goes through a release candidate** (`vx.y.z-rc.1`, with its own `## [x.y.z-rc.1]` section), by these same steps: its tag is what runs the Pisteur's bench on the whole product, and the final tag waits for that run to be green (steps 4 and 5). The bench's result depends on both charts, the operator, the add-ons and the pins together, which no pull request's check covers: pull requests run it only when they touch the Pisteur itself, and it is not a required check. Its commit is also the one the five benches on a real model are played from (step 1), unless the product owner keeps an earlier one's reports (step 4), and the one the final tag follows (step 4): what is benched is what is released. A release candidate also rehearses the whole chain (registry login, nine images on two architectures, three charts, the release page), which cannot be proven otherwise. The GitHub release is then marked as a prerelease. The final cut folds that section into the final one (step 2); the release candidates' tags and chart packages stay on GitHub and in the registry.
 
 ## Bumping a2a-go
 
