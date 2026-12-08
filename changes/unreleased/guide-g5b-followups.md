@@ -1,3 +1,0 @@
-Changed
-
-- A person's conversation with the Guide also ends once its stored turns reach 1 MiB, before its `maxTurns`, so that its `TakeCareConversation` record stays under the cluster store's default 1.5 MiB limit on an object; without it, a long conversation of large turns could no longer record a turn's end. The record's phase becomes `Ended`, the operator logs the cause (`stored-size`, beside `max-turns`, `idle` and `guide-gone`) with no content, and a later message is answered, with no turn recorded, as after `maxTurns`: a `rejected` task with the phrase inviting a new conversation and `outcome: Ended`.
