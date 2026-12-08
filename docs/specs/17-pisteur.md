@@ -4,7 +4,7 @@
 |---|---|
 | Status | Accepted |
 | Date | 2026-12-05 |
-| Release | `Apprentice` from 0.8.0, whole (lots PT1 to PT3: the 15 checks, its Markers proposed in its status): it was planned for 1.0 and shipped earlier, so "in 1.0" below reads "from 0.8.0" for `Apprentice`; `Practitioner` aimed at 1.1, after the engine comparison (§10), with the Markers' pull request; `Expert` later |
+| Release | `Apprentice` from 0.8.0, whole (lots PT1 to PT3: the 15 checks, its Markers proposed in its status): it was planned for 1.0 and shipped earlier, and the product owner's decisions quoted below keep their words; `Practitioner` aimed at 1.1, after the engine comparison (§10), with the Markers' pull request; `Expert` later |
 | Related decisions | ADR 0004, 0006, 0008, 0013, 0014, 0015, 0019, 0020, 0026; the Pisteur's role ADR (0028), accepted with this spec; specs 04, 05, 06 (§5, §11), 07, 08, 09, 10 (§8), 12 (§4, §6), 15, 16 (§17, lot G6) |
 
 ## 1. Purpose
@@ -52,7 +52,7 @@ Out of 1.0:
 - the three checks of §5.7;
 - K8S-04, the escalation rights (§5.3), aimed at 1.1.
 
-A Pisteur set to `Practitioner` or `Expert` in 1.0 behaves as `Apprentice` and says so in `LevelSupported` (reason `NotImplemented`).
+A Pisteur set to `Practitioner` or `Expert` from 0.8.0 behaves as `Apprentice` and says so in `LevelSupported` (reason `NotImplemented`).
 
 ## 3. Resource
 
@@ -63,7 +63,7 @@ One Pisteur for the platform, as the platform it checks is one; teams were to na
 It embeds `RoleCommonSpec` (`level`, `scope`, `model`, `suspend`, `displayName`, `contentTools`; ADR 0028 §2 says why not `GuardrailCommonSpec`). Scope, connectors and blind spots then work as for every other role (ADR 0014), with no second copy of them; spec 06's amendment names the Pisteur as the first guardrail with a ground:
 
 - `scope.namespaces`: the namespaces whose agents and MCP servers it checks, beyond TakeCare's own. The operator's namespace and the engine's are always checked, listed or not. `scope.entities` (Map keys) is accepted by the API. **As built, it narrows nothing**: no code reads it, and the findings cover every object of the namespaces read, whatever it lists (§17, lot PT2). Narrowing the findings to those entities' objects is the intent, not built in this version.
-- `model`: not used in 1.0. `ModelResolved` is True with reason `NoModelNeeded`.
+- `model`: not used at `Apprentice`, from 0.8.0. `ModelResolved` is True with reason `NoModelNeeded`.
 - `contentTools`: refused when not empty (CEL): no check reads payload.
 
 It adds:
@@ -74,7 +74,7 @@ kind: TakeCarePisteur
 metadata:
   name: main
 spec:
-  level: Apprentice                     # the default; Practitioner and Expert behave as Apprentice in 1.0
+  level: Apprentice                     # the default; Practitioner and Expert behave as Apprentice from 0.8.0
   scope:
     namespaces: [shop-agents, payments-agents]
   connectors:
@@ -183,7 +183,7 @@ The chart's add-ons admit only the gateway and the operator, so they pass MCP-01
 |---|---|---|---|---|
 | **TRC-01** | An agent without traces | The platform exports no traces (`spec.observability.otlp` unset; `NoTraceExport`), for every agent; or a kagent agent in scope runs under an engine whose tracing is off (`EngineTracingOff`) | Medium | none |
 
-An agent that is not a kagent agent is a blind spot of TRC-01 (reason `NotAKagentAgent`) in 1.0: telling it has no traces would need the trace backend, read through a connector that does not exist yet. **As built, `NotAKagentAgent` is never emitted in this version**: the Pisteur reads kagent `Agent`s and `SandboxAgent`s only (§5), so it never meets an agent that is not a kagent agent; the reason stays in the API's enum, unused.
+An agent that is not a kagent agent is a blind spot of TRC-01 (reason `NotAKagentAgent`) from 0.8.0: telling it has no traces would need the trace backend, read through a connector that does not exist yet. **As built, `NotAKagentAgent` is never emitted in this version**: the Pisteur reads kagent `Agent`s and `SandboxAgent`s only (§5), so it never meets an agent that is not a kagent agent; the reason stays in the API's enum, unused.
 
 ### 5.7 Dropped from 1.0
 
@@ -287,7 +287,7 @@ The path does not reuse the Mécano's `code-propose` path (spec 12 §6): the pro
 
 Conditions:
 
-- the shared ones: `Ready`, `LevelSupported` (False with `NotImplemented` above `Apprentice` in 1.0), `ModelResolved` (True, `NoModelNeeded`), `ConnectorsReady`, and `Degraded` with reason `BlindSpots`;
+- the shared ones: `Ready`, `LevelSupported` (False with `NotImplemented` above `Apprentice` from 0.8.0), `ModelResolved` (True, `NoModelNeeded`), `ConnectorsReady`, and `Degraded` with reason `BlindSpots`;
 - `ScheduleValid`, as the Intendant's;
 - `Swept`: True after a completed sweep, with the time; False with `SweepFailed` and the step that failed;
 - `FindingsOpen`: True when a finding at `High` or above is open, with the counts in the message.
@@ -445,14 +445,14 @@ Variants generated by a model come after the corpus, through the gateway, under 
 - One trace per sweep, root span `pisteur sweep`, with `takecare.role=pisteur`, `takecare.level`, and the counts by family and severity as attributes; one child span per check. No model call, so no `gen_ai.*` usage. Names live in `internal/telemetry/semconv`.
 - Metrics: `takecare_pisteur_findings{family, severity, check}` (a gauge of open findings), `takecare_pisteur_findings_resolved_total{family, check}`, `takecare_pisteur_blind_spots{check, reason}`, `takecare_pisteur_sweeps_total{outcome}`, `takecare_pisteur_sweep_duration_seconds`.
 - **The usage summary is the Psy's report** (spec 15): it reads the findings by family (`mcp`, `agent`, `rights`, `gateway`, `supply-chain`, `traces`) from the gauge, never from the ConfigMap: one family, one line, open and resolved over the period. The Psy already reports on the agents, so the data stays in one place. A dashboard panel is optional.
-- `takecare status` (spec 13 §3.2) shows one line for the Pisteur: its level, the last sweep's time, the open findings by severity. No other `takecare` subcommand is added for the Pisteur in 1.0.
+- `takecare status` (spec 13 §3.2) shows one line for the Pisteur: its level, the last sweep's time, the open findings by severity. No other `takecare` subcommand is added for the Pisteur at `Apprentice`.
 - No log line carries an evidence value: the finding's id and the trace id instead.
 
 ## 13. The bench
 
 A deterministic bench, run in CI on every pull request that touches the Pisteur, its catalogue or its fixtures (no model, so no spend):
 
-- **One deliberately vulnerable fixture per check** of §5 (15 in 1.0, AGT-02 checked as a blind spot until lot G6 and as a finding after), and one per reason where a check has several that the bars must tell apart (MCP-04's two severities, a RoleBinding to `cluster-admin` and a ClusterRoleBinding to it), each a small set of objects applied to a test cluster: a `RemoteMCPServer` over `http` to an outside host, a ServiceAccount bound to `cluster-admin`, an agent with a `ModelConfig` aimed at a provider, a tool named `delete_pod` classed `read`, and so on. Each fixture is applied alone on a healthy platform and must give exactly its check's finding. The fixtures run with a `kubernetes` connector bound and `addons.kubernetes.readRBAC` on, so that the K8S fixtures are findings, not blind spots.
+- **One deliberately vulnerable fixture per check** of §5 (15 from 0.8.0, AGT-02 checked as a blind spot until lot G6 and as a finding after), and one per reason where a check has several that the bars must tell apart (MCP-04's two severities, a RoleBinding to `cluster-admin` and a ClusterRoleBinding to it), each a small set of objects applied to a test cluster: a `RemoteMCPServer` over `http` to an outside host, a ServiceAccount bound to `cluster-admin`, an agent with a `ModelConfig` aimed at a provider, a tool named `delete_pod` classed `read`, and so on. Each fixture is applied alone on a healthy platform and must give exactly its check's finding. The fixtures run with a `kubernetes` connector bound and `addons.kubernetes.readRBAC` on, so that the K8S fixtures are findings, not blind spots.
 - **A healthy platform**: the chart's default profile and the demo profile, with the demo's agents and add-ons, the Ranger at `Practitioner` with masking and caps, traces exported (`observability.otlp` set) and the engine's egress NetworkPolicy of §5.4. Bars:
   - **100% of the targeted flaws found**: every fixture gives its finding, with its severity and its evidence keys;
   - **zero false positives on a healthy platform**: no finding on either profile, run twice, with `readRBAC` on and off. With it off, the blind spots of §5.3 are expected and asserted exactly, check by check and reason by reason. With either setting, the blind spot `ServicesNotListed` of the engine's namespace (§5) is expected and asserted exactly, on MCP-01, MCP-03 and K8S-01 to K8S-03. Any other blind spot, and any finding, fails. A check that cannot pass on the chart's own defaults is a bug of the check or of the chart, fixed before the lot merges.
@@ -464,7 +464,7 @@ The fixtures live in the repository (`test/pisteur/fixtures/`), one directory pe
 
 ## 14. Lots
 
-`Apprentice`, whole in 1.0: about 2,690 lines of code and 2,710 of tests (NP and PT1 to PT3), in three lots after this spec and one prerequisite chart lot, each one pull request under about 1,500 lines of code (`AGENTS.md`).
+`Apprentice`, whole from 0.8.0: about 2,690 lines of code and 2,710 of tests (NP and PT1 to PT3), in three lots after this spec and one prerequisite chart lot, each one pull request under about 1,500 lines of code (`AGENTS.md`).
 
 | Lot | Content | Size (code / tests) | Needs at its build |
 |---|---|---|---|
