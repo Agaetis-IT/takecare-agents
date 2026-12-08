@@ -112,7 +112,7 @@ The audit is split by zone, one report per zone, so that each part stays readabl
    Before tagging a final version, the maintainer proves it, on one commit named once: `main`'s head is read after a single fetch, and the proof and the tag both use that commit, so that nothing merged meanwhile is tagged unproven. The block prints nothing; a line printed, an error included, means no final tag on that commit:
 
    ```bash
-   git fetch origin --tags || echo "fetch failed"
+   git fetch -q origin --tags || echo "fetch failed"
    rc="$(git rev-parse 'vx.y.z-rc.n^{commit}')"
    head="$(git rev-parse 'origin/main^{commit}')"
    git merge-base --is-ancestor "$rc" "$head" || echo "vx.y.z-rc.n is not an ancestor of $head"
@@ -124,7 +124,7 @@ The audit is split by zone, one report per zone, so that each part stays readabl
    git diff --no-renames --summary "$rc" "$head" -- 'charts/*/Chart.yaml'
    ```
 
-   The chart line stops a proof run on the release candidate's own commit, which every other line passes in silence: a failed fetch leaves `origin/main` where the release candidate's tag read it, and a block run before the final cut is merged reads the same commit. Keep the braces in `${head}:`: zsh reads `$head:c` as a modifier. `--no-renames` matters: without it, git pairs a file moved into an allowed path with its source and prints the destination alone, so a Go file moved under `docs/` would print nothing. `--no-color` and `--no-ext-diff` keep the content check working whatever `color.ui` or `diff.external` the maintainer's git sets. The last line prints a change of mode, which the content check does not see. `command grep` runs the real `grep` whatever alias or function the shell holds. The block's `git diff` lines are first run on the final cut PR's head, before it is merged (`head="$(git rev-parse 'origin/<branch>^{commit}')"`), so that what they print is fixed in the PR; the run after the merge, on `main`, is the one that counts and the one the tag uses. `git diff --no-renames --stat "$rc" "$head"` shows the whole difference to read. Then, in the same shell and with no new fetch, the tag goes on the proven commit:
+   The chart line stops a proof run on the release candidate's own commit, which every other line passes in silence: a failed fetch leaves `origin/main` where the release candidate's tag read it, and a block run before the final cut is merged reads the same commit. Keep the braces in `${head}:`: zsh reads `$head:c` as a modifier. `-q` keeps the fetch's progress and updated refs off the output, not its errors. `--no-renames` matters: without it, git pairs a file moved into an allowed path with its source and prints the destination alone, so a Go file moved under `docs/` would print nothing. `--no-color` and `--no-ext-diff` keep the content check working whatever `color.ui` or `diff.external` the maintainer's git sets. The last line prints a change of mode, which the content check does not see. `command grep` runs the real `grep` whatever alias or function the shell holds. The block's `git diff` lines are first run on the final cut PR's head, before it is merged (`head="$(git rev-parse 'origin/<branch>^{commit}')"`), so that what they print is fixed in the PR; the run after the merge, on `main`, is the one that counts and the one the tag uses. `git diff --no-renames --stat "$rc" "$head"` shows the whole difference to read. Then, in the same shell and with no new fetch, the tag goes on the proven commit:
 
    ```bash
    git tag -s vx.y.z "$head" -m "TakeCare Agents x.y.z" && git push origin vx.y.z
