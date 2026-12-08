@@ -15,9 +15,12 @@
 # of this push OR every file of the whole pull request is ignorable for
 # PROFILE:
 #
-#   go       bench reports (test/bench/*.json), docs/**, the root's *.md,
-#            site/**: what no Go test, image or cluster reads;
-#   release  the same but CHANGELOG.md, which the dry run reads;
+#   go       bench reports (test/bench/*.json), docs/** but
+#            docs/how-to/pisteur-findings.md, which the Pisteur's Go tests
+#            read, the root's *.md, site/**: what no Go test, image or
+#            cluster reads;
+#   release  bench reports, docs/**, the root's *.md but CHANGELOG.md,
+#            which the dry run reads, site/**;
 #   site     bench reports, docs/** but docs/whats-new/**, and the
 #            root's *.md but CHANGELOG.md, which the site's build reads.
 #
@@ -60,7 +63,7 @@ set -euo pipefail
 
 profile="${1:-}"
 case "$profile" in
-  go) ignorable='^(test/bench/[^/]+\.json|docs/.*|[^/]+\.md|site/.*)$' ;;
+  go) ignorable='^(test/bench/[^/]+\.json|docs/.*|[^/]+\.md|site/.*)$'; kept='^docs/how-to/pisteur-findings\.md$' ;;
   release) ignorable='^(test/bench/[^/]+\.json|docs/.*|[^/]+\.md|site/.*)$'; kept='^CHANGELOG\.md$' ;;
   site) ignorable='^(test/bench/[^/]+\.json|docs/.*|[^/]+\.md)$'; kept='^(CHANGELOG\.md|docs/whats-new/.*)$' ;;
   *)

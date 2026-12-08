@@ -123,11 +123,14 @@ func TestBenchPaths(t *testing.T) {
 		"test/fakeslack/addon.go":                                benchRun,
 		"charts/takecare/templates/addons/kubernetes.yaml":       benchRun,
 		"charts/takecare/templates/addons/_kubernetes-rules.tpl": benchRun,
-		"hack/versions.env":                                      benchRun,
-		"hack/pisteur-bench.sh":                                  benchRun,
-		"hack/pisteur-bench-paths.sh":                            benchRun,
-		".github/workflows/pisteur-bench.yaml":                   benchRun,
-		"internal/pisteurs/other.go":                             benchSkip,
+		// GW-01's healthy pass rests on the engine's egress policies.
+		"charts/takecare/templates/engine/networkpolicies.yaml": benchRun,
+		"charts/takecare/templates/engine/namespace.yaml":       benchRun,
+		"hack/versions.env":                    benchRun,
+		"hack/pisteur-bench.sh":                benchRun,
+		"hack/pisteur-bench-paths.sh":          benchRun,
+		".github/workflows/pisteur-bench.yaml": benchRun,
+		"internal/pisteurs/other.go":           benchSkip,
 		// Not the Pisteur itself, though the bench's result may depend on
 		// them: the release candidate's whole run covers these.
 		"internal/controller/doc/controller.go":     benchSkip,
