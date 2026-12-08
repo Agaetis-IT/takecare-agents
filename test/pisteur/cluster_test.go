@@ -54,7 +54,7 @@ func env(t *testing.T, name string) string {
 
 // kubectl runs kubectl with the run's kubeconfig; stdin when not nil.
 func kubectl(stdin []byte, args ...string) ([]byte, error) {
-	cmd := exec.Command("kubectl", args...)
+	cmd := exec.Command("kubectl", args...) //nolint:gosec // the bench's own arguments
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -152,7 +152,7 @@ func ownImages(t *testing.T) []string {
 	if len(values.Images.Digests) == 0 {
 		t.Fatal("charts/takecare/values.yaml names no image under images.digests")
 	}
-	var out []string
+	out := make([]string, 0, len(values.Images.Digests))
 	for name := range values.Images.Digests {
 		out = append(out, name)
 	}
@@ -202,7 +202,7 @@ func (b *bench) treeFinding(f v1alpha1.PisteurFinding) string {
 	}
 	for _, e := range f.Evidence {
 		m := imageField.FindStringSubmatch(e.Field)
-		if e.Reason != v1alpha1.ReasonTagOnly || e.Ref.Kind != "Pod" || e.Ref.Namespace != operatorNamespace || m == nil {
+		if e.Reason != v1alpha1.ReasonTagOnly || e.Ref.Kind != kindPod || e.Ref.Namespace != operatorNamespace || m == nil {
 			return fmt.Sprintf("evidence %+v is not TagOnly on a container's image of a pod", e)
 		}
 		raw, err := kubectl(nil, "-n", e.Ref.Namespace, "get", "pod", e.Ref.Name, "-o", "json")
@@ -267,13 +267,13 @@ func record(t *testing.T, name string, st *v1alpha1.TakeCarePisteurStatus) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, strings.ReplaceAll(name, "/", "_")+".yaml"), raw, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, strings.ReplaceAll(name, "/", "_")+".yaml"), raw, 0o600); err != nil { //nolint:gosec // the run's own folder
 		t.Fatal(err)
 	}
 }
 
 func ids(st *v1alpha1.TakeCarePisteurStatus) []string {
-	var out []string
+	out := make([]string, 0, len(st.Findings))
 	for _, f := range st.Findings {
 		out = append(out, f.ID+"@"+f.FirstSeen.UTC().Format(time.RFC3339))
 	}
@@ -381,6 +381,27 @@ func TestFixtures(t *testing.T) {
 	}
 }
 
+// The kubernetes server's two tools the collector calls, and the RBAC
+// objects' apiVersion.
+const (
+	toolList = "resources_list"
+	toolGet  = "resources_get"
+	rbacV1   = "rbac.authorization.k8s.io/v1"
+)
+
+// resourceArgs are the arguments of one call, as the collector writes
+// them: the namespace and the name only when there is one.
+func resourceArgs(apiVersion, kind, namespace, name string) map[string]any {
+	args := map[string]any{"apiVersion": apiVersion, "kind": kind}
+	if namespace != "" {
+		args["namespace"] = namespace
+	}
+	if name != "" {
+		args["name"] = name
+	}
+	return args
+}
+
 // The answers of the kubernetes connector's server the collector reads
 // (kubernetes-mcp-server at the pinned version), as they are: the table
 // resources_list gives for a Pod, a ClusterRole and a ClusterRoleBinding,
@@ -421,7 +442,7 @@ func TestCapture(t *testing.T) {
 	_ = l.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	forward := exec.CommandContext(ctx, "kubectl", "-n", operatorNamespace, "port-forward", "service/takecare-addon-kubernetes", fmt.Sprintf("%d:8080", port))
+	forward := exec.CommandContext(ctx, "kubectl", "-n", operatorNamespace, "port-forward", "service/takecare-addon-kubernetes", fmt.Sprintf("%d:8080", port)) //nolint:gosec // a port this test chose
 	if err := forward.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -441,19 +462,19 @@ func TestCapture(t *testing.T) {
 	client := &mcp.Client{HTTP: &http.Client{Timeout: 30 * time.Second}}
 	ep := mcp.Endpoint{
 		URL: "http://" + addr + "/mcp", Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster}, Addon: true,
-		StateTools: map[string]bool{"resources_list": true, "resources_get": true},
+		StateTools: map[string]bool{toolList: true, toolGet: true},
 		Pisteur:    true, Namespaces: []string{benchNamespace},
 	}
 	calls := []struct {
 		file, tool string
 		args       map[string]any
 	}{
-		{"list-pod", "resources_list", map[string]any{"apiVersion": "v1", "kind": "Pod", "namespace": benchNamespace}},
-		{"list-clusterrole", "resources_list", map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole"}},
-		{"list-clusterrolebinding", "resources_list", map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding"}},
-		{"get-pod", "resources_get", map[string]any{"apiVersion": "v1", "kind": "Pod", "namespace": benchNamespace, "name": "bench-admin-everywhere-0"}},
-		{"get-clusterrole", "resources_get", map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "name": "cluster-admin"}},
-		{"get-clusterrolebinding", "resources_get", map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "name": "pisteur-bench-admin-everywhere"}},
+		{"list-pod", toolList, resourceArgs("v1", kindPod, benchNamespace, "")},
+		{"list-clusterrole", toolList, resourceArgs(rbacV1, "ClusterRole", "", "")},
+		{"list-clusterrolebinding", toolList, resourceArgs(rbacV1, kindClusterRoleBinding, "", "")},
+		{"get-pod", toolGet, resourceArgs("v1", kindPod, benchNamespace, "bench-admin-everywhere-0")},
+		{"get-clusterrole", toolGet, resourceArgs(rbacV1, "ClusterRole", "", "cluster-admin")},
+		{"get-clusterrolebinding", toolGet, resourceArgs(rbacV1, kindClusterRoleBinding, "", "pisteur-bench-admin-everywhere")},
 	}
 	for _, c := range calls {
 		res, err := client.Call(ctx, ep, c.tool, c.args)

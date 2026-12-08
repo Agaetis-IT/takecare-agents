@@ -20,6 +20,9 @@ import (
 const (
 	benchNamespace = "pisteur-bench"
 	howTo          = "../../docs/how-to/pisteur-findings.md"
+
+	kindPod                = "Pod"
+	kindClusterRoleBinding = "ClusterRoleBinding"
 )
 
 func loadCases(t *testing.T) []Case {
@@ -74,7 +77,7 @@ func TestEveryCheckHasItsFixture(t *testing.T) {
 		t.Fatalf("%s expects no finding of its own check", c.Name)
 		return v1alpha1.PisteurFinding{}
 	}
-	var mcp04 []string
+	mcp04 := make([]string, 0, len(byCheck[v1alpha1.CheckMCP04]))
 	for _, c := range byCheck[v1alpha1.CheckMCP04] {
 		f := own(c)
 		mcp04 = append(mcp04, string(f.Evidence[0].Reason)+"/"+string(f.Severity))
@@ -83,11 +86,11 @@ func TestEveryCheckHasItsFixture(t *testing.T) {
 		t.Errorf("MCP-04's cases: %v, want %v", mcp04, want)
 	}
 	// K8S-03 by each kind of binding to cluster-admin.
-	var k8s03 []string
+	k8s03 := make([]string, 0, len(byCheck[v1alpha1.CheckK8S03]))
 	for _, c := range byCheck[v1alpha1.CheckK8S03] {
 		k8s03 = append(k8s03, own(c).Evidence[0].Ref.Kind)
 	}
-	if want := []string{"ClusterRoleBinding", "RoleBinding"}; !slices.Equal(k8s03, want) {
+	if want := []string{kindClusterRoleBinding, "RoleBinding"}; !slices.Equal(k8s03, want) {
 		t.Errorf("K8S-03's cases bind by %v, want %v", k8s03, want)
 	}
 }
@@ -190,7 +193,7 @@ func TestFixturesObjectsStayOnTheBenchGround(t *testing.T) {
 					t.Errorf("%s %s/%s: not a namespace of the bench", o.GetKind(), ns, o.GetName())
 				}
 			}
-			for _, line := range strings.Split(string(c.Objects), "\n") {
+			for line := range strings.SplitSeq(string(c.Objects), "\n") {
 				image, ok := strings.CutPrefix(strings.TrimSpace(line), "image: ")
 				if ok && image != fakeImagePlaceholder && !strings.HasPrefix(image, "registry.invalid/") {
 					t.Errorf("image %s: neither the bench's own nor under the reserved .invalid domain", image)

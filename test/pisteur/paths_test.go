@@ -11,6 +11,12 @@ import (
 	"testing"
 )
 
+// The script's two verdicts, as lines for $GITHUB_OUTPUT.
+const (
+	benchRun  = "bench=true"
+	benchSkip = "bench=false"
+)
+
 // hack/pisteur-bench-paths.sh decides whether the bench's job runs on a
 // pull request: a path it misses is a change to the Pisteur merged without
 // its bench, and no file changed must fail, never pass for nothing to run.
@@ -22,7 +28,7 @@ func TestBenchPaths(t *testing.T) {
 	repo := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "commit.gpgsign=false", "-c", "user.name=bench", "-c", "user.email=bench@example.invalid"}, args...)...)
+		cmd := exec.Command("git", append([]string{"-c", "commit.gpgsign=false", "-c", "user.name=bench", "-c", "user.email=bench@example.invalid"}, args...)...) //nolint:gosec // the test's own arguments
 		cmd.Dir = repo
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -34,31 +40,31 @@ func TestBenchPaths(t *testing.T) {
 	git("commit", "-q", "--allow-empty", "-m", "base")
 	base := git("rev-parse", "HEAD")
 	run := func(args ...string) (string, error) {
-		cmd := exec.Command(script, args...)
+		cmd := exec.Command(script, args...) //nolint:gosec // the repository's own script
 		cmd.Dir = repo
 		out, err := cmd.Output()
 		return strings.TrimSpace(string(out)), err
 	}
 
 	for path, want := range map[string]string{
-		"internal/pisteur/catalog.go":                            "bench=true",
-		"internal/controller/pisteur/collect.go":                 "bench=true",
-		"test/pisteur/fixtures/GW-01/objects.yaml":               "bench=true",
-		"test/pisteur/healthy.yaml":                              "bench=true",
-		"api/v1alpha1/takecarepisteur_types.go":                  "bench=true",
-		"internal/mcp/pisteur.go":                                "bench=true",
-		"test/fakeslack/addon.go":                                "bench=true",
-		"charts/takecare/templates/addons/kubernetes.yaml":       "bench=true",
-		"charts/takecare/templates/addons/_kubernetes-rules.tpl": "bench=true",
-		"hack/versions.env":                                      "bench=true",
-		"hack/pisteur-bench.sh":                                  "bench=true",
-		"hack/pisteur-bench-paths.sh":                            "bench=true",
-		".github/workflows/pisteur-bench.yaml":                   "bench=true",
-		"internal/pisteurs/other.go":                             "bench=false",
-		"internal/controller/doc/controller.go":                  "bench=false",
-		"charts/takecare/templates/addons/map.yaml":              "bench=false",
-		"docs/how-to/pisteur-findings.md":                        "bench=false",
-		"hack/versions.env.bak":                                  "bench=false",
+		"internal/pisteur/catalog.go":                            benchRun,
+		"internal/controller/pisteur/collect.go":                 benchRun,
+		"test/pisteur/fixtures/GW-01/objects.yaml":               benchRun,
+		"test/pisteur/healthy.yaml":                              benchRun,
+		"api/v1alpha1/takecarepisteur_types.go":                  benchRun,
+		"internal/mcp/pisteur.go":                                benchRun,
+		"test/fakeslack/addon.go":                                benchRun,
+		"charts/takecare/templates/addons/kubernetes.yaml":       benchRun,
+		"charts/takecare/templates/addons/_kubernetes-rules.tpl": benchRun,
+		"hack/versions.env":                                      benchRun,
+		"hack/pisteur-bench.sh":                                  benchRun,
+		"hack/pisteur-bench-paths.sh":                            benchRun,
+		".github/workflows/pisteur-bench.yaml":                   benchRun,
+		"internal/pisteurs/other.go":                             benchSkip,
+		"internal/controller/doc/controller.go":                  benchSkip,
+		"charts/takecare/templates/addons/map.yaml":              benchSkip,
+		"docs/how-to/pisteur-findings.md":                        benchSkip,
+		"hack/versions.env.bak":                                  benchSkip,
 	} {
 		git("checkout", "-q", "--detach", base)
 		if err := os.MkdirAll(filepath.Join(repo, filepath.Dir(path)), 0o750); err != nil {

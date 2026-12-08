@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -170,7 +171,7 @@ func Strip(f v1alpha1.PisteurFinding) Finding {
 // and these findings: Failed with its count where a finding is open,
 // BlindSpot where a reason stands, Passed otherwise.
 func WantChecks(blind map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason, findings []Finding) []v1alpha1.PisteurCheckStatus {
-	var out []v1alpha1.PisteurCheckStatus
+	out := make([]v1alpha1.PisteurCheckStatus, 0, len(v1alpha1.PisteurChecks))
 	for _, id := range v1alpha1.PisteurChecks {
 		st := v1alpha1.PisteurCheckStatus{Check: id, State: v1alpha1.CheckPassed, Reasons: blind[id]}
 		for _, f := range findings {
@@ -191,8 +192,8 @@ func WantChecks(blind map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason,
 
 // sortFindings orders findings by check and object, for a diff that does
 // not depend on the order they were written in.
-func sortFindings(fs []Finding) []Finding {
-	out := slices.Clone(fs)
+func sortFindings(findings []Finding) []Finding {
+	out := slices.Clone(findings)
 	slices.SortFunc(out, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(a.Check, b.Check), cmp.Compare(a.Object.Kind, b.Object.Kind),
 			cmp.Compare(a.Object.Namespace, b.Object.Namespace), cmp.Compare(a.Object.Name, b.Object.Name))
@@ -205,15 +206,17 @@ func sortFindings(fs []Finding) []Finding {
 // they are the same; anything else, a finding more or less, another
 // severity, another evidence key, another blind spot, is a difference.
 func Diff(want []Finding, blind map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason, got *v1alpha1.TakeCarePisteurStatus) string {
-	var have []Finding
+	have := make([]Finding, 0, len(got.Findings))
 	for _, f := range got.Findings {
 		have = append(have, Strip(f))
 	}
+	// No finding is no finding, whether the list is nil or empty.
+	empty := cmpopts.EquateEmpty()
 	var out strings.Builder
-	if d := gocmp.Diff(sortFindings(want), sortFindings(have)); d != "" {
+	if d := gocmp.Diff(sortFindings(want), sortFindings(have), empty); d != "" {
 		out.WriteString("findings (-want +got):\n" + d)
 	}
-	if d := gocmp.Diff(WantChecks(blind, want), got.Checks); d != "" {
+	if d := gocmp.Diff(WantChecks(blind, want), got.Checks, empty); d != "" {
 		out.WriteString("checks (-want +got):\n" + d)
 	}
 	return out.String()
