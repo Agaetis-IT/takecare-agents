@@ -81,6 +81,8 @@ A sweep that would read more than 2,000 objects one by one, or reads for more th
 
 With `connectors.map`, each finding's `entity` names the Map entry whose `kubernetes` source is the finding's object (`<namespace>/<Kind>/<name>`), the first key by name when several do. A key of the Map that is not an entity key (`service/…`, `compute/…` and the other types of [spec 08](../specs/08-map.md), in lower case, 253 characters at most) is left out: the `Degraded` condition counts such keys, and the findings of their objects carry no entity.
 
+`scope.entities` is accepted and narrows nothing in this version: the findings cover every object of the namespaces read, whatever it lists. To look at one entity, read its findings by their `entity`.
+
 The Pisteur checks Kubernetes NetworkPolicies as objects. It cannot tell whether your CNI enforces them, as the platform cannot. It does not see a pod on the host's network (`hostNetwork: true`), which NetworkPolicies do not apply to, nor a CNI's own policy kinds (Cilium's or Calico's, for example).
 
 ## What counts as an MCP server
