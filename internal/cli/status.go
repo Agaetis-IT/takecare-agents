@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/duration"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -79,6 +80,25 @@ type Role struct {
 	Ready       *Condition  `json:"ready"`
 	Conditions  []Condition `json:"conditions"`
 	BlindSpots  []BlindSpot `json:"blindSpots"`
+	// Sweep is set for the Pisteur only: its last sweep and its open
+	// findings (spec 17 §12).
+	Sweep *Sweep `json:"sweep,omitempty"`
+}
+
+// Sweep is the Pisteur's last sweep, absent before the first one, and its
+// open findings counted by severity, as its status counts them.
+type Sweep struct {
+	Started *time.Time     `json:"started,omitempty"`
+	Outcome string         `json:"outcome,omitempty"`
+	Open    SeverityCounts `json:"open"`
+}
+
+// SeverityCounts counts open findings by severity.
+type SeverityCounts struct {
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+	Medium   int `json:"medium"`
+	Low      int `json:"low"`
 }
 
 // BlindSpot is an entity a role cannot read, and why.
@@ -168,6 +188,7 @@ func readStatus(ctx context.Context, r lister, ns string) (*Status, error) {
 	var docs v1alpha1.TakeCareDocList
 	var intendants v1alpha1.TakeCareIntendantList
 	var rangers v1alpha1.TakeCareRangerList
+	var pisteurs v1alpha1.TakeCarePisteurList
 	var connectors v1alpha1.TakeCareConnectorList
 	var surveys v1alpha1.TakeCareSurveyList
 	var investigations v1alpha1.TakeCareInvestigationList
@@ -180,6 +201,7 @@ func readStatus(ctx context.Context, r lister, ns string) (*Status, error) {
 		{"takecaredocs", &docs, true},
 		{"takecareintendants", &intendants, true},
 		{"takecarerangers", &rangers, false},
+		{"takecarepisteurs", &pisteurs, false},
 		{"takecareconnectors", &connectors, true},
 		{"takecaresurveys", &surveys, true},
 		{"takecareinvestigations", &investigations, true},
@@ -190,7 +212,13 @@ func readStatus(ctx context.Context, r lister, ns string) (*Status, error) {
 			opts = append(opts, client.InNamespace(ns))
 			where = "namespace " + ns
 		}
-		if err := r.List(ctx, l.list, opts...); err != nil {
+		err := r.List(ctx, l.list, opts...)
+		// A cluster installed before the Pisteur's kind has no Pisteur:
+		// that is the whole answer, not a list status could not read.
+		if l.list == client.ObjectList(&pisteurs) && apimeta.IsNoMatchError(err) {
+			continue
+		}
+		if err != nil {
 			return nil, fmt.Errorf("list %s in %s: %w", l.what, where, err)
 		}
 	}
@@ -213,6 +241,10 @@ func readStatus(ctx context.Context, r lister, ns string) (*Status, error) {
 	for _, g := range sortedByName(rangers.Items) {
 		s.addRole("TakeCareRanger", g.Name, g.Spec.DisplayName, g.Spec.Level, g.Status.Conditions, nil)
 	}
+	for _, p := range sortedByName(pisteurs.Items) {
+		s.addRole("TakeCarePisteur", p.Name, p.Spec.DisplayName, p.Status.Level, p.Status.Conditions, p.Status.BlindSpots)
+		s.Roles[len(s.Roles)-1].Sweep = pisteurSweep(p.Status)
+	}
 	for _, k := range sortedByName(connectors.Items) {
 		s.addConnector(k)
 	}
@@ -232,6 +264,29 @@ func (s *Status) addRole(kind, name string, nickname v1alpha1.DisplayName, level
 	}
 	s.Roles = append(s.Roles, r)
 	s.notReady(kind, name, conds)
+}
+
+// pisteurSweep is the Pisteur's last sweep and its counts, summed over the
+// families: the status's own figures, findings below the floor included.
+func pisteurSweep(st v1alpha1.TakeCarePisteurStatus) *Sweep {
+	out := &Sweep{}
+	if last := st.LastSweep; last != nil {
+		started := last.StartedAt.UTC()
+		out.Started, out.Outcome = &started, string(last.Outcome)
+	}
+	for _, c := range st.Counts {
+		switch c.Severity {
+		case v1alpha1.SeverityCritical:
+			out.Open.Critical += int(c.Open)
+		case v1alpha1.SeverityHigh:
+			out.Open.High += int(c.Open)
+		case v1alpha1.SeverityMedium:
+			out.Open.Medium += int(c.Open)
+		case v1alpha1.SeverityLow:
+			out.Open.Low += int(c.Open)
+		}
+	}
+	return out
 }
 
 func (s *Status) addConnector(k v1alpha1.TakeCareConnector) {
@@ -342,6 +397,9 @@ func (s *Status) write(w io.Writer, now time.Time) error {
 	}
 	for _, r := range s.Roles {
 		fmt.Fprintf(&b, "  %s %s, level %s: %s\n", v1alpha1.DisplayName(r.DisplayName).Byline(r.Kind), r.Name, orDash(r.Level), readyText(r.Ready))
+		if r.Sweep != nil {
+			fmt.Fprintf(&b, "    %s\n", r.Sweep.text())
+		}
 		for _, c := range r.Conditions {
 			fmt.Fprintf(&b, "    %s\n", c.text())
 		}
@@ -377,6 +435,15 @@ func writeRuns(b *strings.Builder, title, trigger string, runs []RunRecord, now 
 			duration.HumanDuration(now.Sub(r.Created)), orDash(r.Reason))
 	}
 	_ = tw.Flush()
+}
+
+// text is the Pisteur's line: when it last swept, and what is open.
+func (w *Sweep) text() string {
+	last := "no sweep yet"
+	if w.Started != nil {
+		last = "last sweep " + w.Started.Format(time.RFC3339) + reasonText(w.Outcome)
+	}
+	return fmt.Sprintf("%s; open findings: %d Critical, %d High, %d Medium, %d Low", last, w.Open.Critical, w.Open.High, w.Open.Medium, w.Open.Low)
 }
 
 func (c Condition) text() string {

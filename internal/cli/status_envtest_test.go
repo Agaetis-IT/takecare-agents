@@ -31,7 +31,7 @@ import (
 var statusRights = []rbacv1.PolicyRule{{
 	APIGroups: []string{v1alpha1.GroupVersion.Group},
 	Resources: []string{"takecareplatforms", "takecaredocs", "takecareintendants", "takecarerangers",
-		"takecareconnectors", "takecaresurveys", "takecareinvestigations"},
+		"takecarepisteurs", "takecareconnectors", "takecaresurveys", "takecareinvestigations"},
 	Verbs: []string{verbGet, "list"},
 }}
 

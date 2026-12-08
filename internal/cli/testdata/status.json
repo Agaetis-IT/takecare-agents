@@ -82,6 +82,28 @@
       },
       "conditions": [],
       "blindSpots": []
+    },
+    {
+      "kind": "TakeCarePisteur",
+      "name": "main",
+      "level": "Apprentice",
+      "ready": {
+        "type": "Ready",
+        "status": "True",
+        "reason": "Ready"
+      },
+      "conditions": [],
+      "blindSpots": [],
+      "sweep": {
+        "started": "2026-11-24T10:00:00Z",
+        "outcome": "Completed",
+        "open": {
+          "critical": 1,
+          "high": 2,
+          "medium": 4,
+          "low": 0
+        }
+      }
     }
   ],
   "connectors": [
