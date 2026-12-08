@@ -4,7 +4,12 @@
 package chart
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"maps"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -221,6 +226,150 @@ func TestRopeNetworkPolicies(t *testing.T) {
 	egress, _, _ = unstructured.NestedSlice(named(objs, "NetworkPolicy", "takecare-rope-egress").Object, "spec", "egress")
 	if p := rulePorts(egress[1].(map[string]any)); !slices.Equal(p, []int64{9979}) {
 		t.Errorf("control-plane ports %v with the subchart's port at 9979", p)
+	}
+}
+
+// ropeEgressCheck runs hack/rope-egress-policy.sh, the assertion the chart
+// smoke makes before its outside probe of the Rope's proxy, on a list of
+// NetworkPolicies. It returns the script's exit code and what it wrote.
+func ropeEgressCheck(t *testing.T, stdin []byte) (int, string) {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(repoRoot, "hack", "rope-egress-policy.sh"), //nolint:gosec // the repository's own script and fixed arguments
+		"takecare-rope-egress", "gateway.networking.k8s.io/gateway-name="+ropeName)
+	cmd.Stdin = bytes.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, string(out)
+	case errors.As(err, &exit):
+		return exit.ExitCode(), string(out)
+	}
+	t.Fatalf("run hack/rope-egress-policy.sh: %v", err)
+	return 0, ""
+}
+
+// The smoke's assertion on the Rope proxy's egress bites: it passes on the
+// release namespace's NetworkPolicies as the chart renders them, and fails
+// when takecare-rope-egress is missing, is loosened, or is not the only
+// policy closing the egress of a pod with the proxy's label. The last case
+// is the smoke's own smoke-rope-stub, which once selected the probe and let
+// the outside probe pass without the chart's policy. A list the script
+// cannot read is an error, never a pass.
+func TestRopeEgressSmokeAssertionBites(t *testing.T) {
+	var rendered []*unstructured.Unstructured
+	for _, o := range ofKind(render(t, releaseName, ropeArgs("demo")...), "NetworkPolicy") {
+		if o.GetNamespace() == releaseNamespace {
+			rendered = append(rendered, o)
+		}
+	}
+	if named(rendered, "NetworkPolicy", "takecare-rope-egress") == nil || len(rendered) < 2 {
+		t.Fatalf("%d NetworkPolicies rendered in %s, takecare-rope-egress and others wanted", len(rendered), releaseNamespace)
+	}
+	decode := func(doc string) map[string]any {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(doc), &m); err != nil {
+			t.Fatalf("decode %s: %v", doc, err)
+		}
+		return m
+	}
+	// edit changes the chart's policy in the list: left out, some fields of
+	// its spec replaced (a JSON object), or one egress rule added (JSON).
+	type edit struct {
+		drop bool
+		set  string
+		rule string
+	}
+	// list is the namespace's policies as kubectl prints them, the chart's
+	// own edited, with other policies beside them.
+	list := func(e edit, extra ...map[string]any) []byte {
+		items := make([]any, 0, len(rendered)+len(extra))
+		for _, o := range rendered {
+			c := o.DeepCopy()
+			if c.GetName() != "takecare-rope-egress" {
+				items = append(items, c.Object)
+				continue
+			}
+			if e.drop {
+				continue
+			}
+			spec, _, _ := unstructured.NestedMap(c.Object, "spec")
+			if e.set != "" {
+				maps.Copy(spec, decode(e.set))
+			}
+			if e.rule != "" {
+				rules, _, _ := unstructured.NestedSlice(spec, "egress")
+				spec["egress"] = append(rules, decode(e.rule))
+			}
+			c.Object["spec"] = spec
+			items = append(items, c.Object)
+		}
+		for _, x := range extra {
+			items = append(items, x)
+		}
+		b, err := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": items})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	// policy is a NetworkPolicy of the release namespace, its spec as JSON.
+	policy := func(name, spec string) map[string]any {
+		o := &unstructured.Unstructured{Object: map[string]any{}}
+		o.SetAPIVersion("networking.k8s.io/v1")
+		o.SetKind("NetworkPolicy")
+		o.SetName(name)
+		o.SetNamespace(releaseNamespace)
+		o.Object["spec"] = decode(spec)
+		return o.Object
+	}
+	const (
+		proxyOnly  = `{"matchLabels":{"gateway.networking.k8s.io/gateway-name":"` + ropeName + `"}}`
+		unreadable = "could not be read"
+	)
+	// The smoke's stub as it was: the probe's own selector.
+	stub := policy("smoke-rope-stub", `{"podSelector":`+proxyOnly+`,"policyTypes":["Egress"],"egress":[
+		{"to":[{"podSelector":{"matchLabels":{"app":"smoke-rope-stub"}}}],"ports":[{"protocol":"TCP","port":8080}]}]}`)
+	for _, tc := range []struct {
+		name  string
+		stdin []byte
+		exit  int
+		want  string
+	}{
+		{"as rendered", list(edit{}), 0, ""},
+		{"beside an egress policy on other pods",
+			list(edit{}, policy("other", `{"podSelector":{"matchLabels":{"app":"other"}},"policyTypes":["Egress"]}`)), 0, ""},
+		{"beside an ingress policy on every pod",
+			list(edit{}, policy("deny-in", `{"podSelector":{},"policyTypes":["Ingress"]}`)), 0, ""},
+		{"beside the smoke's stub as it is now, selecting the proxy by its name too",
+			list(edit{}, policy("smoke-rope-stub", `{"policyTypes":["Egress"],"podSelector":{"matchLabels":{
+				"gateway.networking.k8s.io/gateway-name":"`+ropeName+`","app.kubernetes.io/name":"`+ropeName+`"}}}`)), 0, ""},
+		{"the chart's policy missing", list(edit{drop: true}), 1, "no NetworkPolicy takecare-rope-egress"},
+		{"the chart's policy missing, the smoke's stub in its place", list(edit{drop: true}, stub), 1, "no NetworkPolicy takecare-rope-egress"},
+		{"not an egress policy", list(edit{set: `{"policyTypes":["Ingress"]}`}), 1, "policyTypes"},
+		{"ingress and egress", list(edit{set: `{"policyTypes":["Ingress","Egress"]}`}), 1, "policyTypes"},
+		{"another selector", list(edit{set: `{"podSelector":{"matchLabels":{
+			"gateway.networking.k8s.io/gateway-name":"` + ropeName + `","app":"x"}}}`}), 1, "podSelector"},
+		{"a rule open to every destination", list(edit{rule: `{"ports":[{"protocol":"TCP","port":443}]}`}), 1, `has no "to"`},
+		{"a rule to an address range", list(edit{rule: `{"to":[{"ipBlock":{"cidr":"0.0.0.0/0"}}]}`}), 1, "ipBlock"},
+		{"the smoke's stub beside it", list(edit{}, stub), 1, "smoke-rope-stub also closes the egress"},
+		{"an egress policy on every pod beside it",
+			list(edit{}, policy("deny-out", `{"podSelector":{},"policyTypes":["Egress"]}`)), 1, "deny-out also closes the egress"},
+		{"an egress policy by its rules only beside it",
+			list(edit{}, policy("implicit", `{"podSelector":`+proxyOnly+`,"egress":[]}`)), 1, "implicit also closes the egress"},
+		{"an egress policy by expressions beside it",
+			list(edit{}, policy("expr", `{"podSelector":{"matchExpressions":[{"key":"app","operator":"Exists"}]},"policyTypes":["Egress"]}`)),
+			1, "expr also closes the egress"},
+		{"nothing on stdin", nil, 2, unreadable},
+		{"not a list", []byte(`{"kind":"NetworkPolicy"}`), 2, unreadable},
+		{"not JSON", []byte("No resources found"), 2, unreadable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exit, out := ropeEgressCheck(t, tc.stdin)
+			if exit != tc.exit || !strings.Contains(out, tc.want) || (tc.exit == 0 && out != "") {
+				t.Errorf("exit %d, want %d with %q; output:\n%s", exit, tc.exit, tc.want, out)
+			}
+		})
 	}
 }
 
