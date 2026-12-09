@@ -168,14 +168,17 @@ The cards name things the product already has; one vocabulary for labels, CRD de
 | Card (French) | English | In the product | Owner |
 |---|---|---|---|
 | La Carte | Map | the infra mapping (spec 08) | Intendant |
-| Le Dossard | Bib | an agent's identity at the gateway: its route today (ADR 0008); an identity recorded at registration and checked at every call from step 2 | handed by the Intendant, checked by the Ranger |
+| Les Archives | Archives | planned: the memory of events (peaks, incidents, maintenances), filed by the Intendant without a model; only the Kiné reads them | Intendant |
+| La Réserve | Vault | planned: the guardrails' memory (the Pisteur's findings, the Psy's drifts, the Ranger's refusals and overruns), filed under seal by the Intendant; only the Ranger, the Psy and the Pisteur open it | Intendant |
+| Le Dossard | Bib | an agent's identity at the gateway: its route today (ADR 0008); an identity recorded at registration and checked at every call from step 2 (ADR 0030, attested by the Intendant) | handed and checked by the Ranger |
 | Les Balises | Markers | agentgateway policies | Ranger |
 | Le Journal | Logbook | traces (OpenTelemetry, GenAI conventions) and their evaluations | Psy |
+| La Dynamite | Dynamite | the Pisteur's attacks: its model-free checks at Apprentice (spec 17), then attacks led by a model on a copy, then continuous | Pisteur |
 | Le Sac | Bag | an agent's configuration: its role resource (scope, connectors, level tools, instructions, model, report destination) plus the Map and Topo entries it relies on; a view, not a kind | each agent |
 | Le Topo | Topo | runbooks and documentation: the `knowledge` connector | Guide, and all |
 | La Trousse de secours | First-aid kit | the Doc's `actTools`, listed one by one; empty before Expert | Doc |
 | La Rééduc | Rehab | corrective actions from post-mortems, tracked to the end | Kiné |
-| Le Carnet d'entretien | Service log | versions, end of support, planned upgrades, component by component | Mécano |
+| L'Échéancier | Service schedule | end of support, versions to catch up on, upgrades to come, component by component; "Schedule" alone would clash with Kubernetes scheduling | Mécano |
 | Le Plan | Plan | the capacity plan of a peak | Coach |
 | La Ration | Ration | the validated cost envelope, never exceeded at Expert | Nutri |
 | Le Camp de base | Base camp | `TakeCarePlatform` and what the customer's Git holds (ADR 0019); it records the validated equipment, each piece living in its own brick (Markers in agentgateway, Logbooks in the trace backend, the Map in the customer's Git). Never "Basecamp" in a public name (a 37signals trademark) | kept by the Intendant |
