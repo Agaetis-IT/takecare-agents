@@ -731,11 +731,19 @@ engine_agent_egress() {
 # smoke-a2a pod, with TOKEN as its bearer ("-" for none). The token is
 # never printed.
 bib_code() {
-  local auth=(-H "X-Smoke: none")
+  local auth=(-H "X-Smoke: none") out rc=0
   [[ "$1" == - ]] || auth=(-H "Authorization: Bearer $1")
-  kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -X POST \
+  out="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -X POST \
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "${auth[@]}" \
-    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' "$2" || true
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' "$2" 2>/dev/null)" || rc=$?
+  # curl prints a code even when it fails (000); no output at all means the
+  # exec itself failed (the probe pod gone, the API unreachable): say so,
+  # never as an HTTP answer.
+  if [[ -z "$out" ]]; then
+    echo "exec-failed(rc=${rc})"
+  else
+    echo "$out"
+  fi
 }
 
 # bib_wait_code WANT TOKEN URL: bib_code until it answers WANT, within 30 s
@@ -997,7 +1005,10 @@ EOF
   check "the smoke Doc's scope.entities is covered through the Map's entry tool: no blind spot (spec 08 §7)" \
     bash -c "[[ \$(kubectl -n ${NS} get takecaredoc smoke-doc -o jsonpath='{.spec.scope.entities[0]}') == service/billing-api && -z \$(kubectl -n ${NS} get takecaredoc smoke-doc -o jsonpath='{.status.blindSpots}') ]]"
   kubectl -n kagent delete pod smoke-a2a --ignore-not-found >/dev/null
-  kubectl -n kagent run smoke-a2a --image="$SMOKE_CURL_IMAGE" --restart=Never --command -- sleep 600 >/dev/null
+  # The probe lives until the Doc's end: the Bib's expired-token check
+  # waits 690 s after the token is minted, on top of every check between
+  # (deleted explicitly before the Doc is).
+  kubectl -n kagent run smoke-a2a --image="$SMOKE_CURL_IMAGE" --restart=Never --command -- sleep 3600 >/dev/null
   kubectl -n kagent wait pod/smoke-a2a --for=condition=Ready --timeout=120s >/dev/null
   local code=(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}')
   bib_verify "$agent" "$gw"
