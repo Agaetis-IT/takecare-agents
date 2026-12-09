@@ -70,7 +70,7 @@ github.com/blang/semver/v4
   License: MIT
 github.com/catppuccin/go
   License: MIT
-github.com/cenkalti/backoff/v5
+github.com/cenkalti/backoff/v7
   License: MIT
 github.com/cespare/xxhash/v2
   License: MIT
