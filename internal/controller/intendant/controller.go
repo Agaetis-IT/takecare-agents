@@ -89,6 +89,8 @@ const (
 
 // Reconciler reconciles TakeCareIntendants.
 type Reconciler struct {
+	// equipped says the Equipped transitions, each once (spec 18 §5.5).
+	equipped equipment.Speaker
 	client.Client
 	// Reader reads the Intendant and its surveys outside the cache (the
 	// manager's API reader): a cached copy that has not caught up with the
@@ -404,7 +406,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, in *v1alpha1.TakeCareInten
 		return fmt.Errorf("update status of %s: %w", in.Name, err)
 	}
 	pause.Say(ctx, r.Recorder, in, v1alpha1.KindTakeCareIntendant, st.pause, prevPause)
-	equipment.Say(r.Recorder, in, before.Status.Conditions, in.Status.Conditions)
+	r.equipped.Say(r.Recorder, in, before.Status.Conditions, in.Status.Conditions)
 	if previous != "" && previous != st.level {
 		r.Recorder.Eventf(in, nil, corev1.EventTypeNormal, "LevelChanged", "Reconcile", "the Intendant works at the %s level (was %s)", st.level, previous)
 	}

@@ -64,6 +64,8 @@ const requeueNotReady = 30 * time.Second
 // in the engine (spec 12 §2, §6.4, §9, §12). Maintenances run elsewhere,
 // never in Reconcile.
 type Reconciler struct {
+	// equipped says the Equipped transitions, each once (spec 18 §5.5).
+	equipped equipment.Speaker
 	client.Client
 	// Reader reads the maintenances live before a scheduled one is
 	// created; Client when nil.
@@ -351,7 +353,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, m *v1alpha1.TakeCareMecano
 		return fmt.Errorf("update status of %s: %w", m.Name, err)
 	}
 	pause.Say(ctx, r.Recorder, m, v1alpha1.KindTakeCareMecano, st.pause, prevPause)
-	equipment.Say(r.Recorder, m, before.Status.Conditions, m.Status.Conditions)
+	r.equipped.Say(r.Recorder, m, before.Status.Conditions, m.Status.Conditions)
 	if previous := before.Status.Level; previous != "" && previous != st.level && r.say(m, ReasonLevelChanged, string(st.level)) {
 		r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, ReasonLevelChanged, "Reconcile", "the Mécano works at the %s level (was %s)", st.level, previous)
 	}

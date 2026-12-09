@@ -64,6 +64,8 @@ const requeueNotReady = 30 * time.Second
 // the engine (spec 11 §2, §6, §9), and the reviews its triggers create
 // (§3). Reviews run elsewhere, never in Reconcile.
 type Reconciler struct {
+	// equipped says the Equipped transitions, each once (spec 18 §5.5).
+	equipped equipment.Speaker
 	client.Client
 	// Reader reads the reviews live before one is created; Client when
 	// nil.
@@ -358,7 +360,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, k *v1alpha1.TakeCareKine, 
 		return fmt.Errorf("update status of %s: %w", k.Name, err)
 	}
 	pause.Say(ctx, r.Recorder, k, v1alpha1.KindTakeCareKine, st.pause, prevPause)
-	equipment.Say(r.Recorder, k, before.Status.Conditions, k.Status.Conditions)
+	r.equipped.Say(r.Recorder, k, before.Status.Conditions, k.Status.Conditions)
 	if previous := before.Status.Level; previous != "" && previous != st.level && r.say(k, ReasonLevelChanged, string(st.level)) {
 		r.Recorder.Eventf(k, nil, corev1.EventTypeNormal, ReasonLevelChanged, "Reconcile", "the Kiné works at the %s level (was %s)", st.level, previous)
 	}

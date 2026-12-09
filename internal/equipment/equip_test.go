@@ -139,7 +139,8 @@ func TestSay(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &recorded{}
-			Say(r, &v1alpha1.TakeCareDoc{}, tt.before, tt.after)
+			var s Speaker
+			s.Say(r, &v1alpha1.TakeCareDoc{}, tt.before, tt.after)
 			switch {
 			case tt.want == "" && len(r.events) != 0:
 				t.Errorf("no event expected, got %v", r.events)
@@ -148,7 +149,32 @@ func TestSay(t *testing.T) {
 			}
 		})
 	}
-	Say(nil, &v1alpha1.TakeCareDoc{}, ok, refused) // no recorder: nothing, no panic
+	var s Speaker
+	s.Say(nil, &v1alpha1.TakeCareDoc{}, ok, refused) // no recorder: nothing, no panic
+
+	// A reconcile that starts from a stale status, the previous patch not
+	// yet in the cache, reads the same transition again: said once.
+	r := &recorded{}
+	doc := &v1alpha1.TakeCareDoc{}
+	doc.UID = "doc-1"
+	s.Say(r, doc, ok, refused)
+	s.Say(r, doc, ok, refused)
+	if len(r.events) != 1 {
+		t.Errorf("a transition read twice from a stale status: %v", r.events)
+	}
+	s.Say(r, doc, refused, ok)
+	s.Say(r, doc, refused, ok)
+	s.Say(r, doc, ok, refused)
+	if len(r.events) != 3 || !strings.HasPrefix(r.events[1], corev1.EventTypeNormal+" "+v1alpha1.ReasonEquipmentAccepted) ||
+		!strings.HasPrefix(r.events[2], corev1.EventTypeWarning+" "+v1alpha1.ReasonEquipmentRefused) {
+		t.Errorf("accepted once, then refused again: %v", r.events)
+	}
+	other := &v1alpha1.TakeCareDoc{}
+	other.UID = "doc-2"
+	s.Say(r, other, ok, refused)
+	if len(r.events) != 4 {
+		t.Errorf("another role says its own transition: %v", r.events)
+	}
 }
 
 // Spec 18 §5.3: a run waits Queued with reason InstructionsNotListed only

@@ -120,6 +120,8 @@ type CardProbe func(ctx context.Context, url string) error
 
 // Reconciler reconciles TakeCareDocs.
 type Reconciler struct {
+	// equipped says the Equipped transitions, each once (spec 18 §5.5).
+	equipped equipment.Speaker
 	client.Client
 	Recorder          recorder.EventRecorder
 	OperatorNamespace string
@@ -887,7 +889,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, d *v1alpha1.TakeCareDoc, s
 		r.Recorder.Eventf(d, nil, corev1.EventTypeWarning, ReasonContentToolUnknown, "Reconcile", "spec.contentTools lists %s, which no bound connector exposes as a content tool", names)
 	}
 	r.sayBlindSpots(d, st.blindSpots)
-	equipment.Say(r.Recorder, d, before.Status.Conditions, d.Status.Conditions)
+	r.equipped.Say(r.Recorder, d, before.Status.Conditions, d.Status.Conditions)
 	if previousLevel != "" && previousLevel != st.level {
 		r.Recorder.Eventf(d, nil, corev1.EventTypeNormal, ReasonLevelChanged, "Reconcile", "the Doc works at the %s level (was %s)", st.level, previousLevel)
 	}

@@ -8,12 +8,14 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -129,23 +131,52 @@ type Recorder interface {
 	Eventf(regarding, related runtime.Object, eventtype, reason, action, note string, args ...any)
 }
 
-// Say emits the event a change of the Equipped condition calls for, never
-// one at each reconcile (spec 18 §5.5): a Warning, EquipmentRefused or
+// Speaker says a role's Equipped transitions, each once, never at each
+// reconcile (spec 18 §5.5): a Warning, EquipmentRefused or
 // AuditWouldRefuse, when the pieces refused change; EquipmentAccepted when
-// the last one is resolved.
-func Say(rec Recorder, o runtime.Object, before, after []metav1.Condition) {
+// the last one is resolved. The status a reconcile starts from can be
+// stale (the cache has not seen the previous reconcile's patch yet), so a
+// transition read from it is said only when it is not what the Speaker
+// said last for that object. After a restart the Speaker remembers
+// nothing, and the status alone decides. The zero value is ready to use.
+type Speaker struct {
+	mu   sync.Mutex
+	said map[types.UID]string
+}
+
+// Say emits the event that the change from before to after calls for, if
+// any, on o.
+func (s *Speaker) Say(rec Recorder, o client.Object, before, after []metav1.Condition) {
 	next := meta.FindStatusCondition(after, v1alpha1.ConditionEquipped)
 	if rec == nil || next == nil {
 		return
 	}
 	prev := meta.FindStatusCondition(before, v1alpha1.ConditionEquipped)
 	wasRefused := prev != nil && refused(prev.Reason)
+	var said string // "" says EquipmentAccepted
 	switch {
 	case refused(next.Reason) && (!wasRefused || prev.Reason != next.Reason || prev.Message != next.Message):
-		rec.Eventf(o, nil, corev1.EventTypeWarning, next.Reason, "Reconcile", "%s", next.Message)
+		said = next.Reason + ": " + next.Message
 	case !refused(next.Reason) && wasRefused:
-		rec.Eventf(o, nil, corev1.EventTypeNormal, v1alpha1.ReasonEquipmentAccepted, "Reconcile", "%s", next.Message)
+	default:
+		return
 	}
+	s.mu.Lock()
+	last, known := s.said[o.GetUID()]
+	if known && last == said {
+		s.mu.Unlock()
+		return
+	}
+	if s.said == nil {
+		s.said = map[types.UID]string{}
+	}
+	s.said[o.GetUID()] = said
+	s.mu.Unlock()
+	if said == "" {
+		rec.Eventf(o, nil, corev1.EventTypeNormal, v1alpha1.ReasonEquipmentAccepted, "Reconcile", "%s", next.Message)
+		return
+	}
+	rec.Eventf(o, nil, corev1.EventTypeWarning, next.Reason, "Reconcile", "%s", next.Message)
 }
 
 func refused(reason string) bool {

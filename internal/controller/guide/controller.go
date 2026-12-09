@@ -61,6 +61,8 @@ const requeueNotReady = 30 * time.Second
 // Reconciler reconciles TakeCareGuides. It answers no call: the Rope's
 // endpoint does, and the Runner runs the turns.
 type Reconciler struct {
+	// equipped says the Equipped transitions, each once (spec 18 §5.5).
+	equipped equipment.Speaker
 	client.Client
 	// Reader reads what the operator does not cache, the issuers' CA
 	// ConfigMaps; the Client when nil.
@@ -285,7 +287,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, g *v1alpha1.TakeCareGuide,
 	if err := r.Status().Patch(ctx, g, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("update status of %s: %w", g.Name, err)
 	}
-	equipment.Say(r.Recorder, g, before.Status.Conditions, g.Status.Conditions)
+	r.equipped.Say(r.Recorder, g, before.Status.Conditions, g.Status.Conditions)
 	return nil
 }
 
