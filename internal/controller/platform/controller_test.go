@@ -29,6 +29,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
@@ -339,6 +340,22 @@ func TestPlatformBecomesReadyWithTwoModels(t *testing.T) {
 		if !strings.Contains(c.Message, "has no key apiKey") {
 			t.Errorf("message = %s", c.Message)
 		}
+	})
+
+	t.Run("the EquipmentList condition says NoList, then the list's mode and counts (spec 18 §5.5, §8)", func(t *testing.T) {
+		if c := h.condition(v1alpha1.ConditionEquipmentList); c == nil || c.Status != metav1.ConditionFalse || c.Reason != v1alpha1.ReasonNoList ||
+			c.Message != "no equipment list: every bound connector and the shipped instructions equip the roles" {
+			t.Errorf("without a list, EquipmentList = %+v", c)
+		}
+		testenv.EquipmentList(t, h.c, v1alpha1.EnforcementAudit, v1alpha1.EquipmentRoleDoc, testenv.OtherSet, "runbooks")
+		c := h.waitCondition(v1alpha1.ConditionEquipmentList, metav1.ConditionTrue, v1alpha1.ReasonListAudit)
+		if want := "the equipment list pins 1 MCP server(s) and 1 role kind(s)' instructions, and would leave out 0 piece(s) across the roles"; c.Message != want {
+			t.Errorf("EquipmentList message = %q, want %q", c.Message, want)
+		}
+		l := &v1alpha1.TakeCareEquipmentList{}
+		l.Name = equipment.ListName
+		h.must(h.c.Delete(h.ctx, l))
+		h.waitCondition(v1alpha1.ConditionEquipmentList, metav1.ConditionFalse, v1alpha1.ReasonNoList)
 	})
 
 	t.Run("removing the OTLP endpoint removes the tracing policy", func(t *testing.T) {
