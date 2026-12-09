@@ -5,6 +5,7 @@ package mecano
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -70,16 +71,17 @@ func TestEquipmentEnforce(t *testing.T) {
 		return !strings.Contains(tools, "files_list") && !strings.Contains(tools, "manifests_index") && strings.Contains(tools, "resources_list") &&
 			allow == `mcp.tool.name in ["manifests_index", "repositories_list"]`, tools + " | " + allow
 	})
-	m := f.getMecano(t, mecanoName)
-	if got := testenv.Equipped(m.Status.Conditions); got != "False "+v1alpha1.ReasonEquipmentRefused+": mcpServer "+connCode+": "+v1alpha1.ReasonNotListed {
-		t.Errorf("Equipped = %s", got)
-	}
-	if c := meta.FindStatusCondition(m.Status.Conditions, v1alpha1.ConditionConnectorsReady); c == nil || c.Reason != ReasonConnectorsDegraded || !strings.Contains(c.Message, "the collector still reads it") {
-		t.Errorf("ConnectorsReady: %+v", c)
-	}
+	// The routes and the agent are written before the status: wait for it.
+	eventually(t, "Equipped and ConnectorsReady say the connector is left out", func() (bool, string) {
+		m := f.getMecano(t, mecanoName)
+		got := testenv.Equipped(m.Status.Conditions)
+		c := meta.FindStatusCondition(m.Status.Conditions, v1alpha1.ConditionConnectorsReady)
+		return got == "False "+v1alpha1.ReasonEquipmentRefused+": mcpServer "+connCode+": "+v1alpha1.ReasonNotListed &&
+			c != nil && c.Reason == ReasonConnectorsDegraded && strings.Contains(c.Message, "the collector still reads it"), fmt.Sprintf("%s | %+v", got, c)
+	})
 
 	testenv.EquipmentList(t, f.c, v1alpha1.EnforcementEnforce, v1alpha1.EquipmentRoleMecano, testenv.OtherSet, connCluster, connCode)
-	m = f.waitCondition(t, mecanoName, v1alpha1.ConditionReady, metav1.ConditionFalse, v1alpha1.ReasonInstructionsNotListed)
+	m := f.waitCondition(t, mecanoName, v1alpha1.ConditionReady, metav1.ConditionFalse, v1alpha1.ReasonInstructionsNotListed)
 	if c := meta.FindStatusCondition(m.Status.Conditions, v1alpha1.ConditionEngineReady); c == nil || !strings.Contains(c.Message, "needs "+instructions()) {
 		t.Errorf("EngineReady names the digest needed: %+v", c)
 	}

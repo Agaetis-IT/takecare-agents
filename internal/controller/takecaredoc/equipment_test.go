@@ -72,9 +72,11 @@ func TestEquipmentEnforce(t *testing.T) {
 		_, given := got[agent+"-"+runbooks]
 		return !given && !routeOf(runbooks) && f.policyOf(t, runbooks) == "", strings.Join(mapKeys(got), ",")
 	})
-	if got := f.equipped(t); got != "False "+v1alpha1.ReasonEquipmentRefused+": mcpServer runbooks: "+v1alpha1.ReasonNotListed {
-		t.Errorf("Equipped = %s", got)
-	}
+	// The routes and the agent are written before the status: wait for it.
+	eventually(t, "Equipped says the connector is left out", func() (bool, string) {
+		got := f.equipped(t)
+		return got == "False "+v1alpha1.ReasonEquipmentRefused+": mcpServer runbooks: "+v1alpha1.ReasonNotListed, got
+	})
 	if !routeOf(k8sConnector) || f.policyOf(t, "prometheus") == "" || len(f.agentTools(t)) != 2 {
 		t.Errorf("the listed connectors stay: %v", mapKeys(f.agentTools(t)))
 	}

@@ -30,9 +30,11 @@ func TestEquipmentEnforce(t *testing.T) {
 		tools, objects := f.agentTools(t), strings.Join(f.roleObjects(t, kineName), " ")
 		return !strings.Contains(tools, connKnow) && strings.Contains(tools, connHist) && !strings.Contains(objects, "mcp-"+connKnow), tools + " | " + objects
 	})
-	if got := equipped(); got != "False "+v1alpha1.ReasonEquipmentRefused+": mcpServer "+connKnow+": "+v1alpha1.ReasonNotListed {
-		t.Errorf("Equipped = %s", got)
-	}
+	// The routes and the agent are written before the status: wait for it.
+	eventually(t, "Equipped says the connector is left out", func() (bool, string) {
+		got := equipped()
+		return got == "False "+v1alpha1.ReasonEquipmentRefused+": mcpServer "+connKnow+": "+v1alpha1.ReasonNotListed, got
+	})
 	eventually(t, "one EquipmentRefused event", func() (bool, string) {
 		e := f.events(t, v1alpha1.ReasonEquipmentRefused)
 		return len(e) == 1, strings.Join(e, " | ")
