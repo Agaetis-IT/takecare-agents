@@ -944,10 +944,14 @@ kine_review() {
   kubectl apply -f demo/manifests/demo.yaml >/dev/null
   check "the demo is back with its corpus: the Kiné's incidents, runbooks, support and deployments connectors are Ready (spec 11 §13)" \
     bash -c "for c in incidents runbooks support deployments; do ok=''; for _ in \$(seq 60); do [[ \$(kubectl -n $NS get takecareconnector \$c -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}') == True ]] && { ok=1; break; }; sleep 5; done; [[ -n \$ok ]] || { echo \"connector \$c is not Ready\" >&2; exit 1; }; done"
-  # The connectors applied again are pinned anew: under the list's Enforce
+  # Practitioner and its report connector first, still suspended: the
+  # connectors applied again are pinned anew, and under the list's Enforce
   # the Kiné is equipped with them only once each has its tool-set digest
-  # (spec 18 §5.2), so it is unsuspended once Equipped, its agent given
-  # its corpus' tools again.
+  # (spec 18 §5.2). It is unsuspended once Equipped, its agent given its
+  # corpus' tools again and rolled out, so that no review meets a pod
+  # being replaced.
+  kubectl -n "$NS" patch takecarekine kine --type=merge \
+    -p '{"spec":{"level":"Practitioner","connectors":{"report":"report"},"report":{"practitioner":"review"}}}' >/dev/null
   local servers
   for _ in $(seq 60); do
     servers="$(kubectl -n kagent get agent takecare-kine-kine -o jsonpath='{.spec.declarative.tools[*].mcpServer.name}')"
@@ -966,8 +970,7 @@ kine_review() {
   done
   kubectl -n kagent rollout status deployment/takecare-kine-kine --timeout=300s >/dev/null ||
     log "the demo Kiné's agent did not roll out in 5 minutes"
-  kubectl -n "$NS" patch takecarekine kine --type=merge \
-    -p '{"spec":{"suspend":false,"level":"Practitioner","connectors":{"report":"report"},"report":{"practitioner":"review"}}}' >/dev/null
+  kubectl -n "$NS" patch takecarekine kine --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
   check "the demo Kiné is Ready at Practitioner, bound to the report connector (spec 11 §7)" \
     bash -c "for _ in \$(seq 60); do [[ \$($kine='{.status.level} {.status.conditions[?(@.type==\"Ready\")].status}') == 'Practitioner True' ]] && exit 0; sleep 5; done; exit 1"
   rv="kubectl -n $NS get takecarereviews -o json"
