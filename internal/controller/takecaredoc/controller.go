@@ -423,9 +423,10 @@ func (r *Reconciler) reconcileDoc(ctx context.Context, d *v1alpha1.TakeCareDoc, 
 	return ctrl.Result{}, nil
 }
 
-// renderAgent applies the agent's whole render, its model configuration
-// first, unless an investigation of the Doc is Running and its timeout
-// has not passed; it returns when to look again. While a render waits,
+// renderAgent applies the agent's whole render, unless an investigation
+// of the Doc is Running and its timeout has not passed; it returns when
+// to look again. A new agent's model configuration is applied first, an
+// existing agent's right after its new template. While a render waits,
 // the model configuration waits with it: its base URL may name a sidecar
 // the running agent does not have yet. Applied in one pass, the render
 // rolls the agent once (ADR 0030, decision 8).
@@ -454,10 +455,19 @@ func (r *Reconciler) renderAgent(ctx context.Context, d *v1alpha1.TakeCareDoc, d
 			return until.Sub(now) + time.Second, nil
 		}
 	}
-	if err := r.Models.EnsureModel(ctx, model); err != nil {
+	// A new agent needs its model configuration to exist first. An agent
+	// already running gets its new template first and its model
+	// configuration right after: kagent rolls the Deployment on a changed
+	// model configuration too, and the other order would roll the old
+	// template once, without the sidecar the new base URL names.
+	first, then := func() error { return r.Models.EnsureModel(ctx, model) }, func() error { return r.Engine.EnsureAgent(ctx, desired) }
+	if current != "" {
+		first, then = then, first
+	}
+	if err := first(); err != nil {
 		return 0, err
 	}
-	if err := r.Engine.EnsureAgent(ctx, desired); err != nil {
+	if err := then(); err != nil {
 		return 0, err
 	}
 	st.pendingSince = nil
