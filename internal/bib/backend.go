@@ -85,9 +85,9 @@ func Backends(namespace, route string, callers []Caller) []*unstructured.Unstruc
 		u.SetNamespace(namespace)
 		u.SetName(BackendName(route, i.Name))
 		u.Object["spec"] = map[string]any{
-			"static": map[string]any{"host": t.Host, "port": t.Port},
+			"static": map[string]any{"host": t.Host, keyPort: t.Port},
 			"policies": map[string]any{"tls": map[string]any{
-				"caCertificateRefs": []any{map[string]any{keyKind: "ConfigMap", keyName: i.CAConfigMap, "key": CAKey}},
+				"caCertificateRefs": []any{map[string]any{keyKind: "ConfigMap", keyName: i.CAConfigMap, keyKey: CAKey}},
 			}},
 		}
 		out = append(out, u)

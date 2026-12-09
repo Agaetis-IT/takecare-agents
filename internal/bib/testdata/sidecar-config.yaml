@@ -1,0 +1,19 @@
+config:
+  adminAddr: 127.0.0.1:15000
+  readinessAddr: 0.0.0.0:15021
+  session:
+    key: disabled
+  statsAddr: 127.0.0.1:15020
+gateways:
+  bib:
+    bindAddress: 127.0.0.1
+    port: 15080
+routes:
+- backends:
+  - host: agentgateway-proxy.takecare-system.svc.cluster.local:80
+  gateways: bib
+  name: gateway
+  policies:
+    backendAuth:
+      key:
+        file: /var/run/secrets/takecare.agaetis.fr/bib/token

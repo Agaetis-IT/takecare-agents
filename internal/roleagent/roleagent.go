@@ -51,10 +51,17 @@ func Model(p *v1alpha1.TakeCarePlatform, want *v1alpha1.ModelRef) (name, reason,
 // with the engine's dummy key. model must be one the platform declares
 // (Model resolved it).
 func ModelConfig(p *v1alpha1.TakeCarePlatform, role routes.Role, model, name, namespace string, labels map[string]string) engine.Model {
+	return ModelConfigAt(p, role, model, name, namespace, labels, p.Status.GatewayURL)
+}
+
+// ModelConfigAt is ModelConfig with the gateway reached at base: the Bib
+// sidecar's loopback address for an agent that carries it (ADR 0030), on
+// the same path.
+func ModelConfigAt(p *v1alpha1.TakeCarePlatform, role routes.Role, model, name, namespace string, labels map[string]string, base string) engine.Model {
 	i := slices.IndexFunc(p.Spec.Models, func(m v1alpha1.ModelSpec) bool { return m.Name == model })
 	return engine.Model{
 		Name: name, Namespace: namespace, Model: p.Spec.Models[i].Model,
-		GatewayURL:     p.Status.GatewayURL + routes.ModelPath(role, model) + "/v1",
+		GatewayURL:     base + routes.ModelPath(role, model) + "/v1",
 		DummyKeySecret: platform.DummyKeySecretName, DummyKeyField: platform.DummyKeyField,
 		Labels: labels,
 	}

@@ -1,0 +1,29 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: role-doc-doc-model-default-bib
+  namespace: takecare-system
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: role-doc-doc-model-default
+  traffic:
+    authorization:
+      action: Require
+      policy:
+        matchExpressions:
+        - jwt.iss == "https://kubernetes.default.svc.cluster.local" && jwt.sub in
+          ["system:serviceaccount:kagent:takecare-doc-doc"]
+    jwtAuthentication:
+      mode: Strict
+      providers:
+      - audiences:
+        - takecare-gateway
+        issuer: https://kubernetes.default.svc.cluster.local
+        jwks:
+          inline: '{"keys":[{"kty":"RSA","alg":"RS256","use":"sig","kid":"k1","n":"0vx7","e":"AQAB"}]}'
+        validation:
+          requiredClaims:
+          - exp
+          - sub

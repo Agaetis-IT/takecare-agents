@@ -56,6 +56,31 @@ const (
 	ConditionUsageAttributed = "UsageAttributed"
 )
 
+// ConditionBibReady (TakeCarePlatform) says whether the cluster's
+// ServiceAccount issuer and its keys, which every Bib policy of TakeCare's
+// agents renders inline, were read at the last attempt (ADR 0030, decision
+// 4; spec 01). A failed read keeps the last keys and the routes keep
+// working, so it does not gate the platform's Ready.
+const ConditionBibReady = "BibReady"
+
+// Reasons of BibReady: the keys read (Ready); the last read failed and the
+// keys of an earlier one are kept (DiscoveryUnreadable); no read ever
+// succeeded, so every Bib policy refuses all calls (IssuerUnknown).
+const (
+	ReasonBibReady            = "Ready"
+	ReasonDiscoveryUnreadable = "DiscoveryUnreadable"
+	ReasonIssuerUnknown       = "IssuerUnknown"
+)
+
+// EngineReady reasons of a role whose agent carries the Bib (ADR 0030,
+// decision 8): BibPending (True) while a route's Bib policy is not yet
+// applied, or not yet accepted by the gateway, the route keeping its path
+// identity meanwhile; BibRejected (False) when the gateway refuses one.
+const (
+	ReasonBibPending  = "BibPending"
+	ReasonBibRejected = "BibRejected"
+)
+
 // Usage condition reasons of a run's record (spec 02 §5).
 const (
 	ReasonMeasured    = "Measured"

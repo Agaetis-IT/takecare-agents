@@ -12,6 +12,7 @@ import (
 	"errors"
 	"strconv"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -86,6 +87,19 @@ type Agent struct {
 	// Labels copied onto every object, among them the owner's: objects in
 	// the engine namespace cannot carry an owner reference to the role.
 	Labels map[string]string
+	// Sidecar, when set, runs beside the agent in its pod: the Bib (ADR
+	// 0030), through which the agent reaches the gateway on loopback. The
+	// Tools' URLs and the model's base URL then name the sidecar's address;
+	// the engine's own discovery of the tools, which cannot reach a pod's
+	// loopback, is off, and the tools are resolved at run time.
+	Sidecar *Sidecar
+}
+
+// Sidecar is a container added to the agent's pod, with the volumes it
+// mounts; the agent's own container mounts none of them.
+type Sidecar struct {
+	Container corev1.Container
+	Volumes   []corev1.Volume
 }
 
 // ToolServer is one connector as the agent sees it.
