@@ -211,8 +211,10 @@ func plainOutside(raw string) bool {
 		return false
 	}
 	h := strings.ToLower(u.Hostname())
-	if net.ParseIP(h) != nil {
-		return true
+	if ip := net.ParseIP(h); ip != nil {
+		// A loopback address never leaves the pod: the Bib sidecar's
+		// (ADR 0030) carries the agent's calls to the gateway in-cluster.
+		return !ip.IsLoopback()
 	}
 	parts := strings.Split(h, ".")
 	return len(parts) != 1 && (len(parts) < 3 || parts[2] != "svc")

@@ -1,0 +1,106 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package pisteur
+
+import (
+	"testing"
+
+	"k8s.io/apimachinery/pkg/api/resource"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
+)
+
+const bibImage = "cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b"
+
+func bibSidecarConfig(upstream string) string {
+	s := bib.Sidecar{Image: bibImage, CPURequest: resource.MustParse("10m"), MemoryRequest: resource.MustParse("32Mi"), MemoryLimit: resource.MustParse("128Mi"), ReadinessPort: 15021}
+	return s.Config(upstream)
+}
+
+// setModelBase moves the Doc's model configuration to base, the rest of
+// the healthy platform's kept.
+func setModelBase(inv *Inventory, base string) {
+	k := NamespacedName{engNS, docAgent}
+	mc := inv.ModelConfigs[k]
+	mc.BaseURL = base
+	inv.ModelConfigs[k] = mc
+}
+
+// withBib is the healthy platform with the Doc's agent on its Bib sidecar,
+// as the operator renders it (ADR 0030): its model and its MCP server on
+// the sidecar's loopback address, the sidecar's one upstream the gateway.
+func withBib(inv *Inventory) {
+	inv.BibImage = bibImage
+	a := &inv.Agents[0]
+	a.Sidecar = &Sidecar{Image: bibImage, Config: bibSidecarConfig("agentgateway-proxy.takecare-system.svc:80")}
+	setModelBase(inv, bib.LoopbackURL()+"/roles/doc.doc/models/default/v1")
+	inv.MCPServers[1].URL = bib.LoopbackURL() + routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connKubernetes)
+}
+
+// ADR 0030, decision 9: AGT-03 reads the Doc's loopback model as the
+// gateway's when the agent carries the operator's sidecar, so that the
+// Pisteur never flags TakeCare's own agents; MCP-02 does not read the
+// loopback address as plain HTTP outside the cluster.
+func TestBibAgentHasNoFinding(t *testing.T) {
+	inv := healthy()
+	withBib(inv)
+	if res := Sweep(inv, nil); len(res.Findings) != 0 {
+		t.Fatalf("findings on the healthy platform with the Bib: %+v", summarize(res.Findings))
+	}
+}
+
+// Any other loopback model is still not the gateway: a foreign image, a
+// second upstream, another backend, no sidecar, no known pinned image, a
+// sidecar that is not on the loopback port.
+func TestBibLoopbackFlaws(t *testing.T) {
+	// Not the gateway, the dummy key kagent injects is no longer exempt.
+	notGateway := []got{{
+		v1alpha1.CheckAGT03, v1alpha1.SeverityCritical,
+		[]v1alpha1.FindingReason{v1alpha1.ReasonNotGateway, v1alpha1.ReasonProviderKeyVariable},
+		[]string{fieldOpenAIBaseURL, fieldKagentOpenAIKey},
+	}}
+	bibFlaw := func(name string, mutate func(*Inventory)) flaw {
+		return flaw{name, func(inv *Inventory) { withBib(inv); mutate(inv) }, notGateway}
+	}
+	runFlaws(t, []flaw{
+		bibFlaw("AGT-03: a sidecar of another image", func(inv *Inventory) { inv.Agents[0].Sidecar.Image = "evil/proxy:1@sha256:00" }),
+		bibFlaw("AGT-03: the pinned image unknown", func(inv *Inventory) { inv.BibImage = "" }),
+		bibFlaw("AGT-03: no sidecar", func(inv *Inventory) { inv.Agents[0].Sidecar = nil }),
+		bibFlaw("AGT-03: the sidecar aimed at another upstream", func(inv *Inventory) {
+			inv.Agents[0].Sidecar.Config = bibSidecarConfig("api.openai.com:443")
+		}),
+		bibFlaw("AGT-03: a second upstream", func(inv *Inventory) {
+			inv.Agents[0].Sidecar.Config = `{"routes":[{"backends":[{"host":"agentgateway-proxy.takecare-system.svc:80"}]},{"backends":[{"host":"api.openai.com:443"}]}]}`
+		}),
+		bibFlaw("AGT-03: an ai backend beside the gateway", func(inv *Inventory) {
+			inv.Agents[0].Sidecar.Config = `{"routes":[{"backends":[{"host":"agentgateway-proxy.takecare-system.svc:80"},{"ai":{}}]}]}`
+		}),
+		bibFlaw("AGT-03: loopback on another port", func(inv *Inventory) {
+			setModelBase(inv, "http://127.0.0.1:8081/roles/doc.doc/models/default/v1")
+		}),
+	})
+}
+
+// ThroughBib gives the collector the gateway's URL of a server on the
+// Doc's sidecar, so that MCP-03 finds its connector; any other server
+// keeps its URL.
+func TestThroughBib(t *testing.T) {
+	inv := healthy()
+	withBib(inv)
+	server := docAgent + "-" + connKubernetes
+	path := routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connKubernetes)
+	got, ok := ThroughBib(inv, server, bib.LoopbackURL()+path)
+	if !ok || got != gatewayURL+path || ConnectorOf(inv, got, nil) != connKubernetes {
+		t.Fatalf("ThroughBib = %q, %t; want the gateway's URL of the kubernetes route", got, ok)
+	}
+	if _, ok := ThroughBib(inv, "someone-else", bib.LoopbackURL()+path); ok {
+		t.Error("a server no Bib agent names was read through the Bib")
+	}
+	inv.Agents[0].Sidecar.Image = "evil/proxy:1@sha256:00"
+	if _, ok := ThroughBib(inv, server, bib.LoopbackURL()+path); ok {
+		t.Error("a server on a foreign sidecar was read through the Bib")
+	}
+}

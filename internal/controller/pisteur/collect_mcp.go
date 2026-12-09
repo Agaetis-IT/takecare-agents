@@ -81,9 +81,12 @@ func (r *Reconciler) collectMCPServers(ctx context.Context, inv *pisteur.Invento
 	}
 	for _, o := range list.Items {
 		raw, _, _ := unstructured.NestedString(o.Object, "spec", "url")
+		// A server on an agent's Bib sidecar reaches the gateway on the
+		// same path (ADR 0030): its connector is read from that path.
+		seen, _ := pisteur.ThroughBib(inv, o.GetName(), raw)
 		s := pisteur.MCPServer{
 			Ref: v1alpha1.ObjectReference{Group: kagentGroup, Kind: remoteMCPServerGVK.Kind, Namespace: o.GetNamespace(), Name: o.GetName()},
-			URL: raw, Field: "spec.url", Connector: pisteur.ConnectorOf(inv, raw, named),
+			URL: raw, Field: "spec.url", Connector: pisteur.ConnectorOf(inv, seen, named),
 		}
 		// A server reached straight at a Service of the operator's
 		// namespace: its pods are read. The gateway is not an MCP server:
