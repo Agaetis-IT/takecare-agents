@@ -92,7 +92,7 @@ type Agent struct {
 	// Tools' URLs and the model's base URL then name the sidecar's address;
 	// the engine's own discovery of the tools, which cannot reach a pod's
 	// loopback, is off, and the tools are resolved at run time.
-	Sidecar *Sidecar
+	Sidecar *Sidecar `json:",omitempty"`
 }
 
 // Sidecar is a container added to the agent's pod, with the volumes it
