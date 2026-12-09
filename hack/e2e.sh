@@ -124,6 +124,22 @@ equipment_enforce() {
   check "the equipment list in Enforce is Ready, the platform says Enforce, every role is Equipped (spec 18 §5.5)" all_equipped
 }
 
+# kine_engine_ready waits, bounded, for the demo Kiné's EngineReady True at
+# its current generation: the operator has read the agent's readiness in
+# the engine after the last re-rendering. It fails naming the condition's
+# reason and message when that never comes.
+kine_engine_ready() {
+  local gen og status reason message
+  for _ in $(seq 60); do
+    IFS='|' read -r gen og status reason message < <(kubectl -n "$NS" get takecarekine kine \
+      -o jsonpath='{.metadata.generation}|{.status.conditions[?(@.type=="EngineReady")].observedGeneration}|{.status.conditions[?(@.type=="EngineReady")].status}|{.status.conditions[?(@.type=="EngineReady")].reason}|{.status.conditions[?(@.type=="EngineReady")].message}{"\n"}')
+    [[ -n "$gen" && "$gen" == "$og" && "$status" == True ]] && return 0
+    sleep 5
+  done
+  echo "the Kiné's EngineReady: ${status:-none} ${reason:-}: ${message:-} (observed generation ${og:-none} of ${gen:-none})"
+  return 1
+}
+
 # doc_equipped prints the demo Doc's Equipped condition as
 # "status reason: message".
 doc_equipped() {
@@ -173,7 +189,7 @@ unlisted_unbound() {
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=95
+CHECKS_EXPECTED=96
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -970,6 +986,7 @@ kine_review() {
   done
   kubectl -n kagent rollout status deployment/takecare-kine-kine --timeout=300s >/dev/null ||
     log "the demo Kiné's agent did not roll out in 5 minutes"
+  check "the demo Kiné's engine is ready at its current generation before it is unsuspended (spec 18 §5.3, spec 11 §6)" kine_engine_ready
   kubectl -n "$NS" patch takecarekine kine --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
   check "the demo Kiné is Ready at Practitioner, bound to the report connector (spec 11 §7)" \
     bash -c "for _ in \$(seq 60); do [[ \$($kine='{.status.level} {.status.conditions[?(@.type==\"Ready\")].status}') == 'Practitioner True' ]] && exit 0; sleep 5; done; exit 1"
