@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -15,6 +16,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
+	kineagent "github.com/agaetis-it/takecare-agents/internal/kine"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
@@ -34,6 +37,10 @@ const (
 	// bound connector exposes (the Doc's warning, spec 02).
 	ReasonContentToolUnknown = "ContentToolUnknown"
 )
+
+// instructions is the digest of the Kiné's instruction set this operator
+// carries, which the equipment list must hold (spec 18 §3.3).
+var instructions = sync.OnceValue(func() string { return equipment.InstructionSetDigest(kineagent.InstructionSet()) })
 
 // binding is what the Kiné's connectors give: the routes to render with
 // the types they are bound as, and what is missing.
@@ -73,14 +80,19 @@ func slots(k *v1alpha1.TakeCareKine) []struct {
 // connectors checks the bound connectors and sets ConnectorsReady. A
 // connector gets a route once its tools are known, ready or not (a review
 // degrades and says so, a blip does not remove the route): its read tools,
-// content tools only when spec.contentTools lists them (ADR 0014 §5).
-func (r *Reconciler) connectors(ctx context.Context, k *v1alpha1.TakeCareKine, st *status) (binding, error) {
+// content tools only when spec.contentTools lists them (ADR 0014 §5). A
+// connector the equipment list leaves out under Enforce is treated as not
+// bound: no tool, no route (spec 18 §5.3).
+func (r *Reconciler) connectors(ctx context.Context, k *v1alpha1.TakeCareKine, res equipment.Resolution, st *status) (binding, error) {
 	b := binding{content: map[string]bool{}, types: map[v1alpha1.ConnectorType]bool{}}
 	for _, s := range slots(k) {
 		for _, name := range s.names {
-			problem, err := r.inspect(ctx, k, s.t, name, &b)
-			if err != nil {
-				return b, err
+			problem := res.LeftOutWhy(name)
+			if problem == "" {
+				var err error
+				if problem, err = r.inspect(ctx, k, s.t, name, &b); err != nil {
+					return b, err
+				}
 			}
 			switch {
 			case problem == "":

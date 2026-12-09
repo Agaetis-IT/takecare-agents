@@ -61,6 +61,15 @@ func (r *Reconciler) renderAgent(ctx context.Context, in *v1alpha1.TakeCareInten
 	if err := routes.EnsureModel(ctx, r.Client, gw, role, model); err != nil {
 		return nil, false, err
 	}
+	if b.res.InstructionsLeftOut() {
+		// Not rendered: the agent last rendered stays as it is. The survey
+		// runs its import, and records that the agent pass did not run
+		// (spec 18 §5.3). No agent is coming: the first survey does not
+		// wait for one.
+		st.agentExpected = false
+		st.set(v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonInstructionsNotListed, b.res.InstructionsMessage())
+		return []string{model}, false, nil
+	}
 	if err := r.Models.EnsureModel(ctx, roleagent.ModelConfig(p, role, model, name, r.EngineNamespace, surveyagent.OwnerLabels(in))); err != nil {
 		return nil, false, err
 	}

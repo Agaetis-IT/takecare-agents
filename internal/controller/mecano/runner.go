@@ -29,6 +29,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
 	"github.com/agaetis-it/takecare-agents/internal/mecano/collect"
@@ -266,6 +267,14 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 	if ps := pause.Read(m.Annotations, m.Status.Pause, w.now()); ps.Honored() {
 		// It waits Queued for the pause's end (ADR 0023).
 		if _, err := w.patch(ctx, &mt, waitingFor(ps.Waiting("Mécano", owner.Name))); err != nil {
+			log.FromContext(ctx).Error(err, "say why the maintenance waits", "maintenance", key.Name)
+		}
+		return owner, created, true
+	}
+	if why := equipment.Waiting("Mécano", m.Name, m.Status.Conditions); why != "" {
+		// It waits Queued until the equipment list holds the Mécano's
+		// instructions (spec 18 §5.3).
+		if _, err := w.patch(ctx, &mt, waitingFor(why)); err != nil {
 			log.FromContext(ctx).Error(err, "say why the maintenance waits", "maintenance", key.Name)
 		}
 		return owner, created, true

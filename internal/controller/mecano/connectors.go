@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -15,6 +16,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
+	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
+	"github.com/agaetis-it/takecare-agents/internal/mecano/collect"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
@@ -38,6 +42,10 @@ const (
 	// bound connector exposes (the Doc's warning, spec 02).
 	ReasonContentToolUnknown = "ContentToolUnknown"
 )
+
+// instructions is the digest of the Mécano's instruction set this operator
+// carries, which the equipment list must hold (spec 18 §3.3).
+var instructions = sync.OnceValue(func() string { return equipment.InstructionSetDigest(mecanoagent.InstructionSet()) })
 
 // ReleasesTools are the releases connector's tools (spec 12 §7.1), the
 // only ones its route admits: the collector's, never the agent's.
@@ -107,14 +115,28 @@ func slots(m *v1alpha1.TakeCareMecano) []slot {
 // connector gets a route once its tools are known, ready or not (a
 // maintenance degrades and says so, a blip does not remove the route): its
 // read tools, content tools only when spec.contentTools lists them (ADR
-// 0014 §5), and on the propose slot its propose tool (propose).
-func (r *Reconciler) connectors(ctx context.Context, m *v1alpha1.TakeCareMecano, role routes.Role, st *status) (binding, error) {
+// 0014 §5), and on the propose slot its propose tool (propose). A
+// connector the equipment list leaves out under Enforce gives the agent no
+// tool (spec 18 §5.3); its route stays, with the collector's tools only,
+// when the collector reads it (a cluster or code connector, §5.2), and goes
+// otherwise.
+func (r *Reconciler) connectors(ctx context.Context, m *v1alpha1.TakeCareMecano, role routes.Role, res equipment.Resolution, st *status) (binding, error) {
 	b := binding{agent: map[string][]string{}, types: map[v1alpha1.ConnectorType]bool{}, content: map[string]bool{}}
 	for _, s := range slots(m) {
 		var failed []string
 		usable := 0
 		for _, name := range s.names {
-			problem, err := r.inspect(ctx, m, s, name, &b)
+			read := s
+			if why := res.LeftOutWhy(name); why != "" && s.agent {
+				collector := collectorTools(s.name)
+				if collector == nil {
+					failed = append(failed, why)
+					continue
+				}
+				read.agent, read.only = false, collector
+				b.unavailable = append(b.unavailable, why+": the agent gets none of its tools, the collector still reads it")
+			}
+			problem, err := r.inspect(ctx, m, read, name, &b)
 			if err != nil {
 				return b, err
 			}
@@ -140,7 +162,7 @@ func (r *Reconciler) connectors(ctx context.Context, m *v1alpha1.TakeCareMecano,
 			b.unavailable = append(b.unavailable, failed...)
 		}
 	}
-	if err := r.propose(ctx, m, st.level, role, &b); err != nil {
+	if err := r.propose(ctx, m, st.level, role, res, &b); err != nil {
 		return b, err
 	}
 	if err := r.inspectReport(ctx, m, st.level, &b); err != nil {
@@ -214,6 +236,33 @@ func (r *Reconciler) inspect(ctx context.Context, m *v1alpha1.TakeCareMecano, s 
 		return fmt.Sprintf("connector %s is not Ready", name), nil
 	}
 	return "", nil
+}
+
+// collectorTools are the tools the collector calls on a slot's connector,
+// nil when it reads none through the slot.
+func collectorTools(slot string) []string {
+	switch slot {
+	case slotCluster:
+		return collect.LiveTools
+	case slotCode:
+		return collect.GitTools
+	}
+	return nil
+}
+
+// agentNames are the connectors the Mécano would give its agent: its agent
+// slots', and the propose connector's from the Practitioner level.
+func agentNames(m *v1alpha1.TakeCareMecano, level v1alpha1.Level) []string {
+	var names []string
+	for _, s := range slots(m) {
+		if s.agent {
+			names = append(names, s.names...)
+		}
+	}
+	if level != v1alpha1.LevelApprentice {
+		names = append(names, m.Spec.Connectors.Propose...)
+	}
+	return names
 }
 
 // addRoute adds a slot's route. A connector named in several slots has one

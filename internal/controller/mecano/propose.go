@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -63,8 +64,9 @@ const pullRequestsWithout = "each plan is recorded and published without a pull 
 // fail closed.
 // Whatever keeps the route from proposing is a blind spot, never a
 // refusal: the Mécano stays Ready and publishes its plans without a pull
-// request.
-func (r *Reconciler) propose(ctx context.Context, m *v1alpha1.TakeCareMecano, level v1alpha1.Level, role routes.Role, b *binding) error {
+// request. A propose connector the equipment list leaves out under Enforce
+// gets no route (spec 18 §5.3).
+func (r *Reconciler) propose(ctx context.Context, m *v1alpha1.TakeCareMecano, level v1alpha1.Level, role routes.Role, res equipment.Resolution, b *binding) error {
 	names := m.Spec.Connectors.Propose
 	if level == v1alpha1.LevelApprentice {
 		return nil
@@ -74,6 +76,10 @@ func (r *Reconciler) propose(ctx context.Context, m *v1alpha1.TakeCareMecano, le
 		return nil
 	}
 	name := names[0]
+	if why := res.LeftOutWhy(name); why != "" {
+		b.unavailable = append(b.unavailable, why+": "+pullRequestsWithout)
+		return nil
+	}
 	var wanted []string
 	for _, repo := range m.Spec.Maintenance.Repositories {
 		if repo.Connector == name {

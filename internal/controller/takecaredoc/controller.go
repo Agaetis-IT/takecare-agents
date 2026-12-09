@@ -47,6 +47,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -109,6 +110,10 @@ const (
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecaredocs/status,verbs=patch,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecaredocs/finalizers,verbs=update,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareconnectors;takecareinvestigations,verbs=get;list;watch,namespace=takecare-system
+
+// instructions is the digest of the Doc's instruction set this operator
+// carries, which the equipment list must hold (spec 18 §3.3).
+var instructions = sync.OnceValue(func() string { return equipment.InstructionSetDigest(doc.InstructionSet()) })
 
 // CardProbe asks for an agent card at a URL; nil means it answered.
 type CardProbe func(ctx context.Context, url string) error
@@ -312,7 +317,16 @@ func (r *Reconciler) reconcileDoc(ctx context.Context, d *v1alpha1.TakeCareDoc, 
 		return ctrl.Result{}, err
 	}
 	model := r.resolveModel(d, p, st)
-	bound, err := r.connectors(ctx, d, st)
+	var names []string
+	for _, e := range typedNames(d) {
+		names = append(names, e.names...)
+	}
+	res, err := equipment.Equip(ctx, r.Client, v1alpha1.EquipmentRoleDoc, instructions(), d.Namespace, names)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	meta.SetStatusCondition(&st.conditions, equipment.Condition(res, d.Generation))
+	bound, err := r.connectors(ctx, d, res, st)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -361,6 +375,19 @@ func (r *Reconciler) reconcileDoc(ctx context.Context, d *v1alpha1.TakeCareDoc, 
 	}
 	if err := routes.Prune(ctx, r.Client, role, keep, []string{model}, true); err != nil {
 		return ctrl.Result{}, err
+	}
+	if res.InstructionsLeftOut() {
+		// Not rendered: the agent last rendered stays as it is, and the
+		// Doc's runs wait Queued until the list holds the digest (spec 18
+		// §5.3). The list's change reconciles the Doc again.
+		msg := res.InstructionsMessage()
+		st.set(v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonInstructionsNotListed, msg)
+		st.pendingSince = nil
+		st.ready(d.Spec.Suspend)
+		if !d.Spec.Suspend {
+			st.set(v1alpha1.ConditionReady, false, v1alpha1.ReasonInstructionsNotListed, msg)
+		}
+		return ctrl.Result{}, nil
 	}
 	modelConfig, err := r.ensureModelConfig(ctx, d, p, role, model, st)
 	if err != nil {
@@ -639,8 +666,9 @@ func typedNames(d *v1alpha1.TakeCareDoc) []struct {
 // agent degrades and says so), never one that was never discovered (what
 // it exposes is unknown), and only its read tools (every level of
 // milestone 1, spec 02 §2), content tools only when the Doc lists them in
-// spec.contentTools (ADR 0014 §5).
-func (r *Reconciler) connectors(ctx context.Context, d *v1alpha1.TakeCareDoc, st *status) (binding, error) {
+// spec.contentTools (ADR 0014 §5). A connector the equipment list leaves
+// out under Enforce is treated as not bound (spec 18 §5.3).
+func (r *Reconciler) connectors(ctx context.Context, d *v1alpha1.TakeCareDoc, res equipment.Resolution, st *status) (binding, error) {
 	b := binding{types: map[v1alpha1.ConnectorType]bool{}}
 	f := findings{seen: map[string]bool{}, content: map[string]bool{}}
 	if st.level != v1alpha1.LevelApprentice && d.Spec.Connectors.Report == "" {
@@ -648,6 +676,13 @@ func (r *Reconciler) connectors(ctx context.Context, d *v1alpha1.TakeCareDoc, st
 	}
 	for _, e := range typedNames(d) {
 		for _, name := range e.names {
+			if why := res.LeftOutWhy(name); why != "" {
+				if !f.seen[name] {
+					f.seen[name] = true
+					f.unavailable = append(f.unavailable, why+": it is not given to the agent")
+				}
+				continue
+			}
 			if err := r.inspect(ctx, d, e.t, name, &b, &f, st); err != nil {
 				return b, err
 			}
@@ -852,6 +887,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, d *v1alpha1.TakeCareDoc, s
 		r.Recorder.Eventf(d, nil, corev1.EventTypeWarning, ReasonContentToolUnknown, "Reconcile", "spec.contentTools lists %s, which no bound connector exposes as a content tool", names)
 	}
 	r.sayBlindSpots(d, st.blindSpots)
+	equipment.Say(r.Recorder, d, before.Status.Conditions, d.Status.Conditions)
 	if previousLevel != "" && previousLevel != st.level {
 		r.Recorder.Eventf(d, nil, corev1.EventTypeNormal, ReasonLevelChanged, "Reconcile", "the Doc works at the %s level (was %s)", st.level, previousLevel)
 	}
@@ -889,6 +925,8 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.TakeCareDoc{}, allDocs, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&v1alpha1.TakeCareConnector{}, allDocs, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
 		Watches(&v1alpha1.TakeCarePlatform{}, allDocs, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
+		// The equipment list decides what the Doc is equipped with (spec 18).
+		Watches(&v1alpha1.TakeCareEquipmentList{}, allDocs, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&v1alpha1.TakeCareInvestigation{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
 			inv, ok := o.(*v1alpha1.TakeCareInvestigation)
 			if !ok || inv.Spec.RoleRef.Kind != v1alpha1.KindTakeCareDoc {

@@ -26,6 +26,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	guideagent "github.com/agaetis-it/takecare-agents/internal/guide"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/rope"
@@ -712,10 +713,22 @@ func (w *Runner) send(ctx context.Context, c *v1alpha1.TakeCareConversation, ex 
 }
 
 // readTools names the read tools the Guide's agent is given, whose calls
-// the run returns for the source check: the allow-lists G3a renders.
+// the run returns for the source check: the allow-lists G3a renders, none
+// of a connector the equipment list leaves out (spec 18 §5.3).
 func (w *Runner) readTools(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]string, error) {
 	var tools []string
+	names := make([]string, 0, len(g.Spec.Connectors))
 	for _, ref := range g.Spec.Connectors {
+		names = append(names, ref.Name)
+	}
+	res, err := equipment.Equip(ctx, w.Client, v1alpha1.EquipmentRoleGuide, instructions(), g.Namespace, names)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range g.Spec.Connectors {
+		if res.LeftOut(ref.Name) {
+			continue
+		}
 		var c v1alpha1.TakeCareConnector
 		switch err := w.Client.Get(ctx, client.ObjectKey{Namespace: g.Namespace, Name: ref.Name}, &c); {
 		case apierrors.IsNotFound(err):

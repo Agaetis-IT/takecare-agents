@@ -29,6 +29,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
@@ -216,27 +217,43 @@ func (r *Reconciler) reconcileMecano(ctx context.Context, m *v1alpha1.TakeCareMe
 	} else {
 		st.set(v1alpha1.ConditionModelResolved, true, ReasonResolved, "model "+model)
 	}
-	b, err := r.connectors(ctx, m, role, st)
+	res, err := equipment.Equip(ctx, r.Client, v1alpha1.EquipmentRoleMecano, instructions(), m.Namespace, agentNames(m, st.level))
+	if err != nil {
+		return 0, err
+	}
+	meta.SetStatusCondition(&st.conditions, equipment.Condition(res, m.Generation))
+	b, err := r.connectors(ctx, m, role, res, st)
 	if err != nil {
 		return 0, err
 	}
 	var requeue time.Duration
-	if p == nil || p.Spec.Gateway.GatewayRef == nil || p.Status.GatewayURL == "" {
+	switch {
+	case p == nil || p.Spec.Gateway.GatewayRef == nil || p.Status.GatewayURL == "":
 		// What was rendered stays: a gateway that is not ready yet may pass
 		// by itself.
 		st.set(v1alpha1.ConditionEngineReady, false, ReasonNotRendered, "not rendered: the platform's gateway is not ready")
 		st.pendingSince = nil
 		requeue = requeueNotReady
-	} else {
+	default:
 		// The gateway's layer first, never deferred, then the agent.
 		if err := r.render(ctx, m, role, routes.Gateway{Name: p.Spec.Gateway.GatewayRef.Name}, b, model); err != nil {
 			return 0, err
+		}
+		if res.InstructionsLeftOut() {
+			// Not rendered: the agent last rendered stays as it is, and
+			// the maintenances wait Queued (spec 18 §5.3).
+			st.set(v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonInstructionsNotListed, res.InstructionsMessage())
+			st.pendingSince = nil
+			break
 		}
 		if requeue, err = r.renderAgent(ctx, m, p, role, b, model, st); err != nil {
 			return 0, err
 		}
 	}
 	st.ready(m.Spec.Suspend)
+	if e := meta.FindStatusCondition(st.conditions, v1alpha1.ConditionEngineReady); !m.Spec.Suspend && e != nil && e.Reason == v1alpha1.ReasonInstructionsNotListed {
+		st.set(v1alpha1.ConditionReady, false, v1alpha1.ReasonInstructionsNotListed, e.Message)
+	}
 	return requeue, nil
 }
 
@@ -334,6 +351,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, m *v1alpha1.TakeCareMecano
 		return fmt.Errorf("update status of %s: %w", m.Name, err)
 	}
 	pause.Say(ctx, r.Recorder, m, v1alpha1.KindTakeCareMecano, st.pause, prevPause)
+	equipment.Say(r.Recorder, m, before.Status.Conditions, m.Status.Conditions)
 	if previous := before.Status.Level; previous != "" && previous != st.level && r.say(m, ReasonLevelChanged, string(st.level)) {
 		r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, ReasonLevelChanged, "Reconcile", "the Mécano works at the %s level (was %s)", st.level, previous)
 	}
@@ -363,6 +381,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.TakeCareMecano{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&v1alpha1.TakeCareConnector{}, all, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
 		Watches(&v1alpha1.TakeCarePlatform{}, all, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
+		Watches(&v1alpha1.TakeCareEquipmentList{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&v1alpha1.TakeCareMaintenance{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
 			mt, ok := o.(*v1alpha1.TakeCareMaintenance)
 			if !ok || mt.Spec.MecanoRef.Kind != v1alpha1.KindTakeCareMecano {

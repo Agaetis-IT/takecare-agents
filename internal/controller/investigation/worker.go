@@ -32,6 +32,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
@@ -262,6 +263,10 @@ func waitingReason(d *v1alpha1.TakeCareDoc, running int) string {
 	switch {
 	case d.Spec.Suspend:
 		why = fmt.Sprintf("%s: the Doc %s is suspended", ReasonDocNotRunnable, d.Name)
+	case equipment.Waiting("Doc", d.Name, d.Status.Conditions) != "":
+		// Its agent is not rendered until the equipment list holds its
+		// instructions' digest (spec 18 §5.3).
+		why = equipment.Waiting("Doc", d.Name, d.Status.Conditions)
 	case ready == nil || ready.Status != metav1.ConditionTrue:
 		why = fmt.Sprintf("%s: the Doc %s is not Ready (%s)", ReasonDocNotRunnable, d.Name, conditionWords(ready))
 	case engineReady == nil || engineReady.Status != metav1.ConditionTrue:

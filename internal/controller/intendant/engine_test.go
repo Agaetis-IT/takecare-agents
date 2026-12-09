@@ -32,6 +32,9 @@ const (
 	connKnowledge = "runbooks"
 	toolPath      = "path"
 	goneName      = "gone"
+	// toolResourcesGet is a cluster tool the agent is given and the
+	// import never calls.
+	toolResourcesGet = "resources_get"
 )
 
 func (f *fixture) engineObject(gvk schema.GroupVersionKind, name string) (*unstructured.Unstructured, error) {
@@ -65,7 +68,7 @@ func TestAgentRendered(t *testing.T) {
 	f := start(t)
 	f.platform(t)
 	f.connector(t, connMap, v1alpha1.ConnectorMap, []string{mcp.MapEntryTool, mcp.MapListTool, toolPath})
-	f.connector(t, connCluster, v1alpha1.ConnectorCluster, []string{toolNamespaces, toolResources, "resources_get", "pods_log"}, "pods_log")
+	f.connector(t, connCluster, v1alpha1.ConnectorCluster, []string{toolNamespaces, toolResources, toolResourcesGet, "pods_log"}, "pods_log")
 	f.connector(t, connMetrics, v1alpha1.ConnectorMetrics, []string{mcp.RulesTool, "execute_query"})
 	f.connector(t, connKnowledge, v1alpha1.ConnectorKnowledge, []string{toolRunbooks})
 	f.intendant(t, "agent", func(in *v1alpha1.TakeCareIntendant) {
@@ -91,7 +94,7 @@ func TestAgentRendered(t *testing.T) {
 	server := func(conn string) string { return surveyagent.AgentName(in) + "-" + conn }
 	want := map[string][]string{
 		server(connMap):       {mcp.MapEntryTool, mcp.MapListTool, toolPath},
-		server(connCluster):   {toolNamespaces, "resources_get", toolResources},
+		server(connCluster):   {toolNamespaces, toolResourcesGet, toolResources},
 		server(connKnowledge): {"search_runbooks"},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {

@@ -26,6 +26,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	kineagent "github.com/agaetis-it/takecare-agents/internal/kine"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/report"
@@ -219,6 +220,14 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 	if ps := pause.Read(k.Annotations, k.Status.Pause, w.now()); ps.Honored() {
 		// It waits Queued for the pause's end (ADR 0023).
 		if _, err := w.patch(ctx, &rv, waitingFor(ps.Waiting("Kiné", owner.Name))); err != nil {
+			log.FromContext(ctx).Error(err, "say why the review waits", "review", key.Name)
+		}
+		return owner, created, true
+	}
+	if why := equipment.Waiting("Kiné", k.Name, k.Status.Conditions); why != "" {
+		// It waits Queued until the equipment list holds the Kiné's
+		// instructions (spec 18 §5.3).
+		if _, err := w.patch(ctx, &rv, waitingFor(why)); err != nil {
 			log.FromContext(ctx).Error(err, "say why the review waits", "review", key.Name)
 		}
 		return owner, created, true
