@@ -45,6 +45,10 @@ kubectl -n kagent run guard-corpus-capture --image="$SMOKE_CURL_IMAGE" --restart
 kubectl -n kagent wait pod/guard-corpus-capture --for=condition=Ready --timeout=120s >/dev/null
 
 gw="http://agentgateway-proxy.${NS}.svc"
+# The Doc's routes take its agent's Bib (ADR 0030): the calls present that
+# agent's token for the gateway's audience, minted with the admin
+# kubeconfig, as its sidecar does.
+bib="$(kubectl -n kagent create token takecare-doc-doc --audience takecare-gateway --duration=1h)"
 # capture CONNECTOR TOOL ARGS: one tools/call on the Doc's MCP route, in
 # its own session; writes TOOL-cNN.json with the answer's text.
 n=0
@@ -52,15 +56,15 @@ capture() {
   local conn=$1 tool=$2 args=$3 raw text
   # shellcheck disable=SC2016 # the script expands in the pod, not here
   raw="$(kubectl -n kagent exec guard-corpus-capture -- sh -c '
-    url=$0 tool=$1 args=$2 accept="Accept: application/json, text/event-stream" json="Content-Type: application/json"
-    sid=$(curl -s -m 10 -D - -o /dev/null -X POST -H "$json" -H "$accept" \
+    url=$0 tool=$1 args=$2 auth=$3 accept="Accept: application/json, text/event-stream" json="Content-Type: application/json"
+    sid=$(curl -s -m 10 -D - -o /dev/null -X POST -H "$json" -H "$accept" -H "$auth" \
       -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"guard-corpus\",\"version\":\"0\"}}}" "$url" |
       tr -d "\r" | sed -n "s/^[Mm]cp-[Ss]ession-[Ii]d: //p")
-    curl -s -m 10 -o /dev/null -X POST -H "$json" -H "$accept" -H "Mcp-Session-Id: $sid" \
+    curl -s -m 10 -o /dev/null -X POST -H "$json" -H "$accept" -H "$auth" -H "Mcp-Session-Id: $sid" \
       -d "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" "$url"
-    curl -s -m 30 -X POST -H "$json" -H "$accept" -H "Mcp-Session-Id: $sid" \
+    curl -s -m 30 -X POST -H "$json" -H "$accept" -H "$auth" -H "Mcp-Session-Id: $sid" \
       -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$args}}" "$url"
-  ' "${gw}/mcp/${NS}/doc.doc/${conn}" "$tool" "$args")"
+  ' "${gw}/mcp/${NS}/doc.doc/${conn}" "$tool" "$args" "Authorization: Bearer ${bib}")"
   # An SSE answer carries the JSON on its data: line.
   text="$(sed -n 's/^data: //p' <<<"$raw" | tail -1)"
   [[ -n "$text" ]] || text="$raw"

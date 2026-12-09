@@ -90,6 +90,12 @@ type fixture struct {
 
 func start(t *testing.T) *fixture {
 	t.Helper()
+	return startWith(t, nil)
+}
+
+// startWith is start with the reconciler changed by opt before it runs.
+func startWith(t *testing.T, opt func(*Reconciler)) *fixture {
+	t.Helper()
 	env := testenv.StartOperator(t)
 	cfg := env.Admin
 	scheme := runtime.NewScheme()
@@ -125,6 +131,9 @@ func start(t *testing.T) *fixture {
 			return errors.New("HTTP 503")
 		},
 		Now: f.clock.Now,
+	}
+	if opt != nil {
+		opt(r)
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
@@ -438,9 +447,9 @@ func (f *fixture) agentReady(t *testing.T) {
 		}
 		// The controller applies these objects too: retry on a conflict.
 		if err := testenv.UpdateStatus(context.Background(), f.c, obj, func(obj *unstructured.Unstructured) {
-			obj.Object["status"] = map[string]any{"conditions": []any{
-				map[string]any{"type": "Accepted", "status": "True", "reason": "Accepted", "message": "", "lastTransitionTime": "2026-10-30T00:00:00Z"},
-				map[string]any{"type": "Ready", "status": "True", "reason": "Ready", "message": "", "lastTransitionTime": "2026-10-30T00:00:00Z"},
+			obj.Object["status"] = map[string]any{keyConditions: []any{
+				cond(condAccepted, metav1.ConditionTrue, condAccepted, 0),
+				cond(v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady, 0),
 			}}
 		}); err != nil {
 			t.Fatal(err)
