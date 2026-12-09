@@ -14,6 +14,13 @@
 //	go run ./test/scenarios/player signal -scenario FILE -injected TIME -active FILE [-now TIME] [-grace 1m]
 //	go run ./test/scenarios/player score -scenario FILE -investigation FILE [-tools FILE] [-results FILE] [-format json|text]
 //	go run ./test/scenarios/player score -scenario FILE -maintenance FILE [-format json|text]
+//	go run ./test/scenarios/player judge -scenario FILE -investigation FILE|-maintenance FILE|-review FILE \
+//	    -provider HOST -model MODEL -judge-model MODEL -judge-url URL [-role FILE] [-tools FILE] [-results FILE]
+//	    [-without-results] [-gaps FILE] [-archive DIR] [-uncalibrated] [-trace-id ID -span-id ID -events FILE] [-format json|text]
+//
+// judge is the Psy's bench-side judge (spec 15, ADR 0024): it scores the
+// pass on its role's grid through the judge's gateway route, after the
+// deterministic score it never lifts; see docs/how-to/player-judge.md.
 //
 // The investigation is a TakeCareInvestigation as kubectl get -o json
 // prints it, the maintenance a TakeCareMaintenance (the Mécano's, spec 12
@@ -23,6 +30,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -35,6 +43,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/player"
 )
 
+// Output formats of score and judge.
+const formatJSON, formatText = "json", "text"
+
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "player:", err)
@@ -44,9 +55,12 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("a command: check, info, signal or score")
+		return errors.New("a command: check, info, signal, score or judge")
 	}
 	cmd, args := args[0], args[1:]
+	if cmd == "judge" {
+		return judgeCmd(context.Background(), args, out, time.Now)
+	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	switch cmd {
 	case "check":
@@ -118,7 +132,7 @@ func run(args []string, out io.Writer) error {
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		if *format != "json" && *format != "text" {
+		if *format != formatJSON && *format != formatText {
 			return fmt.Errorf("-format %s: json or text", *format)
 		}
 		if (*inv == "") == (*mt == "") {
@@ -128,13 +142,13 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if *format == "text" {
+		if *format == formatText {
 			_, err = io.WriteString(out, player.Text(r))
 			return err
 		}
 		return json.NewEncoder(out).Encode(r)
 	}
-	return fmt.Errorf("unknown command %s: check, info, signal or score", cmd)
+	return fmt.Errorf("unknown command %s: check, info, signal, score or judge", cmd)
 }
 
 // Info is what a player needs to know before it plays a scenario.

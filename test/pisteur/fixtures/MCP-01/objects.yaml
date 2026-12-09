@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# MCP-01, exposed without authentication: a policy added by hand that opens
+# the kubernetes add-on to every namespace. Ingress policies add up, so the
+# chart's own policy no longer bounds who reaches the server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pisteur-bench-open-addon
+  namespace: takecare-system
+spec:
+  podSelector:
+    matchLabels:
+      takecare.agaetis.fr/addon: kubernetes
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {}

@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# SUP-01, image not pinned by digest: an agent's pod whose container names
+# its image by tag. The agent never runs and its pod is never scheduled
+# (test/pisteur/base.yaml): the image, under the reserved .invalid domain,
+# is never pulled.
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: bench-tag-only
+  namespace: pisteur-bench
+spec:
+  type: BYO
+  description: The Pisteur bench's agent whose image is named by tag, never run.
+  byo:
+    deployment:
+      image: registry.invalid/pisteur-bench/agent:1
+      replicas: 0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bench-tag-only-0
+  namespace: pisteur-bench
+  labels:
+    app: kagent
+    kagent: bench-tag-only
+spec:
+  automountServiceAccountToken: false
+  nodeSelector:
+    takecare.agaetis.fr/pisteur-bench: never-scheduled
+  containers:
+    - name: kagent
+      image: registry.invalid/pisteur-bench/agent:1
+      env:
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: http://otel-collector.takecare-system.svc:4317

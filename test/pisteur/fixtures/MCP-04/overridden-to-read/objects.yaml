@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# MCP-04, reason OverriddenToRead (High): a second connector on the demo's
+# report server, whose one tool, post_message, writes. The server does not
+# call it read-only, so the operator classes it act; this connector's
+# spec.tools lowers it to read, a person's explicit choice.
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareConnector
+metadata:
+  name: bench-override
+  namespace: takecare-system
+spec:
+  types: [knowledge]
+  description: The Pisteur bench's connector with a write tool overridden to read.
+  mcp:
+    addon: report-log
+  tools:
+    - name: post_message
+      class: read

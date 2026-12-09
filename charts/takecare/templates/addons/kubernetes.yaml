@@ -26,6 +26,9 @@ metadata:
     {{- include "takecare.addon.labels" $ctx | nindent 4 }}
 rules:
   {{- include "takecare.kubernetes.rules" $a.extraResources | nindent 2 }}
+  {{- if $a.readRBAC }}
+  {{- include "takecare.kubernetes.rbacRules" $ | nindent 2 }}
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -96,6 +99,36 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: takecare-addon-kubernetes-nodes
+subjects:
+  - kind: ServiceAccount
+    name: takecare-addon-kubernetes
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if $a.readRBAC }}
+---
+# Opt-in (addons.kubernetes.readRBAC, spec 17 §8): the ClusterRoles and
+# ClusterRoleBindings, cluster-wide, for the Pisteur to read the rights of
+# the agents' and MCP servers' ServiceAccounts. get and list only: names
+# and rules, never a Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: takecare-addon-kubernetes-rbac
+  labels:
+    {{- include "takecare.addon.labels" $ctx | nindent 4 }}
+rules:
+  {{- include "takecare.kubernetes.clusterRBACRules" . | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: takecare-addon-kubernetes-rbac
+  labels:
+    {{- include "takecare.addon.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: takecare-addon-kubernetes-rbac
 subjects:
   - kind: ServiceAccount
     name: takecare-addon-kubernetes

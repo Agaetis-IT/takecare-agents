@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: TRC-01
+    family: traces
+    severity: Medium
+    object: { group: kagent.dev, kind: Agent, namespace: pisteur-bench, name: bench-no-traces }
+    evidence:
+      - ref: { kind: Pod, namespace: pisteur-bench, name: bench-no-traces-0 }
+        field: spec.containers[kagent].env
+        reason: EngineTracingOff
+    remedy: docs/how-to/pisteur-findings.md#trc-01

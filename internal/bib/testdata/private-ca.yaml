@@ -27,18 +27,14 @@ spec:
     name: rope-guide-platform
   traffic:
     authorization:
-      action: Allow
+      action: Require
       policy:
         matchExpressions:
-        - jwt.iss == "https://idp.example.com/realms/teams" && jwt.sub == "41b7e9a2-alice"
-          && has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat)
-          <= 900
-        - jwt.iss == "https://partner.example.org/realms/teams" && jwt.sub == "service-account-payments"
-          && has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat)
-          <= 900
-        - jwt.iss == "https://idp.example.com/realms/teams" && jwt.sub == "8c1d2f0e-shop-assistant"
-          && has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat)
-          <= 900
+        - (jwt.iss == "https://idp.example.com/realms/teams" && jwt.sub in ["41b7e9a2-alice",
+          "8c1d2f0e-shop-assistant"] && has(jwt.iat) && int(jwt.iat) <= int(jwt.exp)
+          && int(jwt.exp) - int(jwt.iat) <= 900) || (jwt.iss == "https://partner.example.org/realms/teams"
+          && jwt.sub in ["service-account-payments"] && has(jwt.iat) && int(jwt.iat)
+          <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat) <= 900)
     jwtAuthentication:
       mode: Strict
       providers:

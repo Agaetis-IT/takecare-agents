@@ -21,9 +21,9 @@ SHOWCASE = 'https://takecare.agaetis.fr'
 SITE = 'https://agaetis-it.github.io/takecare-agents'
 META = {
  'fr': ('fr', 'TakeCare Agents · des agents SRE à l\'épreuve du terrain',
-        "Opérateur Kubernetes open source : neuf rôles d'agents IA pour l'exploitation, qui gagnent leur autonomie pas à pas, derrière une seule passerelle."),
+        "Opérateur Kubernetes open source : dix rôles d'agents IA pour l'exploitation, qui gagnent leur autonomie pas à pas, derrière une seule passerelle."),
  'en': ('en', 'TakeCare Agents · SRE agents, proven in the field',
-        'Open source Kubernetes operator: nine AI agent roles for operations that earn their autonomy step by step, behind a single gateway.'),
+        'Open source Kubernetes operator: ten AI agent roles for operations that earn their autonomy step by step, behind a single gateway.'),
 }
 FONTS = ''.join(
     f"@font-face{{font-family:'{fam}';font-style:{st};font-weight:{w};font-display:swap;src:url(../assets/fonts/{f}.woff2) format('woff2')}}\n"

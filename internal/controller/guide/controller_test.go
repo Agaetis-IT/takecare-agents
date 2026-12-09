@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	kevents "k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -102,6 +103,7 @@ type fixture struct {
 	c   client.Client
 	r   *Reconciler
 	eng *fakeEngine
+	rec *kevents.FakeRecorder
 }
 
 func newScheme(t *testing.T) *runtime.Scheme {
@@ -188,7 +190,9 @@ func start(t *testing.T, objs ...client.Object) *fixture {
 		Rope: Rope{Gateway: ropeGW, Host: "rope.example.com", Service: "takecare-operator-rope", Port: 8444},
 		Now:  func() time.Time { return now },
 	}
-	return &fixture{c: c, r: r, eng: eng}
+	rec := kevents.NewFakeRecorder(16)
+	r.Recorder = rec
+	return &fixture{c: c, r: r, eng: eng, rec: rec}
 }
 
 func (f *fixture) reconcile(t *testing.T) *v1alpha1.TakeCareGuide {
@@ -365,7 +369,7 @@ func TestRopePolicyCarriesTheRangerLimit(t *testing.T) {
 
 // Spec 16 §3.1, §14: each named entry resolved or not; an entry not
 // resolved is left out of the policy, the others served; a caller removed
-// from the list disappears from the Allow rule at the next reconcile.
+// from the list disappears from the rule at the next reconcile.
 func TestRopeResolvesItsAudience(t *testing.T) {
 	g := guideFixture()
 	g.Spec.Rope.Callers = []string{shopBot, alice, "gone"}
@@ -384,12 +388,18 @@ func TestRopeResolvesItsAudience(t *testing.T) {
 	if c := cond(f.reconcile(t), v1alpha1.ConditionRopeReady); c.Reason != ReasonCallerUnresolved || !strings.Contains(c.Message, "gone (NotInList)") {
 		t.Errorf("RopeReady with unresolved entries: %+v", c)
 	}
-	allow := func() []string {
-		exprs, _, _ := unstructured.NestedStringSlice(f.get(t, bib.PolicyGVK, ropePolicy).Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
-		return exprs
+	// The rule is one Require ORing one clause per resolved entry (ADR
+	// 0030, decision 10).
+	require := func() string {
+		authz, _, _ := unstructured.NestedMap(f.get(t, bib.PolicyGVK, ropePolicy).Object, "spec", "traffic", "authorization")
+		exprs, _, _ := unstructured.NestedStringSlice(authz, "policy", "matchExpressions")
+		if authz["action"] != "Require" || len(exprs) != 1 {
+			t.Fatalf("the rule is %v, want one Require expression", authz)
+		}
+		return exprs[0]
 	}
-	if n := len(allow()); n != 2 {
-		t.Errorf("%d Allow expressions, want the two resolved entries", n)
+	if n := strings.Count(require(), `-subject"`); n != 2 {
+		t.Errorf("%d clauses, want the two resolved entries", n)
 	}
 	var l v1alpha1.TakeCareApprovedList
 	if err := f.c.Get(context.Background(), client.ObjectKey{Name: bib.ListName}, &l); err != nil {
@@ -400,16 +410,71 @@ func TestRopeResolvesItsAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.reconcile(t)
-	if exprs := allow(); len(exprs) != 1 || strings.Contains(exprs[0], "alice-subject") {
-		t.Errorf("after alice's removal the rule is %v", exprs)
+	if expr := require(); strings.Count(expr, `-subject"`) != 1 || strings.Contains(expr, "alice-subject") {
+		t.Errorf("after alice's removal the rule is %s", expr)
 	}
 	// No list at all: the route refuses every call, never opens.
 	if err := f.c.Delete(context.Background(), &l); err != nil {
 		t.Fatal(err)
 	}
 	f.reconcile(t)
-	if exprs := allow(); !slices.Equal(exprs, []string{"false"}) {
-		t.Errorf("without the list the rule is %v, want [false]", exprs)
+	if expr := require(); expr != "false" {
+		t.Errorf("without the list the rule is %s, want false", expr)
+	}
+}
+
+// B0b: a caller rule past the CRD's cap is never applied as is, which the
+// API server would refuse while the previous rule stays in force: the
+// policy refuses every call, RopeReady says why, and one event says so
+// once. A list back under the cap is served again.
+func TestRopeRuleTooLarge(t *testing.T) {
+	g := guideFixture()
+	g.Spec.Rope.People = nil
+	g.Spec.Rope.Callers = nil
+	many := make([]v1alpha1.ApprovedCaller, 0, bib.MaxCallers)
+	for i := range bib.MaxCallers {
+		c := listed(fmt.Sprintf("assistant-%02d", i), v1alpha1.CallerAssistant)
+		c.Subject = fmt.Sprintf("%02d", i) + strings.Repeat("s", 253) // 255, the list's maximum
+		g.Spec.Rope.Callers = append(g.Spec.Rope.Callers, c.Name)
+		many = append(many, c)
+	}
+	f := start(t, g)
+	f.setList(t, func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers = many })
+	authz := func() (string, []string) {
+		a, _, _ := unstructured.NestedMap(f.get(t, bib.PolicyGVK, ropePolicy).Object, "spec", "traffic", "authorization")
+		exprs, _, _ := unstructured.NestedStringSlice(a, "policy", "matchExpressions")
+		action, _ := a["action"].(string)
+		return action, exprs
+	}
+	f.reconcile(t)
+	f.accept(t, metav1.ConditionTrue)
+	got := f.reconcile(t)
+	if action, exprs := authz(); action != "Require" || !slices.Equal(exprs, []string{"false"}) {
+		t.Errorf("past the cap the rule is %s %.80q, want Require [false]", action, exprs)
+	}
+	c := cond(got, v1alpha1.ConditionRopeReady)
+	if c.Status != metav1.ConditionFalse || c.Reason != ReasonRopeRuleTooLarge || !strings.Contains(c.Message, "64 caller(s)") || !strings.Contains(c.Message, "16384") {
+		t.Errorf("RopeReady past the cap: %+v", c)
+	}
+	if n := len(f.rec.Events); n != 1 {
+		t.Fatalf("%d events past the cap, want 1", n)
+	}
+	if e := <-f.rec.Events; !strings.Contains(e, "Warning "+ReasonRopeRuleTooLarge) {
+		t.Errorf("event %q", e)
+	}
+	f.reconcile(t)
+	if n := len(f.rec.Events); n != 0 {
+		t.Errorf("%d more events at the next reconcile, want none", n)
+	}
+	// Back under the cap: the rule lists the callers again.
+	f.setList(t, func(l *v1alpha1.TakeCareApprovedList) { l.Spec.Callers = many[:2] })
+	f.reconcile(t)
+	got = f.reconcile(t)
+	if _, exprs := authz(); len(exprs) != 1 || strings.Count(exprs[0], `"0`) != 2 {
+		t.Errorf("under the cap the rule is %.120q", exprs)
+	}
+	if c := cond(got, v1alpha1.ConditionRopeReady); c.Reason == ReasonRopeRuleTooLarge {
+		t.Errorf("RopeReady under the cap: %+v", c)
 	}
 }
 

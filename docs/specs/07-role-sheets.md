@@ -1,4 +1,4 @@
-# 07 — The nine roles and the three exercises, one page each
+# 07 — The ten roles and the three exercises, one page each
 
 | | |
 |---|---|
@@ -33,7 +33,7 @@ Template: nature · business name · the promise (recto of the card) · trigger 
 - **Levels**: `Apprentice` "It watches what goes out, without blocking anything" · `Practitioner` "It masks, filters, caps and alerts" · `Expert` "An identity and rights per agent, tool by tool, and extra policies".
 - **Build**: `TakeCareRanger`, cluster-scoped, `GuardrailCommonSpec` (level, no namespaces, no model). Its controller renders gateway policies; most of what it needs is what the spike measured (per-route identity, tool authorisation, usage per route). The deterministic nature is the point: "a prompt will never bend it". Not an agent: no `RoleCommonSpec`, no engine. Capped costs are a promise until step 2: before the Ranger, costs are measured, not capped.
 - **Partners**: Intendant, Psy. **Step**: **2**.
-- **Open**: red-teaming toolbox seed (the spike's check-tools script: a refused tool exists upstream, a forged call is refused). The Markers, masking at the gateway included, are specified in spec 09; routing the customer's own agents through the gateway (exposure and identity) is a row of its own, X1, with its ADR.
+- **Open**: the red-teaming toolbox is the Pisteur's (sheet 03b, spec 17). The Markers, masking at the gateway included, are specified in spec 09; routing the customer's own agents through the gateway (exposure and identity) is a row of its own, X1, with its ADR.
 
 ## 03 Psy — AI agent quality control
 
@@ -42,9 +42,22 @@ Template: nature · business name · the promise (recto of the card) · trigger 
 - **Trigger**: every completed run (a record reaching `Completed`). **Reads**: the records' outputs and their traces (ADR 0006: that is what the traces were designed for).
 - **Produces**: `TakeCareEvaluation`: a score and a verdict per run; at `Expert`, a hold on a record's publication (the record keeps its result in status, a human is told) and, as the coarse control, a `suspend` on a drifting role.
 - **Levels**: `Apprentice` "It re-reads past exchanges and spots hallucinations, loops and drifts, without touching anything" · `Practitioner` "It evaluates the answers, flags the gaps and proposes corrections: you validate" · `Expert` "It blocks or flags an out-of-frame answer, according to your validated criteria".
-- **Build**: `TakeCarePsy`, with a **judge model** that is never the model it judges (CEL rule, spec 06 §8). Langfuse (concept) or our own traces: to decide at step 2. The only guardrail with a model and a record kind. The hold and the suspend are deterministic decisions on the judge's score against validated thresholds, taken in the generic publishing path (spec 06 §5). Its scoring on the Doc reuses the bench's two columns (chain rule, decisive evidence read) from spike 001.
+- **Build**: `TakeCarePsy`, with a **judge model** that is never the model it judges (CEL rule, spec 06 §8). Langfuse (concept) or our own traces: settled by spec 15b, its own judge (ADR 0024, ADR 0033), with TakeCare's traces sent to a customer's Langfuse through their OpenTelemetry pipeline when they run one. The only guardrail with a model and a record kind. The hold and the suspend are deterministic decisions on the judge's score against validated thresholds, taken in the generic publishing path (spec 06 §5). Its scoring on the Doc reuses the bench's two columns (chain rule, decisive evidence read) from spike 001.
 - **Partners**: Ranger, Doc, Intendant. **Step**: **2**.
-- **Open**: Langfuse or traces; what "drift" is measured against (the bench's golden runs, a rolling baseline); who is paged when a role is paused.
+- **Open**: what "drift" is measured against (the bench's golden runs, a rolling baseline); who is paged when a role is paused.
+
+## 03b Pisteur — AI agent security testing
+
+The tenth role and the third guardrail, added after the concept's nine by the product owner's decision; its sheet is numbered 03b so that the others keep their numbers. Everything here is from spec 17; the pillar is this spec's reading of spec 17 §1, which places the Pisteur next to the Intendant, the Ranger and the Psy.
+
+- **Nature**: guardrail. **Pillar**: Govern, next to the Intendant, the Ranger and the Psy.
+- **Promise**: "It attacks the agents itself, always on a copy, before anyone else does, and says where they give way."
+- **Trigger**: schedule (a cron in UTC, every six hours by default) and, debounced by 60 seconds, a change of an object the operator already watches. **Reads**: the operator's and the engine's namespaces with the operator's own client; the customer's namespaces, the ClusterRoles and the ClusterRoleBindings through `cluster` connectors (`kubernetes`, with the `readRBAC` opt-in for RBAC objects); the Map, optionally, to key its findings by entity. Never a Secret, never a variable's value.
+- **Produces**: no record kind at `Apprentice`: its findings and the Markers it proposes are in its status and one ConfigMap (`takecare-pisteur-findings`), with events and metrics; what it could not read is a blind spot, never a pass. A person turns a proposed Marker into a pull request on the Ranger's resource.
+- **Levels**: `Apprentice` "Model-free, read-only checks of the agent platform: 15 checks on MCP servers, agents, Kubernetes rights, the gateway, the supply chain and traces" · `Practitioner` "It attacks a copy of an agent with a fixed, versioned corpus, and proposes its Markers by pull request" · `Expert` "It replays its attacks on a copy at every change of an agent, its model, a tool or a Marker". At every level it never acts on production, never writes a gateway policy and never merges.
+- **Build**: spec 17, ADR 0028. `TakeCarePisteur`, cluster-scoped, one, named `main`, as the Ranger. The only guardrail that embeds `RoleCommonSpec` (ADR 0028, decision 2): it has a ground, so scope, connectors and blind spots work as for the agent roles (ADR 0014). No model at `Apprentice` (`ModelResolved` is True with `NoModelNeeded`), no engine agent, no gateway policy rendered. Its rights are read-only but for a `patch` on its own findings ConfigMap, by name. A Pisteur set to `Practitioner` or `Expert` behaves as `Apprentice` and says so in `LevelSupported` (`NotImplemented`). Its bench is deterministic: one deliberately vulnerable fixture per check, and no finding on a healthy platform.
+- **Partners**: Ranger (applies the Markers a person merged), Intendant (keeps the inventory of the agents and MCP servers), Psy (scores answers, and its report reads the findings' gauge). **Step**: `Apprentice` from 0.8.0; `Practitioner` aimed at 1.1, after the engine comparison.
+- **Open**: the path from a finding to a Marker proposed by pull request (`Practitioner`), which has no design yet and does not reuse the Mécano's (spec 17 §6.4, §15).
 
 ## 04 Coach — Peak readiness
 

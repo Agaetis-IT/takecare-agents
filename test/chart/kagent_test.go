@@ -47,6 +47,47 @@ func TestKagentSessionRetention(t *testing.T) {
 	}
 }
 
+// kagent's agents' image is pinned by digest in both profiles (spec 17,
+// SUP-01): the controller's ConfigMap carries the tag@digest of
+// KAGENT_VERSION's app image and its "-full" variant's digest, which the
+// 0.10.6 controller requires once the tag embeds a digest.
+func TestKagentAgentImageByDigest(t *testing.T) {
+	env := versionsEnv(t)
+	wantTag := env["KAGENT_VERSION"] + "@" + env["KAGENT_APP_DIGEST"]
+	if env["KAGENT_APP_IMAGE_TAG"] != wantTag {
+		t.Fatalf("KAGENT_APP_IMAGE_TAG is %q, want KAGENT_VERSION@KAGENT_APP_DIGEST %q", env["KAGENT_APP_IMAGE_TAG"], wantTag)
+	}
+	full := env["KAGENT_APP_FULL_DIGEST"]
+	if !strings.HasPrefix(full, "sha256:") || len(full) != len("sha256:")+64 {
+		t.Fatalf("KAGENT_APP_FULL_DIGEST is %q, want a sha256 digest", full)
+	}
+	// The "-full" variant is another image: the slim image's digest copied
+	// here would give the agents with skills the image without them.
+	if full == env["KAGENT_APP_DIGEST"] {
+		t.Fatalf("KAGENT_APP_FULL_DIGEST is KAGENT_APP_DIGEST (%s), want the digest of the \"-full\" variant", full)
+	}
+	for _, p := range []struct {
+		name string
+		args []string
+	}{
+		{profileProd, append(profileArgs(profileProd), prodSets...)},
+		{profileDemo, profileArgs(profileDemo)},
+	} {
+		t.Run(p.name, func(t *testing.T) {
+			var got [][2]string
+			for _, cm := range ofKind(render(t, releaseName, p.args...), "ConfigMap") {
+				data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
+				if data["IMAGE_REPOSITORY"] == "kagent-dev/kagent/app" {
+					got = append(got, [2]string{data["IMAGE_TAG"], data["APP_FULL_IMAGE_DIGEST"]})
+				}
+			}
+			if want := [][2]string{{wantTag, full}}; !slices.Equal(got, want) {
+				t.Errorf("kagent's agent image (IMAGE_TAG, APP_FULL_IMAGE_DIGEST): %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 // The prod profile takes kagent's database URL as a file (urlFile) and
 // refuses an inline url, alone or beside urlFile, with the steps to follow
 // and never the value: kagent 0.10.6 logs its configuration at each start.

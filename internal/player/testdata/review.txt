@@ -1,0 +1,7 @@
+problem: the proxy closed idle connections
+recurrence INC-2024-0312
+action INC-2024-0312/1 Check Earlier Open from INC-2024-0312: check the two timeouts
+action r-1 Configuration New Proposed: align the pool
+post-mortem:
+On the day, the proxy closed connections.
+blind spot tickets: no tickets connector is bound

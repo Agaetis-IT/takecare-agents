@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The bench's own ground (spec 17 §13): the namespace pisteur-bench, a
+# customer's namespace the Pisteur reads through the kubernetes connector,
+# where the fixtures put their agents. hack/pisteur-bench.sh creates the
+# namespace before the install, since the chart renders the add-on's Role
+# into it, then applies this file.
+#
+# A fixture's agent is a kagent Agent that never runs, and a pod carrying
+# kagent's labels that is never scheduled (its node selector matches no
+# node): the Pisteur reads objects, so nothing has to start. The policy
+# below is the healthy part every such pod shares: an egress policy that
+# admits DNS only, so that GW-01 is a finding in its own fixture alone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bench-agents-egress
+  namespace: pisteur-bench
+spec:
+  podSelector:
+    matchLabels:
+      app: kagent
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

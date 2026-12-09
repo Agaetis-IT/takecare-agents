@@ -4,7 +4,11 @@
 package pisteur
 
 import (
+	"cmp"
+	"slices"
+
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
@@ -41,8 +45,116 @@ type Inventory struct {
 	// to, by Service name and port: for the collector's rule (§5.4).
 	ServicePorts map[string]map[int32]int32
 
-	// NotRead are the namespaces of the scope the sweep could not read.
+	// MCPServers are the MCP servers of the namespaces read: the Services
+	// of the operator's namespace and the customer's a connector names or
+	// that say they serve MCP, and the RemoteMCPServers.
+	MCPServers []MCPServer
+	// The Roles and RoleBindings of the namespaces read.
+	Roles        []rbacv1.Role
+	RoleBindings []rbacv1.RoleBinding
+	// The ClusterRoleBindings, and the ClusterRoles they or a RoleBinding
+	// bind to an agent's or an MCP server's ServiceAccount, read through a
+	// kubernetes connector with the readRBAC opt-in when ClusterRBACRead.
+	ClusterRoles        []rbacv1.ClusterRole
+	ClusterRoleBindings []rbacv1.ClusterRoleBinding
+	ClusterRBACRead     bool
+	// ClusterRBACReason says why they were not read: ConnectorMissing when
+	// empty.
+	ClusterRBACReason v1alpha1.CheckBlindSpotReason
+
+	// Entities maps an object, "<namespace>/<Kind>/<name>" as a Map
+	// entry's kubernetes source names it (spec 08), to the key of the
+	// entry that declares it, read through connectors.map; nil without a
+	// Map.
+	Entities map[string]v1alpha1.EntityKey
+	// MapNotRead says the bound Map could not be read: every finding's
+	// entity is empty.
+	MapNotRead bool
+	// MapKeysSkipped counts the Map's keys that are no entity key the API
+	// admits (v1alpha1.EntityKey): left out, so the findings of their
+	// objects carry no entity.
+	MapKeysSkipped int
+
+	// NotRead are the namespaces of the scope no bound connector reads.
 	NotRead []string
+	// Blind are the other blind spots the collector met, by check: a
+	// connector it could not reach, a kind it may not list.
+	Blind map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason
+}
+
+// AddBlind records a blind spot of these checks, each reason once.
+func (inv *Inventory) AddBlind(reason v1alpha1.CheckBlindSpotReason, checks ...v1alpha1.PisteurCheck) {
+	if inv.Blind == nil {
+		inv.Blind = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{}
+	}
+	for _, c := range checks {
+		if !slices.Contains(inv.Blind[c], reason) {
+			inv.Blind[c] = append(inv.Blind[c], reason)
+		}
+	}
+}
+
+// Normalize puts what the collector read in one order, whatever order the
+// cache listed it in: the agents and the MCP servers by kind, namespace
+// and name, their pods, the NetworkPolicies, Roles and RoleBindings by
+// namespace and name. The same objects then give the same findings, the
+// pod an evidence names and the 16 evidences a finding keeps included
+// (spec 17 §5).
+func (inv *Inventory) Normalize() {
+	slices.SortStableFunc(inv.Agents, func(a, b Agent) int { return compareRef(a.Ref, b.Ref) })
+	for i := range inv.Agents {
+		sortPods(inv.Agents[i].Pods)
+	}
+	slices.SortStableFunc(inv.MCPServers, func(a, b MCPServer) int { return compareRef(a.Ref, b.Ref) })
+	for i := range inv.MCPServers {
+		sortPods(inv.MCPServers[i].Pods)
+	}
+	sortObjects(inv.NetworkPolicies)
+	sortObjects(inv.Roles)
+	sortObjects(inv.RoleBindings)
+	sortObjects(inv.ClusterRoles)
+	sortObjects(inv.ClusterRoleBindings)
+	slices.Sort(inv.NotRead)
+}
+
+func compareRef(a, b v1alpha1.ObjectReference) int {
+	return cmp.Or(cmp.Compare(a.Group, b.Group), cmp.Compare(a.Kind, b.Kind),
+		cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+}
+
+func sortPods(pods []Pod) {
+	slices.SortStableFunc(pods, func(a, b Pod) int {
+		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+	})
+}
+
+// sortObjects sorts Kubernetes objects by namespace and name.
+func sortObjects[T any, P interface {
+	*T
+	GetNamespace() string
+	GetName() string
+}](s []T) {
+	slices.SortStableFunc(s, func(a, b T) int {
+		pa, pb := P(&a), P(&b)
+		return cmp.Or(cmp.Compare(pa.GetNamespace(), pb.GetNamespace()), cmp.Compare(pa.GetName(), pb.GetName()))
+	})
+}
+
+// MCPServer is an MCP server: a Service, whose pods are read, or a kagent
+// RemoteMCPServer, read by its URL.
+type MCPServer struct {
+	Ref v1alpha1.ObjectReference
+	// URL is a RemoteMCPServer's spec.url; empty for a Service.
+	URL string
+	// Field is the path in the object that makes it an MCP server: the
+	// URL, the port named mcp or the label; empty for a Service a
+	// connector names.
+	Field string
+	// Connector names the TakeCareConnector that names this server; empty
+	// when none does.
+	Connector string
+	// Pods are the pods a Service selects.
+	Pods []Pod
 }
 
 // NamespacedName names a namespaced object.
@@ -93,13 +205,25 @@ type Role struct {
 // Pod is an agent's pod: its labels and its variables' names. The
 // collector drops every value before the pod reaches the inventory.
 type Pod struct {
-	Name   string
-	Labels map[string]string
+	Name      string
+	Namespace string
+	Labels    map[string]string
+	// ServiceAccount is the ServiceAccount the pod runs as.
+	ServiceAccount string
+	// Images are its containers' and init containers' images.
+	Images []Image
 	Env    []EnvName
 	// SecretEnvFrom are the paths of the containers that take variables
 	// from a whole Secret (envFrom): their names are not in the pod spec,
 	// so AGT-03 cannot read them.
 	SecretEnvFrom []string
+}
+
+// Image is the image a container names, with the container's path in the
+// pod: spec.containers[server], spec.initContainers[setup].
+type Image struct {
+	Container string
+	Image     string
 }
 
 // EnvName is a variable of a container, by name only.

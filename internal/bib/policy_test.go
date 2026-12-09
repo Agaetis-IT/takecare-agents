@@ -4,9 +4,11 @@
 package bib
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
@@ -73,13 +75,161 @@ func trafficOf(t *testing.T, u *unstructured.Unstructured) map[string]any {
 	return tr
 }
 
-func allowOf(t *testing.T, u *unstructured.Unstructured) []string {
+// requireOf is the rendered rule's single expression; it fails the test
+// unless the rule is one Require with exactly one expression (ADR 0030,
+// decision 10).
+func requireOf(t *testing.T, u *unstructured.Unstructured) string {
 	t.Helper()
-	exprs, _, err := unstructured.NestedStringSlice(trafficOf(t, u), "authorization", "policy", "matchExpressions")
+	tr := trafficOf(t, u)
+	if a, _, _ := unstructured.NestedString(tr, "authorization", "action"); a != "Require" {
+		t.Fatalf("the rule's action is %q, want Require", a)
+	}
+	exprs, _, err := unstructured.NestedStringSlice(tr, "authorization", "policy", "matchExpressions")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return exprs
+	if len(exprs) != 1 {
+		t.Fatalf("%d Require expressions, want exactly one: several would AND", len(exprs))
+	}
+	return exprs[0]
+}
+
+// clausesOf is the rendered rule's per-issuer clauses: its one expression
+// split where it ORs them. Neither an issuer nor a subject holds a space,
+// so no value can hold the separator.
+func clausesOf(t *testing.T, callers []Caller, limit Limit) []string {
+	t.Helper()
+	expr := requireOf(t, Policy(testNamespace, testRoute, callers, limit))
+	if !strings.HasPrefix(expr, "(") || !strings.HasSuffix(expr, ")") {
+		t.Fatalf("the expression %q is not parenthesised clauses ORed", expr)
+	}
+	return strings.Split(expr[1:len(expr)-1], ") || (")
+}
+
+// ADR 0030, decision 10: the Rope's rule is one Require, never an Allow,
+// which another policy's Allow on the Gateway, listener, route or Service
+// would widen, and never one Require per caller or issuer, which would
+// AND. Its one expression ORs one clause per issuer the callers use.
+func TestPolicyIsOneRequire(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		callers []Caller
+		issuers int
+	}{
+		{"one caller", all(sample())[:1], 1},
+		{"three callers of two issuers", all(sample()), 2},
+		{"no caller", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expr := requireOf(t, Policy(testNamespace, testRoute, tc.callers, spec16Limit))
+			if tc.issuers > 0 && strings.Count(expr, ") || (") != tc.issuers-1 {
+				t.Errorf("%d issuers ORed in %q", tc.issuers, expr)
+			}
+		})
+	}
+}
+
+// B0b: one clause per issuer, by iss, its subjects sorted in one list,
+// its lifetime bound written once; a subject named twice is listed once.
+func TestExpressionGroupsByIssuer(t *testing.T) {
+	callers := all(sample())
+	callers = append(callers, callers[0])
+	const lifetime = "has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat) <= 900"
+	want := `(jwt.iss == "https://idp.example.com/realms/teams" && jwt.sub in ["41b7e9a2-alice", "8c1d2f0e-shop-assistant"] && ` + lifetime +
+		`) || (jwt.iss == "https://partner.example.org/realms/teams" && jwt.sub in ["service-account-payments"] && ` + lifetime + `)`
+	if got := Expression(callers); got != want {
+		t.Errorf("the expression\n%s\nwant\n%s", got, want)
+	}
+	if got := Expression(nil); got != refuseAll {
+		t.Errorf("with no caller the expression is %q, want false", got)
+	}
+}
+
+// longCallers is n callers of one issuer whose iss is issuerLen
+// characters, each with a subject of subjectLen characters.
+func longCallers(n, issuerLen, subjectLen int) []Caller {
+	iss := "https://idp.example.com/"
+	iss += strings.Repeat("r", issuerLen-len(iss))
+	out := make([]Caller, 0, n)
+	for i := range n {
+		sub := fmt.Sprintf("%02d-", i)
+		out = append(out, Caller{
+			Name: fmt.Sprintf("assistant-%02d", i), Kind: v1alpha1.CallerAssistant, Subject: sub + strings.Repeat("s", subjectLen-len(sub)),
+			Issuer: v1alpha1.ApprovedIssuer{Name: corpIDP, Issuer: iss, Audience: ropeAudience, JWKSURL: iss + "/certs", MaxTokenLifetimeMinutes: 15},
+		})
+	}
+	return out
+}
+
+// B0b, red before: 64 callers of one long issuer (256 characters, the
+// list's maximum) with UUID-long subjects wrote 64 clauses, past the
+// CRD's 16384 characters, so the API server refused the policy and the
+// previous rule stayed in force. Grouped by issuer, they fit, and every
+// subject is in the rule.
+func TestPolicySixtyFourLongCallersFit(t *testing.T) {
+	callers := longCallers(MaxCallers, 256, 36)
+	if !RuleFits(callers) {
+		t.Fatalf("64 callers of one issuer do not fit: %d characters", len(Expression(callers)))
+	}
+	c := clausesOf(t, callers, spec16Limit)
+	if len(c) != 1 {
+		t.Fatalf("%d clauses for one issuer, want 1", len(c))
+	}
+	for _, k := range callers {
+		if !strings.Contains(c[0], celString(k.Subject)) {
+			t.Errorf("subject %s missing from the rule", k.Subject)
+		}
+	}
+	if n := len(requireOf(t, Policy(testNamespace, testRoute, callers, spec16Limit))); n > MaxExpressionLength {
+		t.Errorf("the rule is %d characters, past the CRD's %d", n, MaxExpressionLength)
+	}
+}
+
+// B0b: a rule past the CRD's cap is never sent as is, which the API
+// server would refuse while the previous rule stays in force: the policy
+// refuses every call instead, with no provider, limit or header.
+func TestPolicyPastTheCapRefusesAll(t *testing.T) {
+	callers := longCallers(MaxCallers, 256, 255) // the list's maxima
+	if RuleFits(callers) {
+		t.Fatalf("the list's maxima fit in %d characters; the test needs a rule past the cap", len(Expression(callers)))
+	}
+	u := Policy(testNamespace, testRoute, callers, spec16Limit)
+	if got := requireOf(t, u); got != refuseAll {
+		t.Errorf("past the cap the expression is %.80q..., want false", got)
+	}
+	tr := trafficOf(t, u)
+	for _, k := range []string{"jwtAuthentication", "rateLimit", "transformation"} {
+		if _, ok := tr[k]; ok {
+			t.Errorf("past the cap the policy still renders %s", k)
+		}
+	}
+}
+
+// The cap is the CRD's maxLength, which the API server counts in
+// characters: a rule of exactly MaxExpressionLength characters is sent,
+// even when its bytes are more (an issuer's path may hold non-ASCII
+// characters); one character more is refused.
+func TestRuleFitsAtTheCap(t *testing.T) {
+	callers := longCallers(MaxCallers, 128, 200)
+	for i := range callers {
+		callers[i].Issuer.Issuer = "https://idp.example.com/" + strings.Repeat("é", 100)
+	}
+	// Lengthen the subjects until the rule is exactly at the cap.
+	for i := range callers {
+		gap := MaxExpressionLength - utf8.RuneCountInString(Expression(callers))
+		callers[i].Subject += strings.Repeat("s", min(gap, 255-len(callers[i].Subject)))
+	}
+	expr := Expression(callers)
+	if n := utf8.RuneCountInString(expr); n != MaxExpressionLength || len(expr) <= MaxExpressionLength {
+		t.Fatalf("the rule is %d characters, %d bytes; want exactly %d characters and more bytes", n, len(expr), MaxExpressionLength)
+	}
+	if !RuleFits(callers) || requireOf(t, Policy(testNamespace, testRoute, callers, spec16Limit)) != expr {
+		t.Error("a rule exactly at the cap is not sent")
+	}
+	callers[0].Subject = callers[0].Subject[:len(callers[0].Subject)-1] + "ss"
+	if RuleFits(callers) || requireOf(t, Policy(testNamespace, testRoute, callers, spec16Limit)) != refuseAll {
+		t.Error("a rule one character past the cap is sent")
+	}
 }
 
 // The policy targets the route it is named after, in the namespace given.
@@ -108,15 +258,17 @@ func yamlEqual(t *testing.T, a, b any) bool {
 	return string(x) == string(y)
 }
 
-// 64 callers: 64 Allow expressions, and still exactly one local limit,
-// keyed by issuer and subject (spec 16 §5.5: agentgateway bounds the
-// local and conditional lists to 16 entries).
+// 64 callers of one issuer: one Require, one clause listing the 64
+// subjects, and still exactly one local limit, keyed by issuer and
+// subject (spec 16 §5.5: agentgateway bounds the local and conditional
+// lists to 16 entries).
 func TestPolicySixtyFourCallers(t *testing.T) {
 	l := sample()
 	l.Spec.Callers = manyCallers(MaxCallers)
 	u := Policy(testNamespace, testRoute, all(l), spec16Limit)
-	if got := len(allowOf(t, u)); got != MaxCallers {
-		t.Errorf("%d Allow expressions, want %d", got, MaxCallers)
+	c := clausesOf(t, all(l), spec16Limit)
+	if len(c) != 1 || strings.Count(c[0], `"subject-`) != MaxCallers {
+		t.Errorf("%d clauses, want one listing the %d subjects: %v", len(c), MaxCallers, c)
 	}
 	local, _, err := unstructured.NestedSlice(trafficOf(t, u), "rateLimit", "local")
 	if err != nil {
@@ -138,17 +290,22 @@ func TestPolicySixtyFourCallers(t *testing.T) {
 // Spec 16 §14, D8: a caller removed from the list disappears from the
 // rendered rule; the others stay.
 func TestPolicyCallerRemoved(t *testing.T) {
-	before := allowOf(t, Policy(testNamespace, testRoute, all(sample()), spec16Limit))
+	before := clausesOf(t, all(sample()), spec16Limit)
 	l := sample()
 	l.Spec.Callers = slices.DeleteFunc(l.Spec.Callers, func(c v1alpha1.ApprovedCaller) bool { return c.Name == shopBot })
-	after := allowOf(t, Policy(testNamespace, testRoute, all(l), spec16Limit))
-	if len(after) != len(before)-1 {
-		t.Fatalf("%d expressions after the removal, want %d", len(after), len(before)-1)
+	after := clausesOf(t, all(l), spec16Limit)
+	if len(after) != len(before) {
+		t.Fatalf("%d clauses after the removal, want %d: alice keeps the issuer", len(after), len(before))
 	}
 	for _, e := range after {
-		if strings.Contains(e, "8c1d2f0e-shop-assistant") {
+		if strings.Contains(e, subjectShop) {
 			t.Errorf("the removed caller is still allowed: %s", e)
 		}
+	}
+	// The issuer's last caller removed: its clause goes too.
+	l.Spec.Callers = slices.DeleteFunc(l.Spec.Callers, func(c v1alpha1.ApprovedCaller) bool { return c.Name == alice })
+	if after := clausesOf(t, all(l), spec16Limit); len(after) != 1 || strings.Contains(after[0], "idp.example.com") {
+		t.Errorf("after the issuer's last caller is removed the clauses are %v", after)
 	}
 	// The last caller removed: the route refuses every call.
 	l.Spec.Callers = nil
@@ -156,8 +313,8 @@ func TestPolicyCallerRemoved(t *testing.T) {
 	if a, _, _ := unstructured.NestedString(tr, "authorization", "action"); a != "Require" {
 		t.Errorf("with no caller the rule is %q, want Require", a)
 	}
-	if got := allowOf(t, Policy(testNamespace, testRoute, nil, spec16Limit)); !slices.Equal(got, []string{"false"}) {
-		t.Errorf("with no caller the expressions are %v, want [false]", got)
+	if got := requireOf(t, Policy(testNamespace, testRoute, nil, spec16Limit)); got != "false" {
+		t.Errorf("with no caller the expression is %q, want false", got)
 	}
 	for _, k := range []string{"jwtAuthentication", "rateLimit", "transformation"} {
 		if _, ok := tr[k]; ok {
@@ -166,12 +323,12 @@ func TestPolicyCallerRemoved(t *testing.T) {
 	}
 }
 
-// Each expression matches the issuer and the subject together: a token of
-// one issuer cannot pass as the same subject of another.
+// Each clause matches the issuer and the subject together: a token of one
+// issuer cannot pass as the same subject of another.
 func TestPolicyMatchesIssuerAndSubjectTogether(t *testing.T) {
-	for _, e := range allowOf(t, Policy(testNamespace, testRoute, all(sample()), spec16Limit)) {
-		if !strings.HasPrefix(e, "jwt.iss == ") || !strings.Contains(e, " && jwt.sub == ") {
-			t.Errorf("expression %q does not match issuer and subject together", e)
+	for _, e := range clausesOf(t, all(sample()), spec16Limit) {
+		if !strings.HasPrefix(e, "jwt.iss == ") || !strings.Contains(e, " && jwt.sub in [") {
+			t.Errorf("clause %q does not match issuer and subject together", e)
 		}
 	}
 }

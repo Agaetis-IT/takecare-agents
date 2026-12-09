@@ -132,7 +132,7 @@ func directModel(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 			}
 			seen[field] = true
 			ev = append(ev, v1alpha1.FindingEvidence{
-				Ref:   v1alpha1.ObjectReference{Kind: "Pod", Namespace: a.Ref.Namespace, Name: p.Name},
+				Ref:   podRef(a.Ref.Namespace, p.Name),
 				Field: field, Reason: v1alpha1.ReasonProviderKeyVariable,
 			})
 		}

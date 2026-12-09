@@ -118,6 +118,7 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/fetch-tool-test.sh
 	hack/chart-scan-test.sh
 	hack/registry-retry-test.sh
+	hack/chart-digests-test.sh
 	hack/whats-new-check-test.sh
 	hack/pr-label-test.sh
 	hack/release-body-test.sh
@@ -223,16 +224,29 @@ chart-template: chart-deps kubeconform ## Render both profiles and the workload-
 
 # The release's charts: chart version = app version (spec 04); Chart.yaml
 # keeps its development version. The packages are linted as published.
+# With CHART_DIGESTS, a file of one <own image>@sha256:<digest> line per
+# pushed image (the release, once the images are pushed), the charts are
+# copied to CHART_SRC and the digests written into that copy's values, never
+# into the tree (hack/chart-digests.sh); the packages are made from the copy,
+# and their values are read back against the file.
 CHART_PKG ?= bin/charts
+CHART_SRC ?= bin/chart-src
+CHART_DIGESTS ?=
 .PHONY: chart-package
-chart-package: chart-deps ## Package the three charts at RELEASE_VERSION into CHART_PKG and lint the packages.
+chart-package: chart-deps ## Package the three charts at RELEASE_VERSION into CHART_PKG and lint the packages (CHART_DIGESTS: with the pushed images' digests).
 	@test -n "$(RELEASE_VERSION)" || { echo "RELEASE_VERSION is required (the tag without its v)"; exit 1; }
-	rm -rf "$(CHART_PKG)" && mkdir -p "$(CHART_PKG)"
-	$(HELM_RUN) package charts/takecare-crds charts/takecare charts/takecare-cluster --version "$(RELEASE_VERSION)" --app-version "$(RELEASE_VERSION)" -d "$(CHART_PKG)"
+	rm -rf "$(CHART_PKG)" "$(CHART_SRC)" && mkdir -p "$(CHART_PKG)"
+	@set -e; src=charts; if [ -n "$(CHART_DIGESTS)" ]; then \
+	  src="$(CHART_SRC)"; mkdir -p "$$src"; cp -R charts/takecare-crds charts/takecare charts/takecare-cluster "$$src/"; \
+	  hack/chart-digests.sh write "$(CHART_DIGESTS)" "$$src/takecare-crds/values.yaml" "$$src/takecare/values.yaml" "$$src/takecare-cluster/values.yaml"; \
+	fi; \
+	$(HELM_RUN) package "$$src/takecare-crds" "$$src/takecare" "$$src/takecare-cluster" --version "$(RELEASE_VERSION)" --app-version "$(RELEASE_VERSION)" -d "$(CHART_PKG)"
 	$(HELM_RUN) lint "$(CHART_PKG)/takecare-crds-$(RELEASE_VERSION).tgz" --set demo.enabled=true
 	$(HELM_RUN) lint "$(CHART_PKG)/takecare-$(RELEASE_VERSION).tgz" -f charts/takecare/values-prod.yaml
 	$(HELM_RUN) lint "$(CHART_PKG)/takecare-$(RELEASE_VERSION).tgz" -f charts/takecare/values-demo.yaml
 	$(HELM_RUN) lint "$(CHART_PKG)/takecare-cluster-$(RELEASE_VERSION).tgz" $(CLUSTER_CHART_SETS)
+	@if [ -n "$(CHART_DIGESTS)" ]; then hack/chart-digests.sh check "$(CHART_DIGESTS)" \
+	  "$(CHART_PKG)/takecare-crds-$(RELEASE_VERSION).tgz" "$(CHART_PKG)/takecare-$(RELEASE_VERSION).tgz" "$(CHART_PKG)/takecare-cluster-$(RELEASE_VERSION).tgz"; fi
 
 .PHONY: power-window-test
 power-window-test: ## Check hack/power-window.sh (did the machine sleep during a run) against its fixture.
@@ -266,6 +280,10 @@ release-notes-test: ## Check hack/release-notes.sh against its fixture, the rele
 .PHONY: registry-retry-test
 registry-retry-test: ## Check that hack/registry-retry.sh retries a registry call at most three times, with the same package.
 	hack/registry-retry-test.sh
+
+.PHONY: chart-digests-test
+chart-digests-test: ## Check that hack/chart-digests.sh writes every own image's digest into the charts' values, or nothing, and that its list is the release's.
+	hack/chart-digests-test.sh
 
 .PHONY: fetch-tool-test
 fetch-tool-test: ## Check that hack/fetch-tool.sh installs a download only when its sha256 matches the pin, archive or bare binary.
@@ -440,6 +458,12 @@ docker-buildx: ## Build every image for IMAGE_PLATFORMS (amd64 and arm64; pushed
 .PHONY: guard-corpus
 guard-corpus: ## The guard corpus through the pinned gateway (ADR 0020; needs Docker): real outputs unchanged, samples masked whole.
 	go test -count=1 -v -tags guardcorpus -run 'TestGuardCorpus' ./internal/controller/ranger/
+
+.PHONY: pisteur-bench pisteur-bench-down
+pisteur-bench: ## The Pisteur's bench on k3d, no model (spec 17 §13): both healthy profiles give no finding, each fixture exactly its own.
+	hack/pisteur-bench.sh run
+pisteur-bench-down: ## Delete the Pisteur bench's cluster.
+	hack/pisteur-bench.sh down
 
 .PHONY: e2e e2e-down fakellm-record
 e2e: ## The demo on k3d with the fake model and fake Slack, and the complete Doc path checked.

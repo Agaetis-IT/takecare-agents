@@ -27,12 +27,15 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0021](0021-connectors-for-grounds-without-kubernetes.md) | On a ground without Kubernetes, the connector runs in the administration cluster; an azure reach is a list of subscriptions and resource groups | Accepted |
 | [0022](0022-kine-watches-investigations.md) | The Kiné watches the Doc's investigations; findings wait for the Mécano | Accepted |
 | [0023](0023-human-actions.md) | A human action is a Kubernetes write the person makes with their own identity | Accepted |
-| [0024](0024-judge-engine.md) | The Psy's judge is our own Go code calling the model through the gateway; agentevals stays out of the product | Proposed |
+| [0024](0024-judge-engine.md) | The Psy's judge is our own Go code calling the model through the gateway; agentevals stays out of the product | Accepted |
 | [0025](0025-demo-grafana-interim.md) | The demo's Grafana is interim; its dashboards are the ones the embedded stack will load | Proposed |
-| [0026](0026-bib-customer-oidc-jwt.md) | The Bib of a caller is the customer's OIDC JWT, checked by the gateway at every call | Accepted |
+| [0026](0026-bib-customer-oidc-jwt.md) | The Bib of a caller is the customer's OIDC JWT, checked by the gateway at every call (the rule of its decision 3 amended by ADR 0030) | Accepted |
 | [0027](0027-rope-external-tls-listener.md) | The Rope is exposed on a Gateway of its own, with one external TLS listener for the Rope's host only | Accepted |
 | [0028](0028-pisteur-role.md) | The Pisteur is a guardrail role that tests the agents' security, model-free at Apprentice and only ever on a copy | Accepted |
 | [0029](0029-equipment-list-kind-and-tool-set-digest.md) | The equipment list is a kind of its own, and an MCP server is pinned by the digest of its tool set (amends ADR 0019) | Accepted |
 | [0030](0030-bib-sidecar-for-takecare-agents.md) | The Bib of TakeCare's own agents is a projected ServiceAccount token, presented by an agentgateway sidecar and checked by the gateway at every call (amends ADR 0026) | Accepted |
+| [0031](0031-coach-role.md) | The Coach is an agent role whose numbers come from a deterministic collector reading Prometheus in place, Apprentice first, with no recording rules in 1.0 (amends ADR 0017) | Accepted |
+| [0032](0032-nutri-role.md) | The Nutri weighs Kubernetes waste from the cluster's metrics, priced by OpenCost, with figures the operator computes, Apprentice first; the cloud bill waits for 1.x | Accepted |
+| [0033](0033-psy-judge-call-from-the-operator.md) | The `TakeCarePsy` kind's judge call is made by the operator, through the gateway and the judge library: a narrow exception to ADR 0001 (amends ADR 0030's decision 5, reads ADR 0006 item 4) | Accepted |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.

@@ -4,11 +4,19 @@
 package chart
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	sigsyaml "sigs.k8s.io/yaml"
 
@@ -19,14 +27,59 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
+// containerKagent is the path of an agent pod's kagent container.
+const containerKagent = "spec.containers[kagent]"
+
 // Spec 17 §13: the demo profile is a healthy platform. Its rendered
 // NetworkPolicies, platform and Ranger, with the demo's Doc's agent as the
 // operator renders it on kagent 0.10.6 (the dummy key kagent puts in the
 // pod as OPENAI_API_KEY, the OTEL_* the controller copies in, the
 // collector's rule of lot NP), give the Pisteur's agent and gateway checks
-// no finding.
+// no finding: none at all on the released chart, which carries the digests
+// of TakeCare's own images, and SUP-01 on those images alone in the
+// repository, where no digest exists yet.
 func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
-	objs := render(t, releaseName, profileArgs(profileDemo)...)
+	// The released chart: the release writes each pushed image's digest
+	// into images.digests before it packages the chart (docs/release.md).
+	t.Run("the released chart, own images by digest", func(t *testing.T) {
+		if gap := pisteurDemoGap(t, digestSets(t, releaseName)...); len(gap) != 0 {
+			t.Errorf("SUP-01 on the demo profile with the release's digests: %v, want none", gap)
+		}
+	})
+	// The repository's chart names TakeCare's own add-on images by its
+	// version's tag: their digests exist only once a release has pushed
+	// them. kagent's agents' image is pinned by digest. Any other image
+	// named by tag fails here.
+	t.Run("the repository's chart, own images by tag", func(t *testing.T) {
+		version := chartAppVersion(t)
+		addon := func(service, image string) string {
+			return "Service/" + service + " spec.containers[server].image ghcr.io/agaetis-it/" + image + ":" + version
+		}
+		wantGap := []string{
+			addon("takecare-addon-code", "takecare-agents-mcp-code"),
+			addon("takecare-addon-code-propose", "takecare-agents-mcp-code"),
+			addon("takecare-addon-corpus-deployments", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-corpus-incidents", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-corpus-runbooks", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-corpus-support", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-corpus-vendor", "takecare-agents-mcp-corpus"),
+			addon("takecare-addon-history", "takecare-agents-mcp-history"),
+			addon("takecare-addon-map", "takecare-agents-mcp-map"),
+			addon("takecare-addon-report-log", "takecare-agents-mcp-report-slack"),
+		}
+		if diff := cmp.Diff(wantGap, pisteurDemoGap(t)); diff != "" {
+			t.Errorf("SUP-01 on the demo profile (-want +got):\n%s", diff)
+		}
+	})
+}
+
+// pisteurDemoGap sweeps the demo profile rendered with extra arguments. It
+// fails on any finding but SUP-01's and on any blind spot spec 17 §13 does
+// not expect, and returns what SUP-01 reports: each object, container and
+// image.
+func pisteurDemoGap(t *testing.T, extra ...string) []string {
+	t.Helper()
+	objs := render(t, releaseName, append(profileArgs(profileDemo), extra...)...)
 	from := func(o *unstructured.Unstructured, into any) {
 		t.Helper()
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, into); err != nil {
@@ -85,18 +138,205 @@ func TestPisteurFindsNothingOnTheDemoProfile(t *testing.T) {
 		Ref:         v1alpha1.ObjectReference{Group: kagentGroup, Kind: "Agent", Namespace: engineNamespace, Name: agent},
 		ModelConfig: agent,
 		Role:        &pisteur.Role{Kind: "doc", Name: doc.Name, Namespace: releaseNamespace, Level: doc.Spec.Level},
-		Pods: []pisteur.Pod{{Name: agent + "-1", Labels: map[string]string{agentSelectorKey: agentLabel, "kagent": agent}, Env: []pisteur.EnvName{
-			{Container: "spec.containers[kagent]", Name: "OPENAI_API_KEY", Secret: platform.DummyKeySecretName},
-			{Container: "spec.containers[kagent]", Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},
-		}}},
+		Pods: []pisteur.Pod{{Name: agent + "-1", Namespace: engineNamespace, ServiceAccount: agent, Labels: map[string]string{agentSelectorKey: agentLabel, "kagent": agent}, Env: []pisteur.EnvName{
+			{Container: containerKagent, Name: "OPENAI_API_KEY", Secret: platform.DummyKeySecretName},
+			{Container: containerKagent, Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},
+		}, Images: []pisteur.Image{{Container: containerKagent, Image: kagentAgentImage(t, objs)}}}},
 	}}
+	addMCPServers(t, inv, objs)
+	if len(inv.MCPServers) == 0 || len(inv.RoleBindings) == 0 {
+		t.Fatalf("no add-on read from the render: %d servers, %d bindings", len(inv.MCPServers), len(inv.RoleBindings))
+	}
+	for _, s := range inv.MCPServers {
+		if len(s.Pods) == 0 {
+			t.Errorf("the add-on %s has no pod: MCP-01, SUP-01 and the K8S checks would pass on nothing", s.Ref.Name)
+		}
+	}
+	inv.Normalize()
 	res := pisteur.Sweep(inv, nil)
+	var gap []string
 	for _, f := range res.Findings {
-		t.Errorf("finding on the demo profile: %s %v on %s", f.Check, f.Evidence, f.Object.Name)
+		if f.Check != v1alpha1.CheckSUP01 {
+			t.Errorf("finding on the demo profile: %s %v on %s", f.Check, f.Evidence, f.Object.Name)
+			continue
+		}
+		for _, e := range f.Evidence {
+			gap = append(gap, f.Object.Kind+"/"+f.Object.Name+" "+e.Field+" "+imageAt(inv, e))
+		}
 	}
 	for _, c := range res.Checks {
-		if c.State == v1alpha1.CheckBlindSpot && c.Check != v1alpha1.CheckAGT02 {
-			t.Errorf("%s is a blind spot on the demo profile: %v", c.Check, c.Reasons)
+		want := demoBlindSpots[c.Check]
+		if !slices.Equal(c.Reasons, want) {
+			t.Errorf("%s on the demo profile: %s %v, want the blind spots %v", c.Check, c.State, c.Reasons, want)
 		}
+	}
+	return gap
+}
+
+// demoBlindSpots are the blind spots spec 17 §13 expects before lots G6
+// and PT2: AGT-02 until the Bib, the engine's Services the operator does
+// not list, and the bindings to ClusterRoles read through a connector.
+var demoBlindSpots = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
+	v1alpha1.CheckAGT02: {v1alpha1.BlindSpotBibNotAvailable},
+	v1alpha1.CheckMCP01: {v1alpha1.BlindSpotServicesNotListed},
+	v1alpha1.CheckMCP03: {v1alpha1.BlindSpotServicesNotListed},
+	v1alpha1.CheckK8S01: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
+	v1alpha1.CheckK8S02: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
+	v1alpha1.CheckK8S03: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
+}
+
+// kagentAgentImage is the image kagent's controller gives its agents, as
+// the rendered kagent chart configures it (its controller's ConfigMap,
+// helm/kagent/templates/controller-configmap.yaml at tag v0.10.6).
+func kagentAgentImage(t *testing.T, objs []*unstructured.Unstructured) string {
+	t.Helper()
+	for _, o := range ofKind(objs, "ConfigMap") {
+		data, _, _ := unstructured.NestedStringMap(o.Object, "data")
+		if data["IMAGE_REPOSITORY"] == "" {
+			continue
+		}
+		return kagentRegularAgentImage(data)
+	}
+	t.Fatal("no kagent controller ConfigMap with IMAGE_REPOSITORY in the render")
+	return ""
+}
+
+// kagentRegularAgentImage is the image kagent v0.10.6 gives a regular
+// agent, one without skills or code execution, as the Doc's is:
+// IMAGE_REGISTRY/IMAGE_REPOSITORY:IMAGE_TAG, the tag as configured, with
+// its digest when it holds one (resolveRuntimeImage in
+// go/core/internal/controller/translator/agent/deployments.go).
+// APP_FULL_IMAGE_DIGEST is the digest of the "-full" variant, another
+// image: kagent never puts it on this one.
+func kagentRegularAgentImage(data map[string]string) string {
+	return data["IMAGE_REGISTRY"] + "/" + data["IMAGE_REPOSITORY"] + ":" + data["IMAGE_TAG"]
+}
+
+// The model of kagent's agent image keeps the "-full" variant's digest off
+// the regular image: with it, a chart naming kagent's image by tag alone
+// would look pinned, and SUP-01's gap on it would go unseen.
+func TestKagentRegularAgentImage(t *testing.T) {
+	const registry, repository, tag = "registry.example", "kagent-dev/kagent/app", "0.10.6"
+	slim, full := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	for name, tc := range map[string]struct {
+		tag, fullDigest, want string
+	}{
+		"a tag alone":           {tag: tag, want: registry + "/" + repository + ":" + tag},
+		"a tag with its digest": {tag: tag + "@" + slim, want: registry + "/" + repository + ":" + tag + "@" + slim},
+		"a tag alone and the full variant's digest": {tag: tag, fullDigest: full, want: registry + "/" + repository + ":" + tag},
+		"a tag with its digest and the full variant's digest": {
+			tag: tag + "@" + slim, fullDigest: full, want: registry + "/" + repository + ":" + tag + "@" + slim,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := kagentRegularAgentImage(map[string]string{
+				"IMAGE_REGISTRY": registry, "IMAGE_REPOSITORY": repository, "IMAGE_TAG": tc.tag,
+				"APP_FULL_IMAGE_DIGEST": tc.fullDigest,
+			})
+			if got != tc.want {
+				t.Errorf("a regular agent's image: %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// imageAt is the image an evidence of SUP-01 names: its pod's container.
+func imageAt(inv *pisteur.Inventory, e v1alpha1.FindingEvidence) string {
+	var pods []pisteur.Pod
+	for _, a := range inv.Agents {
+		pods = append(pods, a.Pods...)
+	}
+	for _, s := range inv.MCPServers {
+		pods = append(pods, s.Pods...)
+	}
+	for _, p := range pods {
+		if p.Namespace != e.Ref.Namespace || p.Name != e.Ref.Name {
+			continue
+		}
+		for _, img := range p.Images {
+			if img.Container+".image" == e.Field {
+				return img.Image
+			}
+		}
+	}
+	return "?"
+}
+
+// chartAppVersion is the takecare chart's appVersion, the tag its own
+// images default to.
+func chartAppVersion(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "charts", "takecare", "Chart.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		AppVersion string `json:"appVersion"`
+	}
+	if err := sigsyaml.Unmarshal(raw, &c); err != nil || c.AppVersion == "" {
+		t.Fatalf("appVersion of the chart: %q, %v", c.AppVersion, err)
+	}
+	return c.AppVersion
+}
+
+// addMCPServers reads, as the operator's collector does, the add-ons of a
+// render: their connectors, the Services those name with the pods their
+// Deployments run, and the Roles and RoleBindings of TakeCare's namespaces.
+func addMCPServers(t *testing.T, inv *pisteur.Inventory, objs []*unstructured.Unstructured) {
+	t.Helper()
+	from := func(o *unstructured.Unstructured, into any) {
+		t.Helper()
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ns := func(n string) string {
+		if n == "" {
+			return releaseNamespace
+		}
+		return n
+	}
+	for _, o := range ofKind(objs, "TakeCareConnector") {
+		var c v1alpha1.TakeCareConnector
+		from(o, &c)
+		c.Namespace = ns(c.Namespace)
+		inv.Connectors[c.Name] = &c
+	}
+	deployments := ofKind(objs, "Deployment")
+	pods := make([]pisteur.Pod, 0, len(deployments))
+	for _, o := range deployments {
+		var d appsv1.Deployment
+		from(o, &d)
+		p := corev1.Pod{ObjectMeta: d.Spec.Template.ObjectMeta, Spec: d.Spec.Template.Spec}
+		p.Name, p.Namespace = d.Name+"-1", ns(d.Namespace)
+		pods = append(pods, pisteur.NewPod(&p))
+	}
+	named := pisteur.ConnectorServices(inv)
+	for _, o := range ofKind(objs, "Service") {
+		var s corev1.Service
+		from(o, &s)
+		if named[s.Name] == "" || ns(s.Namespace) != releaseNamespace {
+			continue
+		}
+		server := pisteur.MCPServer{Ref: v1alpha1.ObjectReference{Kind: "Service", Namespace: releaseNamespace, Name: s.Name}, Connector: named[s.Name]}
+		sel := labels.SelectorFromSet(s.Spec.Selector)
+		for _, p := range pods {
+			if p.Namespace == releaseNamespace && sel.Matches(labels.Set(p.Labels)) {
+				server.Pods = append(server.Pods, p)
+			}
+		}
+		inv.MCPServers = append(inv.MCPServers, server)
+	}
+	for _, o := range ofKind(objs, "Role") {
+		var r rbacv1.Role
+		from(o, &r)
+		r.Namespace = ns(r.Namespace)
+		inv.Roles = append(inv.Roles, r)
+	}
+	for _, o := range ofKind(objs, "RoleBinding") {
+		var b rbacv1.RoleBinding
+		from(o, &b)
+		b.Namespace = ns(b.Namespace)
+		inv.RoleBindings = append(inv.RoleBindings, b)
 	}
 }

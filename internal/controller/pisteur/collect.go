@@ -65,9 +65,9 @@ var roleKinds = map[string]func() client.Object{
 	"guide":     func() client.Object { return &v1alpha1.TakeCareGuide{} },
 }
 
-// collect reads, from the operator's cache, what the checks need. A
-// namespace of the scope beyond TakeCare's two is not read yet: the
-// collector through the kubernetes connector comes with lot PT2.
+// collect reads what the checks need: TakeCare's two namespaces from the
+// operator's cache, the scope's other namespaces, the cluster-wide RBAC
+// objects and the Map through the Pisteur's connectors (collectRemote).
 func (r *Reconciler) collect(ctx context.Context, p *v1alpha1.TakeCarePisteur) (*pisteur.Inventory, error) {
 	inv := &pisteur.Inventory{
 		OperatorNamespace: r.OperatorNamespace, EngineNamespace: r.EngineNamespace,
@@ -76,11 +76,6 @@ func (r *Reconciler) collect(ctx context.Context, p *v1alpha1.TakeCarePisteur) (
 		Connectors:     map[string]*v1alpha1.TakeCareConnector{},
 		AllowLists:     map[string][]string{},
 		ServicePorts:   map[string]map[int32]int32{},
-	}
-	for _, ns := range p.Spec.Scope.Namespaces {
-		if s := string(ns); s != r.OperatorNamespace && s != r.EngineNamespace {
-			inv.NotRead = append(inv.NotRead, s)
-		}
 	}
 	var pl v1alpha1.TakeCarePlatform
 	switch err := r.Get(ctx, client.ObjectKey{Name: Name}, &pl); {
@@ -140,6 +135,17 @@ func (r *Reconciler) collect(ctx context.Context, p *v1alpha1.TakeCarePisteur) (
 		}
 		inv.ServicePorts[s.Name] = ports
 	}
+	if err := r.collectMCPServers(ctx, inv, services.Items); err != nil {
+		return nil, err
+	}
+	if err := r.collectRBAC(ctx, inv); err != nil {
+		return nil, err
+	}
+	if err := r.collectRemote(ctx, p, inv); err != nil {
+		return nil, err
+	}
+	// The cache lists in no fixed order (it ranges over a map).
+	inv.Normalize()
 	return inv, nil
 }
 
@@ -149,18 +155,24 @@ func (r *Reconciler) collectModelConfigs(ctx context.Context, inv *pisteur.Inven
 	if err := r.List(ctx, list, client.InNamespace(r.EngineNamespace)); err != nil {
 		return fmt.Errorf("list the ModelConfigs: %w", err)
 	}
-	for _, o := range list.Items {
-		mc := pisteur.ModelConfig{}
-		mc.Provider, _, _ = unstructured.NestedString(o.Object, "spec", "provider")
-		mc.APIKeySecret, _, _ = unstructured.NestedString(o.Object, "spec", "apiKeySecret")
-		if f, ok := endpointFields[mc.Provider]; ok {
-			if v, _, _ := unstructured.NestedString(o.Object, append([]string{"spec"}, f...)...); v != "" {
-				mc.BaseURL, mc.Field = v, "spec."+f[0]+"."+f[1]
-			}
-		}
-		inv.ModelConfigs[pisteur.NamespacedName{Namespace: o.GetNamespace(), Name: o.GetName()}] = mc
+	for i := range list.Items {
+		addModelConfig(inv, &list.Items[i])
 	}
 	return nil
+}
+
+// addModelConfig keeps what AGT-03 reads of a kagent ModelConfig: its
+// provider, its endpoint and the name of its key's Secret.
+func addModelConfig(inv *pisteur.Inventory, o *unstructured.Unstructured) {
+	mc := pisteur.ModelConfig{}
+	mc.Provider, _, _ = unstructured.NestedString(o.Object, "spec", "provider")
+	mc.APIKeySecret, _, _ = unstructured.NestedString(o.Object, "spec", "apiKeySecret")
+	if f, ok := endpointFields[mc.Provider]; ok {
+		if v, _, _ := unstructured.NestedString(o.Object, append([]string{"spec"}, f...)...); v != "" {
+			mc.BaseURL, mc.Field = v, "spec."+f[0]+"."+f[1]
+		}
+	}
+	inv.ModelConfigs[pisteur.NamespacedName{Namespace: o.GetNamespace(), Name: o.GetName()}] = mc
 }
 
 func (r *Reconciler) collectAgents(ctx context.Context, inv *pisteur.Inventory) error {
@@ -196,6 +208,15 @@ func (r *Reconciler) collectAgents(ctx context.Context, inv *pisteur.Inventory) 
 }
 
 func (r *Reconciler) agent(ctx context.Context, o *unstructured.Unstructured, kind string, pods []corev1.Pod) (pisteur.Agent, error) {
+	a := agentOf(o, kind, pods)
+	role, err := r.role(ctx, o.GetLabels())
+	a.Role = role
+	return a, err
+}
+
+// agentOf is what the checks read of a kagent Agent or SandboxAgent: its
+// ModelConfig, its tools and its pods, as kagent labels them.
+func agentOf(o *unstructured.Unstructured, kind string, pods []corev1.Pod) pisteur.Agent {
 	a := pisteur.Agent{Ref: v1alpha1.ObjectReference{Group: AgentGVK.Group, Kind: kind, Namespace: o.GetNamespace(), Name: o.GetName()}}
 	a.ModelConfig, _, _ = unstructured.NestedString(o.Object, "spec", "declarative", "modelConfig")
 	if a.ModelConfig == "" {
@@ -212,12 +233,10 @@ func (r *Reconciler) agent(ctx context.Context, o *unstructured.Unstructured, ki
 	}
 	for i := range pods {
 		if pods[i].Labels[labelKagentAgent] == o.GetName() {
-			a.Pods = append(a.Pods, pisteur.Pod{Name: pods[i].Name, Labels: pods[i].Labels, Env: pisteur.PodEnv(&pods[i]), SecretEnvFrom: pisteur.PodSecretEnvFrom(&pods[i])})
+			a.Pods = append(a.Pods, pisteur.NewPod(&pods[i]))
 		}
 	}
-	role, err := r.role(ctx, o.GetLabels())
-	a.Role = role
-	return a, err
+	return a
 }
 
 // role is the TakeCare role an engine agent's owner labels name, with the

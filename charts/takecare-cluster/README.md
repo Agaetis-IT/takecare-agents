@@ -1,6 +1,6 @@
 # takecare-cluster
 
-Chart version 0.7.0, application version 0.7.0.
+Chart version 0.8.0, application version 0.8.0.
 
 The workload-cluster package of TakeCare Agents ([ADR 0016](../../docs/adr/0016-workload-cluster-front-and-registration.md)): installed in each cluster a TakeCare administration cluster supervises, with no operator and no CRD. One pod runs the read-only `kubernetes` MCP server, bound to the loopback, and its mTLS front, `takecare-agents-mcp-front`, the cluster's one inbound endpoint. The front requires a client certificate that chains to `tls.clientCASecretName` and names one of `tls.clientNames`, forwards `/mcp` to the server, and serves `/guardz`, the read-only guard's check of the pod's ServiceAccount.
 
@@ -35,6 +35,7 @@ The workload-cluster package of TakeCare Agents ([ADR 0016](../../docs/adr/0016-
 | cluster.name | string | `""` | REQUIRED: the name the administration cluster registers this cluster under (a DNS label), printed in the connector manifest. |
 | cluster.namespaces | list | `[]` | REQUIRED, at least one: the namespaces the ServiceAccount may read (get, list, watch): workloads, events, logs. |
 | cluster.readNodes | bool | `false` | Read the nodes, cluster-wide: get, list and watch on `nodes` only (spec 12 §4), for the Mécano to read this cluster's version from the kubelets. The right is the front's: every role bound to this cluster's connector (Doc, Kiné, Intendant, Mécano) can then read the node objects. Never nodes/proxy, nodes/stats or nodes/log, and the server's nodes_* tools stay disabled. |
+| cluster.readRBAC | bool | `false` | Read the RBAC objects (spec 17 §8): get and list, never watch, on Roles and RoleBindings in the namespaces above, and on ClusterRoles and ClusterRoleBindings cluster-wide, in a ClusterRole of its own: the rights of the agents' and MCP servers' ServiceAccounts, for the Pisteur. Names and rules only, never a Secret. The right is the front's: every role bound to this cluster's connector can then read these objects. |
 | front.guardInterval | string | `"10m"` | How long /guardz serves a verdict before checking again. |
 | front.image.pullPolicy | string | `"IfNotPresent"` | The front's image pull policy. |
 | front.image.registry | string | `"ghcr.io/agaetis-it"` | The registry of the front's image. |
@@ -44,6 +45,7 @@ The workload-cluster package of TakeCare Agents ([ADR 0016](../../docs/adr/0016-
 | front.resources | object | `{"limits":{"memory":"128Mi"},"requests":{"cpu":"10m","memory":"32Mi"}}` | Requests and limits of the front container. |
 | global.imagePullSecrets | list | `[]` | Pull Secrets, in the release namespace, for every image of this chart. |
 | global.imageRegistry | string | `""` | Replaces the registry of every image (a mirror). |
+| images.digests | object | `{"takecare-agents-mcp-front":""}` | The digest of TakeCare's own image, by repository name. Empty in the repository: the release writes the pushed image's digest here before it packages the chart (hack/chart-digests.sh), so that a released chart names the front `<tag>@sha256:…`. The digest applies to the image tagged with the chart's appVersion; another tag is named by that tag alone. A mirror (global.imageRegistry) must copy the image's index as is. |
 | mcpServer.image | string | `"quay.io/containers/kubernetes_mcp_server:v0.0.67@sha256:e47f6ccc5347e1ea6be495d8d9ab55ac8a995fe87800fb984fa770cebe14ad44"` | The kubernetes MCP server's image, pinned by digest. |
 | mcpServer.resources | object | `{"limits":{"memory":"256Mi"},"requests":{"cpu":"20m","memory":"64Mi"}}` | Requests and limits of the MCP server container. |
 | networkPolicies.enabled | bool | `true` | Ingress to the front's port only, egress to DNS and the API server. |

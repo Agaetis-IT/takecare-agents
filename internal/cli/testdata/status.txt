@@ -12,6 +12,8 @@ ROLES
   TakeCareIntendant intendant, level Apprentice: False (ConnectorsNotReady): map is not Ready
     ConnectorsReady False (NotReady): map
   Rescue One · TakeCareRanger main, level Apprentice: True (Ready)
+  TakeCarePisteur main, level Apprentice: True (Ready)
+    last sweep 2026-11-24T10:00:00Z (Completed); open findings: 1 Critical, 2 High, 4 Medium, 0 Low
 
 CONNECTORS
   NAME        TYPES         READY                                    READ  PROPOSE  ACT  CONTENT  MAP REVISION

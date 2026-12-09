@@ -9,7 +9,7 @@
 
 ## What we are building
 
-TakeCare Agents is an AIOps staff that takes care of a customer's production: nine roles (seven AI agents and two guardrails) in three pillars, **Govern, Prepare, Heal**, and three exercises the roles practise with. Tagline: *Always there, never in your place.*
+TakeCare Agents is an AIOps staff that takes care of a customer's production: ten roles (seven AI agents and three guardrails) in three pillars, **Govern, Prepare, Heal**, and three exercises the roles practise with. Tagline: *Always there, never in your place.*
 
 This repository takes TakeCare out of POC mode. We are building a product that is **installable at a customer's site** as a **Kubernetes operator**, and that includes a **demo mode**. The demo mode is not a separate setup: it is the same product, installed with a demo profile that adds a scenery (the `billing-api` application), replayable incidents, fake data and a reset. What we show in a meeting is what we install.
 
@@ -85,7 +85,7 @@ Milestone 1 is step 1 of the concept → build mapping (spec 06 §9); later step
 
 ## Indicative roadmap
 
-The nine roles, their natures and their steps are in the concept → build mapping of [spec 06, section 9](06-role-model.md#9-concept--build-mapping-replaces-the-roadmap-of-spec-00), which replaces the roadmap first written here.
+The ten roles, their natures and their steps are in the concept → build mapping of [spec 06, section 9](06-role-model.md#9-concept--build-mapping-replaces-the-roadmap-of-spec-00), which replaces the roadmap first written here.
 
 ## Glossary
 
@@ -97,7 +97,7 @@ The nine roles, their natures and their steps are in the concept → build mappi
 | Role | a `TakeCare<Role>` kind | No accents: `TakeCareKine`, `TakeCareMecano` |
 | Investigation | `TakeCareInvestigation` (resource, trace) | One alert handled by the Doc |
 | Agent | a `TakeCare<Role>` kind embedding `RoleCommonSpec`, with a record kind | A role that runs an AI agent on the engine (Doc, Kiné, Mécano, Intendant…); spec 06 |
-| Guardrail | a `TakeCare<Role>` kind embedding `GuardrailCommonSpec` | A role that configures a control around the agents, with no agent of its own (Ranger, Psy); spec 06 |
+| Guardrail | a `TakeCare<Role>` kind embedding `GuardrailCommonSpec` | A role that configures a control around the agents, with no agent of its own (Ranger, Psy); the Pisteur, the third guardrail, embeds `RoleCommonSpec` instead (ADR 0028); spec 06 |
 | Exercise | no kind | What the roles practise with (Bootcamp, Stress Test, Handover): a scenery, scenarios, scripts and reports, run with the customer's teams on a copy or without touching anything; tooling only; spec 06 |
 | Pillar | no kind | A grouping of roles: Govern, Prepare, Heal |
 | Equipment | no kind | Names for things the product already has (Map, Bib, Markers, Logbook, Bag, Topo, First-aid kit, Rehab, Service log, Plan, Ration); spec 06 §11 |

@@ -18,6 +18,10 @@
 // --rope-tls-cert and --rope-tls-key too, it serves them over TLS: the
 // Guide's bench's test issuer, whose JWKS host has a certificate of a
 // private CA (hack/bench-guide.sh).
+//
+// With --addon-tools it is instead the Pisteur bench's add-on (spec 17
+// §13): an MCP server at /mcp on --listen whose tools, named by the flag,
+// all say they only read (hack/pisteur-bench.sh).
 package main
 
 import (
@@ -55,6 +59,7 @@ func run(args []string) error {
 	ropeJWKSFile := fs.String("rope-jwks-file", "", "Serve the smoke's Rope stub with this JWKS instead of Slack.")
 	ropeTLSCert := fs.String("rope-tls-cert", "", "With --rope-jwks-file, serve over TLS with this certificate.")
 	ropeTLSKey := fs.String("rope-tls-key", "", "With --rope-jwks-file, serve over TLS with this private key.")
+	addonTools := fs.String("addon-tools", "", "Serve the Pisteur bench's add-on instead of Slack: an MCP server listing these tools, comma-separated, each annotated read-only.")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -73,6 +78,10 @@ func run(args []string) error {
 			return serveTLS(ctx, server, *ropeTLSCert, *ropeTLSKey)
 		}
 		return serve(ctx, server, nil)
+	}
+	if *addonTools != "" {
+		addon := &fakeslack.Addon{Tools: strings.Split(*addonTools, ",")}
+		return serve(ctx, &http.Server{Addr: *listen, Handler: addon.Handler(), ReadHeaderTimeout: 10 * time.Second}, nil)
 	}
 	if *customerHeader != "" {
 		customer := &fakeslack.Customer{Header: *customerHeader, KeyFile: *customerKeyFile, Logger: slog.Default()}

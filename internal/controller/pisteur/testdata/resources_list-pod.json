@@ -1,0 +1,1 @@
+{"items":[{"Age":"1s","IP":"<none>","Labels":"app=kagent,kagent=bench-admin-everywhere","Name":"bench-admin-everywhere-0","Namespace":"pisteur-bench","Node":"<none>","Nominated Node":"<none>","Readiness Gates":"<none>","Ready":"0/1","Restarts":"0","Status":"Pending","apiVersion":"v1","kind":"Pod"}]}

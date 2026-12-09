@@ -23,10 +23,12 @@ import (
 
 // SetupWithManager watches the Pisteur, and, as change triggers debounced
 // into one sweep (spec 17 §3), what its checks read: the connectors, the
-// platform, the Ranger, the engine's agents and ModelConfigs, the agents'
-// pods, the NetworkPolicies and the gateway policies the operator renders.
-// SandboxAgents are read at each sweep, not watched: an engine without
-// their CRD still runs the Pisteur.
+// platform, the Ranger, the engine's agents and ModelConfigs, the pods of
+// TakeCare's two namespaces, the NetworkPolicies and the gateway policies
+// the operator renders. SandboxAgents are read at each sweep, not watched:
+// an engine without their CRD still runs the Pisteur. Roles, RoleBindings
+// and RemoteMCPServers are read at each sweep, from the cache: a change to
+// them is seen at the next sweep, as spec 17 §3 lists the triggers.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	touched := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
 		r.changed()
@@ -38,7 +40,9 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		u.SetGroupVersionKind(gvk)
 		return u
 	}
-	inEngine := predicate.NewPredicateFuncs(func(o client.Object) bool { return o.GetNamespace() == r.EngineNamespace })
+	inTakeCare := predicate.NewPredicateFuncs(func(o client.Object) bool {
+		return o.GetNamespace() == r.EngineNamespace || o.GetNamespace() == r.OperatorNamespace
+	})
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.TakeCarePisteur{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
 		Watches(&v1alpha1.TakeCareConnector{}, touched, generation).
@@ -50,7 +54,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&networkingv1.NetworkPolicy{}, touched, generation).
 		// A pod's labels decide which policies select it; its variables
 		// do not change without a new pod.
-		Watches(&corev1.Pod{}, touched, builder.WithPredicates(inEngine, predicate.LabelChangedPredicate{})).
+		Watches(&corev1.Pod{}, touched, builder.WithPredicates(inTakeCare, predicate.LabelChangedPredicate{})).
 		Named("pisteur").
 		Complete(r)
 }

@@ -103,6 +103,9 @@ type Reconciler struct {
 	// and the SandboxAgents.
 	Reader   client.Reader
 	Recorder recorder.EventRecorder
+	// Caller reads through the Pisteur's cluster and map connectors (spec
+	// 17 §5.3); with none, they are unreachable.
+	Caller Caller
 	// OperatorNamespace holds the findings ConfigMap and the add-ons;
 	// EngineNamespace the engine's agents.
 	OperatorNamespace string
@@ -114,6 +117,11 @@ type Reconciler struct {
 	Now func() time.Time
 	// Debounce is DefaultDebounce when zero.
 	Debounce time.Duration
+
+	// remoteTimeout and maxGets bound what a sweep reads through its
+	// connectors: the package's constants when zero; tests lower them.
+	remoteTimeout time.Duration
+	maxGets       int
 
 	mu sync.Mutex
 	// changedAt is when the first change since the last sweep was seen.

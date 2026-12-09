@@ -658,21 +658,32 @@ upgrade() {
 }
 
 # egress_closed NAMESPACE POD URL: the probe POD gets no connection to URL
-# (curl exit 7, refused, or 28, timed out) within 30 tries a second apart.
+# (curl exit 7, refused, or 28, timed out) on two tries in a row, within
+# 30 tries a second apart.
 # k3s' embedded policy controller (kube-router) programs a new pod's
 # rules after the pod starts: under the smoke's pod churn a probe that is
 # already Ready may still get out on its first tries, then is cut within
 # about a second. Kubernetes allows this window ("Pod lifecycle" in the
 # NetworkPolicy concepts). A policy that never applies still fails: the
-# probe connects on every try. The last exit is written to stdout.
+# probe connects on every try. One closed try is not enough: a pod with no
+# policy can time out once on a slow network, so the next try must be
+# closed too, and an answer in between starts the count again. The last
+# exit is written to stdout.
 egress_closed() {
-  local ns="$1" pod="$2" url="$3" rc _
+  local ns="$1" pod="$2" url="$3" rc closed=0 _
   for _ in $(seq 30); do
     rc=0
     kubectl -n "$ns" exec "$pod" -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "$url" >/dev/null 2>&1 || rc=$?
-    [[ "$rc" == 7 || "$rc" == 28 ]] && { echo "$rc"; return 0; }
+    if [[ "$rc" == 7 || "$rc" == 28 ]]; then
+      closed=$((closed + 1))
+      [[ "$closed" -ge 2 ]] && { echo "$rc"; return 0; }
+    else
+      closed=0
+    fi
     sleep 1
   done
+  # Never the exit of a single closed try: the callers read 7 or 28 as closed.
+  [[ "$rc" == 7 || "$rc" == 28 ]] && rc="${rc}-once"
   echo "$rc"
   return 1
 }
@@ -704,7 +715,7 @@ engine_agent_egress() {
   got="$(kubectl -n kagent exec smoke-agent-egress-probe -- curl -s -o /dev/null -m 10 -w '%{http_code}' \
     "http://agentgateway-proxy.${NS}.svc/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
   kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  an agent pod to ${outside}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
+  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  an agent pod to ${outside}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out) twice in a row" >>"$DIAG"; return 1; }
   [[ "$got" == 200 ]] || { echo "  an agent pod to the gateway's A2A route: ${got:-no answer}, want 200" >>"$DIAG"; return 1; }
 }
 
@@ -1562,6 +1573,19 @@ EOF
     test "$(kubectl auth can-i list sandboxagents.kagent.dev -n demo-apps --as="$op")" = no
   check "without the opt-in, the kubernetes add-on cannot list kagent SandboxAgents in demo-apps" \
     test "$(kubectl auth can-i list sandboxagents.kagent.dev -n demo-apps --as="system:serviceaccount:${NS}:takecare-addon-kubernetes")" = no
+  # The Pisteur's K8S, MCP and supply-chain checks read the add-ons' pods
+  # and the Roles and RoleBindings of TakeCare's two namespaces, nothing
+  # cluster-wide (spec 17 §8).
+  check "the operator can watch pods in ${NS}" \
+    kubectl auth can-i watch pods -n "$NS" --as="$op"
+  check "the operator can list Roles in ${NS}" \
+    kubectl auth can-i list roles.rbac.authorization.k8s.io -n "$NS" --as="$op"
+  check "the operator can watch RoleBindings in kagent" \
+    kubectl auth can-i watch rolebindings.rbac.authorization.k8s.io -n kagent --as="$op"
+  check "the operator cannot list RoleBindings in demo-apps" \
+    test "$(kubectl auth can-i list rolebindings.rbac.authorization.k8s.io -n demo-apps --as="$op")" = no
+  check "the operator cannot list ClusterRoleBindings" \
+    test "$(kubectl auth can-i list clusterrolebindings.rbac.authorization.k8s.io --as="$op")" = no
   human_actions
   assert_checks "$CHECKS_EXPECTED"
 }
@@ -1602,12 +1626,27 @@ spec:
 EOF
 }
 
+# create_paused_pisteur KEY UNTIL: asks the API server, as a cluster admin
+# and without storing anything, for a Pisteur that carries the pause
+# annotation. A server-side dry run goes through admission.
+create_paused_pisteur() {
+  kubectl create --dry-run=server -f - <<EOF
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCarePisteur
+metadata:
+  name: main
+  annotations: { $1: "$2" }
+spec:
+  scope: { namespaces: [${NS}] }
+EOF
+}
+
 # human_actions: a person's actions (ADR 0023) with the chart's
 # ClusterRoles and admission policies, as the API server admits them. A
 # person bound to takecare-actions in the release namespace creates their
 # verdict and pauses a role; a forged actor, a ServiceAccount, a spec
 # change through takecare-pause, a pause in another form and a pause of
-# the Ranger are refused, each by the policy named. Everything it creates
+# the Ranger or of the Pisteur are refused, each by the policy named. Everything it creates
 # goes at its end.
 human_actions() {
   local person=smoke-person bot="system:serviceaccount:${NS}:smoke-bot" op="system:serviceaccount:${NS}:takecare-operator"
@@ -1652,6 +1691,8 @@ EOF
     forbidden_by_rbac kubectl annotate takecareranger main "${key}=${until}" --as="$person"
   check "a cluster admin's pause of the Ranger is refused by takecare-ranger-never-paused" \
     refused_by takecare-ranger-never-paused kubectl annotate takecareranger main "${key}=${until}"
+  check "a cluster admin's paused Pisteur is refused by takecare-pisteur-never-paused" \
+    refused_by takecare-pisteur-never-paused create_paused_pisteur "$key" "$until"
   kubectl -n "$NS" delete takecareverdict smoke-verdict --ignore-not-found >/dev/null
   kubectl -n "$NS" delete takecarekine smoke-paused --ignore-not-found --wait=false >/dev/null
   kubectl -n "$NS" delete rolebinding smoke-person-actions --ignore-not-found >/dev/null
@@ -1930,7 +1971,7 @@ rope_cleanup() {
   kubectl -n "$NS" delete takecareguide "$ROPE_GUIDE" --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
   kubectl delete takecareapprovedlist main --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
   kubectl -n "$NS" delete pod/smoke-rope-curl pod/smoke-rope-egress-probe deploy/"$ROPE_STUB" service/"$ROPE_STUB" httproute/smoke-rope \
-    agentgatewaypolicy/smoke-rope-bib networkpolicy/smoke-rope-stub configmap/smoke-rope-jwks deploy/"$ROPE_GUIDE_ISSUER" service/"$ROPE_GUIDE_ISSUER" secret/"$ROPE_GUIDE_ISSUER"-tls \
+    agentgatewaypolicy/smoke-rope-bib agentgatewaypolicy/smoke-rope-open-gateway agentgatewaypolicy/smoke-rope-allow httproute/smoke-rope-allow networkpolicy/smoke-rope-stub configmap/smoke-rope-jwks deploy/"$ROPE_GUIDE_ISSUER" service/"$ROPE_GUIDE_ISSUER" secret/"$ROPE_GUIDE_ISSUER"-tls \
     configmap/"$ROPE_GUIDE_ISSUER"-jwks configmap/"$ROPE_GUIDE_ISSUER"-ca --ignore-not-found --wait=false --request-timeout=10s >/dev/null 2>&1 || true
   rm -rf "$ROPE_DIR"
 }
@@ -2111,15 +2152,21 @@ rope_alerts_open() {
 # rope_no_outside: the Rope's proxy opens no connection outside the
 # cluster (its NetworkPolicy has no rule for it: agentgateway's controller
 # fetches the issuers' keys). The probe is a pod with the proxy's label
-# only, so the Rope's policies (and the smoke's) select it while the
-# Gateway's Service, which also selects on its name and instance, does
-# not. It must time out (curl exit 28: the policy drops the packet) or be
-# refused (7) once its policy is in place (egress_closed); an answer on
-# every try fails. The control, smoke-rope-curl, has no
-# policy and must connect: without it a cluster with no way out would
-# pass.
+# only, so the chart's takecare-rope-egress selects it while the
+# Gateway's Service and the smoke's own smoke-rope-stub, which also
+# select on its name, do not. It must time out (curl exit 28: the policy
+# drops the packet) or be refused (7) once its policy is in place
+# (egress_closed); an answer on every try fails. The control,
+# smoke-rope-curl, has no policy and must connect: without it a cluster
+# with no way out would pass.
+# A closed probe proves the chart's policy only when that policy is the
+# one closing it: hack/rope-egress-policy.sh first requires
+# takecare-rope-egress in the namespace, an egress policy on exactly the
+# proxy's label, and no other policy closing the egress of such a pod.
 rope_no_outside() {
-  local rc=0
+  local rc=0 why
+  why="$(kubectl -n "$NS" get networkpolicy -o json | hack/rope-egress-policy.sh takecare-rope-egress gateway.networking.k8s.io/gateway-name=takecare-rope 2>&1)" ||
+    { echo "  the probe would not prove the chart's policy: ${why}" >>"$DIAG"; return 1; }
   kubectl -n "$NS" exec smoke-rope-curl -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${ROPE_OUTSIDE}/" >/dev/null 2>&1 || rc=$?
   [[ "$rc" == 0 ]] || { echo "  the control pod could not reach ${ROPE_OUTSIDE}:443 (curl exit ${rc}): the check cannot tell" >>"$DIAG"; return 1; }
   kubectl -n "$NS" run smoke-rope-egress-probe --image="$SMOKE_CURL_IMAGE" --restart=Never \
@@ -2127,7 +2174,55 @@ rope_no_outside() {
   kubectl -n "$NS" wait pod/smoke-rope-egress-probe --for=condition=Ready --timeout=120s >/dev/null || return 1
   rc="$(egress_closed "$NS" smoke-rope-egress-probe "https://${ROPE_OUTSIDE}/")" || true
   kubectl -n "$NS" delete pod/smoke-rope-egress-probe --wait=false >/dev/null 2>&1 || true
-  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the Rope's proxy to ${ROPE_OUTSIDE}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out)" >>"$DIAG"; return 1; }
+  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the Rope's proxy to ${ROPE_OUTSIDE}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out) twice in a row" >>"$DIAG"; return 1; }
+}
+
+# rope_open_gateway (ADR 0030, decision 10): a third party's policy on the
+# Rope Gateway, traffic.authorization Allow "true", must not widen the
+# Bib. agentgateway v1.7.0 merges every authorization rule that applies to
+# a route, the Gateway's included: a Deny denies, every Require must hold,
+# then any Allow admits (RuleSets::validate, http/authorization.rs). The
+# Bib's Require still holds, so a stranger stays 403 and both listed
+# callers pass. A Bib rendered as an Allow would let the stranger through.
+# The control route proves it on the pinned gateway at each run: its own
+# policy is the Bib's former form, an Allow naming shop only, so it refuses
+# the stranger (403) until the Gateway's Allow "true" reaches the proxy,
+# then admits it (200). The Bib's route is read only after that, so its 403
+# cannot come from a policy not yet programmed.
+rope_open_gateway() {
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: smoke-rope-allow, namespace: ${NS} }
+spec:
+  parentRefs: [{ name: takecare-rope, sectionName: https }]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /rope/smoke-allow/ } }]
+      backendRefs: [{ name: ${ROPE_STUB}, port: 8080 }]
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata: { name: smoke-rope-allow, namespace: ${NS} }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: smoke-rope-allow }]
+  traffic: { authorization: { action: Allow, policy: { matchExpressions: ['jwt.sub == "${ROPE_SHOP}"'] } } }
+YAML
+  check "the control route, its rule an Allow naming one caller, refuses a stranger (403)" rope_becomes 403 stranger /rope/smoke-allow/
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata: { name: smoke-rope-open-gateway, namespace: ${NS} }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: Gateway, name: takecare-rope }]
+  traffic: { authorization: { action: Allow, policy: { matchExpressions: ["true"] } } }
+YAML
+  check "with an Allow \"true\" on the Rope Gateway, the control route's Allow is widened: the stranger passes (200)" rope_becomes 200 stranger /rope/smoke-allow/
+  check "while the Bib's route still refuses the stranger (403): its Require holds" rope_is 403 stranger
+  # Within 90 s: an earlier check spent shop's bucket (2 a minute).
+  check "and a listed caller, shop, still passes it (200)" rope_becomes 200 shop
+  check "and the other listed caller, pay, too (200)" rope_becomes 200 pay
+  kubectl -n "$NS" delete agentgatewaypolicy/smoke-rope-open-gateway agentgatewaypolicy/smoke-rope-allow httproute/smoke-rope-allow \
+    --ignore-not-found --request-timeout=30s >/dev/null
 }
 
 # rope_gone: with the Rope off, its Gateway and the Ranger's policies on it
@@ -2263,7 +2358,11 @@ rope_gateway() {
   # (v1.7.0, controller/pkg/agentgateway/jwks): the chart puts no egress
   # policy on the controller, and the proxy's has no rule for the keys.
   # The smoke-only NetworkPolicy smoke-rope-stub below opens the proxy's
-  # egress to the stub, the smoke route's backend, and nothing else.
+  # egress to the stub, the smoke route's backend, and nothing else. It
+  # selects the proxy by its name label too (agentgateway v1.7.0 sets
+  # app.kubernetes.io/name on the proxy's pods), so it does not select
+  # rope_no_outside's probe, which carries the gateway-name label only:
+  # the probe's egress is closed by the chart's policy or by nothing.
   rope_upgrade --set rope.enabled=true --set rope.host="$ROPE_HOST" --set rope.tls.secretName=smoke-rope-tls --set rope.service.type=ClusterIP
   kubectl apply -f - >/dev/null <<YAML
 apiVersion: apps/v1
@@ -2301,7 +2400,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: { name: smoke-rope-stub, namespace: ${NS} }
 spec:
-  podSelector: { matchLabels: { gateway.networking.k8s.io/gateway-name: takecare-rope } }
+  podSelector: { matchLabels: { gateway.networking.k8s.io/gateway-name: takecare-rope, app.kubernetes.io/name: takecare-rope } }
   policyTypes: [Egress]
   egress:
     - to: [{ podSelector: { matchLabels: { app: ${ROPE_STUB} } } }]
@@ -2343,6 +2442,7 @@ YAML
   check "the Ranger's request limit is on it too (Practitioner)" rope_marker request-limit
   check "the Rope Gateway's journal names the caller" rope_journal
   check "the Rope's proxy cannot open TCP 443 outside the cluster, while another pod can" rope_no_outside
+  rope_open_gateway
   kubectl apply -f "${ROPE_DIR}/bib-removed.yaml" >/dev/null
   check "a caller removed from the list is refused at its next call (403)" rope_becomes 403 pay
   rope_guide
@@ -2456,7 +2556,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=263 CHECKS_UPGRADE=263 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=30
+CHECKS_INSTALL=269 CHECKS_UPGRADE=269 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=35
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

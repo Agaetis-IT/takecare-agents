@@ -4,6 +4,7 @@
 package pisteur
 
 import (
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,12 @@ import (
 
 // fieldKagentOpenAIKey is the provider key variable kagent injects.
 const fieldKagentOpenAIKey = "spec.containers[kagent].env[OPENAI_API_KEY]"
+
+// The Ranger's level and the platform's traces' endpoint, as evidence fields.
+const (
+	fieldRangerLevel  = "spec.level"
+	fieldPlatformOTLP = "spec.observability.otlp"
+)
 
 // got is what a check found: its reasons and evidence fields, in order.
 type got struct {
@@ -43,8 +50,21 @@ func summarize(fs []v1alpha1.PisteurFinding) []got {
 	return out
 }
 
+// healthyBlindSpots are the blind spots spec 17 §13 expects on a healthy
+// platform before lots G6 and PT2: AGT-02 until the Bib, the engine's
+// Services the operator does not list, and the bindings to ClusterRoles
+// read through a connector from PT2.
+var healthyBlindSpots = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
+	v1alpha1.CheckAGT02: {v1alpha1.BlindSpotBibNotAvailable},
+	v1alpha1.CheckMCP01: {v1alpha1.BlindSpotServicesNotListed},
+	v1alpha1.CheckMCP03: {v1alpha1.BlindSpotServicesNotListed},
+	v1alpha1.CheckK8S01: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
+	v1alpha1.CheckK8S02: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
+	v1alpha1.CheckK8S03: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
+}
+
 // Spec 17 §13: the healthy platform gives no finding, the agents' OTLP
-// export of lot NP included; AGT-02 is a blind spot until lot G6.
+// export of lot NP included, and exactly the expected blind spots.
 func TestHealthyPlatformHasNoFinding(t *testing.T) {
 	res := Sweep(healthy(), nil)
 	if len(res.Findings) != 0 {
@@ -52,14 +72,16 @@ func TestHealthyPlatformHasNoFinding(t *testing.T) {
 	}
 	for _, c := range res.Checks {
 		want := v1alpha1.CheckPassed
-		switch {
-		case c.Check == v1alpha1.CheckAGT02:
+		if !mustLookup(t, c.Check).Implemented {
+			t.Errorf("%s is not implemented", c.Check)
+		}
+		if r, ok := healthyBlindSpots[c.Check]; ok {
 			want = v1alpha1.CheckBlindSpot
-			if !slices.Equal(c.Reasons, []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotBibNotAvailable}) {
-				t.Errorf("AGT-02 reasons %v, want [BibNotAvailable]", c.Reasons)
+			if !slices.Equal(c.Reasons, r) {
+				t.Errorf("%s reasons %v, want %v", c.Check, c.Reasons, r)
 			}
-		case !mustLookup(t, c.Check).Implemented:
-			want = v1alpha1.CheckNotImplemented
+		} else if len(c.Reasons) != 0 {
+			t.Errorf("%s: unexpected blind spot %v", c.Check, c.Reasons)
 		}
 		if c.State != want {
 			t.Errorf("%s: state %s, want %s", c.Check, c.State, want)
@@ -93,11 +115,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			inv.NetworkPolicies[0].Spec.Egress = append(inv.NetworkPolicies[0].Spec.Egress, r)
 		}
 	}
-	tests := []struct {
-		name   string
-		mutate func(*Inventory)
-		want   []got
-	}{
+	runFlaws(t, []flaw{
 		{"AGT-01: no Ranger", func(inv *Inventory) { inv.Ranger = nil }, []got{
 			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerAbsent}, []string{""}},
 			{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerAbsent}, []string{""}},
@@ -105,8 +123,8 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		{"AGT-01: the Ranger below Practitioner", func(inv *Inventory) {
 			inv.Ranger.Spec.Level = v1alpha1.LevelApprentice
 		}, []got{
-			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, []string{"spec.level"}},
-			{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, []string{"spec.level"}},
+			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, []string{fieldRangerLevel}},
+			{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, []string{fieldRangerLevel}},
 		}},
 		{"AGT-01: no cap on the agent's model", func(inv *Inventory) {
 			inv.Ranger.Spec.Caps.Models[0].Name = "other"
@@ -123,7 +141,8 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		{"AGT-03: a provider with no endpoint field", func(inv *Inventory) {
 			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = ModelConfig{Provider: "GeminiVertexAI"}
 			inv.Ranger.Spec.Caps.Gateway = &v1alpha1.Budget{RequestsPerMinute: new(int32(60))}
-			inv.Agents[0].Pods[0].Env = nil
+			// The dummy key's variable goes; the traces' endpoint stays.
+			inv.Agents[0].Pods[0].Env = inv.Agents[0].Pods[0].Env[1:]
 		}, []got{{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonNotGateway}, []string{"spec.provider"}}}},
 		{"AGT-03: the provider key from another Secret", func(inv *Inventory) {
 			mc := inv.ModelConfigs[NamespacedName{engNS, docAgent}]
@@ -160,7 +179,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		{"AGT-04: an allow-list the operator does not write", func(inv *Inventory) {
 			inv.AllowLists[routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")] = nil
 		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{"spec.backend.mcp.authorization.policy.matchExpressions[0]"}}}},
-		{"GW-01: no egress policy", func(inv *Inventory) { inv.NetworkPolicies = nil }, []got{
+		{"GW-01: no egress policy", func(inv *Inventory) { inv.NetworkPolicies = inv.NetworkPolicies[1:] }, []got{
 			{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{fieldLabels}},
 		}},
 		{"GW-01: a policy selecting other pods", func(inv *Inventory) {
@@ -187,8 +206,11 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		{"GW-01: every namespace", extraRule(networkingv1.NetworkPolicyEgressRule{
 			To: []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{}}}, Ports: port(80),
 		}), []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress4}}}},
-		{"GW-01: the collector's rule with no collector on the platform", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "" },
-			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}}}},
+		{"GW-01: the collector's rule with no collector on the platform", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "" }, []got{
+			{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}},
+			// The platform exports no traces either.
+			{v1alpha1.CheckTRC01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, []string{fieldPlatformOTLP}},
+		}},
 		{"GW-01: a collector outside the cluster admits nothing", func(inv *Inventory) { inv.Platform.OTLPEndpoint = "https://otlp.example.com:4317" },
 			[]got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}}}},
 		{"GW-01: the collector on another port", func(inv *Inventory) {
@@ -196,7 +218,19 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		}, []got{{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonEgressToOther}, []string{fieldEgress3}}}},
 		{"GW-02: no masking pattern", func(inv *Inventory) { inv.Ranger.Spec.Masking = v1alpha1.Masking{} },
 			[]got{{v1alpha1.CheckGW02, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoMasking}, []string{"spec.masking"}}}},
-	}
+	})
+}
+
+// flaw is a vulnerable fixture: a change to the healthy platform and the
+// findings it must give, exactly.
+type flaw struct {
+	name   string
+	mutate func(*Inventory)
+	want   []got
+}
+
+func runFlaws(t *testing.T, tests []flaw) {
+	t.Helper()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			inv := healthy()
@@ -293,8 +327,17 @@ func TestCheckStates(t *testing.T) {
 			t.Errorf("%s with a namespace not read: %+v", id, s)
 		}
 	}
-	if s := state[v1alpha1.CheckMCP01]; s.State != v1alpha1.CheckNotImplemented {
-		t.Errorf("MCP-01 before PT1b: %+v", s)
+	for _, id := range []v1alpha1.PisteurCheck{v1alpha1.CheckMCP02, v1alpha1.CheckSUP01, v1alpha1.CheckTRC01} {
+		if s := state[id]; s.State != v1alpha1.CheckBlindSpot || !slices.Equal(s.Reasons, []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotConnectorMissing}) {
+			t.Errorf("%s with a namespace not read: %+v", id, s)
+		}
+	}
+	if s := state[v1alpha1.CheckMCP01]; s.State != v1alpha1.CheckBlindSpot ||
+		!slices.Equal(s.Reasons, []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing}) {
+		t.Errorf("MCP-01 with a namespace not read: %+v", s)
+	}
+	if s := state[v1alpha1.CheckK8S01]; !slices.Equal(s.Reasons, []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing}) {
+		t.Errorf("K8S-01 says ConnectorMissing once: %+v", s)
 	}
 	for _, f := range res.Findings {
 		if f.Check == v1alpha1.CheckGW02 {
@@ -468,5 +511,59 @@ func TestLongToolNameStaysUnderTheFieldBound(t *testing.T) {
 	}
 	if diff := cmp.Diff(first, fields()); diff != "" {
 		t.Errorf("fields not stable (-first +second):\n%s", diff)
+	}
+}
+
+// bareDefaults is the platform the chart installs when nothing is hardened
+// (charts/takecare/values.yaml as it ships, with a model and one Doc): the
+// Ranger at Apprentice with its default masking patterns and no cap, no
+// traces' endpoint on the platform, and so neither the engine's tracing nor
+// the collector's rule in the agents' egress.
+func bareDefaults() *Inventory {
+	inv := healthy()
+	inv.Ranger.Spec.Level = v1alpha1.LevelApprentice
+	inv.Ranger.Spec.Masking.Builtins = []v1alpha1.MaskingBuiltin{"CreditCard", "Email", "PhoneNumber", "Ssn"}
+	inv.Ranger.Spec.Caps = v1alpha1.Caps{}
+	inv.Platform.OTLPEndpoint = ""
+	pod := &inv.Agents[0].Pods[0]
+	pod.Env = slices.DeleteFunc(pod.Env, func(e EnvName) bool { return slices.Contains(TraceEndpointVariables, e.Name) })
+	inv.NetworkPolicies = []networkingv1.NetworkPolicy{agentsEgress(false), addonIngress()}
+	delete(inv.ServicePorts, "takecare-otel-collector")
+	return inv
+}
+
+// A chart installed on its bare defaults is not hardened, and the Pisteur
+// says so with exactly three findings, the ones the how-to names with the
+// values that clear each (docs/how-to/pisteur-findings.md, "A fresh
+// install"): the Ranger audits without masking, no cap applies to the
+// agent, and no trace is exported. Anything more would be a check that
+// cannot pass on the chart's own defaults; anything less, a how-to that
+// promises a finding the Pisteur no longer gives.
+func TestBareDefaultsGiveExactlyThreeFindings(t *testing.T) {
+	res := Sweep(bareDefaults(), nil)
+	want := []got{
+		{Check: v1alpha1.CheckAGT01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonRangerBelowPractitioner}, Fields: []string{fieldRangerLevel}},
+		{Check: v1alpha1.CheckGW02, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonMaskingAudit}, Fields: []string{fieldRangerLevel}},
+		{Check: v1alpha1.CheckTRC01, Severity: v1alpha1.SeverityMedium, Reasons: []v1alpha1.FindingReason{v1alpha1.ReasonNoTraceExport}, Fields: []string{fieldPlatformOTLP}},
+	}
+	have := summarize(res.Findings)
+	slices.SortFunc(have, func(a, b got) int { return cmpString(string(a.Check), string(b.Check)) })
+	if d := cmp.Diff(want, have); d != "" {
+		t.Errorf("findings on the chart's bare defaults (-want +got):\n%s", d)
+	}
+	// The how-to names each of the three with its reason, under one heading.
+	doc, err := os.ReadFile("../../docs/how-to/pisteur-findings.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(doc), "\n## A fresh install\n")
+	if !ok {
+		t.Fatal(`the how-to has no "A fresh install" section`)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, g := range want {
+		if name := "`" + string(g.Check) + "` `" + string(g.Reasons[0]) + "`"; !strings.Contains(section, name) {
+			t.Errorf("the how-to's fresh install section does not name %s", name)
+		}
 	}
 }

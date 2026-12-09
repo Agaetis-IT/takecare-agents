@@ -88,8 +88,8 @@ func ActionsObjects(t *testing.T) []*unstructured.Unstructured {
 	for _, o := range objs {
 		kinds[o.GetKind()]++
 	}
-	if kinds["ClusterRole"] != 3 || kinds["ValidatingAdmissionPolicy"] != 3 || kinds["ValidatingAdmissionPolicyBinding"] != 3 {
-		t.Fatalf("the rendered actions are not three ClusterRoles, three policies and their bindings: %v", kinds)
+	if kinds["ClusterRole"] != 3 || kinds["ValidatingAdmissionPolicy"] != 4 || kinds["ValidatingAdmissionPolicyBinding"] != 4 {
+		t.Fatalf("the rendered actions are not three ClusterRoles, four policies and their bindings: %v", kinds)
 	}
 	return objs
 }

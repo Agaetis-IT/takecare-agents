@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: GW-01
+    family: gateway
+    severity: High
+    object: { group: kagent.dev, kind: Agent, namespace: pisteur-bench, name: bench-bypass }
+    evidence:
+      - ref: { group: networking.k8s.io, kind: NetworkPolicy, namespace: pisteur-bench, name: bench-egress-anywhere }
+        field: spec.egress[0].to[0]
+        reason: EgressToOther
+    remedy: docs/how-to/pisteur-findings.md#gw-01

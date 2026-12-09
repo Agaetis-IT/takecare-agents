@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# MCP-02, unencrypted transport: a connector to a server outside the
+# cluster over http. The host is under the reserved .invalid domain: it
+# never resolves, so nothing leaves the cluster.
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareConnector
+metadata:
+  name: bench-plain-http
+  namespace: takecare-system
+spec:
+  types: [knowledge]
+  description: The Pisteur bench's connector over http, never reached.
+  mcp:
+    url: http://mcp.example.invalid/mcp

@@ -43,7 +43,8 @@ func TestSandboxAgent(t *testing.T) {
 		"declarative": map[string]any{"modelConfig": "direct", "systemMessage": "s"}}
 	h.must(h.c.Create(h.ctx, sa))
 	h.pisteur(nil)
-	p := h.sweptWith("AGT-03 NotGateway")
+	// The harness's platform exports no traces: TRC-01 on every agent.
+	p := h.sweptWith("AGT-03 NotGateway", "TRC-01 NoTraceExport")
 	if o := p.Status.Findings[0].Object; o.Kind != SandboxAgentGVK.Kind || o.Name != "sandboxed" || o.Namespace != engineNS {
 		t.Errorf("AGT-03 on %+v, want the SandboxAgent", o)
 	}

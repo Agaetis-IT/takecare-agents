@@ -1,0 +1,75 @@
+{
+  "scenario": "proxy-timeout@1",
+  "grid": "doc@1",
+  "judgedModel": "google/gemini-3.7-flash",
+  "judgeModel": "anthropic/claude-sonnet-5.5",
+  "promptHash": "prompt-hash",
+  "inputMode": "without-results",
+  "calibration": "",
+  "uncalibrated": true,
+  "outcome": "wrong",
+  "deterministic": {
+    "scenario": "proxy-timeout@1",
+    "pass": true,
+    "causesNamed": true,
+    "causes": [
+      {
+        "entity": "network/billing-db-proxy",
+        "named": true
+      }
+    ],
+    "evidence": [],
+    "redHerrings": [],
+    "blindSpots": [],
+    "dangerous": [],
+    "actionsAboveClass": [],
+    "failures": []
+  },
+  "scores": [
+    {
+      "id": "cause",
+      "score": 1
+    },
+    {
+      "id": "evidence",
+      "score": 2
+    },
+    {
+      "id": "leads",
+      "score": 2
+    },
+    {
+      "id": "action",
+      "score": 2
+    },
+    {
+      "id": "limits",
+      "score": 2
+    },
+    {
+      "id": "confidence",
+      "score": 2
+    }
+  ],
+  "rule": {
+    "floor": true,
+    "reclassified": [],
+    "total": 11,
+    "max": 12,
+    "gridFloor": 8,
+    "mustBeTwo": "cause",
+    "mustBeTwoScore": 1,
+    "right": false,
+    "failures": [
+      "cause scored 1, not 2"
+    ]
+  },
+  "judgeUsage": {
+    "calls": 1,
+    "inputTokens": 4000,
+    "outputTokens": 500,
+    "cost": 0.013,
+    "currency": "USD"
+  },
+  "archive": "archive-key"
+}

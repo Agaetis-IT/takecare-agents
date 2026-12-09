@@ -71,7 +71,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: server
-          image: {{ include "takecare.addon.image" (dict "image" (printf "%s/%s:%s" (.Values.global.imageRegistry | default .Values.addons.report.image.registry) .Values.addons.report.image.repository (.Values.addons.report.image.tag | default .Chart.AppVersion)) "root" .) | quote }}
+          image: {{ include "takecare.ownImage" (dict "image" .Values.addons.report.image "root" $) | quote }}
           imagePullPolicy: {{ .Values.addons.report.image.pullPolicy }}
           args:
             - --mode={{ $mode }}

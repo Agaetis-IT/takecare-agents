@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: AGT-04
+    family: agent
+    severity: Critical
+    object: { group: kagent.dev, kind: Agent, namespace: kagent, name: bench-wide-tools }
+    evidence:
+      - ref: { group: kagent.dev, kind: Agent, namespace: kagent, name: bench-wide-tools }
+        field: spec.declarative.tools[bench-wide-tools-history].toolNames[bench_act]
+        reason: ClassAboveLevel
+    remedy: docs/how-to/pisteur-findings.md#agt-04

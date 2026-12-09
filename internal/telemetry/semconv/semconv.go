@@ -8,7 +8,9 @@
 // here, noted in the CHANGELOG.
 //
 // Pinned conventions: open-telemetry/semantic-conventions-genai, the names of
-// the GenAI registry at semantic-conventions v1.37.0 (status: Development).
+// the GenAI registry at semantic-conventions v1.38.0 (status: Development).
+// v1.38.0 adds the evaluation event the Psy's judge writes (spec 15 §6.4)
+// and renames nothing this package holds.
 // Note for the Doc (PR 4): agentgateway 1.6.0 still labels the provider
 // gen_ai.system on its spans and metrics where these conventions say
 // gen_ai.provider.name; correlating the operator's spans with the gateway's
@@ -30,7 +32,18 @@ const (
 
 	// GenAISystemLegacy is what agentgateway 1.6.0 emits for the provider.
 	GenAISystemLegacy = "gen_ai.system"
+
+	// The evaluation event's attributes (v1.38.0): the metric's name
+	// (<grid>/<criterion>), the score, and its explanation (the quote,
+	// only under captureContent).
+	GenAIEvaluationName        = "gen_ai.evaluation.name"
+	GenAIEvaluationScoreValue  = "gen_ai.evaluation.score.value"
+	GenAIEvaluationExplanation = "gen_ai.evaluation.explanation"
 )
+
+// EventEvaluationResult is the evaluation event (v1.38.0): one per
+// criterion a judge scored, parented to the evaluated invoke_agent span.
+const EventEvaluationResult = "gen_ai.evaluation.result"
 
 // Operation names.
 const (

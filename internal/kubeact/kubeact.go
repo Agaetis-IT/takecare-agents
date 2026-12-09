@@ -47,7 +47,7 @@ const (
 const ssrPath = "/apis/authentication.k8s.io/v1/selfsubjectreviews"
 
 // Pausable are the role kinds a person may pause, by their resource. The
-// Ranger is not one: a guardrail is never paused by a person.
+// Ranger and the Pisteur are not: a guardrail is never paused by a person.
 var Pausable = map[string]string{
 	v1alpha1.KindTakeCareDoc:       "takecaredocs",
 	v1alpha1.KindTakeCareIntendant: "takecareintendants",
@@ -56,8 +56,8 @@ var Pausable = map[string]string{
 }
 
 // ErrNotPausable is the refusal of a kind outside Pausable, the Ranger's
-// included, before any request.
-var ErrNotPausable = errors.New("only a TakeCareDoc, TakeCareIntendant, TakeCareKine or TakeCareMecano is paused: a guardrail (the Ranger) never is")
+// and the Pisteur's included, before any request.
+var ErrNotPausable = errors.New("only a TakeCareDoc, TakeCareIntendant, TakeCareKine or TakeCareMecano is paused: a guardrail (the Ranger, the Pisteur) never is")
 
 // Role names a role to pause or resume, in its namespace.
 type Role struct {

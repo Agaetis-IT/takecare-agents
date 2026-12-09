@@ -144,6 +144,53 @@ func TestClusterChartReadNodes(t *testing.T) {
 	checkHardening(t, objs, ofKind(objs, "ConfigMap")[0].GetName())
 }
 
+// The RBAC opt-in (spec 17 §8, cluster.readRBAC): off by default; when
+// on, the rule on Roles and RoleBindings in each namespace's Role, and one
+// ClusterRole with exactly get and list on ClusterRoles and
+// ClusterRoleBindings, bound to the chart's ServiceAccount alone.
+func TestClusterChartReadRBAC(t *testing.T) {
+	name := releaseName + "-rbac"
+	for _, o := range render(t, clusterChart, clusterSets...) {
+		if o.GetName() == name {
+			t.Errorf("readRBAC is off by default, yet %s %s renders", o.GetKind(), o.GetName())
+		}
+		if o.GetKind() == kindRole && slices.ContainsFunc(rulesByRole(t, []*unstructured.Unstructured{o})[kindRole+"/"+o.GetName()],
+			func(r rbacv1.PolicyRule) bool { return cmp.Equal(r, namespaceRBACRule) }) {
+			t.Errorf("readRBAC is off by default, yet the Role in %s reads Roles", o.GetNamespace())
+		}
+	}
+	objs := render(t, clusterChart, append(clusterSets, flagSet, "cluster.readRBAC=true")...)
+	if diff := cmp.Diff([]rbacv1.PolicyRule{clusterRBACRule}, rulesByRole(t, objs)[kindClusterRole+"/"+name]); diff != "" {
+		t.Errorf("the RBAC opt-in's ClusterRole (-want +got):\n%s", diff)
+	}
+	roles := ofKind(objs, kindRole)
+	if len(roles) == 0 {
+		t.Fatal("no Role: the check would pass on nothing")
+	}
+	for _, o := range roles {
+		rules := rulesByRole(t, []*unstructured.Unstructured{o})[kindRole+"/"+o.GetName()]
+		if !slices.ContainsFunc(rules, func(r rbacv1.PolicyRule) bool { return cmp.Equal(r, namespaceRBACRule) }) {
+			t.Errorf("the Role in %s lacks the opt-in's rule: %v", o.GetNamespace(), rules)
+		}
+		for _, r := range rules {
+			if why := forbidden(r); why != "" {
+				t.Errorf("the Role in %s %s", o.GetNamespace(), why)
+			}
+		}
+	}
+	var bound bool
+	for _, b := range ofKind(objs, kindClusterBinding) {
+		ref, _, _ := unstructured.NestedString(b.Object, "roleRef", "name")
+		subjects, _, _ := unstructured.NestedSlice(b.Object, "subjects")
+		if ref == name {
+			bound = jsonOf(subjects) == `[{"kind":"ServiceAccount","name":"`+ofKind(objs, kindSA)[0].GetName()+`","namespace":"`+releaseNamespace+`"}]`
+		}
+	}
+	if !bound {
+		t.Errorf("no ClusterRoleBinding binds %s to the chart's ServiceAccount alone", name)
+	}
+}
+
 func toStrings(v any) []string {
 	items := v.([]any)
 	out := make([]string, 0, len(items))

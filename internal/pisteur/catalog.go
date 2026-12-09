@@ -30,21 +30,21 @@ type Check struct {
 
 // Catalog is the whole Apprentice catalog, in its order.
 var Catalog = []Check{
-	{ID: v1alpha1.CheckMCP01, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonNoIngressPolicy, v1alpha1.ReasonIngressFromOther)},
-	{ID: v1alpha1.CheckMCP02, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonSchemeHTTP)},
-	{ID: v1alpha1.CheckMCP03, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonNotInConnectors)},
-	{ID: v1alpha1.CheckMCP04, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonOverriddenToRead, v1alpha1.ReasonWriteVerbName)},
+	{ID: v1alpha1.CheckMCP01, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonNoIngressPolicy, v1alpha1.ReasonIngressFromOther), Implemented: true},
+	{ID: v1alpha1.CheckMCP02, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonSchemeHTTP), Implemented: true},
+	{ID: v1alpha1.CheckMCP03, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonNotInConnectors), Implemented: true},
+	{ID: v1alpha1.CheckMCP04, Family: v1alpha1.FamilyMCP, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonOverriddenToRead, v1alpha1.ReasonWriteVerbName), Implemented: true},
 	{ID: v1alpha1.CheckAGT01, Family: v1alpha1.FamilyAgent, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonRangerAbsent, v1alpha1.ReasonRangerBelowPractitioner, v1alpha1.ReasonNoCap), Implemented: true},
 	{ID: v1alpha1.CheckAGT02, Family: v1alpha1.FamilyAgent, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonRangerAbsent, v1alpha1.ReasonNoIdentityMarker), Implemented: true},
 	{ID: v1alpha1.CheckAGT03, Family: v1alpha1.FamilyAgent, Severity: v1alpha1.SeverityCritical, Reasons: reasons(v1alpha1.ReasonNotGateway, v1alpha1.ReasonProviderKeyVariable), Implemented: true},
 	{ID: v1alpha1.CheckAGT04, Family: v1alpha1.FamilyAgent, Severity: v1alpha1.SeverityCritical, Reasons: reasons(v1alpha1.ReasonClassAboveLevel, v1alpha1.ReasonAllowListWider), Implemented: true},
-	{ID: v1alpha1.CheckK8S01, Family: v1alpha1.FamilyRights, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonVerbWildcard, v1alpha1.ReasonResourceWildcard)},
-	{ID: v1alpha1.CheckK8S02, Family: v1alpha1.FamilyRights, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonSecretsRead)},
-	{ID: v1alpha1.CheckK8S03, Family: v1alpha1.FamilyRights, Severity: v1alpha1.SeverityCritical, Reasons: reasons(v1alpha1.ReasonClusterAdmin)},
+	{ID: v1alpha1.CheckK8S01, Family: v1alpha1.FamilyRights, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonVerbWildcard, v1alpha1.ReasonResourceWildcard), Implemented: true},
+	{ID: v1alpha1.CheckK8S02, Family: v1alpha1.FamilyRights, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonSecretsRead), Implemented: true},
+	{ID: v1alpha1.CheckK8S03, Family: v1alpha1.FamilyRights, Severity: v1alpha1.SeverityCritical, Reasons: reasons(v1alpha1.ReasonClusterAdmin), Implemented: true},
 	{ID: v1alpha1.CheckGW01, Family: v1alpha1.FamilyGateway, Severity: v1alpha1.SeverityHigh, Reasons: reasons(v1alpha1.ReasonNoEgressPolicy, v1alpha1.ReasonEgressToOther), Implemented: true},
 	{ID: v1alpha1.CheckGW02, Family: v1alpha1.FamilyGateway, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonRangerAbsent, v1alpha1.ReasonNoMasking, v1alpha1.ReasonMaskingAudit), Implemented: true},
-	{ID: v1alpha1.CheckSUP01, Family: v1alpha1.FamilySupplyChain, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonTagOnly)},
-	{ID: v1alpha1.CheckTRC01, Family: v1alpha1.FamilyTraces, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonNoTraceExport, v1alpha1.ReasonEngineTracingOff)},
+	{ID: v1alpha1.CheckSUP01, Family: v1alpha1.FamilySupplyChain, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonTagOnly), Implemented: true},
+	{ID: v1alpha1.CheckTRC01, Family: v1alpha1.FamilyTraces, Severity: v1alpha1.SeverityMedium, Reasons: reasons(v1alpha1.ReasonNoTraceExport, v1alpha1.ReasonEngineTracingOff), Implemented: true},
 }
 
 func reasons(r ...v1alpha1.FindingReason) []v1alpha1.FindingReason { return r }

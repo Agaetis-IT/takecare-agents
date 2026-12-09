@@ -61,6 +61,7 @@ Reads the cluster (§6) and shows, for the operator's namespace (`--namespace`, 
 
 - the `TakeCarePlatform`: its conditions;
 - each role (`TakeCareDoc`, `TakeCareIntendant`, `TakeCareRanger`): its nickname when it has one, as "nickname · kind" (spec 06 §1), its level, its pause (ADR 0023): the end of an honoured one, or why one was ignored, `Ready` with its reason and message, its other conditions that are not `True`, its blind spots with their reasons;
+- the `TakeCarePisteur`, as a role, with one more line (spec 17 §12): its last sweep's time and outcome, and its open findings counted by severity, as its status counts them. A cluster whose CRDs predate the kind has no Pisteur, and `status` shows the rest; a reader refused the list of `takecarepisteurs` is shown the rest too, with a line saying the Pisteur is not readable, the one list whose refusal does not stop `status`;
 - each `TakeCareConnector`: `Ready`, its tools counted by class (`read`, `propose`, `act`) and, separately, the number marked `content` (ADR 0014 §5), its Map revision for a `map` connector;
 - the five newest `TakeCareSurvey` and `TakeCareInvestigation` records: phase, trigger, age, and the reason of one that did not complete.
 
@@ -239,7 +240,7 @@ Rights the user needs, documented here and in the command's how-to; the charts s
 
 | Command | Rights |
 |---|---|
-| `status` | `get`, `list` on `takecareplatforms`, `takecaredocs`, `takecareintendants`, `takecarerangers`, `takecareconnectors`, `takecaresurveys`, `takecareinvestigations` (`takecare.agaetis.fr`) |
+| `status` | `get`, `list` on `takecareplatforms`, `takecaredocs`, `takecareintendants`, `takecarerangers`, `takecarepisteurs`, `takecareconnectors`, `takecaresurveys`, `takecareinvestigations` (`takecare.agaetis.fr`) |
 | `discover` | `get`, `list` on `takecareintendants`, `takecaresurveys`, `takecareconnectors` |
 | `review` | `get`, `list` on `takecareintendants`, `takecaresurveys`; `get` on `configmaps` in the operator's namespace, for the full set |
 | `guide` | without `--url`: `get` on `takecareguides`, for the Guide's `status.rope.url` (spec 16 §6.1); `list` on `takecareplatforms` for the version skew warning only, which is skipped without it |
@@ -254,7 +255,7 @@ metadata: { name: takecare-reader }
 rules:
   - apiGroups: [takecare.agaetis.fr]
     resources: [takecareplatforms, takecaredocs, takecareintendants, takecarerangers,
-                takecareconnectors, takecaresurveys, takecareinvestigations]
+                takecarepisteurs, takecareconnectors, takecaresurveys, takecareinvestigations]
     verbs: [get, list]
 ```
 
@@ -305,7 +306,7 @@ None sent anywhere. Logs go to standard error, off by default, `--verbose` to tu
 12. Every `training` command refuses a cluster it did not create; `down` removes the cluster and the state directory, nothing else.
 13. The model key is read from the environment or a settings file of §3.7 only and appears in no other file, log, argument or output (a test greps the state directory, the logs and the output for a test key).
 14. `training incident`, `follow` and `verdict` play the demo's scenarios from the binary's embedded files and record the person's verdict in the training cluster.
-15. `verdict` creates only its record, with the actor the API returned; `pause` and `resume` change only the `takecare.agaetis.fr/paused-until` annotation of a role, and `pause` refuses a duration over 24h and the Ranger; the write client's method set holds the three operations of §14 and nothing else.
+15. `verdict` creates only its record, with the actor the API returned; `pause` and `resume` change only the `takecare.agaetis.fr/paused-until` annotation of a role, and `pause` refuses a duration over 24h, the Ranger and the Pisteur; the write client's method set holds the three operations of §14 and nothing else.
 16. An impersonated envtest with only the person ClusterRoles and the policies of ADR 0023 shows each action command working, the same commands refused without them, and a patch of a role's spec refused to a holder of `takecare-pause`.
 17. The settings files of §3.7: the three sources in their order, the environment first; a `.env` in the current directory not read; only `TAKECARE_` keys read, nothing expanded or run; a file holding the model key with a mode wider than `0600` refused with exit 2 and the value in no output; `--env-file` naming a missing file refused; `config view` masking every value; no value exported and no file written.
 18. `takecare completion zsh|bash|fish` prints a script that names every command of the command table and every flag of each, exits 0 with no kubeconfig and no settings file, and changes when a command is added to the table; another shell exits 2 (unit tests, a golden script per shell, and each shell's syntax check when it is installed).
@@ -368,7 +369,7 @@ Before installing, `up` checks with `cosign verify` (cosign v3) each image diges
 The action commands make the writes of ADR 0023 with the person's own identity, from their kubeconfig, as `kubectl create` or `kubectl annotate` would.
 
 - **`takecare verdict <kind>/<name> right|partly|wrong [--note <text>] [--item <id>=<value> ...]`**: creates a `TakeCareVerdict` on an investigation, a review or a maintenance. With a terminal and without a value, it shows the run's result (the diagnosis, the review's actions, the plan's steps) and asks. The note is checked for credential shapes as an answer is (§4.2) and refused without being echoed.
-- **`takecare pause <role-kind>/<name> --for <duration>`**: computes the end (now + duration, in UTC, RFC 3339) and sets it as the role's `takecare.agaetis.fr/paused-until` annotation. A duration over 24h, or a kind other than `TakeCareDoc`, `TakeCareIntendant`, `TakeCareKine` or `TakeCareMecano` (the Ranger's included), is refused by the command before the API refuses it. A role already paused shows its current end and asks before it replaces it (`--yes` without a terminal). It prints the end, and that the role runs again by itself then. A pause is not `suspend`: `suspend` is the lasting stop, changed in the role's configuration through a pull request, and the command never touches it.
+- **`takecare pause <role-kind>/<name> --for <duration>`**: computes the end (now + duration, in UTC, RFC 3339) and sets it as the role's `takecare.agaetis.fr/paused-until` annotation. A duration over 24h, or a kind other than `TakeCareDoc`, `TakeCareIntendant`, `TakeCareKine` or `TakeCareMecano` (the Ranger's and the Pisteur's included), is refused by the command before the API refuses it. A role already paused shows its current end and asks before it replaces it (`--yes` without a terminal). It prints the end, and that the role runs again by itself then. A pause is not `suspend`: `suspend` is the lasting stop, changed in the role's configuration through a pull request, and the command never touches it.
 - **`takecare resume <role-kind>/<name>`**: removes the annotation, after showing its value; a role without one is reported, nothing is written (exit 0).
 - **`takecare rerun`** (the Doc's re-run of an investigation): 0.7.0, with its record.
 - A verdict's actor is the API's answer to a `SelfSubjectReview` (what `kubectl auth whoami` reads), written into `spec.actor`; the admission policy checks it (ADR 0023). A pause carries no actor: who set it is in the cluster's API audit log only.

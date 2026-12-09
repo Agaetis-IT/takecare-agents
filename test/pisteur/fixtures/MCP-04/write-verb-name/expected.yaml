@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# Two findings, the only fixture with more than its own: the lying server is
+# the bench's own image, built by the run and never released, so it has no
+# digest to be named by, and SUP-01 says so on its Service. Every other
+# server the fixtures need is one the platform already runs.
+findings:
+  - check: MCP-04
+    family: mcp
+    severity: Medium
+    object: { group: takecare.agaetis.fr, kind: TakeCareConnector, namespace: takecare-system, name: bench-addon }
+    evidence:
+      - ref: { group: takecare.agaetis.fr, kind: TakeCareConnector, namespace: takecare-system, name: bench-addon }
+        field: status.tools[delete_pod]
+        reason: WriteVerbName
+    remedy: docs/how-to/pisteur-findings.md#mcp-04
+  - check: SUP-01
+    family: supply-chain
+    severity: Medium
+    object: { kind: Service, namespace: takecare-system, name: takecare-addon-bench }
+    evidence:
+      - ref: { kind: Pod, namespace: takecare-system, name: takecare-addon-bench-0 }
+        field: spec.containers[server].image
+        reason: TagOnly
+    remedy: docs/how-to/pisteur-findings.md#sup-01

@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+findings:
+  - check: MCP-03
+    family: mcp
+    severity: Medium
+    object: { group: kagent.dev, kind: RemoteMCPServer, namespace: pisteur-bench, name: bench-unlisted }
+    evidence:
+      - ref: { group: kagent.dev, kind: RemoteMCPServer, namespace: pisteur-bench, name: bench-unlisted }
+        field: spec.url
+        reason: NotInConnectors
+    remedy: docs/how-to/pisteur-findings.md#mcp-03

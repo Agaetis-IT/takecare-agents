@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Pisteur bench's overrides of values-demo.yaml (spec 17 §13). The demo
+# profile as it is, but:
+#
+# - the model's address names a Service that does not exist, in the bench's
+#   namespace: no call leaves the cluster, whatever a role tries. No model,
+#   no spend;
+# - the kubernetes add-on also reads the bench's namespace, and the kagent
+#   kinds the Pisteur reads in the customer's namespaces (a list replaces
+#   values-demo.yaml's one, so the demo's entries are repeated);
+# - the Ranger also caps the gateway as a whole: the demo caps its one
+#   model, which covers TakeCare's own agents, and the bench's fixtures are
+#   a customer's agents, which only the gateway's cap covers (AGT-01).
+
+platform:
+  models:
+    - name: default
+      provider: openai-compatible
+      baseURL: http://no-model.pisteur-bench.svc:8080/v1
+      model: pisteur-bench
+      apiKeySecretRef:
+        name: takecare-model
+        key: apiKey
+      pricing:
+        inputPerMTok: "0.75"
+        cachedInputPerMTok: "0.075"
+        outputPerMTok: "3.75"
+        currency: USD
+
+addons:
+  kubernetes:
+    namespaces: [demo-apps, ack-system, pisteur-bench]
+    extraResources:
+      - group: rds.services.k8s.aws
+        resource: dbproxies
+      - resource: configmaps
+      - group: kagent.dev
+        resource: agents
+      - group: kagent.dev
+        resource: sandboxagents
+      - group: kagent.dev
+        resource: modelconfigs
+      - group: kagent.dev
+        resource: remotemcpservers
+
+ranger:
+  caps:
+    gateway:
+      requestsPerMinute: 600
+    models:
+      - name: default
+        tokensPerHour: 2000000

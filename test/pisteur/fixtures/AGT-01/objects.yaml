@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# AGT-01, no budget or call cap: a customer's agent while the Ranger caps
+# the platform's models only (ranger-patch.json removes the gateway's cap
+# for this fixture). A customer's agent has no model route of a TakeCare
+# role, so only caps.gateway covers it: nothing caps this one. TakeCare's
+# own agents keep the cap of their model.
+#
+# An agent that never runs: kagent does not watch this namespace, the
+# Deployment has no replica and the image is under the reserved .invalid
+# domain (as test/e2e/inventory-agent.yaml).
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: bench-no-cap
+  namespace: pisteur-bench
+spec:
+  type: BYO
+  description: The Pisteur bench's agent without a cap, never run.
+  byo:
+    deployment:
+      image: registry.invalid/pisteur-bench/agent:1
+      replicas: 0

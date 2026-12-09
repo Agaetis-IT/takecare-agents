@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# What the Pisteur reports on a healthy platform (spec 17 §13): no finding,
+# and these blind spots, check by check and reason by reason. Anything else
+# fails the bench.
+
+# The checks' blind spots, in the order the Pisteur lists their reasons. A
+# check not named here has none and must pass.
+blindSpots:
+  # addons.kubernetes.readRBAC off: the cluster's RBAC objects, and the
+  # customer's namespaces' Roles and RoleBindings, are not read (§5.3).
+  "off":
+    MCP-01: [ServicesNotListed]
+    MCP-03: [ServicesNotListed]
+    AGT-02: [BibNotAvailable]
+    K8S-01: [ServicesNotListed, RBACOptInMissing]
+    K8S-02: [ServicesNotListed, RBACOptInMissing]
+    K8S-03: [ServicesNotListed, RBACOptInMissing]
+  # readRBAC on: what is left is the engine's namespace's Services, which
+  # the operator does not list with either setting, and the Bib.
+  "on":
+    MCP-01: [ServicesNotListed]
+    MCP-03: [ServicesNotListed]
+    AGT-02: [BibNotAvailable]
+    K8S-01: [ServicesNotListed]
+    K8S-02: [ServicesNotListed]
+    K8S-03: [ServicesNotListed]
+
+# Per profile, the Services of the operator's namespace whose pods run
+# TakeCare's own images. The bench installs the chart from the tree, which
+# names them by the run's tag: their digests exist only once a release has
+# pushed them, and SUP-01 reports each of these Services, with TagOnly, on
+# containers running one of the images of charts/takecare/values.yaml's
+# images.digests at the run's tag. Nothing else is admitted; a released
+# chart shows none of them (test/chart, TestPisteurFindsNothingOnTheDemoProfile).
+profiles:
+  # The chart's defaults with test/pisteur/values-default.yaml: the only
+  # add-on is the kubernetes one, a third party's image pinned by digest.
+  default:
+    treeInstall: []
+  demo:
+    treeInstall:
+      - takecare-addon-code
+      - takecare-addon-code-propose
+      - takecare-addon-corpus-deployments
+      - takecare-addon-corpus-incidents
+      - takecare-addon-corpus-runbooks
+      - takecare-addon-corpus-support
+      - takecare-addon-corpus-vendor
+      - takecare-addon-history
+      - takecare-addon-map
+      - takecare-addon-report-log

@@ -101,9 +101,13 @@ func TestPolicies(t *testing.T) {
 			t.Fatal(err)
 		}
 		traffic := p["spec"].(map[string]any)["traffic"].(map[string]any)
-		exprs := traffic["authorization"].(map[string]any)["policy"].(map[string]any)["matchExpressions"].([]any)
-		if len(exprs) != n {
-			t.Errorf("%s: %d callers, want %d", file, len(exprs), n)
+		authz := traffic["authorization"].(map[string]any)
+		exprs := authz["policy"].(map[string]any)["matchExpressions"].([]any)
+		if authz["action"] != "Require" || len(exprs) != 1 {
+			t.Fatalf("%s: the rule is %v, want one Require expression", file, authz)
+		}
+		if got := strings.Count(exprs[0].(string), `"`+subjectShop+`"`) + strings.Count(exprs[0].(string), `"`+subjectPay+`"`); got != n {
+			t.Errorf("%s: %d callers, want %d", file, got, n)
 		}
 		if file == "bib-removed.yaml" && strings.Contains(string(data), subjectPay) {
 			t.Errorf("%s still names pay", file)
