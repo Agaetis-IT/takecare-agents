@@ -242,8 +242,8 @@ func agentOf(o *unstructured.Unstructured, kind string, pods []corev1.Pod) piste
 }
 
 // sidecarOf is the Bib sidecar an Agent declares (ADR 0030): its one
-// extra container, named bib.SidecarName, with its image and the
-// configuration that follows --config in its arguments; nil otherwise.
+// extra container, named bib.SidecarName, with its image, command and
+// arguments, which the checks judge; nil otherwise.
 func sidecarOf(o *unstructured.Unstructured) *pisteur.Sidecar {
 	extra, _, _ := unstructured.NestedSlice(o.Object, "spec", "declarative", "deployment", "extraContainers")
 	if len(extra) != 1 {
@@ -255,12 +255,8 @@ func sidecarOf(o *unstructured.Unstructured) *pisteur.Sidecar {
 	}
 	s := &pisteur.Sidecar{}
 	s.Image, _, _ = unstructured.NestedString(c, "image")
-	args, _, _ := unstructured.NestedStringSlice(c, "args")
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "--config" || args[i] == "-c" {
-			s.Config = args[i+1]
-		}
-	}
+	s.Command, _, _ = unstructured.NestedStringSlice(c, "command")
+	s.Args, _, _ = unstructured.NestedStringSlice(c, "args")
 	return s
 }
 

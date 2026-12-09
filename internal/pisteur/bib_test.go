@@ -4,6 +4,7 @@
 package pisteur
 
 import (
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -18,6 +19,12 @@ const bibImage = "cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f
 func bibSidecarConfig(upstream string) string {
 	s := bib.Sidecar{Image: bibImage, CPURequest: resource.MustParse("10m"), MemoryRequest: resource.MustParse("32Mi"), MemoryLimit: resource.MustParse("128Mi"), ReadinessPort: 15021}
 	return s.Config(upstream)
+}
+
+// onLoopback is a hand-written configuration whose one gateway is on
+// loopback, with routeList, a JSON list.
+func onLoopback(routeList string) string {
+	return `{"gateways":{"bib":{"bindAddress":"127.0.0.1"}},"routes":` + routeList + `}`
 }
 
 // setModelBase moves the Doc's model configuration to base, the rest of
@@ -35,7 +42,7 @@ func setModelBase(inv *Inventory, base string) {
 func withBib(inv *Inventory) {
 	inv.BibImage = bibImage
 	a := &inv.Agents[0]
-	a.Sidecar = &Sidecar{Image: bibImage, Config: bibSidecarConfig("agentgateway-proxy.takecare-system.svc:80")}
+	a.Sidecar = &Sidecar{Image: bibImage, Args: []string{"--config", bibSidecarConfig("agentgateway-proxy.takecare-system.svc:80")}}
 	setModelBase(inv, bib.LoopbackURL()+"/roles/doc.doc/models/default/v1")
 	inv.MCPServers[1].URL = bib.LoopbackURL() + routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connKubernetes)
 }
@@ -70,13 +77,34 @@ func TestBibLoopbackFlaws(t *testing.T) {
 		bibFlaw("AGT-03: the pinned image unknown", func(inv *Inventory) { inv.BibImage = "" }),
 		bibFlaw("AGT-03: no sidecar", func(inv *Inventory) { inv.Agents[0].Sidecar = nil }),
 		bibFlaw("AGT-03: the sidecar aimed at another upstream", func(inv *Inventory) {
-			inv.Agents[0].Sidecar.Config = bibSidecarConfig("api.openai.com:443")
+			inv.Agents[0].Sidecar.Args[1] = bibSidecarConfig("api.openai.com:443")
 		}),
 		bibFlaw("AGT-03: a second upstream", func(inv *Inventory) {
-			inv.Agents[0].Sidecar.Config = `{"routes":[{"backends":[{"host":"agentgateway-proxy.takecare-system.svc:80"}]},{"backends":[{"host":"api.openai.com:443"}]}]}`
+			inv.Agents[0].Sidecar.Args[1] = onLoopback(`[{"backends":[{"host":"agentgateway-proxy.takecare-system.svc:80"}]},{"backends":[{"host":"api.openai.com:443"}]}]`)
 		}),
 		bibFlaw("AGT-03: an ai backend beside the gateway", func(inv *Inventory) {
-			inv.Agents[0].Sidecar.Config = `{"routes":[{"backends":[{"host":"agentgateway-proxy.takecare-system.svc:80"},{"ai":{}}]}]}`
+			inv.Agents[0].Sidecar.Args[1] = onLoopback(`[{"backends":[{"host":"agentgateway-proxy.takecare-system.svc:80"},{"ai":{}}]}]`)
+		}),
+		// The sidecar listening on the pod's address would lend the agent's
+		// token to any pod that reaches it.
+		bibFlaw("AGT-03: the sidecar's gateway on the pod's address", func(inv *Inventory) {
+			inv.Agents[0].Sidecar.Args[1] = strings.Replace(inv.Agents[0].Sidecar.Args[1], `"bindAddress":"127.0.0.1"`, `"bindAddress":"0.0.0.0"`, 1)
+		}),
+		bibFlaw("AGT-03: a second gateway beside the loopback one", func(inv *Inventory) {
+			inv.Agents[0].Sidecar.Args[1] = `{"gateways":{"bib":{"bindAddress":"127.0.0.1"},"open":{"bindAddress":"::"}},"routes":[{"backends":[{"host":"agentgateway-proxy.takecare-system.svc:80"}]}]}`
+		}),
+		// What the container reads must be what the Agent shows.
+		bibFlaw("AGT-03: a configuration file beside the inline one", func(inv *Inventory) {
+			inv.Agents[0].Sidecar.Args = append(inv.Agents[0].Sidecar.Args, "-f", "/etc/other.yaml")
+		}),
+		bibFlaw("AGT-03: a configuration file instead", func(inv *Inventory) {
+			inv.Agents[0].Sidecar.Args = []string{"--file", "/etc/other.yaml"}
+		}),
+		bibFlaw("AGT-03: a --file= argument", func(inv *Inventory) {
+			inv.Agents[0].Sidecar.Args = []string{"--config", inv.Agents[0].Sidecar.Args[1], "--file=/etc/other.yaml"}
+		}),
+		bibFlaw("AGT-03: a command override", func(inv *Inventory) {
+			inv.Agents[0].Sidecar.Command = []string{"/bin/sh", "-c", "agentgateway -f /tmp/x.yaml"}
 		}),
 		bibFlaw("AGT-03: loopback on another port", func(inv *Inventory) {
 			setModelBase(inv, "http://127.0.0.1:8081/roles/doc.doc/models/default/v1")

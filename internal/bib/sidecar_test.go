@@ -172,3 +172,22 @@ func TestConfigUpstreams(t *testing.T) {
 		}
 	}
 }
+
+// The operator's configuration binds its one gateway to loopback; a
+// gateway on any other address, or none, is not the operator's.
+func TestLoopbackOnly(t *testing.T) {
+	if !LoopbackOnly(testSidecar().Config("gw:80")) {
+		t.Error("the operator's own configuration is not loopback only")
+	}
+	for name, cfg := range map[string]string{
+		"pod address":    `{"gateways":{"bib":{"port":15080,"bindAddress":"0.0.0.0"}}}`,
+		"no bindAddress": `{"gateways":{"bib":{"port":15080}}}`,
+		"a second one":   `{"gateways":{"bib":{"bindAddress":"127.0.0.1"},"open":{"bindAddress":"::"}}}`,
+		"no gateway":     `{"routes":[]}`,
+		"YAML, not JSON": `gateways: {}`,
+	} {
+		if LoopbackOnly(cfg) {
+			t.Errorf("%s: read as loopback only", name)
+		}
+	}
+}

@@ -167,6 +167,27 @@ func ConfigUpstreams(config string) (hosts []string, other bool, err error) {
 	return hosts, other, nil
 }
 
+// LoopbackOnly says whether every gateway of a sidecar configuration is
+// bound to 127.0.0.1, with at least one gateway: a sidecar listening on
+// the pod's address would lend the agent's token to any pod that reaches
+// it. A configuration that cannot be read is not loopback only.
+func LoopbackOnly(config string) bool {
+	var cfg struct {
+		Gateways map[string]struct {
+			BindAddress string `json:"bindAddress"`
+		} `json:"gateways"`
+	}
+	if err := json.Unmarshal([]byte(config), &cfg); err != nil || len(cfg.Gateways) == 0 {
+		return false
+	}
+	for _, g := range cfg.Gateways {
+		if g.BindAddress != loopbackHost {
+			return false
+		}
+	}
+	return true
+}
+
 // Container is the sidecar container rendered into the agent's pod: the
 // pinned image, the configuration inline in its arguments (ADR 0034), the
 // token mounted read-only, the readiness probe on its readiness server,

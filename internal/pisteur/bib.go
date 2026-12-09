@@ -15,16 +15,36 @@ import (
 // namespace for it.
 type Sidecar struct {
 	Image string
-	// Config is the sidecar's configuration, inline in its arguments
-	// (ADR 0034).
-	Config string
+	// Command is the container's command override, empty as the operator
+	// renders it; Args its arguments, the configuration inline after
+	// --config (ADR 0034).
+	Command []string
+	Args    []string
+}
+
+// Config is the sidecar's inline configuration, ok only when the
+// container runs as the operator renders it: no command override, and
+// exactly the two arguments --config (or -c) and the configuration. A
+// configuration file (-f, --file) or any other argument is not the
+// operator's: what the container would read cannot be seen on the Agent.
+func (s *Sidecar) Config() (string, bool) {
+	if len(s.Command) != 0 || len(s.Args) != 2 || (s.Args[0] != "--config" && s.Args[0] != "-c") {
+		return "", false
+	}
+	for _, a := range s.Args {
+		if a == "-f" || a == "--file" || strings.HasPrefix(a, "--file=") || strings.HasPrefix(a, "-f=") {
+			return "", false
+		}
+	}
+	return s.Args[1], true
 }
 
 // bibLoopback says whether raw is on the Bib sidecar's loopback address
 // and the agent carries that sidecar as the operator renders it: the only
-// extra container of its Agent, with the pinned image (inv.BibImage), and
-// a configuration whose one upstream is the gateway's Service and which
-// holds no other backend. Any other loopback URL is not the gateway.
+// extra container of its Agent, with the pinned image (inv.BibImage), no
+// command override and its configuration inline, every gateway of it bound
+// to 127.0.0.1, its one upstream the gateway's Service and no other
+// backend. Any other loopback URL is not the gateway.
 func bibLoopback(inv *Inventory, a *Agent, raw string) bool {
 	if a == nil || a.Sidecar == nil || inv.BibImage == "" || a.Sidecar.Image != inv.BibImage || inv.Platform == nil {
 		return false
@@ -36,7 +56,11 @@ func bibLoopback(inv *Inventory, a *Agent, raw string) bool {
 	if err != nil {
 		return false
 	}
-	hosts, other, err := bib.ConfigUpstreams(a.Sidecar.Config)
+	config, ok := a.Sidecar.Config()
+	if !ok || !bib.LoopbackOnly(config) {
+		return false
+	}
+	hosts, other, err := bib.ConfigUpstreams(config)
 	return err == nil && !other && len(hosts) == 1 && strings.EqualFold(hosts[0], upstream)
 }
 

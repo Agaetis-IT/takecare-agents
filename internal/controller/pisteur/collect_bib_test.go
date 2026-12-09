@@ -4,6 +4,7 @@
 package pisteur
 
 import (
+	"slices"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -33,11 +34,15 @@ func extraContainer(name, image string, args ...any) map[string]any {
 // that follows --config.
 func TestSidecarOf(t *testing.T) {
 	bibC := extraContainer("takecare-bib", testBibImage, "--config", `{"routes":[]}`)
-	if s := sidecarOf(agentWith(bibC)); s == nil || s.Image != testBibImage || s.Config != `{"routes":[]}` {
-		t.Fatalf("sidecarOf = %+v, want the image and the configuration", s)
+	if s := sidecarOf(agentWith(bibC)); s == nil || s.Image != testBibImage || !slices.Equal(s.Args, []string{"--config", `{"routes":[]}`}) || s.Command != nil {
+		t.Fatalf("sidecarOf = %+v, want the image and the arguments", s)
 	}
-	if s := sidecarOf(agentWith(extraContainer("takecare-bib", testBibImage, "-c", "{}"))); s == nil || s.Config != "{}" {
-		t.Fatalf("sidecarOf with -c = %+v", s)
+	// The command and every argument are kept for the checks to judge, a
+	// configuration file among them (internal/pisteur, Sidecar.Config).
+	withCommand := extraContainer("takecare-bib", testBibImage, "-c", "{}", "-f", "/etc/x.yaml")
+	withCommand["command"] = []any{"/bin/sh"}
+	if s := sidecarOf(agentWith(withCommand)); s == nil || len(s.Args) != 4 || !slices.Equal(s.Command, []string{"/bin/sh"}) {
+		t.Fatalf("sidecarOf with a command and a file = %+v", s)
 	}
 	for name, o := range map[string]*unstructured.Unstructured{
 		"none":            agentWith(),
