@@ -466,6 +466,9 @@ Against the Pisteur (spec 17, lots NP and PT1 to PT3), all in 1.0: whichever of 
 - **Policy after Ready.** A route's `<route>-bib` is applied once the `Agent` is Ready at the render carrying the sidecar (its render hash current and kagent's `observedGeneration` at its generation). Once applied, it is applied again at each reconcile, so that it follows the keys, and it is removed only with its route. The Doc's model `ModelConfig` is applied with the `Agent`'s render, never ahead of it, so that a deferred render never points the running pod at a loopback address it does not serve yet.
 - **Readiness.** `EngineReady` stays True with the reason `BibPending` until every `-bib` policy of the Doc is applied and accepted by the gateway whole, at its generation. It turns False with `BibRejected` when the gateway refuses one, or accepts one only partly, or when no issuer or keys have been read, since the policies then refuse every call. `BibReady` on the platform does not gate its `Ready`: a failed read keeps the last keys, and it is reported with one event per transition.
 - **Smoke.** The Doc's ten-minute token is minted when the Bib's checks begin and checked once it has expired past the leeway, before the Doc is deleted. A token that was never minted fails the check.
+- **Apply order.** A new agent gets its model configuration first. An agent already running gets its new template first and its loopback model configuration right after, so that kagent never rolls the old template once more without the sidecar.
+- **The Pisteur's loopback rule.** AGT-03 also requires every `gateways.*.bindAddress` of the sidecar's configuration to be `127.0.0.1`. It refuses a sidecar whose container overrides its command or carries any argument besides `--config` and the configuration, such as a configuration file (`-f`, `--file`).
+- **AC 3's subject** in the gateway's log moves to B3, with the Identity Marker.
 
 ## 18. Gated changes
 

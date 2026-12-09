@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (by the product owner) |
 | Date | 2026-12-09 |
 | Amends | ADR 0030 (the carrier of its decision 2's configuration, and what its decision 9's AGT-03 rule reads) |
 
