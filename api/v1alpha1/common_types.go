@@ -43,6 +43,13 @@ const (
 	ConditionReachable       = "Reachable"
 	ConditionToolsDiscovered = "ToolsDiscovered"
 	ConditionSceneryReady    = "SceneryReady"
+	// ConditionToolsPinned (a connector) says whether its tool set has a
+	// digest: the same answer in both sessions of a discovery round, no
+	// name twice (spec 18 §3.2).
+	ConditionToolsPinned = "ToolsPinned"
+	// ConditionEquipped (a role) says what the equipment list left out of
+	// it, or would under Audit (spec 18 §5.5).
+	ConditionEquipped = "Equipped"
 	// ConditionUsageAttributed (a run's record) says whether its usage
 	// could be measured: False with ReasonNotMeasured and why, never a
 	// wrong number (spec 02 §5, spec 06).

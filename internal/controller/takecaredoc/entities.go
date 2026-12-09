@@ -53,11 +53,11 @@ func (r *Reconciler) lookupEntities(ctx context.Context, d *v1alpha1.TakeCareDoc
 		return nil
 	}
 	if len(d.Spec.Connectors.Map) == 0 {
-		f.mapProblem = mapProblem{Reason: v1alpha1.BlindSpotNoAccess, Why: "no Map connector is bound"}
+		f.mapProblem = mapProblem{Reason: v1alpha1.BlindSpotNoAccess, Why: coverage.WhyNoMapBound}
 		return nil
 	}
 	name := d.Spec.Connectors.Map[0]
-	notGiven := mapProblem{Reason: v1alpha1.BlindSpotConnectorNotReady, Why: fmt.Sprintf("the Map connector %s is not given to the agent (never discovered, or no read tool)", name)}
+	notGiven := mapProblem{Reason: v1alpha1.BlindSpotConnectorNotReady, Why: fmt.Sprintf(coverage.WhyMapNotGiven, name)}
 	if !slices.ContainsFunc(b.rendered, func(c boundConnector) bool { return c.name == name }) {
 		f.mapProblem = notGiven
 		return nil

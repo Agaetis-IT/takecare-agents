@@ -183,9 +183,9 @@ func UnreadAzure(reaches []Reach, s mapschema.AzureScope) (v1alpha1.BlindSpotRea
 
 func unreadBy(by []string) (v1alpha1.BlindSpotReason, string) {
 	if len(by) == 0 {
-		return v1alpha1.BlindSpotNoAccess, "no connector reads it"
+		return v1alpha1.BlindSpotNoAccess, WhyNoConnector
 	}
-	return v1alpha1.BlindSpotConnectorNotReady, fmt.Sprintf("its connector %s is not given to the agent (never discovered, or no read tool)", strings.Join(by, ", "))
+	return v1alpha1.BlindSpotConnectorNotReady, fmt.Sprintf(WhyConnectorsNotGiven, strings.Join(by, ", "))
 }
 
 // Cover decides what of the scope the given connectors read. A namespace
@@ -216,11 +216,11 @@ func Cover(scope v1alpha1.Scope, declared []Declared, reaches []Reach, given map
 				continue
 			}
 			reason, why := Unread(declared, p)
-			res.BlindSpots = append(res.BlindSpots, v1alpha1.BlindSpot{Entity: p.Key(), Reason: reason, Message: fmt.Sprintf("The namespace `%s` (%s): %s.", p, p.Key(), why)})
+			res.BlindSpots = append(res.BlindSpots, v1alpha1.BlindSpot{Entity: p.Key(), Reason: reason, Message: fmt.Sprintf(SpotNamespace, p, p.Key(), why)})
 		}
 	}
 	spot := func(k v1alpha1.EntityKey, reason v1alpha1.BlindSpotReason, why string) {
-		res.BlindSpots = append(res.BlindSpots, v1alpha1.BlindSpot{Entity: k, Reason: reason, Message: fmt.Sprintf("The entity `%s`: %s.", k, why)})
+		res.BlindSpots = append(res.BlindSpots, v1alpha1.BlindSpot{Entity: k, Reason: reason, Message: fmt.Sprintf(SpotEntity, k, why)})
 	}
 	for _, k := range scope.Entities {
 		t, name := TypeName(k)
@@ -257,21 +257,21 @@ func coverEntry(k v1alpha1.EntityKey, info Entry, declared []Declared, reaches [
 	}
 	switch {
 	case info.Err != "":
-		spot(k, v1alpha1.BlindSpotConnectorNotReady, "the Map did not answer: "+info.Err)
+		spot(k, v1alpha1.BlindSpotConnectorNotReady, WhyMapDidNotAnswer+info.Err)
 	case !info.Found:
-		spot(k, v1alpha1.BlindSpotNotInMap, "not in the Map")
+		spot(k, v1alpha1.BlindSpotNotInMap, WhyNotInMap)
 	case !info.Validated:
-		spot(k, v1alpha1.BlindSpotNotValidated, "proposed in the Map, not validated")
+		spot(k, v1alpha1.BlindSpotNotValidated, WhyNotValidated)
 	case len(info.Places) == 0 && len(scopes) == 0:
-		spot(k, v1alpha1.BlindSpotNoAccess, "no kubernetes or azure source in the Map, so no connector reads it")
+		spot(k, v1alpha1.BlindSpotNoAccess, WhyNoSource)
 	case slices.ContainsFunc(info.Places, func(p Place) bool { return readable[p] }), slices.ContainsFunc(scopes, held):
 		return 1
 	case len(info.Places) > 0:
 		reason, why := Unread(declared, info.Places[0])
-		spot(k, reason, fmt.Sprintf("its namespace `%s`: %s", info.Places[0], why))
+		spot(k, reason, fmt.Sprintf(WhyItsNamespace, info.Places[0], why))
 	default:
 		reason, why := UnreadAzure(reaches, scopes[0])
-		spot(k, reason, fmt.Sprintf("its azure resource `%s`: %s", ids[0], why))
+		spot(k, reason, fmt.Sprintf(WhyItsAzure, ids[0], why))
 	}
 	return 0
 }

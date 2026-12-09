@@ -33,32 +33,30 @@ var Skill = engine.Skill{
 	Tags:        []string{"sre", "diagnosis", "read-only"},
 }
 
+// description is the engine agent's description. kagent 0.10.6's ADK
+// runtime writes it into the system instruction, so it reaches the model
+// and is a part of the instruction set.
+const description = "TakeCare Doc: diagnoses one firing alert, read-only, and returns a sourced diagnosis."
+
 // AgentName names the engine's agent of a Doc. The engine namespace is
 // shared, the Doc's name is unique in the operator namespace.
 func AgentName(d *v1alpha1.TakeCareDoc) string { return v1alpha1.DocAgentPrefix + d.Name }
 
 // sources describes, per connector type, what the Doc can read. Order is
-// the order of the instructions.
+// the order of the instructions. The cluster's sentence formats the
+// namespaces it reads.
 var sources = []struct {
 	t    v1alpha1.ConnectorType
-	text func(namespaces []string) string
+	text string
 }{
-	{v1alpha1.ConnectorCluster, func(ns []string) string {
-		return fmt.Sprintf("The Kubernetes cluster, limited to the namespaces %s. Cluster-wide queries and other namespaces are denied; do not retry them.", strings.Join(ns, ", "))
-	}},
-	{v1alpha1.ConnectorMetrics, func([]string) string { return "Metrics and alerting rules." }},
-	{v1alpha1.ConnectorLogs, func([]string) string { return "Application and platform logs." }},
-	{v1alpha1.ConnectorKnowledge, func([]string) string {
-		return "The team's knowledge: incident post-mortems, runbooks and vendor status bulletins."
-	}},
-	{v1alpha1.ConnectorChanges, func([]string) string { return "The change log: recent deployments and configuration changes." }},
-	{v1alpha1.ConnectorTickets, func([]string) string { return "Customer support tickets." }},
-	{v1alpha1.ConnectorCloud, func([]string) string {
-		return "The cloud provider's control plane, limited to the subscriptions and resource groups of its connector."
-	}},
-	{v1alpha1.ConnectorMap, func([]string) string {
-		return "The Map of the ground: the entries (services, workloads, data stores, network elements, environments, teams, runbooks), their relations, what depends on what (`blast_radius`) and how two entries connect (`path`). Start from the alerting workload's entry when one exists."
-	}},
+	{v1alpha1.ConnectorCluster, "The Kubernetes cluster, limited to the namespaces %s. Cluster-wide queries and other namespaces are denied; do not retry them."},
+	{v1alpha1.ConnectorMetrics, "Metrics and alerting rules."},
+	{v1alpha1.ConnectorLogs, "Application and platform logs."},
+	{v1alpha1.ConnectorKnowledge, "The team's knowledge: incident post-mortems, runbooks and vendor status bulletins."},
+	{v1alpha1.ConnectorChanges, "The change log: recent deployments and configuration changes."},
+	{v1alpha1.ConnectorTickets, "Customer support tickets."},
+	{v1alpha1.ConnectorCloud, "The cloud provider's control plane, limited to the subscriptions and resource groups of its connector."},
+	{v1alpha1.ConnectorMap, "The Map of the ground: the entries (services, workloads, data stores, network elements, environments, teams, runbooks), their relations, what depends on what (`blast_radius`) and how two entries connect (`path`). Start from the alerting workload's entry when one exists."},
 }
 
 // Instructions renders the Doc's system message for the namespaces it can
@@ -71,8 +69,12 @@ func Instructions(readable []string, types map[v1alpha1.ConnectorType]bool, blin
 	}
 	var lines []string
 	for _, s := range sources {
-		if types[s.t] {
-			lines = append(lines, s.text(namespaces))
+		switch {
+		case !types[s.t]:
+		case s.t == v1alpha1.ConnectorCluster:
+			lines = append(lines, fmt.Sprintf(s.text, strings.Join(namespaces, ", ")))
+		default:
+			lines = append(lines, s.text)
 		}
 	}
 	var out bytes.Buffer
@@ -119,7 +121,7 @@ func (a Agent) Render() (engine.Agent, error) {
 	return engine.Agent{
 		Name:           AgentName(a.Doc),
 		Namespace:      a.EngineNamespace,
-		Description:    "TakeCare Doc: diagnoses one firing alert, read-only, and returns a sourced diagnosis.",
+		Description:    description,
 		Instructions:   text,
 		Model:          a.Model,
 		Tools:          a.Tools,

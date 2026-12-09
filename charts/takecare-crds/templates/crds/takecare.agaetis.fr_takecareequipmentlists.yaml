@@ -1,0 +1,332 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+    helm.sh/resource-policy: keep
+  name: takecareequipmentlists.takecare.agaetis.fr
+spec:
+  group: takecare.agaetis.fr
+  names:
+    categories:
+    - takecare
+    kind: TakeCareEquipmentList
+    listKind: TakeCareEquipmentListList
+    plural: takecareequipmentlists
+    shortNames:
+    - tcequipment
+    singular: takecareequipmentlist
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.enforcement
+      name: Enforcement
+      type: string
+    - jsonPath: .status.mcpServers
+      name: Servers
+      type: integer
+    - jsonPath: .status.refused
+      name: Refused
+      type: integer
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TakeCareEquipmentList is what an agent may be equipped with, applied by
+          the customer's GitOps (ADR 0019, ADR 0029, spec 18). There is one, named
+          main; the operator only reads it and reports it in its status.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              TakeCareEquipmentListSpec is what an agent may be equipped with,
+              approved in the customer's Git (ADR 0019, ADR 0029): MCP servers by the
+              digest of their tool set, and TakeCare's instructions by the digest of
+              each role's instruction set. Skills and prompts join it later,
+              additively (spec 18 §3.4).
+            properties:
+              enforcement:
+                default: Audit
+                description: |-
+                  Audit (the default) equips every role as without a list and reports
+                  what Enforce would leave out; Enforce leaves it out.
+                enum:
+                - Audit
+                - Enforce
+                type: string
+              instructions:
+                description: The instruction sets each role kind may run on.
+                items:
+                  description: |-
+                    EquipmentInstructions is one role kind and the instruction sets
+                    reviewed for it.
+                  properties:
+                    digests:
+                      description: The instruction sets reviewed (spec 18 §3.3).
+                      items:
+                        description: |-
+                          EquipmentDigest is a tool set's or an instruction set's digest:
+                          sha256: and 64 lower-case hex characters.
+                        maxLength: 71
+                        pattern: ^sha256:[0-9a-f]{64}$
+                        type: string
+                      maxItems: 4
+                      minItems: 1
+                      type: array
+                      x-kubernetes-validations:
+                      - message: a digest is listed once in its entry
+                        rule: self.all(d, self.exists_one(e, e == d))
+                    role:
+                      description: |-
+                        EquipmentRole is a role kind whose instructions the list pins, by its
+                        short name.
+                      enum:
+                      - Doc
+                      - Kine
+                      - Mecano
+                      - Guide
+                      - Intendant
+                      type: string
+                  required:
+                  - digests
+                  - role
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - role
+                x-kubernetes-list-type: map
+              mcpServers:
+                description: The MCP servers an agent may be equipped with.
+                items:
+                  description: EquipmentMCPServer is one MCP server and the tool sets
+                    reviewed of it.
+                  properties:
+                    addon:
+                      description: A TakeCare add-on, by its name in the chart.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    image:
+                      description: |-
+                        The server's image, for the reader and the Pisteur: declared, never
+                        checked by the operator.
+                      maxLength: 512
+                      pattern: ^[^\s@]+@sha256:[0-9a-f]{64}$
+                      type: string
+                    name:
+                      description: DNS-1123 label, unique in the list.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    toolsDigests:
+                      description: |-
+                        The tool sets reviewed: the digests of the server's answer to
+                        tools/list that may equip an agent (ADR 0029).
+                      items:
+                        description: |-
+                          EquipmentDigest is a tool set's or an instruction set's digest:
+                          sha256: and 64 lower-case hex characters.
+                        maxLength: 71
+                        pattern: ^sha256:[0-9a-f]{64}$
+                        type: string
+                      maxItems: 4
+                      minItems: 1
+                      type: array
+                      x-kubernetes-validations:
+                      - message: a digest is listed once in its entry
+                        rule: self.all(d, self.exists_one(e, e == d))
+                    url:
+                      description: |-
+                        A customer's server, as its TakeCareConnector names it: https, or
+                        http to a .svc or .svc.cluster.local host; no query, fragment or
+                        credentials.
+                      maxLength: 1024
+                      pattern: ^(https://[^\s/?#@]+(/[^\s?#]*)?|http://[^\s/?#@:]+\.svc(\.cluster\.local)?(:[0-9]{1,5})?(/[^\s?#]*)?)$
+                      type: string
+                  required:
+                  - name
+                  - toolsDigests
+                  type: object
+                  x-kubernetes-validations:
+                  - message: set exactly one of addon and url
+                    rule: has(self.addon) != has(self.url)
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+            x-kubernetes-validations:
+            - message: an addon is listed once
+              rule: '!has(self.mcpServers) || self.mcpServers.all(s, !has(s.addon)
+                || self.mcpServers.exists_one(t, has(t.addon) && t.addon == s.addon))'
+            - message: a url is listed once
+              rule: '!has(self.mcpServers) || self.mcpServers.all(s, !has(s.url) ||
+                self.mcpServers.exists_one(t, has(t.url) && t.url == s.url))'
+          status:
+            description: |-
+              TakeCareEquipmentListStatus is the list as the operator read it, and
+              what it left out across every role. Its one writer is the equipment
+              reconciler.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              instructions:
+                description: |-
+                  Instructions is the number of role kinds whose instructions are
+                  listed.
+                format: int32
+                type: integer
+              mcpServers:
+                description: MCPServers is the number of MCP servers listed.
+                format: int32
+                type: integer
+              observedGeneration:
+                format: int64
+                type: integer
+              refusals:
+                description: |-
+                  The first 20 refusals, sorted by role kind, namespace, name, piece
+                  and connector.
+                items:
+                  description: |-
+                    EquipmentRefusal is one piece left out of a role, or that would be
+                    under Audit.
+                  properties:
+                    connector:
+                      description: The connector, for an MCP server; empty for instructions.
+                      maxLength: 253
+                      type: string
+                    kind:
+                      description: The role's kind, for instance TakeCareDoc.
+                      maxLength: 63
+                      type: string
+                    name:
+                      maxLength: 253
+                      type: string
+                    namespace:
+                      maxLength: 63
+                      type: string
+                    piece:
+                      description: EquipmentPiece is the kind of a piece a role is
+                        equipped with.
+                      enum:
+                      - mcpServer
+                      - instructions
+                      type: string
+                    reason:
+                      enum:
+                      - NotListed
+                      - DigestNotListed
+                      - NotDiscovered
+                      - NotPinnable
+                      - InstructionsNotListed
+                      type: string
+                  required:
+                  - kind
+                  - name
+                  - namespace
+                  - piece
+                  - reason
+                  type: object
+                maxItems: 20
+                type: array
+                x-kubernetes-list-type: atomic
+              refused:
+                description: |-
+                  Refused is the number of pieces left out across every role, or
+                  that would be under Audit.
+                format: int32
+                type: integer
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: 'the equipment list is named main: there is one per platform'
+          rule: self.metadata.name == 'main'
+    served: true
+    storage: true
+    subresources:
+      status: {}

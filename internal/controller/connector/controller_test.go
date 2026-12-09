@@ -298,6 +298,11 @@ func TestClusterConnectorBecomesReady(t *testing.T) {
 	if c.Status.ToolCount != 5 || c.Status.LastDiscovery == nil || c.Status.ObservedGeneration != c.Generation {
 		t.Errorf("status = count %d, lastDiscovery %v, observedGeneration %d", c.Status.ToolCount, c.Status.LastDiscovery, c.Status.ObservedGeneration)
 	}
+	// Spec 18 §3.2: a server that answers the same in both sessions of the
+	// round is pinned, its digest in the status.
+	if !strings.HasPrefix(c.Status.ToolsDigest, "sha256:") || !meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionToolsPinned) {
+		t.Errorf("toolsDigest %q, ToolsPinned %+v", c.Status.ToolsDigest, meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionToolsPinned))
+	}
 	if got := h.lister.lastEndpoint.URL; got != "http://takecare-addon-kubernetes.takecare-system.svc:8080/mcp" {
 		t.Errorf("the operator reaches the add-on's Service directly, got %s", got)
 	}

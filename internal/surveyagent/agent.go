@@ -15,6 +15,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 )
 
 //go:embed instructions.md
@@ -31,6 +32,11 @@ var Skill = engine.Skill{
 	Description: "Given a survey's import, read the ground read-only and propose what a listing cannot see: dependencies, owners, runbooks; each proposal with the tool calls that support it.",
 	Tags:        []string{"inventory", "map", "read-only"},
 }
+
+// description is the engine agent's description. kagent 0.10.6's ADK
+// runtime writes it into the system instruction, so it reaches the model
+// and is a part of the instruction set.
+const description = "TakeCare Intendant: reads the ground read-only and proposes what a survey's import cannot see."
 
 // AgentName names the engine's agent of an Intendant. The engine namespace
 // is shared, the Intendant's name is unique in the operator namespace.
@@ -56,15 +62,8 @@ func Instructions(scope v1alpha1.Scope, types map[v1alpha1.ConnectorType]bool) (
 			lines = append(lines, s.text)
 		}
 	}
-	in := make([]string, 0, len(scope.Namespaces)+len(scope.Entities))
-	for _, ns := range scope.Namespaces {
-		in = append(in, fmt.Sprintf("The namespace `%s`.", ns))
-	}
-	for _, e := range scope.Entities {
-		in = append(in, fmt.Sprintf("The entity `%s`.", e))
-	}
 	var out bytes.Buffer
-	if err := instructions.Execute(&out, map[string]any{"Sources": lines, "Scope": in}); err != nil {
+	if err := instructions.Execute(&out, map[string]any{"Sources": lines, "Scope": roleagent.ScopeSentences(scope)}); err != nil {
 		return "", fmt.Errorf("render the Intendant's instructions: %w", err)
 	}
 	return out.String(), nil
@@ -95,7 +94,7 @@ func (a Agent) Render() (engine.Agent, error) {
 	return engine.Agent{
 		Name:           AgentName(a.Intendant),
 		Namespace:      a.EngineNamespace,
-		Description:    "TakeCare Intendant: reads the ground read-only and proposes what a survey's import cannot see.",
+		Description:    description,
 		Instructions:   text,
 		Model:          a.Model,
 		Tools:          a.Tools,

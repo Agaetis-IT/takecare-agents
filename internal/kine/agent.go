@@ -15,6 +15,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 )
 
 //go:embed instructions.md
@@ -35,6 +36,11 @@ var Skill = engine.Skill{
 	Description: "Review ended incidents read-only: the problem and its root cause from the diagnosis, its recurrences, and the corrective actions from earlier incidents with their state, each backed by the tool calls that support it.",
 	Tags:        []string{"sre", "problem-management", "read-only"},
 }
+
+// description is the engine agent's description. kagent 0.10.6's ADK
+// runtime writes it into the system instruction, so it reaches the model
+// and is a part of the instruction set.
+const description = "TakeCare Kiné: reviews ended incidents read-only and follows their corrective actions."
 
 // AgentName names the engine's agent of a Kiné. The engine namespace is
 // shared, the Kiné's name is unique in the operator namespace.
@@ -63,16 +69,9 @@ func Instructions(scope v1alpha1.Scope, level v1alpha1.Level, types map[v1alpha1
 			lines = append(lines, s.text)
 		}
 	}
-	in := make([]string, 0, len(scope.Namespaces)+len(scope.Entities))
-	for _, ns := range scope.Namespaces {
-		in = append(in, fmt.Sprintf("The namespace `%s`.", ns))
-	}
-	for _, e := range scope.Entities {
-		in = append(in, fmt.Sprintf("The entity `%s`.", e))
-	}
 	var out bytes.Buffer
 	if err := instructions.Execute(&out, map[string]any{
-		"Sources": lines, "Scope": in, "Diagnosis": diagnosis,
+		"Sources": lines, "Scope": roleagent.ScopeSentences(scope), "Diagnosis": diagnosis,
 		"Practitioner": level != v1alpha1.LevelApprentice,
 	}); err != nil {
 		return "", fmt.Errorf("render the Kiné's instructions: %w", err)
@@ -112,7 +111,7 @@ func (a Agent) Render() (engine.Agent, error) {
 	return engine.Agent{
 		Name:           AgentName(a.Kine),
 		Namespace:      a.EngineNamespace,
-		Description:    "TakeCare Kiné: reviews ended incidents read-only and follows their corrective actions.",
+		Description:    description,
 		Instructions:   text,
 		Model:          a.Model,
 		Tools:          a.Tools,

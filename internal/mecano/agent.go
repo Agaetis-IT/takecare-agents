@@ -16,6 +16,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 )
 
 //go:embed instructions.md
@@ -39,6 +40,11 @@ var Skill = engine.Skill{
 	Description: "Take stock of the fleet's versions, end of support, removed APIs, certificates and drift between what runs and what Git declares, read-only on clusters; at Practitioner, plan the upgrades and open the plan as a draft pull request.",
 	Tags:        []string{"sre", "lifecycle", "read-only-clusters"},
 }
+
+// description is the engine agent's description. kagent 0.10.6's ADK
+// runtime writes it into the system instruction, so it reaches the model
+// and is a part of the instruction set.
+const description = "TakeCare Mécano: takes stock of versions, end of support and drift, read-only on clusters, and proposes upgrade plans as draft pull requests."
 
 // AgentName names the engine's agent of a Mécano. The engine namespace is
 // shared, the Mécano's name is unique in the operator namespace.
@@ -69,16 +75,9 @@ func Instructions(scope v1alpha1.Scope, level v1alpha1.Level, types map[v1alpha1
 			lines = append(lines, s.text)
 		}
 	}
-	in := make([]string, 0, len(scope.Namespaces)+len(scope.Entities))
-	for _, ns := range scope.Namespaces {
-		in = append(in, fmt.Sprintf("The namespace `%s`.", ns))
-	}
-	for _, e := range scope.Entities {
-		in = append(in, fmt.Sprintf("The entity `%s`.", e))
-	}
 	var out bytes.Buffer
 	if err := instructions.Execute(&out, map[string]any{
-		"Sources": lines, "Scope": in, "Files": files, "Propose": propose,
+		"Sources": lines, "Scope": roleagent.ScopeSentences(scope), "Files": files, "Propose": propose,
 		"Practitioner": level != v1alpha1.LevelApprentice,
 	}); err != nil {
 		return "", fmt.Errorf("render the Mécano's instructions: %w", err)
@@ -117,7 +116,7 @@ func (a Agent) Render() (engine.Agent, error) {
 	return engine.Agent{
 		Name:           AgentName(a.Mecano),
 		Namespace:      a.EngineNamespace,
-		Description:    "TakeCare Mécano: takes stock of versions, end of support and drift, read-only on clusters, and proposes upgrade plans as draft pull requests.",
+		Description:    description,
 		Instructions:   text,
 		Model:          a.Model,
 		Tools:          a.Tools,

@@ -245,7 +245,7 @@ The Ranger is not needed for any of it: the Rope's Bib check is the route's own 
 
 ## 8. The approved list
 
-ADR 0019 left the approved list's shape to the first role that needs it. The Guide is that role, for its callers; skills and prompts are added to the same kind, additively, by the first role that takes a skill.
+ADR 0019 left the approved list's shape to the first role that needs it. The Guide is that role, for its callers; skills and prompts go into the equipment list, `TakeCareEquipmentList` (spec 18).
 
 `TakeCareApprovedList`, cluster-scoped, one, named `main` (a CEL rule refuses any other name), applied by the customer's GitOps; the operator only reads it.
 

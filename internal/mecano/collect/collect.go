@@ -52,6 +52,7 @@ import (
 	"time"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/mecano/eos"
 )
@@ -170,7 +171,28 @@ const (
 	reasonNoAnswer      = "the source gave no version for %s: the next source, else the dataset, is used"
 	reasonNoCode        = "no code connector could be read: what Git declares is unknown, and so is the drift"
 	reasonKubernetesKey = "a chart or product named kubernetes shares the cluster's key: it is not compared, the cluster's version is kept"
+	reasonUnindexed     = "%d documents past the index's bound and %d files not indexed (templates or too large): what they declare is not compared"
 )
+
+// Reasons are the blind spots' reasons, which reach the Mécano's run
+// message: parts of its instruction set (spec 18 §3.3), in a fixed order.
+func Reasons() []equipment.Part {
+	const file = "internal/mecano/collect/collect.go#"
+	reasons := []struct{ name, text string }{
+		{"reasonForbidden", reasonForbidden}, {"reasonNotServed", reasonNotServed}, {"reasonToolError", reasonToolError},
+		{"reasonCallFailed", reasonCallFailed}, {"reasonNotAllowed", reasonNotAllowed}, {"reasonUnrecognized", reasonUnrecognized},
+		{"reasonNoVersion", reasonNoVersion}, {"reasonCharts", reasonCharts}, {"reasonOffline", reasonOffline},
+		{"reasonDatasetOld", reasonDatasetOld}, {"reasonStaleSource", reasonStaleSource}, {"reasonGetsBound", reasonGetsBound},
+		{"reasonFluxRevisions", reasonFluxRevisions}, {"reasonAmbiguous", reasonAmbiguous}, {"reasonChartName", reasonChartName},
+		{"reasonOlder", reasonOlder}, {"reasonStaleAnswer", reasonStaleAnswer}, {"reasonNoAnswer", reasonNoAnswer},
+		{"reasonNoCode", reasonNoCode}, {"reasonKubernetesKey", reasonKubernetesKey}, {"reasonUnindexed", reasonUnindexed},
+	}
+	parts := make([]equipment.Part, 0, len(reasons))
+	for _, r := range reasons {
+		parts = append(parts, equipment.Part{Name: file + r.name, Text: r.text})
+	}
+	return parts
+}
 
 // errCtx wraps the context's end.
 var errCtx = errors.New("collection stopped")

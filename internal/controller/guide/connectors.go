@@ -137,7 +137,7 @@ func (r *Reconciler) cover(ctx context.Context, g *v1alpha1.TakeCareGuide, b *bi
 	switch {
 	case len(ground) == 0:
 	case len(b.maps) == 0 || r.Lookup == nil:
-		problem = coverage.MapProblem{Reason: v1alpha1.BlindSpotNoAccess, Why: "no Map connector is given to the agent"}
+		problem = coverage.MapProblem{Reason: v1alpha1.BlindSpotNoAccess, Why: coverage.WhyNoMapGiven}
 	default:
 		c := b.maps[0]
 		ep, err := connector.MapEndpoint(ctx, r.Client, c)
@@ -148,7 +148,7 @@ func (r *Reconciler) cover(ctx context.Context, g *v1alpha1.TakeCareGuide, b *bi
 		for _, k := range ground {
 			entry, down := r.Lookup.Entry(ctx, ep, c.Name, c.Status.MapRevision, k)
 			if down {
-				problem = coverage.MapProblem{Reason: v1alpha1.BlindSpotConnectorNotReady, Why: fmt.Sprintf("the Map connector %s does not answer", c.Name)}
+				problem = coverage.MapProblem{Reason: v1alpha1.BlindSpotConnectorNotReady, Why: fmt.Sprintf(coverage.WhyMapNotAnswers, c.Name)}
 				break
 			}
 			entries[k] = entry

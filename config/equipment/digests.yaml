@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The digests of the version being built (spec 18 §7.3, ADR 0029). Generated:
+# do not edit. The instruction sets' digests are written by make generate
+# from the roles' exported sets; the add-ons' tool-set digests by
+# make equipment-digests, from a live discovery on the e2e's cluster.
+#
+# The add-ons' digests hold for the demo profile only: the takecare chart's
+# values-demo.yaml with nothing else set, the profile the e2e installs and
+# proves. Any other profile, or an add-on whose values changed, has digests
+# of its own: take them from its connectors' status.toolsDigest.
+instructions:
+  Doc: sha256:b8b289697d23ec7baa301ff3157654489a7cbd5dd0b9b3357c3a2d1fddba986a
+  Kine: sha256:b7e370996d9be3ee2b0e1517436ad082f68139d69b4423d4c151e99e7d73b7c2
+  Mecano: sha256:3171633acee326ef754f860915e0511dbbc221349e0cc8c9fe54d0fa52cab5e9
+  Guide: sha256:4a2255ddc77e9e0cd4c8517219b354dc894266f837e86032edebd4d85fd4a1ce
+  Intendant: sha256:bfb366dd318f33f927b21672ac4246178300cd44fba3e83d3b2040e29be3c94b
+addons: {}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 )
 
 //go:embed instructions.md
@@ -44,6 +45,11 @@ var Skill = engine.Skill{
 	Tags:        []string{"sre", "upskilling", "read-only"},
 }
 
+// description is the engine agent's description. kagent 0.10.6's ADK
+// runtime writes it into the system instruction, so it reaches the model
+// and is a part of the instruction set.
+const description = "TakeCare Guide: answers the teams' questions on their infrastructure and guides them through their runbooks, read-only."
+
 // AgentName names the engine's agent of a Guide.
 func AgentName(g *v1alpha1.TakeCareGuide) string { return v1alpha1.GuideAgentPrefix + g.Name }
 
@@ -72,18 +78,10 @@ func (a Agent) Instructions() (string, error) {
 			lines = append(lines, sources[t])
 		}
 	}
-	scope := a.Guide.Spec.Scope
-	in := make([]string, 0, len(scope.Namespaces)+len(scope.Entities))
-	for _, ns := range scope.Namespaces {
-		in = append(in, fmt.Sprintf("The namespace `%s`.", ns))
-	}
-	for _, e := range scope.Entities {
-		in = append(in, fmt.Sprintf("The entity `%s`.", e))
-	}
 	rope := a.Guide.Spec.Rope
 	var out bytes.Buffer
 	if err := instructions.Execute(&out, map[string]any{
-		"Sources": lines, "Scope": in, "BlindSpots": a.BlindSpots,
+		"Sources": lines, "Scope": roleagent.ScopeSentences(a.Guide.Spec.Scope), "BlindSpots": a.BlindSpots,
 		"Practitioner": a.Level != v1alpha1.LevelApprentice,
 		"LeadClimber":  len(rope.Callers) > 0, "Full": len(rope.People) > 0,
 	}); err != nil {
@@ -103,7 +101,7 @@ func (a Agent) Render() (engine.Agent, error) {
 	return engine.Agent{
 		Name:           AgentName(a.Guide),
 		Namespace:      a.EngineNamespace,
-		Description:    "TakeCare Guide: answers the teams' questions on their infrastructure and guides them through their runbooks, read-only.",
+		Description:    description,
 		Instructions:   text,
 		Model:          a.Model,
 		Tools:          a.Tools,

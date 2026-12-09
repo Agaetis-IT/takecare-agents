@@ -9,13 +9,16 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
@@ -27,11 +30,24 @@ const (
 	nsList       = "namespaces_list"
 	toolPodsList = "pods_list"
 	toolPodsLog  = "pods_log"
+	toolEvents   = "events_list"
+	typeObject   = "object"
+	argNamespace = "namespace"
 )
+
+// objectSchema is a fresh JSON Schema object, with the required properties
+// given.
+func objectSchema(required ...any) map[string]any {
+	s := map[string]any{"type": typeObject}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
 
 func TestListToolsReportsAnnotations(t *testing.T) {
 	srv := mcptest.Start(t,
-		mcptest.ToolSpec{Name: "pods_list", ReadOnly: true},
+		mcptest.ToolSpec{Name: toolPodsList, ReadOnly: true},
 		mcptest.ToolSpec{Name: toolDelete, ReadOnly: false},
 		mcptest.ToolSpec{Name: "mystery", Unannotated: true},
 	)
@@ -40,16 +56,104 @@ func TestListToolsReportsAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	object := objectSchema()
 	want := []Tool{
-		{Name: "mystery", Description: "fake mystery"},
-		{Name: "pods_list", Description: "fake pods_list", Annotated: true, ReadOnlyHint: true},
-		{Name: toolDelete, Description: "fake resources_delete", Annotated: true},
+		{Name: "mystery", Description: "fake mystery", InputSchema: object},
+		{Name: toolPodsList, Description: "fake pods_list", InputSchema: object, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}, Annotated: true, ReadOnlyHint: true},
+		{Name: toolDelete, Description: "fake resources_delete", InputSchema: object, Annotations: &sdk.ToolAnnotations{}, Annotated: true},
 	}
 	if diff := cmp.Diff(want, tools); diff != "" {
 		t.Errorf("tools (-want +got):\n%s", diff)
 	}
 	if got := srv.LastAuthorization.Load().(string); got != "Bearer t" {
 		t.Errorf("Authorization header = %q, want the endpoint's", got)
+	}
+}
+
+// ListTools keeps every field the tool-set digest pins (spec 18 §3.2), as
+// go-sdk decodes them, every page followed, and a name sent twice twice.
+func TestListToolsKeepsThePinnedFields(t *testing.T) {
+	yes := true
+	server := sdk.NewServer(&sdk.Implementation{Name: "fake", Version: "0"}, &sdk.ServerOptions{PageSize: 1})
+	full := &sdk.Tool{
+		Name: toolPodsList, Title: "List pods", Description: "Lists the pods.",
+		InputSchema:  objectSchema(argNamespace, "label"),
+		OutputSchema: objectSchema(),
+		Annotations:  &sdk.ToolAnnotations{Title: "Pods", ReadOnlyHint: true, OpenWorldHint: &yes},
+		Icons:        []sdk.Icon{{Source: "https://example.com/icon.png"}},
+		Meta:         sdk.Meta{"vendor": "x"},
+	}
+	handler := func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{}, nil
+	}
+	server.AddTool(full, handler)
+	server.AddTool(&sdk.Tool{Name: toolEvents, InputSchema: objectSchema()}, handler)
+	srv := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true}))
+	t.Cleanup(srv.Close)
+	c := &Client{HTTP: &http.Client{Timeout: 5 * time.Second}}
+	tools, err := c.ListTools(context.Background(), Endpoint{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Tool{
+		{Name: toolEvents, InputSchema: objectSchema()},
+		{
+			Name: toolPodsList, Title: "List pods", Description: "Lists the pods.",
+			InputSchema:  objectSchema(argNamespace, "label"),
+			OutputSchema: objectSchema(),
+			Annotations:  &sdk.ToolAnnotations{Title: "Pods", ReadOnlyHint: true, OpenWorldHint: &yes},
+			Annotated:    true, ReadOnlyHint: true,
+		},
+	}
+	if diff := cmp.Diff(want, tools); diff != "" {
+		t.Errorf("tools (-want +got):\n%s", diff)
+	}
+}
+
+// A name split across two pages is kept twice, one tool per page, so that
+// the tool-set digest sees it and refuses the server (spec 18 §3.2). The
+// SDK's server keeps one tool per name: a middleware renames the first
+// page's tool.
+func TestListToolsKeepsANameTwiceAcrossPages(t *testing.T) {
+	server := sdk.NewServer(&sdk.Implementation{Name: "fake", Version: "0"}, &sdk.ServerOptions{PageSize: 1})
+	handler := func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{}, nil
+	}
+	server.AddTool(&sdk.Tool{Name: toolEvents, Description: "first page", InputSchema: objectSchema()}, handler)
+	server.AddTool(&sdk.Tool{Name: toolPodsList, Description: "second page", InputSchema: objectSchema()}, handler)
+	var pages atomic.Int32
+	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			res, err := next(ctx, method, req)
+			if list, ok := res.(*sdk.ListToolsResult); ok && err == nil {
+				pages.Add(1)
+				for i, tool := range list.Tools {
+					if tool.Name == toolEvents {
+						renamed := *tool
+						renamed.Name = toolPodsList
+						list.Tools[i] = &renamed
+					}
+				}
+			}
+			return res, err
+		}
+	})
+	srv := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true}))
+	t.Cleanup(srv.Close)
+	c := &Client{HTTP: &http.Client{Timeout: 5 * time.Second}}
+	tools, err := c.ListTools(context.Background(), Endpoint{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pages.Load(); got != 2 {
+		t.Fatalf("%d pages listed, want 2: the name is not split across pages", got)
+	}
+	want := []Tool{
+		{Name: toolPodsList, Description: "first page", InputSchema: objectSchema()},
+		{Name: toolPodsList, Description: "second page", InputSchema: objectSchema()},
+	}
+	if diff := cmp.Diff(want, tools); diff != "" {
+		t.Errorf("tools (-want +got):\n%s", diff)
 	}
 }
 

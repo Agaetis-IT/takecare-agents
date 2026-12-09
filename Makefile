@@ -85,6 +85,11 @@ generate: controller-gen ## Generate deepcopy code, CRDs and RBAC manifests.
 	"$(CONTROLLER_GEN)" object:headerFile=hack/boilerplate.go.txt paths="./..."
 	"$(CONTROLLER_GEN)" rbac:roleName=takecare-operator crd paths="./..." \
 		output:crd:artifacts:config=config/crd output:rbac:artifacts:config=config/rbac
+	go run ./hack/equipmentdigests
+
+.PHONY: equipment-digests
+equipment-digests: ## Write the add-ons' tool-set digests (demo profile) into config/equipment/digests.yaml from the e2e's cluster (make e2e first).
+	KUBECONFIG="$(CURDIR)/bin/takecare-demo.kubeconfig" kubectl get takecareconnectors -n takecare-system -o json | go run ./hack/equipmentdigests -addons -
 
 .PHONY: fmt
 fmt: ## Run go fmt.

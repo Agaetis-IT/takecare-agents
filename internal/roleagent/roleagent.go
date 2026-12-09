@@ -11,10 +11,12 @@ package roleagent
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -74,6 +76,64 @@ func Tools(c *v1alpha1.TakeCareConnector, contentTools []string) (read, withheld
 	slices.Sort(read)
 	slices.Sort(withheld)
 	return read, withheld
+}
+
+// The scope's sentences the roles' renderings share: in the instructions,
+// one sentence per namespace and entity; in a run's message, one line. They
+// are parts of the instruction set of each role that uses them (spec 18
+// §3.3).
+const (
+	ScopeNamespace = "The namespace `%s`."
+	ScopeEntity    = "The entity `%s`."
+	LineNamespace  = "the namespace "
+	LineEntity     = "the entity "
+	LineNone       = "none"
+)
+
+// ScopeSentences are the scope in the instructions' form.
+func ScopeSentences(scope v1alpha1.Scope) []string {
+	in := make([]string, 0, len(scope.Namespaces)+len(scope.Entities))
+	for _, ns := range scope.Namespaces {
+		in = append(in, fmt.Sprintf(ScopeNamespace, ns))
+	}
+	for _, e := range scope.Entities {
+		in = append(in, fmt.Sprintf(ScopeEntity, e))
+	}
+	return in
+}
+
+// ScopeLine is the scope in a run message's form.
+func ScopeLine(scope v1alpha1.Scope) string {
+	parts := make([]string, 0, len(scope.Namespaces)+len(scope.Entities))
+	for _, ns := range scope.Namespaces {
+		parts = append(parts, LineNamespace+string(ns))
+	}
+	for _, e := range scope.Entities {
+		parts = append(parts, LineEntity+string(e))
+	}
+	if len(parts) == 0 {
+		return LineNone
+	}
+	return strings.Join(parts, ", ")
+}
+
+const sentencesFile = "internal/roleagent/roleagent.go#"
+
+// ScopeSentenceParts are the parts ScopeSentences renders.
+func ScopeSentenceParts() []equipment.Part {
+	return []equipment.Part{
+		{Name: sentencesFile + "ScopeNamespace", Text: ScopeNamespace},
+		{Name: sentencesFile + "ScopeEntity", Text: ScopeEntity},
+	}
+}
+
+// ScopeLineParts are the parts ScopeLine renders.
+func ScopeLineParts() []equipment.Part {
+	return []equipment.Part{
+		{Name: sentencesFile + "LineNamespace", Text: LineNamespace},
+		{Name: sentencesFile + "LineEntity", Text: LineEntity},
+		{Name: sentencesFile + "LineNone", Text: LineNone},
+	}
 }
 
 // ProposeSlot is the one connector slot whose propose tools a role may be

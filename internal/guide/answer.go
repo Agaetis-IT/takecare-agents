@@ -22,17 +22,23 @@ const CutNote = "\n\n[the answer was cut at 16 KiB]"
 // the question, said to come from a team's assistant, one call, one
 // answer (spec 16 §10). The question is the record's, already masked.
 func Message(question string) string {
-	return "A team's assistant asks the question below. This is one call with one answer: answer it whole, and never ask a question back.\n\n" +
-		"<question>\n" + question + "\n</question>"
+	return framingCall + questionOpen + question + questionClose
 }
+
+// The turn's framing: parts of the Guide's instruction set (spec 18 §3.3).
+const (
+	framingCall   = "A team's assistant asks the question below. This is one call with one answer: answer it whole, and never ask a question back.\n\n"
+	framingPerson = "A person asks the question below, in a conversation with you: what was said before is in this conversation, and the person answers you in the next turn.\n\n"
+	questionOpen  = "<question>\n"
+	questionClose = "\n</question>"
+)
 
 // MessageFull is what the Guide's agent is asked for a turn of a person's
 // conversation (spec 16 §6.2, §10): the question, said to come from a
 // person who answers in the next turn. What was said before is the
 // engine's session. The question is the record's, already masked.
 func MessageFull(question string) string {
-	return "A person asks the question below, in a conversation with you: what was said before is in this conversation, and the person answers you in the next turn.\n\n" +
-		"<question>\n" + question + "\n</question>"
+	return framingPerson + questionOpen + question + questionClose
 }
 
 // Answer is what the operator reads of the agent's text.
