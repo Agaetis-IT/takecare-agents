@@ -955,6 +955,17 @@ kine_review() {
       "$servers" == *-incidents* && "$servers" == *-runbooks* && "$servers" == *-support* && "$servers" == *-deployments* ]] && break
     sleep 5
   done
+  # Each connector pinned re-renders the agent: its pod serves the last
+  # rendering only once the engine has rolled it out (as hack/bench-kine.sh
+  # waits after a level change), once the engine has read its last change.
+  local agen aobs
+  for _ in $(seq 60); do
+    read -r agen aobs < <(kubectl -n kagent get agent takecare-kine-kine -o jsonpath='{.metadata.generation} {.status.observedGeneration}{"\n"}')
+    [[ -n "$agen" && "$agen" == "$aobs" ]] && break
+    sleep 2
+  done
+  kubectl -n kagent rollout status deployment/takecare-kine-kine --timeout=300s >/dev/null ||
+    log "the demo Kiné's agent did not roll out in 5 minutes"
   kubectl -n "$NS" patch takecarekine kine --type=merge \
     -p '{"spec":{"suspend":false,"level":"Practitioner","connectors":{"report":"report"},"report":{"practitioner":"review"}}}' >/dev/null
   check "the demo Kiné is Ready at Practitioner, bound to the report connector (spec 11 §7)" \
