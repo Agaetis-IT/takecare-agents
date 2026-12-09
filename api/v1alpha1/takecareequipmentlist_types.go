@@ -161,6 +161,18 @@ const (
 	ReasonEquipped         = "Equipped"
 	ReasonAuditWouldRefuse = "AuditWouldRefuse"
 	ReasonEquipmentRefused = "EquipmentRefused"
+	// ReasonEquipmentAccepted is the event of a role whose last piece
+	// left out, or that would be, is resolved.
+	ReasonEquipmentAccepted = "EquipmentAccepted"
+)
+
+// The platform's EquipmentList condition and its reasons (spec 18 §5.5,
+// §8): no list, or the list's enforcement.
+const (
+	ConditionEquipmentList = "EquipmentList"
+	ReasonNoList           = "NoList"
+	ReasonListAudit        = "Audit"
+	ReasonListEnforce      = "Enforce"
 )
 
 // EquipmentRefusal is one piece left out of a role, or that would be

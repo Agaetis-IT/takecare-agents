@@ -38,7 +38,7 @@ import (
 )
 
 // ListName is the one equipment list's name.
-const ListName = "main"
+const ListName = equipment.ListName
 
 // The operator reads the list and writes its status, nothing else. The
 // roles are read with the rights their own controllers hold.
