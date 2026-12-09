@@ -40,7 +40,7 @@ REAL_MODEL_API_KEY="${TAKECARE_MODEL_API_KEY:-}"
 # EAST_URL is the workload cluster east's MCP endpoint (test/e2e/east.yaml).
 EAST_URL=https://takecare-cluster.takecare-east.svc:8443/mcp
 # UNLISTED is a knowledge connector the equipment list does not name: the
-# runbooks add-on again, by URL (spec 18 §7.2).
+# runbooks corpus add-on again, by URL (spec 18 §7.2).
 UNLISTED=e2e-unlisted
 
 # equipment_live writes bin/demo/digests.yaml: the repository's digests
@@ -149,7 +149,7 @@ spec:
   types: [knowledge]
   description: The runbooks again, by URL; not in the equipment list
   mcp:
-    url: http://takecare-addon-runbooks.${NS}.svc:8080/mcp
+    url: http://takecare-addon-corpus-runbooks.${NS}.svc:8080/mcp
 YAML
   kubectl -n "$NS" patch takecaredoc doc --type=json -p "[{\"op\":\"add\",\"path\":\"/spec/connectors/knowledge/-\",\"value\":\"${UNLISTED}\"}]" >/dev/null
   check "a knowledge connector not listed, bound to the Doc: Equipped False NotListed, one EquipmentRefused event (spec 18 §7.2)" \
@@ -944,6 +944,17 @@ kine_review() {
   kubectl apply -f demo/manifests/demo.yaml >/dev/null
   check "the demo is back with its corpus: the Kiné's incidents, runbooks, support and deployments connectors are Ready (spec 11 §13)" \
     bash -c "for c in incidents runbooks support deployments; do ok=''; for _ in \$(seq 60); do [[ \$(kubectl -n $NS get takecareconnector \$c -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}') == True ]] && { ok=1; break; }; sleep 5; done; [[ -n \$ok ]] || { echo \"connector \$c is not Ready\" >&2; exit 1; }; done"
+  # The connectors applied again are pinned anew: under the list's Enforce
+  # the Kiné is equipped with them only once each has its tool-set digest
+  # (spec 18 §5.2), so it is unsuspended once Equipped, its agent given
+  # its corpus' tools again.
+  local servers
+  for _ in $(seq 60); do
+    servers="$(kubectl -n kagent get agent takecare-kine-kine -o jsonpath='{.spec.declarative.tools[*].mcpServer.name}')"
+    [[ "$(kubectl -n "$NS" get takecarekine kine -o jsonpath='{.status.conditions[?(@.type=="Equipped")].reason}')" == Equipped &&
+      "$servers" == *-incidents* && "$servers" == *-runbooks* && "$servers" == *-support* && "$servers" == *-deployments* ]] && break
+    sleep 5
+  done
   kubectl -n "$NS" patch takecarekine kine --type=merge \
     -p '{"spec":{"suspend":false,"level":"Practitioner","connectors":{"report":"report"},"report":{"practitioner":"review"}}}' >/dev/null
   check "the demo Kiné is Ready at Practitioner, bound to the report connector (spec 11 §7)" \
