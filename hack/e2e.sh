@@ -170,6 +170,28 @@ unlisted_unbound() {
     bash -c "$(declare -f doc_equipped doc_events); NS=$NS; for _ in \$(seq 36); do [[ \$(doc_equipped) == 'True Equipped: '* && \$(doc_events EquipmentAccepted) == 1 ]] && exit 0; sleep 5; done; echo \"Equipped: \$(doc_equipped); events: \$(doc_events EquipmentAccepted)\"; exit 1"
 }
 
+# equipment_add_proposed PHASE DIGEST checks that the survey e2e-equipment
+# Completed and that its equipment ConfigMap holds exactly one Add of
+# UNLISTED carrying DIGEST; otherwise it prints what it saw: the
+# connector's digest and conditions, the survey's equipment status and its
+# ConfigMap's proposals.
+equipment_add_proposed() {
+  local cm
+  cm="$(kubectl -n "$NS" get configmap survey-e2e-equipment-equipment -o json 2>&1)"
+  if [[ "$1" == Completed && -n "$2" ]] &&
+    jq -e --arg n "$UNLISTED" --arg d "$2" '[.data | to_entries[] | select(.key != "toolsets") | .value
+      | select(test("(^|\n)action: Add") and test("(^|\n)kind: McpServer") and test("(^|\n)name: " + $n + "(\n|$)") and contains($d))] | length == 1' \
+      <<<"$cm" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "survey phase: $1; connector digest when the survey started: ${2:-none}"
+  kubectl -n "$NS" get takecareconnector "$UNLISTED" \
+    -o jsonpath='connector now: digest {.status.toolsDigest}{"\n"}{range .status.conditions[*]}  {.type}={.status} {.reason}: {.message}{"\n"}{end}' | cut -c1-300
+  kubectl -n "$NS" get takecaresurvey e2e-equipment -o jsonpath='{.status.equipmentProposals}{"\n"}{.status.layers}{"\n"}' | cut -c1-2000
+  jq -r '.data // {} | to_entries[] | select(.key != "toolsets") | "--- \(.key)\n\(.value)"' <<<"$cm" 2>/dev/null | head -60 || echo "$cm" | head -5
+  return 1
+}
+
 # equipment_review is the e2e's step 3 of spec 18 §7.2: UNLISTED again,
 # bound to no role, a survey proposes its Add with its digest (spec 18
 # §6.1), and `takecare review` writes the survey's equipment proposals
@@ -199,9 +221,7 @@ YAML
   done
   phase="$(survey e2e-equipment intendant)"
   check "a survey proposes the Add of a connector the list does not name, with its tool-set digest, in its own ConfigMap (spec 18 §6.1, AC 7)" \
-    bash -c "[[ '$phase' == Completed && -n '$digest' ]] && kubectl -n $NS get configmap survey-e2e-equipment-equipment -o json |
-      jq -e --arg n '$UNLISTED' --arg d '$digest' '[.data | to_entries[] | select(.key != \"toolsets\") | .value
-        | select(test(\"(^|\\n)action: Add\") and test(\"(^|\\n)kind: McpServer\") and test(\"(^|\\n)name: \" + \$n + \"(\\n|$)\") and contains(\$d))] | length == 1' >/dev/null"
+    bash -c "$(declare -f equipment_add_proposed); NS=$NS UNLISTED=$UNLISTED; equipment_add_proposed '$phase' '$digest'"
   rm -rf "$dir" && mkdir -p "$dir/map"
   if [[ -s bin/demo/digests.yaml ]] && ! cmp -s "$src" bin/demo/digests.yaml; then src=bin/demo/digests.yaml; fi
   equipment_list "$src" >"$dir/equipment.yaml"
@@ -212,7 +232,7 @@ YAML
   go build -o bin/takecare ./cmd/takecare
   check "takecare review --equipment-file writes the accepted equipment proposals, which takecare validate --equipment accepts; nothing pushed (spec 18 §6.2, AC 8)" \
     bash -c "bin/takecare review --namespace $NS --survey e2e-equipment --accept '$ids' --no-commit --map-dir $dir/map --state-dir $dir/state --equipment-file $dir/equipment.yaml >$dir/review.out 2>&1 &&
-      grep -q 'name: $UNLISTED' $dir/equipment.yaml && grep -qF '$digest' $dir/equipment.yaml && bin/takecare validate --equipment $dir/equipment.yaml || { cat $dir/review.out; exit 1; }"
+      grep -q 'name: $UNLISTED' $dir/equipment.yaml && grep -qF '$digest' $dir/equipment.yaml && bin/takecare validate --equipment $dir/equipment.yaml || { echo \"accepted: $ids\"; cat $dir/review.out; tail -30 $dir/equipment.yaml; exit 1; }"
   kubectl -n "$NS" delete takecareconnector "$UNLISTED" --wait >/dev/null
   intendant_idle || true
 }
