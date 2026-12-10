@@ -32,6 +32,8 @@ const (
 	ReasonResolved      = "Resolved"
 	ReasonAgentNoTool   = "NoTool"
 	ReasonRenderPending = "RenderPending"
+	// ReasonNotRendered: the agent's Bib sidecar cannot be rendered.
+	ReasonNotRendered = "NotRendered"
 )
 
 // renderAgent writes the Intendant's agent for its agent pass (spec 10 §5):
@@ -61,20 +63,18 @@ func (r *Reconciler) renderAgent(ctx context.Context, in *v1alpha1.TakeCareInten
 	if err := routes.EnsureModel(ctx, r.Client, gw, role, model); err != nil {
 		return nil, false, err
 	}
-	if err := r.Models.EnsureModel(ctx, roleagent.ModelConfig(p, role, model, name, r.EngineNamespace, surveyagent.OwnerLabels(in))); err != nil {
-		return nil, false, err
-	}
-	readiness, err := r.Models.ModelReadiness(ctx, r.EngineNamespace, name)
+	sidecar, base, err := r.Bib.Render(p.Status.GatewayURL)
 	if err != nil {
-		return nil, false, err
+		st.set(v1alpha1.ConditionEngineReady, false, ReasonNotRendered, "not rendered: "+err.Error())
+		return []string{model}, true, nil
 	}
-	if !readiness.Ready {
-		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
-	}
+	// The model configuration is applied with the agent's render, never
+	// ahead of it: its base URL names the sidecar (ADR 0030, decision 8).
+	modelConfig := roleagent.ModelConfigAt(p, role, model, name, r.EngineNamespace, surveyagent.OwnerLabels(in), base)
 	servers := make([]engine.ToolServer, 0, len(b.agent))
 	types := map[v1alpha1.ConnectorType]bool{}
 	for _, a := range b.agent {
-		servers = append(servers, engine.ToolServer{Connector: a.name, URL: p.Status.GatewayURL + routes.MCPPath(role, a.name), Tools: a.tools})
+		servers = append(servers, engine.ToolServer{Connector: a.name, URL: base + routes.MCPPath(role, a.name), Tools: a.tools})
 		for _, t := range a.types {
 			types[t] = true
 		}
@@ -87,26 +87,77 @@ func (r *Reconciler) renderAgent(ctx context.Context, in *v1alpha1.TakeCareInten
 	if err != nil {
 		return nil, false, err
 	}
+	desired.Sidecar = sidecar
+	st.agent = &desired
+	starting, err := r.applyAgent(ctx, in, desired, modelConfig, st)
+	if err != nil {
+		return nil, false, err
+	}
+	readiness, err := r.Models.ModelReadiness(ctx, r.EngineNamespace, name)
+	if err != nil {
+		return nil, false, err
+	}
+	if !readiness.Ready {
+		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
+	}
+	return []string{model}, starting, nil
+}
+
+// applyAgent applies the agent's render, held while a survey runs
+// (holdAgent), and reads the agent's readiness; it returns whether to
+// look again.
+func (r *Reconciler) applyAgent(ctx context.Context, in *v1alpha1.TakeCareIntendant, desired engine.Agent, model engine.Model, st *status) (bool, error) {
 	held, err := r.holdAgent(ctx, in, desired, st)
+	if err != nil || held {
+		return false, err
+	}
+	if err := roleagent.Apply(ctx, r.Agents, r.Models, desired, model); err != nil {
+		return false, err
+	}
+	agent, err := r.Agents.AgentReadiness(ctx, r.EngineNamespace, desired.Name)
 	if err != nil {
-		return nil, false, err
-	}
-	if held {
-		return []string{model}, false, nil
-	}
-	if err := r.Agents.EnsureAgent(ctx, desired); err != nil {
-		return nil, false, err
-	}
-	agent, err := r.Agents.AgentReadiness(ctx, r.EngineNamespace, name)
-	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	if !agent.Ready {
 		st.set(v1alpha1.ConditionEngineReady, false, agent.Reason, agent.Message)
-		return []string{model}, true, nil
+		return true, nil
 	}
-	st.set(v1alpha1.ConditionEngineReady, true, ReasonReady, "the agent "+name+" is ready in the engine")
-	return []string{model}, false, nil
+	st.set(v1alpha1.ConditionEngineReady, true, ReasonReady, "the agent "+desired.Name+" is ready in the engine")
+	return false, nil
+}
+
+// bib declares the Bib on the Intendant's routes (ADR 0030, decision 5):
+// its model route admits its agent alone; every MCP route (the Map, the
+// grounds, the metrics and the bound connectors) admits the operator,
+// whose survey runner and canary call them, and its agent when it has
+// one. With no agent, the MCP routes' policies admit the operator alone
+// and are applied at once: there is no roll to wait for.
+func (r *Reconciler) bib(ctx context.Context, role routes.Role, b binding, models []string, st *status) error {
+	if r.Bib == nil {
+		return nil
+	}
+	if st.agent == nil {
+		rs := make([]roleagent.Route, 0, len(b.routes))
+		for _, m := range b.routes {
+			rs = append(rs, roleagent.Route{Name: routes.MCPRouteName(role, m.Connector), Subjects: []string{r.Bib.Operator}})
+		}
+		_, err := r.Bib.Policies(ctx, r.Client, role, rs, true)
+		return err
+	}
+	agent := roleagent.AgentSubject(*st.agent)
+	rs := make([]roleagent.Route, 0, len(b.routes)+len(models))
+	for _, m := range models {
+		rs = append(rs, roleagent.Route{Name: routes.ModelRouteName(role, m), Subjects: []string{agent}})
+	}
+	for _, m := range b.routes {
+		rs = append(rs, roleagent.Route{Name: routes.MCPRouteName(role, m.Connector), Subjects: []string{r.Bib.Operator, agent}})
+	}
+	state, err := r.Bib.Declare(ctx, r.Client, r.Agents, role, *st.agent, rs)
+	if err != nil {
+		return err
+	}
+	state.CarryEngineReady(st.isTrue(v1alpha1.ConditionEngineReady), st.reason(v1alpha1.ConditionEngineReady), st.set)
+	return nil
 }
 
 // removeEngine deletes the Intendant's agent and model configuration in the

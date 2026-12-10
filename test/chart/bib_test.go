@@ -4,12 +4,16 @@
 package chart
 
 import (
+	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 )
 
 // The Bib sidecar's image is the gateway's own data-plane image (ADR 0030,
@@ -85,4 +89,80 @@ func TestBibSidecarOperatorArgs(t *testing.T) {
 	if diff := cmp.Diff(want(mirrored), bibArgs(t, append(profileArgs("demo"), flagSet, "global.imageRegistry=mirror.example.com")...)); diff != "" {
 		t.Errorf("with a mirror (-want +got):\n%s", diff)
 	}
+}
+
+// The operator's own Bib (ADR 0030, decision 5; spec 16 §17.1 lot B2): its
+// pod mounts a projected token of the Bib's audience and lifetime where
+// the code reads it (bib.TokenPath), read-only, in both profiles and with
+// a CA bundle too; its subject comes from the downward API. No value sets
+// any of it.
+func TestOperatorBibToken(t *testing.T) {
+	for _, args := range [][]string{
+		profileArgs("demo"),
+		append(profileArgs(profileProd), prodSets...),
+		append(profileArgs("demo"), flagSet, "global.caBundle.configMapName=ca", flagSet, "global.caBundle.key=ca.crt"),
+	} {
+		var d map[string]any
+		for _, o := range ofKind(render(t, releaseName, args...), "Deployment") {
+			if o.GetName() == operatorName {
+				d = o.Object
+			}
+		}
+		if d == nil {
+			t.Fatal("no operator Deployment rendered")
+		}
+		pod := d["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+		c := pod["containers"].([]any)[0].(map[string]any)
+		var mount map[string]any
+		for _, m := range c["volumeMounts"].([]any) {
+			if m.(map[string]any)["name"] == bib.TokenVolume {
+				mount = m.(map[string]any)
+			}
+		}
+		if mount == nil || mount["mountPath"] != filepath.Dir(bib.TokenPath) || mount["readOnly"] != true {
+			t.Errorf("%v: the token's mount = %v, want %s read-only", args, mount, filepath.Dir(bib.TokenPath))
+		}
+		var source map[string]any
+		for _, v := range pod["volumes"].([]any) {
+			if v.(map[string]any)["name"] == bib.TokenVolume {
+				srcs := v.(map[string]any)["projected"].(map[string]any)["sources"].([]any)
+				if len(srcs) == 1 {
+					source, _ = srcs[0].(map[string]any)["serviceAccountToken"].(map[string]any)
+				}
+			}
+		}
+		want := map[string]any{"audience": bib.Audience, "expirationSeconds": float64(bib.TokenSeconds), keyPath: filepath.Base(bib.TokenPath)}
+		if diff := cmp.Diff(want, normalize(source)); diff != "" {
+			t.Errorf("%v: the projected token (-want +got):\n%s", args, diff)
+		}
+		found := false
+		for _, e := range c["env"].([]any) {
+			env := e.(map[string]any)
+			if env["name"] == "OPERATOR_SERVICE_ACCOUNT" {
+				found = fmt.Sprint(env["valueFrom"]) == "map[fieldRef:map[fieldPath:spec.serviceAccountName]]"
+			}
+		}
+		if !found {
+			t.Errorf("%v: OPERATOR_SERVICE_ACCOUNT is not the pod's serviceAccountName", args)
+		}
+	}
+}
+
+// normalize gives numbers one type, whatever the YAML decoder chose.
+// keyPath is a projected source's file name within its volume.
+const keyPath = "path"
+
+func normalize(m map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range m {
+		switch n := v.(type) {
+		case int64:
+			out[k] = float64(n)
+		case int:
+			out[k] = float64(n)
+		default:
+			out[k] = v
+		}
+	}
+	return out
 }

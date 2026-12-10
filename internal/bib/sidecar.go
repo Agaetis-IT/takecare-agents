@@ -51,7 +51,8 @@ const (
 	runAsUser = 10101
 )
 
-// TokenPath is where the sidecar reads the agent's token.
+// TokenPath is where the sidecar reads the agent's token, and where the
+// operator reads its own (the chart mounts it there, TokenSource).
 const TokenPath = tokenDir + "/" + tokenFile
 
 // LoopbackURL is the base the agent reaches the gateway through: the

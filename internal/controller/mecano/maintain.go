@@ -248,7 +248,11 @@ func (w *Runner) input(ctx context.Context, m *v1alpha1.TakeCareMecano, route fu
 			if c == nil || !slices.Contains(c.Spec.Types, s.t) {
 				continue
 			}
-			ep := mcp.Endpoint{URL: route(name), Types: []v1alpha1.ConnectorType{s.t}, Collector: true, StateTools: map[string]bool{}}
+			onBib, err := w.bibOn(ctx, m, name)
+			if err != nil {
+				return in, err
+			}
+			ep := mcp.Endpoint{URL: route(name), Types: []v1alpha1.ConnectorType{s.t}, Collector: true, StateTools: map[string]bool{}, Bib: onBib}
 			for _, t := range c.Status.Tools {
 				ep.StateTools[t.Name] = t.Class == v1alpha1.ToolRead && !t.Content
 			}
@@ -419,7 +423,13 @@ func (w *Runner) canary(ctx context.Context, m *v1alpha1.TakeCareMecano, name, u
 	}
 	ctx, span := w.tracer().Start(ctx, "check call rule")
 	defer span.End()
-	verdict, status := w.Canary.ProposeCanary(ctx, mcp.Endpoint{URL: url})
+	onBib, err := w.bibOn(ctx, m, name)
+	if err != nil {
+		span.SetStatus(codes.Error, "read the route's Bib policy")
+		log.FromContext(ctx).Error(err, "read the propose route's Bib policy", "mecano", m.Name, "connector", name)
+		return mcp.CanaryPending
+	}
+	verdict, status := w.Canary.ProposeCanary(ctx, mcp.Endpoint{URL: url, Bib: onBib})
 	span.SetAttributes(attribute.String(semconv.MaintenanceConnector, name), attribute.String(semconv.CallRuleVerdict, string(verdict)))
 	if status != 0 {
 		span.SetAttributes(attribute.Int(semconv.HTTPResponseStatusCode, status))
@@ -429,6 +439,15 @@ func (w *Runner) canary(ctx context.Context, m *v1alpha1.TakeCareMecano, name, u
 		log.FromContext(ctx).Info("the gateway's rule on the propose route is not proven", "mecano", m.Name, "connector", name, "verdict", string(verdict))
 	}
 	return verdict
+}
+
+// bibOn says whether the operator presents its own token on the Mécano's
+// route to a connector, for the collector and the propose canary: once
+// the route's Bib policy is applied and accepted (ADR 0030, decision 5).
+// Before, the route keeps its path identity and would forward the token
+// to the server behind it.
+func (w *Runner) bibOn(ctx context.Context, m *v1alpha1.TakeCareMecano, name string) (bool, error) {
+	return roleagent.InForce(ctx, w.Client, m.Namespace, routes.MCPRouteName(RoleOf(m), name))
 }
 
 // meter measures a maintenance on the Mécano's own model route: one

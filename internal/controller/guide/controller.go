@@ -68,6 +68,12 @@ type Reconciler struct {
 	EngineNamespace   string
 	Engine            engine.Agents
 	Models            engine.Models
+	// Bib renders the Bib of the Guide's agent (ADR 0030): its sidecar and
+	// the policy on each of its model and MCP routes; nil renders none,
+	// for the tests of other features. BibEvents wakes every Guide when
+	// the cluster's issuer or keys change.
+	Bib       *roleagent.Bib
+	BibEvents <-chan event.TypedGenericEvent[struct{}]
 	// Lookup places the scope's entities through a bound Map; nil asks
 	// nothing, and the entities on a ground are blind spots.
 	Lookup *coverage.Lookup
@@ -309,7 +315,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return []reconcile.Request{{Namespace: l["takecare.agaetis.fr/owner-ns"], Name: l["takecare.agaetis.fr/owner"]}}
 		}))
 	}
-	return b.Complete(r)
+	return roleagent.WatchKeys(b, r.BibEvents, r.guides).Complete(r)
 }
 
 func (r *Reconciler) guides(ctx context.Context) []reconcile.Request {
@@ -378,6 +384,13 @@ func (s *status) set(condType string, ok bool, reason, message string) {
 
 func (s *status) isTrue(condType string) bool {
 	return meta.IsStatusConditionTrue(s.conditions, condType)
+}
+
+func (s *status) reason(condType string) string {
+	if c := meta.FindStatusCondition(s.conditions, condType); c != nil {
+		return c.Reason
+	}
+	return ""
 }
 
 // ready sets Ready: connectors usable, model resolved, agent in the engine

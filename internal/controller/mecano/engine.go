@@ -63,19 +63,18 @@ func (r *Reconciler) renderAgent(ctx context.Context, m *v1alpha1.TakeCareMecano
 		return 0, r.removeEngine(ctx, m)
 	}
 	name := mecanoagent.AgentName(m)
-	if err := r.Models.EnsureModel(ctx, roleagent.ModelConfig(p, role, model, name, r.EngineNamespace, mecanoagent.OwnerLabels(m))); err != nil {
-		return 0, err
-	}
-	readiness, err := r.Models.ModelReadiness(ctx, r.EngineNamespace, name)
+	sidecar, base, err := r.Bib.Render(p.Status.GatewayURL)
 	if err != nil {
-		return 0, err
+		st.set(v1alpha1.ConditionEngineReady, false, ReasonNotRendered, "not rendered: "+err.Error())
+		st.pendingSince = nil
+		return requeueNotReady, nil
 	}
-	if !readiness.Ready {
-		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
-	}
+	// The model configuration is applied with the agent's render, never
+	// ahead of it: its base URL names the sidecar (ADR 0030, decision 8).
+	modelConfig := roleagent.ModelConfigAt(p, role, model, name, r.EngineNamespace, mecanoagent.OwnerLabels(m), base)
 	servers := make([]engine.ToolServer, 0, len(b.agent))
 	for connector, tools := range b.agent {
-		servers = append(servers, engine.ToolServer{Connector: connector, URL: p.Status.GatewayURL + routes.MCPPath(role, connector), Tools: tools})
+		servers = append(servers, engine.ToolServer{Connector: connector, URL: base + routes.MCPPath(role, connector), Tools: tools})
 	}
 	slices.SortFunc(servers, func(x, y engine.ToolServer) int { return strings.Compare(x.Connector, y.Connector) })
 	desired, err := mecanoagent.Agent{
@@ -85,13 +84,52 @@ func (r *Reconciler) renderAgent(ctx context.Context, m *v1alpha1.TakeCareMecano
 	if err != nil {
 		return 0, err
 	}
+	desired.Sidecar = sidecar
+	wait, err := r.apply(ctx, m, desired, modelConfig, st)
+	if err != nil {
+		return 0, err
+	}
+	readiness, err := r.Models.ModelReadiness(ctx, r.EngineNamespace, name)
+	if err != nil {
+		return 0, err
+	}
+	if !readiness.Ready {
+		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
+	}
+	if r.Bib != nil {
+		state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, bibRoutes(role, b, model, roleagent.AgentSubject(desired), r.Bib.Operator))
+		if err != nil {
+			return 0, err
+		}
+		state.CarryEngineReady(st.isTrue(v1alpha1.ConditionEngineReady), st.reason(v1alpha1.ConditionEngineReady), st.set)
+	}
+	return wait, nil
+}
+
+// bibRoutes are the Mécano's routes and the subjects their Bib admits
+// (ADR 0030, decision 5): its model route, its agent's alone; every MCP
+// route, the collector's connectors, propose and copy included, its agent
+// and the operator, whose maintenance collector and propose canary call
+// them.
+func bibRoutes(role routes.Role, b binding, model, agent, operator string) []roleagent.Route {
+	out := make([]roleagent.Route, 0, 1+len(b.routes))
+	out = append(out, roleagent.Route{Name: routes.ModelRouteName(role, model), Subjects: []string{agent}})
+	for _, m := range b.routes {
+		out = append(out, roleagent.Route{Name: routes.MCPRouteName(role, m.Connector), Subjects: []string{operator, agent}})
+	}
+	return out
+}
+
+// apply applies the agent's render, held while a maintenance runs
+// (hold), and reads the agent's readiness; it returns when to look again.
+func (r *Reconciler) apply(ctx context.Context, m *v1alpha1.TakeCareMecano, desired engine.Agent, model engine.Model, st *status) (time.Duration, error) {
 	if wait, err := r.hold(ctx, m, desired, st); err != nil || wait > 0 {
 		return wait, err
 	}
-	if err := r.Engine.EnsureAgent(ctx, desired); err != nil {
+	if err := roleagent.Apply(ctx, r.Engine, r.Models, desired, model); err != nil {
 		return 0, err
 	}
-	agent, err := r.Engine.AgentReadiness(ctx, r.EngineNamespace, name)
+	agent, err := r.Engine.AgentReadiness(ctx, r.EngineNamespace, desired.Name)
 	if err != nil {
 		return 0, err
 	}
@@ -99,7 +137,7 @@ func (r *Reconciler) renderAgent(ctx context.Context, m *v1alpha1.TakeCareMecano
 		st.set(v1alpha1.ConditionEngineReady, false, agent.Reason, agent.Message)
 		return requeueNotReady, nil
 	}
-	st.set(v1alpha1.ConditionEngineReady, true, ReasonReady, "the agent "+name+" is ready in the engine")
+	st.set(v1alpha1.ConditionEngineReady, true, ReasonReady, "the agent "+desired.Name+" is ready in the engine")
 	return 0, nil
 }
 
