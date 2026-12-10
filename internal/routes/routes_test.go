@@ -16,6 +16,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
@@ -148,14 +149,21 @@ func TestRoutes(t *testing.T) {
 	}
 	checkModelRoute(t, get(t, c, HTTPRouteGVK, "role-doc-doc-model-"+testModel))
 
+	// The Bib's policies (ADR 0030, decision 8) go with their routes only.
+	keys := bib.Keys{Issuer: "https://kubernetes.default.svc.cluster.local", JWKS: `{"keys":[{"kty":"RSA","n":"a","e":"AQAB"}]}`}
+	for _, route := range []string{MCPRouteName(r, "kubernetes"), MCPRouteName(r, "prometheus"), ModelRouteName(r, testModel), ModelRouteName(r, "old")} {
+		if err := ApplyBib(ctx, c, r, bib.AgentPolicy(ns, route, keys, []string{bib.Subject("kagent", "takecare-doc-doc")})); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := Prune(ctx, c, r, map[string]bool{"kubernetes": true}, []string{testModel}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := names(t, c, HTTPRouteGVK, r); len(got) != 3 || got[0] != "role-doc-doc-a2a" || got[1] != "role-doc-doc-mcp-kubernetes" || got[2] != "role-doc-doc-model-default" {
 		t.Errorf("routes after pruning prometheus and the old model = %v", got)
 	}
-	if got := names(t, c, PolicyGVK, r); len(got) != 1 {
-		t.Errorf("policies after pruning = %v", got)
+	if got, want := names(t, c, PolicyGVK, r), []string{"role-doc-doc-mcp-kubernetes", "role-doc-doc-mcp-kubernetes-bib", "role-doc-doc-model-default-bib"}; !slices.Equal(got, want) {
+		t.Errorf("policies after pruning = %v, want %v", got, want)
 	}
 	if err := Prune(ctx, c, r, nil, nil, false); err != nil {
 		t.Fatal(err)

@@ -33,6 +33,9 @@ type Inventory struct {
 	// DummyKeySecret names the Secret of the engine's dummy key, the one
 	// TakeCare's ModelConfigs name (ADR 0004).
 	DummyKeySecret string
+	// BibImage is the Bib sidecar's pinned image, the operator's own flag
+	// (ADR 0030, decision 9); empty when unknown.
+	BibImage string
 	// The TakeCareConnectors, by name.
 	Connectors map[string]*v1alpha1.TakeCareConnector
 	// The tools each MCP authorization policy the operator rendered
@@ -183,6 +186,9 @@ type Agent struct {
 	Role *Role
 	// Pods are the agent's pods, as kagent labels them.
 	Pods []Pod
+	// Sidecar is the Bib sidecar the Agent declares: set when its one
+	// extra container is named bib.SidecarName, nil otherwise.
+	Sidecar *Sidecar
 }
 
 // AgentTools are the tools an agent is given on one MCP server.

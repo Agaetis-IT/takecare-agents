@@ -110,7 +110,11 @@ type Reconciler struct {
 	// EngineNamespace the engine's agents.
 	OperatorNamespace string
 	EngineNamespace   string
-	Metrics           *Metrics
+	// BibImage is the Bib sidecar's pinned image (the operator's
+	// --bib-sidecar-image), which AGT-03 requires of an agent whose model
+	// is on loopback (ADR 0030, decision 9).
+	BibImage string
+	Metrics  *Metrics
 	// Tracer records each sweep's trace; none when nil.
 	Tracer trace.Tracer
 	// Now is time.Now when nil; tests inject a clock.

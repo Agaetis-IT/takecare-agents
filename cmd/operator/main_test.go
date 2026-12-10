@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	takecarev1alpha1 "github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -109,6 +110,30 @@ func TestRunRefusesANonPositiveMaintenanceRetention(t *testing.T) {
 	}
 }
 
+// The Bib sidecar's flags are checked before anything starts: no image,
+// an image without a digest, a bad quantity or port, a limit below its
+// request each refuse to start, since every Doc would render a sidecar
+// that cannot run.
+func TestRunRefusesABadBibSidecar(t *testing.T) {
+	const pinned = "--bib-sidecar-image=cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b"
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "pinned by digest"},
+		{[]string{"--bib-sidecar-image=cr.agentgateway.dev/agentgateway:v1.7.0"}, "pinned by digest"},
+		{[]string{pinned, "--bib-sidecar-cpu-request=lots"}, "bib-sidecar-cpu-request"},
+		{[]string{pinned, "--bib-sidecar-readiness-port=0"}, "bib-sidecar-readiness-port"},
+		{[]string{pinned, "--bib-sidecar-readiness-port=15080"}, "its own loopback ports"},
+		{[]string{pinned, "--bib-sidecar-memory-limit=16Mi"}, "below its request"},
+	} {
+		err := run(tt.args)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("run(%v) = %v, want an error naming %q", tt.args, err, tt.want)
+		}
+	}
+}
+
 // staticMapper answers from the scheme alone: no API server is needed to
 // build the manager and register the controllers.
 func staticMapper(scheme *runtime.Scheme) meta.RESTMapper {
@@ -140,7 +165,8 @@ func staticMapper(scheme *runtime.Scheme) meta.RESTMapper {
 func TestStartupWiringRecognizesEveryWatchedType(t *testing.T) {
 	cfg := config{metricsAddr: "0", probeAddr: "0", operatorNamespace: "takecare-system", engineNamespace: "kagent", operatorDeployment: "takecare-operator", demo: true, demoAppImage: "demo-app:test",
 		// The Rope on: its endpoint, its turn queue and its runner are wired too.
-		ropeGateway: "takecare-rope", ropeHost: "rope.example.test", ropeService: "takecare-operator-rope", ropePort: 8444}
+		ropeGateway: "takecare-rope", ropeHost: "rope.example.test", ropeService: "takecare-operator-rope", ropePort: 8444,
+		bibSidecar: bib.Sidecar{Image: "agentgateway:test@sha256:0", ReadinessPort: 15021}}
 	restCfg := &rest.Config{Host: "http://127.0.0.1:1"}
 	wire := func(scheme *runtime.Scheme) error {
 		opts := managerOptions(cfg, scheme)

@@ -3,17 +3,21 @@
 
 # Labels each pull request from its Conventional Commits title (feat, fix,
 # docs, ci-build, dependencies, breaking), so that the release's generated
-# notes sort it (.github/release.yml, docs/release.md). pull_request_target
-# so that a fork's pull request gets its labels too: the job runs the base
-# branch's workflow with a token that may label, and therefore never
-# checks out, builds or runs the pull request's code. It reads one file,
-# hack/pr-label.sh, at the base branch's commit (github.sha), anonymously
-# from the public repository; the title reaches the script through the
-# environment only, never through the shell's text.
+# notes sort it (.github/release.yml, docs/release.md). pull_request, not
+# pull_request_target, which GitHub blocks by default on public
+# repositories. The job never checks out, builds or runs the pull request's
+# code: it reads one file, hack/pr-label.sh, at the base branch's commit
+# (github.event.pull_request.base.sha; under pull_request, github.sha is the
+# merge commit, which carries the pull request's changes), anonymously from
+# the public repository; the title reaches the script through the
+# environment only, never through the shell's text. A fork's pull request
+# gets a read-only token, so it cannot be labelled here: the job skips it
+# with a notice instead of failing, and a maintainer labels it by hand
+# (hack/pr-label.sh apply, docs/release.md).
 name: pr-labels
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened]
 
 permissions: {}
@@ -27,12 +31,17 @@ jobs:
     permissions:
       pull-requests: write
     steps:
+      - name: skip a fork's pull request
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::notice::a fork's pull request gets a read-only token and is not labelled here: a maintainer labels it by hand (hack/pr-label.sh apply)"
       - name: label from the title
+        if: github.event.pull_request.head.repo.full_name == github.repository
         env:
           TITLE: ${{ github.event.pull_request.title }}
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
-          BASE_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail

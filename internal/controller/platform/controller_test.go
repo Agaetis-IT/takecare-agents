@@ -63,6 +63,12 @@ type harness struct {
 
 func start(t *testing.T) *harness {
 	t.Helper()
+	return startWith(t, nil)
+}
+
+// startWith is start with the reconciler changed by opt before it runs.
+func startWith(t *testing.T, opt func(*Reconciler)) *harness {
+	t.Helper()
 	env := testenv.StartOperator(t)
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
@@ -92,6 +98,9 @@ func start(t *testing.T) *harness {
 		OperatorNamespace: operatorNS, EngineNamespace: engineNS,
 		OperatorDeployment: operatorName,
 		Probe:              probe,
+	}
+	if opt != nil {
+		opt(r)
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)

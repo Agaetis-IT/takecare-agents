@@ -19,8 +19,8 @@
 # that is not Conventional Commits gives no label and is not an error: the
 # title check is the review's.
 #
-# The pull-request-target workflow runs this file as the base branch has
-# it, never the pull request's (.github/workflows/pr-labels.yaml).
+# The pr-labels workflow runs this file as the pull request's base commit
+# has it, never the pull request's (.github/workflows/pr-labels.yaml).
 set -euo pipefail
 
 # The labels this script manages, and may remove.

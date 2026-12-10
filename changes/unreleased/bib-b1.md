@@ -1,0 +1,5 @@
+Security
+
+- The Doc's model and MCP routes now check its Bib at every call (ADR 0030, ADR 0034). The Doc's agent pod runs an agentgateway sidecar, `takecare-bib`, bound to loopback, which presents the agent's projected ServiceAccount token (audience `takecare-gateway`). On each route, the gateway's `<route>-bib` policy checks that token in `Strict` mode against the cluster's issuer and keys, and requires the Doc's own subject. Another pod's token is refused (403), and so is a call without one (401). The policy is applied once the agent is Ready with its sidecar, and is never withdrawn while it is not. `EngineReady` says `BibPending` until the gateway has accepted every policy, and `BibRejected` if it refuses one.
+- The platform reports `BibReady`: whether the operator could read the cluster's service-account issuer and keys, which it does at start and every 5 minutes, keeping the last good keys. It does not gate the platform's `Ready`.
+- The Pisteur's AGT-03 accepts a TakeCare agent's loopback model URL only when the agent carries the Bib sidecar with the pinned image, and that sidecar's one upstream is the gateway. MCP-02 and MCP-03 follow the same rule.
