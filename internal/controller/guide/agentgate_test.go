@@ -41,6 +41,9 @@ func (g *lagGate) AgentCurrent(context.Context, string, string) (engine.Readines
 	return engine.Readiness{Ready: true, Reason: "AgentReady"}, nil
 }
 
+// restartIt is the agent's answer, with no block.
+const restartIt = "Restart it."
+
 // noTaskEngine fails its first failures sends with no answer and no task,
 // and looks a send up: the engine holds none.
 type noTaskEngine struct {
@@ -72,9 +75,9 @@ func TestRunnerSendsOnceMoreWithoutATask(t *testing.T) {
 		{name: "no task twice", failures: 5, phase: v1alpha1.RunFailed, reason: rope.PhraseFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			answered := engine.Result{Outcome: engine.OutcomeCompleted, Text: "Restart it."}
+			answered := engine.Result{Outcome: engine.OutcomeCompleted, Text: restartIt}
 			f := newRunner(t, answered, readyGuide(), queuedTurn("guide-platform-0000000a", "q"))
-			e := &noTaskEngine{turnEngine: turnEngine{result: answered}, failures: tc.failures}
+			e := &noTaskEngine{result: answered, failures: tc.failures}
 			f.runner.Runs = e
 			c := f.run(t, "guide-platform-0000000a")
 			if c.Status.Phase != tc.phase || c.Status.Reason != tc.reason || len(e.asked) != 2 {
@@ -104,7 +107,7 @@ func TestRunnerWaitsForTheAgentsRendering(t *testing.T) {
 		{name: "never current", lag: 1 << 20, phase: v1alpha1.RunFailed, reason: rope.PhraseNotReady},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "Restart it."}, readyGuide(), queuedTurn("guide-platform-00000009", "q"))
+			f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: restartIt}, readyGuide(), queuedTurn("guide-platform-00000009", "q"))
 			gate := &lagGate{lag: tc.lag, engine: f.engine}
 			f.runner.Agents, f.runner.AgentWait = gate, 100*time.Millisecond
 			c := f.run(t, "guide-platform-00000009")

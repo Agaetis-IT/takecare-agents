@@ -277,7 +277,7 @@ func TestRunnerResumedTurnKeepsItsTrace(t *testing.T) {
 	resumed.Status.TraceID, resumed.Status.Attempts = recorded, 1
 	resumed.Status.Turns[0].TraceID = recorded
 	fresh := queuedTurn("guide-platform-00000008", "q")
-	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "Restart it."}, readyGuide(), resumed, fresh)
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: restartIt}, readyGuide(), resumed, fresh)
 	spans := tracetest.NewSpanRecorder()
 	f.runner.Tracer = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)).Tracer("test")
 	c := f.run(t, resumed.Name)

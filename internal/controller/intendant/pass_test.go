@@ -295,15 +295,15 @@ func TestPassLostOnce(t *testing.T) {
 // then the current one; early counts the passes started while it lagged.
 type lagGate struct {
 	lag   int
-	reads atomic.Int32
+	reads atomic.Int64
 	runs  *fakeRuns
-	early atomic.Int32
+	early atomic.Int64
 }
 
 func (g *lagGate) AgentCurrent(context.Context, string, string) (engine.Readiness, error) {
-	if int(g.reads.Add(1)) <= g.lag {
+	if g.reads.Add(1) <= int64(g.lag) {
 		if starts, _ := g.runs.counts(); starts > 0 {
-			g.early.Store(int32(starts))
+			g.early.Store(int64(starts))
 		}
 		return engine.Readiness{Reason: "AgentGenerationPending"}, nil
 	}
@@ -338,7 +338,7 @@ func TestPassWaitsForTheAgentsRendering(t *testing.T) {
 				t.Fatalf("phase %s, %d starts (%d while the agent lagged), agent layer %v; want %d starts, %q",
 					s.Status.Phase, starts, gate.early.Load(), agentLine(s), tc.starts, tc.line)
 			}
-			if gate.reads.Load() <= int32(min(tc.lag, 1)) {
+			if gate.reads.Load() <= int64(min(tc.lag, 1)) {
 				t.Errorf("the gate was read %d times", gate.reads.Load())
 			}
 		})
