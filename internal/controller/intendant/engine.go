@@ -139,12 +139,13 @@ func (r *Reconciler) applyAgent(ctx context.Context, in *v1alpha1.TakeCareIntend
 // its model route admits its agent alone; every MCP route (the Map, the
 // grounds, the metrics and the bound connectors) admits the operator,
 // whose survey runner and canary call them, and its agent when it has
-// one. With no agent, the MCP routes' policies admit the operator alone
-// and are applied at once: there is no roll to wait for.
+// one. With no agent rendered, the MCP routes' policies admit the
+// operator alone and are applied at once: there is no roll to wait for.
+// Instructions left out mean no agent is rendered (spec 18 §5.3): the agent
+// last rendered gets no run and makes no call, so its MCP routes admit the
+// operator alone too, and its model route is left as it is.
 func (r *Reconciler) bib(ctx context.Context, role routes.Role, b binding, models []string, st *status) error {
-	if r.Bib == nil || (st.agent == nil && b.res.InstructionsLeftOut()) {
-		// Instructions not listed: the agent last rendered stays as it is
-		// (spec 18 §5.3), and its policies with it, as for the other roles.
+	if r.Bib == nil {
 		return nil
 	}
 	if st.agent == nil {

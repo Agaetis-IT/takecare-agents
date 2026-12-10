@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/surveyagent"
+	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
 // keyObserved is an engine object's or a condition's observed generation;
@@ -150,4 +152,60 @@ func TestBibWithAgent(t *testing.T) {
 		}
 		return models == 1 && mcps == 3, fmt.Sprintf("%d model, %d MCP policies", models, mcps)
 	})
+
+	// Its instructions left out of the equipment list: no agent is
+	// rendered and the agent last rendered gets no run (spec 18 §5.3), so
+	// each MCP route admits the operator alone, at once; the model route
+	// is left as it is.
+	testenv.Pin(t, f.c, ns, connMap, connCluster, connMetrics)
+	testenv.EquipmentList(t, f.c, v1alpha1.EnforcementEnforce, v1alpha1.EquipmentRoleIntendant, testenv.OtherSet, connMap, connCluster, connMetrics)
+	operatorRule := bib.AgentExpression(envKeys.Issuer, []string{envOperator})
+	eventuallyBib(t, "instructions left out: each MCP route admits the operator alone, the model route its agent still", func() (bool, string) {
+		got := f.bibRules(t, "agent")
+		models, mcps := 0, 0
+		for n, rule := range got {
+			switch {
+			case strings.Contains(n, "-model-") && rule == model:
+				models++
+			case strings.Contains(n, "-mcp-") && rule == operatorRule:
+				mcps++
+			default:
+				return false, n + ": " + rule
+			}
+		}
+		return models == 1 && mcps == 3, fmt.Sprintf("%d model, %d MCP policies", models, mcps)
+	})
+}
+
+// A fresh Intendant whose instructions the equipment list leaves out has
+// no agent rendered (spec 18 §5.3): each MCP route's Bib admits the
+// operator alone and is applied at once, as with no agent at all (open
+// question 1); its model route gets none, no agent calling it.
+func TestBibInstructionsLeftOut(t *testing.T) {
+	t.Parallel()
+	f := startWith(t, false, withBib)
+	f.platform(t)
+	f.connector(t, connMap, v1alpha1.ConnectorMap, []string{mcp.MapEntryTool, mcp.MapListTool, toolPath})
+	f.connector(t, connCluster, v1alpha1.ConnectorCluster, []string{toolNamespaces, toolResources, toolGet})
+	f.connector(t, connMetrics, v1alpha1.ConnectorMetrics, []string{mcp.RulesTool})
+	testenv.Pin(t, f.c, ns, connMap, connCluster, connMetrics)
+	testenv.EquipmentList(t, f.c, v1alpha1.EnforcementEnforce, v1alpha1.EquipmentRoleIntendant, testenv.OtherSet, connMap, connCluster, connMetrics)
+	f.intendant(t, "unlisted", nil)
+	f.wait(t, "unlisted", func(in *v1alpha1.TakeCareIntendant) bool {
+		c := cond(in, v1alpha1.ConditionEngineReady)
+		return c != nil && c.Reason == v1alpha1.ReasonInstructionsNotListed
+	})
+	want := bib.AgentExpression(envKeys.Issuer, []string{envOperator})
+	eventuallyBib(t, "a -bib policy admitting the operator alone on each MCP route, none on the model route", func() (bool, string) {
+		got := f.bibRules(t, "unlisted")
+		for n, rule := range got {
+			if !strings.Contains(n, "-mcp-") || rule != want {
+				return false, fmt.Sprintf("%s: %s", n, rule)
+			}
+		}
+		return len(got) == 3, fmt.Sprintf("policies %v", got)
+	})
+	if _, err := f.engineObject(agentGVK, surveyagent.AgentName(&v1alpha1.TakeCareIntendant{Name: "unlisted"})); !apierrors.IsNotFound(err) {
+		t.Errorf("with the instructions left out, the agent's read gave %v, want not found", err)
+	}
 }
