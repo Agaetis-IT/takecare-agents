@@ -1020,6 +1020,11 @@ kine_review() {
   echo "--- the Kiné's reviews"
   $rv | jq -r '.items[] | select(.spec.kineRef.name == "kine")
     | "\(.metadata.name) \(.spec.trigger) \(.spec.investigations // []) \(.status.phase // "") \(.status.reason // "")"' || true
+  echo "--- the Kiné's EngineReady and its agent's pods (containers ready, restarts)"
+  kubectl -n "$NS" get takecarekine kine \
+    -o jsonpath='{.status.conditions[?(@.type=="EngineReady")].reason} {.status.conditions[?(@.type=="EngineReady")].message}{"\n"}' || true
+  kubectl -n kagent get pods -l kagent=takecare-kine-kine \
+    -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.creationTimestamp} {range .status.containerStatuses[*]}{.name}={.ready}/{.restartCount} {end}{"\n"}{end}' || true
   echo "--- the fake model: counts, the last request's tools"
   fake_get fake-llm /stats
   echo
