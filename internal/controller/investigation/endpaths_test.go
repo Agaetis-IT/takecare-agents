@@ -311,6 +311,12 @@ func TestWaitingReason(t *testing.T) {
 	if len(got) > maxReason || !utf8.ValidString(got) || !strings.HasPrefix(got, "DocNotRunnable: the Doc doc is not Ready (ConnectorsNotReady: é") {
 		t.Errorf("a long message: %d bytes, valid %t, %q…", len(got), utf8.ValidString(got), got[:60])
 	}
+	// Spec 18 §5.3: the equipment list does not hold the Doc's
+	// instructions.
+	meta.SetStatusCondition(&d.Status.Conditions, metav1.Condition{Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonInstructionsNotListed, Message: "not rendered"})
+	if got := waitingReason(d, 0); got != "InstructionsNotListed: the Doc doc waits for the equipment list to hold its instructions" {
+		t.Errorf("instructions not listed: %q", got)
+	}
 
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {

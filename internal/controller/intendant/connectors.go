@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -15,9 +16,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
+	"github.com/agaetis-it/takecare-agents/internal/surveyagent"
 )
 
 // mapTools are the map connector's tools the survey reads the Map with:
@@ -50,7 +53,14 @@ type binding struct {
 	// could not be read, so that its tools cannot be known.
 	content        map[string]bool
 	contentUnknown bool
+	// res is the equipment list's resolution (spec 18): a connector it
+	// leaves out gives the agent no tool.
+	res equipment.Resolution
 }
+
+// instructions is the digest of the Intendant's instruction set this
+// operator carries, which the equipment list must hold (spec 18 §3.3).
+var instructions = sync.OnceValue(func() string { return equipment.InstructionSetDigest(surveyagent.InstructionSet()) })
 
 // agentTools is a connector given to the agent, the types it is given
 // for, and its tools.
@@ -93,8 +103,17 @@ func route(name string, operator, agent []string) routes.MCP {
 }
 
 // giveAgent records a connector's tools the agent is given, the read tools
-// and the content tools the Intendant lists.
+// and the content tools the Intendant lists; none of a connector the
+// equipment list leaves out under Enforce (spec 18 §5.3).
 func (b *binding) giveAgent(in *v1alpha1.TakeCareIntendant, conn *v1alpha1.TakeCareConnector, typ v1alpha1.ConnectorType) []string {
+	if why := b.res.LeftOutWhy(conn.Name); why != "" {
+		// The import still reads it through its route, with the
+		// operator's tools only (spec 18 §5.2).
+		if msg := why + ": the agent gets none of its tools, the survey's import still reads it"; !slices.Contains(b.problems, msg) {
+			b.problems = append(b.problems, msg)
+		}
+		return nil
+	}
 	read, _ := roleagent.Tools(conn, in.Spec.ContentTools)
 	for _, t := range conn.Status.Tools {
 		if t.Class == v1alpha1.ToolRead && t.Content {
@@ -129,6 +148,14 @@ func (b *binding) giveAgent(in *v1alpha1.TakeCareIntendant, conn *v1alpha1.TakeC
 func (r *Reconciler) connectors(ctx context.Context, in *v1alpha1.TakeCareIntendant, st *status) (binding, error) {
 	b := binding{rules: map[string]rulesRoute{}}
 	c := in.Spec.Connectors
+	// The connectors the agent may be given: the metrics connectors are
+	// the import's alone (spec 10 §5).
+	res, err := equipment.Equip(ctx, r.Client, v1alpha1.EquipmentRoleIntendant, instructions(), in.Namespace, slices.Concat(c.Map, c.Cluster, c.Knowledge))
+	if err != nil {
+		return b, err
+	}
+	b.res = res
+	meta.SetStatusCondition(&st.conditions, equipment.Condition(res, in.Generation))
 	for _, name := range c.Map {
 		tools, problem, conn, err := usable(ctx, r.Client, in.Namespace, name, v1alpha1.ConnectorMap, mapTools, readTools)
 		if err != nil {
@@ -162,6 +189,11 @@ func (r *Reconciler) connectors(ctx context.Context, in *v1alpha1.TakeCareIntend
 	// The knowledge connectors are the agent's alone: the import does not
 	// read them (spec 10 §4).
 	for _, name := range c.Knowledge {
+		if why := res.LeftOutWhy(name); why != "" {
+			// The agent's alone: no route (spec 18 §5.3).
+			b.problems = append(b.problems, why+": it is not given to the agent")
+			continue
+		}
 		_, problem, conn, err := usable(ctx, r.Client, in.Namespace, name, v1alpha1.ConnectorKnowledge, nil, readTools)
 		if err != nil {
 			return b, err

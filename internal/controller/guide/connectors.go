@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -16,6 +17,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	guideagent "github.com/agaetis-it/takecare-agents/internal/guide"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -29,6 +31,10 @@ const (
 	// of the Guide's types.
 	ReasonConnectorMissing = "ConnectorMissing"
 )
+
+// instructions is the digest of the Guide's instruction set this operator
+// carries, which the equipment list must hold (spec 18 §3.3).
+var instructions = sync.OnceValue(func() string { return equipment.InstructionSetDigest(guideagent.InstructionSet()) })
 
 // binding is what the Guide's connectors give: the routes with their read
 // allow-lists, the types they are bound as, and the coverage of the ground.
@@ -46,10 +52,16 @@ type binding struct {
 // declares among the Guide's, and sets ConnectorsReady and Degraded. A
 // connector gets a route once its read tools are known: its read tools,
 // content tools only when spec.contentTools lists them (ADR 0014 §5).
-// No propose or act tool is ever given, at any level (spec 16 §4).
-func (r *Reconciler) connectors(ctx context.Context, g *v1alpha1.TakeCareGuide, st *status) (binding, error) {
+// No propose or act tool is ever given, at any level (spec 16 §4). A
+// connector the equipment list leaves out under Enforce is treated as not
+// bound: no tool, no route (spec 18 §5.3).
+func (r *Reconciler) connectors(ctx context.Context, g *v1alpha1.TakeCareGuide, res equipment.Resolution, st *status) (binding, error) {
 	b := binding{types: map[v1alpha1.ConnectorType]bool{}}
 	for _, ref := range g.Spec.Connectors {
+		if why := res.LeftOutWhy(ref.Name); why != "" {
+			b.unavailable = append(b.unavailable, why+": it is not given to the agent")
+			continue
+		}
 		if err := r.inspect(ctx, g, ref.Name, &b); err != nil {
 			return b, err
 		}

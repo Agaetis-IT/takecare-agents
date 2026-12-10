@@ -12,6 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -29,6 +30,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	kineagent "github.com/agaetis-it/takecare-agents/internal/kine"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
@@ -63,6 +65,8 @@ const requeueNotReady = 30 * time.Second
 // the engine (spec 11 §2, §6, §9), and the reviews its triggers create
 // (§3). Reviews run elsewhere, never in Reconcile.
 type Reconciler struct {
+	// equipped says the Equipped transitions, each once (spec 18 §5.5).
+	equipped equipment.Speaker
 	client.Client
 	// Reader reads the reviews live before one is created; Client when
 	// nil.
@@ -127,6 +131,9 @@ func (r *Reconciler) now() time.Time {
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var k v1alpha1.TakeCareKine
 	if err := r.Get(ctx, req.NamespacedName, &k); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.equipped.Forget(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !k.DeletionTimestamp.IsZero() {
@@ -220,27 +227,47 @@ func (r *Reconciler) reconcileKine(ctx context.Context, k *v1alpha1.TakeCareKine
 	} else {
 		st.set(v1alpha1.ConditionModelResolved, true, ReasonResolved, "model "+model)
 	}
-	b, err := r.connectors(ctx, k, st)
+	var names []string
+	for _, s := range slots(k) {
+		names = append(names, s.names...)
+	}
+	res, err := equipment.Equip(ctx, r.Client, v1alpha1.EquipmentRoleKine, instructions(), k.Namespace, names)
+	if err != nil {
+		return 0, err
+	}
+	meta.SetStatusCondition(&st.conditions, equipment.Condition(res, k.Generation))
+	b, err := r.connectors(ctx, k, res, st)
 	if err != nil {
 		return 0, err
 	}
 	var requeue time.Duration
-	if p == nil || p.Spec.Gateway.GatewayRef == nil || p.Status.GatewayURL == "" {
+	switch {
+	case p == nil || p.Spec.Gateway.GatewayRef == nil || p.Status.GatewayURL == "":
 		// What was rendered stays: a gateway that is not ready yet may pass
 		// by itself.
 		st.set(v1alpha1.ConditionEngineReady, false, ReasonNotRendered, "not rendered: the platform's gateway is not ready")
 		st.pendingSince = nil
 		requeue = requeueNotReady
-	} else {
+	default:
 		// The gateway's layer first, never deferred, then the agent.
 		if err := r.render(ctx, k, role, routes.Gateway{Name: p.Spec.Gateway.GatewayRef.Name}, b, model); err != nil {
 			return 0, err
+		}
+		if res.InstructionsLeftOut() {
+			// Not rendered: the agent last rendered stays as it is, and
+			// the reviews wait Queued (spec 18 §5.3).
+			st.set(v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonInstructionsNotListed, res.InstructionsMessage())
+			st.pendingSince = nil
+			break
 		}
 		if requeue, err = r.renderAgent(ctx, k, p, role, b, model, st); err != nil {
 			return 0, err
 		}
 	}
 	st.ready(k.Spec.Suspend)
+	if e := meta.FindStatusCondition(st.conditions, v1alpha1.ConditionEngineReady); !k.Spec.Suspend && e != nil && e.Reason == v1alpha1.ReasonInstructionsNotListed {
+		st.set(v1alpha1.ConditionReady, false, v1alpha1.ReasonInstructionsNotListed, e.Message)
+	}
 	return requeue, nil
 }
 
@@ -337,6 +364,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, k *v1alpha1.TakeCareKine, 
 		return fmt.Errorf("update status of %s: %w", k.Name, err)
 	}
 	pause.Say(ctx, r.Recorder, k, v1alpha1.KindTakeCareKine, st.pause, prevPause)
+	r.equipped.Say(r.Recorder, k, before.Status.Conditions, k.Status.Conditions)
 	if previous := before.Status.Level; previous != "" && previous != st.level && r.say(k, ReasonLevelChanged, string(st.level)) {
 		r.Recorder.Eventf(k, nil, corev1.EventTypeNormal, ReasonLevelChanged, "Reconcile", "the Kiné works at the %s level (was %s)", st.level, previous)
 	}
@@ -369,6 +397,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.TakeCareKine{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&v1alpha1.TakeCareConnector{}, all, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
 		Watches(&v1alpha1.TakeCarePlatform{}, all, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
+		Watches(&v1alpha1.TakeCareEquipmentList{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&v1alpha1.TakeCareInvestigation{}, all, builder.WithPredicates(investigationChanged{})).
 		Watches(&v1alpha1.TakeCareReview{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
 			rv, ok := o.(*v1alpha1.TakeCareReview)

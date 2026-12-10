@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
@@ -112,7 +113,7 @@ func TestProposeBranches(t *testing.T) {
 			if tc.read {
 				b.routes = append(b.routes, routes.MCP{Connector: connPropose, Backend: "mcp-" + connPropose, Tools: []string{"files_list"}})
 			}
-			if err := r.propose(context.Background(), mm, v1alpha1.LevelPractitioner, role, &b); err != nil {
+			if err := r.propose(context.Background(), mm, v1alpha1.LevelPractitioner, role, equipment.Resolution{}, &b); err != nil {
 				t.Fatal(err)
 			}
 			var proposeRoute *routes.MCP

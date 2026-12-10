@@ -4,8 +4,9 @@
 // Package equipment applies the base camp's equipment list (ADR 0019, ADR
 // 0029, spec 18): the digests that pin an MCP server's tool set and a
 // role's instruction set, the list's own rules, and the resolution of a
-// role's connectors and instructions against the list. It holds no client:
-// its callers read the list and the connectors from the operator's cache.
+// role's connectors and instructions against the list, and what a role says
+// about it. It writes nothing: the list and the connectors are read from
+// the operator's cache.
 package equipment
 
 import (

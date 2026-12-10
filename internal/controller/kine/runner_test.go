@@ -5,6 +5,7 @@ package kine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -51,10 +52,12 @@ type fakeRuns struct {
 	mode      string
 	answer    string
 	lostFirst bool
-	starts    int
-	polled    []string
-	cancels   []string
-	messages  []string
+	// noTask fails the first sends with no answer and no task.
+	noTask   int
+	starts   int
+	polled   []string
+	cancels  []string
+	messages []string
 }
 
 func newRuns(mode, answer string) *fakeRuns { return &fakeRuns{mode: mode, answer: answer} }
@@ -70,8 +73,14 @@ func (r *fakeRuns) Start(_ context.Context, run engine.Run) (string, error) {
 	defer r.mu.Unlock()
 	r.starts++
 	r.messages = append(r.messages, run.Message)
+	if r.starts <= r.noTask {
+		return "", errors.New("connection refused")
+	}
 	return fmt.Sprintf("t-%d", r.starts), nil
 }
+
+// FindTask implements runs.TaskFinder: a send that failed opened no task.
+func (r *fakeRuns) FindTask(context.Context, engine.Run) (string, error) { return "", nil }
 
 func (r *fakeRuns) Poll(_ context.Context, _ engine.Run, taskID string) (engine.Result, bool, error) {
 	r.mu.Lock()
@@ -262,6 +271,119 @@ func TestRunnerFailures(t *testing.T) {
 			}
 			if _, _, cancels, _ := er.seen(); len(cancels) != tc.cancels {
 				t.Errorf("cancels %v, want %d", cancels, tc.cancels)
+			}
+		})
+	}
+}
+
+// fakeGate is the engine's view of the agent's rendering: lagging for the
+// first lag reads, then current; early counts the runs started while it
+// still lagged.
+type fakeGate struct {
+	mu    sync.Mutex
+	lag   int
+	reads int
+	runs  *fakeRuns
+	early int
+}
+
+func (g *fakeGate) AgentCurrent(context.Context, string, string) (engine.Readiness, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reads++
+	if g.reads <= g.lag {
+		if n, _, _, _ := g.runs.seen(); n > 0 {
+			g.early = n
+		}
+		return engine.Readiness{Reason: "AgentGenerationPending"}, nil
+	}
+	return engine.Readiness{Ready: true, Reason: "AgentReady"}, nil
+}
+
+func (g *fakeGate) seen() (int, int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.reads, g.early
+}
+
+// A review is sent only once the engine runs the agent's current
+// rendering: right after a level change or an equipping, kagent reports
+// the old rendering Ready while the old pod is still on its way out. A
+// gate that catches up lets it run; one that never does ends it Failed,
+// sent nowhere, with a blind spot naming the agent, never "did not
+// finish".
+func TestRunnerWaitsForTheAgentsRendering(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		lag    int
+		phase  v1alpha1.RunPhase
+		reason string
+		sends  int
+	}{
+		{name: "catches up", lag: 3, phase: v1alpha1.RunCompleted, sends: 1},
+		{name: "never current", lag: 1 << 20, phase: v1alpha1.RunFailed, reason: failAgentNotCurrent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rv := unitReview("review-g", v1alpha1.RunQueued)
+			c := fakeAPI(t, readyUnitKine(kineName), gatewayPlatform(), rv)
+			er := newRuns(modeComplete, answerJSON)
+			gate := &fakeGate{lag: tc.lag, runs: er}
+			w := newRunner(c, c, er)
+			w.Agents, w.AgentWait = gate, 300*time.Millisecond
+			queue(w, rv)
+			startRunner(t, w)
+			st := waitReview(t, c, rv.Name, "ended", ended).Status
+			starts, _, _, _ := er.seen()
+			reads, early := gate.seen()
+			if st.Phase != tc.phase || st.Reason != tc.reason || starts != tc.sends || early != 0 {
+				t.Fatalf("phase %s (%q), %d sends (%d while the agent lagged), want %s (%q) and %d", st.Phase, st.Reason, starts, early, tc.phase, tc.reason, tc.sends)
+			}
+			if reads <= min(tc.lag, 2) {
+				t.Errorf("the gate was read %d times", reads)
+			}
+			spot := v1alpha1.NotSeen{Ref: agentKine, Reason: spotAgentNotCurrent}
+			if got := slices.Contains(st.BlindSpots, spot); got != (tc.phase == v1alpha1.RunFailed) {
+				t.Errorf("blind spots %+v; the agent's named: %t", st.BlindSpots, got)
+			}
+		})
+	}
+}
+
+// A send that gets no task (the old pod of a rollout still routed to) is
+// made once more after a bounded wait; a second one without a task ends
+// the review with its own reason and a blind spot naming the agent, never
+// "did not finish".
+func TestRunnerSendsOnceMoreWithoutATask(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		noTask int
+		phase  v1alpha1.RunPhase
+		reason string
+	}{
+		{name: "second send takes", noTask: 1, phase: v1alpha1.RunCompleted},
+		{name: "no task twice", noTask: 5, phase: v1alpha1.RunFailed, reason: failNoTask},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rv := unitReview("review-n", v1alpha1.RunQueued)
+			c := fakeAPI(t, readyUnitKine(kineName), gatewayPlatform(), rv)
+			er := newRuns(modeComplete, answerJSON)
+			er.noTask = tc.noTask
+			w := newRunner(c, c, er)
+			w.SendRetryWait = 30 * time.Millisecond
+			queue(w, rv)
+			startRunner(t, w)
+			st := waitReview(t, c, rv.Name, "ended", ended).Status
+			if starts, _, _, _ := er.seen(); st.Phase != tc.phase || st.Reason != tc.reason || starts != 2 {
+				t.Fatalf("phase %s (%q) after %d sends, want %s (%q) after 2", st.Phase, st.Reason, starts, tc.phase, tc.reason)
+			}
+			if tc.phase == v1alpha1.RunCompleted {
+				if st.Engine == nil || st.Engine.TaskID != "t-2" {
+					t.Errorf("engine %+v, want task t-2", st.Engine)
+				}
+				return
+			}
+			if spot := (v1alpha1.NotSeen{Ref: agentKine, Reason: spotNoTask}); !slices.Contains(st.BlindSpots, spot) {
+				t.Errorf("blind spots %+v, want %+v", st.BlindSpots, spot)
 			}
 		})
 	}

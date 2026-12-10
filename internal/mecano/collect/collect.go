@@ -141,6 +141,14 @@ const (
 	toolCycles       = "cycles_get"
 )
 
+// LiveTools and GitTools are the tools the collector calls on a cluster
+// and a code connector: all a route keeps when the equipment list leaves
+// the connector out of the agent (spec 18 §5.2).
+var (
+	LiveTools = []string{toolGet, toolList}
+	GitTools  = []string{toolIndex, toolRepositories}
+)
+
 // Arguments of the tools.
 const (
 	argAPIVersion = "apiVersion"

@@ -41,6 +41,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/apply"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
@@ -239,6 +240,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 	if err := r.productionGaps(ctx, &platform, st, gatewayNS, gatewayName); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.equipmentList(ctx, st); err != nil {
 		return ctrl.Result{}, err
 	}
 	// BibReady never gates Ready: a failed read keeps the last keys and the
@@ -887,6 +891,28 @@ func (s *status) firstFalse(kinds ...string) string {
 	return ""
 }
 
+// equipmentList sets EquipmentList (spec 18 §5.5, §8): False NoList while
+// no list exists and the filter is off; True with the list's enforcement
+// and its counts, as the equipment reconciler reported them, otherwise.
+func (r *Reconciler) equipmentList(ctx context.Context, st *status) error {
+	l, err := equipment.Read(ctx, r.Client)
+	if err != nil {
+		return err
+	}
+	if l == nil {
+		st.set(v1alpha1.ConditionEquipmentList, false, v1alpha1.ReasonNoList, "no equipment list: every bound connector and the shipped instructions equip the roles")
+		return nil
+	}
+	reason, refused := v1alpha1.ReasonListAudit, "would leave out"
+	if l.Spec.Enforcement == v1alpha1.EnforcementEnforce {
+		reason, refused = v1alpha1.ReasonListEnforce, "leaves out"
+	}
+	st.set(v1alpha1.ConditionEquipmentList, true, reason, fmt.Sprintf(
+		"the equipment list pins %d MCP server(s) and %d role kind(s)' instructions, and %s %d piece(s) across the roles",
+		len(l.Spec.MCPServers), len(l.Spec.Instructions), refused, l.Status.Refused))
+	return nil
+}
+
 // SetupWithManager registers the controller: the platform, what it generates,
 // and what it depends on (Secrets and Services of its namespace, the Gateway),
 // every event mapped to the singleton.
@@ -910,6 +936,8 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	b = b.Watches(&v1alpha1.TakeCareConnector{}, toMain, builder.WithPredicates(inOperatorNS))
 	b = b.Watches(&v1alpha1.TakeCareDoc{}, toMain, builder.WithPredicates(inOperatorNS, predicate.GenerationChangedPredicate{}))
 	b = b.Watches(&v1alpha1.TakeCareIntendant{}, toMain, builder.WithPredicates(inOperatorNS, predicate.GenerationChangedPredicate{}))
+	// The list's spec and the counts its status reports (spec 18 §5.5).
+	b = b.Watches(&v1alpha1.TakeCareEquipmentList{}, toMain)
 	if r.Probe != nil {
 		b = b.WatchesRawSource(source.TypedChannel(r.Probe.Events(), handler.TypedEnqueueRequestsFromMapFunc(
 			func(_ context.Context, req reconcile.Request) []reconcile.Request { return []reconcile.Request{req} })))

@@ -34,6 +34,8 @@ helm install takecare      oci://ghcr.io/agaetis-it/charts/takecare      -n take
 
 Upgrade in the same order (`takecare-crds`, then `takecare`). `helm uninstall takecare` leaves the CRDs, the alert token Secret and every TakeCare resource in place; see `takecare-crds` before uninstalling that one. The install notes print the Alertmanager receiver to add.
 
+**The equipment list filters nothing until a list exists** (spec 18). Without a `TakeCareEquipmentList` named `main`, every role is equipped as before: every bound connector and the instructions the operator carries, and the platform's `EquipmentList` condition says `NoList`. A list applies in `Audit` by default, which only reports what it would leave out in each role's `Equipped` condition; `Enforce` leaves out what it does not list. Before upgrading under `Enforce`, add the new release's digests from `config/equipment/digests.yaml` to the list.
+
 **Alertmanager's token with `helm template`, Argo CD or Flux.** By default the chart generates the webhook's bearer token once, in the Secret `takecare-alerting`, and keeps it across upgrades with a Helm `lookup`. A `lookup` sees nothing when the chart is rendered outside a live `helm install` or `helm upgrade`: every sync would generate a new token and break Alertmanager's receiver. Create the Secret yourself, with the key `token`, in the release namespace, and name it in `alerting.existingSecret`:
 
 ```bash

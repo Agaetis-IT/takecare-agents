@@ -6,6 +6,7 @@ package intendant
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
@@ -259,7 +261,12 @@ func (w *Runner) passRun(ctx context.Context, s *v1alpha1.TakeCareSurvey, rec pa
 	if e := s.Status.Engine; e != nil && e.TaskID != "" && e.Agent == run.Agent {
 		out, err = ex.Follow(ctx, run, e.TaskID, deadline) // resumed: the recorded task, the same deadline
 	} else {
-		out, err = ex.Execute(ctx, run, deadline, record)
+		// Sent only once the engine runs the agent's current rendering:
+		// its old pod still reports Ready while it is replaced.
+		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.PassInterval, Clock: w.PassClock}
+		if err = await.Await(ctx, run.Namespace, run.Agent, deadline); err == nil {
+			out, err = ex.Execute(ctx, run, deadline, record)
+		}
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
 		attempt++
@@ -318,10 +325,17 @@ func notFinished(reason string) bool {
 }
 
 // agentTools are the names of the tools the Intendant's agent is given:
-// the same connectors and filter as its rendering (connectors.go).
+// the same connectors and filter as its rendering (connectors.go), none of
+// a connector the equipment list leaves out.
 func (w *Runner) agentTools(ctx context.Context, in *v1alpha1.TakeCareIntendant) []string {
 	var names []string
 	c := in.Spec.Connectors
+	res, err := equipment.Equip(ctx, w.reader(), v1alpha1.EquipmentRoleIntendant, instructions(), in.Namespace, slices.Concat(c.Map, c.Cluster, c.Knowledge))
+	if err != nil {
+		// The rendering read it a moment ago: a failed read here leaves
+		// nothing out, as the last rendering may have.
+		log.FromContext(ctx).Error(err, "read the equipment list for the agent's tools", "intendant", in.Name)
+	}
 	for _, x := range []struct {
 		names []string
 		typ   v1alpha1.ConnectorType
@@ -334,7 +348,7 @@ func (w *Runner) agentTools(ctx context.Context, in *v1alpha1.TakeCareIntendant)
 	} {
 		for _, name := range x.names {
 			_, problem, conn, err := usable(ctx, w.reader(), in.Namespace, name, x.typ, x.want, x.ok)
-			if err != nil || problem != "" {
+			if err != nil || problem != "" || res.LeftOut(name) {
 				continue
 			}
 			read, _ := roleagent.Tools(conn, in.Spec.ContentTools)
