@@ -115,7 +115,7 @@ Instructions are TakeCare's own today. The operator renders each role's system m
 | Guide | `internal/guide/instructions.md`, and its Go-constant sentences (the Rope's turn framing included) |
 | Intendant | `internal/surveyagent/instructions.md`, and its Go-constant sentences |
 
-Each role's engine agent description is a part too: kagent 0.10.6's runtime (Google ADK 1.38.0, `flows/llm_flows/identity.py`) writes it into the system instruction. The shared sentences of `internal/roleagent` that a role's rendering uses are parts of that role's set. Embedded data that is not text for the model is not a part (the Mécano's end-of-support dataset, `internal/mecano/eos/dataset.yaml`), and each such file is named in the role's exclusion list with the reason.
+Each role's engine agent description is a part too: kagent 0.10.6's runtime (Google ADK 1.38.0, `flows/llm_flows/identity.py`) writes it into the system instruction. The same line of the runtime writes the agent's internal name, `agent.name`, which is the kagent `Agent`'s name: it is derived from the role resource's name, an install value like the namespaces read, so it is not a part, and the runtime's fixed sentence around it is kagent's, pinned by its version in `hack/versions.env`. The shared sentences of `internal/roleagent` that a role's rendering uses are parts of that role's set. Embedded data that is not text for the model is not a part (the Mécano's end-of-support dataset, `internal/mecano/eos/dataset.yaml`), and each such file is named in the role's exclusion list with the reason.
 
 The digest is the SHA-256 over the parts in their order, each as its name, its length and its bytes. `config/equipment/digests.yaml` records it for each role (§7.3).
 
@@ -170,7 +170,8 @@ For each role resource (Doc, Kiné, Mécano, Guide, Intendant):
 **The operator's own calls are not gated in 1.0**, as the product owner decided. The list gates what an agent is equipped with, not what the operator calls itself. Those calls keep running on a connector the list leaves out:
 
 - publishing through the report connector (spec 02 §4). Report connectors are not equipment, since their tools are never given to an agent: they are resolved and shown like the others, but never left out;
-- the Intendant's deterministic import through the cluster and metrics connectors (spec 10 §8).
+- the Intendant's deterministic import through the Map, cluster and metrics connectors (spec 10 §8);
+- the Mécano's deterministic collection through its cluster and code connectors (spec 12).
 
 Gating them would stop publication and surveys whenever a digest changes. It may be reconsidered after 1.0, as a decision of its own.
 
@@ -178,6 +179,7 @@ Gating them would stop publication and surveys whenever a digest changes. It may
 
 - **A connector left out** is treated as a connector not bound. Its tools are not given to the agent, the role's MCP route to it is not rendered, and its namespaces count as not covered by the coverage rule (ADR 0014). The role may become not `Ready`, exactly as when the connector is missing. There is no new gateway policy: the role's other routes and their allow-lists are rendered as today.
 - **The role's own route to that connector is pruned.** `routes.Prune` removes the role's MCP route to the connector and its call policies, as it does today when a connector is unbound. When the list names the connector again, the next reconcile renders them again.
+- **A route the operator's own code reads stays, with the operator's tools only**, as the product owner decided. The agent loses a left-out connector's tools in every case. The route is pruned only when the agent alone uses it. When operator code also calls the connector through the role's route (the Intendant's import through its Map and cluster connectors, the Mécano's collection through its cluster and code connectors, §5.2), the route stays and its allow-list holds only the operator's tools; `ConnectorsReady` says that the agent gets none of the connector's tools.
 - **Instructions left out** mean the agent is not rendered. The role's `Ready` (for the Guide and the Intendant, `EngineReady`) goes False with reason `InstructionsNotListed`, naming the digest needed. The engine agent last rendered is left as it is and receives no run. When the list gains the digest, the next reconcile renders the agent and the role resumes, with no restart. What a run does meanwhile depends on the role kind:
 
   | Role kind | What happens while its instructions are not listed |
@@ -286,7 +288,7 @@ None needed: the list changes what an agent is equipped with, not how it reasons
 | New kind `TakeCareEquipmentList` (cluster-scoped, `main`), its CEL rules and status; the CRD in the `takecare-crds` chart | API | §3.1 |
 | `TakeCareConnector.status.toolsDigest` | API | a string, `sha256:` and 64 hex characters, or empty when not pinnable, written by the connector controller; its new condition type `ToolsPinned` adds no field |
 | `TakeCareSurvey.status.equipmentProposals` | API | §6.1, first 20 items, the counts |
-| Operator's generated RBAC | RBAC | Added: `get`, `list`, `watch` on `takecareequipmentlists`, and `patch` on `takecareequipmentlists/status`, used only by the equipment reconciler (§3.1). Unchanged: `patch` on `takecareconnectors/status` (for `toolsDigest` and `ToolsPinned`) and on `takecaresurveys/status` (for `equipmentProposals`) is already granted, and neither rule changes. Nothing else changes: no Secrets, no write verb on any other resource, and the read-only guard is unchanged. |
+| Operator's generated RBAC | RBAC | Added: `get`, `list`, `watch` on `takecareequipmentlists`, and `patch` on `takecareequipmentlists/status`, used only by the equipment reconciler (§3.1). Unchanged: `update` on `takecareconnectors/status` (for `toolsDigest` and `ToolsPinned`) and `patch` on `takecaresurveys/status` (for `equipmentProposals`) is already granted, and neither rule changes. Nothing else changes: no Secrets, no write verb on any other resource, and the read-only guard is unchanged. |
 | The people's reader role: `get`, `list`, `watch` on `takecareequipmentlists` | docs | As the product owner decided, a reader may read the list: it holds no secret (§3.1), and a team needs to see why a role is not equipped. The chart ships no reader role today: people's read rights are a Role or ClusterRole the team writes, from the `takecare-reader` example of spec 13 §6 and `docs/how-to/takecare-command.md`. That example gains a rule with `get`, `list` and `watch` on `takecareequipmentlists`. `takecare status` uses `get` and `list`, and `watch` is for a team's own tools, such as a GitOps view. No ClusterRole of the chart changes. |
 | The role's own routes and policies to a connector left out, pruned under `Enforce` | gateway rules, for confirmation | No new policy and no new rule. The role's own route and policies to a connector left out are pruned, as for an unbound connector, and no other object is removed (§5.3). |
 | `config/equipment/digests.yaml` and the `make equipment-digests` target | none | generated, reviewed like code |

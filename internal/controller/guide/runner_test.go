@@ -96,7 +96,7 @@ func newRunner(t *testing.T, result engine.Result, objs ...client.Object) *runne
 	}
 	e := &turnEngine{result: result}
 	r := &Runner{Client: c, Reader: c, Turns: &Turns{Queue: runs.NewQueue(8)}, Runs: e, EngineKind: engineKagent, EngineNamespace: engineKagent,
-		Interval: time.Millisecond, Metrics: m}
+		Interval: time.Millisecond, Metrics: m, SendRetryWait: time.Millisecond}
 	r.Turns.held = map[types.NamespacedName]string{}
 	r.freed = make(chan struct{}, 1)
 	return &runnerFixture{c: c, engine: e, runner: r, metrics: m, logs: &strings.Builder{}}
@@ -277,7 +277,7 @@ func TestRunnerResumedTurnKeepsItsTrace(t *testing.T) {
 	resumed.Status.TraceID, resumed.Status.Attempts = recorded, 1
 	resumed.Status.Turns[0].TraceID = recorded
 	fresh := queuedTurn("guide-platform-00000008", "q")
-	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "Restart it."}, readyGuide(), resumed, fresh)
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: restartIt}, readyGuide(), resumed, fresh)
 	spans := tracetest.NewSpanRecorder()
 	f.runner.Tracer = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)).Tracer("test")
 	c := f.run(t, resumed.Name)

@@ -35,6 +35,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -89,6 +90,8 @@ const (
 
 // Reconciler reconciles TakeCareIntendants.
 type Reconciler struct {
+	// equipped says the Equipped transitions, each once (spec 18 §5.5).
+	equipped equipment.Speaker
 	client.Client
 	// Reader reads the Intendant and its surveys outside the cache (the
 	// manager's API reader): a cached copy that has not caught up with the
@@ -152,6 +155,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.reader().Get(ctx, req.NamespacedName, &in); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.Metrics.Forget(req.Name) // its routes and surveys go with it (ownerReferences)
+			r.equipped.Forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("get intendant %s: %w", req.Name, err)
@@ -414,6 +418,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, in *v1alpha1.TakeCareInten
 		return fmt.Errorf("update status of %s: %w", in.Name, err)
 	}
 	pause.Say(ctx, r.Recorder, in, v1alpha1.KindTakeCareIntendant, st.pause, prevPause)
+	r.equipped.Say(r.Recorder, in, before.Status.Conditions, in.Status.Conditions)
 	if previous != "" && previous != st.level {
 		r.Recorder.Eventf(in, nil, corev1.EventTypeNormal, "LevelChanged", "Reconcile", "the Intendant works at the %s level (was %s)", st.level, previous)
 	}
@@ -434,6 +439,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1alpha1.TakeCareIntendant{}).
 		Watches(&v1alpha1.TakeCareConnector{}, all, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
 		Watches(&v1alpha1.TakeCarePlatform{}, all, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
+		Watches(&v1alpha1.TakeCareEquipmentList{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// A survey created (by hand too), ended or deleted frees the next.
 		Watches(&v1alpha1.TakeCareSurvey{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
 			s, ok := o.(*v1alpha1.TakeCareSurvey)

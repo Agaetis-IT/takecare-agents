@@ -1,0 +1,88 @@
+# Equipping the roles from the equipment list
+
+The equipment list says what may equip an agent: the MCP servers, each by the digest of its tool set, and TakeCare's instructions, by the digest of each role's instruction set ([spec 18](../specs/18-base-camp-list.md), [ADR 0029](../adr/0029-equipment-list-kind-and-tool-set-digest.md)). It is one cluster-scoped `TakeCareEquipmentList` named `main` (short name `tcequipment`), kept in your Git and applied by your GitOps. The operator reads it and writes only its status.
+
+**Without a list nothing is filtered.** Every role is equipped as before: every bound connector and the instructions the operator carries. The platform's `EquipmentList` condition says `NoList`.
+
+## 1. Write a first list in Audit
+
+`Audit`, the default, equips every role as without a list and only reports what `Enforce` would leave out. Start there:
+
+```yaml
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareEquipmentList
+metadata:
+  name: main
+spec:
+  enforcement: Audit
+  mcpServers:
+    - name: kubernetes
+      addon: kubernetes                     # a TakeCare add-on, by its name in the chart
+      toolsDigests: ["sha256:<64 hex>"]
+    - name: tickets
+      url: https://tickets.example.com/mcp  # a server of yours, as its TakeCareConnector names it
+      toolsDigests: ["sha256:<64 hex>"]
+  instructions:
+    - role: Doc
+      digests: ["sha256:<64 hex>"]
+```
+
+Where the digests come from:
+
+- **The instructions and the add-ons of the demo profile**: `config/equipment/digests.yaml` at the release's tag.
+- **Any other add-on or server**: the connector's own `status.toolsDigest`, which the operator writes after discovering its tools:
+
+  ```bash
+  kubectl -n takecare-system get takecareconnectors \
+    -o custom-columns=NAME:.metadata.name,DIGEST:.status.toolsDigest
+  ```
+
+An entry holds up to four digests, so that an old and a new tool set can be listed together.
+
+## 2. Read what Enforce would leave out
+
+```bash
+kubectl get takecareplatform main -o jsonpath='{.status.conditions[?(@.type=="EquipmentList")]}'
+kubectl -n takecare-system get takecaredocs,takecarekines,takecaremecanos,takecareguides,takecareintendants \
+  -o jsonpath='{range .items[*]}{.kind}/{.metadata.name}: {.status.conditions[?(@.type=="Equipped")].reason} {.status.conditions[?(@.type=="Equipped")].message}{"\n"}{end}'
+```
+
+Under `Audit`, a role with a piece the list does not hold says `AuditWouldRefuse` and names each piece and its reason:
+
+| Reason | What it means | What to do |
+|---|---|---|
+| `NotListed` | no entry names the connector's add-on or URL | add an entry |
+| `DigestNotListed` | the entry exists, the server's tool set is not one it holds; both digests are named | review the new tool set, add its digest |
+| `NotDiscovered` | the connector has no tool-set digest yet | wait for its discovery; check that the connector is `Ready` |
+| `NotPinnable` | the server's tool set cannot be pinned (spec 18 §3.2) | see the message |
+| `InstructionsNotListed` | the role's instruction set is not listed; the digest needed is named | add it under the role's kind |
+
+Each role also emits one Warning event when it becomes refused and one `EquipmentAccepted` event when it is equipped again. The gauge `takecare_equipment_refused{kind, piece}` counts the roles with a piece left out.
+
+## 3. Switch to Enforce
+
+Once nothing would be refused, set `enforcement: Enforce` in a pull request. Under `Enforce`:
+
+- **A connector left out is treated as not bound.** Its tools are not given to the agent, and the role's own MCP route and call policies to it are pruned, as for an unbound connector. No other object is removed. A route the operator's own code also reads (the Intendant's import, the Mécano's collection) stays, with only the operator's tools on its allow-list.
+- **Instructions left out hold the role.** Its agent is not rendered again, and `Ready` (for the Guide and the Intendant, `EngineReady`) goes False with reason `InstructionsNotListed`. The Doc's, Kiné's and Mécano's runs wait `Queued`, a Guide turn fails with "the Guide is not ready to answer", and the Intendant's survey runs its import without the agent pass. Listing the digest resumes the role with no restart.
+
+## 4. What un-equips a role under Enforce
+
+The list pins what was reviewed, so a change on the server's side un-equips the roles bound to it until the list catches up:
+
+- **Recreating a connector** clears its digest: the roles bound to it are un-equipped (`NotDiscovered`) until its discovery reads its tools again and finds a digest the list holds.
+- **A server whose tool set changes**, after an add-on's upgrade or a new tool for one, gets a new digest: the roles bound to it are un-equipped (`DigestNotListed`, naming the old and the new digest) until the new digest is listed.
+- **Each re-equipping rolls the agent.** When a connector is left out or equipped again, the role renders its agent anew, and the engine replaces the agent's pod. A new run is sent only once the engine runs the new rendering: the operator waits up to two minutes, never past the run's deadline. A run that is still not sent then fails, saying that the engine did not run the agent's current rendering in time. A send that gets no answer, from an old pod still routed to for one, is looked up after a short wait and, when the engine took no task, sent once more, never a third time.
+- **A run already `Running` is held, not cut.** The role does not render its agent again until the run ends. The pruning, though, is immediate: the run loses the left-out connector's tools at its next call to them, since the route that call takes is gone.
+
+To change a server without un-equipping anyone, list its new digest beside the old one first, then change the server, then remove the old digest.
+
+## 5. Upgrade TakeCare under Enforce
+
+Each release may change the instruction sets' digests and the add-ons' tool sets. Before upgrading, add the new release's digests from its `config/equipment/digests.yaml` to the list, beside the old ones. Then upgrade, then remove the old digests. Upgrading first holds every role whose instruction set changed, and leaves out every add-on whose tool set changed, until the list is updated.
+
+The add-on digests of `digests.yaml` hold only for the demo profile. An install whose add-on values differ takes them from a staging cluster with the same values. Otherwise, it opens an Audit window: set `enforcement: Audit`, upgrade, list the digests the roles' `Equipped` conditions name, then set `Enforce` again.
+
+## 6. Stop filtering
+
+Set `enforcement: Audit` to report only, or delete the list: at the next reconcile, every role is equipped as without a list.

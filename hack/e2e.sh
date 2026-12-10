@@ -37,10 +37,143 @@ export DEMO_IMAGES=build DEMO_VALUES=test/e2e/values-e2e.yaml
 REAL_MODEL_API_KEY="${TAKECARE_MODEL_API_KEY:-}"
 # Placeholders: the fake provider ignores the key, the fake Slack accepts
 # this token only. Nothing here is a credential, and .env is not read again.
+# EAST_URL is the workload cluster east's MCP endpoint (test/e2e/east.yaml).
+EAST_URL=https://takecare-cluster.takecare-east.svc:8443/mcp
+# UNLISTED is a knowledge connector the equipment list does not name: the
+# runbooks corpus add-on again, by URL (spec 18 §7.2).
+UNLISTED=e2e-unlisted
+
+# equipment_live writes bin/demo/digests.yaml: the repository's digests
+# file with the add-ons' tool-set digests of this run's cluster, what
+# `make equipment-digests` writes, once every add-on connector has one.
+equipment_live() {
+  cp config/equipment/digests.yaml bin/demo/digests.yaml
+  go build -o bin/equipmentdigests ./hack/equipmentdigests || return 1
+  for _ in $(seq 36); do
+    kubectl -n "$NS" get takecareconnectors -o json >bin/demo/connectors.json
+    bin/equipmentdigests -file bin/demo/digests.yaml -addons bin/demo/connectors.json 2>bin/demo/equipmentdigests.err && return 0
+    sleep 5
+  done
+  cat bin/demo/equipmentdigests.err
+  return 1
+}
+
+# digests_match fails when config/equipment/digests.yaml does not hold the
+# demo add-ons' live tool-set digests, printing what `make
+# equipment-digests` writes from this run's cluster: the file to commit
+# (spec 18 §7.2, §7.3).
+digests_match() {
+  equipment_live || return 1
+  diff -u config/equipment/digests.yaml bin/demo/digests.yaml && return 0
+  echo "make equipment-digests writes, from this run's cluster:"
+  cat bin/demo/digests.yaml
+  return 1
+}
+
+# equipment_list FILE prints the equipment list in Enforce that names
+# FILE's add-ons and instruction sets, and the workload cluster east by its
+# URL with its live tool-set digest: east is no add-on, so the file has no
+# digest of it.
+equipment_list() {
+  local east=""
+  for _ in $(seq 36); do
+    east="$(kubectl -n "$NS" get takecareconnector east -o jsonpath='{.status.toolsDigest}')"
+    [[ -n "$east" ]] && break
+    sleep 5
+  done
+  printf 'apiVersion: takecare.agaetis.fr/v1alpha1\nkind: TakeCareEquipmentList\nmetadata:\n  name: main\nspec:\n  enforcement: Enforce\n  mcpServers:\n'
+  awk '/^addons:/ {a = 1; next} /^[a-z]/ {a = 0} a && NF == 2 {sub(":", "", $1); printf "    - { name: %s, addon: %s, toolsDigests: [\"%s\"] }\n", $1, $1, $2}' "$1"
+  printf '    - { name: east, url: "%s", toolsDigests: ["%s"] }\n' "$EAST_URL" "$east"
+  printf '  instructions:\n'
+  awk '/^instructions:/ {a = 1; next} /^[a-z]/ {a = 0} a && NF == 2 {sub(":", "", $1); printf "    - { role: %s, digests: [\"%s\"] }\n", $1, $2}' "$1"
+}
+
+# equipped prints each role's name and its Equipped reason.
+equipped() {
+  kubectl -n "$NS" get takecaredocs,takecarekines,takecaremecanos,takecareguides,takecareintendants \
+    -o jsonpath='{range .items[*]}{.kind}/{.metadata.name}={.status.conditions[?(@.type=="Equipped")].reason} {end}'
+}
+
+# all_equipped waits until the list is Ready, the platform says Enforce
+# and every role is Equipped.
+all_equipped() {
+  local roles="" other
+  for _ in $(seq 36); do
+    roles="$(equipped)"
+    other="$(tr ' ' '\n' <<<"$roles" | sed '/^$/d' | grep -vE '=Equipped$' || true)"
+    if [[ "$(kubectl get takecareequipmentlist main -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" == True &&
+      "$(kubectl get takecareplatform main -o jsonpath='{.status.conditions[?(@.type=="EquipmentList")].status} {.status.conditions[?(@.type=="EquipmentList")].reason}')" == 'True Enforce' &&
+      -n "$roles" && -z "$other" ]]; then
+      return 0
+    fi
+    sleep 5
+  done
+  echo "list: $(kubectl get takecareequipmentlist main -o jsonpath='{.status.conditions}'); roles: ${roles}"
+  return 1
+}
+
+# equipment_enforce checks the repository's digests file against the live
+# add-ons, then applies the list in Enforce (spec 18 §7.2): built from the
+# file, or, when the file did not match (the run has failed already), from
+# the live digests, so that the checks after it still say something.
+equipment_enforce() {
+  check "config/equipment/digests.yaml holds the demo add-ons' live tool-set digests (spec 18 §7.2, §7.3)" digests_match
+  local src=config/equipment/digests.yaml
+  if [[ -s bin/demo/digests.yaml ]] && ! cmp -s "$src" bin/demo/digests.yaml; then src=bin/demo/digests.yaml; fi
+  equipment_list "$src" | kubectl apply -f - >/dev/null
+  check "the equipment list in Enforce is Ready, the platform says Enforce, every role is Equipped (spec 18 §5.5)" all_equipped
+}
+
+# doc_equipped prints the demo Doc's Equipped condition as
+# "status reason: message".
+doc_equipped() {
+  kubectl -n "$NS" get takecaredoc doc -o jsonpath='{.status.conditions[?(@.type=="Equipped")].status} {.status.conditions[?(@.type=="Equipped")].reason}: {.status.conditions[?(@.type=="Equipped")].message}'
+}
+
+# doc_events REASON counts the demo Doc's events of a reason.
+doc_events() {
+  kubectl -n "$NS" get events --field-selector "reason=$1,involvedObject.kind=TakeCareDoc,involvedObject.name=doc" -o name | wc -l | tr -d ' '
+}
+
+# unlisted_bound binds UNLISTED to the demo Doc and checks that the list
+# leaves it out (spec 18 §5.3, §7.2): the masked alert's run after it
+# completes on the Doc's other connectors.
+unlisted_bound() {
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareConnector
+metadata:
+  name: ${UNLISTED}
+  namespace: ${NS}
+spec:
+  types: [knowledge]
+  description: The runbooks again, by URL; not in the equipment list
+  mcp:
+    url: http://takecare-addon-corpus-runbooks.${NS}.svc:8080/mcp
+YAML
+  kubectl -n "$NS" patch takecaredoc doc --type=json -p "[{\"op\":\"add\",\"path\":\"/spec/connectors/knowledge/-\",\"value\":\"${UNLISTED}\"}]" >/dev/null
+  check "a knowledge connector not listed, bound to the Doc: Equipped False NotListed, one EquipmentRefused event (spec 18 §7.2)" \
+    bash -c "$(declare -f doc_equipped doc_events); NS=$NS; for _ in \$(seq 36); do [[ \$(doc_equipped) == 'False EquipmentRefused: mcpServer ${UNLISTED}: NotListed' && \$(doc_events EquipmentRefused) == 1 ]] && exit 0; sleep 5; done; echo \"Equipped: \$(doc_equipped); events: \$(doc_events EquipmentRefused)\"; exit 1"
+  check "the Doc's route to it is absent from the gateway and its agent is not given it (spec 18 §5.3)" \
+    bash -c "! kubectl -n $NS get httproute role-doc-doc-mcp-${UNLISTED} >/dev/null 2>&1 && ! kubectl -n $NS get agentgatewaypolicy role-doc-doc-mcp-${UNLISTED} >/dev/null 2>&1 && [[ \$(kubectl -n kagent get agent takecare-doc-doc -o jsonpath='{.spec.declarative.tools[*].mcpServer.name}') != *${UNLISTED}* ]]"
+}
+
+# unlisted_unbound unbinds UNLISTED and deletes it, before the Intendant's
+# survey, whose inventory golden lists the connectors: the Doc is equipped
+# again and says so once.
+unlisted_unbound() {
+  local i
+  i="$(kubectl -n "$NS" get takecaredoc doc -o json | jq --arg n "$UNLISTED" '.spec.connectors.knowledge | index($n)')"
+  kubectl -n "$NS" patch takecaredoc doc --type=json -p "[{\"op\":\"remove\",\"path\":\"/spec/connectors/knowledge/${i}\"}]" >/dev/null
+  kubectl -n "$NS" delete takecareconnector "$UNLISTED" --wait >/dev/null
+  check "unbound, the Doc is Equipped again with one EquipmentAccepted event (spec 18 §5.5)" \
+    bash -c "$(declare -f doc_equipped doc_events); NS=$NS; for _ in \$(seq 36); do [[ \$(doc_equipped) == 'True Equipped: '* && \$(doc_events EquipmentAccepted) == 1 ]] && exit 0; sleep 5; done; echo \"Equipped: \$(doc_equipped); events: \$(doc_events EquipmentAccepted)\"; exit 1"
+}
+
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=91
+CHECKS_EXPECTED=96
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -458,6 +591,9 @@ run() {
   # An Agent in the demo Intendant's scope, for its inventory: no pod.
   kubectl apply -f test/e2e/inventory-agent.yaml >/dev/null
   workload_cluster
+  # The equipment list in Enforce, before the incident (spec 18 §7.2): the
+  # Doc's investigation below completes with the add-ons as listed.
+  equipment_enforce
   # A short ramp: the alert in about 2 minutes instead of 3.
   kubectl -n "$NS" patch takecaredemo demo --type=merge -p '{"spec":{"rampMinutes":2}}' >/dev/null
   # The patch restarts billing-api: wait for the status of the new
@@ -567,7 +703,10 @@ run() {
   stats="$(fake_get fake-llm /stats)"
   check "the fake model served fixtures only (${stats})" \
     bash -c "jq -e '.unknown == 0 and .served > 0' <<<'$stats' >/dev/null"
-  # Last, so that its run touches none of the counts above.
+  # Last, so that its run touches none of the counts above. The Doc is
+  # bound to a connector the list leaves out meanwhile: the run completes
+  # on its other connectors (spec 18 §7.2).
+  unlisted_bound
   masked_alert
   check "an alert whose description carries a card number and an email runs to Completed" \
     bash -c "[[ \$(kubectl -n $NS get takecareinvestigations -o jsonpath='{range .items[?(@.spec.alert.service==\"e2e-masking\")]}{.status.phase}{end}') == Completed ]]"
@@ -583,6 +722,7 @@ run() {
   # never a Warning, so that a regression to Warning fails here.
   check "the Ranger says the masked request in a RequestsMasked Normal event, and in no Warning (spec 09 §5)" \
     bash -c "ev() { kubectl get events -A --field-selector reason=RequestsMasked,type=\$1 -o jsonpath='{range .items[*]}{.involvedObject.kind}{\"\\n\"}{end}'; }; for _ in \$(seq 36); do if ev Normal | grep -q TakeCareRanger; then ! ev Warning | grep -q TakeCareRanger; exit; fi; sleep 5; done; exit 1"
+  unlisted_unbound
   tool_output_guards
   intendant
   resumed
@@ -820,8 +960,33 @@ kine_review() {
   kubectl apply -f demo/manifests/demo.yaml >/dev/null
   check "the demo is back with its corpus: the Kiné's incidents, runbooks, support and deployments connectors are Ready (spec 11 §13)" \
     bash -c "for c in incidents runbooks support deployments; do ok=''; for _ in \$(seq 60); do [[ \$(kubectl -n $NS get takecareconnector \$c -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}') == True ]] && { ok=1; break; }; sleep 5; done; [[ -n \$ok ]] || { echo \"connector \$c is not Ready\" >&2; exit 1; }; done"
+  # Practitioner and its report connector first, still suspended: the
+  # connectors applied again are pinned anew, and under the list's Enforce
+  # the Kiné is equipped with them only once each has its tool-set digest
+  # (spec 18 §5.2). It is unsuspended once Equipped, its agent given its
+  # corpus' tools again and rolled out, so that no review meets a pod
+  # being replaced.
   kubectl -n "$NS" patch takecarekine kine --type=merge \
-    -p '{"spec":{"suspend":false,"level":"Practitioner","connectors":{"report":"report"},"report":{"practitioner":"review"}}}' >/dev/null
+    -p '{"spec":{"level":"Practitioner","connectors":{"report":"report"},"report":{"practitioner":"review"}}}' >/dev/null
+  local servers
+  for _ in $(seq 60); do
+    servers="$(kubectl -n kagent get agent takecare-kine-kine -o jsonpath='{.spec.declarative.tools[*].mcpServer.name}')"
+    [[ "$(kubectl -n "$NS" get takecarekine kine -o jsonpath='{.status.conditions[?(@.type=="Equipped")].reason}')" == Equipped &&
+      "$servers" == *-incidents* && "$servers" == *-runbooks* && "$servers" == *-support* && "$servers" == *-deployments* ]] && break
+    sleep 5
+  done
+  # Each connector pinned re-renders the agent: its pod serves the last
+  # rendering only once the engine has rolled it out (as hack/bench-kine.sh
+  # waits after a level change), once the engine has read its last change.
+  local agen aobs
+  for _ in $(seq 60); do
+    read -r agen aobs < <(kubectl -n kagent get agent takecare-kine-kine -o jsonpath='{.metadata.generation} {.status.observedGeneration}{"\n"}')
+    [[ -n "$agen" && "$agen" == "$aobs" ]] && break
+    sleep 2
+  done
+  kubectl -n kagent rollout status deployment/takecare-kine-kine --timeout=300s >/dev/null ||
+    log "the demo Kiné's agent did not roll out in 5 minutes"
+  kubectl -n "$NS" patch takecarekine kine --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
   check "the demo Kiné is Ready at Practitioner, bound to the report connector (spec 11 §7)" \
     bash -c "for _ in \$(seq 60); do [[ \$($kine='{.status.level} {.status.conditions[?(@.type==\"Ready\")].status}') == 'Practitioner True' ]] && exit 0; sleep 5; done; exit 1"
   rv="kubectl -n $NS get takecarereviews -o json"

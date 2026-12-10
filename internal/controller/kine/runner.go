@@ -5,6 +5,7 @@ package kine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	kineagent "github.com/agaetis-it/takecare-agents/internal/kine"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/report"
@@ -43,6 +45,14 @@ const (
 	failGateway     = "the gateway is not ready"
 	failNotFinished = "the review did not finish"
 	failQuestion    = "the review asked a question, which no one answers during a review; the question is not kept"
+	// failAgentNotCurrent ends a review never sent: the engine did not run
+	// the agent's current rendering in time; a blind spot names the agent.
+	failAgentNotCurrent = "the review was not sent: the engine did not run the Kiné's agent's current rendering in time"
+	spotAgentNotCurrent = "the engine had not rolled out the agent's current rendering (after a level change or an equipping, for one): the agent did not run"
+	// failNoTask ends a review whose sends, the first and one more, got no
+	// answer and no task; a blind spot names the agent.
+	failNoTask = "the review was not sent: the engine took no task"
+	spotNoTask = "the engine took no task for the review (the agent may have been rolling out): the agent did not run"
 )
 
 // usageNotRun is why a review that never ran has no usage (AC 6).
@@ -95,6 +105,17 @@ type Runner struct {
 	// Metrics counts the reviews ended and holds the Rehab's state (spec
 	// 11 §11); nil counts nothing.
 	Metrics *ReviewMetrics
+	// Agents gates a review's send on the agent's current rendering: the
+	// engine rolls the agent on a new rendering, and its old pod still
+	// reports Ready on its way out. Nil checks nothing. AgentWait bounds
+	// the wait (runs.DefaultAgentWait when zero), never past the run's
+	// deadline.
+	Agents    runs.AgentGate
+	AgentWait time.Duration
+	// SendRetryWait is the wait, after a send that got no answer, before
+	// its task is looked up and, when the engine holds none, the review is
+	// sent once more (runs.DefaultSendRetryWait when zero).
+	SendRetryWait time.Duration
 
 	mu sync.Mutex
 	// running holds each Kiné's running review; held the reviews this
@@ -219,6 +240,14 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 	if ps := pause.Read(k.Annotations, k.Status.Pause, w.now()); ps.Honored() {
 		// It waits Queued for the pause's end (ADR 0023).
 		if _, err := w.patch(ctx, &rv, waitingFor(ps.Waiting("Kiné", owner.Name))); err != nil {
+			log.FromContext(ctx).Error(err, "say why the review waits", "review", key.Name)
+		}
+		return owner, created, true
+	}
+	if why := equipment.Waiting("Kiné", k.Name, k.Status.Conditions); why != "" {
+		// It waits Queued until the equipment list holds the Kiné's
+		// instructions (spec 18 §5.3).
+		if _, err := w.patch(ctx, &rv, waitingFor(why)); err != nil {
 			log.FromContext(ctx).Error(err, "say why the review waits", "review", key.Name)
 		}
 		return owner, created, true
@@ -420,6 +449,13 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 	}
 	var out v1alpha1.TakeCareReviewStatus
 	switch {
+	case errors.Is(err, runs.ErrAgentNotCurrent):
+		out = failed(failAgentNotCurrent)
+		out.BlindSpots = []v1alpha1.NotSeen{{Ref: run.Agent, Reason: spotAgentNotCurrent}}
+	case errors.Is(err, runs.ErrNoTask):
+		log.FromContext(ctx).Error(err, "the review was not sent", "review", rv.Name)
+		out = failed(failNoTask)
+		out.BlindSpots = []v1alpha1.NotSeen{{Ref: run.Agent, Reason: spotNoTask}}
 	case err != nil || res.Outcome != engine.OutcomeCompleted:
 		reason := failNotFinished
 		switch {
@@ -427,6 +463,13 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 			reason = failQuestion
 		case res.TimedOut:
 			reason += ": " + res.Reason // what the follow saw, never the engine's text
+		}
+		// The error and the outcome's class: never the engine's text, the
+		// prompt or the model's answer.
+		if err != nil {
+			log.FromContext(ctx).Error(err, "the review did not finish", "review", rv.Name, "task", res.TaskID)
+		} else {
+			log.FromContext(ctx).Info("the review did not finish", "review", rv.Name, "task", res.TaskID, "outcome", res.Label())
 		}
 		out = failed(reason)
 	default:
@@ -458,8 +501,11 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 
 // execute starts the review's task, or follows the one recorded before a
 // restart, to the deadline from the review's start; a task the engine
-// lost is started once more. A task that stopped for input, or failed, is
-// canceled: the engine may still hold the agent.
+// lost is started once more. A new task is sent only once the engine runs
+// the agent's current rendering (runs.ErrAgentNotCurrent otherwise), and
+// sent once more when the engine took no task for it (runs.Sender). A
+// task that stopped for input, or failed, is canceled: the engine may
+// still hold the agent.
 func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCareReview, run engine.Run, timeout time.Duration) (runs.Outcome, error) {
 	ex := &runs.Executor{Engine: w.Runs, Role: Kind, Metrics: w.RunMetrics, Interval: w.Interval, Clock: w.Clock}
 	deadline := runs.EngineDeadline(rv.Status.StartedAt.Time, timeout)
@@ -472,7 +518,11 @@ func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCareReview, run e
 	if e := rv.Status.Engine; e != nil && e.TaskID != "" && e.Agent == run.Agent {
 		out, err = ex.Follow(ctx, run, e.TaskID, deadline)
 	} else {
-		out, err = ex.Execute(ctx, run, deadline, record)
+		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Interval, Clock: w.Clock}
+		if err := await.Await(ctx, run.Namespace, run.Agent, deadline); err != nil {
+			return runs.Outcome{}, err
+		}
+		out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait}.Send(ctx, run, deadline, record)
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
 		out, err = ex.Execute(ctx, run, deadline, record)

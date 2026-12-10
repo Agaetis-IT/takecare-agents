@@ -63,6 +63,15 @@ func (r *Reconciler) renderAgent(ctx context.Context, in *v1alpha1.TakeCareInten
 	if err := routes.EnsureModel(ctx, r.Client, gw, role, model); err != nil {
 		return nil, false, err
 	}
+	if b.res.InstructionsLeftOut() {
+		// Not rendered: the agent last rendered stays as it is. The survey
+		// runs its import, and records that the agent pass did not run
+		// (spec 18 §5.3). No agent is coming: the first survey does not
+		// wait for one.
+		st.agentExpected = false
+		st.set(v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonInstructionsNotListed, b.res.InstructionsMessage())
+		return []string{model}, false, nil
+	}
 	sidecar, base, err := r.Bib.Render(p.Status.GatewayURL)
 	if err != nil {
 		st.set(v1alpha1.ConditionEngineReady, false, ReasonNotRendered, "not rendered: "+err.Error())
@@ -133,7 +142,9 @@ func (r *Reconciler) applyAgent(ctx context.Context, in *v1alpha1.TakeCareIntend
 // one. With no agent, the MCP routes' policies admit the operator alone
 // and are applied at once: there is no roll to wait for.
 func (r *Reconciler) bib(ctx context.Context, role routes.Role, b binding, models []string, st *status) error {
-	if r.Bib == nil {
+	if r.Bib == nil || (st.agent == nil && b.res.InstructionsLeftOut()) {
+		// Instructions not listed: the agent last rendered stays as it is
+		// (spec 18 §5.3), and its policies with it, as for the other roles.
 		return nil
 	}
 	if st.agent == nil {

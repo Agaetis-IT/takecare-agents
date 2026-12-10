@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -34,6 +35,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	guideagent "github.com/agaetis-it/takecare-agents/internal/guide"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -60,6 +62,8 @@ const requeueNotReady = 30 * time.Second
 // Reconciler reconciles TakeCareGuides. It answers no call: the Rope's
 // endpoint does, and the Runner runs the turns.
 type Reconciler struct {
+	// equipped says the Equipped transitions, each once (spec 18 §5.5).
+	equipped equipment.Speaker
 	client.Client
 	// Reader reads what the operator does not cache, the issuers' CA
 	// ConfigMaps; the Client when nil.
@@ -98,6 +102,9 @@ func (r *Reconciler) now() time.Time {
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var g v1alpha1.TakeCareGuide
 	if err := r.Get(ctx, req.NamespacedName, &g); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.equipped.Forget(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !g.DeletionTimestamp.IsZero() {
@@ -157,17 +164,34 @@ func (r *Reconciler) reconcileGuide(ctx context.Context, g *v1alpha1.TakeCareGui
 	} else {
 		st.set(v1alpha1.ConditionModelResolved, true, ReasonResolved, "model "+model)
 	}
-	b, err := r.connectors(ctx, g, st)
+	names := make([]string, 0, len(g.Spec.Connectors))
+	for _, ref := range g.Spec.Connectors {
+		names = append(names, ref.Name)
+	}
+	res, err := equipment.Equip(ctx, r.Client, v1alpha1.EquipmentRoleGuide, instructions(), g.Namespace, names)
+	if err != nil {
+		return 0, err
+	}
+	meta.SetStatusCondition(&st.conditions, equipment.Condition(res, g.Generation))
+	b, err := r.connectors(ctx, g, res, st)
 	if err != nil {
 		return 0, err
 	}
 	var requeue time.Duration
-	if p == nil || p.Spec.Gateway.GatewayRef == nil || p.Status.GatewayURL == "" {
+	switch {
+	case p == nil || p.Spec.Gateway.GatewayRef == nil || p.Status.GatewayURL == "":
 		st.set(v1alpha1.ConditionEngineReady, false, ReasonNotRendered, "not rendered: the platform's gateway is not ready")
 		requeue = requeueNotReady
-	} else {
+	default:
 		if err := r.render(ctx, g, role, routes.Gateway{Name: p.Spec.Gateway.GatewayRef.Name}, b, model); err != nil {
 			return 0, err
+		}
+		if res.InstructionsLeftOut() {
+			// Not rendered: the agent last rendered stays as it is; the
+			// Rope still takes calls, and each turn ends Failed with the
+			// not-ready phrase (spec 18 §5.3).
+			st.set(v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonInstructionsNotListed, res.InstructionsMessage())
+			break
 		}
 		if requeue, err = r.renderAgent(ctx, g, p, role, b, model, st); err != nil {
 			return 0, err
@@ -273,6 +297,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, g *v1alpha1.TakeCareGuide,
 	if err := r.Status().Patch(ctx, g, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("update status of %s: %w", g.Name, err)
 	}
+	r.equipped.Say(r.Recorder, g, before.Status.Conditions, g.Status.Conditions)
 	return nil
 }
 
@@ -290,6 +315,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.TakeCareConnector{}, all, changed).
 		Watches(&v1alpha1.TakeCarePlatform{}, all, changed).
 		Watches(&v1alpha1.TakeCareApprovedList{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&v1alpha1.TakeCareEquipmentList{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&v1alpha1.TakeCareRanger{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{}))
 	// A turn's end wakes its Guide: a rendering held back by it applies.
 	b = b.Watches(&v1alpha1.TakeCareConversation{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {

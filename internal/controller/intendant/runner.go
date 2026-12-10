@@ -329,7 +329,13 @@ type Runner struct {
 	PassInterval time.Duration
 	// PassClock times the pass (runs.WallClock when nil); it must agree
 	// with Now, which dates the survey's start.
-	PassClock  runs.Clock
+	PassClock runs.Clock
+	// Agents gates the pass's send on the agent's current rendering; nil
+	// checks nothing. AgentWait bounds the wait (runs.DefaultAgentWait
+	// when zero), never past the pass's deadline: a pass not sent in time
+	// did not finish.
+	Agents     runs.AgentGate
+	AgentWait  time.Duration
 	RunMetrics *runs.Metrics
 	// Usage gives the platform's usage source, nil when it declares no
 	// Prometheus; ScrapeWait is one scrape interval (spec 02 §5).

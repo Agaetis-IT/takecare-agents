@@ -32,6 +32,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
@@ -100,6 +101,18 @@ type Worker struct {
 	GateRetry time.Duration
 	// Accounting measures a run's usage and publishes its diagnosis.
 	Accounting Accounting
+	// Agents gates a new run's send on the agent's current rendering: the
+	// engine rolls the agent on a new rendering, and its old pod still
+	// reports Ready on its way out. Nil checks nothing. AgentWait bounds
+	// the wait (runs.DefaultAgentWait when zero), never past the record's
+	// engine deadline; a run never sent fails StartFailed.
+	Agents    runs.AgentGate
+	AgentWait time.Duration
+	// SendRetryWait is the wait, after a send that got no answer, before
+	// its task is looked up and, when the engine holds none, the run is
+	// sent once more (runs.DefaultSendRetryWait when zero). A run whose
+	// sends got no task fails StartFailed, saying so.
+	SendRetryWait time.Duration
 
 	wg      sync.WaitGroup
 	mu      sync.Mutex
@@ -262,6 +275,10 @@ func waitingReason(d *v1alpha1.TakeCareDoc, running int) string {
 	switch {
 	case d.Spec.Suspend:
 		why = fmt.Sprintf("%s: the Doc %s is suspended", ReasonDocNotRunnable, d.Name)
+	case equipment.Waiting("Doc", d.Name, d.Status.Conditions) != "":
+		// Its agent is not rendered until the equipment list holds its
+		// instructions' digest (spec 18 §5.3).
+		why = equipment.Waiting("Doc", d.Name, d.Status.Conditions)
 	case ready == nil || ready.Status != metav1.ConditionTrue:
 		why = fmt.Sprintf("%s: the Doc %s is not Ready (%s)", ReasonDocNotRunnable, d.Name, conditionWords(ready))
 	case engineReady == nil || engineReady.Status != metav1.ConditionTrue:
@@ -505,7 +522,10 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	case r.resumed:
 		out = runs.Outcome{Outcome: engine.OutcomeLost, Reason: "the operator stopped before the task ID was recorded"}
 	default:
-		out, err = w.Executor.Execute(ctx, run, limit, w.recorder(r.key))
+		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Executor.Interval, Clock: w.clock()}
+		if err = await.Await(ctx, run.Namespace, run.Agent, limit); err == nil {
+			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait}.Send(ctx, run, limit, w.recorder(r.key))
+		}
 	}
 	for err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut &&
 		inv.Status.Attempts < maxAttempts && w.clock().Now().Before(limit) {
