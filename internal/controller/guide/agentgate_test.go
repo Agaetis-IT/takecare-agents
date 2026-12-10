@@ -5,6 +5,7 @@ package guide
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -38,6 +39,52 @@ func (g *lagGate) AgentCurrent(context.Context, string, string) (engine.Readines
 		return engine.Readiness{Reason: "AgentGenerationPending"}, nil
 	}
 	return engine.Readiness{Ready: true, Reason: "AgentReady"}, nil
+}
+
+// noTaskEngine fails its first failures sends with no answer and no task,
+// and looks a send up: the engine holds none.
+type noTaskEngine struct {
+	turnEngine
+	failures int
+}
+
+func (e *noTaskEngine) Start(ctx context.Context, r engine.Run) (string, error) {
+	id, _ := e.turnEngine.Start(ctx, r)
+	if len(e.asked) <= e.failures {
+		return "", errors.New("connection refused")
+	}
+	return id, nil
+}
+
+func (e *noTaskEngine) FindTask(context.Context, engine.Run) (string, error) { return "", nil }
+
+// A lead-climber send that gets no task (the old pod of a rollout still
+// routed to) is made once more, in a context of its own, after a bounded
+// wait; a second one without a task fails the turn.
+func TestRunnerSendsOnceMoreWithoutATask(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failures int
+		phase    v1alpha1.RunPhase
+		reason   string
+	}{
+		{name: "second send takes", failures: 1, phase: v1alpha1.RunCompleted},
+		{name: "no task twice", failures: 5, phase: v1alpha1.RunFailed, reason: rope.PhraseFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answered := engine.Result{Outcome: engine.OutcomeCompleted, Text: "Restart it."}
+			f := newRunner(t, answered, readyGuide(), queuedTurn("guide-platform-0000000a", "q"))
+			e := &noTaskEngine{turnEngine: turnEngine{result: answered}, failures: tc.failures}
+			f.runner.Runs = e
+			c := f.run(t, "guide-platform-0000000a")
+			if c.Status.Phase != tc.phase || c.Status.Reason != tc.reason || len(e.asked) != 2 {
+				t.Fatalf("phase %s (%q) after %d sends, want %s (%q) after 2", c.Status.Phase, c.Status.Reason, len(e.asked), tc.phase, tc.reason)
+			}
+			if e.asked[0].ContextID == "" || e.asked[0].ContextID == e.asked[1].ContextID {
+				t.Errorf("contexts %q and %q, want one of its own per send", e.asked[0].ContextID, e.asked[1].ContextID)
+			}
+		})
+	}
 }
 
 // A turn is sent only once the engine runs the agent's current rendering:

@@ -205,7 +205,8 @@ func startWorker(t *testing.T, scripts map[string][]poll) *workerFixture {
 			Executor:   &runs.Executor{Engine: f.engine, Role: docName, Metrics: f.runs, Interval: 5 * time.Millisecond},
 			Tracer:     tp.Tracer("test"),
 			EngineKind: engineKind, EngineNamespace: engineKind, Phases: f.phases, Confidences: f.confidences, GateRetry: 50 * time.Millisecond,
-			Accounting: f.accounting,
+			SendRetryWait: 10 * time.Millisecond,
+			Accounting:    f.accounting,
 		}
 		if err := mgr.Add(w); err != nil {
 			t.Fatal(err)

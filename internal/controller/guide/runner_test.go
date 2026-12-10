@@ -96,7 +96,7 @@ func newRunner(t *testing.T, result engine.Result, objs ...client.Object) *runne
 	}
 	e := &turnEngine{result: result}
 	r := &Runner{Client: c, Reader: c, Turns: &Turns{Queue: runs.NewQueue(8)}, Runs: e, EngineKind: engineKagent, EngineNamespace: engineKagent,
-		Interval: time.Millisecond, Metrics: m}
+		Interval: time.Millisecond, Metrics: m, SendRetryWait: time.Millisecond}
 	r.Turns.held = map[types.NamespacedName]string{}
 	r.freed = make(chan struct{}, 1)
 	return &runnerFixture{c: c, engine: e, runner: r, metrics: m, logs: &strings.Builder{}}

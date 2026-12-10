@@ -244,6 +244,10 @@ type Runner struct {
 	// engine deadline; a turn never sent fails PhraseNotReady.
 	Agents    runs.AgentGate
 	AgentWait time.Duration
+	// SendRetryWait is the wait, after a send that got no answer, before
+	// its task is looked up and, when the engine holds none, the turn is
+	// sent once more (runs.DefaultSendRetryWait when zero).
+	SendRetryWait time.Duration
 
 	freed chan struct{}
 	wg    sync.WaitGroup
@@ -670,26 +674,25 @@ func (w *Runner) execute(ctx context.Context, c *v1alpha1.TakeCareConversation, 
 	case run.MessageID != "":
 		out, err = w.send(ctx, c, ex, run, deadline, record)
 	default:
-		out, err = ex.Execute(ctx, run, deadline, record)
+		// A lead-climber turn: a context of its own per send, by which a
+		// send that got no answer is looked up (runs.Sender).
+		ctx := log.IntoContext(ctx, log.FromContext(ctx).WithValues("conversation", c.Name))
+		out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait}.Send(ctx, run, deadline, record)
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, out.TaskID), attribute.String(semconv.RunOutcome, out.Label()))
 	return out, err
 }
 
-// TaskFinder looks up the task a send opened, by its context and its
-// message id (engine.Run.ContextID, MessageID), after a send whose answer
-// was lost: the task's ID, "" when the engine holds none, an error when
-// it cannot tell (kagent0103.Runs.FindTask).
-type TaskFinder interface {
-	FindTask(ctx context.Context, r engine.Run) (string, error)
-}
+// TaskFinder looks up the task a send opened (runs.TaskFinder).
+type TaskFinder = runs.TaskFinder
 
 // send starts a full-mode turn's run, whose context holds the
 // conversation's earlier tasks too. The send is recorded first, its task
 // still unknown (status.engine without a task id): a send whose answer
 // was lost, or one a stopped leader made, is found again by the context
-// and the turn's message id rather than sent twice; a lookup that cannot
-// tell ends the turn Failed.
+// and the turn's message id rather than sent twice. A lookup that finds no
+// task sends the turn once more, never a third time (runs.Sender); one
+// that cannot tell ends the turn Failed.
 func (w *Runner) send(ctx context.Context, c *v1alpha1.TakeCareConversation, ex *runs.Executor, run engine.Run, deadline time.Time, record runs.Recorder) (runs.Outcome, error) {
 	finder, _ := w.Runs.(TaskFinder)
 	find := func() (string, error) {
@@ -713,22 +716,11 @@ func (w *Runner) send(ctx context.Context, c *v1alpha1.TakeCareConversation, ex 
 	} else if err := record(ctx, ""); err != nil {
 		return runs.Outcome{}, err
 	}
-	out, err := ex.Execute(ctx, run, deadline, record)
-	if err == nil || out.TaskID != "" || ctx.Err() != nil {
-		return out, err
-	}
-	taskID, ferr := find()
-	switch {
-	case ferr != nil:
-		return out, fmt.Errorf("the send failed (%w) and its task could not be looked up: %w", err, ferr)
-	case taskID == "":
-		return out, err
-	}
-	log.FromContext(ctx).Info("the send got no answer but the engine took its task: followed, not sent again", "conversation", c.Name, "task", taskID)
-	if err := record(ctx, taskID); err != nil {
-		return runs.Outcome{TaskID: taskID}, err
-	}
-	return ex.Follow(ctx, run, taskID, deadline)
+	// The conversation's context and the turn's message id tell this
+	// send's task apart: a send that got no answer is looked up by them,
+	// and sent once more only when the engine holds no task for it.
+	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues("conversation", c.Name))
+	return runs.Sender{Executor: ex, RetryWait: w.SendRetryWait}.Send(ctx, run, deadline, record)
 }
 
 // readTools names the read tools the Guide's agent is given, whose calls

@@ -108,6 +108,11 @@ type Worker struct {
 	// engine deadline; a run never sent fails StartFailed.
 	Agents    runs.AgentGate
 	AgentWait time.Duration
+	// SendRetryWait is the wait, after a send that got no answer, before
+	// its task is looked up and, when the engine holds none, the run is
+	// sent once more (runs.DefaultSendRetryWait when zero). A run whose
+	// sends got no task fails StartFailed, saying so.
+	SendRetryWait time.Duration
 
 	wg      sync.WaitGroup
 	mu      sync.Mutex
@@ -519,7 +524,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	default:
 		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Executor.Interval, Clock: w.clock()}
 		if err = await.Await(ctx, run.Namespace, run.Agent, limit); err == nil {
-			out, err = w.Executor.Execute(ctx, run, limit, w.recorder(r.key))
+			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait}.Send(ctx, run, limit, w.recorder(r.key))
 		}
 	}
 	for err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut &&

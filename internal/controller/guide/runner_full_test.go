@@ -62,8 +62,10 @@ func TestRunnerFullTurn(t *testing.T) {
 	if full.ContextID != c.Name || full.MessageID != rope.TaskID(c.Name, 2) || !full.AskBack || !strings.Contains(full.Message, "A person asks") || !strings.Contains(full.Message, "and the next step?") {
 		t.Errorf("the full-mode run = %+v", full)
 	}
-	if lead.ContextID != "" || lead.MessageID != "" || lead.AskBack || !strings.Contains(lead.Message, "A team's assistant asks") {
-		t.Errorf("the lead-climber run = %+v: one turn, no context of its own", lead)
+	// A lead-climber turn opens a context of its own per send, by which a
+	// lost send is looked up: never the conversation's, no session kept.
+	if lead.ContextID == "" || lead.ContextID == "guide-platform-0000000b" || lead.MessageID != "" || lead.AskBack || !strings.Contains(lead.Message, "A team's assistant asks") {
+		t.Errorf("the lead-climber run = %+v: one turn, in a context of its own", lead)
 	}
 	turn := c.Status.Turns[1]
 	if c.Status.Phase != v1alpha1.RunCompleted || turn.Outcome != v1alpha1.TurnAnswered || turn.Runbook == nil || turn.Runbook.Step != 2 || c.Status.Turns[0].Answer != "answer" {
@@ -131,8 +133,10 @@ func (e *lostEngine) FindTask(_ context.Context, r engine.Run) (string, error) {
 
 // A full-mode send whose answer was lost, or which a stopped leader made
 // without recording its task, is found again by the conversation's
-// context and the turn's message id, never sent twice; a lookup that
-// cannot tell ends the turn (spec 16 §6.2).
+// context and the turn's message id, never sent twice while the engine
+// holds its task; one the engine holds no task for is sent once more,
+// never a third time; a lookup that cannot tell ends the turn (spec 16
+// §6.2).
 func TestRunnerFullLostSend(t *testing.T) {
 	answered := engine.Result{Outcome: engine.OutcomeCompleted, Text: "Done reading.\n\n```json\n{\"sources\":[]}\n```"}
 	cases := []struct {
@@ -146,7 +150,7 @@ func TestRunnerFullLostSend(t *testing.T) {
 		taskAfter string
 	}{
 		{"the answer lost, the task found", true, false, "task-9", nil, 1, v1alpha1.TurnAnswered, "task-9"},
-		{"the answer lost, no task", true, false, "", nil, 1, v1alpha1.TurnFailed, ""},
+		{"the answer lost, no task: sent once more", true, false, "", nil, 2, v1alpha1.TurnFailed, ""},
 		{"the answer lost, the lookup failed", true, false, "", errors.New("down"), 1, v1alpha1.TurnFailed, ""},
 		{"sent before a restart, the task found", false, true, "task-7", nil, 0, v1alpha1.TurnAnswered, "task-7"},
 		{"sent before a restart, no task", false, true, "", nil, 1, v1alpha1.TurnAnswered, firstTask},
@@ -165,8 +169,17 @@ func TestRunnerFullLostSend(t *testing.T) {
 			if len(e.asked) != tc.starts {
 				t.Errorf("%d sends, want %d", len(e.asked), tc.starts)
 			}
-			if len(e.finds) != 1 || e.finds[0].ContextID != conv.Name || e.finds[0].MessageID != rope.TaskID(conv.Name, 1) {
-				t.Errorf("lookups = %+v, want one by the context and the turn's message id", e.finds)
+			finds := 1 // one per send that got no answer, or the restart's
+			if tc.lose && tc.found == "" && tc.findErr == nil {
+				finds = 2
+			}
+			if len(e.finds) != finds {
+				t.Errorf("%d lookups, want %d", len(e.finds), finds)
+			}
+			for _, r := range e.finds {
+				if r.ContextID != conv.Name || r.MessageID != rope.TaskID(conv.Name, 1) {
+					t.Errorf("lookup %+v, want it by the context and the turn's message id", r)
+				}
 			}
 			if c.Status.Turns[0].Outcome != tc.outcome {
 				t.Errorf("outcome %s, want %s (%s)", c.Status.Turns[0].Outcome, tc.outcome, c.Status.Reason)

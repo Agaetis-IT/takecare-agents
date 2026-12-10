@@ -51,22 +51,14 @@ type ProposeCanary interface {
 // (runs.AgentGate).
 type AgentGate = runs.AgentGate
 
-// defaultSendRetryWait is the wait before a send that got no answer is
-// looked up, and before the one new send of a run the engine took no task
-// for: the old pod of a rollout still terminating can be routed to after
-// the rollout is reported done. Like the wait for the agent's current
-// rendering before the send (runs.DefaultAgentWait), it ends sooner at the
+// Why a send did not happen, or got no task. The waits around a send
+// (runs.DefaultAgentWait, runs.DefaultSendRetryWait) end sooner at the
 // engine's deadline (runs.EngineDeadline), which stays inside the
 // maintenance's timeout and so inside the queuer's backstop.
-const defaultSendRetryWait = 30 * time.Second
-
-// Why a send did not happen, or got no task.
 var (
 	errAgentNotCurrent = runs.ErrAgentNotCurrent
-	errNoTask          = errors.New("the engine took no task")
-	// errSendUnknown: a send got no answer and the engine could not say
-	// whether it took the task; it is not sent again.
-	errSendUnknown = errors.New("the send got no answer and the engine could not say whether it took the task")
+	errNoTask          = runs.ErrNoTask
+	errSendUnknown     = runs.ErrSendUnknown
 )
 
 // Runner runs the queued maintenances, one per Mécano at a time, oldest
@@ -520,17 +512,8 @@ func (w *Runner) recordLast(ctx context.Context, mt *v1alpha1.TakeCareMaintenanc
 	return client.IgnoreNotFound(w.Client.Status().Patch(ctx, &m, client.MergeFrom(before)))
 }
 
-// TaskFinder looks up the task a send opened, by the context it carried
-// (engine.Run.ContextID), after a send whose answer was lost: the task's
-// ID, "" when the engine holds none, an error when it cannot tell
-// (kagent0103.Runs.FindTask).
-type TaskFinder interface {
-	FindTask(ctx context.Context, r engine.Run) (string, error)
-}
-
-// maxSends bounds the sends of one run that got no answer: the first and
-// one more, never a third.
-const maxSends = 2
+// TaskFinder looks up the task a send opened (runs.TaskFinder).
+type TaskFinder = runs.TaskFinder
 
 // execute starts the maintenance's task, or follows the one recorded
 // before a restart, to the deadline from the maintenance's start; a task
@@ -613,48 +596,15 @@ func (w *Runner) resumeSend(ctx context.Context, mt *v1alpha1.TakeCareMaintenanc
 // sent once more, within the deadline; when it cannot tell, the run ends
 // (errSendUnknown) rather than risk a second run of the agent.
 func (w *Runner) send(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, ex *runs.Executor, run engine.Run, deadline time.Time, record runs.Recorder) (runs.Outcome, error) {
-	logger := log.FromContext(ctx).WithValues("maintenance", mt.Name)
-	finder, _ := w.Runs.(TaskFinder)
-	for sent := 1; ; sent++ {
-		run.ContextID = string(uuid.NewUUID())
+	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues("maintenance", mt.Name))
+	run.ContextID = "" // a context of its own per send
+	s := runs.Sender{
+		Executor: ex, RetryWait: w.SendRetryWait,
 		// Recorded before the send: a restart before its answer looks its
 		// task up rather than send again.
-		if err := w.recordSend(ctx, mt, run.ContextID); err != nil {
-			return runs.Outcome{}, err
-		}
-		out, err := ex.Execute(ctx, run, deadline, record)
-		if err == nil || out.TaskID != "" || ctx.Err() != nil {
-			return out, err
-		}
-		// No answer: the engine may hold a task all the same. Its record
-		// is read after the wait, which lets a slow engine store it.
-		if !w.sleep(ctx, min(w.sendRetryWait(), deadline.Sub(w.now()))) {
-			return out, err
-		}
-		if finder == nil {
-			return out, fmt.Errorf("%w: the engine cannot look a task up: %w", errSendUnknown, err)
-		}
-		taskID, ferr := finder.FindTask(ctx, run)
-		switch {
-		case ctx.Err() != nil:
-			return out, err
-		case ferr != nil:
-			return out, fmt.Errorf("%w: the lookup failed (%w) after the send failed: %w", errSendUnknown, ferr, err)
-		case taskID != "":
-			logger.Info("the send got no answer but the engine took its task: followed, not sent again", "task", taskID)
-			if rerr := record(ctx, taskID); rerr != nil {
-				return runs.Outcome{TaskID: taskID}, fmt.Errorf("record task %s: %w", taskID, rerr)
-			}
-			return ex.Follow(ctx, run, taskID, deadline)
-		case sent >= maxSends:
-			return out, fmt.Errorf("%w, %d times: %w", errNoTask, sent, err)
-		case !w.now().Before(deadline):
-			return out, fmt.Errorf("%w, and the deadline passed: %w", errNoTask, err)
-		}
-		// No task: the send reached no agent, an old pod on its way out
-		// for one.
-		logger.Info("the engine took no task for the maintenance: sent once more")
+		Record: func(ctx context.Context, contextID string) error { return w.recordSend(ctx, mt, contextID) },
 	}
+	return s.Send(ctx, run, deadline, record)
 }
 
 // awaitAgent waits until the engine runs the agent's current rendering,
@@ -662,30 +612,6 @@ func (w *Runner) send(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, ex 
 func (w *Runner) awaitAgent(ctx context.Context, run engine.Run, deadline time.Time) error {
 	await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Interval, Clock: w.Clock}
 	return await.Await(ctx, run.Namespace, run.Agent, deadline)
-}
-
-func (w *Runner) sendRetryWait() time.Duration {
-	if w.SendRetryWait > 0 {
-		return w.SendRetryWait
-	}
-	return defaultSendRetryWait
-}
-
-// sleep waits d on the runner's clock; false when ctx ended first.
-func (w *Runner) sleep(ctx context.Context, d time.Duration) bool {
-	if d <= 0 {
-		return ctx.Err() == nil
-	}
-	clock := w.Clock
-	if clock == nil {
-		clock = runs.WallClock
-	}
-	select {
-	case <-ctx.Done():
-		return false
-	case <-clock.After(d):
-		return true
-	}
 }
 
 // sayUsage writes UsageAttributed: measured, or why not.
