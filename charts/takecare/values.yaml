@@ -95,6 +95,25 @@ operator:
   # -- Scheduling of the operator pods.
   affinity: {}
 
+# -- The Bib sidecar (ADR 0030): the operator renders it into each TakeCare
+# agent's pod, where it presents the agent's projected ServiceAccount token
+# (audience takecare-gateway, 600 seconds) to the gateway on every call,
+# listening on 127.0.0.1 only. Nothing to set: the values below are passed
+# to the operator as flags.
+# @default -- see the keys below
+bibSidecar:
+  # -- The gateway's own data-plane image, pinned by digest; a mirror
+  # (global.imageRegistry) rewrites its registry.
+  image: cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b # pin: AGENTGATEWAY_IMAGE
+  # -- Requests and limit of the sidecar container, in each agent's pod.
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+  # -- The sidecar's readiness port, on the pod's address: it serves
+  # /healthz/ready only, no route and no token, probed by the sidecar's
+  # readinessProbe so that the agent is Ready only once the sidecar serves.
+  readinessPort: 15021
+
 # -- Grafana dashboards of the staff (fleet health, investigations, Kiné,
 # Mécano, cost and tokens, guardrails), one ConfigMap each in the release
 # namespace or dashboards.namespace, for a Grafana dashboard sidecar that

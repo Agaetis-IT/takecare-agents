@@ -298,10 +298,11 @@ func (g Gateway) routeSpec(path, match, backend string) map[string]any {
 func Prune(ctx context.Context, c client.Client, r Role, keep map[string]bool, models []string, a2a bool) error {
 	wanted := map[string]bool{}
 	for connector := range keep {
-		wanted[mcpName(r, connector)], wanted[CallsPolicyName(r, connector)] = true, true
+		name := mcpName(r, connector)
+		wanted[name], wanted[CallsPolicyName(r, connector)], wanted[name+BibSuffix] = true, true, true
 	}
 	for _, m := range models {
-		wanted[modelName(r, m)] = true
+		wanted[modelName(r, m)], wanted[modelName(r, m)+BibSuffix] = true, true
 	}
 	if a2a {
 		wanted[a2aName(r)] = true
@@ -320,6 +321,29 @@ func Prune(ctx context.Context, c client.Client, r Role, keep map[string]bool, m
 				return fmt.Errorf("delete %s %s: %w", gvk.Kind, list.Items[i].GetName(), err)
 			}
 		}
+	}
+	return nil
+}
+
+// BibSuffix names a route's Bib policy after the route (bib.PolicySuffix,
+// ADR 0030): Prune keeps it while its route is kept, and removes it only
+// with its route.
+const BibSuffix = "-bib"
+
+// MCPRouteName and ModelRouteName name a role's HTTPRoutes, which its Bib
+// policies target.
+func MCPRouteName(r Role, connector string) string { return mcpName(r, connector) }
+
+// ModelRouteName names a role's route to a model.
+func ModelRouteName(r Role, model string) string { return modelName(r, model) }
+
+// ApplyBib applies a route's Bib policy with the role's labels and owner,
+// like the route's other policies.
+func ApplyBib(ctx context.Context, c client.Client, r Role, policy *unstructured.Unstructured) error {
+	obj := r.object(PolicyGVK, policy.GetName())
+	obj.Object["spec"] = policy.Object["spec"]
+	if err := apply.Strict(ctx, c, obj); err != nil {
+		return fmt.Errorf("apply policy %s: %w", obj.GetName(), err)
 	}
 	return nil
 }

@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -50,6 +51,10 @@ const (
 	controllerPort    = 8083
 	// mcpTimeout bounds one tool call of the agent.
 	mcpTimeout = "30s"
+	// discoveryLabel set to discoveryDisabled on a RemoteMCPServer stops
+	// the controller's tool discovery (kagent v0.10.6).
+	discoveryLabel    = "kagent.dev/discovery"
+	discoveryDisabled = "disabled"
 )
 
 // ErrEmptyAllowList refuses a tool server without tools. On kagent 0.10.6 an
@@ -180,6 +185,15 @@ func remoteMCPServer(a engine.Agent, ts engine.ToolServer, labels map[string]str
 	obj.SetGroupVersionKind(remoteMCPServerGVK)
 	obj.SetName(a.Name + "-" + ts.Connector)
 	obj.SetNamespace(a.Namespace)
+	if a.Sidecar != nil {
+		// kagent's controller cannot reach the pod's loopback: its tool
+		// discovery is off, the server stays Accepted with the reason
+		// DiscoveryDisabled and the agent resolves its tools at run time
+		// (kagent v0.10.6, go/core/pkg/consts/labels.go; ADR 0030).
+		with := maps.Clone(labels)
+		with[discoveryLabel] = discoveryDisabled
+		labels = with
+	}
 	obj.SetLabels(labels)
 	obj.Object["spec"] = map[string]any{
 		keyDescription:     fmt.Sprintf("%s connector, through the gateway route of %s", ts.Connector, a.Name),
@@ -214,6 +228,27 @@ func renderAgent(a engine.Agent, labels map[string]string, hash string) *unstruc
 	if a.CaptureContent {
 		capture = "true"
 	}
+	deployment := map[string]any{
+		"env": []any{
+			map[string]any{keyName: "ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS", "value": capture},
+			map[string]any{keyName: "TRACELOOP_TRACE_CONTENT", "value": capture},
+		},
+		"resources": map[string]any{
+			"requests": map[string]any{"cpu": "50m", "memory": "128Mi"},
+			"limits":   map[string]any{"memory": "512Mi"},
+		},
+	}
+	if a.Sidecar != nil {
+		// SharedDeploymentSpec (kagent v0.10.6): volumes are added to the
+		// pod, extraContainers run beside the agent's container, which
+		// mounts none of them (its volumeMounts are left unset).
+		volumes := make([]any, 0, len(a.Sidecar.Volumes))
+		for i := range a.Sidecar.Volumes {
+			volumes = append(volumes, toMap(&a.Sidecar.Volumes[i]))
+		}
+		deployment["volumes"] = volumes
+		deployment["extraContainers"] = []any{toMap(&a.Sidecar.Container)}
+	}
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(agentGVK)
 	obj.SetName(a.Name)
@@ -235,19 +270,17 @@ func renderAgent(a engine.Agent, labels map[string]string, hash string) *unstruc
 				"id": a.Skill.ID, keyName: a.Skill.ID, keyDescription: a.Skill.Description,
 				"tags": toAny(a.Skill.Tags), "inputModes": []any{"text"}, "outputModes": []any{"text"},
 			}}},
-			"deployment": map[string]any{
-				"env": []any{
-					map[string]any{keyName: "ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS", "value": capture},
-					map[string]any{keyName: "TRACELOOP_TRACE_CONTENT", "value": capture},
-				},
-				"resources": map[string]any{
-					"requests": map[string]any{"cpu": "50m", "memory": "128Mi"},
-					"limits":   map[string]any{"memory": "512Mi"},
-				},
-			},
+			"deployment": deployment,
 		},
 	}
 	return obj
+}
+
+// toMap is a Kubernetes core type as unstructured content, its fields
+// named as the API names them.
+func toMap(obj any) map[string]any {
+	m, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(obj) // a core type: cannot fail
+	return m
 }
 
 func instructionsName(agent string) string { return agent + "-instructions" }

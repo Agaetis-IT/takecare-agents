@@ -141,6 +141,18 @@ status:
 
 In the demo, `ProductionReady` stays `False` with its list: useful in a meeting or at the start of a pilot to show the path to production.
 
+### `BibReady`
+
+`BibReady` reports the cluster's service-account issuer and its keys (JWKS), which the Bib policies of TakeCare's agents render (ADR 0030, decision 4; spec 16 §17.1). The operator reads `/.well-known/openid-configuration` and `/openid/v1/jwks` from the API server with its own identity, through Kubernetes' default `system:service-account-issuer-discovery` binding: at start, then every 5 minutes. It keeps the last keys read whole.
+
+| Status | Reason | When |
+|---|---|---|
+| `True` | `Ready` | the issuer and its keys were read at the last attempt; the message names the issuer and the time |
+| `False` | `IssuerUnknown` | no read has succeeded yet: every Bib policy renders `Require: false` and refuses all calls |
+| `False` | `DiscoveryUnreadable` | the last read failed: the message names the document and the HTTP status (never its body), and says the keys of the last good read are kept |
+
+`BibReady` does not gate `Ready`, since the routes keep working on the kept keys. Each change of its status or reason emits one event, `Normal` when it turns `True` and `Warning` otherwise.
+
 ## Behaviour
 
 - Changes are picked up by roles and connectors without restart; their controllers watch the platform.

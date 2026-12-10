@@ -30,6 +30,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -39,6 +40,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/apply"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
@@ -174,6 +176,17 @@ type Reconciler struct {
 	Probe *PromProbe
 	// Telemetry follows spec.observability: the operator's own trace export.
 	Telemetry TelemetryApplier
+	// Bib reports the reader of the cluster's issuer and keys, which the
+	// Bib policies of TakeCare's agents render (ADR 0030, decision 4), as
+	// BibReady; none when nil.
+	Bib BibState
+	// BibEvents wakes the platform when that state changes.
+	BibEvents <-chan event.TypedGenericEvent[struct{}]
+}
+
+// BibState is what the controller needs from bib.Reader.
+type BibState interface {
+	State() bib.State
 }
 
 // TelemetryApplier is what the controller needs from internal/telemetry.
@@ -228,6 +241,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.productionGaps(ctx, &platform, st, gatewayNS, gatewayName); err != nil {
 		return ctrl.Result{}, err
 	}
+	// BibReady never gates Ready: a failed read keeps the last keys and the
+	// routes keep working; with no keys ever read, the roles say it.
+	var bibReady *metav1.Condition
+	if r.Bib != nil {
+		ok, reason, message := r.Bib.State().Condition()
+		st.set(v1alpha1.ConditionBibReady, ok, reason, message)
+		bibReady, _ = st.get(v1alpha1.ConditionBibReady)
+	}
 
 	ready := st.allTrue(v1alpha1.ConditionGatewayReady, v1alpha1.ConditionModelsReady, v1alpha1.ConditionObservability)
 	if ready {
@@ -236,8 +257,20 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		st.set(v1alpha1.ConditionReady, false, ReasonNotReady, st.firstFalse(v1alpha1.ConditionGatewayReady, v1alpha1.ConditionModelsReady, v1alpha1.ConditionObservability))
 	}
 	wasReady := meta.IsStatusConditionTrue(platform.Status.Conditions, v1alpha1.ConditionReady)
+	var wasBib *metav1.Condition // a copy: writeStatus changes the conditions in place
+	if c := meta.FindStatusCondition(platform.Status.Conditions, v1alpha1.ConditionBibReady); c != nil {
+		was := *c
+		wasBib = &was
+	}
 	if err := r.writeStatus(ctx, &platform, st); err != nil {
 		return ctrl.Result{}, err
+	}
+	if bibReady != nil && (wasBib == nil || wasBib.Status != bibReady.Status || wasBib.Reason != bibReady.Reason) {
+		kind := corev1.EventTypeWarning
+		if bibReady.Status == metav1.ConditionTrue {
+			kind = corev1.EventTypeNormal
+		}
+		r.Recorder.Eventf(&platform, nil, kind, v1alpha1.ConditionBibReady, "Reconcile", "%s", bibReady.Message)
 	}
 	if ready != wasReady {
 		if ready {
@@ -880,6 +913,10 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Probe != nil {
 		b = b.WatchesRawSource(source.TypedChannel(r.Probe.Events(), handler.TypedEnqueueRequestsFromMapFunc(
 			func(_ context.Context, req reconcile.Request) []reconcile.Request { return []reconcile.Request{req} })))
+	}
+	if r.BibEvents != nil {
+		b = b.WatchesRawSource(source.TypedChannel(r.BibEvents, handler.TypedEnqueueRequestsFromMapFunc(
+			func(context.Context, struct{}) []reconcile.Request { return []reconcile.Request{{Name: PlatformName}} })))
 	}
 	for _, gvk := range []schema.GroupVersionKind{policyGVK, backendGVK} {
 		obj := &unstructured.Unstructured{}

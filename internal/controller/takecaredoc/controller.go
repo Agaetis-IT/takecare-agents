@@ -41,8 +41,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
@@ -126,6 +128,13 @@ type Reconciler struct {
 	Probe  CardProbe
 	// MCP calls the Map's entry tool to cover scope.entities.
 	MCP MapCaller
+	// Bib renders the Bib of the Doc's agent (ADR 0030): its sidecar and
+	// the policy on each of its model and MCP routes. The operator always
+	// sets it; nil renders none, for the tests of other features.
+	Bib *roleagent.Bib
+	// BibEvents wakes every Doc when the cluster's issuer or keys change
+	// (bib.Reader.Subscribe), so that their policies are rendered again.
+	BibEvents <-chan event.TypedGenericEvent[struct{}]
 	// Now is replaceable in tests.
 	Now func() time.Time
 
@@ -341,17 +350,26 @@ func (r *Reconciler) reconcileDoc(ctx context.Context, d *v1alpha1.TakeCareDoc, 
 		return ctrl.Result{RequeueAfter: requeueNotReady}, r.removeAll(ctx, d, role)
 	}
 
+	sidecar, base, err := r.Bib.Render(p.Status.GatewayURL)
+	if err != nil {
+		st.set(v1alpha1.ConditionEngineReady, false, ReasonNotRendered, "not rendered: "+err.Error())
+		st.pendingSince = nil
+		st.ready(d.Spec.Suspend)
+		return ctrl.Result{RequeueAfter: requeueNotReady}, nil
+	}
 	gw := routes.Gateway{Name: p.Spec.Gateway.GatewayRef.Name}
 	ep := r.Engine.Endpoint(r.EngineNamespace, doc.AgentName(d))
 	// The gateway's layer first and never deferred.
 	keep := map[string]bool{}
 	var servers []engine.ToolServer
+	bibRoutes := []string{routes.ModelRouteName(role, model)}
 	for _, b := range bound.rendered {
 		keep[b.name] = true
 		if err := routes.EnsureMCP(ctx, r.Client, gw, role, routes.MCP{Connector: b.name, Backend: "mcp-" + b.name, Tools: b.tools}); err != nil {
 			return ctrl.Result{}, err
 		}
-		servers = append(servers, engine.ToolServer{Connector: b.name, URL: p.Status.GatewayURL + routes.MCPPath(role, b.name), Tools: b.tools})
+		servers = append(servers, engine.ToolServer{Connector: b.name, URL: base + routes.MCPPath(role, b.name), Tools: b.tools})
+		bibRoutes = append(bibRoutes, routes.MCPRouteName(role, b.name))
 	}
 	if err := routes.EnsureA2A(ctx, r.Client, gw, role, ep); err != nil {
 		return ctrl.Result{}, err
@@ -362,24 +380,34 @@ func (r *Reconciler) reconcileDoc(ctx context.Context, d *v1alpha1.TakeCareDoc, 
 	if err := routes.Prune(ctx, r.Client, role, keep, []string{model}, true); err != nil {
 		return ctrl.Result{}, err
 	}
-	modelConfig, err := r.ensureModelConfig(ctx, d, p, role, model, st)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-
+	// The Doc's own model configuration in the engine (spec 01): the
+	// platform model's identifier, reached through the Doc's model route,
+	// with the engine's dummy key (ADR 0004); named after the agent, which
+	// is unique per Doc. It is applied with the agent's render, never
+	// before it: its base URL names the sidecar when the agent has one.
+	modelConfig := roleagent.ModelConfigAt(p, role, model, doc.AgentName(d), r.EngineNamespace, doc.OwnerLabels(d), base)
 	desired, err := doc.Agent{
-		Doc: d, EngineNamespace: r.EngineNamespace, Model: modelConfig, Tools: servers,
+		Doc: d, EngineNamespace: r.EngineNamespace, Model: modelConfig.Name, Tools: servers,
 		Types: bound.types, Readable: bound.readable, BlindSpots: bound.blindSpotLines(), CaptureContent: p.Spec.Observability.CaptureContent,
 	}.Render()
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	requeue, err := r.renderAgent(ctx, d, desired, st)
+	desired.Sidecar = sidecar
+	requeue, err := r.renderAgent(ctx, d, desired, modelConfig, st)
 	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.modelReadiness(ctx, model, modelConfig.Name, st); err != nil {
 		return ctrl.Result{}, err
 	}
 	if !st.isTrue(v1alpha1.ConditionEngineReady) && st.reason(v1alpha1.ConditionEngineReady) != ReasonRenderPending {
 		if err := r.engineReady(ctx, d, desired, p.Status.GatewayURL+ep.Path+agentCardPath, st); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if r.Bib != nil {
+		if err := r.bib(ctx, role, desired, bibRoutes, st); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -395,16 +423,21 @@ func (r *Reconciler) reconcileDoc(ctx context.Context, d *v1alpha1.TakeCareDoc, 
 	return ctrl.Result{}, nil
 }
 
-// renderAgent applies the agent unless an investigation of the Doc is
-// Running and its timeout has not passed; it returns when to look again.
-func (r *Reconciler) renderAgent(ctx context.Context, d *v1alpha1.TakeCareDoc, desired engine.Agent, st *status) (time.Duration, error) {
+// renderAgent applies the agent's whole render, unless an investigation
+// of the Doc is Running and its timeout has not passed; it returns when
+// to look again. A new agent's model configuration is applied first, an
+// existing agent's right after its new template. While a render waits,
+// the model configuration waits with it: its base URL may name a sidecar
+// the running agent does not have yet. Applied in one pass, the render
+// rolls the agent once (ADR 0030, decision 8).
+func (r *Reconciler) renderAgent(ctx context.Context, d *v1alpha1.TakeCareDoc, desired engine.Agent, model engine.Model, st *status) (time.Duration, error) {
 	current, err := r.Engine.RenderedHash(ctx, desired.Namespace, desired.Name)
 	if err != nil {
 		return 0, err
 	}
 	if current == r.Engine.Hash(desired) {
 		st.pendingSince = nil
-		return 0, nil
+		return 0, r.Models.EnsureModel(ctx, model)
 	}
 	if current != "" {
 		running, until, err := r.runningUntil(ctx, d)
@@ -422,7 +455,19 @@ func (r *Reconciler) renderAgent(ctx context.Context, d *v1alpha1.TakeCareDoc, d
 			return until.Sub(now) + time.Second, nil
 		}
 	}
-	if err := r.Engine.EnsureAgent(ctx, desired); err != nil {
+	// A new agent needs its model configuration to exist first. An agent
+	// already running gets its new template first and its model
+	// configuration right after: kagent rolls the Deployment on a changed
+	// model configuration too, and the other order would roll the old
+	// template once, without the sidecar the new base URL names.
+	first, then := func() error { return r.Models.EnsureModel(ctx, model) }, func() error { return r.Engine.EnsureAgent(ctx, desired) }
+	if current != "" {
+		first, then = then, first
+	}
+	if err := first(); err != nil {
+		return 0, err
+	}
+	if err := then(); err != nil {
 		return 0, err
 	}
 	st.pendingSince = nil
@@ -538,24 +583,59 @@ func (r *Reconciler) platform(ctx context.Context) (*v1alpha1.TakeCarePlatform, 
 	return &list.Items[0], nil
 }
 
-// ensureModelConfig writes the Doc's own model configuration in the engine:
-// the platform model's identifier, reached through the Doc's model route
-// (spec 01), with the engine's dummy key (ADR 0004). It is named after the
-// agent, which is unique per Doc; one model per Doc today. ModelResolved
-// adds the engine's verdict on it.
-func (r *Reconciler) ensureModelConfig(ctx context.Context, d *v1alpha1.TakeCareDoc, p *v1alpha1.TakeCarePlatform, role routes.Role, model string, st *status) (string, error) {
-	name := doc.AgentName(d)
-	if err := r.Models.EnsureModel(ctx, roleagent.ModelConfig(p, role, model, name, r.EngineNamespace, doc.OwnerLabels(d))); err != nil {
-		return "", err
-	}
+// modelReadiness adds the engine's verdict on the Doc's model
+// configuration to ModelResolved.
+func (r *Reconciler) modelReadiness(ctx context.Context, model, name string, st *status) error {
 	readiness, err := r.Models.ModelReadiness(ctx, r.EngineNamespace, name)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !readiness.Ready {
 		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
 	}
-	return name, nil
+	return nil
+}
+
+// currentAgents is the engine's verdict on an agent at its latest
+// rendering (kagent0103.Agents.AgentCurrent).
+type currentAgents interface {
+	AgentCurrent(ctx context.Context, namespace, name string) (engine.Readiness, error)
+}
+
+// bib applies the Bib policies of the Doc's model and MCP routes and
+// carries their state into EngineReady (ADR 0030, decision 8). A route's
+// policy is first applied once the agent is Ready at the render that
+// carries the sidecar: the engine holds that render, and has reconciled
+// it, and calls the agent Ready.
+func (r *Reconciler) bib(ctx context.Context, role routes.Role, desired engine.Agent, names []string, st *status) error {
+	ready := false
+	current, err := r.Engine.RenderedHash(ctx, desired.Namespace, desired.Name)
+	if err != nil {
+		return err
+	}
+	if current == r.Engine.Hash(desired) {
+		var readiness engine.Readiness
+		if c, ok := r.Engine.(currentAgents); ok {
+			readiness, err = c.AgentCurrent(ctx, desired.Namespace, desired.Name)
+		} else {
+			readiness, err = r.Engine.AgentReadiness(ctx, desired.Namespace, desired.Name)
+		}
+		if err != nil {
+			return err
+		}
+		ready = readiness.Ready
+	}
+	state, err := r.Bib.Policies(ctx, r.Client, role, names, bib.Subject(desired.Namespace, desired.Name), ready)
+	if err != nil {
+		return err
+	}
+	switch {
+	case st.reason(v1alpha1.ConditionEngineReady) == ReasonReady:
+		state.SetEngineReady(st.set)
+	case state.Rejected && st.isTrue(v1alpha1.ConditionEngineReady):
+		st.set(v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonBibRejected, state.Message)
+	}
+	return nil
 }
 
 // resolveModel returns the engine's model name for the Doc, empty when it
@@ -900,6 +980,10 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(gvk)
 		b = b.Owns(u)
+	}
+	if r.BibEvents != nil {
+		b = b.WatchesRawSource(source.TypedChannel(r.BibEvents, handler.TypedEnqueueRequestsFromMapFunc(
+			func(ctx context.Context, _ struct{}) []reconcile.Request { return r.docs(ctx) })))
 	}
 	for _, gvk := range append(r.Engine.AgentTypes(), r.Models.OwnedTypes()...) {
 		u := &unstructured.Unstructured{}

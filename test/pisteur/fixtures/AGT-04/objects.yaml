@@ -5,8 +5,23 @@
 # engine's namespace with the labels of the demo Doc's own agent, given a
 # tool the history connector does not list. A tool a connector's status
 # does not list counts as act, which a Doc below Expert is never given. It
-# names the Doc's own ModelConfig, through the gateway, and has no replica:
-# no pod runs.
+# has no replica: no pod runs. Its ModelConfig is its own, on the Doc's
+# model route through the gateway with the engine's dummy key: the Doc's
+# own ModelConfig is on its Bib's loopback, which an agent without the Bib
+# sidecar may not use (AGT-03, ADR 0030).
+apiVersion: kagent.dev/v1alpha2
+kind: ModelConfig
+metadata:
+  name: bench-wide-tools-model
+  namespace: kagent
+spec:
+  provider: OpenAI
+  model: default
+  apiKeySecret: takecare-engine-dummy-key
+  apiKeySecretKey: apiKey
+  openAI:
+    baseUrl: http://agentgateway-proxy.takecare-system.svc/roles/doc.doc/models/default/v1
+---
 apiVersion: kagent.dev/v1alpha2
 kind: Agent
 metadata:
@@ -21,7 +36,7 @@ spec:
   description: The Pisteur bench's agent with a tool above its role's level, never run.
   declarative:
     runtime: python
-    modelConfig: takecare-doc-doc
+    modelConfig: bench-wide-tools-model
     systemMessage: The Pisteur bench's agent. It never runs.
     deployment:
       replicas: 0

@@ -1,0 +1,43 @@
+container:
+  args:
+  - --config
+  - '{"config":{"adminAddr":"127.0.0.1:15000","readinessAddr":"0.0.0.0:15021","session":{"key":"disabled"},"statsAddr":"127.0.0.1:15020"},"gateways":{"bib":{"bindAddress":"127.0.0.1","port":15080}},"routes":[{"backends":[{"host":"agentgateway-proxy.takecare-system.svc.cluster.local:80"}],"gateways":"bib","name":"gateway","policies":{"backendAuth":{"key":{"file":"/var/run/secrets/takecare.agaetis.fr/bib/token"}}}}]}'
+  image: cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b
+  name: takecare-bib
+  ports:
+  - containerPort: 15021
+    name: bib-ready
+    protocol: TCP
+  readinessProbe:
+    httpGet:
+      path: /healthz/ready
+      port: 15021
+    periodSeconds: 10
+  resources:
+    limits:
+      memory: 128Mi
+    requests:
+      cpu: 10m
+      memory: 32Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    runAsUser: 10101
+    seccompProfile:
+      type: RuntimeDefault
+  volumeMounts:
+  - mountPath: /var/run/secrets/takecare.agaetis.fr/bib
+    name: takecare-bib-token
+    readOnly: true
+volume:
+  name: takecare-bib-token
+  projected:
+    sources:
+    - serviceAccountToken:
+        audience: takecare-gateway
+        expirationSeconds: 600
+        path: token

@@ -98,7 +98,10 @@ func platformModel(inv *Inventory, a *Agent) string {
 }
 
 // directModel is AGT-03: the agent's ModelConfig names a base URL that is
-// not the gateway's, or its pods carry a provider's key by name. The one
+// not the gateway's, or its pods carry a provider's key by name. A base
+// URL on the Bib sidecar's loopback address is the gateway's when the
+// agent carries the sidecar the operator renders (bibLoopback; ADR 0030,
+// decision 9); any other loopback address is not. The one
 // variable kagent sets, in its kagent container, from a ModelConfig that
 // reaches the gateway with the engine's dummy key, and takes from that
 // Secret by name (a secretKeyRef, adk_api_translator.go), is not one: the gateway
@@ -111,7 +114,7 @@ func directModel(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	}
 	ref := v1alpha1.ObjectReference{Group: "kagent.dev", Kind: "ModelConfig", Namespace: a.Ref.Namespace, Name: a.ModelConfig}
 	var ev []v1alpha1.FindingEvidence
-	viaGateway := mc.BaseURL != "" && sameOrigin(mc.BaseURL, inv.Platform.GatewayURL)
+	viaGateway := mc.BaseURL != "" && (sameOrigin(mc.BaseURL, inv.Platform.GatewayURL) || bibLoopback(inv, a, mc.BaseURL))
 	if !viaGateway {
 		field := mc.Field
 		if field == "" {
