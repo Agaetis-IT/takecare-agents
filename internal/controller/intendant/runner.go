@@ -783,13 +783,7 @@ func (w *Runner) survey(ctx context.Context, s *v1alpha1.TakeCareSurvey) (v1alph
 		return out, none, importFailure(ctx, vctx, err)
 	}
 	res.Layers = append(res.Layers, invLayer)
-	// The full set, before the status: the not-seen line of what does not
-	// fit goes into both.
-	name := proposalsName(s.Name)
-	data, err := proposalsData(&res, name)
-	if err == nil {
-		err = w.recordProposals(ctx, s, name, data)
-	}
+	name, eq, err := w.record(ctx, s, &res, &in)
 	if err != nil {
 		return out, none, fail(failRecord, err)
 	}
@@ -803,8 +797,36 @@ func (w *Runner) survey(ctx context.Context, s *v1alpha1.TakeCareSurvey) (v1alph
 	}
 	out = outcome(res, idx.revision, blind)
 	out.ProposalsConfigMap, out.Usage, out.Inventory = name, pu.usage, inventory(items)
+	out.EquipmentProposals = eq.proposals
+	if eq.layer != nil {
+		out.Layers = append(out.Layers, *eq.layer)
+	}
 	pu.say(&out.Conditions, s.Generation)
 	return out, res, nil
+}
+
+// recordedEquipment is what the equipment proposals add to the status.
+type recordedEquipment struct {
+	proposals *v1alpha1.EquipmentProposals
+	layer     *v1alpha1.SurveyLayer
+}
+
+// record writes the survey's ConfigMaps: the Map's full set of proposals,
+// before the status, so that the not-seen line of what does not fit goes
+// into both; then the equipment proposals (spec 18 §6.1), operator code
+// run whether or not the agent pass ran.
+func (w *Runner) record(ctx context.Context, s *v1alpha1.TakeCareSurvey, res *discovery.Result,
+	in *v1alpha1.TakeCareIntendant) (string, recordedEquipment, error) {
+	name := proposalsName(s.Name)
+	data, err := proposalsData(res, name)
+	if err == nil {
+		err = w.recordProposals(ctx, s, name, data)
+	}
+	if err != nil {
+		return "", recordedEquipment{}, err
+	}
+	eq, layer, err := w.equipmentProposals(ctx, s, in)
+	return name, recordedEquipment{eq, layer}, err
 }
 
 // observer turns the import's calls into the survey's child spans, timed

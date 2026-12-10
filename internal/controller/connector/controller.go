@@ -449,6 +449,12 @@ func (r *Reconciler) discover(ctx context.Context, c *v1alpha1.TakeCareConnector
 			class = v1alpha1.ToolRead
 		}
 		ts := v1alpha1.ToolStatus{Name: t.Name, Class: class, Source: source}
+		// The tool's own digest, for the Intendant's evidence of what
+		// changed between two tool sets (spec 18 §6.1); none when its
+		// fields do not serialize.
+		if d, err := equipment.ToolDigest(t); err == nil {
+			ts.Digest = d
+		}
 		o := overrides[t.Name]
 		if o.Class != "" && o.Class != class {
 			changes = append(changes, v1alpha1.ToolClassChange{Name: t.Name, From: class, To: o.Class})

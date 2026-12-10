@@ -264,6 +264,119 @@ spec:
                   taskID:
                     type: string
                 type: object
+              equipmentProposals:
+                description: The survey's proposals to the equipment list (spec 18
+                  §6.1).
+                properties:
+                  configMap:
+                    description: |-
+                      The ConfigMap, owned by the survey, that holds the full set and the
+                      tool sets seen.
+                    maxLength: 253
+                    type: string
+                  counts:
+                    description: Counts the full set.
+                    properties:
+                      add:
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      remove:
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      total:
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      update:
+                        format: int32
+                        minimum: 0
+                        type: integer
+                    required:
+                    - add
+                    - remove
+                    - total
+                    - update
+                    type: object
+                  items:
+                    description: |-
+                      The first proposals, sorted by kind and name; the full set is in
+                      configMap.
+                    items:
+                      description: |-
+                        EquipmentProposal is one change the survey proposes to the equipment
+                        list. It carries names and digests, never a tool's description or schema.
+                      properties:
+                        action:
+                          description: ProposalAction is what a proposal does to the
+                            Map.
+                          enum:
+                          - Add
+                          - Update
+                          - Remove
+                          type: string
+                        entry:
+                          description: |-
+                            The entry as the list would hold it (YAML); empty for a whole
+                            entry's Remove and for an Update whose entry is full.
+                          maxLength: 4096
+                          type: string
+                        evidence:
+                          description: 'What supports the proposal: tool names and
+                            digests only.'
+                          items:
+                            maxLength: 253
+                            type: string
+                          maxItems: 20
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        id:
+                          description: |-
+                            Stable across surveys: 16 hex characters of the SHA-256 of
+                            "equipment", the action, the kind and the name, separated by NUL.
+                          maxLength: 64
+                          minLength: 1
+                          type: string
+                        kind:
+                          description: |-
+                            EquipmentKind is the kind of an equipment list entry a proposal changes
+                            (spec 18 §6.1).
+                          enum:
+                          - McpServer
+                          - Instructions
+                          type: string
+                        name:
+                          description: 'The entry''s name: an MCP server''s, or the
+                            role kind of instructions.'
+                          maxLength: 63
+                          minLength: 1
+                          type: string
+                      required:
+                      - action
+                      - id
+                      - kind
+                      - name
+                      type: object
+                    maxItems: 20
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - id
+                    x-kubernetes-list-type: map
+                  unused:
+                    description: |-
+                      The list's entries and digests nothing used at this survey, as
+                      "<kind>/<name>" or "<kind>/<name>/<digest>": the next survey proposes
+                      the removal of those it finds unused again.
+                    items:
+                      maxLength: 150
+                      type: string
+                    maxItems: 400
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - counts
+                type: object
               inventory:
                 description: |-
                   Inventory lists the agents and MCP servers in circulation on the

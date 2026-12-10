@@ -37,34 +37,61 @@ func ToolSetDigest(tools []mcp.Tool) (string, error) {
 		if i > 0 && sorted[i-1].Name == t.Name {
 			return "", fmt.Errorf("%w: %s", ErrDuplicateToolName, t.Name)
 		}
-		tool := map[string]any{"name": t.Name}
-		if t.Title != "" {
-			tool["title"] = t.Title
-		}
-		if t.Description != "" {
-			tool["description"] = t.Description
-		}
-		for key, v := range map[string]any{"inputSchema": t.InputSchema, "outputSchema": t.OutputSchema} {
-			if v == nil {
-				continue
-			}
-			d, err := decoded(v)
-			if err != nil {
-				return "", fmt.Errorf("tool %s: %s: %w", t.Name, key, err)
-			}
-			tool[key] = d
-		}
-		if t.Annotations != nil {
-			d, err := decoded(t.Annotations)
-			if err != nil {
-				return "", fmt.Errorf("tool %s: annotations: %w", t.Name, err)
-			}
-			tool["annotations"] = d
+		tool, err := toolObject(t)
+		if err != nil {
+			return "", err
 		}
 		set = append(set, tool)
 	}
+	return canonicalDigest(set)
+}
+
+// ToolDigest is the digest of one tool, serialized as the tool-set digest
+// serializes it: the JCS form of its pinned fields, hashed with SHA-256.
+// Two tool sets name the tools that changed between them by it, never by
+// their text (spec 18 §6.1).
+func ToolDigest(t mcp.Tool) (string, error) {
+	tool, err := toolObject(t)
+	if err != nil {
+		return "", err
+	}
+	return canonicalDigest(tool)
+}
+
+// toolObject is a tool's pinned fields as a JSON value, absent ones
+// omitted.
+func toolObject(t mcp.Tool) (map[string]any, error) {
+	tool := map[string]any{"name": t.Name}
+	if t.Title != "" {
+		tool["title"] = t.Title
+	}
+	if t.Description != "" {
+		tool["description"] = t.Description
+	}
+	for key, v := range map[string]any{"inputSchema": t.InputSchema, "outputSchema": t.OutputSchema} {
+		if v == nil {
+			continue
+		}
+		d, err := decoded(v)
+		if err != nil {
+			return nil, fmt.Errorf("tool %s: %s: %w", t.Name, key, err)
+		}
+		tool[key] = d
+	}
+	if t.Annotations != nil {
+		d, err := decoded(t.Annotations)
+		if err != nil {
+			return nil, fmt.Errorf("tool %s: annotations: %w", t.Name, err)
+		}
+		tool["annotations"] = d
+	}
+	return tool, nil
+}
+
+// canonicalDigest is the SHA-256 of a JSON value's JCS form.
+func canonicalDigest(v any) (string, error) {
 	var buf bytes.Buffer
-	if err := canonical(&buf, set); err != nil {
+	if err := canonical(&buf, v); err != nil {
 		return "", fmt.Errorf("canonical tool set: %w", err)
 	}
 	sum := sha256.Sum256(buf.Bytes())

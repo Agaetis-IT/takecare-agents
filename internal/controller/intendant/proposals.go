@@ -41,8 +41,14 @@ var errForeign = errors.New("a ConfigMap of that name is not the survey's")
 
 // proposalsName is the name of a survey's proposals ConfigMap; a survey
 // name too long for it is shortened with a hash, so that it stays unique.
-func proposalsName(survey string) string {
-	const prefix, suffix = "survey-", "-proposals"
+func proposalsName(survey string) string { return surveyConfigMap(survey, "-proposals") }
+
+// equipmentName is the name of a survey's equipment ConfigMap (spec 18
+// §6.1), shortened like the proposals'.
+func equipmentName(survey string) string { return surveyConfigMap(survey, "-equipment") }
+
+func surveyConfigMap(survey, suffix string) string {
+	const prefix = "survey-"
 	if len(prefix)+len(survey)+len(suffix) <= 253 {
 		return prefix + survey + suffix
 	}

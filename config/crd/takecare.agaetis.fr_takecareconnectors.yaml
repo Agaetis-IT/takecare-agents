@@ -580,6 +580,14 @@ spec:
                         Content tools enter a role's allow-list only when the role lists
                         them in spec.contentTools (ADR 0014 §5).
                       type: boolean
+                    digest:
+                      description: |-
+                        The digest of this tool as the tool-set digest serializes it (ADR
+                        0029, spec 18 §3.2): the Intendant names the tools that changed
+                        between two tool sets by it, never by their text.
+                      maxLength: 71
+                      pattern: ^sha256:[0-9a-f]{64}$
+                      type: string
                     name:
                       type: string
                     source:
