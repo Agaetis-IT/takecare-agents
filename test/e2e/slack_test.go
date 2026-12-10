@@ -110,10 +110,14 @@ func TestSlackDigest(t *testing.T) {
 	if err := json.Unmarshal(found[0].Blocks, &blocks); err != nil {
 		t.Fatal(err)
 	}
-	out := encode(t, found[0].Text, blocks)
-	if bytes.Contains(out, []byte("status: ")) || bytes.Contains(out, []byte("provenance")) {
-		t.Errorf("the digest holds an entry's content:\n%s", out)
+	if all := encode(t, found[0].Text, blocks); bytes.Contains(all, []byte("status: ")) || bytes.Contains(all, []byte("provenance")) {
+		t.Errorf("the digest holds an entry's content:\n%s", all)
 	}
+	// The equipment section (spec 18 §6.1) depends on whether the
+	// equipment list was applied before the survey whose digest stands:
+	// it is set aside, its lines checked for names only.
+	text, blocks := withoutEquipment(t, found[0].Text, blocks)
+	out := encode(t, text, blocks)
 	// The survey whose digest stands depends on the startup surveys'
 	// timing: its name is masked, its keys and counts are not.
 	masked := bytes.ReplaceAll(out, []byte(os.Getenv("E2E_SURVEY")), []byte("<survey>"))
@@ -225,6 +229,48 @@ func maskContext(line, inv string) string {
 
 // encode is a message as the goldens hold it: its text and its blocks,
 // indented, unescaped so that the masks read <n> and <trace>.
+// equipmentLine starts a digest's equipment section (intendant.EquipmentLine).
+const equipmentLine = "Equipment proposals: "
+
+// equipmentKey is a line of the equipment section: counts, a proposal's
+// action, kind and name, or how many more.
+var equipmentKey = regexp.MustCompile(`^(Equipment proposals: Add \d+ · Update \d+ · Remove \d+|(Add|Update|Remove) (McpServer|Instructions) [A-Za-z0-9-]+|and \d+ more)$`)
+
+// withoutEquipment returns a digest's text and blocks without its
+// equipment section, after checking that each of its lines is a count, a
+// name or a remainder: never an entry or a tool's text.
+func withoutEquipment(t *testing.T, text string, blocks []map[string]any) (string, []map[string]any) {
+	t.Helper()
+	var keep []map[string]any
+	for _, b := range blocks {
+		txt, _ := b["text"].(map[string]any)
+		if s, _ := txt["text"].(string); strings.HasPrefix(s, equipmentLine) {
+			for line := range strings.SplitSeq(s, "\n") {
+				if !equipmentKey.MatchString(line) {
+					t.Errorf("an equipment line of the digest is not a count or a name: %q", line)
+				}
+			}
+			continue
+		}
+		keep = append(keep, b)
+	}
+	var lines []string
+	in := false
+	for line := range strings.SplitSeq(text, "\n") {
+		switch {
+		case strings.HasPrefix(line, equipmentLine):
+			in = true
+			continue
+		case in && strings.HasPrefix(line, "Survey "):
+			in = false
+		case in:
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"), keep
+}
+
 func encode(t *testing.T, text string, blocks []map[string]any) []byte {
 	t.Helper()
 	var out bytes.Buffer

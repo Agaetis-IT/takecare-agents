@@ -80,16 +80,20 @@ func loadReviewState(dir string) (*reviewState, error) {
 
 // decided reports whether p was decided, in any survey, with the same
 // content; the latest decision on its id counts.
-func (s *reviewState) decided(p *v1alpha1.Proposal) bool {
+func (s *reviewState) decided(p *v1alpha1.Proposal) bool { return s.decidedID(p.ID, digest(p)) }
+
+// decidedID reports whether the proposal id was decided with the content
+// digest dg: a Map or an equipment proposal.
+func (s *reviewState) decidedID(id, dg string) bool {
 	found := ""
 	for _, sv := range s.Surveys {
 		for _, d := range sv.Proposals {
-			if d.ID == p.ID {
+			if d.ID == id {
 				found = d.Digest
 			}
 		}
 	}
-	return found != "" && found == digest(p)
+	return found != "" && found == dg
 }
 
 // record adds the decisions of one run, replacing earlier decisions on

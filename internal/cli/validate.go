@@ -4,7 +4,9 @@
 package cli
 
 import (
+	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +14,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/agaetis-it/takecare-agents/internal/equipment/listfile"
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 	"github.com/agaetis-it/takecare-agents/internal/questionnaire"
 	"github.com/agaetis-it/takecare-agents/internal/questionnaire/builtin"
@@ -37,29 +40,53 @@ type Validation struct {
 	// QuestionFaults are every fault of every question file at once, each
 	// naming its file.
 	QuestionFaults []string `json:"questionFaults,omitempty"`
+	// EquipmentFile is the equipment list's file --equipment gave, and
+	// EquipmentFaults every fault of it (spec 18 §6.3).
+	EquipmentFile   string   `json:"equipmentFile,omitempty"`
+	EquipmentFaults []string `json:"equipmentFaults,omitempty"`
 }
 
-func (a *app) validate(args []string) int {
+func (a *app) validate(ctx context.Context, args []string) int {
 	var (
-		c            common
-		mapDir       string
-		questionsDir string
+		c             common
+		mapDir        string
+		questionsDir  string
+		equipmentFile string
 	)
 	flags := a.newFlags("validate")
 	c.register(flags)
 	flags.StringVar(&mapDir, "map-dir", "map", "the Map directory")
 	flags.StringVar(&questionsDir, "questions", "", "also check the question files of this directory, without running them")
+	flags.StringVar(&equipmentFile, "equipment", "", "check this equipment list's file instead of the Map; the Map too with --map-dir")
 	if code := a.parse(flags, &c, args); code >= 0 {
 		return code
 	}
-	files, err := readMapDir(mapDir)
-	if err != nil {
-		return a.fail("validate: %v", err)
+	// With --equipment, the Map is checked only when --map-dir is given.
+	withMap := equipmentFile == ""
+	flags.Visit(func(f *flag.Flag) { withMap = withMap || f.Name == "map-dir" })
+	v := Validation{SchemaVersion: validateSchemaVersion, Valid: true}
+	if withMap {
+		files, err := readMapDir(mapDir)
+		if err != nil {
+			return a.fail("validate: %v", err)
+		}
+		v.MapDir, v.Faults = mapDir, faults(files)
+		if v.Valid = len(v.Faults) == 0; v.Valid {
+			v.Entries = entries(files)
+		}
 	}
-	v := Validation{SchemaVersion: validateSchemaVersion, MapDir: mapDir, Faults: faults(files)}
-	if v.Valid = len(v.Faults) == 0; v.Valid {
-		v.Entries = entries(files)
+	if equipmentFile != "" {
+		raw, err := os.ReadFile(equipmentFile) //nolint:gosec // the file the person names
+		if err != nil {
+			return a.fail("validate: read the equipment file: %v", err)
+		}
+		v.EquipmentFile = equipmentFile
+		if v.EquipmentFaults, err = listfile.Check(ctx, raw); err != nil {
+			return a.fail("validate: %v", err)
+		}
+		v.Valid = v.Valid && len(v.EquipmentFaults) == 0
 	}
+	var err error
 	if questionsDir != "" {
 		if err := checkQuestions(questionsDir, &v); err != nil {
 			return a.fail("validate: %v", err)
@@ -111,10 +138,19 @@ func checkQuestions(dir string, v *Validation) error {
 
 func (a *app) printValidation(v Validation) error {
 	var b strings.Builder
-	if len(v.Faults) == 0 {
+	switch {
+	case v.MapDir == "":
+	case len(v.Faults) == 0:
 		fmt.Fprintf(&b, "%s: valid, %d entries\n", v.MapDir, v.Entries)
-	} else {
+	default:
 		fmt.Fprintf(&b, "%s: %d faults\n  %s\n", v.MapDir, len(v.Faults), strings.Join(v.Faults, "\n  "))
+	}
+	switch {
+	case v.EquipmentFile == "":
+	case len(v.EquipmentFaults) == 0:
+		fmt.Fprintf(&b, "%s: valid\n", v.EquipmentFile)
+	default:
+		fmt.Fprintf(&b, "%s: %d faults\n  %s\n", v.EquipmentFile, len(v.EquipmentFaults), strings.Join(v.EquipmentFaults, "\n  "))
 	}
 	switch {
 	case v.QuestionsDir == "":
