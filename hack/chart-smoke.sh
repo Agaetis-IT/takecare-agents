@@ -567,17 +567,20 @@ mcp_forbidden_with() {
 # mcp_stream_and_close NAMESPACE POD URL: succeeds when a session's
 # standalone stream (GET) is opened and its close (DELETE) accepted, as the
 # operator's MCP client does them: a route-level rule must let both through.
+# The three requests present the AUTH header line, as the operator's client
+# presents its token on each of them (a route with a -bib refuses any
+# request without it).
 mcp_stream_and_close() {
   local out
   # shellcheck disable=SC2016 # the script expands in the pod, not here
   out="$(kubectl -n "$1" exec "$2" -- sh -c '
-    url=$0 accept="Accept: application/json, text/event-stream" json="Content-Type: application/json"
-    sid=$(curl -s -m 10 -D - -o /dev/null -X POST -H "$json" -H "$accept" \
+    url=$0 auth=$1 accept="Accept: application/json, text/event-stream" json="Content-Type: application/json"
+    sid=$(curl -s -m 10 -D - -o /dev/null -X POST -H "$json" -H "$accept" -H "$auth" \
       -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"0\"}}}" "$url" |
       tr -d "\r" | sed -n "s/^[Mm]cp-[Ss]ession-[Ii]d: //p")
-    echo "GET $(curl -s -m 3 -o /dev/null -w "%{http_code}" -H "Accept: text/event-stream" -H "Mcp-Session-Id: $sid" "$url")"
-    echo "DELETE $(curl -s -m 10 -o /dev/null -w "%{http_code}" -X DELETE -H "Mcp-Session-Id: $sid" "$url")"
-  ' "$3")"
+    echo "GET $(curl -s -m 3 -o /dev/null -w "%{http_code}" -H "Accept: text/event-stream" -H "$auth" -H "Mcp-Session-Id: $sid" "$url")"
+    echo "DELETE $(curl -s -m 10 -o /dev/null -w "%{http_code}" -X DELETE -H "$auth" -H "Mcp-Session-Id: $sid" "$url")"
+  ' "$3" "${AUTH:-X-Smoke: none}")"
   grep -q '^GET 200$' <<<"$out" && grep -qE '^DELETE 20[02]$' <<<"$out" && return 0
   echo "      answers: $(tr '\n' ' ' <<<"$out")" >>"${DIAG:-/dev/stderr}"
   return 1
@@ -1264,7 +1267,6 @@ EOF
   # the Kiné's present its agent's.
   local optoken
   optoken="$(op_token)"
-  AUTH="Authorization: Bearer ${optoken}"
   # The Intendant's routes (spec 10 §4, §8): the gateway lets get_rules
   # through with the survey's arguments only, by the route-level argument
   # rule (its own policy, which the operator's client check doubles), and
@@ -1302,6 +1304,22 @@ EOF
   check "the per-model cap answers a run of quick calls on the Intendant's model route with 429" \
     test "$ilast" = 429
   local iroute="${gw}/mcp/${NS}/intendant.smoke-intendant"
+  # The Intendant's agent (spec 10 §5): its own tools, never get_rules, and
+  # its card through its A2A route once the engine runs it.
+  check "the Intendant's agent is given the map's and the cluster's read tools, and no metrics tool" \
+    bash -c "for _ in \$(seq 30); do kubectl -n kagent get agent ${iagent} >/dev/null 2>&1 && break; sleep 2; done; t=\$(kubectl -n kagent get agent ${iagent} -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}={.mcpServer.toolNames}{\"\\n\"}{end}'); [[ \"\$t\" == *${iagent}-map=*map_at* && \"\$t\" == *${iagent}-kubernetes=*resources_list* && \"\$t\" != *get_rules* && \"\$t\" != *pods_log* ]]"
+  check "EngineReady=True: the engine runs the Intendant's agent" \
+    wait_condition_long takecareintendant smoke-intendant EngineReady True 300
+  check "through the Intendant's A2A route, its agent's card answers (200)" \
+    test "$("${code[@]}" "${gw}/api/a2a/kagent/${iagent}/.well-known/agent-card.json")" = "200"
+  # The Intendant's Bib (spec 16 §17.1, lot B2): its MCP routes admit its
+  # agent and the operator, its model route its agent alone. Checked before
+  # any call below presents the operator's token, as the operator itself
+  # presents it only once the route's -bib is in force (ADR 0030).
+  role_bib_verify intendant smoke-intendant "$iagent" "$itoken" "${iroute}/map" "$optoken"
+  check "the operator's own token is refused on the Intendant's model route (403)" \
+    bib_wait_code 403 "$optoken" "$ichat"
+  AUTH="Authorization: Bearer ${optoken}"
   check "get_rules with the survey's arguments is let through" \
     mcp_allowed kagent smoke-a2a "${iroute}/prometheus" get_rules '{"type":"alert","exclude_alerts":true}'
   check "get_rules naming rules that match the pattern is let through" \
@@ -1374,19 +1392,6 @@ EOF
     mcp_allowed kagent smoke-a2a "${iroute}/map" map_at '{}'
   check "pods_log, a content tool, is refused on the Intendant's cluster route" \
     mcp_refused kagent smoke-a2a "${iroute}/kubernetes" pods_log '{}'
-  # The Intendant's agent (spec 10 §5): its own tools, never get_rules, and
-  # its card through its A2A route once the engine runs it.
-  check "the Intendant's agent is given the map's and the cluster's read tools, and no metrics tool" \
-    bash -c "for _ in \$(seq 30); do kubectl -n kagent get agent ${iagent} >/dev/null 2>&1 && break; sleep 2; done; t=\$(kubectl -n kagent get agent ${iagent} -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}={.mcpServer.toolNames}{\"\\n\"}{end}'); [[ \"\$t\" == *${iagent}-map=*map_at* && \"\$t\" == *${iagent}-kubernetes=*resources_list* && \"\$t\" != *get_rules* && \"\$t\" != *pods_log* ]]"
-  check "EngineReady=True: the engine runs the Intendant's agent" \
-    wait_condition_long takecareintendant smoke-intendant EngineReady True 300
-  check "through the Intendant's A2A route, its agent's card answers (200)" \
-    test "$("${code[@]}" "${gw}/api/a2a/kagent/${iagent}/.well-known/agent-card.json")" = "200"
-  # The Intendant's Bib (spec 16 §17.1, lot B2): its MCP routes admit its
-  # agent and the operator, its model route its agent alone.
-  role_bib_verify intendant smoke-intendant "$iagent" "$itoken" "${iroute}/map" "$optoken"
-  check "the operator's own token is refused on the Intendant's model route (403)" \
-    bib_wait_code 403 "$optoken" "$ichat"
   # A foreign JWT policy on the Intendant's model route (AC 8): a token of
   # another issuer carrying the agent's subject never passes, since the
   # Bib's Require holds the issuer too, and the next survey lists the
@@ -1396,6 +1401,8 @@ EOF
   local fdir fsub="system:serviceaccount:kagent:${iagent}" fiss=https://smoke-foreign-issuer.invalid
   fdir="$(mktemp -d)"
   go build -o "${fdir}/guide" ./test/bench/guide
+  # The issuer writes its files into an existing directory.
+  mkdir -p "${fdir}/issuer"
   "${fdir}/guide" issuer -dir "${fdir}/issuer" >/dev/null
   kubectl -n "$NS" apply -f - >/dev/null <<EOF
 apiVersion: agentgateway.dev/v1alpha1
