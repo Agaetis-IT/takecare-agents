@@ -291,6 +291,60 @@ func TestPassLostOnce(t *testing.T) {
 	}
 }
 
+// lagGate reports the agent's previous rendering for its first lag reads,
+// then the current one; early counts the passes started while it lagged.
+type lagGate struct {
+	lag   int
+	reads atomic.Int32
+	runs  *fakeRuns
+	early atomic.Int32
+}
+
+func (g *lagGate) AgentCurrent(context.Context, string, string) (engine.Readiness, error) {
+	if int(g.reads.Add(1)) <= g.lag {
+		if starts, _ := g.runs.counts(); starts > 0 {
+			g.early.Store(int32(starts))
+		}
+		return engine.Readiness{Reason: "AgentGenerationPending"}, nil
+	}
+	return engine.Readiness{Ready: true, Reason: "AgentReady"}, nil
+}
+
+// The pass is sent only once the engine runs the agent's current
+// rendering: kagent reports the old rendering Ready while its pod is
+// replaced. A gate that catches up lets the pass run; one that never does
+// leaves the pass unsent and not finished, the survey still Completed.
+func TestPassWaitsForTheAgentsRendering(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		lag    int
+		starts int
+		line   string
+	}{
+		{name: "catches-up", lag: 2, starts: 1},
+		{name: "never-current", lag: 1 << 20, line: passNotFinished},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			er := &fakeRuns{}
+			gate := &lagGate{lag: tc.lag, runs: er}
+			f := startWith(t, true, func(f *fixture) { f.runs, f.gate = er, gate })
+			f.passReady(t, tc.name)
+			f.runs.set("complete", goodAnswer, false)
+			s := f.byHand(t, tc.name+"-pass", tc.name)
+			starts, _ := f.runs.counts()
+			if s.Status.Phase != v1alpha1.RunCompleted || starts != tc.starts || gate.early.Load() != 0 || strings.Join(agentLine(s), "|") != tc.line {
+				t.Fatalf("phase %s, %d starts (%d while the agent lagged), agent layer %v; want %d starts, %q",
+					s.Status.Phase, starts, gate.early.Load(), agentLine(s), tc.starts, tc.line)
+			}
+			if gate.reads.Load() <= int32(min(tc.lag, 1)) {
+				t.Errorf("the gate was read %d times", gate.reads.Load())
+			}
+		})
+	}
+}
+
 // The engine never runs a pass for an agent that is not ready.
 func TestPassNotReady(t *testing.T) {
 	t.Parallel()

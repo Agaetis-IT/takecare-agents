@@ -683,6 +683,9 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		Poster: &mcp.Client{HTTP: mcpClient}, Recorder: mgr.GetEventRecorder("takecare-operator"),
 		// The inventory (spec 10 §8) lists the engine's agents.
 		AgentKinds: (&kagent0103.Agents{}).AgentTypes(),
+		// The pass waits for the agent's current rendering, read from the
+		// kagent Agent the Intendant controller already watches.
+		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
 	}
 	// The queuer ends a Running survey the runner does not hold at its
 	// bound (spec 10 §5), with the runner's timeouts.

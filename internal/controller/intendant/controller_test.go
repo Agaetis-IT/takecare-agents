@@ -148,6 +148,8 @@ type fixture struct {
 	// canary is the gateway's answer to the call rule's canary (refused
 	// unless a test says otherwise), canaries the canaries sent.
 	canary fakeCanary
+	// gate, when set, is the runner's view of the agent's rendering.
+	gate runs.AgentGate
 }
 
 // fakeCanary answers the call rule's canary with the verdict a test sets.
@@ -248,6 +250,7 @@ func (f *fixture) startManager(t *testing.T) {
 			Tracer: sdktrace.NewTracerProvider(sdktrace.WithSyncer(f.spans)).Tracer("test"),
 			Poster: f.poster, Backoff: time.Millisecond, Recorder: mgr.GetEventRecorder("test"), PublishTimeout: f.publishTimeout, After: f.after,
 			AgentKinds: (&kagent0103.Agents{}).AgentTypes(),
+			Agents:     f.gate, AgentWait: 300 * time.Millisecond,
 			Route: func(_ string, role routes.Role, connector string) string {
 				u, _ := f.routes.Load(role.Name + "/" + connector)
 				s, _ := u.(string)

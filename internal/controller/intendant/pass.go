@@ -261,7 +261,12 @@ func (w *Runner) passRun(ctx context.Context, s *v1alpha1.TakeCareSurvey, rec pa
 	if e := s.Status.Engine; e != nil && e.TaskID != "" && e.Agent == run.Agent {
 		out, err = ex.Follow(ctx, run, e.TaskID, deadline) // resumed: the recorded task, the same deadline
 	} else {
-		out, err = ex.Execute(ctx, run, deadline, record)
+		// Sent only once the engine runs the agent's current rendering:
+		// its old pod still reports Ready while it is replaced.
+		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.PassInterval, Clock: w.PassClock}
+		if err = await.Await(ctx, run.Namespace, run.Agent, deadline); err == nil {
+			out, err = ex.Execute(ctx, run, deadline, record)
+		}
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
 		attempt++
