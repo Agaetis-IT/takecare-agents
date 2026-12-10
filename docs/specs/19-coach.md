@@ -6,7 +6,7 @@
 | Date | 2026-12-06 |
 | Release | `Apprentice` on Kubernetes in 1.0 (lots CO1 to CO4), with the Nutri; `Practitioner` and `Expert` after 1.0 |
 | Related decisions | ADR 0004, 0006, 0008, 0009, 0013, 0014, 0015, 0017, 0018; the Coach's role ADR (0031), accepted with this spec; specs 02, 04, 05, 06 (§2, §3, §5, §6, §11), 07 (§04), 08, 09, 10 (§4, §8), 12 (§4, §9, §11), 14, 15 |
-| Amended | Proposed, for the product owner's review (issue #498, ADR 0034): vertical autoscaling modelled in 1.0 (§2, §4.1, §5, §5.8, §6, §8), memory stated (§1, §5), node autoscaling's bounds read (§4, §5.5), pods per node and pod addresses (§4.2, §5.5); the lots re-estimated (§19) |
+| Amended | Proposed, for the product owner's review (issue #498, pull request #503, ADR 0034): vertical autoscaling modelled in 1.0 (§2, §4.1, §5, §5.8, §6, §8), memory stated (§1, §5), node autoscaling's bounds read (§4, §5.5), pods per node and pod addresses (§4.2, §5.5); the lots re-estimated (§19) |
 
 ## 1. Purpose
 
