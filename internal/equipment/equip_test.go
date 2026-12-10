@@ -170,10 +170,36 @@ func TestSay(t *testing.T) {
 		t.Errorf("accepted once, then refused again: %v", r.events)
 	}
 	other := &v1alpha1.TakeCareDoc{}
-	other.UID = "doc-2"
+	other.Name, other.UID = "other", "doc-2"
 	s.Say(r, other, ok, refused)
 	if len(r.events) != 4 {
 		t.Errorf("another role says its own transition: %v", r.events)
+	}
+}
+
+// A deleted role leaves nothing in the Speaker: its reconciler forgets it
+// when the role is not found. A role recreated under the same name is a
+// new object, whose first transition is said even if the old one's was
+// the same.
+func TestSpeakerForgets(t *testing.T) {
+	refused := []metav1.Condition{{Type: v1alpha1.ConditionEquipped, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonEquipmentRefused, Message: "mcpServer tickets: NotListed"}}
+	doc := &v1alpha1.TakeCareDoc{}
+	doc.Namespace, doc.Name, doc.UID = "takecare-system", "doc", "doc-1"
+	other := doc.DeepCopy()
+	other.Name, other.UID = "other", "doc-2"
+	r := &recorded{}
+	var s Speaker
+	s.Say(r, doc, nil, refused)
+	s.Say(r, other, nil, refused)
+	s.Forget(client.ObjectKeyFromObject(doc))
+	if _, kept := s.said[client.ObjectKeyFromObject(doc)]; kept || len(s.said) != 1 {
+		t.Errorf("after the Doc's deletion the Speaker holds %v", s.said)
+	}
+	recreated := doc.DeepCopy()
+	recreated.UID = "doc-3"
+	s.Say(r, recreated, nil, refused)
+	if len(r.events) != 3 {
+		t.Errorf("a recreated role's first refusal: %v", r.events)
 	}
 }
 

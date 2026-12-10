@@ -147,6 +147,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.reader().Get(ctx, req.NamespacedName, &in); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.Metrics.Forget(req.Name) // its routes and surveys go with it (ownerReferences)
+			r.equipped.Forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("get intendant %s: %w", req.Name, err)

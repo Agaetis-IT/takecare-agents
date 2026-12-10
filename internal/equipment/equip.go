@@ -138,10 +138,27 @@ type Recorder interface {
 // stale (the cache has not seen the previous reconcile's patch yet), so a
 // transition read from it is said only when it is not what the Speaker
 // said last for that object. After a restart the Speaker remembers
-// nothing, and the status alone decides. The zero value is ready to use.
+// nothing, and the status alone decides; a role recreated under the same
+// name is a new object. The zero value is ready to use.
 type Speaker struct {
 	mu   sync.Mutex
-	said map[types.UID]string
+	said map[types.NamespacedName]spoken
+}
+
+// spoken is what the Speaker said last of one object: "" for
+// EquipmentAccepted.
+type spoken struct {
+	uid  types.UID
+	said string
+}
+
+// Forget drops what the Speaker said of the role named key: its reconciler
+// calls it when the role is not found, so that a deleted role leaves
+// nothing behind.
+func (s *Speaker) Forget(key types.NamespacedName) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.said, key)
 }
 
 // Say emits the event that the change from before to after calls for, if
@@ -161,16 +178,16 @@ func (s *Speaker) Say(rec Recorder, o client.Object, before, after []metav1.Cond
 	default:
 		return
 	}
+	key, now := client.ObjectKeyFromObject(o), spoken{uid: o.GetUID(), said: said}
 	s.mu.Lock()
-	last, known := s.said[o.GetUID()]
-	if known && last == said {
+	if last, known := s.said[key]; known && last == now {
 		s.mu.Unlock()
 		return
 	}
 	if s.said == nil {
-		s.said = map[types.UID]string{}
+		s.said = map[types.NamespacedName]spoken{}
 	}
-	s.said[o.GetUID()] = said
+	s.said[key] = now
 	s.mu.Unlock()
 	if said == "" {
 		rec.Eventf(o, nil, corev1.EventTypeNormal, v1alpha1.ReasonEquipmentAccepted, "Reconcile", "%s", next.Message)
