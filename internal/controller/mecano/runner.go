@@ -47,31 +47,22 @@ type ProposeCanary interface {
 	ProposeCanary(ctx context.Context, ep mcp.Endpoint) (mcp.CanaryVerdict, int)
 }
 
-// AgentGate says whether the engine runs the agent's current rendering:
-// the engine has reconciled its latest generation and calls it Ready
-// (kagent0103.Agents.AgentCurrent).
-type AgentGate interface {
-	AgentCurrent(ctx context.Context, namespace, name string) (engine.Readiness, error)
-}
+// AgentGate says whether the engine runs the agent's current rendering
+// (runs.AgentGate).
+type AgentGate = runs.AgentGate
 
-// The waits around a maintenance's send, each ended sooner by the
+// defaultSendRetryWait is the wait before a send that got no answer is
+// looked up, and before the one new send of a run the engine took no task
+// for: the old pod of a rollout still terminating can be routed to after
+// the rollout is reported done. Like the wait for the agent's current
+// rendering before the send (runs.DefaultAgentWait), it ends sooner at the
 // engine's deadline (runs.EngineDeadline), which stays inside the
 // maintenance's timeout and so inside the queuer's backstop.
-const (
-	// defaultAgentWait bounds the wait for the agent's current rendering
-	// before the send: kagent rolls the agent's Deployment on a new
-	// rendering, a level change for one.
-	defaultAgentWait = 2 * time.Minute
-	// defaultSendRetryWait is the wait before a send that got no answer
-	// is looked up, and before the one new send of a run the engine took
-	// no task for: the old pod of a rollout still terminating can be
-	// routed to after the rollout is reported done.
-	defaultSendRetryWait = 30 * time.Second
-)
+const defaultSendRetryWait = 30 * time.Second
 
 // Why a send did not happen, or got no task.
 var (
-	errAgentNotCurrent = errors.New("the engine does not run the agent's current rendering")
+	errAgentNotCurrent = runs.ErrAgentNotCurrent
 	errNoTask          = errors.New("the engine took no task")
 	// errSendUnknown: a send got no answer and the engine could not say
 	// whether it took the task; it is not sent again.
@@ -129,7 +120,7 @@ type Runner struct {
 	// (spec 12 §15); nil counts nothing.
 	Metrics *MaintenanceMetrics
 	// Agents gates the send on the agent's current rendering; nil checks
-	// nothing. AgentWait bounds that wait (defaultAgentWait when zero),
+	// nothing. AgentWait bounds that wait (runs.DefaultAgentWait when zero),
 	// SendRetryWait the wait, after a send that got no answer, before its
 	// task is looked up and, when the engine holds none, the send is made
 	// once more (defaultSendRetryWait when zero).
@@ -669,37 +660,8 @@ func (w *Runner) send(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, ex 
 // awaitAgent waits until the engine runs the agent's current rendering,
 // at most AgentWait and never past the engine's deadline.
 func (w *Runner) awaitAgent(ctx context.Context, run engine.Run, deadline time.Time) error {
-	if w.Agents == nil {
-		return nil
-	}
-	wait := w.AgentWait
-	if wait <= 0 {
-		wait = defaultAgentWait
-	}
-	limit := w.now().Add(wait)
-	if deadline.Before(limit) {
-		limit = deadline
-	}
-	interval := w.Interval
-	if interval <= 0 {
-		interval = runs.DefaultInterval
-	}
-	for {
-		r, err := w.Agents.AgentCurrent(ctx, run.Namespace, run.Agent)
-		if err == nil && r.Ready {
-			return nil
-		}
-		left := limit.Sub(w.now())
-		if left <= 0 {
-			if err != nil {
-				return fmt.Errorf("%w: %w", errAgentNotCurrent, err)
-			}
-			return fmt.Errorf("%w: %s", errAgentNotCurrent, r.Reason)
-		}
-		if !w.sleep(ctx, min(interval, left)) {
-			return ctx.Err()
-		}
-	}
+	await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Interval, Clock: w.Clock}
+	return await.Await(ctx, run.Namespace, run.Agent, deadline)
 }
 
 func (w *Runner) sendRetryWait() time.Duration {

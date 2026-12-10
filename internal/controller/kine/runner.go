@@ -5,6 +5,7 @@ package kine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,6 +45,10 @@ const (
 	failGateway     = "the gateway is not ready"
 	failNotFinished = "the review did not finish"
 	failQuestion    = "the review asked a question, which no one answers during a review; the question is not kept"
+	// failAgentNotCurrent ends a review never sent: the engine did not run
+	// the agent's current rendering in time; a blind spot names the agent.
+	failAgentNotCurrent = "the review was not sent: the engine did not run the Kiné's agent's current rendering in time"
+	spotAgentNotCurrent = "the engine had not rolled out the agent's current rendering (after a level change or an equipping, for one): the agent did not run"
 )
 
 // usageNotRun is why a review that never ran has no usage (AC 6).
@@ -96,6 +101,13 @@ type Runner struct {
 	// Metrics counts the reviews ended and holds the Rehab's state (spec
 	// 11 §11); nil counts nothing.
 	Metrics *ReviewMetrics
+	// Agents gates a review's send on the agent's current rendering: the
+	// engine rolls the agent on a new rendering, and its old pod still
+	// reports Ready on its way out. Nil checks nothing. AgentWait bounds
+	// the wait (runs.DefaultAgentWait when zero), never past the run's
+	// deadline.
+	Agents    runs.AgentGate
+	AgentWait time.Duration
 
 	mu sync.Mutex
 	// running holds each Kiné's running review; held the reviews this
@@ -428,7 +440,11 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 		u, unknown = m.End(ctx, w.ScrapeWait)
 	}
 	var out v1alpha1.TakeCareReviewStatus
+	var notSent []v1alpha1.NotSeen
 	switch {
+	case errors.Is(err, runs.ErrAgentNotCurrent):
+		out = failed(failAgentNotCurrent)
+		notSent = []v1alpha1.NotSeen{{Ref: run.Agent, Reason: spotAgentNotCurrent}}
 	case err != nil || res.Outcome != engine.OutcomeCompleted:
 		reason := failNotFinished
 		switch {
@@ -459,6 +475,7 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 	if err != nil {
 		return failed(failNotFinished), err
 	}
+	spots = append(notSent, spots...)
 	out.BlindSpots = slices.Concat(spots, out.BlindSpots)[:min(len(spots)+len(out.BlindSpots), kineagent.MaxBlindSpots)]
 	out.Usage = u
 	sayUsage(&out.Conditions, u, unknown, rv.Generation)
@@ -467,8 +484,10 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 
 // execute starts the review's task, or follows the one recorded before a
 // restart, to the deadline from the review's start; a task the engine
-// lost is started once more. A task that stopped for input, or failed, is
-// canceled: the engine may still hold the agent.
+// lost is started once more. A new task is sent only once the engine runs
+// the agent's current rendering (runs.ErrAgentNotCurrent otherwise). A
+// task that stopped for input, or failed, is canceled: the engine may
+// still hold the agent.
 func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCareReview, run engine.Run, timeout time.Duration) (runs.Outcome, error) {
 	ex := &runs.Executor{Engine: w.Runs, Role: Kind, Metrics: w.RunMetrics, Interval: w.Interval, Clock: w.Clock}
 	deadline := runs.EngineDeadline(rv.Status.StartedAt.Time, timeout)
@@ -481,6 +500,10 @@ func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCareReview, run e
 	if e := rv.Status.Engine; e != nil && e.TaskID != "" && e.Agent == run.Agent {
 		out, err = ex.Follow(ctx, run, e.TaskID, deadline)
 	} else {
+		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Interval, Clock: w.Clock}
+		if err := await.Await(ctx, run.Namespace, run.Agent, deadline); err != nil {
+			return runs.Outcome{}, err
+		}
 		out, err = ex.Execute(ctx, run, deadline, record)
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {

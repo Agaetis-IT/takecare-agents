@@ -101,6 +101,13 @@ type Worker struct {
 	GateRetry time.Duration
 	// Accounting measures a run's usage and publishes its diagnosis.
 	Accounting Accounting
+	// Agents gates a new run's send on the agent's current rendering: the
+	// engine rolls the agent on a new rendering, and its old pod still
+	// reports Ready on its way out. Nil checks nothing. AgentWait bounds
+	// the wait (runs.DefaultAgentWait when zero), never past the record's
+	// engine deadline; a run never sent fails StartFailed.
+	Agents    runs.AgentGate
+	AgentWait time.Duration
 
 	wg      sync.WaitGroup
 	mu      sync.Mutex
@@ -510,7 +517,10 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	case r.resumed:
 		out = runs.Outcome{Outcome: engine.OutcomeLost, Reason: "the operator stopped before the task ID was recorded"}
 	default:
-		out, err = w.Executor.Execute(ctx, run, limit, w.recorder(r.key))
+		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Executor.Interval, Clock: w.clock()}
+		if err = await.Await(ctx, run.Namespace, run.Agent, limit); err == nil {
+			out, err = w.Executor.Execute(ctx, run, limit, w.recorder(r.key))
+		}
 	}
 	for err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut &&
 		inv.Status.Attempts < maxAttempts && w.clock().Now().Before(limit) {

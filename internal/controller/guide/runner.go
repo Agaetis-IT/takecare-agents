@@ -237,6 +237,13 @@ type Runner struct {
 	// GateRetry is how long the runner waits when every queued turn is
 	// held back by its Guide's concurrency.
 	GateRetry time.Duration
+	// Agents gates a turn's send on the agent's current rendering: the
+	// engine rolls the agent on a new rendering, and its old pod still
+	// reports Ready on its way out. Nil checks nothing. AgentWait bounds
+	// the wait (runs.DefaultAgentWait when zero), never past the turn's
+	// engine deadline; a turn never sent fails PhraseNotReady.
+	Agents    runs.AgentGate
+	AgentWait time.Duration
 
 	freed chan struct{}
 	wg    sync.WaitGroup
@@ -499,6 +506,11 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 		timeout = defaultTimeout
 	}
 	out, err := w.execute(ctx, c, run, timeout)
+	if errors.Is(err, runs.ErrAgentNotCurrent) {
+		// Never sent: the agent did not run, and used nothing.
+		logger.Info("the turn was not sent", "reason", err.Error())
+		return failed(rope.PhraseNotReady)
+	}
 	defer func() {
 		// Whatever the turn's end, its run's usage goes with it.
 		e.ran, e.pricing = true, pricingOf(p, g)
@@ -632,10 +644,17 @@ func attributeUsage(st *v1alpha1.TakeCareConversationStatus, e ending, generatio
 }
 
 // execute starts the turn's task, or follows the one a stopped leader
-// recorded.
+// recorded. A turn not yet sent is sent only once the engine runs the
+// agent's current rendering (runs.ErrAgentNotCurrent otherwise).
 func (w *Runner) execute(ctx context.Context, c *v1alpha1.TakeCareConversation, run engine.Run, timeout time.Duration) (runs.Outcome, error) {
 	ex := &runs.Executor{Engine: w.Runs, Role: guideagent.Kind, Metrics: w.RunMetrics, Interval: w.Interval, Clock: w.Clock}
 	deadline := runs.EngineDeadline(c.Status.StartedAt.Time, timeout)
+	if e := c.Status.Engine; e == nil || e.Agent != run.Agent {
+		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Interval, Clock: w.Clock}
+		if err := await.Await(ctx, run.Namespace, run.Agent, deadline); err != nil {
+			return runs.Outcome{}, err
+		}
+	}
 	record := func(ctx context.Context, taskID string) error {
 		_, err := patchConversation(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
 			st.Engine = &v1alpha1.EngineRun{Kind: w.EngineKind, Agent: run.Agent, TaskID: taskID}

@@ -308,6 +308,9 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 		Retention: cfg.investigationRetention,
 		// The publication (spec 11 §8), posted as the Doc's diagnoses are.
 		Poster: &mcp.Client{HTTP: mcpClient}, Recorder: mgr.GetEventRecorder("takecare-operator"), Metrics: metrics,
+		// The send waits for the agent's current rendering, read from the
+		// kagent Agent the Kiné controller already watches.
+		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
 	}
 	// The queuer ends a Running review the runner does not hold at its
 	// bound (spec 11 §6).
@@ -515,6 +518,9 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Turns: turns,
 		Runs: &kagent0103.Runs{HTTP: rr.a2a}, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
 		RunMetrics: rr.metrics, Metrics: metrics, Tracer: rr.tracer, UsageMetrics: rr.counted,
+		// A turn's send waits for the agent's current rendering, read from
+		// the kagent Agent the Guide controller already watches.
+		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
 	}); err != nil {
 		return fmt.Errorf("add the turn runner: %w", err)
 	}
@@ -617,6 +623,9 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 			Usage: usageSource, ScrapeWait: cfg.usageScrapeWait,
 			Poster: &mcp.Client{HTTP: mcpClient}, Duration: duration, UsageMetrics: usageMetrics,
 		},
+		// A new run waits for the agent's current rendering, read from the
+		// kagent Agent the Doc controller already watches.
+		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
 	}
 	if err := mgr.Add(worker); err != nil {
 		return nil, fmt.Errorf("add the investigation worker: %w", err)
