@@ -1,4 +1,4 @@
-# ADR 0034 — The Coach models vertical autoscaling in 1.0, and reads node autoscaling's bounds, pods per node and pod addresses where the cluster shows them
+# ADR 0035 — The Coach models vertical autoscaling in 1.0, and reads node autoscaling's bounds, pods per node and pod addresses where the cluster shows them
 
 | | |
 |---|---|

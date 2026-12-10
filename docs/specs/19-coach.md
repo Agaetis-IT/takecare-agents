@@ -6,7 +6,7 @@
 | Date | 2026-12-06 |
 | Release | `Apprentice` on Kubernetes in 1.0 (lots CO1 to CO4), with the Nutri; `Practitioner` and `Expert` after 1.0 |
 | Related decisions | ADR 0004, 0006, 0008, 0009, 0013, 0014, 0015, 0017, 0018; the Coach's role ADR (0031), accepted with this spec; specs 02, 04, 05, 06 (§2, §3, §5, §6, §11), 07 (§04), 08, 09, 10 (§4, §8), 12 (§4, §9, §11), 14, 15 |
-| Amended | Proposed, for the product owner's review (issue #498, pull request #503, ADR 0034): vertical autoscaling modelled in 1.0 (§2, §4.1, §5, §5.8, §6, §8), memory stated (§1, §5), node autoscaling's bounds read (§4, §5.5), pods per node and pod addresses (§4.2, §5.5); the lots re-estimated (§19) |
+| Amended | Proposed, for the product owner's review (issue #498, pull request #503, ADR 0035): vertical autoscaling modelled in 1.0 (§2, §4.1, §5, §5.8, §6, §8), memory stated (§1, §5), node autoscaling's bounds read (§4, §5.5), pods per node and pod addresses (§4.2, §5.5); the lots re-estimated (§19) |
 
 ## 1. Purpose
 
@@ -422,7 +422,7 @@ A VPA and an HPA on **different** resources (the VPA on memory, the HPA on CPU) 
 
 **Past peaks.** No VPA history is read (no VPA series, §4.1): what a VPA did at a past peak shows in the requests as they ran (`Q-REQ`, `Q-LIM` at the window's end), which the replay already reads.
 
-**The floor** of a workload with a VPA (§6.3, §8): a VPA in `Off`, or one that moves only resources no HPA of the workload scales on, leaves the floor line as it is. A fixed workload whose CPU request a VPA moves keeps its line: its projected pods are its `spec.replicas` (§5), so `minPods` is that count, `cpuRequests` the projected CPU and `cpuRequestPerPodMin` their quotient. An HPA with a CPU target on a workload whose CPU request a VPA moves is projected by replicas, so the workload gets no line and is listed in `floorIncomplete` with reason `ProjectionByReplicas`: the floor contract names that case (§8, Lapses; ADR 0034).
+**The floor** of a workload with a VPA (§6.3, §8): a VPA in `Off`, or one that moves only resources no HPA of the workload scales on, leaves the floor line as it is. A fixed workload whose CPU request a VPA moves keeps its line: its projected pods are its `spec.replicas` (§5), so `minPods` is that count, `cpuRequests` the projected CPU and `cpuRequestPerPodMin` their quotient. An HPA with a CPU target on a workload whose CPU request a VPA moves is projected by replicas, so the workload gets no line and is listed in `floorIncomplete` with reason `ProjectionByReplicas`: the floor contract names that case (§8, Lapses; ADR 0035).
 
 ## 6. The Plan: the review's status
 
@@ -529,7 +529,7 @@ A due review that meets a running one waits in `status.pendingTrigger`; triggers
 
 The concept puts the Coach and the Nutri in tension: the Coach keeps a margin before the peak, the Nutri hunts waste, and the Nutri never goes below the Coach's floor (spec 06 §6, spec 07 §04).
 
-In 1.0, at `Apprentice` for both, **the hand-off is a TakeCare object, not a call** (ADR 0009, as the Kiné reads the Doc, ADR 0022). The contract, which spec 20 §8 writes in the same words (its **Lapses** bullet as amended by ADR 0034, which names the vertical autoscaling case, §5.8):
+In 1.0, at `Apprentice` for both, **the hand-off is a TakeCare object, not a call** (ADR 0009, as the Kiné reads the Doc, ADR 0022). The contract, which spec 20 §8 writes in the same words (its **Lapses** bullet as amended by ADR 0035, which names the vertical autoscaling case, §5.8):
 
 - **Where.** `TakeCareCoach.status.floor[]` and `status.floorIncomplete[]`, read by the Nutri with the operator's client; RBAC `get`/`list`/`watch` on `takecarecoaches` only (no `takecarepeakreviews`); the history add-on does not change.
 - **Which.** Per future peak, from the newest completed, non-silent review covering that peak (the Coach maintains it; the Nutri never picks a review).
@@ -731,7 +731,7 @@ The cuts of this iteration, against the first estimate of about 4,500: the watch
 
 | Lot | Content | Size (code / tests) | Needs at its build |
 |---|---|---|---|
-| **CO0** | This spec and ADR 0031; this amendment and ADR 0034 | docs | the product owner's review |
+| **CO0** | This spec and ADR 0031; this amendment and ADR 0035 | docs | the product owner's review |
 | **CO1** | The API: `TakeCareCoach` (with `status.floor` and `floorIncomplete`, their `maxItems` and the 1,000-line bound with its envtest of the object's size), `TakeCarePeakReview`, CEL rules and bounds, the role-kind enums (the Ranger's included), the CRDs in the `takecare-crds` chart, the retention value; the controller: scope, overlap, connectors, the Agent and routes per level, conditions, the triggers' planning (the immediate review of new or changed peaks and its coalescing included), the queue, on demand, the backstop | ~1,290 / ~1,340 | the new CRDs; the operator's generated RBAC (§14) |
 | **CO2** | The collector: the objects (§4.1), the query catalogue and its rendering (§4.2), the Map (§4.3), the projection and every check of §5, vertical autoscaling (§5.8) and node autoscaling, pods and addresses (§5.5) included, verdicts, changes, the floor, notes and blind spots; the metrics route's per-Coach argument rule, its two canaries, its fail-closed tool list and the shared table of cases; `internal/callrule`, extracted from the Intendant's call rule if CO2 lands before the Nutri's NU1b1; the HPA target types and `ProjectionByReplicas` (§5); the operator's client admitting the query tool on that route; the recorded answers and the collector's bench fixtures. **Two pull requests**, CO2a then CO2b (below): together about 1,930 lines of code, past the bound | ~1,930 / ~2,400, plus ~150 / ~100 with the extraction | the gateway rule's exact text (CO2b); the operator's MCP client change (CO2b); the `readNodePools` opt-in's rule (CO2a) |
 | **CO3** | The runner on `internal/runs`, the message and the answer's parsing, publication, telemetry and metrics; the Coach's `status.floor` kept from its reviews (§8); the demo: `peak-ceiling`'s scenery and injection, its quiet window, the demo application's load mode, the profile; the e2e step; the three scenario files and `make demo-bench-coach`; docs and CHANGELOG | ~1,090 / ~1,130 | the `TakeCareDemo` enum value; the bench run (model key; two model runs per pass, §13) |
