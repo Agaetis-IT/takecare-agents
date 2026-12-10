@@ -6,7 +6,7 @@
 | Date | 2026-12-06 |
 | Release | `Apprentice` in 1.0 (lots NU1a1 to NU4); `Practitioner` proposed for 1.0 as lot NU5, off the release candidate's critical path (open question 1); `Expert` later. Kubernetes only in 1.0: no cloud bill. OpenCost required as the cost source |
 | Related decisions | ADR 0001, 0004, 0006, 0008, 0009, 0013, 0014, 0015, 0016, 0017, 0018, 0021, 0023; the Coach's role ADR (0031, accepted with spec 19); the Nutri's role ADR (0032), accepted with this spec; specs 00, 01, 02 (§4, §5), 05, 06 (§2, §3, §5, §6, §11), 07 (§05), 08, 09 (§4), 10 (§4, §8), 12 (§4), 13, 14, 15, 19 (the Coach, written beside this one) |
-| Amended | Proposed, for the product owner's review (issue #498, pull request #503, ADR 0035): §8, the floor contract's **Lapses** bullet names a CPU request a `VerticalPodAutoscaler` moves, in the same words as spec 19 §8 |
+| Amended | Accepted (issue #498, pull request #503, ADR 0035): §8, the floor contract's **Lapses** bullet names a CPU request a `VerticalPodAutoscaler` moves, in the same words as spec 19 §8 |
 
 Numbering: the Coach's spec, written at the same time, takes number 19 and ADR 0031; this spec takes 20 and ADR 0032.
 
