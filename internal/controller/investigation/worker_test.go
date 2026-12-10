@@ -161,7 +161,7 @@ func startWorker(t *testing.T, scripts map[string][]poll) *workerFixture {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	p := &v1alpha1.TakeCarePlatform{Name: "main"}
+	p := &v1alpha1.TakeCarePlatform{Name: platformName}
 	p.Spec.Models = []v1alpha1.ModelSpec{{Name: "default", Provider: "openai-compatible", Model: "gpt-x", BaseURL: "https://x/v1", APIKeySecretRef: v1alpha1.SecretKeyRef{Name: "k", Key: "k"}}}
 	p.Spec.Gateway.GatewayRef = &v1alpha1.ObjectRef{Name: "agentgateway-proxy"}
 	if err := c.Create(ctx, p); err != nil {
@@ -678,7 +678,7 @@ func TestARecordInFlightIsNotRunTwice(t *testing.T) {
 	inv.Spec.RoleRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareDoc, Name: docName}
 	inv.Spec.Alert = v1alpha1.AlertRecord{Name: alertName}
 	inv.Status.Phase = v1alpha1.PhaseQueued
-	p := &v1alpha1.TakeCarePlatform{Name: "main"}
+	p := &v1alpha1.TakeCarePlatform{Name: platformName}
 	p.Status.GatewayURL = "http://gw"
 	hold, held := make(chan struct{}), make(chan struct{}, 1)
 	c := fake.NewClientBuilder().WithScheme(scheme).

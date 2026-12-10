@@ -440,11 +440,10 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 		u, unknown = m.End(ctx, w.ScrapeWait)
 	}
 	var out v1alpha1.TakeCareReviewStatus
-	var notSent []v1alpha1.NotSeen
 	switch {
 	case errors.Is(err, runs.ErrAgentNotCurrent):
 		out = failed(failAgentNotCurrent)
-		notSent = []v1alpha1.NotSeen{{Ref: run.Agent, Reason: spotAgentNotCurrent}}
+		out.BlindSpots = []v1alpha1.NotSeen{{Ref: run.Agent, Reason: spotAgentNotCurrent}}
 	case err != nil || res.Outcome != engine.OutcomeCompleted:
 		reason := failNotFinished
 		switch {
@@ -475,7 +474,6 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 	if err != nil {
 		return failed(failNotFinished), err
 	}
-	spots = append(notSent, spots...)
 	out.BlindSpots = slices.Concat(spots, out.BlindSpots)[:min(len(spots)+len(out.BlindSpots), kineagent.MaxBlindSpots)]
 	out.Usage = u
 	sayUsage(&out.Conditions, u, unknown, rv.Generation)

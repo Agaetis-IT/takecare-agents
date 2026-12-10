@@ -25,6 +25,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
+// platformName is the platform's name, the one the operator reads.
+const platformName = "main"
+
 // lagGate is the engine's view of the agent's rendering: lagging for the
 // first lag reads, then current; early counts the runs started while it
 // still lagged.
@@ -81,7 +84,7 @@ func TestRunWaitsForTheAgentsRendering(t *testing.T) {
 			inv.Spec.RoleRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareDoc, Name: docName}
 			inv.Spec.Alert = v1alpha1.AlertRecord{Name: alertName}
 			inv.Status.Phase = v1alpha1.PhaseQueued
-			p := &v1alpha1.TakeCarePlatform{Name: "main"}
+			p := &v1alpha1.TakeCarePlatform{Name: platformName}
 			p.Status.GatewayURL = "http://gw"
 			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(d, inv, p).
 				WithStatusSubresource(&v1alpha1.TakeCareInvestigation{}, &v1alpha1.TakeCareDoc{}).Build()

@@ -21,6 +21,10 @@ import (
 
 const ns = "takecare-system"
 
+// ticketsNotListed is the refusal of a tickets server the list does not
+// name, as Equipped says it.
+const ticketsNotListed = "mcpServer tickets: NotListed"
+
 func fakeClient(t *testing.T, objs ...client.Object) client.Client {
 	t.Helper()
 	s := runtime.NewScheme()
@@ -92,8 +96,8 @@ func TestCondition(t *testing.T) {
 		{"no list", Resolution{}, metav1.ConditionTrue, v1alpha1.ReasonEquipped, MessageNoList},
 		{"everything listed", Resolution{Listed: true, Enforcement: v1alpha1.EnforcementEnforce}, metav1.ConditionTrue, v1alpha1.ReasonEquipped, "listed (enforcement Enforce)"},
 		{"a report connector only", Resolution{Listed: true, Enforcement: v1alpha1.EnforcementEnforce, Refusals: kept}, metav1.ConditionTrue, v1alpha1.ReasonEquipped, "listed"},
-		{"Audit", Resolution{Listed: true, Enforcement: v1alpha1.EnforcementAudit, Refusals: refused}, metav1.ConditionTrue, v1alpha1.ReasonAuditWouldRefuse, "mcpServer tickets: NotListed"},
-		{"Enforce", Resolution{Listed: true, Enforcement: v1alpha1.EnforcementEnforce, Refusals: refused}, metav1.ConditionFalse, v1alpha1.ReasonEquipmentRefused, "mcpServer tickets: NotListed"},
+		{"Audit", Resolution{Listed: true, Enforcement: v1alpha1.EnforcementAudit, Refusals: refused}, metav1.ConditionTrue, v1alpha1.ReasonAuditWouldRefuse, ticketsNotListed},
+		{"Enforce", Resolution{Listed: true, Enforcement: v1alpha1.EnforcementEnforce, Refusals: refused}, metav1.ConditionFalse, v1alpha1.ReasonEquipmentRefused, ticketsNotListed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,9 +121,9 @@ func TestSay(t *testing.T) {
 		return []metav1.Condition{{Type: v1alpha1.ConditionEquipped, Status: status, Reason: reason, Message: msg}}
 	}
 	ok := cond(metav1.ConditionTrue, v1alpha1.ReasonEquipped, MessageNoList)
-	refused := cond(metav1.ConditionFalse, v1alpha1.ReasonEquipmentRefused, "mcpServer tickets: NotListed")
+	refused := cond(metav1.ConditionFalse, v1alpha1.ReasonEquipmentRefused, ticketsNotListed)
 	more := cond(metav1.ConditionFalse, v1alpha1.ReasonEquipmentRefused, "mcpServer kubernetes: NotListed; mcpServer tickets: NotListed")
-	audit := cond(metav1.ConditionTrue, v1alpha1.ReasonAuditWouldRefuse, "mcpServer tickets: NotListed")
+	audit := cond(metav1.ConditionTrue, v1alpha1.ReasonAuditWouldRefuse, ticketsNotListed)
 	tests := []struct {
 		name          string
 		before, after []metav1.Condition
@@ -182,7 +186,7 @@ func TestSay(t *testing.T) {
 // new object, whose first transition is said even if the old one's was
 // the same.
 func TestSpeakerForgets(t *testing.T) {
-	refused := []metav1.Condition{{Type: v1alpha1.ConditionEquipped, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonEquipmentRefused, Message: "mcpServer tickets: NotListed"}}
+	refused := []metav1.Condition{{Type: v1alpha1.ConditionEquipped, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonEquipmentRefused, Message: ticketsNotListed}}
 	doc := &v1alpha1.TakeCareDoc{}
 	doc.Namespace, doc.Name, doc.UID = "takecare-system", "doc", "doc-1"
 	other := doc.DeepCopy()
