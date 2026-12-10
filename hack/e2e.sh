@@ -178,6 +178,10 @@ intendant() {
   check "a survey by hand of the demo Completes (spec 10 §4)" test "$phase" = Completed
   check "its proposals are the golden's: the demo ground's known difference with the demo Map (spec 10 AC 1)" \
     diff -u test/e2e/intendant-proposals.golden <(proposals e2e-first)
+  # The Intendant's Bib (spec 16 §17.1, lot B2, AC 7): its EngineReady
+  # Ready, not BibPending; the last survey below reports its agent in force.
+  check "the demo Intendant's Bib is in force: EngineReady Ready (spec 16 §17.1)" \
+    bash -c "for _ in \$(seq 60); do [[ \$(kubectl -n $NS get takecareintendant intendant -o jsonpath='{.status.conditions[?(@.type==\"EngineReady\")].reason}') == Ready ]] && exit 0; sleep 5; done; exit 1"
   local want
   want="$(fixture_usage intendant-pass)"
   check "its agent pass's usage is its own route's, exactly the fixture's (${want}) (spec 10 §5)" \
@@ -234,6 +238,8 @@ EOF
     bash -c "[[ '$phase' == Completed && -n \"\$1\" ]]" _ "$removed"
   check "the removal's entry is the Map's, unchanged: validated, its dates kept (spec 10 AC 4)" \
     bash -c "grep -q 'status: validated' <<<\"\$1\" && grep -q 'lastValidated: .*2026-11-05' <<<\"\$1\"" _ "$removed"
+  check "that survey reports the Intendant's agent InForce, with its subject (spec 16 §17.1, AC 7)" \
+    bash -c "kubectl -n $NS get takecaresurvey e2e-removed -o json | jq -e '[.status.inventory.items[]? | select(.kind == \"Agent\" and .name == \"takecare-intendant-intendant\" and .bib == \"InForce\" and .subject == \"system:serviceaccount:kagent:takecare-intendant-intendant\")] | length == 1' >/dev/null"
 }
 
 # fakes builds the fakes' images, imports them and deploys them with their
@@ -890,6 +896,10 @@ mecano_maintenance() {
   kubectl -n kagent logs "$agent" --tail=200 >bin/demo/mecano-agent-first.log 2>&1 || true
   check "the maintenance is Completed at Practitioner, on demand, its answer read with its two findings (spec 12 §9)" \
     bash -c "[[ \$($mt e2e-maintenance -o jsonpath='{.spec.trigger} {.status.phase} {.status.reason} {.status.counts.findings}') == 'OnDemand Completed  2' ]]"
+  # The demo Mécano's Bib (spec 16 §17.1, lot B2, AC 7): in force, every
+  # route's -bib policy accepted, its EngineReady Ready, not BibPending.
+  check "the demo Mécano's Bib is in force: every -bib policy accepted, EngineReady Ready (spec 16 §17.1)" \
+    bash -c "for _ in \$(seq 60); do s=\$(kubectl -n $NS get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=mecano.mecano -o jsonpath='{range .items[*]}{.metadata.name}={.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status}{\"\\n\"}{end}' | grep -- '-bib='); [[ -n \$s && \$($m='{.status.conditions[?(@.type==\"EngineReady\")].reason}') == Ready ]] && ! grep -qv '=True\$' <<<\"\$s\" && exit 0; sleep 5; done; exit 1"
   check "its inventory holds the demo repository's HPA on autoscaling/v2beta2 and the drift of the demo application (spec 12 §4, AC 2)" \
     bash -c "$mt e2e-maintenance -o json | jq -e '[.status.inventory.apis[]? | select(.apiVersion == \"autoscaling/v2beta2\" and .kind == \"HorizontalPodAutoscaler\")] | length == 1' >/dev/null && $mt e2e-maintenance -o json | jq -e '[.status.inventory.components[]? | select(.key == \"ghcr.io/agaetis-it/takecare-agents-demo-app\" and .declared == \"0.5.0\" and .drift == \"Version\")] | length == 1' >/dev/null"
   forge="$(kubectl -n "$NS" logs deploy/takecare-fake-forge)"
