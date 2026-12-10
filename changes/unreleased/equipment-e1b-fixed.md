@@ -1,0 +1,3 @@
+Fixed
+
+- A Kiné review, a Doc investigation or a Guide turn started right after its role's agent was rendered anew (a level change, an equipping) could reach the agent's old pod on its way out and never finish. Like a Mécano maintenance, each now waits for the engine to run the agent's current rendering before it is sent, for at most two minutes and never past its deadline. One the engine does not take up in time is not sent: a review fails with "the review was not sent: the engine did not run the Kiné's agent's current rendering in time" and a blind spot naming the agent; an investigation fails `StartFailed`, saying the same; a turn fails with "the Guide is not ready to answer".
