@@ -39,6 +39,31 @@ Where the digests come from:
 
 An entry holds up to four digests, so that an old and a new tool set can be listed together.
 
+Rather than writing it by hand, you can let the Intendant propose it and accept its proposals with `takecare review` (below). `takecare validate --equipment base-camp/equipment.yaml` checks a file offline, with the CRD's schema and CEL rules and the operator's own checks, before a commit or in your CI.
+
+### The Intendant's proposals and `takecare review`
+
+At each survey, the Intendant's operator code (no model) compares the list with the connectors of its namespace, report connectors included, and with the instruction sets of the role kinds that have a resource there. It proposes:
+
+- `Add`: a connector no entry names, with its tool-set digest; a role kind's instruction set with no entry.
+- `Update`: a server whose tool-set digest changed, or a role kind whose entry lacks the digest this operator carries. The new digest is appended; the evidence names the tools added, removed and changed, by name only. When an entry already holds four digests, the oldest one nothing uses is dropped; when all four are in use, the proposal is marked `entryFull` and cannot be accepted until you free a digest.
+- `Remove`: an entry no connector names, or a digest nothing uses, found unused by two surveys in a row.
+
+The survey shows the first 20 in its status and keeps the full set in a ConfigMap of its own:
+
+```bash
+kubectl -n takecare-system get takecaresurvey <survey> -o jsonpath='{.status.equipmentProposals}'
+```
+
+A list that does not validate gives no proposal; the survey's `equipment` layer says why. Then, in your Git working copy:
+
+```bash
+takecare review                                              # Map proposals first, then the equipment's
+takecare review --accept <id,...> --equipment-file base-camp/equipment.yaml
+```
+
+`review` writes the file only if the resulting list validates, keeps its comments, creates a missing file in `Audit`, never changes `enforcement`, and commits it on a local branch: push and merge it through your own flow. See [the `takecare` command](takecare-command.md#takecare-review).
+
 ## 2. Read what Enforce would leave out
 
 ```bash
