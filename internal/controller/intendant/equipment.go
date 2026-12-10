@@ -32,18 +32,20 @@ const equipmentRef = "takecareequipmentlist/" + equipment.ListName
 
 // equipmentProposals computes a survey's proposals to the equipment list
 // (spec 18 §6.1), operator code, no model: from the list, the connectors
-// and the role kinds of the Intendant's namespace in the operator's cache,
-// the instruction sets this operator carries, and the previous survey's
-// record. It writes the full set, with the tool sets seen, into the
+// and the role kinds of the Intendant's namespace, the instruction sets
+// this operator carries, and the previous survey's record. The list, the
+// connectors and the roles are read outside the cache: a survey is rare,
+// and a first cached read of a kind would start its informer inside the
+// survey's time. It writes the full set, with the tool sets seen, into the
 // survey's equipment ConfigMap. A list that does not validate gives no
 // proposal and its not-seen line.
 func (w *Runner) equipmentProposals(ctx context.Context, s *v1alpha1.TakeCareSurvey, in *v1alpha1.TakeCareIntendant) (*v1alpha1.EquipmentProposals, *v1alpha1.SurveyLayer, error) {
-	l, err := equipment.Read(ctx, w.Client)
+	l, err := equipment.Read(ctx, w.Reader)
 	if err != nil {
 		return nil, nil, err
 	}
 	var conns v1alpha1.TakeCareConnectorList
-	if err := w.Client.List(ctx, &conns, client.InNamespace(in.Namespace)); err != nil {
+	if err := w.Reader.List(ctx, &conns, client.InNamespace(in.Namespace)); err != nil {
 		return nil, nil, fmt.Errorf("list the connectors: %w", err)
 	}
 	carried, err := w.carried(ctx, in.Namespace)
@@ -107,7 +109,7 @@ func (w *Runner) carried(ctx context.Context, namespace string) (map[v1alpha1.Eq
 	out := map[v1alpha1.EquipmentRole]string{}
 	for _, r := range equipment.Roles() {
 		l := lists[r]
-		if err := w.Client.List(ctx, l, client.InNamespace(namespace)); err != nil {
+		if err := w.Reader.List(ctx, l, client.InNamespace(namespace)); err != nil {
 			return nil, fmt.Errorf("list the %s roles: %w", r, err)
 		}
 		if meta.LenList(l) > 0 {
