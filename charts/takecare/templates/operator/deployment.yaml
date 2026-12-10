@@ -44,6 +44,11 @@ spec:
             - --conversation-retention={{ .Values.conversations.retention }}
             - --conversation-max-kept={{ .Values.conversations.maxKept }}
             - --usage-scrape-wait={{ .Values.operator.usageScrapeWait }}
+            - --bib-sidecar-image={{ include "takecare.demoImage" (dict "image" .Values.bibSidecar.image "global" .Values.global) }}
+            - --bib-sidecar-cpu-request={{ .Values.bibSidecar.resources.requests.cpu }}
+            - --bib-sidecar-memory-request={{ .Values.bibSidecar.resources.requests.memory }}
+            - --bib-sidecar-memory-limit={{ .Values.bibSidecar.resources.limits.memory }}
+            - --bib-sidecar-readiness-port={{ .Values.bibSidecar.readinessPort }}
             {{- with .Values.global.caBundle }}
             {{- if .secretName }}
             - --ca-bundle=Secret/{{ .secretName }}/{{ .key }}

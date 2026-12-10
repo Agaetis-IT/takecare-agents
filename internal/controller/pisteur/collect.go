@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -71,11 +72,11 @@ var roleKinds = map[string]func() client.Object{
 func (r *Reconciler) collect(ctx context.Context, p *v1alpha1.TakeCarePisteur) (*pisteur.Inventory, error) {
 	inv := &pisteur.Inventory{
 		OperatorNamespace: r.OperatorNamespace, EngineNamespace: r.EngineNamespace,
-		DummyKeySecret: platform.DummyKeySecretName,
-		ModelConfigs:   map[pisteur.NamespacedName]pisteur.ModelConfig{},
-		Connectors:     map[string]*v1alpha1.TakeCareConnector{},
-		AllowLists:     map[string][]string{},
-		ServicePorts:   map[string]map[int32]int32{},
+		DummyKeySecret: platform.DummyKeySecretName, BibImage: r.BibImage,
+		ModelConfigs: map[pisteur.NamespacedName]pisteur.ModelConfig{},
+		Connectors:   map[string]*v1alpha1.TakeCareConnector{},
+		AllowLists:   map[string][]string{},
+		ServicePorts: map[string]map[int32]int32{},
 	}
 	var pl v1alpha1.TakeCarePlatform
 	switch err := r.Get(ctx, client.ObjectKey{Name: Name}, &pl); {
@@ -236,7 +237,27 @@ func agentOf(o *unstructured.Unstructured, kind string, pods []corev1.Pod) piste
 			a.Pods = append(a.Pods, pisteur.NewPod(&pods[i]))
 		}
 	}
+	a.Sidecar = sidecarOf(o)
 	return a
+}
+
+// sidecarOf is the Bib sidecar an Agent declares (ADR 0030): its one
+// extra container, named bib.SidecarName, with its image, command and
+// arguments, which the checks judge; nil otherwise.
+func sidecarOf(o *unstructured.Unstructured) *pisteur.Sidecar {
+	extra, _, _ := unstructured.NestedSlice(o.Object, "spec", "declarative", "deployment", "extraContainers")
+	if len(extra) != 1 {
+		return nil
+	}
+	c, _ := extra[0].(map[string]any)
+	if name, _, _ := unstructured.NestedString(c, "name"); name != bib.SidecarName {
+		return nil
+	}
+	s := &pisteur.Sidecar{}
+	s.Image, _, _ = unstructured.NestedString(c, "image")
+	s.Command, _, _ = unstructured.NestedStringSlice(c, "command")
+	s.Args, _, _ = unstructured.NestedStringSlice(c, "args")
+	return s
 }
 
 // role is the TakeCare role an engine agent's owner labels name, with the

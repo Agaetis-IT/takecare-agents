@@ -22,8 +22,10 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -35,6 +37,7 @@ import (
 
 	takecarev1alpha1 "github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/alerts"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
 	"github.com/agaetis-it/takecare-agents/internal/controller/approvedlist"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
@@ -55,6 +58,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/gatewayapi"
 	"github.com/agaetis-it/takecare-agents/internal/httpclient"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/roleinfo"
 	"github.com/agaetis-it/takecare-agents/internal/rope"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
@@ -118,6 +122,61 @@ type config struct {
 	// usageScrapeWait is how long after a run's end its last model calls
 	// are in Prometheus (one scrape interval, spec 02 §5).
 	usageScrapeWait time.Duration
+	// bibSidecar is the Bib sidecar rendered into TakeCare's agents (ADR
+	// 0030), from the chart's bibSidecar values.
+	bibSidecar bib.Sidecar
+}
+
+// bibFlags registers the Bib sidecar's flags; parse turns them into
+// cfg.bibSidecar once the flags are read.
+// platformReaders adds to the manager what the platform controller reads
+// outside its reconciles: the Prometheus probe, and the reader of the
+// cluster's issuer and keys, read with the operator's own identity at
+// start and every 5 minutes, which the Bib policies render (ADR 0030,
+// decision 4). The manager starts them, so subscribing to the keys after
+// this call misses nothing.
+func platformReaders(mgr ctrl.Manager, promClient *http.Client) (*platform.PromProbe, *bib.Reader, error) {
+	probe := &platform.PromProbe{Client: promClient}
+	if err := mgr.Add(probe); err != nil {
+		return nil, nil, fmt.Errorf("add the Prometheus probe: %w", err)
+	}
+	apiClient, err := rest.HTTPClientFor(mgr.GetConfig())
+	if err != nil {
+		return nil, nil, fmt.Errorf("API server HTTP client: %w", err)
+	}
+	keys := &bib.Reader{Fetch: bib.HTTPFetcher(apiClient, mgr.GetConfig().Host)}
+	if err := mgr.Add(keys); err != nil {
+		return nil, nil, fmt.Errorf("add the Bib's issuer reader: %w", err)
+	}
+	return probe, keys, nil
+}
+
+func bibFlags(fs *flag.FlagSet, cfg *config) (parse func() error) {
+	var cpu, memory, limit string
+	port := 0
+	fs.StringVar(&cfg.bibSidecar.Image, "bib-sidecar-image", "",
+		"The Bib sidecar's image, the agentgateway data-plane image pinned by digest (ADR 0030; required).")
+	fs.StringVar(&cpu, "bib-sidecar-cpu-request", "10m", "The Bib sidecar's CPU request.")
+	fs.StringVar(&memory, "bib-sidecar-memory-request", "32Mi", "The Bib sidecar's memory request.")
+	fs.StringVar(&limit, "bib-sidecar-memory-limit", "128Mi", "The Bib sidecar's memory limit.")
+	fs.IntVar(&port, "bib-sidecar-readiness-port", 15021, "The Bib sidecar's readiness port, on the pod's address, which serves /healthz/ready only.")
+	return func() error {
+		for _, q := range []struct {
+			name, raw string
+			into      *resource.Quantity
+		}{{"bib-sidecar-cpu-request", cpu, &cfg.bibSidecar.CPURequest}, {"bib-sidecar-memory-request", memory, &cfg.bibSidecar.MemoryRequest}, {"bib-sidecar-memory-limit", limit, &cfg.bibSidecar.MemoryLimit}} {
+			v, err := resource.ParseQuantity(q.raw)
+			if err != nil {
+				return fmt.Errorf("%s: %w", q.name, err)
+			}
+			*q.into = v
+		}
+		if port < 1 || port > 65535 {
+			return errors.New("bib-sidecar-readiness-port must be from 1 to 65535")
+		}
+		cfg.bibSidecar.ReadinessPort = int32(port) //nolint:gosec // bounded above
+		return cfg.bibSidecar.Validate()
+	}
 }
 
 func main() {
@@ -183,6 +242,7 @@ func run(args []string) error {
 		"How long a conversation is kept after its last turn (spec 16 §9).")
 	fs.IntVar(&cfg.conversationMaxKept, "conversation-max-kept", guide.DefaultConversationMaxKept,
 		"How many conversations each Guide keeps at most; past it, the oldest go first.")
+	parseBib := bibFlags(fs, &cfg)
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -203,6 +263,9 @@ func run(args []string) error {
 	}
 	if cfg.ropePort < 1 || cfg.ropePort > 65535 || (cfg.ropeGateway != "" && cfg.ropeHost == "") {
 		return errors.New("rope-port must be a port, and rope-host is required with rope-gateway")
+	}
+	if err := parseBib(); err != nil {
+		return err
 	}
 
 	scheme, err := newScheme()
@@ -451,7 +514,8 @@ func setupPisteur(mgr ctrl.Manager, cfg config, mcpClient *http.Client, tracer t
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		Caller:            &mcp.Client{HTTP: mcpClient},
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
-		Metrics: metrics, Tracer: tracer,
+		BibImage: cfg.bibSidecar.Image,
+		Metrics:  metrics, Tracer: tracer,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Pisteur controller: %w", err)
 	}
@@ -538,15 +602,17 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	if err != nil {
 		return nil, fmt.Errorf("outbound HTTP client: %w", err)
 	}
-	probe := &platform.PromProbe{Client: promClient}
-	if err := mgr.Add(probe); err != nil {
-		return nil, fmt.Errorf("add the Prometheus probe: %w", err)
+	probe, keys, err := platformReaders(mgr, promClient)
+	if err != nil {
+		return nil, err
 	}
 	// One stable tracer provider for the whole process, reconfigured by the
 	// platform controller as the TakeCarePlatform changes (ADR 0006).
 	traces := telemetry.New(network)
 	otel.SetTracerProvider(traces)
+	platformBib, docBib := keys.Subscribe(), keys.Subscribe()
 	platformReconciler := &platform.Reconciler{
+		Bib: keys, BibEvents: platformBib,
 		Client:             mgr.GetClient(),
 		APIReader:          mgr.GetAPIReader(),
 		Recorder:           mgr.GetEventRecorder("takecare-operator"),
@@ -642,6 +708,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Probe:  takecaredoc.HTTPCardProbe(gatewayClient),
 		MCP:    &mcp.Client{HTTP: mcpClient},
+		Bib:    &roleagent.Bib{Sidecar: cfg.bibSidecar, Keys: keys.Keys}, BibEvents: docBib,
 	}).SetupWithManager(mgr); err != nil {
 		return nil, fmt.Errorf("set up the Doc controller: %w", err)
 	}

@@ -97,9 +97,12 @@ RANGER_CAPS_SAVED=""
 # when absent), and whether the check changed them.
 RANGER_MODELS_SAVED=""
 RANGER_MODELS_TOUCHED=""
+# The Doc's Bib token (ADR 0030) its routes' calls present, and the
+# ten-minute token minted with it, checked expired at the Doc's end.
+BIB_TOKEN="" BIB_EXPIRED="" BIB_MINTED=0
 # shellcheck source=hack/run-window.sh
 source hack/run-window.sh
-trap 'c1_cleanup 2>/dev/null || true; url_cleanup 2>/dev/null || true; rope_cleanup 2>/dev/null || true; kubectl delete namespace smoke-foreign --ignore-not-found --wait=false --request-timeout=5s >/dev/null 2>&1 || true; rm -f "$DIAG"; kubectl -n "$NS" delete agentgatewaypolicy smoke-override --ignore-not-found --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_CAPS_SAVED" ]] || kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_MODELS_TOUCHED" ]] || ranger_models_restore >/dev/null 2>&1 || true; power_guard' EXIT
+trap 'c1_cleanup 2>/dev/null || true; url_cleanup 2>/dev/null || true; rope_cleanup 2>/dev/null || true; kubectl delete namespace smoke-foreign --ignore-not-found --wait=false --request-timeout=5s >/dev/null 2>&1 || true; rm -f "$DIAG"; kubectl -n "$NS" delete agentgatewaypolicy smoke-override smoke-bib-allow --ignore-not-found --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_CAPS_SAVED" ]] || kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_MODELS_TOUCHED" ]] || ranger_models_restore >/dev/null 2>&1 || true; power_guard' EXIT
 check() { # NAME COMMAND...: PASS when the command succeeds
   local name="$1"; shift
   checks=$((checks + 1))
@@ -339,22 +342,27 @@ wait_condition_long() {
 # the JSON-RPC answer. An allowed tool answers a "result" (an error result
 # when arguments are missing); a tool the gateway refuses answers a
 # JSON-RPC "error".
-# The call is a POST, or METHOD when set in the environment.
+# The call is a POST, or METHOD when set in the environment; it carries
+# the AUTH header line when set (the Doc's Bib token, bib_auth).
 mcp_call() {
   local args="${5:-}"
   [[ -n "$args" ]] || args='{}'
   # shellcheck disable=SC2016 # the script expands in the pod, not here
   kubectl -n "$1" exec "$2" -- sh -c '
-    url=$0 tool=$1 args=$2 method=$3 accept="Accept: application/json, text/event-stream" json="Content-Type: application/json"
-    sid=$(curl -s -m 10 -D - -o /dev/null -X POST -H "$json" -H "$accept" \
+    url=$0 tool=$1 args=$2 method=$3 auth=$4 accept="Accept: application/json, text/event-stream" json="Content-Type: application/json"
+    sid=$(curl -s -m 10 -D - -o /dev/null -X POST -H "$json" -H "$accept" -H "$auth" \
       -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"0\"}}}" "$url" |
       tr -d "\r" | sed -n "s/^[Mm]cp-[Ss]ession-[Ii]d: //p")
-    curl -s -m 10 -o /dev/null -X POST -H "$json" -H "$accept" -H "Mcp-Session-Id: $sid" \
+    curl -s -m 10 -o /dev/null -X POST -H "$json" -H "$accept" -H "$auth" -H "Mcp-Session-Id: $sid" \
       -d "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" "$url"
-    curl -s -m 20 -X "$method" -H "$json" -H "$accept" -H "Mcp-Session-Id: $sid" \
+    curl -s -m 20 -X "$method" -H "$json" -H "$accept" -H "$auth" -H "Mcp-Session-Id: $sid" \
       -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$args}}" -w "\nHTTP %{http_code}" "$url"
-  ' "$3" "$4" "$args" "${METHOD:-POST}"
+  ' "$3" "$4" "$args" "${METHOD:-POST}" "${AUTH:-X-Smoke: none}"
 }
+
+# bib_auth: the header line carrying the Doc's Bib token, for the calls on
+# the Doc's model and MCP routes (ADR 0030).
+bib_auth() { printf 'Authorization: Bearer %s' "$BIB_TOKEN"; }
 
 # mcp_allowed NAMESPACE POD URL TOOL [ARGS]: succeeds when the call gets a
 # result, within 20 s: the gateway applies a new or changed policy a few
@@ -478,19 +486,19 @@ EOF
 
 # mcp_call_with HEADER NAMESPACE POD URL TOOL ARGS: one tools/call in its
 # own session, with HEADER (a "Name: value" line) on every request; prints
-# the answer's text and its HTTP status, like mcp_call.
+# the answer's text and its HTTP status, like mcp_call (AUTH included).
 mcp_call_with() {
   # shellcheck disable=SC2016 # the script expands in the pod, not here
   kubectl -n "$2" exec "$3" -- sh -c '
-    url=$0 tool=$1 args=$2 hdr=$3 accept="Accept: application/json, text/event-stream" json="Content-Type: application/json"
-    sid=$(curl -s -m 10 -D - -o /dev/null -X POST -H "$json" -H "$accept" -H "$hdr" \
+    url=$0 tool=$1 args=$2 hdr=$3 auth=$4 accept="Accept: application/json, text/event-stream" json="Content-Type: application/json"
+    sid=$(curl -s -m 10 -D - -o /dev/null -X POST -H "$json" -H "$accept" -H "$auth" -H "$hdr" \
       -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"0\"}}}" "$url" |
       tr -d "\r" | sed -n "s/^[Mm]cp-[Ss]ession-[Ii]d: //p")
-    curl -s -m 10 -o /dev/null -X POST -H "$json" -H "$accept" -H "$hdr" -H "Mcp-Session-Id: $sid" \
+    curl -s -m 10 -o /dev/null -X POST -H "$json" -H "$accept" -H "$auth" -H "$hdr" -H "Mcp-Session-Id: $sid" \
       -d "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" "$url"
-    curl -s -m 20 -X POST -H "$json" -H "$accept" -H "$hdr" -H "Mcp-Session-Id: $sid" \
+    curl -s -m 20 -X POST -H "$json" -H "$accept" -H "$auth" -H "$hdr" -H "Mcp-Session-Id: $sid" \
       -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$args}}" -w "\nHTTP %{http_code}" "$url"
-  ' "$4" "$5" "$6" "$1"
+  ' "$4" "$5" "$6" "$1" "${AUTH:-X-Smoke: none}"
 }
 
 # c1_setup creates those smoke-only objects (c1_cleanup deletes them).
@@ -719,6 +727,123 @@ engine_agent_egress() {
   [[ "$got" == 200 ]] || { echo "  an agent pod to the gateway's A2A route: ${got:-no answer}, want 200" >>"$DIAG"; return 1; }
 }
 
+# bib_code TOKEN URL: the HTTP status of one MCP initialize on URL from the
+# smoke-a2a pod, with TOKEN as its bearer ("-" for none). The token is
+# never printed.
+bib_code() {
+  local auth=(-H "X-Smoke: none") out rc=0
+  [[ "$1" == - ]] || auth=(-H "Authorization: Bearer $1")
+  out="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -X POST \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "${auth[@]}" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' "$2" 2>/dev/null)" || rc=$?
+  # curl prints a code even when it fails (000); no output at all means the
+  # exec itself failed (the probe pod gone, the API unreachable): say so,
+  # never as an HTTP answer.
+  if [[ -z "$out" ]]; then
+    echo "exec-failed(rc=${rc})"
+  else
+    echo "$out"
+  fi
+}
+
+# bib_wait_code WANT TOKEN URL: bib_code until it answers WANT, within 30 s
+# (a policy just written reaches the proxy a few seconds later); the last
+# answer goes to the diagnosis otherwise.
+bib_wait_code() {
+  local _ got
+  for _ in $(seq 15); do
+    got="$(bib_code "$2" "$3")"
+    [[ "$got" == "$1" ]] && return 0
+    sleep 2
+  done
+  echo "      ${3##*/mcp/}: last answer ${got:-none}, want $1" >>"$DIAG"
+  return 1
+}
+
+# bib_expired_check: the Doc's token minted for ten minutes when the Bib's
+# checks began is refused once it expired past the gateway's leeway (60 s).
+# Waits what is left of 690 s; a token never minted fails the check, so a
+# smoke that skipped the minting never passes it silently (ADR 0030).
+bib_expired_check() {
+  local left
+  if [[ -z "$BIB_EXPIRED" ]]; then
+    echo "      the expired-token check did not run: no token was minted" >>"$DIAG"
+    return 1
+  fi
+  left=$((BIB_MINTED + 690 - $(date +%s)))
+  if ((left > 0)); then
+    log "waiting ${left}s for the Doc's ten-minute token to expire past the leeway"
+    sleep "$left"
+  fi
+  bib_wait_code 401 "$BIB_EXPIRED" "$1"
+}
+
+# bib_verify AGENT GATEWAY: the Bib of the smoke Doc (ADR 0030, spec 16
+# §17.1 lot B1). Its agent's token, minted here with the admin kubeconfig
+# for the gateway's audience, is the one later calls on the Doc's model and
+# MCP routes present (BIB_TOKEN); a ten-minute one is kept for the expired
+# check at the Doc's end.
+bib_verify() {
+  local agent="$1" gw="$2" route other api digest
+  local mroute="${gw}/mcp/${NS}/doc.smoke-doc/kubernetes"
+  check "the platform read the cluster's issuer and keys: BibReady=True" \
+    wait_condition takecareplatform main BibReady True
+  check "the Doc's Bib is in force: EngineReady's reason is Ready, not BibPending" \
+    bash -c "for _ in \$(seq 60); do [[ \$(kubectl -n ${NS} get takecaredoc smoke-doc -o jsonpath='{.status.conditions[?(@.type==\"EngineReady\")].reason}') == Ready ]] && exit 0; sleep 2; done; exit 1"
+  check "one -bib policy on each of the Doc's model and MCP routes, none on its A2A route" \
+    bash -c "p=\$(kubectl -n ${NS} get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=doc.smoke-doc -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -- '-bib\$' | sort); r=\$(kubectl -n ${NS} get httproutes -l takecare.agaetis.fr/role-instance=doc.smoke-doc -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -E -- '-(model|mcp)-' | sed 's/\$/-bib/' | sort); [[ -n \$p && \$p == \"\$r\" ]]"
+  # The pin is the gateway's own data-plane image: the proxy runs its digest,
+  # and so does every sidecar; every ReplicaSet of the agent carries the
+  # sidecar, so no pod of it ever ran without its Bib (one roll).
+  digest="${AGENTGATEWAY_IMAGE##*@}"
+  check "the gateway's proxy and the Doc's sidecar run the pinned digest (${digest:0:19}…)" \
+    bash -c "kubectl -n ${NS} get pods -l gateway.networking.k8s.io/gateway-name=agentgateway-proxy -o jsonpath='{.items[*].status.containerStatuses[*].imageID}' | grep -qF '${digest}' && kubectl -n kagent get pods -l kagent=${agent} -o jsonpath='{.items[*].status.containerStatuses[?(@.name==\"takecare-bib\")].imageID}' | grep -qF '${digest}'"
+  check "every ReplicaSet of the Doc's agent carries the Bib sidecar: no pod ran without it" \
+    bash -c "c=\$(kubectl -n kagent get replicasets -l kagent=${agent} -o jsonpath='{range .items[*]}{.spec.template.spec.containers[*].name}{\"\\n\"}{end}'); [[ -n \$c ]] && ! grep -v takecare-bib <<<\"\$c\""
+  BIB_TOKEN="$(kubectl -n kagent create token "$agent" --audience takecare-gateway --duration=2h)"
+  BIB_EXPIRED="$(kubectl -n kagent create token "$agent" --audience takecare-gateway --duration=10m)"
+  BIB_MINTED="$(date +%s)"
+  other="$(kubectl -n kagent create token default --audience takecare-gateway --duration=10m)"
+  api="$(kubectl -n kagent create token "$agent" --duration=10m)"
+  check "the Doc's own token for the gateway's audience is let through its MCP route (200)" \
+    bib_wait_code 200 "$BIB_TOKEN" "$mroute"
+  check "another account's token for the gateway's audience is refused (403)" \
+    bib_wait_code 403 "$other" "$mroute"
+  check "a call with no token is refused (401)" \
+    bib_wait_code 401 - "$mroute"
+  check "the Doc's token for the API server's audience is refused (401)" \
+    bib_wait_code 401 "$api" "$mroute"
+  # A policy someone else attaches to the route with an Allow does not open
+  # it: the Bib's Require must hold as well.
+  kubectl -n "$NS" apply -f - >/dev/null <<EOF
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata: { name: smoke-bib-allow, namespace: ${NS} }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: role-doc-smoke-doc-mcp-kubernetes }]
+  traffic: { authorization: { action: Allow, policy: { matchExpressions: ["true"] } } }
+EOF
+  check "with an Allow co-attached to the route, another account's token is still refused (403)" \
+    bib_still_refused "$other" "$mroute"
+  kubectl -n "$NS" delete agentgatewaypolicy smoke-bib-allow --ignore-not-found >/dev/null
+}
+
+# bib_still_refused TOKEN URL: smoke-bib-allow was accepted and attached by
+# the gateway, and TOKEN is refused (403) on five calls in a row over 10 s,
+# so that the Allow had every chance to reach the proxy.
+bib_still_refused() {
+  local _ got
+  for _ in $(seq 30); do
+    [[ "$(kubectl -n "$NS" get agentgatewaypolicy smoke-bib-allow -o jsonpath='{.status.ancestors[*].conditions[?(@.type=="Accepted")].status} {.status.ancestors[*].conditions[?(@.type=="Attached")].status}' 2>/dev/null)" == 'True True' ]] && break
+    sleep 2
+  done
+  for _ in $(seq 5); do
+    got="$(bib_code "$1" "$2")"
+    [[ "$got" == 403 ]] || { echo "      with the Allow: ${got:-no answer}, want 403" >>"$DIAG"; return 1; }
+    sleep 2
+  done
+}
+
 # verify: the ADR 0007 installation requirements, as they hold on the
 # cluster, not as they render (test/chart covers the rendering).
 verify() {
@@ -871,8 +996,8 @@ EOF
     test "$(kubectl -n "$NS" get agentgatewaypolicy role-doc-smoke-doc-mcp-map -o jsonpath='{.spec.backend.mcp.authorization.policy.matchExpressions[0]}')" = 'mcp.tool.name in ["blast_radius", "entry", "map_at", "neighbours", "path"]'
   check "the Agent's content-capture switches follow the platform" \
     bash -c "want=\$(kubectl get takecareplatform main -o jsonpath='{.spec.observability.captureContent}'); for v in ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS TRACELOOP_TRACE_CONTENT; do [[ \$(kubectl -n kagent get agent ${agent} -o jsonpath=\"{.spec.declarative.deployment.env[?(@.name=='\$v')].value}\") == \"\${want:-false}\" ]] || exit 1; done"
-  check "the Doc's own ModelConfig goes through its model route (spec 01)" \
-    test "$(kubectl -n kagent get modelconfig ${agent} -o jsonpath='{.spec.openAI.baseUrl}')" = "${gw}/roles/doc.smoke-doc/models/default/v1"
+  check "the Doc's own ModelConfig goes through its model route, by its Bib sidecar on loopback (spec 01, ADR 0030)" \
+    test "$(kubectl -n kagent get modelconfig ${agent} -o jsonpath='{.spec.openAI.baseUrl}')" = "http://127.0.0.1:15080/roles/doc.smoke-doc/models/default/v1"
   check "the Doc's model route leads to the model's backend" \
     test "$(kubectl -n "$NS" get httproute role-doc-smoke-doc-model-default -o jsonpath='{.spec.rules[0].backendRefs[0].name}')" = "model-default"
   check "EngineReady=True: the agent's card answers through the gateway's A2A route" \
@@ -880,9 +1005,13 @@ EOF
   check "the smoke Doc's scope.entities is covered through the Map's entry tool: no blind spot (spec 08 §7)" \
     bash -c "[[ \$(kubectl -n ${NS} get takecaredoc smoke-doc -o jsonpath='{.spec.scope.entities[0]}') == service/billing-api && -z \$(kubectl -n ${NS} get takecaredoc smoke-doc -o jsonpath='{.status.blindSpots}') ]]"
   kubectl -n kagent delete pod smoke-a2a --ignore-not-found >/dev/null
-  kubectl -n kagent run smoke-a2a --image="$SMOKE_CURL_IMAGE" --restart=Never --command -- sleep 600 >/dev/null
+  # The probe lives until the Doc's end: the Bib's expired-token check
+  # waits 690 s after the token is minted, on top of every check between
+  # (deleted explicitly before the Doc is).
+  kubectl -n kagent run smoke-a2a --image="$SMOKE_CURL_IMAGE" --restart=Never --command -- sleep 3600 >/dev/null
   kubectl -n kagent wait pod/smoke-a2a --for=condition=Ready --timeout=120s >/dev/null
   local code=(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}')
+  bib_verify "$agent" "$gw"
   check "through the A2A route, the agent's card answers (200)" \
     test "$("${code[@]}" "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json")" = "200"
   # Below the agent's path the route is a prefix: on kagent 0.10.6 only the
@@ -908,14 +1037,14 @@ EOF
   # is refused with the Ranger's message, and the per-model cap (2 a minute,
   # burst 1: the gateway lets three through) limits a run of quick calls.
   local chat="${gw}/roles/doc.smoke-doc/models/default/v1/chat/completions" key_reply
-  key_reply="$(kubectl -n kagent exec smoke-a2a -- curl -s -m 10 -w ' %{http_code}' -H 'Content-Type: application/json' \
+  key_reply="$(kubectl -n kagent exec smoke-a2a -- curl -s -m 10 -w ' %{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
     -d '{"model":"default","messages":[{"role":"user","content":"-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"}]}' "$chat")"
   log "a private key on the model route: ${key_reply##* }"
   check "a request carrying a private key is refused with the Ranger's message (403)" \
     bash -c "[[ '${key_reply##* }' == 403 && '${key_reply% *}' == *'rejected by the Ranger'* ]]"
   local limited=() last _
   for _ in 1 2 3 4 5; do
-    last="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' \
+    last="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
       -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "$chat")"
     limited+=("$last")
     [[ "$last" == 429 ]] && break
@@ -940,7 +1069,7 @@ EOF
   check "the Ranger lists gateway-request-limit on the Doc's capped route" \
     bash -c "kubectl get takecareranger main -o jsonpath='{range .status.markers[?(@.policy==\"ranger-cap-${droute}\")]}{.name} {end}' | grep -q gateway-request-limit"
   for _ in $(seq 80); do
-    gcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' \
+    gcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
       -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "$chat")"
     glimited+=("$gcode")
     [[ "$gcode" == 429 ]] && g429=$((g429 + 1))
@@ -955,7 +1084,7 @@ EOF
     test "$(kubectl get takecareranger main -o jsonpath='{.spec.caps}')" = "$RANGER_CAPS_SAVED"
   RANGER_CAPS_SAVED=""
   for _ in $(seq 30); do
-    gcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "${gw}/mcp/${NS}/doc.smoke-doc/kubernetes")"
+    gcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" -d '{}' "${gw}/mcp/${NS}/doc.smoke-doc/kubernetes")"
     [[ "$gcode" != 429 ]] && break
     sleep 2
   done
@@ -1000,7 +1129,8 @@ EOF
     [[ "$(kubectl -n "$NS" get agentgatewaypolicy role-doc-smoke-doc-mcp-kubernetes -o jsonpath='{.spec.backend.mcp.authorization.policy.matchExpressions[0]}')" != *pods_log* ]] && break
     sleep 2
   done
-  local route="${gw}/mcp/${NS}/doc.smoke-doc/kubernetes"
+  local route="${gw}/mcp/${NS}/doc.smoke-doc/kubernetes" AUTH
+  AUTH="$(bib_auth)"
   check "a forged call to pods_log through the Doc's route is refused" \
     mcp_unknown_tool kagent smoke-a2a "$route" pods_log
   check "a call to pods_list through the Doc's route is let through" \
@@ -1016,19 +1146,26 @@ EOF
   c1_setup
   local wide secrets='{"apiVersion":"v1","kind":"Secret","namespace":"demo-apps"}' hdr out
   wide="$(kubectl -n demo-apps create token smoke-c1-wide --duration=10m)"
-  # The own account, per header: smoke-c1-wide may list no Pods, the
-  # add-on's Role always may; a Pod list with the wide token in either
-  # header must come back, so the token was ignored (passthrough would
-  # answer forbidden). Secrets stay refused whatever the token.
+  # The own account: smoke-c1-wide may list no Pods, the add-on's Role
+  # always may; a Pod list with the wide token in kubernetes-authorization,
+  # beside the Doc's Bib, must come back, so the token was ignored
+  # (passthrough would answer forbidden). In Authorization the wide token
+  # takes the Bib's place, and the gateway refuses it before the server
+  # (401, ADR 0030). Secrets stay refused whatever the token.
   local pods='{"apiVersion":"v1","kind":"Pod","namespace":"demo-apps"}'
-  for hdr in Authorization kubernetes-authorization; do
-    out="$(mcp_call_with "${hdr}: Bearer ${wide}" kagent smoke-a2a "$route" resources_list "$pods")"
-    check "a wider token in ${hdr} is ignored: the server lists Pods with its own account" \
-      bash -c "grep -q smoke-c1-pod <<<\"\$1\" && ! grep -q -i forbidden <<<\"\$1\"" _ "$out"
-    out="$(mcp_call_with "${hdr}: Bearer ${wide}" kagent smoke-a2a "$route" resources_list "$secrets")"
-    check "Secrets are refused whatever the token in ${hdr} (resource not allowed)" \
-      bash -c "! grep -q smoke-c1-probe <<<\"\$1\" && grep -q 'resource not allowed' <<<\"\$1\"" _ "$out"
-  done
+  out="$(AUTH="X-Smoke: none" mcp_call_with "Authorization: Bearer ${wide}" kagent smoke-a2a "$route" resources_list "$pods")"
+  check "a wider token in Authorization takes the Bib's place: the gateway refuses it (401)" \
+    bash -c "grep -q '^HTTP 401\$' <<<\"\$1\" && ! grep -q smoke-c1-pod <<<\"\$1\"" _ "$out"
+  out="$(AUTH="X-Smoke: none" mcp_call_with "Authorization: Bearer ${wide}" kagent smoke-a2a "$route" resources_list "$secrets")"
+  check "Secrets are out of reach with the wider token in Authorization (401)" \
+    bash -c "grep -q '^HTTP 401\$' <<<\"\$1\" && ! grep -q smoke-c1-probe <<<\"\$1\"" _ "$out"
+  hdr=kubernetes-authorization
+  out="$(mcp_call_with "${hdr}: Bearer ${wide}" kagent smoke-a2a "$route" resources_list "$pods")"
+  check "a wider token in ${hdr} is ignored: the server lists Pods with its own account" \
+    bash -c "grep -q smoke-c1-pod <<<\"\$1\" && ! grep -q -i forbidden <<<\"\$1\"" _ "$out"
+  out="$(mcp_call_with "${hdr}: Bearer ${wide}" kagent smoke-a2a "$route" resources_list "$secrets")"
+  check "Secrets are refused whatever the token in ${hdr} (resource not allowed)" \
+    bash -c "! grep -q smoke-c1-probe <<<\"\$1\" && grep -q 'resource not allowed' <<<\"\$1\"" _ "$out"
   kubectl -n demo-apps create rolebinding smoke-c1-addon --role=smoke-c1-secrets --serviceaccount="${NS}:takecare-addon-kubernetes" >/dev/null
   out="$(mcp_call_with "X-Smoke: none" kagent smoke-a2a "$route" resources_get '{"apiVersion":"v1","kind":"Secret","namespace":"demo-apps","name":"smoke-c1-probe"}')"
   check "with an RBAC grant on Secrets, the server still refuses them itself (resource not allowed)" \
@@ -1042,6 +1179,8 @@ EOF
   log "pods_top through the Doc's route: $(head -c 120 <<<"$out" | tr '\n' ' ')"
   check "pods_top stays: our Role grants metrics.k8s.io pods, and it answers without a refusal" \
     bash -c "grep -q '^HTTP 200' <<<\"\$(tail -1 <<<\"\$1\")\" && ! grep -q -i forbidden <<<\"\$1\"" _ "$out"
+  # Only the Doc's routes carry a Bib in B1: the other roles' calls go bare.
+  AUTH=""
   # The Intendant's routes (spec 10 §4, §8): the gateway lets get_rules
   # through with the survey's arguments only, by the route-level argument
   # rule (its own policy, which the operator's client check doubles), and
@@ -1178,8 +1317,18 @@ EOF
     bash -c "for _ in \$(seq 30); do [[ \$(kubectl -n ${NS} get httproute ${twin} -o jsonpath='{.spec.rules[0].matches[0].path.value}' 2>/dev/null) == /mcp/${NS}/doc.smoke-intendant/prometheus ]] && break; sleep 2; done; [[ \$(kubectl -n ${NS} get httproute ${twin} -o jsonpath='{.spec.rules[0].matches[0].path.value}') == /mcp/${NS}/doc.smoke-intendant/prometheus && \$(kubectl -n ${NS} get httproute role-intendant-smoke-intendant-mcp-prometheus -o jsonpath='{.spec.rules[0].matches[0].path.value}') == /mcp/${NS}/intendant.smoke-intendant/prometheus ]]"
   check "the allow-list on the Doc's metrics route is Accepted and Attached" \
     bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy ${twin} -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
+  # The twin is a Doc: its route takes its own agent's Bib once its agent
+  # is Ready, so the call presents that agent's token (kagent creates the
+  # account with the agent).
+  local twintoken="" _
+  for _ in $(seq 30); do
+    twintoken="$(kubectl -n kagent create token "$twinagent" --audience takecare-gateway --duration=1h 2>/dev/null)" && break
+    sleep 2
+  done
+  AUTH="Authorization: Bearer ${twintoken}"
   check "execute_query through the Doc's metrics route is let through" \
     mcp_allowed kagent smoke-a2a "$twinroute" execute_query '{"query":"up"}'
+  AUTH=""
   check "execute_query, off the Intendant's allow-list, is still refused on its metrics route" \
     mcp_unknown_tool kagent smoke-a2a "${iroute}/prometheus" execute_query '{"query":"up"}'
   check "the Intendant's argument rule still refuses get_rules with {\"type\":\"alert\"} (403)" \
@@ -1326,7 +1475,7 @@ EOF
   log "calls on the Kiné's denied model route: ${kcodes[*]}"
   check "a call on the Kiné's denied model route is refused (403)" \
     test "$kcode" = 403
-  kcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' \
+  kcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
     -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "${gw}/roles/doc.smoke-doc/models/default/v1/chat/completions")" || true
   # A real gateway answer, not a failed call (empty or 000), and not the deny.
   check "the Doc's model route is not denied by the Kiné's entry (${kcode:-none})" \
@@ -1442,6 +1591,9 @@ EOF
   kubectl -n "$NS" delete takecaremecano smoke-mecano --timeout=60s >/dev/null
   check "deleting the Mécano removed its agent and model configuration in kagent, and its routes and policies" \
     bash -c "[[ -z \$(kubectl -n kagent get agents,modelconfigs,remotemcpservers,configmaps -l takecare.agaetis.fr/owner=smoke-mecano -o name) && -z \$(kubectl -n ${NS} get httproutes,agentgatewaypolicies,agentgatewaybackends -l takecare.agaetis.fr/role-instance=mecano.smoke-mecano -o name) ]]"
+  check "the Doc's ten-minute token, past its expiry and the leeway, is refused (401; fails when never minted)" \
+    bib_expired_check "${gw}/mcp/${NS}/doc.smoke-doc/kubernetes"
+  BIB_EXPIRED=""
   kubectl -n kagent delete pod smoke-a2a --now >/dev/null
   kubectl -n "$NS" delete takecaredoc smoke-doc --timeout=60s >/dev/null
   check "deleting the Doc removed its agent, tool servers and instructions in kagent, and its routes" \
@@ -2556,7 +2708,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=269 CHECKS_UPGRADE=269 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=35
+CHECKS_INSTALL=280 CHECKS_UPGRADE=280 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=35
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

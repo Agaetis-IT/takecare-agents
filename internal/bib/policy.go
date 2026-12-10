@@ -31,10 +31,16 @@ const (
 const RateKey = `jwt.iss + " " + jwt.sub`
 
 // keyName is the name field of a target, a reference and a header;
-// keyKind the kind field of a target and a reference.
+// keyKind the kind field of a target and a reference; the others are the
+// field names the policies and the sidecar's configuration repeat.
 const (
-	keyName = "name"
-	keyKind = "kind"
+	keyName          = "name"
+	keyKind          = "kind"
+	keyGroup         = "group"
+	keyAuthorization = "authorization"
+	keyPort          = "port"
+	keyKey           = "key"
+	actionRequire    = "Require"
 )
 
 // PolicySuffix names the Bib's policy after the route it targets.
@@ -69,7 +75,7 @@ func Policy(namespace, route string, callers []Caller, limit Limit, gateway ...m
 	u.SetGroupVersionKind(PolicyGVK)
 	u.SetNamespace(namespace)
 	u.SetName(route + PolicySuffix)
-	target := []any{map[string]any{"group": "gateway.networking.k8s.io", keyKind: "HTTPRoute", keyName: route}}
+	target := []any{map[string]any{keyGroup: "gateway.networking.k8s.io", keyKind: "HTTPRoute", keyName: route}}
 	u.Object["spec"] = map[string]any{"targetRefs": target, "traffic": traffic(route, callers, limit, gateway)}
 	return u
 }
@@ -77,21 +83,21 @@ func Policy(namespace, route string, callers []Caller, limit Limit, gateway ...m
 func traffic(route string, callers []Caller, limit Limit, gateway []map[string]any) map[string]any {
 	expr := Expression(callers)
 	if len(callers) == 0 || utf8.RuneCountInString(expr) > MaxExpressionLength {
-		return map[string]any{"authorization": rule("Require", []any{refuseAll})}
+		return map[string]any{keyAuthorization: require([]any{refuseAll})}
 	}
 	callers = slices.SortedFunc(slices.Values(callers), func(a, b Caller) int { return cmp.Compare(a.Name, b.Name) })
 	local := []any{map[string]any{
 		"requests": int64(limit.RequestsPerMinute),
 		"burst":    int64(limit.Burst),
 		"unit":     "Minutes",
-		"key":      RateKey,
+		keyKey:     RateKey,
 	}}
 	for _, g := range gateway {
 		local = append(local, g)
 	}
 	return map[string]any{
 		"jwtAuthentication": map[string]any{"mode": "Strict", "providers": providers(route, callers)},
-		"authorization":     rule("Require", []any{expr}),
+		keyAuthorization:    require([]any{expr}),
 		"rateLimit":         map[string]any{"local": local},
 		"transformation": map[string]any{"request": map[string]any{"set": []any{
 			map[string]any{keyName: HeaderCallerIssuer, "value": "jwt.iss"},
@@ -171,7 +177,7 @@ func providers(route string, callers []Caller) []any {
 				continue
 			}
 			jwks = map[string]any{
-				"backendRef": map[string]any{"group": BackendGVK.Group, keyKind: BackendGVK.Kind, keyName: BackendName(route, i.Name), "port": t.Port},
+				"backendRef": map[string]any{keyGroup: BackendGVK.Group, keyKind: BackendGVK.Kind, keyName: BackendName(route, i.Name), keyPort: t.Port},
 				"jwksPath":   t.Path,
 			}
 		}
@@ -204,10 +210,10 @@ func Lifetime(minutes int32) string {
 	return "has(jwt.iat) && int(jwt.iat) <= int(jwt.exp) && int(jwt.exp) - int(jwt.iat) <= " + strconv.Itoa(int(minutes)*60)
 }
 
-// rule is an authorization rule; the Bib only renders Require, which
-// passes when every one of its expressions holds.
-func rule(action string, exprs []any) map[string]any {
-	return map[string]any{"action": action, "policy": map[string]any{"matchExpressions": exprs}}
+// require is an authorization rule with the action Require, the only one
+// the Bib renders: it passes when every one of its expressions holds.
+func require(exprs []any) map[string]any {
+	return map[string]any{"action": actionRequire, "policy": map[string]any{"matchExpressions": exprs}}
 }
 
 // celString is s as a CEL string literal: CEL reads Go's quoted form,
