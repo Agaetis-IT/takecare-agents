@@ -706,7 +706,8 @@ func TestProductionGaps(t *testing.T) {
 
 	// The API refuses headersFrom over plain http (ADR 0037): only a
 	// connector stored before the rule can raise the gap, which envtest
-	// cannot store; TestCredentialInClear covers the rule on its own.
+	// cannot store; TestCredentialInClear covers the rule on its own and
+	// TestCredentialInClearDetail the gap's detail.
 	t.Run("a url connector cannot send a credential over plain http; https and http without headers raise no gap", func(t *testing.T) {
 		creds := []v1alpha1.HeaderFrom{{Name: "Authorization", SecretKeyRef: v1alpha1.SecretKeyRef{Name: "crm-token", Key: "token"}}}
 		ready := func(name, url string, headers []v1alpha1.HeaderFrom) *v1alpha1.TakeCareConnector {
