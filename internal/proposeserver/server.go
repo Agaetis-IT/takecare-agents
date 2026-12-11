@@ -32,6 +32,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agaetis-it/takecare-agents/internal/httpclient"
+	"github.com/agaetis-it/takecare-agents/internal/httpserve"
 )
 
 // ToolProposeChange is the server's one tool.
@@ -256,7 +257,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// A browser's cross-origin request is refused, as the MCP
 	// specification requires of the Origin header.
-	mux.Handle("/mcp", http.NewCrossOriginProtection().Handler(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s.mcp }, &sdk.StreamableHTTPOptions{Stateless: true})))
+	mux.Handle("/mcp", http.NewCrossOriginProtection().Handler(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s.mcp }, &sdk.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: httpserve.MaxMCPBody})))
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	mux.HandleFunc("/healthz", ok)
 	mux.HandleFunc("/readyz", ok)

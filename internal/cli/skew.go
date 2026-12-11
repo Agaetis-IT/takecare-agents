@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/kubeview"
 )
 
 // versionLabel is the label the chart puts on the TakeCarePlatform it
@@ -106,5 +107,5 @@ func (a *app) warnSkew(c common, s *VersionSkew) {
 	if s == nil || c.output == outputJSON {
 		return
 	}
-	_, _ = fmt.Fprintf(a.stderr, "takecare: warning: %s\n", s.Message)
+	_, _ = fmt.Fprintf(a.stderr, "takecare: warning: %s\n", kubeview.Line(s.Message))
 }

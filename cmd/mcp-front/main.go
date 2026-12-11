@@ -26,6 +26,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/agaetis-it/takecare-agents/internal/front"
+	"github.com/agaetis-it/takecare-agents/internal/httpserve"
 )
 
 func main() {
@@ -115,13 +116,13 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// No write timeout: streamable HTTP keeps the connection open, the MCP
-	// server's own limits apply. Refused handshakes are logged by the
-	// server's error log, one line each.
-	mtls := &http.Server{Addr: o.listen, Handler: f.Handler(), TLSConfig: f.TLSConfig(),
-		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
-		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelWarn)}
-	probes := &http.Server{Addr: o.probeListen, Handler: f.ProbeHandler(), ReadHeaderTimeout: 10 * time.Second}
+	// No write timeout (httpserve.Stream): streamable HTTP keeps the
+	// connection open, the MCP server's own limits apply. Refused
+	// handshakes are logged by the server's error log, one line each.
+	mtls := httpserve.New(o.listen, f.Handler(), httpserve.Stream)
+	mtls.TLSConfig = f.TLSConfig()
+	mtls.ErrorLog = slog.NewLogLogger(logger.Handler(), slog.LevelWarn)
+	probes := httpserve.New(o.probeListen, f.ProbeHandler(), httpserve.Probe)
 	eg, ctx := errgroup.WithContext(ctx)
 	for _, s := range []*http.Server{mtls, probes} {
 		eg.Go(func() error {

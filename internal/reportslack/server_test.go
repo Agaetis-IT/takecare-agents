@@ -206,6 +206,13 @@ func TestSlackModePostsToKnownDestinationsOnly(t *testing.T) {
 	if p["channel"] != "C0ONCALL1" || p["text"] != fallbackText {
 		t.Errorf("Slack received %v", p)
 	}
+	// No preview of a link, no mention parsing in the fallback text.
+	if p["unfurl_links"] != false || p["unfurl_media"] != false {
+		t.Errorf("unfurl_links %v, unfurl_media %v, want both false", p["unfurl_links"], p["unfurl_media"])
+	}
+	if _, ok := p["link_names"]; ok {
+		t.Errorf("link_names sent: %v", p["link_names"])
+	}
 	if bl, ok := p["blocks"].([]any); !ok || len(bl) != 1 {
 		t.Errorf("blocks not passed through: %v", p["blocks"])
 	}

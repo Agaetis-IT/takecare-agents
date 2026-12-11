@@ -24,6 +24,7 @@ import (
 	"github.com/go-logr/logr"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/agaetis-it/takecare-agents/internal/kubeview"
 	"github.com/agaetis-it/takecare-agents/internal/training"
 )
 
@@ -257,8 +258,10 @@ func (a *app) described(fs *flag.FlagSet) bool {
 func command(fs *flag.FlagSet) string { return strings.TrimPrefix(fs.Name(), "takecare ") }
 
 // fail prints the reason the command could not run and returns ExitError.
+// An error may quote what the cluster answered: it reaches the terminal
+// without its control sequences.
 func (a *app) fail(format string, args ...any) int {
-	_, _ = fmt.Fprintf(a.stderr, "takecare: "+format+"\n", args...)
+	_, _ = io.WriteString(a.stderr, kubeview.Printable(fmt.Sprintf("takecare: "+format, args...))+"\n")
 	return ExitError
 }
 
