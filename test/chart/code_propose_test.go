@@ -20,7 +20,11 @@ const (
 	proposeName      = "takecare-addon-code-propose"
 	proposeConnector = "code-propose"
 	wantSegment      = "without a . or .. segment"
-	proposeHeader    = "addons:\n  codePropose:\n    enabled: true\n    tokenSecret: {name: forge-tokens}\n"
+	// The paths guard's messages.
+	wantPathsRequired = "paths is REQUIRED"
+	wantPathAlphabet  = "letters, digits, _ . - * and / only"
+	wantPathSegment   = "no ., .. or .git segment"
+	proposeHeader     = "addons:\n  codePropose:\n    enabled: true\n    tokenSecret: {name: forge-tokens}\n"
 )
 
 // proposeValues writes an addons.codePropose block over a GitHub and a
@@ -29,8 +33,8 @@ func proposeValues(t *testing.T, extra string) []string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "propose.yaml")
 	values := proposeHeader + `    repositories:
-      - {forge: github, apiURL: "https://api.github.com", repository: acme/shop-deploy, tokenKey: github-shop}
-      - {forge: gitlab, apiURL: "https://gitlab.example.org/api/v4", repository: ops/platform/deploy, tokenKey: gitlab-platform}
+      - {forge: github, apiURL: "https://api.github.com", repository: acme/shop-deploy, tokenKey: github-shop, paths: ["apps/**/*.yaml", "charts/*/values.yaml"]}
+      - {forge: gitlab, apiURL: "https://gitlab.example.org/api/v4", repository: ops/platform/deploy, tokenKey: gitlab-platform, paths: ["**/kustomization.yaml"]}
 ` + extra
 	if err := os.WriteFile(p, []byte(values), 0o600); err != nil {
 		t.Fatal(err)
@@ -90,13 +94,15 @@ func TestCodeProposeAddon(t *testing.T) {
 	}
 
 	data, _, _ := unstructured.NestedString(got["ConfigMap/"+proposeName].Object, "data", "repositories.json")
-	var repos []map[string]string
+	var repos []map[string]any
 	if err := json.Unmarshal([]byte(data), &repos); err != nil {
 		t.Fatalf("repositories.json: %v\n%s", err, data)
 	}
-	wantRepos := []map[string]string{
-		{"forge": "github", "apiURL": "https://api.github.com", "repository": "acme/shop-deploy", "tokenFile": "/etc/takecare/propose/tokens/0"},               //nolint:gosec // a mounted file's path, no credential
-		{"forge": "gitlab", "apiURL": "https://gitlab.example.org/api/v4", "repository": "ops/platform/deploy", "tokenFile": "/etc/takecare/propose/tokens/1"}, //nolint:gosec // a mounted file's path, no credential
+	wantRepos := []map[string]any{
+		{"forge": "github", "apiURL": "https://api.github.com", "repository": "acme/shop-deploy", "tokenFile": "/etc/takecare/propose/tokens/0", //nolint:gosec // a mounted file's path, no credential
+			"paths": []any{"apps/**/*.yaml", "charts/*/values.yaml"}},
+		{"forge": "gitlab", "apiURL": "https://gitlab.example.org/api/v4", "repository": "ops/platform/deploy", "tokenFile": "/etc/takecare/propose/tokens/1", //nolint:gosec // a mounted file's path, no credential
+			"paths": []any{"**/kustomization.yaml"}},
 	}
 	if diff := cmp.Diff(wantRepos, repos); diff != "" {
 		t.Errorf("repositories.json (-want +got):\n%s", diff)
@@ -104,7 +110,7 @@ func TestCodeProposeAddon(t *testing.T) {
 
 	spec, _ := json.Marshal(got[kindConnector+"/"+proposeConnector].Object["spec"])
 	if string(spec) != `{"description":"Draft pull requests on the customer's listed repositories (propose)","mcp":{"addon":"code-propose"},`+
-		`"propose":{"repositories":[{"apiURL":"https://api.github.com","forge":"github","repository":"acme/shop-deploy"},{"apiURL":"https://gitlab.example.org/api/v4","forge":"gitlab","repository":"ops/platform/deploy"}],"tokenSecretRef":{"name":"forge-tokens"}},`+
+		`"propose":{"repositories":[{"apiURL":"https://api.github.com","forge":"github","paths":["apps/**/*.yaml","charts/*/values.yaml"],"repository":"acme/shop-deploy"},{"apiURL":"https://gitlab.example.org/api/v4","forge":"gitlab","paths":["**/kustomization.yaml"],"repository":"ops/platform/deploy"}],"tokenSecretRef":{"name":"forge-tokens"}},`+
 		`"tools":[{"class":"propose","name":"propose_change"}],"types":["code"]}` {
 		t.Errorf("the propose connector = %s", spec)
 	}
@@ -143,10 +149,15 @@ func TestCodeProposeAddon(t *testing.T) {
 func TestCodeProposeAddonGuards(t *testing.T) {
 	var many strings.Builder
 	for i := range 17 {
-		fmt.Fprintf(&many, "      - {forge: github, apiURL: https://api.github.com, repository: acme/r%d, tokenKey: k%d}\n", i, i)
+		fmt.Fprintf(&many, "      - {forge: github, apiURL: https://api.github.com, repository: acme/r%d, tokenKey: k%d, paths: [a.yaml]}\n", i, i)
 	}
 	repo := func(fields string) string { return "    repositories:\n      - {" + fields + "}\n" }
-	gh := "forge: github, apiURL: https://api.github.com, tokenKey: k"
+	gh := "forge: github, apiURL: https://api.github.com, paths: [a.yaml], tokenKey: k"
+	shop := "forge: github, apiURL: https://api.github.com, tokenKey: k, repository: acme/shop, "
+	var paths17 strings.Builder
+	for i := range 17 {
+		fmt.Fprintf(&paths17, "a%d.yaml,", i)
+	}
 	for name, tc := range map[string]struct {
 		values, want string
 	}{
@@ -163,6 +174,18 @@ func TestCodeProposeAddonGuards(t *testing.T) {
 		"no token key":          {proposeHeader + repo("forge: github, apiURL: https://api.github.com, repository: acme/shop"), "tokenKey is REQUIRED"},
 		"a token key with /":    {proposeHeader + repo("forge: github, apiURL: https://api.github.com, tokenKey: a/b, repository: acme/shop"), "tokenKey is REQUIRED"},
 		"a repository twice":    {proposeHeader + "    repositories:\n      - {" + gh + "1, repository: acme/shop}\n      - {" + gh + "2, repository: acme/shop}\n", "acme/shop is listed twice"},
+		"no paths":              {proposeHeader + repo(shop+"paths: []"), wantPathsRequired},
+		"paths absent":          {proposeHeader + repo(strings.TrimSuffix(shop, ", ")), wantPathsRequired},
+		"17 paths":              {proposeHeader + repo(shop+"paths: ["+strings.TrimSuffix(paths17.String(), ",")+"]"), wantPathsRequired},
+		"a path with a space":   {proposeHeader + repo(shop+"paths: ['a b.yaml']"), wantPathAlphabet},
+		"a path with ?":         {proposeHeader + repo(shop+"paths: ['a?.yaml']"), wantPathAlphabet},
+		"a path with a brace":   {proposeHeader + repo(shop+"paths: ['{a,b}.yaml']"), wantPathAlphabet},
+		"an absolute path":      {proposeHeader + repo(shop+"paths: [/a.yaml]"), wantPathAlphabet},
+		"a path of 257":         {proposeHeader + repo(shop+"paths: ["+strings.Repeat("a", 252)+".yaml]"), wantPathAlphabet},
+		"a .. path segment":     {proposeHeader + repo(shop+"paths: [apps/../a.yaml]"), wantPathSegment},
+		"a . path segment":      {proposeHeader + repo(shop+"paths: [./a.yaml]"), wantPathSegment},
+		"a .GIT path segment":   {proposeHeader + repo(shop+"paths: [.GIT/config]"), wantPathSegment},
+		"** inside a segment":   {proposeHeader + repo(shop+"paths: [apps/a**/x.yaml]"), "** only as a whole segment"},
 		"a token key twice":     {proposeHeader + "    repositories:\n      - {" + gh + ", repository: acme/a}\n      - {" + gh + ", repository: acme/b}\n", "tokenKey k is used twice"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -183,8 +206,8 @@ func TestCodeProposeAddonGuards(t *testing.T) {
 func TestCodeProposeAddonTokenKeyQuoted(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "propose.yaml")
 	values := proposeHeader + `    repositories:
-      - {forge: github, apiURL: "https://api.github.com", repository: acme/a, tokenKey: "1234"}
-      - {forge: github, apiURL: "https://api.github.com", repository: acme/b, tokenKey: "true"}
+      - {forge: github, apiURL: "https://api.github.com", repository: acme/a, tokenKey: "1234", paths: [a.yaml]}
+      - {forge: github, apiURL: "https://api.github.com", repository: acme/b, tokenKey: "true", paths: [a.yaml]}
 `
 	if err := os.WriteFile(p, []byte(values), 0o600); err != nil {
 		t.Fatal(err)

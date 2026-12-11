@@ -257,7 +257,7 @@ empty_corpora() {
 # and writes nothing anywhere. Its token is a placeholder.
 PROPOSE_VALUES=(--set addons.codePropose.enabled=true --set addons.codePropose.image.tag="$IMAGE_TAG"
   --set addons.codePropose.tokenSecret.name=smoke-propose-token
-  --set-json 'addons.codePropose.repositories=[{"forge":"github","apiURL":"https://forge.smoke.invalid","repository":"smoke/listed","tokenKey":"token"}]')
+  --set-json 'addons.codePropose.repositories=[{"forge":"github","apiURL":"https://forge.smoke.invalid","repository":"smoke/listed","tokenKey":"token","paths":["deploy/**/*.yaml"]}]')
 
 # The demo profile's code server reads the demo repository from the fake
 # forge (values-demo.yaml), over the smoke's CA; the releases add-on, off
@@ -1675,7 +1675,7 @@ EOF
     bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy ${mcalls} -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
   check "the propose route's allow-list admits propose_change once the rule is enforced" \
     bash -c "for _ in \$(seq 30); do [[ \$(kubectl -n ${NS} get agentgatewaypolicy role-mecano-smoke-mecano-mcp-code-propose -o jsonpath='{.spec.backend.mcp.authorization.policy.matchExpressions[0]}' 2>/dev/null) == *propose_change* ]] && exit 0; sleep 2; done; exit 1"
-  local mroute="${gw}/mcp/${NS}/mecano.smoke-mecano" file='[{"path":"README.md","content":"smoke"}]'
+  local mroute="${gw}/mcp/${NS}/mecano.smoke-mecano" file='[{"path":"deploy/smoke/app.yaml","content":"smoke"}]'
   local good="{\"repository\":\"smoke/listed\",\"branch\":\"takecare/mecano/smoke-1\",\"title\":\"smoke\",\"body\":\"smoke\",\"files\":${file}}"
   # The Mécano's MCP routes admit its agent and the operator (lot B2): the
   # collector's and the canary's calls below present the operator's token.
@@ -1688,6 +1688,14 @@ EOF
     mcp_forbidden kagent smoke-a2a "${mroute}/code-propose" propose_change "${good/takecare\/mecano\/smoke-1/main}"
   check "propose_change with a key outside the five is refused by the argument rule (403)" \
     mcp_forbidden kagent smoke-a2a "${mroute}/code-propose" propose_change "${good%\}},\"draft\":false}"
+  # The repository's paths (deploy/**/*.yaml), read by the route itself:
+  # the proof that the pinned gateway's route-level rule sees files[].path.
+  check "propose_change on Makefile is refused by the argument rule (403)" \
+    mcp_forbidden kagent smoke-a2a "${mroute}/code-propose" propose_change "${good/deploy\/smoke\/app.yaml/Makefile}"
+  check "propose_change on a path outside the repository's paths is refused by the argument rule (403)" \
+    mcp_forbidden kagent smoke-a2a "${mroute}/code-propose" propose_change "${good/deploy\/smoke\/app.yaml/apps\/smoke\/app.yaml}"
+  check "propose_change with a file key beside path and content is refused by the argument rule (403)" \
+    mcp_forbidden kagent smoke-a2a "${mroute}/code-propose" propose_change "${good/\"content\":\"smoke\"/\"content\":\"smoke\",\"mode\":\"100755\"}"
   # The canary's arguments as internal/mcp/canary.go sends them
   # (proposeCanaryArgs): keep the two in step.
   check "the operator's propose canary is refused by the argument rule (403)" \

@@ -7,7 +7,7 @@
 mounted, never the token. Token files are named by index. */}}
 {{- $repos := list }}
 {{- range $i, $r := $a.repositories }}
-{{- $repos = append $repos (dict "forge" $r.forge "apiURL" $r.apiURL "repository" $r.repository "tokenFile" (printf "/etc/takecare/propose/tokens/%d" $i)) }}
+{{- $repos = append $repos (dict "forge" $r.forge "apiURL" $r.apiURL "repository" $r.repository "paths" $r.paths "tokenFile" (printf "/etc/takecare/propose/tokens/%d" $i)) }}
 {{- end }}
 {{- $config := toPrettyJson $repos }}
 # Add-on code-propose: takecare-agents-mcp-code in propose mode (ours), the
@@ -237,5 +237,9 @@ spec:
       - forge: {{ .forge }}
         apiURL: {{ .apiURL | quote }}
         repository: {{ .repository | quote }}
+        paths:
+          {{- range .paths }}
+          - {{ . | quote }}
+          {{- end }}
       {{- end }}
 {{- end }}
