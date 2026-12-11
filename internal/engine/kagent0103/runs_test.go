@@ -359,7 +359,12 @@ func TestStartSendsThroughTheRouteWithoutTheCard(t *testing.T) {
 // agent's rollout). Any other failure may have reached the agent: not
 // ErrNotSent.
 func TestStartRefusedAtConnectIsNotSent(t *testing.T) {
-	const relayed = `failed to send HTTP request: Post \"http://takecare-kine-kine.kagent:8080\": dial tcp 10.43.44.114:8080: connect: connection refused`
+	// The e2e's text (a Kiné's agent), here for run()'s agent, the Doc's.
+	const relayed = `failed to send HTTP request: Post \"http://takecare-doc-doc.kagent:8080\": dial tcp 10.43.44.114:8080: connect: connection refused`
+	// A refusal relayed from a later hop, after the agent may have taken
+	// the request: the controller's task store, or another agent's Service.
+	const laterHop = `failed to save task: dial tcp 10.43.12.7:5432: connect: connection refused`
+	const otherAgent = `failed to send HTTP request: Post \"http://takecare-kine-kine.kagent:8080\": dial tcp 10.43.44.114:8080: connect: connection refused`
 	answer := func(status int, body string) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -379,6 +384,8 @@ func TestStartRefusedAtConnectIsNotSent(t *testing.T) {
 	}{
 		{"nothing listens", closedURL, true},
 		{"the controller's proxy refused", answer(http.StatusOK, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"`+relayed+`"}}`), true},
+		{"a later hop refused", answer(http.StatusOK, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"`+laterHop+`"}}`), false},
+		{"another agent's Service refused", answer(http.StatusOK, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"`+otherAgent+`"}}`), false},
 		{"another JSON-RPC error", answer(http.StatusOK, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"Internal error"}}`), false},
 		{"a refusal not at connect", answer(http.StatusOK, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"read tcp 10.43.44.114:8080: connection reset by peer"}}`), false},
 		{"a 503", answer(http.StatusServiceUnavailable, `no healthy upstream`), false},
