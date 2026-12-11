@@ -1,0 +1,204 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package connector
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+)
+
+const (
+	credNS      = "takecare-system"
+	connTickets = "tickets"
+	ticketsKey  = "tickets-token"
+)
+
+func fakeReader(t *testing.T, objs ...client.Object) client.Client {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+}
+
+// secret is an Opaque Secret of the operator namespace with one key,
+// bound to the connector named by bound ("": no label).
+func secret(name, bound, value string) *corev1.Secret {
+	s := &corev1.Secret{Name: name, Namespace: credNS, Data: map[string][]byte{tokenKey: []byte(value)}}
+	if bound != "" {
+		s.Labels = map[string]string{v1alpha1.LabelConnectorCredential: bound}
+	}
+	return s
+}
+
+func urlConnector(name, secretName string) *v1alpha1.TakeCareConnector {
+	return &v1alpha1.TakeCareConnector{
+		Name: name, Namespace: credNS,
+		Spec: v1alpha1.TakeCareConnectorSpec{
+			Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets},
+			MCP: v1alpha1.MCPSpec{URL: urlHTTPS, HeadersFrom: []v1alpha1.HeaderFrom{
+				{Name: headerAuth, SecretKeyRef: v1alpha1.SecretKeyRef{Name: secretName, Key: tokenKey}},
+			}},
+		},
+	}
+}
+
+// ADR 0037: a header's Secret is sent only when bound to its connector by
+// the label, and never when it is one of the platform's own Secrets, even
+// with the label.
+func TestHeaderValues(t *testing.T) {
+	platformObjs := []client.Object{
+		&v1alpha1.TakeCarePlatform{
+			Name: "main",
+			Spec: v1alpha1.TakeCarePlatformSpec{Models: []v1alpha1.ModelSpec{{
+				Name: "default", BaseURL: "https://llm.example.com/v1", Model: "m",
+				APIKeySecretRef: v1alpha1.SecretKeyRef{Name: "provider-key", Key: tokenKey},
+			}}},
+		},
+		&appsv1.Deployment{
+			Name: "takecare-addon-report-slack", Namespace: credNS,
+			Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+				Containers: []corev1.Container{{Name: "server", Env: []corev1.EnvVar{{Name: "SLACK_TOKEN", ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{Name: "slack-bot", Key: tokenKey},
+				}}}}},
+			}}},
+		},
+		&appsv1.Deployment{
+			Name: "takecare-operator", Namespace: credNS,
+			Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+				Containers: []corev1.Container{{Name: "operator", Args: []string{"--" + FlagAlertsTokenSecret + "=my-intake"}}},
+				Volumes:    []corev1.Volume{{Name: "ca", Secret: &corev1.SecretVolumeSource{SecretName: corpCA}}},
+			}}},
+		},
+		&v1alpha1.TakeCareConnector{
+			Name: eastName, Namespace: credNS,
+			Spec: v1alpha1.TakeCareConnectorSpec{
+				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster},
+				MCP:   v1alpha1.MCPSpec{URL: "https://east.example.com/mcp"},
+				Cluster: &v1alpha1.ClusterSpec{Name: eastName, AlertTokenSecretRef: &v1alpha1.SecretRef{Name: "east-alerts"}, TLS: v1alpha1.ClusterTLS{
+					CASecretRef: v1alpha1.SecretRef{Name: "east-ca"}, ClientCertSecretRef: v1alpha1.SecretRef{Name: "east-client"},
+				}},
+			},
+		},
+	}
+	tests := []struct {
+		name, secret, bound string
+		reason, want        string
+	}{
+		{"bound to the connector", ticketsKey, connTickets, "", ""},
+		{"not bound", ticketsKey, "", ReasonSecretNotAllowed, "is not bound to a connector"},
+		{"bound to another connector", ticketsKey, "crm", ReasonSecretNotAllowed, "is bound to the connector crm"},
+		{"missing", "", "", ReasonSecretMissing, "does not exist"},
+		{"the intake's default token, with the label", DefaultAlertsTokenSecret, connTickets, ReasonSecretNotAllowed, whatIntakeToken},
+		{"the intake's token named by the operator's flag, with the label", "my-intake", connTickets, ReasonSecretNotAllowed, whatIntakeToken},
+		{"a provider key, with the label", "provider-key", connTickets, ReasonSecretNotAllowed, "the provider key of model default"},
+		{"an add-on's token, with the label", "slack-bot", connTickets, ReasonSecretNotAllowed, "the Deployment takecare-addon-report-slack uses"},
+		{"a mounted CA bundle, with the label", corpCA, connTickets, ReasonSecretNotAllowed, "the Deployment takecare-operator uses"},
+		{"a cluster's TLS material, with the label", "east-client", connTickets, ReasonSecretNotAllowed, "the TLS material of connector east"},
+		{"a cluster's alert token, with the label", "east-alerts", connTickets, ReasonSecretNotAllowed, "the alert token of connector east"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			name := tc.secret
+			objs := append([]client.Object{}, platformObjs...)
+			if name == "" {
+				name = "absent"
+			} else {
+				objs = append(objs, secret(name, tc.bound, "value-"+name))
+			}
+			conn := urlConnector(connTickets, name)
+			headers, reason, problem, err := headerValues(context.Background(), fakeReader(t, objs...), conn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reason != tc.reason || !strings.Contains(problem, tc.want) {
+				t.Fatalf("reason %q, problem %q; want %q containing %q", reason, problem, tc.reason, tc.want)
+			}
+			switch {
+			case tc.reason == "" && headers.Get(headerAuth) != "value-"+name:
+				t.Errorf("header = %q", headers.Get(headerAuth))
+			case tc.reason != "" && headers != nil:
+				t.Errorf("a refused Secret gave headers: %v", headers)
+			}
+		})
+	}
+}
+
+func clusterWithToken(name, tokenSecret string, created time.Time) *v1alpha1.TakeCareConnector {
+	return &v1alpha1.TakeCareConnector{
+		Name: name, Namespace: credNS, CreationTimestamp: metav1.NewTime(created),
+		Spec: v1alpha1.TakeCareConnectorSpec{
+			Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster},
+			MCP:   v1alpha1.MCPSpec{URL: "https://" + name + ".example.com/mcp"},
+			Cluster: &v1alpha1.ClusterSpec{Name: name, AlertTokenSecretRef: &v1alpha1.SecretRef{Name: tokenSecret}, TLS: v1alpha1.ClusterTLS{
+				CASecretRef: v1alpha1.SecretRef{Name: name + "-ca"}, ClientCertSecretRef: v1alpha1.SecretRef{Name: name + "-client"},
+			}},
+		},
+	}
+}
+
+// ADR 0037: a cluster connector's alert token is never a platform Secret,
+// and a value already held stays with the intake or the older connector.
+func TestAlertTokens(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	objs := []client.Object{
+		secret(DefaultAlertsTokenSecret, "", "intake"),
+		secret("east-alerts", "", eastName),
+		secret("west-alerts", "", eastName),  // the same value as east's, newer
+		secret("north-alerts", "", "intake"), // the intake's value
+		clusterWithToken("west", "west-alerts", t0.Add(time.Hour)),
+		clusterWithToken(eastName, "east-alerts", t0),
+		clusterWithToken("north", "north-alerts", t0),
+		clusterWithToken("south", DefaultAlertsTokenSecret, t0),
+		clusterWithToken("ring", "east-client", t0), // another connector's TLS material
+		clusterWithToken("gone", "gone-alerts", t0), // no Secret: no token, not refused
+	}
+	own, tokens, err := AlertTokens(context.Background(), fakeReader(t, objs...), credNS, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(own) != "intake" {
+		t.Errorf("own token = %q", own)
+	}
+	want := map[string]string{
+		eastName: "",
+		"gone":   "",
+		"west":   "the same as connector east's",
+		"north":  "the same as the alert intake's own token",
+		"south":  whatIntakeToken,
+		"ring":   "the TLS material of connector east",
+	}
+	if len(tokens) != len(want) {
+		t.Fatalf("%d tokens, want %d: %+v", len(tokens), len(want), tokens)
+	}
+	for _, tok := range tokens {
+		w := want[tok.Connector]
+		switch {
+		case w == "" && tok.Refused != "":
+			t.Errorf("%s refused: %s", tok.Connector, tok.Refused)
+		case w != "" && !strings.Contains(tok.Refused, w):
+			t.Errorf("%s: refused %q, want %q", tok.Connector, tok.Refused, w)
+		case w != "" && tok.Token != nil:
+			t.Errorf("%s: a refused token is kept", tok.Connector)
+		}
+	}
+	if tokens[0].Connector != eastName {
+		t.Errorf("not in age order: %s first", tokens[0].Connector)
+	}
+}

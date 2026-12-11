@@ -40,5 +40,6 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0034](0034-bib-sidecar-configuration-in-container-args.md) | The Bib sidecar's configuration is carried inline in its container arguments, not in a ConfigMap (amends ADR 0030's decisions 2 and 9) | Accepted |
 | [0035](0035-coach-vertical-and-node-autoscaling.md) | The Coach models vertical autoscaling in 1.0, and reads node autoscaling's bounds, pods per node and pod addresses where the cluster shows them (amends ADR 0031 decisions 4 and 7, and ADR 0032 decision 7's copy of the floor contract) | Accepted |
 | [0036](0036-a-roles-namespace-is-its-boundary.md) | A role's namespace is its boundary: every reference between TakeCare objects resolves in the holder's namespace, and 1.0 serves the operator's namespace only | Accepted |
+| [0037](0037-connector-credentials-are-bound-to-their-connector.md) | Connector credentials are bound to their connector: a header's Secret carries the connector's label and is never one of the platform's own, `headersFrom` needs `https`, and a cluster's alert token is its own | Proposed |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.

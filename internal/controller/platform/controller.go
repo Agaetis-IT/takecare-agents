@@ -697,8 +697,7 @@ func (r *Reconciler) resourceGaps(ctx context.Context, add func(id, detail strin
 	}
 	var notReady, logReports, clearText []string
 	for _, c := range connectors.Items {
-		// From the spec alone: no Secret is read, no header named.
-		if len(c.Spec.MCP.HeadersFrom) > 0 && strings.HasPrefix(c.Spec.MCP.URL, "http://") {
+		if credentialInClear(&c) {
 			clearText = append(clearText, c.Name)
 		}
 		if !meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady) {
@@ -721,6 +720,14 @@ func (r *Reconciler) resourceGaps(ctx context.Context, add func(id, detail strin
 	}
 
 	return nil
+}
+
+// credentialInClear says, from the spec alone (no Secret read, no header
+// named), whether a connector sends a header from a Secret over plain
+// http. The API refuses it since ADR 0037: only a connector stored before
+// the rule still can.
+func credentialInClear(c *v1alpha1.TakeCareConnector) bool {
+	return len(c.Spec.MCP.HeadersFrom) > 0 && strings.HasPrefix(c.Spec.MCP.URL, "http://")
 }
 
 // productionGaps evaluates the checks that depend on the platform alone and

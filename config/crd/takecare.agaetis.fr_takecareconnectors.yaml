@@ -172,7 +172,11 @@ spec:
                   headersFrom:
                     description: |-
                       Headers taken from Secrets, for example an Authorization token. The
-                      gateway sends them too, at most eight (its limit).
+                      gateway sends them too, at most eight (its limit). Each Secret must
+                      carry the label takecare.agaetis.fr/connector-credential set to this
+                      connector's name, and none may be one of the platform's own Secrets;
+                      otherwise the connector is not reached and gets no backend. Requires
+                      an https:// url.
                     items:
                       description: HeaderFrom sets an HTTP header from a Secret key.
                       properties:
@@ -212,6 +216,9 @@ spec:
                   rule: has(self.addon) != has(self.url)
                 - message: headersFrom is only valid with url
                   rule: '!has(self.headersFrom) || has(self.url)'
+                - message: 'headersFrom needs an https:// url: a credential never
+                    crosses the network in clear text'
+                  rule: '!has(self.headersFrom) || (has(self.url) && self.url.startsWith(''https://''))'
               propose:
                 description: |-
                   The forge write of a propose add-on (spec 12 §6): the token's Secret

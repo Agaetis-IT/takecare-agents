@@ -23,12 +23,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 )
 
 // Defaults and names the chart and the intake agree on (spec 02 §1).
 const (
 	MaxBody         = 1 << 20
-	TokenSecretName = "takecare-alerting"
+	TokenSecretName = connector.DefaultAlertsTokenSecret
 	TokenSecretKey  = "token"
 	roleDoc         = "doc"
 	defaultCooldown = 15 * time.Minute

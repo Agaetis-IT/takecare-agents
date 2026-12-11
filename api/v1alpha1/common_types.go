@@ -21,6 +21,9 @@ const (
 	LabelAlertEntity = "takecare.agaetis.fr/alert-entity"
 	// LabelAlertCluster is the named cluster the alert comes from.
 	LabelAlertCluster = "takecare.agaetis.fr/alert-cluster"
+	// LabelConnectorCredential binds a Secret to the one connector, named
+	// by the label's value, that may send it as a header.
+	LabelConnectorCredential = "takecare.agaetis.fr/connector-credential"
 
 	// AnnotationIncident and AnnotationReset trigger the actions of a TakeCareDemo.
 	AnnotationIncident = "takecare.agaetis.fr/incident"

@@ -1,0 +1,262 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package connector
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+)
+
+// Reasons a connector's Secret is refused (ADR 0037).
+const (
+	// ReasonSecretNotAllowed: a header's Secret is not bound to the
+	// connector by its label, or is one of the platform's own Secrets.
+	ReasonSecretNotAllowed = "SecretNotAllowed"
+	// ReasonAlertTokenNotAllowed: a cluster connector's alert token is one
+	// of the platform's own Secrets, or the same value as the intake's or
+	// an older connector's.
+	ReasonAlertTokenNotAllowed = "AlertTokenNotAllowed"
+)
+
+// DefaultAlertsTokenSecret is the alert intake's token Secret when the
+// chart names none (alerting.existingSecret empty).
+const DefaultAlertsTokenSecret = "takecare-alerting"
+
+// alertsTokenKey is the key of the token in an alert token Secret.
+const alertsTokenKey = "token"
+
+// whatIntakeToken says what the intake's token Secret is, in a refusal.
+const whatIntakeToken = "the alert intake's token"
+
+// FlagAlertsTokenSecret is the operator's flag naming the intake's token
+// Secret: read from the Deployments' arguments, it puts a Secret the
+// operator reads without mounting it in the deny set.
+const FlagAlertsTokenSecret = "alerts-token-secret"
+
+// platformSecrets are the Secrets of the namespace that hold the
+// platform's own credentials, by name, with what each one is. It is
+// derived at every call, never kept: the intake's token (its default name
+// and the one the operator's flag gives), the models' provider keys, every
+// Secret a Deployment of the namespace mounts or reads (the add-ons'
+// tokens, the gateway's, the operator's CA bundle), and every Secret a
+// connector names other than as a header (a propose token, a cluster's
+// TLS material, an alert token). With alertTokens false, the connectors'
+// alert tokens are left out: the intake's age rule decides between them.
+func platformSecrets(ctx context.Context, c client.Reader, ns string, alertTokens bool) (map[string]string, error) {
+	out := map[string]string{DefaultAlertsTokenSecret: whatIntakeToken}
+	var platforms v1alpha1.TakeCarePlatformList
+	if err := c.List(ctx, &platforms); err != nil {
+		return nil, fmt.Errorf("list TakeCarePlatforms: %w", err)
+	}
+	for _, pl := range platforms.Items {
+		for _, m := range pl.Spec.Models {
+			out[m.APIKeySecretRef.Name] = "the provider key of model " + m.Name
+		}
+	}
+	var deployments appsv1.DeploymentList
+	if err := c.List(ctx, &deployments, client.InNamespace(ns)); err != nil {
+		return nil, fmt.Errorf("list Deployments in %s: %w", ns, err)
+	}
+	for _, d := range deployments.Items {
+		for _, name := range podSecrets(&d.Spec.Template.Spec) {
+			out[name] = "a Secret the Deployment " + d.Name + " uses"
+		}
+		for _, ctr := range d.Spec.Template.Spec.Containers {
+			for _, arg := range ctr.Args {
+				if name, ok := strings.CutPrefix(arg, "--"+FlagAlertsTokenSecret+"="); ok && name != "" {
+					out[name] = whatIntakeToken
+				}
+			}
+		}
+	}
+	var conns v1alpha1.TakeCareConnectorList
+	if err := c.List(ctx, &conns, client.InNamespace(ns)); err != nil {
+		return nil, fmt.Errorf("list connectors in %s: %w", ns, err)
+	}
+	for _, conn := range conns.Items {
+		if conn.Spec.Propose != nil {
+			out[conn.Spec.Propose.TokenSecretRef.Name] = "the propose token of connector " + conn.Name
+		}
+		if cl := conn.Spec.Cluster; cl != nil {
+			out[cl.TLS.CASecretRef.Name] = "the TLS material of connector " + conn.Name
+			out[cl.TLS.ClientCertSecretRef.Name] = "the TLS material of connector " + conn.Name
+			if alertTokens && cl.AlertTokenSecretRef != nil {
+				out[cl.AlertTokenSecretRef.Name] = "the alert token of connector " + conn.Name
+			}
+		}
+	}
+	return out, nil
+}
+
+// podSecrets are the Secrets a pod template mounts or reads.
+func podSecrets(spec *corev1.PodSpec) []string {
+	var out []string
+	for _, v := range spec.Volumes {
+		if v.Secret != nil {
+			out = append(out, v.Secret.SecretName)
+		}
+		if v.Projected != nil {
+			for _, s := range v.Projected.Sources {
+				if s.Secret != nil {
+					out = append(out, s.Secret.Name)
+				}
+			}
+		}
+	}
+	for _, ref := range spec.ImagePullSecrets {
+		out = append(out, ref.Name)
+	}
+	for _, containers := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+		for _, ctr := range containers {
+			for _, e := range ctr.Env {
+				if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
+					out = append(out, e.ValueFrom.SecretKeyRef.Name)
+				}
+			}
+			for _, e := range ctr.EnvFrom {
+				if e.SecretRef != nil {
+					out = append(out, e.SecretRef.Name)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// headerValues reads a url connector's headers from their Secrets (ADR
+// 0037): each must be bound to the connector by its label and not be one
+// of the platform's own. A Secret or key that is missing, or one refused,
+// is a problem to report with its reason, not an error; a refused Secret's
+// data is never read into a header.
+func headerValues(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareConnector) (http.Header, string, string, error) {
+	if len(conn.Spec.MCP.HeadersFrom) == 0 {
+		return nil, "", "", nil
+	}
+	denied, err := platformSecrets(ctx, c, conn.Namespace, true)
+	if err != nil {
+		return nil, "", "", err
+	}
+	var headers http.Header
+	for _, h := range conn.Spec.MCP.HeadersFrom {
+		name := h.SecretKeyRef.Name
+		if what, ok := denied[name]; ok {
+			return nil, ReasonSecretNotAllowed, fmt.Sprintf("header %s: Secret %s/%s is %s, never sent as a connector's header", h.Name, conn.Namespace, name, what), nil
+		}
+		var secret corev1.Secret
+		if err := c.Get(ctx, client.ObjectKey{Namespace: conn.Namespace, Name: name}, &secret); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nil, ReasonSecretMissing, fmt.Sprintf("header %s: Secret %s/%s does not exist", h.Name, conn.Namespace, name), nil
+			}
+			return nil, "", "", fmt.Errorf("get Secret %s: %w", name, err)
+		}
+		if got := secret.Labels[v1alpha1.LabelConnectorCredential]; got != conn.Name {
+			bound := "is not bound to a connector"
+			if got != "" {
+				bound = "is bound to the connector " + got
+			}
+			return nil, ReasonSecretNotAllowed, fmt.Sprintf("header %s: Secret %s/%s %s: label it %s=%s to send it as this connector's header", h.Name, conn.Namespace, name, bound, v1alpha1.LabelConnectorCredential, conn.Name), nil
+		}
+		value, ok := secret.Data[h.SecretKeyRef.Key]
+		if !ok {
+			return nil, ReasonSecretMissing, fmt.Sprintf("header %s: Secret %s/%s has no key %s", h.Name, conn.Namespace, name, h.SecretKeyRef.Key), nil
+		}
+		if headers == nil {
+			headers = http.Header{}
+		}
+		headers.Set(h.Name, string(value))
+	}
+	return headers, "", "", nil
+}
+
+// AlertToken is a cluster connector's alert token as the intake takes it.
+type AlertToken struct {
+	Connector string
+	Cluster   string
+	// Token is empty when the Secret or its key is missing: a token
+	// nobody can present.
+	Token []byte
+	// Refused says why the token is not taken, or "".
+	Refused string
+}
+
+// AlertTokens reads the intake's own token and every cluster connector's
+// (ADR 0016 §5, ADR 0037). A connector's token is refused when its Secret
+// is one of the platform's own, or when its value is the intake's or an
+// older connector's (by creation time, then name): the first one keeps
+// it, so a newer connector never takes an existing cluster's alerts away.
+// intakeSecret names the intake's token Secret; empty:
+// DefaultAlertsTokenSecret.
+func AlertTokens(ctx context.Context, c client.Reader, ns, intakeSecret string) ([]byte, []AlertToken, error) {
+	intakeSecret = cmp.Or(intakeSecret, DefaultAlertsTokenSecret)
+	var intake corev1.Secret
+	// A missing intake Secret is a token nobody can present.
+	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: intakeSecret}, &intake); client.IgnoreNotFound(err) != nil {
+		return nil, nil, fmt.Errorf("token Secret: %w", err)
+	}
+	own := intake.Data[alertsTokenKey]
+	denied, err := platformSecrets(ctx, c, ns, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	denied[intakeSecret] = whatIntakeToken
+	var conns v1alpha1.TakeCareConnectorList
+	if err := c.List(ctx, &conns, client.InNamespace(ns)); err != nil {
+		return nil, nil, fmt.Errorf("list connectors: %w", err)
+	}
+	items := slices.DeleteFunc(conns.Items, func(c v1alpha1.TakeCareConnector) bool {
+		return c.Spec.Cluster == nil || c.Spec.Cluster.AlertTokenSecretRef == nil
+	})
+	slices.SortFunc(items, func(a, b v1alpha1.TakeCareConnector) int {
+		if t := a.CreationTimestamp.Compare(b.CreationTimestamp.Time); t != 0 {
+			return t
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	type held struct {
+		from  string
+		token []byte
+	}
+	seen := []held{{from: "the alert intake's own token", token: own}}
+	out := make([]AlertToken, 0, len(items))
+	for _, conn := range items {
+		t := AlertToken{Connector: conn.Name, Cluster: conn.Spec.Cluster.Name}
+		name := conn.Spec.Cluster.AlertTokenSecretRef.Name
+		if what, ok := denied[name]; ok {
+			t.Refused = fmt.Sprintf("alertTokenSecretRef names %s, %s: give the cluster a token of its own", name, what)
+			out = append(out, t)
+			continue
+		}
+		var s corev1.Secret
+		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &s); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return nil, nil, fmt.Errorf("get Secret %s: %w", name, err)
+			}
+			out = append(out, t)
+			continue
+		}
+		t.Token = s.Data[alertsTokenKey]
+		if len(t.Token) > 0 {
+			if i := slices.IndexFunc(seen, func(h held) bool { return bytes.Equal(h.token, t.Token) }); i >= 0 {
+				t.Refused = fmt.Sprintf("the token in %s is the same as %s, which came first: give the cluster a token of its own", name, seen[i].from)
+				t.Token = nil
+			} else {
+				seen = append(seen, held{from: "connector " + conn.Name + "'s", token: t.Token})
+			}
+		}
+		out = append(out, t)
+	}
+	return own, out, nil
+}

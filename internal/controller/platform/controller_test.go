@@ -535,28 +535,6 @@ func (h *harness) waitGaps(want ...string) {
 	})
 }
 
-// waitGapDetail waits for the one gap and for its detail to say what ok
-// accepts, and returns the detail: a gap can appear at a first reconcile
-// before a second one completes its detail (two connectors seen one after
-// the other).
-func (h *harness) waitGapDetail(gap string, ok func(string) bool) string {
-	h.t.Helper()
-	var detail string
-	h.eventually(fmt.Sprintf("production gap %s with its full detail", gap), func() bool {
-		var cur v1alpha1.TakeCarePlatform
-		if err := h.c.Get(h.ctx, client.ObjectKey{Name: PlatformName}, &cur); err != nil {
-			return false
-		}
-		g := cur.Status.ProductionGaps
-		if len(g) != 1 || g[0].ID != gap {
-			return false
-		}
-		detail = g[0].Detail
-		return ok(detail)
-	})
-	return detail
-}
-
 // ProductionReady (spec 01, AC 6 and 7): the demo-like platform lists its
 // stable gaps; fixing each one, in the cluster or in the spec, clears it
 // until the condition turns True; it never touches Ready.
@@ -726,7 +704,10 @@ func TestProductionGaps(t *testing.T) {
 		h.waitGaps()
 	})
 
-	t.Run("a url connector sending a credential over plain http is a gap, named without its header", func(t *testing.T) {
+	// The API refuses headersFrom over plain http (ADR 0037): only a
+	// connector stored before the rule can raise the gap, which envtest
+	// cannot store; TestCredentialInClear covers the rule on its own.
+	t.Run("a url connector cannot send a credential over plain http; https and http without headers raise no gap", func(t *testing.T) {
 		creds := []v1alpha1.HeaderFrom{{Name: "Authorization", SecretKeyRef: v1alpha1.SecretKeyRef{Name: "crm-token", Key: "token"}}}
 		ready := func(name, url string, headers []v1alpha1.HeaderFrom) *v1alpha1.TakeCareConnector {
 			c := &v1alpha1.TakeCareConnector{
@@ -742,23 +723,15 @@ func TestProductionGaps(t *testing.T) {
 			ready("vault-https", "https://vault.example.internal/mcp", creds),
 			ready("open-http", "http://open.example.internal/mcp", nil),
 		}
-		// The safe ones exist before the gap is computed: the detail's exact
-		// list proves they are left out.
-		crm := ready("crm", "http://crm.example.internal:8080/mcp", creds)
-		billing := ready("billing", "http://billing.example.internal/mcp", creds)
-		want := "over plain http between the gateway and the MCP server: billing, crm; give mcp.url an https:// address"
-		d := h.waitGapDetail(GapConnectorCredentialClear, func(d string) bool { return strings.Contains(d, want) })
-		for _, leak := range []string{"Authorization", "crm-token", "vault-https", "open-http"} {
-			if strings.Contains(d, leak) {
-				t.Errorf("detail %q names %q", d, leak)
-			}
+		crm := &v1alpha1.TakeCareConnector{
+			Name: "crm", Namespace: operatorNS,
+			Spec: v1alpha1.TakeCareConnectorSpec{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets}, MCP: v1alpha1.MCPSpec{URL: "http://crm.example.internal:8080/mcp", HeadersFrom: creds}},
 		}
-		h.must(h.c.Get(h.ctx, client.ObjectKeyFromObject(crm), crm))
-		crm.Spec.MCP.URL = "https://crm.example.internal:8443/mcp"
-		h.must(h.c.Update(h.ctx, crm))
-		h.must(h.c.Delete(h.ctx, billing))
+		if err := h.c.Create(h.ctx, crm); err == nil || !strings.Contains(err.Error(), "needs an https:// url") {
+			t.Errorf("a credential over plain http was accepted: %v", err)
+		}
 		h.waitGaps()
-		for _, c := range append(safe, crm) {
+		for _, c := range safe {
 			h.must(h.c.Delete(h.ctx, c))
 		}
 	})

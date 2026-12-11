@@ -2042,22 +2042,15 @@ customer_backend() {
 # is Go's) over SCHEME carrying the header value whose hash is HASH.
 customer_saw() { kubectl -n smoke-customer logs deploy/fake-customer | grep -q "scheme=$1 path=/mcp header=$2 ua=curl/"; }
 
-# platform_gap ID TEXT waits up to 60 s for the platform to list the gap ID
-# with TEXT in its detail; with an empty ID, for no
-# connector-credential-in-clear-text gap.
-platform_gap() {
-  local _ ids details
-  for _ in $(seq 30); do
-    ids="$(kubectl get takecareplatform main -o jsonpath='{.status.productionGaps[*].id}')"
-    details="$(kubectl get takecareplatform main -o jsonpath='{.status.productionGaps[*].detail}')"
-    if [[ -z "$1" ]]; then
-      [[ "$ids" != *connector-credential-in-clear-text* ]] && return 0
-    elif [[ "$ids" == *"$1"* && "$details" == *"$2"* ]]; then
-      return 0
-    fi
-    sleep 2
-  done
-  return 1
+# url_http_refused: patching the customer connector to plain http fails
+# with the CRD's https rule, and the stored url stays https.
+url_http_refused() {
+  local out
+  if out="$(kubectl -n "$NS" patch takecareconnector customer --type=merge -p "{\"spec\":{\"mcp\":{\"url\":\"http://${CUSTOMER_HOST}/mcp\"}}}" 2>&1)"; then
+    return 1
+  fi
+  [[ "$out" == *"needs an https:// url"* ]] &&
+    [[ "$(kubectl -n "$NS" get takecareconnector customer -o jsonpath='{.spec.mcp.url}')" == https://* ]]
 }
 
 # url_cleanup removes what the url phase creates; on any exit too.
@@ -2084,6 +2077,8 @@ url_connector() {
   for n in "$cns" "$NS"; do
     kubectl -n "$n" create secret generic customer-key --from-literal=key="$first" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   done
+  # Bound to its connector (ADR 0037): the operator sends no other Secret.
+  kubectl -n "$NS" label secret customer-key takecare.agaetis.fr/connector-credential=customer --overwrite >/dev/null
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: apps/v1
 kind: Deployment
@@ -2156,14 +2151,10 @@ EOF
   log "the gateway sent the rotated value after ${waited:-more than 180}s"
   check "the gateway follows a rotated Secret within 180 s, without a restart" \
     test -n "$waited" -a "$gw" = "$(kubectl -n "$NS" get pods -l app.kubernetes.io/name=agentgateway-proxy -o jsonpath='{.items[*].metadata.uid}')"
-  # The same connector moved to plain http raises the gap naming it, and
-  # back to https clears it (spec 01): reported, never blocking.
-  kubectl -n "$NS" patch takecareconnector customer --type=merge -p "{\"spec\":{\"mcp\":{\"url\":\"http://${CUSTOMER_HOST}/mcp\"}}}" >/dev/null
-  check "a credential sent over plain http raises connector-credential-in-clear-text, naming the connector" \
-    platform_gap connector-credential-in-clear-text ': customer;'
-  kubectl -n "$NS" patch takecareconnector customer --type=merge -p "{\"spec\":{\"mcp\":{\"url\":\"https://${CUSTOMER_HOST}/mcp\"}}}" >/dev/null
-  check "back on https, the gap is gone" \
-    platform_gap '' ''
+  # The same connector moved to plain http is refused by the API (ADR
+  # 0037): a credential never crosses the network in clear text.
+  check "the API refuses moving a connector with headersFrom to plain http" \
+    url_http_refused
   url_cleanup
   assert_checks "$CHECKS_EXPECTED"
 }
@@ -2867,7 +2858,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=310 CHECKS_UPGRADE=310 CHECKS_URL=8 CHECKS_CLUSTER=5 CHECKS_ROPE=38
+CHECKS_INSTALL=310 CHECKS_UPGRADE=310 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"strings"
 
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -65,31 +64,20 @@ func (h *Handler) authenticate(ctx context.Context, r *http.Request) (string, er
 	return "", fmt.Errorf("the token is shared by %s", strings.Join(from, ", "))
 }
 
-// candidates are the operator's token and each cluster connector's.
+// candidates are the operator's token and each cluster connector's that
+// is not refused (ADR 0037): never one of the platform's own Secrets, and
+// a value already held, by the operator or an older connector, stays
+// theirs. The connector controller says the refusal on the connector.
 func (h *Handler) candidates(ctx context.Context) ([]candidate, error) {
-	name := h.TokenSecret
-	if name == "" {
-		name = TokenSecretName
+	own, tokens, err := connector.AlertTokens(ctx, h.Client, h.Namespace, h.TokenSecret)
+	if err != nil {
+		return nil, err
 	}
-	var out []candidate
-	var s corev1.Secret
-	if err := h.Client.Get(ctx, client.ObjectKey{Namespace: h.Namespace, Name: name}, &s); err != nil {
-		return nil, fmt.Errorf("token Secret: %w", err)
-	}
-	out = append(out, candidate{from: "the operator's token", token: s.Data[TokenSecretKey]})
-	var conns v1alpha1.TakeCareConnectorList
-	if err := h.Client.List(ctx, &conns, client.InNamespace(h.Namespace)); err != nil {
-		return nil, fmt.Errorf("list connectors: %w", err)
-	}
-	for _, c := range conns.Items {
-		if c.Spec.Cluster == nil || c.Spec.Cluster.AlertTokenSecretRef == nil {
-			continue
+	out := []candidate{{from: "the operator's token", token: own}}
+	for _, t := range tokens {
+		if t.Refused == "" {
+			out = append(out, candidate{cluster: t.Cluster, from: "connector " + t.Connector, token: t.Token})
 		}
-		var cs corev1.Secret
-		if err := h.Client.Get(ctx, client.ObjectKey{Namespace: h.Namespace, Name: c.Spec.Cluster.AlertTokenSecretRef.Name}, &cs); err != nil {
-			continue // a missing Secret is a token nobody can present
-		}
-		out = append(out, candidate{cluster: c.Spec.Cluster.Name, from: "connector " + c.Name, token: cs.Data[TokenSecretKey]})
 	}
 	return out, nil
 }
