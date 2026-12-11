@@ -524,7 +524,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	default:
 		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Executor.Interval, Clock: w.clock()}
 		if err = await.Await(ctx, run.Namespace, run.Agent, limit); err == nil {
-			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait}.Send(ctx, run, limit, w.recorder(r.key))
+			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, limit, w.recorder(r.key))
 		}
 	}
 	for err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut &&

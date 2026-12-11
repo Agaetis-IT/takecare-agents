@@ -44,7 +44,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
-	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
@@ -499,19 +498,7 @@ func (r *Reconciler) renderAgent(ctx context.Context, d *v1alpha1.TakeCareDoc, d
 			return until.Sub(now) + time.Second, nil
 		}
 	}
-	// A new agent needs its model configuration to exist first. An agent
-	// already running gets its new template first and its model
-	// configuration right after: kagent rolls the Deployment on a changed
-	// model configuration too, and the other order would roll the old
-	// template once, without the sidecar the new base URL names.
-	first, then := func() error { return r.Models.EnsureModel(ctx, model) }, func() error { return r.Engine.EnsureAgent(ctx, desired) }
-	if current != "" {
-		first, then = then, first
-	}
-	if err := first(); err != nil {
-		return 0, err
-	}
-	if err := then(); err != nil {
+	if err := roleagent.Apply(ctx, r.Engine, r.Models, desired, model); err != nil {
 		return 0, err
 	}
 	st.pendingSince = nil
@@ -640,45 +627,15 @@ func (r *Reconciler) modelReadiness(ctx context.Context, model, name string, st 
 	return nil
 }
 
-// currentAgents is the engine's verdict on an agent at its latest
-// rendering (kagent0103.Agents.AgentCurrent).
-type currentAgents interface {
-	AgentCurrent(ctx context.Context, namespace, name string) (engine.Readiness, error)
-}
-
-// bib applies the Bib policies of the Doc's model and MCP routes and
-// carries their state into EngineReady (ADR 0030, decision 8). A route's
-// policy is first applied once the agent is Ready at the render that
-// carries the sidecar: the engine holds that render, and has reconciled
-// it, and calls the agent Ready.
+// bib applies the Bib policies of the Doc's model and MCP routes, the
+// agent's subject alone, and carries their state into EngineReady (ADR
+// 0030, decision 8).
 func (r *Reconciler) bib(ctx context.Context, role routes.Role, desired engine.Agent, names []string, st *status) error {
-	ready := false
-	current, err := r.Engine.RenderedHash(ctx, desired.Namespace, desired.Name)
+	state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, roleagent.Routes(names, roleagent.AgentSubject(desired)))
 	if err != nil {
 		return err
 	}
-	if current == r.Engine.Hash(desired) {
-		var readiness engine.Readiness
-		if c, ok := r.Engine.(currentAgents); ok {
-			readiness, err = c.AgentCurrent(ctx, desired.Namespace, desired.Name)
-		} else {
-			readiness, err = r.Engine.AgentReadiness(ctx, desired.Namespace, desired.Name)
-		}
-		if err != nil {
-			return err
-		}
-		ready = readiness.Ready
-	}
-	state, err := r.Bib.Policies(ctx, r.Client, role, names, bib.Subject(desired.Namespace, desired.Name), ready)
-	if err != nil {
-		return err
-	}
-	switch {
-	case st.reason(v1alpha1.ConditionEngineReady) == ReasonReady:
-		state.SetEngineReady(st.set)
-	case state.Rejected && st.isTrue(v1alpha1.ConditionEngineReady):
-		st.set(v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonBibRejected, state.Message)
-	}
+	state.CarryEngineReady(st.isTrue(v1alpha1.ConditionEngineReady), st.reason(v1alpha1.ConditionEngineReady), st.set)
 	return nil
 }
 

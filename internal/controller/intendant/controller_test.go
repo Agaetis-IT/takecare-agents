@@ -33,6 +33,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
@@ -148,6 +149,9 @@ type fixture struct {
 	// canary is the gateway's answer to the call rule's canary (refused
 	// unless a test says otherwise), canaries the canaries sent.
 	canary fakeCanary
+	// bib, when set, is the Bib of the Intendant's agent and of the
+	// operator on its routes, for the reconciler and the runner.
+	bib *roleagent.Bib
 	// gate, when set, is the runner's view of the agent's rendering.
 	gate runs.AgentGate
 }
@@ -236,7 +240,7 @@ func (f *fixture) startManager(t *testing.T) {
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"), OperatorNamespace: ns,
 		EngineNamespace: engineNS, AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Now: f.clock.reconcilerNow, Metrics: f.metrics, PassTimeout: passTimeout,
 		Agents: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
-		Quiet: f.quiet, FirstPassWait: f.firstPassWait,
+		Quiet: f.quiet, FirstPassWait: f.firstPassWait, Bib: f.bib,
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
@@ -249,8 +253,8 @@ func (f *fixture) startManager(t *testing.T) {
 			Runs: f.runs, EngineKind: kagent0103.Kind, EngineNamespace: engineNS, Usage: f.usage, UsageMetrics: f.counted, PassTimeout: passTimeout, PassInterval: 50 * time.Millisecond, PassClock: f.passClock,
 			Tracer: sdktrace.NewTracerProvider(sdktrace.WithSyncer(f.spans)).Tracer("test"),
 			Poster: f.poster, Backoff: time.Millisecond, Recorder: mgr.GetEventRecorder("test"), PublishTimeout: f.publishTimeout, After: f.after,
-			AgentKinds: (&kagent0103.Agents{}).AgentTypes(),
-			Agents:     f.gate, AgentWait: 300 * time.Millisecond,
+			AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Bib: f.bib,
+			Agents: f.gate, AgentWait: 300 * time.Millisecond,
 			Route: func(_ string, role routes.Role, connector string) string {
 				u, _ := f.routes.Load(role.Name + "/" + connector)
 				s, _ := u.(string)

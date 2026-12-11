@@ -144,6 +144,7 @@ func TestRunnerLooksUpATaskBeforeSendingAgain(t *testing.T) {
 	agent := mecanoagent.AgentName(unitMecano(v1alpha1.LevelApprentice, nil))
 	for _, tc := range []struct {
 		name       string
+		notSent    int
 		lostAnswer int
 		noTask     int
 		findErr    error
@@ -157,11 +158,15 @@ func TestRunnerLooksUpATaskBeforeSendingAgain(t *testing.T) {
 		{name: "lookup fails", lostAnswer: 1, findErr: errors.New("the read of the task failed (500)"), phase: v1alpha1.RunFailed, sends: 1, reason: failSendUnknown, spot: spotSendUnknown},
 		{name: "no task, then lost answer", noTask: 1, lostAnswer: 1, phase: v1alpha1.RunCompleted, sends: 2, task: "t-2"},
 		{name: "no task twice", noTask: 5, phase: v1alpha1.RunFailed, sends: 2, reason: failNoTask, spot: spotNoTask},
+		// Refused at connect right after the agent rolls (spec 12 §9): the
+		// Mécano does not send it again, it looks it up through the same
+		// refused path, and ends Failed with its blind spot.
+		{name: "refused at connect", notSent: 5, findErr: errors.New("dial tcp 10.43.0.1:8080: connect: connection refused"), phase: v1alpha1.RunFailed, sends: 1, reason: failSendUnknown, spot: spotSendUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
 			f := newRunnerFixture(t, modeDone, mcp.CanaryRefused, unitMecano(v1alpha1.LevelApprentice, nil), mt)
-			f.runs.lostAnswer, f.runs.noTask, f.runs.findErr = tc.lostAnswer, tc.noTask, tc.findErr
+			f.runs.notSent, f.runs.lostAnswer, f.runs.noTask, f.runs.findErr = tc.notSent, tc.lostAnswer, tc.noTask, tc.findErr
 			f.w.SendRetryWait = 30 * time.Millisecond
 			f.start(t, mt)
 			st := f.wait(t, mtName, "ended", isEnded).Status

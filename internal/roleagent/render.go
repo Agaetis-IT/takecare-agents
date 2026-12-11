@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package roleagent
+
+import (
+	"context"
+
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
+
+	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
+)
+
+// Apply applies a role agent's whole render in one pass: its template and
+// its model configuration, in the order that rolls the agent once (ADR
+// 0030, decision 8). A new agent gets its model configuration first, which
+// it needs to exist; an agent already running gets its new template first
+// and its model configuration right after: kagent rolls the Deployment on
+// a changed model configuration too, and the other order would roll the
+// old template once, without the sidecar the new base URL names. With the
+// render already held, only the model configuration is applied again. A
+// caller that defers a render defers its model configuration with it.
+func Apply(ctx context.Context, agents engine.Agents, models engine.Models, desired engine.Agent, model engine.Model) error {
+	current, err := agents.RenderedHash(ctx, desired.Namespace, desired.Name)
+	if err != nil {
+		return err
+	}
+	if current == agents.Hash(desired) {
+		return models.EnsureModel(ctx, model)
+	}
+	first, then := func() error { return models.EnsureModel(ctx, model) }, func() error { return agents.EnsureAgent(ctx, desired) }
+	if current != "" {
+		first, then = then, first
+	}
+	if err := first(); err != nil {
+		return err
+	}
+	return then()
+}
+
+// currentAgents is the engine's verdict on an agent at its latest
+// rendering (kagent0103.Agents.AgentCurrent).
+type currentAgents interface {
+	AgentCurrent(ctx context.Context, namespace, name string) (engine.Readiness, error)
+}
+
+// CurrentReady says whether the engine holds desired's render, has
+// reconciled it, and calls the agent Ready: for a render carrying the
+// sidecar, the proof that the sidecar serves, after which the agent's Bib
+// policies are applied (ADR 0030, decision 8).
+func CurrentReady(ctx context.Context, agents engine.Agents, desired engine.Agent) (bool, error) {
+	current, err := agents.RenderedHash(ctx, desired.Namespace, desired.Name)
+	if err != nil || current != agents.Hash(desired) {
+		return false, err
+	}
+	var readiness engine.Readiness
+	if c, ok := agents.(currentAgents); ok {
+		readiness, err = c.AgentCurrent(ctx, desired.Namespace, desired.Name)
+	} else {
+		readiness, err = agents.AgentReadiness(ctx, desired.Namespace, desired.Name)
+	}
+	return readiness.Ready, err
+}
+
+// Declare declares the Bib of a role's agent on its routes (spec 16
+// §17.1): each route's policy, first applied once the agent is Ready at
+// desired's render (CurrentReady), then at every call; and their state,
+// for the role's EngineReady (BibState.CarryEngineReady).
+func (b *Bib) Declare(ctx context.Context, c client.Client, agents engine.Agents, role routes.Role, desired engine.Agent, rs []Route) (BibState, error) {
+	ready, err := CurrentReady(ctx, agents, desired)
+	if err != nil {
+		return BibState{}, err
+	}
+	return b.Policies(ctx, c, role, rs, ready)
+}
+
+// WatchKeys wakes every resource of a role (all) when the cluster's
+// issuer or keys change (bib.Reader.Subscribe), so that its policies are
+// rendered again; no channel adds no watch.
+func WatchKeys(b *builder.Builder, events <-chan event.TypedGenericEvent[struct{}], all func(context.Context) []reconcile.Request) *builder.Builder {
+	if events == nil {
+		return b
+	}
+	return b.WatchesRawSource(source.TypedChannel(events, handler.TypedEnqueueRequestsFromMapFunc(
+		func(ctx context.Context, _ struct{}) []reconcile.Request { return all(ctx) })))
+}
+
+// AgentSubject is the Bib subject of a role's agent: the ServiceAccount
+// kagent creates for its Agent, named after it, in the engine namespace.
+func AgentSubject(desired engine.Agent) string { return bib.Subject(desired.Namespace, desired.Name) }

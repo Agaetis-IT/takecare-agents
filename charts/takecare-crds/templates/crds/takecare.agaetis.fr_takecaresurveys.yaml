@@ -277,6 +277,53 @@ spec:
                     format: int32
                     minimum: 0
                     type: integer
+                  bibDrift:
+                    description: |-
+                      The first 50 drift lines, sorted by agent, reason and object: the
+                      ways a TakeCare agent's Bib differs from what its role declared. A
+                      drift is reported, never repaired.
+                    items:
+                      description: BibDrift is one drift line of the inventory.
+                      properties:
+                        agent:
+                          description: |-
+                            The agent whose Bib drifts; empty for a policy on the Gateway or a
+                            listener of it, which concerns them all.
+                          maxLength: 253
+                          type: string
+                        reason:
+                          description: BibDriftReason is one way an agent's Bib differs
+                            from its role's.
+                          enum:
+                          - NoBibPolicy
+                          - BibNotAccepted
+                          - IssuerMismatch
+                          - SubjectMismatch
+                          - NoSidecar
+                          - ForeignJWT
+                          - ForeignAllow
+                          - OverrideLock
+                          type: string
+                        ref:
+                          description: 'The object, Kind/name: HTTPRoute/x, AgentgatewayPolicy/y,
+                            Agent/z.'
+                          maxLength: 300
+                          minLength: 1
+                          type: string
+                      required:
+                      - reason
+                      - ref
+                      type: object
+                    maxItems: 50
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  bibDrifts:
+                    description: |-
+                      How many Bib drift lines the survey found (ADR 0030, decision 6);
+                      the first 50 are listed.
+                    format: int32
+                    minimum: 0
+                    type: integer
                   items:
                     description: |-
                       The first 100 items, sorted by kind, namespace and name; the counts
@@ -285,6 +332,14 @@ spec:
                       description: InventoryItem is one agent or connector of the
                         inventory.
                       properties:
+                        bib:
+                          description: Whether the agent's Bib is in force, on TakeCare's
+                            own agents only.
+                          enum:
+                          - InForce
+                          - Pending
+                          - Missing
+                          type: string
                         kind:
                           enum:
                           - Agent
@@ -298,6 +353,12 @@ spec:
                             The namespace, prefixed by its cluster's name and a slash for a
                             workload cluster: a cluster name (63), a slash, a namespace (63).
                           maxLength: 127
+                          type: string
+                        subject:
+                          description: |-
+                            The agent's Bib subject, system:serviceaccount:<namespace>:<name>,
+                            on TakeCare's own agents only (spec 16 §17.1).
+                          maxLength: 339
                           type: string
                         tools:
                           description: |-

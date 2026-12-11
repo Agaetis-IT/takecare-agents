@@ -137,6 +137,12 @@ type Endpoint struct {
 	// only by its controller: Allowed then admits its shapes and nothing
 	// else (pisteurAllowed), in Namespaces for a namespaced kind.
 	Pisteur bool
+	// Bib marks an endpoint on one of the Intendant's or the Mécano's MCP
+	// routes whose Bib policy is in force (ADR 0030, decision 5): every
+	// request to it carries the operator's own token (Client.Bib), read at
+	// that request. Set only by those two roles' runners, never on a
+	// connector's own server.
+	Bib bool
 }
 
 // Tool is a discovered tool: the fields go-sdk decodes that its tool-set
@@ -173,7 +179,20 @@ func FromSDK(t *sdk.Tool) Tool {
 // outbound HTTP client (CA bundle, proxy, timeout).
 type Client struct {
 	HTTP *http.Client
+	// Bib sets the operator's own token on each request to a Bib endpoint
+	// (bib.TokenSource). Without it, a Bib endpoint is never called.
+	Bib Authorizer
 }
+
+// Authorizer returns a copy of a request carrying the operator's token,
+// read for that request (bib.TokenSource).
+type Authorizer interface {
+	Authorize(req *http.Request) (*http.Request, error)
+}
+
+// errNoBib is returned for a Bib endpoint when the client has no token
+// source.
+var errNoBib = errors.New("the operator's Bib token source is not set")
 
 // ListTools returns every tool the server advertises, every page followed,
 // sorted by name. A name the server sends twice is returned twice: the
@@ -343,6 +362,12 @@ func (c *Client) connect(ctx context.Context, ep Endpoint) (*sdk.ClientSession, 
 	if len(ep.Headers) > 0 {
 		httpClient = withHeaders(httpClient, ep.Headers)
 	}
+	if ep.Bib {
+		if c.Bib == nil {
+			return nil, fmt.Errorf("connect to %s: %w", ep.URL, errNoBib)
+		}
+		httpClient = withBib(httpClient, c.Bib)
+	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "takecare-operator", Version: "1"}, nil)
 	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: ep.URL, HTTPClient: httpClient},
 		&sdk.ClientSessionOptions{ProtocolVersion: ProtocolRevision})
@@ -378,6 +403,29 @@ func withHeaders(c *http.Client, headers http.Header) *http.Client {
 			}
 		}
 		return base.RoundTrip(r)
+	})
+	return &wrapped
+}
+
+// withBib wraps the client so that every request, the session's GET and
+// DELETE included, carries the operator's token, read for that request;
+// a request whose token cannot be read is not sent. The redirect rule
+// above applies: the header never follows a redirect.
+func withBib(c *http.Client, bib Authorizer) *http.Client {
+	wrapped := *c
+	base := c.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	wrapped.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		authorized, err := bib.Authorize(r)
+		if err != nil {
+			if r.Body != nil {
+				_ = r.Body.Close() // RoundTrip closes the body, even on error
+			}
+			return nil, err
+		}
+		return base.RoundTrip(authorized)
 	})
 	return &wrapped
 }

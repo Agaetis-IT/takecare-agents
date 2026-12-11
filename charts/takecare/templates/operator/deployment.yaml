@@ -80,6 +80,12 @@ spec:
               value: {{ .Values.platform.engine.namespace | quote }}
             - name: OPERATOR_DEPLOYMENT
               value: takecare-operator
+            # The operator's own Bib subject (ADR 0030, decision 5): it never
+            # decodes its own token to learn it.
+            - name: OPERATOR_SERVICE_ACCOUNT
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.serviceAccountName
             {{- with .Values.global.egressProxy }}
             {{- if .httpsProxy }}
             - name: HTTPS_PROXY
@@ -124,14 +130,27 @@ spec:
               drop: [ALL]
           resources:
             {{- toYaml .Values.operator.resources | nindent 12 }}
-          {{- if or .Values.global.caBundle.configMapName .Values.global.caBundle.secretName }}
           volumeMounts:
+            # The operator's Bib token (ADR 0030, decision 5), read at each
+            # call to the Intendant's and the Mécano's MCP routes; the path is
+            # bib.TokenPath's directory, held by a chart test.
+            - name: takecare-bib-token
+              mountPath: /var/run/secrets/takecare.agaetis.fr/bib
+              readOnly: true
+          {{- if or .Values.global.caBundle.configMapName .Values.global.caBundle.secretName }}
             - name: ca-bundle
               mountPath: /etc/takecare/ca
               readOnly: true
           {{- end }}
-      {{- if or .Values.global.caBundle.configMapName .Values.global.caBundle.secretName }}
       volumes:
+        - name: takecare-bib-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: takecare-gateway
+                  expirationSeconds: 600
+                  path: token
+      {{- if or .Values.global.caBundle.configMapName .Values.global.caBundle.secretName }}
         - name: ca-bundle
           {{- if .Values.global.caBundle.secretName }}
           secret:

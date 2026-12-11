@@ -37,6 +37,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -106,6 +107,13 @@ type Reconciler struct {
 	// configuration in the engine (spec 10 §5).
 	Agents engine.Agents
 	Models engine.Models
+	// Bib renders the Bib of the Intendant's agent (ADR 0030): its sidecar
+	// and the policy on each of its model and MCP routes, the operator
+	// admitted on the MCP routes; nil renders none, for the tests of other
+	// features. BibEvents wakes every Intendant when the cluster's issuer
+	// or keys change.
+	Bib       *roleagent.Bib
+	BibEvents <-chan event.TypedGenericEvent[struct{}]
 	// Metrics are the survey gauges, whose series go with the Intendant.
 	Metrics *SurveyMetrics
 	// PassTimeout is the runner's: a new rendering of the agent waits at
@@ -317,6 +325,9 @@ func (r *Reconciler) render(ctx context.Context, in *v1alpha1.TakeCareIntendant,
 	if err := routes.Prune(ctx, r.Client, role, keep, models, len(models) > 0); err != nil {
 		return false, err
 	}
+	if err := r.bib(ctx, role, b, models, st); err != nil {
+		return false, err
+	}
 	names := slices.Sorted(func(yield func(string) bool) {
 		for k := range keep {
 			if !yield(k) {
@@ -450,7 +461,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		u.SetGroupVersionKind(gvk)
 		b = b.Owns(u)
 	}
-	return b.Complete(r)
+	return roleagent.WatchKeys(b, r.BibEvents, r.intendants).Complete(r)
 }
 
 func (r *Reconciler) intendants(ctx context.Context) []reconcile.Request {

@@ -78,6 +78,12 @@ type Reconciler struct {
 	// model configuration.
 	Engine engine.Agents
 	Models engine.Models
+	// Bib renders the Bib of the Kiné's agent (ADR 0030): its sidecar and
+	// the policy on each of its model and MCP routes; nil renders none,
+	// for the tests of other features. BibEvents wakes every Kiné when the
+	// cluster's issuer or keys change.
+	Bib       *roleagent.Bib
+	BibEvents <-chan event.TypedGenericEvent[struct{}]
 	// Lookup places the scope's entities through the bound Map, for the
 	// scope overlap; nil asks nothing.
 	Lookup *coverage.Lookup
@@ -424,7 +430,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return []reconcile.Request{{Namespace: l["takecare.agaetis.fr/owner-ns"], Name: l["takecare.agaetis.fr/owner"]}}
 		}))
 	}
-	return b.Complete(r)
+	return roleagent.WatchKeys(b, r.BibEvents, r.kines).Complete(r)
 }
 
 func (r *Reconciler) kines(ctx context.Context) []reconcile.Request {
