@@ -144,6 +144,7 @@ type ProposeRepository struct {
 // MCPSpec locates the MCP server: an add-on of the chart, or an external URL.
 // +kubebuilder:validation:XValidation:rule="has(self.addon) != has(self.url)",message="set exactly one of addon and url"
 // +kubebuilder:validation:XValidation:rule="!has(self.headersFrom) || has(self.url)",message="headersFrom is only valid with url"
+// +kubebuilder:validation:XValidation:rule="!has(self.headersFrom) || (has(self.url) && self.url.startsWith('https://'))",message="headersFrom needs an https:// url: a credential never crosses the network in clear text"
 type MCPSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +optional
@@ -154,7 +155,11 @@ type MCPSpec struct {
 	URL string `json:"url,omitempty"`
 
 	// Headers taken from Secrets, for example an Authorization token. The
-	// gateway sends them too, at most eight (its limit).
+	// gateway sends them too, at most eight (its limit). Each Secret must
+	// carry the label takecare.agaetis.fr/connector-credential set to this
+	// connector's name, and none may be one of the platform's own Secrets;
+	// otherwise the connector is not reached and gets no backend. Requires
+	// an https:// url.
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=8

@@ -239,6 +239,14 @@ func TestConnectorValidation(t *testing.T) {
 		{"headersFrom with an add-on", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
 			c.Spec.MCP.HeadersFrom = []v1alpha1.HeaderFrom{{Name: "X", SecretKeyRef: v1alpha1.SecretKeyRef{Name: "s", Key: "k"}}}
 		}, "only valid with url"},
+		{"headersFrom over plain http", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Types = []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets}
+			c.Spec.Kubernetes = nil
+			c.Spec.MCP = v1alpha1.MCPSpec{
+				URL:         "http://mcp.example.com/mcp",
+				HeadersFrom: []v1alpha1.HeaderFrom{{Name: "Authorization", SecretKeyRef: v1alpha1.SecretKeyRef{Name: "example-mcp", Key: "token"}}},
+			}
+		}, "needs an https:// url"},
 		{"configmaps as an explicit extra resource", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
 			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "configmaps"}}
 		}, ""},
