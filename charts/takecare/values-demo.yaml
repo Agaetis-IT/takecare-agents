@@ -107,6 +107,7 @@ addons:
         apiURL: https://takecare-fake-forge.takecare-system.svc/api/v3
         repository: takecare-demo/platform
         tokenKey: github-platform
+        paths: ["apps/**/*.yaml"]
     egress:
       proxy:
         namespace: takecare-system

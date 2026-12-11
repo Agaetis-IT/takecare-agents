@@ -411,6 +411,10 @@ func TestRunnerPropose(t *testing.T) {
 		{name: "not a propose add-on", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused,
 			connector: func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose = nil }, spot: proposeNotAddon},
 		{name: "propose connector not Ready", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused, connector: notReady, spot: proposeNotReady},
+		// A repository without paths is never offered (the Mécano's status
+		// names it): the route's rule leaves it out.
+		{name: "a repository without paths", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused,
+			connector: func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mt := unitMaintenance(mtName, v1alpha1.RunQueued, func(mt *v1alpha1.TakeCareMaintenance) { mt.Spec.Silent = tc.silent })

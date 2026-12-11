@@ -703,7 +703,11 @@ addons:
     # -- REQUIRED when enabled: 1 to 16 repositories, each {forge (github or
     # gitlab), apiURL (`https://api.github.com`, `https://<host>/api/v3`,
     # `https://gitlab.com/api/v4`), repository (owner/name on GitHub, the
-    # project's full path on GitLab), tokenKey (its key in tokenSecret)}.
+    # project's full path on GitLab), tokenKey (its key in tokenSecret),
+    # paths (REQUIRED: 1 to 16 globs of the files a pull request may change,
+    # for example `apps/**/*.yaml`, `charts/*/values*.yaml`,
+    # `**/kustomization.yaml`; `*` within a segment, `**` a whole segment)}.
+    # List only private repositories of deployment manifests.
     repositories: []
     # -- Egress to the forges' APIs: DNS, then TCP 443 outside the cluster,
     # or the proxy pods only.

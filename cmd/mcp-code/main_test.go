@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/agaetis-it/takecare-agents/internal/codeserver"
+	"github.com/agaetis-it/takecare-agents/internal/proposeserver"
 )
 
 func writeFile(t *testing.T, content string) string {
@@ -48,6 +49,25 @@ func TestReadRepositories(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestReadProposeRepositories(t *testing.T) {
+	p := writeFile(t, `[{"forge": "github", "apiURL": "https://api.github.com", "repository": "acme/deploy",
+		"tokenFile": "/etc/takecare/propose/tokens/0", "paths": ["apps/**/*.yaml"]}]`)
+	got, err := readProposeRepositories(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []proposeserver.Repository{{ //nolint:gosec // a mounted file's path, no credential
+		Forge: "github", APIURL: "https://api.github.com", Repository: "acme/deploy",
+		TokenFile: "/etc/takecare/propose/tokens/0", Paths: []string{"apps/**/*.yaml"},
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("repositories (-want +got):\n%s", diff)
+	}
+	if _, err := readProposeRepositories(writeFile(t, `[{"forge": "github", "path": ["x"]}]`)); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Errorf("a misspelled paths: err = %v, want unknown field", err)
 	}
 }
 

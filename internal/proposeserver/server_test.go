@@ -74,16 +74,30 @@ func args(repo string, files ...map[string]any) map[string]any {
 
 func file(p string) map[string]any { return map[string]any{kPath: p, keyContent: tContent} }
 
+// allowAll are the paths of the tests that are not about paths: every
+// file, the built-in refusals still applying.
+var allowAll = []string{"**"}
+
 func gitHub(t *testing.T, f *fakeGitHub, timeout time.Duration) *sdk.ClientSession {
 	t.Helper()
+	return gitHubPaths(t, f, timeout, allowAll)
+}
+
+func gitHubPaths(t *testing.T, f *fakeGitHub, timeout time.Duration, paths []string) *sdk.ClientSession {
+	t.Helper()
 	srv, client := tlsServer(t, f, timeout)
-	return connect(t, newServer(t, client, Repository{Forge: ForgeGitHub, APIURL: srv.URL, Repository: ghRepo, TokenFile: tokenFile(t)}))
+	return connect(t, newServer(t, client, Repository{Forge: ForgeGitHub, APIURL: srv.URL, Repository: ghRepo, TokenFile: tokenFile(t), Paths: paths}))
 }
 
 func gitLab(t *testing.T, f *fakeGitLab) *sdk.ClientSession {
 	t.Helper()
+	return gitLabPaths(t, f, allowAll)
+}
+
+func gitLabPaths(t *testing.T, f *fakeGitLab, paths []string) *sdk.ClientSession {
+	t.Helper()
 	srv, client := tlsServer(t, f, 5*time.Second)
-	return connect(t, newServer(t, client, Repository{Forge: ForgeGitLab, APIURL: srv.URL + "/api/v4", Repository: glProject, TokenFile: tokenFile(t)}))
+	return connect(t, newServer(t, client, Repository{Forge: ForgeGitLab, APIURL: srv.URL + "/api/v4", Repository: glProject, TokenFile: tokenFile(t), Paths: paths}))
 }
 
 func wantRefused(t *testing.T, text string, isErr bool, code string) {
@@ -717,7 +731,7 @@ func TestNoRedirect(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound) //nolint:gosec // the test's own redirect, to the test's own server
 	}))
 	t.Cleanup(srv.Close)
-	s := connect(t, newServer(t, srv.Client(), Repository{Forge: ForgeGitLab, APIURL: srv.URL, Repository: glProject, TokenFile: tokenFile(t)}))
+	s := connect(t, newServer(t, srv.Client(), Repository{Forge: ForgeGitLab, APIURL: srv.URL, Repository: glProject, TokenFile: tokenFile(t), Paths: allowAll}))
 	text, isErr := propose(t, s, args(glProject))
 	wantRefused(t, text, isErr, CodeProtectionUnknown)
 	if elsewhere != 0 {

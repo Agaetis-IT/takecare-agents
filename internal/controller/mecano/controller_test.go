@@ -177,11 +177,21 @@ func (f *fixture) connector(t *testing.T, name string, types []v1alpha1.Connecto
 func proposeAddon(c *v1alpha1.TakeCareConnector) {
 	c.Spec.Propose = &v1alpha1.ProposeSpec{
 		TokenSecretRef: v1alpha1.SecretRef{Name: "propose-token"},
-		Repositories: []v1alpha1.ProposeRepository{
-			{Forge: "github", APIURL: "https://api.github.com", Repository: repoDeploy},
-			{Forge: "github", APIURL: "https://api.github.com", Repository: repoOther},
-		},
+		Repositories:   proposeRepos(repoDeploy, repoOther),
 	}
+}
+
+// proposePaths are the paths every test repository allows.
+var proposePaths = []string{"deploy/**/*.yaml", "apps/*/values.yaml"}
+
+// proposeRepos are GitHub repositories allowing proposePaths, in the
+// order given: ProposeCallRule's argument.
+func proposeRepos(repositories ...string) []v1alpha1.ProposeRepository {
+	out := make([]v1alpha1.ProposeRepository, 0, len(repositories))
+	for _, r := range repositories {
+		out = append(out, v1alpha1.ProposeRepository{Forge: "github", APIURL: "https://api.github.com", Repository: r, Paths: proposePaths})
+	}
+	return out
 }
 
 // connectors creates the cluster, code, releases, copy, propose and report
@@ -530,7 +540,7 @@ func TestPractitionerProposeFailsClosed(t *testing.T) {
 	f.waitCondition(t, mecanoName, v1alpha1.ConditionConnectorsReady, metav1.ConditionFalse, ReasonConnectorsDegraded,
 		"the argument rule on code-propose's route is not enforced yet", pullRequestsWithout)
 	f.waitCondition(t, mecanoName, v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
-	wantRule := routes.CallsExpression(ProposeCallRule([]string{repoDeploy}))
+	wantRule := routes.CallsExpression(ProposeCallRule(proposeRepos(repoDeploy)))
 	if got := f.callRule(t); got != wantRule {
 		t.Errorf("the propose route's argument rule = %s, want %s", got, wantRule)
 	}
@@ -583,7 +593,7 @@ func TestProposeRuleChangePending(t *testing.T) {
 	f.agentReady(t)
 	eventually(t, "the propose route's rule", func() (bool, string) {
 		got := f.callRule(t)
-		return got == routes.CallsExpression(ProposeCallRule([]string{repoDeploy})), got
+		return got == routes.CallsExpression(ProposeCallRule(proposeRepos(repoDeploy))), got
 	})
 	f.acceptCallRule(t, true)
 	const open = `mcp.tool.name in ["propose_change"]`
@@ -595,7 +605,7 @@ func TestProposeRuleChangePending(t *testing.T) {
 	f.update(t, mecanoName, func(m *v1alpha1.TakeCareMecano) {
 		m.Spec.Maintenance.Repositories = append(m.Spec.Maintenance.Repositories, v1alpha1.MaintenanceRepository{Connector: connPropose, Repository: repoOther})
 	})
-	wantRule := routes.CallsExpression(ProposeCallRule([]string{repoDeploy, repoOther}))
+	wantRule := routes.CallsExpression(ProposeCallRule(proposeRepos(repoDeploy, repoOther)))
 	eventually(t, "the new rule with the route closed", func() (bool, string) {
 		rule, list := f.callRule(t), f.allowList(t, connPropose)
 		return rule == wantRule && list == denyAll, rule + " / " + list

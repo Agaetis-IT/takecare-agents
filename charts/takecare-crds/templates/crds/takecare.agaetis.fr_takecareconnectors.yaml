@@ -242,6 +242,29 @@ spec:
                           - github
                           - gitlab
                           type: string
+                        paths:
+                          description: |-
+                            The files a pull request may change in this repository: globs
+                            relative to its root. `*` matches within one path segment, a `**`
+                            segment matches zero or more segments; no other wildcard. A file
+                            matching none is refused by the propose server and by the propose
+                            route. Without paths, nothing is proposed on this repository (the
+                            Mécano names it in its blind spots). The server's built-in list of
+                            build and CI files is refused whatever paths allow (spec 12 §6.2).
+                          items:
+                            maxLength: 256
+                            minLength: 1
+                            pattern: ^[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*$
+                            type: string
+                          maxItems: 16
+                          type: array
+                          x-kubernetes-list-type: set
+                          x-kubernetes-validations:
+                          - message: 'paths: no ., .. or .git segment, and ** only
+                              as a whole segment'
+                            rule: self.all(p, !p.split('/').exists(s, s == '.' ||
+                              s == '..' || s.lowerAscii() == '.git' || (s.contains('**')
+                              && s != '**')))
                         repository:
                           description: |-
                             owner/name on GitHub, the project's full path on GitLab. A segment

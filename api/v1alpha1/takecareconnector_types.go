@@ -139,6 +139,21 @@ type ProposeRepository struct {
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$`
 	// +kubebuilder:validation:XValidation:rule="!self.endsWith('.git')",message="repository is the forge's path, without a .git suffix"
 	Repository string `json:"repository"`
+	// The files a pull request may change in this repository: globs
+	// relative to its root. `*` matches within one path segment, a `**`
+	// segment matches zero or more segments; no other wildcard. A file
+	// matching none is refused by the propose server and by the propose
+	// route. Without paths, nothing is proposed on this repository (the
+	// Mécano names it in its blind spots). The server's built-in list of
+	// build and CI files is refused whatever paths allow (spec 12 §6.2).
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=256
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*$`
+	// +kubebuilder:validation:XValidation:rule="self.all(p, !p.split('/').exists(s, s == '.' || s == '..' || s.lowerAscii() == '.git' || (s.contains('**') && s != '**')))",message="paths: no ., .. or .git segment, and ** only as a whole segment"
+	// +listType=set
+	// +optional
+	Paths []string `json:"paths,omitempty"`
 }
 
 // MCPSpec locates the MCP server: an add-on of the chart, or an external URL.

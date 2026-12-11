@@ -15,6 +15,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	mecanoagent "github.com/agaetis-it/takecare-agents/internal/mecano"
+	"github.com/agaetis-it/takecare-agents/internal/proposepath"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
@@ -31,13 +32,18 @@ var proposeArguments = []string{"repository", "branch", "title", "body", "files"
 // the propose route itself (spec 12 §6.4): a route-level authorization,
 // the one place agentgateway v1.7.0 shows a call's arguments
 // (mcp.tool.arguments is not set in MCP authorization). Only
-// propose_change, no argument outside the five, a repository among the
-// Mécano's maintenance.repositories on that connector, and a branch under
-// takecare/mecano/. A request without a tool (initialize, tools/list) has
-// no mcp.tool and passes. A missing argument or one of the wrong type makes
-// the expression an error, which the gateway answers with a refusal.
-// repositories is never empty: without one, no route is rendered.
-func ProposeCallRule(repositories []string) string {
+// propose_change, no argument outside the five, a branch under
+// takecare/mecano/, and a repository among the Mécano's
+// maintenance.repositories on that connector whose every file is
+// {path, content} with a path among that repository's paths. The
+// expression per repository is proposepath.Regexp, the very text the
+// propose server compiles. A repository without paths is never given: the
+// caller leaves it out with a blind spot. A request without a tool
+// (initialize, tools/list) has no mcp.tool and passes. A missing argument
+// or one of the wrong type makes the expression an error, which the
+// gateway answers with a refusal. repositories is never empty: without
+// one, no route is rendered.
+func ProposeCallRule(repositories []v1alpha1.ProposeRepository) string {
 	quote := func(list []string) string {
 		quoted := make([]string, len(list))
 		for i, s := range list {
@@ -45,10 +51,16 @@ func ProposeCallRule(repositories []string) string {
 		}
 		return "[" + strings.Join(quoted, ", ") + "]"
 	}
+	per := make([]string, 0, len(repositories))
+	for _, r := range repositories {
+		per = append(per, `(mcp.tool.arguments.repository == `+strconv.Quote(r.Repository)+` && `+
+			`mcp.tool.arguments.files.all(f, f.all(k, k in ["path", "content"]) && `+
+			`f.path.matches(`+strconv.Quote(proposepath.Regexp(r.Paths))+`)))`)
+	}
 	return `!has(mcp.tool) || (mcp.tool.name == ` + strconv.Quote(mecanoagent.ProposeTool) + ` && ` +
 		`mcp.tool.arguments.all(k, k in ` + quote(proposeArguments) + `) && ` +
-		`mcp.tool.arguments.repository in ` + quote(repositories) + ` && ` +
-		`mcp.tool.arguments.branch.matches(` + strconv.Quote(BranchPattern) + `))`
+		`mcp.tool.arguments.branch.matches(` + strconv.Quote(BranchPattern) + `) && ` +
+		`(` + strings.Join(per, " || ") + `))`
 }
 
 // pullRequestsWithout is the end of a propose line: what a maintenance does
@@ -105,21 +117,29 @@ func (r *Reconciler) propose(ctx context.Context, m *v1alpha1.TakeCareMecano, le
 		b.unavailable = append(b.unavailable, fmt.Sprintf("connector %s is bound as propose but is not a propose add-on (type code with spec.propose): %s", name, pullRequestsWithout))
 		return nil
 	}
-	var listed, unlisted []string
+	var listed []v1alpha1.ProposeRepository
+	var unlisted, pathless []string
 	for _, repo := range wanted {
-		if slices.ContainsFunc(c.Spec.Propose.Repositories, func(p v1alpha1.ProposeRepository) bool { return p.Repository == repo }) {
-			listed = append(listed, repo)
-		} else {
+		i := slices.IndexFunc(c.Spec.Propose.Repositories, func(p v1alpha1.ProposeRepository) bool { return p.Repository == repo })
+		switch {
+		case i < 0:
 			unlisted = append(unlisted, repo)
+		case len(c.Spec.Propose.Repositories[i].Paths) == 0:
+			pathless = append(pathless, repo)
+		default:
+			listed = append(listed, c.Spec.Propose.Repositories[i])
 		}
 	}
 	if len(unlisted) > 0 {
 		b.unavailable = append(b.unavailable, fmt.Sprintf("the propose connector %s does not list %s: no pull request there", name, strings.Join(unlisted, ", ")))
 	}
+	if len(pathless) > 0 {
+		b.unavailable = append(b.unavailable, fmt.Sprintf("the propose connector %s lists no paths for %s: no pull request there", name, strings.Join(pathless, ", ")))
+	}
 	if len(listed) == 0 {
 		return nil
 	}
-	slices.Sort(listed)
+	slices.SortFunc(listed, func(a, b v1alpha1.ProposeRepository) int { return strings.Compare(a.Repository, b.Repository) })
 	if !slices.Contains(roleagent.ProposeTools(c, level, roleagent.ProposeSlot), mecanoagent.ProposeTool) {
 		b.unavailable = append(b.unavailable, fmt.Sprintf("the propose connector %s offers no %s classed propose: %s", name, mecanoagent.ProposeTool, pullRequestsWithout))
 		return nil

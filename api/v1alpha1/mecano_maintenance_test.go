@@ -36,6 +36,8 @@ const (
 	wantRepositories = "repositories"
 	wantRepository   = "repository"
 	wantComponents   = "components"
+	fieldPaths       = "paths"
+	wantPathSegment  = "paths: no ., .. or .git segment, and ** only as a whole segment"
 )
 
 func mecanoFixture() *v1alpha1.TakeCareMecano {
@@ -475,6 +477,45 @@ func TestCodeConnectorValidation(t *testing.T) {
 		{"repository with a . segment", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Repository = "acme/./shop" }, wantRepository},
 		{"repository with a .git suffix", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Repository = "acme/shop.git" }, wantRepository},
 		{"no token Secret", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.TokenSecretRef.Name = "" }, wantName},
+		{"paths", func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Propose.Repositories[0].Paths = []string{"apps/**/*.yaml", "charts/*/values*.yaml", "**/kustomization.yaml", "**", ".github-like/x.yaml"}
+		}, ""},
+		// The largest connector: its validation stays within the API
+		// server's cost budget.
+		{"16 repositories of 16 paths of 256", func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Propose.Repositories = repos(16)
+			for i := range c.Spec.Propose.Repositories {
+				for j := range 16 {
+					p := fmt.Sprintf("a/**/%02d/", j)
+					c.Spec.Propose.Repositories[i].Paths = append(c.Spec.Propose.Repositories[i].Paths, p+strings.Repeat("b", 256-len(p)))
+				}
+			}
+		}, ""},
+		{"17 paths", func(c *v1alpha1.TakeCareConnector) {
+			for j := range 17 {
+				c.Spec.Propose.Repositories[0].Paths = append(c.Spec.Propose.Repositories[0].Paths, fmt.Sprintf("a%d.yaml", j))
+			}
+		}, fieldPaths},
+		{"a path twice", func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Propose.Repositories[0].Paths = []string{"a.yaml", "a.yaml"}
+		}, wantDuplicate},
+		{"an empty path", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{""} }, fieldPaths},
+		{"a path of 257", func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Propose.Repositories[0].Paths = []string{strings.Repeat("a", 257)}
+		}, fieldPaths},
+		{"an absolute path", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{"/a.yaml"} }, fieldPaths},
+		{"a path with ?", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{"a?.yaml"} }, fieldPaths},
+		{"a path with a class", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{"[ab].yaml"} }, fieldPaths},
+		{"a path with a trailing slash", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{"apps/"} }, fieldPaths},
+		{"a . path segment", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{"./a.yaml"} }, wantPathSegment},
+		{"a .. path segment", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{"apps/../a.yaml"} }, wantPathSegment},
+		{"a .Git path segment", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{"x/.Git/config"} }, wantPathSegment},
+		{"** inside a segment", func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Propose.Repositories[0].Paths = []string{"apps/x**/a.yaml"}
+		}, wantPathSegment},
+		{"*** as a segment", func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Propose.Repositories[0].Paths = []string{"apps/***/a.yaml"}
+		}, wantPathSegment},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

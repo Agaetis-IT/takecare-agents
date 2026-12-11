@@ -153,7 +153,7 @@ func TestProposeServerOnTheForge(t *testing.T) {
 		if r.Forge == fakeforge.GitLab {
 			api = url + "/api/v4"
 		}
-		repos = append(repos, proposeserver.Repository{Forge: r.Forge, APIURL: api, Repository: r.Path, TokenFile: p})
+		repos = append(repos, proposeserver.Repository{Forge: r.Forge, APIURL: api, Repository: r.Path, TokenFile: p, Paths: []string{"apps/**/*.yaml"}})
 	}
 	ps, err := proposeserver.New(proposeserver.Config{Repositories: repos, CAFile: ca, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
