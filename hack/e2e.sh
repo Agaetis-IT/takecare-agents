@@ -192,15 +192,17 @@ equipment_add_proposed() {
   return 1
 }
 
-# equipment_review is the e2e's step 3 of spec 18 §7.2: UNLISTED's server
-# again, bound to no role, a survey proposes its Add with its digest (spec 18
-# §6.1), and `takecare review` writes the survey's equipment proposals
-# into a copy of the applied list, which `takecare validate --equipment`
-# accepts. The equipment proposals' ids are accepted, not `all`: the
-# survey's Map proposals do not apply to the empty Map directory of this
-# check. An Update whose entry is full is never accepted. The connector
-# takes a name of its own, not the one unlisted_unbound deleted a little
-# before: what a deleted connector owned may still be going away.
+# equipment_review is the e2e's step 3 of spec 18 §7.2: a connector the
+# list does not name, bound to no role, a survey proposes its Add with its
+# digest (spec 18 §6.1), and `takecare review` writes the survey's
+# equipment proposals into a copy of the applied list, which `takecare
+# validate --equipment` accepts. The equipment proposals' ids are
+# accepted, not `all`: the survey's Map proposals do not apply to the
+# empty Map directory of this check. An Update whose entry is full is
+# never accepted. The connector calls the map add-on by URL: the corpus
+# servers stop answering once intendant() has deleted the TakeCareDemo,
+# until kine_review applies it again. It takes a name of its own, not the
+# one unlisted_unbound deleted a little before.
 equipment_review() {
   log "the Intendant's equipment proposals and takecare review --equipment-file"
   local UNLISTED="${UNLISTED}-again"
@@ -212,9 +214,9 @@ metadata:
   namespace: ${NS}
 spec:
   types: [knowledge]
-  description: The runbooks again, by URL; not in the equipment list
+  description: The Map again, by URL; not in the equipment list
   mcp:
-    url: http://takecare-addon-corpus-runbooks.${NS}.svc:8080/mcp
+    url: http://takecare-addon-map.${NS}.svc:8080/mcp
 YAML
   local digest="" phase dir=bin/demo/review src=config/equipment/digests.yaml
   for _ in $(seq 60); do
