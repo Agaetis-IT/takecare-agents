@@ -11,13 +11,21 @@ import (
 
 // Limits of the intake (spec 02 §1). Constants for now: a chart value
 // would be a separate change.
+//
+// The limit is per operator replica: the intake runs on every replica
+// (it needs no leader) and each one holds its own Limiter, the Service
+// spreading deliveries across them. With the production chart's two
+// replicas, one cluster may start 10 investigations at once and earn 2
+// a minute; the Retry-After a 429 carries is the answering replica's.
 const (
-	// DefaultBurst is the investigations one cluster may start at once:
-	// half of the run queue (runs.DefaultCapacity is 20).
-	DefaultBurst = 10
-	// DefaultRefill is how often one cluster earns one more investigation:
-	// 60 an hour at most, far above a real cluster's distinct incidents
-	// once cooldown and grouping have folded its alerts.
+	// DefaultBurst is the investigations one cluster may start at once on
+	// one replica: with two replicas, 10, half of the run queue
+	// (runs.DefaultCapacity is 20).
+	DefaultBurst = 5
+	// DefaultRefill is how often one cluster earns one more investigation
+	// on one replica: 60 an hour per replica at most, far above a real
+	// cluster's distinct incidents once cooldown and grouping have folded
+	// its alerts.
 	DefaultRefill = time.Minute
 	// DefaultMaxBuckets bounds the clusters the limiter remembers. A
 	// bucket is keyed only by an authenticated cluster, so the keys are
