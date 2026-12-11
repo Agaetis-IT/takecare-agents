@@ -225,7 +225,7 @@ func run(args []string) error {
 		"How long a person's verdict is kept before it is deleted, whatever its target became.")
 	fs.DurationVar(&cfg.usageScrapeWait, "usage-scrape-wait", 30*time.Second,
 		"How long after a run ends its usage is read from Prometheus: one scrape interval of the gateway.")
-	fs.StringVar(&cfg.alertsTokenSecret, "alerts-token-secret", alerts.TokenSecretName,
+	fs.StringVar(&cfg.alertsTokenSecret, connector.FlagAlertsTokenSecret, alerts.TokenSecretName,
 		"Secret, in the operator namespace, whose key token is the webhook's bearer token.")
 	fs.StringVar(&cfg.operatorDeployment, "operator-deployment", os.Getenv("OPERATOR_DEPLOYMENT"),
 		"Name of the operator's Deployment, for the single-replica production gap (default: OPERATOR_DEPLOYMENT).")
@@ -826,6 +826,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		MCP:               &mcp.Client{HTTP: mcpClient},
 		HTTP:              mcpClient,
 		CABundle:          caBundle,
+		AlertsTokenSecret: cfg.alertsTokenSecret,
 	}
 	if err := connectorReconciler.SetupWithManager(mgr); err != nil {
 		return nil, fmt.Errorf("set up the connector controller: %w", err)

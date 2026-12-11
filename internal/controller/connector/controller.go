@@ -126,6 +126,9 @@ type Reconciler struct {
 	MCP               Lister
 	// HTTP reads the map add-on's /statusz.
 	HTTP *http.Client
+	// AlertsTokenSecret names the alert intake's token Secret (the
+	// --alerts-token-secret flag); empty: DefaultAlertsTokenSecret.
+	AlertsTokenSecret string
 	// CABundle is the chart's CA bundle, which a url connector's https
 	// backend trusts; empty: the system's roots.
 	CABundle CARef
@@ -152,6 +155,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	st := &status{generation: c.Generation, conditions: c.Status.Conditions}
 	mapBefore := meta.FindStatusCondition(c.Status.Conditions, ConditionMapCurrent).DeepCopy()
+	// Read before st.set, which updates the conditions in place.
+	wasReady := meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady)
+	reasonBefore := ""
+	if before := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionReady); before != nil {
+		reasonBefore = before.Reason
+	}
 
 	ep, err := r.endpoint(ctx, &c, st)
 	if err != nil {
@@ -198,19 +207,31 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{}, err
 		}
 	}
-	if taken != "" {
+	refused, err := r.alertTokenRefused(ctx, &c)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	reach, _ := st.get(v1alpha1.ConditionReachable)
+	switch {
+	case taken != "":
 		ready = false
 		st.set(v1alpha1.ConditionReady, false, ReasonClusterNameTaken, fmt.Sprintf("the cluster name %s is registered by the connector %s, which came first", c.Spec.Cluster.Name, taken))
-	} else if ready {
+	case refused != "":
+		ready = false
+		st.set(v1alpha1.ConditionReady, false, ReasonAlertTokenNotAllowed, refused)
+	case reach != nil && reach.Reason == ReasonSecretNotAllowed:
+		st.set(v1alpha1.ConditionReady, false, ReasonSecretNotAllowed, reach.Message)
+	case ready:
 		st.set(v1alpha1.ConditionReady, true, ReasonReady, fmt.Sprintf("%d tool(s) classified, server reachable, backend accepted", len(st.tools)))
-	} else {
+	default:
 		st.set(v1alpha1.ConditionReady, false, ReasonNotReady, st.firstFalse(v1alpha1.ConditionReachable, v1alpha1.ConditionToolsDiscovered, ConditionBackendAccepted, ConditionReadOnlyGuard, ConditionResourcesListable))
 	}
-	wasReady := meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady)
 	if err := r.writeStatus(ctx, &c, st); err != nil {
 		return ctrl.Result{}, err
 	}
-	if ready != wasReady {
+	// A refused Secret is said once, even on a connector never Ready.
+	refusal := st.readyReason() == ReasonSecretNotAllowed || st.readyReason() == ReasonAlertTokenNotAllowed
+	if ready != wasReady || (refusal && st.readyReason() != reasonBefore) {
 		kind := corev1.EventTypeNormal
 		if !ready {
 			kind = corev1.EventTypeWarning
@@ -255,12 +276,20 @@ func (r *Reconciler) endpoint(ctx context.Context, c *v1alpha1.TakeCareConnector
 		ep.URL = AddonURL(c.Spec.MCP.Addon, r.OperatorNamespace, addonPath)
 	default:
 		ep.URL = c.Spec.MCP.URL
-		headers, problem, err := headerValues(ctx, r.Client, c)
+		headers, reason, problem, err := headerValues(ctx, r.Client, c)
 		if err != nil {
 			return nil, err
 		}
+		if reason == ReasonSecretNotAllowed {
+			// The gateway reads a backend's header Secrets itself: a refused
+			// one must leave no backend naming it (ADR 0037).
+			if err := r.deleteBackend(ctx, c); err != nil {
+				return nil, err
+			}
+			st.set(ConditionBackendAccepted, false, reason, "no backend: "+problem)
+		}
 		if problem != "" {
-			st.set(v1alpha1.ConditionReachable, false, ReasonSecretMissing, problem)
+			st.set(v1alpha1.ConditionReachable, false, reason, problem)
 			return nil, nil
 		}
 		ep.Headers = headers
@@ -285,30 +314,6 @@ func AddonURL(addon, namespace, path string) string {
 	return fmt.Sprintf("http://%s%s.%s.svc:%d%s", addonNamePrefix, addon, namespace, addonPort, path)
 }
 
-// headerValues reads a URL connector's headers from their Secrets. A Secret
-// or key that is missing is a problem to report, not an error.
-func headerValues(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareConnector) (http.Header, string, error) {
-	var headers http.Header
-	for _, h := range conn.Spec.MCP.HeadersFrom {
-		var secret corev1.Secret
-		if err := c.Get(ctx, client.ObjectKey{Namespace: conn.Namespace, Name: h.SecretKeyRef.Name}, &secret); err != nil {
-			if apierrors.IsNotFound(err) {
-				return nil, fmt.Sprintf("header %s: Secret %s/%s does not exist", h.Name, conn.Namespace, h.SecretKeyRef.Name), nil
-			}
-			return nil, "", fmt.Errorf("get Secret %s: %w", h.SecretKeyRef.Name, err)
-		}
-		value, ok := secret.Data[h.SecretKeyRef.Key]
-		if !ok {
-			return nil, fmt.Sprintf("header %s: Secret %s/%s has no key %s", h.Name, conn.Namespace, h.SecretKeyRef.Name, h.SecretKeyRef.Key), nil
-		}
-		if headers == nil {
-			headers = http.Header{}
-		}
-		headers.Set(h.Name, string(value))
-	}
-	return headers, "", nil
-}
-
 // readyEndpoints says whether a Service has at least one ready endpoint.
 func (r *Reconciler) readyEndpoints(ctx context.Context, service string) (bool, error) {
 	var endpointSlices discoveryv1.EndpointSliceList
@@ -323,6 +328,36 @@ func (r *Reconciler) readyEndpoints(ctx context.Context, service string) (bool, 
 		}
 	}
 	return false, nil
+}
+
+// alertTokenRefused says why a cluster connector's alert token is refused
+// (ADR 0037), or "": the intake applies the same rule.
+func (r *Reconciler) alertTokenRefused(ctx context.Context, c *v1alpha1.TakeCareConnector) (string, error) {
+	if c.Spec.Cluster == nil || c.Spec.Cluster.AlertTokenSecretRef == nil {
+		return "", nil
+	}
+	_, tokens, err := AlertTokens(ctx, r.Client, c.Namespace, r.AlertsTokenSecret)
+	if err != nil {
+		return "", err
+	}
+	for _, t := range tokens {
+		if t.Connector == c.Name {
+			return t.Refused, nil
+		}
+	}
+	return "", nil
+}
+
+// deleteBackend removes the connector's gateway backend, if any.
+func (r *Reconciler) deleteBackend(ctx context.Context, c *v1alpha1.TakeCareConnector) error {
+	obj := &unstructured.Unstructured{}
+	obj.SetGroupVersionKind(backendGVK)
+	obj.SetName("mcp-" + c.Name)
+	obj.SetNamespace(r.OperatorNamespace)
+	if err := r.Delete(ctx, obj); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("delete backend of connector %s: %w", c.Name, err)
+	}
+	return nil
 }
 
 // applyBackend renders the gateway's MCP backend for the connector: the
@@ -935,7 +970,7 @@ func callEndpoint(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareC
 		return ep, nil
 	}
 	ep.URL = conn.Spec.MCP.URL
-	headers, problem, err := headerValues(ctx, c, conn)
+	headers, _, problem, err := headerValues(ctx, c, conn)
 	if err != nil {
 		return ep, fmt.Errorf("connector %s: %w", conn.Name, err)
 	}

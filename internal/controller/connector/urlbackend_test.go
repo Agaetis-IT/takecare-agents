@@ -71,7 +71,6 @@ func TestURLBackendCarriesReferences(t *testing.T) {
 		headers  []v1alpha1.HeaderFrom
 		policies map[string]any
 	}{
-		{"http with headers: the credentials, no TLS", CARef{}, "http://" + urlHost + "/mcp", headers, map[string]any{fieldAuth: auth}},
 		{"https without a bundle: the system's roots", CARef{}, urlHTTPS, headers, map[string]any{fieldAuth: auth, fieldTLS: tlsTo()}},
 		{"https with a ConfigMap bundle", CARef{Kind: "ConfigMap", Name: corpCA, Key: keyCA}, "https://" + urlHost + ":8443/mcp", nil,
 			map[string]any{fieldTLS: tlsTo(map[string]any{keyKind: "ConfigMap", keyName: corpCA, fieldKey: keyCA})}},
@@ -81,7 +80,10 @@ func TestURLBackendCarriesReferences(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := start(t, srv, func(r *Reconciler) { r.CABundle = tc.ca })
-			h.must(h.c.Create(h.ctx, &corev1.Secret{Name: urlToken, Namespace: operatorNS, StringData: map[string]string{tokenKey: secretValue, "apikey": secretValue}}))
+			h.must(h.c.Create(h.ctx, &corev1.Secret{
+				Name: urlToken, Namespace: operatorNS, Labels: map[string]string{v1alpha1.LabelConnectorCredential: connTickets},
+				StringData: map[string]string{tokenKey: secretValue, "apikey": secretValue},
+			}))
 			h.connector("tickets", v1alpha1.TakeCareConnectorSpec{
 				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets},
 				MCP:   v1alpha1.MCPSpec{URL: tc.url, HeadersFrom: tc.headers},

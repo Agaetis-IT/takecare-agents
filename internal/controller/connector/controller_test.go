@@ -430,13 +430,38 @@ func TestConnectorsThatCannotWork(t *testing.T) {
 			t.Errorf("message = %s", cond.Message)
 		}
 	})
-	t.Run("a url connector whose header Secret is missing, then present", func(t *testing.T) {
+	t.Run("a url connector whose header Secret is missing, then not bound to it, then bound", func(t *testing.T) {
 		h.connector("tickets", v1alpha1.TakeCareConnectorSpec{
 			Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets},
 			MCP:   v1alpha1.MCPSpec{URL: "https://mcp.example.com/mcp", HeadersFrom: []v1alpha1.HeaderFrom{{Name: "Authorization", SecretKeyRef: v1alpha1.SecretKeyRef{Name: "tickets-token", Key: "token"}}}},
 		})
 		h.waitCondition("tickets", v1alpha1.ConditionReachable, metav1.ConditionFalse, ReasonSecretMissing)
-		h.must(h.c.Create(h.ctx, &corev1.Secret{Name: "tickets-token", Namespace: operatorNS, StringData: map[string]string{"token": bearer}}))
+		secret := &corev1.Secret{Name: ticketsKey, Namespace: operatorNS, StringData: map[string]string{"token": bearer}}
+		h.must(h.c.Create(h.ctx, secret))
+		// Not bound, then bound to another connector: refused, no backend,
+		// and the server never sees the value.
+		for _, tc := range []struct{ label, want string }{{"", "is not bound to a connector"}, {"crm", "is bound to the connector crm"}} {
+			label, want := tc.label, tc.want
+			if label != "" {
+				h.must(h.c.Patch(h.ctx, secret, client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"metadata":{"labels":{%q:%q}}}`, v1alpha1.LabelConnectorCredential, label))))
+			}
+			h.eventually("refused: "+want, func() bool {
+				c := h.get("tickets")
+				cond := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionReady)
+				return cond != nil && cond.Reason == ReasonSecretNotAllowed && strings.Contains(cond.Message, want) &&
+					strings.Contains(cond.Message, v1alpha1.LabelConnectorCredential+"=tickets")
+			})
+			h.waitCondition("tickets", ConditionBackendAccepted, metav1.ConditionFalse, ReasonSecretNotAllowed)
+			obj := &unstructured.Unstructured{}
+			obj.SetGroupVersionKind(backendGVK)
+			if err := h.c.Get(h.ctx, client.ObjectKey{Namespace: operatorNS, Name: "mcp-tickets"}, obj); err == nil {
+				t.Errorf("label %q: a backend names a refused Secret", label)
+			}
+			if got, _ := srv.LastAuthorization.Load().(string); got == bearer {
+				t.Errorf("label %q: the server received the refused Secret's value", label)
+			}
+		}
+		h.must(h.c.Patch(h.ctx, secret, client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"metadata":{"labels":{%q:"tickets"}}}`, v1alpha1.LabelConnectorCredential))))
 		h.acceptBackend("tickets")
 		h.waitCondition("tickets", v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
 		if got := h.lister.lastEndpoint.Headers.Get("Authorization"); got != bearer {

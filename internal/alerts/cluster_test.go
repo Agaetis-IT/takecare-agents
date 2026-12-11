@@ -6,6 +6,7 @@ package alerts
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -85,13 +86,22 @@ func TestAlertsPerCluster(t *testing.T) {
 	}
 }
 
-// Two connectors sharing one token value are no identity: 401.
-func TestSharedAlertTokenIsRefused(t *testing.T) {
+// A token value already held stays with its first holder (ADR 0037): a
+// newer connector with the same value, or with the intake's own, is
+// refused, and the older cluster and the operator's token keep working.
+func TestSharedAlertTokenStaysWithTheFirst(t *testing.T) {
 	f := start(t)
 	f.clusterConnector(east, "east-alerts", eastToken)
 	f.clusterConnector("west", "west-alerts", eastToken)
-	if code := f.post(eastToken, alert(alertNotReady, "a9a9a9a9a9a9a9a9", "billing-api-1", time.Now(), nil)); code != http.StatusUnauthorized {
-		t.Errorf("shared token: %d, want 401", code)
+	f.clusterConnector("south", "south-alerts", token)
+	h := &Handler{Client: f.c, Namespace: ns}
+	for _, tc := range []struct{ presented, cluster string }{{eastToken, east}, {token, ""}} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.Header.Set("Authorization", "Bearer "+tc.presented)
+		got, err := h.authenticate(context.Background(), r)
+		if err != nil || got != tc.cluster {
+			t.Errorf("token of %q: cluster %q, %v", tc.cluster, got, err)
+		}
 	}
 	if code := f.post("unknown-token", alert(alertNotReady, "b9b9b9b9b9b9b9b9", "billing-api-1", time.Now(), nil)); code != http.StatusUnauthorized {
 		t.Errorf("unknown token: %d, want 401", code)
