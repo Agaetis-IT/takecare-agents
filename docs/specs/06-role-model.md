@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed |
 | Date | 2026-10-30 |
-| Related decisions | ADR 0001, 0003, 0004, 0007, 0008, 0009, 0022, 0028; specs 00, 01, 02, 05, 11, 17 |
+| Related decisions | ADR 0001, 0003, 0004, 0007, 0008, 0009, 0022, 0028, 0036; specs 00, 01, 02, 05, 11, 17 |
 | Source of truth for the collection | the concept (brief of 2026-11-04, outside this repository; the README reflects it) |
 
 ## Purpose
@@ -30,6 +30,8 @@ Already in `RoleCommonSpec` and to keep as is: `level`, `model` (per-role model,
 **`displayName` is an optional nickname** (concept C21), in `RoleCommonSpec` and in `GuardrailCommonSpec`: at most 32 characters, printable and on one line: a CEL rule refuses control, format and line-separator characters (so an emoji built with a zero-width joiner, a format character, is refused; a single-codepoint emoji is accepted) and the invisible letters that would look empty (U+115F, U+1160, U+3164, U+FFA0, U+2800); a nickname of spaces only counts as none. It is shown as "nickname · role" where a person reads the role: the header of its Slack posts and reports (the Doc, the Intendant, the Kiné, the Mécano), where it takes the place of the resource's name, the Ranger's alert events, `takecare status`, and a `Nickname` column in `kubectl get -o wide`. It changes nothing else: the resource's name, its labels, the trace attributes and the agent's identity stay what they were. The header is cut to Slack's 150 characters first; where Slack reads text as mrkdwn (the notification text), the whole header line, nickname and alert labels alike, then has its `&`, `<` and `>` escaped; the header block, a `plain_text` object, shows it as typed. A nickname is never a real colleague's first name; this is a rule for people, not enforced.
 
 **`scope` is a set of selectors.** The shared `Scope` has two today, `scope.namespaces` and `scope.entities` (Map keys, spec 08; only validated entries count), both optional, with at least one required (ADR 0014 §4); selectors for other grounds (cloud accounts, teams), each with its access type, come with the roles that need them. Each kind says by a CEL rule which selectors it accepts or requires: the Doc requires `scope.namespaces` until its intake routes by Map entity (ADR 0015 §4), and accepts `scope.entities` meanwhile, without using them yet.
+
+**A role's namespace is its boundary** (ADR 0036). The connectors a role names, its records, the verdicts on them, a record's `RoleRef` and a verdict's `targetRef` all resolve in the role's own namespace: a reference between TakeCare objects is a bare name, never a namespace and a name, and no kind holds a reference across namespaces that grants or resolves anything. The one case left open is lineage: a record may later name the pass it continues in another namespace, a reference that grants nothing. A role's ground (`scope.namespaces`) is what it reads, not such a reference. 1.0 serves the operator's namespace only; after 1.0 each Team gets a namespace of its own, and moving a role there is recreating it.
 
 **Every agent role has, in its own spec, the four things the Doc has:** the connectors it binds (by type), how it is triggered, what it produces and where it goes, and the tunables of a run (timeout, cooldown, concurrency). The field names are per role; the *shape* is the same so that a reader of `TakeCareKine` is not surprised by `TakeCareDoc`.
 
