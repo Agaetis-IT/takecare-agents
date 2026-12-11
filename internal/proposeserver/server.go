@@ -6,7 +6,9 @@
 // propose_change, opens a draft pull request (a draft merge request on
 // GitLab) on a listed repository, on a branch under takecare/mecano/,
 // with one commit, only when the default branch is protected, and never
-// on a file of the CI configuration. It has no read tool, no merge, no
+// on a file of the CI configuration, a build or CI file of its built-in
+// list or an executable file; the pull request's text is the server's,
+// the model's words fenced as code. It has no read tool, no merge, no
 // comment and no ref deletion; each repository's write token is read
 // from its mounted file and sent in a header only.
 package proposeserver
@@ -185,8 +187,9 @@ func New(cfg Config) (*Server, error) {
 		Name: ToolProposeChange,
 		Description: fmt.Sprintf("Open a draft pull request (a draft merge request on GitLab) on a listed repository: one commit with the files given, "+
 			"on a new branch under takecare/mecano/ from the default branch's head. Refused when the default branch is not protected, "+
-			"on a CI configuration file, and on a branch that exists without its open pull request; a retry returns the pull request already open. "+
-			"At most %d files and %d KiB.", maxFiles, maxContent>>10),
+			"on a CI configuration file, on a build or CI file the forges and tools run (Makefile, Dockerfile, package.json, go.mod, *.tf…), "+
+			"on an executable file, and on a branch that exists without its open pull request; a retry returns the pull request already open. "+
+			"The description is shown as quoted text, under a header the server writes. At most %d files and %d KiB.", maxFiles, maxContent>>10),
 		InputSchema: inputSchema(),
 		Annotations: annotations(),
 	}, s.handle)
@@ -231,14 +234,14 @@ func inputSchema() map[string]any {
 			keyRepository: str("A listed repository: owner/name on GitHub, the project's full path on GitLab."),
 			keyBranch:     str("The branch to create: takecare/mecano/ then lower-case letters, digits and hyphens, as the operator's message names it."),
 			keyTitle:      str(fmt.Sprintf("The pull request's title, %d characters at most.", maxTitle)),
-			keyBody:       str(fmt.Sprintf("The pull request's description, %d KiB at most.", maxBody>>10)),
+			keyBody:       str(fmt.Sprintf("The pull request's description, %d KiB at most, no line starting with /.", maxBody>>10)),
 			keyFiles: map[string]any{
 				keyType: "array", "minItems": 1, "maxItems": maxFiles,
 				keyDescription: "The files the commit writes, each its whole new content.",
 				"items": map[string]any{
 					keyType: "object", "additionalProperties": false, "required": []string{keyPath, keyContent},
 					"properties": map[string]any{
-						keyPath:    str("A relative path in the repository."),
+						keyPath:    str("A relative path in the repository, a manifest: " + strings.Join(manifestExts, ", ") + "."),
 						keyContent: str("The file's whole content."),
 					},
 				},
@@ -370,11 +373,13 @@ func (s *Server) propose(ctx context.Context, raw json.RawMessage) (*Result, str
 	if err != nil {
 		return nil, a.Repository, err
 	}
-	// 6. one commit on the new branch; 7. the draft pull request.
-	if err := t.forge.commit(ctx, h, a.Branch, a.Title, changes); err != nil {
+	// 6. one commit on the new branch; 7. the draft pull request, its text
+	// the server's (body.go).
+	title := prTitle(a.Title)
+	if err := t.forge.commit(ctx, h, a.Branch, title, changes); err != nil {
 		return nil, a.Repository, err
 	}
-	u, err := t.forge.open(ctx, h, a.Branch, a.Title, a.Body+"\n\n---\n"+Footer)
+	u, err := t.forge.open(ctx, h, a.Branch, title, prBody(a.Repository, a.Branch, a.Files, a.Body))
 	if err != nil {
 		return nil, a.Repository, err
 	}
@@ -414,7 +419,7 @@ func decodeArgs(raw json.RawMessage) (Args, error) {
 		return a, refuse(CodeArguments, "%v", err)
 	}
 	switch {
-	case a.Title == "" || utf8.RuneCountInString(a.Title) > maxTitle || strings.ContainsAny(a.Title, "\r\n"):
+	case strings.TrimSpace(prTitle(a.Title)) == "" || utf8.RuneCountInString(a.Title) > maxTitle || strings.ContainsAny(a.Title, "\r\n"):
 		return a, refuse(CodeArguments, "title: one line of 1 to %d characters", maxTitle)
 	case len(a.Body) > maxBody:
 		return a, refuse(CodeArguments, "body: %d KiB at most", maxBody>>10)
@@ -422,6 +427,8 @@ func decodeArgs(raw json.RawMessage) (Args, error) {
 		return a, refuse(CodeArguments, "files: 1 to %d", maxFiles)
 	case !utf8.ValidString(a.Title) || !utf8.ValidString(a.Body):
 		return a, refuse(CodeArguments, "title and body are text")
+	case slashLine(a.Body):
+		return a, refuse(CodeArguments, "body: no line starts with /")
 	}
 	total := 0
 	for _, f := range a.Files {
@@ -436,35 +443,35 @@ func decodeArgs(raw json.RawMessage) (Args, error) {
 	return a, nil
 }
 
-// fixedCI are refused on every forge, whatever the project's settings:
-// GitHub's workflows and its local actions (a workflow runs them with the
-// workflow's rights), GitLab's default configuration and its directory.
-var fixedCI = []string{".github/workflows/", ".github/actions/", ".gitlab-ci.yml", ".gitlab/"}
-
 // checkPaths refuses a path outside the repository, a .git element, a
-// path twice, and the fixed CI paths.
+// control character, a path twice, the built-in list of build and CI
+// files and any file without a manifest extension (denylist.go), on every
+// forge, whatever the project's settings.
 func checkPaths(files []File) error {
 	seen := map[string]bool{}
 	for _, f := range files {
 		p := f.Path
-		if p == "" || len(p) > maxPath || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") || !utf8.ValidString(p) {
-			return refuse(CodePathRefused, "path %q: a relative path inside the repository", p)
+		if p == "" || len(p) > maxPath || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\") || !utf8.ValidString(p) ||
+			strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			return refuse(CodePathRefused, "path %q: a relative path inside the repository, without a control character", p)
 		}
 		for el := range strings.SplitSeq(p, "/") {
-			if el == "" || el == "." || el == ".." || strings.EqualFold(el, ".git") {
+			if el == "" || el == "." || el == ".." || fold(el) == "" || fold(el) == ".git" {
 				return refuse(CodePathRefused, "path %q: a relative path inside the repository, without a ., .. or .git element", p)
 			}
 		}
-		lower := strings.ToLower(p)
-		for _, c := range fixedCI {
-			if lower == strings.TrimSuffix(c, "/") || (strings.HasSuffix(c, "/") && strings.HasPrefix(lower, c)) {
-				return refuse(CodePathRefused, "%s is a CI configuration path (%s)", p, c)
-			}
+		if d := deniedBuildFile(p); d != "" {
+			return refuse(CodePathRefused, "%s is a build or CI file the forges and tools run (%s): never proposed", p, d)
 		}
-		if seen[p] {
+		if !manifestExt(p) {
+			return refuse(CodePathRefused, "%s is not a manifest: only %s files are proposed", p, strings.Join(manifestExts, ", "))
+		}
+		// a.yaml and A.yaml are one file on a case-insensitive checkout.
+		key := foldPath(p)
+		if seen[key] {
 			return refuse(CodePathRefused, "%s is given twice", p)
 		}
-		seen[p] = true
+		seen[key] = true
 	}
 	return nil
 }
@@ -478,9 +485,9 @@ const (
 )
 
 // resolve walks each path from the head's root: every directory on the
-// way must be a directory, and the file a regular file or new. A symbolic
-// link or a submodule on the way is refused. An existing file keeps its
-// mode.
+// way must be a directory, and the file a regular, non-executable file or
+// new. A symbolic link, a submodule or an executable file (mode 100755) on
+// the way is refused. Every file is written with mode 100644.
 func resolve(ctx context.Context, f forge, h head, files []File) ([]change, error) {
 	dirs := map[string][]entry{}
 	listing := func(dir, id string) ([]entry, error) {
@@ -514,8 +521,10 @@ func resolve(ctx context.Context, f forge, h head, files []File) ([]change, erro
 			switch {
 			case !last && e.mode == modeTree:
 				dir, id = strings.Join(parts[:i+1], "/"), e.id
-			case last && (e.mode == modeFile || e.mode == modeExec):
-				c.exists, c.mode = true, e.mode
+			case last && e.mode == modeFile:
+				c.exists = true
+			case last && e.mode == modeExec:
+				return nil, refuse(CodePathRefused, "%s is an executable file (mode %s): never changed", file.Path, modeExec)
 			case e.mode == modeSymlink:
 				return nil, refuse(CodePathRefused, "%s: %s is a symbolic link", file.Path, strings.Join(parts[:i+1], "/"))
 			default:

@@ -669,7 +669,10 @@ addons:
   # mode, a separate Deployment that alone holds the write tokens. Its one
   # tool, propose_change, opens a draft pull request (a draft merge request
   # on GitLab) on a listed repository, on a branch under takecare/mecano/,
-  # only when the default branch is protected and never on a CI file. Its
+  # only when the default branch is protected, on manifest files only
+  # (.yaml, .json…), never on a CI or build file of its built-in list nor
+  # an existing executable file; the pull
+  # request's text is the server's (README, the propose add-on). Its
   # connector code-propose overrides the tool to the propose class; a role
   # binds it only at Practitioner. No ServiceAccount token.
   # @default -- see the keys below
