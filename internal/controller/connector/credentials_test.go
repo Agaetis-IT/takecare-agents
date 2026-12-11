@@ -12,6 +12,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -24,6 +25,7 @@ const (
 	credNS      = "takecare-system"
 	connTickets = "tickets"
 	ticketsKey  = "tickets-token"
+	ropeTLS     = "the TLS material of the Gateway takecare-rope"
 )
 
 func fakeReader(t *testing.T, objs ...client.Object) client.Client {
@@ -96,22 +98,56 @@ func TestHeaderValues(t *testing.T) {
 				}},
 			},
 		},
+		// What the chart renders for the Rope: a listener's certificate,
+		// read by the gateway's controller, mounted by no Deployment.
+		&unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "gateway.networking.k8s.io/v1", keyKind: gatewayGVK.Kind,
+			"metadata": map[string]any{keyName: "takecare-rope", keyNamespace: credNS},
+			"spec": map[string]any{
+				"listeners": []any{
+					map[string]any{keyName: "https", "tls": map[string]any{"certificateRefs": []any{
+						map[string]any{keyName: "rope-tls"},
+						map[string]any{keyKind: kindSecret, keyName: "rope-tls-2", keyNamespace: credNS},
+						// Another namespace's, another kind: not a Secret of
+						// this namespace.
+						map[string]any{keyName: "elsewhere-tls", keyNamespace: "other"},
+						map[string]any{"group": "example.com", keyKind: "Certificate", keyName: "custom-tls"},
+					}}},
+					map[string]any{keyName: "http"},
+				},
+				"tls": map[string]any{"backend": map[string]any{"clientCertificateRef": map[string]any{keyName: "gateway-client"}}},
+			},
+		}},
 	}
 	tests := []struct {
 		name, secret, bound string
+		typ                 corev1.SecretType
+		url                 string
 		reason, want        string
 	}{
-		{"bound to the connector", ticketsKey, connTickets, "", ""},
-		{"not bound", ticketsKey, "", ReasonSecretNotAllowed, "is not bound to a connector"},
-		{"bound to another connector", ticketsKey, "crm", ReasonSecretNotAllowed, "is bound to the connector crm"},
-		{"missing", "", "", ReasonSecretMissing, "does not exist"},
-		{"the intake's default token, with the label", DefaultAlertsTokenSecret, connTickets, ReasonSecretNotAllowed, whatIntakeToken},
-		{"the intake's token named by the operator's flag, with the label", "my-intake", connTickets, ReasonSecretNotAllowed, whatIntakeToken},
-		{"a provider key, with the label", "provider-key", connTickets, ReasonSecretNotAllowed, "the provider key of model default"},
-		{"an add-on's token, with the label", "slack-bot", connTickets, ReasonSecretNotAllowed, "the Deployment takecare-addon-report-slack uses"},
-		{"a mounted CA bundle, with the label", corpCA, connTickets, ReasonSecretNotAllowed, "the Deployment takecare-operator uses"},
-		{"a cluster's TLS material, with the label", "east-client", connTickets, ReasonSecretNotAllowed, "the TLS material of connector east"},
-		{"a cluster's alert token, with the label", "east-alerts", connTickets, ReasonSecretNotAllowed, "the alert token of connector east"},
+		{name: "bound to the connector", secret: ticketsKey, bound: connTickets},
+		{name: "bound, explicitly Opaque", secret: ticketsKey, bound: connTickets, typ: corev1.SecretTypeOpaque},
+		{"not bound", ticketsKey, "", "", "", ReasonSecretNotAllowed, "is not bound to a connector"},
+		{"bound to another connector", ticketsKey, "crm", "", "", ReasonSecretNotAllowed, "is bound to the connector crm"},
+		{"missing", "", "", "", "", ReasonSecretMissing, "does not exist"},
+		{"the intake's default token, with the label", DefaultAlertsTokenSecret, connTickets, "", "", ReasonSecretNotAllowed, whatIntakeToken},
+		{"the intake's token named by the operator's flag, with the label", "my-intake", connTickets, "", "", ReasonSecretNotAllowed, whatIntakeToken},
+		{"a provider key, with the label", "provider-key", connTickets, "", "", ReasonSecretNotAllowed, "the provider key of model default"},
+		{"an add-on's token, with the label", "slack-bot", connTickets, "", "", ReasonSecretNotAllowed, "the Deployment takecare-addon-report-slack uses"},
+		{"a mounted CA bundle, with the label", corpCA, connTickets, "", "", ReasonSecretNotAllowed, "the Deployment takecare-operator uses"},
+		{"a cluster's TLS material, with the label", "east-client", connTickets, "", "", ReasonSecretNotAllowed, "the TLS material of connector east"},
+		{"a cluster's alert token, with the label", "east-alerts", connTickets, "", "", ReasonSecretNotAllowed, "the alert token of connector east"},
+		{"a Gateway listener's certificate, with the label", "rope-tls", connTickets, "", "", ReasonSecretNotAllowed, ropeTLS},
+		{"a Gateway listener's certificate named with its kind and namespace", "rope-tls-2", connTickets, "", "", ReasonSecretNotAllowed, ropeTLS},
+		{"a Gateway's backend client certificate, with the label", "gateway-client", connTickets, "", "", ReasonSecretNotAllowed, ropeTLS},
+		{name: "a name a Gateway uses in another namespace", secret: "elsewhere-tls", bound: connTickets},
+		{name: "a name a Gateway uses for another kind", secret: "custom-tls", bound: connTickets},
+		{"a TLS Secret, with the label", ticketsKey, connTickets, corev1.SecretTypeTLS, "", ReasonSecretNotAllowed, "of type kubernetes.io/tls"},
+		{"a service account token, with the label", ticketsKey, connTickets, corev1.SecretTypeServiceAccountToken, "", ReasonSecretNotAllowed, "of type kubernetes.io/service-account-token"},
+		{"a Helm release, with the label", ticketsKey, connTickets, "helm.sh/release.v1", "", ReasonSecretNotAllowed, "of type helm.sh/release.v1"},
+		{"registry credentials, with the label", ticketsKey, connTickets, corev1.SecretTypeDockerConfigJson, "", ReasonSecretNotAllowed, "of type kubernetes.io/dockerconfigjson"},
+		// A connector stored before the API required https with headers.
+		{"bound, over plain http", ticketsKey, connTickets, "", "http://" + urlHost + "/mcp", ReasonSecretNotAllowed, "needs an https:// url"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -120,9 +156,14 @@ func TestHeaderValues(t *testing.T) {
 			if name == "" {
 				name = "absent"
 			} else {
-				objs = append(objs, secret(name, tc.bound, "value-"+name))
+				s := secret(name, tc.bound, "value-"+name)
+				s.Type = tc.typ
+				objs = append(objs, s)
 			}
 			conn := urlConnector(connTickets, name)
+			if tc.url != "" {
+				conn.Spec.MCP.URL = tc.url
+			}
 			headers, reason, problem, err := headerValues(context.Background(), fakeReader(t, objs...), conn)
 			if err != nil {
 				t.Fatal(err)
@@ -168,6 +209,13 @@ func TestAlertTokens(t *testing.T) {
 		clusterWithToken("south", DefaultAlertsTokenSecret, t0),
 		clusterWithToken("ring", "east-client", t0), // another connector's TLS material
 		clusterWithToken("gone", "gone-alerts", t0), // no Secret: no token, not refused
+		// Another connector's header credential: named in its headersFrom,
+		// or carrying a connector's label.
+		urlConnector(connTickets, ticketsKey),
+		secret(ticketsKey, "", "header-named"),
+		secret("crm-token", "crm", "header-bound"),
+		clusterWithToken("named", ticketsKey, t0),
+		clusterWithToken("tagged", "crm-token", t0),
 	}
 	own, tokens, err := AlertTokens(context.Background(), fakeReader(t, objs...), credNS, "")
 	if err != nil {
@@ -183,6 +231,8 @@ func TestAlertTokens(t *testing.T) {
 		"north":  "the same as the alert intake's own token",
 		"south":  whatIntakeToken,
 		"ring":   "the TLS material of connector east",
+		"named":  "a header credential of connector tickets",
+		"tagged": "a header credential bound to connector crm",
 	}
 	if len(tokens) != len(want) {
 		t.Fatalf("%d tokens, want %d: %+v", len(tokens), len(want), tokens)

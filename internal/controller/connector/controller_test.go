@@ -470,6 +470,49 @@ func TestConnectorsThatCannotWork(t *testing.T) {
 		if got := srv.LastAuthorization.Load().(string); got != bearer {
 			t.Errorf("the server received %q", got)
 		}
+
+		// refusedAgain waits for the connector to be refused, its backend
+		// gone, then for one more full reconcile that sends nothing.
+		refusedAgain := func(why, want string) {
+			t.Helper()
+			h.eventually(why+": refused, no backend", func() bool {
+				cond := meta.FindStatusCondition(h.get("tickets").Status.Conditions, v1alpha1.ConditionReady)
+				return cond != nil && cond.Status == metav1.ConditionFalse && cond.Reason == ReasonSecretNotAllowed &&
+					strings.Contains(cond.Message, want) && h.noBackend("tickets")
+			})
+			srv.LastAuthorization.Store("")
+			h.must(h.c.Patch(h.ctx, h.get("tickets"), client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"spec":{"description":%q}}`, why))))
+			h.waitCondition("tickets", v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonSecretNotAllowed)
+			if !h.noBackend("tickets") {
+				t.Errorf("%s: a backend names a refused Secret", why)
+			}
+			if got := srv.LastAuthorization.Load().(string); got != "" {
+				t.Errorf("%s: the server received an Authorization header", why)
+			}
+		}
+		relabel := func(label string) {
+			t.Helper()
+			h.must(h.c.Patch(h.ctx, secret, client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"metadata":{"labels":{%q:%s}}}`, v1alpha1.LabelConnectorCredential, label))))
+		}
+
+		// The label removed after the connector was accepted: the Secret's
+		// watch refuses it at once and deletes its backend.
+		relabel("null")
+		refusedAgain("label removed", "is not bound to a connector")
+		relabel(`"tickets"`)
+		h.acceptBackend("tickets")
+		h.waitCondition("tickets", v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
+
+		// The bound Secret becomes a model's provider key: the
+		// platform's watch refuses it at once, not at the next discovery.
+		pl := &v1alpha1.TakeCarePlatform{Name: "main"}
+		pl.Spec.Models = []v1alpha1.ModelSpec{{Name: "default", Model: "m", BaseURL: "https://llm.example.com/v1", APIKeySecretRef: v1alpha1.SecretKeyRef{Name: ticketsKey, Key: tokenKey}}}
+		pl.Spec.Gateway.GatewayRef = &v1alpha1.ObjectRef{Name: "agentgateway-proxy"}
+		h.must(h.c.Create(h.ctx, pl))
+		refusedAgain("a provider key", "the provider key of model default")
+		h.must(h.c.Delete(h.ctx, pl))
+		h.acceptBackend("tickets")
+		h.waitCondition("tickets", v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
 	})
 	t.Run("a cluster connector by url is never probed", func(t *testing.T) {
 		h.connector("customer-cluster", v1alpha1.TakeCareConnectorSpec{

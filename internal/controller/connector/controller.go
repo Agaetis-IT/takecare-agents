@@ -36,6 +36,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -878,7 +879,9 @@ func (s *status) readyMessage() string {
 // SetupWithManager registers the controller: connectors (a changed spec, or
 // a changed annotation: annotating a connector is how an operator asks for
 // a discovery now without touching a field the chart owns), the backends it
-// generates, the add-on Deployments and Secrets it reads, and CRDs by
+// generates, the add-on Deployments and Secrets it reads, what the deny set
+// of ADR 0037 is read from (the platform, every Deployment's Secrets, the
+// Gateways), and CRDs by
 // metadata only (their definitions are large; the probe needs their names).
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	inOperatorNS := predicate.NewPredicateFuncs(func(o client.Object) bool { return o.GetNamespace() == r.OperatorNamespace })
@@ -900,6 +903,24 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return c.Spec.Kubernetes != nil && len(c.Spec.Kubernetes.ExtraResources) > 0
 		})
 	})
+	// The deny set of ADR 0037 is read from the platform, the Deployments
+	// and the Gateways at every check: a change there is checked again at
+	// once by the connectors that send a credential, not at the next
+	// discovery.
+	toCredentialConnectors := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, _ client.Object) []reconcile.Request {
+		return r.connectorsMatching(ctx, func(c v1alpha1.TakeCareConnector) bool {
+			return len(c.Spec.MCP.HeadersFrom) > 0 || (c.Spec.Cluster != nil && c.Spec.Cluster.AlertTokenSecretRef != nil)
+		})
+	})
+	deploymentSecrets := predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			old, okOld := e.ObjectOld.(*appsv1.Deployment)
+			updated, okNew := e.ObjectNew.(*appsv1.Deployment)
+			return okOld && okNew && deploymentSecretsChanged(old, updated)
+		},
+	}
+	gateway := &unstructured.Unstructured{}
+	gateway.SetGroupVersionKind(gatewayGVK)
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("connector").
 		For(&v1alpha1.TakeCareConnector{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
@@ -907,6 +928,9 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&appsv1.Deployment{}, toConnectorsOfAddon, builder.WithPredicates(inOperatorNS, predicate.NewPredicateFuncs(func(o client.Object) bool {
 			return strings.HasPrefix(o.GetName(), addonNamePrefix)
 		}))).
+		Watches(&appsv1.Deployment{}, toCredentialConnectors, builder.WithPredicates(inOperatorNS, deploymentSecrets)).
+		Watches(&v1alpha1.TakeCarePlatform{}, toCredentialConnectors, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(gateway, toCredentialConnectors, builder.WithPredicates(inOperatorNS, predicate.GenerationChangedPredicate{})).
 		Watches(&corev1.Secret{}, toConnectorsWithSecret, builder.WithPredicates(inOperatorNS)).
 		// Endpoint readiness changes at once when a server's readiness does
 		// (a revoked Slack token): seen now, not at the next discovery.
