@@ -347,7 +347,10 @@ func (s *Server) deliver(ctx context.Context, args postArgs, target string, bloc
 		// being replaced may be read again.
 		return failed(Outcome{Error: "token_file", Retry: true}, "token file: "+err.Error()), false
 	}
-	payload := map[string]any{"channel": target, fieldBlocks: blocks}
+	// Slack unfurls links by default: a message shows no preview of a
+	// link it carries. link_names is never sent, so the fallback text
+	// parses no mention.
+	payload := map[string]any{"channel": target, fieldBlocks: blocks, "unfurl_links": false, "unfurl_media": false}
 	if args.Text != "" {
 		payload["text"] = args.Text
 	}
