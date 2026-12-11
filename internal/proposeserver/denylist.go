@@ -43,7 +43,7 @@ var buildFiles = []string{
 	".cirrus.yml", ".cirrus.yaml", "bitrise.yml", "bitrise.yaml", "codemagic.yaml", "codemagic.yml",
 	".zuul.yaml", ".zuul.yml", "zuul.yaml", "zuul.yml",
 	".readthedocs.yaml", ".readthedocs.yml", "buildspec.yml", "buildspec.yaml", "amplify.yml", "amplify.yaml",
-	"codefresh.yml",
+	"codefresh.yml", "codefresh.yaml",
 	// Hosting platforms that build or deploy what a file names.
 	"app.json", "render.yaml", "railway.json", "wrangler.json", "firebase.json", ".platform.app.yaml",
 	// Monorepo tools: the targets they run.

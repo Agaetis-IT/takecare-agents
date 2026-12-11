@@ -32,6 +32,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agaetis-it/takecare-agents/internal/httpclient"
+	"github.com/agaetis-it/takecare-agents/internal/proposepath"
 )
 
 // ToolProposeChange is the server's one tool.
@@ -72,6 +73,9 @@ type Repository struct {
 	Repository string
 	// TokenFile is the mounted write token, read at each call.
 	TokenFile string
+	// Paths are the globs a file must match (proposepath); none: every
+	// call on the repository is refused.
+	Paths []string
 }
 
 // Config is the server's repositories.
@@ -96,6 +100,7 @@ type Server struct {
 type target struct {
 	cfg   Repository
 	forge forge
+	paths *regexp.Regexp // nil: no paths, nothing is proposed
 	mu    sync.Mutex
 }
 
@@ -180,7 +185,14 @@ func New(cfg Config) (*Server, error) {
 		case ForgeGitLab:
 			f = newGitLab(a, r.Repository)
 		}
-		s.repos[r.Repository] = &target{cfg: r, forge: f}
+		t := &target{cfg: r, forge: f}
+		if len(r.Paths) > 0 {
+			var err error
+			if t.paths, err = regexp.Compile(proposepath.Regexp(r.Paths)); err != nil {
+				return nil, fmt.Errorf("repository %s: paths: %w", r.Repository, err)
+			}
+		}
+		s.repos[r.Repository] = t
 	}
 	s.mcp = sdk.NewServer(&sdk.Implementation{Name: "code-propose", Version: "1"}, nil)
 	s.mcp.AddTool(&sdk.Tool{
@@ -330,6 +342,15 @@ func (s *Server) propose(ctx context.Context, raw json.RawMessage) (*Result, str
 	// 2. no path outside the repository nor under the fixed CI paths.
 	if err := checkPaths(a.Files); err != nil {
 		return nil, a.Repository, err
+	}
+	// 2b. every file among the repository's allowed paths.
+	for _, f := range a.Files {
+		if t.paths == nil {
+			return nil, a.Repository, refuse(CodePathRefused, "%s lists no paths: nothing may be proposed there", a.Repository)
+		}
+		if !t.paths.MatchString(f.Path) {
+			return nil, a.Repository, refuse(CodePathRefused, "%s is not among the paths %s allows", f.Path, a.Repository)
+		}
 	}
 	// 3. the branch under the server's fixed prefix.
 	if !branchRE.MatchString(a.Branch) {

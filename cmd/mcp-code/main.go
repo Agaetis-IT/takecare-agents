@@ -86,6 +86,9 @@ type proposeRepository struct {
 	APIURL     string `json:"apiURL"`
 	Repository string `json:"repository"`
 	TokenFile  string `json:"tokenFile"`
+	// Paths are the globs a proposed file must match, as the chart's
+	// values give them.
+	Paths []string `json:"paths"`
 }
 
 // readProposeRepositories reads the propose add-on's repositories file;
