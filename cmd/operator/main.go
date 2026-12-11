@@ -490,7 +490,7 @@ func setupAlerts(mgr ctrl.Manager, cfg config, mcpClient *http.Client) error {
 	}
 	if err := mgr.Add(&alertServer{addr: cfg.alertsAddr, handler: &alerts.Handler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Indexed: true, TokenSecret: cfg.alertsTokenSecret,
-		Namespace: cfg.operatorNamespace, Metrics: alertMetrics,
+		Namespace: cfg.operatorNamespace, Metrics: alertMetrics, Limit: alerts.NewLimiter(),
 		Resolver: &alerts.MapResolver{Client: mgr.GetClient(), HTTP: mcpClient, Namespace: cfg.operatorNamespace},
 	}}); err != nil {
 		return fmt.Errorf("add the alert intake: %w", err)

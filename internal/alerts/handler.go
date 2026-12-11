@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +57,12 @@ const (
 	// ReasonClusterMismatch: the alert's cluster label contradicts the
 	// cluster its token identifies.
 	ReasonClusterMismatch = "cluster_mismatch"
+	// ReasonRateLimited: the alert would have started an investigation,
+	// but its cluster has spent its tokens (Limiter).
+	ReasonRateLimited = "rate_limited"
+	// ReasonOverCap: the delivery held more than MaxAlertsPerWebhook
+	// alerts; those past the cap are not handled.
+	ReasonOverCap = "over_cap"
 )
 
 // Metrics of the intake (spec 02, "Metrics").
@@ -129,16 +137,33 @@ type Handler struct {
 	Resolver Resolver
 	// Now is replaceable in tests.
 	Now func() time.Time
+	// Limit bounds the investigations each cluster starts; nil means
+	// NewLimiter's defaults.
+	Limit *Limiter
 
+	limitOnce sync.Once
 	// created holds what this handler created, for as long as the cache
 	// may not show it yet (Indexed only).
 	created createdMemo
 }
 
+// delivery is the state of one webhook call.
+type delivery struct {
+	cluster string
+	// seen holds the investigations this delivery created, by incident
+	// key.
+	seen map[string]*v1alpha1.TakeCareInvestigation
+	// retryAfter is the longest wait a limited alert was told; zero when
+	// none was limited.
+	retryAfter time.Duration
+}
+
 // ServeHTTP authenticates, parses and records; it answers 202 once the
-// records exist, the work being asynchronous.
+// records exist, the work being asynchronous, and 429 when the cluster's
+// limit kept at least one alert from starting an investigation.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), RequestTimeout)
+	defer cancel()
 	logger := log.FromContext(ctx).WithName("alerts")
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -165,9 +190,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// idempotent by construction (the records' names are deterministic, a
 	// resent alert is a duplicate). The metrics therefore count deliveries,
 	// not distinct alerts (spec 02 §1).
-	seen := map[string]*v1alpha1.TakeCareInvestigation{}
-	for _, in := range fromAlertmanager(p) {
+	d := &delivery{cluster: cluster, seen: map[string]*v1alpha1.TakeCareInvestigation{}}
+	for i, in := range fromAlertmanager(p) {
 		h.Metrics.Received.Inc()
+		if i >= MaxAlertsPerWebhook {
+			h.ignore(ReasonOverCap)
+			continue
+		}
 		// The token says the cluster; a cluster label that contradicts it
 		// is not believed (ADR 0016 §5).
 		if label := in.record.Labels[labelCluster]; label != "" && label != cluster {
@@ -175,20 +204,40 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		in.record.Cluster = cluster
-		if err := h.handle(ctx, in, seen); err != nil {
+		if err := h.handle(ctx, in, d); err != nil {
 			logger.Error(err, "alert not recorded", "alertname", in.record.Name, "fingerprint", in.record.Fingerprint)
 			http.Error(w, "alert not recorded, retry", http.StatusServiceUnavailable)
 			return
 		}
 	}
+	if d.retryAfter > 0 {
+		// The records already made stay. Alertmanager does not retry a
+		// 429: a limited alert comes back with its group's next
+		// notification (group_interval, repeat_interval).
+		logger.V(1).Info("rate limited", "cluster", cluster, "retryAfter", d.retryAfter)
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(d.retryAfter.Seconds()))))
+		http.Error(w, "too many investigations for this cluster, retry later", http.StatusTooManyRequests)
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+func (h *Handler) limiter() *Limiter {
+	h.limitOnce.Do(func() {
+		if h.Limit == nil {
+			h.Limit = NewLimiter()
+		}
+	})
+	return h.Limit
 }
 
 func (h *Handler) ignore(reason string) { h.Metrics.Ignored.WithLabelValues(reason).Inc() }
 
-// handle turns one alert into a record, or not, and says why not. seen
-// holds the investigations this webhook created, by incident key.
-func (h *Handler) handle(ctx context.Context, in incoming, seen map[string]*v1alpha1.TakeCareInvestigation) error {
+// handle turns one alert into a record, or not, and says why not. Only a
+// new investigation spends the cluster's limit: duplicates, cooldown and
+// grouping cost nothing, so one incident's storm still folds.
+func (h *Handler) handle(ctx context.Context, in incoming, d *delivery) error {
+	seen := d.seen
 	a := in.record
 	ns := a.Namespace
 	if in.state == stateResolved {
@@ -266,7 +315,13 @@ func (h *Handler) handle(ctx context.Context, in incoming, seen map[string]*v1al
 			Silent:  in.silent,
 		},
 	}
+	if ok, wait := h.limiter().Take(d.cluster, h.now()); !ok {
+		h.ignore(ReasonRateLimited)
+		d.retryAfter = max(d.retryAfter, wait)
+		return nil
+	}
 	if err := h.Client.Create(ctx, inv); err != nil {
+		h.limiter().Give(d.cluster, h.now())
 		if apierrors.IsAlreadyExists(err) {
 			h.ignore(ReasonDuplicate)
 			return nil
