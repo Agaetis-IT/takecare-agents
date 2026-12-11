@@ -318,6 +318,9 @@ type Runner struct {
 	Runs            engine.Runs
 	EngineKind      string
 	EngineNamespace string
+	// OperatorNamespace holds the roles; the runner reads each role kind
+	// there once at its start (warmRoleKinds). Nothing is read when empty.
+	OperatorNamespace string
 	// PassTimeout bounds the pass from the survey's start (DefaultPassTimeout
 	// when zero); PassInterval is between two reads of its task.
 	PassTimeout  time.Duration
@@ -393,6 +396,7 @@ func (w *Runner) Start(ctx context.Context) error {
 	}
 	w.resumed.Store(true)
 	w.resumePublish(ctx)
+	w.warmRoleKinds(ctx)
 	ownerOf := map[types.NamespacedName]types.NamespacedName{}
 	blocked := map[types.NamespacedName]bool{}
 	held := func(k types.NamespacedName) bool { return blocked[ownerOf[k]] }

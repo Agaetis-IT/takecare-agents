@@ -95,16 +95,38 @@ func equipmentData(res equipment.Proposed) (map[string]string, error) {
 	return data, nil
 }
 
-// carried holds, for each role kind with a resource in namespace, the
-// digest of the instruction set this operator carries.
-func (w *Runner) carried(ctx context.Context, namespace string) (map[v1alpha1.EquipmentRole]string, error) {
-	lists := map[v1alpha1.EquipmentRole]client.ObjectList{
+// roleLists holds an empty list of each role kind, by role.
+func roleLists() map[v1alpha1.EquipmentRole]client.ObjectList {
+	return map[v1alpha1.EquipmentRole]client.ObjectList{
 		v1alpha1.EquipmentRoleDoc:       &v1alpha1.TakeCareDocList{},
 		v1alpha1.EquipmentRoleKine:      &v1alpha1.TakeCareKineList{},
 		v1alpha1.EquipmentRoleMecano:    &v1alpha1.TakeCareMecanoList{},
 		v1alpha1.EquipmentRoleGuide:     &v1alpha1.TakeCareGuideList{},
 		v1alpha1.EquipmentRoleIntendant: &v1alpha1.TakeCareIntendantList{},
 	}
+}
+
+// warmRoleKinds reads each role kind once in the operator's namespace,
+// before the runner takes a survey: the first read of a kind can wait
+// about a second (on a fresh API server, its resource's storage starts
+// then), which would otherwise fall inside the first survey's time, its
+// import's share of the pass timeout included (spec 10 §4). An error only
+// costs that wait later.
+func (w *Runner) warmRoleKinds(ctx context.Context) {
+	if w.Reader == nil || w.OperatorNamespace == "" {
+		return
+	}
+	for r, l := range roleLists() {
+		if err := w.Reader.List(ctx, l, client.InNamespace(w.OperatorNamespace), client.Limit(1)); err != nil {
+			log.FromContext(ctx).V(1).Info("a role kind is not read yet", "role", string(r), "error", err.Error())
+		}
+	}
+}
+
+// carried holds, for each role kind with a resource in namespace, the
+// digest of the instruction set this operator carries.
+func (w *Runner) carried(ctx context.Context, namespace string) (map[v1alpha1.EquipmentRole]string, error) {
+	lists := roleLists()
 	digests := roleset.Digests()
 	out := map[v1alpha1.EquipmentRole]string{}
 	for _, r := range equipment.Roles() {

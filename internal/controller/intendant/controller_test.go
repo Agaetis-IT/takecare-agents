@@ -246,7 +246,7 @@ func (f *fixture) startManager(t *testing.T) {
 		runner := &Runner{
 			Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: queue, GateRetry: 100 * time.Millisecond,
 			Caller: &mcp.Client{HTTP: &http.Client{Timeout: time.Minute}}, Canary: &f.canary, Now: f.passClock.Now, Metrics: f.metrics,
-			Runs: f.runs, EngineKind: kagent0103.Kind, EngineNamespace: engineNS, Usage: f.usage, UsageMetrics: f.counted, PassTimeout: passTimeout, PassInterval: 50 * time.Millisecond, PassClock: f.passClock,
+			Runs: f.runs, EngineKind: kagent0103.Kind, EngineNamespace: engineNS, OperatorNamespace: ns, Usage: f.usage, UsageMetrics: f.counted, PassTimeout: passTimeout, PassInterval: 50 * time.Millisecond, PassClock: f.passClock,
 			Tracer: sdktrace.NewTracerProvider(sdktrace.WithSyncer(f.spans)).Tracer("test"),
 			Poster: f.poster, Backoff: time.Millisecond, Recorder: mgr.GetEventRecorder("test"), PublishTimeout: f.publishTimeout, After: f.after,
 			AgentKinds: (&kagent0103.Agents{}).AgentTypes(),
