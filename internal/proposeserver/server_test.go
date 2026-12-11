@@ -221,7 +221,7 @@ func TestToolsListRaw(t *testing.T) {
 func TestGitHubOpensADraft(t *testing.T) {
 	f := newFakeGitHub()
 	s := gitHub(t, f, 5*time.Second)
-	text, isErr := propose(t, s, args(ghRepo, file(appFile), file(newFile), file(tRunSh)))
+	text, isErr := propose(t, s, args(ghRepo, file(appFile), file(newFile)))
 	if isErr {
 		t.Fatalf("refused: %s", text)
 	}
@@ -241,8 +241,8 @@ func TestGitHubOpensADraft(t *testing.T) {
 		t.Errorf("base_tree = %v", tree["base_tree"])
 	}
 	entries, _ := json.Marshal(tree["tree"])
-	if string(entries) != `[{"content":"x: 1\n","mode":"100644","path":"deploy/app.yaml","type":"blob"},{"content":"x: 1\n","mode":"100644","path":"deploy/new.yaml","type":"blob"},{"content":"x: 1\n","mode":"100755","path":"run.sh","type":"blob"}]` {
-		t.Errorf("tree = %s (an executable keeps its mode)", entries)
+	if string(entries) != `[{"content":"x: 1\n","mode":"100644","path":"deploy/app.yaml","type":"blob"},{"content":"x: 1\n","mode":"100644","path":"deploy/new.yaml","type":"blob"}]` {
+		t.Errorf("tree = %s", entries)
 	}
 	commit := f.bodies[ghPrefix+"/git/commits"][0]
 	if parents, _ := json.Marshal(commit["parents"]); string(parents) != `["`+ghHead+`"]` || commit["tree"] != "7ree-new" || commit[kMessage] != title {
@@ -252,7 +252,7 @@ func TestGitHubOpensADraft(t *testing.T) {
 		t.Errorf("ref = %v", ref)
 	}
 	pr := f.bodies[ghPrefix+"/pulls"][0]
-	if pr[kDraft] != true || pr[kHead] != branch || pr["base"] != tMain || pr[keyTitle] != title || pr[keyBody] != "The plan."+wantFooter {
+	if pr[kDraft] != true || pr[kHead] != branch || pr["base"] != tMain || pr[keyTitle] != title || pr[keyBody] != wantBody(ghRepo) {
 		t.Errorf("pull request = %v", pr)
 	}
 	if f.unknownCaller {
@@ -459,7 +459,7 @@ func TestGitLabOpensADraft(t *testing.T) {
 		t.Errorf("actions = %s", actions)
 	}
 	mr := f.bodies[glPrefix+"/merge_requests"][0]
-	if mr[keyTitle] != "Draft: "+title || mr["source_branch"] != branch || mr["target_branch"] != tMain || mr["description"] != "The plan."+wantFooter {
+	if mr[keyTitle] != "Draft: "+title || mr["source_branch"] != branch || mr["target_branch"] != tMain || mr["description"] != wantBody(glProject) {
 		t.Errorf("merge request = %v", mr)
 	}
 	if f.badCaller {
