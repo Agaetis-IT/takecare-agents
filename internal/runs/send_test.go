@@ -60,6 +60,7 @@ func TestSender(t *testing.T) {
 		name     string
 		failures int
 		notSent  bool
+		resend   bool // the Sender's ResendNotSent
 		find     func(engine.Run) (string, error)
 		context  string
 		err      error
@@ -76,9 +77,14 @@ func TestSender(t *testing.T) {
 		// agent's Service with no serving pod yet, and the lookup through
 		// the same proxy failed too. Nothing reached the agent: sent once
 		// more, never looked up, never a third time.
-		{name: "refused before the agent, the lookup failing", failures: 1, notSent: true, find: func(engine.Run) (string, error) { return "", errors.New("refused") }, starts: 2},
-		{name: "refused before the agent, no lookup", failures: 1, notSent: true, starts: 2},
-		{name: "refused before the agent twice", failures: 5, notSent: true, err: ErrNoTask, starts: 2},
+		{name: "refused before the agent, the lookup failing", failures: 1, notSent: true, resend: true, find: func(engine.Run) (string, error) { return "", errors.New("refused") }, starts: 2},
+		{name: "refused before the agent, no lookup", failures: 1, notSent: true, resend: true, starts: 2},
+		{name: "refused before the agent twice", failures: 5, notSent: true, resend: true, err: ErrNoTask, starts: 2},
+		// The Mécano does not opt in (spec 12 §9): a send that reached no
+		// agent is looked up like any other, and a lookup that cannot tell
+		// ends the run, never a second send.
+		{name: "refused before the agent, not opted in, the lookup failing", failures: 1, notSent: true, find: func(engine.Run) (string, error) { return "", errors.New("refused") }, err: ErrSendUnknown, starts: 1},
+		{name: "refused before the agent, not opted in, no lookup", failures: 1, notSent: true, err: ErrSendUnknown, starts: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			se := &sendEngine{failures: tc.failures, notSent: tc.notSent, find: tc.find}
@@ -89,8 +95,9 @@ func TestSender(t *testing.T) {
 			clock := &stepClock{now: time.Now()}
 			var recorded []string
 			s := Sender{
-				Executor:  &Executor{Engine: eng, Role: "doc", Interval: time.Millisecond, Clock: clock},
-				RetryWait: time.Second,
+				Executor:      &Executor{Engine: eng, Role: "doc", Interval: time.Millisecond, Clock: clock},
+				RetryWait:     time.Second,
+				ResendNotSent: tc.resend,
 				Record: func(_ context.Context, c string) error {
 					recorded = append(recorded, c)
 					return nil

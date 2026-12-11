@@ -545,7 +545,7 @@ func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCareReview, run e
 		if err := await.Await(ctx, run.Namespace, run.Agent, deadline); err != nil {
 			return runs.Outcome{}, err
 		}
-		out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait}.Send(ctx, run, deadline, record)
+		out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, deadline, record)
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
 		out, err = ex.Execute(ctx, run, deadline, record)

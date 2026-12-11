@@ -181,7 +181,9 @@ type fakeRuns struct {
 	// noTask is how many sends, first, get no task; lostAnswer how many,
 	// next, open their task but answer an error, as a send that timed out
 	// after kagent took it. tasks are the tasks the sends opened, by
-	// context; findErr fails every lookup, finds counts them.
+	// context; findErr fails every lookup, finds counts them. notSent is
+	// how many sends, first, are refused at connect (engine.ErrNotSent).
+	notSent    int
 	noTask     int
 	lostAnswer int
 	tasks      map[string]string
@@ -200,6 +202,10 @@ func (r *fakeRuns) Start(_ context.Context, run engine.Run) (string, error) {
 	defer r.mu.Unlock()
 	r.starts++
 	r.contexts = append(r.contexts, run.ContextID)
+	if r.notSent > 0 {
+		r.notSent--
+		return "", fmt.Errorf("send the run: %w: dial tcp 10.43.0.1:8080: connect: connection refused", engine.ErrNotSent)
+	}
 	if r.noTask > 0 {
 		r.noTask--
 		return "", errors.New("send the run: connection refused")

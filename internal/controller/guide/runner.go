@@ -677,7 +677,7 @@ func (w *Runner) execute(ctx context.Context, c *v1alpha1.TakeCareConversation, 
 		// A lead-climber turn: a context of its own per send, by which a
 		// send that got no answer is looked up (runs.Sender).
 		ctx := log.IntoContext(ctx, log.FromContext(ctx).WithValues("conversation", c.Name))
-		out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait}.Send(ctx, run, deadline, record)
+		out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, deadline, record)
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, out.TaskID), attribute.String(semconv.RunOutcome, out.Label()))
 	return out, err
@@ -720,7 +720,7 @@ func (w *Runner) send(ctx context.Context, c *v1alpha1.TakeCareConversation, ex 
 	// send's task apart: a send that got no answer is looked up by them,
 	// and sent once more only when the engine holds no task for it.
 	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues("conversation", c.Name))
-	return runs.Sender{Executor: ex, RetryWait: w.SendRetryWait}.Send(ctx, run, deadline, record)
+	return runs.Sender{Executor: ex, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, deadline, record)
 }
 
 // readTools names the read tools the Guide's agent is given, whose calls
