@@ -5,8 +5,10 @@ package equipment
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/go-cmp/cmp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -301,5 +303,64 @@ func TestToolsets(t *testing.T) {
 	}
 	if got := Propose(ProposalInput{Connectors: []v1alpha1.TakeCareConnector{conn(kube, kube, 2, many...)}}).Toolsets; len(got) != 0 {
 		t.Errorf("a tool set past %d tools is recorded: %d sets", MaxToolsetTools, len(got))
+	}
+}
+
+// A server chooses its tool names, and MCP only says they SHOULD keep
+// within 128 characters: one of 300 is named by the digest of its name,
+// in the evidence (each item within the API's 253 characters) and in the
+// record, the same from one survey to the next, a record written before
+// the bound included.
+func TestProposeLongToolNames(t *testing.T) {
+	long := func(c string) string { return strings.Repeat(c, 300) }
+	in := ProposalInput{
+		List: eqList([]v1alpha1.EquipmentMCPServer{{Name: kube, Addon: kube, ToolsDigests: eds(1)}}),
+		Connectors: []v1alpha1.TakeCareConnector{conn(kube, kube, 2,
+			tool(long("a"), 10), tool(long("b"), 12), tool("d", 13))},
+		PrevToolsets: Toolsets{dg(1): {{long("b"), dg(11)}, {long("c"), dg(14)}}},
+	}
+	got := Propose(in)
+	if len(got.Items) != 1 {
+		t.Fatalf("proposals: %+v", got.Items)
+	}
+	ev := got.Items[0].Evidence
+	want := []string{"new " + dg(2), "added tool d", "added tool " + toolName(long("a")),
+		"removed tool " + toolName(long("c")), "changed tool " + toolName(long("b"))}
+	slices.Sort(want[1:3])
+	if diff := cmp.Diff(want, ev); diff != "" {
+		t.Errorf("evidence (-want +got):\n%s", diff)
+	}
+	for _, e := range ev {
+		if len(e) > maxEvidenceItem {
+			t.Errorf("an evidence item of %d characters, past %d: %.40s...", len(e), maxEvidenceItem, e)
+		}
+	}
+	if n := toolName(long("a")); len(n) > maxToolName || !strings.HasPrefix(n, longToolName+"sha256:") || n != toolName(long("a")) || n == toolName(long("b")) {
+		t.Errorf("a long name is named %q", n)
+	}
+	for d, ts := range got.Toolsets {
+		for _, tt := range ts {
+			if len(tt.Name) > maxToolName {
+				t.Errorf("the record of %s holds a name of %d characters", d, len(tt.Name))
+			}
+		}
+	}
+	// The next survey, from this record, sees the long names unchanged:
+	// a new digest with the same tools names no tool.
+	in.List.Spec.MCPServers[0].ToolsDigests = eds(1, 2)
+	in.Connectors[0].Status.ToolsDigest = dg(3)
+	in.PrevToolsets = got.Toolsets
+	next := Propose(in)
+	if len(next.Items) != 1 || !slices.Equal(next.Items[0].Evidence, []string{"new " + dg(3)}) {
+		t.Errorf("the same tools again: %+v", next.Items)
+	}
+}
+
+// An evidence item past the API's bound is cut on a whole character,
+// with a marker, rather than fail the survey's status.
+func TestBoundedEvidenceItem(t *testing.T) {
+	got := bounded([]string{"short", strings.Repeat("é", 200)})
+	if got[0] != "short" || len(got[1]) > maxEvidenceItem || !strings.HasSuffix(got[1], "...") || !utf8.ValidString(got[1]) {
+		t.Errorf("bounded: %q (%d bytes)", got[1], len(got[1]))
 	}
 }

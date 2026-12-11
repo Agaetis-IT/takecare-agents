@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/yaml"
@@ -26,7 +27,29 @@ const (
 	// MaxUnused bounds status.equipmentProposals.unused.
 	MaxUnused   = 400
 	maxEvidence = 20
+	// maxEvidenceItem is the API's bound on one evidence item.
+	maxEvidenceItem = 253
+	// maxToolName bounds a tool's name in the toolsets record and in the
+	// evidence: the length MCP says a tool name SHOULD keep within. A
+	// longer name is recorded by its digest (longToolName).
+	maxToolName = 128
 )
+
+// longToolName is the prefix of a tool name recorded by its digest.
+const longToolName = "long-name-"
+
+// toolName is how the toolsets record and the evidence name a tool: by
+// its name, or, past maxToolName bytes, by the SHA-256 of its name. The
+// digest, not a cut name: a cut can make two tools one, and a name over
+// the bound must still compare equal from one survey to the next. Bytes,
+// not characters, so that the bound also holds in characters.
+func toolName(n string) string {
+	if len(n) <= maxToolName {
+		return n
+	}
+	sum := sha256.Sum256([]byte(n))
+	return longToolName + "sha256:" + hex.EncodeToString(sum[:])
+}
 
 // Roles are the role kinds of the equipment list, in its order.
 func Roles() []v1alpha1.EquipmentRole { return slices.Clone(roles) }
@@ -43,8 +66,8 @@ type ToolsetTool struct {
 type Toolsets map[string][]ToolsetTool
 
 // ProposalInput is what the equipment proposals are computed from: what
-// the survey reads from the operator's cache, and what the previous
-// survey recorded.
+// the survey reads through the API reader, outside the operator's cache,
+// and what the previous survey recorded.
 type ProposalInput struct {
 	// List is the equipment list; nil without one.
 	List *v1alpha1.TakeCareEquipmentList
@@ -159,12 +182,33 @@ func (p *proposer) add(action v1alpha1.ProposalAction, kind v1alpha1.EquipmentKi
 	p.out.Items = append(p.out.Items, it)
 }
 
-// bounded keeps evidence within the API's bounds, the rest counted.
+// bounded keeps evidence within the API's bounds, the rest counted. Every
+// item is built within maxEvidenceItem already (toolName); one that is
+// not is cut with a marker rather than fail the survey's status.
 func bounded(ev []string) []string {
-	if len(ev) <= maxEvidence {
+	if len(ev) > maxEvidence {
+		ev = append(slices.Clone(ev[:maxEvidence-1]), "and "+strconv.Itoa(len(ev)-maxEvidence+1)+" more")
+	}
+	if !slices.ContainsFunc(ev, func(s string) bool { return len(s) > maxEvidenceItem }) {
 		return ev
 	}
-	return append(slices.Clone(ev[:maxEvidence-1]), "and "+strconv.Itoa(len(ev)-maxEvidence+1)+" more")
+	out := make([]string, 0, len(ev))
+	for _, s := range ev {
+		if len(s) > maxEvidenceItem {
+			s = cut(s, maxEvidenceItem-len("..."))
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// cut keeps the first n bytes of s, ending on a whole character, and the
+// marker "...".
+func cut(s string, n int) string {
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
 }
 
 // pinnable says whether a connector's tool set may be pinned: not when
@@ -258,10 +302,22 @@ func serverKey(m v1alpha1.MCPSpec) (string, error) {
 	return "url " + u, err
 }
 
+// toolsOf is a connector's tool set as the record holds it: each tool by
+// its bounded name (toolName) and its digest, sorted by name.
 func toolsOf(c *v1alpha1.TakeCareConnector) []ToolsetTool {
 	out := make([]ToolsetTool, 0, len(c.Status.Tools))
 	for _, t := range c.Status.Tools {
 		out = append(out, ToolsetTool{Name: t.Name, Digest: t.Digest})
+	}
+	return boundedTools(out)
+}
+
+// boundedTools names each tool by toolName, sorted by name: a record
+// written before the bound, or edited by hand, reads back within it.
+func boundedTools(ts []ToolsetTool) []ToolsetTool {
+	out := make([]ToolsetTool, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, ToolsetTool{Name: toolName(t.Name), Digest: t.Digest})
 	}
 	slices.SortFunc(out, func(a, b ToolsetTool) int { return strings.Compare(a.Name, b.Name) })
 	return out
@@ -396,7 +452,7 @@ func (p *proposer) changes(have []v1alpha1.EquipmentDigest, l *listed) []string 
 		return ev
 	}
 	was := map[string]string{}
-	for _, t := range before {
+	for _, t := range boundedTools(before) {
 		was[t.Name] = t.Digest
 	}
 	now := map[string]string{}
@@ -502,7 +558,7 @@ func toolsets(in ProposalInput) Toolsets {
 	}
 	for _, d := range slices.Sorted(maps.Keys(in.PrevToolsets)) {
 		if listedDigests[d] {
-			take(d, in.PrevToolsets[d])
+			take(d, boundedTools(in.PrevToolsets[d]))
 		}
 	}
 	return out

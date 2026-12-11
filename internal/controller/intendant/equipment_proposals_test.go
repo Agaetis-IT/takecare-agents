@@ -5,11 +5,16 @@ package intendant
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -112,6 +117,98 @@ func TestEquipmentProposalsRecorded(t *testing.T) {
 	if err := w.Client.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: proposalsName("s-2")}, &none); err == nil {
 		t.Errorf("the Map's proposals ConfigMap was written by the equipment proposals")
 	}
+}
+
+// A customer's server by URL chooses its tool names: one of 300
+// characters (MCP only says SHOULD within 128) leaves the survey's status
+// valid against its CRD, every evidence item within 253 characters, where
+// the status patch would otherwise fail and lose the whole outcome.
+func TestEquipmentProposalsLongToolName(t *testing.T) {
+	objs := eqObjects()
+	kube := objs[1].(*v1alpha1.TakeCareConnector)
+	long := strings.Repeat("x", 300)
+	kube.Status.Tools = append(kube.Status.Tools, v1alpha1.ToolStatus{Name: long, Digest: eqDigest(24)})
+	w := eqRunner(t, objs...)
+	s := objs[4].(*v1alpha1.TakeCareSurvey)
+	got, layer, err := w.equipmentProposals(t.Context(), s, &v1alpha1.TakeCareIntendant{Name: Kind, Namespace: ns})
+	if err != nil || layer != nil {
+		t.Fatalf("equipment proposals: %v, layer %+v", err, layer)
+	}
+	added := false
+	for _, p := range got.Items {
+		for _, e := range p.Evidence {
+			added = added || strings.HasPrefix(e, "added tool long-name-sha256:")
+		}
+	}
+	if !added {
+		t.Errorf("the long tool is not named by its digest: %+v", got.Items)
+	}
+	s.Status.EquipmentProposals = got
+	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range validation.ValidateCustomResource(nil, obj, surveySchema(t)) {
+		t.Errorf("the survey's status does not validate: %v", e)
+	}
+	var cm corev1.ConfigMap
+	if err := w.Client.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: got.ConfigMap}, &cm); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(cm.Data[toolsetsKey], long) {
+		t.Errorf("the toolsets record holds the 300-character name")
+	}
+}
+
+// The tool sets count within the ConfigMap's bound: a record past it is
+// left out, never written past 900 KiB.
+func TestEquipmentDataToolsetsBound(t *testing.T) {
+	big := make([]equipment.ToolsetTool, 0, 5000)
+	for i := range 5000 {
+		big = append(big, equipment.ToolsetTool{Name: fmt.Sprintf("%0128d", i), Digest: eqDigest(i)})
+	}
+	p := v1alpha1.EquipmentProposal{ID: "0123456789abcdef", Action: v1alpha1.ProposalAdd, Kind: v1alpha1.EquipmentKindMcpServer, Name: "x"}
+	data, err := equipmentData(equipment.Proposed{Toolsets: equipment.Toolsets{eqDigest(1): big}, Items: []v1alpha1.EquipmentProposal{p}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := 0
+	for k, v := range data {
+		size += len(k) + len(v)
+	}
+	if size > maxProposalsData || data[toolsetsKey] != "{}\n" || data[p.ID] == "" {
+		t.Errorf("%d bytes, toolsets %.40q, proposal kept %t", size, data[toolsetsKey], data[p.ID] != "")
+	}
+}
+
+// surveySchema validates against the TakeCareSurvey CRD's schema, as the
+// API server does on a status patch.
+func surveySchema(t *testing.T) validation.SchemaCreateValidator {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "crd", "takecare.agaetis.fr_takecaresurveys.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd apiextensionsv1.CustomResourceDefinition
+	if err := yaml.Unmarshal(raw, &crd); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range crd.Spec.Versions {
+		if v.Name != v1alpha1.GroupVersion.Version || v.Schema == nil {
+			continue
+		}
+		var internal apiextensions.JSONSchemaProps
+		if err := apiextensionsv1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(v.Schema.OpenAPIV3Schema, &internal, nil); err != nil {
+			t.Fatal(err)
+		}
+		validator, _, err := validation.NewSchemaValidator(&internal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return validator
+	}
+	t.Fatalf("no %s schema in the TakeCareSurvey CRD", v1alpha1.GroupVersion.Version)
+	return nil
 }
 
 // Q9 of the lot: a list that does not validate gives no proposal and one

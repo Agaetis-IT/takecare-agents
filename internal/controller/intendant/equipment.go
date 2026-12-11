@@ -74,11 +74,18 @@ func (w *Runner) equipmentProposals(ctx context.Context, s *v1alpha1.TakeCareSur
 
 // equipmentData is the equipment ConfigMap's data: each proposal by its
 // id, and the tool sets seen, within maxProposalsData; the proposals that
-// do not fit are left out, and review says how many it did not read.
+// do not fit are left out, and review says how many it did not read. The
+// tool sets count within the bound first: their tools and names are
+// bounded (equipment.MaxToolsetTools, a tool name's bound), and a record
+// past it anyway is left out, the next survey's Update then naming no
+// tool.
 func equipmentData(res equipment.Proposed) (map[string]string, error) {
 	sets, err := yaml.Marshal(res.Toolsets)
 	if err != nil {
 		return nil, fmt.Errorf("marshal the tool sets: %w", err)
+	}
+	if len(toolsetsKey)+len(sets) > maxProposalsData {
+		sets = []byte("{}\n")
 	}
 	data := map[string]string{toolsetsKey: string(sets)}
 	size := len(toolsetsKey) + len(sets)
