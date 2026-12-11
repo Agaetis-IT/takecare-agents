@@ -15,6 +15,9 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -51,7 +54,8 @@ const FlagAlertsTokenSecret = "alerts-token-secret"
 // derived at every call, never kept: the intake's token (its default name
 // and the one the operator's flag gives), the models' provider keys, every
 // Secret a Deployment of the namespace mounts or reads (the add-ons'
-// tokens, the gateway's, the operator's CA bundle), and every Secret a
+// tokens, the gateway's, the operator's CA bundle), the TLS material its
+// Gateways name (the Rope's), and every Secret a
 // connector names other than as a header (a propose token, a cluster's
 // TLS material, an alert token). With alertTokens false, the connectors'
 // alert tokens are left out: the intake's age rule decides between them.
@@ -74,13 +78,12 @@ func platformSecrets(ctx context.Context, c client.Reader, ns string, alertToken
 		for _, name := range podSecrets(&d.Spec.Template.Spec) {
 			out[name] = "a Secret the Deployment " + d.Name + " uses"
 		}
-		for _, ctr := range d.Spec.Template.Spec.Containers {
-			for _, arg := range ctr.Args {
-				if name, ok := strings.CutPrefix(arg, "--"+FlagAlertsTokenSecret+"="); ok && name != "" {
-					out[name] = whatIntakeToken
-				}
-			}
+		for _, name := range flaggedIntakeSecrets(&d) {
+			out[name] = whatIntakeToken
 		}
+	}
+	if err := gatewaySecrets(ctx, c, ns, out); err != nil {
+		return nil, err
 	}
 	var conns v1alpha1.TakeCareConnectorList
 	if err := c.List(ctx, &conns, client.InNamespace(ns)); err != nil {
@@ -99,6 +102,80 @@ func platformSecrets(ctx context.Context, c client.Reader, ns string, alertToken
 		}
 	}
 	return out, nil
+}
+
+// gatewayGVK is the Gateway API's Gateway, read as unstructured like the
+// platform controller does (Gateway API v1.6.1, standard channel).
+var gatewayGVK = schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "Gateway"}
+
+// A Secret's kind, and the namespace's key, in a Gateway API or
+// agentgateway reference.
+const (
+	kindSecret   = "Secret"
+	keyNamespace = "namespace"
+)
+
+// gatewaySecrets adds the Secrets the Gateways of the namespace present
+// or use in TLS (a listener's certificateRefs, the gateway's backend client
+// certificate): the gateway's controller reads them by name, no Deployment
+// mounts them (the Rope's TLS, for one). A reference to another namespace
+// or to another kind is not a Secret of this namespace. Without the
+// Gateway API installed there is none.
+func gatewaySecrets(ctx context.Context, c client.Reader, ns string, out map[string]string) error {
+	var gateways unstructured.UnstructuredList
+	gateways.SetGroupVersionKind(gatewayGVK.GroupVersion().WithKind(gatewayGVK.Kind + "List"))
+	if err := c.List(ctx, &gateways, client.InNamespace(ns)); err != nil {
+		if meta.IsNoMatchError(err) {
+			return nil
+		}
+		return fmt.Errorf("list Gateways in %s: %w", ns, err)
+	}
+	add := func(gw string, ref map[string]any) {
+		group, _, _ := unstructured.NestedString(ref, "group")
+		kind, _, _ := unstructured.NestedString(ref, keyKind)
+		refNS, _, _ := unstructured.NestedString(ref, keyNamespace)
+		name, _, _ := unstructured.NestedString(ref, keyName)
+		if group == "" && (kind == "" || kind == kindSecret) && (refNS == "" || refNS == ns) && name != "" {
+			out[name] = "the TLS material of the Gateway " + gw
+		}
+	}
+	for _, gw := range gateways.Items {
+		listeners, _, _ := unstructured.NestedSlice(gw.Object, "spec", "listeners")
+		for _, l := range listeners {
+			lm, _ := l.(map[string]any)
+			refs, _, _ := unstructured.NestedSlice(lm, "tls", "certificateRefs")
+			for _, ref := range refs {
+				if m, ok := ref.(map[string]any); ok {
+					add(gw.GetName(), m)
+				}
+			}
+		}
+		if ref, ok, _ := unstructured.NestedMap(gw.Object, "spec", "tls", "backend", "clientCertificateRef"); ok {
+			add(gw.GetName(), ref)
+		}
+	}
+	return nil
+}
+
+// flaggedIntakeSecrets are the intake token Secrets a Deployment's
+// containers name with the operator's flag.
+func flaggedIntakeSecrets(d *appsv1.Deployment) []string {
+	var out []string
+	for _, ctr := range d.Spec.Template.Spec.Containers {
+		for _, arg := range ctr.Args {
+			if name, ok := strings.CutPrefix(arg, "--"+FlagAlertsTokenSecret+"="); ok && name != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+// deploymentSecretsChanged says whether an update changed what the deny
+// set takes from a Deployment: only then do connectors check again.
+func deploymentSecretsChanged(old, updated *appsv1.Deployment) bool {
+	return !slices.Equal(podSecrets(&old.Spec.Template.Spec), podSecrets(&updated.Spec.Template.Spec)) ||
+		!slices.Equal(flaggedIntakeSecrets(old), flaggedIntakeSecrets(updated))
 }
 
 // podSecrets are the Secrets a pod template mounts or reads.
@@ -137,13 +214,19 @@ func podSecrets(spec *corev1.PodSpec) []string {
 }
 
 // headerValues reads a url connector's headers from their Secrets (ADR
-// 0037): each must be bound to the connector by its label and not be one
-// of the platform's own. A Secret or key that is missing, or one refused,
-// is a problem to report with its reason, not an error; a refused Secret's
-// data is never read into a header.
+// 0037): the url must be https, and each Secret must be bound to the
+// connector by its label, be of type Opaque and not be one of the
+// platform's own. A Secret or key that is missing, or one refused, is a
+// problem to report with its reason, not an error; a refused Secret's data
+// is never read into a header.
 func headerValues(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareConnector) (http.Header, string, string, error) {
 	if len(conn.Spec.MCP.HeadersFrom) == 0 {
 		return nil, "", "", nil
+	}
+	// The API refuses it since ADR 0037; a connector stored before the rule
+	// still holds it, and spec 01's gap names it.
+	if !strings.HasPrefix(conn.Spec.MCP.URL, "https://") {
+		return nil, ReasonSecretNotAllowed, "headersFrom needs an https:// url: a credential is never sent in clear text; give mcp.url an https:// address", nil
 	}
 	denied, err := platformSecrets(ctx, c, conn.Namespace, true)
 	if err != nil {
@@ -161,6 +244,11 @@ func headerValues(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareC
 				return nil, ReasonSecretMissing, fmt.Sprintf("header %s: Secret %s/%s does not exist", h.Name, conn.Namespace, name), nil
 			}
 			return nil, "", "", fmt.Errorf("get Secret %s: %w", name, err)
+		}
+		// TLS keys, service account tokens, Helm releases, registry
+		// credentials: never a header, label or not.
+		if secret.Type != "" && secret.Type != corev1.SecretTypeOpaque {
+			return nil, ReasonSecretNotAllowed, fmt.Sprintf("header %s: Secret %s/%s is of type %s, never sent as a connector's header: only an Opaque Secret is", h.Name, conn.Namespace, name, secret.Type), nil
 		}
 		if got := secret.Labels[v1alpha1.LabelConnectorCredential]; got != conn.Name {
 			bound := "is not bound to a connector"
@@ -194,7 +282,9 @@ type AlertToken struct {
 
 // AlertTokens reads the intake's own token and every cluster connector's
 // (ADR 0016 §5, ADR 0037). A connector's token is refused when its Secret
-// is one of the platform's own, or when its value is the intake's or an
+// is one of the platform's own or a connector's header credential (named
+// in headersFrom, or carrying a connector's label), or when its value is the
+// intake's or an
 // older connector's (by creation time, then name): the first one keeps
 // it, so a newer connector never takes an existing cluster's alerts away.
 // intakeSecret names the intake's token Secret; empty:
@@ -215,6 +305,13 @@ func AlertTokens(ctx context.Context, c client.Reader, ns, intakeSecret string) 
 	var conns v1alpha1.TakeCareConnectorList
 	if err := c.List(ctx, &conns, client.InNamespace(ns)); err != nil {
 		return nil, nil, fmt.Errorf("list connectors: %w", err)
+	}
+	// A header's value goes to the connector's server: it never also
+	// identifies a cluster at the intake.
+	for _, conn := range conns.Items {
+		for _, h := range conn.Spec.MCP.HeadersFrom {
+			denied[h.SecretKeyRef.Name] = "a header credential of connector " + conn.Name
+		}
 	}
 	items := slices.DeleteFunc(conns.Items, func(c v1alpha1.TakeCareConnector) bool {
 		return c.Spec.Cluster == nil || c.Spec.Cluster.AlertTokenSecretRef == nil
@@ -244,6 +341,11 @@ func AlertTokens(ctx context.Context, c client.Reader, ns, intakeSecret string) 
 			if !apierrors.IsNotFound(err) {
 				return nil, nil, fmt.Errorf("get Secret %s: %w", name, err)
 			}
+			out = append(out, t)
+			continue
+		}
+		if bound := s.Labels[v1alpha1.LabelConnectorCredential]; bound != "" {
+			t.Refused = fmt.Sprintf("alertTokenSecretRef names %s, a header credential bound to connector %s: give the cluster a token of its own", name, bound)
 			out = append(out, t)
 			continue
 		}
