@@ -4,6 +4,7 @@
 package proposeserver
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,6 +103,40 @@ func TestPRTitle(t *testing.T) {
 		if got := prTitle(in); got != want {
 			t.Errorf("prTitle(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A body with a line starting with a slash is refused before any write,
+// on both forges: a forge that finds quick actions line by line would run
+// it despite the fence. A slash elsewhere in a line is accepted.
+func TestSlashLineRefused(t *testing.T) {
+	withBody := func(repo, body string) map[string]any {
+		a := args(repo)
+		a[keyBody] = body
+		return a
+	}
+	for name, body := range map[string]string{
+		"first line":             "/ready",
+		"after a fence":          "The plan.\n```\n/ready",
+		"after spaces":           "The plan.\n   /label ~deploy",
+		"after a tab":            "The plan.\n\t/assign_reviewer @someone",
+		"after a CR":             "The plan.\r/draft",
+		"after a no-break space": "The plan.\n" + string(rune(0xa0)) + "/merge",
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh, gl := newFakeGitHub(), newFakeGitLab()
+			text, isErr := propose(t, gitHub(t, gh, 5*time.Second), withBody(ghRepo, body))
+			wantRefused(t, text, isErr, CodeArguments)
+			text, isErr = propose(t, gitLab(t, gl), withBody(glProject, body))
+			wantRefused(t, text, isErr, CodeArguments)
+			if w := slices.Concat(gh.writes(), gl.writes()); len(w) != 0 {
+				t.Errorf("refused, yet wrote %v", w)
+			}
+		})
+	}
+	gl := newFakeGitLab()
+	if text, isErr := propose(t, gitLab(t, gl), withBody(glProject, "Bump apps/x/hpa.yaml and/or the chart: 1/2 done.")); isErr {
+		t.Errorf("a slash inside a line refused: %s", text)
 	}
 }
 

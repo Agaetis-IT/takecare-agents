@@ -234,14 +234,14 @@ func inputSchema() map[string]any {
 			keyRepository: str("A listed repository: owner/name on GitHub, the project's full path on GitLab."),
 			keyBranch:     str("The branch to create: takecare/mecano/ then lower-case letters, digits and hyphens, as the operator's message names it."),
 			keyTitle:      str(fmt.Sprintf("The pull request's title, %d characters at most.", maxTitle)),
-			keyBody:       str(fmt.Sprintf("The pull request's description, %d KiB at most.", maxBody>>10)),
+			keyBody:       str(fmt.Sprintf("The pull request's description, %d KiB at most, no line starting with /.", maxBody>>10)),
 			keyFiles: map[string]any{
 				keyType: "array", "minItems": 1, "maxItems": maxFiles,
 				keyDescription: "The files the commit writes, each its whole new content.",
 				"items": map[string]any{
 					keyType: "object", "additionalProperties": false, "required": []string{keyPath, keyContent},
 					"properties": map[string]any{
-						keyPath:    str("A relative path in the repository."),
+						keyPath:    str("A relative path in the repository, a manifest: " + strings.Join(manifestExts, ", ") + "."),
 						keyContent: str("The file's whole content."),
 					},
 				},
@@ -427,6 +427,8 @@ func decodeArgs(raw json.RawMessage) (Args, error) {
 		return a, refuse(CodeArguments, "files: 1 to %d", maxFiles)
 	case !utf8.ValidString(a.Title) || !utf8.ValidString(a.Body):
 		return a, refuse(CodeArguments, "title and body are text")
+	case slashLine(a.Body):
+		return a, refuse(CodeArguments, "body: no line starts with /")
 	}
 	total := 0
 	for _, f := range a.Files {
@@ -442,8 +444,9 @@ func decodeArgs(raw json.RawMessage) (Args, error) {
 }
 
 // checkPaths refuses a path outside the repository, a .git element, a
-// control character, a path twice, and the built-in list of build and CI
-// files (denylist.go), on every forge, whatever the project's settings.
+// control character, a path twice, the built-in list of build and CI
+// files and any file without a manifest extension (denylist.go), on every
+// forge, whatever the project's settings.
 func checkPaths(files []File) error {
 	seen := map[string]bool{}
 	for _, f := range files {
@@ -459,6 +462,9 @@ func checkPaths(files []File) error {
 		}
 		if d := deniedBuildFile(p); d != "" {
 			return refuse(CodePathRefused, "%s is a build or CI file the forges and tools run (%s): never proposed", p, d)
+		}
+		if !manifestExt(p) {
+			return refuse(CodePathRefused, "%s is not a manifest: only %s files are proposed", p, strings.Join(manifestExts, ", "))
 		}
 		if seen[p] {
 			return refuse(CodePathRefused, "%s is given twice", p)

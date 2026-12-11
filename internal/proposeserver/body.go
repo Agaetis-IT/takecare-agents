@@ -5,6 +5,7 @@ package proposeserver
 
 import (
 	"strings"
+	"unicode"
 )
 
 // A pull request's text is the server's (spec 12 §6.2 item 7, §6.5): the
@@ -59,6 +60,20 @@ func writeFenced(b *strings.Builder, text string) {
 		}
 	}
 	b.WriteString(fence + "\n")
+}
+
+// slashLine reports whether a line of text starts with a slash, after
+// optional white space. The fence already keeps a quick action from
+// running on a forge that parses CommonMark; a forge that finds its quick
+// actions with a line pattern would still see this line, so the body is
+// refused instead.
+func slashLine(text string) bool {
+	for line := range strings.FieldsFuncSeq(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if strings.HasPrefix(strings.TrimLeftFunc(line, unicode.IsSpace), "/") {
+			return true
+		}
+	}
+	return false
 }
 
 // longestRun is the length of the longest run of c in s.

@@ -73,9 +73,50 @@ func TestManifestsAccepted(t *testing.T) {
 		"apps/billing-api/hpa.yaml", "charts/a/values.yaml", "kustomization.yaml", "apps/build/x.yaml",
 		"apps/pipeline.yml", "docs/makefile-notes.md", "deploy/app.tf.yaml", "apps/github/x.yaml",
 		"environments/workspace/x.yaml", "deploy/package.yaml", "deploy/go.yaml", "deploy/actions.yml",
+		"deploy/compose-notes.md", "charts/a/values.json", "apps/x/kustomization.yaml", "charts/a/templates/_helpers.tpl",
+		"lib/app.libsonnet", "env/prod.jsonnet", "schema/app.cue", "charts/a/NOTES.txt", "apps/x/Deploy.YAML",
+		"deploy/pulumi-notes.md", "apps/devbox/x.yaml", "apps/compose/app.yaml",
 	} {
 		if err := checkPaths([]File{{Path: p}}); err != nil {
 			t.Errorf("%q refused: %v", p, err)
+		}
+	}
+}
+
+// notManifests are files no deny-list entry names, refused because their
+// extension is not a manifest's: scripts, source code, files without an
+// extension, and the build and tool files whose names the extension rule
+// already covers.
+var notManifests = []string{
+	// Scripts.
+	"scripts/test.sh", "ci/run.bash", "x.zsh", "scripts/build.ps1", "x.psm1", "x.bat", "x.cmd",
+	// Source code, including what a test run loads.
+	"internal/x/zz_init.go", "app/__init__.py", "x.js", "x.mjs", "x.cjs", "x.ts", "x.rb", "x.pl",
+	"x.java", "x.kt", "x.rs", "x.c", "x.cc", "x.cpp", "x.php", "x.cs",
+	// No extension.
+	".env", "deploy/run", "bin/tool",
+	// .NET and MSBuild.
+	"Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "x.csproj", "x.fsproj",
+	"x.vbproj", "x.sln", "x.props", "x.targets", "nuget.config",
+	// CI services and pull-request bots.
+	".cirrus.star", "Dangerfile", "dangerfile.js", "dangerfile.ts",
+	// Tool and environment files.
+	"mise.toml", ".mise.toml", ".tool-versions", "flake.nix", "shell.nix", "default.nix", "devbox.lock",
+	"Vagrantfile", "fastlane/Fastfile", "pytest.ini",
+	// The other configuration formats, refused as a whole.
+	"x.toml", "x.ini", "x.conf", "x.properties", "x.cfg", "x.xml", "x.hcl", "x.nix",
+}
+
+// Only manifest extensions are accepted, in every spelling, at the root
+// and nested.
+func TestNotManifestsRefused(t *testing.T) {
+	for _, p := range notManifests {
+		for how, v := range variants(p) {
+			for _, at := range []string{v, "apps/billing-api/" + v} {
+				if err := checkPaths([]File{{Path: at}}); err == nil || !strings.HasPrefix(err.Error(), CodePathRefused+": ") {
+					t.Errorf("%q (%s): %v, want %s", at, how, err, CodePathRefused)
+				}
+			}
 		}
 	}
 }
@@ -92,10 +133,11 @@ func TestPathSpellingsRefused(t *testing.T) {
 }
 
 // The list holds on both forges, before any write: one session per
-// forge, every entry once as listed and once nested in another spelling.
+// forge, every entry once as listed and once nested in another spelling,
+// and every file that is not a manifest.
 func TestBuildFilesRefusedOnBothForges(t *testing.T) {
 	nested, rootOnly := listed()
-	paths := slices.Clone(rootOnly)
+	paths := slices.Concat(rootOnly, notManifests)
 	for _, p := range nested {
 		paths = append(paths, p, "apps/x/"+variants(p)["a trailing dot"])
 	}
@@ -124,13 +166,13 @@ func TestBuildFilesRefusedOnBothForges(t *testing.T) {
 // An existing executable file is never changed, on either forge.
 func TestExecutableRefused(t *testing.T) {
 	gh := newFakeGitHub()
-	text, isErr := propose(t, gitHub(t, gh, 5*time.Second), args(ghRepo, file(appFile), file(tRunSh)))
+	text, isErr := propose(t, gitHub(t, gh, 5*time.Second), args(ghRepo, file(appFile), file(tExecFile)))
 	wantRefused(t, text, isErr, CodePathRefused)
 	if !strings.Contains(text, "executable") || len(gh.writes()) != 0 {
 		t.Errorf("GitHub: %s, writes %v", text, gh.writes())
 	}
 	gl := newFakeGitLab()
-	text, isErr = propose(t, gitLab(t, gl), args(glProject, file(appFile), file(tRunSh)))
+	text, isErr = propose(t, gitLab(t, gl), args(glProject, file(appFile), file(tExecFile)))
 	wantRefused(t, text, isErr, CodePathRefused)
 	if !strings.Contains(text, "executable") || len(gl.writes()) != 0 {
 		t.Errorf("GitLab: %s, writes %v", text, gl.writes())

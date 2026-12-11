@@ -322,7 +322,7 @@ func TestRefusals(t *testing.T) {
 // A symbolic link or a submodule on a path is refused once the tree is
 // read, before any write.
 func TestGitHubTreeRefusals(t *testing.T) {
-	for _, p := range []string{tLink, "link/app.yaml", "vendor-mod/x.yaml", "README.md/x", "deploy"} {
+	for _, p := range []string{tLink, tLink + "/app.yaml", "vendor-mod/x.yaml", "README.md/x.yaml", "bundle.yaml"} {
 		t.Run(p, func(t *testing.T) {
 			f := newFakeGitHub()
 			text, isErr := propose(t, gitHub(t, f, 5*time.Second), args(ghRepo, file(p)))
@@ -496,7 +496,7 @@ func TestGitLabProtection(t *testing.T) {
 			tc.set(f)
 			a := args(glProject)
 			if tc.code == CodePathRefused {
-				a = args(glProject, file("link/x.yaml"))
+				a = args(glProject, file(tLink+"/x.yaml"))
 			}
 			text, isErr := propose(t, gitLab(t, f), a)
 			wantRefused(t, text, isErr, tc.code)
@@ -653,9 +653,9 @@ func TestGitLabTreePaging(t *testing.T) {
 		for i := range 100 {
 			f.files[fmt.Sprintf("deploy/a%03d.yaml", i)] = tContent
 		}
-		f.files["deploy/zlink"] = appFile
-		f.modes["deploy/zlink"] = modeSymlink
-		text, isErr := propose(t, gitLab(t, f), args(glProject, file("deploy/zlink")))
+		f.files["deploy/zlink.yaml"] = appFile
+		f.modes["deploy/zlink.yaml"] = modeSymlink
+		text, isErr := propose(t, gitLab(t, f), args(glProject, file("deploy/zlink.yaml")))
 		wantRefused(t, text, isErr, CodePathRefused)
 		if w := f.writes(); len(w) != 0 {
 			t.Errorf("refused, yet wrote %v", w)

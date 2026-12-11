@@ -36,8 +36,8 @@ const (
 	kHead        = "head"
 	tNotFound    = "Not Found"
 	tMain        = "main"
-	tRunSh       = "run.sh"
-	tLink        = "link"
+	tExecFile    = "run.yaml"
+	tLink        = "link.yaml"
 	ciMain       = "ci/main.yml"
 	ciA          = "ci/a.yml"
 	cfgSubA      = "configs/sub/a.yml"
@@ -134,6 +134,9 @@ const (
 	ghHead   = "c0ffee0000000000000000000000000000000001"
 	ghTree   = "7ree000000000000000000000000000000000001"
 	ghPrefix = "/repos/acme/shop"
+	// ghDeployTree is the tree of deploy/, also behind a directory named
+	// like a manifest, bundle.yaml.
+	ghDeployTree = "7ree-deploy"
 )
 
 func newFakeGitHub() *fakeGitHub {
@@ -141,10 +144,10 @@ func newFakeGitHub() *fakeGitHub {
 		protected: true, branchStatus: 200, rulesStatus: 200, refs: map[string]bool{},
 		trees: map[string][]fakeEntry{
 			ghTree: {
-				{"deploy", modeTree, "7ree-deploy"}, {"README.md", modeFile, "b1"}, {tRunSh, modeExec, "b2"},
-				{tLink, modeSymlink, "b3"}, {"vendor-mod", "160000", "c1"},
+				{"deploy", modeTree, ghDeployTree}, {"README.md", modeFile, "b1"}, {tExecFile, modeExec, "b2"},
+				{tLink, modeSymlink, "b3"}, {"vendor-mod", "160000", "c1"}, {"bundle.yaml", modeTree, ghDeployTree},
 			},
-			"7ree-deploy": {{"app.yaml", modeFile, "b4"}},
+			ghDeployTree: {{"app.yaml", modeFile, "b4"}},
 		},
 	}
 }
@@ -282,10 +285,10 @@ func newFakeGitLab() *fakeGitLab {
 		branch:       map[string]any{"protected": true, "developers_can_push": false, "developers_can_merge": false, "can_push": false},
 		branchStatus: 200,
 		files: map[string]string{
-			defaultCIConfig: "stages: [test]\n", "deploy/app.yaml": "kind: Deployment\n", tRunSh: "#!/bin/sh\n",
+			defaultCIConfig: "stages: [test]\n", "deploy/app.yaml": "kind: Deployment\n", tExecFile: "#!/bin/sh\n",
 			tLink: "deploy/app.yaml",
 		},
-		modes:      map[string]string{tRunSh: modeExec, tLink: modeSymlink},
+		modes:      map[string]string{tExecFile: modeExec, tLink: modeSymlink},
 		branches:   map[string]bool{},
 		rawStatus:  map[string]int{},
 		treeStatus: map[string]int{},
