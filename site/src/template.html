@@ -275,6 +275,8 @@ code.api{font-size:.68rem;color:var(--mute);background:var(--panel-2);margin-lef
 .step b{font-size:.95rem;line-height:1.3}
 .step p{font-size:.86rem;color:var(--mute)}
 .step.cur{border-color:var(--mint);box-shadow:inset 0 0 0 1px var(--mint)}
+.pins{display:flex;flex-wrap:wrap;gap:.8rem}
+.pins img{width:88px;height:auto}
 .mini{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.6rem}
 .mini a{display:flex;gap:.7rem;align-items:center;text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.5rem}
 .mini img{width:44px;border-radius:6px}
@@ -461,6 +463,12 @@ const type = r => `<span class="type" style="${kv(r)}">${TY[tOf(r)][0]}</span>`;
 const NEXT = {soon:"Bientôt", later:"Plus tard"};
 const LV = {Apprentice:"Apprenti", Practitioner:"Compagnon", Expert:"Maître"};
 const st = k => { const r = byK[k]; return r.level ? `<span class="st live">${LV[r.level]}</span>` : r.next ? `<span class="st">${NEXT[r.next]}</span>` : ""; };
+/* an agent's ground badges (ADR 0018): one pin per ground, its stars the level shipped there
+   (1 Apprentice, 2 Practitioner, 3 Expert), grey until a level ships. Only Kubernetes ships today. */
+const GROUNDS = [["kubernetes","Kubernetes",true],["azure","Azure"],["gcp","GCP"],["aws","AWS"],["vsphere","vSphere"]];
+const pin = (g,lv) =>`${ASSETS}img/pin/${g}-${lv?["Apprentice","Practitioner","Expert"].indexOf(lv)+1:"grey"}.webp`;
+const pinAlt = (n,lv) => lv ? `${n}, niveau ${LV[lv]}` : `${n}, à venir`;
+const pins = r => GROUNDS.map(([g,n,ships])=>{ const lv = ships && r.since ? r.level : null; return `<img src="${pin(g,lv)}" alt="${pinAlt(n,lv)}" title="${pinAlt(n,lv)}" width="88" height="81" loading="lazy">`; }).join("");
 const tcard = k => { const r = byK[k]; return `<a class="tc${byK[k].next?" wip":""}" href="#carte-${k}" style="${kv(r)}" data-t="${tOf(r)}"><span class="im"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}" loading="lazy">${st(k)}</span>${type(r)}<b>${esc(r.nick)}</b><small>${esc(r.job)}</small></a>`; };
 
 /* La carte côté cluster : le vocabulaire du jeu traduit en objets techniques.
@@ -680,6 +688,7 @@ function carte(k){
         ${TECH[k]?`<div class="blk"><h2>Dans le cluster</h2><div class="tech"><span class="k">›</span> ${esc(TECH[k])}</div></div>`:""}
         ${f&&f.scene?`<div class="blk"><h2>En action</h2><div class="scene2"><span class="sc-t">// scène</span><p>${esc(f.scene)}</p></div></div>`:""}
         ${f&&f.levels?`<div class="blk"><h2>Ses paliers</h2><div class="steps">${f.levels.map((l,j)=>`<div class="step${API[j]===r.level?" cur":""}"><span class="k">${["Apprenti","Compagnon","Maître"][j]} <code class="api">${API[j]}</code></span><b>${esc(l[0])}</b><p>${esc(l[1])}</p></div>`).join("")}</div></div>`:""}
+        ${r.fam==="role"&&r.nat==="agent"?`<div class="blk"><h2>Ses badges</h2><div class="pins">${pins(r)}</div><p class="fsub">Un badge par terrain ; les étoiles suivent le palier livré.</p></div>`:""}
         ${mats.length?`<div class="blk"><h2>Son matériel</h2>${mini(mats)}</div>`:""}
         ${rel.length?`<div class="blk"><h2>${r.fam==="role"?"Joue avec":"Avec"}</h2>${mini(rel)}</div>`:""}
         <div class="pager"><a href="#carte-${prev.k}">‹ ${esc(prev.nick)}</a><span class="pg-f">${fam}</span><a href="#carte-${next.k}">${esc(next.nick)} ›</a></div>
