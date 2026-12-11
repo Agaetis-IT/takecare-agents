@@ -24,6 +24,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/agaetis-it/takecare-agents/internal/historyserver"
+	"github.com/agaetis-it/takecare-agents/internal/httpserve"
 )
 
 func main() {
@@ -64,7 +65,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	httpServer := &http.Server{Addr: *listen, Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	httpServer := httpserve.New(*listen, server.Handler(), httpserve.MCP)
 	eg, ctx := errgroup.WithContext(ctx)
 	eg.Go(func() error { return records.Start(ctx) })
 	eg.Go(func() error {

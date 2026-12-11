@@ -57,6 +57,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/gatewayapi"
 	"github.com/agaetis-it/takecare-agents/internal/httpclient"
+	"github.com/agaetis-it/takecare-agents/internal/httpserve"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/roleinfo"
@@ -608,7 +609,7 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 	}); err != nil {
 		return fmt.Errorf("add the turn runner: %w", err)
 	}
-	if err := mgr.Add(&alertServer{addr: fmt.Sprintf(":%d", cfg.ropePort), pattern: rope.Prefix, name: "the Rope's endpoint", handler: &rope.Server{
+	if err := mgr.Add(&alertServer{addr: fmt.Sprintf(":%d", cfg.ropePort), pattern: rope.Prefix, name: "the Rope's endpoint", limits: httpserve.Rope, handler: &rope.Server{
 		Reader: mgr.GetClient(), Writer: mgr.GetClient(), Namespace: cfg.operatorNamespace, Host: cfg.ropeHost,
 		Metrics: metrics, Tracer: rr.tracer,
 	}}); err != nil {
@@ -931,6 +932,8 @@ type alertServer struct {
 	// pattern is the mux's pattern, /v1/alerts when empty; name says
 	// what failed.
 	pattern, name string
+	// limits are the server's, httpserve.Intake when zero.
+	limits httpserve.Limits
 }
 
 // NeedLeaderElection keeps the webhook on every replica.
@@ -947,7 +950,11 @@ func (s *alertServer) Start(ctx context.Context) error {
 		pattern, name = "/v1/alerts", "alert intake"
 	}
 	mux.Handle(pattern, s.handler)
-	srv := &http.Server{Addr: s.addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	limits := s.limits
+	if limits == (httpserve.Limits{}) {
+		limits = httpserve.Intake
+	}
+	srv := httpserve.New(s.addr, mux, limits)
 	errs := make(chan error, 1)
 	go func() { errs <- srv.ListenAndServe() }()
 	select {

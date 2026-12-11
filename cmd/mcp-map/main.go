@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/agaetis-it/takecare-agents/internal/httpserve"
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 )
 
@@ -62,7 +63,7 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	httpServer := &http.Server{Addr: *listen, Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	httpServer := httpserve.New(*listen, server.Handler(), httpserve.MCP)
 	eg, ctx := errgroup.WithContext(ctx)
 	eg.Go(func() error { return server.Run(ctx) })
 	eg.Go(func() error {
