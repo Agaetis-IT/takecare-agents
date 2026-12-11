@@ -10,7 +10,7 @@ import (
 	"unicode"
 )
 
-// screenTrap is a text a cluster object or a model could hold: a colour, a
+// screenTrap is a text a cluster object or a model could hold: a color, a
 // hyperlink, a clipboard write, a screen clear through the one-rune C1
 // introducer, a bidi override, and a line break that draws a row.
 const screenTrap = "x\x1b[31mred\x1b]8;;https://x.example\x1b\\link\x1b]8;;\x1b\\\x1b]52;c;aGk=\x07\u009b2J\u202Eevil\r\n  forged-row\tcell"
@@ -36,8 +36,8 @@ func TestStatusTextIsTerminalSafe(t *testing.T) {
 	c := Condition{Type: "Reachable", Status: "False", Reason: screenTrap, Message: screenTrap}
 	s := &Status{
 		Namespace: testNS,
-		Platforms: []Platform{{Name: "main", Conditions: []Condition{c}}},
-		Roles: []Role{{Kind: "TakeCareDoc", Name: "doc", DisplayName: screenTrap, Level: screenTrap, Ready: &c, Conditions: []Condition{c},
+		Platforms: []Platform{{Name: "platform-a", Conditions: []Condition{c}}},
+		Roles: []Role{{Kind: "TakeCareDoc", Name: "doc-a", DisplayName: screenTrap, Level: screenTrap, Ready: &c, Conditions: []Condition{c},
 			BlindSpots: []BlindSpot{{Entity: screenTrap, Reason: screenTrap, Message: screenTrap}}}},
 		Connectors:     []Connector{{Name: "slack", Types: []string{screenTrap}, Ready: &c, MapRevision: screenTrap}},
 		Surveys:        []RunRecord{{Name: "s", Phase: screenTrap, Trigger: screenTrap, Reason: screenTrap, Created: testNow}},
@@ -55,7 +55,7 @@ func TestDiscoverTextIsTerminalSafe(t *testing.T) {
 	d := &Discover{
 		Namespace: testNS, Intendant: "intendant", MapConnector: screenTrap, ServedRevision: screenTrap, Command: "kubectl create -f -\n",
 		Survey: &DiscoveredSurvey{
-			RunRecord:   RunRecord{Name: "s", Phase: screenTrap, Trigger: screenTrap, Reason: screenTrap, Created: testNow},
+			Name: "s", Phase: screenTrap, Trigger: screenTrap, Reason: screenTrap, Created: testNow,
 			MapRevision: screenTrap,
 			Layers:      []SurveyLayer{{Name: screenTrap, NotSeen: []NotSeen{{Ref: screenTrap, Reason: screenTrap}}}},
 			BlindSpots:  []BlindSpot{{Entity: screenTrap, Reason: screenTrap, Message: screenTrap}},
@@ -71,7 +71,7 @@ func TestDiscoverTextIsTerminalSafe(t *testing.T) {
 func TestValidateFaultsAreTerminalSafe(t *testing.T) {
 	var out bytes.Buffer
 	a := &app{stdout: &out}
-	if err := a.printValidation(Validation{MapDir: "map", Faults: []string{"map/service/a.yaml: " + screenTrap}, QuestionsDir: "q", QuestionFaults: []string{screenTrap}}); err != nil {
+	if err := a.printValidation(Validation{MapDir: "map-dir", Faults: []string{"map/service/a.yaml: " + screenTrap}, QuestionsDir: "q", QuestionFaults: []string{screenTrap}}); err != nil {
 		t.Fatal(err)
 	}
 	assertTerminalSafe(t, out.String())
