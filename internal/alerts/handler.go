@@ -193,7 +193,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d := &delivery{cluster: cluster, seen: map[string]*v1alpha1.TakeCareInvestigation{}}
 	for i, in := range fromAlertmanager(p) {
 		h.Metrics.Received.Inc()
-		if i >= MaxAlertsPerWebhook {
+		if i >= MaxAlertsPerWebhook && in.state != stateResolved {
 			h.ignore(ReasonOverCap)
 			continue
 		}

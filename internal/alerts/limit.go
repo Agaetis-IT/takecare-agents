@@ -31,9 +31,12 @@ const (
 	// bucket is keyed only by an authenticated cluster, so the keys are
 	// already bounded by the connectors; this is a second bound.
 	DefaultMaxBuckets = 1024
-	// MaxAlertsPerWebhook is the alerts one delivery may have handled;
-	// past it they are counted over_cap. Alertmanager's max_alerts is the
-	// sender's own bound.
+	// MaxAlertsPerWebhook is the firing alerts one delivery may have
+	// handled; past it they are counted over_cap. Resolved alerts past it
+	// are still handled: they only stamp an existing investigation, and
+	// Alertmanager sorts a group's alerts, so dropping them would drop
+	// the same resolutions on every notification. Alertmanager's
+	// max_alerts is the sender's own bound.
 	MaxAlertsPerWebhook = 200
 	// RequestTimeout bounds the work of one delivery, below the intake
 	// server's write timeout, so that a slow API server answers 503,

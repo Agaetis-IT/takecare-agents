@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
@@ -175,5 +177,24 @@ func TestIntakeCapPerWebhook(t *testing.T) {
 	}
 	if n := len(f.investigations()); n != 1 {
 		t.Errorf("%d investigations, want 1", n)
+	}
+
+	// A resolved alert past the cap still stamps its investigation:
+	// Alertmanager sorts a group's alerts, so a dropped resolution would
+	// be dropped again at every notification.
+	resolved := many[0]
+	resolved.Status = "resolved"
+	if code := f.post(token, append(many, resolved)...); code != http.StatusAccepted {
+		t.Fatalf("a resolution past the cap: %d, want 202", code)
+	}
+	if got := f.ignored(ReasonOverCap); got != 10 {
+		t.Errorf("over_cap counted %v, want 10: the resolved alert is not one", got)
+	}
+	var inv v1alpha1.TakeCareInvestigation
+	if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: InvestigationName("doc", many[0].Fingerprint, at)}, &inv); err != nil {
+		t.Fatal(err)
+	}
+	if inv.Status.ResolvedAt == nil {
+		t.Error("a resolved alert past the cap did not stamp resolvedAt")
 	}
 }
