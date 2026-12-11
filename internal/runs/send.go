@@ -49,12 +49,19 @@ var (
 // followed when the engine holds it. Only when the engine says it holds
 // none is the run sent once more, within the deadline; when it cannot
 // tell, the run ends (ErrSendUnknown) rather than risk a second run of the
-// agent.
+// agent. With ResendNotSent, a send that never reached the agent
+// (engine.ErrNotSent) is sent once more after the wait without a lookup.
 type Sender struct {
 	Executor *Executor
 	// RetryWait is the wait after a send that got no answer
 	// (DefaultSendRetryWait when zero).
 	RetryWait time.Duration
+	// ResendNotSent sends once more, without a lookup, a send the engine
+	// says never reached the agent (engine.ErrNotSent). Off, that send is
+	// looked up like any other without an answer. The Mécano leaves it
+	// off: its maintenance is never sent twice when the engine cannot
+	// tell, a send that reached no agent included (spec 12 §9).
+	ResendNotSent bool
 	// Record, when set, is called with each send's context before the
 	// send, so that a restart before its answer looks its task up rather
 	// than send again.
@@ -97,10 +104,20 @@ func (s Sender) Send(ctx context.Context, run engine.Run, deadline time.Time, re
 		} else if ctx.Err() != nil {
 			return out, err
 		}
-		if finder == nil {
+		// A send that never reached the agent (engine.ErrNotSent: refused at
+		// connect, the agent's Service with no serving pod yet right after
+		// a rollout) opened no task: it is not looked up, the lookup going
+		// through the same refused path, and is sent once more, when the
+		// caller opted in.
+		notSent := s.ResendNotSent && errors.Is(err, engine.ErrNotSent)
+		if finder == nil && !notSent {
 			return out, fmt.Errorf("%w: the engine cannot look a task up: %w", ErrSendUnknown, err)
 		}
-		taskID, ferr := finder.FindTask(ctx, run)
+		var taskID string
+		var ferr error
+		if !notSent {
+			taskID, ferr = finder.FindTask(ctx, run)
+		}
 		switch {
 		case ctx.Err() != nil:
 			return out, err

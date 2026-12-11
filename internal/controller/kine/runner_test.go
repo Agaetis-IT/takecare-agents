@@ -349,6 +349,45 @@ func TestRunnerWaitsForTheAgentsRendering(t *testing.T) {
 	}
 }
 
+// While the Kiné's EngineReady reads BibPending, its agent is rolling onto
+// the render that carries the sidecar and a route keeps its path identity
+// (ADR 0030, decision 8): a review waits Queued, saying so, and nothing is
+// sent; once the Bib is in force (EngineReady Ready) it runs. The e2e's
+// review sent in that window met the agent's Service with no pod serving
+// ("connection refused") and ended "did not finish".
+func TestRunnerWaitsForTheBib(t *testing.T) {
+	k := readyUnitKine(kineName)
+	meta.SetStatusCondition(&k.Status.Conditions, metav1.Condition{Type: v1alpha1.ConditionEngineReady, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonBibPending,
+		Message: "the Bib is not yet in force on 1 of the agent's 2 routes"})
+	rv := unitReview("review-bib", v1alpha1.RunQueued)
+	c := fakeAPI(t, k, gatewayPlatform(), rv)
+	er := newRuns(modeComplete, answerJSON)
+	w := newRunner(c, c, er)
+	queue(w, rv)
+	startRunner(t, w)
+	waitReview(t, c, rv.Name, "waiting for the Bib", func(rv *v1alpha1.TakeCareReview) bool {
+		return rv.Status.Phase == v1alpha1.RunQueued && strings.HasPrefix(rv.Status.Reason, v1alpha1.ReasonBibPending+": the Kiné "+kineName+" ")
+	})
+	time.Sleep(5 * w.GateRetry) // several admissions: none may send
+	if starts, _, _, _ := er.seen(); starts != 0 {
+		t.Fatalf("%d sends while the Bib was pending, want none", starts)
+	}
+	var got v1alpha1.TakeCareKine
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(k), &got); err != nil {
+		t.Fatal(err)
+	}
+	meta.SetStatusCondition(&got.Status.Conditions, metav1.Condition{Type: v1alpha1.ConditionEngineReady, Status: metav1.ConditionTrue, Reason: ReasonReady})
+	if err := c.Status().Update(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if st := waitReview(t, c, rv.Name, "ended", ended).Status; st.Phase != v1alpha1.RunCompleted {
+		t.Fatalf("once the Bib is in force: %+v", st.RunStatus)
+	}
+	if starts, _, _, _ := er.seen(); starts != 1 {
+		t.Errorf("%d sends, want 1", starts)
+	}
+}
+
 // A send that gets no task (the old pod of a rollout still routed to) is
 // made once more after a bounded wait; a second one without a task ends
 // the review with its own reason and a blind spot naming the agent, never

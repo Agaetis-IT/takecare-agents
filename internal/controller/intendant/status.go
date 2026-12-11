@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
@@ -25,6 +26,8 @@ type status struct {
 	heldUntil                 time.Time
 	// agentExpected: the Intendant has a model and a tool, so an agent.
 	agentExpected bool
+	// agent is the agent's render, when it has one, which its Bib names.
+	agent *engine.Agent
 	// now is the reconcile's clock reading: a condition that changes
 	// transitions at it, the time the triggers compare with.
 	now time.Time

@@ -36,6 +36,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/report"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
@@ -302,6 +303,10 @@ type Runner struct {
 	// Canary proves the call rule on the data plane before get_rules is
 	// called (spec 10 §8); without it the rule is never proven.
 	Canary CallRuleCanary
+	// Bib is what the Bib of TakeCare's agents declares (the sidecar's
+	// image, the keys, the operator's subject), which the inventory
+	// attests (spec 16 §17.1); nil attests nothing.
+	Bib *roleagent.Bib
 	// Route is the URL of the Intendant's route to a connector: the
 	// gateway's address and the route's path when nil.
 	Route func(gatewayURL string, role routes.Role, connector string) string
@@ -774,8 +779,9 @@ func (w *Runner) survey(ctx context.Context, s *v1alpha1.TakeCareSurvey) (v1alph
 	if err != nil {
 		return out, none, err // the operator stopped: nothing is written
 	}
-	// The inventory (spec 10 §8): the cluster's agents and connectors.
-	own, err := w.ownItems(ctx, &in)
+	// The inventory (spec 10 §8): the cluster's agents and connectors, and
+	// the Bib of TakeCare's own agents, attested from the cache.
+	own, attested, err := w.cached(ctx, &in, p)
 	if err != nil {
 		return out, none, fail(failImport, err)
 	}
@@ -805,6 +811,7 @@ func (w *Runner) survey(ctx context.Context, s *v1alpha1.TakeCareSurvey) (v1alph
 	if eq.layer != nil {
 		out.Layers = append(out.Layers, *eq.layer)
 	}
+	attested.apply(out.Inventory, w.EngineNamespace)
 	pu.say(&out.Conditions, s.Generation)
 	return out, res, nil
 }
@@ -873,12 +880,25 @@ func (w *Runner) bind(ctx context.Context, in *v1alpha1.TakeCareIntendant, name 
 	if err != nil || problem != "" {
 		return nil, err
 	}
-	ep := mcp.Endpoint{URL: route(name), Types: conn.Spec.Types, Addon: conn.Spec.MCP.Addon != "", ReadTools: map[string]bool{}, StateTools: map[string]bool{}}
+	onBib, err := w.bibOn(ctx, in, name)
+	if err != nil {
+		return nil, err
+	}
+	ep := mcp.Endpoint{URL: route(name), Types: conn.Spec.Types, Addon: conn.Spec.MCP.Addon != "", ReadTools: map[string]bool{}, StateTools: map[string]bool{}, Bib: onBib}
 	for _, t := range conn.Status.Tools {
 		ep.ReadTools[t.Name] = readTools(t)
 		ep.StateTools[t.Name] = stateTools(t)
 	}
 	return &bound{name: name, conn: conn, ep: ep}, nil
+}
+
+// bibOn says whether the operator presents its own token on the
+// Intendant's route to a connector, for the Map read, the import, the
+// inventory and the call rule's canary: once the route's Bib policy is
+// applied and accepted (ADR 0030, decision 5). Before, the route keeps
+// its path identity and would forward the token to the server behind it.
+func (w *Runner) bibOn(ctx context.Context, in *v1alpha1.TakeCareIntendant, name string) (bool, error) {
+	return roleagent.InForce(ctx, w.Client, in.Namespace, routes.MCPRouteName(roleOf(in), name))
 }
 
 // grounds are the usable cluster connectors, each with the namespaces of

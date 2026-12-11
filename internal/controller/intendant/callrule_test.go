@@ -99,7 +99,7 @@ func (f *fixture) verdict(t *testing.T, intendant, accepted, attached string) {
 // observedAt stamps a gateway condition with the policy's generation, as
 // agentgateway does on each ancestor condition.
 func observedAt(cond map[string]any, policy *unstructured.Unstructured) map[string]any {
-	cond["observedGeneration"] = policy.GetGeneration()
+	cond[keyObserved] = policy.GetGeneration()
 	return cond
 }
 

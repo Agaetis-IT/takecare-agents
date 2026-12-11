@@ -82,6 +82,11 @@ type config struct {
 	// Roles and its behavior name the same namespaces.
 	operatorNamespace string
 	engineNamespace   string
+	// operatorServiceAccount is the operator's own ServiceAccount, from the
+	// downward API (OPERATOR_SERVICE_ACCOUNT): its Bib subject, admitted on
+	// the routes it calls itself (ADR 0030, decision 5). The operator never
+	// decodes its own token to learn it.
+	operatorServiceAccount string
 	// operatorDeployment names the operator's own Deployment, read for the
 	// single-replica production gap.
 	operatorDeployment string
@@ -282,6 +287,9 @@ func run(args []string) error {
 	if cfg.operatorNamespace == "" || cfg.engineNamespace == "" {
 		return errors.New("operator-namespace and engine-namespace are required (the chart sets OPERATOR_NAMESPACE and ENGINE_NAMESPACE)")
 	}
+	if cfg.operatorServiceAccount = os.Getenv("OPERATOR_SERVICE_ACCOUNT"); cfg.operatorServiceAccount == "" {
+		return errors.New("OPERATOR_SERVICE_ACCOUNT is required: the chart sets it to the operator's ServiceAccount, its Bib subject")
+	}
 	mgr, err := ctrl.NewManager(restConfig, managerOptions(cfg, scheme))
 	if err != nil {
 		return fmt.Errorf("create manager: %w", err)
@@ -339,7 +347,16 @@ type roleRuns struct {
 	usage   func(p *takecarev1alpha1.TakeCarePlatform) usage.Source
 	counted *usage.Metrics
 	tracer  trace.Tracer
+	// bib renders the Bib of the role's agent; keys wakes the role when
+	// the cluster's issuer or keys change, one subscription per role.
+	bib  *roleagent.Bib
+	keys *bib.Reader
 }
+
+// operatorBib is the operator's own token, read at each call to a route
+// whose Bib admits it (ADR 0030, decision 5), from the projected volume
+// the chart mounts at bib.TokenPath.
+var operatorBib = bib.TokenSource{Path: bib.TokenPath}
 
 // setupKine sets up the Kiné (spec 11): the retention of its reviews, its
 // controller (its conditions, its scope, its routes on the gateway and the
@@ -360,6 +377,7 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}}, Metrics: metrics,
+		Bib: rr.bib, BibEvents: rr.keys.Subscribe(),
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Kiné controller: %w", err)
 	}
@@ -421,6 +439,7 @@ func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cl
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}}, Metrics: metrics,
+		Bib: rr.bib, BibEvents: rr.keys.Subscribe(),
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Mécano controller: %w", err)
 	}
@@ -434,7 +453,7 @@ func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cl
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: maintenances,
 		Runs: &kagent0103.Runs{HTTP: rr.a2a}, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
 		RunMetrics: rr.metrics, Tracer: rr.tracer, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait, UsageMetrics: rr.counted,
-		Caller: &mcp.Client{HTTP: mcpClient}, Canary: &mcp.Client{HTTP: gatewayClient},
+		Caller: &mcp.Client{HTTP: mcpClient, Bib: operatorBib}, Canary: &mcp.Client{HTTP: gatewayClient, Bib: operatorBib},
 		Recorder: mgr.GetEventRecorder("takecare-operator"),
 		// The publication on change (spec 12 §11), posted as the Kiné's
 		// reviews are.
@@ -561,7 +580,8 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 	if err := (&guide.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
-		Lookup:   &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
+		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
+		Bib:    rr.bib, BibEvents: rr.keys.Subscribe(),
 		Rope:     guide.Rope{Gateway: cfg.ropeGateway, Host: cfg.ropeHost, Service: cfg.ropeService, Port: int32(cfg.ropePort)}, //nolint:gosec // checked as a port
 		Recorder: mgr.GetEventRecorder("takecare-operator"),
 	}).SetupWithManager(mgr); err != nil {
@@ -617,6 +637,9 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	traces := telemetry.New(network)
 	otel.SetTracerProvider(traces)
 	platformBib, docBib := keys.Subscribe(), keys.Subscribe()
+	// The Bib of the other roles' agents: the same sidecar and keys, and the
+	// operator's own subject on the routes it calls itself (ADR 0030).
+	roleBib := &roleagent.Bib{Sidecar: cfg.bibSidecar, Keys: keys.Keys, Operator: bib.Subject(cfg.operatorNamespace, cfg.operatorServiceAccount)}
 	platformReconciler := &platform.Reconciler{
 		Bib: keys, BibEvents: platformBib,
 		Client:             mgr.GetClient(),
@@ -733,6 +756,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		AgentKinds: (&kagent0103.Agents{}).AgentTypes(),
 		Agents:     &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Quiet: intendant.DefaultQuiet, FirstPassWait: intendant.DefaultFirstPassWait,
+		Bib: roleBib, BibEvents: keys.Subscribe(),
 	}).SetupWithManager(mgr); err != nil {
 		return nil, fmt.Errorf("set up the Intendant controller: %w", err)
 	}
@@ -741,7 +765,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	surveys := runs.NewQueue(16)
 	surveyRunner := &intendant.Runner{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: surveys,
-		Caller: &mcp.Client{HTTP: gatewayClient}, Canary: &mcp.Client{HTTP: gatewayClient}, Metrics: surveyMetrics,
+		Caller: &mcp.Client{HTTP: gatewayClient, Bib: operatorBib}, Canary: &mcp.Client{HTTP: gatewayClient, Bib: operatorBib}, Metrics: surveyMetrics,
 		Tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/intendant"),
 		// The agent pass (spec 10 §5), over the same A2A client as the Doc's.
 		Runs: &kagent0103.Runs{HTTP: a2aClient}, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace, RunMetrics: runMetrics,
@@ -749,8 +773,9 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		Usage:             usageSource, ScrapeWait: cfg.usageScrapeWait, UsageMetrics: usageMetrics,
 		// The digest (spec 10 §6), posted as the Doc's diagnoses are.
 		Poster: &mcp.Client{HTTP: mcpClient}, Recorder: mgr.GetEventRecorder("takecare-operator"),
-		// The inventory (spec 10 §8) lists the engine's agents.
-		AgentKinds: (&kagent0103.Agents{}).AgentTypes(),
+		// The inventory (spec 10 §8) lists the engine's agents and attests
+		// the Bib of TakeCare's own (spec 16 §17.1).
+		AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Bib: roleBib,
 		// The pass waits for the agent's current rendering, read from the
 		// kagent Agent the Intendant controller already watches.
 		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
@@ -771,6 +796,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	if err := setupKine(mgr, cfg, mcpClient, roleRuns{
 		a2a: a2aClient, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/kine"),
+		bib:    roleBib, keys: keys,
 	}); err != nil {
 		return nil, err
 	}
@@ -780,10 +806,12 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	if err := errors.Join(setupMecano(mgr, cfg, mcpClient, gatewayClient, roleRuns{
 		a2a: a2aClient, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
+		bib:    roleBib, keys: keys,
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
 		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupGuide(mgr, cfg, mcpClient, roleRuns{
 			a2a: a2aClient, metrics: runMetrics,
 			tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/guide"),
+			bib:    roleBib, keys: keys,
 		})); err != nil {
 		return nil, err
 	}

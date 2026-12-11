@@ -252,6 +252,14 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 		}
 		return owner, created, true
 	}
+	if why := bibWaiting(k); why != "" {
+		// It waits Queued until its agent's Bib is in force (ADR 0030,
+		// decision 8).
+		if _, err := w.patch(ctx, &rv, waitingFor(why)); err != nil {
+			log.FromContext(ctx).Error(err, "say why the review waits", "review", key.Name)
+		}
+		return owner, created, true
+	}
 	w.mu.Lock()
 	busy, held := w.running[owner]
 	if !held {
@@ -272,6 +280,21 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 		}
 	}
 	return owner, created, held
+}
+
+// bibWaiting says why a review waits for its Kiné's Bib, empty when it
+// may run. While EngineReady reads BibPending, a route of the agent has
+// no Bib policy yet because the agent is not yet Ready at the render that
+// carries the sidecar: it is rolling onto that render, and a review sent
+// then meets a pod on its way out or one not serving yet (ADR 0030,
+// decision 8). The Kiné's reconcile ends the window: the agent Ready,
+// every route's policy applied and accepted.
+func bibWaiting(k *v1alpha1.TakeCareKine) string {
+	c := meta.FindStatusCondition(k.Status.Conditions, v1alpha1.ConditionEngineReady)
+	if c == nil || c.Reason != v1alpha1.ReasonBibPending {
+		return ""
+	}
+	return fmt.Sprintf("%s: the Kiné %s waits for its agent's Bib to be in force: %s", v1alpha1.ReasonBibPending, k.Name, c.Message)
 }
 
 // adopt checks a queued review's Kiné: a review whose Kiné does not exist
@@ -522,7 +545,7 @@ func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCareReview, run e
 		if err := await.Await(ctx, run.Namespace, run.Agent, deadline); err != nil {
 			return runs.Outcome{}, err
 		}
-		out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait}.Send(ctx, run, deadline, record)
+		out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, deadline, record)
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
 		out, err = ex.Execute(ctx, run, deadline, record)

@@ -174,6 +174,81 @@ type Inventory struct {
 	// +listType=atomic
 	// +optional
 	Items []InventoryItem `json:"items,omitempty"`
+	// How many Bib drift lines the survey found (ADR 0030, decision 6);
+	// the first 50 are listed.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	BibDrifts int32 `json:"bibDrifts,omitempty"`
+	// The first 50 drift lines, sorted by agent, reason and object: the
+	// ways a TakeCare agent's Bib differs from what its role declared. A
+	// drift is reported, never repaired.
+	// +kubebuilder:validation:MaxItems=50
+	// +listType=atomic
+	// +optional
+	BibDrift []BibDrift `json:"bibDrift,omitempty"`
+}
+
+// BibState is whether a TakeCare agent's Bib is in force (ADR 0030,
+// decision 6).
+// +kubebuilder:validation:Enum=InForce;Pending;Missing
+type BibState string
+
+// The Bib states.
+const (
+	// BibInForce: the Agent carries the sidecar, and every model and MCP
+	// route of its role has its Bib policy, accepted whole by the gateway,
+	// with the cluster's issuer and the expected subjects, and no drift.
+	BibInForce BibState = "InForce"
+	// BibPending: the sidecar is rendered, and the policies wait for the
+	// agent to be Ready with it, or for the gateway to accept them, while
+	// the role reports BibPending.
+	BibPending BibState = "Pending"
+	// BibMissing: anything else; a drift line says why.
+	BibMissing BibState = "Missing"
+)
+
+// BibDriftReason is one way an agent's Bib differs from its role's.
+// +kubebuilder:validation:Enum=NoBibPolicy;BibNotAccepted;IssuerMismatch;SubjectMismatch;NoSidecar;ForeignJWT;ForeignAllow;OverrideLock
+type BibDriftReason string
+
+// The Bib drift reasons.
+const (
+	// BibDriftNoPolicy: a role route without its Bib policy, outside
+	// BibPending.
+	BibDriftNoPolicy BibDriftReason = "NoBibPolicy"
+	// BibDriftNotAccepted: the gateway refuses the policy, or accepts it in
+	// part.
+	BibDriftNotAccepted BibDriftReason = "BibNotAccepted"
+	// BibDriftIssuer: the policy's issuer is not the cluster's.
+	BibDriftIssuer BibDriftReason = "IssuerMismatch"
+	// BibDriftSubject: the policy's rule does not admit exactly the
+	// expected subjects.
+	BibDriftSubject BibDriftReason = "SubjectMismatch"
+	// BibDriftNoSidecar: the Agent does not carry the sidecar.
+	BibDriftNoSidecar BibDriftReason = "NoSidecar"
+	// BibDriftForeignJWT: another policy on a role route, the Gateway or a
+	// listener of it carries a JWT block, which replaces the Bib's
+	// provider.
+	BibDriftForeignJWT BibDriftReason = "ForeignJWT"
+	// BibDriftForeignAllow: another policy there carries an Allow rule.
+	BibDriftForeignAllow BibDriftReason = "ForeignAllow"
+	// BibDriftOverrideLock: another policy there sets inheritance Override
+	// with an authorization, which drops the route's own rules.
+	BibDriftOverrideLock BibDriftReason = "OverrideLock"
+)
+
+// BibDrift is one drift line of the inventory.
+type BibDrift struct {
+	Reason BibDriftReason `json:"reason"`
+	// The agent whose Bib drifts; empty for a policy on the Gateway or a
+	// listener of it, which concerns them all.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Agent string `json:"agent,omitempty"`
+	// The object, Kind/name: HTTPRoute/x, AgentgatewayPolicy/y, Agent/z.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=300
+	Ref string `json:"ref"`
 }
 
 // InventoryItem is one agent or connector of the inventory.
@@ -191,6 +266,14 @@ type InventoryItem struct {
 	// whose listing does not say.
 	// +kubebuilder:validation:Minimum=0
 	Tools int32 `json:"tools"`
+	// The agent's Bib subject, system:serviceaccount:<namespace>:<name>,
+	// on TakeCare's own agents only (spec 16 §17.1).
+	// +kubebuilder:validation:MaxLength=339
+	// +optional
+	Subject string `json:"subject,omitempty"`
+	// Whether the agent's Bib is in force, on TakeCare's own agents only.
+	// +optional
+	Bib BibState `json:"bib,omitempty"`
 }
 
 // TakeCareSurveyStatus is a survey's run and what it found.

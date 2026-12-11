@@ -43,19 +43,19 @@ func (r *Reconciler) renderAgent(ctx context.Context, g *v1alpha1.TakeCareGuide,
 		return 0, r.removeEngine(ctx, g)
 	}
 	name := guideagent.AgentName(g)
-	if err := r.Models.EnsureModel(ctx, roleagent.ModelConfig(p, role, model, name, r.EngineNamespace, guideagent.OwnerLabels(g))); err != nil {
-		return 0, err
-	}
-	readiness, err := r.Models.ModelReadiness(ctx, r.EngineNamespace, name)
+	sidecar, base, err := r.Bib.Render(p.Status.GatewayURL)
 	if err != nil {
-		return 0, err
+		st.set(v1alpha1.ConditionEngineReady, false, ReasonNotRendered, "not rendered: "+err.Error())
+		return requeueNotReady, nil
 	}
-	if !readiness.Ready {
-		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
-	}
+	// The model configuration is applied with the agent's render, never
+	// ahead of it: its base URL names the sidecar (ADR 0030, decision 8).
+	modelConfig := roleagent.ModelConfigAt(p, role, model, name, r.EngineNamespace, guideagent.OwnerLabels(g), base)
 	servers := make([]engine.ToolServer, 0, len(b.routes))
+	bibRoutes := []string{routes.ModelRouteName(role, model)}
 	for _, m := range b.routes {
-		servers = append(servers, engine.ToolServer{Connector: m.Connector, URL: p.Status.GatewayURL + routes.MCPPath(role, m.Connector), Tools: m.Tools})
+		servers = append(servers, engine.ToolServer{Connector: m.Connector, URL: base + routes.MCPPath(role, m.Connector), Tools: m.Tools})
+		bibRoutes = append(bibRoutes, routes.MCPRouteName(role, m.Connector))
 	}
 	slices.SortFunc(servers, func(x, y engine.ToolServer) int { return strings.Compare(x.Connector, y.Connector) })
 	desired, err := guideagent.Agent{
@@ -65,13 +65,40 @@ func (r *Reconciler) renderAgent(ctx context.Context, g *v1alpha1.TakeCareGuide,
 	if err != nil {
 		return 0, err
 	}
+	desired.Sidecar = sidecar
+	wait, err := r.apply(ctx, g, desired, modelConfig, st)
+	if err != nil {
+		return 0, err
+	}
+	readiness, err := r.Models.ModelReadiness(ctx, r.EngineNamespace, name)
+	if err != nil {
+		return 0, err
+	}
+	if !readiness.Ready {
+		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
+	}
+	if r.Bib != nil {
+		// The Guide's routes are its agent's alone: the operator calls none
+		// of its MCP routes (ADR 0030, decision 5).
+		state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, roleagent.Routes(bibRoutes, roleagent.AgentSubject(desired)))
+		if err != nil {
+			return 0, err
+		}
+		state.CarryEngineReady(st.isTrue(v1alpha1.ConditionEngineReady), st.reason(v1alpha1.ConditionEngineReady), st.set)
+	}
+	return wait, nil
+}
+
+// apply applies the agent's render, held while a turn is in flight
+// (hold), and reads the agent's readiness; it returns when to look again.
+func (r *Reconciler) apply(ctx context.Context, g *v1alpha1.TakeCareGuide, desired engine.Agent, model engine.Model, st *status) (time.Duration, error) {
 	if wait, err := r.hold(ctx, g, desired, st); err != nil || wait > 0 {
 		return wait, err
 	}
-	if err := r.Engine.EnsureAgent(ctx, desired); err != nil {
+	if err := roleagent.Apply(ctx, r.Engine, r.Models, desired, model); err != nil {
 		return 0, err
 	}
-	agent, err := r.Engine.AgentReadiness(ctx, r.EngineNamespace, name)
+	agent, err := r.Engine.AgentReadiness(ctx, r.EngineNamespace, desired.Name)
 	if err != nil {
 		return 0, err
 	}
@@ -79,7 +106,7 @@ func (r *Reconciler) renderAgent(ctx context.Context, g *v1alpha1.TakeCareGuide,
 		st.set(v1alpha1.ConditionEngineReady, false, agent.Reason, agent.Message)
 		return requeueNotReady, nil
 	}
-	st.set(v1alpha1.ConditionEngineReady, true, ReasonReady, "the agent "+name+" is ready in the engine")
+	st.set(v1alpha1.ConditionEngineReady, true, ReasonReady, "the agent "+desired.Name+" is ready in the engine")
 	return 0, nil
 }
 

@@ -84,12 +84,12 @@ func TestPoliciesAfterReadyNeverWithdrawn(t *testing.T) {
 	b := &Bib{Keys: func() bib.Keys { return keys }}
 	s := &store{objs: map[string]*unstructured.Unstructured{}}
 
-	st, err := b.Policies(ctx, s, docRole, docRoutes, subject, false)
+	st, err := b.Policies(ctx, s, docRole, Routes(docRoutes, subject), false)
 	if err != nil || st.InForce || st.Rejected || len(s.objs) != 0 || !strings.Contains(st.Message, "2 of the agent's 2 routes") {
 		t.Fatalf("before Ready: %+v, %v, %d policies; want pending and none applied", st, err, len(s.objs))
 	}
 
-	st, err = b.Policies(ctx, s, docRole, docRoutes, subject, true)
+	st, err = b.Policies(ctx, s, docRole, Routes(docRoutes, subject), true)
 	if err != nil || st.InForce || st.Rejected || len(s.objs) != 2 || !strings.Contains(st.Message, "not accepted") {
 		t.Fatalf("Ready, not accepted yet: %+v, %v, %d policies", st, err, len(s.objs))
 	}
@@ -101,14 +101,14 @@ func TestPoliciesAfterReadyNeverWithdrawn(t *testing.T) {
 	}
 
 	s.accept("True", "Accepted")
-	if st, _ = b.Policies(ctx, s, docRole, docRoutes, subject, true); !st.InForce {
+	if st, _ = b.Policies(ctx, s, docRole, Routes(docRoutes, subject), true); !st.InForce {
 		t.Fatalf("accepted: %+v, want in force", st)
 	}
 
 	// The agent rolls or crashes: the policies stay and follow the keys.
 	keys.JWKS = `{"keys":[{"kty":"RSA","n":"rotated","e":"AQAB"}]}`
 	before := s.patches
-	st, err = b.Policies(ctx, s, docRole, docRoutes, subject, false)
+	st, err = b.Policies(ctx, s, docRole, Routes(docRoutes, subject), false)
 	if err != nil || !st.InForce || len(s.objs) != 2 || s.patches != before+2 {
 		t.Fatalf("not Ready after: %+v, %v, %d patches; want both kept and applied again", st, err, s.patches-before)
 	}
@@ -126,11 +126,11 @@ func TestPoliciesRejected(t *testing.T) {
 	} {
 		s := &store{objs: map[string]*unstructured.Unstructured{}}
 		b := &Bib{Keys: func() bib.Keys { return testKeys }}
-		if _, err := b.Policies(ctx, s, docRole, docRoutes, subject, true); err != nil {
+		if _, err := b.Policies(ctx, s, docRole, Routes(docRoutes, subject), true); err != nil {
 			t.Fatal(err)
 		}
 		s.accept(tt.status, tt.reason)
-		st, _ := b.Policies(ctx, s, docRole, docRoutes, subject, true)
+		st, _ := b.Policies(ctx, s, docRole, Routes(docRoutes, subject), true)
 		if !st.Rejected || st.InForce || strings.Contains(st.Message, "\n") {
 			t.Errorf("%s: %+v, want rejected on one line", name, st)
 		}
@@ -140,9 +140,9 @@ func TestPoliciesRejected(t *testing.T) {
 	// every call, which the role must not call in force.
 	s := &store{objs: map[string]*unstructured.Unstructured{}}
 	b := &Bib{Keys: func() bib.Keys { return bib.Keys{} }}
-	_, _ = b.Policies(ctx, s, docRole, docRoutes, subject, true)
+	_, _ = b.Policies(ctx, s, docRole, Routes(docRoutes, subject), true)
 	s.accept("True", "Accepted")
-	if st, _ := b.Policies(ctx, s, docRole, docRoutes, subject, true); !st.Rejected || !strings.Contains(st.Message, "BibReady") {
+	if st, _ := b.Policies(ctx, s, docRole, Routes(docRoutes, subject), true); !st.Rejected || !strings.Contains(st.Message, "BibReady") {
 		t.Errorf("no keys: %+v, want rejected naming BibReady", st)
 	}
 }

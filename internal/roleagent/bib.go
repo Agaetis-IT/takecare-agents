@@ -6,6 +6,7 @@ package roleagent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -27,6 +28,10 @@ type Bib struct {
 	// Keys are the cluster's issuer and keys as last read whole
 	// (bib.Reader.Keys).
 	Keys func() bib.Keys
+	// Operator is the operator's own subject (bib.Subject of its namespace
+	// and ServiceAccount), admitted on every route it calls itself: the
+	// Intendant's and the Mécano's MCP routes (ADR 0030, decision 5).
+	Operator string
 }
 
 // Render is the agent's sidecar, dialing the gateway of gatewayURL, and
@@ -53,19 +58,44 @@ type BibState struct {
 	Message  string
 }
 
-// Policies applies the Bib policy of each named route of the role, with
-// the current keys and the agent's subject (ADR 0030, decision 8): a
-// route's policy is applied once the agent is Ready at the render that
-// carries the sidecar (agentReady), which the sidecar's readiness probe
-// makes a proof that it serves; once applied, it is applied again at every
-// call, whatever the agent's readiness, and never withdrawn: only the
-// route's removal (routes.Prune) removes it. Then it reads the gateway's
-// verdict on each.
-func (b *Bib) Policies(ctx context.Context, c client.Client, role routes.Role, routeNames []string, subject string, agentReady bool) (BibState, error) {
+// Route is one of a role's routes and the subjects its Bib policy admits:
+// the agent's, and the operator's on a route it calls itself (ADR 0030,
+// decision 5).
+type Route struct {
+	Name     string
+	Subjects []string
+}
+
+// Routes gives each named route the same subjects.
+func Routes(names []string, subjects ...string) []Route {
+	out := make([]Route, 0, len(names))
+	for _, n := range names {
+		out = append(out, Route{Name: n, Subjects: subjects})
+	}
+	return out
+}
+
+// Policies applies the Bib policy of each of the role's routes, with the
+// current keys and the route's subjects (ADR 0030, decision 8): a route's
+// policy is applied once the agent is Ready at the render that carries
+// the sidecar (agentReady), which the sidecar's readiness probe makes a
+// proof that it serves; once applied, it is applied again at every call,
+// whatever the agent's readiness, and never withdrawn: only the route's
+// removal (routes.Prune) removes it. Then it reads the gateway's verdict
+// on each. Routes no agent calls, only the operator, pass agentReady true:
+// there is no roll to wait for.
+func (b *Bib) Policies(ctx context.Context, c client.Client, role routes.Role, rs []Route, agentReady bool) (BibState, error) {
 	keys := b.Keys()
 	pending := 0
-	for _, route := range routeNames {
-		policy := bib.AgentPolicy(role.Namespace, route, keys, []string{subject})
+	routeNames := make([]string, 0, len(rs))
+	for _, r := range rs {
+		routeNames = append(routeNames, r.Name)
+	}
+	for _, r := range rs {
+		// An unknown subject (no operator subject in a test) is no subject:
+		// never an empty string in the rule.
+		subjects := slices.DeleteFunc(slices.Clone(r.Subjects), func(s string) bool { return s == "" })
+		policy := bib.AgentPolicy(role.Namespace, r.Name, keys, subjects)
 		current, err := read(ctx, c, role.Namespace, policy.GetName())
 		if err != nil {
 			return BibState{}, err
@@ -101,6 +131,40 @@ func (b *Bib) Policies(ctx context.Context, c client.Client, role routes.Role, r
 	return BibState{InForce: true, Message: fmt.Sprintf("the Bib is in force on the agent's %d routes", len(routeNames))}, nil
 }
 
+// InForce says whether a role's route has its Bib policy, accepted whole
+// by the gateway at its generation: only then does the operator present
+// its own token on it (ADR 0030, decision 5). Before, the route keeps its
+// path identity and forwards a bearer to the server behind it, so the
+// token is not sent.
+func InForce(ctx context.Context, c client.Reader, namespace, route string) (bool, error) {
+	current, err := read(ctx, c, namespace, route+bib.PolicySuffix)
+	if err != nil || current == nil {
+		return false, err
+	}
+	verdict, _ := accepted(current)
+	return verdict == "", nil
+}
+
+// Verdict is the gateway's verdict on a Bib policy at its generation:
+// empty when accepted whole; otherwise why not, and whether the gateway
+// refused it (rejected) rather than not yet read it.
+func Verdict(policy *unstructured.Unstructured) (message string, rejected bool) {
+	return accepted(policy)
+}
+
+// CarryEngineReady merges the Bib's state into a role's EngineReady, as
+// the engine and the agent's card set it (ready, reason): a Ready agent
+// takes the Bib's state (SetEngineReady); an agent True for another
+// reason (a held render) turns False on a refused policy.
+func (s BibState) CarryEngineReady(ready bool, reason string, set func(condType string, ok bool, reason, message string)) {
+	switch {
+	case ready && reason == reasonReady:
+		s.SetEngineReady(set)
+	case s.Rejected && ready:
+		set(v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonBibRejected, s.Message)
+	}
+}
+
 // SetEngineReady carries the Bib's state into a role's EngineReady, once
 // the engine and the agent's card said Ready: True with BibPending while
 // the Bib is not in force (the agent works, its routes keep their path
@@ -115,7 +179,11 @@ func (s BibState) SetEngineReady(set func(condType string, ok bool, reason, mess
 	}
 }
 
-func read(ctx context.Context, c client.Client, namespace, name string) (*unstructured.Unstructured, error) {
+// reasonReady is every role's EngineReady reason for an agent the engine
+// runs and whose card answers.
+const reasonReady = "Ready"
+
+func read(ctx context.Context, c client.Reader, namespace, name string) (*unstructured.Unstructured, error) {
 	u := &unstructured.Unstructured{}
 	u.SetGroupVersionKind(bib.PolicyGVK)
 	if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, u); err != nil {
