@@ -39,5 +39,6 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0033](0033-psy-judge-call-from-the-operator.md) | The `TakeCarePsy` kind's judge call is made by the operator, through the gateway and the judge library: a narrow exception to ADR 0001 (amends ADR 0030's decision 5, reads ADR 0006 item 4) | Accepted |
 | [0034](0034-bib-sidecar-configuration-in-container-args.md) | The Bib sidecar's configuration is carried inline in its container arguments, not in a ConfigMap (amends ADR 0030's decisions 2 and 9) | Accepted |
 | [0035](0035-coach-vertical-and-node-autoscaling.md) | The Coach models vertical autoscaling in 1.0, and reads node autoscaling's bounds, pods per node and pod addresses where the cluster shows them (amends ADR 0031 decisions 4 and 7, and ADR 0032 decision 7's copy of the floor contract) | Accepted |
+| [0036](0036-a-roles-namespace-is-its-boundary.md) | A role's namespace is its boundary: every reference between TakeCare objects resolves in the holder's namespace, and 1.0 serves the operator's namespace only | Accepted |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.
