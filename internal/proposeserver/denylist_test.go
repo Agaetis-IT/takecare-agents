@@ -76,6 +76,9 @@ func TestManifestsAccepted(t *testing.T) {
 		"deploy/compose-notes.md", "charts/a/values.json", "apps/x/kustomization.yaml", "charts/a/templates/_helpers.tpl",
 		"lib/app.libsonnet", "env/prod.jsonnet", "schema/app.cue", "charts/a/NOTES.txt", "apps/x/Deploy.YAML",
 		"deploy/pulumi-notes.md", "apps/devbox/x.yaml", "apps/compose/app.yaml",
+		"deploy/project-notes.md", "deploy/project.yaml", "deploy/app.yml", "deploy/render-notes.md",
+		"apps/platform/x.yaml", "apps/upsun-notes/x.yaml", "deploy/firebase.yaml", "deploy/nx-notes.md",
+		"deploy/buildspec-notes.md", "apps/spacelift/x.yaml", "helmfile.yaml", "helmfile.d/a.yaml", "renovate.json",
 	} {
 		if err := checkPaths([]File{{Path: p}}); err != nil {
 			t.Errorf("%q refused: %v", p, err)
@@ -118,6 +121,21 @@ func TestNotManifestsRefused(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Two spellings of one file on a case-insensitive checkout are the same
+// path given twice.
+func TestFoldedDuplicateRefused(t *testing.T) {
+	const first = "deploy/a.yaml"
+	for _, second := range []string{"deploy/A.yaml", "Deploy/a.YAML", "deploy./a.yaml "} {
+		err := checkPaths([]File{{Path: first}, {Path: second}})
+		if err == nil || !strings.HasPrefix(err.Error(), CodePathRefused+": ") || !strings.Contains(err.Error(), "given twice") {
+			t.Errorf("%q then %q: %v, want %s given twice", first, second, err, CodePathRefused)
+		}
+	}
+	if err := checkPaths([]File{{Path: first}, {Path: "deploy/b.yaml"}}); err != nil {
+		t.Errorf("two files refused: %v", err)
 	}
 }
 

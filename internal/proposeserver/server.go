@@ -466,10 +466,12 @@ func checkPaths(files []File) error {
 		if !manifestExt(p) {
 			return refuse(CodePathRefused, "%s is not a manifest: only %s files are proposed", p, strings.Join(manifestExts, ", "))
 		}
-		if seen[p] {
+		// a.yaml and A.yaml are one file on a case-insensitive checkout.
+		key := foldPath(p)
+		if seen[key] {
 			return refuse(CodePathRefused, "%s is given twice", p)
 		}
-		seen[p] = true
+		seen[key] = true
 	}
 	return nil
 }

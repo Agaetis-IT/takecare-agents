@@ -42,6 +42,14 @@ var buildFiles = []string{
 	".goreleaser.yaml", ".goreleaser.yml", "netlify.toml", "vercel.json",
 	".cirrus.yml", ".cirrus.yaml", "bitrise.yml", "bitrise.yaml", "codemagic.yaml", "codemagic.yml",
 	".zuul.yaml", ".zuul.yml", "zuul.yaml", "zuul.yml",
+	".readthedocs.yaml", ".readthedocs.yml", "buildspec.yml", "buildspec.yaml", "amplify.yml", "amplify.yaml",
+	"codefresh.yml",
+	// Hosting platforms that build or deploy what a file names.
+	"app.json", "render.yaml", "railway.json", "wrangler.json", "firebase.json", ".platform.app.yaml",
+	// Monorepo tools: the targets they run.
+	"project.json", "nx.json",
+	// Infrastructure automation that plans or applies on a pull request.
+	"digger.yml", "digger.yaml", "env0.yml", "env0.yaml",
 	// Compose files: their build contexts are built where CI runs them.
 	"docker-compose.yml", "docker-compose.yaml", "docker-compose.*.yml", "docker-compose.*.yaml",
 	"compose.yml", "compose.yaml", "compose.*.yml", "compose.*.yaml",
@@ -87,6 +95,7 @@ var buildDirs = []string{
 	".github", ".gitlab", ".gitea", ".forgejo", ".circleci", ".tekton", ".buildkite", "buildkite", ".woodpecker",
 	".devcontainer", ".vscode", ".idea", ".husky", ".yarn", ".mvn", ".cargo",
 	".semaphore", ".builds", ".harness", "zuul.d", ".zuul.d",
+	".platform", ".upsun", ".teamcity", "bamboo-specs", ".spacelift", ".terrateam",
 }
 
 // ignorable are the code points git ignores in a path element on HFS+
@@ -106,6 +115,16 @@ func fold(el string) string {
 		return r
 	}, el)
 	return strings.ToLower(strings.TrimRight(s, ". "))
+}
+
+// foldPath is p with every element folded: two paths with the same
+// foldPath are one file on a case-insensitive checkout.
+func foldPath(p string) string {
+	els := strings.Split(p, "/")
+	for i, el := range els {
+		els[i] = fold(el)
+	}
+	return strings.Join(els, "/")
 }
 
 // deniedBuildFile names the entry of the built-in list that p matches, or
