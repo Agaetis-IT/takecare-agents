@@ -371,7 +371,10 @@ func (w *Runner) propose(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 		if r.Connector != name {
 			continue
 		}
-		if i := slices.IndexFunc(c.Spec.Propose.Repositories, func(p v1alpha1.ProposeRepository) bool { return p.Repository == r.Repository }); i >= 0 {
+		// A repository without paths is out of the route's rule: never
+		// offered (the Mécano's status names it in its blind spots).
+		if i := slices.IndexFunc(c.Spec.Propose.Repositories, func(p v1alpha1.ProposeRepository) bool { return p.Repository == r.Repository }); i >= 0 &&
+			len(c.Spec.Propose.Repositories[i].Paths) > 0 {
 			listed = append(listed, r.Repository)
 			forges = append(forges, c.Spec.Propose.Repositories[i])
 		}
@@ -381,7 +384,9 @@ func (w *Runner) propose(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 	}
 	slices.Sort(listed)
 	out := proposal{listed: listed, forges: forges}
-	enforced, _, err := routes.CallRuleEnforced(ctx, w.Reader, role, name, ProposeCallRule(listed))
+	ruled := slices.Clone(forges)
+	slices.SortFunc(ruled, func(a, b v1alpha1.ProposeRepository) int { return strings.Compare(a.Repository, b.Repository) })
+	enforced, _, err := routes.CallRuleEnforced(ctx, w.Reader, role, name, ProposeCallRule(ruled))
 	if err != nil {
 		return out, err
 	}

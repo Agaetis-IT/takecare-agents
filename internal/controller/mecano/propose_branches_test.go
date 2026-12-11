@@ -33,7 +33,7 @@ func enforcedPolicy(role routes.Role, repositories ...string) *unstructured.Unst
 	p.SetGeneration(2)
 	p.Object["spec"] = map[string]any{"traffic": map[string]any{"authorization": map[string]any{
 		"action": "Require",
-		"policy": map[string]any{"matchExpressions": []any{routes.CallsExpression(ProposeCallRule(repositories))}},
+		"policy": map[string]any{"matchExpressions": []any{routes.CallsExpression(ProposeCallRule(proposeRepos(repositories...)))}},
 	}}}
 	p.Object["status"] = gatewayVerdict(p.GetGeneration(),
 		condition(accepted, statusTrue, reasonTest, ""), condition("Attached", statusTrue, reasonTest, ""))
@@ -95,6 +95,17 @@ func TestProposeBranches(t *testing.T) {
 		// verdict is on that rule, not on the one rendered now.
 		{name: "the rule of other repositories", policy: enforcedPolicy(role, repoDeploy, repoOther), want: []string{},
 			problem: "the argument rule on code-propose's route is not enforced yet"},
+		// A repository without paths stays out of the rule: alone, no
+		// route; beside a listed one, the rule names the listed one only.
+		{name: "a repository without paths", policy: enforcedPolicy(role, repoDeploy),
+			connector: func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = nil },
+			problem:   "the propose connector code-propose lists no paths for " + repoDeploy + ": no pull request there"},
+		{name: "a repository without paths beside one with", policy: enforcedPolicy(role, repoOther), want: open,
+			connector: func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = nil },
+			mecano: func(m *v1alpha1.TakeCareMecano) {
+				m.Spec.Maintenance.Repositories = append(m.Spec.Maintenance.Repositories, v1alpha1.MaintenanceRepository{Connector: connPropose, Repository: repoOther})
+			},
+			problem: "lists no paths for " + repoDeploy},
 		{name: suspended, policy: enforcedPolicy(role, repoDeploy), want: []string{},
 			mecano:  func(m *v1alpha1.TakeCareMecano) { m.Spec.Suspend = true },
 			problem: "spec.suspend is set: the propose route admits nothing"},
