@@ -397,7 +397,7 @@ func (s *Status) write(w io.Writer, now time.Time) error {
 		b.WriteString("  none found\n")
 	}
 	for _, p := range s.Platforms {
-		fmt.Fprintf(&b, "  %s\n", p.Name)
+		fmt.Fprintf(&b, "  %s\n", kubeview.Line(p.Name))
 		for _, c := range p.Conditions {
 			fmt.Fprintf(&b, "    %s\n", c.text())
 		}
@@ -407,7 +407,7 @@ func (s *Status) write(w io.Writer, now time.Time) error {
 		b.WriteString("  none found\n")
 	}
 	for _, r := range s.Roles {
-		fmt.Fprintf(&b, "  %s %s, level %s: %s\n", v1alpha1.DisplayName(r.DisplayName).Byline(r.Kind), r.Name, orDash(r.Level), readyText(r.Ready))
+		fmt.Fprintf(&b, "  %s %s, level %s: %s\n", kubeview.Line(v1alpha1.DisplayName(r.DisplayName).Byline(r.Kind)), kubeview.Line(r.Name), orDash(r.Level), readyText(r.Ready))
 		if r.Sweep != nil {
 			fmt.Fprintf(&b, "    %s\n", r.Sweep.text())
 		}
@@ -415,7 +415,7 @@ func (s *Status) write(w io.Writer, now time.Time) error {
 			fmt.Fprintf(&b, "    %s\n", c.text())
 		}
 		for _, x := range r.BlindSpots {
-			fmt.Fprintf(&b, "    blind spot %s: %s%s\n", x.Entity, x.Reason, suffix(x.Message))
+			fmt.Fprintf(&b, "    blind spot %s: %s%s\n", kubeview.Line(x.Entity), kubeview.Line(x.Reason), suffix(x.Message))
 		}
 	}
 	if s.PisteurNotReadable {
@@ -425,7 +425,7 @@ func (s *Status) write(w io.Writer, now time.Time) error {
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "  NAME\tTYPES\tREADY\tREAD\tPROPOSE\tACT\tCONTENT\tMAP REVISION")
 	for _, c := range s.Connectors {
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\n", c.Name, strings.Join(c.Types, ","), readyText(c.Ready),
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\n", kubeview.Line(c.Name), kubeview.Line(strings.Join(c.Types, ",")), readyText(c.Ready),
 			c.Tools.Read, c.Tools.Propose, c.Tools.Act, c.Tools.Content, orDash(c.MapRevision))
 	}
 	_ = tw.Flush()
@@ -434,9 +434,11 @@ func (s *Status) write(w io.Writer, now time.Time) error {
 	if len(s.NotReady) == 0 {
 		b.WriteString("\nEverything is Ready.\n")
 	} else {
-		fmt.Fprintf(&b, "\nNot Ready: %s\n", strings.Join(s.NotReady, ", "))
+		fmt.Fprintf(&b, "\nNot Ready: %s\n", kubeview.Line(strings.Join(s.NotReady, ", ")))
 	}
-	_, err := io.WriteString(w, b.String())
+	// Every field above comes from the cluster: nothing of it reaches the
+	// terminal as a control sequence.
+	_, err := io.WriteString(w, kubeview.Printable(b.String()))
 	return err
 }
 
@@ -445,7 +447,7 @@ func writeRuns(b *strings.Builder, title, trigger string, runs []RunRecord, now 
 	tw := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(tw, "  NAME\tPHASE\t%s\tAGE\tREASON\n", trigger)
 	for _, r := range runs {
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", r.Name, orDash(r.Phase), orDash(r.Trigger),
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", kubeview.Line(r.Name), orDash(r.Phase), orDash(r.Trigger),
 			duration.HumanDuration(now.Sub(r.Created)), orDash(r.Reason))
 	}
 	_ = tw.Flush()
@@ -475,19 +477,19 @@ func reasonText(r string) string {
 	if r == "" {
 		return ""
 	}
-	return " (" + r + ")"
+	return " (" + kubeview.Line(r) + ")"
 }
 
 func suffix(m string) string {
 	if m == "" {
 		return ""
 	}
-	return ": " + m
+	return ": " + kubeview.Line(m)
 }
 
 func orDash(v string) string {
 	if v == "" {
 		return "-"
 	}
-	return v
+	return kubeview.Line(v)
 }
