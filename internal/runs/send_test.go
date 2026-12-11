@@ -6,6 +6,7 @@ package runs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 type sendEngine struct {
 	mu       sync.Mutex
 	failures int
+	notSent  bool // its failed sends never reached the agent
 	contexts []string
 	find     func(engine.Run) (string, error)
 }
@@ -27,6 +29,9 @@ func (e *sendEngine) Start(_ context.Context, r engine.Run) (string, error) {
 	defer e.mu.Unlock()
 	e.contexts = append(e.contexts, r.ContextID)
 	if len(e.contexts) <= e.failures {
+		if e.notSent {
+			return "", fmt.Errorf("%w: connect: connection refused", engine.ErrNotSent)
+		}
 		return "", errors.New("connection refused")
 	}
 	return testTask, nil
@@ -54,6 +59,7 @@ func TestSender(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		failures int
+		notSent  bool
 		find     func(engine.Run) (string, error)
 		context  string
 		err      error
@@ -66,9 +72,16 @@ func TestSender(t *testing.T) {
 		{name: "the lookup fails", failures: 1, find: func(engine.Run) (string, error) { return "", errors.New("-32603") }, err: ErrSendUnknown, starts: 1},
 		{name: "no lookup", failures: 1, err: ErrSendUnknown, starts: 1},
 		{name: "a conversation keeps its context", failures: 1, find: none, context: "conversation", starts: 2},
+		// The e2e's Kiné review: the engine's proxy refused at connect, the
+		// agent's Service with no serving pod yet, and the lookup through
+		// the same proxy failed too. Nothing reached the agent: sent once
+		// more, never looked up, never a third time.
+		{name: "refused before the agent, the lookup failing", failures: 1, notSent: true, find: func(engine.Run) (string, error) { return "", errors.New("refused") }, starts: 2},
+		{name: "refused before the agent, no lookup", failures: 1, notSent: true, starts: 2},
+		{name: "refused before the agent twice", failures: 5, notSent: true, err: ErrNoTask, starts: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			se := &sendEngine{failures: tc.failures, find: tc.find}
+			se := &sendEngine{failures: tc.failures, notSent: tc.notSent, find: tc.find}
 			var eng engine.Runs = se
 			if tc.find != nil {
 				eng = finderEngine{se}

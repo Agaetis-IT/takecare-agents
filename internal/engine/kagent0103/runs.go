@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
@@ -125,6 +126,9 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 	}
 	res, err := c.SendMessage(ctx, &a2a.SendMessageRequest{Message: msg, Config: &a2a.SendMessageConfig{ReturnImmediately: true}})
 	if err != nil {
+		if refusedAtConnect(err) {
+			return "", fmt.Errorf("send the run to %s: %w: %w", r.Agent, engine.ErrNotSent, err)
+		}
 		return "", fmt.Errorf("send the run to %s: %w", r.Agent, err)
 	}
 	task, ok := res.(*a2a.Task)
@@ -132,6 +136,27 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 		return "", fmt.Errorf("send the run to %s: the engine answered %T, not a task", r.Agent, res)
 	}
 	return string(task.ID), nil
+}
+
+// refusedConnect is the end of Go's error for a TCP connection refused at
+// its opening (net.OpError "dial tcp …: connect: connection refused").
+const refusedConnect = "connect: connection refused"
+
+// refusedAtConnect says whether a send failed before any byte of it was
+// sent: the connection to the gateway refused, or kagent 0.10.6's
+// controller refused when it opens its own connection to the agent's
+// Service, which kube-proxy rejects while no pod of the agent serves
+// (right after a rollout the engine already calls Ready). The controller
+// relays its Go dial error as the JSON-RPC error's message (seen in the
+// e2e), so only that shape is matched: "dial tcp" and the connect refusal.
+// A reset, a timeout or any other answer may come after the agent took the
+// request.
+func refusedAtConnect(err error) bool {
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "dial tcp ") && strings.Contains(msg, refusedConnect)
 }
 
 // FindTask reads the tasks of the send's context (r.ContextID), after a

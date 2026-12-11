@@ -352,6 +352,48 @@ func TestStartSendsThroughTheRouteWithoutTheCard(t *testing.T) {
 	}
 }
 
+// A send refused at connect never reached the agent (engine.ErrNotSent):
+// the gateway or the engine's controller not listening, or the controller's
+// proxy refused by the agent's Service with no serving pod, as kagent 0.10.6
+// relays it in a JSON-RPC error (the e2e's Kiné review right after its
+// agent's rollout). Any other failure may have reached the agent: not
+// ErrNotSent.
+func TestStartRefusedAtConnectIsNotSent(t *testing.T) {
+	const relayed = `failed to send HTTP request: Post \"http://takecare-kine-kine.kagent:8080\": dial tcp 10.43.44.114:8080: connect: connection refused`
+	answer := func(status int, body string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closedURL := closed.URL
+	closed.Close()
+	for _, tc := range []struct {
+		name    string
+		url     string
+		notSent bool
+	}{
+		{"nothing listens", closedURL, true},
+		{"the controller's proxy refused", answer(http.StatusOK, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"`+relayed+`"}}`), true},
+		{"another JSON-RPC error", answer(http.StatusOK, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"Internal error"}}`), false},
+		{"a refusal not at connect", answer(http.StatusOK, `{"jsonrpc":"2.0","id":"1","error":{"code":-32603,"message":"read tcp 10.43.44.114:8080: connection reset by peer"}}`), false},
+		{"a 503", answer(http.StatusServiceUnavailable, `no healthy upstream`), false},
+	} {
+		g := &Runs{HTTP: &http.Client{Timeout: 5 * time.Second}}
+		_, err := g.Start(context.Background(), run(tc.url))
+		if err == nil {
+			t.Fatalf("%s: Start succeeded", tc.name)
+		}
+		if got := errors.Is(err, engine.ErrNotSent); got != tc.notSent {
+			t.Errorf("%s: not sent %t, want %t (%v)", tc.name, got, tc.notSent, err)
+		}
+	}
+}
+
 // The ends of a task seen on kagent 0.10.6.
 // questionMarker opens the questions the fake agent asks: no result may
 // carry it.

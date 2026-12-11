@@ -295,6 +295,12 @@ const (
 // ErrTaskUnknown is returned by Poll when the engine does not know the task.
 var ErrTaskUnknown = errors.New("the engine does not know the task")
 
+// ErrNotSent wraps a Start error that proves the run never reached the
+// agent: a connection refused before any byte of the request was sent, by
+// the engine's own proxy or on the way to it. The agent cannot have
+// opened a task for it, so the run may be sent again without a lookup.
+var ErrNotSent = errors.New("the run never reached the agent")
+
 // Runs starts, follows and cancels runs. A run is known by the task ID
 // Start returns, which the caller records before following it, so that a
 // restart can find the run again.
