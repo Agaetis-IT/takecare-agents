@@ -38,7 +38,6 @@ const (
 	flagNoCommit  = "--no-commit"
 	flagMapDir    = "--map-dir"
 	flagStateDir  = "--state-dir"
-	acceptAll     = "all"
 	reviewRecord  = "review.yaml"
 	commentInFile = "# The billing API, owned by payments."
 	surveyRev     = "470725dee572"

@@ -101,9 +101,20 @@ Non-interactive: `--accept <id,...>|all`, `--skip <id,...>`, `--mark-validated` 
 
 `review` is a person's act (spec 06 §5, invariant 4): nothing is accepted by default, and `--accept all` must be typed.
 
+**The equipment proposals** (spec 18 §6). After the Map's, `review` shows the survey's equipment proposals on the same screens: the proposal (id, action, kind, name), its evidence and the diff of the equipment file. It reads the full set from the ConfigMap that `status.equipmentProposals.configMap` names, as in step 2. `--equipment-file <file>` names the file (default `base-camp/equipment.yaml`). The command:
+
+- computes the resulting list in memory and validates it as `validate --equipment` does (§3.5); if the Map or the list does not validate, it prints every fault and writes nothing (exit 1);
+- keeps the file's comments, and gives a file that does not exist yet `enforcement: Audit`;
+- never changes `enforcement` through an accepted proposal;
+- cannot accept an `Update` whose evidence is `entryFull` (it has no entry): its screen offers skip and later only, `--accept <id>` naming it is refused (exit 2), and `--accept all` leaves it for later and says so;
+- records the decided ids in `.takecare/review.yaml`, as for the Map's;
+- adds the equipment file to the local branch and commit of §7, never a push, a remote or a pull request.
+
+The ids of `--accept` and `--skip` name Map and equipment proposals alike. A survey with no equipment proposal leaves the equipment file untouched.
+
 ### 3.5 `takecare validate`
 
-Offline. Checks the Map directory (`--map-dir`) with the same code as the Map server (`internal/mapserver`): every file against `api/map/entry.schema.json` (embedded at build time) and the checks the schema cannot express (the key matches the file's place, every relation's target exists, the relation types follow spec 08 §2, the dates exist). It reports every fault at once, each with its file. With `--questions <dir>`, it also checks question files (§4.2) without running them. For a person before a commit, and for a CI job on the Map's repository.
+Offline. Checks the Map directory (`--map-dir`) with the same code as the Map server (`internal/mapserver`): every file against `api/map/entry.schema.json` (embedded at build time) and the checks the schema cannot express (the key matches the file's place, every relation's target exists, the relation types follow spec 08 §2, the dates exist). It reports every fault at once, each with its file. With `--questions <dir>`, it also checks question files (§4.2) without running them. With `--equipment <file>`, it checks the equipment list (spec 18 §6.3): the file against the `TakeCareEquipmentList` CRD's schema and its CEL rules (the CRD embedded at build time, the rules evaluated by the Kubernetes API server's own CEL library) and the operator's own checks (`equipment.Validate`: a digest's form, duplicate `addon` or normalised `url`). With `--equipment`, the Map is checked only when `--map-dir` is given too. For a person before a commit, and for a CI job on the Map's repository.
 
 ### 3.6 `takecare init`
 
@@ -228,7 +239,7 @@ One repository, three directories, every path overridable:
 - Map entries written by `init` are `provenance: declared`, `status: proposed`: a person validates them, as for the Intendant's (spec 08 §3).
 - Roles start at Apprentice. `init` never writes a level above it.
 - `.takecare/answers.yaml` holds the answers keyed by id, `unknown` included, and the version of the question set; `.takecare/review.yaml` holds, per survey, the proposal ids taken or skipped with a digest of each entry and the Map revision. Neither holds a secret value, a ConfigMap's content or a model's text. Both are meant to be committed: they are the record of what was answered and decided.
-- The approved list of ADR 0019 is not written by `init`: its shape is fixed by the spec of the first role that takes a skill.
+- The equipment list (spec 18) is not written by `init`. `review` writes it from the Intendant's equipment proposals (§3.4), at `base-camp/equipment.yaml` by default.
 
 ## 6. Reading the cluster
 
@@ -242,7 +253,8 @@ Rights the user needs, documented here and in the command's how-to; the charts s
 |---|---|
 | `status` | `get`, `list` on `takecareplatforms`, `takecaredocs`, `takecareintendants`, `takecarerangers`, `takecarepisteurs`, `takecareconnectors`, `takecaresurveys`, `takecareinvestigations` (`takecare.agaetis.fr`) |
 | `discover` | `get`, `list` on `takecareintendants`, `takecaresurveys`, `takecareconnectors` |
-| `review` | `get`, `list` on `takecareintendants`, `takecaresurveys`; `get` on `configmaps` in the operator's namespace, for the full set |
+| `review` | `get`, `list` on `takecareintendants`, `takecaresurveys`; `get` on `configmaps` in the operator's namespace, for the full set of the Map's and the equipment proposals |
+| reading the equipment list (spec 18) | `get`, `list`, `watch` on `takecareequipmentlists` |
 | `guide` | without `--url`: `get` on `takecareguides`, for the Guide's `status.rope.url` (spec 16 §6.1); `list` on `takecareplatforms` for the version skew warning only, which is skipped without it |
 | `init`, `validate`, `version` | none |
 
@@ -257,7 +269,12 @@ rules:
     resources: [takecareplatforms, takecaredocs, takecareintendants, takecarerangers,
                 takecarepisteurs, takecareconnectors, takecaresurveys, takecareinvestigations]
     verbs: [get, list]
+  - apiGroups: [takecare.agaetis.fr]
+    resources: [takecareequipmentlists]
+    verbs: [get, list, watch]
 ```
+
+The second rule lets a reader see the equipment list (spec 18 §9): it holds no secret, and a team needs to see why a role is not equipped. `watch` is for a team's own tools, such as a GitOps view; the command itself never watches.
 
 ## 7. Git
 

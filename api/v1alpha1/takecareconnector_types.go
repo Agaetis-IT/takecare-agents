@@ -371,6 +371,13 @@ type ToolStatus struct {
 	// spec.tools says otherwise), or an override in spec.tools.
 	// +kubebuilder:validation:Enum=annotation;untrusted;override
 	Source string `json:"source"`
+	// The digest of this tool as the tool-set digest serializes it (ADR
+	// 0029, spec 18 §3.2): the Intendant names the tools that changed
+	// between two tool sets by it, never by their text.
+	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
+	// +kubebuilder:validation:MaxLength=71
+	// +optional
+	Digest string `json:"digest,omitempty"`
 }
 
 // Sources of a tool's class in status.tools.

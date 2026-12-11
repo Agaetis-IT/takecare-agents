@@ -170,10 +170,82 @@ unlisted_unbound() {
     bash -c "$(declare -f doc_equipped doc_events); NS=$NS; for _ in \$(seq 36); do [[ \$(doc_equipped) == 'True Equipped: '* && \$(doc_events EquipmentAccepted) == 1 ]] && exit 0; sleep 5; done; echo \"Equipped: \$(doc_equipped); events: \$(doc_events EquipmentAccepted)\"; exit 1"
 }
 
+# equipment_add_proposed PHASE DIGEST checks that the survey e2e-equipment
+# Completed and that its equipment ConfigMap holds exactly one Add of
+# UNLISTED carrying DIGEST; otherwise it prints what it saw: the
+# connector's digest and conditions, the survey's equipment status and its
+# ConfigMap's proposals.
+equipment_add_proposed() {
+  local cm
+  cm="$(kubectl -n "$NS" get configmap survey-e2e-equipment-equipment -o json 2>&1)"
+  if [[ "$1" == Completed && -n "$2" ]] &&
+    jq -e --arg n "$UNLISTED" --arg d "$2" '[.data | to_entries[] | select(.key != "toolsets") | .value
+      | select(test("(^|\n)action: Add") and test("(^|\n)kind: McpServer") and test("(^|\n)name: " + $n + "(\n|$)") and contains($d))] | length == 1' \
+      <<<"$cm" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "survey phase: $1; connector digest when the survey started: ${2:-none}"
+  kubectl -n "$NS" get takecareconnector "$UNLISTED" \
+    -o jsonpath='connector now: digest {.status.toolsDigest}{"\n"}{range .status.conditions[*]}  {.type}={.status} {.reason}: {.message}{"\n"}{end}' | cut -c1-300
+  kubectl -n "$NS" get takecaresurvey e2e-equipment -o jsonpath='{.status.equipmentProposals}{"\n"}{.status.layers}{"\n"}' | cut -c1-2000
+  jq -r '.data // {} | to_entries[] | select(.key != "toolsets") | "--- \(.key)\n\(.value)"' <<<"$cm" 2>/dev/null | head -60 || echo "$cm" | head -5
+  return 1
+}
+
+# equipment_review is the e2e's step 3 of spec 18 §7.2: a connector the
+# list does not name, bound to no role, a survey proposes its Add with its
+# digest (spec 18 §6.1), and `takecare review` writes the survey's
+# equipment proposals into a copy of the applied list, which `takecare
+# validate --equipment` accepts. The equipment proposals' ids are
+# accepted, not `all`: the survey's Map proposals do not apply to the
+# empty Map directory of this check. An Update whose entry is full is
+# never accepted. The connector calls the map add-on by URL: the corpus
+# servers stop answering once intendant() has deleted the TakeCareDemo,
+# until kine_review applies it again. It takes a name of its own, not the
+# one unlisted_unbound deleted a little before.
+equipment_review() {
+  log "the Intendant's equipment proposals and takecare review --equipment-file"
+  local UNLISTED="${UNLISTED}-again"
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareConnector
+metadata:
+  name: ${UNLISTED}
+  namespace: ${NS}
+spec:
+  types: [knowledge]
+  description: The Map again, by URL; not in the equipment list
+  mcp:
+    url: http://takecare-addon-map.${NS}.svc:8080/mcp
+YAML
+  local digest="" phase dir=bin/demo/review src=config/equipment/digests.yaml
+  for _ in $(seq 60); do
+    digest="$(kubectl -n "$NS" get takecareconnector "$UNLISTED" -o jsonpath='{.status.toolsDigest}')"
+    [[ -n "$digest" ]] && break
+    sleep 5
+  done
+  phase="$(survey e2e-equipment intendant)"
+  check "a survey proposes the Add of a connector the list does not name, with its tool-set digest, in its own ConfigMap (spec 18 §6.1, AC 7)" \
+    bash -c "$(declare -f equipment_add_proposed); NS=$NS UNLISTED=$UNLISTED; equipment_add_proposed '$phase' '$digest'"
+  rm -rf "$dir" && mkdir -p "$dir/map"
+  if [[ -s bin/demo/digests.yaml ]] && ! cmp -s "$src" bin/demo/digests.yaml; then src=bin/demo/digests.yaml; fi
+  equipment_list "$src" >"$dir/equipment.yaml"
+  local ids
+  ids="$(kubectl -n "$NS" get configmap survey-e2e-equipment-equipment -o json |
+    jq -r '[.data | to_entries[] | select(.key != "toolsets")
+      | select((.value | test("(^|\n)action: Update") and (test("(^|\n)entry:") | not)) | not) | .key] | join(",")')"
+  go build -o bin/takecare ./cmd/takecare
+  check "takecare review --equipment-file writes the accepted equipment proposals, which takecare validate --equipment accepts; nothing pushed (spec 18 §6.2, AC 8)" \
+    bash -c "bin/takecare review --namespace $NS --survey e2e-equipment --accept '$ids' --no-commit --map-dir $dir/map --state-dir $dir/state --equipment-file $dir/equipment.yaml >$dir/review.out 2>&1 &&
+      grep -q 'name: $UNLISTED' $dir/equipment.yaml && grep -qF '$digest' $dir/equipment.yaml && bin/takecare validate --equipment $dir/equipment.yaml || { echo \"accepted: $ids\"; cat $dir/review.out; tail -30 $dir/equipment.yaml; exit 1; }"
+  kubectl -n "$NS" delete takecareconnector "$UNLISTED" --wait >/dev/null
+  intendant_idle || true
+}
+
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=99
+CHECKS_EXPECTED=101
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -725,6 +797,7 @@ run() {
   unlisted_unbound
   tool_output_guards
   intendant
+  equipment_review
   resumed
   check "each Registration survey says what changed: the install's additions, then the Doc east's agent removed (spec 10 §3)" survey_reasons
   # The bench's cooldown patch and restore touch the demo Doc.

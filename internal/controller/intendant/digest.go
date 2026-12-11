@@ -59,7 +59,21 @@ type Digest struct {
 	// status's order, as "<layer> <n>".
 	NotSeen, BlindSpots int
 	NotSeenBy           []string
+	// The equipment proposals (spec 18 §6.1): their counts by action, and
+	// their names as "<Action> <Kind> <name>" in what is left of the
+	// first DigestKeys keys; EquipmentMore counts the rest.
+	EquipmentAdd, EquipmentUpdate, EquipmentRemove int
+	EquipmentKeys                                  []string
+	EquipmentMore                                  int
 }
+
+// EquipmentLine starts the digest's equipment section, in its blocks and
+// its text.
+const EquipmentLine = "Equipment proposals: "
+
+// safeEquipment is what a digest may print of an equipment entry's name:
+// a DNS label, or a role kind.
+var safeEquipment = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]*[a-z0-9])?|Doc|Kine|Mecano|Guide|Intendant)$`)
 
 // NewDigest builds the digest of a completed survey: the counts by action
 // from its status, which counts the full set; the counts by source from
@@ -96,7 +110,42 @@ func NewDigest(s *v1alpha1.TakeCareSurvey, all []v1alpha1.Proposal) Digest {
 		d.Keys, used = append(d.Keys, line), used+len(line)+1
 	}
 	d.More = max(d.Total()-len(d.Keys), 0)
+	if eq := s.Status.EquipmentProposals; eq != nil {
+		d.EquipmentAdd, d.EquipmentUpdate, d.EquipmentRemove = int(eq.Counts.Add), int(eq.Counts.Update), int(eq.Counts.Remove)
+		for _, p := range eq.Items {
+			line := action(p.Action) + " " + equipmentKind(p.Kind) + " " + safe(safeEquipment, p.Name)
+			if len(d.Keys)+len(d.EquipmentKeys) == DigestKeys || used+len(line)+1 > keysBudget {
+				break
+			}
+			d.EquipmentKeys, used = append(d.EquipmentKeys, line), used+len(line)+1
+		}
+		d.EquipmentMore = max(d.EquipmentAdd+d.EquipmentUpdate+d.EquipmentRemove-len(d.EquipmentKeys), 0)
+	}
 	return d
+}
+
+// equipmentKind is the API's spelling of a known kind, "?" otherwise.
+func equipmentKind(k v1alpha1.EquipmentKind) string {
+	switch k {
+	case v1alpha1.EquipmentKindMcpServer, v1alpha1.EquipmentKindInstructions:
+		return string(k)
+	}
+	return "?"
+}
+
+// equipment is the digest's equipment section, empty without a proposal.
+func (d Digest) equipment() string {
+	if d.EquipmentAdd+d.EquipmentUpdate+d.EquipmentRemove == 0 {
+		return ""
+	}
+	s := fmt.Sprintf("%sAdd %d · Update %d · Remove %d", EquipmentLine, d.EquipmentAdd, d.EquipmentUpdate, d.EquipmentRemove)
+	if len(d.EquipmentKeys) > 0 {
+		s += "\n" + strings.Join(d.EquipmentKeys, "\n")
+	}
+	if d.EquipmentMore > 0 {
+		s += "\nand " + strconv.Itoa(d.EquipmentMore) + " more"
+	}
+	return s
 }
 
 // action is the API's spelling of a known action, "?" otherwise.
@@ -161,16 +210,21 @@ func (d Digest) context() string {
 // Message renders the digest for the report connector: Block Kit blocks
 // for Slack, and the same lines as text, which the log adapter prints.
 func (d Digest) Message() report.Message {
-	const kType, kText = "type", "text"
+	const kType, kText, blockSection = "type", "text", "section"
 	text := func(kind, s string) map[string]any { return map[string]any{kType: kind, kText: s} }
 	// verbatim: Slack links no URL, channel name or mention it did not
 	// get as markup (docs.slack.dev, text object).
 	mrkdwn := func(s string) map[string]any { return map[string]any{kType: "mrkdwn", kText: s, "verbatim": true} }
 	blocks := []any{
 		map[string]any{kType: "header", kText: text("plain_text", d.header())},
-		map[string]any{kType: "section", kText: mrkdwn(d.counts())},
-		map[string]any{kType: "section", kText: mrkdwn("```\n" + d.keys() + "\n```")},
-		map[string]any{kType: "context", "elements": []any{mrkdwn(d.context())}},
+		map[string]any{kType: blockSection, kText: mrkdwn(d.counts())},
+		map[string]any{kType: blockSection, kText: mrkdwn("```\n" + d.keys() + "\n```")},
 	}
-	return report.Message{Blocks: blocks, Text: report.Escape(d.header()) + "\n" + d.counts() + "\n" + d.keys() + "\n" + d.context() + "\n"}
+	lines := report.Escape(d.header()) + "\n" + d.counts() + "\n" + d.keys() + "\n"
+	if eq := d.equipment(); eq != "" {
+		blocks = append(blocks, map[string]any{kType: blockSection, kText: mrkdwn(eq)})
+		lines += eq + "\n"
+	}
+	blocks = append(blocks, map[string]any{kType: "context", "elements": []any{mrkdwn(d.context())}})
+	return report.Message{Blocks: blocks, Text: lines + d.context() + "\n"}
 }

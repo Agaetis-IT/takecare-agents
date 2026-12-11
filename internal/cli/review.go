@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -30,6 +31,9 @@ import (
 // reviewSchemaVersion versions the shape of review --output json.
 const reviewSchemaVersion = 1
 
+// acceptAll is the value of --accept that takes every proposal shown.
+const acceptAll = "all"
+
 // getLister is what review needs of the cluster: get and list only.
 type getLister interface {
 	lister
@@ -40,6 +44,7 @@ type reviewOpts struct {
 	common
 	namespace, kubeconfig, kctx         string
 	survey, intendant, mapDir, stateDir string
+	equipmentFile                       string
 	accept, skip, branch                string
 	markValidated, all, noCommit        bool
 	plan                                planOpts
@@ -62,6 +67,11 @@ type Review struct {
 	Branch    string   `json:"branch,omitempty"`
 	// Faults are the resulting Map's, when it does not validate.
 	Faults []string `json:"faults"`
+	// EquipmentFile is the equipment list's file, when an equipment
+	// proposal was decided; EquipmentFaults the resulting list's, when it
+	// does not validate (spec 18 §6.2).
+	EquipmentFile   string   `json:"equipmentFile,omitempty"`
+	EquipmentFaults []string `json:"equipmentFaults,omitempty"`
 	// VersionSkew is set when takecare and the cluster are more than one
 	// minor version apart.
 	VersionSkew *VersionSkew `json:"versionSkew,omitempty"`
@@ -76,6 +86,7 @@ func (o *reviewOpts) flags(fs *flag.FlagSet) {
 	fs.StringVar(&o.survey, "survey", "", "the survey (default: the Intendant's newest Completed survey)")
 	fs.StringVar(&o.intendant, "intendant", "", "the Intendant (default: the only one in the namespace)")
 	fs.StringVar(&o.mapDir, "map-dir", "map", "the Map directory")
+	fs.StringVar(&o.equipmentFile, "equipment-file", defaultEquipmentFile, "the equipment list's file, for the equipment proposals")
 	fs.StringVar(&o.stateDir, "state-dir", ".takecare", "the directory of the review record")
 	fs.StringVar(&o.accept, "accept", "", "the proposal ids to accept, comma-separated, or all")
 	fs.StringVar(&o.skip, "skip", "", "the proposal ids to skip, comma-separated")
@@ -132,6 +143,11 @@ func (a *app) runReview(ctx context.Context, r getLister, o *reviewOpts) int {
 	if err != nil {
 		return a.fail("review: %v", err)
 	}
+	eqProps, eqNotRead, err := a.readEquipment(ctx, r, s)
+	if err != nil {
+		return a.fail("review: %v", err)
+	}
+	notRead += eqNotRead
 	local, err := readMapDir(o.mapDir)
 	if err != nil {
 		return a.fail("review: %v", err)
@@ -149,25 +165,20 @@ func (a *app) runReview(ctx context.Context, r getLister, o *reviewOpts) int {
 			return a.fail("review: %v", err)
 		}
 	}
-	var shown []*v1alpha1.Proposal
-	for _, p := range props {
-		if !o.all && state.decided(p) {
-			res.Hidden++
-			continue
+	shown := slices.DeleteFunc(slices.Clone(props), func(p *v1alpha1.Proposal) bool { return !o.all && state.decided(p) })
+	eqShown := slices.DeleteFunc(slices.Clone(eqProps), func(p *v1alpha1.EquipmentProposal) bool {
+		return !o.all && state.decidedID(p.ID, equipmentDigest(p))
+	})
+	res.Hidden = len(props) - len(shown) + len(eqProps) - len(eqShown)
+	// The equipment file is read only when the survey proposes equipment.
+	var eqRaw []byte
+	if len(eqProps) > 0 {
+		if eqRaw, err = readEquipmentFile(o.equipmentFile); err != nil {
+			return a.fail("review: %v", err)
 		}
-		shown = append(shown, p)
 	}
 	today := a.now().Format(time.DateOnly)
-	var choices map[string]string
-	switch {
-	case o.accept != "" || o.skip != "":
-		choices, err = fromFlags(props, shown, o)
-	case !a.terminal:
-		return a.fail("review: no terminal to ask on: pass --accept <ids>|all or --skip <ids>")
-	default:
-		a.revisionNote(ctx, s, local, o.mapDir)
-		choices, err = a.ask(shown, local, today)
-	}
+	choices, err := a.choose(ctx, s, o, &proposalSets{props, shown, eqProps, eqShown}, local, eqRaw, today)
 	if err != nil {
 		return a.fail("review: %v", err)
 	}
@@ -201,6 +212,9 @@ func (a *app) runReview(ctx context.Context, r getLister, o *reviewOpts) int {
 			return a.fail("review: %v", err)
 		}
 	}
+	// The equipment proposals, after the Map's (spec 18 §6.2).
+	eqAccepted, eqDecided := decideEquipment(eqProps, choices, &res)
+	ds = append(ds, eqDecided...)
 	if len(ds) == 0 {
 		res.Branch = ""
 		return a.printReview(o, &res, ExitOK, "nothing decided: no file written")
@@ -209,7 +223,77 @@ func (a *app) runReview(ctx context.Context, r getLister, o *reviewOpts) int {
 		res.Branch, res.Faults = "", f
 		return a.printReview(o, &res, ExitFinding, "the resulting Map does not validate, nothing written:\n  "+strings.Join(f, "\n  "))
 	}
-	return a.writeReview(ctx, o, s, state, ds, local, result, &res)
+	var eqOut []byte
+	if len(eqAccepted) > 0 {
+		res.EquipmentFile = o.equipmentFile
+		out, f, err := equipmentResult(ctx, eqRaw, eqAccepted)
+		if err != nil {
+			return a.fail("review: %v", err)
+		}
+		if len(f) > 0 {
+			res.Branch, res.EquipmentFaults = "", f
+			return a.printReview(o, &res, ExitFinding, "the resulting equipment list does not validate, nothing written:\n  "+strings.Join(f, "\n  "))
+		}
+		eqOut = out
+	}
+	return a.writeReview(ctx, o, s, state, ds, local, result, eqOut, &res)
+}
+
+// proposalSets are a survey's proposals, all of them and those shown.
+type proposalSets struct {
+	props   []*v1alpha1.Proposal
+	shown   []*v1alpha1.Proposal
+	eqProps []*v1alpha1.EquipmentProposal
+	eqShown []*v1alpha1.EquipmentProposal
+}
+
+// choose takes the person's decisions: from the flags, or asked on the
+// terminal, the Map's proposals first, then the equipment's.
+func (a *app) choose(ctx context.Context, s *v1alpha1.TakeCareSurvey, o *reviewOpts, ps *proposalSets,
+	local map[string][]byte, eqRaw []byte, today string) (map[string]string, error) {
+	switch {
+	case o.accept != "" || o.skip != "":
+		choices, err := fromFlags(ps.props, ps.shown, ps.eqProps, ps.eqShown, o)
+		if err == nil && o.accept == acceptAll {
+			for _, p := range ps.eqShown {
+				if entryFull(p) && choices[p.ID] == "" {
+					_, _ = fmt.Fprintf(a.stderr, "takecare: review: the equipment proposal %s cannot be accepted, its entry is full: left for later\n", p.ID)
+				}
+			}
+		}
+		return choices, err
+	case !a.terminal:
+		return nil, errors.New("no terminal to ask on: pass --accept <ids>|all or --skip <ids>")
+	}
+	a.revisionNote(ctx, s, local, o.mapDir)
+	in := bufio.NewScanner(a.stdin)
+	choices, stopped, err := a.ask(in, ps.shown, local, today)
+	if err == nil && !stopped {
+		err = a.askEquipment(ctx, in, ps.eqShown, eqRaw, o.equipmentFile, choices)
+	}
+	return choices, err
+}
+
+// decideEquipment records the decisions on the equipment proposals and
+// returns those accepted.
+func decideEquipment(eqProps []*v1alpha1.EquipmentProposal, choices map[string]string, res *Review) ([]*v1alpha1.EquipmentProposal, []decision) {
+	var accepted []*v1alpha1.EquipmentProposal
+	var ds []decision
+	for _, p := range eqProps {
+		c, ok := choices[p.ID]
+		if !ok {
+			continue
+		}
+		if c == decidedSkipped {
+			res.Skipped = append(res.Skipped, p.ID)
+		} else {
+			c = decidedAccepted
+			res.Accepted = append(res.Accepted, p.ID)
+			accepted = append(accepted, p)
+		}
+		ds = append(ds, decision{ID: p.ID, Decision: c, Digest: equipmentDigest(p)})
+	}
+	return accepted, ds
 }
 
 // printReview prints the result: the JSON object on every path with
@@ -249,9 +333,9 @@ func branchReady(ctx context.Context, dir, branch string) (string, error) {
 // writeReview writes the result and the review record, then makes the
 // branch and the commit (spec 13 §7), unless --no-commit.
 func (a *app) writeReview(ctx context.Context, o *reviewOpts, s *v1alpha1.TakeCareSurvey, state *reviewState,
-	ds []decision, local, result map[string][]byte, res *Review) int {
+	ds []decision, local, result map[string][]byte, equipmentOut []byte, res *Review) int {
 	diffs := changed(local, result)
-	paths := make([]string, 0, len(diffs)+1)
+	paths := make([]string, 0, len(diffs)+2)
 	paths = append(paths, filepath.Join(o.stateDir, reviewStateFile))
 	for _, p := range diffs {
 		paths = append(paths, filepath.Join(o.mapDir, strings.TrimPrefix(p, "map/")))
@@ -260,6 +344,12 @@ func (a *app) writeReview(ctx context.Context, o *reviewOpts, s *v1alpha1.TakeCa
 		} else {
 			res.Deleted = append(res.Deleted, p)
 		}
+	}
+	if equipmentOut != nil {
+		// The equipment file joins the same local branch and commit
+		// (spec 18 §6.2): never a push, a remote or a pull request.
+		paths = append(paths, o.equipmentFile)
+		res.Written = append(res.Written, o.equipmentFile)
 	}
 	if !o.noCommit {
 		d, err := dirty(ctx, ".", paths)
@@ -275,6 +365,15 @@ func (a *app) writeReview(ctx context.Context, o *reviewOpts, s *v1alpha1.TakeCa
 	}
 	if err := writeMap(o.mapDir, local, result); err != nil {
 		return a.fail("review: %v", err)
+	}
+	if equipmentOut != nil {
+		err := os.MkdirAll(filepath.Dir(o.equipmentFile), 0o750)
+		if err == nil {
+			err = os.WriteFile(o.equipmentFile, equipmentOut, 0o644) //nolint:gosec // the equipment list's file, meant to be committed and read
+		}
+		if err != nil {
+			return a.fail("review: write the equipment file: %v", err)
+		}
 	}
 	state.record(s.Name, s.Status.MapRevision, ds)
 	raw, err := yaml.Marshal(state)
@@ -416,12 +515,33 @@ func (a *app) readProposals(ctx context.Context, r getLister, s *v1alpha1.TakeCa
 }
 
 // fromFlags reads the decisions of --accept and --skip. An id must be one
-// of the survey's; all accepts every proposal shown.
-func fromFlags(props, shown []*v1alpha1.Proposal, o *reviewOpts) (map[string]string, error) {
-	known := map[string]bool{}
+// of the survey's, a Map or an equipment proposal; all accepts every
+// proposal shown but an equipment Update whose entry is full, which is
+// never accepted.
+func fromFlags(props, shown []*v1alpha1.Proposal, eqProps, eqShown []*v1alpha1.EquipmentProposal, o *reviewOpts) (map[string]string, error) {
+	known, full := map[string]bool{}, map[string]bool{}
 	for _, p := range props {
 		known[p.ID] = true
 	}
+	for _, p := range eqProps {
+		known[p.ID], full[p.ID] = true, entryFull(p)
+	}
+	choices, err := fromFlagsKnown(known, shown, eqShown, o)
+	if err != nil {
+		return nil, err
+	}
+	for id, c := range choices {
+		if c == decidedAccepted && full[id] {
+			if o.accept != acceptAll {
+				return nil, fmt.Errorf("--accept: the equipment proposal %s cannot be accepted: its entry holds four digests in use, free one in the file first", id)
+			}
+			delete(choices, id)
+		}
+	}
+	return choices, nil
+}
+
+func fromFlagsKnown(known map[string]bool, shown []*v1alpha1.Proposal, eqShown []*v1alpha1.EquipmentProposal, o *reviewOpts) (map[string]string, error) {
 	choices := map[string]string{}
 	accepted := decidedAccepted
 	set := func(name, list, choice string) error {
@@ -442,8 +562,13 @@ func fromFlags(props, shown []*v1alpha1.Proposal, o *reviewOpts) (map[string]str
 	if err := set("--skip", o.skip, decidedSkipped); err != nil {
 		return nil, err
 	}
-	if o.accept == "all" {
+	if o.accept == acceptAll {
 		for _, p := range shown {
+			if choices[p.ID] == "" {
+				choices[p.ID] = accepted
+			}
+		}
+		for _, p := range eqShown {
 			if choices[p.ID] == "" {
 				choices[p.ID] = accepted
 			}
@@ -465,18 +590,18 @@ func (a *app) revisionNote(ctx context.Context, s *v1alpha1.TakeCareSurvey, loca
 		rev, mapserver.Revision(local), cmp.Or(head, "unknown"))
 }
 
-// ask shows one screen per proposal and reads the person's choice.
-func (a *app) ask(shown []*v1alpha1.Proposal, local map[string][]byte, today string) (map[string]string, error) {
-	choices := map[string]string{}
-	in := bufio.NewScanner(a.stdin)
+// ask shows one screen per proposal and reads the person's choice;
+// stopped says the person left the rest for later.
+func (a *app) ask(in *bufio.Scanner, shown []*v1alpha1.Proposal, local map[string][]byte, today string) (choices map[string]string, stopped bool, err error) {
+	choices = map[string]string{}
 	for i, p := range shown {
 		preview := maps.Clone(local)
 		if err := apply(preview, p, false, today); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		d, err := diff(local, preview)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		_, _ = fmt.Fprintf(a.stdout, "Proposal %d of %d: %s\n  action    %s\n  key       %s\n  source    %s\n  evidence  %s\n\n%s\n",
 			i+1, len(shown), kubeview.Printable(p.ID), p.Action, kubeview.Printable(string(p.Key)), p.Source,
@@ -484,7 +609,7 @@ func (a *app) ask(shown []*v1alpha1.Proposal, local map[string][]byte, today str
 		for {
 			_, _ = fmt.Fprint(a.stdout, "[a] accept  [v] accept and mark validated  [s] skip  [l] later  [q] stop, the rest later: ")
 			if !in.Scan() {
-				return choices, in.Err()
+				return choices, true, in.Err()
 			}
 			answer := strings.TrimSpace(in.Text())
 			if c, ok := map[string]string{"a": decidedAccepted, "v": decidedValidated, "s": decidedSkipped}[answer]; ok {
@@ -493,7 +618,7 @@ func (a *app) ask(shown []*v1alpha1.Proposal, local map[string][]byte, today str
 				}
 				choices[p.ID] = c
 			} else if answer == "q" {
-				return choices, nil
+				return choices, true, nil
 			} else if answer != "l" {
 				continue
 			}
@@ -501,5 +626,5 @@ func (a *app) ask(shown []*v1alpha1.Proposal, local map[string][]byte, today str
 			break
 		}
 	}
-	return choices, nil
+	return choices, false, nil
 }

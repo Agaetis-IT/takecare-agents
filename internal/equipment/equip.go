@@ -28,8 +28,8 @@ const ListName = "main"
 // filter is off (spec 18 §8).
 const MessageNoList = "no equipment list: every bound connector and the shipped instructions equip the role"
 
-// Read reads the equipment list from the operator's cache; nil when there
-// is none. The operator only reads it (ADR 0019 point 2).
+// Read reads the equipment list through c (the operator's cache, or the
+// API reader for a survey); nil when there is none. The operator only reads it (ADR 0019 point 2).
 func Read(ctx context.Context, c client.Reader) (*v1alpha1.TakeCareEquipmentList, error) {
 	var l v1alpha1.TakeCareEquipmentList
 	if err := c.Get(ctx, client.ObjectKey{Name: ListName}, &l); err != nil {

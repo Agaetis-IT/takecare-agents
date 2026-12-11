@@ -88,7 +88,7 @@ func flagChoices() map[string][]string {
 }
 
 // pathFlags take a file or a directory.
-var pathFlags = []string{"answers", "dir", "env-file", "kubeconfig", "map-dir", "questions", "resources-dir", "state-dir"}
+var pathFlags = []string{"answers", "dir", "env-file", "equipment", "equipment-file", "kubeconfig", "map-dir", "questions", "resources-dir", "state-dir"}
 
 // describeCommands runs each command of the table in describe mode, on a
 // copy of the app with no streams, no environment and a canceled

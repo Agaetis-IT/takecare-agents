@@ -103,7 +103,8 @@ It reads with your own rights. The charts ship no role for it: give the people w
 |---|---|
 | `status` | `get`, `list` on `takecareplatforms`, `takecaredocs`, `takecareintendants`, `takecarerangers`, `takecarepisteurs`, `takecareconnectors`, `takecaresurveys`, `takecareinvestigations` (`takecare.agaetis.fr`) |
 | `discover` | `get`, `list` on `takecareintendants`, `takecaresurveys`, `takecareconnectors` (`takecare.agaetis.fr`) |
-| `review` | `get`, `list` on `takecareintendants`, `takecaresurveys` (`takecare.agaetis.fr`); `get` on `configmaps` in the operator's namespace, for the survey's full set of proposals |
+| `review` | `get`, `list` on `takecareintendants`, `takecaresurveys` (`takecare.agaetis.fr`); `get` on `configmaps` in the operator's namespace, for the survey's full set of proposals, the Map's and the equipment's |
+| reading the equipment list | `get`, `list`, `watch` on `takecareequipmentlists` (`takecare.agaetis.fr`), so that a team sees why a role is not equipped |
 | `review --maintenance` | `get` on `takecaremaintenances` and `takecaremecanos`; for a verdict, the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace |
 | `verdict` | the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace; `get` on the investigation, review or maintenance to show it when you give no value |
 | `pause`, `resume` | the chart's `takecare-pause` ClusterRole (or `takecare-actions`), bound in the operator's namespace |
@@ -121,9 +122,12 @@ rules:
     resources: [takecareplatforms, takecaredocs, takecareintendants, takecarerangers,
                 takecarepisteurs, takecareconnectors, takecaresurveys, takecareinvestigations]
     verbs: [get, list]
+  - apiGroups: [takecare.agaetis.fr]
+    resources: [takecareequipmentlists]
+    verbs: [get, list, watch]
 ```
 
-Bind it to a group with a `ClusterRoleBinding`. The platform and the Ranger are cluster-scoped, which is why the example is a ClusterRole.
+The equipment list holds no secret. `watch` on it is for your own tools, such as a GitOps view; `takecare` never watches. Bind it to a group with a `ClusterRoleBinding`. The platform and the Ranger are cluster-scoped, which is why the example is a ClusterRole.
 
 **Version skew.** A `takecare` works with a cluster whose TakeCare is at most one minor version older or newer than itself, in the same major version, as `kubectl` does with its API server: `takecare` 0.6 works with TakeCare 0.5, 0.6 and 0.7. The commands that reach a cluster (`status`, `discover`, `review`, `verdict`, `pause`, `resume`, and `guide` when it reads the Guide's address) read the version the chart wrote on the `TakeCarePlatform`, its `app.kubernetes.io/version` label. Beyond that skew, they print one warning line on stderr (with `--output json`, a `versionSkew` field in the JSON instead, and nothing on stderr) and go on: the warning never changes the exit code, and `verdict`, `pause` and `resume` check only once their action is done. Install the `takecare` of the cluster's version. A dev build checks nothing. Without the right to list `takecareplatforms`, which only `status` needs otherwise, the commands skip the check and say nothing. The check calls nothing outside the cluster, and `takecare` never updates itself.
 
@@ -235,8 +239,11 @@ takecare review --accept all --no-commit --map-dir /tmp/map
 | `--mark-validated` | mark every accepted Add and Update `validated`, today |
 | `--all` | show the proposals already decided too |
 | `--branch`, `--no-commit` | the branch to create and commit on (`takecare/review-<survey>` by default; it must not exist yet), or no branch and no commit |
+| `--equipment-file` | the equipment list's file, `base-camp/equipment.yaml` by default |
 
-With `--output json`, every run prints one object: the ids accepted, validated and skipped, the files written and deleted, the branch, and the faults when the resulting Map does not validate. An empty list prints as `[]`.
+After the Map's proposals, `review` shows the survey's **equipment proposals** (spec 18 §6): an `McpServer` or `Instructions` entry to add, a digest to append or drop, an entry to remove, each with its evidence (tool names and digests) and the diff of the equipment file. `--accept` and `--skip` take their ids like the Map's. It writes the resulting list only if it validates as `takecare validate --equipment` checks it, keeps the file's comments, creates a missing file with `enforcement: Audit`, and never changes `enforcement`. A proposal marked `entryFull` (an entry whose four digests are all in use) cannot be accepted: free a digest by hand first. The file joins the same local branch and commit; `review` never pushes. [The equipment list](equipment-list.md) walks through it.
+
+With `--output json`, every run prints one object: the ids accepted, validated and skipped, the files written and deleted, the branch, and the faults when the resulting Map does not validate (`equipmentFaults` for the equipment list, with `equipmentFile`). An empty list prints as `[]`.
 
 ### A Mécano's maintenance: `takecare review --maintenance`
 
@@ -263,6 +270,13 @@ With `--questions <dir>`, it also checks the question files of a directory (its 
 
 ```bash
 takecare validate --map-dir map --questions questions
+```
+
+With `--equipment <file>`, it checks an equipment list (spec 18): the file against the `TakeCareEquipmentList` CRD's schema and CEL rules, embedded in the command, and the operator's own checks (a digest's form, a duplicate `addon` or `url`). With `--equipment` alone, the Map is not checked; add `--map-dir` to check both.
+
+```bash
+takecare validate --equipment base-camp/equipment.yaml
+takecare validate --equipment base-camp/equipment.yaml --map-dir map
 ```
 
 ## `takecare verdict`

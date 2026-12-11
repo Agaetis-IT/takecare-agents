@@ -14,7 +14,7 @@ _takecare() {
         'status:show what the install says about itself'
         'discover:show an Intendant'\''s newest survey'
         'review:turn a survey'\''s proposals into Map files, or review a Mécano'\''s plan'
-        'validate:check the Map files and question files, offline'
+        'validate:check the Map files, question files and the equipment list, offline'
         'verdict:record your verdict on a run'
         'pause:pause a role for at most 24h'
         'resume:end a role'\''s pause now'
@@ -70,6 +70,7 @@ _takecare() {
             '--all[show the proposals already decided too]' \
             '--branch=[the branch to commit on (default\: takecare/review-<survey>)]:branch: ' \
             '--context=[the kubeconfig context, for this run only]:context: ' \
+            '--equipment-file=[the equipment list'\''s file, for the equipment proposals]:equipment-file:_files' \
             '--intendant=[the Intendant (default\: the only one in the namespace)]:intendant: ' \
             '--item=[with --maintenance\: your verdict on one step, <step id>=right|partly|wrong (repeatable)]:item: ' \
             '--kubeconfig=[the kubeconfig file (default\: KUBECONFIG, then ~/.kube/config)]:kubeconfig:_files' \
@@ -89,6 +90,7 @@ _takecare() {
         (validate)
           _arguments \
             '--accessible[line prompts instead of full screens]' \
+            '--equipment=[check this equipment list'\''s file instead of the Map; the Map too with --map-dir]:equipment:_files' \
             '--map-dir=[the Map directory]:map-dir:_files' \
             '--no-color[print no color]' \
             '--output=[output format\: text or json]:output:(text json)' \

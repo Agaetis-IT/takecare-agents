@@ -320,6 +320,10 @@ type TakeCareSurveyStatus struct {
 	// says why nothing is published.
 	// +optional
 	Published *Publication `json:"published,omitempty"`
+
+	// The survey's proposals to the equipment list (spec 18 §6.1).
+	// +optional
+	EquipmentProposals *EquipmentProposals `json:"equipmentProposals,omitempty"`
 }
 
 // +kubebuilder:object:root=true
