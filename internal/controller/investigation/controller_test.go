@@ -56,7 +56,7 @@ type ctrlConfig struct {
 // scoped as cmd/operator scopes it, under the operator's Roles.
 func operatorOptions(scheme *runtime.Scheme, skipNameValidation *bool) ctrl.Options {
 	return ctrl.Options{
-		Scheme: scheme, Cache: cachescope.Options(testenv.OperatorNamespace, testenv.EngineNamespace, platform.OperatorNamespaceKinds()),
+		Scheme: scheme, Cache: cachescope.Options(testenv.OperatorNamespace, testenv.EngineNamespace, platform.OperatorNamespaceKinds()), Client: cachescope.ClientOptions(),
 		Metrics: metricsserver.Options{BindAddress: "0"}, Controller: config.Controller{SkipNameValidation: skipNameValidation},
 	}
 }

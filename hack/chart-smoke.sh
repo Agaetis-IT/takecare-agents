@@ -1901,6 +1901,38 @@ EOF
     test "$(kubectl auth can-i list rolebindings.rbac.authorization.k8s.io -n demo-apps --as="$op")" = no
   check "the operator cannot list ClusterRoleBindings" \
     test "$(kubectl auth can-i list clusterrolebindings.rbac.authorization.k8s.io --as="$op")" = no
+  # The operator restarts the kubernetes add-on alone, by name; it reads
+  # Secrets by name and cannot enumerate them (spec 02 §3). The gateway
+  # controller writes what it deploys in ${NS} only (ADR 0038).
+  local gw="system:serviceaccount:${NS}:takecare-agentgateway"
+  check "the operator can patch the kubernetes add-on's Deployment" \
+    kubectl auth can-i patch deployments.apps/takecare-addon-kubernetes -n "$NS" --as="$op"
+  check "the operator can list Deployments in ${NS}" \
+    kubectl auth can-i list deployments.apps -n "$NS" --as="$op"
+  check "the operator can get the intake's token Secret by name" \
+    kubectl auth can-i get secrets/takecare-alerting -n "$NS" --as="$op"
+  check "the operator cannot patch every Deployment of ${NS}" \
+    test "$(kubectl auth can-i patch deployments.apps -n "$NS" --as="$op")" = no
+  check "the operator cannot patch the gateway's Deployment" \
+    test "$(kubectl auth can-i patch deployments.apps/takecare-agentgateway -n "$NS" --as="$op")" = no
+  check "the operator cannot patch its own Deployment" \
+    test "$(kubectl auth can-i patch deployments.apps/takecare-operator -n "$NS" --as="$op")" = no
+  check "the operator cannot list Secrets in ${NS}" \
+    test "$(kubectl auth can-i list secrets -n "$NS" --as="$op")" = no
+  check "the operator cannot watch Secrets in ${NS}" \
+    test "$(kubectl auth can-i watch secrets -n "$NS" --as="$op")" = no
+  check "the operator cannot get Secrets in kube-system" \
+    test "$(kubectl auth can-i get secrets -n kube-system --as="$op")" = no
+  check "the gateway controller can create Deployments in ${NS} (it provisions the proxy)" \
+    kubectl auth can-i create deployments.apps -n "$NS" --as="$gw"
+  check "the gateway controller can create Secrets in ${NS}" \
+    kubectl auth can-i create secrets -n "$NS" --as="$gw"
+  check "the gateway controller cannot create Deployments in default" \
+    test "$(kubectl auth can-i create deployments.apps -n default --as="$gw")" = no
+  check "the gateway controller cannot create Secrets in default" \
+    test "$(kubectl auth can-i create secrets -n default --as="$gw")" = no
+  check "the gateway controller cannot patch DaemonSets in kube-system" \
+    test "$(kubectl auth can-i patch daemonsets.apps -n kube-system --as="$gw")" = no
   human_actions
   assert_checks "$CHECKS_EXPECTED"
 }
@@ -2866,7 +2898,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=313 CHECKS_UPGRADE=313 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
+CHECKS_INSTALL=327 CHECKS_UPGRADE=327 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

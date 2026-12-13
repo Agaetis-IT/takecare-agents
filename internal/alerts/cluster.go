@@ -22,6 +22,11 @@ import (
 // labelCluster is the alert label a workload cluster's rules may carry.
 const labelCluster = "cluster"
 
+// errTokensUnreadable is the tokens that could not be read: the intake
+// cannot tell a right token from a wrong one, and answers 503, which
+// Alertmanager retries, rather than 401, which it does not (spec 02 §1).
+var errTokensUnreadable = errors.New("the alert tokens could not be read")
+
 // candidate is a token the intake accepts and the cluster it identifies.
 type candidate struct {
 	cluster, from string
@@ -33,8 +38,9 @@ type candidate struct {
 // connector's alertTokenSecretRef its cluster. The token is compared with
 // every candidate, in constant time and without stopping at a match, so
 // that the time says nothing of which one matched. Two candidates with
-// the presented value are no identity. Everything is read from the cache
-// at every request: a rotated Secret is seen without a restart.
+// the presented value are no identity. The tokens are read by name from
+// the API server at most once per TokenTTL: a rotated Secret is seen
+// without a restart. A failed read wraps errTokensUnreadable.
 func (h *Handler) authenticate(ctx context.Context, r *http.Request) (string, error) {
 	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || got == "" {
@@ -42,7 +48,7 @@ func (h *Handler) authenticate(ctx context.Context, r *http.Request) (string, er
 	}
 	candidates, err := h.candidates(ctx)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errTokensUnreadable, err)
 	}
 	var matched []candidate
 	for _, c := range candidates {
@@ -69,6 +75,12 @@ func (h *Handler) authenticate(ctx context.Context, r *http.Request) (string, er
 // a value already held, by the operator or an older connector, stays
 // theirs. The connector controller says the refusal on the connector.
 func (h *Handler) candidates(ctx context.Context) ([]candidate, error) {
+	return h.tokens.get(ctx, h.now, h.readCandidates)
+}
+
+// readCandidates reads the candidates: the intake's token Secret and each
+// cluster connector's alert token Secret, by name.
+func (h *Handler) readCandidates(ctx context.Context) ([]candidate, error) {
 	own, tokens, err := connector.AlertTokens(ctx, h.Client, h.Namespace, h.TokenSecret)
 	if err != nil {
 		return nil, err

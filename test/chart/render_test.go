@@ -319,7 +319,8 @@ func TestDemoPlatformURLsNameRenderedServices(t *testing.T) {
 // controllers' markers and copied into the chart, they are Roles in the two
 // namespaces the operator works in plus one ClusterRole for the
 // cluster-scoped platform. Nothing cluster-wide on Secrets, pods/exec or
-// wildcards; in the engine namespace, Secrets are readable by one name only.
+// wildcards; in its namespace, Secrets are read with get alone, in the
+// engine namespace by one name only; Deployments are written by name.
 func TestOperatorRBAC(t *testing.T) {
 	objs := render(t, releaseName, profileArgs("demo")...)
 	const sa = "takecare-operator"
@@ -367,6 +368,7 @@ func TestOperatorRBAC(t *testing.T) {
 			continue
 		}
 		for _, r := range rules {
+			checkDeploymentWrites(t, key, r)
 			if strings.HasPrefix(key, "ClusterRole/") {
 				if msg := forbidden(r); msg != "" {
 					t.Errorf("ClusterRole %s %s: the operator holds no such right cluster-wide", key, msg)
@@ -381,10 +383,10 @@ func TestOperatorRBAC(t *testing.T) {
 			}
 			switch key {
 			case "Role/" + releaseNamespace + "/" + sa:
-				for _, v := range r.Verbs {
-					if v != verbGet && v != verbList && v != verbWatch {
-						t.Errorf("%s may %s Secrets of its namespace: read only", key, v)
-					}
+				// Read by name, never cached: no list, no watch, so the
+				// operator cannot enumerate the namespace's Secrets.
+				if !slices.Equal(r.Verbs, []string{verbGet}) {
+					t.Errorf("%s on Secrets of its namespace must be get only (read by name, not cached), got %v", key, r.Verbs)
 				}
 			case "Role/" + engineNamespace + "/" + sa:
 				if len(r.ResourceNames) == 0 || !slices.Equal(r.Verbs, []string{"get"}) {
@@ -403,6 +405,21 @@ func TestOperatorRBAC(t *testing.T) {
 // RBAC, so the render is where the proof lives.
 // rulesByRole collects the rules of every Role and ClusterRole of a render,
 // keyed "Kind/name".
+// checkDeploymentWrites reports a write on Deployments that names none:
+// the one Deployment the operator changes is the kubernetes add-on's,
+// which it restarts, by name (spec 02 §3).
+func checkDeploymentWrites(t *testing.T, key string, r rbacv1.PolicyRule) {
+	t.Helper()
+	if !slices.Contains(r.Resources, "deployments") || len(r.ResourceNames) > 0 {
+		return
+	}
+	for _, v := range r.Verbs {
+		if v != verbGet && v != verbList && v != verbWatch {
+			t.Errorf("%s may %s every Deployment: a write on Deployments names them", key, v)
+		}
+	}
+}
+
 func rulesByRole(t *testing.T, objs []*unstructured.Unstructured) map[string][]rbacv1.PolicyRule {
 	t.Helper()
 	rules := map[string][]rbacv1.PolicyRule{}

@@ -59,6 +59,10 @@ const (
 	partOfLabel       = "app.kubernetes.io/part-of"
 	partOfValue       = "takecare"
 	requeueNotReady   = 30 * time.Second
+	// requeueReady bounds how long a removed or emptied provider key goes
+	// unseen once the platform is Ready: Secrets are read by name and not
+	// watched (spec 02 §3).
+	requeueReady = 5 * time.Minute
 )
 
 // Production gaps (spec 01): what is missing for a real production, reported
@@ -147,7 +151,7 @@ func OperatorNamespaceKinds() []schema.GroupVersionKind {
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareplatforms/status,verbs=update
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareplatforms/finalizers,resourceNames=main,verbs=update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch,namespace=takecare-system
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get,namespace=takecare-system
 // +kubebuilder:rbac:groups="",resources=services,verbs=list;watch,namespace=takecare-system
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways,verbs=get;list;watch,namespace=takecare-system
 // +kubebuilder:rbac:groups=agentgateway.dev,resources=agentgatewaypolicies;agentgatewaybackends,verbs=get;list;watch;create;patch;delete,namespace=takecare-system
@@ -183,6 +187,11 @@ type Reconciler struct {
 	Bib BibState
 	// BibEvents wakes the platform when that state changes.
 	BibEvents <-chan event.TypedGenericEvent[struct{}]
+	// Requeue, when set, replaces both requeue delays (requeueNotReady,
+	// requeueReady). Secrets are read by name and not watched (spec 02
+	// §3): a new, restored or removed one is seen at the next requeue,
+	// which tests shorten with it.
+	Requeue time.Duration
 }
 
 // BibState is what the controller needs from bib.Reader.
@@ -284,12 +293,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 	logger.V(1).Info("reconciled", "ready", ready)
-	if !ready {
-		// Statuses of generated objects arrive through watches; the engine
-		// Secret, read outside the cache, does not: poll while not ready.
+	// Statuses of generated objects arrive through watches; Secrets, read
+	// by name and never watched, do not: poll, often while not ready.
+	switch {
+	case r.Requeue > 0:
+		return ctrl.Result{RequeueAfter: r.Requeue}, nil
+	case !ready:
 		return ctrl.Result{RequeueAfter: requeueNotReady}, nil
 	}
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: requeueReady}, nil
 }
 
 func (r *Reconciler) gatewayRef(p *v1alpha1.TakeCarePlatform) (namespace, name string) {
@@ -930,7 +942,6 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	inOperatorNS := predicate.NewPredicateFuncs(func(o client.Object) bool { return o.GetNamespace() == r.OperatorNamespace })
 	b := ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.TakeCarePlatform{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Watches(&corev1.Secret{}, toMain, builder.WithPredicates(inOperatorNS)).
 		Watches(&corev1.Service{}, toMain, builder.WithPredicates(inOperatorNS, predicate.NewPredicateFuncs(func(o client.Object) bool {
 			_, labeled := o.GetLabels()[gatewayNameLabel]
 			return labeled

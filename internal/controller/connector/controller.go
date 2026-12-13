@@ -82,14 +82,18 @@ const (
 	ReasonRBACMissing           = "RBACMissing"
 	ReasonCRDNotInstalled       = "CRDNotInstalled"
 	ReasonServerRestarted       = "ServerRestarted"
+	ReasonStaleDiscovery        = "StaleDiscovery"
 	ReasonProbeFailed           = "ProbeFailed"
 	ReasonToolClassChanged      = "ToolClassChanged"
 )
 
 // Labels and names the chart and the controller agree on.
 const (
-	addonLabel          = "takecare.agaetis.fr/addon"
-	addonNamePrefix     = "takecare-addon-"
+	addonLabel      = "takecare.agaetis.fr/addon"
+	addonNamePrefix = "takecare-addon-"
+	// restartableAddon is the one add-on the operator may roll: its
+	// Role patches the Deployment takecare-addon-kubernetes by name.
+	restartableAddon    = "kubernetes"
 	addonPort           = 8080
 	addonPath           = "/mcp"
 	agentgatewayGroup   = "agentgateway.dev"
@@ -111,12 +115,16 @@ type Lister interface {
 // ServiceAccount may act) and CRD metadata (definitions, not data). A
 // connector owns its backend with blockOwnerDeletion set, which the
 // OwnerReferencesPermissionEnforcement admission plugin (on in OpenShift)
-// allows only with update on the connector's finalizers.
+// allows only with update on the connector's finalizers. Deployments are
+// read in the namespace (the add-ons', and every pod template's Secrets
+// for the deny set of ADR 0037), and patched by name only: the kubernetes
+// add-on, the one server restartAddon rolls.
 //
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareconnectors,verbs=get;list;watch,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareconnectors/status,verbs=update,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareconnectors/finalizers,verbs=update,namespace=takecare-system
-// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;patch,namespace=takecare-system
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch,namespace=takecare-system
+// +kubebuilder:rbac:groups=apps,resources=deployments,resourceNames=takecare-addon-kubernetes,verbs=patch,namespace=takecare-system
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=list;watch,namespace=takecare-system
 // +kubebuilder:rbac:groups=authorization.k8s.io,resources=subjectaccessreviews,verbs=create
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=list;watch
@@ -137,6 +145,11 @@ type Reconciler struct {
 	CABundle CARef
 	// Now is replaceable in tests.
 	Now func() time.Time
+	// Requeue, when set, replaces both requeue delays (30 s not Ready,
+	// DiscoveryInterval Ready). Secrets are read by name and not watched
+	// (spec 02 §3): a new or rotated one is seen at the next requeue, which
+	// tests shorten with it.
+	Requeue time.Duration
 
 	mu sync.Mutex
 	// clients holds each remote cluster connector's client (ADR 0016).
@@ -243,7 +256,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	r.mapEvent(&c, mapBefore, st)
 	logger.V(1).Info("reconciled", "ready", ready, "tools", len(st.tools))
-	if !ready {
+	switch {
+	case r.Requeue > 0:
+		return ctrl.Result{RequeueAfter: r.Requeue}, nil
+	case !ready:
 		return ctrl.Result{RequeueAfter: requeueNotReady}, nil
 	}
 	return ctrl.Result{RequeueAfter: DiscoveryInterval}, nil
@@ -698,6 +714,10 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 		}
 	}
 	switch {
+	case len(notSeen) > 0 && c.Spec.MCP.Addon != restartableAddon:
+		st.set(ConditionResourcesListable, false, ReasonStaleDiscovery, fmt.Sprintf(
+			"the server does not see %s although the CRD exists (stale API discovery); the operator restarts only the %s add-on: restart Deployment %s to refresh it",
+			strings.Join(notSeen, ", "), restartableAddon, addonNamePrefix+c.Spec.MCP.Addon))
 	case len(notSeen) > 0:
 		restarted, err := r.restartAddon(ctx, c)
 		if err != nil {
@@ -891,9 +911,6 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		addon := strings.TrimPrefix(o.GetName(), addonNamePrefix)
 		return r.connectorsMatching(ctx, func(c v1alpha1.TakeCareConnector) bool { return c.Spec.MCP.Addon == addon })
 	})
-	toConnectorsWithSecret := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
-		return r.connectorsMatching(ctx, func(c v1alpha1.TakeCareConnector) bool { return usesSecret(c, o.GetName()) })
-	})
 	toConnectorsOfService := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
 		addon := strings.TrimPrefix(o.GetLabels()[discoveryv1.LabelServiceName], addonNamePrefix)
 		return r.connectorsMatching(ctx, func(c v1alpha1.TakeCareConnector) bool { return c.Spec.MCP.Addon == addon })
@@ -931,7 +948,6 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&appsv1.Deployment{}, toCredentialConnectors, builder.WithPredicates(inOperatorNS, deploymentSecrets)).
 		Watches(&v1alpha1.TakeCarePlatform{}, toCredentialConnectors, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(gateway, toCredentialConnectors, builder.WithPredicates(inOperatorNS, predicate.GenerationChangedPredicate{})).
-		Watches(&corev1.Secret{}, toConnectorsWithSecret, builder.WithPredicates(inOperatorNS)).
 		// Endpoint readiness changes at once when a server's readiness does
 		// (a revoked Slack token): seen now, not at the next discovery.
 		Watches(&discoveryv1.EndpointSlice{}, toConnectorsOfService, builder.WithPredicates(inOperatorNS, predicate.NewPredicateFuncs(func(o client.Object) bool {

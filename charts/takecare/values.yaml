@@ -390,7 +390,9 @@ addons:
     namespaces: []
     # -- Resources beyond the defaults, for example custom resources. ConfigMaps
     # are read only when listed here: customers keep credentials in them.
-    # Secrets and pod exec/attach/portforward are refused by the API. The
+    # Secrets and pod exec/attach/portforward are refused by the API and the
+    # chart; the chart also refuses serviceaccounts/token, nodes/proxy,
+    # wildcards and anything but one lower-case resource per entry. The
     # Intendant's inventory lists kagent Agents only with `{group: kagent.dev,
     # resource: agents}`, and kagent SandboxAgents only with the separate
     # `{group: kagent.dev, resource: sandboxagents}` (spec 10 §8).
@@ -798,6 +800,15 @@ agentgateway:
     enabled: false
   istio:
     enabled: false
+  # -- The controller writes what it deploys for a Gateway (the proxy's
+  # Deployment, Service, ConfigMap, Secret) in the release namespace only,
+  # where the chart's Gateways live: a RoleBinding there instead of a
+  # ClusterRoleBinding (agentgateway v1.7.0 chart, rbac.gatewayNamespaces).
+  # Its reads stay cluster-wide, Secrets included: the upstream chart has no
+  # setting for them. The chart is installed in takecare-system only
+  # (zz-guards.yaml), so the name is written here.
+  rbac:
+    gatewayNamespaces: [takecare-system]
   # -- PodMonitor and ServiceMonitor for Prometheus Operator; set when it is
   # installed (gateway metrics are what usage and cost come from).
   monitoring:

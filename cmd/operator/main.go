@@ -864,8 +864,9 @@ func newScheme() (*runtime.Scheme, error) {
 
 // managerOptions translates the command-line configuration into manager options.
 //
-// The cache is scoped per kind to the namespaces the operator's Roles cover
-// (package cachescope, shared with the envtest managers).
+// The cache is scoped per kind to the namespaces the operator's Roles cover,
+// and Secrets are read by name, never cached (package cachescope, shared
+// with the envtest managers).
 func managerOptions(cfg config, scheme *runtime.Scheme) ctrl.Options {
 	var tlsOpts []func(*tls.Config)
 	if !cfg.enableHTTP2 {
@@ -882,6 +883,7 @@ func managerOptions(cfg config, scheme *runtime.Scheme) ctrl.Options {
 	return ctrl.Options{
 		Scheme:                 scheme,
 		Cache:                  cachescope.Options(cfg.operatorNamespace, cfg.engineNamespace, platform.OperatorNamespaceKinds()),
+		Client:                 cachescope.ClientOptions(),
 		Metrics:                metrics,
 		HealthProbeBindAddress: cfg.probeAddr,
 		LeaderElection:         cfg.leaderElection,

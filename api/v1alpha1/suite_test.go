@@ -37,6 +37,7 @@ const (
 	colReady            = "Ready"
 	currencyUSD         = "USD"
 	wantNamespace       = "namespaces"
+	wantPattern         = "should match"
 	wantLevel           = "level"
 	wantEntities        = "entities"
 	entityBilling       = "service/billing-api"

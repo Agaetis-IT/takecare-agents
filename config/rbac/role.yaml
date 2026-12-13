@@ -163,11 +163,16 @@ rules:
   - ""
   resources:
   - pods
-  - secrets
   verbs:
   - get
   - list
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
 - apiGroups:
   - ""
   resources:
@@ -201,8 +206,15 @@ rules:
   verbs:
   - get
   - list
-  - patch
   - watch
+- apiGroups:
+  - apps
+  resourceNames:
+  - takecare-addon-kubernetes
+  resources:
+  - deployments
+  verbs:
+  - patch
 - apiGroups:
   - apps
   resourceNames:

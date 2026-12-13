@@ -256,6 +256,21 @@ func TestConnectorValidation(t *testing.T) {
 		{"pods/exec as an extra resource", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
 			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "pods/exec"}}
 		}, "read-only guard"},
+		{"a subresource and a group as extra resources", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "pods/log"}, {Group: "rds.services.k8s.aws", Resource: "dbproxies"}}
+		}, ""},
+		{"a list in an extra resource", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "configmaps, secrets"}}
+		}, wantPattern},
+		{"a wildcard extra resource", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "*"}}
+		}, wantPattern},
+		{"an upper-case extra resource", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "Pods"}}
+		}, wantPattern},
+		{"a wildcard group", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Group: "*", Resource: "configmaps"}}
+		}, wantPattern},
 		{"map connector", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
 			c.Spec.Types = []v1alpha1.ConnectorType{v1alpha1.ConnectorMap}
 			c.Spec.Kubernetes = nil

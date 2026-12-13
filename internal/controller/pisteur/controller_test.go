@@ -63,7 +63,7 @@ func start(t *testing.T, tune ...func(*Reconciler)) *harness {
 	}
 	skip := true
 	mgr, err := ctrl.NewManager(env.Operator, ctrl.Options{
-		Scheme: scheme, Cache: cachescope.Options(operatorNS, engineNS, platform.OperatorNamespaceKinds()),
+		Scheme: scheme, Cache: cachescope.Options(operatorNS, engineNS, platform.OperatorNamespaceKinds()), Client: cachescope.ClientOptions(),
 		Metrics: metricsserver.Options{BindAddress: "0"}, Controller: config.Controller{SkipNameValidation: &skip},
 	})
 	if err != nil {

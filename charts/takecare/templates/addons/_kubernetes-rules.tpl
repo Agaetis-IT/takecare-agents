@@ -5,9 +5,25 @@ resource}). Shared by the takecare chart's kubernetes add-on and the
 takecare-cluster chart: `make chart-sync` copies this file to
 charts/takecare-cluster/templates/ and `--check` fails on drift. Never
 Secrets, pods/exec, pods/attach, pods/portforward, a write verb or a
-wildcard (read-only guard, spec 04).
+wildcard (read-only guard, spec 04). Each extra resource is checked
+before it is written, quoted: a resource name and an optional
+subresource, a group name or empty, lower case, nothing a list or a
+wildcard could hide in.
 */}}
 {{- define "takecare.kubernetes.rules" -}}
+{{- range $r := . }}
+{{- $group := $r.group | default "" | toString }}
+{{- $resource := $r.resource | default "" | toString }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(/[a-z]+)?$" $resource) }}
+{{- fail (printf "extraResources: resource %q is not a resource name (lower case letters, digits and dashes, an optional /subresource)" $resource) }}
+{{- end }}
+{{- if not (regexMatch "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$" $group) }}
+{{- fail (printf "extraResources: group %q is not an API group name (empty for the core group)" $group) }}
+{{- end }}
+{{- if has $resource (list "secrets" "pods/exec" "pods/attach" "pods/portforward" "serviceaccounts/token" "nodes/proxy") }}
+{{- fail (printf "extraResources: %s/%s is refused by the read-only guard (spec 04)" ($group | default "core") $resource) }}
+{{- end }}
+{{- end }}
 - apiGroups: [""]
   resources: [pods, pods/log, pods/status, events, services, endpoints, persistentvolumeclaims, serviceaccounts, replicationcontrollers, limitranges, resourcequotas]
   verbs: [get, list, watch]
@@ -31,7 +47,7 @@ wildcard (read-only guard, spec 04).
   verbs: [get, list]
 {{- range $r := . }}
 - apiGroups: [{{ $r.group | default "" | quote }}]
-  resources: [{{ $r.resource }}]
+  resources: [{{ $r.resource | quote }}]
   verbs: [get, list, watch]
 {{- end }}
 {{- end -}}

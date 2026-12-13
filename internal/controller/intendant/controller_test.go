@@ -230,7 +230,7 @@ func (f *fixture) startManager(t *testing.T) {
 	t.Helper()
 	skip := true
 	mgr, err := ctrl.NewManager(f.operator, ctrl.Options{
-		Scheme: f.scheme, Cache: cachescope.Options(ns, engineNS, platform.OperatorNamespaceKinds()),
+		Scheme: f.scheme, Cache: cachescope.Options(ns, engineNS, platform.OperatorNamespaceKinds()), Client: cachescope.ClientOptions(),
 		Metrics: metricsserver.Options{BindAddress: "0"}, Controller: config.Controller{SkipNameValidation: &skip},
 	})
 	if err != nil {

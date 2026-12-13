@@ -302,9 +302,15 @@ type KubernetesSpec struct {
 // cannot be declared: a connector reads, and never reads credentials.
 // +kubebuilder:validation:XValidation:rule="!(self.resource in ['secrets', 'pods/exec', 'pods/attach', 'pods/portforward'])",message="secrets, pods/exec, pods/attach and pods/portforward cannot be read by a connector (read-only guard)"
 type ResourceRef struct {
+	// An API group name; empty for the core group.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
 	// +optional
 	Group string `json:"group,omitempty"`
+	// A resource name, lower case, with an optional subresource.
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(/[a-z]+)?$`
 	Resource string `json:"resource"`
 }
 

@@ -34,7 +34,6 @@ import (
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareinvestigations,verbs=get;list;watch;create,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareinvestigations/status,verbs=patch,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecaredocs,verbs=get;list;watch,namespace=takecare-system
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch,namespace=takecare-system
 
 // Reconciler admits investigations into the queue, and ends a Running
 // record nobody follows any more (the backstop).
