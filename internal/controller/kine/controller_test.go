@@ -376,12 +376,16 @@ func TestRoutes(t *testing.T) {
 		k.Spec.ContentTools = []string{invGet}
 	})
 	f.agentReady(t)
-	k := f.waitCondition(t, "kine", v1alpha1.ConditionEngineReady, metav1.ConditionTrue, ReasonReady)
+	// Wait for Ready, not EngineReady alone: the controller may see the
+	// Agent's status before its ModelConfig cache catches up (two kinds,
+	// two informers), and Ready needs both.
+	k := f.waitCondition(t, "kine", v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
 	for _, c := range []struct {
 		condType string
 		status   metav1.ConditionStatus
 		reason   string
 	}{
+		{v1alpha1.ConditionEngineReady, metav1.ConditionTrue, ReasonReady},
 		{v1alpha1.ConditionLevelSupported, metav1.ConditionTrue, ReasonSupported},
 		{v1alpha1.ConditionModelResolved, metav1.ConditionTrue, ReasonResolved},
 		{v1alpha1.ConditionConnectorsReady, metav1.ConditionTrue, ReasonReady},
