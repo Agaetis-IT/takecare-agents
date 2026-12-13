@@ -2,13 +2,13 @@ markers:
 - action: Deny
   level: Practitioner
   name: allowed-models
-  policy: ranger-deny-role-intendant-intendant-model-big
-  target: HTTPRoute/role-intendant-intendant-model-big
+  policy: ranger-deny-role-intendant-9-intendant-model-3-big
+  target: HTTPRoute/role-intendant-9-intendant-model-3-big
 spec:
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
-    name: role-intendant-intendant-model-big
+    name: role-intendant-9-intendant-model-3-big
   traffic:
     authorization:
       action: Require

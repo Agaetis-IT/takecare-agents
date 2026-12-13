@@ -127,7 +127,7 @@ twin_doc_gone() {
   ! grep -qE "/${docagent}(-|\$)" <<<"$kagent" || return 1
   grep -qx "agent[.a-z0-9]*/${iagent}" <<<"$kagent" || return 1
   grep -qx "remotemcpserver[.a-z0-9]*/${iagent}-map" <<<"$kagent" || return 1
-  kubectl -n "$NS" get httproute role-intendant-smoke-intendant-mcp-prometheus >/dev/null
+  kubectl -n "$NS" get httproute role-intendant-15-smoke-intendant-mcp-10-prometheus >/dev/null
 }
 retry_twin_doc_gone() { # the garbage collection is asynchronous: the last try decides
   local _
@@ -387,11 +387,13 @@ mcp_diagnose() {
   local path="${1#*://*/}" status first
   status="$(grep -o '^HTTP [0-9]*$' <<<"$2" | tail -1)"
   first="$(grep -v '^HTTP [0-9]*$' <<<"$2" | grep -v '^$' | head -1 | cut -c1-200)"
-  # /mcp/<namespace>/<kind>.<role>/<connector> is served by role-<kind>-<role>-mcp-<connector>.
-  local role connector policy tools
+  # /mcp/<namespace>/<kind>.<role>/<connector> is served by
+  # role-<kind>-<n>-<role>-mcp-<m>-<connector>, n and m the names' lengths.
+  local role connector name policy tools
   IFS=/ read -r _ _ role connector <<<"$path"
+  name="${role#*.}"
   policy="$(kubectl -n "$NS" get agentgatewaypolicies -o jsonpath='{range .items[*]}{.metadata.name} generation={.metadata.generation} {.spec.backend.mcp.authorization.policy.matchExpressions[0]}{"\n"}{end}' 2>/dev/null |
-    grep -F "role-${role%%.*}-${role#*.}-mcp-${connector} " || true)"
+    grep -F "role-${role%%.*}-${#name}-${name}-mcp-${#connector}-${connector} " || true)"
   tools="$(kubectl -n "$NS" get takecareconnector "$connector" -o jsonpath='{range .status.tools[*]}{.name} {end}' 2>/dev/null || true)"
   {
     echo "      last answer: ${status:-no status}: ${first:-empty body}"
@@ -823,7 +825,7 @@ apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata: { name: smoke-bib-allow, namespace: ${NS} }
 spec:
-  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: role-doc-smoke-doc-mcp-kubernetes }]
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: role-doc-9-smoke-doc-mcp-10-kubernetes }]
   traffic: { authorization: { action: Allow, policy: { matchExpressions: ["true"] } } }
 EOF
   check "with an Allow co-attached to the route, another account's token is still refused (403)" \
@@ -1075,13 +1077,13 @@ EOF
   check "the Doc's Agent lists the read tools of its three connectors, every reference with toolNames" \
     bash -c "for _ in \$(seq 30); do kubectl -n kagent get agent ${agent} >/dev/null 2>&1 && break; sleep 2; done; t=\$(kubectl -n kagent get agent ${agent} -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}={.mcpServer.toolNames}{\"\\n\"}{end}'); [[ \$(grep -c '=\\[\"' <<<\"\$t\") == 3 && \"\$t\" == *pods_list* && \"\$t\" == *execute_query* && \"\$t\" == *blast_radius* ]]"
   check "the Doc's gateway policy for the map connector lets its five read tools through (spec 08 §9)" \
-    test "$(kubectl -n "$NS" get agentgatewaypolicy role-doc-smoke-doc-mcp-map -o jsonpath='{.spec.backend.mcp.authorization.policy.matchExpressions[0]}')" = 'mcp.tool.name in ["blast_radius", "entry", "map_at", "neighbours", "path"]'
+    test "$(kubectl -n "$NS" get agentgatewaypolicy role-doc-9-smoke-doc-mcp-3-map -o jsonpath='{.spec.backend.mcp.authorization.policy.matchExpressions[0]}')" = 'mcp.tool.name in ["blast_radius", "entry", "map_at", "neighbours", "path"]'
   check "the Agent's content-capture switches follow the platform" \
     bash -c "want=\$(kubectl get takecareplatform main -o jsonpath='{.spec.observability.captureContent}'); for v in ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS TRACELOOP_TRACE_CONTENT; do [[ \$(kubectl -n kagent get agent ${agent} -o jsonpath=\"{.spec.declarative.deployment.env[?(@.name=='\$v')].value}\") == \"\${want:-false}\" ]] || exit 1; done"
   check "the Doc's own ModelConfig goes through its model route, by its Bib sidecar on loopback (spec 01, ADR 0030)" \
     test "$(kubectl -n kagent get modelconfig ${agent} -o jsonpath='{.spec.openAI.baseUrl}')" = "http://127.0.0.1:15080/roles/doc.smoke-doc/models/default/v1"
   check "the Doc's model route leads to the model's backend" \
-    test "$(kubectl -n "$NS" get httproute role-doc-smoke-doc-model-default -o jsonpath='{.spec.rules[0].backendRefs[0].name}')" = "model-default"
+    test "$(kubectl -n "$NS" get httproute role-doc-9-smoke-doc-model-7-default -o jsonpath='{.spec.rules[0].backendRefs[0].name}')" = "model-default"
   check "EngineReady=True: the agent's card answers through the gateway's A2A route" \
     wait_condition_long takecaredoc smoke-doc EngineReady True 300
   check "the smoke Doc's scope.entities is covered through the Map's entry tool: no blind spot (spec 08 §7)" \
@@ -1140,7 +1142,7 @@ EOF
   # (burst 30) and the model cap at 1000, quick calls on the Doc's model
   # route meet the gateway's entry. A changed limit starts a fresh bucket;
   # the restore waits on the data plane, and the EXIT trap restores too.
-  local droute=role-doc-smoke-doc-model-default glimited=() g429=0 gcode
+  local droute=role-doc-9-smoke-doc-model-7-default glimited=() g429=0 gcode
   RANGER_CAPS_SAVED="$(kubectl get takecareranger main -o jsonpath='{.spec.caps}')"
   kubectl patch takecareranger main --type=merge \
     -p '{"spec":{"caps":{"gateway":{"requestsPerMinute":30,"burst":30},"models":[{"name":"default","requestsPerMinute":1000,"burst":1000}]}}}' >/dev/null
@@ -1208,7 +1210,7 @@ EOF
   tools="$(kubectl -n "$NS" get takecareconnector kubernetes -o jsonpath='{.spec.tools}')"
   kubectl -n "$NS" patch takecareconnector kubernetes --type=merge -p '{"spec":{"tools":[{"name":"pods_log","class":"act"}]}}' >/dev/null
   for _ in $(seq 30); do
-    [[ "$(kubectl -n "$NS" get agentgatewaypolicy role-doc-smoke-doc-mcp-kubernetes -o jsonpath='{.spec.backend.mcp.authorization.policy.matchExpressions[0]}')" != *pods_log* ]] && break
+    [[ "$(kubectl -n "$NS" get agentgatewaypolicy role-doc-9-smoke-doc-mcp-10-kubernetes -o jsonpath='{.spec.backend.mcp.authorization.policy.matchExpressions[0]}')" != *pods_log* ]] && break
     sleep 2
   done
   local route="${gw}/mcp/${NS}/doc.smoke-doc/kubernetes" AUTH
@@ -1286,7 +1288,7 @@ EOF
   # The Ranger's per-model cap covers every role kind's model route
   # (spec 09 §4): the Intendant's route to the capped model gets its own
   # cap, and a run of quick calls is answered 429 by the gateway.
-  local icap=ranger-cap-role-intendant-smoke-intendant-model-default
+  local icap=ranger-cap-role-intendant-15-smoke-intendant-model-7-default
   check "the gateway accepted ${icap}, the per-model cap on the Intendant's model route" \
     bash -c "for _ in \$(seq 30); do [[ \$(kubectl -n ${NS} get agentgatewaypolicy ${icap} -o jsonpath='{.status.ancestors[0].conditions[?(@.type==\"Accepted\")].status}' 2>/dev/null) == True ]] && exit 0; sleep 2; done; exit 1"
   # The model route admits the Intendant's agent alone once its Bib is in
@@ -1325,7 +1327,7 @@ EOF
   check "get_rules naming rules that match the pattern is let through" \
     mcp_allowed kagent smoke-a2a "${iroute}/prometheus" get_rules '{"type":"alert","exclude_alerts":true,"rule_name":["HighErrorRate"]}'
   check "the argument rule on the Intendant's metrics route is Accepted and Attached" \
-    bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy role-intendant-smoke-intendant-mcp-prometheus-calls -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
+    bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy role-intendant-15-smoke-intendant-mcp-10-prometheus-calls -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
   local bad
   for bad in '{"type":"all","exclude_alerts":true}' '{"type":"alert"}' '{"type":"alert","exclude_alerts":true,"prometheus_url":"http://elsewhere"}' '{"type":"alert","exclude_alerts":true,"rule_name":["high-error"]}'; do
     check "get_rules with ${bad} is refused by the gateway's argument rule (403)" \
@@ -1409,7 +1411,7 @@ apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata: { name: smoke-foreign-jwt, namespace: ${NS} }
 spec:
-  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: role-intendant-smoke-intendant-model-default }]
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: role-intendant-15-smoke-intendant-model-7-default }]
   traffic:
     jwtAuthentication:
       mode: Strict
@@ -1447,10 +1449,10 @@ spec:
   connectors: { cluster: [kubernetes], metrics: [prometheus], report: report }
   report: { practitioner: on-call }
 EOF
-  local twin=role-doc-smoke-intendant-mcp-prometheus twinagent=takecare-doc-smoke-intendant
+  local twin=role-doc-15-smoke-intendant-mcp-10-prometheus twinagent=takecare-doc-smoke-intendant
   local twinroute="${gw}/mcp/${NS}/doc.smoke-intendant/prometheus"
   check "the Doc's and the Intendant's metrics routes match their own exact paths" \
-    bash -c "for _ in \$(seq 30); do [[ \$(kubectl -n ${NS} get httproute ${twin} -o jsonpath='{.spec.rules[0].matches[0].path.value}' 2>/dev/null) == /mcp/${NS}/doc.smoke-intendant/prometheus ]] && break; sleep 2; done; [[ \$(kubectl -n ${NS} get httproute ${twin} -o jsonpath='{.spec.rules[0].matches[0].path.value}') == /mcp/${NS}/doc.smoke-intendant/prometheus && \$(kubectl -n ${NS} get httproute role-intendant-smoke-intendant-mcp-prometheus -o jsonpath='{.spec.rules[0].matches[0].path.value}') == /mcp/${NS}/intendant.smoke-intendant/prometheus ]]"
+    bash -c "for _ in \$(seq 30); do [[ \$(kubectl -n ${NS} get httproute ${twin} -o jsonpath='{.spec.rules[0].matches[0].path.value}' 2>/dev/null) == /mcp/${NS}/doc.smoke-intendant/prometheus ]] && break; sleep 2; done; [[ \$(kubectl -n ${NS} get httproute ${twin} -o jsonpath='{.spec.rules[0].matches[0].path.value}') == /mcp/${NS}/doc.smoke-intendant/prometheus && \$(kubectl -n ${NS} get httproute role-intendant-15-smoke-intendant-mcp-10-prometheus -o jsonpath='{.spec.rules[0].matches[0].path.value}') == /mcp/${NS}/intendant.smoke-intendant/prometheus ]]"
   check "the allow-list on the Doc's metrics route is Accepted and Attached" \
     bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy ${twin} -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
   # The twin is a Doc: its route takes its own agent's Bib once its agent
@@ -1490,7 +1492,7 @@ EOF
   local let_through="the gateway let through a call its argument rule on the metrics route refuses"
   local closed="the gateway's argument rule on the metrics route is not enforced; the route's tool list refused the canary"
   local proven="the gateway's argument rule on the metrics route is proven: the rules are read from the next survey"
-  local calls=role-intendant-smoke-intendant-mcp-prometheus-calls
+  local calls=role-intendant-15-smoke-intendant-mcp-10-prometheus-calls
   kubectl -n "$NS" apply -f - >/dev/null <<EOF
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
@@ -1581,14 +1583,14 @@ EOF
   check "the Kiné reaches Ready=True, its agent running in kagent" \
     wait_condition_long takecarekine smoke-kine Ready True 300
   check "the allow-list on the Kiné's history route is Accepted and Attached" \
-    bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy role-kine-smoke-kine-mcp-history -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
-  local kcap=ranger-cap-role-kine-smoke-kine-model-default
+    bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy role-kine-10-smoke-kine-mcp-7-history -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
+  local kcap=ranger-cap-role-kine-10-smoke-kine-model-7-default
   check "the gateway accepted ${kcap}, the per-model cap on the Kiné's model route" \
     bash -c "for _ in \$(seq 30); do [[ \$(kubectl -n ${NS} get agentgatewaypolicy ${kcap} -o jsonpath='{.status.ancestors[0].conditions[?(@.type==\"Accepted\")].status}' 2>/dev/null) == True ]] && exit 0; sleep 2; done; exit 1"
   # Absence read from a listing that succeeded and holds the allow-list:
   # a failed kubectl call must not pass for an absent rule.
   check "the Kiné's history route has no argument rule" \
-    bash -c "p=\$(kubectl -n ${NS} get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=kine.smoke-kine -o name) && grep -qx 'agentgatewaypolicy[.a-z]*/role-kine-smoke-kine-mcp-history' <<<\"\$p\" && ! grep -qx 'agentgatewaypolicy[.a-z]*/role-kine-smoke-kine-mcp-history-calls' <<<\"\$p\""
+    bash -c "p=\$(kubectl -n ${NS} get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=kine.smoke-kine -o name) && grep -qx 'agentgatewaypolicy[.a-z]*/role-kine-10-smoke-kine-mcp-7-history' <<<\"\$p\" && ! grep -qx 'agentgatewaypolicy[.a-z]*/role-kine-10-smoke-kine-mcp-7-history-calls' <<<\"\$p\""
   local kroute="${gw}/mcp/${NS}/kine.smoke-kine/history" kagent=takecare-kine-smoke-kine ktoken
   # The Kiné's routes admit its agent alone (lot B2): every call below
   # presents its token.
@@ -1608,7 +1610,7 @@ EOF
   # The deny: the Kiné's kind may call another model only. The Kiné's
   # model route has had no call yet: the first ones meet the deny, not the
   # cap.
-  local kchat="${gw}/roles/kine.smoke-kine/models/default/v1/chat/completions" kdeny=ranger-deny-role-kine-smoke-kine-model-default kcode kcodes=()
+  local kchat="${gw}/roles/kine.smoke-kine/models/default/v1/chat/completions" kdeny=ranger-deny-role-kine-10-smoke-kine-model-7-default kcode kcodes=()
   RANGER_MODELS_SAVED="$(kubectl get takecareranger main -o jsonpath='{.spec.models}')"
   RANGER_MODELS_TOUCHED=1
   kubectl patch takecareranger main --type=merge -p '{"spec":{"models":[{"kind":"TakeCareKine","allowed":["smoke-other"]}]}}' >/dev/null
@@ -1670,11 +1672,11 @@ spec:
 EOF
   check "the code-propose connector is Ready, propose_change classed propose" \
     bash -c "for _ in \$(seq 60); do [[ \$(kubectl -n ${NS} get takecareconnector code-propose -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status} {.status.tools[?(@.name==\"propose_change\")].class}') == 'True propose' ]] && exit 0; sleep 2; done; exit 1"
-  local mcalls=role-mecano-smoke-mecano-mcp-code-propose-calls
+  local mcalls=role-mecano-12-smoke-mecano-mcp-12-code-propose-calls
   check "the argument rule on the Mécano's propose route is Accepted and Attached" \
     bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy ${mcalls} -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
   check "the propose route's allow-list admits propose_change once the rule is enforced" \
-    bash -c "for _ in \$(seq 30); do [[ \$(kubectl -n ${NS} get agentgatewaypolicy role-mecano-smoke-mecano-mcp-code-propose -o jsonpath='{.spec.backend.mcp.authorization.policy.matchExpressions[0]}' 2>/dev/null) == *propose_change* ]] && exit 0; sleep 2; done; exit 1"
+    bash -c "for _ in \$(seq 30); do [[ \$(kubectl -n ${NS} get agentgatewaypolicy role-mecano-12-smoke-mecano-mcp-12-code-propose -o jsonpath='{.spec.backend.mcp.authorization.policy.matchExpressions[0]}' 2>/dev/null) == *propose_change* ]] && exit 0; sleep 2; done; exit 1"
   local mroute="${gw}/mcp/${NS}/mecano.smoke-mecano" file='[{"path":"deploy/smoke/app.yaml","content":"smoke"}]'
   local good="{\"repository\":\"smoke/listed\",\"branch\":\"takecare/mecano/smoke-1\",\"title\":\"smoke\",\"body\":\"smoke\",\"files\":${file}}"
   # The Mécano's MCP routes admit its agent and the operator (lot B2): the

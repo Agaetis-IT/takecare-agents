@@ -40,7 +40,7 @@ func TestConnectorInTwoSlots(t *testing.T) {
 	}
 	reconciled()
 	version := func() string {
-		obj, err := f.get(routes.PolicyGVK, ns, "role-doc-doc-mcp-both")
+		obj, err := f.get(routes.PolicyGVK, ns, "role-doc-3-doc-mcp-4-both")
 		if err != nil {
 			t.Fatal(err)
 		}

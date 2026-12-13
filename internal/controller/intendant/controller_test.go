@@ -420,7 +420,7 @@ func (f *fixture) policy(t *testing.T, name, connector string) (string, bool) {
 	t.Helper()
 	u := &unstructured.Unstructured{}
 	u.SetGroupVersionKind(routes.PolicyGVK)
-	err := f.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: "role-intendant-" + name + "-mcp-" + connector}, u)
+	err := f.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: routes.MCPPolicyName(routes.Role{Kind: "intendant", Name: name}, connector)}, u)
 	if err != nil {
 		return "", false
 	}

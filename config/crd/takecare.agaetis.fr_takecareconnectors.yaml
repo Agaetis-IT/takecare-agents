@@ -132,8 +132,9 @@ spec:
                     items:
                       description: |-
                         ResourceRef names a resource of an API group (the core group is empty).
-                        Secrets and the pod subresources the read-only guard forbids (spec 04)
-                        cannot be declared: a connector reads, and never reads credentials.
+                        Secrets, the pod subresources the read-only guard forbids (spec 04),
+                        ServiceAccount tokens and the kubelet proxy cannot be declared, as the
+                        charts refuse them: a connector reads, and never reads credentials.
                       properties:
                         group:
                           description: An API group name; empty for the core group.
@@ -151,10 +152,11 @@ spec:
                       - resource
                       type: object
                       x-kubernetes-validations:
-                      - message: secrets, pods/exec, pods/attach and pods/portforward
-                          cannot be read by a connector (read-only guard)
+                      - message: secrets, pods/exec, pods/attach, pods/portforward,
+                          serviceaccounts/token and nodes/proxy cannot be read by
+                          a connector (read-only guard)
                         rule: '!(self.resource in [''secrets'', ''pods/exec'', ''pods/attach'',
-                          ''pods/portforward''])'
+                          ''pods/portforward'', ''serviceaccounts/token'', ''nodes/proxy''])'
                     type: array
                   namespaces:
                     items:

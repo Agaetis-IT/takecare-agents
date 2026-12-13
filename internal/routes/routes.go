@@ -136,14 +136,22 @@ func CallsPolicyName(r Role, connector string) string { return mcpName(r, connec
 // route to a connector (its MCP authorization).
 func MCPPolicyName(r Role, connector string) string { return mcpName(r, connector) }
 
-// Names of the generated objects.
-func mcpName(r Role, connector string) string {
-	return fmt.Sprintf("role-%s-%s-mcp-%s", r.Kind, r.Name, connector)
-}
-func a2aName(r Role) string { return fmt.Sprintf("role-%s-%s-a2a", r.Kind, r.Name) }
-func modelName(r Role, model string) string {
-	return fmt.Sprintf("role-%s-%s-model-%s", r.Kind, r.Name, model)
-}
+// Names of the generated objects (spec 05): role-<kind>-<role>-a2a,
+// role-<kind>-<role>-mcp-<connector> and role-<kind>-<role>-model-<model>,
+// where each free name is written as <length>-<name>. A role's kind is a
+// constant without "-"; the length says where a name ends, so that no
+// name, whatever "-" it holds, reads as another role's, another
+// connector's or a suffix: a Doc x with a connector y-mcp-z and a Doc
+// x-mcp-y with a connector z get two routes, and a connector named c-calls
+// or c-bib never takes the argument rule or the Bib policy of connector c.
+func mcpName(r Role, connector string) string { return roleName(r) + "-mcp-" + sized(connector) }
+func a2aName(r Role) string                   { return roleName(r) + "-a2a" }
+func modelName(r Role, model string) string   { return roleName(r) + "-model-" + sized(model) }
+
+func roleName(r Role) string { return "role-" + r.Kind + "-" + sized(r.Name) }
+
+// sized writes a name after its length in characters.
+func sized(name string) string { return strconv.Itoa(len(name)) + "-" + name }
 
 // ModelPath is the role's route to one of the platform's models (spec 01):
 // its own path, so that a policy can cap or allow a role's model calls.
@@ -227,6 +235,9 @@ func EnsureMCP(ctx context.Context, c client.Client, g Gateway, r Role, m MCP) e
 			return fmt.Errorf("delete policy %s: %w", calls.GetName(), err)
 		}
 	}
+	if err := carryOver(ctx, c, r, legacyMCPName(r, m.Connector), name); err != nil {
+		return err
+	}
 	route := r.object(HTTPRouteGVK, name)
 	// Exact: every MCP client of ours uses the route's URL as rendered,
 	// with POST, GET and DELETE on that one path (spec 05).
@@ -252,6 +263,9 @@ func EnsureA2A(ctx context.Context, c client.Client, g Gateway, r Role, ep engin
 	if err := apply.Strict(ctx, c, backend); err != nil {
 		return fmt.Errorf("apply backend %s: %w", name, err)
 	}
+	if err := carryOver(ctx, c, r, legacyA2AName(r), name); err != nil {
+		return err
+	}
 	route := r.object(HTTPRouteGVK, name)
 	route.Object["spec"] = g.routeSpec(ep.Path, pathPrefix, name)
 	if err := apply.Strict(ctx, c, route); err != nil {
@@ -265,6 +279,9 @@ func EnsureA2A(ctx context.Context, c client.Client, g Gateway, r Role, ep engin
 // route only says which role calls it.
 func EnsureModel(ctx context.Context, c client.Client, g Gateway, r Role, model string) error {
 	name := modelName(r, model)
+	if err := carryOver(ctx, c, r, legacyModelName(r, model), name); err != nil {
+		return err
+	}
 	route := r.object(HTTPRouteGVK, name)
 	labels := route.GetLabels()
 	labels[ModelLabel] = model
@@ -342,6 +359,10 @@ func MCPRouteName(r Role, connector string) string { return mcpName(r, connector
 
 // ModelRouteName names a role's route to a model.
 func ModelRouteName(r Role, model string) string { return modelName(r, model) }
+
+// NamePrefix starts the name of each of a role's objects: "mcp-",
+// "model-" or "a2a" follows it.
+func NamePrefix(r Role) string { return roleName(r) + "-" }
 
 // ApplyBib applies a route's Bib policy with the role's labels and owner,
 // like the route's other policies.

@@ -44,15 +44,15 @@ const (
 
 // docRoutes are one Doc's routes to two models.
 var docRoutes = []modelRoute{
-	{name: "role-doc-doc-model-big", kind: v1alpha1.KindTakeCareDoc, model: modelBig},
-	{name: "role-doc-doc-model-default", kind: v1alpha1.KindTakeCareDoc, model: modelDefault},
+	{name: "role-doc-3-doc-model-3-big", kind: v1alpha1.KindTakeCareDoc, model: modelBig},
+	{name: "role-doc-3-doc-model-7-default", kind: v1alpha1.KindTakeCareDoc, model: modelDefault},
 }
 
 // The Intendant's per-model policies the tests expect.
 const (
-	intendantCapBig     = "ranger-cap-role-intendant-intendant-model-big"
-	intendantCapDefault = "ranger-cap-role-intendant-intendant-model-default"
-	intendantDenyBig    = "ranger-deny-role-intendant-intendant-model-big"
+	intendantCapBig     = "ranger-cap-role-intendant-9-intendant-model-3-big"
+	intendantCapDefault = "ranger-cap-role-intendant-9-intendant-model-7-default"
+	intendantDenyBig    = "ranger-deny-role-intendant-9-intendant-model-3-big"
 )
 
 // policyYAML is a policy's spec and Markers, as the golden files hold them.
@@ -67,8 +67,8 @@ func policyYAML(t *testing.T, p policy) []byte {
 
 // intendantRoutes are one Intendant's routes to two models.
 var intendantRoutes = []modelRoute{
-	{name: "role-intendant-intendant-model-big", kind: v1alpha1.KindTakeCareIntendant, model: modelBig},
-	{name: "role-intendant-intendant-model-default", kind: v1alpha1.KindTakeCareIntendant, model: modelDefault},
+	{name: "role-intendant-9-intendant-model-3-big", kind: v1alpha1.KindTakeCareIntendant, model: modelBig},
+	{name: "role-intendant-9-intendant-model-7-default", kind: v1alpha1.KindTakeCareIntendant, model: modelDefault},
 }
 
 // The per-model Markers cover every role kind's model routes: a cap on a
@@ -93,7 +93,7 @@ func TestRenderIntendantRoutes(t *testing.T) {
 		}
 	}
 	want := []string{policyJournal,
-		"ranger-cap-role-doc-doc-model-default",
+		"ranger-cap-role-doc-3-doc-model-7-default",
 		intendantDenyBig,
 		intendantCapDefault}
 	if !slices.Equal(got, want) {
@@ -129,7 +129,7 @@ func TestRenderGatewayOnCappedRoutes(t *testing.T) {
 					capped = append(capped, p)
 				}
 			}
-			if len(capped) != 1 || capped[0].name != "ranger-cap-role-doc-doc-model-big" {
+			if len(capped) != 1 || capped[0].name != "ranger-cap-role-doc-3-doc-model-3-big" {
 				t.Fatalf("route caps %v, want the big model's route only", capped)
 			}
 			local := capped[0].spec["traffic"].(map[string]any)["rateLimit"].(map[string]any)["local"].([]any)

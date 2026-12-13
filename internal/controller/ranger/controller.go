@@ -344,11 +344,35 @@ func (r *Reconciler) modelRoutes(ctx context.Context) ([]modelRoute, error) {
 	var out []modelRoute
 	for i := range list.Items {
 		if kind, ok := roleKind(&list.Items[i]); ok {
-			out = append(out, modelRoute{name: list.Items[i].GetName(), kind: kind, model: list.Items[i].GetLabels()[routes.ModelLabel]})
+			mr := modelRoute{name: list.Items[i].GetName(), kind: kind, model: list.Items[i].GetLabels()[routes.ModelLabel]}
+			out = append(out, mr)
+			if renamed, ok := renamedRoute(&list.Items[i], mr.model); ok {
+				mr.name = renamed
+				out = append(out, mr)
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b modelRoute) int { return strings.Compare(a.name, b.name) })
-	return out, nil
+	return slices.CompactFunc(out, func(a, b modelRoute) bool { return a.name == b.name }), nil
+}
+
+// renamedRoute is the name a route to a model of 0.8 takes in this
+// release (routes.ModelRouteName), when o has its legacy name: its role's
+// operator renders the new route after the Ranger's policies on it, which
+// the role's operator copies first from the legacy route's (routes'
+// carry-over). Rendering them here as well while the legacy route stands
+// keeps them from being pruned before the new route reaches this cache.
+// Removed at 1.0.0-rc.1, with the carry-over.
+func renamedRoute(o *unstructured.Unstructured, model string) (string, bool) {
+	kind, name, ok := strings.Cut(o.GetLabels()[routes.RoleLabel], ".")
+	if !ok || model == "" {
+		return "", false
+	}
+	r := routes.Role{Kind: kind, Name: name}
+	if o.GetName() != routes.LegacyModelRouteName(r, model) {
+		return "", false
+	}
+	return routes.ModelRouteName(r, model), true
 }
 
 // roleKind is the kind spec.models names for a model route: the kind of

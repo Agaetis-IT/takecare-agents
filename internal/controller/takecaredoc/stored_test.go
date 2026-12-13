@@ -5,6 +5,7 @@ package takecaredoc
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -120,7 +121,7 @@ func TestStoredLongDocDeleted(t *testing.T) {
 	if _, err := f.get(modelConfigGVK, engineNS, agentName); !apierrors.IsNotFound(err) {
 		t.Errorf("the model configuration is left: %v", err)
 	}
-	if _, err := f.get(routes.HTTPRouteGVK, ns, "role-doc-"+name+"-a2a"); !apierrors.IsNotFound(err) {
+	if _, err := f.get(routes.HTTPRouteGVK, ns, "role-doc-"+strconv.Itoa(len(name))+"-"+name+"-a2a"); !apierrors.IsNotFound(err) {
 		t.Errorf("the A2A route is left: %v", err)
 	}
 }

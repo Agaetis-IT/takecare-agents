@@ -25,8 +25,8 @@ func TestMarkersReachTheMecano(t *testing.T) {
 	role := mecano.RoleOf(m)
 	h.must(routes.EnsureModel(h.ctx, h.c, routes.Gateway{Name: gatewayNm}, role, modelBig))
 	const (
-		capBig  = "ranger-cap-role-mecano-mecano-model-big"
-		denyBig = "ranger-deny-role-mecano-mecano-model-big"
+		capBig  = "ranger-cap-role-mecano-6-mecano-model-3-big"
+		denyBig = "ranger-deny-role-mecano-6-mecano-model-3-big"
 	)
 	tokens := int64(1000)
 	h.must(h.c.Create(h.ctx, &v1alpha1.TakeCareRanger{Name: Name, Spec: v1alpha1.TakeCareRangerSpec{
@@ -42,7 +42,7 @@ func TestMarkersReachTheMecano(t *testing.T) {
 		p, err := h.policy(name)
 		h.must(err)
 		refs, _, _ := unstructured.NestedSlice(p.Object, "spec", "targetRefs")
-		if len(refs) != 1 || refs[0].(map[string]any)["name"] != "role-mecano-mecano-model-big" {
+		if len(refs) != 1 || refs[0].(map[string]any)["name"] != "role-mecano-6-mecano-model-3-big" {
 			t.Errorf("%s targets %v, want the Mécano's model route", name, refs)
 		}
 	}

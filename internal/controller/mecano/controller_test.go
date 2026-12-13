@@ -308,7 +308,7 @@ func (f *fixture) get(gvk schema.GroupVersionKind, namespace, name string) (*uns
 // not exist.
 func (f *fixture) allowList(t *testing.T, connector string) string {
 	t.Helper()
-	p, err := f.get(routes.PolicyGVK, ns, "role-mecano-mecano-mcp-"+connector)
+	p, err := f.get(routes.PolicyGVK, ns, routes.MCPPolicyName(routes.Role{Kind: Kind, Name: mecanoName}, connector))
 	if apierrors.IsNotFound(err) {
 		return ""
 	}
@@ -323,7 +323,7 @@ func (f *fixture) allowList(t *testing.T, connector string) string {
 // exist.
 func (f *fixture) callRule(t *testing.T) string {
 	t.Helper()
-	p, err := f.get(routes.PolicyGVK, ns, "role-mecano-mecano-mcp-"+connPropose+"-calls")
+	p, err := f.get(routes.PolicyGVK, ns, routes.CallsPolicyName(routes.Role{Kind: Kind, Name: mecanoName}, connPropose))
 	if apierrors.IsNotFound(err) {
 		return ""
 	}
@@ -434,7 +434,7 @@ func gatewayVerdict(generation int64, conds ...map[string]any) map[string]any {
 // policy's current generation as agentgateway stamps it.
 func (f *fixture) acceptCallRule(t *testing.T, ok bool) {
 	t.Helper()
-	name := "role-mecano-mecano-mcp-" + connPropose + "-calls"
+	name := routes.CallsPolicyName(routes.Role{Kind: Kind, Name: mecanoName}, connPropose)
 	var obj *unstructured.Unstructured
 	eventually(t, "the policy "+name, func() (bool, string) {
 		var err error
@@ -489,13 +489,13 @@ func TestApprenticeRoutesAndAgent(t *testing.T) {
 		t.Errorf("level %s, next %v, finalizers %v", m.Status.Level, m.Status.NextMaintenanceTime, m.Finalizers)
 	}
 	want := []string{
-		"AgentgatewayBackend/role-mecano-mecano-a2a",
-		"AgentgatewayPolicy/role-mecano-mecano-mcp-code", "AgentgatewayPolicy/role-mecano-mecano-mcp-kubernetes",
-		"AgentgatewayPolicy/role-mecano-mecano-mcp-releases", "AgentgatewayPolicy/role-mecano-mecano-mcp-staging",
-		"HTTPRoute/role-mecano-mecano-a2a",
-		"HTTPRoute/role-mecano-mecano-mcp-code", "HTTPRoute/role-mecano-mecano-mcp-kubernetes",
-		"HTTPRoute/role-mecano-mecano-mcp-releases", "HTTPRoute/role-mecano-mecano-mcp-staging",
-		"HTTPRoute/role-mecano-mecano-model-default",
+		"AgentgatewayBackend/role-mecano-6-mecano-a2a",
+		"AgentgatewayPolicy/role-mecano-6-mecano-mcp-10-kubernetes", "AgentgatewayPolicy/role-mecano-6-mecano-mcp-4-code",
+		"AgentgatewayPolicy/role-mecano-6-mecano-mcp-7-staging", "AgentgatewayPolicy/role-mecano-6-mecano-mcp-8-releases",
+		"HTTPRoute/role-mecano-6-mecano-a2a",
+		"HTTPRoute/role-mecano-6-mecano-mcp-10-kubernetes", "HTTPRoute/role-mecano-6-mecano-mcp-4-code",
+		"HTTPRoute/role-mecano-6-mecano-mcp-7-staging", "HTTPRoute/role-mecano-6-mecano-mcp-8-releases",
+		"HTTPRoute/role-mecano-6-mecano-model-7-default",
 	}
 	eventually(t, "the routes", func() (bool, string) {
 		got := f.roleObjects(t, mecanoName)

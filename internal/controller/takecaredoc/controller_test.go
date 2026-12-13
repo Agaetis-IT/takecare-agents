@@ -30,10 +30,17 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
+	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
+
+// testDoc is the gateway role of the Doc named doc that most tests create.
+var testDoc = routes.Role{Kind: doc.Kind, Name: testDocName}
+
+// testDocName names that Doc.
+const testDocName = "doc"
 
 const (
 	ns       = "takecare-system"
@@ -301,7 +308,7 @@ func (f *fixture) agentTools(t *testing.T) map[string][]string {
 
 func (f *fixture) policy(t *testing.T) string {
 	t.Helper()
-	obj, err := f.get(routes.PolicyGVK, ns, "role-doc-doc-mcp-kubernetes")
+	obj, err := f.get(routes.PolicyGVK, ns, "role-doc-3-doc-mcp-10-kubernetes")
 	if err != nil {
 		return ""
 	}
@@ -424,7 +431,7 @@ func TestCustomerToolLeavesAndReturns(t *testing.T) {
 // route has none.
 func (f *fixture) policyOf(t *testing.T, connector string) string {
 	t.Helper()
-	obj, err := f.get(routes.PolicyGVK, ns, "role-doc-doc-mcp-"+connector)
+	obj, err := f.get(routes.PolicyGVK, ns, routes.MCPPolicyName(testDoc, connector))
 	if err != nil {
 		return ""
 	}
@@ -479,7 +486,7 @@ func TestRendering(t *testing.T) {
 	if got := f.policy(t); got != `mcp.tool.name in ["pods_list", "pods_log"]` {
 		t.Errorf("gateway policy = %s", got)
 	}
-	if _, err := f.get(routes.HTTPRouteGVK, ns, "role-doc-doc-a2a"); err != nil {
+	if _, err := f.get(routes.HTTPRouteGVK, ns, "role-doc-3-doc-a2a"); err != nil {
 		t.Errorf("no A2A route: %v", err)
 	}
 	if _, err := f.get(serverGVK, engineNS, agent+"-runbooks"); err == nil {
@@ -523,7 +530,7 @@ func TestRendering(t *testing.T) {
 	if m, _, _ := unstructured.NestedString(ag.Object, "spec", "declarative", "modelConfig"); m != agent {
 		t.Errorf("the agent's modelConfig = %q, want its own %q", m, agent)
 	}
-	route, err := f.get(routes.HTTPRouteGVK, ns, "role-doc-doc-model-default")
+	route, err := f.get(routes.HTTPRouteGVK, ns, "role-doc-3-doc-model-7-default")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,13 +627,13 @@ func TestRendering(t *testing.T) {
 		}{
 			{agentGVK, engineNS, agent},
 			{modelConfigGVK, engineNS, agent},
-			{routes.HTTPRouteGVK, ns, "role-doc-doc-model-default"},
+			{routes.HTTPRouteGVK, ns, "role-doc-3-doc-model-7-default"},
 			{serverGVK, engineNS, agent + "-kubernetes"},
 			{schema.GroupVersionKind{Version: "v1", Kind: kindConfigMap}, engineNS, agent + "-instructions"},
-			{routes.HTTPRouteGVK, ns, "role-doc-doc-a2a"},
-			{routes.HTTPRouteGVK, ns, "role-doc-doc-mcp-kubernetes"},
-			{routes.PolicyGVK, ns, "role-doc-doc-mcp-kubernetes"},
-			{routes.BackendGVK, ns, "role-doc-doc-a2a"},
+			{routes.HTTPRouteGVK, ns, "role-doc-3-doc-a2a"},
+			{routes.HTTPRouteGVK, ns, "role-doc-3-doc-mcp-10-kubernetes"},
+			{routes.PolicyGVK, ns, "role-doc-3-doc-mcp-10-kubernetes"},
+			{routes.BackendGVK, ns, "role-doc-3-doc-a2a"},
 		} {
 			if _, err := f.get(o.gvk, o.namespace, o.name); err == nil {
 				t.Errorf("%s %s/%s is left", o.gvk.Kind, o.namespace, o.name)

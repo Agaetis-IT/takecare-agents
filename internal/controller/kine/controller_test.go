@@ -401,20 +401,20 @@ func TestRoutes(t *testing.T) {
 	histPolicy := `mcp.tool.name in ["investigation_get", "investigations_list", "reviews_list"]`
 	eventually(t, "the routes", func() (bool, string) {
 		got := strings.Join(f.roleObjects(t, "kine"), " ")
-		want := "HTTPRoute/role-kine-kine-a2a HTTPRoute/role-kine-kine-mcp-history HTTPRoute/role-kine-kine-mcp-incidents HTTPRoute/role-kine-kine-model-default " +
-			"AgentgatewayPolicy/role-kine-kine-mcp-history AgentgatewayPolicy/role-kine-kine-mcp-incidents AgentgatewayBackend/role-kine-kine-a2a"
+		want := "HTTPRoute/role-kine-4-kine-a2a HTTPRoute/role-kine-4-kine-mcp-7-history HTTPRoute/role-kine-4-kine-mcp-9-incidents HTTPRoute/role-kine-4-kine-model-7-default " +
+			"AgentgatewayPolicy/role-kine-4-kine-mcp-7-history AgentgatewayPolicy/role-kine-4-kine-mcp-9-incidents AgentgatewayBackend/role-kine-4-kine-a2a"
 		return got == want, got
 	})
-	if got := f.expression(t, "role-kine-kine-mcp-history"); got != histPolicy {
+	if got := f.expression(t, "role-kine-4-kine-mcp-7-history"); got != histPolicy {
 		t.Errorf("history allow-list = %s", got)
 	}
-	if got := f.expression(t, "role-kine-kine-mcp-incidents"); got != `mcp.tool.name in ["search"]` {
+	if got := f.expression(t, "role-kine-4-kine-mcp-9-incidents"); got != `mcp.tool.name in ["search"]` {
 		t.Errorf("knowledge allow-list = %s", got)
 	}
 	for _, c := range []struct{ route, match, path, backend string }{
-		{"role-kine-kine-mcp-history", "Exact", "/mcp/" + ns + "/kine.kine/history", "mcp-history"},
-		{"role-kine-kine-a2a", "PathPrefix", "/api/a2a/" + engineNS + "/takecare-kine-kine", "role-kine-kine-a2a"},
-		{"role-kine-kine-model-default", "PathPrefix", "/roles/kine.kine/models/default", "model-default"},
+		{"role-kine-4-kine-mcp-7-history", "Exact", "/mcp/" + ns + "/kine.kine/history", "mcp-history"},
+		{"role-kine-4-kine-a2a", "PathPrefix", "/api/a2a/" + engineNS + "/takecare-kine-kine", "role-kine-4-kine-a2a"},
+		{"role-kine-4-kine-model-7-default", "PathPrefix", "/roles/kine.kine/models/default", "model-default"},
 	} {
 		r, err := f.get(routes.HTTPRouteGVK, c.route)
 		if err != nil {
@@ -432,7 +432,7 @@ func TestRoutes(t *testing.T) {
 			t.Errorf("route %s labels: %v", c.route, l)
 		}
 	}
-	if r, _ := f.get(routes.HTTPRouteGVK, "role-kine-kine-model-default"); r.GetLabels()[routes.ModelLabel] != "default" {
+	if r, _ := f.get(routes.HTTPRouteGVK, "role-kine-4-kine-model-7-default"); r.GetLabels()[routes.ModelLabel] != "default" {
 		t.Errorf("the model route has no model label: %v", r.GetLabels())
 	}
 	if _, err := f.get(agentGVK, agentKine); err != nil {
@@ -442,7 +442,7 @@ func TestRoutes(t *testing.T) {
 	// The same allow-list at Apprentice, and Expert works as Practitioner.
 	f.update(t, "kine", func(k *v1alpha1.TakeCareKine) { k.Spec.Level = v1alpha1.LevelApprentice })
 	f.waitCondition(t, "kine", v1alpha1.ConditionLevelSupported, metav1.ConditionTrue, ReasonSupported)
-	if got := f.expression(t, "role-kine-kine-mcp-history"); got != histPolicy {
+	if got := f.expression(t, "role-kine-4-kine-mcp-7-history"); got != histPolicy {
 		t.Errorf("history allow-list at Apprentice = %s", got)
 	}
 	f.update(t, "kine", func(k *v1alpha1.TakeCareKine) { k.Spec.Level = v1alpha1.LevelExpert })
@@ -457,7 +457,7 @@ func TestRoutes(t *testing.T) {
 		k.Spec.Connectors.Knowledge = nil
 	})
 	eventually(t, "the narrowed allow-list and the pruned route", func() (bool, string) {
-		got := f.expression(t, "role-kine-kine-mcp-history")
+		got := f.expression(t, "role-kine-4-kine-mcp-7-history")
 		objs := strings.Join(f.roleObjects(t, "kine"), " ")
 		return got == `mcp.tool.name in ["investigations_list", "reviews_list"]` && !strings.Contains(objs, "incidents"), got + " / " + objs
 	})
@@ -498,7 +498,7 @@ func TestConnectors(t *testing.T) {
 	f.connector(t, connHist, v1alpha1.ConnectorHistory, history, false)
 	f.waitMessage(t, v1alpha1.ConditionConnectorsReady, ReasonHistoryMissing, "connector history is not Ready")
 	eventually(t, "the history route", func() (bool, string) {
-		got := f.expression(t, "role-kine-kine-mcp-history")
+		got := f.expression(t, "role-kine-4-kine-mcp-7-history")
 		return got == `mcp.tool.name in ["investigation_get", "investigations_list", "reviews_list"]`, got
 	})
 
@@ -603,7 +603,7 @@ func TestScopeOverlap(t *testing.T) {
 	f.waitCondition(t, "second", v1alpha1.ConditionEngineReady, metav1.ConditionFalse, "AgentAcceptedPending")
 	eventually(t, "the disjoint Kiné's routes", func() (bool, string) {
 		objs := strings.Join(f.roleObjects(t, "second"), " ")
-		return strings.Contains(objs, "HTTPRoute/role-kine-second-mcp-history"), objs
+		return strings.Contains(objs, "HTTPRoute/role-kine-6-second-mcp-7-history"), objs
 	})
 
 	// A shared namespace, named by an environment entry of a cluster.

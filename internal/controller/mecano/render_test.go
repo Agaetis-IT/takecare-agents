@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestRenderKeepsGoing(t *testing.T) {
 	listed := 0
 	c := interceptor.NewClient(fake.NewClientBuilder().WithScheme(scheme).Build(), interceptor.Funcs{
 		Patch: func(_ context.Context, _ client.WithWatch, obj client.Object, _ client.Patch, _ ...client.PatchOption) error {
-			if strings.HasSuffix(obj.GetName(), "-mcp-"+connPropose+"-calls") {
+			if obj.GetName() == routes.CallsPolicyName(role, connPropose) {
 				return refused
 			}
 			applied = append(applied, obj.GetName())
@@ -58,8 +59,8 @@ func TestRenderKeepsGoing(t *testing.T) {
 	}
 	for _, want := range []string{
 		routes.MCPPolicyName(role, connCode), // the next MCP route
-		"role-mecano-" + mecanoName + "-a2a",
-		"role-mecano-" + mecanoName + "-model-default",
+		"role-mecano-" + strconv.Itoa(len(mecanoName)) + "-" + mecanoName + "-a2a",
+		routes.ModelRouteName(role, "default"),
 	} {
 		if !slices.Contains(applied, want) {
 			t.Errorf("%s not applied after the failing route: %v", want, applied)

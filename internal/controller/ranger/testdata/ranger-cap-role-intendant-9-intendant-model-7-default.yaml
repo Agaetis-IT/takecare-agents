@@ -2,13 +2,13 @@ markers:
 - action: Limit
   level: Practitioner
   name: budget
-  policy: ranger-cap-role-intendant-intendant-model-default
-  target: HTTPRoute/role-intendant-intendant-model-default
+  policy: ranger-cap-role-intendant-9-intendant-model-7-default
+  target: HTTPRoute/role-intendant-9-intendant-model-7-default
 spec:
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
-    name: role-intendant-intendant-model-default
+    name: role-intendant-9-intendant-model-7-default
   traffic:
     rateLimit:
       local:

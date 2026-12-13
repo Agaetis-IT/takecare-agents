@@ -155,7 +155,7 @@ YAML
   check "a knowledge connector not listed, bound to the Doc: Equipped False NotListed, one EquipmentRefused event (spec 18 §7.2)" \
     bash -c "$(declare -f doc_equipped doc_events); NS=$NS; for _ in \$(seq 36); do [[ \$(doc_equipped) == 'False EquipmentRefused: mcpServer ${UNLISTED}: NotListed' && \$(doc_events EquipmentRefused) == 1 ]] && exit 0; sleep 5; done; echo \"Equipped: \$(doc_equipped); events: \$(doc_events EquipmentRefused)\"; exit 1"
   check "the Doc's route to it is absent from the gateway and its agent is not given it (spec 18 §5.3)" \
-    bash -c "! kubectl -n $NS get httproute role-doc-doc-mcp-${UNLISTED} >/dev/null 2>&1 && ! kubectl -n $NS get agentgatewaypolicy role-doc-doc-mcp-${UNLISTED} >/dev/null 2>&1 && [[ \$(kubectl -n kagent get agent takecare-doc-doc -o jsonpath='{.spec.declarative.tools[*].mcpServer.name}') != *${UNLISTED}* ]]"
+    bash -c "! kubectl -n $NS get httproute role-doc-3-doc-mcp-${#UNLISTED}-${UNLISTED} >/dev/null 2>&1 && ! kubectl -n $NS get agentgatewaypolicy role-doc-3-doc-mcp-${#UNLISTED}-${UNLISTED} >/dev/null 2>&1 && [[ \$(kubectl -n kagent get agent takecare-doc-doc -o jsonpath='{.spec.declarative.tools[*].mcpServer.name}') != *${UNLISTED}* ]]"
 }
 
 # unlisted_unbound unbinds UNLISTED and deletes it, before the Intendant's
@@ -402,7 +402,7 @@ intendant() {
   # route to the default model, the Doc's and the Intendant's, accepted by
   # the gateway (spec 09 §4).
   local route
-  for route in role-doc-doc-model-default role-intendant-intendant-model-default; do
+  for route in role-doc-3-doc-model-7-default role-intendant-9-intendant-model-7-default; do
     check "the demo's model cap on ${route} is accepted by the gateway" \
       bash -c "for _ in \$(seq 30); do [[ \$(kubectl -n $NS get agentgatewaypolicy ranger-cap-${route} -o jsonpath='{.status.ancestors[0].conditions[?(@.type==\"Accepted\")].status}' 2>/dev/null) == True ]] && exit 0; sleep 2; done; exit 1"
   done

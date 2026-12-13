@@ -139,7 +139,7 @@ func TestPruneRouteFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := EnsureA2A(ctx, raw, gw, r, engine.Endpoint{Host: "kagent-controller.kagent.svc.cluster.local", Port: 8083, Path: "/api/a2a/kagent/takecare-intendant"}); err != nil {
+	if err := EnsureA2A(ctx, raw, gw, r, engine.Endpoint{Host: engineHost, Port: 8083, Path: "/api/a2a/kagent/takecare-intendant"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range []string{testModel, "old"} {

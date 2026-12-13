@@ -51,7 +51,7 @@ func (f *fixture) bibRules(t *testing.T, name string) map[string]string {
 	out := map[string]string{}
 	for _, p := range list.Items {
 		n := p.GetName()
-		if !strings.HasPrefix(n, "role-intendant-"+name+"-") || !strings.HasSuffix(n, bib.PolicySuffix) {
+		if !strings.HasPrefix(n, fmt.Sprintf("role-intendant-%d-%s-", len(name), name)) || !strings.HasSuffix(n, bib.PolicySuffix) {
 			continue
 		}
 		expr, _, _ := unstructured.NestedStringSlice(p.Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
