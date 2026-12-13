@@ -365,7 +365,7 @@ opentelemetry-collector:
 # the tokens) is in its reach. The provider refuses edits from the UI. It
 # reaches the demo's Prometheus across namespaces; no NetworkPolicy selects
 # Prometheus' pods, so none is added. A working set of about 200 MiB more
-# for the demo, 355 MiB at its peak, bounded at 608 MiB with its sidecar,
+# for the demo, 355 MiB at its peak, bounded at 704 MiB with its sidecar,
 # in the 6 GiB budget (ADR 0017, raised from 5 GiB). Its image and the sidecar's are pinned by
 # tag; hack/preload-images.sh pulls them by the digests of
 # hack/versions.env.
@@ -425,9 +425,16 @@ grafana:
       registry: quay.io
       repository: kiwigrid/k8s-sidecar
       tag: 2.14.3 # pin: K8S_SIDECAR_IMAGE_TAG
+    # The sidecar is Python: importing its modules (the kubernetes client
+    # 36 and the aiohttp it now pulls in) peaks at about 106 MiB of cgroup
+    # memory before any watch starts, 75-78 MiB of it anonymous. At 96Mi it
+    # was killed out of memory within seconds of every start and looped in
+    # CrashLoopBackOff, while Grafana itself never restarted. 192Mi is 1.5
+    # times the process's peak resident memory (about 115 MiB), rounded up;
+    # the e2e reads its real peak.
     resources:
-      requests: { cpu: 10m, memory: 48Mi }
-      limits: { memory: 96Mi }
+      requests: { cpu: 10m, memory: 96Mi }
+      limits: { memory: 192Mi }
     dashboards:
       enabled: true
       label: grafana_dashboard

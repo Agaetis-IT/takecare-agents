@@ -250,7 +250,7 @@ YAML
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=101
+CHECKS_EXPECTED=102
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -835,6 +835,8 @@ run() {
   kine_review "$inv"
   mecano_maintenance
   guide_turn
+  # Last of all, so that it covers the whole run.
+  check "the demo's Grafana and its dashboards sidecar never restarted during the run (values-demo.yaml)" grafana_steady
   if [[ "$checks" -ne "$CHECKS_EXPECTED" || "$failed" -ne 0 ]]; then
     echo "checks: ${checks} run (expected ${CHECKS_EXPECTED}), ${failed} failed"
     local d
@@ -845,6 +847,41 @@ run() {
     exit 1
   fi
   echo "checks: ${checks} run, all passed"
+}
+
+# grafana_steady checks that both containers of the demo's Grafana pod ran
+# the whole e2e without a restart: a container killed out of memory and
+# looping in back-off fails here by its name and its last state. It prints,
+# for the record, the dashboards sidecar's cgroup memory peak (its image has
+# a shell) and each container's working set from the kubelet's summary
+# (Grafana's image is distroless); a reading it cannot take is said, not
+# failed.
+grafana_steady() {
+  local pods pod node peak names
+  pods="$(kubectl -n takecare-grafana get pods -o json)" || return 1
+  if [[ "$(jq '[.items[] | select(.metadata.name | startswith("grafana-"))] | length' <<<"$pods")" -ne 1 ]]; then
+    jq -r '.items[].metadata.name' <<<"$pods"
+    echo "want one Grafana pod in takecare-grafana"
+    return 1
+  fi
+  pod="$(jq -r '.items[] | select(.metadata.name | startswith("grafana-")) | .metadata.name' <<<"$pods")"
+  node="$(jq -r '.items[] | select(.metadata.name | startswith("grafana-")) | .spec.nodeName' <<<"$pods")"
+  jq -r '.items[] | select(.metadata.name | startswith("grafana-")) | .status.containerStatuses[]
+    | "grafana container \(.name): restarts \(.restartCount), last state \(.lastState.terminated.reason // "none")"' <<<"$pods"
+  if peak="$(kubectl -n takecare-grafana exec "$pod" -c grafana-sc-dashboard -- cat /sys/fs/cgroup/memory.peak 2>/dev/null)" &&
+    [[ "$peak" =~ ^[0-9]+$ ]]; then
+    echo "grafana-sc-dashboard memory.peak: $((peak / 1048576)) MiB"
+  else
+    echo "grafana-sc-dashboard memory.peak: not readable"
+  fi
+  kubectl get --raw "/api/v1/nodes/${node}/proxy/stats/summary" 2>/dev/null |
+    jq -r --arg pod "$pod" '.pods[] | select(.podRef.name == $pod) | .containers[]
+      | "\(.name) working set: \((.memory.workingSetBytes // 0) / 1048576 | floor) MiB"' ||
+    echo "Grafana's working set: not readable"
+  names="$(jq -r '[.items[] | select(.metadata.name | startswith("grafana-")) | .status.containerStatuses[].name] | sort | join(",")' <<<"$pods")"
+  [[ "$names" == "grafana,grafana-sc-dashboard" ]] || { echo "Grafana's containers: ${names}"; return 1; }
+  jq -e '[.items[] | select(.metadata.name | startswith("grafana-")) | .status.containerStatuses[]
+    | select(.restartCount > 0 or .ready != true)] | length == 0' <<<"$pods" >/dev/null
 }
 
 # rope_tls makes, before the install (test/e2e/values-e2e.yaml), a private

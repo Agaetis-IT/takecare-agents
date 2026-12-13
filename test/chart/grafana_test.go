@@ -20,10 +20,12 @@ const (
 // grafanaMemory: each container of the demo's Grafana, its memory request
 // and limit. Grafana below its documented 512 MB minimum is killed out of
 // memory at start, and the demo never comes up; the sum of the limits is
-// the bound hack/demo.sh and README.md state.
+// the bound hack/demo.sh and README.md state. The dashboards sidecar is
+// Python: loading its modules alone peaks at about 106 MiB, so at 96Mi it
+// was killed at every start.
 var grafanaMemory = map[string][2]string{
 	"grafana":              {"256Mi", "512Mi"},
-	"grafana-sc-dashboard": {"48Mi", "96Mi"},
+	"grafana-sc-dashboard": {"96Mi", "192Mi"},
 }
 
 // The demo runs Grafana at the pinned image, read-only: anonymous Viewer,
