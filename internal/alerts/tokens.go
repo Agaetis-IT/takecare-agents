@@ -5,6 +5,7 @@ package alerts
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -17,16 +18,24 @@ const TokenTTL = 10 * time.Second
 
 // tokenMemo holds the last tokens read and when they expire. One reader at
 // a time: the requests that arrive during a read wait for it and take its
-// result. A failed read is not kept.
+// result, or give up when their own context is done. A failed read is not
+// kept.
 type tokenMemo struct {
-	mu    sync.Mutex
+	once sync.Once
+	// turn is held by the one request reading or checking the memo.
+	turn  chan struct{}
 	until time.Time
 	list  []candidate
 }
 
 func (m *tokenMemo) get(ctx context.Context, now func() time.Time, read func(context.Context) ([]candidate, error)) ([]candidate, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.once.Do(func() { m.turn = make(chan struct{}, 1) })
+	select {
+	case m.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for the token read: %w", ctx.Err())
+	}
+	defer func() { <-m.turn }()
 	if m.list != nil && now().Before(m.until) {
 		return m.list, nil
 	}

@@ -22,6 +22,11 @@ import (
 // labelCluster is the alert label a workload cluster's rules may carry.
 const labelCluster = "cluster"
 
+// errTokensUnreadable is the tokens that could not be read: the intake
+// cannot tell a right token from a wrong one, and answers 503, which
+// Alertmanager retries, rather than 401, which it does not (spec 02 §1).
+var errTokensUnreadable = errors.New("the alert tokens could not be read")
+
 // candidate is a token the intake accepts and the cluster it identifies.
 type candidate struct {
 	cluster, from string
@@ -35,7 +40,7 @@ type candidate struct {
 // that the time says nothing of which one matched. Two candidates with
 // the presented value are no identity. The tokens are read by name from
 // the API server at most once per TokenTTL: a rotated Secret is seen
-// without a restart.
+// without a restart. A failed read wraps errTokensUnreadable.
 func (h *Handler) authenticate(ctx context.Context, r *http.Request) (string, error) {
 	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || got == "" {
@@ -43,7 +48,7 @@ func (h *Handler) authenticate(ctx context.Context, r *http.Request) (string, er
 	}
 	candidates, err := h.candidates(ctx)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errTokensUnreadable, err)
 	}
 	var matched []candidate
 	for _, c := range candidates {

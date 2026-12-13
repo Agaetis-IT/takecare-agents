@@ -92,3 +92,30 @@ func TestTokenMemoSingleFlight(t *testing.T) {
 		t.Errorf("%d concurrent requests made %d reads, want 1", callers, n)
 	}
 }
+
+// A request waiting behind a slow read gives up when its own context is
+// done, without waiting for the read to end.
+func TestTokenMemoWaiterGivesUp(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	read := func(context.Context) ([]candidate, error) { //nolint:unparam // the memo's read signature
+		close(started)
+		<-release
+		return []candidate{{token: []byte("t")}}, nil
+	}
+	var m tokenMemo
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.get(context.Background(), time.Now, read)
+		done <- err
+	}()
+	<-started
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := m.get(ctx, time.Now, read); !errors.Is(err, context.Canceled) {
+		t.Errorf("waiter with a done context: %v, want %v", err, context.Canceled)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Errorf("reader: %v", err)
+	}
+}

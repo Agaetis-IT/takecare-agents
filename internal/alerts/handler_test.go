@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
@@ -367,6 +369,41 @@ func TestTokenFromAnotherSecret(t *testing.T) {
 		if resp.StatusCode != want {
 			t.Errorf("token %q: %d, want %d", tok, resp.StatusCode, want)
 		}
+	}
+}
+
+// When the token Secrets cannot be read, the intake cannot tell a right
+// token from a wrong one: it answers 503, which Alertmanager retries, and
+// records nothing (spec 02 §1). 401 stays for a token that was read and
+// does not match.
+func TestTokenReadFailureAnswers503(t *testing.T) {
+	f := start(t)
+	base, err := client.NewWithWatch(f.cfg, client.Options{Scheme: f.c.Scheme()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := interceptor.NewClient(base, interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Secret); ok {
+				return errors.New("api server unavailable")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	srv := httptest.NewServer(&Handler{Client: failing, Namespace: ns, Metrics: f.metrics, Resolver: f, Now: func() time.Time { return f.now }})
+	defer srv.Close()
+	f.srv = srv
+	t0 := f.now.Add(-time.Minute)
+	for _, tok := range []string{token, "wrong-token"} {
+		if got := f.post(tok, alert("KubePodCrashLooping", "fp-503", "worker-1", t0, nil)); got != http.StatusServiceUnavailable {
+			t.Errorf("token %q, Secrets unreadable: %d, want %d", tok, got, http.StatusServiceUnavailable)
+		}
+	}
+	if got := f.post("", alert("KubePodCrashLooping", "fp-503", "worker-1", t0, nil)); got != http.StatusUnauthorized {
+		t.Errorf("no token, Secrets unreadable: %d, want %d", got, http.StatusUnauthorized)
+	}
+	if items := f.investigations(); len(items) != 0 {
+		t.Errorf("%d investigations recorded while the tokens could not be read, want 0", len(items))
 	}
 }
 

@@ -178,6 +178,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cluster, err := h.authenticate(ctx, r)
+	if errors.Is(err, errTokensUnreadable) {
+		logger.Error(err, "alerts not authenticated")
+		http.Error(w, "could not check the token, retry", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		logger.V(1).Info("rejected", "reason", err.Error())
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
