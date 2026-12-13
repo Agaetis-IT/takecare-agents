@@ -35,6 +35,7 @@ What they render at the pins, in the release namespace `takecare-system` (the ch
 - **Upgrade**: the upgrade replaces agentgateway's ClusterRoleBinding `agentgateway-write-role-takecare-system` with a RoleBinding of the same name in the release namespace. A Gateway another team created in another namespace with TakeCare's agentgateway GatewayClass is no longer provisioned; that was never a supported use, and the changelog's upgrade note says it.
 - Whoever can read agentgateway's ServiceAccount token can still read every Secret of the cluster: that token is as sensitive as a cluster-wide Secret reader, and the right to run pods or read tokens in the release namespace must be granted accordingly.
 - Specs: spec 02 §3 (the operator's rights and this ADR), spec 04 (the third golden test of the read-only guard section).
+
 ## Rejected alternatives
 
 - **Patching or post-rendering the subcharts' RBAC.** It would diverge from the pinned upstream, break on each bump, and could break the controllers in ways only a cluster shows; ADR 0001 keeps the operator thin and ADR 0002 installs the building blocks as published.
