@@ -22,7 +22,7 @@ By taking part, you agree to follow the [code of conduct](CODE_OF_CONDUCT.md). T
 
 ## Tests and lint
 
-A pull request is ready when `make generate` changes nothing, and `make lint` and `make test` pass locally; CI runs the same targets. Tests are table-driven, deterministic (no sleeps: wait with a timeout) and never call a real cluster, model or Slack, except the end-to-end and bench workflows. `AGENTS.md` has the details.
+A pull request is ready when `make generate` changes nothing, and `make lint` and `make test` pass locally; CI runs the same targets. `make lint` and `make test` use the Go toolchain `go.mod` names, as CI does, never switching to another one (`GOTOOLCHAIN`), and keep Go's caches in `go-scratch/` inside the repository's git directory, shared by its git worktrees, rather than in your home folder (`GOCACHE`, `GOMODCACHE`, `GOLANGCI_LINT_CACHE`; set any of them to override it, and remove the folder to reclaim the space). envtest still keeps its port locks in your user cache folder (`kubebuilder-envtest`, under `$HOME/Library/Caches` on macOS, `$XDG_CACHE_HOME` on Linux): under a sandbox that refuses it, point `HOME` or `XDG_CACHE_HOME` at a writable folder for `make test`. `make gitleaks` scans the working tree for secrets, and `make gitleaks GITLEAKS_MODE=git` the history, from a git worktree too; a scan that read nothing fails. Tests are table-driven, deterministic (no sleeps: wait with a timeout) and never call a real cluster, model or Slack, except the end-to-end and bench workflows. `AGENTS.md` has the details.
 
 ## Conventions
 
@@ -40,6 +40,10 @@ Every commit must be signed off: `git commit -s` adds a `Signed-off-by` line, by
 - A maintainer gives a first answer to your pull request within five working days.
 - Pull requests are reviewed against the specs in [`docs/specs/`](docs/specs/) and the decisions in [`docs/adr/`](docs/adr/). A change that contradicts an accepted decision is not merged as is.
 - A change of design starts with an ADR proposal (`docs/adr/`, Status "Proposed"), discussed before the code.
+
+## Merging (maintainers)
+
+A pull request is squash-merged with its title, at the commit the approving review read, once every check is green. `hack/merge-pr.sh <PR> <full head sha>` does it in one command: it refuses unless the pull request's head is that commit and every check passed or was skipped (no check at all is a refusal), marks a draft ready, runs `gh pr merge <PR> --squash --admin --subject "<title> (#<PR>)" --match-head-commit <sha>`, and prints the squash commit. `-R OWNER/REPO` names the repository (gh's by default), `--body-file FILE` sets the squash commit's body, for example its `Closes #N` lines, and `--dry-run` runs every check and prints the commands instead. `--admin` bypasses the review requirement only: use the script only after an approving review.
 
 ## Your first contribution
 
