@@ -246,6 +246,7 @@ func (w *Runner) passRun(ctx context.Context, s *v1alpha1.TakeCareSurvey, rec pa
 	logger := log.FromContext(ctx).WithValues("survey", s.Name)
 	run := engine.Run{
 		Namespace: w.EngineNamespace, Agent: surveyagent.AgentName(rec.in), GatewayURL: rec.gateway,
+		A2ARoute:       roleagent.A2ARoute(roleOf(rec.in)),
 		Message:        surveyagent.Message(res, rec.in.Spec.Scope, rec.rev),
 		ConversationID: s.Name,
 	}

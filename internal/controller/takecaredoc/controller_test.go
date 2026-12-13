@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	ktypes "k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -130,8 +131,8 @@ func startWith(t *testing.T, opt func(*Reconciler)) *fixture {
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()},
 		Models: &kagent0103.Models{Client: mgr.GetClient()},
 		MCP:    f.maps,
-		Probe: func(_ context.Context, url string) error {
-			f.probed.Store(url)
+		Probe: func(_ context.Context, url string, route ktypes.NamespacedName) error {
+			f.probed.Store(url + " " + route.String())
 			if f.answer.Load() {
 				return nil
 			}
@@ -503,7 +504,8 @@ func TestRendering(t *testing.T) {
 	// The engine calls the agent ready, its card does not answer yet.
 	f.agentReady(t)
 	f.waitCondition(t, "doc", v1alpha1.ConditionEngineReady, metav1.ConditionFalse, ReasonAgentStarting)
-	if url, _ := f.probed.Load().(string); url != gwURL+"/api/a2a/kagent/takecare-doc-doc/.well-known/agent-card.json" {
+	// The probe names the Doc's A2A route, whose Bib decides the token.
+	if url, _ := f.probed.Load().(string); url != gwURL+"/api/a2a/kagent/takecare-doc-doc/.well-known/agent-card.json "+ns+"/role-doc-3-doc-a2a" {
 		t.Errorf("the card is probed at %q, not through the gateway's A2A route", url)
 	}
 	f.answer.Store(true)
@@ -517,7 +519,7 @@ func TestRendering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u, _, _ := unstructured.NestedString(mc.Object, "spec", "openAI", "baseUrl"); u != gwURL+"/roles/doc.doc/models/default/v1" {
+	if u, _, _ := unstructured.NestedString(mc.Object, "spec", "openAI", "baseUrl"); u != gwURL+"/roles/"+ns+"/doc.doc/models/default/v1" {
 		t.Errorf("the Doc's ModelConfig baseUrl = %q, not its model route", u)
 	}
 	if m, _, _ := unstructured.NestedString(mc.Object, "spec", "model"); m != "m" {

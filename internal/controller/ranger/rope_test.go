@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -145,16 +146,28 @@ func TestRopeRequestLimit(t *testing.T) {
 	}
 }
 
-// The journal on the internal Gateway is unchanged: the caller is the
-// Rope's only.
-func TestInternalJournalHasNoCaller(t *testing.T) {
-	for _, p := range render(&v1alpha1.TakeCareRanger{}, "gw", nil) {
-		if p.name != policyJournal {
-			continue
+// The journal on the platform's Gateway carries the caller's identity at
+// every level, as the Rope's does: each agent's Bib and the operator's
+// (lot B3, spec 09 §7). The Ranger's level does not change it.
+func TestInternalJournalHasTheCaller(t *testing.T) {
+	for _, lvl := range []v1alpha1.Level{"", v1alpha1.LevelApprentice, v1alpha1.LevelPractitioner, v1alpha1.LevelExpert} {
+		found := 0
+		for _, p := range render(&v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{Level: lvl}}, "gw", nil) {
+			if p.name != policyJournal {
+				continue
+			}
+			found++
+			add := p.spec["frontend"].(map[string]any)["accessLog"].(map[string]any)["attributes"].(map[string]any)["add"].([]any)
+			want := []any{
+				map[string]any{keyName: semconv.Journal, "expression": `"ranger"`},
+				map[string]any{keyName: semconv.CallerIdentity, "expression": `jwt.iss + " " + jwt.sub`},
+			}
+			if diff := cmp.Diff(want, add); diff != "" {
+				t.Errorf("level %q: the platform's journal (-want +got):\n%s", lvl, diff)
+			}
 		}
-		add := p.spec["frontend"].(map[string]any)["accessLog"].(map[string]any)["attributes"].(map[string]any)["add"].([]any)
-		if len(add) != 1 {
-			t.Errorf("the internal journal adds %v", add)
+		if found != 1 {
+			t.Errorf("level %q: %d journal policies, want 1", lvl, found)
 		}
 	}
 }

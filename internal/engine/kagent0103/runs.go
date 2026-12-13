@@ -18,6 +18,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
 	"go.opentelemetry.io/otel/propagation"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/ranger"
@@ -57,6 +58,16 @@ const cancelUnsupported = "Cancellation is not supported"
 type Runs struct {
 	// HTTP is the shared client for A2A calls; its timeout bounds one call.
 	HTTP *http.Client
+	// Bib wraps the transport of a run's calls on its role's A2A route
+	// (engine.Run.A2ARoute) with the operator's own token, once the
+	// route's Bib policy is in force (roleagent.A2ABib). Set, a run that
+	// names no route is refused before anything is sent.
+	Bib RouteTransport
+}
+
+// RouteTransport wraps the transport of the calls on one A2A route.
+type RouteTransport interface {
+	Transport(next http.RoundTripper, route types.NamespacedName) http.RoundTripper
 }
 
 var _ engine.Runs = (*Runs)(nil)
@@ -98,6 +109,12 @@ func (g *Runs) client(ctx context.Context, r engine.Run) (*a2aclient.Client, *at
 	next := base.Transport
 	if next == nil {
 		next = http.DefaultTransport
+	}
+	if g.Bib != nil {
+		if r.A2ARoute.Name == "" || r.A2ARoute.Namespace == "" {
+			return nil, nil, fmt.Errorf("the run of %s names no A2A route", r.Agent)
+		}
+		next = g.Bib.Transport(next, r.A2ARoute)
 	}
 	// The shared client's timeout (30 s, cmd/operator/main.go) bounds one
 	// read of the task: a read that hangs fails with class timeout, so the

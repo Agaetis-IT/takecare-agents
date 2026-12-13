@@ -64,6 +64,15 @@ type BibState struct {
 type Route struct {
 	Name     string
 	Subjects []string
+	// OperatorOnly marks a route only the operator calls, the role's A2A
+	// route: its policy waits for no agent's roll and is applied at once.
+	OperatorOnly bool
+}
+
+// A2A is the role's A2A route, which admits the operator alone in 1.0
+// (ADR 0030, decision 5): its runs and its agent-card checks.
+func (b *Bib) A2A(role routes.Role) Route {
+	return Route{Name: routes.A2ARouteName(role), Subjects: []string{b.Operator}, OperatorOnly: true}
 }
 
 // Routes gives each named route the same subjects.
@@ -100,7 +109,7 @@ func (b *Bib) Policies(ctx context.Context, c client.Client, role routes.Role, r
 		if err != nil {
 			return BibState{}, err
 		}
-		if current == nil && !agentReady {
+		if current == nil && !agentReady && !r.OperatorOnly {
 			pending++
 			continue
 		}

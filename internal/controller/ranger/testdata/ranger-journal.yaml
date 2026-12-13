@@ -11,6 +11,8 @@ spec:
         add:
         - expression: '"ranger"'
           name: takecare.journal
+        - expression: jwt.iss + " " + jwt.sub
+          name: takecare.caller_identity
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: Gateway

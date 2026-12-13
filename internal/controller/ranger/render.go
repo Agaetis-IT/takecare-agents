@@ -90,12 +90,22 @@ func journal() map[string]any {
 // only knows the token: the approved list's entry name is in the record
 // and on the turn's trace, under takecare.caller (spec 16 §7, §12). A line without a verified token
 // (a refused call) has no jwt, so the attribute is left out of it.
-func ropeJournal() map[string]any {
+func ropeJournal() map[string]any { return callerJournal() }
+
+// callerJournal is the journal with the caller's identity on each line:
+// on the Rope Gateway the Guide's callers, on the platform's Gateway each
+// agent's Bib and the operator's (ADR 0030; spec 09 §7). At every level,
+// since the Bib is.
+func callerJournal() map[string]any {
 	j := journal()
 	add, _ := j["attributes"].(map[string]any)
-	add["add"] = append(add["add"].([]any), map[string]any{keyName: semconv.CallerIdentity, "expression": `jwt.iss + " " + jwt.sub`})
+	add["add"] = append(add["add"].([]any), map[string]any{keyName: semconv.CallerIdentity, "expression": callerKey})
 	return j
 }
+
+// callerKey is a caller's identity, the token's issuer and subject: the
+// Rope's limit key (bib.RateKey) and the Expert's budget key.
+const callerKey = `jwt.iss + " " + jwt.sub`
 
 // RopeRequestLimit is the Ranger's gateway request limit as it holds on
 // the Rope Gateway: the requests only, since no model traffic goes there;
@@ -165,7 +175,7 @@ func render(rg *v1alpha1.TakeCareRanger, gateway string, routes []modelRoute) []
 
 	out := []policy{{
 		name:    policyJournal,
-		spec:    map[string]any{keyTargetRefs: target, "frontend": map[string]any{"accessLog": journal()}},
+		spec:    map[string]any{keyTargetRefs: target, "frontend": map[string]any{"accessLog": callerJournal()}},
 		markers: []v1alpha1.Marker{marker("journal", policyJournal, actionLog)},
 	}}
 

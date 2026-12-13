@@ -190,6 +190,97 @@ func TestOperatorTokenSourceOnlyInTheRunners(t *testing.T) {
 	}
 }
 
+// The operator's token reaches the roles' A2A routes through one A2ABib
+// in main (lot B3): built once with the token source, given to the one A2A
+// run client every role shares and to the Doc's agent-card probe, and to
+// nothing else.
+func TestOperatorTokenOnTheA2ARoutes(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join("..", "..", "cmd", "operator", "main.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a2aBibs, runs, probes []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CompositeLit:
+			sel, _ := n.Type.(*ast.SelectorExpr)
+			switch {
+			case sel == nil:
+			case sel.Sel.Name == "A2ABib" && isIdent(sel.X, "roleagent"):
+				a2aBibs = append(a2aBibs, keyed(n, "Token"))
+			case sel.Sel.Name == "Runs" && isIdent(sel.X, "kagent0103"):
+				runs = append(runs, keyed(n, "Bib"))
+			}
+		case *ast.CallExpr:
+			if sel, ok := n.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "HTTPCardProbe" && len(n.Args) == 2 {
+				if id, ok := n.Args[1].(*ast.Ident); ok {
+					probes = append(probes, id.Name)
+				}
+			}
+		}
+		return true
+	})
+	if !slices.Equal(a2aBibs, []string{"operatorBib"}) || !slices.Equal(runs, []string{"a2aBib"}) || !slices.Equal(probes, []string{"a2aBib"}) {
+		t.Errorf("A2ABib tokens %v, A2A run clients' Bib %v, card probe's %v; want [operatorBib], [a2aBib], [a2aBib]", a2aBibs, runs, probes)
+	}
+}
+
+// keyed is the identifier a composite literal gives the key, empty when
+// it sets none.
+func keyed(lit *ast.CompositeLit, key string) string {
+	for _, e := range lit.Elts {
+		if kv, ok := e.(*ast.KeyValueExpr); ok && isIdent(kv.Key, key) {
+			if id, ok := kv.Value.(*ast.Ident); ok {
+				return id.Name
+			}
+			return "?"
+		}
+	}
+	return ""
+}
+
+// Every run names its role's A2A route, by which the A2A client decides
+// the token: a run built without it is refused before anything is sent
+// (kagent0103.Runs), so a new builder that forgets it fails here first.
+func TestRunsNameTheirA2ARoute(t *testing.T) {
+	fset := token.NewFileSet()
+	var builders, missing []string
+	for _, root := range []string{".", filepath.Join("..", "doc")} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			f, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				return err
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				if sel, ok := lit.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Run" && isIdent(sel.X, "engine") && len(lit.Elts) > 0 {
+					builders = append(builders, filepath.ToSlash(path))
+					if keyed(lit, "A2ARoute") == "" {
+						missing = append(missing, filepath.ToSlash(path))
+					}
+				}
+				return true
+			})
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(builders)
+	want := []string{"../doc/run.go", "guide/runner.go", "intendant/pass.go", "kine/runner.go", "mecano/maintain.go"}
+	if !slices.Equal(builders, want) || len(missing) > 0 {
+		t.Errorf("run builders %v, want %v; without A2ARoute: %v", builders, want, missing)
+	}
+}
+
 // hasBib says whether e is &mcp.Client{..., Bib: ...}.
 func hasBib(e ast.Expr) bool {
 	u, ok := e.(*ast.UnaryExpr)
