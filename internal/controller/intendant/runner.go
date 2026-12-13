@@ -337,9 +337,13 @@ type Runner struct {
 	// checks nothing. AgentWait bounds the wait (runs.DefaultAgentWait
 	// when zero), never past the pass's deadline: a pass not sent in time
 	// did not finish.
-	Agents     runs.AgentGate
-	AgentWait  time.Duration
-	RunMetrics *runs.Metrics
+	Agents    runs.AgentGate
+	AgentWait time.Duration
+	// SendRetryWait is the wait, after a pass's send that got no answer,
+	// before its task is looked up or, refused at connect, before it is
+	// sent once more (runs.DefaultSendRetryWait when zero).
+	SendRetryWait time.Duration
+	RunMetrics    *runs.Metrics
 	// Usage gives the platform's usage source, nil when it declares no
 	// Prometheus; ScrapeWait is one scrape interval (spec 02 §5).
 	Usage      func(p *v1alpha1.TakeCarePlatform) usage.Source
