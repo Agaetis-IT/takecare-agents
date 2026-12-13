@@ -172,9 +172,9 @@ unlisted_unbound() {
 
 # equipment_add_proposed PHASE DIGEST checks that the survey e2e-equipment
 # Completed and that its equipment ConfigMap holds exactly one Add of
-# UNLISTED carrying DIGEST; otherwise it prints what it saw: the
-# connector's digest and conditions, the survey's equipment status and its
-# ConfigMap's proposals.
+# UNLISTED carrying DIGEST; otherwise it prints what it saw: the survey's
+# start, engine task and conditions, the connector's digest and
+# conditions, the survey's equipment status and its ConfigMap's proposals.
 equipment_add_proposed() {
   local cm
   cm="$(kubectl -n "$NS" get configmap survey-e2e-equipment-equipment -o json 2>&1)"
@@ -184,7 +184,10 @@ equipment_add_proposed() {
       <<<"$cm" >/dev/null 2>&1; then
     return 0
   fi
-  echo "survey phase: $1; connector digest when the survey started: ${2:-none}"
+  echo "survey phase: ${1:-not ended within its bound}; connector digest when the survey started: ${2:-none}"
+  # The survey's run: its start, its engine task and its conditions.
+  kubectl -n "$NS" get takecaresurvey e2e-equipment -o json |
+    jq -c '.status // {} | {startedAt, engine, conditions: [.conditions[]? | {type, status, reason, message, lastTransitionTime}]}' | cut -c1-2000
   kubectl -n "$NS" get takecareconnector "$UNLISTED" \
     -o jsonpath='connector now: digest {.status.toolsDigest}{"\n"}{range .status.conditions[*]}  {.type}={.status} {.reason}: {.message}{"\n"}{end}' | cut -c1-300
   kubectl -n "$NS" get takecaresurvey e2e-equipment -o jsonpath='{.status.equipmentProposals}{"\n"}{.status.layers}{"\n"}' | cut -c1-2000
@@ -224,16 +227,18 @@ YAML
     [[ -n "$digest" ]] && break
     sleep 5
   done
-  phase="$(survey e2e-equipment intendant)"
+  phase="$(survey e2e-equipment intendant "$SURVEY_BOUND")"
   check "a survey proposes the Add of a connector the list does not name, with its tool-set digest, in its own ConfigMap (spec 18 §6.1, AC 7)" \
     bash -c "$(declare -f equipment_add_proposed); NS=$NS UNLISTED=$UNLISTED; equipment_add_proposed '$phase' '$digest'"
   rm -rf "$dir" && mkdir -p "$dir/map"
   if [[ -s bin/demo/digests.yaml ]] && ! cmp -s "$src" bin/demo/digests.yaml; then src=bin/demo/digests.yaml; fi
   equipment_list "$src" >"$dir/equipment.yaml"
-  local ids
+  # No ConfigMap (a survey that did not Complete): no ids, and the check
+  # below fails on its own instead of ending the run here.
+  local ids=""
   ids="$(kubectl -n "$NS" get configmap survey-e2e-equipment-equipment -o json |
     jq -r '[.data | to_entries[] | select(.key != "toolsets")
-      | select((.value | test("(^|\n)action: Update") and (test("(^|\n)entry:") | not)) | not) | .key] | join(",")')"
+      | select((.value | test("(^|\n)action: Update") and (test("(^|\n)entry:") | not)) | not) | .key] | join(",")')" || ids=""
   go build -o bin/takecare ./cmd/takecare
   check "takecare review --equipment-file writes the accepted equipment proposals, which takecare validate --equipment accepts; nothing pushed (spec 18 §6.2, AC 8)" \
     bash -c "bin/takecare review --namespace $NS --survey e2e-equipment --accept '$ids' --no-commit --map-dir $dir/map --state-dir $dir/state --equipment-file $dir/equipment.yaml >$dir/review.out 2>&1 &&
@@ -269,8 +274,17 @@ fixture_usage() {
   jq -r '[.exchanges[].response.usage] | "\(map(.prompt_tokens) | add) \(map(.completion_tokens) | add) \(length)"' "$FIXTURES/$1.json"
 }
 
-# survey NAME INTENDANT creates a survey by hand and prints its phase
-# once it has ended.
+# SURVEY_BOUND is a survey's own bound, in seconds from its start: the
+# agent pass's timeout (intendant.DefaultPassTimeout, 10 min; the engine
+# gets 90% of it) and the wait for the agent's current rendering
+# (runs.DefaultAgentWait, 2 min). A survey still Running past it is stuck,
+# not slow.
+SURVEY_BOUND=$((10 * 60 + 2 * 60))
+
+# survey NAME INTENDANT [BOUND] creates a survey by hand and prints its
+# phase once it has ended. Without BOUND it waits 5 min; with it, BOUND
+# seconds from the survey's start (5 min to start), so the phase printed
+# is its real outcome. An empty phase: it had not ended.
 survey() {
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: takecare.agaetis.fr/v1alpha1
@@ -279,10 +293,24 @@ metadata: {name: $1, namespace: $NS}
 spec:
   intendantRef: {kind: TakeCareIntendant, name: $2}
 EOF
-  local phase=""
-  for _ in $(seq 60); do
+  local phase="" bound="${3:-}" left last="" i
+  [[ -z "$bound" ]] || log "survey $1: waiting up to ${bound}s from its start, its own bound" >&2
+  for ((i = 1; ; i++)); do
     phase="$(kubectl -n "$NS" get takecaresurvey "$1" -o jsonpath='{.status.phase}')"
     [[ "$phase" =~ ^(Completed|Failed|Dropped)$ ]] && break
+    left=""
+    if [[ -n "$bound" ]]; then
+      left="$(kubectl -n "$NS" get takecaresurvey "$1" -o json |
+        jq -r --argjson b "$bound" '.status.startedAt // empty | fromdateiso8601 + $b - now | floor')"
+      # A failed read keeps counting down from the last one.
+      [[ -n "$left" || -z "$last" ]] || left=$((last - 5))
+      last="$left"
+    fi
+    if [[ -n "$left" ]]; then
+      ((left > 0)) || break
+    elif ((i >= 60)); then
+      break
+    fi
     sleep 5
   done
   printf '%s\n' "$phase"
@@ -1237,9 +1265,15 @@ survey_reasons() {
   return 1
 }
 
-# The words of the recorded Doc's answer, of its instructions and of a tool
-# output: a dump holds none of them.
-DUMP_MARKERS=("Ruled-out leads" "on-call diagnostician of a TakeCare staff" "connection reset by peer")
+# The words of the recorded Doc's answer, of its instructions and of two
+# tool outputs (the demo app's log line, internal/demoapp/app.go, and
+# RB-014's procedure as runbooks_get returns it,
+# internal/demo/corpus/seed/runbooks.json): a dump holds none of them. Each
+# is content's own words, never a phrase a component writes too: a bare
+# "connection reset by peer" is also the network error kagent's events
+# report about a server that went away.
+DUMP_MARKERS=("Ruled-out leads" "on-call diagnostician of a TakeCare staff" "db connection reset by peer, retrying"
+  "recycle BEFORE the most impatient element of the path")
 
 # bench_dump: a bench whose wait runs out stops only after hack/dump.sh has
 # saved the cluster's state (spec 04): every file is there and not empty,
@@ -1356,12 +1390,58 @@ record_mode() {
   kubectl -n "$E2E_NS" rollout status deployment/fake-llm --timeout=120s >/dev/null
 }
 
+# The agents' log lines status prints: hack/dump.sh's filter (a level, a
+# task's life or an error, never a line that names content) for the
+# engine's container; the Bib sidecar's access log (methods, path and
+# query, statuses, durations: no body, no header). Then, for every
+# container and kagent's events, no line naming a credential: a database
+# URL (kagent's controller logs its own), a URL with a user, an
+# Authorization header, a bearer or a JWT, a password, an API key, a
+# Slack token, a token, a secret or a cookie (a query string can carry
+# one).
+AGENT_KEEP='(ERROR|WARN|error|warn|[Tt]ask|cancel|[Tt]imeout|[Ss]tart|[Ss]hutdown|[Ee]xception|Traceback)'
+AGENT_DROP='([Cc]ontent|[Pp]rompt|[Mm]essage|"text"|[Aa]rguments|[Rr]esult|[Aa]rtifact|[Hh]istory|[Pp]arts)'
+CREDENTIAL_DROP='(postgres|mysql|sqlite|database|dsn|://[^/[:space:]]*@|authorization|bearer|eyJ[A-Za-z0-9_-]{8,}|passw|api[_-]?key|xox[a-z]-|token|secret|cookie)'
+
+# credential_free reads lines on stdin and leaves out every line naming a
+# credential (CREDENTIAL_DROP).
+credential_free() {
+  grep -viE -- "$CREDENTIAL_DROP" || true
+}
+
+# agent_logs POD prints the filtered log of every container of a kagent
+# agent pod, the previous instance's too when it restarted.
+agent_logs() {
+  local c keep restarts prev
+  for c in $(kubectl -n kagent get "$1" -o jsonpath='{.spec.containers[*].name}'); do
+    keep="$AGENT_KEEP"
+    [[ "$c" == takecare-bib ]] && keep='.'
+    restarts="$(kubectl -n kagent get "$1" -o jsonpath="{.status.containerStatuses[?(@.name==\"${c}\")].restartCount}")" || true
+    for prev in false true; do
+      [[ "$prev" == false || "${restarts:-0}" -gt 0 ]] || continue
+      echo "## ${1#pod/} ${c}, restarts: ${restarts:-0}$([[ "$prev" == false ]] || echo ', the previous instance')"
+      { kubectl -n kagent logs "$1" -c "$c" --tail=300 --timestamps --previous="$prev" 2>&1 |
+        grep -E -- "$keep" | grep -vE -- "$AGENT_DROP" | credential_free; } || true
+    done
+  done
+}
+
 # status prints the cluster's state after a failed run: the pods not
-# running, the TakeCare objects and the logs of the operator and the fakes.
+# running, the TakeCare objects, the surveys that did not Complete, the
+# Intendant's and the Doc's agents (logs filtered) with kagent's events,
+# and the logs of the operator and the fakes.
 status() {
   kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded || true
   kubectl get takecare -A || true
   kubectl -n "$NS" get takecareinvestigations -o yaml || true
+  local s pod
+  for s in $(kubectl -n "$NS" get takecaresurveys -o json | jq -r '.items[] | select(.status.phase != "Completed") | .metadata.name'); do
+    kubectl -n "$NS" get takecaresurvey "$s" -o yaml --show-managed-fields=false || true
+  done
+  { kubectl -n kagent get events --sort-by=.lastTimestamp 2>&1 | credential_free; } || true
+  for pod in $(kubectl -n kagent get pods -o name | grep -E '^pod/takecare-(intendant-intendant|doc-doc)-'); do
+    agent_logs "$pod"
+  done
   kubectl -n "$NS" logs deployment/takecare-operator --tail=200 || true
   kubectl -n "$E2E_NS" logs deployment/fake-llm --tail=100 || true
   kubectl -n "$E2E_NS" logs deployment/fake-slack --tail=50 || true
