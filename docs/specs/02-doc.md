@@ -193,11 +193,12 @@ A `Queued` record's `status.reason` is a **waiting reason**, never a failure: `D
 
 The Doc has no RBAC of its own: it reads the cluster through its `cluster` connector, whose ServiceAccount RBAC is read-only and limited to the connector's namespaces (spec 05). A namespace of `scope.namespaces` that no bound cluster connector reads is a blind spot (§2, Coverage).
 
-The operator's own rights are generated from its controllers' RBAC markers (`config/rbac/role.yaml`, copied into the chart) and stay minimal; `test/chart` freezes them. Three of them are narrower than what a controller-runtime operator usually holds:
+The operator's own rights are generated from its controllers' RBAC markers (`config/rbac/role.yaml`, copied into the chart) and stay minimal; `test/chart` freezes them. Two of them are narrower than what a controller-runtime operator usually holds:
 
 - **Secrets: `get` alone**, in the release namespace (and by one name in the engine namespace). The operator caches no Secret: its client reads each one by name from the API server (`client.CacheOptions.DisableFor`), and no controller watches Secrets, so it never lists nor watches them and cannot enumerate the namespace's Secrets. A Secret created or rotated is taken at the next reconcile: 30 seconds while the object it serves is not Ready, 5 minutes for a Ready platform's provider keys (spec 01's "restoring it needs no other action" holds, within that delay), the connector's discovery interval (10 minutes) for a header or TLS material on a Ready connector, 10 seconds at the alert intake (§1).
 - **Deployments: `patch` by name.** The operator reads the namespace's Deployments (the add-ons', and the Secrets their pod templates use, ADR 0037) and patches one, `takecare-addon-kubernetes`, the add-on it restarts when its server does not see a declared resource (spec 05). Another add-on in that state is reported (`ResourcesListable=False`, reason `StaleDiscovery`), not restarted.
-- **No write outside its namespaces.** The third-party charts' rights are frozen by a golden test, and the ones the pinned versions cannot narrow are recorded in ADR 0038: agentgateway's controller writes what it deploys for a Gateway in the release namespace only (`agentgateway.rbac.gatewayNamespaces`), its reads stay cluster-wide.
+
+The third-party charts' rights are not the operator's: a golden test freezes them (spec 04), agentgateway's controller deploys in the release namespace only (`agentgateway.rbac.gatewayNamespaces`), and ADR 0038 records the ones the pinned versions cannot narrow.
 
 ConfigMaps cannot be named in RBAC: their names are generated from surveys and agents, and Kubernetes cannot restrict `create` by name.
 

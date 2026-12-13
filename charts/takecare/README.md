@@ -48,7 +48,7 @@ alerting:
   existingSecret: alertmanager-takecare-token
 ```
 
-The operator reads the token from its cache, so a rotation of that Secret needs no restart; update Alertmanager's copy at the same time.
+The operator reads the token by name, at most once every 10 seconds, so a rotation of that Secret is taken within 10 seconds and needs no restart; update Alertmanager's copy at the same time.
 
 **Alertmanager run by Prometheus Operator.** When the cluster serves `monitoring.coreos.com/v1alpha1`, the chart creates the AlertmanagerConfig `takecare-doc` in the release namespace: a route with no matcher (the Doc keeps the alerts of its scope and matchers itself) and `continue: true`, to a webhook receiver at the `takecare-alerts` Service with the token Secret. `alerting.alertmanagerConfig.create` forces it on or off (`auto` by default). Two settings of your Alertmanager resource decide whether it is used:
 
@@ -185,7 +185,7 @@ Mirroring every image and installing without Internet access is tracked in issue
 | addons.kubernetes | object | see the keys below | containers/kubernetes-mcp-server, read-only, core toolset. |
 | addons.kubernetes.contentTools | list | `["pods_log"]` | Tools whose result carries payload (ADR 0014): a role reads them only when it lists them in spec.contentTools. |
 | addons.kubernetes.enabled | bool | `false` | Deploy the kubernetes add-on and its connector. |
-| addons.kubernetes.extraResources | list | `[]` | Resources beyond the defaults, for example custom resources. ConfigMaps are read only when listed here: customers keep credentials in them. Secrets and pod exec/attach/portforward are refused by the API. The Intendant's inventory lists kagent Agents only with `{group: kagent.dev, resource: agents}`, and kagent SandboxAgents only with the separate `{group: kagent.dev, resource: sandboxagents}` (spec 10 §8). |
+| addons.kubernetes.extraResources | list | `[]` | Resources beyond the defaults, for example custom resources. ConfigMaps are read only when listed here: customers keep credentials in them. Secrets and pod exec/attach/portforward are refused by the API and the chart; the chart also refuses serviceaccounts/token, nodes/proxy, wildcards and anything but one lower-case resource per entry. The Intendant's inventory lists kagent Agents only with `{group: kagent.dev, resource: agents}`, and kagent SandboxAgents only with the separate `{group: kagent.dev, resource: sandboxagents}` (spec 10 §8). |
 | addons.kubernetes.image | string | `"quay.io/containers/kubernetes_mcp_server:v0.0.67@sha256:e47f6ccc5347e1ea6be495d8d9ab55ac8a995fe87800fb984fa770cebe14ad44"` | The server's image, pinned by digest. |
 | addons.kubernetes.namespaces | list | `[]` | The namespaces the server may read (get, list, watch): workloads, events, logs. The connector's scope; a role's scope must be inside it. |
 | addons.kubernetes.readNodes | bool | `false` | Read the nodes, cluster-wide: get, list and watch on `nodes` only, in a ClusterRole of its own (spec 12 §4). The Mécano reads the cluster's version from the nodes' kubelet version; without it, that version is a blind spot. The right is the connector's: every role bound to this connector (Doc, Kiné, Intendant, Mécano) can then read the node objects. Never nodes/proxy, nodes/stats or nodes/log, and the server's nodes_* tools stay disabled. |

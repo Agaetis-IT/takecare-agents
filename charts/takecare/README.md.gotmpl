@@ -48,7 +48,7 @@ alerting:
   existingSecret: alertmanager-takecare-token
 ```
 
-The operator reads the token from its cache, so a rotation of that Secret needs no restart; update Alertmanager's copy at the same time.
+The operator reads the token by name, at most once every 10 seconds, so a rotation of that Secret is taken within 10 seconds and needs no restart; update Alertmanager's copy at the same time.
 
 **Alertmanager run by Prometheus Operator.** When the cluster serves `monitoring.coreos.com/v1alpha1`, the chart creates the AlertmanagerConfig `takecare-doc` in the release namespace: a route with no matcher (the Doc keeps the alerts of its scope and matchers itself) and `continue: true`, to a webhook receiver at the `takecare-alerts` Service with the token Secret. `alerting.alertmanagerConfig.create` forces it on or off (`auto` by default). Two settings of your Alertmanager resource decide whether it is used:
 

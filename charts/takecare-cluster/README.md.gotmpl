@@ -23,6 +23,6 @@ The workload-cluster package of TakeCare Agents ([ADR 0016](../../docs/adr/0016-
 ## Security requirements
 
 - **NetworkPolicies must be enforced** by the cluster's CNI: they admit the front's mTLS port only and bound the egress to DNS and the API server. The server itself listens on the loopback, so it is never on the pod network; the probe port (`front.probePort`, plain HTTP, `/healthz` and `/readyz` only) is never in the Service, and the kubelet's probes are exempt from the policies on the CNIs TakeCare targets.
-- **The ServiceAccount reads only**: the rules are those of the `takecare` chart's `kubernetes` add-on; `cluster.extraResources` refuses Secrets, `pods/exec`, `pods/attach`, `pods/portforward`, `serviceaccounts/token` and wildcards. `/guardz` checks it at run time.
+- **The ServiceAccount reads only**: the rules are those of the `takecare` chart's `kubernetes` add-on; `cluster.extraResources` refuses Secrets, `pods/exec`, `pods/attach`, `pods/portforward`, `serviceaccounts/token`, `nodes/proxy` and wildcards. `/guardz` checks it at run time.
 
 {{ template "chart.valuesSection" . }}

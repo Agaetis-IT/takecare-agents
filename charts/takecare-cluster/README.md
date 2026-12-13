@@ -23,7 +23,7 @@ The workload-cluster package of TakeCare Agents ([ADR 0016](../../docs/adr/0016-
 ## Security requirements
 
 - **NetworkPolicies must be enforced** by the cluster's CNI: they admit the front's mTLS port only and bound the egress to DNS and the API server. The server itself listens on the loopback, so it is never on the pod network; the probe port (`front.probePort`, plain HTTP, `/healthz` and `/readyz` only) is never in the Service, and the kubelet's probes are exempt from the policies on the CNIs TakeCare targets.
-- **The ServiceAccount reads only**: the rules are those of the `takecare` chart's `kubernetes` add-on; `cluster.extraResources` refuses Secrets, `pods/exec`, `pods/attach`, `pods/portforward`, `serviceaccounts/token` and wildcards. `/guardz` checks it at run time.
+- **The ServiceAccount reads only**: the rules are those of the `takecare` chart's `kubernetes` add-on; `cluster.extraResources` refuses Secrets, `pods/exec`, `pods/attach`, `pods/portforward`, `serviceaccounts/token`, `nodes/proxy` and wildcards. `/guardz` checks it at run time.
 
 ## Values
 
@@ -31,7 +31,7 @@ The workload-cluster package of TakeCare Agents ([ADR 0016](../../docs/adr/0016-
 |-----|------|---------|-------------|
 | alerting.url | string | `""` | The administration cluster's alert intake as this cluster's Alertmanager reaches it (`https://<host>/v1/alerts` through the administration cluster's ingress); printed in the receiver the install notes show. Its token is the connector's `cluster.alertTokenSecretRef`. |
 | apiServer.port | int | `443` | The API server's port, which bounds the pod's egress (a NetworkPolicy cannot name the API server): 443 on most managed clusters, 6443 on k3s. |
-| cluster.extraResources | list | `[]` | Resources beyond the defaults, as {group, resource}, for example custom resources. ConfigMaps are read only when listed here: customers keep credentials in them. Secrets, pods/exec, pods/attach, pods/portforward, serviceaccounts/token and wildcards are refused. The Intendant's inventory lists kagent Agents only with `{group: kagent.dev, resource: agents}`, and kagent SandboxAgents only with the separate `{group: kagent.dev, resource: sandboxagents}` (spec 10 §8). |
+| cluster.extraResources | list | `[]` | Resources beyond the defaults, as {group, resource}, for example custom resources. ConfigMaps are read only when listed here: customers keep credentials in them. Secrets, pods/exec, pods/attach, pods/portforward, serviceaccounts/token, nodes/proxy and wildcards are refused, as is anything but one lower-case resource per entry. The Intendant's inventory lists kagent Agents only with `{group: kagent.dev, resource: agents}`, and kagent SandboxAgents only with the separate `{group: kagent.dev, resource: sandboxagents}` (spec 10 §8). |
 | cluster.name | string | `""` | REQUIRED: the name the administration cluster registers this cluster under (a DNS label), printed in the connector manifest. |
 | cluster.namespaces | list | `[]` | REQUIRED, at least one: the namespaces the ServiceAccount may read (get, list, watch): workloads, events, logs. |
 | cluster.readNodes | bool | `false` | Read the nodes, cluster-wide: get, list and watch on `nodes` only (spec 12 §4), for the Mécano to read this cluster's version from the kubelets. The right is the front's: every role bound to this cluster's connector (Doc, Kiné, Intendant, Mécano) can then read the node objects. Never nodes/proxy, nodes/stats or nodes/log, and the server's nodes_* tools stay disabled. |
