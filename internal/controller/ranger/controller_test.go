@@ -357,8 +357,8 @@ func TestLevelsRefusalAndSuspend(t *testing.T) {
 	h.condition(v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
 
 	h.update(func(rg *v1alpha1.TakeCareRanger) { rg.Spec.Level = v1alpha1.LevelExpert })
-	rg := h.condition(v1alpha1.ConditionLevelSupported, metav1.ConditionFalse, ReasonIdentityPending)
-	if c := meta.FindStatusCondition(rg.Status.Conditions, v1alpha1.ConditionLevelSupported); !strings.Contains(c.Message, "Bib") {
+	rg := h.condition(v1alpha1.ConditionLevelSupported, metav1.ConditionTrue, ReasonSupported)
+	if c := meta.FindStatusCondition(rg.Status.Conditions, v1alpha1.ConditionLevelSupported); c.Message != "level Expert" {
 		t.Errorf("LevelSupported message = %q", c.Message)
 	}
 	h.eventually("one LevelChanged event", func() (bool, string) {

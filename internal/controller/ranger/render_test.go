@@ -147,6 +147,52 @@ func TestRenderGatewayOnCappedRoutes(t *testing.T) {
 	}
 }
 
+// The Expert keeps the gateway budget shared and adds the same limits
+// keyed on the caller's identity: the total never loosens. Below Expert,
+// and on a capped model route (one agent per route), nothing is keyed.
+func TestRenderPerCallerCaps(t *testing.T) {
+	tokens, requests, burst := int64(1000), int32(60), int32(10)
+	gateway := &v1alpha1.Budget{TokensPerHour: &tokens, RequestsPerMinute: &requests, Burst: &burst}
+	shared := []string{"map[tokens:1000 unit:Hours]", "map[burst:10 requests:60 unit:Minutes]"}
+	keyed := []string{
+		"map[key:" + callerKey + " tokens:1000 unit:Hours]",
+		"map[burst:10 key:" + callerKey + " requests:60 unit:Minutes]",
+	}
+	routes := []modelRoute{{name: "role-doc-3-doc-model-7-default", kind: "TakeCareDoc", model: "default"}}
+	for _, tc := range []struct {
+		level v1alpha1.Level
+		want  []string
+	}{
+		{v1alpha1.LevelPractitioner, shared},
+		{v1alpha1.LevelExpert, append(slices.Clone(shared), keyed...)},
+	} {
+		t.Run(string(tc.level), func(t *testing.T) {
+			rg := &v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{
+				Level: tc.level,
+				Caps:  v1alpha1.Caps{Gateway: gateway, Models: []v1alpha1.ModelCap{{Name: "default", Budget: v1alpha1.Budget{RequestsPerMinute: &requests}}}},
+			}}
+			var caps []string
+			for _, p := range render(rg, "agentgateway-proxy", routes) {
+				local := fmt.Sprint(p.spec[keyTraffic])
+				switch {
+				case p.name == policyCaps:
+					for _, l := range p.spec[keyTraffic].(map[string]any)["rateLimit"].(map[string]any)["local"].([]any) {
+						caps = append(caps, fmt.Sprint(l))
+					}
+					if len(p.markers) != 2 {
+						t.Errorf("caps Markers %v, want the budget and the request limit only", p.markers)
+					}
+				case strings.HasPrefix(p.name, policyCapPrefix) && strings.Contains(local, "key:"):
+					t.Errorf("%s is keyed: %s", p.name, local)
+				}
+			}
+			if !slices.Equal(caps, tc.want) {
+				t.Errorf("ranger-caps local %v, want %v", caps, tc.want)
+			}
+		})
+	}
+}
+
 // The Expert's extra Markers, its guards with the webhook entry, and the
 // webhook's backend, exactly as applied.
 func TestRenderExpertGolden(t *testing.T) {

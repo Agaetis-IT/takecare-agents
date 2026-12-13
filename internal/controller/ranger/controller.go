@@ -52,7 +52,6 @@ const (
 	ReasonAuditOnly        = "AuditOnly"
 	ReasonEnforcing        = "Enforcing"
 	ReasonSupported        = "Supported"
-	ReasonIdentityPending  = "IdentityPending"
 	ReasonLevelChanged     = "LevelChanged"
 	ReasonEnforcingChanged = "EnforcingChanged"
 	// ReasonModelNotAllowed: a role's route to a model its kind may not
@@ -102,11 +101,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	before := rg.DeepCopy()
 	st := &status{generation: rg.Generation}
 	lvl := level(&rg)
-	if lvl == v1alpha1.LevelExpert {
-		st.set(v1alpha1.ConditionLevelSupported, false, ReasonIdentityPending, "the identity per agent waits for the Intendant's Bib; the Practitioner's Markers and the extra ones are enforced")
-	} else {
-		st.set(v1alpha1.ConditionLevelSupported, true, ReasonSupported, "level "+string(lvl))
-	}
+	st.set(v1alpha1.ConditionLevelSupported, true, ReasonSupported, "level "+string(lvl))
 
 	switch {
 	case rg.Spec.Suspend:

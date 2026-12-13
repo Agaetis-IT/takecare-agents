@@ -5,6 +5,7 @@ package ranger
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -199,7 +200,11 @@ func render(rg *v1alpha1.TakeCareRanger, gateway string, routes []modelRoute) []
 		return out
 	}
 	if b := rg.Spec.Caps.Gateway; b != nil {
-		out = append(out, capPolicy(policyCaps, target, []namedBudget{{budget: *b}}, func(name string) v1alpha1.Marker { return marker(name, policyCaps, actionLimit) }))
+		p := capPolicy(policyCaps, target, []namedBudget{{budget: *b}}, func(name string) v1alpha1.Marker { return marker(name, policyCaps, actionLimit) })
+		if lvl == v1alpha1.LevelExpert {
+			perCaller(p)
+		}
+		out = append(out, p)
 	}
 	out = append(out, routePolicies(rg, routes, lvl)...)
 	if p, ok := extra(rg, target, marker); ok {
@@ -233,6 +238,25 @@ func capPolicy(name string, target []any, budgets []namedBudget, marker func(str
 		spec:    map[string]any{keyTargetRefs: target, keyTraffic: map[string]any{"rateLimit": map[string]any{"local": local}}},
 		markers: markers,
 	}
+}
+
+// perCaller adds to a cap's shared limits the same limits keyed on the
+// caller's identity (the Expert, spec 09 §4): the shared buckets keep the
+// total, and each agent is also counted alone against the same limits, so
+// the total never loosens. agentgateway applies every local entry of a policy
+// and a request passes only when it passes all of them, a refusal handing
+// back what the others took (localratelimit.rs, v1.7.0).
+func perCaller(p policy) {
+	rl := p.spec[keyTraffic].(map[string]any)["rateLimit"].(map[string]any)
+	shared := rl["local"].([]any)
+	local := make([]any, 0, 2*len(shared))
+	local = append(local, shared...)
+	for _, l := range shared {
+		k := maps.Clone(l.(map[string]any))
+		k["key"] = callerKey
+		local = append(local, k)
+	}
+	rl["local"] = local
 }
 
 // namedBudget is a budget and the prefix of its Marker lines.
