@@ -22,6 +22,11 @@ import (
 const (
 	clusterChart = "takecare-cluster"
 	kagentGroup  = "kagent.dev"
+	// What the charts answer to an extra resource they refuse.
+	wantGuard        = "refused by the read-only guard"
+	wantResourceName = "is not a resource name"
+	resConfigMaps    = "configmaps"
+	resAgents        = "agents"
 )
 
 // clusterSets fills the workload-cluster chart's REQUIRED values.
@@ -223,8 +228,8 @@ func TestClusterChartRefuses(t *testing.T) {
 		{"no server certificate", without("tls.secretName"), "tls.secretName is REQUIRED"},
 		{"no client CA", without("tls.clientCASecretName"), "tls.clientCASecretName is REQUIRED"},
 		{"no client name", without("tls.clientNames"), "tls.clientNames is REQUIRED"},
-		{"Secrets as an extra resource", append(slices.Clone(clusterSets), flagSet, "cluster.extraResources[0].resource=secrets"), "refused by the read-only guard"},
-		{"pods/exec as an extra resource", append(slices.Clone(clusterSets), flagSet, "cluster.extraResources[0].resource=pods/exec"), "refused by the read-only guard"},
+		{"Secrets as an extra resource", append(slices.Clone(clusterSets), flagSet, "cluster.extraResources[0].resource=secrets"), wantGuard},
+		{"pods/exec as an extra resource", append(slices.Clone(clusterSets), flagSet, "cluster.extraResources[0].resource=pods/exec"), wantGuard},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := helmTemplate(t, clusterChart, "takecare-cluster", tc.args...)
@@ -232,6 +237,70 @@ func TestClusterChartRefuses(t *testing.T) {
 			cmd.Stderr = &stderr
 			if err := cmd.Run(); err == nil || !strings.Contains(stderr.String(), tc.want) {
 				t.Errorf("err %v, stderr %q, want %q", err, stderr.String(), tc.want)
+			}
+		})
+	}
+}
+
+// Both charts check each extra resource and namespace before writing it
+// into a Role: one resource name (with an optional subresource) or one
+// group name, quoted, so that no value hides a list, a wildcard or a
+// guarded resource; a namespace is a DNS label (spec 05).
+func TestExtraResourcesAndNamespacesChecked(t *testing.T) {
+	charts := []struct {
+		chart, prefix, nsKey, role string
+		base                       []string
+	}{
+		{clusterChart, "cluster.extraResources", "cluster.namespaces", clusterChart, clusterSets},
+		{releaseName, "addons.kubernetes.extraResources", "addons.kubernetes.namespaces", addonKubernetes, profileArgs(profileDemo)},
+	}
+	for _, c := range charts {
+		for _, tc := range []struct {
+			name string
+			sets []string
+			want string
+		}{
+			{"a list in a resource", []string{c.prefix + `[0].resource=configmaps\, secrets`}, wantResourceName},
+			{"a wildcard in a list", []string{c.prefix + `[0].resource=pods\, '*'`}, wantResourceName},
+			{"a wildcard", []string{c.prefix + `[0].resource=*`}, wantResourceName},
+			{"upper case", []string{c.prefix + "[0].resource=Pods"}, wantResourceName},
+			{"Secrets", []string{c.prefix + "[0].resource=secrets"}, wantGuard},
+			{"a token request", []string{c.prefix + "[0].resource=serviceaccounts/token"}, wantGuard},
+			{"the node proxy", []string{c.prefix + "[0].resource=nodes/proxy"}, wantGuard},
+			{"a list in a group", []string{c.prefix + "[0].resource=configmaps", c.prefix + `[0].group=a\, b`}, "is not an API group name"},
+			{"a wildcard group", []string{c.prefix + "[0].resource=configmaps", c.prefix + "[0].group=*"}, "is not an API group name"},
+			{"a namespace not a DNS label", []string{c.nsKey + "={Bad_NS}"}, "is not a namespace name"},
+		} {
+			t.Run(c.chart+"/"+tc.name, func(t *testing.T) {
+				args := slices.Clone(c.base)
+				for _, s := range tc.sets {
+					args = append(args, flagSet, s)
+				}
+				cmd := helmTemplate(t, c.chart, releaseNamespace, args...)
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				if err := cmd.Run(); err == nil || !strings.Contains(stderr.String(), tc.want) {
+					t.Errorf("err %v, stderr %q, want %q", err, stderr.String(), tc.want)
+				}
+			})
+		}
+		t.Run(c.chart+"/accepted", func(t *testing.T) {
+			args := append(slices.Clone(c.base),
+				// The demo profile sets entries of its own: every field is set.
+				flagSet, c.prefix+"[0].group=", flagSet, c.prefix+"[0].resource=configmaps",
+				flagSet, c.prefix+"[1].group=", flagSet, c.prefix+"[1].resource=pods/log",
+				flagSet, c.prefix+"[2].group="+kagentGroup, flagSet, c.prefix+"[2].resource=agents")
+			want := []rbacv1.PolicyRule{
+				{APIGroups: []string{""}, Resources: []string{resConfigMaps}, Verbs: []string{verbGet, verbList, verbWatch}},
+				{APIGroups: []string{""}, Resources: []string{"pods/log"}, Verbs: []string{verbGet, verbList, verbWatch}},
+				{APIGroups: []string{kagentGroup}, Resources: []string{resAgents}, Verbs: []string{verbGet, verbList, verbWatch}},
+			}
+			rules, ok := rulesByRole(t, render(t, c.chart, args...))[kindRole+"/"+c.role]
+			if !ok || len(rules) < len(want) {
+				t.Fatalf("Role %s: %v, want at least the extra resources' rules", c.role, rules)
+			}
+			if diff := cmp.Diff(want, rules[len(rules)-len(want):]); diff != "" {
+				t.Errorf("Role %s: the extra resources' rules (-want +got):\n%s", c.role, diff)
 			}
 		})
 	}

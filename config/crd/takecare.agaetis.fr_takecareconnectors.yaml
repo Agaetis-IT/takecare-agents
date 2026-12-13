@@ -136,9 +136,16 @@ spec:
                         cannot be declared: a connector reads, and never reads credentials.
                       properties:
                         group:
+                          description: An API group name; empty for the core group.
+                          maxLength: 253
+                          pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$
                           type: string
                         resource:
+                          description: A resource name, lower case, with an optional
+                            subresource.
+                          maxLength: 253
                           minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(/[a-z]+)?$
                           type: string
                       required:
                       - resource
