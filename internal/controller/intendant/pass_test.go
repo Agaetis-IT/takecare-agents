@@ -6,6 +6,7 @@ package intendant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
+	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/surveyagent"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 	"github.com/agaetis-it/takecare-agents/internal/usage"
@@ -61,6 +63,10 @@ type fakeRuns struct {
 	lostFirst bool
 	starts    int
 	cancels   []string
+	// refusals are returned by the next Starts, in order, before any task.
+	refusals []error
+	// finds counts the lookups of a send without an answer.
+	finds int
 }
 
 func (r *fakeRuns) set(mode, answer string, lostFirst bool) {
@@ -69,11 +75,38 @@ func (r *fakeRuns) set(mode, answer string, lostFirst bool) {
 	r.mode, r.answer, r.lostFirst = mode, answer, lostFirst
 }
 
+// refuse makes the next Starts fail with errs, in order.
+func (r *fakeRuns) refuse(errs ...error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refusals = errs
+}
+
 func (r *fakeRuns) Start(context.Context, engine.Run) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.starts++
+	if len(r.refusals) > 0 {
+		err := r.refusals[0]
+		r.refusals = r.refusals[1:]
+		return "", err
+	}
 	return fmt.Sprintf("t-%d", r.starts), nil
+}
+
+// FindTask answers that the engine holds no task for the send
+// (runs.TaskFinder), and counts the lookup.
+func (r *fakeRuns) FindTask(context.Context, engine.Run) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.finds++
+	return "", nil
+}
+
+func (r *fakeRuns) lookups() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.finds
 }
 
 func (r *fakeRuns) Poll(_ context.Context, _ engine.Run, taskID string) (engine.Result, bool, error) {
@@ -291,6 +324,42 @@ func TestPassLostOnce(t *testing.T) {
 	}
 }
 
+// A pass's send refused at connect (the agent's Service with no serving
+// pod yet, right after its agent rolls) reached no agent: it is sent once
+// more, without a lookup. Any other send without an answer is looked up
+// first, and sent once more only when the engine holds no task for it.
+// Never more than runs.MaxSends sends: a pass refused every time did not
+// finish.
+func TestPassResendsASendRefusedAtConnect(t *testing.T) {
+	t.Parallel()
+	refused := fmt.Errorf("start the run: dial tcp: connection refused: %w", engine.ErrNotSent)
+	reset := errors.New("start the run: read: connection reset by peer")
+	for _, tc := range []struct {
+		name          string
+		refusals      []error
+		starts, finds int
+		line          string
+	}{
+		{name: "refused-once", refusals: []error{refused}, starts: 2},
+		{name: "no-answer", refusals: []error{reset}, starts: 2, finds: 1},
+		{name: "refused-always", refusals: []error{refused, refused, refused}, starts: runs.MaxSends, line: passNotFinished},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := startRunner(t)
+			f.passReady(t, tc.name)
+			f.runs.set("complete", goodAnswer, false)
+			f.runs.refuse(tc.refusals...)
+			s := f.byHand(t, tc.name+"-pass", tc.name)
+			starts, _ := f.runs.counts()
+			if s.Status.Phase != v1alpha1.RunCompleted || starts != tc.starts || f.runs.lookups() != tc.finds || strings.Join(agentLine(s), "|") != tc.line {
+				t.Fatalf("phase %s, %d starts, %d lookups, agent layer %v; want %d starts, %d lookups, %q",
+					s.Status.Phase, starts, f.runs.lookups(), agentLine(s), tc.starts, tc.finds, tc.line)
+			}
+		})
+	}
+}
+
 // lagGate reports the agent's previous rendering for its first lag reads,
 // then the current one; early counts the passes started while it lagged.
 type lagGate struct {
@@ -454,11 +523,11 @@ func TestPassStoppedResumes(t *testing.T) {
 // promOnRoute answers the usage queries as a Prometheus would for the
 // gateway's token counters: only a query naming route counts, and its
 // tokens grow with the engine's tasks.
-func promOnRoute(t *testing.T, route string, runs *fakeRuns) string {
+func promOnRoute(t *testing.T, route string, er *fakeRuns) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("query")
-		starts, _ := runs.counts()
+		starts, _ := er.counts()
 		n := 0
 		if strings.Contains(q, `route="`+route+`"`) {
 			n = starts

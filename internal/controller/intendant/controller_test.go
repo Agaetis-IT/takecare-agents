@@ -254,7 +254,7 @@ func (f *fixture) startManager(t *testing.T) {
 			Tracer: sdktrace.NewTracerProvider(sdktrace.WithSyncer(f.spans)).Tracer("test"),
 			Poster: f.poster, Backoff: time.Millisecond, Recorder: mgr.GetEventRecorder("test"), PublishTimeout: f.publishTimeout, After: f.after,
 			AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Bib: f.bib,
-			Agents: f.gate, AgentWait: 300 * time.Millisecond,
+			Agents: f.gate, AgentWait: 300 * time.Millisecond, SendRetryWait: 50 * time.Millisecond,
 			Route: func(_ string, role routes.Role, connector string) string {
 				u, _ := f.routes.Load(role.Name + "/" + connector)
 				s, _ := u.(string)

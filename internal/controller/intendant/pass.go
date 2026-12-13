@@ -262,10 +262,13 @@ func (w *Runner) passRun(ctx context.Context, s *v1alpha1.TakeCareSurvey, rec pa
 		out, err = ex.Follow(ctx, run, e.TaskID, deadline) // resumed: the recorded task, the same deadline
 	} else {
 		// Sent only once the engine runs the agent's current rendering:
-		// its old pod still reports Ready while it is replaced.
+		// its old pod still reports Ready while it is replaced. A send
+		// refused at connect (the agent's Service with no serving pod yet)
+		// is sent once more; any other send without an answer is looked up
+		// first (runs.Sender).
 		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.PassInterval, Clock: w.PassClock}
 		if err = await.Await(ctx, run.Namespace, run.Agent, deadline); err == nil {
-			out, err = ex.Execute(ctx, run, deadline, record)
+			out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, deadline, record)
 		}
 	}
 	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
