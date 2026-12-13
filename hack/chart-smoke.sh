@@ -729,7 +729,9 @@ engine_agent_egress() {
     "http://agentgateway-proxy.${NS}.svc/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
   kubectl -n kagent delete pod smoke-agent-egress-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
   [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  an agent pod to ${outside}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out) twice in a row" >>"$DIAG"; return 1; }
-  [[ "$got" == 200 ]] || { echo "  an agent pod to the gateway's A2A route: ${got:-no answer}, want 200" >>"$DIAG"; return 1; }
+  # The gateway answers; the route's Bib refuses a call without the
+  # operator's token (lot B3): a 401 is the gateway's own answer.
+  [[ "$got" == 401 ]] || { echo "  an agent pod to the gateway's A2A route: ${got:-no answer}, want 401 (reached, refused by the Bib)" >>"$DIAG"; return 1; }
 }
 
 # bib_code TOKEN URL: the HTTP status of one MCP initialize on URL from the
@@ -749,6 +751,22 @@ bib_code() {
   else
     echo "$out"
   fi
+}
+
+# a2a_wait_code WANT TOKEN URL: within 30 s, one GET of URL (an agent's
+# card on its A2A route) from the smoke-a2a pod with TOKEN as its bearer
+# ("-" for none) answers WANT; the last answer goes to the diagnosis
+# otherwise. The token is never printed.
+a2a_wait_code() {
+  local auth=(-H "X-Smoke: none") _ got
+  [[ "$2" == - ]] || auth=(-H "Authorization: Bearer $2")
+  for _ in $(seq 15); do
+    got="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' "${auth[@]}" "$3" 2>/dev/null || true)"
+    [[ "$got" == "$1" ]] && return 0
+    sleep 2
+  done
+  echo "      ${3##*/api/a2a/}: last answer ${got:-none}, want $1" >>"$DIAG"
+  return 1
 }
 
 # bib_wait_code WANT TOKEN URL: bib_code until it answers WANT, within 30 s
@@ -795,8 +813,8 @@ bib_verify() {
     wait_condition takecareplatform main BibReady True
   check "the Doc's Bib is in force: EngineReady's reason is Ready, not BibPending" \
     bash -c "for _ in \$(seq 60); do [[ \$(kubectl -n ${NS} get takecaredoc smoke-doc -o jsonpath='{.status.conditions[?(@.type==\"EngineReady\")].reason}') == Ready ]] && exit 0; sleep 2; done; exit 1"
-  check "one -bib policy on each of the Doc's model and MCP routes, none on its A2A route" \
-    bash -c "p=\$(kubectl -n ${NS} get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=doc.smoke-doc -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -- '-bib\$' | sort); r=\$(kubectl -n ${NS} get httproutes -l takecare.agaetis.fr/role-instance=doc.smoke-doc -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -E -- '-(model|mcp)-' | sed 's/\$/-bib/' | sort); [[ -n \$p && \$p == \"\$r\" ]]"
+  check "one -bib policy on each of the Doc's routes, its A2A route's among them" \
+    bash -c "p=\$(kubectl -n ${NS} get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=doc.smoke-doc -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -- '-bib\$' | sort); r=\$(kubectl -n ${NS} get httproutes -l takecare.agaetis.fr/role-instance=doc.smoke-doc -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -E -- '-(model|mcp)-|-a2a\$' | sed 's/\$/-bib/' | sort); [[ -n \$p && \$p == \"\$r\" && \$p == *-a2a-bib* ]]"
   # The pin is the gateway's own data-plane image: the proxy runs its digest,
   # and so does every sidecar; every ReplicaSet of the agent carries the
   # sidecar, so no pod of it ever ran without its Bib (one roll).
@@ -818,6 +836,18 @@ bib_verify() {
     bib_wait_code 401 - "$mroute"
   check "the Doc's token for the API server's audience is refused (401)" \
     bib_wait_code 401 "$api" "$mroute"
+  # The Doc's A2A route admits the operator alone (spec 16 §17.1, lot B3):
+  # its agent, another account and no token are refused at the gateway.
+  local card="${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json" op
+  op="$(op_token)"
+  check "the operator's own token is let through the Doc's A2A route (200)" \
+    a2a_wait_code 200 "$op" "$card"
+  check "the Doc's agent token is refused on its own A2A route (403)" \
+    a2a_wait_code 403 "$BIB_TOKEN" "$card"
+  check "another account's token is refused on the Doc's A2A route (403)" \
+    a2a_wait_code 403 "$other" "$card"
+  check "a call with no token is refused on the Doc's A2A route (401)" \
+    a2a_wait_code 401 - "$card"
   # A policy someone else attaches to the route with an Allow does not open
   # it: the Bib's Require must hold as well.
   kubectl -n "$NS" apply -f - >/dev/null <<EOF
@@ -902,8 +932,8 @@ role_bib_state() {
   local role="$1" owner="$2" agent="$3"
   check "the ${role}'s Bib is in force: EngineReady's reason is Ready, not BibPending" \
     bash -c "for _ in \$(seq 150); do [[ \$(kubectl -n ${NS} get takecare${role} ${owner} -o jsonpath='{.status.conditions[?(@.type==\"EngineReady\")].reason}') == Ready ]] && exit 0; sleep 2; done; exit 1"
-  check "one -bib policy on each of the ${role}'s model and MCP routes" \
-    bash -c "p=\$(kubectl -n ${NS} get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=${role}.${owner} -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -- '-bib\$' | sort); r=\$(kubectl -n ${NS} get httproutes -l takecare.agaetis.fr/role-instance=${role}.${owner} -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -E -- '-(model|mcp)-' | sed 's/\$/-bib/' | sort); [[ -n \$p && \$p == \"\$r\" ]]"
+  check "one -bib policy on each of the ${role}'s routes, its A2A route's among them" \
+    bash -c "p=\$(kubectl -n ${NS} get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=${role}.${owner} -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -- '-bib\$' | sort); r=\$(kubectl -n ${NS} get httproutes -l takecare.agaetis.fr/role-instance=${role}.${owner} -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{end}' | grep -E -- '-(model|mcp)-|-a2a\$' | sed 's/\$/-bib/' | sort); [[ -n \$p && \$p == \"\$r\" && \$p == *-a2a-bib* ]]"
   check "every ReplicaSet of the ${role}'s agent carries the Bib sidecar: no pod ran without it" \
     bash -c "c=\$(kubectl -n kagent get replicasets -l kagent=${agent} -o jsonpath='{range .items[*]}{.spec.template.spec.containers[*].name}{\"\\n\"}{end}'); [[ -n \$c ]] && ! grep -v takecare-bib <<<\"\$c\""
 }
@@ -1081,7 +1111,7 @@ EOF
   check "the Agent's content-capture switches follow the platform" \
     bash -c "want=\$(kubectl get takecareplatform main -o jsonpath='{.spec.observability.captureContent}'); for v in ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS TRACELOOP_TRACE_CONTENT; do [[ \$(kubectl -n kagent get agent ${agent} -o jsonpath=\"{.spec.declarative.deployment.env[?(@.name=='\$v')].value}\") == \"\${want:-false}\" ]] || exit 1; done"
   check "the Doc's own ModelConfig goes through its model route, by its Bib sidecar on loopback (spec 01, ADR 0030)" \
-    test "$(kubectl -n kagent get modelconfig ${agent} -o jsonpath='{.spec.openAI.baseUrl}')" = "http://127.0.0.1:15080/roles/doc.smoke-doc/models/default/v1"
+    test "$(kubectl -n kagent get modelconfig ${agent} -o jsonpath='{.spec.openAI.baseUrl}')" = "http://127.0.0.1:15080/roles/${NS}/doc.smoke-doc/models/default/v1"
   check "the Doc's model route leads to the model's backend" \
     test "$(kubectl -n "$NS" get httproute role-doc-9-smoke-doc-model-7-default -o jsonpath='{.spec.rules[0].backendRefs[0].name}')" = "model-default"
   check "EngineReady=True: the agent's card answers through the gateway's A2A route" \
@@ -1096,13 +1126,14 @@ EOF
   kubectl -n kagent wait pod/smoke-a2a --for=condition=Ready --timeout=120s >/dev/null
   local code=(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}')
   bib_verify "$agent" "$gw"
-  check "through the A2A route, the agent's card answers (200)" \
-    test "$("${code[@]}" "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json")" = "200"
   # Below the agent's path the route is a prefix: on kagent 0.10.6 only the
   # card and the agent's own A2A endpoint live there (every other sub-path
   # is that endpoint). Pinned, so that a version serving more is noticed.
+  # The route admits the operator alone: the call presents its token.
+  local a2aop
+  a2aop="$(op_token)"
   check "below the agent's path, an invented sub-path is the agent's A2A endpoint (JSON-RPC -32600)" \
-    bash -c "kubectl -n kagent exec smoke-a2a -- curl -s -m 10 '${gw}/api/a2a/kagent/${agent}/invented/sub/path' | grep -q '\"code\":-32600'"
+    bash -c "kubectl -n kagent exec smoke-a2a -- curl -s -m 10 -H 'Authorization: Bearer ${a2aop}' '${gw}/api/a2a/kagent/${agent}/invented/sub/path' | grep -q '\"code\":-32600'"
   check "a sibling agent whose name starts the same is outside the route (404)" \
     test "$("${code[@]}" "${gw}/api/a2a/kagent/${agent}x/.well-known/agent-card.json")" = "404"
   check "through the gateway, the engine's API is out of reach: /api/agents has no route (404)" \
@@ -1120,7 +1151,7 @@ EOF
   # route, both answered by the gateway before any provider: a secret shape
   # is refused with the Ranger's message, and the per-model cap (2 a minute,
   # burst 1: the gateway lets three through) limits a run of quick calls.
-  local chat="${gw}/roles/doc.smoke-doc/models/default/v1/chat/completions" key_reply
+  local chat="${gw}/roles/${NS}/doc.smoke-doc/models/default/v1/chat/completions" key_reply
   key_reply="$(kubectl -n kagent exec smoke-a2a -- curl -s -m 10 -w ' %{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
     -d '{"model":"default","messages":[{"role":"user","content":"-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"}]}' "$chat")"
   log "a private key on the model route: ${key_reply##* }"
@@ -1136,6 +1167,16 @@ EOF
   log "quick calls on the model route: ${limited[*]}"
   check "the per-model cap (2 a minute, burst 1) answers a run of quick calls with 429" \
     test "$last" = 429
+  # The model path of 0.8, without the namespace, stays on the same route
+  # until 1.0.0-rc.1, for an agent still on its previous render: its call
+  # is answered by the route (its cap, or the model), never as a path no
+  # route matches.
+  local legacy
+  legacy="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
+    -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "${gw}/roles/doc.smoke-doc/models/default/v1/chat/completions" 2>/dev/null || true)"
+  log "a call on the model path of 0.8: ${legacy:-none}"
+  check "the model path of 0.8 still leads to the Doc's model route (not 404, not refused by its Bib)" \
+    bash -c "[[ -n '${legacy}' && '${legacy}' != 000 && '${legacy}' != 404 && '${legacy}' != 401 && '${legacy}' != 403 ]]"
   # The gateway budget on a capped route (spec 09 §4): a route-level limit
   # replaces the gateway's in agentgateway, so the Ranger repeats the
   # gateway's budget in the route's cap. With the gateway at 30 a minute
@@ -1295,7 +1336,7 @@ EOF
   # force: the calls present its token (good before the -bib too).
   local iagent=takecare-intendant-smoke-intendant itoken
   itoken="$(role_token "$iagent")"
-  local ichat="${gw}/roles/intendant.smoke-intendant/models/default/v1/chat/completions" ilimited=() ilast
+  local ichat="${gw}/roles/${NS}/intendant.smoke-intendant/models/default/v1/chat/completions" ilimited=() ilast
   for _ in 1 2 3 4 5; do
     ilast="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "Authorization: Bearer ${itoken}" \
       -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "$ichat")"
@@ -1312,8 +1353,11 @@ EOF
     bash -c "for _ in \$(seq 30); do kubectl -n kagent get agent ${iagent} >/dev/null 2>&1 && break; sleep 2; done; t=\$(kubectl -n kagent get agent ${iagent} -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}={.mcpServer.toolNames}{\"\\n\"}{end}'); [[ \"\$t\" == *${iagent}-map=*map_at* && \"\$t\" == *${iagent}-kubernetes=*resources_list* && \"\$t\" != *get_rules* && \"\$t\" != *pods_log* ]]"
   check "EngineReady=True: the engine runs the Intendant's agent" \
     wait_condition_long takecareintendant smoke-intendant EngineReady True 300
-  check "through the Intendant's A2A route, its agent's card answers (200)" \
-    test "$("${code[@]}" "${gw}/api/a2a/kagent/${iagent}/.well-known/agent-card.json")" = "200"
+  # Its A2A route admits the operator alone (lot B3).
+  check "through the Intendant's A2A route, its agent's card answers the operator (200)" \
+    a2a_wait_code 200 "$optoken" "${gw}/api/a2a/kagent/${iagent}/.well-known/agent-card.json"
+  check "the Intendant's A2A route refuses its own agent's token (403)" \
+    a2a_wait_code 403 "$itoken" "${gw}/api/a2a/kagent/${iagent}/.well-known/agent-card.json"
   # The Intendant's Bib (spec 16 §17.1, lot B2): its MCP routes admit its
   # agent and the operator, its model route its agent alone. Checked before
   # any call below presents the operator's token, as the operator itself
@@ -1610,7 +1654,7 @@ EOF
   # The deny: the Kiné's kind may call another model only. The Kiné's
   # model route has had no call yet: the first ones meet the deny, not the
   # cap.
-  local kchat="${gw}/roles/kine.smoke-kine/models/default/v1/chat/completions" kdeny=ranger-deny-role-kine-10-smoke-kine-model-7-default kcode kcodes=()
+  local kchat="${gw}/roles/${NS}/kine.smoke-kine/models/default/v1/chat/completions" kdeny=ranger-deny-role-kine-10-smoke-kine-model-7-default kcode kcodes=()
   RANGER_MODELS_SAVED="$(kubectl get takecareranger main -o jsonpath='{.spec.models}')"
   RANGER_MODELS_TOUCHED=1
   kubectl patch takecareranger main --type=merge -p '{"spec":{"models":[{"kind":"TakeCareKine","allowed":["smoke-other"]}]}}' >/dev/null
@@ -1627,7 +1671,7 @@ EOF
   check "a call on the Kiné's denied model route is refused (403)" \
     test "$kcode" = 403
   kcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
-    -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "${gw}/roles/doc.smoke-doc/models/default/v1/chat/completions")" || true
+    -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "${gw}/roles/${NS}/doc.smoke-doc/models/default/v1/chat/completions")" || true
   # A real gateway answer, not a failed call (empty or 000), and not the deny.
   check "the Doc's model route is not denied by the Kiné's entry (${kcode:-none})" \
     bash -c "[[ '${kcode}' =~ ^[1-5][0-9][0-9]\$ && '${kcode}' != 403 ]]"
@@ -2900,7 +2944,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=327 CHECKS_UPGRADE=327 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
+CHECKS_INSTALL=332 CHECKS_UPGRADE=332 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

@@ -250,7 +250,7 @@ YAML
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=101
+CHECKS_EXPECTED=102
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -572,6 +572,24 @@ masked_phase() {
 # model's /last showing what the provider received. The order of the
 # entries is the guarantee: secret shapes masked whole first, then the PII
 # mask, then the Reject. The samples are made up.
+# doc_journal: the platform Gateway's access log carries the caller's
+# identity on its journal lines (spec 09 §7, lot B3): the demo Doc's agent
+# on its model and MCP paths, the operator on its A2A route's. The log is
+# captured, then searched, never printed.
+doc_journal() {
+  local lines agent="system:serviceaccount:kagent:takecare-doc-doc" op="system:serviceaccount:${NS}:takecare-operator"
+  lines="$(kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=agentgateway-proxy --tail=-1 2>/dev/null || true)"
+  journal_names "$agent" "/roles/${NS}/doc.doc/models/" <<<"$lines" &&
+    journal_names "$agent" "/mcp/${NS}/doc.doc/" <<<"$lines" &&
+    journal_names "$op" "/api/a2a/kagent/takecare-doc-doc/" <<<"$lines"
+}
+
+# journal_names WHO PATH: a journal line of the log on stdin names WHO as
+# its caller on a request below PATH.
+journal_names() {
+  awk -v who="$1" -v path="$2" 'index($0, "takecare.journal") && index($0, "takecare.caller_identity") && index($0, who) && index($0, path) { found = 1 } END { exit !found }'
+}
+
 tool_output_guards() {
   kubectl -n "$NS" port-forward svc/agentgateway-proxy 18982:80 >/dev/null 2>&1 &
   local pf=$! up=false _
@@ -580,7 +598,7 @@ tool_output_guards() {
     sleep 0.25
   done
   [[ "$up" == true ]] || echo "the gateway's port-forward never accepted a connection: the tool-output checks will fail" >&2
-  local url=http://localhost:18982/roles/doc.doc/models/default/v1/chat/completions bib
+  local url=http://localhost:18982/roles/${NS}/doc.doc/models/default/v1/chat/completions bib
   # The Doc's model route takes its agent's Bib (ADR 0030): the calls
   # present that agent's token for the gateway's audience, as its sidecar
   # does.
@@ -748,8 +766,13 @@ run() {
   # every route's -bib policy accepted by the gateway (ADR 0030, spec 16
   # §17.1): the investigation above could only complete through it.
   check "the investigation went through the demo Doc's Bib: loopback URLs, sidecar ready, every -bib policy accepted, EngineReady Ready" \
-    bash -c "[[ \$(kubectl -n kagent get modelconfig takecare-doc-doc -o jsonpath='{.spec.openAI.baseUrl}') == http://127.0.0.1:15080/roles/doc.doc/* && \$(kubectl -n kagent get remotemcpserver takecare-doc-doc-map -o jsonpath='{.spec.url}') == http://127.0.0.1:15080/mcp/* && \$(kubectl -n kagent get pods -l kagent=takecare-doc-doc -o jsonpath='{.items[*].status.containerStatuses[?(@.name==\"takecare-bib\")].ready}') == true && \$(kubectl -n $NS get takecaredoc doc -o jsonpath='{.status.conditions[?(@.type==\"EngineReady\")].reason}') == Ready ]] && s=\$(kubectl -n $NS get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=doc.doc -o jsonpath='{range .items[*]}{.metadata.name}={.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status}{\"\\n\"}{end}' | grep -- '-bib=') && ! grep -qv '=True\$' <<<\"\$s\""
+    bash -c "[[ \$(kubectl -n kagent get modelconfig takecare-doc-doc -o jsonpath='{.spec.openAI.baseUrl}') == http://127.0.0.1:15080/roles/$NS/doc.doc/* && \$(kubectl -n kagent get remotemcpserver takecare-doc-doc-map -o jsonpath='{.spec.url}') == http://127.0.0.1:15080/mcp/* && \$(kubectl -n kagent get pods -l kagent=takecare-doc-doc -o jsonpath='{.items[*].status.containerStatuses[?(@.name==\"takecare-bib\")].ready}') == true && \$(kubectl -n $NS get takecaredoc doc -o jsonpath='{.status.conditions[?(@.type==\"EngineReady\")].reason}') == Ready ]] && s=\$(kubectl -n $NS get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=doc.doc -o jsonpath='{range .items[*]}{.metadata.name}={.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status}{\"\\n\"}{end}' | grep -- '-bib=') && ! grep -qv '=True\$' <<<\"\$s\""
   log "the demo Doc's Bib sidecar logged $(kubectl -n kagent logs -l kagent=takecare-doc-doc -c takecare-bib --tail=-1 2>/dev/null | grep -c 'doc.doc/' || true) requests on its routes"
+  # The platform Gateway's journal names each call's caller at every level
+  # (spec 16 §17.1, lot B3): the investigation's model and MCP calls carry
+  # the demo Doc's agent, its run on the A2A route the operator.
+  check "the gateway's journal names the demo Doc's agent on its model and MCP calls, and the operator on its A2A route" \
+    doc_journal
   check "a second Doc with a disjoint scope (ack-system) is Ready beside it and took nothing (ADR 0015 §5)" \
     bash -c "[[ \$(kubectl -n $NS get takecaredoc ops doc -o jsonpath='{range .items[*]}{.status.conditions[?(@.type==\"Ready\")].status} {end}') == 'True True ' && -z \$(kubectl -n $NS get takecareinvestigations -o jsonpath='{.items[?(@.spec.roleRef.name==\"ops\")].metadata.name}') ]]"
   # The workload cluster east (ADR 0016), registered by URL with its client
