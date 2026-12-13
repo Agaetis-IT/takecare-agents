@@ -40,14 +40,17 @@ addons:
         apiURL: https://takecare-fake-forge.takecare-system.svc/api/v3
         repository: takecare-demo/platform
         tokenKey: github-platform
+        paths: ["apps/**/*.yaml"]
       - forge: gitlab
         apiURL: https://takecare-fake-forge.takecare-system.svc/api/v4
         repository: takecare-demo/infra/platform
         tokenKey: gitlab-platform
+        paths: ["apps/**/*.yaml"]
       - forge: github
         apiURL: https://takecare-fake-forge.takecare-system.svc/api/v3
         repository: takecare-demo/sandbox
         tokenKey: github-sandbox
+        paths: ["apps/**/*.yaml"]
   reportSlack:
     apiURL: http://fake-slack.takecare-e2e.svc:8080/api
     egress:
