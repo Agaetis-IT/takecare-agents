@@ -293,7 +293,7 @@ metadata: {name: $1, namespace: $NS}
 spec:
   intendantRef: {kind: TakeCareIntendant, name: $2}
 EOF
-  local phase="" bound="${3:-}" left i
+  local phase="" bound="${3:-}" left last="" i
   [[ -z "$bound" ]] || log "survey $1: waiting up to ${bound}s from its start, its own bound" >&2
   for ((i = 1; ; i++)); do
     phase="$(kubectl -n "$NS" get takecaresurvey "$1" -o jsonpath='{.status.phase}')"
@@ -302,6 +302,9 @@ EOF
     if [[ -n "$bound" ]]; then
       left="$(kubectl -n "$NS" get takecaresurvey "$1" -o json |
         jq -r --argjson b "$bound" '.status.startedAt // empty | fromdateiso8601 + $b - now | floor')"
+      # A failed read keeps counting down from the last one.
+      [[ -n "$left" || -z "$last" ]] || left=$((last - 5))
+      last="$left"
     fi
     if [[ -n "$left" ]]; then
       ((left > 0)) || break
@@ -1262,12 +1265,15 @@ survey_reasons() {
   return 1
 }
 
-# The words of the recorded Doc's answer, of its instructions and of a tool
-# output (the demo app's log line, internal/demoapp/app.go): a dump holds
-# none of them. Each is content's own words, never a phrase a component
-# writes too: a bare "connection reset by peer" is also the network error
-# kagent's events report about a server that went away.
-DUMP_MARKERS=("Ruled-out leads" "on-call diagnostician of a TakeCare staff" "db connection reset by peer, retrying")
+# The words of the recorded Doc's answer, of its instructions and of two
+# tool outputs (the demo app's log line, internal/demoapp/app.go, and
+# RB-014's procedure as runbooks_get returns it,
+# internal/demo/corpus/seed/runbooks.json): a dump holds none of them. Each
+# is content's own words, never a phrase a component writes too: a bare
+# "connection reset by peer" is also the network error kagent's events
+# report about a server that went away.
+DUMP_MARKERS=("Ruled-out leads" "on-call diagnostician of a TakeCare staff" "db connection reset by peer, retrying"
+  "recycle BEFORE the most impatient element of the path")
 
 # bench_dump: a bench whose wait runs out stops only after hack/dump.sh has
 # saved the cluster's state (spec 04): every file is there and not empty,
@@ -1386,15 +1392,16 @@ record_mode() {
 
 # The agents' log lines status prints: hack/dump.sh's filter (a level, a
 # task's life or an error, never a line that names content) for the
-# engine's container; the Bib sidecar's access log as it is (methods,
-# paths, statuses, durations: no body, no header). Then, for every
+# engine's container; the Bib sidecar's access log (methods, path and
+# query, statuses, durations: no body, no header). Then, for every
 # container and kagent's events, no line naming a credential: a database
 # URL (kagent's controller logs its own), a URL with a user, an
 # Authorization header, a bearer or a JWT, a password, an API key, a
-# Slack token.
+# Slack token, a token, a secret or a cookie (a query string can carry
+# one).
 AGENT_KEEP='(ERROR|WARN|error|warn|[Tt]ask|cancel|[Tt]imeout|[Ss]tart|[Ss]hutdown|[Ee]xception|Traceback)'
 AGENT_DROP='([Cc]ontent|[Pp]rompt|[Mm]essage|"text"|[Aa]rguments|[Rr]esult|[Aa]rtifact|[Hh]istory|[Pp]arts)'
-CREDENTIAL_DROP='(postgres|mysql|sqlite|database|dsn|://[^/[:space:]]*@|authorization|bearer|eyJ[A-Za-z0-9_-]{8,}|passw|api[_-]?key|xox[a-z]-)'
+CREDENTIAL_DROP='(postgres|mysql|sqlite|database|dsn|://[^/[:space:]]*@|authorization|bearer|eyJ[A-Za-z0-9_-]{8,}|passw|api[_-]?key|xox[a-z]-|token|secret|cookie)'
 
 # credential_free reads lines on stdin and leaves out every line naming a
 # credential (CREDENTIAL_DROP).
@@ -1409,7 +1416,7 @@ agent_logs() {
   for c in $(kubectl -n kagent get "$1" -o jsonpath='{.spec.containers[*].name}'); do
     keep="$AGENT_KEEP"
     [[ "$c" == takecare-bib ]] && keep='.'
-    restarts="$(kubectl -n kagent get "$1" -o jsonpath="{.status.containerStatuses[?(@.name==\"${c}\")].restartCount}")"
+    restarts="$(kubectl -n kagent get "$1" -o jsonpath="{.status.containerStatuses[?(@.name==\"${c}\")].restartCount}")" || true
     for prev in false true; do
       [[ "$prev" == false || "${restarts:-0}" -gt 0 ]] || continue
       echo "## ${1#pod/} ${c}, restarts: ${restarts:-0}$([[ "$prev" == false ]] || echo ', the previous instance')"
