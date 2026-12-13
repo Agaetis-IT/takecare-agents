@@ -5,6 +5,7 @@ package mecano
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -274,26 +275,31 @@ func (r *Reconciler) reconcileMecano(ctx context.Context, m *v1alpha1.TakeCareMe
 // bound connector with its allow-list (its policies before it), the A2A
 // route to its agent, and its model route once the model is resolved; it
 // prunes the rest, routes before their policies. The releases and copy
-// routes are the collector's: the agent is not given them.
+// routes are the collector's: the agent is not given them. A route that
+// fails to apply does not stop the others, the A2A and model routes or
+// the prune: its previous objects are kept as they are, and the failures
+// are returned together, so the Mécano is reconciled again.
 func (r *Reconciler) render(ctx context.Context, m *v1alpha1.TakeCareMecano, role routes.Role, gw routes.Gateway, b binding, model string) error {
 	keep := map[string]bool{}
+	var errs []error
 	for _, mcp := range b.routes {
 		keep[mcp.Connector] = true
 		if err := routes.EnsureMCP(ctx, r.Client, gw, role, mcp); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("route to connector %s: %w", mcp.Connector, err))
 		}
 	}
 	if err := routes.EnsureA2A(ctx, r.Client, gw, role, r.Engine.Endpoint(r.EngineNamespace, mecanoagent.AgentName(m))); err != nil {
-		return err
+		errs = append(errs, err)
 	}
 	var models []string
 	if model != "" {
 		if err := routes.EnsureModel(ctx, r.Client, gw, role, model); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 		models = []string{model}
 	}
-	return routes.Prune(ctx, r.Client, role, keep, models, true)
+	errs = append(errs, routes.Prune(ctx, r.Client, role, keep, models, true))
+	return errors.Join(errs...)
 }
 
 // remove deletes what the Mécano has in the engine namespace and on the

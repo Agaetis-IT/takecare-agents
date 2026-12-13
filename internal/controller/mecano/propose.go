@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 
@@ -61,6 +62,18 @@ func ProposeCallRule(repositories []v1alpha1.ProposeRepository) string {
 		`mcp.tool.arguments.all(k, k in ` + quote(proposeArguments) + `) && ` +
 		`mcp.tool.arguments.branch.matches(` + strconv.Quote(BranchPattern) + `) && ` +
 		`(` + strings.Join(per, " || ") + `))`
+}
+
+// proposeRuleTooLarge says why a propose rule cannot be rendered, empty
+// when it can: its route-level expression is one matchExpressions item,
+// which the gateway's CRD caps at routes.MaxExpressionLength characters
+// (the rule is ASCII: the API's patterns admit nothing else). Past it the
+// API server would refuse the policy, so no propose route is rendered.
+func proposeRuleTooLarge(connector, rule string) string {
+	if n := utf8.RuneCountInString(routes.CallsExpression(rule)); n > routes.MaxExpressionLength {
+		return fmt.Sprintf("the paths of the propose connector %s give a rule of %d characters, more than the gateway's %d", connector, n, routes.MaxExpressionLength)
+	}
+	return ""
 }
 
 // pullRequestsWithout is the end of a propose line: what a maintenance does
@@ -149,6 +162,11 @@ func (r *Reconciler) propose(ctx context.Context, m *v1alpha1.TakeCareMecano, le
 	// generation, keeps the route closed until the gateway has read the
 	// rule this reconcile renders.
 	rule := ProposeCallRule(listed)
+	if why := proposeRuleTooLarge(name, rule); why != "" {
+		// No route: the one rendered before, if any, is pruned.
+		b.unavailable = append(b.unavailable, why+": "+pullRequestsWithout)
+		return nil
+	}
 	enforced, problem, err := routes.CallRuleEnforced(ctx, r.Client, role, name, rule)
 	if err != nil {
 		return err

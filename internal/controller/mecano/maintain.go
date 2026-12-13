@@ -386,7 +386,12 @@ func (w *Runner) propose(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 	out := proposal{listed: listed, forges: forges}
 	ruled := slices.Clone(forges)
 	slices.SortFunc(ruled, func(a, b v1alpha1.ProposeRepository) int { return strings.Compare(a.Repository, b.Repository) })
-	enforced, _, err := routes.CallRuleEnforced(ctx, w.Reader, role, name, ProposeCallRule(ruled))
+	rule := ProposeCallRule(ruled)
+	if why := proposeRuleTooLarge(name, rule); why != "" {
+		// No route was rendered for it: never offered, nothing to read.
+		return unusable(why + ": no pull request in this maintenance")
+	}
+	enforced, _, err := routes.CallRuleEnforced(ctx, w.Reader, role, name, rule)
 	if err != nil {
 		return out, err
 	}
