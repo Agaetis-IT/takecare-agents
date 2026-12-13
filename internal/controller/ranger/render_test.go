@@ -169,7 +169,7 @@ func TestRenderPerCallerCaps(t *testing.T) {
 		t.Run(string(tc.level), func(t *testing.T) {
 			rg := &v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{
 				Level: tc.level,
-				Caps:  v1alpha1.Caps{Gateway: gateway, Models: []v1alpha1.ModelCap{{Name: "default", Budget: v1alpha1.Budget{RequestsPerMinute: &requests}}}},
+				Caps:  v1alpha1.Caps{Gateway: gateway, Models: []v1alpha1.ModelCap{{Name: "default", RequestsPerMinute: &requests}}},
 			}}
 			var caps []string
 			for _, p := range render(rg, "agentgateway-proxy", routes) {
