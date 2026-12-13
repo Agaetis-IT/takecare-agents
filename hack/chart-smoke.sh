@@ -2502,9 +2502,17 @@ rope_alerts_open() {
 # takecare-rope-egress in the namespace, an egress policy on exactly the
 # proxy's label, and no other policy closing the egress of such a pod.
 rope_no_outside() {
-  local rc=0 why
-  why="$(kubectl -n "$NS" get networkpolicy -o json | hack/rope-egress-policy.sh takecare-rope-egress gateway.networking.k8s.io/gateway-name=takecare-rope 2>&1)" ||
-    { echo "  the probe would not prove the chart's policy: ${why}" >>"$DIAG"; return 1; }
+  local rc=0 why static=0
+  # MUTANT (temporary, reverted by the next commit): the chart's policy
+  # removed; the static assertion's verdict is recorded and the probe runs
+  # anyway, so the job shows whether each of the two bites on its own.
+  kubectl -n "$NS" delete networkpolicy takecare-rope-egress --wait=true >/dev/null 2>&1 || { echo "  MUTANT: could not delete takecare-rope-egress" >>"$DIAG"; return 1; }
+  if why="$(kubectl -n "$NS" get networkpolicy -o json | hack/rope-egress-policy.sh takecare-rope-egress gateway.networking.k8s.io/gateway-name=takecare-rope 2>&1)"; then
+    echo "  MUTANT: the static assertion passed without takecare-rope-egress" >>"$DIAG"
+  else
+    echo "  MUTANT: the static assertion failed: ${why}" >>"$DIAG"
+    static=1
+  fi
   kubectl -n "$NS" exec smoke-rope-curl -- curl -sSk -o /dev/null --connect-timeout 5 --max-time 10 "https://${ROPE_OUTSIDE}/" >/dev/null 2>&1 || rc=$?
   [[ "$rc" == 0 ]] || { echo "  the control pod could not reach ${ROPE_OUTSIDE}:443 (curl exit ${rc}): the check cannot tell" >>"$DIAG"; return 1; }
   kubectl -n "$NS" run smoke-rope-egress-probe --image="$SMOKE_CURL_IMAGE" --restart=Never \
@@ -2512,7 +2520,9 @@ rope_no_outside() {
   kubectl -n "$NS" wait pod/smoke-rope-egress-probe --for=condition=Ready --timeout=120s >/dev/null || return 1
   rc="$(egress_closed "$NS" smoke-rope-egress-probe "https://${ROPE_OUTSIDE}/")" || true
   kubectl -n "$NS" delete pod/smoke-rope-egress-probe --wait=false >/dev/null 2>&1 || true
-  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  the Rope's proxy to ${ROPE_OUTSIDE}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out) twice in a row" >>"$DIAG"; return 1; }
+  [[ "$rc" == 7 || "$rc" == 28 ]] || { echo "  MUTANT: the probe failed: the Rope's proxy to ${ROPE_OUTSIDE}:443, 30 tries: last curl exit ${rc}, want 7 (refused) or 28 (timed out) twice in a row" >>"$DIAG"; return 1; }
+  echo "  MUTANT: the probe passed without takecare-rope-egress (last curl exit ${rc})" >>"$DIAG"
+  return "$static"
 }
 
 # rope_open_gateway (ADR 0030, decision 10): a third party's policy on the
