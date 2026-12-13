@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -46,6 +47,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/apply"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/guard"
+	"github.com/agaetis-it/takecare-agents/internal/kubeview"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
 
@@ -437,7 +439,7 @@ func (r *Reconciler) applyBackend(ctx context.Context, c *v1alpha1.TakeCareConne
 		}
 		reason, _ := cond["reason"].(string)
 		message, _ := cond["message"].(string)
-		st.set(ConditionBackendAccepted, cond["status"] == "True", reason, "gateway backend "+obj.GetName()+": "+message)
+		st.set(ConditionBackendAccepted, cond["status"] == "True", reason, "gateway backend "+obj.GetName()+": "+external(message))
 		return nil
 	}
 	st.set(ConditionBackendAccepted, false, ReasonBackendPending, fmt.Sprintf("gateway backend %s has no Accepted condition yet", obj.GetName()))
@@ -451,7 +453,7 @@ func (r *Reconciler) applyBackend(ctx context.Context, c *v1alpha1.TakeCareConne
 func (r *Reconciler) discover(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status, ep mcp.Endpoint) {
 	tools, err := r.MCP.ListTools(ctx, ep)
 	if err != nil {
-		st.set(v1alpha1.ConditionReachable, false, ReasonUnreachable, err.Error())
+		st.set(v1alpha1.ConditionReachable, false, ReasonUnreachable, external(err.Error()))
 		st.set(v1alpha1.ConditionToolsDiscovered, false, ReasonUnreachable, "tools/list failed")
 		st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "tools/list failed")
 		return
@@ -805,6 +807,24 @@ type status struct {
 	mapRevision string
 	// toolsDigest is the round's tool-set digest, empty when not pinned.
 	toolsDigest string
+}
+
+// maxExternal bounds a text another server wrote (an MCP server's error, a
+// gateway's condition) before it goes into a condition.
+const maxExternal = 512
+
+// external is a text another server wrote, as a condition shows it: on one
+// line, without control sequences, cut at maxExternal bytes.
+func external(s string) string {
+	s = kubeview.Line(s)
+	if len(s) <= maxExternal {
+		return s
+	}
+	cut := maxExternal
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 func (s *status) set(condType string, ok bool, reason, message string) {

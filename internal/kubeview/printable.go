@@ -25,3 +25,18 @@ func Printable(s string) string {
 		return r
 	}, s)
 }
+
+// Line is Printable for a text shown on one line, a table cell or a field
+// after a label: its line breaks and tabs become spaces, so that a value
+// cannot draw a row or a column of its own.
+func Line(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t' || r == '\v' || r == '\f' || r == '\u0085' || r == ' ' || r == ' ':
+			return ' '
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, s)
+}

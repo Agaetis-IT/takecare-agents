@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/agaetis-it/takecare-agents/internal/equipment/listfile"
+	"github.com/agaetis-it/takecare-agents/internal/kubeview"
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 	"github.com/agaetis-it/takecare-agents/internal/questionnaire"
 	"github.com/agaetis-it/takecare-agents/internal/questionnaire/builtin"
@@ -143,24 +144,35 @@ func (a *app) printValidation(v Validation) error {
 	case len(v.Faults) == 0:
 		fmt.Fprintf(&b, "%s: valid, %d entries\n", v.MapDir, v.Entries)
 	default:
-		fmt.Fprintf(&b, "%s: %d faults\n  %s\n", v.MapDir, len(v.Faults), strings.Join(v.Faults, "\n  "))
+		fmt.Fprintf(&b, "%s: %d faults\n  %s\n", v.MapDir, len(v.Faults), strings.Join(lines(v.Faults), "\n  "))
 	}
 	switch {
 	case v.EquipmentFile == "":
 	case len(v.EquipmentFaults) == 0:
 		fmt.Fprintf(&b, "%s: valid\n", v.EquipmentFile)
 	default:
-		fmt.Fprintf(&b, "%s: %d faults\n  %s\n", v.EquipmentFile, len(v.EquipmentFaults), strings.Join(v.EquipmentFaults, "\n  "))
+		fmt.Fprintf(&b, "%s: %d faults\n  %s\n", v.EquipmentFile, len(v.EquipmentFaults), strings.Join(lines(v.EquipmentFaults), "\n  "))
 	}
 	switch {
 	case v.QuestionsDir == "":
 	case len(v.QuestionFaults) == 0:
 		fmt.Fprintf(&b, "%s: valid, %d questions, %d outputs\n", v.QuestionsDir, v.Questions, v.Outputs)
 	default:
-		fmt.Fprintf(&b, "%s: %d faults\n  %s\n", v.QuestionsDir, len(v.QuestionFaults), strings.Join(v.QuestionFaults, "\n  "))
+		fmt.Fprintf(&b, "%s: %d faults\n  %s\n", v.QuestionsDir, len(v.QuestionFaults), strings.Join(lines(v.QuestionFaults), "\n  "))
 	}
-	_, err := io.WriteString(a.stdout, b.String())
+	// A fault may quote a value of the files: it reaches the terminal
+	// without its control sequences.
+	_, err := io.WriteString(a.stdout, kubeview.Printable(b.String()))
 	return err
+}
+
+// lines is each fault on one line.
+func lines(faults []string) []string {
+	out := make([]string, len(faults))
+	for i, f := range faults {
+		out[i] = kubeview.Line(f)
+	}
+	return out
 }
 
 // faults runs the Map server's checks over files, every fault at once.

@@ -30,6 +30,8 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/agaetis-it/takecare-agents/internal/httpserve"
 )
 
 // Mode is how messages leave the server.
@@ -192,7 +194,7 @@ func (s *Server) Handler() http.Handler {
 	// A browser's cross-origin request is refused (403), as the MCP
 	// specification requires of the Origin header; our callers are not
 	// browsers and send none.
-	mux.Handle("/mcp", http.NewCrossOriginProtection().Handler(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s.mcp }, &sdk.StreamableHTTPOptions{Stateless: true})))
+	mux.Handle("/mcp", http.NewCrossOriginProtection().Handler(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s.mcp }, &sdk.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: httpserve.MaxMCPBody})))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		s.authMu.Lock()
@@ -345,7 +347,10 @@ func (s *Server) deliver(ctx context.Context, args postArgs, target string, bloc
 		// being replaced may be read again.
 		return failed(Outcome{Error: "token_file", Retry: true}, "token file: "+err.Error()), false
 	}
-	payload := map[string]any{"channel": target, fieldBlocks: blocks}
+	// Slack unfurls links by default: a message shows no preview of a
+	// link it carries. link_names is never sent, so the fallback text
+	// parses no mention.
+	payload := map[string]any{"channel": target, fieldBlocks: blocks, "unfurl_links": false, "unfurl_media": false}
 	if args.Text != "" {
 		payload["text"] = args.Text
 	}

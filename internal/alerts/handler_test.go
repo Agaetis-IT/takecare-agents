@@ -101,6 +101,12 @@ func alert(name, fp, pod string, startsAt time.Time, extra map[string]string) Al
 
 func (f *fixture) post(auth string, alerts ...Alert) int {
 	f.t.Helper()
+	return f.postResponse(auth, alerts...).StatusCode
+}
+
+// postResponse posts and returns the response, its body closed.
+func (f *fixture) postResponse(auth string, alerts ...Alert) *http.Response {
+	f.t.Helper()
 	body, _ := json.Marshal(Payload{Version: "4", Status: "firing", Alerts: alerts})
 	req, _ := http.NewRequest(http.MethodPost, f.srv.URL, bytes.NewReader(body))
 	if auth != "" {
@@ -111,7 +117,7 @@ func (f *fixture) post(auth string, alerts ...Alert) int {
 		f.t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	return resp.StatusCode
+	return resp
 }
 
 func (f *fixture) investigations() []v1alpha1.TakeCareInvestigation {

@@ -25,7 +25,8 @@ var (
 	mdBoldUnder = regexp.MustCompile(`(^|[^\pL\pN_])__(\S(?:.*?\S)??)__([^\pL\pN_]|$)`)
 	// Slack renders no Markdown list: a dash or an asterisk becomes a bullet.
 	mdBullet = regexp.MustCompile(`^([ \t]*)[-*][ \t]+`)
-	// Slack's link is <url|text>.
+	// A Markdown link. The model's links stay text, "text (url)": the
+	// report makes only the links it builds itself.
 	mdLink = regexp.MustCompile(`\[([^\]]+)\]\(([^)\s]+)\)`)
 	// Slack requires &, < and > to be escaped in mrkdwn text, code included.
 	mrkdwnEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
@@ -56,7 +57,10 @@ func unbold(line, mark string) string {
 	}
 }
 
-// Mrkdwn renders the model's Markdown as Slack mrkdwn, line by line.
+// Mrkdwn renders the model's Markdown as Slack mrkdwn, line by line. Its
+// text is escaped first, so that a mention (<!channel>, <!here>, <@U…>)
+// or a Slack link the model wrote stays text, and a Markdown link becomes
+// "text (url)", not a link.
 func Mrkdwn(s string) string {
 	lines := strings.Split(s, "\n")
 	out := make([]string, 0, len(lines))
@@ -76,7 +80,7 @@ func Mrkdwn(s string) string {
 			line = "*" + strings.Trim(m[1], "*") + "*"
 		}
 		line = mdBullet.ReplaceAllString(line, "$1• ")
-		out = append(out, mdLink.ReplaceAllString(line, "<$2|$1>"))
+		out = append(out, mdLink.ReplaceAllString(line, "$1 ($2)"))
 	}
 	return strings.Join(out, "\n")
 }

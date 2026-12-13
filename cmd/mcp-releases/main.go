@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/agaetis-it/takecare-agents/internal/httpclient"
+	"github.com/agaetis-it/takecare-agents/internal/httpserve"
 	"github.com/agaetis-it/takecare-agents/internal/releasesserver"
 )
 
@@ -124,7 +125,7 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	httpServer := &http.Server{Addr: *listen, Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	httpServer := httpserve.New(*listen, server.Handler(), httpserve.MCP)
 	errs := make(chan error, 1)
 	go func() {
 		logger.Info("serving", "listen", *listen, "sources", len(cfg.Sources))

@@ -137,6 +137,7 @@ The operator serves the Rope with a2a-go's server (`a2asrv`, the module already 
 - **send a message**: blocking for at most `waitSeconds`, then the task is returned in its current state and the caller reads it again with **get a task**. From an assistant, a message must carry no `taskId` and no `contextId`; a message that carries one is refused with an error, since a lead-climber call is one turn (D5, A2A 1.0 §3.4.1 lets a server refuse a client's context). From a person, the rules of the full mode apply (§6.2);
 - **get a task**: only the caller's own tasks; a task of another caller answers "task not found" (A2A 1.0 §3.3.2: never reveal what the caller may not see);
 - every other operation (streaming, cancel, list, push notifications) is refused as unsupported. Cancel waits for an engine that can stop a run (kagent 0.10.6's python runtime cannot, spec 02).
+- the endpoint's server bounds every connection: headers read within 10 s and 64 KiB at most, the request within 30 s, the answer within 3 minutes (above the longest `waitSeconds`, 120 s, and the screening), an idle connection closed after 60 s.
 
 The task id is derived from the record's name, so a task survives an operator restart: the record is the source of truth, and the runner finds the run again by the task id recorded before following it (`internal/runs`, as the other roles).
 

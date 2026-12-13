@@ -221,18 +221,18 @@ EOF
 // write prints d as text, the age counted from now.
 func (d *Discover) write(w io.Writer, now time.Time) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Intendant %s in namespace %s\n", d.Intendant, d.Namespace)
+	fmt.Fprintf(&b, "Intendant %s in namespace %s\n", kubeview.Line(d.Intendant), kubeview.Line(d.Namespace))
 	served := orDash(d.ServedRevision)
 	if d.MapConnector != "" {
-		served += " (map connector " + d.MapConnector + ")"
+		served += " (map connector " + kubeview.Line(d.MapConnector) + ")"
 	}
 	if s := d.Survey; s == nil {
 		fmt.Fprintf(&b, "\nNo survey yet. Map revision served now: %s\n", served)
 	} else {
-		fmt.Fprintf(&b, "\nSURVEY %s\n  phase %s, trigger %s, age %s\n", s.Name, orDash(s.Phase), orDash(s.Trigger),
+		fmt.Fprintf(&b, "\nSURVEY %s\n  phase %s, trigger %s, age %s\n", kubeview.Line(s.Name), orDash(s.Phase), orDash(s.Trigger),
 			duration.HumanDuration(now.Sub(s.Created)))
 		if s.Reason != "" {
-			fmt.Fprintf(&b, "  reason %s\n", s.Reason)
+			fmt.Fprintf(&b, "  reason %s\n", kubeview.Line(s.Reason))
 		}
 		fmt.Fprintf(&b, "  Map revision surveyed against: %s; served now: %s\n", orDash(s.MapRevision), served)
 		if s.PredatesServedMap {
@@ -246,9 +246,9 @@ func (d *Discover) write(w io.Writer, now time.Time) error {
 			b.WriteString("  none recorded\n")
 		}
 		for _, l := range s.Layers {
-			fmt.Fprintf(&b, "  %s: seen %d, matched %d, proposed %d\n", l.Name, l.Seen, l.Matched, l.Proposed)
+			fmt.Fprintf(&b, "  %s: seen %d, matched %d, proposed %d\n", kubeview.Line(l.Name), l.Seen, l.Matched, l.Proposed)
 			for _, n := range l.NotSeen {
-				fmt.Fprintf(&b, "    not seen %s: %s\n", n.Ref, n.Reason)
+				fmt.Fprintf(&b, "    not seen %s: %s\n", kubeview.Line(n.Ref), kubeview.Line(n.Reason))
 			}
 		}
 		b.WriteString("\nBLIND SPOTS\n")
@@ -256,10 +256,12 @@ func (d *Discover) write(w io.Writer, now time.Time) error {
 			b.WriteString("  none\n")
 		}
 		for _, x := range s.BlindSpots {
-			fmt.Fprintf(&b, "  %s: %s%s\n", x.Entity, x.Reason, suffix(x.Message))
+			fmt.Fprintf(&b, "  %s: %s%s\n", kubeview.Line(x.Entity), kubeview.Line(x.Reason), suffix(x.Message))
 		}
 	}
 	fmt.Fprintf(&b, "\nTo start a new survey, run with your own rights:\n\n%s", d.Command)
-	_, err := io.WriteString(w, b.String())
+	// The survey's fields come from the cluster: nothing of them reaches
+	// the terminal as a control sequence.
+	_, err := io.WriteString(w, kubeview.Printable(b.String()))
 	return err
 }
