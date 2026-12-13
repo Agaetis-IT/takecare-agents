@@ -41,5 +41,6 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0035](0035-coach-vertical-and-node-autoscaling.md) | The Coach models vertical autoscaling in 1.0, and reads node autoscaling's bounds, pods per node and pod addresses where the cluster shows them (amends ADR 0031 decisions 4 and 7, and ADR 0032 decision 7's copy of the floor contract) | Accepted |
 | [0036](0036-a-roles-namespace-is-its-boundary.md) | A role's namespace is its boundary: every reference between TakeCare objects resolves in the holder's namespace, and 1.0 serves the operator's namespace only | Accepted |
 | [0037](0037-connector-credentials-are-bound-to-their-connector.md) | Connector credentials are bound to their connector: a header's Secret carries the connector's label and is never one of the platform's own, `headersFrom` needs `https`, and a cluster's alert token is its own | Accepted |
+| [0038](0038-third-party-rights-the-pins-cannot-narrow.md) | The third-party charts' rights are frozen by a golden test; agentgateway writes in the release namespace only, and the rights the pinned versions cannot narrow (agentgateway's cluster-wide reads, kagent's wildcards in its namespace, the demo's monitoring reads) are accepted as stated | Proposed |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.
