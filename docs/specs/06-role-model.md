@@ -110,7 +110,7 @@ Changing level is changing the resource: a reviewed pull request, a traced chang
 The concept's chains: Doc → Kiné → Mécano (an incident, its root cause, the upgrade that fixes it); Coach ↔ Nutri (margin before the peak versus hunting waste, never below the Coach's floor); Guide + Mécano (knowledge handover). In the operator, a hand-off is **a record plus an A2A call**:
 
 - the **record** is the durable contract: a `TakeCareFinding` (ADR 0009) written by the upstream role's controller, or the upstream record itself reaching a phase; the downstream role watches it (§2, trigger "upstream record");
-- the **A2A call** is how one agent asks another a question during a run. Through the gateway, with the caller's trace context (ADR 0006), and the callee's tools restricted by **the callee's** level, never the caller's. The Kiné makes none in 0.5.0: it reads the Doc's diagnosis through `history` (ADR 0022).
+- the **A2A call** is how one agent asks another a question during a run. Through the gateway, with the caller's trace context (ADR 0006), and the callee's tools restricted by **the callee's** level, never the caller's. The Kiné makes none in 0.5.0: it reads the Doc's diagnosis through `history` (ADR 0022). Since lot G6's B3 (spec 16 §17.1), a role's A2A route admits the operator's token alone: the operator's runs and card checks pass, and the first agent-to-agent call will need its caller's subject added to the callee's rule, with its own go.
 
 Exercises hand nothing to the operator: what a Bootcamp or a Handover reveals becomes a Map or Topo entry, and a flaw found in an agent becomes a Ranger policy, **through a human**.
 

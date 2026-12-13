@@ -147,6 +147,8 @@ Every request through the gateway is logged by the gateway's access log, with it
 
 On the Rope Gateway (§4), each line also carries the caller's identity, `takecare.caller_identity`: the token's issuer and subject (`jwt.iss + " " + jwt.sub`), since the gateway does not know the approved list's entry names. The entry's name is `takecare.caller`, on the turn's trace (spec 16 §12): one key per kind of value, so that a query on either key never mixes the two. In 0.7.x the journal used `takecare.caller` for the identity too. Never the token itself. In the Guide's full mode the subject is a person's identifier. These lines are kept as long as the customer's log pipeline keeps the proxy's logs, not by any retention of TakeCare's (spec 16 §9, §12).
 
+On the platform's Gateway the journal carries `takecare.caller_identity` too, at every level, since lot G6's B3 (spec 16 §17.1): on a role's route the gateway has checked the caller's Bib, so the line names the agent, or the operator on an A2A route. A request with no verified token, a customer's agent's for one, has no `takecare.caller_identity`.
+
 ## 8. The customer's agents
 
 An agent of the customer, or of a vendor, is governed once its calls go through the gateway: its model calls (the gateway's OpenAI-compatible endpoint, which alone holds the provider key), its MCP calls (TakeCare's read-only servers and the Map, or the vendor's own servers registered as connectors), later its agent-to-agent calls. That needs an exposure of the gateway outside the administration cluster (TLS) and an identity per external agent (an API key first, the Bib later): a row of its own after the Ranger's build, with its ADR. Until then the Ranger covers what reaches the gateway.

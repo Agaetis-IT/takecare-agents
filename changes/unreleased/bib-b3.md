@@ -1,0 +1,6 @@
+Security
+
+- Every role's A2A route now requires the operator's own token (ADR 0030): its `<route>-bib` policy admits the operator alone, and is applied at once, with no agent roll. The operator presents its token on the engine's runs and on the Doc's agent-card check once the route's Bib is in force, and resends a request once with it when the route answers 401 during the switch. No agent, and no other account, can call a role's agent through the gateway any more.
+- The Intendant's survey attests the A2A route's Bib with the role's other routes (`NoBibPolicy`, `SubjectMismatch`).
+- The Pisteur's AGT-02 is now a check, no longer the blind spot `BibNotAvailable`. A TakeCare agent fails it when a route of its role has no Bib policy, a refused one, or one with another issuer or other subjects than the role declares. Any other agent fails it with `NoIdentityMarker` (or `RangerAbsent` without a Ranger): the Ranger renders no identity for a customer's agent before 1.0, so every customer's agent the Pisteur reads is now an AGT-02 finding (High). The how-to says why.
+- The platform Gateway's journal now names each call's caller, `takecare.caller_identity` (the token's issuer and subject), at every level of the Ranger, as the Rope Gateway's did.
