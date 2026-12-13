@@ -146,9 +146,13 @@ type ProposeRepository struct {
 	// route. Without paths, nothing is proposed on this repository (the
 	// Mécano names it in its blind spots). The server's built-in list of
 	// build and CI files is refused whatever paths allow (spec 12 §6.2).
-	// +kubebuilder:validation:MaxItems=16
+	// The route's rule holds every listed repository's paths in one
+	// expression, which the gateway caps at 16384 characters: past it,
+	// the Mécano renders no propose route and names the connector in its
+	// blind spots (spec 12 §6.4).
+	// +kubebuilder:validation:MaxItems=8
 	// +kubebuilder:validation:items:MinLength=1
-	// +kubebuilder:validation:items:MaxLength=256
+	// +kubebuilder:validation:items:MaxLength=128
 	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*$`
 	// +kubebuilder:validation:XValidation:rule="self.all(p, !p.split('/').exists(s, s == '.' || s == '..' || s.lowerAscii() == '.git' || (s.contains('**') && s != '**')))",message="paths: no ., .. or .git segment, and ** only as a whole segment"
 	// +listType=set

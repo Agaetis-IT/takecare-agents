@@ -152,12 +152,12 @@ reverse path order, so this file, last by name, is evaluated first.
 {{- fail (printf "addons.codePropose.repositories[%s].tokenKey is REQUIRED: the repository's key in tokenSecret" $repo) }}
 {{- end }}
 {{- $paths := .paths | default list }}
-{{- if or (lt (len $paths) 1) (gt (len $paths) 16) }}
-{{- fail (printf "addons.codePropose.repositories[%s].paths is REQUIRED: 1 to 16 globs of the files a pull request may change, for example apps/**/*.yaml" $repo) }}
+{{- if or (lt (len $paths) 1) (gt (len $paths) 8) }}
+{{- fail (printf "addons.codePropose.repositories[%s].paths is REQUIRED: 1 to 8 globs of the files a pull request may change, for example apps/**/*.yaml" $repo) }}
 {{- end }}
 {{- range $paths }}
-{{- if not (and (regexMatch "^[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*$" .) (le (len .) 256)) }}
-{{- fail (printf "addons.codePropose.repositories[%s].paths: %q: letters, digits, _ . - * and / only" $repo .) }}
+{{- if not (and (regexMatch "^[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*$" .) (le (len .) 128)) }}
+{{- fail (printf "addons.codePropose.repositories[%s].paths: %q: at most 128 characters, letters, digits, _ . - * and / only" $repo .) }}
 {{- end }}
 {{- range splitList "/" . }}
 {{- if or (eq . ".") (eq . "..") (eq (lower .) ".git") (and (contains "**" .) (ne . "**")) }}

@@ -482,17 +482,17 @@ func TestCodeConnectorValidation(t *testing.T) {
 		}, ""},
 		// The largest connector: its validation stays within the API
 		// server's cost budget.
-		{"16 repositories of 16 paths of 256", func(c *v1alpha1.TakeCareConnector) {
+		{"16 repositories of 8 paths of 128", func(c *v1alpha1.TakeCareConnector) {
 			c.Spec.Propose.Repositories = repos(16)
 			for i := range c.Spec.Propose.Repositories {
-				for j := range 16 {
+				for j := range 8 {
 					p := fmt.Sprintf("a/**/%02d/", j)
-					c.Spec.Propose.Repositories[i].Paths = append(c.Spec.Propose.Repositories[i].Paths, p+strings.Repeat("b", 256-len(p)))
+					c.Spec.Propose.Repositories[i].Paths = append(c.Spec.Propose.Repositories[i].Paths, p+strings.Repeat("b", 128-len(p)))
 				}
 			}
 		}, ""},
-		{"17 paths", func(c *v1alpha1.TakeCareConnector) {
-			for j := range 17 {
+		{"9 paths", func(c *v1alpha1.TakeCareConnector) {
+			for j := range 9 {
 				c.Spec.Propose.Repositories[0].Paths = append(c.Spec.Propose.Repositories[0].Paths, fmt.Sprintf("a%d.yaml", j))
 			}
 		}, fieldPaths},
@@ -500,8 +500,8 @@ func TestCodeConnectorValidation(t *testing.T) {
 			c.Spec.Propose.Repositories[0].Paths = []string{"a.yaml", "a.yaml"}
 		}, wantDuplicate},
 		{"an empty path", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{""} }, fieldPaths},
-		{"a path of 257", func(c *v1alpha1.TakeCareConnector) {
-			c.Spec.Propose.Repositories[0].Paths = []string{strings.Repeat("a", 257)}
+		{"a path of 129", func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Propose.Repositories[0].Paths = []string{strings.Repeat("a", 129)}
 		}, fieldPaths},
 		{"an absolute path", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{"/a.yaml"} }, fieldPaths},
 		{"a path with ?", func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = []string{"a?.yaml"} }, fieldPaths},

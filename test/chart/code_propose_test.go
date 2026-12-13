@@ -154,9 +154,9 @@ func TestCodeProposeAddonGuards(t *testing.T) {
 	repo := func(fields string) string { return "    repositories:\n      - {" + fields + "}\n" }
 	gh := "forge: github, apiURL: https://api.github.com, paths: [a.yaml], tokenKey: k"
 	shop := "forge: github, apiURL: https://api.github.com, tokenKey: k, repository: acme/shop, "
-	var paths17 strings.Builder
-	for i := range 17 {
-		fmt.Fprintf(&paths17, "a%d.yaml,", i)
+	var paths9 strings.Builder
+	for i := range 9 {
+		fmt.Fprintf(&paths9, "a%d.yaml,", i)
 	}
 	for name, tc := range map[string]struct {
 		values, want string
@@ -176,12 +176,12 @@ func TestCodeProposeAddonGuards(t *testing.T) {
 		"a repository twice":    {proposeHeader + "    repositories:\n      - {" + gh + "1, repository: acme/shop}\n      - {" + gh + "2, repository: acme/shop}\n", "acme/shop is listed twice"},
 		"no paths":              {proposeHeader + repo(shop+"paths: []"), wantPathsRequired},
 		"paths absent":          {proposeHeader + repo(strings.TrimSuffix(shop, ", ")), wantPathsRequired},
-		"17 paths":              {proposeHeader + repo(shop+"paths: ["+strings.TrimSuffix(paths17.String(), ",")+"]"), wantPathsRequired},
+		"9 paths":               {proposeHeader + repo(shop+"paths: ["+strings.TrimSuffix(paths9.String(), ",")+"]"), wantPathsRequired},
 		"a path with a space":   {proposeHeader + repo(shop+"paths: ['a b.yaml']"), wantPathAlphabet},
 		"a path with ?":         {proposeHeader + repo(shop+"paths: ['a?.yaml']"), wantPathAlphabet},
 		"a path with a brace":   {proposeHeader + repo(shop+"paths: ['{a,b}.yaml']"), wantPathAlphabet},
 		"an absolute path":      {proposeHeader + repo(shop+"paths: [/a.yaml]"), wantPathAlphabet},
-		"a path of 257":         {proposeHeader + repo(shop+"paths: ["+strings.Repeat("a", 252)+".yaml]"), wantPathAlphabet},
+		"a path of 129":         {proposeHeader + repo(shop+"paths: ["+strings.Repeat("a", 124)+".yaml]"), wantPathAlphabet},
 		"a .. path segment":     {proposeHeader + repo(shop+"paths: [apps/../a.yaml]"), wantPathSegment},
 		"a . path segment":      {proposeHeader + repo(shop+"paths: [./a.yaml]"), wantPathSegment},
 		"a .GIT path segment":   {proposeHeader + repo(shop+"paths: [.GIT/config]"), wantPathSegment},

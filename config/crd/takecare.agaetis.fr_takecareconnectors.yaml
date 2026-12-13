@@ -251,12 +251,16 @@ spec:
                             route. Without paths, nothing is proposed on this repository (the
                             Mécano names it in its blind spots). The server's built-in list of
                             build and CI files is refused whatever paths allow (spec 12 §6.2).
+                            The route's rule holds every listed repository's paths in one
+                            expression, which the gateway caps at 16384 characters: past it,
+                            the Mécano renders no propose route and names the connector in its
+                            blind spots (spec 12 §6.4).
                           items:
-                            maxLength: 256
+                            maxLength: 128
                             minLength: 1
                             pattern: ^[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*$
                             type: string
-                          maxItems: 16
+                          maxItems: 8
                           type: array
                           x-kubernetes-list-type: set
                           x-kubernetes-validations:
