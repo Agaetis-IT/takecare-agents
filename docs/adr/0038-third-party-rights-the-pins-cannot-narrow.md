@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (by the product owner) |
 | Date | 2026-12-13 |
 | Relates to | ADR 0001, ADR 0002, ADR 0007, ADR 0017, ADR 0037; specs 02 (§3), 04 |
 
