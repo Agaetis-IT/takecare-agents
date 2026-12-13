@@ -8,14 +8,17 @@ person, controller or other ServiceAccount is affected. Each fails closed.
 */}}
 {{- $operator := printf "system:serviceaccount:%s:takecare-operator" .Release.Namespace }}
 {{- $corpus := list }}
+{{- $scenery := "" }}
 {{- if .Values.demo.enabled }}
 {{- range .Values.addons.demoCorpus.sources }}
 {{- $corpus = append $corpus (printf "takecare-demo-corpus-%s" .name) }}
 {{- end }}
+{{- $scenery = .Values.demo.appNamespace }}
 {{- end }}
 # ConfigMaps: in the release namespace, a survey's proposals (spec 10), the
 # Pisteur's findings (spec 17 section 8) and, with the demo, its corpus; in
-# the engine namespace, an agent's instructions. An update keeps the shape
+# the engine namespace, an agent's instructions; with the demo, orders-api's
+# configuration in the demo's app namespace. An update keeps the shape
 # on both sides, so that no ConfigMap of someone else's is taken over; a
 # deletion is judged on the object deleted.
 apiVersion: admissionregistration.k8s.io/v1
@@ -42,6 +45,8 @@ spec:
       expression: "'{{ .Values.platform.engine.namespace }}'"
     - name: corpus
       expression: {{ toJson $corpus | quote }}
+    - name: scenery
+      expression: "'{{ $scenery }}'"
     - name: subjects
       expression: "request.operation == 'DELETE' ? [oldObject] : request.operation == 'UPDATE' ? [object, oldObject] : [object]"
   validations:
@@ -51,8 +56,9 @@ spec:
         (o.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'takecare-operator' && o.metadata.?labels[?'takecare.agaetis.fr/survey'].hasValue()) ||
         (o.metadata.name == 'takecare-pisteur-findings' && o.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'takecare-operator') ||
         (o.metadata.name in variables.corpus && o.metadata.?labels[?'takecare.agaetis.fr/demo'].hasValue()))) ||
-        (request.namespace == variables.engine && o.metadata.?labels[?'takecare.agaetis.fr/agent'].hasValue()))
-      message: "the operator writes only its own ConfigMaps: a survey's proposals, the Pisteur's findings or the demo corpus in the release namespace, an agent's instructions in the engine namespace"
+        (request.namespace == variables.engine && o.metadata.?labels[?'takecare.agaetis.fr/agent'].hasValue()) ||
+        (variables.scenery != '' && request.namespace == variables.scenery && o.metadata.name == 'orders-config' && o.metadata.?labels[?'takecare.agaetis.fr/demo'].hasValue()))
+      message: "the operator writes only its own ConfigMaps: a survey's proposals, the Pisteur's findings or the demo corpus in the release namespace, an agent's instructions in the engine namespace, the demo app's orders-config"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
