@@ -43,8 +43,14 @@ func TestOperatorRunsUnderTheChartRoles(t *testing.T) {
 			"list Intendants in the operator namespace": func() error {
 				return c.List(ctx, &v1alpha1.TakeCareIntendantList{}, client.InNamespace(OperatorNamespace))
 			},
-			"list Secrets in the operator namespace": func() error {
-				return c.List(ctx, &corev1.SecretList{}, client.InNamespace(OperatorNamespace))
+			// Secrets are read by name, never listed (spec 02 §3): a
+			// missing one answers NotFound, not Forbidden.
+			"get a Secret by name in the operator namespace": func() error {
+				err := c.Get(ctx, client.ObjectKey{Namespace: OperatorNamespace, Name: "any"}, &corev1.Secret{})
+				if apierrors.IsNotFound(err) {
+					return nil
+				}
+				return err
 			},
 			"list the cluster-scoped Platforms": func() error { return c.List(ctx, &v1alpha1.TakeCarePlatformList{}) },
 			// The Pisteur reads the add-ons' pods (spec 17 §8).
@@ -58,7 +64,10 @@ func TestOperatorRunsUnderTheChartRoles(t *testing.T) {
 			}
 		}
 		refused := map[string]func() error{
-			"list Intendants cluster-wide":         func() error { return c.List(ctx, &v1alpha1.TakeCareIntendantList{}) },
+			"list Intendants cluster-wide": func() error { return c.List(ctx, &v1alpha1.TakeCareIntendantList{}) },
+			"list Secrets in the operator namespace": func() error {
+				return c.List(ctx, &corev1.SecretList{}, client.InNamespace(OperatorNamespace))
+			},
 			"list Secrets in the engine namespace": func() error { return c.List(ctx, &corev1.SecretList{}, client.InNamespace(EngineNamespace)) },
 			"list Pods cluster-wide":               func() error { return c.List(ctx, &corev1.PodList{}) },
 			"delete a Secret in the operator namespace": func() error {
@@ -72,8 +81,9 @@ func TestOperatorRunsUnderTheChartRoles(t *testing.T) {
 		}
 	})
 	// The subtest's cleanups ran: its refusals were handed over.
-	if len(reported) != 4 || !slices.Contains(reported, "GET /apis/takecare.agaetis.fr/v1alpha1/takecareintendants") {
-		t.Errorf("want the 4 refused requests reported, got %d: %v", len(reported), reported)
+	if len(reported) != 5 || !slices.Contains(reported, "GET /apis/takecare.agaetis.fr/v1alpha1/takecareintendants") ||
+		!slices.Contains(reported, "GET /api/v1/namespaces/"+OperatorNamespace+"/secrets") {
+		t.Errorf("want the 5 refused requests reported, got %d: %v", len(reported), reported)
 	}
 }
 
