@@ -1,0 +1,485 @@
+- kind: ClusterRole
+  name: agentgateway-takecare-system
+  rules:
+  - apiGroups:
+    - gateway.networking.k8s.io
+    resources:
+    - gatewayclasses
+    verbs:
+    - create
+    - get
+    - list
+    - patch
+    - update
+    - watch
+  - apiGroups:
+    - authentication.k8s.io
+    resources:
+    - tokenreviews
+    verbs:
+    - create
+  - apiGroups:
+    - ""
+    resources:
+    - configmaps
+    - namespaces
+    - nodes
+    - pods
+    - secrets
+    - services
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - ""
+    resources:
+    - serviceaccounts
+    - services
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - agentgateway.dev
+    resources:
+    - agentgatewaybackends
+    - agentgatewaymodels
+    - agentgatewayparameters
+    - agentgatewaypolicies
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - apps
+    resources:
+    - daemonsets
+    - deployments
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - autoscaling
+    resources:
+    - horizontalpodautoscalers
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - certificates.k8s.io
+    resources:
+    - clustertrustbundles
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - discovery.k8s.io
+    resources:
+    - endpointslices
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - gateway.networking.k8s.io
+    resources:
+    - backendtlspolicies
+    - gateways
+    - grpcroutes
+    - httproutes
+    - listenersets
+    - referencegrants
+    - tcproutes
+    - tlsroutes
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - policy
+    resources:
+    - poddisruptionbudgets
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - agentgateway.dev
+    resources:
+    - agentgatewaybackends/status
+    - agentgatewaymodels/status
+    - agentgatewayparameters/status
+    - agentgatewaypolicies/status
+    verbs:
+    - get
+    - patch
+    - update
+  - apiGroups:
+    - gateway.networking.k8s.io
+    resources:
+    - backendtlspolicies/status
+    - gatewayclasses/status
+    - gateways/status
+    - grpcroutes/status
+    - httproutes/status
+    - listenersets/status
+    - tcproutes/status
+    - tlsroutes/status
+    verbs:
+    - patch
+    - update
+  source: takecare/charts/agentgateway/templates/role.yaml
+- kind: ClusterRole
+  name: agentgateway-takecare-system-deployer
+  rules:
+  - apiGroups:
+    - ""
+    resources:
+    - configmaps
+    - secrets
+    - serviceaccounts
+    - services
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - apps
+    resources:
+    - daemonsets
+    - deployments
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - autoscaling
+    resources:
+    - horizontalpodautoscalers
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - policy
+    resources:
+    - poddisruptionbudgets
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - ""
+    resources:
+    - events
+    verbs:
+    - create
+    - patch
+  source: takecare/charts/agentgateway/templates/role.yaml
+- kind: ClusterRoleBinding
+  name: agentgateway-role-takecare-system
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: agentgateway-takecare-system
+  source: takecare/charts/agentgateway/templates/serviceaccount.yaml
+  subjects:
+  - kind: ServiceAccount
+    name: takecare-agentgateway
+    namespace: takecare-system
+- kind: Role
+  name: kagent-getter-role
+  namespace: kagent
+  rules:
+  - apiGroups:
+    - ""
+    resources:
+    - '*'
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - agents.x-k8s.io
+    resources:
+    - sandboxes
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - apps
+    resources:
+    - '*'
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - ate.dev
+    resources:
+    - actortemplates
+    - workerpools
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - batch
+    resources:
+    - '*'
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - gateway.networking.k8s.io
+    resources:
+    - '*'
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - kagent.dev
+    resources:
+    - agentharnesses
+    - agents
+    - mcpservers
+    - memories
+    - modelconfigs
+    - modelproviderconfigs
+    - remotemcpservers
+    - sandboxagents
+    - toolservers
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - rbac.authorization.k8s.io
+    resources:
+    - '*'
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - kagent.dev
+    resources:
+    - agentharnesses/status
+    - agents/status
+    - mcpservers/status
+    - memories/status
+    - modelconfigs/status
+    - modelproviderconfigs/status
+    - remotemcpservers/status
+    - sandboxagents/status
+    - toolservers/status
+    verbs:
+    - get
+    - patch
+    - update
+  - apiGroups:
+    - ate.dev
+    resources:
+    - actortemplates/status
+    verbs:
+    - get
+  - apiGroups:
+    - kagent.dev
+    resources:
+    - agentharnesses/finalizers
+    - agents/finalizers
+    - mcpservers/finalizers
+    - memories/finalizers
+    - modelconfigs/finalizers
+    - modelproviderconfigs/finalizers
+    - remotemcpservers/finalizers
+    - sandboxagents/finalizers
+    - toolservers/finalizers
+    verbs:
+    - update
+  source: takecare/charts/kagent/templates/rbac/getter-role.yaml
+- kind: Role
+  name: kagent-writer-role
+  namespace: kagent
+  rules:
+  - apiGroups:
+    - ""
+    resources:
+    - '*'
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - agents.x-k8s.io
+    resources:
+    - sandboxes
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - apps
+    resources:
+    - '*'
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - ate.dev
+    resources:
+    - actortemplates
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - batch
+    resources:
+    - '*'
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - gateway.networking.k8s.io
+    resources:
+    - '*'
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - kagent.dev
+    resources:
+    - agentharnesses
+    - agents
+    - mcpservers
+    - memories
+    - modelconfigs
+    - modelproviderconfigs
+    - remotemcpservers
+    - sandboxagents
+    - toolservers
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - kagent.dev
+    resources:
+    - agentharnesses/finalizers
+    - agents/finalizers
+    - mcpservers/finalizers
+    - memories/finalizers
+    - modelconfigs/finalizers
+    - modelproviderconfigs/finalizers
+    - remotemcpservers/finalizers
+    - sandboxagents/finalizers
+    - toolservers/finalizers
+    verbs:
+    - update
+  source: takecare/charts/kagent/templates/rbac/writer-role.yaml
+- kind: Role
+  name: agentgateway-takecare-system-local
+  namespace: takecare-system
+  rules:
+  - apiGroups:
+    - ""
+    resources:
+    - configmaps
+    verbs:
+    - create
+    - delete
+    - patch
+    - update
+  - apiGroups:
+    - coordination.k8s.io
+    resources:
+    - leases
+    verbs:
+    - create
+    - get
+    - update
+  - apiGroups:
+    - ""
+    resources:
+    - secrets
+    verbs:
+    - create
+  source: takecare/charts/agentgateway/templates/role.yaml
+- kind: RoleBinding
+  name: kagent-getter-rolebinding
+  namespace: kagent
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: kagent-getter-role
+  source: takecare/charts/kagent/templates/rbac/getter-rolebinding.yaml
+  subjects:
+  - kind: ServiceAccount
+    name: kagent-controller
+    namespace: kagent
+- kind: RoleBinding
+  name: kagent-writer-rolebinding
+  namespace: kagent
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: kagent-writer-role
+  source: takecare/charts/kagent/templates/rbac/writer-rolebinding.yaml
+  subjects:
+  - kind: ServiceAccount
+    name: kagent-controller
+    namespace: kagent
+- kind: RoleBinding
+  name: agentgateway-local-role-takecare-system
+  namespace: takecare-system
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: agentgateway-takecare-system-local
+  source: takecare/charts/agentgateway/templates/serviceaccount.yaml
+  subjects:
+  - kind: ServiceAccount
+    name: takecare-agentgateway
+    namespace: takecare-system
+- kind: RoleBinding
+  name: agentgateway-write-role-takecare-system
+  namespace: takecare-system
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: agentgateway-takecare-system-deployer
+  source: takecare/charts/agentgateway/templates/serviceaccount.yaml
+  subjects:
+  - kind: ServiceAccount
+    name: takecare-agentgateway
+    namespace: takecare-system

@@ -790,6 +790,15 @@ agentgateway:
     enabled: false
   istio:
     enabled: false
+  # -- The controller writes what it deploys for a Gateway (the proxy's
+  # Deployment, Service, ConfigMap, Secret) in the release namespace only,
+  # where the chart's Gateways live: a RoleBinding there instead of a
+  # ClusterRoleBinding (agentgateway v1.7.0 chart, rbac.gatewayNamespaces).
+  # Its reads stay cluster-wide, Secrets included: the upstream chart has no
+  # setting for them. The chart is installed in takecare-system only
+  # (zz-guards.yaml), so the name is written here.
+  rbac:
+    gatewayNamespaces: [takecare-system]
   # -- PodMonitor and ServiceMonitor for Prometheus Operator; set when it is
   # installed (gateway metrics are what usage and cost come from).
   monitoring:
