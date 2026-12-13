@@ -62,7 +62,7 @@ func TestEquipmentEnforce(t *testing.T) {
 		t.Errorf("without a list: %s", got)
 	}
 	routeOf := func(connector string) bool {
-		_, err := f.get(routes.HTTPRouteGVK, ns, routes.MCPRouteName(routes.Role{Kind: "doc", Name: "doc"}, connector))
+		_, err := f.get(routes.HTTPRouteGVK, ns, routes.MCPRouteName(testDoc, connector))
 		return err == nil
 	}
 

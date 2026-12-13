@@ -113,7 +113,7 @@ func TestRoutes(t *testing.T) {
 		policy := get(t, c, PolicyGVK, name)
 		list, _, _ := unstructured.NestedSlice(policy.Object, "spec", "backend", "mcp", "authorization", "policy", "matchExpressions")
 		action, _, _ := unstructured.NestedString(policy.Object, "spec", "backend", "mcp", "authorization", "action")
-		if action != "Require" || len(list) != 1 {
+		if action != actionRequire || len(list) != 1 {
 			t.Errorf("policy %s: action %s, %d expressions", name, action, len(list))
 		}
 		s, _ := list[0].(string)
@@ -126,7 +126,7 @@ func TestRoutes(t *testing.T) {
 		t.Errorf("an empty allow-list must allow nothing, got %s", got)
 	}
 
-	ep := engine.Endpoint{Host: "kagent-controller.kagent.svc.cluster.local", Port: 8083, Path: "/api/a2a/kagent/takecare-doc"}
+	ep := engine.Endpoint{Host: engineHost, Port: 8083, Path: "/api/a2a/kagent/takecare-doc"}
 	if err := EnsureA2A(ctx, c, gw, r, ep); err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestCallRule(t *testing.T) {
 	target, _, _ := unstructured.NestedSlice(calls.Object, "spec", "targetRefs")
 	action, _, _ := unstructured.NestedString(calls.Object, "spec", "traffic", "authorization", "action")
 	exprs, _, _ := unstructured.NestedStringSlice(calls.Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
-	if len(target) != 1 || target[0].(map[string]any)["name"] != "role-intendant-4-main-mcp-10-prometheus" || action != "Require" || len(exprs) != 1 || exprs[0] != `(request.method in ["GET", "DELETE"] || has(mcp.methodName)) && (`+rule+`)` {
+	if len(target) != 1 || target[0].(map[string]any)["name"] != "role-intendant-4-main-mcp-10-prometheus" || action != actionRequire || len(exprs) != 1 || exprs[0] != `(request.method in ["GET", "DELETE"] || has(mcp.methodName)) && (`+rule+`)` {
 		t.Errorf("calls policy: target %v, action %s, expressions %v", target, action, exprs)
 	}
 	if _, found, _ := unstructured.NestedMap(calls.Object, "spec", "backend"); found {

@@ -15,6 +15,17 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
+// Names of the Ranger's legacy tests: a Doc named doc, its role label, its
+// route to the default model as 0.8 named it and as it is named now, and
+// the key of a route's rules.
+const (
+	legacyKind     = "doc"
+	legacyRole     = legacyKind + "." + legacyKind
+	legacyDefault  = "role-doc-doc-model-default"
+	renamedDefault = "role-doc-3-doc-model-7-default"
+	keyRules       = "rules"
+)
+
 func TestRenamedRoute(t *testing.T) {
 	route := func(name, role string) *unstructured.Unstructured {
 		u := &unstructured.Unstructured{}
@@ -29,14 +40,14 @@ func TestRenamedRoute(t *testing.T) {
 	for _, tc := range []struct {
 		name, role, model, want string
 	}{
-		{"role-doc-doc-model-default", "doc.doc", modelDefault, "role-doc-3-doc-model-7-default"},
+		{legacyDefault, legacyRole, modelDefault, renamedDefault},
 		// A role name may hold dots; the kind never does.
 		{"role-doc-doc.a-model-default", "doc.doc.a", modelDefault, "role-doc-5-doc.a-model-7-default"},
-		{"role-doc-3-doc-model-7-default", "doc.doc", modelDefault, ""},
-		{"role-doc-doc-model-default", "", modelDefault, ""},
-		{"role-doc-doc-model-default", "doc.doc", "", ""},
+		{renamedDefault, legacyRole, modelDefault, ""},
+		{legacyDefault, "", modelDefault, ""},
+		{legacyDefault, legacyRole, "", ""},
 		// Another role's legacy name is not this role's.
-		{"role-doc-x-model-default", "doc.doc", modelDefault, ""},
+		{"role-doc-x-model-default", legacyRole, modelDefault, ""},
 	} {
 		got, ok := renamedRoute(route(tc.name, tc.role), tc.model)
 		if got != tc.want || ok != (tc.want != "") {
@@ -51,7 +62,7 @@ func TestRenamedRoute(t *testing.T) {
 // the legacy route is gone, only the new name's remain.
 func TestLegacyModelRouteMarkers(t *testing.T) {
 	h := start(t)
-	role := routes.Role{Kind: "doc", Name: "doc"}
+	role := routes.Role{Kind: legacyKind, Name: legacyKind}
 	legacy, renamed := routes.LegacyModelRouteName(role, modelBig), routes.ModelRouteName(role, modelBig)
 	create := func(name string) {
 		h.t.Helper()
@@ -60,11 +71,11 @@ func TestLegacyModelRouteMarkers(t *testing.T) {
 		r.SetName(name)
 		r.SetNamespace(operatorNS)
 		r.SetLabels(map[string]string{routes.ModelLabel: modelBig, routes.RoleLabel: role.Key()})
-		r.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(&metav1.ObjectMeta{Name: "doc", UID: "uid-doc"}, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareDoc))})
+		r.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(&metav1.ObjectMeta{Name: legacyKind, UID: "uid-doc"}, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareDoc))})
 		r.Object["spec"] = map[string]any{
 			"parentRefs": []any{map[string]any{keyName: gatewayNm}},
-			"rules": []any{map[string]any{"backendRefs": []any{map[string]any{
-				"group": "agentgateway.dev", "kind": "AgentgatewayBackend", keyName: "model-" + modelBig,
+			keyRules: []any{map[string]any{"backendRefs": []any{map[string]any{
+				keyGroup: "agentgateway.dev", keyKind: "AgentgatewayBackend", keyName: "model-" + modelBig,
 			}}}},
 		}
 		h.must(h.c.Create(h.ctx, r))

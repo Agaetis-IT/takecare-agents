@@ -30,10 +30,17 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
+	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
+
+// testDoc is the gateway role of the Doc named doc that most tests create.
+var testDoc = routes.Role{Kind: doc.Kind, Name: testDocName}
+
+// testDocName names that Doc.
+const testDocName = "doc"
 
 const (
 	ns       = "takecare-system"
@@ -424,7 +431,7 @@ func TestCustomerToolLeavesAndReturns(t *testing.T) {
 // route has none.
 func (f *fixture) policyOf(t *testing.T, connector string) string {
 	t.Helper()
-	obj, err := f.get(routes.PolicyGVK, ns, routes.MCPPolicyName(routes.Role{Kind: "doc", Name: "doc"}, connector))
+	obj, err := f.get(routes.PolicyGVK, ns, routes.MCPPolicyName(testDoc, connector))
 	if err != nil {
 		return ""
 	}

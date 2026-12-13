@@ -19,8 +19,18 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 )
 
-// rangerLabel is the Ranger's label on its policies (its labelRanger).
-const rangerLabel = "takecare.agaetis.fr/ranger"
+// rangerLabel is the Ranger's label on its policies (its labelRanger), and
+// rangerOwner the name of the Ranger and of its owner in the tests.
+const (
+	rangerLabel = "takecare.agaetis.fr/ranger"
+	rangerOwner = "ranger"
+	// engineHost is the engine's A2A host in the tests.
+	engineHost       = "kagent-controller.kagent.svc.cluster.local"
+	actionRequire    = "Require"
+	keyAuthorization = "authorization"
+	keyTargetRefs    = "targetRefs"
+	keyTraffic       = "traffic"
+)
 
 // renamed is one route of a role across the rename: its 0.8 name, its
 // name now, and the policies named after it that must target it while it
@@ -46,7 +56,7 @@ func TestLegacyRoutesCarriedOver(t *testing.T) {
 	const callRule = `!has(mcp.tool) || mcp.tool.arguments.type == "alert"`
 	keys := bib.Keys{Issuer: "https://kubernetes.default.svc.cluster.local", JWKS: `{"keys":[{"kty":"RSA","n":"a","e":"AQAB"}]}`}
 	subject := bib.Subject("kagent", "takecare-intendant-main")
-	ep := engine.Endpoint{Host: "kagent-controller.kagent.svc.cluster.local", Port: 8083, Path: "/api/a2a/kagent/takecare-intendant-main"}
+	ep := engine.Endpoint{Host: engineHost, Port: 8083, Path: "/api/a2a/kagent/takecare-intendant-main"}
 	mcp := MCP{Connector: promConn, Backend: "mcp-" + promConn, Tools: []string{"query"}, CallRule: callRule}
 	routesOf := []renamed{
 		{legacyMCPName(r, promConn), mcpName(r, promConn), [][2]string{{"", ""}, {"", "-calls"}, {"", BibSuffix}}},
@@ -64,7 +74,7 @@ func TestLegacyRoutesCarriedOver(t *testing.T) {
 			}
 			return "", false
 		}
-		refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "targetRefs")
+		refs, _, _ := unstructured.NestedSlice(o.Object, "spec", keyTargetRefs)
 		if len(refs) != 1 {
 			return "", true
 		}
@@ -139,7 +149,7 @@ func TestLegacyRoutesCarriedOver(t *testing.T) {
 	// The Ranger's copies are its own: its label and owner, for its prune.
 	for _, prefix := range []string{rangerCapPrefix, rangerDenyPrefix} {
 		p := get(t, raw, PolicyGVK, prefix+modelName(r, testModel))
-		if p.GetLabels()[rangerLabel] != "ranger" || p.GetLabels()[RoleLabel] != "" || len(p.GetOwnerReferences()) != 1 || p.GetOwnerReferences()[0].Name != "ranger" {
+		if p.GetLabels()[rangerLabel] != rangerOwner || p.GetLabels()[RoleLabel] != "" || len(p.GetOwnerReferences()) != 1 || p.GetOwnerReferences()[0].Name != rangerOwner {
 			t.Errorf("%s: labels %v, owners %v: not the Ranger's", p.GetName(), p.GetLabels(), p.GetOwnerReferences())
 		}
 	}
@@ -152,7 +162,7 @@ func TestLegacyRoutesCarriedOver(t *testing.T) {
 	if err := EnsureModel(ctx, raw, gw, r, testModel); err != nil {
 		t.Fatal(err)
 	}
-	exprs, _, _ := unstructured.NestedStringSlice(get(t, raw, PolicyGVK, bibName).Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
+	exprs, _, _ := unstructured.NestedStringSlice(get(t, raw, PolicyGVK, bibName).Object, "spec", keyTraffic, keyAuthorization, "policy", "matchExpressions")
 	if len(exprs) != 1 || exprs[0] != bib.AgentExpression(keys.Issuer, []string{subject, "system:serviceaccount:kagent:other"}) {
 		t.Errorf("the Bib policy %s was overwritten by the legacy one's copy: %v", bibName, exprs)
 	}
@@ -165,14 +175,14 @@ func seedLegacy(ctx context.Context, t *testing.T, c client.Client, gw Gateway, 
 		return []any{map[string]any{keyGroup: gatewayAPIGroup, keyKind: HTTPRouteGVK.Kind, keyName: route}}
 	}
 	require := func(expr string) map[string]any {
-		return map[string]any{"action": "Require", "policy": map[string]any{"matchExpressions": []any{expr}}}
+		return map[string]any{"action": actionRequire, "policy": map[string]any{"matchExpressions": []any{expr}}}
 	}
 	mcpRoute, modelRoute, a2a := legacyMCPName(r, m.Connector), legacyModelName(r, testModel), legacyA2AName(r)
-	var objs []*unstructured.Unstructured
+	objs := make([]*unstructured.Unstructured, 0, 10)
 	calls := r.object(PolicyGVK, mcpRoute+"-calls")
-	calls.Object["spec"] = map[string]any{"targetRefs": ref(mcpRoute), "traffic": map[string]any{"authorization": require(CallsExpression(m.CallRule))}}
+	calls.Object["spec"] = map[string]any{keyTargetRefs: ref(mcpRoute), keyTraffic: map[string]any{keyAuthorization: require(CallsExpression(m.CallRule))}}
 	allow := r.object(PolicyGVK, mcpRoute)
-	allow.Object["spec"] = map[string]any{"targetRefs": ref(mcpRoute), "backend": map[string]any{"mcp": map[string]any{"authorization": require(Expression(m.Tools))}}}
+	allow.Object["spec"] = map[string]any{keyTargetRefs: ref(mcpRoute), "backend": map[string]any{"mcp": map[string]any{keyAuthorization: require(Expression(m.Tools))}}}
 	objs = append(objs, calls, allow)
 	for _, route := range []string{mcpRoute, modelRoute} {
 		p := bib.AgentPolicy(ns, route, keys, []string{subject})
@@ -185,9 +195,9 @@ func seedLegacy(ctx context.Context, t *testing.T, c client.Client, gw Gateway, 
 		o.SetGroupVersionKind(PolicyGVK)
 		o.SetName(prefix + modelRoute)
 		o.SetNamespace(ns)
-		o.SetLabels(map[string]string{"app.kubernetes.io/part-of": "takecare", rangerLabel: "ranger"})
-		o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "v1", Kind: kindConfigMap, Name: "ranger", UID: r.Owner.UID}})
-		o.Object["spec"] = map[string]any{"targetRefs": ref(modelRoute), "traffic": map[string]any{"authorization": require(prefix + "marker")}}
+		o.SetLabels(map[string]string{"app.kubernetes.io/part-of": "takecare", rangerLabel: rangerOwner})
+		o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "v1", Kind: kindConfigMap, Name: rangerOwner, UID: r.Owner.UID}})
+		o.Object["spec"] = map[string]any{keyTargetRefs: ref(modelRoute), keyTraffic: map[string]any{keyAuthorization: require(prefix + "marker")}}
 		objs = append(objs, o)
 	}
 	backend := r.object(BackendGVK, a2a)

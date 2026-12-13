@@ -308,7 +308,7 @@ func (f *fixture) get(gvk schema.GroupVersionKind, namespace, name string) (*uns
 // not exist.
 func (f *fixture) allowList(t *testing.T, connector string) string {
 	t.Helper()
-	p, err := f.get(routes.PolicyGVK, ns, routes.MCPPolicyName(routes.Role{Kind: "mecano", Name: "mecano"}, connector))
+	p, err := f.get(routes.PolicyGVK, ns, routes.MCPPolicyName(routes.Role{Kind: Kind, Name: mecanoName}, connector))
 	if apierrors.IsNotFound(err) {
 		return ""
 	}
@@ -323,7 +323,7 @@ func (f *fixture) allowList(t *testing.T, connector string) string {
 // exist.
 func (f *fixture) callRule(t *testing.T) string {
 	t.Helper()
-	p, err := f.get(routes.PolicyGVK, ns, routes.CallsPolicyName(routes.Role{Kind: "mecano", Name: "mecano"}, connPropose))
+	p, err := f.get(routes.PolicyGVK, ns, routes.CallsPolicyName(routes.Role{Kind: Kind, Name: mecanoName}, connPropose))
 	if apierrors.IsNotFound(err) {
 		return ""
 	}
@@ -434,7 +434,7 @@ func gatewayVerdict(generation int64, conds ...map[string]any) map[string]any {
 // policy's current generation as agentgateway stamps it.
 func (f *fixture) acceptCallRule(t *testing.T, ok bool) {
 	t.Helper()
-	name := routes.CallsPolicyName(routes.Role{Kind: "mecano", Name: "mecano"}, connPropose)
+	name := routes.CallsPolicyName(routes.Role{Kind: Kind, Name: mecanoName}, connPropose)
 	var obj *unstructured.Unstructured
 	eventually(t, "the policy "+name, func() (bool, string) {
 		var err error
