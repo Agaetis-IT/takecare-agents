@@ -39,9 +39,10 @@ SYFT ?= $(LOCALBIN)/syft-$(SYFT_VERSION)
 COSIGN ?= $(LOCALBIN)/cosign-$(COSIGN_VERSION)
 GOVULNCHECK ?= $(LOCALBIN)/govulncheck-$(GOVULNCHECK_VERSION)
 TRIVY ?= $(LOCALBIN)/trivy-$(TRIVY_VERSION)
-# Host platform, for the binaries downloaded from GitHub releases.
-HOST_OS := $(shell go env GOOS)
-HOST_ARCH := $(shell go env GOARCH)
+# Host platform, for the binaries downloaded from GitHub releases. The local
+# toolchain answers: reading the platform never downloads another one.
+HOST_OS := $(shell GOTOOLCHAIN=local go env GOOS)
+HOST_ARCH := $(shell GOTOOLCHAIN=local go env GOARCH)
 HOST_KEY := $(shell echo $(HOST_OS)_$(HOST_ARCH) | tr a-z A-Z)
 # Trivy names its release archives after the platform its own way.
 TRIVY_PLATFORM := $(if $(filter darwin,$(HOST_OS)),macOS,Linux)-$(if $(filter amd64,$(HOST_ARCH)),64bit,ARM64)
@@ -63,6 +64,27 @@ DOCKER_RUN := docker run --rm --user $(shell id -u):$(shell id -g) -v "$(CURDIR)
 # Third-party licenses are resolved for the platform the operator ships on,
 # so that NOTICE does not depend on the developer's machine.
 LICENSES_ENV := GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+
+# make lint and make test run the Go toolchain go.mod names, as CI's
+# setup-go installs it, and never switch to another one. Go's caches default
+# to a scratch folder inside the repository's git directory, which its git
+# worktrees share, rather than the home folder: both targets then run from a
+# worktree under a sandbox that refuses the home folder, and the module cache
+# is writable (-modcacherw) so that removing the folder needs no chmod. Every
+# variable is overridable from the environment or the command line. On CI
+# (CI set), Go's own cache locations stay: setup-go restores them.
+GIT_COMMON_DIR := $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+GO_TOOLCHAIN := $(or $(shell sed -n 's/^toolchain //p' go.mod),local)
+GO_SCRATCH ?= $(if $(GIT_COMMON_DIR),$(GIT_COMMON_DIR)/go-scratch)
+lint test: export GOTOOLCHAIN ?= $(GO_TOOLCHAIN)
+ifeq ($(CI),)
+ifneq ($(GO_SCRATCH),)
+lint test: export GOCACHE ?= $(GO_SCRATCH)/go-build
+lint test: export GOMODCACHE ?= $(GO_SCRATCH)/mod
+lint test: export GOLANGCI_LINT_CACHE ?= $(GO_SCRATCH)/golangci-lint
+lint test: export GOFLAGS ?= -modcacherw
+endif
+endif
 
 SHELL := /usr/bin/env bash -o pipefail
 .SHELLFLAGS := -ec
@@ -123,6 +145,7 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/pr-label-test.sh
 	hack/release-body-test.sh
 	hack/homebrew-formula-test.sh
+	hack/merge-pr-test.sh
 	@# setup-envtest installs its binaries read-only: writable, a worktree's bin/ can be removed.
 	"$(SETUP_ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(abspath $(LOCALBIN))" >/dev/null && chmod -R u+w "$(LOCALBIN)/k8s"
 	@# The path is captured on its own, so that a failed setup-envtest stops
@@ -347,11 +370,16 @@ dco: ## Check the DCO sign-off of every commit of DCO_BASE..DCO_HEAD (default or
 .PHONY: gitleaks
 gitleaks: ## Scan the working tree for secrets (GITLEAKS_MODE=git scans the history).
 	@# safe.directory: the mounted repository belongs to another uid inside the
-	@# container, and git then returns nothing. An empty scan is a failure.
+	@# container, and git then returns nothing. From a git worktree, .git is a
+	@# file naming the repository's git directory by its absolute path: that
+	@# directory is mounted, read-only, at the same path. An empty scan, or a
+	@# history scan of no commit, is a failure.
 	@out=$$($(DOCKER_RUN) -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+		$(if $(GIT_COMMON_DIR),-v "$(GIT_COMMON_DIR)":"$(GIT_COMMON_DIR)":ro) \
 		$(GITLEAKS_IMAGE) $(or $(GITLEAKS_MODE),dir) --config /src/.gitleaks.toml --redact --no-banner -v /src 2>&1) || { echo "$$out"; exit 1; }; \
 	echo "$$out"; \
-	if echo "$$out" | grep -q 'scanned ~0 bytes'; then echo "gitleaks scanned nothing: failing"; exit 1; fi
+	if echo "$$out" | grep -q 'scanned ~0 bytes'; then echo "gitleaks scanned nothing: failing"; exit 1; fi; \
+	if echo "$$out" | grep -qE '(^|[^0-9])0 commits scanned'; then echo "gitleaks scanned no commit: failing"; exit 1; fi
 
 .PHONY: vulncheck
 vulncheck: govulncheck ## Fail on any known vulnerability the Go code calls (govulncheck, against vuln.go.dev).
