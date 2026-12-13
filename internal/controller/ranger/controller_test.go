@@ -415,9 +415,9 @@ func (h *harness) modelRoute(name, kind, model string) {
 // a route gone takes its Markers with it.
 func TestPerModelMarkers(t *testing.T) {
 	h := start(t)
-	h.modelRoute("role-doc-doc-model-default", v1alpha1.KindTakeCareDoc, modelDefault)
-	h.modelRoute("role-doc-doc-model-big", v1alpha1.KindTakeCareDoc, modelBig)
-	h.modelRoute("role-intendant-intendant-model-big", v1alpha1.KindTakeCareIntendant, modelBig)
+	h.modelRoute("role-doc-3-doc-model-7-default", v1alpha1.KindTakeCareDoc, modelDefault)
+	h.modelRoute("role-doc-3-doc-model-3-big", v1alpha1.KindTakeCareDoc, modelBig)
+	h.modelRoute("role-intendant-9-intendant-model-3-big", v1alpha1.KindTakeCareIntendant, modelBig)
 	h.modelRoute("no-role-model-big", "", modelBig)
 	tokens := int64(1000)
 	h.must(h.c.Create(h.ctx, &v1alpha1.TakeCareRanger{Name: Name, Spec: v1alpha1.TakeCareRangerSpec{
@@ -427,19 +427,19 @@ func TestPerModelMarkers(t *testing.T) {
 	}}))
 	// The Intendant's route is capped and, its kind not listed, not refused;
 	// a route no role controls gets nothing.
-	want := []string{"ranger-cap-role-doc-doc-model-big", intendantCapBig, "ranger-deny-role-doc-doc-model-big", policyGuards, policyJournal}
+	want := []string{"ranger-cap-role-doc-3-doc-model-3-big", intendantCapBig, "ranger-deny-role-doc-3-doc-model-3-big", policyGuards, policyJournal}
 	h.eventually("the per-model policies", func() (bool, string) {
 		got := h.policies()
 		return slices.Equal(got, want), strings.Join(got, ",")
 	})
-	deny, err := h.policy("ranger-deny-role-doc-doc-model-big")
+	deny, err := h.policy("ranger-deny-role-doc-3-doc-model-3-big")
 	h.must(err)
 	if refs, _, _ := unstructured.NestedSlice(deny.Object, "spec", "targetRefs"); len(refs) != 1 || refs[0].(map[string]any)["kind"] != "HTTPRoute" {
 		t.Errorf("the refusal targets %v, want the role's route", refs)
 	}
 	h.eventually("one ModelNotAllowed event", func() (bool, string) {
 		e := h.events(ReasonModelNotAllowed)
-		return len(e) == 1 && strings.Contains(e[0], "HTTPRoute/role-doc-doc-model-big"), strings.Join(e, " | ")
+		return len(e) == 1 && strings.Contains(e[0], "HTTPRoute/role-doc-3-doc-model-3-big"), strings.Join(e, " | ")
 	})
 
 	// A models entry for the Intendant refuses it the big model.
@@ -454,7 +454,7 @@ func TestPerModelMarkers(t *testing.T) {
 
 	r := &unstructured.Unstructured{}
 	r.SetGroupVersionKind(routes.HTTPRouteGVK)
-	r.SetName("role-doc-doc-model-big")
+	r.SetName("role-doc-3-doc-model-3-big")
 	r.SetNamespace(operatorNS)
 	h.must(h.c.Delete(h.ctx, r))
 	h.eventually("the route's Markers gone with it", func() (bool, string) {

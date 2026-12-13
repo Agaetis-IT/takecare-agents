@@ -44,10 +44,10 @@ func TestBibRoutes(t *testing.T) {
 	const agent, op = "AGENT", "OP"
 	got := bibRoutes(RoleOf(m), b, "default", agent, op)
 	want := []roleagent.Route{
-		{Name: "role-mecano-m-model-default", Subjects: []string{agent}},
-		{Name: "role-mecano-m-mcp-cluster", Subjects: []string{op, agent}},
-		{Name: "role-mecano-m-mcp-propose", Subjects: []string{op, agent}},
-		{Name: "role-mecano-m-mcp-releases", Subjects: []string{op, agent}},
+		{Name: "role-mecano-1-m-model-7-default", Subjects: []string{agent}},
+		{Name: "role-mecano-1-m-mcp-7-cluster", Subjects: []string{op, agent}},
+		{Name: "role-mecano-1-m-mcp-7-propose", Subjects: []string{op, agent}},
+		{Name: "role-mecano-1-m-mcp-8-releases", Subjects: []string{op, agent}},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("routes and subjects (-want +got):\n%s", diff)

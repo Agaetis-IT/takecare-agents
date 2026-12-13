@@ -173,7 +173,7 @@ func TestBib(t *testing.T) {
 		}
 		want = want[:0]
 		for _, r := range list.Items {
-			if n := r.GetName(); strings.HasPrefix(n, "role-doc-doc-model-") || strings.HasPrefix(n, "role-doc-doc-mcp-") {
+			if n := r.GetName(); strings.HasPrefix(n, "role-doc-3-doc-model-") || strings.HasPrefix(n, "role-doc-3-doc-mcp-") {
 				want = append(want, n+bib.PolicySuffix)
 			}
 		}
@@ -181,7 +181,7 @@ func TestBib(t *testing.T) {
 		got := mapKeys(names(f.bibPolicies(t)))
 		return len(want) >= 3 && slices.Equal(got, want), fmt.Sprintf("policies %v, routes %v", got, want)
 	})
-	p := f.bibPolicies(t)["role-doc-doc-model-default"+bib.PolicySuffix]
+	p := f.bibPolicies(t)["role-doc-3-doc-model-7-default"+bib.PolicySuffix]
 	expr, _, _ := unstructured.NestedStringSlice(p.Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
 	if len(expr) != 1 || !strings.Contains(expr[0], `"system:serviceaccount:kagent:takecare-doc-doc"`) || !strings.Contains(expr[0], bibIssuer) {
 		t.Errorf("the model route's Require = %v, want the issuer and the Doc's own subject", expr)

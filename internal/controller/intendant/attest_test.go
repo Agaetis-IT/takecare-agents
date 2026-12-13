@@ -27,8 +27,8 @@ const (
 	attestEngine     = "kagent"
 	attestImage      = "cr.agentgateway.dev/agentgateway:v1.7.0@sha256:0000000000000000000000000000000000000000000000000000000000000001"
 	attestAgent      = "takecare-mecano-m"
-	attestModelRoute = "role-mecano-m-model-default"
-	attestMCPRoute   = "role-mecano-m-mcp-cluster"
+	attestModelRoute = "role-mecano-1-m-model-7-default"
+	attestMCPRoute   = "role-mecano-1-m-mcp-7-cluster"
 	attestGW         = "agentgateway-proxy"
 )
 
@@ -121,7 +121,7 @@ func TestAttest(t *testing.T) {
 	jwt := map[string]any{"jwtAuthentication": map[string]any{"providers": []any{map[string]any{"issuer": "https://other"}}}}
 	inForce := func() []client.Object {
 		return []client.Object{
-			ownAgentObj(true), roleRouteObj(attestModelRoute, "model-default"), roleRouteObj(attestMCPRoute, "mcp-cluster"), roleRouteObj("role-mecano-m-a2a", "kagent"),
+			ownAgentObj(true), roleRouteObj(attestModelRoute, "model-default"), roleRouteObj(attestMCPRoute, "mcp-cluster"), roleRouteObj("role-mecano-1-m-a2a", "kagent"),
 			bibPolicy(attestModelRoute, attestKeys.Issuer, attestSubject),
 			bibPolicy(attestMCPRoute, attestKeys.Issuer, attestSubject, attestOperator),
 			mecanoWith(ReasonReady),
@@ -177,7 +177,7 @@ func TestAttest(t *testing.T) {
 		{"an Override on the Gateway", append(inForce(), otherPolicy("lock", "Gateway", attestGW, map[string]any{"authorization": map[string]any{"action": "Require"}}, true)), v1alpha1.BibMissing,
 			drift(v1alpha1.BibDriftOverrideLock, "", "AgentgatewayPolicy/lock")},
 		{"a policy on another route or Gateway", append(inForce(),
-			otherPolicy("elsewhere", "HTTPRoute", "role-doc-d-mcp-x", jwt, false), otherPolicy("other-gw", "Gateway", "rope", allow, false)), v1alpha1.BibInForce, nil},
+			otherPolicy("elsewhere", "HTTPRoute", "role-doc-1-d-mcp-1-x", jwt, false), otherPolicy("other-gw", "Gateway", "rope", allow, false)), v1alpha1.BibInForce, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(attestScheme(t)).WithObjects(tt.objs...).Build()

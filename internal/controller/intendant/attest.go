@@ -279,7 +279,7 @@ func (w *Runner) roleRoutes(ctx context.Context, a ownAgent) ([]roleRoute, error
 	if err := w.Client.List(ctx, list, client.InNamespace(a.ownerNS), client.MatchingLabels{routes.RoleLabel: a.role + "." + a.owner}); err != nil {
 		return nil, fmt.Errorf("list the routes of %s %s: %w", a.role, a.owner, err)
 	}
-	prefix := "role-" + a.role + "-" + a.owner + "-"
+	prefix := routes.NamePrefix(routes.Role{Kind: a.role, Name: a.owner})
 	var out []roleRoute
 	for _, r := range list.Items {
 		rest, ok := strings.CutPrefix(r.GetName(), prefix)

@@ -330,7 +330,7 @@ func TestAgentHeldWhileAReviewRuns(t *testing.T) {
 			t.Errorf("a held rendering stops the Kiné: %s", describe(k))
 		}
 		// The gateway's allow-list already narrowed; the agent did not.
-		if got := f.expression(t, "role-kine-kine-mcp-history"); got != `mcp.tool.name in ["investigations_list", "reviews_list"]` {
+		if got := f.expression(t, "role-kine-4-kine-mcp-7-history"); got != `mcp.tool.name in ["investigations_list", "reviews_list"]` {
 			t.Errorf("the gateway's layer was held: %s", got)
 		}
 		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {

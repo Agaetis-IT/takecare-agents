@@ -99,7 +99,7 @@ func TestRoutes(t *testing.T) {
 	if err := EnsureMCP(ctx, c, gw, r, MCP{Connector: "prometheus", Backend: "mcp-prometheus", Tools: nil}); err != nil {
 		t.Fatal(err)
 	}
-	route := get(t, c, HTTPRouteGVK, "role-doc-doc-mcp-kubernetes")
+	route := get(t, c, HTTPRouteGVK, "role-doc-3-doc-mcp-10-kubernetes")
 	path, _, _ := unstructured.NestedString(route.Object["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)["matches"].([]any)[0].(map[string]any), "path", "value")
 	// An MCP route matches its exact path (spec 05); the A2A and model
 	// routes keep a prefix, their clients use paths below them.
@@ -119,10 +119,10 @@ func TestRoutes(t *testing.T) {
 		s, _ := list[0].(string)
 		return s
 	}
-	if got := expr("role-doc-doc-mcp-kubernetes"); got != `mcp.tool.name in ["pods_list", "pods_log"]` {
+	if got := expr("role-doc-3-doc-mcp-10-kubernetes"); got != `mcp.tool.name in ["pods_list", "pods_log"]` {
 		t.Errorf("kubernetes policy = %s", got)
 	}
-	if got := expr("role-doc-doc-mcp-prometheus"); got != denyAll {
+	if got := expr("role-doc-3-doc-mcp-10-prometheus"); got != denyAll {
 		t.Errorf("an empty allow-list must allow nothing, got %s", got)
 	}
 
@@ -130,7 +130,7 @@ func TestRoutes(t *testing.T) {
 	if err := EnsureA2A(ctx, c, gw, r, ep); err != nil {
 		t.Fatal(err)
 	}
-	a2a := get(t, c, HTTPRouteGVK, "role-doc-doc-a2a")
+	a2a := get(t, c, HTTPRouteGVK, "role-doc-3-doc-a2a")
 	path, _, _ = unstructured.NestedString(a2a.Object["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)["matches"].([]any)[0].(map[string]any), "path", "value")
 	if typ := matchType(a2a); typ != pathPrefix {
 		t.Errorf("A2A route match type = %q, want PathPrefix", typ)
@@ -138,7 +138,7 @@ func TestRoutes(t *testing.T) {
 	if path != "/api/a2a/kagent/takecare-doc" {
 		t.Errorf("the A2A route must match the agent's path only, got %s", path)
 	}
-	if host, _, _ := unstructured.NestedString(get(t, c, BackendGVK, "role-doc-doc-a2a").Object, "spec", "a2a", "host"); host != ep.Host {
+	if host, _, _ := unstructured.NestedString(get(t, c, BackendGVK, "role-doc-3-doc-a2a").Object, "spec", "a2a", "host"); host != ep.Host {
 		t.Errorf("A2A backend host = %s", host)
 	}
 
@@ -147,7 +147,7 @@ func TestRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	checkModelRoute(t, get(t, c, HTTPRouteGVK, "role-doc-doc-model-"+testModel))
+	checkModelRoute(t, get(t, c, HTTPRouteGVK, ModelRouteName(r, testModel)))
 
 	// The Bib's policies (ADR 0030, decision 8) go with their routes only.
 	keys := bib.Keys{Issuer: "https://kubernetes.default.svc.cluster.local", JWKS: `{"keys":[{"kty":"RSA","n":"a","e":"AQAB"}]}`}
@@ -159,10 +159,10 @@ func TestRoutes(t *testing.T) {
 	if err := Prune(ctx, c, r, map[string]bool{"kubernetes": true}, []string{testModel}, true); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(t, c, HTTPRouteGVK, r); len(got) != 3 || got[0] != "role-doc-doc-a2a" || got[1] != "role-doc-doc-mcp-kubernetes" || got[2] != "role-doc-doc-model-default" {
+	if got := names(t, c, HTTPRouteGVK, r); len(got) != 3 || got[0] != "role-doc-3-doc-a2a" || got[1] != "role-doc-3-doc-mcp-10-kubernetes" || got[2] != "role-doc-3-doc-model-7-default" {
 		t.Errorf("routes after pruning prometheus and the old model = %v", got)
 	}
-	if got, want := names(t, c, PolicyGVK, r), []string{"role-doc-doc-mcp-kubernetes", "role-doc-doc-mcp-kubernetes-bib", "role-doc-doc-model-default-bib"}; !slices.Equal(got, want) {
+	if got, want := names(t, c, PolicyGVK, r), []string{"role-doc-3-doc-mcp-10-kubernetes", "role-doc-3-doc-mcp-10-kubernetes-bib", "role-doc-3-doc-model-7-default-bib"}; !slices.Equal(got, want) {
 		t.Errorf("policies after pruning = %v, want %v", got, want)
 	}
 	if err := Prune(ctx, c, r, nil, nil, false); err != nil {
@@ -236,13 +236,13 @@ func TestCallRule(t *testing.T) {
 	target, _, _ := unstructured.NestedSlice(calls.Object, "spec", "targetRefs")
 	action, _, _ := unstructured.NestedString(calls.Object, "spec", "traffic", "authorization", "action")
 	exprs, _, _ := unstructured.NestedStringSlice(calls.Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
-	if len(target) != 1 || target[0].(map[string]any)["name"] != "role-intendant-main-mcp-prometheus" || action != "Require" || len(exprs) != 1 || exprs[0] != `(request.method in ["GET", "DELETE"] || has(mcp.methodName)) && (`+rule+`)` {
+	if len(target) != 1 || target[0].(map[string]any)["name"] != "role-intendant-4-main-mcp-10-prometheus" || action != "Require" || len(exprs) != 1 || exprs[0] != `(request.method in ["GET", "DELETE"] || has(mcp.methodName)) && (`+rule+`)` {
 		t.Errorf("calls policy: target %v, action %s, expressions %v", target, action, exprs)
 	}
 	if _, found, _ := unstructured.NestedMap(calls.Object, "spec", "backend"); found {
 		t.Error("the calls policy sets a backend field: one field per policy per target")
 	}
-	if _, found, _ := unstructured.NestedMap(get(t, c, PolicyGVK, "role-intendant-main-mcp-prometheus").Object, "spec", "traffic"); found {
+	if _, found, _ := unstructured.NestedMap(get(t, c, PolicyGVK, "role-intendant-4-main-mcp-10-prometheus").Object, "spec", "traffic"); found {
 		t.Error("the MCP policy sets a traffic field: one field per policy per target")
 	}
 	if err := Prune(ctx, c, r, map[string]bool{promConn: true}, nil, false); err != nil {
@@ -255,7 +255,7 @@ func TestCallRule(t *testing.T) {
 	if err := EnsureMCP(ctx, c, gw, r, m); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(t, c, PolicyGVK, r); len(got) != 1 || got[0] != "role-intendant-main-mcp-prometheus" {
+	if got := names(t, c, PolicyGVK, r); len(got) != 1 || got[0] != "role-intendant-4-main-mcp-10-prometheus" {
 		t.Errorf("policies once the rule is gone: %v", got)
 	}
 	m.CallRule = rule
