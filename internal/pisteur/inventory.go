@@ -42,6 +42,17 @@ type Inventory struct {
 	// admits, by policy name; absent when the policy is not there, nil
 	// when its expression is not an allow-list the operator writes.
 	AllowLists map[string][]string
+	// RoleRoutes are the routes of TakeCare's roles, by Role.Key, each
+	// with its own Bib policy: what AGT-02 reads for TakeCare's agents
+	// (ADR 0030, decision 9).
+	RoleRoutes map[string][]RoleRoute
+	// BibIssuer is the cluster's issuer, which every Bib policy must name;
+	// empty while the operator has not read it.
+	BibIssuer string
+	// OperatorSubject is the operator's own subject: the one a role's A2A
+	// route admits, and the Intendant's and the Mécano's MCP routes besides
+	// their agent (ADR 0030, decision 5).
+	OperatorSubject string
 	// The NetworkPolicies of the namespaces read.
 	NetworkPolicies []networkingv1.NetworkPolicy
 	// The target port each Service of the operator's namespace maps a port
@@ -206,6 +217,37 @@ type Role struct {
 	// Level is the level the role works at (status.level).
 	Level    v1alpha1.Level
 	ActTools []string
+}
+
+// Key is the role's key in RoleRoutes: its namespace, kind and name.
+func (r *Role) Key() string { return r.Namespace + "/" + r.Kind + "." + r.Name }
+
+// RoleRoute is one route of a TakeCare role and its Bib policy,
+// <route>-bib.
+type RoleRoute struct {
+	Name string
+	// Kind is what the route serves: RouteModel, RouteMCP or RouteA2A.
+	Kind string
+	// Bib is the route's own Bib policy; nil when there is none.
+	Bib *BibPolicy
+}
+
+// What a role's route serves.
+const (
+	RouteModel = "model"
+	RouteMCP   = "mcp"
+	RouteA2A   = "a2a"
+)
+
+// BibPolicy is a route's Bib policy as the gateway holds it.
+type BibPolicy struct {
+	Name string
+	// Verdict is empty when the gateway accepted the policy whole at its
+	// generation; otherwise why not (roleagent.Verdict).
+	Verdict string
+	// Issuers are its JWT providers' issuers; Expressions its rule's.
+	Issuers     []string
+	Expressions []string
 }
 
 // Pod is an agent's pod: its labels and its variables' names. The

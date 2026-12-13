@@ -25,7 +25,7 @@ A directory under `fixtures/`, named after its check; two directories under it w
 | --- | --- |
 | `objects.yaml` | the objects that make the platform vulnerable, applied and then deleted |
 | `ranger-patch.json` | a merge patch of `TakeCareRanger` `main`, when the flaw is the Ranger's own spec; its spec is put back after |
-| `expected.yaml` | `findings`, or `blindSpot` for a check that cannot be a finding yet (AGT-02 until the Bib) |
+| `expected.yaml` | `findings`: the case's check's first, then any other its objects give (a customer's agent is also AGT-02's) |
 
 A result stands only when two sweeps in a row match what is expected and report the same thing (ids, first-seen dates, order, the checks' table): a platform still moving can match once in passing. A check's blind-spot reasons are compared in the order `healthy.yaml` writes them, which is the Pisteur's.
 

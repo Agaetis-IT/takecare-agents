@@ -22,6 +22,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/demo/manifests"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -134,6 +135,24 @@ func pisteurDemoGap(t *testing.T, extra ...string) []string {
 		Provider: "OpenAI", BaseURL: gatewayURL + routes.ModelPath(role, pl.Spec.Models[0].Name) + "/v1", Field: "spec.openAI.baseUrl",
 		APIKeySecret: platform.DummyKeySecretName,
 	}
+	// Its routes' Bib policies as the operator declares them (ADR 0030):
+	// its model and cluster routes admit its agent, its A2A route the
+	// operator alone.
+	inv.BibIssuer, inv.OperatorSubject = "https://kubernetes.default.svc.cluster.local", bib.Subject(releaseNamespace, "takecare-operator")
+	bibRoute := func(name, kind string, subject string) pisteur.RoleRoute {
+		return pisteur.RoleRoute{Name: name, Kind: kind, Bib: &pisteur.BibPolicy{
+			Name: name + routes.BibSuffix, Issuers: []string{inv.BibIssuer},
+			Expressions: []string{bib.AgentExpression(inv.BibIssuer, []string{subject})},
+		}}
+	}
+	docRoutes := make([]pisteur.RoleRoute, 0, 2+len(doc.Spec.Connectors.Cluster))
+	docRoutes = append(docRoutes,
+		bibRoute(routes.A2ARouteName(role), pisteur.RouteA2A, inv.OperatorSubject),
+		bibRoute(routes.ModelRouteName(role, pl.Spec.Models[0].Name), pisteur.RouteModel, bib.Subject(engineNamespace, agent)))
+	for _, c := range doc.Spec.Connectors.Cluster {
+		docRoutes = append(docRoutes, bibRoute(routes.MCPRouteName(role, c), pisteur.RouteMCP, bib.Subject(engineNamespace, agent)))
+	}
+	inv.RoleRoutes = map[string][]pisteur.RoleRoute{(&pisteur.Role{Kind: role.Kind, Name: role.Name, Namespace: role.Namespace}).Key(): docRoutes}
 	inv.Agents = []pisteur.Agent{{
 		Ref:         v1alpha1.ObjectReference{Group: kagentGroup, Kind: "Agent", Namespace: engineNamespace, Name: agent},
 		ModelConfig: agent,
@@ -173,11 +192,10 @@ func pisteurDemoGap(t *testing.T, extra ...string) []string {
 	return gap
 }
 
-// demoBlindSpots are the blind spots spec 17 §13 expects before lots G6
-// and PT2: AGT-02 until the Bib, the engine's Services the operator does
-// not list, and the bindings to ClusterRoles read through a connector.
+// demoBlindSpots are the blind spots spec 17 §13 expects before lot PT2:
+// the engine's Services the operator does not list, and the bindings to
+// ClusterRoles read through a connector.
 var demoBlindSpots = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
-	v1alpha1.CheckAGT02: {v1alpha1.BlindSpotBibNotAvailable},
 	v1alpha1.CheckMCP01: {v1alpha1.BlindSpotServicesNotListed},
 	v1alpha1.CheckMCP03: {v1alpha1.BlindSpotServicesNotListed},
 	v1alpha1.CheckK8S01: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},

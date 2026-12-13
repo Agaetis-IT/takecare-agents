@@ -131,12 +131,10 @@ func TestPT2BlindSpots(t *testing.T) {
 	}{
 		{"no connector", func(*Inventory) {}, healthyBlindSpots},
 		{"read", readRBAC, map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
-			v1alpha1.CheckAGT02: {v1alpha1.BlindSpotBibNotAvailable},
 			v1alpha1.CheckMCP01: notListed, v1alpha1.CheckMCP03: notListed,
 			v1alpha1.CheckK8S01: notListed, v1alpha1.CheckK8S02: notListed, v1alpha1.CheckK8S03: notListed,
 		}},
 		{"the opt-in off", func(inv *Inventory) { inv.ClusterRBACReason = v1alpha1.BlindSpotRBACOptInMissing }, map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
-			v1alpha1.CheckAGT02: {v1alpha1.BlindSpotBibNotAvailable},
 			v1alpha1.CheckMCP01: notListed, v1alpha1.CheckMCP03: notListed,
 			v1alpha1.CheckK8S01: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotRBACOptInMissing},
 			v1alpha1.CheckK8S02: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotRBACOptInMissing},
@@ -147,7 +145,6 @@ func TestPT2BlindSpots(t *testing.T) {
 			inv.AddBlind(v1alpha1.BlindSpotKagentKindNotListed, v1alpha1.CheckAGT03, v1alpha1.CheckAGT03)
 			inv.AddBlind(v1alpha1.BlindSpotConnectorUnreachable, v1alpha1.CheckSUP01, v1alpha1.CheckK8S01)
 		}, map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
-			v1alpha1.CheckAGT02: {v1alpha1.BlindSpotBibNotAvailable},
 			v1alpha1.CheckAGT03: {v1alpha1.BlindSpotKagentKindNotListed},
 			v1alpha1.CheckSUP01: {v1alpha1.BlindSpotConnectorUnreachable},
 			v1alpha1.CheckMCP01: notListed, v1alpha1.CheckMCP03: notListed,

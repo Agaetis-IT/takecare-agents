@@ -108,21 +108,8 @@ func TestFixturesExpectWhatTheCatalogSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	healthy := loadHealthy(t)
 	for _, c := range loadCases(t) {
 		t.Run(c.Name, func(t *testing.T) {
-			if b := c.Expected.BlindSpot; b != nil {
-				// AGT-02 until the Bib: no finding, no object.
-				if c.Check() != v1alpha1.CheckAGT02 || b.Check != c.Check() || len(c.Expected.Findings) != 0 || len(c.Objects) != 0 {
-					t.Errorf("a blind spot stands for AGT-02 only, with no finding and no object: %+v", c.Expected)
-				}
-				for setting, blind := range healthy.BlindSpots {
-					if !slices.Equal(blind[b.Check], b.Reasons) {
-						t.Errorf("healthy.yaml, readRBAC %s: %s is blind by %v, the fixture says %v", setting, b.Check, blind[b.Check], b.Reasons)
-					}
-				}
-				return
-			}
 			if len(c.Expected.Findings) == 0 {
 				t.Fatal("no finding expected: a fixture that expects nothing proves nothing")
 			}

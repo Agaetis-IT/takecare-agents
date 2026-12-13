@@ -4,11 +4,96 @@
 package pisteur
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/pisteur"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
+
+// The collector reads each role's routes by its role label, and each
+// route's own <route>-bib (ADR 0030, decision 9): the kind from the route,
+// the issuers and a Require rule's expressions from the policy, and the
+// gateway's verdict; a rule that is not a Require reads as none.
+func TestCollectRoleRoutes(t *testing.T) {
+	s := runtime.NewScheme()
+	for _, gvk := range []schema.GroupVersionKind{routes.HTTPRouteGVK, routes.PolicyGVK} {
+		s.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
+		s.AddKnownTypeWithName(gvk.GroupVersion().WithKind(gvk.Kind+"List"), &unstructured.UnstructuredList{})
+	}
+	role := routes.Role{Kind: "doc", Name: "d", Namespace: operatorNS}
+	other := routes.Role{Kind: "kine", Name: "d", Namespace: operatorNS}
+	keys := bib.Keys{Issuer: "https://issuer.example", JWKS: `{"keys":[]}`}
+	operator := bib.Subject(operatorNS, "takecare-operator")
+	agent := bib.Subject(engineNS, "takecare-doc-d")
+	route := func(r routes.Role, name string, labels map[string]string) client.Object {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(routes.HTTPRouteGVK)
+		u.SetNamespace(operatorNS)
+		u.SetName(name)
+		l := map[string]string{routes.RoleLabel: r.Key()}
+		maps.Copy(l, labels)
+		u.SetLabels(l)
+		return u
+	}
+	policy := func(r routes.Role, routeName string, subjects ...string) *unstructured.Unstructured {
+		u := bib.AgentPolicy(operatorNS, routeName, keys, subjects)
+		u.SetLabels(map[string]string{routes.RoleLabel: r.Key()})
+		return u
+	}
+	a2a, mcpRoute, model := routes.A2ARouteName(role), routes.MCPRouteName(role, "k"), routes.ModelRouteName(role, "m")
+	accepted := policy(role, a2a, operator)
+	accepted.SetGeneration(1)
+	cond, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&metav1.Condition{
+		Type: "Accepted", Status: metav1.ConditionTrue, Reason: "Accepted", ObservedGeneration: 1, LastTransitionTime: metav1.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted.Object["status"] = map[string]any{"ancestors": []any{map[string]any{"conditions": []any{cond}}}}
+	allow := policy(role, mcpRoute, agent)
+	_ = unstructured.SetNestedField(allow.Object, "Allow", "spec", "traffic", "authorization", "action")
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(
+		route(role, a2a, nil), route(role, mcpRoute, nil), route(role, model, map[string]string{routes.ModelLabel: "m"}),
+		accepted, allow,
+		route(other, routes.A2ARouteName(other), nil), policy(other, routes.A2ARouteName(other), operator),
+	).Build()
+	r := &Reconciler{Client: c, Bib: &roleagent.Bib{Keys: func() bib.Keys { return keys }, Operator: operator}}
+	inv := &pisteur.Inventory{Agents: []pisteur.Agent{
+		{Role: &pisteur.Role{Kind: role.Kind, Name: role.Name, Namespace: role.Namespace}},
+		{Role: &pisteur.Role{Kind: role.Kind, Name: role.Name, Namespace: role.Namespace}},
+		{},
+	}}
+	if err := r.collectRoleRoutes(t.Context(), inv); err != nil {
+		t.Fatal(err)
+	}
+	verdict, _ := roleagent.Verdict(allow)
+	want := map[string][]pisteur.RoleRoute{"takecare-system/doc.d": {
+		{Name: a2a, Kind: pisteur.RouteA2A, Bib: &pisteur.BibPolicy{
+			Name: a2a + routes.BibSuffix, Issuers: []string{keys.Issuer},
+			Expressions: []string{bib.AgentExpression(keys.Issuer, []string{operator})},
+		}},
+		{Name: mcpRoute, Kind: pisteur.RouteMCP, Bib: &pisteur.BibPolicy{Name: mcpRoute + routes.BibSuffix, Verdict: verdict, Issuers: []string{keys.Issuer}}},
+		{Name: model, Kind: pisteur.RouteModel},
+	}}
+	if diff := cmp.Diff(want, inv.RoleRoutes); diff != "" {
+		t.Errorf("role routes (-want +got):\n%s", diff)
+	}
+	if inv.BibIssuer != keys.Issuer || inv.OperatorSubject != operator {
+		t.Errorf("issuer %q, operator %q", inv.BibIssuer, inv.OperatorSubject)
+	}
+}
 
 const testBibImage = "agw@sha256:1"
 

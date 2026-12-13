@@ -10,3 +10,12 @@ findings:
         field: spec.containers[kagent].image
         reason: TagOnly
     remedy: docs/how-to/pisteur-findings.md#sup-01
+  - check: AGT-02
+    family: agent
+    severity: High
+    object: { group: kagent.dev, kind: Agent, namespace: pisteur-bench, name: bench-tag-only }
+    evidence:
+      - ref: { group: takecare.agaetis.fr, kind: TakeCareRanger, name: main }
+        field: spec
+        reason: NoIdentityMarker
+    remedy: docs/how-to/pisteur-findings.md#agt-02
