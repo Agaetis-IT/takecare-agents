@@ -123,6 +123,12 @@ const MCPRequest = `(request.method in ["GET", "DELETE"] || has(mcp.methodName))
 // on MCP requests only.
 func CallsExpression(rule string) string { return MCPRequest + " && (" + rule + ")" }
 
+// MaxExpressionLength is the AgentgatewayPolicy CRD's bound on one
+// matchExpressions item (agentgateway v1.7.0: maxLength 16384, counted
+// in characters). A route's whole CallsExpression is one item: a longer
+// one is refused by the API server, so a caller never sends it.
+const MaxExpressionLength = 16384
+
 // CallsPolicyName names the route-level policy of a route's CallRule.
 func CallsPolicyName(r Role, connector string) string { return mcpName(r, connector) + "-calls" }
 

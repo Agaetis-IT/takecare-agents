@@ -392,6 +392,8 @@ func TestRunnerPropose(t *testing.T) {
 		// connector changes the propose connector; none leaves it out.
 		connector func(*v1alpha1.TakeCareConnector)
 		none      bool
+		// mecano changes the Mécano.
+		mecano func(*v1alpha1.TakeCareMecano)
 		// offered: the message names the repository; kept: the pull
 		// request stays; spot: the blind spot on the propose connector;
 		// event: the Mécano gets ProposeRuleUnproven.
@@ -411,10 +413,30 @@ func TestRunnerPropose(t *testing.T) {
 		{name: "not a propose add-on", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused,
 			connector: func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose = nil }, spot: proposeNotAddon},
 		{name: "propose connector not Ready", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused, connector: notReady, spot: proposeNotReady},
+		// A repository without paths is never offered (the Mécano's status
+		// names it): the route's rule leaves it out.
+		{name: "a repository without paths", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused,
+			connector: func(c *v1alpha1.TakeCareConnector) { c.Spec.Propose.Repositories[0].Paths = nil }},
+		// A rule past the gateway's cap has no route (the Mécano's status
+		// names it): never offered, no canary, no event.
+		{name: "a rule past the gateway's cap", policy: enforcedPolicy(role, repoDeploy), verdict: mcp.CanaryRefused,
+			connector: func(c *v1alpha1.TakeCareConnector) {
+				c.Spec.Propose.Repositories = append(proposeRepos(repoDeploy), widestRepos(4)...)
+			},
+			mecano: func(m *v1alpha1.TakeCareMecano) {
+				for _, r := range widestRepos(4) {
+					m.Spec.Maintenance.Repositories = append(m.Spec.Maintenance.Repositories, v1alpha1.MaintenanceRepository{Connector: connPropose, Repository: r.Repository})
+				}
+			},
+			spot: "more than the gateway's 16384"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mt := unitMaintenance(mtName, v1alpha1.RunQueued, func(mt *v1alpha1.TakeCareMaintenance) { mt.Spec.Silent = tc.silent })
-			objs := []client.Object{m.DeepCopy(), mt}
+			mm := m.DeepCopy()
+			if tc.mecano != nil {
+				tc.mecano(mm)
+			}
+			objs := []client.Object{mm, mt}
 			if !tc.none {
 				objs = append(objs, readyProposeConnector(tc.connector))
 			}

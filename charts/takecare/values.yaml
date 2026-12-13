@@ -705,7 +705,15 @@ addons:
     # -- REQUIRED when enabled: 1 to 16 repositories, each {forge (github or
     # gitlab), apiURL (`https://api.github.com`, `https://<host>/api/v3`,
     # `https://gitlab.com/api/v4`), repository (owner/name on GitHub, the
-    # project's full path on GitLab), tokenKey (its key in tokenSecret)}.
+    # project's full path on GitLab), tokenKey (its key in tokenSecret),
+    # paths (REQUIRED: 1 to 8 globs of at most 128 characters, the files a
+    # pull request may change, for example `apps/**/*.yaml`,
+    # `charts/*/values*.yaml`, `**/kustomization.yaml`; `*` within a
+    # segment, `**` a whole segment)}. The Mécano's propose route holds the
+    # paths of every repository it maintains in one rule, which the gateway
+    # caps at 16384 characters: past it, no pull request is proposed and the
+    # Mécano says why in its blind spots. List only private repositories of
+    # deployment manifests.
     repositories: []
     # -- Egress to the forges' APIs: DNS, then TCP 443 outside the cluster,
     # or the proxy pods only.
