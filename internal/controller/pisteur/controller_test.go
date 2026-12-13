@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -306,12 +307,57 @@ func TestUnchangedStatusIsNotWritten(t *testing.T) {
 		}
 		return cached.ResourceVersion == rv, cached.ResourceVersion + " != " + rv
 	})
-	if _, err := h.r.Reconcile(h.ctx, ctrl.Request{Name: Name}); err != nil {
+	// The manager keeps running and may still write (a watch event that
+	// came after the wait above debounces into a sweep of its own): a
+	// resource version alone cannot tell its write from this Reconcile's.
+	// So this Reconcile runs on a reconciler of its own, with no pending
+	// change, whose client counts the status writes it sends.
+	w := &statusWrites{Client: h.r.Client}
+	r := &Reconciler{
+		Client: w, Reader: h.r.Reader, Recorder: h.r.Recorder, OperatorNamespace: h.r.OperatorNamespace,
+		EngineNamespace: h.r.EngineNamespace, Metrics: h.r.Metrics, Debounce: h.r.Debounce,
+	}
+	if _, err := r.Reconcile(h.ctx, ctrl.Request{Name: Name}); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.get().ResourceVersion; got != rv {
-		t.Errorf("an unchanged status was written: resource version %s, was %s", got, rv)
+	if n := w.count.Load(); n != 0 {
+		t.Errorf("an unchanged status was written: %d status writes (resource version %s at the wait, %s now)", n, rv, h.get().ResourceVersion)
 	}
+}
+
+// statusWrites is a client that counts the status writes sent through it.
+type statusWrites struct {
+	client.Client
+	count atomic.Int32
+}
+
+func (c *statusWrites) Status() client.SubResourceWriter {
+	return &countedWriter{SubResourceWriter: c.Client.Status(), count: &c.count}
+}
+
+type countedWriter struct {
+	client.SubResourceWriter
+	count *atomic.Int32
+}
+
+func (w *countedWriter) Create(ctx context.Context, obj, sub client.Object, opts ...client.SubResourceCreateOption) error {
+	w.count.Add(1)
+	return w.SubResourceWriter.Create(ctx, obj, sub, opts...)
+}
+
+func (w *countedWriter) Update(ctx context.Context, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+	w.count.Add(1)
+	return w.SubResourceWriter.Update(ctx, obj, opts...)
+}
+
+func (w *countedWriter) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+	w.count.Add(1)
+	return w.SubResourceWriter.Patch(ctx, obj, patch, opts...)
+}
+
+func (w *countedWriter) Apply(ctx context.Context, obj runtime.ApplyConfiguration, opts ...client.SubResourceApplyOption) error {
+	w.count.Add(1)
+	return w.SubResourceWriter.Apply(ctx, obj, opts...)
 }
 
 // A ConfigMap of the findings' name the Pisteur does not own is never
