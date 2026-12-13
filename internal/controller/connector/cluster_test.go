@@ -89,7 +89,7 @@ func TestRemoteClusterConnector(t *testing.T) {
 	var guard atomic.Value
 	guard.Store(guardAnswer{http.StatusOK, cleanGuard})
 	front := startFront(t, m, srv, &guard)
-	h := start(t, srv)
+	h := start(t, srv, requeueSoon)
 	h.lister.url = front.URL + "/mcp"
 	h.secret(eastCA, map[string][]byte{keyCA: m.CAPEM})
 	h.secret(eastClient, map[string][]byte{keyCert: m.ClientPEM, keyKey: m.ClientKey})

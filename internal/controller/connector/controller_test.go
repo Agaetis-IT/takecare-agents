@@ -12,6 +12,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -91,6 +92,10 @@ type harness struct {
 	statusz *fakeStatusz
 }
 
+// requeueSoon requeues every second: a Secret is read by name and not
+// watched (spec 02 §3), so its change is seen at the next requeue.
+func requeueSoon(r *Reconciler) { r.Requeue = time.Second }
+
 func start(t *testing.T, srv *mcptest.Server, opts ...func(*Reconciler)) *harness {
 	t.Helper()
 	env := testenv.StartOperator(t)
@@ -107,6 +112,7 @@ func start(t *testing.T, srv *mcptest.Server, opts ...func(*Reconciler)) *harnes
 		Scheme:     scheme,
 		Metrics:    metricsserver.Options{BindAddress: "0"},
 		Cache:      cachescope.Options(operatorNS, testenv.EngineNamespace, platform.OperatorNamespaceKinds()),
+		Client:     cachescope.ClientOptions(),
 		Controller: config.Controller{SkipNameValidation: &skip},
 	})
 	if err != nil {
@@ -167,28 +173,32 @@ func (h *harness) endpoints(service string, ready bool) {
 // addon creates what the chart renders for the kubernetes add-on: the
 // Deployment, the ServiceAccount, a ready endpoint and a read-only Role in
 // the app namespace.
-func (h *harness) addon() {
-	h.endpoints(addonSA, true)
-	labels := map[string]string{"app": addonSA}
+func (h *harness) addon() { h.addonNamed(restartableAddon) }
+
+// addonNamed is addon for the add-on named addon.
+func (h *harness) addonNamed(addon string) {
+	sa := addonNamePrefix + addon
+	h.endpoints(sa, true)
+	labels := map[string]string{"app": sa}
 	h.must(h.c.Create(h.ctx, &appsv1.Deployment{
-		Name: addonSA, Namespace: operatorNS,
+		Name: sa, Namespace: operatorNS,
 		Spec: appsv1.DeploymentSpec{
 			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "s", Image: "x:1"}}}},
 		},
 	}))
-	h.must(h.c.Create(h.ctx, &corev1.ServiceAccount{Name: addonSA, Namespace: operatorNS}))
+	h.must(h.c.Create(h.ctx, &corev1.ServiceAccount{Name: sa, Namespace: operatorNS}))
 	h.must(h.c.Create(h.ctx, &rbacv1.Role{
-		Name: addonSA, Namespace: appNS,
+		Name: sa, Namespace: appNS,
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{""}, Resources: []string{"pods", "pods/log", "events", "configmaps"}, Verbs: []string{verbGet, "list", "watch"}},
 			{APIGroups: []string{groupRDS}, Resources: []string{resDBProxies}, Verbs: []string{verbGet, "list", "watch"}},
 		},
 	}))
 	h.must(h.c.Create(h.ctx, &rbacv1.RoleBinding{
-		Name: addonSA, Namespace: appNS,
-		RoleRef:  rbacv1.RoleRef{APIGroup: rbacGroup, Kind: "Role", Name: addonSA},
-		Subjects: []rbacv1.Subject{{Kind: kindSA, Name: addonSA, Namespace: operatorNS}},
+		Name: sa, Namespace: appNS,
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacGroup, Kind: "Role", Name: sa},
+		Subjects: []rbacv1.Subject{{Kind: kindSA, Name: sa, Namespace: operatorNS}},
 	}))
 }
 
@@ -389,16 +399,7 @@ func TestDiscoveryCacheIsRefreshed(t *testing.T) {
 	// The CRD appears but the server does not see it: one restart, then a
 	// cooldown, then the server sees it.
 	h.lister.probeIsError, h.lister.probeReply = true, "no matches for kind DBProxy"
-	crd := &apiextensionsv1.CustomResourceDefinition{
-		Name: "dbproxies.rds.services.k8s.aws",
-		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
-			Group: groupRDS, Scope: apiextensionsv1.NamespaceScoped,
-			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: resDBProxies, Singular: "dbproxy", Kind: "DBProxy"},
-			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1alpha1", Served: true, Storage: true,
-				Schema: &apiextensionsv1.CustomResourceValidation{OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{Type: "object", XPreserveUnknownFields: new(true)}}}},
-		},
-	}
-	h.must(h.c.Create(h.ctx, crd))
+	h.must(h.c.Create(h.ctx, dbProxyCRD()))
 	h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionFalse, ReasonServerRestarted)
 	h.must(h.c.Get(h.ctx, client.ObjectKey{Namespace: operatorNS, Name: addonSA}, &dep))
 	first := dep.Spec.Template.Annotations[restartAnnotation]
@@ -419,10 +420,65 @@ func TestDiscoveryCacheIsRefreshed(t *testing.T) {
 	h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionTrue, ReasonReady)
 }
 
+// dbProxyCRD is the demo's DBProxy CRD, an extra resource the server's
+// discovery may not see yet.
+func dbProxyCRD() *apiextensionsv1.CustomResourceDefinition {
+	return &apiextensionsv1.CustomResourceDefinition{
+		Name: "dbproxies.rds.services.k8s.aws",
+		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+			Group: groupRDS, Scope: apiextensionsv1.NamespaceScoped,
+			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: resDBProxies, Singular: "dbproxy", Kind: "DBProxy"},
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1alpha1", Served: true, Storage: true,
+				Schema: &apiextensionsv1.CustomResourceValidation{OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{Type: "object", XPreserveUnknownFields: new(true)}}}},
+		},
+	}
+}
+
+// The operator patches the kubernetes add-on's Deployment by name and no
+// other (spec 02 §3): another add-on whose discovery is stale is reported,
+// never restarted, and the operator's Role refuses the patch anyway.
+func TestOnlyTheKubernetesAddonIsRestarted(t *testing.T) {
+	t.Parallel()
+	srv := mcptest.Start(t, mcptest.ToolSpec{Name: mcp.ProbeTool, ReadOnly: true})
+	h := start(t, srv)
+	const other = "kubernetes-east"
+	h.addonNamed(other)
+	h.lister.probeIsError, h.lister.probeReply = true, "no matches for kind DBProxy"
+	h.must(h.c.Create(h.ctx, dbProxyCRD()))
+	spec := clusterSpec(v1alpha1.ResourceRef{Group: groupRDS, Resource: resDBProxies})
+	spec.MCP.Addon = other
+	h.connector("east", spec)
+	h.acceptBackend("east")
+	cond := h.waitCondition("east", ConditionResourcesListable, metav1.ConditionFalse, ReasonStaleDiscovery)
+	if want := "restart Deployment takecare-addon-kubernetes-east"; !strings.Contains(cond.Message, want) {
+		t.Errorf("message %q, want it to say %q", cond.Message, want)
+	}
+	var dep appsv1.Deployment
+	h.must(h.c.Get(h.ctx, client.ObjectKey{Namespace: operatorNS, Name: addonNamePrefix + other}, &dep))
+	if got := dep.Spec.Template.Annotations[restartAnnotation]; got != "" {
+		t.Errorf("the %s add-on was restarted at %s", other, got)
+	}
+	// What the operator's Roles allow, asked as the admin: a refused
+	// request of the operator itself would fail the test (testenv).
+	for name, want := range map[string]bool{addonNamePrefix + restartableAddon: true, addonNamePrefix + other: false} {
+		sar := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{
+			User:   "system:serviceaccount:" + operatorNS + ":takecare-operator",
+			Groups: []string{"system:serviceaccounts", "system:serviceaccounts:" + operatorNS, "system:authenticated"},
+			ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Namespace: operatorNS, Verb: "patch", Group: "apps", Resource: "deployments", Name: name,
+			},
+		}}
+		h.must(h.c.Create(h.ctx, sar))
+		if sar.Status.Allowed != want {
+			t.Errorf("the operator may patch Deployment %s: %t, want %t", name, sar.Status.Allowed, want)
+		}
+	}
+}
+
 func TestConnectorsThatCannotWork(t *testing.T) {
 	t.Parallel()
 	srv := mcptest.Start(t, mcptest.ToolSpec{Name: "search", ReadOnly: true})
-	h := start(t, srv)
+	h := start(t, srv, requeueSoon)
 	t.Run("an add-on that is not deployed", func(t *testing.T) {
 		h.connector("absent", v1alpha1.TakeCareConnectorSpec{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMetrics}, MCP: v1alpha1.MCPSpec{Addon: "prometheus"}})
 		cond := h.waitCondition("absent", v1alpha1.ConditionReachable, metav1.ConditionFalse, ReasonAddonMissing)

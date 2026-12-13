@@ -82,6 +82,7 @@ func startWith(t *testing.T, opt func(*Reconciler)) *harness {
 		Scheme:  scheme,
 		Metrics: metricsserver.Options{BindAddress: "0"},
 		Cache:   cachescope.Options(operatorNS, engineNS, OperatorNamespaceKinds()),
+		Client:  cachescope.ClientOptions(),
 		// One manager per test in this process.
 		Controller: config.Controller{SkipNameValidation: &skip},
 	})
@@ -272,7 +273,9 @@ var (
 
 func TestPlatformBecomesReadyWithTwoModels(t *testing.T) {
 	t.Parallel()
-	h := start(t)
+	// Secrets are not watched (spec 02 §3): a removed or restored key is
+	// seen at the platform's next reconcile, shortened here.
+	h := startWith(t, func(r *Reconciler) { r.Requeue = time.Second })
 	h.gateway()
 	h.secret(engineNS, DummyKeySecretName, DummyKeyField, "dummy")
 	h.secret(operatorNS, providerSecret, apiKeyField, "sk-real-key-never-copied")

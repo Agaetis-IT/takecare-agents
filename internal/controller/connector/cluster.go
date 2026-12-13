@@ -121,19 +121,6 @@ func backendTLS(c *v1alpha1.TakeCareConnector) map[string]any {
 	}
 }
 
-// usesSecret says whether a connector reads a Secret: a header, or its
-// remote cluster's TLS material or alert token.
-func usesSecret(c v1alpha1.TakeCareConnector, name string) bool {
-	for _, h := range c.Spec.MCP.HeadersFrom {
-		if h.SecretKeyRef.Name == name {
-			return true
-		}
-	}
-	cl := c.Spec.Cluster
-	return cl != nil && (cl.TLS.CASecretRef.Name == name || cl.TLS.ClientCertSecretRef.Name == name ||
-		(cl.AlertTokenSecretRef != nil && cl.AlertTokenSecretRef.Name == name))
-}
-
 // ClusterOf is the cluster a connector reads (ADR 0016 §5): its
 // cluster.name, or "" for the unnamed cluster (an add-on, the demo).
 func ClusterOf(c *v1alpha1.TakeCareConnector) string {

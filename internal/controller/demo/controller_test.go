@@ -78,6 +78,7 @@ func start(t *testing.T, rules RulesFunc) *fixture {
 	mgr, err := ctrl.NewManager(env.Operator, ctrl.Options{
 		Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"},
 		Cache:      cachescope.Options(ns, testenv.EngineNamespace, platform.OperatorNamespaceKinds()),
+		Client:     cachescope.ClientOptions(),
 		Controller: config.Controller{SkipNameValidation: &skip},
 	})
 	if err != nil {

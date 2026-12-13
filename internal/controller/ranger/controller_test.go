@@ -62,7 +62,7 @@ func startRope(t *testing.T, alerts *Alerts, rope string) *harness {
 	}
 	skip := true
 	mgr, err := ctrl.NewManager(env.Operator, ctrl.Options{
-		Scheme: scheme, Cache: cachescope.Options(operatorNS, testenv.EngineNamespace, platform.OperatorNamespaceKinds()),
+		Scheme: scheme, Cache: cachescope.Options(operatorNS, testenv.EngineNamespace, platform.OperatorNamespaceKinds()), Client: cachescope.ClientOptions(),
 		Metrics: metricsserver.Options{BindAddress: "0"}, Controller: config.Controller{SkipNameValidation: &skip},
 	})
 	if err != nil {

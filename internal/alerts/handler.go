@@ -28,6 +28,12 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 )
 
+// The intake reads the alert tokens by name, never by list or watch:
+// Secrets are not cached (cachescope.ClientOptions), so the operator's
+// Role holds get alone on them.
+//
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get,namespace=takecare-system
+
 // Defaults and names the chart and the intake agree on (spec 02 §1).
 const (
 	MaxBody         = 1 << 20
@@ -112,10 +118,10 @@ func register[C prometheus.Collector](reg prometheus.Registerer, c C) (C, error)
 // Handler serves POST /v1/alerts. Every replica serves it: creating the
 // record is idempotent, the run happens on the leader.
 type Handler struct {
-	// Client is the manager's client: it reads the token Secret and the
-	// Docs from the cache (the operator namespace is cached, so a webhook
-	// costs no call to the API server and a rotated Secret is seen without
-	// a restart), and writes investigations.
+	// Client is the manager's client: it reads the Docs and connectors
+	// from the cache, the token Secrets by name from the API server (they
+	// are not cached; tokens keeps them TokenTTL, so a rotated Secret is
+	// seen without a restart), and writes investigations.
 	Client client.Client
 	// TokenSecret names the Secret holding the bearer token in the
 	// operator namespace (key TokenSecretKey); empty means TokenSecretName.
@@ -145,6 +151,8 @@ type Handler struct {
 	// created holds what this handler created, for as long as the cache
 	// may not show it yet (Indexed only).
 	created createdMemo
+	// tokens holds the alert tokens read during the last TokenTTL.
+	tokens tokenMemo
 }
 
 // delivery is the state of one webhook call.

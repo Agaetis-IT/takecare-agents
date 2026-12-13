@@ -97,7 +97,7 @@ func start(t *testing.T, extra ...func(mgr ctrl.Manager, r *Reconciler) error) *
 	}
 	skip := true
 	mgr, err := ctrl.NewManager(env.Operator, ctrl.Options{
-		Scheme: scheme, Cache: cachescope.Options(ns, engineNS, platform.OperatorNamespaceKinds()),
+		Scheme: scheme, Cache: cachescope.Options(ns, engineNS, platform.OperatorNamespaceKinds()), Client: cachescope.ClientOptions(),
 		Metrics: metricsserver.Options{BindAddress: "0"}, Controller: config.Controller{SkipNameValidation: &skip},
 	})
 	if err != nil {

@@ -66,7 +66,7 @@ func start(t *testing.T, captureContent bool) *fixture {
 	f := &fixture{c: c, spans: tracetest.NewInMemoryExporter(), rec: kevents.NewFakeRecorder(10)}
 	skip := true
 	mgr, err := ctrl.NewManager(env.Operator, ctrl.Options{
-		Scheme: scheme, Cache: cachescope.Options(testenv.OperatorNamespace, testenv.EngineNamespace, platform.OperatorNamespaceKinds()),
+		Scheme: scheme, Cache: cachescope.Options(testenv.OperatorNamespace, testenv.EngineNamespace, platform.OperatorNamespaceKinds()), Client: cachescope.ClientOptions(),
 		Metrics: metricsserver.Options{BindAddress: "0"}, Controller: config.Controller{SkipNameValidation: &skip},
 	})
 	if err != nil {

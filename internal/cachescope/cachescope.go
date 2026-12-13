@@ -3,9 +3,11 @@
 
 // Package cachescope scopes the manager's cache per kind to the namespaces
 // the operator's Roles cover (spec 02 §3): nothing namespaced is listed or
-// watched cluster-wide, and Secrets are cached in the operator namespace
-// only. The operator and the envtest managers share it, so that a test
-// running under the operator's Roles watches what the operator watches.
+// watched cluster-wide, and Secrets are never cached: the client reads
+// each one by name from the API server (ClientOptions), so the operator
+// holds get on Secrets and neither list nor watch. The operator and the
+// envtest managers share it, so that a test running under the operator's
+// Roles watches what the operator watches.
 package cachescope
 
 import (
@@ -34,7 +36,6 @@ func Options(operatorNS, engineNS string, gatewayKinds []schema.GroupVersionKind
 	engine := map[string]cache.Config{engineNS: {}}
 	both := map[string]cache.Config{operatorNS: {}, engineNS: {}}
 	byObject := map[client.Object]cache.ByObject{
-		&corev1.Secret{}:              {Namespaces: operator},
 		&corev1.ConfigMap{}:           {Namespaces: engine},
 		&corev1.Service{}:             {Namespaces: operator},
 		&networkingv1.NetworkPolicy{}: {Namespaces: both},
@@ -79,4 +80,11 @@ func Options(operatorNS, engineNS string, gatewayKinds []schema.GroupVersionKind
 	scope((&kagent0103.Models{}).OwnedTypes(), engine)
 	scope((&kagent0103.Agents{}).AgentTypes(), engine)
 	return cache.Options{ByObject: byObject}
+}
+
+// ClientOptions is the manager client of an operator using Options: a
+// Secret is read by name from the API server, never through an informer,
+// which would list and watch every Secret of the namespace.
+func ClientOptions() client.Options {
+	return client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}}
 }
