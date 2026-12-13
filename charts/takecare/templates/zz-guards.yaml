@@ -70,6 +70,9 @@ reverse path order, so this file, last by name, is evaluated first.
 {{- if and .Values.addons.demoCorpus.enabled (not .Values.demo.enabled) }}
 {{- fail "addons.demoCorpus is DEMO ONLY: it needs demo.enabled (the TakeCareDemo controller writes its corpus)" }}
 {{- end }}
+{{- if and .Values.demo.enabled (eq (toString .Values.demo.appNamespace) .Release.Namespace) }}
+{{- fail (printf "demo.appNamespace must not be the release namespace (%q): the policy on the operator's writes lets it change no Deployment there but the kubernetes add-on's restart" .Release.Namespace) }}
+{{- end }}
 {{- with .Values.addons.map }}
 {{- if .enabled }}
 {{- if and .demo (not $.Values.demo.enabled) }}
