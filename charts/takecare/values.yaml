@@ -390,9 +390,9 @@ addons:
     namespaces: []
     # -- Resources beyond the defaults, for example custom resources. ConfigMaps
     # are read only when listed here: customers keep credentials in them.
-    # Secrets and pod exec/attach/portforward are refused by the API and the
-    # chart; the chart also refuses serviceaccounts/token, nodes/proxy,
-    # wildcards and anything but one lower-case resource per entry. The
+    # Secrets, pod exec/attach/portforward, serviceaccounts/token,
+    # nodes/proxy, wildcards and anything but one lower-case resource per
+    # entry are refused by the API and the chart. The
     # Intendant's inventory lists kagent Agents only with `{group: kagent.dev,
     # resource: agents}`, and kagent SandboxAgents only with the separate
     # `{group: kagent.dev, resource: sandboxagents}` (spec 10 §8).

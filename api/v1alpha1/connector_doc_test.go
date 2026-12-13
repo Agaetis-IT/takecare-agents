@@ -53,6 +53,8 @@ const (
 	subB     = "2222bbbb-2222-2222-2222-222222222222"
 	tenantID = "00000000-0000-0000-0000-000000000000"
 	wantRG   = "resourceGroups"
+	// wantGuard is the read-only guard's refusal of an extra resource.
+	wantGuard = "read-only guard"
 )
 
 func cloudConnector() *v1alpha1.TakeCareConnector {
@@ -252,10 +254,16 @@ func TestConnectorValidation(t *testing.T) {
 		}, ""},
 		{"secrets as an extra resource", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
 			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "secrets"}}
-		}, "read-only guard"},
+		}, wantGuard},
 		{"pods/exec as an extra resource", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
 			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "pods/exec"}}
-		}, "read-only guard"},
+		}, wantGuard},
+		{"serviceaccounts/token as an extra resource", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "serviceaccounts/token"}}
+		}, wantGuard},
+		{"nodes/proxy as an extra resource", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
+			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "nodes/proxy"}}
+		}, wantGuard},
 		{"a subresource and a group as extra resources", clusterConnector, func(c *v1alpha1.TakeCareConnector) {
 			c.Spec.Kubernetes.ExtraResources = []v1alpha1.ResourceRef{{Resource: "pods/log"}, {Group: "rds.services.k8s.aws", Resource: "dbproxies"}}
 		}, ""},
