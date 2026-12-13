@@ -111,6 +111,7 @@ func startOperatorWith(t *testing.T, demo bool, onRefusals func([]string), edit 
 		t.Fatalf("add the operator's user: %v", err)
 	}
 	waitForRights(t, c, rbac)
+	installAdmission(t, c, user.Config())
 	operator := user.Config()
 	refusals := &refusals{}
 	operator.Wrap(func(rt http.RoundTripper) http.RoundTripper { return refusals.watch(rt) })

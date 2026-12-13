@@ -1,0 +1,164 @@
+{{- /*
+The operator's own writes, bounded where RBAC cannot name them (spec 02
+section 3). RBAC grants create and delete on ConfigMaps without names (a
+create has no name to authorize), patch on one Deployment by name, and
+create and patch on kagent Agents: these policies say what those writes may
+be. Each matches only requests made as the operator's ServiceAccount: no
+person, controller or other ServiceAccount is affected. Each fails closed.
+*/}}
+{{- $operator := printf "system:serviceaccount:%s:takecare-operator" .Release.Namespace }}
+{{- $corpus := list }}
+{{- if .Values.demo.enabled }}
+{{- range .Values.addons.demoCorpus.sources }}
+{{- $corpus = append $corpus (printf "takecare-demo-corpus-%s" .name) }}
+{{- end }}
+{{- end }}
+# ConfigMaps: in the release namespace, a survey's proposals (spec 10), the
+# Pisteur's findings (spec 17 section 8) and, with the demo, its corpus; in
+# the engine namespace, an agent's instructions. An update keeps the shape
+# on both sides, so that no ConfigMap of someone else's is taken over; a
+# deletion is judged on the object deleted.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-operator-configmaps
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["configmaps"]
+  matchConditions:
+    - name: the-operator
+      expression: "request.userInfo.username == '{{ $operator }}'"
+  variables:
+    - name: release
+      expression: "'{{ .Release.Namespace }}'"
+    - name: engine
+      expression: "'{{ .Values.platform.engine.namespace }}'"
+    - name: corpus
+      expression: {{ toJson $corpus | quote }}
+    - name: subjects
+      expression: "request.operation == 'DELETE' ? [oldObject] : request.operation == 'UPDATE' ? [object, oldObject] : [object]"
+  validations:
+    - expression: >-
+        variables.subjects.all(o,
+        (request.namespace == variables.release && (
+        (o.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'takecare-operator' && o.metadata.?labels[?'takecare.agaetis.fr/survey'].hasValue()) ||
+        (o.metadata.name == 'takecare-pisteur-findings' && o.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'takecare-operator') ||
+        (o.metadata.name in variables.corpus && o.metadata.?labels[?'takecare.agaetis.fr/demo'].hasValue()))) ||
+        (request.namespace == variables.engine && o.metadata.?labels[?'takecare.agaetis.fr/agent'].hasValue()))
+      message: "the operator writes only its own ConfigMaps: a survey's proposals, the Pisteur's findings or the demo corpus in the release namespace, an agent's instructions in the engine namespace"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-operator-configmaps
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-operator-configmaps
+  validationActions: ["Deny"]
+---
+# Deployments in the release namespace: the operator's one write is the
+# restart of the kubernetes add-on, a new value of
+# takecare.agaetis.fr/restarted-at in the pod template. Nothing else of the
+# Deployment changes: not its image, its arguments, its ServiceAccount or
+# its replicas.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-operator-restart-only
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["deployments"]
+  matchConditions:
+    - name: the-operator
+      expression: "request.userInfo.username == '{{ $operator }}'"
+    - name: release-namespace
+      expression: "request.namespace == '{{ .Release.Namespace }}'"
+  variables:
+    - name: key
+      expression: "'takecare.agaetis.fr/restarted-at'"
+    - name: na
+      expression: "request.operation == 'UPDATE' ? object.spec.template.metadata.?annotations.orValue({}) : {}"
+    - name: oa
+      expression: "request.operation == 'UPDATE' ? oldObject.spec.template.metadata.?annotations.orValue({}) : {}"
+  validations:
+    - expression: >-
+        request.operation == 'UPDATE' &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
+        object.spec.?replicas == oldObject.spec.?replicas &&
+        object.spec.selector == oldObject.spec.selector &&
+        object.spec.?strategy == oldObject.spec.?strategy &&
+        object.spec.?minReadySeconds == oldObject.spec.?minReadySeconds &&
+        object.spec.?revisionHistoryLimit == oldObject.spec.?revisionHistoryLimit &&
+        object.spec.?paused == oldObject.spec.?paused &&
+        object.spec.?progressDeadlineSeconds == oldObject.spec.?progressDeadlineSeconds &&
+        object.spec.template.spec == oldObject.spec.template.spec &&
+        object.spec.template.metadata.?labels == oldObject.spec.template.metadata.?labels &&
+        variables.na.all(k, k == variables.key || (k in variables.oa && variables.oa[k] == variables.na[k])) &&
+        variables.oa.all(k, k == variables.key || k in variables.na) &&
+        variables.key in variables.na && variables.na[variables.key].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$')
+      message: "the operator only restarts a Deployment: it changes the pod template's annotation takecare.agaetis.fr/restarted-at, and nothing else"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-operator-restart-only
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-operator-restart-only
+  validationActions: ["Deny"]
+---
+# kagent Agents: the operator writes declarative agents only, never a
+# bring-your-own one, whose image and command would be the operator's
+# choice (ADR 0001).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-operator-declarative-agents
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kagent.dev"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["agents"]
+  matchConditions:
+    - name: the-operator
+      expression: "request.userInfo.username == '{{ $operator }}'"
+  validations:
+    - expression: "object.spec.?type.orValue('') == 'Declarative' && !object.spec.?byo.hasValue()"
+      message: "the operator writes declarative kagent Agents only: spec.type Declarative, no spec.byo"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-operator-declarative-agents
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-operator-declarative-agents
+  validationActions: ["Deny"]

@@ -1936,6 +1936,7 @@ EOF
   check "the gateway controller cannot patch DaemonSets in kube-system" \
     test "$(kubectl auth can-i patch daemonsets.apps -n kube-system --as="$gw")" = no
   human_actions
+  operator_admission
   assert_checks "$CHECKS_EXPECTED"
 }
 
@@ -2045,6 +2046,64 @@ EOF
   kubectl -n "$NS" delete takecareverdict smoke-verdict --ignore-not-found >/dev/null
   kubectl -n "$NS" delete takecarekine smoke-paused --ignore-not-found --wait=false >/dev/null
   kubectl -n "$NS" delete rolebinding smoke-person-actions --ignore-not-found >/dev/null
+}
+
+# as_operator COMMAND...: kubectl as the operator's ServiceAccount, its
+# groups included, with a server-side dry run: the request goes through
+# authorization and admission and stores nothing.
+as_operator() {
+  kubectl "$@" --dry-run=server --as="system:serviceaccount:${NS}:takecare-operator" \
+    --as-group=system:serviceaccounts --as-group="system:serviceaccounts:${NS}"
+}
+
+# operator_admission: the policies on the operator's own writes (spec 02
+# section 3) refuse what its Roles grant but it never writes, and admit
+# what it writes; a cluster admin is not matched. The live checks above
+# (proposals, agents Ready, the Pisteur's findings, the add-on restart)
+# are its real writes under the same policies. Nothing is stored.
+operator_admission() {
+  local now
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  log "the operator's own writes (admission)"
+  check "an unlabelled ConfigMap of the operator's is refused by takecare-operator-configmaps" \
+    refused_by takecare-operator-configmaps as_operator -n "$NS" create configmap smoke-op-foreign
+  check "an agent's instructions ConfigMap of the operator's is admitted" \
+    create_instructions
+  check "a change of the add-on's replicas by the operator is refused by takecare-operator-restart-only" \
+    refused_by takecare-operator-restart-only as_operator -n "$NS" patch deployment takecare-addon-kubernetes --type=merge -p '{"spec":{"replicas":2}}'
+  check "the operator's restart of the add-on is admitted" \
+    as_operator -n "$NS" patch deployment takecare-addon-kubernetes --type=merge \
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"takecare.agaetis.fr/restarted-at\":\"${now}\"}}}}}"
+  check "a BYO kagent Agent of the operator's is refused by takecare-operator-declarative-agents" \
+    refused_by takecare-operator-declarative-agents create_byo_agent
+  check "a cluster admin's unlabelled ConfigMap is admitted" \
+    kubectl -n "$NS" create configmap smoke-op-foreign --dry-run=server
+}
+
+# create_instructions: the operator asks for an agent's instructions
+# ConfigMap, labelled with its agent, in the engine namespace.
+create_instructions() {
+  as_operator -n kagent create -f - <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smoke-op-instructions
+  labels: { takecare.agaetis.fr/agent: smoke }
+data: { instructions.md: smoke }
+EOF
+}
+
+# create_byo_agent: the operator asks for a bring-your-own kagent Agent.
+create_byo_agent() {
+  as_operator -n kagent create -f - <<EOF
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata: { name: smoke-byo }
+spec:
+  type: BYO
+  description: smoke
+  byo: { deployment: { image: example.invalid/agent:1 } }
+EOF
 }
 
 # customer_hash is the fake customer server's log form of a header value:
@@ -2900,7 +2959,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=327 CHECKS_UPGRADE=327 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
+CHECKS_INSTALL=333 CHECKS_UPGRADE=333 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
