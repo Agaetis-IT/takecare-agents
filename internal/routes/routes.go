@@ -235,6 +235,9 @@ func EnsureMCP(ctx context.Context, c client.Client, g Gateway, r Role, m MCP) e
 			return fmt.Errorf("delete policy %s: %w", calls.GetName(), err)
 		}
 	}
+	if err := carryOver(ctx, c, r, legacyMCPName(r, m.Connector), name); err != nil {
+		return err
+	}
 	route := r.object(HTTPRouteGVK, name)
 	// Exact: every MCP client of ours uses the route's URL as rendered,
 	// with POST, GET and DELETE on that one path (spec 05).
@@ -260,6 +263,9 @@ func EnsureA2A(ctx context.Context, c client.Client, g Gateway, r Role, ep engin
 	if err := apply.Strict(ctx, c, backend); err != nil {
 		return fmt.Errorf("apply backend %s: %w", name, err)
 	}
+	if err := carryOver(ctx, c, r, legacyA2AName(r), name); err != nil {
+		return err
+	}
 	route := r.object(HTTPRouteGVK, name)
 	route.Object["spec"] = g.routeSpec(ep.Path, pathPrefix, name)
 	if err := apply.Strict(ctx, c, route); err != nil {
@@ -273,6 +279,9 @@ func EnsureA2A(ctx context.Context, c client.Client, g Gateway, r Role, ep engin
 // route only says which role calls it.
 func EnsureModel(ctx context.Context, c client.Client, g Gateway, r Role, model string) error {
 	name := modelName(r, model)
+	if err := carryOver(ctx, c, r, legacyModelName(r, model), name); err != nil {
+		return err
+	}
 	route := r.object(HTTPRouteGVK, name)
 	labels := route.GetLabels()
 	labels[ModelLabel] = model
