@@ -99,7 +99,7 @@ Thresholds: at least 4 out of 5 correct to merge a change of prompt, engine, mod
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yaml` | push, PR | lint (golangci-lint, shellcheck, markdownlint, SPDX headers), unit + golden + envtest, chart lint, image builds (no push; amd64 only on PRs, and skipped when a PR touches none of their inputs; layers in the Actions cache), gitleaks, govulncheck, the Trivy scan of the rendered charts |
+| `ci.yaml` | push, PR | lint (golangci-lint, shellcheck, markdownlint, SPDX headers), unit + golden + envtest (three parallel shards, `make test-shard`, behind one required check `test (unit, golden, envtest)` that passes only when every shard passed), chart lint, image builds (no push; amd64 only on PRs, and skipped when a PR touches none of their inputs; layers in the Actions cache), gitleaks, govulncheck, the Trivy scan of the rendered charts |
 | `codeql.yaml` | push to `main`, PR, weekly | CodeQL code scanning of the Go code (advanced setup, `security-events: write`); the results go to the repository's code scanning alerts |
 | `e2e.yaml` | PR touching the paths it lists, push to `main` | k3d end-to-end with fake LLM and fake Slack |
 | `guard-corpus.yaml` | push, PR | the guard corpus through the pinned gateway (ADR 0020); it always reports, so that it can be a required check: on a PR touching none of the patterns, the Ranger's rendering, the corpus or the pins, it passes with "nothing to replay", its steps skipped |
