@@ -4,6 +4,7 @@
 package pisteur
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"testing"
@@ -67,7 +68,11 @@ func TestCollectRoleRoutes(t *testing.T) {
 	_ = unstructured.SetNestedField(allow.Object, "Allow", "spec", "traffic", "authorization", "action")
 	// Retargeted by hand and its mode loosened: read as they stand.
 	_ = unstructured.SetNestedField(allow.Object, "Optional", "spec", "traffic", "jwtAuthentication", "mode")
-	_ = unstructured.SetNestedSlice(allow.Object, []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "agentgateway-proxy"}}, "spec", "targetRefs")
+	var gatewayTarget []any
+	if err := json.Unmarshal([]byte(`[{"group":"gateway.networking.k8s.io","kind":"Gateway","name":"`+orderGateway+`"}]`), &gatewayTarget); err != nil {
+		t.Fatal(err)
+	}
+	_ = unstructured.SetNestedSlice(allow.Object, gatewayTarget, "spec", "targetRefs")
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(
 		route(role, a2a, nil), route(role, mcpRoute, nil), route(role, model, map[string]string{routes.ModelLabel: "m"}),
 		accepted, allow,
@@ -89,7 +94,7 @@ func TestCollectRoleRoutes(t *testing.T) {
 			Issuers: []string{keys.Issuer}, Expressions: []string{bib.AgentExpression(keys.Issuer, []string{operator})},
 		}},
 		{Name: mcpRoute, Kind: pisteur.RouteMCP, Bib: &pisteur.BibPolicy{
-			Name: mcpRoute + routes.BibSuffix, Verdict: verdict, Targets: []string{"Gateway/agentgateway-proxy"},
+			Name: mcpRoute + routes.BibSuffix, Verdict: verdict, Targets: []string{"Gateway/" + orderGateway},
 			Mode: "Optional", Audiences: []string{bib.Audience}, Issuers: []string{keys.Issuer},
 		}},
 		{Name: model, Kind: pisteur.RouteModel},
