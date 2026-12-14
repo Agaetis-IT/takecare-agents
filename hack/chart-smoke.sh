@@ -964,53 +964,89 @@ survey_drift() {
     jq -e --arg r "$2" --arg f "$3" '.status.inventory.bibDrifts > 0 and ([.status.inventory.bibDrift[]? | select(.reason == $r and .ref == $f)] | length > 0)' >/dev/null
 }
 
-# ranger_per_agent_checks GW AGENT: the Expert's budget per agent (spec 09
-# §4). At Expert with perAgent at 30 requests a minute under the gateway's
-# 600, a burst of the operator on the Doc's A2A card meets its own bucket:
-# a 429 within 40 calls can only be the keyed entry's, the shared 600
-# being far off. Right after, the Doc's agent, another caller, is not
-# refused on its model route. The calls of the burst run in one loop
-# inside the probe pod (one kubectl exec per call is slow enough for the
-# minute's refill to keep up). The gateway's local limits do not count the
-# MCP routes (measured in CI: 180 quick calls of the Doc's agent on its MCP
-# route, all 200, under the same policy; spec 09 §10), so the burst is on
-# an A2A route. A changed limit starts fresh buckets. The level and the
-# caps are restored (caps first), here and by the EXIT trap.
+# pod_burst TOKEN URL [BODY]: up to 60 quick calls with TOKEN on URL, in
+# one loop inside the probe pod (one kubectl exec per call is slow enough
+# for a minute's refill to keep up), stopping at the first 429; prints the
+# codes, one per line. With BODY, each call is a POST of BODY as MCP asks.
+pod_burst() {
+  # shellcheck disable=SC2016 # expanded by the pod's shell, not here
+  local loop='i=0; while [ "$i" -lt 60 ]; do if [ -n "$3" ]; then c=$(curl -s -o /dev/null -m 10 -w "%{http_code}" -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -H "Authorization: Bearer $1" -d "$3" "$2"); else c=$(curl -s -o /dev/null -m 10 -w "%{http_code}" -H "Authorization: Bearer $1" "$2"); fi; echo "$c"; [ "$c" = 429 ] && break; i=$((i + 1)); done'
+  kubectl -n kagent exec smoke-a2a -- sh -c "$loop" sh "$1" "$2" "${3:-}" 2>/dev/null || true
+}
+
+# MCP_INIT: an MCP initialize request, the body of pod_burst's MCP calls.
+MCP_INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}'
+
+# doc_chat_code CHAT: the code of one model call of the Doc's agent on its
+# model route CHAT.
+doc_chat_code() {
+  kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
+    -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "$1" 2>/dev/null || true
+}
+
+# ranger_per_agent_checks GW AGENT DROUTE: the Expert's budget per agent
+# (spec 09 §4). At Expert, the caps are the gateway's 600 a minute and
+# perAgent at 30, with no model cap: the Doc's model route DROUTE has no
+# ranger-cap-<route> of its own, so ranger-caps counts it like the A2A
+# routes. A burst of the operator on the Doc's A2A card meets its own
+# bucket: a 429 within 40 calls can only be the keyed entry's, the shared
+# 600 being far off. Right after, two calls of the Doc's agent, another
+# caller, on its model route, counted by the same policy, are not refused:
+# a per-agent entry counted for everyone would refuse them (render.go
+# without the entry's key). Then 60 quick calls of the Doc's agent on its
+# MCP route pin agentgateway v1.7.0's behaviour: its local limits do not
+# count the MCP routes (spec 09 §10); a version that counts them fails the
+# check. A changed limit starts fresh buckets. The level and the caps are
+# restored (caps first), here and by the EXIT trap.
 ranger_per_agent_checks() {
-  local gw="$1" agent="$2" op codes=() n=0 code=none other _
+  local gw="$1" agent="$2" droute="$3" op codes=() n=0 code=none others=() mcpcodes=() gateway c _
   local card="${1}/api/a2a/kagent/${2}/.well-known/agent-card.json" chat="${1}/roles/${NS}/doc.smoke-doc/models/default/v1/chat/completions"
+  local mcp="${1}/mcp/${NS}/doc.smoke-doc/kubernetes"
   RANGER_LEVEL_SAVED="$(kubectl get takecareranger main -o jsonpath='{.spec.level}')"
   RANGER_CAPS_SAVED="$(kubectl get takecareranger main -o jsonpath='{.spec.caps}')"
-  kubectl patch takecareranger main --type=merge \
-    -p '{"spec":{"level":"Expert","caps":{"perAgent":{"requestsPerMinute":30}}}}' >/dev/null
-  # ranger-caps: the gateway's shared entry first, then the agent's, keyed.
+  gateway="$(jq -c '.gateway // {}' <<<"$RANGER_CAPS_SAVED")"
+  # One request, so that the API sees Expert and perAgent together.
+  kubectl patch takecareranger main --type=json \
+    -p "[{\"op\":\"add\",\"path\":\"/spec/level\",\"value\":\"Expert\"},{\"op\":\"add\",\"path\":\"/spec/caps\",\"value\":{\"gateway\":${gateway},\"perAgent\":{\"requestsPerMinute\":30}}}]" >/dev/null
+  # ranger-caps: the gateway's shared entry first, then the agent's, keyed;
+  # and no route cap left on the Doc's model route.
   for _ in $(seq 30); do
-    [[ "$(kubectl -n "$NS" get agentgatewaypolicy ranger-caps -o jsonpath='{.spec.traffic.rateLimit.local[1].requests}')" == 30 ]] && break
+    [[ "$(kubectl -n "$NS" get agentgatewaypolicy ranger-caps -o jsonpath='{.spec.traffic.rateLimit.local[1].requests}')" == 30 ]] &&
+      ! kubectl -n "$NS" get agentgatewaypolicy "ranger-cap-${droute}" >/dev/null 2>&1 && break
     sleep 2
   done
-  check "at Expert, ranger-caps counts a budget per agent and the Ranger lists per-agent-request-limit" \
-    bash -c "[[ \$(kubectl -n ${NS} get agentgatewaypolicy ranger-caps -o jsonpath='{.spec.traffic.rateLimit.local[1].requests}/{.spec.traffic.rateLimit.local[1].key}') == '30/jwt.iss + \" \" + jwt.sub' ]] && kubectl get takecareranger main -o jsonpath='{range .status.markers[?(@.policy==\"ranger-caps\")]}{.name} {end}' | grep -q per-agent-request-limit"
+  check "at Expert with no model cap, ranger-caps counts a budget per agent, the Doc's model route has no cap of its own, and the Ranger lists per-agent-request-limit" \
+    bash -c "[[ \$(kubectl -n ${NS} get agentgatewaypolicy ranger-caps -o jsonpath='{.spec.traffic.rateLimit.local[1].requests}/{.spec.traffic.rateLimit.local[1].key}') == '30/jwt.iss + \" \" + jwt.sub' ]] && ! kubectl -n ${NS} get agentgatewaypolicy ranger-cap-${droute} >/dev/null 2>&1 && kubectl get takecareranger main -o jsonpath='{range .status.markers[?(@.policy==\"ranger-caps\")]}{.name} {end}' | grep -q per-agent-request-limit"
+  # The proxy drops the route's cap a few seconds after its object: while
+  # it stands (two a minute, burst one), the second of two quick calls is
+  # refused.
+  for _ in $(seq 15); do
+    others=("$(doc_chat_code "$chat")" "$(doc_chat_code "$chat")")
+    [[ "${others[0]}" != 429 && "${others[1]}" != 429 ]] && break
+    sleep 3
+  done
   op="$(op_token)"
   # Up to three bursts of 60, five seconds apart, while the proxy takes the
   # new policy.
-  # shellcheck disable=SC2016 # expanded by the pod's shell, not here
-  local burst='i=0; while [ "$i" -lt 60 ]; do c=$(curl -s -o /dev/null -m 10 -w "%{http_code}" -H "Authorization: Bearer $1" "$2"); echo "$c"; [ "$c" = 429 ] && break; i=$((i + 1)); done'
   for _ in 1 2 3; do
     codes=() code=none
-    while read -r c; do codes+=("$c") code="$c"; done < <(kubectl -n kagent exec smoke-a2a -- sh -c "$burst" sh "$op" "$card" 2>/dev/null || true)
+    while read -r c; do codes+=("$c") code="$c"; done < <(pod_burst "$op" "$card")
     [[ "$code" == 429 ]] && n=${#codes[@]} && break
     sleep 5
   done
-  other="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
-    -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "$chat" 2>/dev/null || true)"
-  log "the operator under its 30 a minute on the Doc's A2A card: ${#codes[@]} calls, last ${code}; the Doc's agent right after, on its model route: ${other:-none}"
+  others=("$(doc_chat_code "$chat")" "$(doc_chat_code "$chat")")
+  log "the operator under its 30 a minute on the Doc's A2A card: ${#codes[@]} calls, last ${code}; the Doc's agent right after, on its model route: ${others[*]}"
   if [[ "$n" == 0 ]]; then
     log "ranger-caps: $(kubectl -n "$NS" get agentgatewaypolicy ranger-caps -o jsonpath='{.metadata.generation} {.spec.traffic.rateLimit.local} {range .status.ancestors[*].conditions[*]}{.type}={.status}/{.observedGeneration} {end}' 2>&1)"
   fi
   check "one caller over its own budget gets 429 before the shared one is reached (the operator on an A2A route, within 40 calls under the gateway's 600)" \
     bash -c "(( $n > 0 && $n <= 40 ))"
-  check "another caller is not refused while that one is held (the Doc's agent on its model route, not 429)" \
-    bash -c "[[ -n '${other}' && '${other}' != 000 && '${other}' != 429 ]]"
+  check "another caller keeps its own bucket while that one is held (the Doc's agent on its model route, counted by ranger-caps: two calls, neither 429)" \
+    bash -c "for c in '${others[0]}' '${others[1]}'; do [[ \$c =~ ^[1-9][0-9][0-9]\$ && \$c != 429 ]] || exit 1; done"
+  while read -r c; do mcpcodes+=("$c"); done < <(pod_burst "$BIB_TOKEN" "$mcp" "$MCP_INIT")
+  log "the Doc's agent under its 30 a minute, on its MCP route: ${#mcpcodes[@]} calls, $(printf '%s\n' "${mcpcodes[@]}" | sort | uniq -c | tr -s ' \n' ' ')"
+  check "pinned upstream behaviour (agentgateway v1.7.0): the budget per agent does not count MCP routes (60 quick calls of the Doc's agent on its MCP route, all 200)" \
+    bash -c "(( ${#mcpcodes[@]} == 60 )) && ! printf '%s\n' ${mcpcodes[*]:-none} | grep -qvx 200"
   # Caps first: the API refuses perAgent below Expert.
   kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" >/dev/null
   kubectl patch takecareranger main --type=merge -p "{\"spec\":{\"level\":\"${RANGER_LEVEL_SAVED}\"}}" >/dev/null
@@ -1269,18 +1305,40 @@ EOF
   log "quick calls on the Doc's model route under the gateway's 30 a minute: ${g429} of ${#glimited[@]} answered 429"
   check "with a generous model cap, the gateway's request limit repeated on the route answers 429" \
     test "$g429" -gt 0
+  # The gateway's shared entry on ranger-caps (30 a minute, burst 30): the
+  # operator's burst on the Doc's A2A card meets it within 40 calls, which
+  # shows the policy live; right after, with the shared bucket spent, 60
+  # quick calls of the Doc's agent on its MCP route pin agentgateway
+  # v1.7.0's behaviour: its local limits do not count the MCP routes (spec
+  # 09 §10).
+  local gop gcodes=() gn=0 gmcp=() c
+  gop="$(op_token)"
+  for _ in 1 2 3; do
+    gcodes=() gcode=none
+    while read -r c; do gcodes+=("$c") gcode="$c"; done < <(pod_burst "$gop" "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json")
+    [[ "$gcode" == 429 ]] && gn=${#gcodes[@]} && break
+    sleep 5
+  done
+  while read -r c; do gmcp+=("$c"); done < <(pod_burst "$BIB_TOKEN" "${gw}/mcp/${NS}/doc.smoke-doc/kubernetes" "$MCP_INIT")
+  log "the operator under the gateway's 30 a minute on the Doc's A2A card: ${#gcodes[@]} calls, last ${gcode}; the Doc's agent right after, on its MCP route: ${#gmcp[@]} calls, $(printf '%s\n' "${gmcp[@]}" | sort | uniq -c | tr -s ' \n' ' ')"
+  check "the gateway's shared request limit answers 429 on an A2A route (the operator, within 40 calls under 30 a minute)" \
+    bash -c "(( $gn > 0 && $gn <= 40 ))"
+  check "pinned upstream behaviour (agentgateway v1.7.0): the gateway's shared request limit does not count MCP routes (60 quick calls of the Doc's agent on its MCP route once it is spent, all 200)" \
+    bash -c "(( ${#gmcp[@]} == 60 )) && ! printf '%s\n' ${gmcp[*]:-none} | grep -qvx 200"
   # Replace the field: a merge patch would keep the keys the saved value
   # does not name (the burst set above).
   kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" >/dev/null
   check "the Ranger's caps are restored exactly as they were" \
     test "$(kubectl get takecareranger main -o jsonpath='{.spec.caps}')" = "$RANGER_CAPS_SAVED"
   RANGER_CAPS_SAVED=""
+  # The operator's own calls (runs, card probes) wait for the restored
+  # policy.
   for _ in $(seq 30); do
-    gcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" -d '{}' "${gw}/mcp/${NS}/doc.smoke-doc/kubernetes")"
+    gcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Authorization: Bearer ${gop}" "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
     [[ "$gcode" != 429 ]] && break
     sleep 2
   done
-  ranger_per_agent_checks "$gw" "$agent"
+  ranger_per_agent_checks "$gw" "$agent" "$droute"
 
   log "the Doc's runs (spec 02 §2): no model provider in the smoke, a run fails"
   local reports_before run_payload
@@ -3071,7 +3129,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=342 CHECKS_UPGRADE=342 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
+CHECKS_INSTALL=345 CHECKS_UPGRADE=345 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
