@@ -105,10 +105,28 @@ func AdmissionObjects(t *testing.T) []*unstructured.Unstructured {
 	for _, o := range objs {
 		kinds[o.GetKind()]++
 	}
-	if len(kinds) != 2 || kinds["ValidatingAdmissionPolicy"] != 3 || kinds["ValidatingAdmissionPolicyBinding"] != 3 {
-		t.Fatalf("the rendered admission is not three policies and their bindings: %v", kinds)
+	if len(kinds) != 2 || kinds["ValidatingAdmissionPolicy"] != 5 || kinds["ValidatingAdmissionPolicyBinding"] != 5 {
+		t.Fatalf("the rendered admission is not five policies and their bindings: %v", kinds)
 	}
 	return objs
+}
+
+// BibImage is the Bib sidecar's pinned image (hack/versions.env
+// AGENTGATEWAY_IMAGE, the chart's bibSidecar.image): the one image the
+// policy on the operator's Agents admits beside an agent.
+func BibImage(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(RepoRoot(), "hack", "versions.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if v, ok := strings.CutPrefix(line, "AGENTGATEWAY_IMAGE="); ok {
+			return v
+		}
+	}
+	t.Fatal("hack/versions.env pins no AGENTGATEWAY_IMAGE")
+	return ""
 }
 
 // renderTemplate renders one template of the takecare chart, demo profile.

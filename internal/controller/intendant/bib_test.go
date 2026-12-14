@@ -33,10 +33,15 @@ var (
 	envOperator = bib.Subject(ns, "takecare-operator")
 )
 
-func withBib(f *fixture) {
-	f.bib = &roleagent.Bib{
-		Sidecar: bib.Sidecar{Image: "agentgateway:test@sha256:0", ReadinessPort: 15021},
-		Keys:    func() bib.Keys { return envKeys }, Operator: envOperator,
+// withBib renders the Bib with the pinned sidecar image, the one the
+// policy on the operator's Agents admits.
+func withBib(t *testing.T) func(*fixture) {
+	image := testenv.BibImage(t)
+	return func(f *fixture) {
+		f.bib = &roleagent.Bib{
+			Sidecar: bib.Sidecar{Image: image, ReadinessPort: 15021},
+			Keys:    func() bib.Keys { return envKeys }, Operator: envOperator,
+		}
 	}
 }
 
@@ -80,7 +85,7 @@ func eventuallyBib(t *testing.T, what string, check func() (bool, string)) {
 // question 1): there is no roll to wait for.
 func TestBibWithoutAgent(t *testing.T) {
 	t.Parallel()
-	f := startWith(t, false, withBib)
+	f := startWith(t, false, withBib(t))
 	f.platform(t)
 	f.connector(t, connMap, v1alpha1.ConnectorMap, []string{mcp.MapEntryTool, mcp.MapListTool})
 	f.connector(t, connCluster, v1alpha1.ConnectorCluster, []string{toolNamespaces, toolResources})
@@ -112,7 +117,7 @@ func TestBibWithoutAgent(t *testing.T) {
 // alone, applied at once.
 func TestBibWithAgent(t *testing.T) {
 	t.Parallel()
-	f := startWith(t, false, withBib)
+	f := startWith(t, false, withBib(t))
 	f.platform(t)
 	f.connector(t, connMap, v1alpha1.ConnectorMap, []string{mcp.MapEntryTool, mcp.MapListTool, toolPath})
 	f.connector(t, connCluster, v1alpha1.ConnectorCluster, []string{toolNamespaces, toolResources, toolGet})
@@ -188,7 +193,7 @@ func TestBibWithAgent(t *testing.T) {
 // question 1); its model route gets none, no agent calling it.
 func TestBibInstructionsLeftOut(t *testing.T) {
 	t.Parallel()
-	f := startWith(t, false, withBib)
+	f := startWith(t, false, withBib(t))
 	f.platform(t)
 	f.connector(t, connMap, v1alpha1.ConnectorMap, []string{mcp.MapEntryTool, mcp.MapListTool, toolPath})
 	f.connector(t, connCluster, v1alpha1.ConnectorCluster, []string{toolNamespaces, toolResources, toolGet})

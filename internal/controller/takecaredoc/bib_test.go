@@ -127,7 +127,7 @@ func TestBib(t *testing.T) {
 	t.Parallel()
 	keys := &keyring{keys: bib.Keys{Issuer: bibIssuer, JWKS: jwks("first")}, ch: make(chan event.TypedGenericEvent[struct{}], 4)}
 	f := startWith(t, func(r *Reconciler) {
-		r.Bib = &roleagent.Bib{Sidecar: bib.Sidecar{Image: "agentgateway:test@sha256:0", ReadinessPort: 15021}, Keys: keys.Keys, Operator: operatorSubject}
+		r.Bib = &roleagent.Bib{Sidecar: bib.Sidecar{Image: testenv.BibImage(t), ReadinessPort: 15021}, Keys: keys.Keys, Operator: operatorSubject}
 		r.BibEvents = keys.ch
 	})
 	f.platform(t)
