@@ -76,13 +76,13 @@ LICENSES_ENV := GOOS=linux GOARCH=amd64 CGO_ENABLED=0
 GIT_COMMON_DIR := $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
 GO_TOOLCHAIN := $(or $(shell sed -n 's/^toolchain //p' go.mod),local)
 GO_SCRATCH ?= $(if $(GIT_COMMON_DIR),$(GIT_COMMON_DIR)/go-scratch)
-lint test: export GOTOOLCHAIN ?= $(GO_TOOLCHAIN)
+lint test test-go test-shard: export GOTOOLCHAIN ?= $(GO_TOOLCHAIN)
 ifeq ($(CI),)
 ifneq ($(GO_SCRATCH),)
-lint test: export GOCACHE ?= $(GO_SCRATCH)/go-build
-lint test: export GOMODCACHE ?= $(GO_SCRATCH)/mod
-lint test: export GOLANGCI_LINT_CACHE ?= $(GO_SCRATCH)/golangci-lint
-lint test: export GOFLAGS ?= -modcacherw
+lint test test-go test-shard: export GOCACHE ?= $(GO_SCRATCH)/go-build
+lint test test-go test-shard: export GOMODCACHE ?= $(GO_SCRATCH)/mod
+lint test test-go test-shard: export GOLANGCI_LINT_CACHE ?= $(GO_SCRATCH)/golangci-lint
+lint test test-go test-shard: export GOFLAGS ?= -modcacherw
 endif
 endif
 
@@ -127,8 +127,13 @@ vet: ## Run go vet.
 # results, a stale golden included.
 TEST_TIMEOUT ?= 20m
 
-.PHONY: test
-test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
+# The packages test-go runs; CI's test shards pass their own (test-shard).
+TEST_PKGS ?= ./...
+
+.PHONY: test test-scripts test-go test-shard
+test: test-scripts test-go ## Run unit, golden, envtest and chart tests.
+
+test-scripts: ## Run the tests of the hack scripts.
 	hack/power-window-test.sh
 	hack/demo-images-test.sh
 	hack/demo-forge-test.sh
@@ -146,6 +151,8 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	hack/release-body-test.sh
 	hack/homebrew-formula-test.sh
 	hack/merge-pr-test.sh
+
+test-go: setup-envtest chart-deps ## Run the Go tests (unit, golden, envtest, chart) of TEST_PKGS.
 	@# setup-envtest installs its binaries read-only: writable, a worktree's bin/ can be removed.
 	"$(SETUP_ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(abspath $(LOCALBIN))" >/dev/null && chmod -R u+w "$(LOCALBIN)/k8s"
 	@# The path is captured on its own, so that a failed setup-envtest stops
@@ -153,7 +160,27 @@ test: setup-envtest chart-deps ## Run unit, golden, envtest and chart tests.
 	assets="$$("$(SETUP_ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(abspath $(LOCALBIN))" -p path)" \
 		|| { echo "setup-envtest gave no envtest path" >&2; exit 1; }; \
 	case "$$assets" in /*) ;; *) echo "envtest path is not absolute: $$assets" >&2; exit 1 ;; esac; \
-	KUBEBUILDER_ASSETS="$$assets" HELM="$(HELM)" $(HELM_ENV) go test ./... -coverprofile cover.out -timeout $(TEST_TIMEOUT)
+	KUBEBUILDER_ASSETS="$$assets" HELM="$(HELM)" $(HELM_ENV) go test $(TEST_PKGS) -coverprofile cover.out -timeout $(TEST_TIMEOUT)
+
+# CI's test job runs as three shards on their own runners
+# (.github/workflows/ci.yaml): a run waits on its envtest API servers, and a
+# runner holds as many at once as it has CPUs (internal/testenv/slots.go).
+# The shards split go list ./... by rule, never by a list to keep up to
+# date, so that a new package always lands in one of them: the Intendant's
+# package, the other controllers, then everything else with the hack
+# scripts' tests.
+test-shard: ## Run one of CI's test shards: SHARD=intendant|controllers|rest.
+	all="$$(go list ./...)"; \
+	case "$(SHARD)" in \
+	  intendant) pkgs="$$(grep -E '/internal/controller/intendant$$' <<<"$$all")" ;; \
+	  controllers) pkgs="$$(grep -E '/internal/controller/[^/]+$$' <<<"$$all" | grep -vE '/internal/controller/intendant$$')" ;; \
+	  rest) pkgs="$$(grep -vE '/internal/controller/[^/]+$$' <<<"$$all")" ;; \
+	  *) echo "SHARD must be intendant, controllers or rest, got '$(SHARD)'" >&2; exit 2 ;; \
+	esac; \
+	[ -n "$$pkgs" ] || { echo "test shard $(SHARD) holds no package" >&2; exit 1; }; \
+	echo "test shard $(SHARD): $$(wc -l <<<"$$pkgs") packages"; \
+	if [ "$(SHARD)" = rest ]; then target=test; else target=test-go; fi; \
+	$(MAKE) "$$target" TEST_PKGS="$$(tr '\n' ' ' <<<"$$pkgs")"
 
 ##@ Charts
 

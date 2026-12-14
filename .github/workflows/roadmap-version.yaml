@@ -1,0 +1,194 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+
+# Copies an issue's milestone into the "Version" field of the organization's
+# roadmap project (project 11), a single-select field whose options are named
+# exactly like the repository's milestones; it is kept instead of the native
+# Milestone field, which sorts 0.10.0 before 0.9.0. On an issue event the
+# job syncs that issue; a manual run (workflow_dispatch) resyncs every open
+# issue, and by default only prints what it would change (dry_run), so the
+# board can be checked at any time.
+#
+# The issue's state is read from the API at run time, never from the event:
+# the only value the job takes from the event is the issue's number, an
+# integer, so no text an issue's author wrote (title, body) ever reaches the
+# shell or a GraphQL string, and a queued run applies the latest state. The
+# milestone's title, set by a maintainer, still travels as a GraphQL or jq
+# variable only. GITHUB_TOKEN cannot reach an organization's project
+# ("GITHUB_TOKEN is scoped to the repository level and cannot access
+# projects", GitHub's "Automating Projects using Actions"), so the job gets
+# no GITHUB_TOKEN permission and uses the ROADMAP_PROJECT_TOKEN secret of
+# the "roadmap" environment, which only the default branch may use. The
+# environment creates no deployment record (deployment: false). A milestone
+# with no Version option of the same name fails the job, with the title.
+name: roadmap-version
+
+on:
+  issues:
+    types: [opened, reopened, milestoned, demilestoned]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: print what would change, change nothing
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  # One run at a time per issue, and one for the resync; a pending run is
+  # replaced by a newer one, which reads the issue's state again anyway.
+  group: roadmap-version-${{ github.event.issue.number || 'resync' }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: sync the roadmap's Version field
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    environment:
+      name: roadmap
+      deployment: false
+    steps:
+      - name: sync
+        env:
+          GH_TOKEN: ${{ secrets.ROADMAP_PROJECT_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          ISSUE: ${{ github.event.issue.number }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          # The roadmap project and its Version field (not secrets).
+          PROJECT_ID: PVT_kwDOAK6NQs4BvMhN
+          FIELD_ID: PVTSSF_lADOAK6NQs4BvMhNzhtN0w0
+        run: |
+          # The GraphQL documents are single-quoted on purpose: their $names
+          # are GraphQL variables, never expanded by the shell (SC2016).
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::the ROADMAP_PROJECT_TOKEN secret of the roadmap environment is empty or missing"
+            exit 1
+          fi
+          owner="${REPO%%/*}" name="${REPO#*/}" failed=0
+
+          # One line, with no workflow command in it, for the log.
+          oneline() { local s="${1//$'\r'/ }"; s="${s//$'\n'/ }"; printf '%s' "${s//::/: :}"; }
+
+          # The field's options; the field must be the project's "Version".
+          # shellcheck disable=SC2016
+          field="$(gh api graphql -f field="$FIELD_ID" -f query='
+            query($field: ID!) {
+              node(id: $field) {
+                ... on ProjectV2SingleSelectField { name project { id } options { id name } }
+              }
+            }')"
+          if ! jq -e --arg p "$PROJECT_ID" \
+            '.data.node.name == "Version" and .data.node.project.id == $p' <<<"$field" >/dev/null; then
+            echo "::error::field ${FIELD_ID} is not the Version field of project ${PROJECT_ID}"
+            exit 1
+          fi
+
+          # sync NUMBER: sets the issue's Version to its milestone's title,
+          # or clears it when the issue has no milestone.
+          sync() {
+            local issue node state want cur item option
+            # shellcheck disable=SC2016
+            issue="$(gh api graphql -f owner="$owner" -f name="$name" -F number="$1" -f query='
+              query($owner: String!, $name: String!, $number: Int!) {
+                repository(owner: $owner, name: $name) {
+                  issue(number: $number) {
+                    id state milestone { title }
+                    projectItems(first: 100) {
+                      nodes {
+                        id project { id }
+                        fieldValueByName(name: "Version") {
+                          ... on ProjectV2ItemFieldSingleSelectValue { name }
+                        }
+                      }
+                    }
+                  }
+                }
+              }')"
+            node="$(jq -r '.data.repository.issue.id' <<<"$issue")"
+            state="$(jq -r '.data.repository.issue.state' <<<"$issue")"
+            want="$(jq -r '.data.repository.issue.milestone.title // ""' <<<"$issue")"
+            item="$(jq -r --arg p "$PROJECT_ID" \
+              '[.data.repository.issue.projectItems.nodes[] | select(.project.id == $p)][0].id // ""' <<<"$issue")"
+            cur="$(jq -r --arg p "$PROJECT_ID" \
+              '[.data.repository.issue.projectItems.nodes[] | select(.project.id == $p)][0].fieldValueByName.name // ""' <<<"$issue")"
+
+            if [[ -n "$want" ]]; then
+              option="$(jq -r --arg w "$want" \
+                '[.data.node.options[] | select(.name == $w)][0].id // ""' <<<"$field")"
+              if [[ -z "$option" ]]; then
+                echo "::error::issue #$1: milestone \"$(oneline "$want")\" has no Version option of that name"
+                failed=1
+                return
+              fi
+            fi
+            if [[ "$cur" == "$want" ]]; then
+              echo "issue #$1: unchanged (\"$(oneline "$want")\")"
+              return
+            fi
+            if [[ -z "$item" ]]; then
+              # Nothing to clear on an issue the board does not hold, and a
+              # closed issue is not brought onto the board.
+              if [[ -z "$want" || "$state" != OPEN ]]; then
+                echo "issue #$1: not on the board, left out (state ${state}, milestone \"$(oneline "$want")\")"
+                return
+              fi
+            fi
+            if [[ "$DRY_RUN" == true ]]; then
+              echo "issue #$1: would change \"$(oneline "$cur")\" -> \"$(oneline "$want")\"$([[ -n "$item" ]] || echo " (adding it to the board)")"
+              return
+            fi
+            if [[ -z "$item" ]]; then
+              # Returns the existing item when it is already there.
+              # shellcheck disable=SC2016
+              item="$(gh api graphql -f project="$PROJECT_ID" -f content="$node" -f query='
+                mutation($project: ID!, $content: ID!) {
+                  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }
+                }' --jq '.data.addProjectV2ItemById.item.id')"
+            fi
+            if [[ -n "$want" ]]; then
+              # shellcheck disable=SC2016
+              gh api graphql -f project="$PROJECT_ID" -f item="$item" -f field="$FIELD_ID" -f option="$option" -f query='
+                mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+                  updateProjectV2ItemFieldValue(input: {
+                    projectId: $project, itemId: $item, fieldId: $field,
+                    value: { singleSelectOptionId: $option }
+                  }) { projectV2Item { id } }
+                }' >/dev/null
+            else
+              # shellcheck disable=SC2016
+              gh api graphql -f project="$PROJECT_ID" -f item="$item" -f field="$FIELD_ID" -f query='
+                mutation($project: ID!, $item: ID!, $field: ID!) {
+                  clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) {
+                    projectV2Item { id }
+                  }
+                }' >/dev/null
+            fi
+            echo "issue #$1: changed \"$(oneline "$cur")\" -> \"$(oneline "$want")\""
+          }
+
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            # shellcheck disable=SC2016
+            numbers="$(gh api graphql --paginate -f owner="$owner" -f name="$name" -f query='
+              query($owner: String!, $name: String!, $endCursor: String) {
+                repository(owner: $owner, name: $name) {
+                  issues(states: OPEN, first: 100, after: $endCursor) {
+                    nodes { number }
+                    pageInfo { hasNextPage endCursor }
+                  }
+                }
+              }' --jq '.data.repository.issues.nodes[].number')"
+            if [[ -z "$numbers" ]]; then
+              echo "::error::no open issue found: the resync read nothing"
+              exit 1
+            fi
+            for n in $numbers; do sync "$n"; done
+          else
+            [[ "$ISSUE" =~ ^[0-9]+$ ]] || { echo "::error::no issue number in the event"; exit 1; }
+            sync "$ISSUE"
+          fi
+          exit "$failed"
