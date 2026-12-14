@@ -243,11 +243,15 @@ connector_ready() {
 
 # empty_corpora writes empty corpora where the TakeCareDemo controller writes
 # its own, so that the corpus servers are ready without a TakeCareDemo (helm
-# --wait); the controller replaces them, and they go with their demo.
+# --wait); the controller replaces them, and they go with their demo. They
+# carry the demo's label, as the controller's own do: the operator's
+# admission policy (spec 02 section 3) lets it update only a corpus
+# ConfigMap labelled for the demo, before and after the write.
 empty_corpora() {
   for src in "${CORPUS_SOURCES[@]}"; do
     kubectl -n "$NS" create configmap "takecare-demo-corpus-${src}" --from-literal=data.json='[]' \
-      --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+      --dry-run=client -o yaml | kubectl label --local -f - takecare.agaetis.fr/demo=demo -o yaml \
+      | kubectl apply -f - >/dev/null
   done
 }
 
