@@ -5,7 +5,6 @@ package ranger
 
 import (
 	"fmt"
-	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -199,12 +198,13 @@ func render(rg *v1alpha1.TakeCareRanger, gateway string, routes []modelRoute) []
 	if !enforcing {
 		return out
 	}
+	var budgets []namedBudget
 	if b := rg.Spec.Caps.Gateway; b != nil {
-		p := capPolicy(policyCaps, target, []namedBudget{{budget: *b}}, func(name string) v1alpha1.Marker { return marker(name, policyCaps, actionLimit) })
-		if lvl == v1alpha1.LevelExpert {
-			perCaller(p)
-		}
-		out = append(out, p)
+		budgets = append(budgets, namedBudget{budget: *b})
+	}
+	budgets = append(budgets, perAgent(rg)...)
+	if len(budgets) > 0 {
+		out = append(out, capPolicy(policyCaps, target, budgets, func(name string) v1alpha1.Marker { return marker(name, policyCaps, actionLimit) }))
 	}
 	out = append(out, routePolicies(rg, routes, lvl)...)
 	if p, ok := extra(rg, target, marker); ok {
@@ -221,13 +221,20 @@ func capPolicy(name string, target []any, budgets []namedBudget, marker func(str
 	for _, nb := range budgets {
 		b := nb.budget
 		if b.TokensPerHour != nil {
-			local = append(local, map[string]any{"tokens": *b.TokensPerHour, keyUnit: "Hours"})
+			limit := map[string]any{"tokens": *b.TokensPerHour, keyUnit: "Hours"}
+			if nb.key != "" {
+				limit["key"] = nb.key
+			}
+			local = append(local, limit)
 			markers = append(markers, marker(nb.prefix+"budget"))
 		}
 		if b.RequestsPerMinute != nil {
 			limit := map[string]any{"requests": int64(*b.RequestsPerMinute), keyUnit: "Minutes"}
 			if b.Burst != nil {
 				limit["burst"] = int64(*b.Burst)
+			}
+			if nb.key != "" {
+				limit["key"] = nb.key
 			}
 			local = append(local, limit)
 			markers = append(markers, marker(nb.prefix+"request-limit"))
@@ -240,34 +247,36 @@ func capPolicy(name string, target []any, budgets []namedBudget, marker func(str
 	}
 }
 
-// perCaller adds to a cap's shared limits the same limits keyed on the
-// caller's identity (the Expert, spec 09 §4): the shared buckets keep the
-// total, and each agent is also counted alone against the same limits, so
-// the total never loosens. agentgateway applies every local entry of a policy
-// and a request passes only when it passes all of them, a refusal handing
-// back what the others took (localratelimit.rs, v1.7.0).
-func perCaller(p policy) {
-	rl := p.spec[keyTraffic].(map[string]any)["rateLimit"].(map[string]any)
-	shared := rl["local"].([]any)
-	local := make([]any, 0, 2*len(shared))
-	local = append(local, shared...)
-	for _, l := range shared {
-		k := maps.Clone(l.(map[string]any))
-		k["key"] = callerKey
-		local = append(local, k)
+// perAgent is the Expert's budget per agent (spec 09 §4), keyed on the
+// caller's identity: each agent gets its own buckets, beside the shared ones
+// in the same policy. agentgateway applies every local entry of a policy and
+// a request passes only when it passes all of them, a refusal handing back
+// what the others took (localratelimit.rs, v1.7.0); the API keeps the
+// agent's budget below the gateway's, so one agent is refused before the
+// shared budget runs out. A request without a token counts in the entry's
+// shared bucket, held to the agent's budget. None below Expert.
+func perAgent(rg *v1alpha1.TakeCareRanger) []namedBudget {
+	b := rg.Spec.Caps.PerAgent
+	if b == nil || level(rg) != v1alpha1.LevelExpert {
+		return nil
 	}
-	rl["local"] = local
+	return []namedBudget{{budget: *b, prefix: perAgentPrefix, key: callerKey}}
 }
 
-// namedBudget is a budget and the prefix of its Marker lines.
+// namedBudget is a budget, the prefix of its Marker lines and, for a budget
+// counted per caller, the key of its buckets.
 type namedBudget struct {
 	budget v1alpha1.Budget
 	prefix string
+	key    string
 }
 
 // gatewayPrefix names the Marker lines of the gateway budget repeated on a
 // capped route: a person reading the status sees what is counted there.
 const gatewayPrefix = "gateway-"
+
+// perAgentPrefix names the Marker lines of the Expert's budget per agent.
+const perAgentPrefix = "per-agent-"
 
 // routePolicies are the per-model Markers, on each role's route to a model:
 // the model's cap (counted per route: a budget shared by every role on one
@@ -285,11 +294,13 @@ func routePolicies(rg *v1alpha1.TakeCareRanger, routes []modelRoute, lvl v1alpha
 				name := policyCapPrefix + r.name
 				// A route-level limit replaces the gateway's on that route
 				// (agentgateway 1.6, rate-limit-http): the gateway budget is
-				// repeated here, counted on this route alone (spec 09 §4).
+				// repeated here, counted on this route alone (spec 09 §4), and
+				// so is the Expert's budget per agent.
 				budgets := []namedBudget{{budget: c.Budget}}
 				if g := rg.Spec.Caps.Gateway; g != nil {
 					budgets = append(budgets, namedBudget{budget: *g, prefix: gatewayPrefix})
 				}
+				budgets = append(budgets, perAgent(rg)...)
 				out = append(out, capPolicy(name, target, budgets, func(m string) v1alpha1.Marker { return marker(m, name, actionLimit) }))
 			}
 		}

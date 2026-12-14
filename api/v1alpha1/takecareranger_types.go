@@ -9,6 +9,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 // what is masked, filtered, capped and allowed for every agent through the
 // gateway. Which of it is enforced depends on the level (spec 09 §3).
 // +kubebuilder:validation:XValidation:rule="!has(self.extra) || self.level == 'Expert'",message="extra Markers are the Expert's"
+// +kubebuilder:validation:XValidation:rule="!has(self.caps) || !has(self.caps.perAgent) || self.level == 'Expert'",message="caps.perAgent is the Expert's"
 type TakeCareRangerSpec struct {
 	GuardrailCommonSpec `json:",inline"`
 
@@ -85,10 +86,19 @@ type NamedPattern struct {
 	Regex string `json:"regex"`
 }
 
-// Caps are the budgets and limits: for the whole gateway and per model.
+// Caps are the budgets and limits: for the whole gateway, per model, and
+// per agent at Expert.
+// +kubebuilder:validation:XValidation:rule="!has(self.perAgent) || !has(self.gateway) || !has(self.perAgent.tokensPerHour) || !has(self.gateway.tokensPerHour) || self.perAgent.tokensPerHour < self.gateway.tokensPerHour",message="caps.perAgent.tokensPerHour must be below caps.gateway.tokensPerHour: an equal budget bounds no agent"
+// +kubebuilder:validation:XValidation:rule="!has(self.perAgent) || !has(self.gateway) || !has(self.perAgent.requestsPerMinute) || !has(self.gateway.requestsPerMinute) || self.perAgent.requestsPerMinute < self.gateway.requestsPerMinute",message="caps.perAgent.requestsPerMinute must be below caps.gateway.requestsPerMinute: an equal limit bounds no agent"
 type Caps struct {
 	// +optional
 	Gateway *Budget `json:"gateway,omitempty"`
+
+	// Each agent's own budget, at Expert only: counted per caller (the
+	// token's issuer and subject) beside the gateway's shared budget, so one
+	// agent cannot use the whole of it (spec 09 §4).
+	// +optional
+	PerAgent *Budget `json:"perAgent,omitempty"`
 
 	// +listType=map
 	// +listMapKey=name

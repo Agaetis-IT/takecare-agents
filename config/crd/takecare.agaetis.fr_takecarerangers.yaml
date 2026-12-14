@@ -126,7 +126,41 @@ spec:
                     x-kubernetes-list-map-keys:
                     - name
                     x-kubernetes-list-type: map
+                  perAgent:
+                    description: |-
+                      Each agent's own budget, at Expert only: counted per caller (the
+                      token's issuer and subject) beside the gateway's shared budget, so one
+                      agent cannot use the whole of it (spec 09 §4).
+                    properties:
+                      burst:
+                        description: Requests allowed above the limit in a burst.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      requestsPerMinute:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      tokensPerHour:
+                        format: int64
+                        minimum: 1
+                        type: integer
+                    type: object
+                    x-kubernetes-validations:
+                    - message: a budget sets tokensPerHour, requestsPerMinute or both
+                      rule: has(self.tokensPerHour) || has(self.requestsPerMinute)
                 type: object
+                x-kubernetes-validations:
+                - message: 'caps.perAgent.tokensPerHour must be below caps.gateway.tokensPerHour:
+                    an equal budget bounds no agent'
+                  rule: '!has(self.perAgent) || !has(self.gateway) || !has(self.perAgent.tokensPerHour)
+                    || !has(self.gateway.tokensPerHour) || self.perAgent.tokensPerHour
+                    < self.gateway.tokensPerHour'
+                - message: 'caps.perAgent.requestsPerMinute must be below caps.gateway.requestsPerMinute:
+                    an equal limit bounds no agent'
+                  rule: '!has(self.perAgent) || !has(self.gateway) || !has(self.perAgent.requestsPerMinute)
+                    || !has(self.gateway.requestsPerMinute) || self.perAgent.requestsPerMinute
+                    < self.gateway.requestsPerMinute'
               displayName:
                 description: |-
                   A nickname for the guardrail, shown as "nickname · Ranger" in its
@@ -306,6 +340,9 @@ spec:
             x-kubernetes-validations:
             - message: extra Markers are the Expert's
               rule: '!has(self.extra) || self.level == ''Expert'''
+            - message: caps.perAgent is the Expert's
+              rule: '!has(self.caps) || !has(self.caps.perAgent) || self.level ==
+                ''Expert'''
           status:
             description: TakeCareRangerStatus says what is enforced (spec 09 §5).
             properties:
