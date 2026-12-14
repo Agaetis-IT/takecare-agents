@@ -314,8 +314,12 @@ func TestSurveyResumed(t *testing.T) {
 	if err := f.c.Status().Update(ctx, left); err != nil {
 		t.Fatal(err)
 	}
-	// What the stopped run had recorded is replaced, not added to.
-	stale := &corev1.ConfigMap{Name: proposalsName(left.Name), Namespace: ns, Data: map[string]string{"stale": "x"}}
+	// What the stopped run had recorded, with the labels the operator
+	// writes, is replaced, not added to.
+	stale := &corev1.ConfigMap{
+		Name: proposalsName(left.Name), Namespace: ns, Data: map[string]string{"stale": "x"},
+		Labels: map[string]string{"app.kubernetes.io/managed-by": "takecare-operator", "takecare.agaetis.fr/survey": labelValue(left.Name)},
+	}
 	stale.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(left, v1alpha1.GroupVersion.WithKind(surveyKind))}
 	if err := f.c.Create(ctx, stale); err != nil {
 		t.Fatal(err)

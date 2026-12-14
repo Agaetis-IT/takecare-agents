@@ -103,7 +103,9 @@ func createOwned(c client.Client, o owner) error {
 }
 
 // ownedConfigMap is a ConfigMap in the operator namespace with the
-// controller reference the operator's controllers write.
+// controller reference the operator's controllers write, shaped as a
+// survey's proposals so that the policy on the operator's ConfigMaps
+// admits it.
 func ownedConfigMap(o owner) *corev1.ConfigMap {
 	ref := metav1.OwnerReference{
 		APIVersion: v1alpha1.GroupVersion.String(), Kind: o.kind, Name: o.name,
@@ -113,6 +115,7 @@ func ownedConfigMap(o owner) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
 		Namespace:       OperatorNamespace,
 		GenerateName:    "owned-",
+		Labels:          map[string]string{"app.kubernetes.io/managed-by": "takecare-operator", "takecare.agaetis.fr/survey": "owned"},
 		OwnerReferences: []metav1.OwnerReference{ref},
 	}
 }

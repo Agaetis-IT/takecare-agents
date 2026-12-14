@@ -11,9 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -52,9 +56,63 @@ func (e Env) As(user string, groups ...string) *rest.Config {
 // authenticated is the group of every authenticated user.
 const authenticated = "system:authenticated"
 
-// ActionsObjects renders templates/operator/actions.yaml from the takecare
-// chart.
-func ActionsObjects(t *testing.T) []*unstructured.Unstructured {
+// StartOperatorAdmission is StartOperator, whose API server also runs the
+// admission policies on the operator's own writes, with the operator's
+// refusals left to the test to assert: none fails the test by itself.
+func StartOperatorAdmission(t *testing.T) Env {
+	t.Helper()
+	return startOperator(t, false, func([]string) {})
+}
+
+// admissionTimeout bounds the wait for the policies to take effect.
+const admissionTimeout = 30 * time.Second
+
+// installAdmission creates the policies on the operator's own writes
+// (templates/operator/admission.yaml), as an installation gets them, and
+// waits until the API server applies them: every manager under test then
+// writes under them, and a write they refuse is a refusal the test
+// reports. The probe goes through operator, a connection whose refusals
+// are not recorded.
+func installAdmission(t *testing.T, admin client.Client, operator *rest.Config) {
+	t.Helper()
+	ctx := context.Background()
+	for _, obj := range AdmissionObjects(t) {
+		if err := admin.Create(ctx, obj); err != nil {
+			t.Fatalf("create %s %s: %v", obj.GetKind(), obj.GetName(), err)
+		}
+	}
+	c, err := client.New(operator, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := &corev1.ConfigMap{Name: "takecare-admission-probe", Namespace: OperatorNamespace}
+	var last error
+	err = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, admissionTimeout, true, func(ctx context.Context) (bool, error) {
+		last = c.Create(ctx, probe.DeepCopy(), client.DryRunAll)
+		return last != nil && strings.Contains(last.Error(), "takecare-operator-configmaps"), nil
+	})
+	if err != nil {
+		t.Fatalf("the policies on the operator's writes did not apply within %s: last answer %v", admissionTimeout, last)
+	}
+}
+
+// AdmissionObjects renders templates/operator/admission.yaml from the
+// takecare chart, demo profile.
+func AdmissionObjects(t *testing.T) []*unstructured.Unstructured {
+	t.Helper()
+	objs := renderTemplate(t, "templates/operator/admission.yaml")
+	kinds := map[string]int{}
+	for _, o := range objs {
+		kinds[o.GetKind()]++
+	}
+	if len(kinds) != 2 || kinds["ValidatingAdmissionPolicy"] != 3 || kinds["ValidatingAdmissionPolicyBinding"] != 3 {
+		t.Fatalf("the rendered admission is not three policies and their bindings: %v", kinds)
+	}
+	return objs
+}
+
+// renderTemplate renders one template of the takecare chart, demo profile.
+func renderTemplate(t *testing.T, template string) []*unstructured.Unstructured {
 	t.Helper()
 	helm := os.Getenv("HELM")
 	if helm == "" {
@@ -62,12 +120,12 @@ func ActionsObjects(t *testing.T) []*unstructured.Unstructured {
 	}
 	cmd := exec.Command(helm, "template", "takecare", filepath.Join(RepoRoot(), "charts", "takecare"), "-n", OperatorNamespace, //nolint:gosec // the test's own binary and arguments
 		"-f", filepath.Join(RepoRoot(), "charts", "takecare", "values-demo.yaml"),
-		"--show-only", "templates/operator/actions.yaml")
+		"--show-only", template)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("helm template takecare (actions): %v\n%s", err, stderr.String())
+		t.Fatalf("helm template takecare (%s): %v\n%s", template, err, stderr.String())
 	}
 	var objs []*unstructured.Unstructured
 	dec := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(out), 4096)
@@ -78,12 +136,20 @@ func ActionsObjects(t *testing.T) []*unstructured.Unstructured {
 			break
 		}
 		if err != nil {
-			t.Fatalf("decode the rendered actions: %v", err)
+			t.Fatalf("decode %s: %v", template, err)
 		}
 		if len(u.Object) > 0 {
 			objs = append(objs, u)
 		}
 	}
+	return objs
+}
+
+// ActionsObjects renders templates/operator/actions.yaml from the takecare
+// chart.
+func ActionsObjects(t *testing.T) []*unstructured.Unstructured {
+	t.Helper()
+	objs := renderTemplate(t, "templates/operator/actions.yaml")
 	kinds := map[string]int{}
 	for _, o := range objs {
 		kinds[o.GetKind()]++
