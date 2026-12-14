@@ -18,10 +18,12 @@ Propose only for entries of this scope, the entries they relate to, and runbooks
 - `dependsOn`: what an entry calls, from the hostnames in its workloads' environment variables and the names of its connection settings (a database host, a queue, another service's URL), when the target is in the Map or proposed in this survey.
 - `belongsTo`: the team an entry belongs to, from its workloads' labels and annotations, when the team is in the Map.
 - `documentedBy`: the runbooks that apply to an entry.
-- A runbook entry, `runbook/<name>`, for each runbook record a knowledge tool returns that applies to an entry of the scope, with its record as a `knowledge` source (`<connector>/<record id>`), and `documentedBy` on the entries it applies to.
-- A `knowledge` source on a runbook entry the Map already holds without one, when a knowledge tool returns the record it describes.
+- A `knowledge` source on a runbook entry the Map already holds without one, when a knowledge tool returns the record it describes, and `documentedBy` naming that entry on the entries the record applies to.
+- A new runbook entry, `runbook/<name>`, only for a runbook record that applies to an entry of the scope and that no runbook entry of the Map describes, with its record as a `knowledge` source (`<connector>/<record id>`), and `documentedBy` on the entries it applies to.
 
 A listing never shows runbooks: when you are given knowledge tools, search them for each entry of your scope and for each runbook entry of the Map. What the Map already holds needs no proposal.
+
+Prefer the update of a runbook entry the Map holds to a new one. Before you propose a new runbook entry, list the Map's runbook entries and read each one: its description says what it covers, and it may name the record. An entry describes a record when its description names the record's id or the problem the record covers. When one does, propose the record as that entry's source, under that entry's own key, and name that key in `documentedBy`: never a second entry for the same record, under a name taken from the record's id or title.
 
 A Map key is not a record id. A key such as `runbook/disk-pressure` is a name the Map gives an entry; a record id such as `OPS-231` is the name a knowledge tool gives its record, and the two rarely match. Search the knowledge tools with what a record is about (an entry's name, its description, the symptoms it covers), not with a Map key, and take each record id from a knowledge tool's answer, exactly as it returns it: never build one from a key.
 
