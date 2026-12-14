@@ -29,7 +29,7 @@ const kindVAP = "ValidatingAdmissionPolicy"
 func TestOperatorAdmission(t *testing.T) {
 	operator := admissionv1.MatchCondition{Name: "the-operator", Expression: "request.userInfo.username == 'system:serviceaccount:" + releaseNamespace + ":" + operatorName + "'"}
 	policies := map[string][]admissionv1.MatchCondition{
-		"takecare-operator-configmaps":         {operator},
+		configMapsPolicy:                       {operator},
 		"takecare-operator-restart-only":       {operator, {Name: "release-namespace", Expression: "request.namespace == '" + releaseNamespace + "'"}},
 		"takecare-operator-declarative-agents": {operator},
 		"takecare-operator-model-configs":      {operator},
@@ -39,7 +39,7 @@ func TestOperatorAdmission(t *testing.T) {
 	// engine objects' policies bound one level or part of what the
 	// operator renders per validation (test/admission proves each bites).
 	validations := map[string]int{
-		"takecare-operator-configmaps":         1,
+		configMapsPolicy:                       1,
 		"takecare-operator-restart-only":       1,
 		"takecare-operator-declarative-agents": 9,
 		"takecare-operator-model-configs":      4,
@@ -81,7 +81,7 @@ func TestOperatorAdmission(t *testing.T) {
 						t.Errorf("%s: validation %d reason %v, want Forbidden", p.Name, i, v.Reason)
 					}
 				}
-				if p.Name != "takecare-operator-configmaps" {
+				if p.Name != configMapsPolicy {
 					continue
 				}
 				vars := map[string]string{}
