@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -395,8 +396,26 @@ func (g *Agents) DeleteAgent(ctx context.Context, namespace, name string) error 
 		return err
 	}
 	cm := &corev1.ConfigMap{Name: instructionsName(name), Namespace: namespace}
-	if err := g.Client.Delete(ctx, cm); client.IgnoreNotFound(err) != nil {
+	err := g.Client.Delete(ctx, cm)
+	if notOurs(err) {
+		// A ConfigMap of that name without the agent label is someone
+		// else's: the policy on the operator's writes keeps it, and the
+		// deletion of the agent goes on without it.
+		return nil
+	}
+	if client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete ConfigMap %s/%s: %w", namespace, cm.Name, err)
 	}
 	return nil
+}
+
+// configMapsPolicy is the admission policy that bounds the operator's
+// ConfigMaps (charts/takecare/templates/operator/admission.yaml).
+const configMapsPolicy = "takecare-operator-configmaps"
+
+// notOurs tells a refusal by configMapsPolicy: the ConfigMap is not one
+// the operator wrote. The operator has no right to read the engine
+// namespace's ConfigMaps, so the refusal is how it learns it.
+func notOurs(err error) bool {
+	return apierrors.IsForbidden(err) && strings.Contains(err.Error(), "ValidatingAdmissionPolicy '"+configMapsPolicy+"'")
 }

@@ -202,6 +202,14 @@ The third-party charts' rights are not the operator's: a golden test freezes the
 
 ConfigMaps cannot be named in RBAC: their names are generated from surveys and agents, and Kubernetes cannot restrict `create` by name.
 
+Where RBAC cannot name a write, admission policies bound it (`templates/operator/admission.yaml`): three `ValidatingAdmissionPolicy` objects, each with its binding, `failurePolicy: Fail` and `validationActions: [Deny]`. Each matches only requests made as the operator's ServiceAccount (`system:serviceaccount:<release namespace>:takecare-operator`): a person, Helm, GitOps, the garbage collector and kagent's controller are other usernames, and no request of theirs is judged.
+
+- **`takecare-operator-configmaps`**: the operator creates, updates and deletes only its own ConfigMaps. In the release namespace, a survey's proposals (`app.kubernetes.io/managed-by: takecare-operator` and `takecare.agaetis.fr/survey`), the Pisteur's findings (`takecare-pisteur-findings` with that `managed-by`) and, with the demo, the corpus ConfigMaps the chart's sources name, labelled `takecare.agaetis.fr/demo`; in the engine namespace, an agent's instructions (`takecare.agaetis.fr/agent`); with the demo, in the demo's app namespace, orders-api's configuration (`orders-config`, labelled `takecare.agaetis.fr/demo`), which the demo's scenarios rewrite. An update is judged on the new and the old object, so that no one else's ConfigMap is taken over by adding a label; a deletion on the object deleted. When an agent is deleted beside an unlabelled ConfigMap of its instructions' name, that ConfigMap is someone else's: the operator leaves it, and the deletion goes on.
+- **`takecare-operator-restart-only`**: in the release namespace, the operator's one Deployment write is a new value of the pod template's annotation `takecare.agaetis.fr/restarted-at`, an RFC 3339 UTC time in whole seconds. Nothing else of the Deployment changes: not its metadata, replicas, selector, strategy, pod spec, nor the template's other labels and annotations.
+- **`takecare-operator-declarative-agents`**: the kagent `Agent` objects the operator creates and updates are declarative (`spec.type: Declarative`, no `spec.byo`): a bring-your-own agent would run an image and a command of the operator's choice.
+
+The test environment installs these policies in every controller envtest (`internal/testenv`), so that a write they refuse fails the test as a refusal of RBAC does; `test/admission` proves each allowed and refused case on an API server, and the chart smoke checks them with server-side dry runs as the operator.
+
 ### 4. Publishing the diagnosis
 
 - When the task completes, the operator stores the artifact text in `status.diagnosis` and publishes it by calling the `report` connector's posting tool itself. The model never decides where or whether to publish.
