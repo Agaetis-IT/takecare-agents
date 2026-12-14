@@ -152,7 +152,7 @@ func TestRopeRequestLimit(t *testing.T) {
 func TestInternalJournalHasTheCaller(t *testing.T) {
 	for _, lvl := range []v1alpha1.Level{"", v1alpha1.LevelApprentice, v1alpha1.LevelPractitioner, v1alpha1.LevelExpert} {
 		found := 0
-		for _, p := range render(&v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{Level: lvl}}, "gw", nil) {
+		for _, p := range render(&v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{Level: lvl}}, "gw", nil, a2aRoutes{}) {
 			if p.name != policyJournal {
 				continue
 			}

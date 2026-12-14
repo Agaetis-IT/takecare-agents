@@ -156,7 +156,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{}, fmt.Errorf("apply backend %s: %w", backendWebhook, err)
 		}
 	}
-	desired := render(&rg, gateway, modelRoutes)
+	a2a, err := r.a2aRoutes(ctx)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	desired := render(&rg, gateway, modelRoutes, a2a)
 	var pending, refused []string
 	if r.RopeGateway != "" {
 		switch found, err := r.gatewayExists(ctx, r.RopeGateway); {
@@ -351,6 +355,36 @@ func (r *Reconciler) modelRoutes(ctx context.Context) ([]modelRoute, error) {
 	return slices.CompactFunc(out, func(a, b modelRoute) bool { return a.name == b.name }), nil
 }
 
+// a2aRoutes are the roles' A2A routes, which the budget per agent leaves
+// out (spec 16 §17.1): the routes a role controls whose name is its A2A
+// route's (routes.IsA2ARoute), read from the same cache as the model
+// routes.
+func (r *Reconciler) a2aRoutes(ctx context.Context) (a2aRoutes, error) {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(routes.HTTPRouteGVK.GroupVersion().WithKind(routes.HTTPRouteGVK.Kind + "List"))
+	if err := r.List(ctx, list, client.InNamespace(r.OperatorNamespace), client.HasLabels{routes.RoleLabel}); err != nil {
+		return a2aRoutes{}, fmt.Errorf("list the A2A routes: %w", err)
+	}
+	out := a2aRoutes{namespace: r.OperatorNamespace}
+	for i := range list.Items {
+		if isA2ARoute(&list.Items[i]) {
+			out.names = append(out.names, list.Items[i].GetName())
+		}
+	}
+	slices.Sort(out.names)
+	return out, nil
+}
+
+// isA2ARoute says whether o is a role's A2A route: named as its role's,
+// and controlled by a role resource.
+func isA2ARoute(o client.Object) bool {
+	if !routes.IsA2ARoute(o.GetName(), o.GetLabels()[routes.RoleLabel]) {
+		return false
+	}
+	_, ok := roleKind(o)
+	return ok
+}
+
 // renamedRoute is the name a route to a model of 0.8 takes in this
 // release (routes.ModelRouteName), when o has its legacy name: its role's
 // operator renders the new route after the Ranger's policies on it, which
@@ -373,7 +407,7 @@ func renamedRoute(o *unstructured.Unstructured, model string) (string, bool) {
 // roleKind is the kind spec.models names for a model route: the kind of
 // the role resource that controls it (routes.Role.Owner). Every role's
 // routes carry it, so a new role kind needs no entry here.
-func roleKind(o *unstructured.Unstructured) (string, bool) {
+func roleKind(o metav1.Object) (string, bool) {
 	ref := metav1.GetControllerOfNoCopy(o)
 	if ref == nil {
 		return "", false
@@ -484,11 +518,13 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	pol.SetGroupVersionKind(policyGVK)
 	backend := &unstructured.Unstructured{}
 	backend.SetGroupVersionKind(routes.BackendGVK)
-	// The roles' model routes come and go with the roles: the per-model
-	// Markers follow them.
+	// The roles' model and A2A routes come and go with the roles: the
+	// per-model Markers and ranger-caps' A2A condition follow them.
 	route := &unstructured.Unstructured{}
 	route.SetGroupVersionKind(routes.HTTPRouteGVK)
-	modelRoute := predicate.NewPredicateFuncs(func(o client.Object) bool { return o.GetLabels()[routes.ModelLabel] != "" })
+	modelRoute := predicate.NewPredicateFuncs(func(o client.Object) bool {
+		return o.GetLabels()[routes.ModelLabel] != "" || isA2ARoute(o)
+	})
 	b := ctrl.NewControllerManagedBy(mgr)
 	if r.RopeGateway != "" {
 		// The Rope's Gateway may be created after the Ranger: its policies

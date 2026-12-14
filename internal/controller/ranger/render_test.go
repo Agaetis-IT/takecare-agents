@@ -13,6 +13,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/golden"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
 // The three policies at Practitioner, exactly as applied (spec 09 §4).
@@ -29,7 +30,7 @@ func TestRenderPractitionerGolden(t *testing.T) {
 	}}
 	rg.Spec.Caps.Models = []v1alpha1.ModelCap{{Name: modelDefault, TokensPerHour: &tokens}}
 	rg.Spec.Models = []v1alpha1.RoleModels{{Kind: v1alpha1.KindTakeCareDoc, Allowed: []string{modelDefault}}}
-	for _, p := range render(rg, "agentgateway-proxy", docRoutes) {
+	for _, p := range render(rg, "agentgateway-proxy", docRoutes, a2aRoutes{}) {
 		out := policyYAML(t, p)
 		golden.Assert(t, p.name+".yaml", out)
 	}
@@ -83,7 +84,7 @@ func TestRenderIntendantRoutes(t *testing.T) {
 		Caps:      v1alpha1.Caps{Models: []v1alpha1.ModelCap{{Name: modelDefault, TokensPerHour: &tokens}}},
 		Models:    []v1alpha1.RoleModels{{Kind: v1alpha1.KindTakeCareIntendant, Allowed: []string{modelDefault}}},
 	}}
-	policies := render(rg, "gw", append(slices.Clone(docRoutes), intendantRoutes...))
+	policies := render(rg, "gw", append(slices.Clone(docRoutes), intendantRoutes...), a2aRoutes{})
 	got := make([]string, 0, len(policies))
 	for _, p := range policies {
 		got = append(got, p.name)
@@ -124,7 +125,7 @@ func TestRenderGatewayOnCappedRoutes(t *testing.T) {
 				Caps:      v1alpha1.Caps{Gateway: tc.gateway, Models: []v1alpha1.ModelCap{{Name: modelBig, TokensPerHour: &tokens}}},
 			}}
 			var capped []policy
-			for _, p := range render(rg, "gw", docRoutes) {
+			for _, p := range render(rg, "gw", docRoutes, a2aRoutes{}) {
 				if strings.HasPrefix(p.name, policyCapPrefix) {
 					capped = append(capped, p)
 				}
@@ -163,41 +164,73 @@ func TestRenderPerAgentCaps(t *testing.T) {
 	}
 	sharedMarkers := []string{"budget", "request-limit"}
 	keyedMarkers := []string{"per-agent-budget", "per-agent-request-limit"}
-	routes := []modelRoute{{name: "role-doc-3-doc-model-7-default", kind: "TakeCareDoc", model: "default"}}
+	modelRoutes := []modelRoute{{name: "role-doc-3-doc-model-7-default", kind: "TakeCareDoc", model: "default"}}
 	modelCap := "map[requests:60 unit:Minutes]"
+	a2a := a2aRoutes{namespace: operatorNS, names: []string{"role-doc-3-doc-a2a", "role-intendant-9-intendant-a2a"}}
+	// Past the CRD's 16384 characters (TestA2ARouteCondition).
+	tooMany := a2aRoutes{namespace: operatorNS}
+	for i := range 1000 {
+		tooMany.names = append(tooMany.names, fmt.Sprintf("role-doc-7-doc%04d-a2a", i))
+	}
+	// ranger-caps' entries, each after its branch: "" for a plain local
+	// list, "a2a" and "not a2a" for the A2A condition and its negation,
+	// "else" for the fallback.
+	branch := func(b string, entries []string) (out []string) {
+		for _, e := range entries {
+			out = append(out, b+" "+e)
+		}
+		return out
+	}
+	both := append(slices.Clone(shared), keyed...)
+	bothMarkers := append(slices.Clone(sharedMarkers), keyedMarkers...)
 	for _, tc := range []struct {
 		name           string
 		level          v1alpha1.Level
 		gateway, agent *v1alpha1.Budget
+		a2a            a2aRoutes
 		caps, markers  []string
 		route          []string
 	}{
-		{"practitioner ignores perAgent", v1alpha1.LevelPractitioner, gateway, agent, shared, sharedMarkers,
+		{"practitioner ignores perAgent", v1alpha1.LevelPractitioner, gateway, agent, a2a, branch("", shared), sharedMarkers,
 			append([]string{modelCap}, shared...)},
-		{"expert without perAgent", v1alpha1.LevelExpert, gateway, nil, shared, sharedMarkers,
+		{"expert without perAgent", v1alpha1.LevelExpert, gateway, nil, a2a, branch("", shared), sharedMarkers,
 			append([]string{modelCap}, shared...)},
-		{"expert with perAgent", v1alpha1.LevelExpert, gateway, agent,
-			append(slices.Clone(shared), keyed...), append(slices.Clone(sharedMarkers), keyedMarkers...),
-			append(append([]string{modelCap}, shared...), keyed...)},
-		{"expert with perAgent alone", v1alpha1.LevelExpert, nil, agent, keyed, keyedMarkers,
+		// The A2A routes count the shared entries alone; every other route
+		// without its own limit, MCP routes included, both.
+		{"expert with perAgent", v1alpha1.LevelExpert, gateway, agent, a2a,
+			append(branch("a2a", shared), branch("else", both)...), bothMarkers,
+			append([]string{modelCap}, both...)},
+		// No gateway budget: no limit on the A2A routes.
+		{"expert with perAgent alone", v1alpha1.LevelExpert, nil, agent, a2a, branch("not a2a", keyed), keyedMarkers,
 			append([]string{modelCap}, keyed...)},
+		// No A2A route seen yet, or too many to name: every route counts
+		// each agent, in one plain list.
+		{"expert with perAgent, no A2A route", v1alpha1.LevelExpert, gateway, agent, a2aRoutes{namespace: operatorNS},
+			branch("", both), bothMarkers, append([]string{modelCap}, both...)},
+		{"expert with perAgent alone, no A2A route", v1alpha1.LevelExpert, nil, agent, a2aRoutes{},
+			branch("", keyed), keyedMarkers, append([]string{modelCap}, keyed...)},
+		{"expert with perAgent, A2A routes past the CRD's length", v1alpha1.LevelExpert, gateway, agent, tooMany,
+			branch("", both), bothMarkers, append([]string{modelCap}, both...)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rg := &v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{
 				Level: tc.level,
 				Caps:  v1alpha1.Caps{Gateway: tc.gateway, PerAgent: tc.agent, Models: []v1alpha1.ModelCap{{Name: "default", RequestsPerMinute: &requests}}},
 			}}
+			cond, _ := tc.a2a.condition()
 			var caps, markers, route []string
-			for _, p := range render(rg, "agentgateway-proxy", routes) {
+			for _, p := range render(rg, "agentgateway-proxy", modelRoutes, tc.a2a) {
+				traffic, _ := p.spec[keyTraffic].(map[string]any)
+				rl, _ := traffic["rateLimit"].(map[string]any)
 				local := func() (out []string) {
-					for _, l := range p.spec[keyTraffic].(map[string]any)["rateLimit"].(map[string]any)["local"].([]any) {
+					for _, l := range rl["local"].([]any) {
 						out = append(out, fmt.Sprint(l))
 					}
 					return out
 				}
 				switch {
 				case p.name == policyCaps:
-					caps = local()
+					caps = conditionalEntries(t, rl, cond)
 					for _, m := range p.markers {
 						markers = append(markers, m.Name)
 					}
@@ -215,6 +248,97 @@ func TestRenderPerAgentCaps(t *testing.T) {
 	}
 }
 
+// conditionalEntries lists a rate limit's entries, each after its branch
+// (TestRenderPerAgentCaps), the A2A condition being a2a. A conditional
+// entry without a condition must be the last one, as the CRD's validation
+// says.
+func conditionalEntries(t *testing.T, rl map[string]any, a2a string) (out []string) {
+	t.Helper()
+	if local, ok := rl["local"].([]any); ok {
+		for _, l := range local {
+			out = append(out, " "+fmt.Sprint(l))
+		}
+		return out
+	}
+	entries := rl["conditional"].([]any)
+	for i, e := range entries {
+		entry := e.(map[string]any)
+		var b string
+		switch cond, has := entry["condition"]; {
+		case !has:
+			if i != len(entries)-1 {
+				t.Errorf("conditional entry %d has no condition and is not the last one", i)
+			}
+			b = "else"
+		case a2a != "" && cond == a2a:
+			b = "a2a"
+		case a2a != "" && cond == "!("+a2a+")":
+			b = "not a2a"
+		default:
+			t.Fatalf("unexpected condition %v", cond)
+		}
+		for _, l := range entry["policy"].(map[string]any)["local"].([]any) {
+			out = append(out, b+" "+fmt.Sprint(l))
+		}
+	}
+	return out
+}
+
+// The A2A condition names each route exactly, with its namespace and
+// kind; none without a route, nor past the CRD's 16384 characters, its
+// negation included.
+func TestA2ARouteCondition(t *testing.T) {
+	got, ok := a2aRoutes{namespace: operatorNS, names: []string{"role-doc-3-doc-a2a", "role-kine-1-k-a2a"}}.condition()
+	want := `proxy.route.namespace == "takecare-system" && proxy.route.kind == "HTTPRoute" && proxy.route.name in ["role-doc-3-doc-a2a", "role-kine-1-k-a2a"]`
+	if !ok || got != want {
+		t.Errorf("condition = %q, %v; want %q", got, ok, want)
+	}
+	if c, ok := (a2aRoutes{namespace: operatorNS}).condition(); ok {
+		t.Errorf("no route: condition %q", c)
+	}
+	// The longest list that fits, then one more name.
+	fits := a2aRoutes{namespace: operatorNS}
+	for i := 0; ; i++ {
+		next := a2aRoutes{namespace: fits.namespace, names: append(slices.Clone(fits.names), fmt.Sprintf("role-doc-7-doc%04d-a2a", i))}
+		c, ok := next.condition()
+		if !ok {
+			break
+		}
+		if len("!("+c+")") > maxCondition {
+			t.Fatalf("%d names: negated condition of %d characters accepted", len(next.names), len(c)+3)
+		}
+		fits = next
+	}
+	if c, _ := fits.condition(); len(fits.names) < 500 || len(c)+3 < maxCondition-30 {
+		t.Errorf("%d names fit in %d characters", len(fits.names), len(c)+3)
+	}
+}
+
+// A role's A2A route is told by its exact name, in this release or 0.8's,
+// never by a suffix: an MCP or model route whose connector or model ends
+// with -a2a, or another role's A2A route, is not.
+func TestIsA2ARoute(t *testing.T) {
+	role := routes.Role{Kind: legacyKind, Name: "x-a2a", Namespace: operatorNS}
+	other := routes.Role{Kind: legacyKind, Name: "y", Namespace: operatorNS}
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{routes.A2ARouteName(role), true},
+		{"role-doc-x-a2a-a2a", true}, // 0.8's name, until the carry-over prunes it
+		{routes.MCPRouteName(role, "c-a2a"), false},
+		{routes.ModelRouteName(role, "m-a2a"), false},
+		{routes.A2ARouteName(other), false},
+	} {
+		if got := routes.IsA2ARoute(tc.name, role.Key()); got != tc.want {
+			t.Errorf("IsA2ARoute(%q, %q) = %v, want %v", tc.name, role.Key(), got, tc.want)
+		}
+	}
+	if routes.IsA2ARoute(routes.A2ARouteName(role), "") {
+		t.Error("a route without a role label is no role's A2A route")
+	}
+}
+
 // The Expert's extra Markers, its guards with the webhook entry, and the
 // webhook's backend, exactly as applied.
 func TestRenderExpertGolden(t *testing.T) {
@@ -226,7 +350,7 @@ func TestRenderExpertGolden(t *testing.T) {
 			Webhook:     &v1alpha1.WebhookGuard{URL: "https://guard.example.internal:8443"},
 		},
 	}}
-	for _, p := range render(rg, "agentgateway-proxy", nil) {
+	for _, p := range render(rg, "agentgateway-proxy", nil, a2aRoutes{}) {
 		if p.name != policyExtra && p.name != policyGuards {
 			continue
 		}
@@ -393,7 +517,7 @@ func TestRenderByLevel(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string
-			for _, p := range render(&v1alpha1.TakeCareRanger{Spec: tc.spec}, "gw", docRoutes) {
+			for _, p := range render(&v1alpha1.TakeCareRanger{Spec: tc.spec}, "gw", docRoutes, a2aRoutes{}) {
 				for _, m := range p.markers {
 					got = append(got, m.Name+":"+m.Action)
 				}

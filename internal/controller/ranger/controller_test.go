@@ -370,20 +370,58 @@ func TestLevelsRefusalAndSuspend(t *testing.T) {
 	h.update(func(rg *v1alpha1.TakeCareRanger) {
 		rg.Spec.Caps.PerAgent = &v1alpha1.Budget{RequestsPerMinute: &agentRequests}
 	})
-	h.eventually("ranger-caps counts each agent", func() (bool, string) {
+	keyed := func(local []any) (n int) {
+		for _, l := range local {
+			if l.(map[string]any)["key"] == callerKey {
+				n++
+			}
+		}
+		return n
+	}
+	plain := func() (bool, string) {
 		caps, err := h.policy(policyCaps)
 		if err != nil {
 			return false, err.Error()
 		}
 		local, _, _ := unstructured.NestedSlice(caps.Object, "spec", keyTraffic, "rateLimit", "local")
-		keyed := 0
-		for _, l := range local {
-			if l.(map[string]any)["key"] == callerKey {
-				keyed++
-			}
+		return len(local) == 3 && keyed(local) == 1, fmt.Sprint(caps.Object["spec"])
+	}
+	// No A2A route yet: every route counts each agent.
+	h.eventually("ranger-caps counts each agent", plain)
+
+	// A role's A2A route, and an MCP route whose connector's name ends the
+	// same: only the first is named. Accepted by the API server under
+	// agentgateway's CRD: the A2A route counts the shared entries alone,
+	// every other route each agent too.
+	doc := routes.Role{Kind: legacyKind, Name: legacyKind}
+	a2aName := routes.A2ARouteName(doc)
+	h.route(a2aName, v1alpha1.KindTakeCareDoc, map[string]string{routes.RoleLabel: doc.Key()}, a2aName)
+	mcp := routes.MCPRouteName(doc, "c-a2a")
+	h.route(mcp, v1alpha1.KindTakeCareDoc, map[string]string{routes.RoleLabel: doc.Key()}, mcp)
+	want := `proxy.route.namespace == "` + operatorNS + `" && proxy.route.kind == "HTTPRoute" && proxy.route.name in ["` + a2aName + `"]`
+	h.eventually("ranger-caps counts each agent, off the A2A route", func() (bool, string) {
+		caps, err := h.policy(policyCaps)
+		if err != nil {
+			return false, err.Error()
 		}
-		return len(local) == 3 && keyed == 1, fmt.Sprint(local)
+		conditional, _, _ := unstructured.NestedSlice(caps.Object, "spec", keyTraffic, "rateLimit", "conditional")
+		if len(conditional) != 2 {
+			return false, fmt.Sprint(caps.Object["spec"])
+		}
+		a2a, _, _ := unstructured.NestedSlice(conditional[0].(map[string]any), "policy", "local")
+		rest, _, _ := unstructured.NestedSlice(conditional[1].(map[string]any), "policy", "local")
+		_, last := conditional[1].(map[string]any)["condition"]
+		return conditional[0].(map[string]any)["condition"] == want && !last &&
+			len(a2a) == 2 && keyed(a2a) == 0 && len(rest) == 3 && keyed(rest) == 1, fmt.Sprint(conditional)
 	})
+
+	// The route gone, its name goes with it.
+	gone := &unstructured.Unstructured{}
+	gone.SetGroupVersionKind(routes.HTTPRouteGVK)
+	gone.SetName(a2aName)
+	gone.SetNamespace(operatorNS)
+	h.must(h.c.Delete(h.ctx, gone))
+	h.eventually("ranger-caps counts each agent again, no A2A route left", plain)
 
 	h.accept(policyGuards, false, "regex does not compile")
 	rg = h.condition(v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonMarkerRefused)
@@ -412,18 +450,26 @@ func TestLevelsRefusalAndSuspend(t *testing.T) {
 // do: controlled by the role resource of kind (none when empty).
 func (h *harness) modelRoute(name, kind, model string) {
 	h.t.Helper()
+	h.route(name, kind, map[string]string{routes.ModelLabel: model}, "model-"+model)
+}
+
+// route creates a role's route with its labels and backend, as the role
+// controllers do: controlled by the role resource of kind (none when
+// empty).
+func (h *harness) route(name, kind string, labels map[string]string, backend string) {
+	h.t.Helper()
 	r := &unstructured.Unstructured{}
 	r.SetGroupVersionKind(routes.HTTPRouteGVK)
 	r.SetName(name)
 	r.SetNamespace(operatorNS)
-	r.SetLabels(map[string]string{routes.ModelLabel: model})
+	r.SetLabels(labels)
 	if kind != "" {
 		r.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(&metav1.ObjectMeta{Name: "role", UID: types.UID("uid-" + name)}, v1alpha1.GroupVersion.WithKind(kind))})
 	}
 	r.Object["spec"] = map[string]any{
 		"parentRefs": []any{map[string]any{keyName: gatewayNm}},
 		"rules": []any{map[string]any{"backendRefs": []any{map[string]any{
-			"group": "agentgateway.dev", "kind": "AgentgatewayBackend", keyName: "model-" + model,
+			"group": "agentgateway.dev", "kind": "AgentgatewayBackend", keyName: backend,
 		}}}},
 	}
 	h.must(h.c.Create(h.ctx, r))

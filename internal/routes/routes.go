@@ -170,6 +170,19 @@ func legacyModelPath(r Role, model string) string {
 // A2ARouteName names a role's A2A route, which its Bib policy targets.
 func A2ARouteName(r Role) string { return a2aName(r) }
 
+// IsA2ARoute says whether a route named name, of the role whose RoleLabel
+// value is key, is that role's A2A route: its name in this release or the
+// one of 0.8, which stands until the carry-over prunes it (legacy.go,
+// removed at 1.0.0-rc.1). The Ranger lists them by name (spec 16 §17.1).
+func IsA2ARoute(name, key string) bool {
+	kind, role, ok := strings.Cut(key, ".")
+	if !ok || kind == "" || role == "" {
+		return false
+	}
+	r := Role{Kind: kind, Name: role}
+	return name == a2aName(r) || name == legacyA2AName(r)
+}
+
 // ModelRoute is the role's route to a model as the gateway's metrics name
 // it: "<namespace>/<HTTPRoute>".
 func ModelRoute(r Role, model string) string { return r.Namespace + "/" + modelName(r, model) }
