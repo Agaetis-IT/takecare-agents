@@ -28,17 +28,39 @@ jobs:
           go-version-file: go.mod
       - run: make lint
 
+  # The required check: it passes only when every shard passed, their steps
+  # skipped by hack/ci-changes.sh included, so that the ruleset keeps one
+  # name whatever the shards.
   test:
     name: test (unit, golden, envtest)
-    # checks: read for hack/ci-changes.sh, which reads this job's run at
+    needs: test-shard
+    if: always()
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.test-shard.result }}
+        run: |
+          echo "test shards: $RESULT"
+          test "$RESULT" = success
+
+  # make test in three shards on their own runners (make test-shard).
+  test-shard:
+    name: test (${{ matrix.shard }})
+    # checks: read for hack/ci-changes.sh, which reads this shard's run at
     # the previous head; nothing else beyond the workflow's contents: read.
     permissions:
       contents: read
       checks: read
     runs-on: ubuntu-24.04
-    # About 12 minutes (16 at worst): a hung run stops here instead of
-    # after GitHub's six hours.
+    # About 10 minutes for the longest shard (2026-12-14): a hung run stops
+    # here instead of after GitHub's six hours.
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [intendant, controllers, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,8 +76,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.pull_request.head.sha }}
-          # The previous head's run of this job (hack/ci-changes.sh).
-          CHECK: test (unit, golden, envtest)
+          # The previous head's run of this shard (hack/ci-changes.sh).
+          CHECK: test (${{ matrix.shard }})
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: hack/ci-changes.sh go >>"$GITHUB_OUTPUT"
@@ -70,10 +92,11 @@ jobs:
         with:
           path: charts/*/charts
           key: chart-deps-${{ hashFiles('hack/versions.env', 'charts/*/Chart.lock') }}
-      - if: steps.changes.outputs.heavy == 'true'
+      # Once, in the shard that runs the hack scripts' tests too.
+      - if: steps.changes.outputs.heavy == 'true' && matrix.shard == 'rest'
         run: make generate
       - name: generated files are committed
-        if: steps.changes.outputs.heavy == 'true'
+        if: steps.changes.outputs.heavy == 'true' && matrix.shard == 'rest'
         run: |
           if [ -n "$(git status --porcelain)" ]; then
             git status --porcelain
@@ -81,7 +104,9 @@ jobs:
             exit 1
           fi
       - if: steps.changes.outputs.heavy == 'true'
-        run: make test
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: make test-shard SHARD="$SHARD"
 
   chart:
     name: chart (sync, helm lint, template, kubeconform)
