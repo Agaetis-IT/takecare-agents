@@ -44,6 +44,15 @@ type Authorizer interface {
 // before any backend, so nothing reached kagent. Such a request is sent
 // again once, with the token, when the route's Bib policy exists. A
 // request created by a redirect never carries the token.
+//
+// The resend assumes that every 401 to a request without the token is the
+// gateway's: it holds with kagent 0.10.6's default UnsecureAuthenticator,
+// which never answers 401. Were kagent run with an authenticator that
+// answers 401 itself (its ProxyAuthenticator, for one), a route whose Bib
+// policy exists but is not yet enforced would let the resend carry the
+// operator's token through kagent to the agent's pod. Before the engine's
+// authenticator becomes configurable, the resend must first check that
+// the 401 is the gateway's.
 type A2ABib struct {
 	Reader client.Reader
 	Token  Authorizer
