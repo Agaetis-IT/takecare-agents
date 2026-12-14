@@ -966,13 +966,19 @@ survey_drift() {
 
 # ranger_per_agent_checks GW AGENT: the Expert's budget per agent (spec 09
 # §4). At Expert with perAgent at 30 requests a minute under the gateway's
-# 600, quick calls of the Doc's agent on its MCP route meet its own bucket
-# (429), and the operator, another caller, still passes on the Doc's A2A
-# route right after: the agent was held by its own budget, the shared one
-# still has room. A changed limit starts fresh buckets. The level and the
+# 600, a burst of the operator on the Doc's A2A card meets its own bucket:
+# a 429 within 40 calls can only be the keyed entry's, the shared 600
+# being far off. Right after, the Doc's agent, another caller, is not
+# refused on its model route. The calls of the burst run in one loop
+# inside the probe pod (one kubectl exec per call is slow enough for the
+# minute's refill to keep up). The gateway's local limits do not count the
+# MCP routes (measured in CI: 180 quick calls of the Doc's agent on its MCP
+# route, all 200, under the same policy; spec 09 §10), so the burst is on
+# an A2A route. A changed limit starts fresh buckets. The level and the
 # caps are restored (caps first), here and by the EXIT trap.
 ranger_per_agent_checks() {
-  local gw="$1" agent="$2" mcp="${1}/mcp/${NS}/doc.smoke-doc/kubernetes" op codes=() n429=0 code opcode _
+  local gw="$1" agent="$2" op codes=() n=0 code=none other _
+  local card="${1}/api/a2a/kagent/${2}/.well-known/agent-card.json" chat="${1}/roles/${NS}/doc.smoke-doc/models/default/v1/chat/completions"
   RANGER_LEVEL_SAVED="$(kubectl get takecareranger main -o jsonpath='{.spec.level}')"
   RANGER_CAPS_SAVED="$(kubectl get takecareranger main -o jsonpath='{.spec.caps}')"
   kubectl patch takecareranger main --type=merge \
@@ -985,45 +991,36 @@ ranger_per_agent_checks() {
   check "at Expert, ranger-caps counts a budget per agent and the Ranger lists per-agent-request-limit" \
     bash -c "[[ \$(kubectl -n ${NS} get agentgatewaypolicy ranger-caps -o jsonpath='{.spec.traffic.rateLimit.local[1].requests}/{.spec.traffic.rateLimit.local[1].key}') == '30/jwt.iss + \" \" + jwt.sub' ]] && kubectl get takecareranger main -o jsonpath='{range .status.markers[?(@.policy==\"ranger-caps\")]}{.name} {end}' | grep -q per-agent-request-limit"
   op="$(op_token)"
-  # The calls run in one loop inside the probe pod: one kubectl exec per
-  # call takes about a second, slow enough for the minute's refill to keep
-  # up with 80 calls (measured in CI). A burst of 60 within seconds meets
-  # the agent's 30. Up to three bursts, five seconds apart, while the proxy
-  # takes the new policy.
+  # Up to three bursts of 60, five seconds apart, while the proxy takes the
+  # new policy.
   # shellcheck disable=SC2016 # expanded by the pod's shell, not here
-  local burst='i=0; while [ "$i" -lt 60 ]; do c=$(curl -s -o /dev/null -m 10 -w "%{http_code}" -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -H "Authorization: Bearer $1" -d "$3" "$2"); echo "$c"; [ "$c" = 429 ] && break; i=$((i + 1)); done'
-  local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}'
+  local burst='i=0; while [ "$i" -lt 60 ]; do c=$(curl -s -o /dev/null -m 10 -w "%{http_code}" -H "Authorization: Bearer $1" "$2"); echo "$c"; [ "$c" = 429 ] && break; i=$((i + 1)); done'
   for _ in 1 2 3; do
     codes=() code=none
-    while read -r c; do codes+=("$c") code="$c"; done < <(kubectl -n kagent exec smoke-a2a -- sh -c "$burst" sh "$BIB_TOKEN" "$mcp" "$init" 2>/dev/null || true)
-    [[ "$code" == 429 ]] && n429=1 && break
+    while read -r c; do codes+=("$c") code="$c"; done < <(kubectl -n kagent exec smoke-a2a -- sh -c "$burst" sh "$op" "$card" 2>/dev/null || true)
+    [[ "$code" == 429 ]] && n=${#codes[@]} && break
     sleep 5
   done
-  opcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Authorization: Bearer ${op}" \
-    "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
-  log "the Doc's agent under its 30 a minute: ${#codes[@]} calls, last ${code}; the operator right after: ${opcode:-none}"
-  if [[ "$n429" != 1 ]]; then
-    # What the gateway holds, and a control burst of the operator on the
-    # Doc's A2A card (the route the live check measured), for the log only.
+  other="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H 'Content-Type: application/json' -H "$(bib_auth)" \
+    -d '{"model":"default","messages":[{"role":"user","content":"ping"}]}' "$chat" 2>/dev/null || true)"
+  log "the operator under its 30 a minute on the Doc's A2A card: ${#codes[@]} calls, last ${code}; the Doc's agent right after, on its model route: ${other:-none}"
+  if [[ "$n" == 0 ]]; then
     log "ranger-caps: $(kubectl -n "$NS" get agentgatewaypolicy ranger-caps -o jsonpath='{.metadata.generation} {.spec.traffic.rateLimit.local} {range .status.ancestors[*].conditions[*]}{.type}={.status}/{.observedGeneration} {end}' 2>&1)"
-    log "the Ranger: $(kubectl get takecareranger main -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason} {end}' 2>&1)"
-    # shellcheck disable=SC2016 # expanded by the pod's shell, not here
-    local control='i=0; while [ "$i" -lt 60 ]; do c=$(curl -s -o /dev/null -m 10 -w "%{http_code}" -H "Authorization: Bearer $1" "$2"); printf "%s " "$c"; [ "$c" = 429 ] && break; i=$((i + 1)); done'
-    log "control, the operator on the Doc's A2A card: $(kubectl -n kagent exec smoke-a2a -- sh -c "$control" sh "$op" "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
-    log "control, the Doc's agent on its MCP route: $(printf '%s ' "${codes[@]}" | cut -c1-200)"
   fi
-  check "one agent over its own budget gets 429 (the Doc's agent on its MCP route)" \
-    test "$n429" = 1
-  check "another caller still passes while that agent is held: the shared budget is not exhausted (operator, 200)" \
-    test "${opcode:-none}" = 200
+  check "one caller over its own budget gets 429 before the shared one is reached (the operator on an A2A route, within 40 calls under the gateway's 600)" \
+    bash -c "(( $n > 0 && $n <= 40 ))"
+  check "another caller is not refused while that one is held (the Doc's agent on its model route, not 429)" \
+    bash -c "[[ -n '${other}' && '${other}' != 000 && '${other}' != 429 ]]"
   # Caps first: the API refuses perAgent below Expert.
   kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" >/dev/null
   kubectl patch takecareranger main --type=merge -p "{\"spec\":{\"level\":\"${RANGER_LEVEL_SAVED}\"}}" >/dev/null
   check "the Ranger's level and caps are restored exactly as they were" \
     test "$(kubectl get takecareranger main -o jsonpath='{.spec.level}|{.spec.caps}')" = "${RANGER_LEVEL_SAVED}|${RANGER_CAPS_SAVED}"
   RANGER_CAPS_SAVED="" RANGER_LEVEL_SAVED=""
+  # The operator's own calls (runs, card probes) wait for the restored
+  # policy.
   for _ in $(seq 30); do
-    [[ "$(bib_code "$BIB_TOKEN" "$mcp")" != 429 ]] && break
+    [[ "$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Authorization: Bearer ${op}" "$card" 2>/dev/null || true)" != 429 ]] && break
     sleep 2
   done
 }
