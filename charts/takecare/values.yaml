@@ -217,8 +217,13 @@ ranger:
   # gateway's budget is repeated on each capped route and counted there
   # alone, so it is not a ceiling on the gateway's total traffic (spec 09
   # §4). The budgets are soft: the gateway counts the tokens of the answer.
-  # A request limit on the gateway counts every request (MCP and A2A calls
-  # included).
+  # A request limit on the gateway counts every request on a route without
+  # a cap of its own, MCP and A2A calls included; a refused MCP call is
+  # answered 200 with the JSON-RPC error -32003 (a tool call, with an error
+  # result), not 429. The budget per agent leaves out the roles' A2A
+  # routes, which only the operator calls; with it set, the gateway's
+  # budget is counted once on the A2A routes together and once on the
+  # other routes (spec 09 §4).
   caps: {}
   # -- The platform's models each role kind (TakeCareDoc, TakeCareIntendant)
   # may call, as `[{kind, allowed}]`; a kind not listed may call all.
