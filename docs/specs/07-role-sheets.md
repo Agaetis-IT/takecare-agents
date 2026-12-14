@@ -48,7 +48,7 @@ Template: nature · business name · the promise (recto of the card) · trigger 
 
 ## 03b Pisteur — Vulnerability management
 
-The tenth role and the third guardrail, added after the concept's nine by the product owner's decision; its sheet is numbered 03b so that the others keep their numbers. Everything here is from spec 17; the pillar is this spec's reading of spec 17 §1, which places the Pisteur next to the Intendant, the Ranger and the Psy. ADR 0040 (Proposed) widens its mission to vulnerability management: it finds, triages and routes the fleet's vulnerabilities, from its checks, its watch of advisories (the agent platform's in 1.0, spec 17 §5.8) and its attacks, and never fixes. The lines below describe what has shipped, the checks at `Apprentice`; the watch joins them at lots AV1 to AV5.
+The tenth role and the third guardrail, added after the concept's nine by the product owner's decision; its sheet is numbered 03b so that the others keep their numbers. Everything here is from spec 17; the pillar is this spec's reading of spec 17 §1, which places the Pisteur next to the Intendant, the Ranger and the Psy. ADR 0040 widens its mission to vulnerability management: it finds, triages and routes the fleet's vulnerabilities, from its checks, its watch of advisories (the agent platform's in 1.0, spec 17 §5.8) and its attacks, and never fixes. The lines below describe what has shipped, the checks at `Apprentice`; the watch joins them at lots AV1 to AV5.
 
 - **Nature**: guardrail. **Pillar**: Govern, next to the Intendant, the Ranger and the Psy.
 - **Promise**: "It attacks the agents itself, always on a copy, before anyone else does, and says where they give way."

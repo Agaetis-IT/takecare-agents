@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Accepted; amended for the vulnerability watch with ADR 0040 (Proposed): the sections of the watch (§5.8, the watch's parts of §6.1, §6.3 and §7, §6.5, §8.1, §13, lots AV1 to AV6 of §14) await ADR 0040's acceptance and bind no lot before it |
+| Status | Accepted; amended for the vulnerability watch with ADR 0040 (Accepted): the sections of the watch (§5.8, the watch's parts of §6.1, §6.3 and §7, §6.5, §8.1, §13, lots AV1 to AV6 of §14) |
 | Date | 2026-12-05; amended 2026-12-14 |
 | Release | `Apprentice` from 0.8.0, whole (lots PT1 to PT3: the 15 checks, its Markers proposed in its status): it was planned for 1.0 and shipped earlier, and the product owner's decisions quoted below keep their words; the watch of the agent platform (ADV-01, §5.8) in 1.0, lots AV1 to AV5 in 0.14.0 and AV6 (mirrors) in 0.15.0 (§14); `Practitioner` aimed at 1.1, after the engine comparison (§10), with the Markers' pull request; `Expert` later |
 | Related decisions | ADR 0004, 0006, 0008, 0013, 0014, 0015, 0019, 0020, 0026, 0029; the Pisteur's role ADR (0028), accepted with this spec; ADR 0040 (vulnerability management, amends ADR 0028); specs 04, 05, 06 (§5, §11), 07, 08, 09, 10 (§7, §8), 12 (§4, §6, §7.1), 15, 16 (§17, lot G6), 18 (§3, §6) |
@@ -236,7 +236,7 @@ The Mécano's inventory and the customer's security tools' reports join the inve
 - `BundledDependencies`: a third-party component (a pin of `hack/versions.env`, an equipment list's MCP server) is matched by its own package only. An advisory against a library it bundles is not seen: no SBOM of third-party images is generated (ADR 0040 decision 3), and those dependencies are left to the customer's image scanner, whose reports are read after 1.0;
 - `BaseImagePackages`: the Debian packages of TakeCare's base image (above).
 
-A bound is not a blind spot: it is the same at every sweep on every install, so it does not set `Degraded` (§7). `takecare status` and the how-to's ADV-01 entry say both.
+A bound is not a blind spot: it is the same at every sweep on every install, so it does not set `Degraded` (§7). Every surface that shows ADV-01 `Passed` shows its bounds beside it, so that a pass never reads as covering them: the status's ADV-01 entry (its `bounds` list), the Pisteur's line in `takecare status` (§12, spec 13 §3.2), and the how-to's ADV-01 entry (`docs/how-to/pisteur-findings.md#adv-01`). Each of them says both bounds.
 
 **Severity.** The GitHub Advisory Database's label (`database_specific.severity`) when the record carries one; otherwise computed from a CVSS v3.x vector with the base score formula. A record with only a CVSS v4 vector, or none, has the severity `Unknown`, sorted after `Low` and never dropped, nor hidden by `checks.severityFloor`.
 
