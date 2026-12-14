@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (by the product owner) |
 | Date | 2026-12-13 |
 | Relates to | ADR 0023 (people's actions), ADR 0028 (the Pisteur is a guardrail role); specs 06 (the role model), 13 (§13–§14) |
 
