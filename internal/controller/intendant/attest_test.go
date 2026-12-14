@@ -29,6 +29,7 @@ const (
 	attestAgent      = "takecare-mecano-m"
 	attestModelRoute = "role-mecano-1-m-model-7-default"
 	attestMCPRoute   = "role-mecano-1-m-mcp-7-cluster"
+	attestA2ARoute   = "role-mecano-1-m-a2a"
 	attestGW         = "agentgateway-proxy"
 )
 
@@ -121,9 +122,10 @@ func TestAttest(t *testing.T) {
 	jwt := map[string]any{"jwtAuthentication": map[string]any{"providers": []any{map[string]any{"issuer": "https://other"}}}}
 	inForce := func() []client.Object {
 		return []client.Object{
-			ownAgentObj(true), roleRouteObj(attestModelRoute, "model-default"), roleRouteObj(attestMCPRoute, "mcp-cluster"), roleRouteObj("role-mecano-1-m-a2a", "kagent"),
+			ownAgentObj(true), roleRouteObj(attestModelRoute, "model-default"), roleRouteObj(attestMCPRoute, "mcp-cluster"), roleRouteObj(attestA2ARoute, "kagent"),
 			bibPolicy(attestModelRoute, attestKeys.Issuer, attestSubject),
 			bibPolicy(attestMCPRoute, attestKeys.Issuer, attestSubject, attestOperator),
+			bibPolicy(attestA2ARoute, attestKeys.Issuer, attestOperator),
 			mecanoWith(ReasonReady),
 		}
 	}
@@ -170,6 +172,10 @@ func TestAttest(t *testing.T) {
 			drift(v1alpha1.BibDriftSubject, attestAgent, "AgentgatewayPolicy/"+attestMCPRoute+"-bib")},
 		{"the operator on a model route", replace(inForce(), attestModelRoute+"-bib", bibPolicy(attestModelRoute, attestKeys.Issuer, attestSubject, attestOperator)), v1alpha1.BibMissing,
 			drift(v1alpha1.BibDriftSubject, attestAgent, "AgentgatewayPolicy/"+attestModelRoute+"-bib")},
+		{"the A2A route's policy missing", without(inForce(), attestA2ARoute+"-bib"), v1alpha1.BibMissing,
+			drift(v1alpha1.BibDriftNoPolicy, attestAgent, "HTTPRoute/"+attestA2ARoute)},
+		{"the agent on its A2A route", replace(inForce(), attestA2ARoute+"-bib", bibPolicy(attestA2ARoute, attestKeys.Issuer, attestSubject, attestOperator)), v1alpha1.BibMissing,
+			drift(v1alpha1.BibDriftSubject, attestAgent, "AgentgatewayPolicy/"+attestA2ARoute+"-bib")},
 		{"another policy's JWT block on a role route (AC 8)", append(inForce(), otherPolicy("foreign", "HTTPRoute", attestMCPRoute, jwt, false)), v1alpha1.BibMissing,
 			drift(v1alpha1.BibDriftForeignJWT, attestAgent, "AgentgatewayPolicy/foreign")},
 		{"an Allow on a route's backend", append(inForce(), otherPolicy("open", "AgentgatewayBackend", "mcp-cluster", allow, false)), v1alpha1.BibMissing,

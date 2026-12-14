@@ -496,7 +496,7 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 	n := len(c.Status.Turns)
 	question := c.Status.Turns[n-1].Question
 	run := engine.Run{
-		Namespace: w.EngineNamespace, Agent: guideagent.AgentName(g), GatewayURL: p.Status.GatewayURL,
+		Namespace: w.EngineNamespace, Agent: guideagent.AgentName(g), GatewayURL: p.Status.GatewayURL, A2ARoute: roleagent.A2ARoute(roleOf(g)),
 		Message: guideagent.Message(question), ConversationID: c.Name, ToolResults: tools, ReadUsage: true,
 	}
 	if c.Spec.Mode == v1alpha1.ModeFull {

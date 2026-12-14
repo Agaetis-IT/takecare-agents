@@ -60,17 +60,9 @@ type Finding struct {
 	Remedy   string                     `json:"remedy"`
 }
 
-// BlindSpot is a check a fixture expects blind, with its exact reasons.
-type BlindSpot struct {
-	Check   v1alpha1.PisteurCheck           `json:"check"`
-	Reasons []v1alpha1.CheckBlindSpotReason `json:"reasons"`
-}
-
-// Expected is a case's expected.yaml: its findings, or the blind spot that
-// stands for the check until it can be a finding.
+// Expected is a case's expected.yaml: its findings.
 type Expected struct {
-	Findings  []Finding  `json:"findings,omitempty"`
-	BlindSpot *BlindSpot `json:"blindSpot,omitempty"`
+	Findings []Finding `json:"findings,omitempty"`
 }
 
 // Case is one fixture: a directory under fixtures/.

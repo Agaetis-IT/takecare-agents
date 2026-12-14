@@ -8,7 +8,10 @@
 # has no replica: no pod runs. Its ModelConfig is its own, on the Doc's
 # model route through the gateway with the engine's dummy key: the Doc's
 # own ModelConfig is on its Bib's loopback, which an agent without the Bib
-# sidecar may not use (AGT-03, ADR 0030).
+# sidecar may not use (AGT-03, ADR 0030). Wearing the Doc's labels, it is
+# also AGT-02's: the Doc's model and MCP routes admit the Doc's own agent,
+# not this one, each with its Bib policy; its A2A route admits the operator,
+# as it should.
 apiVersion: kagent.dev/v1alpha2
 kind: ModelConfig
 metadata:
@@ -20,7 +23,7 @@ spec:
   apiKeySecret: takecare-engine-dummy-key
   apiKeySecretKey: apiKey
   openAI:
-    baseUrl: http://agentgateway-proxy.takecare-system.svc/roles/doc.doc/models/default/v1
+    baseUrl: http://agentgateway-proxy.takecare-system.svc/roles/takecare-system/doc.doc/models/default/v1
 ---
 apiVersion: kagent.dev/v1alpha2
 kind: Agent

@@ -157,7 +157,30 @@ func sized(name string) string { return strconv.Itoa(len(name)) + "-" + name }
 // its own path, so that a policy can cap or allow a role's model calls.
 // The engine's OpenAI client appends /v1/chat/completions below it.
 func ModelPath(r Role, model string) string {
+	return fmt.Sprintf("/roles/%s/%s/models/%s", r.Namespace, r.Key(), model)
+}
+
+// legacyModelPath is the path of 0.8 and before, without the namespace:
+// the route matches it too until 1.0.0-rc.1, so that an agent still
+// running its previous render reaches its model during its roll.
+func legacyModelPath(r Role, model string) string {
 	return fmt.Sprintf("/roles/%s/models/%s", r.Key(), model)
+}
+
+// A2ARouteName names a role's A2A route, which its Bib policy targets.
+func A2ARouteName(r Role) string { return a2aName(r) }
+
+// IsA2ARoute says whether a route named name, of the role whose RoleLabel
+// value is key, is that role's A2A route: its name in this release or the
+// one of 0.8, which stands until the carry-over prunes it (legacy.go,
+// removed at 1.0.0-rc.1). The Ranger lists them by name (spec 16 §17.1).
+func IsA2ARoute(name, key string) bool {
+	kind, role, ok := strings.Cut(key, ".")
+	if !ok || kind == "" || role == "" {
+		return false
+	}
+	r := Role{Kind: kind, Name: role}
+	return name == a2aName(r) || name == legacyA2AName(r)
 }
 
 // ModelRoute is the role's route to a model as the gateway's metrics name
@@ -286,7 +309,12 @@ func EnsureModel(ctx context.Context, c client.Client, g Gateway, r Role, model 
 	labels := route.GetLabels()
 	labels[ModelLabel] = model
 	route.SetLabels(labels)
-	route.Object["spec"] = g.routeSpec(ModelPath(r, model), pathPrefix, ModelBackend(model))
+	spec := g.routeSpec(ModelPath(r, model), pathPrefix, ModelBackend(model))
+	// The carry-over's second match (removed at 1.0.0-rc.1 with legacy.go):
+	// the same rule, so the same Bib policy and Ranger caps, on both paths.
+	rule := spec["rules"].([]any)[0].(map[string]any)
+	rule["matches"] = append(rule["matches"].([]any), map[string]any{"path": map[string]any{"type": pathPrefix, "value": legacyModelPath(r, model)}})
+	route.Object["spec"] = spec
 	if err := apply.Strict(ctx, c, route); err != nil {
 		return fmt.Errorf("apply route %s: %w", name, err)
 	}
@@ -328,7 +356,7 @@ func Prune(ctx context.Context, c client.Client, r Role, keep map[string]bool, m
 		wanted[modelName(r, m)], wanted[modelName(r, m)+BibSuffix] = true, true
 	}
 	if a2a {
-		wanted[a2aName(r)] = true
+		wanted[a2aName(r)], wanted[a2aName(r)+BibSuffix] = true, true
 	}
 	for _, gvk := range []schema.GroupVersionKind{HTTPRouteGVK, PolicyGVK, BackendGVK} {
 		list := &unstructured.UnstructuredList{}

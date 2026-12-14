@@ -112,8 +112,9 @@ func (r *Reconciler) renderAgent(ctx context.Context, m *v1alpha1.TakeCareMecano
 // and the operator, whose maintenance collector and propose canary call
 // them.
 func bibRoutes(role routes.Role, b binding, model, agent, operator string) []roleagent.Route {
-	out := make([]roleagent.Route, 0, 1+len(b.routes))
+	out := make([]roleagent.Route, 0, 2+len(b.routes))
 	out = append(out, roleagent.Route{Name: routes.ModelRouteName(role, model), Subjects: []string{agent}})
+	out = append(out, roleagent.Route{Name: routes.A2ARouteName(role), Subjects: []string{operator}, OperatorOnly: true})
 	for _, m := range b.routes {
 		out = append(out, roleagent.Route{Name: routes.MCPRouteName(role, m.Connector), Subjects: []string{operator, agent}})
 	}

@@ -323,14 +323,6 @@ func TestFixtures(t *testing.T) {
 
 	for _, c := range loadCases(t) {
 		t.Run(c.Name, func(t *testing.T) {
-			if spot := c.Expected.BlindSpot; spot != nil {
-				i := slices.IndexFunc(base.Checks, func(s v1alpha1.PisteurCheckStatus) bool { return s.Check == spot.Check })
-				if i < 0 || base.Checks[i].State != v1alpha1.CheckBlindSpot || base.Checks[i].Count != 0 || !slices.Equal(base.Checks[i].Reasons, spot.Reasons) {
-					t.Errorf("%s on the healthy platform: %+v, want a blind spot by %v", spot.Check, base.Checks, spot.Reasons)
-				}
-				t.Logf("RESULT fixture %s: blind spot %v, no finding", c.Name, spot.Reasons)
-				return
-			}
 			objects := bytes.ReplaceAll(c.Objects, []byte(fakeImagePlaceholder), []byte(fake))
 			var ranger []byte
 			if len(c.RangerPatch) > 0 {

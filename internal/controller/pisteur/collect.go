@@ -6,6 +6,8 @@ package pisteur
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -19,6 +21,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -114,6 +117,9 @@ func (r *Reconciler) collect(ctx context.Context, p *v1alpha1.TakeCarePisteur) (
 		inv.Connectors[connectors.Items[i].Name] = &connectors.Items[i]
 	}
 	if err := r.collectAllowLists(ctx, inv); err != nil {
+		return nil, err
+	}
+	if err := r.collectRoleRoutes(ctx, inv); err != nil {
 		return nil, err
 	}
 	for _, ns := range []string{r.OperatorNamespace, r.EngineNamespace} {
@@ -314,4 +320,107 @@ func (r *Reconciler) collectAllowLists(ctx context.Context, inv *pisteur.Invento
 		inv.AllowLists[o.GetName()] = tools
 	}
 	return nil
+}
+
+// collectRoleRoutes reads, for each role of TakeCare's agents, the routes
+// the operator rendered for it and their Bib policies (<route>-bib): what
+// AGT-02 compares with the cluster's issuer and the subjects each route
+// admits (ADR 0030, decision 9).
+func (r *Reconciler) collectRoleRoutes(ctx context.Context, inv *pisteur.Inventory) error {
+	if r.Bib != nil {
+		inv.OperatorSubject = r.Bib.Operator
+		if r.Bib.Keys != nil {
+			inv.BibIssuer = r.Bib.Keys().Issuer
+		}
+	}
+	inv.RoleRoutes = map[string][]pisteur.RoleRoute{}
+	for _, a := range inv.Agents {
+		if a.Role == nil {
+			continue
+		}
+		if _, done := inv.RoleRoutes[a.Role.Key()]; done {
+			continue
+		}
+		rs, err := r.roleRoutes(ctx, routes.Role{Kind: a.Role.Kind, Name: a.Role.Name, Namespace: a.Role.Namespace})
+		if err != nil {
+			return err
+		}
+		inv.RoleRoutes[a.Role.Key()] = rs
+	}
+	return nil
+}
+
+func (r *Reconciler) roleRoutes(ctx context.Context, role routes.Role) ([]pisteur.RoleRoute, error) {
+	of := func(gvk schema.GroupVersionKind) (*unstructured.UnstructuredList, error) {
+		list := &unstructured.UnstructuredList{}
+		list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+		if err := r.List(ctx, list, client.InNamespace(role.Namespace), client.MatchingLabels{routes.RoleLabel: role.Key()}); err != nil {
+			return nil, fmt.Errorf("list the %ss of %s: %w", gvk.Kind, role.Key(), err)
+		}
+		return list, nil
+	}
+	httpRoutes, err := of(routes.HTTPRouteGVK)
+	if err != nil {
+		return nil, err
+	}
+	policies, err := of(routes.PolicyGVK)
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]*unstructured.Unstructured{}
+	for i := range policies.Items {
+		byName[policies.Items[i].GetName()] = &policies.Items[i]
+	}
+	out := make([]pisteur.RoleRoute, 0, len(httpRoutes.Items))
+	for _, o := range httpRoutes.Items {
+		rr := pisteur.RoleRoute{Name: o.GetName(), Kind: pisteur.RouteMCP}
+		switch {
+		case o.GetName() == routes.A2ARouteName(role):
+			rr.Kind = pisteur.RouteA2A
+		case o.GetLabels()[routes.ModelLabel] != "":
+			rr.Kind = pisteur.RouteModel
+		}
+		if p := byName[o.GetName()+routes.BibSuffix]; p != nil {
+			rr.Bib = bibPolicyOf(p)
+		}
+		out = append(out, rr)
+	}
+	slices.SortFunc(out, func(a, b pisteur.RoleRoute) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// bibPolicyOf reads a Bib policy as bib.AgentPolicy renders it: its
+// targets, its JWT mode and its providers' issuers and audiences, its
+// rule's expressions, and the gateway's verdict.
+func bibPolicyOf(p *unstructured.Unstructured) *pisteur.BibPolicy {
+	out := &pisteur.BibPolicy{Name: p.GetName()}
+	out.Verdict, _ = roleagent.Verdict(p)
+	targets, _, _ := unstructured.NestedSlice(p.Object, "spec", "targetRefs")
+	for _, t := range targets {
+		if m, ok := t.(map[string]any); ok {
+			kind, _ := m["kind"].(string)
+			name, _ := m["name"].(string)
+			if group, _ := m["group"].(string); kind != "HTTPRoute" || group != "gateway.networking.k8s.io" {
+				name = kind + "/" + name
+			}
+			out.Targets = append(out.Targets, name)
+		}
+	}
+	out.Mode, _, _ = unstructured.NestedString(p.Object, "spec", "traffic", "jwtAuthentication", "mode")
+	providers, _, _ := unstructured.NestedSlice(p.Object, "spec", "traffic", "jwtAuthentication", "providers")
+	for _, pr := range providers {
+		if m, ok := pr.(map[string]any); ok {
+			if iss, ok := m["issuer"].(string); ok {
+				out.Issuers = append(out.Issuers, iss)
+			}
+			auds, _, _ := unstructured.NestedStringSlice(m, "audiences")
+			out.Audiences = append(out.Audiences, auds...)
+		}
+	}
+	// A rule that does not require its expressions admits more than
+	// they say: it reads as no rule.
+	if action, _, _ := unstructured.NestedString(p.Object, "spec", "traffic", "authorization", "action"); action == "Require" {
+		out.Expressions, _, _ = unstructured.NestedStringSlice(p.Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
+	}
+	return out
 }

@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -72,8 +73,10 @@ func healthy() *Inventory {
 			}},
 		}},
 		ModelConfigs: map[NamespacedName]ModelConfig{
-			{engNS, docAgent}: {Provider: "OpenAI", BaseURL: gatewayURL + "/roles/doc.doc/models/default/v1", Field: fieldOpenAIBaseURL, APIKeySecret: dummyKey},
+			{engNS, docAgent}: {Provider: "OpenAI", BaseURL: gatewayURL + docModelPath + "/v1", Field: fieldOpenAIBaseURL, APIKeySecret: dummyKey},
 		},
+		BibIssuer: bibIssuer, OperatorSubject: operatorSubject,
+		RoleRoutes: map[string][]RoleRoute{doc.Key(): docRoutes()},
 		Connectors: map[string]*v1alpha1.TakeCareConnector{connKubernetes: {
 			ObjectMeta: metav1.ObjectMeta{Name: connKubernetes, Namespace: opNS},
 			Spec:       v1alpha1.TakeCareConnectorSpec{MCP: v1alpha1.MCPSpec{Addon: connKubernetes}},
@@ -158,6 +161,33 @@ func roleBinding(name, ns string, s rbacv1.Subject, kind, role string) rbacv1.Ro
 
 func docRole() *Role {
 	return &Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS, Level: v1alpha1.LevelApprentice}
+}
+
+// The Doc's routes and the Bib's issuer and subjects (ADR 0030).
+var (
+	docRouteRole    = routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}
+	docModelPath    = routes.ModelPath(docRouteRole, "default")
+	bibIssuer       = "https://kubernetes.default.svc.cluster.local"
+	operatorSubject = bib.Subject(opNS, "takecare-operator")
+)
+
+// docRoutes are the Doc's three routes, each with its Bib policy as the
+// operator renders it: the model and MCP routes admit its agent, the A2A
+// route the operator alone.
+func docRoutes() []RoleRoute {
+	agent := bib.Subject(engNS, docAgent)
+	route := func(name, kind string, subjects ...string) RoleRoute {
+		return RoleRoute{Name: name, Kind: kind, Bib: &BibPolicy{
+			Name: name + routes.BibSuffix, Targets: []string{name}, Mode: "Strict",
+			Audiences: []string{bib.Audience}, Issuers: []string{bibIssuer},
+			Expressions: []string{bib.AgentExpression(bibIssuer, subjects)},
+		}}
+	}
+	return []RoleRoute{
+		route(routes.A2ARouteName(docRouteRole), RouteA2A, operatorSubject),
+		route(routes.MCPRouteName(docRouteRole, connKubernetes), RouteMCP, agent),
+		route(routes.ModelRouteName(docRouteRole, "default"), RouteModel, agent),
+	}
 }
 
 // agentsEgress is the chart's takecare-engine-agents-egress (lot NP), with

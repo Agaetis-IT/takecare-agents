@@ -186,8 +186,7 @@ ranger:
   # -- Render the TakeCareRanger main; false: you create it yourself.
   create: true
   # -- Apprentice (audit only), Practitioner (mask, filter, cap) or Expert
-  # (the Practitioner's Markers and the extra ones; the identity per agent
-  # waits for the Intendant's Bib).
+  # (the Practitioner's Markers, a budget per agent and the extra ones).
   level: Apprentice
   # -- Pause without deletion: no Marker is rendered.
   suspend: false
@@ -209,14 +208,22 @@ ranger:
     # in what a tool returns too; they are never used as masks.
     patterns: []
   # -- Budgets and limits: `gateway: {tokensPerHour, requestsPerMinute,
-  # burst}`, `models: [{name, tokensPerHour, ...}]`. Empty: no cap until
-  # you set one. A model's cap applies to every role's route to that model
+  # burst}`, `models: [{name, tokensPerHour, ...}]`, and at Expert only
+  # `perAgent: {tokensPerHour, requestsPerMinute, burst}`, each agent's own
+  # budget, counted per caller and kept below the gateway's (the chart
+  # refuses it below Expert, as the API does; the API also refuses a budget
+  # not below the gateway's). Empty: no cap until you set one. A model's cap applies to every role's route to that model
   # (the Doc's and the Intendant's), each route counted on its own. The
   # gateway's budget is repeated on each capped route and counted there
   # alone, so it is not a ceiling on the gateway's total traffic (spec 09
   # §4). The budgets are soft: the gateway counts the tokens of the answer.
-  # A request limit on the gateway counts every request (MCP and A2A calls
-  # included).
+  # A request limit on the gateway counts every request on a route without
+  # a cap of its own, MCP and A2A calls included; a refused MCP call is
+  # answered 200 with the JSON-RPC error -32003 (a tool call, with an error
+  # result), not 429. The budget per agent leaves out the roles' A2A
+  # routes, which only the operator calls; with it set, the gateway's
+  # budget is counted once on the A2A routes together and once on the
+  # other routes (spec 09 §4).
   caps: {}
   # -- The platform's models each role kind (TakeCareDoc, TakeCareIntendant)
   # may call, as `[{kind, allowed}]`; a kind not listed may call all.

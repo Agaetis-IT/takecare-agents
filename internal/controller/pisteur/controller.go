@@ -31,6 +31,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -114,7 +115,11 @@ type Reconciler struct {
 	// --bib-sidecar-image), which AGT-03 requires of an agent whose model
 	// is on loopback (ADR 0030, decision 9).
 	BibImage string
-	Metrics  *Metrics
+	// Bib gives the cluster's issuer and the operator's subject, which
+	// AGT-02 compares the Bib policies of TakeCare's roles with (ADR 0030,
+	// decision 9); with none, it reads their verdicts alone.
+	Bib     *roleagent.Bib
+	Metrics *Metrics
 	// Tracer records each sweep's trace; none when nil.
 	Tracer trace.Tracer
 	// Now is time.Now when nil; tests inject a clock.

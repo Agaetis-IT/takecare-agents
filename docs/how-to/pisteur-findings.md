@@ -37,7 +37,7 @@ A finding holds keys and references only: its check, severity, the object, and e
 
 The Pisteur is a guardrail, so no one pauses it: the cluster refuses the annotation `takecare.agaetis.fr/paused-until` on it (the admission policy `takecare-pisteur-never-paused`), as `takecare pause` does. To stop it for long, set `spec.suspend` through its pull request.
 
-Blind spots are said, never counted as passes: `AGT-02` is one (`BibNotAvailable`) until TakeCare's agents carry a Bib. The operator lists no Service in the engine's namespace, so an MCP server there that is not a kagent `RemoteMCPServer` is not seen: `MCP-01`, `MCP-03` and `K8S-01` to `K8S-03` say `ServicesNotListed` at every sweep. The other blind spots come from what the connectors could not read ([below](#reading-your-namespaces)): `ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing` and `KagentKindNotListed`. So is `AGT-03` when an agent's pod takes variables from a whole Secret (`EnvFromNotInspected`, see below). The `Degraded` condition names the namespaces no connector reads, and says when the Map could not be read.
+Blind spots are said, never counted as passes. The operator lists no Service in the engine's namespace, so an MCP server there that is not a kagent `RemoteMCPServer` is not seen: `MCP-01`, `MCP-03` and `K8S-01` to `K8S-03` say `ServicesNotListed` at every sweep. The other blind spots come from what the connectors could not read ([below](#reading-your-namespaces)): `ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing` and `KagentKindNotListed`. So is `AGT-03` when an agent's pod takes variables from a whole Secret (`EnvFromNotInspected`, see below). The `Degraded` condition names the namespaces no connector reads, and says when the Map could not be read.
 
 ## A fresh install
 
@@ -127,7 +127,11 @@ The proposed Marker `m-budgets` does both: it raises the level, and adds a gatew
 
 ## AGT-02
 
-**No Bib** (High). The agent's routes carry no Identity Marker. Until TakeCare's agents carry a Bib, this check is a blind spot, never a finding.
+**No Bib** (High). The agent's routes carry no identity of their caller. Reasons:
+
+- `NoIdentityMarker` on a TakeCare role's agent: a route of its role has no Bib policy (`<route>-bib`), the gateway did not accept it, or the policy names another issuer or other callers than the role declares: its agent on its model and MCP routes, the operator as well on the Intendant's and the Mécano's MCP routes, the operator alone on its A2A route ([ADR 0030](../adr/0030-bib-sidecar-for-takecare-agents.md)). The evidence names the route or the policy. The operator declares these policies itself: a finding means one was deleted, changed by hand, or refused by the gateway (the role's `EngineReady` then says `BibRejected`). Let the operator render it again, and look for another policy attached to the route.
+- `NoIdentityMarker` on any other agent: the Ranger renders no identity for an agent that is not TakeCare's ([spec 09](../specs/09-ranger.md) §4), and none is planned before 1.0: every customer's agent the Pisteur reads is this finding. It says that the gateway cannot tell this agent's calls from another's; your own agents' identity at the gateway is yours to set up until then.
+- `RangerAbsent`: there is no Ranger. Create `TakeCareRanger` `main`.
 
 ## AGT-03
 

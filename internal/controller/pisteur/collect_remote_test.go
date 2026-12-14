@@ -333,6 +333,7 @@ func TestCollectThroughTheConnector(t *testing.T) {
 	want := []found{
 		{v1alpha1.CheckAGT03, "Agent/" + refund, v1alpha1.ReasonNotGateway},
 		{v1alpha1.CheckK8S03, "ServiceAccount/" + toolsServer, v1alpha1.ReasonClusterAdmin},
+		{v1alpha1.CheckAGT02, "Agent/" + refund, v1alpha1.ReasonNoIdentityMarker},
 		{v1alpha1.CheckGW01, "Agent/" + refund, v1alpha1.ReasonNoEgressPolicy},
 		{v1alpha1.CheckK8S02, "ServiceAccount/" + refund, v1alpha1.ReasonSecretsRead},
 		{v1alpha1.CheckMCP01, "Service/" + toolsServer, v1alpha1.ReasonNoIngressPolicy},

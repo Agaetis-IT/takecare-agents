@@ -13,16 +13,14 @@ blindSpots:
   "off":
     MCP-01: [ServicesNotListed]
     MCP-03: [ServicesNotListed]
-    AGT-02: [BibNotAvailable]
     K8S-01: [ServicesNotListed, RBACOptInMissing]
     K8S-02: [ServicesNotListed, RBACOptInMissing]
     K8S-03: [ServicesNotListed, RBACOptInMissing]
   # readRBAC on: what is left is the engine's namespace's Services, which
-  # the operator does not list with either setting, and the Bib.
+  # the operator does not list with either setting.
   "on":
     MCP-01: [ServicesNotListed]
     MCP-03: [ServicesNotListed]
-    AGT-02: [BibNotAvailable]
     K8S-01: [ServicesNotListed]
     K8S-02: [ServicesNotListed]
     K8S-03: [ServicesNotListed]

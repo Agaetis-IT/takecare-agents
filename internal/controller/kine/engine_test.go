@@ -154,7 +154,7 @@ func TestAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if url, _, _ := unstructured.NestedString(mc.Object, "spec", "openAI", "baseUrl"); url != gwURL+"/roles/kine.kine/models/default/v1" {
+	if url, _, _ := unstructured.NestedString(mc.Object, "spec", "openAI", "baseUrl"); url != gwURL+"/roles/"+ns+"/kine.kine/models/default/v1" {
 		t.Errorf("the model configuration's URL = %q", url)
 	}
 	a, err := f.engineObject(agentGVK, agentKine)

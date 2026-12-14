@@ -333,7 +333,8 @@ func TestMarkerAttached(t *testing.T) {
 	h.condition(v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
 }
 
-// Practitioner enforces and caps; Expert says what waits for the Bib; a
+// Practitioner enforces and caps; Expert is supported without a budget per
+// agent and counts each agent once it has one; a
 // refused Marker is said once; suspend removes every Marker.
 func TestLevelsRefusalAndSuspend(t *testing.T) {
 	h := start(t)
@@ -357,14 +358,70 @@ func TestLevelsRefusalAndSuspend(t *testing.T) {
 	h.condition(v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
 
 	h.update(func(rg *v1alpha1.TakeCareRanger) { rg.Spec.Level = v1alpha1.LevelExpert })
-	rg := h.condition(v1alpha1.ConditionLevelSupported, metav1.ConditionFalse, ReasonIdentityPending)
-	if c := meta.FindStatusCondition(rg.Status.Conditions, v1alpha1.ConditionLevelSupported); !strings.Contains(c.Message, "Bib") {
+	rg := h.condition(v1alpha1.ConditionLevelSupported, metav1.ConditionTrue, ReasonSupported)
+	if c := meta.FindStatusCondition(rg.Status.Conditions, v1alpha1.ConditionLevelSupported); c.Message != "level Expert" {
 		t.Errorf("LevelSupported message = %q", c.Message)
 	}
 	h.eventually("one LevelChanged event", func() (bool, string) {
 		e := h.events(ReasonLevelChanged)
 		return len(e) == 1 && strings.Contains(e[0], "Expert level (was Practitioner)"), strings.Join(e, " | ")
 	})
+	agentRequests := int32(6)
+	h.update(func(rg *v1alpha1.TakeCareRanger) {
+		rg.Spec.Caps.PerAgent = &v1alpha1.Budget{RequestsPerMinute: &agentRequests}
+	})
+	keyed := func(local []any) (n int) {
+		for _, l := range local {
+			if l.(map[string]any)["key"] == callerKey {
+				n++
+			}
+		}
+		return n
+	}
+	plain := func() (bool, string) {
+		caps, err := h.policy(policyCaps)
+		if err != nil {
+			return false, err.Error()
+		}
+		local, _, _ := unstructured.NestedSlice(caps.Object, "spec", keyTraffic, "rateLimit", "local")
+		return len(local) == 3 && keyed(local) == 1, fmt.Sprint(caps.Object["spec"])
+	}
+	// No A2A route yet: every route counts each agent.
+	h.eventually("ranger-caps counts each agent", plain)
+
+	// A role's A2A route, and an MCP route whose connector's name ends the
+	// same: only the first is named. Accepted by the API server under
+	// agentgateway's CRD: the A2A route counts the shared entries alone,
+	// every other route each agent too.
+	doc := routes.Role{Kind: legacyKind, Name: legacyKind}
+	a2aName := routes.A2ARouteName(doc)
+	h.route(a2aName, v1alpha1.KindTakeCareDoc, map[string]string{routes.RoleLabel: doc.Key()}, a2aName)
+	mcp := routes.MCPRouteName(doc, "c-a2a")
+	h.route(mcp, v1alpha1.KindTakeCareDoc, map[string]string{routes.RoleLabel: doc.Key()}, mcp)
+	want := `proxy.route.namespace == "` + operatorNS + `" && proxy.route.kind == "HTTPRoute" && proxy.route.name in ["` + a2aName + `"]`
+	h.eventually("ranger-caps counts each agent, off the A2A route", func() (bool, string) {
+		caps, err := h.policy(policyCaps)
+		if err != nil {
+			return false, err.Error()
+		}
+		conditional, _, _ := unstructured.NestedSlice(caps.Object, "spec", keyTraffic, "rateLimit", "conditional")
+		if len(conditional) != 2 {
+			return false, fmt.Sprint(caps.Object["spec"])
+		}
+		a2a, _, _ := unstructured.NestedSlice(conditional[0].(map[string]any), "policy", "local")
+		rest, _, _ := unstructured.NestedSlice(conditional[1].(map[string]any), "policy", "local")
+		_, last := conditional[1].(map[string]any)["condition"]
+		return conditional[0].(map[string]any)["condition"] == want && !last &&
+			len(a2a) == 2 && keyed(a2a) == 0 && len(rest) == 3 && keyed(rest) == 1, fmt.Sprint(conditional)
+	})
+
+	// The route gone, its name goes with it.
+	gone := &unstructured.Unstructured{}
+	gone.SetGroupVersionKind(routes.HTTPRouteGVK)
+	gone.SetName(a2aName)
+	gone.SetNamespace(operatorNS)
+	h.must(h.c.Delete(h.ctx, gone))
+	h.eventually("ranger-caps counts each agent again, no A2A route left", plain)
 
 	h.accept(policyGuards, false, "regex does not compile")
 	rg = h.condition(v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonMarkerRefused)
@@ -393,21 +450,80 @@ func TestLevelsRefusalAndSuspend(t *testing.T) {
 // do: controlled by the role resource of kind (none when empty).
 func (h *harness) modelRoute(name, kind, model string) {
 	h.t.Helper()
+	h.route(name, kind, map[string]string{routes.ModelLabel: model}, "model-"+model)
+}
+
+// route creates a role's route with its labels and backend, as the role
+// controllers do: controlled by the role resource of kind (none when
+// empty).
+func (h *harness) route(name, kind string, labels map[string]string, backend string) {
+	h.t.Helper()
 	r := &unstructured.Unstructured{}
 	r.SetGroupVersionKind(routes.HTTPRouteGVK)
 	r.SetName(name)
 	r.SetNamespace(operatorNS)
-	r.SetLabels(map[string]string{routes.ModelLabel: model})
+	r.SetLabels(labels)
 	if kind != "" {
 		r.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(&metav1.ObjectMeta{Name: "role", UID: types.UID("uid-" + name)}, v1alpha1.GroupVersion.WithKind(kind))})
 	}
 	r.Object["spec"] = map[string]any{
 		"parentRefs": []any{map[string]any{keyName: gatewayNm}},
 		"rules": []any{map[string]any{"backendRefs": []any{map[string]any{
-			"group": "agentgateway.dev", "kind": "AgentgatewayBackend", keyName: "model-" + model,
+			"group": "agentgateway.dev", "kind": "AgentgatewayBackend", keyName: backend,
 		}}}},
 	}
 	h.must(h.c.Create(h.ctx, r))
+}
+
+// Past the CRD's 16384 characters, ranger-caps counts the budget per agent
+// on the A2A routes too, and the Ranger says so: Enforcing's reason and a
+// Warning event, once for the transition; the condition fits again once
+// the routes are gone.
+func TestA2AExclusionSkippedSaid(t *testing.T) {
+	h := start(t)
+	tokens, agentTokens := int64(1000), int64(100)
+	h.must(h.c.Create(h.ctx, &v1alpha1.TakeCareRanger{Name: Name, Spec: v1alpha1.TakeCareRangerSpec{
+		Level: v1alpha1.LevelExpert,
+		Caps:  v1alpha1.Caps{Gateway: &v1alpha1.Budget{TokensPerHour: &tokens}, PerAgent: &v1alpha1.Budget{TokensPerHour: &agentTokens}},
+	}}))
+	h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonEnforcing)
+	// Role names of 58 characters keep the role label within 63: about 78
+	// characters a route in the condition, 215 routes past 16384.
+	const n = 215
+	for i := range n {
+		role := routes.Role{Kind: legacyKind, Name: fmt.Sprintf("r%03d-", i) + strings.Repeat("a", 53)}
+		name := routes.A2ARouteName(role)
+		h.route(name, v1alpha1.KindTakeCareDoc, map[string]string{routes.RoleLabel: role.Key()}, name)
+	}
+	h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonA2AExclusionSkipped)
+	// The reason turns as soon as the names no longer fit, a few routes
+	// before the last one: wait for the message to count them all.
+	h.eventually("Enforcing names every A2A route and the limit", func() (bool, string) {
+		var rg v1alpha1.TakeCareRanger
+		if err := h.c.Get(h.ctx, client.ObjectKey{Name: Name}, &rg); err != nil {
+			return false, err.Error()
+		}
+		c := meta.FindStatusCondition(rg.Status.Conditions, ConditionEnforcing)
+		return c != nil && c.Reason == ReasonA2AExclusionSkipped && strings.Contains(c.Message, fmt.Sprintf("the %d A2A routes", n)) && strings.Contains(c.Message, "16384"), fmt.Sprintf("%+v", c)
+	})
+	caps, err := h.policy(policyCaps)
+	h.must(err)
+	if _, conditional, _ := unstructured.NestedSlice(caps.Object, "spec", keyTraffic, keyRateLimit, "conditional"); conditional {
+		t.Errorf("ranger-caps holds a condition past the length: %v", caps.Object["spec"])
+	}
+	h.eventually("one A2AExclusionSkipped Warning", func() (bool, string) {
+		e := h.typedEvents(ReasonA2AExclusionSkipped)
+		return len(e) == 1 && strings.HasPrefix(e[0], "Warning: ") && strings.Contains(e[0], "16384"), strings.Join(e, " | ")
+	})
+
+	// Every route gone: Enforcing as before, and no second event.
+	route := &unstructured.Unstructured{}
+	route.SetGroupVersionKind(routes.HTTPRouteGVK)
+	h.must(h.c.DeleteAllOf(h.ctx, route, client.InNamespace(operatorNS), client.HasLabels{routes.RoleLabel}))
+	h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonEnforcing)
+	if e := h.typedEvents(ReasonA2AExclusionSkipped); len(e) != 1 {
+		t.Errorf("A2AExclusionSkipped events %v, want one", e)
+	}
 }
 
 // Per-model Markers follow the roles' model routes: a cap on the route to

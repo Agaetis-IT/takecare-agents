@@ -456,7 +456,7 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 	if err != nil {
 		return failed(failNotFinished), err
 	}
-	run := engine.Run{Namespace: w.EngineNamespace, Agent: kineagent.AgentName(k), GatewayURL: p.Status.GatewayURL, Message: msg, ConversationID: rv.Name}
+	run := engine.Run{Namespace: w.EngineNamespace, Agent: kineagent.AgentName(k), GatewayURL: p.Status.GatewayURL, A2ARoute: roleagent.A2ARoute(roleOf(k)), Message: msg, ConversationID: rv.Name}
 	var m *usage.Meter
 	unknown := "the operator restarted during the review: its start was not measured"
 	if e := rv.Status.Engine; e == nil || e.TaskID == "" {

@@ -28,7 +28,7 @@ type Result struct {
 // of a namespace: a namespace of the scope the sweep could not read is
 // their blind spot, and RightsChecks'.
 var NamespaceChecks = []v1alpha1.PisteurCheck{
-	v1alpha1.CheckMCP01, v1alpha1.CheckMCP02, v1alpha1.CheckMCP03, v1alpha1.CheckAGT01, v1alpha1.CheckAGT03, v1alpha1.CheckAGT04,
+	v1alpha1.CheckMCP01, v1alpha1.CheckMCP02, v1alpha1.CheckMCP03, v1alpha1.CheckAGT01, v1alpha1.CheckAGT02, v1alpha1.CheckAGT03, v1alpha1.CheckAGT04,
 	v1alpha1.CheckGW01, v1alpha1.CheckSUP01, v1alpha1.CheckTRC01,
 }
 
@@ -50,11 +50,10 @@ func Sweep(inv *Inventory, disabled []v1alpha1.PisteurCheck) Result {
 		all[i].Entity = inv.Entities[o.Namespace+"/"+o.Kind+"/"+o.Name]
 	}
 
-	blind := map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
-		// Until the Bib of TakeCare's agents (spec 16 lot G6), every agent
-		// would fail AGT-02: a blind spot, never a finding (spec 17 §5.2).
-		v1alpha1.CheckAGT02: {v1alpha1.BlindSpotBibNotAvailable},
-	}
+	// AGT-02 is a check since the Bib of TakeCare's agents (spec 16 lot
+	// G6, B3): BibNotAvailable stays in the API for older statuses, and is
+	// no longer reported.
+	blind := map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{}
 	// The operator lists no Service in the engine's namespace: an MCP
 	// server there that is not a RemoteMCPServer is not seen (spec 17 §5).
 	for _, id := range append([]v1alpha1.PisteurCheck{v1alpha1.CheckMCP01, v1alpha1.CheckMCP03}, RightsChecks...) {

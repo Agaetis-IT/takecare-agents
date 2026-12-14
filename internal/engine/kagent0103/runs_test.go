@@ -21,6 +21,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/otel/trace"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/ranger"
@@ -349,6 +350,52 @@ func TestStartSendsThroughTheRouteWithoutTheCard(t *testing.T) {
 	}
 	if got := h.Get("traceparent"); got != "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" {
 		t.Errorf("traceparent = %q: the run must continue the caller's trace (ADR 0006)", got)
+	}
+}
+
+// routeBib stands for roleagent.A2ABib: it sets a header naming the route
+// the run's calls were wrapped for.
+type routeBib struct{ routes []types.NamespacedName }
+
+func (b *routeBib) Transport(next http.RoundTripper, route types.NamespacedName) http.RoundTripper {
+	b.routes = append(b.routes, route)
+	return roundTripper(func(r *http.Request) (*http.Response, error) {
+		out := r.Clone(r.Context())
+		out.Header.Set("X-Test-Route", route.String())
+		return next.RoundTrip(out)
+	})
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// With the operator's Bib on the A2A routes (lot B3), every call of a run
+// goes through the transport of its role's A2A route; a run that names no
+// route is refused before anything is sent.
+func TestRunsTakeTheirA2ARoutesBib(t *testing.T) {
+	f := &fakeA2A{ending: endingCompleted}
+	srv, g := startFake(t, f)
+	b := &routeBib{}
+	g.Bib = b
+	if _, err := g.Start(context.Background(), run(srv.URL)); err == nil || !strings.Contains(err.Error(), "names no A2A route") {
+		t.Fatalf("a run without its route: %v, want refused", err)
+	}
+	if len(f.paths) != 0 {
+		t.Fatalf("%d calls sent for a run without its route", len(f.paths))
+	}
+	r := run(srv.URL)
+	r.A2ARoute = types.NamespacedName{Namespace: "takecare-system", Name: "role-doc-3-doc-a2a"}
+	if id, err := g.Start(context.Background(), r); err != nil || id != taskID {
+		t.Fatalf("Start = %q, %v", id, err)
+	}
+	if _, err := pollUntilDone(t, g, r); err != nil {
+		t.Fatal(err)
+	}
+	for i, h := range f.headers {
+		if got := h.Get("X-Test-Route"); got != "takecare-system/role-doc-3-doc-a2a" {
+			t.Errorf("call %d (%s) went through %q, want the role's A2A route", i, f.paths[i], got)
+		}
 	}
 }
 

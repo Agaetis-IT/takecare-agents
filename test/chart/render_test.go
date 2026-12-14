@@ -263,6 +263,13 @@ func TestRanger(t *testing.T) {
 	if _, err := helmTemplate(t, releaseName, releaseNamespace, append(profileArgs("demo"), flagSet, "ranger.level=Expert", flagSet, "ranger.extra.sourceCIDRs={10.0.0.0/8}")...).CombinedOutput(); err != nil {
 		t.Errorf("ranger.extra at Expert is refused: %v", err)
 	}
+	out, err = helmTemplate(t, releaseName, releaseNamespace, append(profileArgs("demo"), flagSet, "ranger.caps.perAgent.requestsPerMinute=6")...).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "ranger.caps.perAgent is the Expert's") {
+		t.Errorf("ranger.caps.perAgent below Expert must be refused, got %v:\n%s", err, out)
+	}
+	if _, err := helmTemplate(t, releaseName, releaseNamespace, append(profileArgs("demo"), flagSet, "ranger.level=Expert", flagSet, "ranger.caps.perAgent.requestsPerMinute=6")...).CombinedOutput(); err != nil {
+		t.Errorf("ranger.caps.perAgent at Expert is refused: %v", err)
+	}
 }
 
 // values-prod.yaml as shipped refuses to render and names what is missing: a

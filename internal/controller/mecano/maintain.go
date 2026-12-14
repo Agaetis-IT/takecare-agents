@@ -134,7 +134,7 @@ func (w *Runner) maintain(ctx context.Context, mt *v1alpha1.TakeCareMaintenance,
 	if err != nil {
 		return failed(failNotFinished), err
 	}
-	run := engine.Run{Namespace: w.EngineNamespace, Agent: mecanoagent.AgentName(m), GatewayURL: p.Status.GatewayURL, Message: msg, ConversationID: mt.Name}
+	run := engine.Run{Namespace: w.EngineNamespace, Agent: mecanoagent.AgentName(m), GatewayURL: p.Status.GatewayURL, A2ARoute: roleagent.A2ARoute(RoleOf(m)), Message: msg, ConversationID: mt.Name}
 	if len(prop.listed) > 0 {
 		// The propose server's refusals and the pull requests it returned
 		// are read from the run's calls, never from the agent's answer

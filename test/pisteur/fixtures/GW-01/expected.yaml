@@ -10,3 +10,12 @@ findings:
         field: spec.egress[0].to[0]
         reason: EgressToOther
     remedy: docs/how-to/pisteur-findings.md#gw-01
+  - check: AGT-02
+    family: agent
+    severity: High
+    object: { group: kagent.dev, kind: Agent, namespace: pisteur-bench, name: bench-bypass }
+    evidence:
+      - ref: { group: takecare.agaetis.fr, kind: TakeCareRanger, name: main }
+        field: spec
+        reason: NoIdentityMarker
+    remedy: docs/how-to/pisteur-findings.md#agt-02
