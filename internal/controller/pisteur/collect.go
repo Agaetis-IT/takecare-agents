@@ -389,17 +389,32 @@ func (r *Reconciler) roleRoutes(ctx context.Context, role routes.Role) ([]pisteu
 	return out, nil
 }
 
-// bibPolicyOf reads a Bib policy as bib.AgentPolicy renders it: its JWT
-// providers' issuers and its rule's expressions, and the gateway's verdict.
+// bibPolicyOf reads a Bib policy as bib.AgentPolicy renders it: its
+// targets, its JWT mode and its providers' issuers and audiences, its
+// rule's expressions, and the gateway's verdict.
 func bibPolicyOf(p *unstructured.Unstructured) *pisteur.BibPolicy {
 	out := &pisteur.BibPolicy{Name: p.GetName()}
 	out.Verdict, _ = roleagent.Verdict(p)
+	targets, _, _ := unstructured.NestedSlice(p.Object, "spec", "targetRefs")
+	for _, t := range targets {
+		if m, ok := t.(map[string]any); ok {
+			kind, _ := m["kind"].(string)
+			name, _ := m["name"].(string)
+			if group, _ := m["group"].(string); kind != "HTTPRoute" || group != "gateway.networking.k8s.io" {
+				name = kind + "/" + name
+			}
+			out.Targets = append(out.Targets, name)
+		}
+	}
+	out.Mode, _, _ = unstructured.NestedString(p.Object, "spec", "traffic", "jwtAuthentication", "mode")
 	providers, _, _ := unstructured.NestedSlice(p.Object, "spec", "traffic", "jwtAuthentication", "providers")
 	for _, pr := range providers {
 		if m, ok := pr.(map[string]any); ok {
 			if iss, ok := m["issuer"].(string); ok {
 				out.Issuers = append(out.Issuers, iss)
 			}
+			auds, _, _ := unstructured.NestedStringSlice(m, "audiences")
+			out.Audiences = append(out.Audiences, auds...)
 		}
 	}
 	// A rule that does not require its expressions admits more than

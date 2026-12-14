@@ -245,7 +245,13 @@ type BibPolicy struct {
 	// Verdict is empty when the gateway accepted the policy whole at its
 	// generation; otherwise why not (roleagent.Verdict).
 	Verdict string
-	// Issuers are its JWT providers' issuers; Expressions its rule's.
+	// Targets are its targetRefs, an HTTPRoute by its name, any other kind
+	// as kind/name.
+	Targets []string
+	// Mode is its JWT authentication's mode; Audiences its providers'
+	// audiences, Issuers their issuers; Expressions its rule's.
+	Mode        string
+	Audiences   []string
 	Issuers     []string
 	Expressions []string
 }

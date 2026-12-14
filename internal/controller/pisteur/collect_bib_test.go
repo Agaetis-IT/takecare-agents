@@ -24,7 +24,8 @@ import (
 
 // The collector reads each role's routes by its role label, and each
 // route's own <route>-bib (ADR 0030, decision 9): the kind from the route,
-// the issuers and a Require rule's expressions from the policy, and the
+// the targets, the JWT mode, the issuers and audiences and a Require
+// rule's expressions from the policy, and the
 // gateway's verdict; a rule that is not a Require reads as none.
 func TestCollectRoleRoutes(t *testing.T) {
 	s := runtime.NewScheme()
@@ -64,6 +65,9 @@ func TestCollectRoleRoutes(t *testing.T) {
 	accepted.Object["status"] = map[string]any{"ancestors": []any{map[string]any{"conditions": []any{cond}}}}
 	allow := policy(role, mcpRoute, agent)
 	_ = unstructured.SetNestedField(allow.Object, "Allow", "spec", "traffic", "authorization", "action")
+	// Retargeted by hand and its mode loosened: read as they stand.
+	_ = unstructured.SetNestedField(allow.Object, "Optional", "spec", "traffic", "jwtAuthentication", "mode")
+	_ = unstructured.SetNestedSlice(allow.Object, []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "agentgateway-proxy"}}, "spec", "targetRefs")
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(
 		route(role, a2a, nil), route(role, mcpRoute, nil), route(role, model, map[string]string{routes.ModelLabel: "m"}),
 		accepted, allow,
@@ -81,10 +85,13 @@ func TestCollectRoleRoutes(t *testing.T) {
 	verdict, _ := roleagent.Verdict(allow)
 	want := map[string][]pisteur.RoleRoute{"takecare-system/doc.d": {
 		{Name: a2a, Kind: pisteur.RouteA2A, Bib: &pisteur.BibPolicy{
-			Name: a2a + routes.BibSuffix, Issuers: []string{keys.Issuer},
-			Expressions: []string{bib.AgentExpression(keys.Issuer, []string{operator})},
+			Name: a2a + routes.BibSuffix, Targets: []string{a2a}, Mode: "Strict", Audiences: []string{bib.Audience},
+			Issuers: []string{keys.Issuer}, Expressions: []string{bib.AgentExpression(keys.Issuer, []string{operator})},
 		}},
-		{Name: mcpRoute, Kind: pisteur.RouteMCP, Bib: &pisteur.BibPolicy{Name: mcpRoute + routes.BibSuffix, Verdict: verdict, Issuers: []string{keys.Issuer}}},
+		{Name: mcpRoute, Kind: pisteur.RouteMCP, Bib: &pisteur.BibPolicy{
+			Name: mcpRoute + routes.BibSuffix, Verdict: verdict, Targets: []string{"Gateway/agentgateway-proxy"},
+			Mode: "Optional", Audiences: []string{bib.Audience}, Issuers: []string{keys.Issuer},
+		}},
 		{Name: model, Kind: pisteur.RouteModel},
 	}}
 	if diff := cmp.Diff(want, inv.RoleRoutes); diff != "" {

@@ -115,10 +115,13 @@ func noBib(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 		switch {
 		case p.Verdict != "":
 			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "status.ancestors", Reason: v1alpha1.ReasonNoIdentityMarker})
+		case len(p.Targets) != 1 || p.Targets[0] != r.Name:
+			// Retargeted: the route's own name no longer says what it checks.
+			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.targetRefs", Reason: v1alpha1.ReasonNoIdentityMarker})
 		case inv.BibIssuer == "":
 			// No issuer read: the platform's BibReady says why, and the
 			// policies refuse every call meanwhile.
-		case len(p.Issuers) != 1 || p.Issuers[0] != inv.BibIssuer:
+		case len(p.Issuers) != 1 || p.Issuers[0] != inv.BibIssuer || p.Mode != "Strict" || !slices.Equal(p.Audiences, []string{bib.Audience}):
 			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.traffic.jwtAuthentication", Reason: v1alpha1.ReasonNoIdentityMarker})
 		case len(p.Expressions) != 1 || p.Expressions[0] != bib.AgentExpression(inv.BibIssuer, bibSubjects(inv, a.Role.Kind, r.Kind, agent)):
 			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.traffic.authorization", Reason: v1alpha1.ReasonNoIdentityMarker})

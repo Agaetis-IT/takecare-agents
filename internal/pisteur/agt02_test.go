@@ -65,6 +65,28 @@ func TestAGT02(t *testing.T) {
 		{"another issuer", func(inv *Inventory) { routeOf(inv, RouteModel).Bib.Issuers = []string{"https://other"} }, func(inv *Inventory) []evidence {
 			return []evidence{{policyRef(inv, RouteModel), "spec.traffic.jwtAuthentication", v1alpha1.ReasonNoIdentityMarker}}
 		}},
+		{"a policy retargeted to another route", func(inv *Inventory) {
+			routeOf(inv, RouteModel).Bib.Targets = []string{routeOf(inv, RouteMCP).Name}
+		}, func(inv *Inventory) []evidence {
+			return []evidence{{policyRef(inv, RouteModel), "spec.targetRefs", v1alpha1.ReasonNoIdentityMarker}}
+		}},
+		{"a policy with a second target", func(inv *Inventory) {
+			p := routeOf(inv, RouteMCP).Bib
+			p.Targets = append(p.Targets, "Gateway/agentgateway-proxy")
+		}, func(inv *Inventory) []evidence {
+			return []evidence{{policyRef(inv, RouteMCP), "spec.targetRefs", v1alpha1.ReasonNoIdentityMarker}}
+		}},
+		{"a JWT mode that is not Strict", func(inv *Inventory) { routeOf(inv, RouteA2A).Bib.Mode = "Optional" }, func(inv *Inventory) []evidence {
+			return []evidence{{policyRef(inv, RouteA2A), "spec.traffic.jwtAuthentication", v1alpha1.ReasonNoIdentityMarker}}
+		}},
+		{"another audience", func(inv *Inventory) {
+			routeOf(inv, RouteModel).Bib.Audiences = []string{"https://kubernetes.default.svc"}
+		}, func(inv *Inventory) []evidence {
+			return []evidence{{policyRef(inv, RouteModel), "spec.traffic.jwtAuthentication", v1alpha1.ReasonNoIdentityMarker}}
+		}},
+		{"no audience", func(inv *Inventory) { routeOf(inv, RouteMCP).Bib.Audiences = nil }, func(inv *Inventory) []evidence {
+			return []evidence{{policyRef(inv, RouteMCP), "spec.traffic.jwtAuthentication", v1alpha1.ReasonNoIdentityMarker}}
+		}},
 		{"the agent on its A2A route", func(inv *Inventory) {
 			routeOf(inv, RouteA2A).Bib.Expressions = []string{bib.AgentExpression(bibIssuer, []string{operatorSubject, bib.Subject(engNS, docAgent)})}
 		}, func(inv *Inventory) []evidence {
@@ -90,7 +112,11 @@ func TestAGT02(t *testing.T) {
 			inv.Agents = append(inv.Agents, Agent{Ref: agentRef(engNS, "takecare-mecano-m"), Role: mecano})
 			inv.RoleRoutes[mecano.Key()] = []RoleRoute{{
 				Name: routes.MCPRouteName(r, "cluster"), Kind: RouteMCP,
-				Bib: &BibPolicy{Name: routes.MCPRouteName(r, "cluster") + routes.BibSuffix, Issuers: []string{bibIssuer}, Expressions: []string{bib.AgentExpression(bibIssuer, []string{agent, operatorSubject})}},
+				Bib: &BibPolicy{
+					Name: routes.MCPRouteName(r, "cluster") + routes.BibSuffix, Targets: []string{routes.MCPRouteName(r, "cluster")},
+					Mode: "Strict", Audiences: []string{bib.Audience}, Issuers: []string{bibIssuer},
+					Expressions: []string{bib.AgentExpression(bibIssuer, []string{agent, operatorSubject})},
+				},
 			}}
 		}, func(*Inventory) []evidence { return nil }},
 	} {

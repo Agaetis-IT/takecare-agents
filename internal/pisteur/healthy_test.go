@@ -178,7 +178,8 @@ func docRoutes() []RoleRoute {
 	agent := bib.Subject(engNS, docAgent)
 	route := func(name, kind string, subjects ...string) RoleRoute {
 		return RoleRoute{Name: name, Kind: kind, Bib: &BibPolicy{
-			Name: name + routes.BibSuffix, Issuers: []string{bibIssuer},
+			Name: name + routes.BibSuffix, Targets: []string{name}, Mode: "Strict",
+			Audiences: []string{bib.Audience}, Issuers: []string{bibIssuer},
 			Expressions: []string{bib.AgentExpression(bibIssuer, subjects)},
 		}}
 	}
