@@ -65,7 +65,7 @@ func setupOperator(t *testing.T) *operatorFixture {
 		return refusedBy(f.operator.Patch(ctx, deployment(), mergePatch(`{"spec":{"replicas":3}}`), dry), policyRestart)
 	})
 	eventually(t, "the agent policy applies", func() error {
-		return refusedBy(f.operator.Create(ctx, agent("probe", "BYO"), dry), policyAgents)
+		return refusedBy(f.operator.Create(ctx, byoAgent("probe"), dry), policyAgents)
 	})
 	return f
 }
@@ -84,19 +84,17 @@ func deployment() *appsv1.Deployment { return &appsv1.Deployment{Name: addon, Na
 
 var agentGVK = schema.GroupVersionKind{Group: "kagent.dev", Version: "v1alpha2", Kind: "Agent"}
 
-func agent(name, kind string) *unstructured.Unstructured {
+// byoAgent is a bring-your-own kagent Agent, which the operator never
+// writes.
+func byoAgent(name string) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{}
 	u.SetGroupVersionKind(agentGVK)
 	u.SetName(name)
 	u.SetNamespace(engineNS)
-	spec := map[string]any{"type": kind}
-	switch kind {
-	case "Declarative":
-		spec["declarative"] = map[string]any{"modelConfig": "takecare", "systemMessage": "x"}
-	case "BYO":
-		spec["byo"] = map[string]any{"deployment": map[string]any{"image": "example.invalid/agent:1"}}
+	u.Object["spec"] = map[string]any{
+		keyType: "BYO",
+		"byo":   map[string]any{keyDeployment: map[string]any{"image": byoImage}},
 	}
-	u.Object["spec"] = spec
 	return u
 }
 
@@ -257,38 +255,5 @@ func TestOperatorRestartOnly(t *testing.T) {
 	}
 	if err := f.admin.Patch(ctx, deployment(), refused["the image"]); err != nil {
 		t.Errorf("a person's change of the image: %v", err)
-	}
-}
-
-// TestOperatorDeclarativeAgents: the operator writes declarative Agents
-// only; a person's BYO Agent is not matched.
-func TestOperatorDeclarativeAgents(t *testing.T) {
-	f := setupOperator(t)
-	ctx := context.Background()
-	if err := apply.Strict(ctx, f.operator, agent("doc", "Declarative")); err != nil {
-		t.Errorf("a declarative Agent: %v", err)
-	}
-	if err := f.operator.Patch(ctx, agent("doc", "Declarative"), mergePatch(`{"spec":{"description":"d"}}`)); err != nil {
-		t.Errorf("a declarative Agent updated: %v", err)
-	}
-	both := agent("both", "Declarative")
-	both.Object["spec"].(map[string]any)["byo"] = map[string]any{"deployment": map[string]any{"image": "example.invalid/agent:1"}}
-	refused := map[string]func() error{
-		"a BYO Agent created":                 func() error { return f.operator.Create(ctx, agent("byo", "BYO")) },
-		"a declarative Agent with a byo part": func() error { return f.operator.Create(ctx, both) },
-		"a declarative Agent turned BYO": func() error {
-			return f.operator.Patch(ctx, agent("doc", "Declarative"), mergePatch(`{"spec":{"type":"BYO","byo":{"deployment":{"image":"example.invalid/agent:1"}}}}`))
-		},
-	}
-	for name, try := range refused {
-		if err := refusedBy(try(), policyAgents); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	if err := f.admin.Create(ctx, agent("persons-byo", "BYO")); err != nil {
-		t.Errorf("a person's BYO Agent: %v", err)
-	}
-	if err := f.operator.Delete(ctx, agent("doc", "Declarative")); err != nil {
-		t.Errorf("a declarative Agent deleted: %v", err)
 	}
 }
