@@ -32,6 +32,18 @@ func TestOperatorAdmission(t *testing.T) {
 		"takecare-operator-configmaps":         {operator},
 		"takecare-operator-restart-only":       {operator, {Name: "release-namespace", Expression: "request.namespace == '" + releaseNamespace + "'"}},
 		"takecare-operator-declarative-agents": {operator},
+		"takecare-operator-model-configs":      {operator},
+		"takecare-operator-mcp-servers":        {operator},
+	}
+	// The validations of each policy, every one with reason Forbidden: the
+	// engine objects' policies bound one level or part of what the
+	// operator renders per validation (test/admission proves each bites).
+	validations := map[string]int{
+		"takecare-operator-configmaps":         1,
+		"takecare-operator-restart-only":       1,
+		"takecare-operator-declarative-agents": 9,
+		"takecare-operator-model-configs":      4,
+		"takecare-operator-mcp-servers":        2,
 	}
 	corpus := map[string][]string{
 		profileProd: {},
@@ -61,8 +73,13 @@ func TestOperatorAdmission(t *testing.T) {
 				if d := cmp.Diff(conditions, p.Spec.MatchConditions); d != "" {
 					t.Errorf("%s: matchConditions (-want +got):\n%s", p.Name, d)
 				}
-				if len(p.Spec.Validations) != 1 || p.Spec.Validations[0].Reason == nil || *p.Spec.Validations[0].Reason != metav1.StatusReasonForbidden {
-					t.Errorf("%s: validations %v, want one, reason Forbidden", p.Name, p.Spec.Validations)
+				if len(p.Spec.Validations) != validations[p.Name] {
+					t.Errorf("%s: %d validations, want %d", p.Name, len(p.Spec.Validations), validations[p.Name])
+				}
+				for i, v := range p.Spec.Validations {
+					if v.Reason == nil || *v.Reason != metav1.StatusReasonForbidden {
+						t.Errorf("%s: validation %d reason %v, want Forbidden", p.Name, i, v.Reason)
+					}
 				}
 				if p.Name != "takecare-operator-configmaps" {
 					continue
