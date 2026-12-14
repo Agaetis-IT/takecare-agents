@@ -985,10 +985,19 @@ ranger_per_agent_checks() {
   check "at Expert, ranger-caps counts a budget per agent and the Ranger lists per-agent-request-limit" \
     bash -c "[[ \$(kubectl -n ${NS} get agentgatewaypolicy ranger-caps -o jsonpath='{.spec.traffic.rateLimit.local[1].requests}/{.spec.traffic.rateLimit.local[1].key}') == '30/jwt.iss + \" \" + jwt.sub' ]] && kubectl get takecareranger main -o jsonpath='{range .status.markers[?(@.policy==\"ranger-caps\")]}{.name} {end}' | grep -q per-agent-request-limit"
   op="$(op_token)"
-  for _ in $(seq 80); do
-    code="$(bib_code "$BIB_TOKEN" "$mcp")"
-    codes+=("$code")
-    [[ "$code" == 429 ]] && n429=$((n429 + 1)) && break
+  # The calls run in one loop inside the probe pod: one kubectl exec per
+  # call takes about a second, slow enough for the minute's refill to keep
+  # up with 80 calls (measured in CI). A burst of 60 within seconds meets
+  # the agent's 30. Up to three bursts, five seconds apart, while the proxy
+  # takes the new policy.
+  # shellcheck disable=SC2016 # expanded by the pod's shell, not here
+  local burst='i=0; while [ "$i" -lt 60 ]; do c=$(curl -s -o /dev/null -m 10 -w "%{http_code}" -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -H "Authorization: Bearer $1" -d "$3" "$2"); echo "$c"; [ "$c" = 429 ] && break; i=$((i + 1)); done'
+  local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}'
+  for _ in 1 2 3; do
+    codes=() code=none
+    while read -r c; do codes+=("$c") code="$c"; done < <(kubectl -n kagent exec smoke-a2a -- sh -c "$burst" sh "$BIB_TOKEN" "$mcp" "$init" 2>/dev/null || true)
+    [[ "$code" == 429 ]] && n429=1 && break
+    sleep 5
   done
   opcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Authorization: Bearer ${op}" \
     "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
