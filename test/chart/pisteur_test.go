@@ -141,7 +141,8 @@ func pisteurDemoGap(t *testing.T, extra ...string) []string {
 	inv.BibIssuer, inv.OperatorSubject = "https://kubernetes.default.svc.cluster.local", bib.Subject(releaseNamespace, "takecare-operator")
 	bibRoute := func(name, kind string, subject string) pisteur.RoleRoute {
 		return pisteur.RoleRoute{Name: name, Kind: kind, Bib: &pisteur.BibPolicy{
-			Name: name + routes.BibSuffix, Issuers: []string{inv.BibIssuer},
+			Name: name + routes.BibSuffix, Targets: []string{name}, Mode: "Strict",
+			Audiences: []string{bib.Audience}, Issuers: []string{inv.BibIssuer},
 			Expressions: []string{bib.AgentExpression(inv.BibIssuer, []string{subject})},
 		}}
 	}
