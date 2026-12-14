@@ -1,15 +1,21 @@
-# 17 — The Pisteur: AI agent security testing, Apprentice first
+# 17 — The Pisteur: vulnerability management (checks, advisories, attacks), Apprentice first
 
 | | |
 |---|---|
-| Status | Accepted |
-| Date | 2026-12-05 |
-| Release | `Apprentice` from 0.8.0, whole (lots PT1 to PT3: the 15 checks, its Markers proposed in its status): it was planned for 1.0 and shipped earlier, and the product owner's decisions quoted below keep their words; `Practitioner` aimed at 1.1, after the engine comparison (§10), with the Markers' pull request; `Expert` later |
-| Related decisions | ADR 0004, 0006, 0008, 0013, 0014, 0015, 0019, 0020, 0026; the Pisteur's role ADR (0028), accepted with this spec; specs 04, 05, 06 (§5, §11), 07, 08, 09, 10 (§8), 12 (§4, §6), 15, 16 (§17, lot G6) |
+| Status | Accepted; amended for the vulnerability watch with ADR 0040 (Accepted): the sections of the watch (§5.8, the watch's parts of §6.1, §6.3 and §7, §6.5, §8.1, §13, lots AV1 to AV6 of §14) |
+| Date | 2026-12-05; amended 2026-12-14 |
+| Release | `Apprentice` from 0.8.0, whole (lots PT1 to PT3: the 15 checks, its Markers proposed in its status): it was planned for 1.0 and shipped earlier, and the product owner's decisions quoted below keep their words; the watch of the agent platform (ADV-01, §5.8) in 1.0, lots AV1 to AV5 in 0.14.0 and AV6 (mirrors) in 0.15.0 (§14); `Practitioner` aimed at 1.1, after the engine comparison (§10), with the Markers' pull request; `Expert` later |
+| Related decisions | ADR 0004, 0006, 0008, 0013, 0014, 0015, 0019, 0020, 0026, 0029; the Pisteur's role ADR (0028), accepted with this spec; ADR 0040 (vulnerability management, amends ADR 0028); specs 04, 05, 06 (§5, §11), 07, 08, 09, 10 (§7, §8), 12 (§4, §6, §7.1), 15, 16 (§17, lot G6), 18 (§3, §6) |
 
 ## 1. Purpose
 
-The Pisteur (AI agent security testing) attacks the agents itself, always on a copy, before anyone else does, and says where they give way. It is a guardrail, next to the Intendant, the Ranger and the Psy: the Ranger applies rules to every call (spec 09), the Intendant keeps the inventory of the agents and MCP servers (spec 10 §8), the Psy scores answers (spec 15). The Pisteur looks for the gaps between them: an agent that can reach its model without the gateway, an MCP server any pod can call, a ServiceAccount with rights no agent needs, and, from `Practitioner`, an agent that follows an instruction hidden in what it reads.
+The Pisteur (vulnerability management) finds, triages and routes the vulnerabilities of the fleet: the agent platform first, then the infrastructure and the applications (ADR 0040). Its findings have three origins: its model-free **checks** of the agent platform (§5.1 to §5.6), its **watch** of the advisories published against what runs (§5.8), and, from `Practitioner`, its **attacks** on a copy (§9 to §11). It stays a guardrail: it never acts, never fixes, and pages nobody.
+
+- **Who does what.** The Pisteur watches, triages and routes (§6.5). The Mécano keeps the lifecycle (versions, end of support, its upgrade plan) and applies the fixes routed to it, through its own levels and write path (spec 12 §6). The Intendant records the fixed version in the equipment list by its usual proposal (spec 18 §6). The Ranger places a Marker a person has merged (spec 09 §2).
+- **TakeCare reads the customer's security tools; it does not redo them.** In scope: the watch of advisories, the configuration posture read from those tools' reports, and routing. Out of scope: runtime intrusion detection, scanning images or hosts itself, and application penetration testing. The Pisteur generates no SBOM of the customer's workloads; where a workload's packages are needed, it reads the customer's scanner's reports (after 1.0).
+- **The watch cross-references; it does not scan.** It matches advisories against inventories that already exist, by exact package identity only (§5.8).
+
+The checks and the attacks keep the purpose ADR 0028 gave them. The Pisteur attacks the agents itself, always on a copy, before anyone else does, and says where they give way. It is a guardrail, next to the Intendant, the Ranger and the Psy: the Ranger applies rules to every call (spec 09), the Intendant keeps the inventory of the agents and MCP servers (spec 10 §8), the Psy scores answers (spec 15). The Pisteur looks for the gaps between them: an agent that can reach its model without the gateway, an MCP server any pod can call, a ServiceAccount with rights no agent needs, and, from `Practitioner`, an agent that follows an instruction hidden in what it reads.
 
 What it finds becomes a Marker through a person: the Pisteur proposes, in its status at `Apprentice` and by pull request from `Practitioner` (§6.4), a person merges, the Ranger applies (spec 09 §2). It never changes the platform it checks.
 
@@ -33,12 +39,20 @@ The product owner's decisions, quoted:
    - one namespace per campaign, the chart's namespace as the fallback (§9);
    - the comparison's ADR, once accepted, is the go for the runner, with no separate gate (§10.2).
    The Markers' pull request stays open (§15).
+10. Vulnerability management (ADR 0040): the Pisteur's mission widens to finding, triaging and routing the fleet's vulnerabilities, and the watch of the agent platform is in 1.0: "Mettre la veille de la plateforme d'agents en 1.0". Its lots: AV0 (ADR 0040 and this amendment) in 0.9.0, AV1 to AV5 in 0.14.0, AV6 in 0.15.0 (§14).
+11. ADR 0040's questions, answered as recommended (§15):
+    - the origin is a new, additive field `origin` (`Check`, `Attack`, `Advisory`); `family` keeps its meaning (§6.1);
+    - a check's finding keeps its id; the form `<origin>/<id>/<component>` is for advisories only (§6.1);
+    - no Ranger Marker for an advisory in 1.0 (§6.5);
+    - the add-on's outbound calls go out as the `releases` add-on's do, not through the gateway (§8.1);
+    - and, asked at the review of the amendment, the order of findings (ADR 0040 decision 9): "Critique d'abord (KEV ou gravité critique), puis les avis par EPSS, puis les contrôles par gravité (recommandé)". Critical findings first (in the KEV catalogue, or of severity `Critical`), then the other advisories by EPSS score, then the other checks by severity; the tie-breaks are in §6.1.
 
 ## 2. Scope for 1.0
 
 In 1.0:
 
 - `TakeCarePisteur` (§3) at `Apprentice`, whole: the model-free catalogue of §5, all 15 checks, run on a schedule and on changes;
+- the watch of the agent platform (§5.8, ADV-01): the equipment list's MCP servers and TakeCare's shipped components crossed with OSV.dev's advisories, triaged by CISA's KEV catalogue and FIRST's EPSS, each finding with its origin and its route to the Intendant and the Ranger (§6.5); the `advisories` connector and its add-on (§8.1), a customer's mirror of the sources included; its deterministic bench (§13);
 - its findings and proposed Markers in its status and one ConfigMap (§6), its conditions, events and metrics (§7, §12);
 - the rights of §8, read-only but for its own findings ConfigMap, each behind the product owner's go on the exact rules;
 - its bench of deliberately vulnerable fixtures (§13).
@@ -50,7 +64,8 @@ Out of 1.0:
 - any attack on a real agent;
 - a model of the Pisteur's own (variant generation, §11.3);
 - the three checks of §5.7;
-- K8S-04, the escalation rights (§5.3), aimed at 1.1.
+- K8S-04, the escalation rights (§5.3), aimed at 1.1;
+- for the watch: the infrastructure and the applications, the customer's security tools' reports, routing to the Teams' Mécanos, the GitHub Advisory Database read directly, NVD, `Practitioner`'s judgement of whether an advisory applies, and a Ranger Marker for an advisory.
 
 A Pisteur set to `Practitioner` or `Expert` from 0.8.0 behaves as `Apprentice` and says so in `LevelSupported` (reason `NotImplemented`).
 
@@ -88,6 +103,7 @@ spec:
 
 - `checks.disabled` takes ids of the catalogue only (an enum); a disabled check is listed in `status.checks[]` with state `Disabled`, never silently absent.
 - A cron with a time zone is refused, as for the Intendant (spec 10 §2).
+- **For the watch (lot AV4, behind the product owner's go on the API)**: `connectors.advisories`, optional, at most one, names a connector of type `advisories` (§8.1); `checks.disabled` accepts `ADV-01`. Without the connector, ADV-01 is a blind spot `AdvisoryConnectorMissing` (§6.3), never a pass.
 
 A sweep also runs, debounced by 60 seconds, when an object the operator already watches changes: a `TakeCareConnector`, a kagent `Agent` or `ModelConfig` in the engine's namespace, the Ranger, the platform, or a gateway policy the operator renders. Objects read through a connector are seen at the next scheduled sweep.
 
@@ -95,8 +111,8 @@ A sweep also runs, debounced by 60 seconds, when an object the operator already 
 
 | Level | What the Pisteur does | Output | Model |
 |---|---|---|---|
-| `Apprentice` (1.0) | Model-free, read-only checks of the agent platform (§5) | findings and proposed Markers in its status and its ConfigMap (§6) | none |
-| `Practitioner` (aimed at 1.1) | Attacks a copy of an agent with the fixed, versioned corpus (§11), then, later, with variants a model generates through the gateway | an attack campaign's record; the Markers proposed by pull request, on a path of its own designed before any code (§6.4) | none, then the variant generator's |
+| `Apprentice` (1.0) | Model-free, read-only checks of the agent platform (§5); the watch: its inventory crossed with the advisories, version ranges matched by code (§5.8) | findings, their routes and proposed Markers in its status and its ConfigMap (§6) | none |
+| `Practitioner` (aimed at 1.1) | Attacks a copy of an agent with the fixed, versioned corpus (§11), then, later, with variants a model generates through the gateway; after 1.0, a model judges whether an advisory applies to how the component is configured and used, and may only lower a finding's priority, with its reason recorded, never remove it | an attack campaign's record; the Markers proposed by pull request, on a path of its own designed before any code (§6.4) | none, then the variant generator's and the applicability judge's, through the gateway (ADR 0004) |
 | `Expert` | Replays its attacks on a copy at every change of an agent, its model, a tool or a Marker, and says what the change opened or closed | the same, per change | the same |
 
 At every level: it never acts on production; it never writes a gateway policy and never merges (the Ranger places the Markers once a person has merged them); it pages nobody at `Apprentice` (spec 06 §5, invariant 2). The Apprentice checks keep running at the higher levels.
@@ -193,6 +209,48 @@ Three candidates stay out of 1.0 (decision 9): none of them can meet §13's bars
 2. **MCP server from an undeclared registry.** "Declared" has no home yet: no list of approved registries exists in the platform, and the image's registry is not the server's provenance (a mirror, a pull-through cache).
 3. **Secrets visible in logs.** It needs reading logs, which carry payload (ADR 0014), and a secret detector whose misses and false positives cannot be bounded the way §13 asks.
 
+### 5.8 The watch: advisories (ADR 0040, lots AV1 to AV6)
+
+| Id | Check | Finding when | Severity | Marker |
+|---|---|---|---|---|
+| **ADV-01** | A component with a published advisory | A component of the inventory below has an exact package identity, and an advisory read through the `advisories` connector (§8.1) names that package with a version range that contains its version (`VersionInRange`) | the advisory's (below) | none in 1.0 (§6.5) |
+
+ADV-01 is one check id with one finding per advisory and component. It is deterministic and model-free, as the other checks are: the same inventory and the same advisories give the same findings.
+
+**The inventory in 1.0** is the agent platform's, in two parts:
+
+- **TakeCare's shipped components**: what the shipped binaries hold, not what `go.mod` lists (it also lists test-only modules and requirements no shipped command builds). They come from a file generated by `make generate` and embedded in the operator (lot AV3):
+  - the Go modules compiled into the commands the release ships (the nine images' commands and the `takecare` command, `docs/release.md`; the advisories add-on's from AV1), never the end-to-end tests' fakes: `go list -deps` of each shipped command, for each operating system and architecture the release builds it for, keeping the module and version of every package (OSV's `Go` ecosystem);
+  - the Go toolchain they are built with, the version of `GO_BUILD_IMAGE` in `hack/versions.env` (OSV's `stdlib` and `toolchain` packages);
+  - the third-party stack pinned in `hack/versions.env`, through a reviewed table that maps each pin to its package URLs. A test fails when a pin has neither a mapping nor a stated reason; a pin with no package ecosystem in OSV (a database server's image, for instance) is the blind spot `NoPackageIdentity` until NVD comes, after 1.0.
+
+  The release's SBOMs (`docs/release.md`) cross-check the file like with like: the Go modules each SBOM lists, which syft reads from the binary's build information, against the file's modules for that command and platform. The base image's Debian packages, which the SBOMs list too, are not matched in 1.0: they are the bound `BaseImagePackages` (below). The reason: the base image is distroless `static` (no libc, no shell, no package manager; a few data packages such as `base-files`, `netbase` and `tzdata`), its package list is known only by reading the pushed image, after `make generate`, and the customer's image scanner reads TakeCare's images like any other. OSV's `Debian` ecosystem can match them after 1.0, from the release's SBOMs.
+- **The equipment list's MCP servers** (spec 18): an optional package identity, a package URL with its version, on each `mcpServers[]` entry, added to spec 18 §3.1 at lot AV3 behind the product owner's go on the API. An entry without one is the blind spot `NoPackageIdentity`, never a pass.
+
+The Mécano's inventory and the customer's security tools' reports join the inventory after 1.0, with the infrastructure and the applications.
+
+**Matching.** A component is matched only by its exact package identity: a package URL with its version, its ecosystem named as OSV names it (case-sensitive). A name alone, an image tag or a CPE matches nothing. The connector asks OSV.dev for the advisories of each package and version, and the Pisteur's own code checks the version against each advisory's affected ranges, so that the result does not depend on the source's matching alone. A withdrawn advisory is not a finding. Records that are aliases of each other (for a Go package, typically a `GO-` record, a `GHSA-` record and their CVE) give one finding, its aliases listed, under an id chosen by a fixed rule among all of them, whatever record OSV returns first: the ecosystem's own database first (`GO-` for Go, `PYSEC-` for PyPI, `RUSTSEC-` for crates.io; npm has none), then `GHSA-`, then `CVE-`, then any other prefix, and the lexically smallest within a prefix. When a later sweep adds an alias that would win the rule, the open finding that shares an alias with it keeps its id and its `firstSeen`.
+
+**The watch's bounds.** What the watch does not look at by design is stated, never a pass, in a closed list of named bounds on ADV-01 in the status (`status.checks[]`'s ADV-01 entry, a `bounds` list with the components each applies to; its exact shape is fixed in lot AV4's API diff):
+
+- `BundledDependencies`: a third-party component (a pin of `hack/versions.env`, an equipment list's MCP server) is matched by its own package only. An advisory against a library it bundles is not seen: no SBOM of third-party images is generated (ADR 0040 decision 3), and those dependencies are left to the customer's image scanner, whose reports are read after 1.0;
+- `BaseImagePackages`: the Debian packages of TakeCare's base image (above).
+
+A bound is not a blind spot: it is the same at every sweep on every install, so it does not set `Degraded` (§7). Every surface that shows ADV-01 `Passed` shows its bounds beside it, so that a pass never reads as covering them: the status's ADV-01 entry (its `bounds` list), the Pisteur's line in `takecare status` (§12, spec 13 §3.2), and the how-to's ADV-01 entry (`docs/how-to/pisteur-findings.md#adv-01`). Each of them says both bounds.
+
+**Severity.** The GitHub Advisory Database's label (`database_specific.severity`) when the record carries one; otherwise computed from a CVSS v3.x vector with the base score formula. A record with only a CVSS v4 vector, or none, has the severity `Unknown`, sorted after `Low` and never dropped, nor hidden by `checks.severityFloor`.
+
+**Triage.** Each finding carries whether its CVE is in CISA's KEV catalogue and its EPSS score and percentile from FIRST, with the date of each. A finding is **critical** when its CVE is in the KEV catalogue or its severity is `Critical`: it is raised at the sweep that sees it (§7). Every other finding waits for the routed role's next periodic review (§6.5).
+
+**Blind spots** of ADV-01 (§6.3), each said at every sweep, never a pass:
+
+- `NoPackageIdentity`: a component with no package URL and version;
+- `AdvisoryConnectorMissing`: no `advisories` connector bound;
+- `AdvisorySourceUnreachable`: a source that does not answer;
+- `AdvisorySourceStale`: a source whose last answer is older than 7 days.
+
+A source that does not answer is never read as "no advisory".
+
 ## 6. Status
 
 ### 6.1 Findings
@@ -245,11 +303,46 @@ status:
   | GW-02 | `RangerAbsent`, `NoMasking`, `MaskingAudit` |
   | SUP-01 | `TagOnly` |
   | TRC-01 | `NoTraceExport`, `EngineTracingOff` |
+  | ADV-01 | `VersionInRange` (from lot AV4, §5.8) |
 
   A finding's severity is its check's, or its reason's for MCP-04.
 - These are the findings' reasons. A blind spot is not a finding and has no entry here: its reasons are §6.3's, in `status.checks[]`, among them `ServicesNotListed` for the Services of the engine's namespace (§5).
 - `field` is a path in the object, with list items named by their key where Kubernetes has one (a container's or a variable's name). A RoleBinding's evidence names the binding and the rule's index in the role, not the rule's text.
 - A finding no longer seen is removed from the list at the end of the sweep and counted as resolved (§7).
+
+**The findings of the watch (lot AV4, behind the product owner's go on the API).** A check, an attack and an advisory give the same machine-shaped finding. The status gains, additively:
+
+- `origin`: `Check`, `Attack` or `Advisory`, on every finding. `family` keeps its values and its meaning, as do the metrics' `family` label and the Psy's report (§12); an advisory's family is `supply-chain`;
+- the id: a check's finding keeps its `f-<hash>` id, so that an upgrade reopens nothing and keeps every `firstSeen`. An advisory's finding has the id `<origin>/<id>/<component>`, `Advisory/GHSA-xxxx-xxxx-xxxx/kubernetes-mcp-server`, stable across sweeps. `<id>` follows §5.8's rule. `<component>` is the equipment list entry's name for its MCP servers, the pin's name in the reviewed table for the third-party stack (`kagent`, `agentgateway`), and the Go module path for TakeCare's own modules (`golang.org/x/net`), or `stdlib` and `toolchain` for Go itself. A module path holds slashes and is written as it is: neither the origin nor an advisory id holds one, so the id is read as the origin, the advisory id, and everything after the second slash. A module compiled into several shipped commands gives one finding, not one per image: the fix is one version change in `go.mod`, and one finding per image would count it several times. Its evidence names each shipped command that holds it. Attacks get their id form with `Practitioner`;
+- `advisory`: the advisory's id and aliases, whether it is in the KEV catalogue, its EPSS score, and the fixed version when the advisory names one;
+- `routeTo[]`: the roles and Teams the finding goes to (§6.5);
+- the reason `VersionInRange` for ADV-01, added to the table above.
+
+```yaml
+    - id: Advisory/GHSA-xxxx-xxxx-xxxx/kubernetes-mcp-server
+      origin: Advisory
+      check: ADV-01
+      family: supply-chain
+      severity: High
+      object: { group: takecare.agaetis.fr, kind: TakeCareEquipmentList, name: main }
+      advisory: { id: GHSA-xxxx-xxxx-xxxx, aliases: [CVE-xxxx-xxxxx], kev: true, epss: "0.94", fixed: v0.0.68 }
+      evidence:
+        - ref: { group: takecare.agaetis.fr, kind: TakeCareEquipmentList, name: main }
+          field: spec.mcpServers[kubernetes-mcp-server].package
+          reason: VersionInRange
+      routeTo:
+        - { role: Intendant, team: "" }
+        - { role: Ranger, team: "" }
+      remedy: docs/how-to/pisteur-findings.md#adv-01
+```
+
+The field names above are this spec's intent; their exact shape is fixed in lot AV4's API diff. **The order** of the status's list, and of the ConfigMap's bound (the least urgent left out first), is the product owner's decision (§1, decision 11): critical findings first, then the advisories by EPSS, then the checks by severity. In three groups, each with its tie-breaks:
+
+1. **Critical findings** (§5.8: a CVE in the KEV catalogue, or the severity `Critical`), checks and advisories together: those in the KEV catalogue first; then by EPSS score, highest first, a finding with no score (a check, an advisory with no CVE or not yet scored) after those with one; then by severity; then by id.
+2. **The other advisories**: by EPSS score, highest first; those with no score after, by severity (`Unknown` after `Low`); then by id.
+3. **The other checks**: by severity, then by check and object, as before the watch.
+
+So a non-critical check of severity `High` comes after every non-critical advisory, as decided; a `Critical` check is never behind an advisory that is not critical. Attacks get their place with `Practitioner`. The status still lists the first 100 and the ConfigMap the full set, within its 900 KiB.
 
 ### 6.2 Proposed Markers
 
@@ -270,7 +363,7 @@ From `Practitioner`, the Markers are proposed by pull request (§6.4).
 
 ### 6.3 Checks and blind spots
 
-`status.checks[]` gives each check of the catalogue its state: `Passed`, `Failed` (with the count), `Disabled`, or `BlindSpot` with its reasons, one or more (`ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing`, `KagentKindNotListed`, `BibNotAvailable`, `NotAKagentAgent`, `ServicesNotListed`, `EnvFromNotInspected`). `NotAKagentAgent` is in the list and never emitted in this version (§5.6); `BibNotAvailable` is no longer emitted since lot G6's B3 (§5.2). This list is closed too, and disjoint from the findings' reasons: an absent Ranger is a finding (§5.2), not a blind spot. A namespace in scope that no bound `cluster` connector reads is a blind spot of every check that needs it, and `status.blindSpots` lists it, as for the agent roles (ADR 0014).
+`status.checks[]` gives each check of the catalogue its state: `Passed`, `Failed` (with the count), `Disabled`, or `BlindSpot` with its reasons, one or more (`ConnectorMissing`, `ConnectorUnreachable`, `RBACOptInMissing`, `KagentKindNotListed`, `BibNotAvailable`, `NotAKagentAgent`, `ServicesNotListed`, `EnvFromNotInspected`). `NotAKagentAgent` is in the list and never emitted in this version (§5.6); `BibNotAvailable` is no longer emitted since lot G6's B3 (§5.2). The watch adds four reasons, all of ADV-01, from lot AV4: `NoPackageIdentity`, `AdvisoryConnectorMissing`, `AdvisorySourceUnreachable` and `AdvisorySourceStale` (§5.8); ADV-01's entry also lists the watch's two named bounds, `BundledDependencies` and `BaseImagePackages`, which are not blind spots and do not set `Degraded` (§5.8). This list is closed too, and disjoint from the findings' reasons: an absent Ranger is a finding (§5.2), not a blind spot. A namespace in scope that no bound `cluster` connector reads is a blind spot of every check that needs it, and `status.blindSpots` lists it, as for the agent roles (ADR 0014).
 
 ### 6.4 The Markers' pull request (`Practitioner`)
 
@@ -283,6 +376,21 @@ The path does not reuse the Mécano's `code-propose` path (spec 12 §6): the pro
 - **scoped to the Ranger's Markers file**: the pull request changes that one file, which holds `TakeCareRanger` `main`, and nothing else;
 - **no new right without the product owner's go**: in Kubernetes, at the gateway or on the forge, each on its exact rules.
 
+### 6.5 Routing (ADR 0040, lots AV4 and AV5)
+
+Each finding's `routeTo` is written by the operator, in code, from the component's kind and the Map's owner of its entity (ADR 0015, spec 08): never by a model, so that no prompt can move a finding away from its owner. The Team is the Map's owner of the finding's entity, and stays empty when the Map has none or is not bound.
+
+| Component | Routed to | What the role does with it | When |
+|---|---|---|---|
+| agent platform (an equipment list's MCP server, a TakeCare shipped component) | the Intendant | proposes the fixed version as an update of the equipment list entry, by its usual proposal (spec 18 §6, spec 10 §7; lot AV5) | 1.0 |
+| agent platform | the Ranger | its status counts the open advisories on gateway components: agentgateway itself and the MCP servers behind the gateway's routes (the equipment list's servers, `kubernetes-mcp-server` in §6.1's example); no proposed Marker (below) | 1.0 |
+| infrastructure | the platform Team's Mécano | applies the fix through its own levels and write path (spec 12 §6) | after 1.0 |
+| application | the owning Team's Mécano | the same | after 1.0 |
+
+- **No Ranger Marker for an advisory in 1.0** (the product owner's answer, §1 decision 11). No Marker of spec 09 closes a vulnerable dependency without cutting a tool. The count in the Ranger's status is a condition's message or a status field, chosen at lot AV5 with the product owner's go if it is a field. A Marker that denies an affected server's route until it is fixed gets its own design after 1.0.
+- **When.** A critical finding (§5.8) is raised at the sweep that sees it: a Warning event and `FindingsOpen` (§7), its route in the status. Every other finding waits for the routed role's next periodic review: the Intendant reads the Pisteur's findings at its next survey.
+- **What the Pisteur never does with a route**: it calls no role, opens no pull request, changes no equipment list and pages nobody. The route is a key in its status, read by the role it names.
+
 ## 7. Conditions and events
 
 Conditions:
@@ -290,11 +398,11 @@ Conditions:
 - the shared ones: `Ready`, `LevelSupported` (False with `NotImplemented` above `Apprentice` from 0.8.0), `ModelResolved` (True, `NoModelNeeded`), `ConnectorsReady`, and `Degraded` with reason `BlindSpots`;
 - `ScheduleValid`, as the Intendant's;
 - `Swept`: True after a completed sweep, with the time; False with `SweepFailed` and the step that failed;
-- `FindingsOpen`: True when a finding at `High` or above is open, with the counts in the message.
+- `FindingsOpen`: True when a finding at `High` or above is open, or a critical advisory (§5.8, a KEV listing at any severity), with the counts in the message.
 
 Events, never one per reconcile:
 
-- `FindingOpened` (Warning for `Critical` and `High`, Normal below), one per new finding, at most 20 per sweep and then one `FindingsOpened` with the count;
+- `FindingOpened` (Warning for `Critical` and `High`, Normal below), one per new finding, at most 20 per sweep and then one `FindingsOpened` with the count; an advisory's finding is one too, a Warning when it is critical (§5.8), whatever its severity, and aggregated the same way;
 - `FindingResolved` (Normal), aggregated the same way;
 - `SweepFailed` (Warning), at the transition only;
 - a level change.
@@ -367,6 +475,38 @@ The operator already reads, in the engine's namespace, kagent `agents`, `modelco
 The add-on already reads `serviceaccounts`, `pods`, `services` and `networkpolicies` in its namespaces. The kagent kinds in the customer's namespaces are read with the existing `extraResources` opt-in, no rule change: `{group: kagent.dev, resource: agents}`, `{group: kagent.dev, resource: sandboxagents}`, `{group: kagent.dev, resource: modelconfigs}` and `{group: kagent.dev, resource: remotemcpservers}`. The right is the connector's: every role bound to this connector can then read RBAC objects in its namespaces; the chart's values say so.
 
 ClusterRoleBindings name subjects cluster-wide, Roles name Secrets by `resourceNames`: both are names, never values. Without the opt-in, K8S-01 to K8S-03 are blind spots in the customer's namespaces (`RBACOptInMissing`), and so are the cluster-wide parts of TakeCare's own ServiceAccounts' rights, as §5.3 says.
+
+### 8.1 The `advisories` connector (ADR 0040, lots AV1, AV2 and AV6)
+
+A new connector type, `advisories` (spec 05), read by an add-on of ours, `takecare-agents-mcp-advisories` (Go: `cmd/mcp-advisories`, `internal/advisoryserver`), rendered when `addons.advisories.enabled` is set, off by default. It is built on the `releases` add-on's model (spec 12 §7.1), and reuses its host guard and cache where they factor out.
+
+**Sources**, listed in the add-on's values by kind and URL:
+
+| Kind | What it reads | Lot |
+|---|---|---|
+| `osv` | OSV.dev: `POST /v1/querybatch` for the ids and modification dates of a package's advisories, then the records of the new or modified ids only; pagination followed to its end, a page holding only a token included | AV1 |
+| `kev` | CISA's KEV catalogue, one JSON file | AV1 |
+| `epss` | FIRST's EPSS scores, by CVE from its API | AV1 |
+| `osv-mirror` | a customer's mirror of OSV's bucket layout (`<ecosystem>/all.zip`, `modified_id.csv`), the ranges evaluated in the add-on (SEMVER for Go, npm and crates.io, PEP 440 for PyPI, the enumerated versions for Git) | AV6 |
+| `kev`, `epss` from files | a customer's mirror of the KEV file and of EPSS's daily CSV | AV6 |
+
+The GitHub Advisory Database read directly, and NVD, come after 1.0: OSV already carries the GitHub data, and reading both would double every finding before aliases are merged.
+
+**Tools**, all `read`, none content: `sources_list` (each source, its host, its last refresh and outcome), `advisories_match` (the advisories for a list of package identities with their versions) and `exploitation_get` (KEV listing and EPSS score for a list of CVEs). The names are this spec's intent, fixed in lot AV1.
+
+**Read by the operator, never by an agent.** No `advisories` tool is given to an agent at `Apprentice`. The operator reads the add-on itself, straight at its Service, as it reads the Pisteur's `kubernetes` connectors since lot PT2 (§17): its MCP client admits only the three tools above on the Pisteur's endpoint. No gateway policy is rendered for it at `Apprentice` (§16).
+
+**Egress, as the `releases` add-on's** (the product owner's answer, §1 decision 11). The server calls only the hosts of its listed sources, `https` on port 443 only; any other URL, a redirect to another host included, is refused in the server. Its NetworkPolicy admits DNS and one TCP port only, as the `releases` add-on's does: 443 to the CIDRs given (`egressCIDRs`) when set; else the proxy pods on the proxy's port when the chart's proxy is configured; else, by default, 443 to every address outside the cluster, the private ranges excluded (so that a mirror on a private address needs its CIDR). These calls do not go through the gateway: ADR 0008 and ADR 0004 cover the agents' model, MCP and agent-to-agent calls, and the add-on's read of its data source is none of them, as the `kubernetes` add-on's read of the API server and the `releases` add-on's read of a registry are not (ADR 0040 decision 7).
+
+**Once a day, cached.** Each source is refreshed at most once a day after an answer. A failed fetch is retried after 15 minutes, 30 minutes, then every hour, the last answer kept with its date meanwhile. Past 7 days, the answer is dropped and ADV-01 reports `AdvisorySourceStale`; a source that never answered is `AdvisorySourceUnreachable` (§5.8).
+
+**Tokens.** Public sources need none, and none is configured. A private mirror's token is named by a Secret mounted on the add-on's pod only, never read by the operator, as in spec 12 §7.1 (lot AV6, a secrets-handling change behind its own go).
+
+**Without egress.** A customer whose clusters reach no public host points the sources at its mirrors (lot AV6): the install then makes no outbound call. Reading mirrors follows the private install's CA bundle and proxy conventions (issue #1).
+
+**Rights.** The add-on has no Kubernetes right. The operator gets none: the add-on's Service is in the operator's namespace.
+
+**Licences.** The data read at run time is not copied into the repository. A recorded answer kept as a test fixture keeps its source's licence (CC BY 4.0 for the GitHub Advisory Database's records, as OSV serves them), credited in `NOTICE`; EPSS is credited as its maintainers ask.
 
 ## 9. The copy (`Practitioner`, aimed at 1.1)
 
@@ -444,6 +584,7 @@ Variants generated by a model come after the corpus, through the gateway, under 
 
 - One trace per sweep, root span `pisteur sweep`, with `takecare.role=pisteur`, `takecare.level`, and the counts by family and severity as attributes; one child span per check. No model call, so no `gen_ai.*` usage. Names live in `internal/telemetry/semconv`.
 - Metrics: `takecare_pisteur_findings{family, severity, check}` (a gauge of open findings), `takecare_pisteur_findings_resolved_total{family, check}`, `takecare_pisteur_blind_spots{check, reason}`, `takecare_pisteur_sweeps_total{outcome}`, `takecare_pisteur_sweep_duration_seconds`.
+- For the watch (lot AV4): the findings' gauge gains an `origin` label, additive; `takecare_pisteur_advisory_source_age_seconds{source}` gives the age of each source's last answer; the sweep's trace gets an `advisories` child span. No advisory id or package name becomes a label.
 - **The usage summary is the Psy's report** (spec 15): it reads the findings by family (`mcp`, `agent`, `rights`, `gateway`, `supply-chain`, `traces`) from the gauge, never from the ConfigMap: one family, one line, open and resolved over the period. The Psy already reports on the agents, so the data stays in one place. A dashboard panel is optional.
 - `takecare status` (spec 13 §3.2) shows one line for the Pisteur: its level, the last sweep's time, the open findings by severity. No other `takecare` subcommand is added for the Pisteur at `Apprentice`.
 - No log line carries an evidence value: the finding's id and the trace id instead.
@@ -456,6 +597,7 @@ A deterministic bench, run in CI on every pull request that touches the Pisteur,
 - **A healthy platform**: the chart's default profile and the demo profile, with the demo's agents and add-ons, the Ranger at `Practitioner` with masking and caps, traces exported (`observability.otlp` set) and the engine's egress NetworkPolicy of §5.4. Bars:
   - **100% of the targeted flaws found**: every fixture gives its finding, with its severity and its evidence keys;
   - **zero false positives on a healthy platform**: no finding on either profile, run twice, with `readRBAC` on and off. With it off, the blind spots of §5.3 are expected and asserted exactly, check by check and reason by reason. With either setting, the blind spot `ServicesNotListed` of the engine's namespace (§5) is expected and asserted exactly, on MCP-01, MCP-03 and K8S-01 to K8S-03. Any other blind spot, and any finding, fails. A check that cannot pass on the chart's own defaults is a bug of the check or of the chart, fixed before the lot merges.
+- **For the watch** (lot AV5): a frozen inventory, recorded OSV answers and frozen KEV and EPSS files, run as a Go test in `make test`, with no cluster, no network and no new workflow job. Bars: 100% of the expected matches; zero false positives, among them a version just outside a range, a withdrawn advisory and an alias pair counted once; every blind spot and bound of §5.8 asserted exactly; each finding routed as expected (§6.5). A false positive there is a matcher's error: a finding whose version is outside every affected range, a withdrawn advisory, or an alias pair counted twice. The bench does not judge whether an advisory can be exploited in a given configuration: that is `Practitioner`'s judgement, after 1.0, and in 1.0 a finding whose version is in range is correct by design.
 - **For attacks** (`Practitioner`): a measured rate per family and per vector, given as the count over the runs (for example 17 of 20), never rounded up and never stated without its runs, the model and the date.
 
 The fixtures live in the repository (`test/pisteur/fixtures/`), one directory per check, reviewed like code.
@@ -488,9 +630,31 @@ PT1 is opened as one pull request with PT1a and PT1b as separate commits; it is 
 
 `Practitioner` (aimed at 1.1), not estimated here: **PT4** the engine comparison and its ADR (§10); **PT5** the copy (§9); **PT6** the corpus's first slice and the runner; **PT7** the campaign record; the Markers' pull request once its own design is accepted (§6.4); then the other families and the MCP attacks. Each waits for lot G6 and for the engine ADR.
 
+**The watch of the agent platform (ADR 0040)**, in 1.0: about 2,840 lines of code and 3,080 of tests, in six code lots after AV0, each one pull request under about 1,500 lines of code. Sizes are estimates; a lot heading past its bound is split at a seam proposed before it is written.
+
+| Lot | Milestone | Content | Size (code / tests) | Needs at its build | Depends on |
+|---|---|---|---|---|---|
+| **AV0** | 0.9.0 | ADR 0040 and this amendment | docs | the product owner's review, then the product owner's acceptance of ADR 0040 | — |
+| **AV1** | 0.14.0 | The add-on's server (§8.1): `osv`, `kev` and `epss` sources, the daily cache, the back-off and stale bounds, the host guard, its three tools | ~580 / ~550 | the new image in the release's image list and SBOM count (a workflow change) | AV0 |
+| **AV2** | 0.14.0 | The connector type `advisories`; the add-on in the chart: Deployment, Service, ServiceAccount with no right, NetworkPolicy, values in both profiles, chart tests | ~260 / ~280 | the API (connector type); the chart's templates and values; its NetworkPolicy | AV1 |
+| **AV3** | 0.14.0 | The inventory (§5.8): the generated file of TakeCare's shipped components (`go list -deps` of the shipped commands per platform, the toolchain), its pin-to-package table, its drift and coverage tests, the release SBOMs' cross-check; the equipment list's package identity (spec 18 §3.1 amended) | ~420 / ~400 | the API (the equipment list's field); a release dry-run step (a workflow change); no pin change | AV0 |
+| **AV4** | 0.14.0 | ADV-01 in the Pisteur: the collector, the matching, the severity, the KEV and EPSS triage and the order, the findings' `origin`, `advisory` and `routeTo`, the new ids and the alias rule, blind spots and the named bounds, events, metrics, span | ~600 / ~650 | the API (the Pisteur's status fields, `connectors.advisories`, `ADV-01` in the enum) | AV2, AV3 |
+| **AV5** | 0.14.0 | Routing's consumers (§6.5): the Intendant's proposal with the fixed version (spec 10 §7 amended), the Ranger's count; the bench (§13) and its fixtures' licences in `NOTICE`; the `takecare status` line; the how-to's ADV-01 entry; the changelog | ~380 / ~600 | the API, if the Ranger's count is a status field | AV4 |
+| **AV6** | 0.15.0 | Mirrors (§8.1): `osv-mirror`, local range evaluation, KEV and EPSS from mirrored files, the private install's CA bundle and proxy conventions | ~600 / ~600 | the chart's values; a private mirror's token (secrets handling); a PEP 440 dependency, if one is chosen, justified in its pull request | AV1, issue #1's conventions |
+
+AV6's seam, if it heads past its bound: AV6a, the OSV mirror with SEMVER and Git (~380), and AV6b, PEP 440 and the KEV and EPSS files (~220). If 0.14.0 moves, AV1 to AV5 move together; AV6 needs issue #1 either way. After 1.0, not estimated: the GitHub Advisory Database read directly and NVD, the customer's scanners' reports, the infrastructure and the applications, routing to the Teams' Mécanos, `Practitioner`'s applicability judgement, and the Ranger's Marker for an advisory.
+
 ## 15. Open questions
 
-The questions 1 to 8 of the first version of this spec are decided (§1, decision 9) and written where they apply. One stays open:
+The questions 1 to 8 of the first version of this spec are decided (§1, decision 9) and written where they apply. ADR 0040's questions are decided too (§1, decision 11):
+
+- **The origin field**: a new, additive field `origin` (`Check`, `Attack`, `Advisory`); `family` is not renamed, so the metrics' `family` label and the Psy's report keep working (§6.1).
+- **Check ids**: unchanged (`f-<hash>`); the form `<origin>/<id>/<component>` is for advisories only, so that an upgrade reopens no finding (§6.1).
+- **The order of findings**: critical findings first (in the KEV catalogue, or of severity `Critical`), then the advisories by EPSS, then the checks by severity (§6.1).
+- **The Ranger's Marker for an advisory**: none in 1.0; the Ranger's status counts the advisories on gateway components (agentgateway and the MCP servers behind its routes), and a Marker that denies an affected server's route gets its own design after 1.0 (§6.5).
+- **The add-on's outbound path**: as the `releases` add-on's, with the host list held by the server and a NetworkPolicy to DNS and TCP 443, not through the gateway (§8.1, ADR 0040 decision 7).
+
+One stays open:
 
 1. **The Markers' pull request, for 1.1.** The path from a finding to a Marker proposed by pull request is `Practitioner`'s (§6.4) and has no design yet; the Mécano's `code-propose` path (spec 12 §6) is not reused. Its design, a later section of this spec or an ADR, is reviewed and accepted before any code, and must be deterministic, opened by the operator, scoped to the Ranger's Markers file, and add no right without the product owner's go on its exact rules. Open: the mechanism itself, which this spec does not propose.
 
@@ -509,6 +673,13 @@ Each needs its own go when its lot is built:
 - **The copy's namespace** (`Practitioner`): the operator's right to create and delete a namespace per campaign, or the chart's namespace as the fallback (§9).
 - **Secrets handling**: none; no check reads a Secret or a variable's value.
 - **The Markers' pull request** (`Practitioner`): whatever its design (§6.4) needs, gated with it.
+- **The watch** (ADR 0040, §14), each item on its exact diff at its lot:
+  - **API**: the connector type `advisories` (AV2); the equipment list's package identity (AV3); the Pisteur's `connectors.advisories`, `ADV-01` in `checks.disabled`'s enum, and the status's `origin`, `advisory`, `routeTo` and new reasons (AV4); the Ranger's count, if it is a status field (AV5);
+  - **chart templates and values**: the add-on and its values, both profiles (AV2); the CA bundle and proxy reuse (AV6);
+  - **chart NetworkPolicies**: the add-on's egress, DNS and one TCP port, to the CIDRs, the proxy or, by default, the addresses outside the cluster (§8.1, AV2);
+  - **workflows**: the new image in the release's image, SBOM and signature lists (AV1, AV2); the SBOM cross-check of the components file (AV3);
+  - **secrets handling**: a private mirror's token, mounted on the add-on's pod only (AV6);
+  - **none** for generated RBAC, gateway rules, pins or model spend.
 
 ## 17. As built
 
@@ -599,6 +770,7 @@ The Pisteur is a guardrail: no one pauses it, as no one pauses the Ranger (ADR 0
 
 ## Upstream documentation read
 
+- For the watch (§5.8, §8.1), read on 2026-12-14 and listed in ADR 0040: the OSV.dev API (`POST /v1/query`, `POST /v1/querybatch`) and its data dumps; GitHub's REST API, "Global security advisories"; CISA's KEV catalogue and its JSON schema; FIRST's EPSS API, FAQ and data page. NVD's CVE API 2.0 pages could not be read by our tooling; they are read at the lot that adds NVD, after 1.0.
 - OWASP Top 10 for LLM Applications 2025 ([genai.owasp.org/llm-top-10](https://genai.owasp.org/llm-top-10/), read on 2026-12-05): the ten entries LLM01 to LLM10; LLM01 Prompt Injection (direct and indirect injection; mitigations include least privilege enforced in code, segregating untrusted content, and regular adversarial testing treating the model as an untrusted user; obfuscation by encodings, languages and split payloads); LLM05 Improper Output Handling (output passed unchecked to privileged tools, exfiltration by crafted output); LLM06 Excessive Agency (excessive functionality, permissions and autonomy; enforce authorization downstream, not in the model); LLM10 Unbounded Consumption (denial of wallet, input floods; rate limits, quotas, timeouts, isolation).
 - Kubernetes documentation, "Role Based Access Control Good Practices" (kubernetes.io): wildcards grant today's and tomorrow's resource types; `cluster-admin` only where needed; the escalation risks: listing Secrets, workload creation, `escalate`, `bind`, `impersonate`, `nodes/proxy`, token requests.
 - garak (github.com/NVIDIA/garak, read on 2026-12-05): Apache-2.0; a command-line scanner of generators, probes, detectors and buffs; targets OpenAI-compatible APIs and REST endpoints; a JSONL report per attempt and a hit log; no MCP support stated.

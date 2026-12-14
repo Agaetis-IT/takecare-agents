@@ -46,9 +46,9 @@ Template: nature · business name · the promise (recto of the card) · trigger 
 - **Partners**: Ranger, Doc, Intendant. **Step**: **2**.
 - **Open**: what "drift" is measured against (the bench's golden runs, a rolling baseline); who is paged when a role is paused.
 
-## 03b Pisteur — AI agent security testing
+## 03b Pisteur — Vulnerability management
 
-The tenth role and the third guardrail, added after the concept's nine by the product owner's decision; its sheet is numbered 03b so that the others keep their numbers. Everything here is from spec 17; the pillar is this spec's reading of spec 17 §1, which places the Pisteur next to the Intendant, the Ranger and the Psy.
+The tenth role and the third guardrail, added after the concept's nine by the product owner's decision; its sheet is numbered 03b so that the others keep their numbers. Everything here is from spec 17; the pillar is this spec's reading of spec 17 §1, which places the Pisteur next to the Intendant, the Ranger and the Psy. ADR 0040 widens its mission to vulnerability management: it finds, triages and routes the fleet's vulnerabilities, from its checks, its watch of advisories (the agent platform's in 1.0, spec 17 §5.8) and its attacks, and never fixes. The lines below describe what has shipped, the checks at `Apprentice`; the watch joins them at lots AV1 to AV5.
 
 - **Nature**: guardrail. **Pillar**: Govern, next to the Intendant, the Ranger and the Psy.
 - **Promise**: "It attacks the agents itself, always on a copy, before anyone else does, and says where they give way."
@@ -56,7 +56,7 @@ The tenth role and the third guardrail, added after the concept's nine by the pr
 - **Produces**: no record kind at `Apprentice`: its findings and the Markers it proposes are in its status and one ConfigMap (`takecare-pisteur-findings`), with events and metrics; what it could not read is a blind spot, never a pass. A person turns a proposed Marker into a pull request on the Ranger's resource.
 - **Levels**: `Apprentice` "Model-free, read-only checks of the agent platform: 15 checks on MCP servers, agents, Kubernetes rights, the gateway, the supply chain and traces" · `Practitioner` "It attacks a copy of an agent with a fixed, versioned corpus, and proposes its Markers by pull request" · `Expert` "It replays its attacks on a copy at every change of an agent, its model, a tool or a Marker". At every level it never acts on production, never writes a gateway policy and never merges.
 - **Build**: spec 17, ADR 0028. `TakeCarePisteur`, cluster-scoped, one, named `main`, as the Ranger. The only guardrail that embeds `RoleCommonSpec` (ADR 0028, decision 2): it has a ground, so scope, connectors and blind spots work as for the agent roles (ADR 0014). No model at `Apprentice` (`ModelResolved` is True with `NoModelNeeded`), no engine agent, no gateway policy rendered. Its rights are read-only but for a `patch` on its own findings ConfigMap, by name. A Pisteur set to `Practitioner` or `Expert` behaves as `Apprentice` and says so in `LevelSupported` (`NotImplemented`). Its bench is deterministic: one deliberately vulnerable fixture per check, and no finding on a healthy platform.
-- **Partners**: Ranger (applies the Markers a person merged), Intendant (keeps the inventory of the agents and MCP servers), Psy (scores answers, and its report reads the findings' gauge). **Step**: `Apprentice` from 0.8.0; `Practitioner` aimed at 1.1, after the engine comparison.
+- **Partners**: Ranger (applies the Markers a person merged), Intendant (keeps the inventory of the agents and MCP servers; records the fixed version an advisory routes to it), Psy (scores answers, and its report reads the findings' gauge), Mécano (applies the fixes routed to it, after 1.0; spec 17 §6.5). **Step**: `Apprentice` from 0.8.0; `Practitioner` aimed at 1.1, after the engine comparison.
 - **Open**: the path from a finding to a Marker proposed by pull request (`Practitioner`), which has no design yet and does not reuse the Mécano's (spec 17 §6.4, §15).
 
 ## 04 Coach — Peak readiness

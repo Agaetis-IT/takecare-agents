@@ -18,6 +18,8 @@ It looks at two things and compares them:
 
 Both are compared with **what exists**: the versions published and the end of support of each line, read through an optional `releases` connector on the public sources or the customer's mirror, or, without one, from a dataset shipped with each release (§7).
 
+The Mécano reads no security advisory: the watch of advisories is the Pisteur's (spec 17 §5.8, ADR 0040), which triages each one and routes it. The Mécano keeps the lifecycle and applies the fixes routed to it, through its own levels and write path (§6); that route reaches the Teams' Mécanos after 1.0 (spec 17 §6.5).
+
 The difference between live and Git is **drift**, and it is part of both outputs: the inventory says where live and Git disagree, and the plan says which of the two it changes and why. Neither source alone is the truth: a version in Git that never reached the cluster is not running, and a version running that Git does not hold is lost at the next sync.
 
 At each level:
