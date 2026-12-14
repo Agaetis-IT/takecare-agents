@@ -5,6 +5,7 @@ package routes
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -148,23 +149,7 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 	checkModelRoute(t, get(t, c, HTTPRouteGVK, ModelRouteName(r, testModel)))
-
-	// The Bib's policies (ADR 0030, decision 8) go with their routes only.
-	keys := bib.Keys{Issuer: "https://kubernetes.default.svc.cluster.local", JWKS: `{"keys":[{"kty":"RSA","n":"a","e":"AQAB"}]}`}
-	for _, route := range []string{MCPRouteName(r, "kubernetes"), MCPRouteName(r, "prometheus"), ModelRouteName(r, testModel), ModelRouteName(r, "old")} {
-		if err := ApplyBib(ctx, c, r, bib.AgentPolicy(ns, route, keys, []string{bib.Subject("kagent", "takecare-doc-doc")})); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := Prune(ctx, c, r, map[string]bool{"kubernetes": true}, []string{testModel}, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := names(t, c, HTTPRouteGVK, r); len(got) != 3 || got[0] != "role-doc-3-doc-a2a" || got[1] != "role-doc-3-doc-mcp-10-kubernetes" || got[2] != "role-doc-3-doc-model-7-default" {
-		t.Errorf("routes after pruning prometheus and the old model = %v", got)
-	}
-	if got, want := names(t, c, PolicyGVK, r), []string{"role-doc-3-doc-mcp-10-kubernetes", "role-doc-3-doc-mcp-10-kubernetes-bib", "role-doc-3-doc-model-7-default-bib"}; !slices.Equal(got, want) {
-		t.Errorf("policies after pruning = %v, want %v", got, want)
-	}
+	checkBibPruned(t, c, r)
 	if err := Prune(ctx, c, r, nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
@@ -177,19 +162,61 @@ func TestRoutes(t *testing.T) {
 
 const testModel = "default"
 
+// checkBibPruned: the Bib's policies (ADR 0030, decision 8) go with their
+// routes only; the A2A route's (lot B3) stays while the A2A route does.
+func checkBibPruned(t *testing.T, c client.Client, r Role) {
+	t.Helper()
+	ctx := context.Background()
+	keys := bib.Keys{Issuer: "https://kubernetes.default.svc.cluster.local", JWKS: `{"keys":[{"kty":"RSA","n":"a","e":"AQAB"}]}`}
+	for _, route := range []string{MCPRouteName(r, kubeConn), MCPRouteName(r, "prometheus"), ModelRouteName(r, testModel), ModelRouteName(r, "old"), A2ARouteName(r)} {
+		if err := ApplyBib(ctx, c, r, bib.AgentPolicy(ns, route, keys, []string{bib.Subject("kagent", "takecare-doc-doc")})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kube := MCPRouteName(r, kubeConn)
+	if err := Prune(ctx, c, r, map[string]bool{kubeConn: true}, []string{testModel}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := names(t, c, HTTPRouteGVK, r), []string{A2ARouteName(r), kube, ModelRouteName(r, testModel)}; !slices.Equal(got, want) {
+		t.Errorf("routes after pruning prometheus and the old model = %v, want %v", got, want)
+	}
+	if got, want := names(t, c, PolicyGVK, r), []string{"role-doc-3-doc-a2a-bib", kube, kube + "-bib", "role-doc-3-doc-model-7-default-bib"}; !slices.Equal(got, want) {
+		t.Errorf("policies after pruning = %v, want %v", got, want)
+	}
+	// Without its A2A route, the role's A2A policy goes with it.
+	if err := Prune(ctx, c, r, map[string]bool{kubeConn: true}, []string{testModel}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := names(t, c, PolicyGVK, r), []string{kube, kube + "-bib", "role-doc-3-doc-model-7-default-bib"}; !slices.Equal(got, want) {
+		t.Errorf("policies after pruning the A2A route = %v, want %v", got, want)
+	}
+}
+
 // matchType is a route's path match type.
 func matchType(route *unstructured.Unstructured) string {
 	typ, _, _ := unstructured.NestedString(route.Object["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)["matches"].([]any)[0].(map[string]any), "path", "type")
 	return typ
 }
 
-// checkModelRoute checks a role's route to the test model: its prefix, its
-// model label, and the platform's backend it leads to.
+// checkModelRoute checks a role's route to the test model: its prefix with
+// the role's namespace, the 0.8 prefix in the same rule until 1.0.0-rc.1
+// (so the same Bib and caps hold on both), its model label, and the
+// platform's backend it leads to.
 func checkModelRoute(t *testing.T, model *unstructured.Unstructured) {
 	t.Helper()
-	rule := model.Object["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)
-	if match, _, _ := unstructured.NestedMap(rule["matches"].([]any)[0].(map[string]any), "path"); match["type"] != "PathPrefix" || match["value"] != "/roles/doc.doc/models/"+testModel {
-		t.Errorf("model route match = %v", match)
+	rules := model.Object["spec"].(map[string]any)["rules"].([]any)
+	if len(rules) != 1 {
+		t.Fatalf("model route rules = %v, want one", rules)
+	}
+	rule := rules[0].(map[string]any)
+	var got []string
+	for _, m := range rule["matches"].([]any) {
+		path, _, _ := unstructured.NestedMap(m.(map[string]any), "path")
+		got = append(got, fmt.Sprint(path["type"], " ", path["value"]))
+	}
+	want := []string{"PathPrefix /roles/" + ns + "/doc.doc/models/" + testModel, "PathPrefix /roles/doc.doc/models/" + testModel}
+	if !slices.Equal(got, want) {
+		t.Errorf("model route matches = %q, want %q", got, want)
 	}
 	if got := model.GetLabels()[ModelLabel]; got != testModel {
 		t.Errorf("model route label %s = %q", ModelLabel, got)

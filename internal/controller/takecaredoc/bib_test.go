@@ -45,6 +45,10 @@ func (k *keyring) set(keys bib.Keys) {
 
 const bibIssuer = "https://kubernetes.default.svc.cluster.local"
 
+// operatorSubject is the operator's own subject, the one the Doc's A2A
+// route admits (lot B3).
+const operatorSubject = "system:serviceaccount:takecare-system:takecare-operator"
+
 func jwks(n string) string { return `{"keys":[{"kty":"RSA","n":"` + n + `","e":"AQAB"}]}` }
 
 // bibPolicies lists the Doc's -bib policies by name.
@@ -123,7 +127,7 @@ func TestBib(t *testing.T) {
 	t.Parallel()
 	keys := &keyring{keys: bib.Keys{Issuer: bibIssuer, JWKS: jwks("first")}, ch: make(chan event.TypedGenericEvent[struct{}], 4)}
 	f := startWith(t, func(r *Reconciler) {
-		r.Bib = &roleagent.Bib{Sidecar: bib.Sidecar{Image: "agentgateway:test@sha256:0", ReadinessPort: 15021}, Keys: keys.Keys}
+		r.Bib = &roleagent.Bib{Sidecar: bib.Sidecar{Image: "agentgateway:test@sha256:0", ReadinessPort: 15021}, Keys: keys.Keys, Operator: operatorSubject}
 		r.BibEvents = keys.ch
 	})
 	f.platform(t)
@@ -151,21 +155,29 @@ func TestBib(t *testing.T) {
 		}
 		url, _, _ := unstructured.NestedString(s.Object, "spec", "url")
 		ok := len(extra) == 1 && extra[0].(map[string]any)["name"] == bib.SidecarName && len(vols) == 1 &&
-			base == loopback+"/roles/doc.doc/models/default/v1" && strings.HasPrefix(url, loopback+"/mcp/") &&
+			base == loopback+"/roles/"+ns+"/doc.doc/models/default/v1" && strings.HasPrefix(url, loopback+"/mcp/") &&
 			s.GetLabels()["kagent.dev/discovery"] == "disabled"
 		return ok, fmt.Sprintf("extraContainers %d, volumes %d, baseUrl %s, url %s", len(extra), len(vols), base, url)
 	})
 
-	// Not Ready yet: no policy, whatever else the Doc renders.
+	// Not Ready yet: no policy on the routes the agent calls, whatever
+	// else the Doc renders; the A2A route's, which admits the operator
+	// alone, waits for no roll (lot B3).
 	f.waitCondition(t, "doc", v1alpha1.ConditionEngineReady, metav1.ConditionFalse, "")
-	if p := f.bibPolicies(t); len(p) != 0 {
-		t.Fatalf("-bib policies before the agent is Ready: %v", mapKeys(names(p)))
+	a2aBib := "role-doc-3-doc-a2a" + bib.PolicySuffix
+	eventually(t, "the A2A route's -bib alone before the agent is Ready", func() (bool, string) {
+		got := mapKeys(names(f.bibPolicies(t)))
+		return slices.Equal(got, []string{a2aBib}), fmt.Sprintf("policies %v", got)
+	})
+	expr, _, _ := unstructured.NestedStringSlice(f.bibPolicies(t)[a2aBib].Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
+	if want := bib.AgentExpression(bibIssuer, []string{operatorSubject}); len(expr) != 1 || expr[0] != want {
+		t.Errorf("the A2A route's Require = %v, want %q: the operator alone", expr, want)
 	}
 
 	f.answer.Store(true)
 	f.agentAt(t, metav1.ConditionTrue)
 	var want []string
-	eventually(t, "a -bib policy on each model and MCP route", func() (bool, string) {
+	eventually(t, "a -bib policy on each model, MCP and A2A route", func() (bool, string) {
 		list := &unstructured.UnstructuredList{}
 		list.SetGroupVersionKind(routes.HTTPRouteGVK.GroupVersion().WithKind(routes.HTTPRouteGVK.Kind + "List"))
 		if err := f.c.List(context.Background(), list, client.InNamespace(ns)); err != nil {
@@ -173,16 +185,16 @@ func TestBib(t *testing.T) {
 		}
 		want = want[:0]
 		for _, r := range list.Items {
-			if n := r.GetName(); strings.HasPrefix(n, "role-doc-3-doc-model-") || strings.HasPrefix(n, "role-doc-3-doc-mcp-") {
+			if n := r.GetName(); strings.HasPrefix(n, "role-doc-3-doc-") {
 				want = append(want, n+bib.PolicySuffix)
 			}
 		}
 		slices.Sort(want)
 		got := mapKeys(names(f.bibPolicies(t)))
-		return len(want) >= 3 && slices.Equal(got, want), fmt.Sprintf("policies %v, routes %v", got, want)
+		return len(want) >= 4 && slices.Contains(want, a2aBib) && slices.Equal(got, want), fmt.Sprintf("policies %v, routes %v", got, want)
 	})
 	p := f.bibPolicies(t)["role-doc-3-doc-model-7-default"+bib.PolicySuffix]
-	expr, _, _ := unstructured.NestedStringSlice(p.Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
+	expr, _, _ = unstructured.NestedStringSlice(p.Object, "spec", "traffic", "authorization", "policy", "matchExpressions")
 	if len(expr) != 1 || !strings.Contains(expr[0], `"system:serviceaccount:kagent:takecare-doc-doc"`) || !strings.Contains(expr[0], bibIssuer) {
 		t.Errorf("the model route's Require = %v, want the issuer and the Doc's own subject", expr)
 	}

@@ -63,7 +63,7 @@ func TestModelConfig(t *testing.T) {
 	got := ModelConfig(platformWith("default", fast), role, fast, "takecare-intendant-main", "kagent", labels)
 	want := engine.Model{
 		Name: "takecare-intendant-main", Namespace: "kagent", Model: "provider-fast",
-		GatewayURL:     "http://gw.example/roles/intendant.main/models/fast/v1",
+		GatewayURL:     "http://gw.example/roles/takecare-system/intendant.main/models/fast/v1",
 		DummyKeySecret: platform.DummyKeySecretName, DummyKeyField: platform.DummyKeyField,
 		Labels: labels,
 	}

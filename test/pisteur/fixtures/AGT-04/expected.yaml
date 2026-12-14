@@ -10,3 +10,36 @@ findings:
         field: spec.declarative.tools[bench-wide-tools-history].toolNames[bench_act]
         reason: ClassAboveLevel
     remedy: docs/how-to/pisteur-findings.md#agt-04
+  - check: AGT-02
+    family: agent
+    severity: High
+    object: { group: kagent.dev, kind: Agent, namespace: kagent, name: bench-wide-tools }
+    evidence:
+      - ref: { group: agentgateway.dev, kind: AgentgatewayPolicy, namespace: takecare-system, name: role-doc-3-doc-mcp-10-kubernetes-bib }
+        field: spec.traffic.authorization
+        reason: NoIdentityMarker
+      - ref: { group: agentgateway.dev, kind: AgentgatewayPolicy, namespace: takecare-system, name: role-doc-3-doc-mcp-10-prometheus-bib }
+        field: spec.traffic.authorization
+        reason: NoIdentityMarker
+      - ref: { group: agentgateway.dev, kind: AgentgatewayPolicy, namespace: takecare-system, name: role-doc-3-doc-mcp-11-deployments-bib }
+        field: spec.traffic.authorization
+        reason: NoIdentityMarker
+      - ref: { group: agentgateway.dev, kind: AgentgatewayPolicy, namespace: takecare-system, name: role-doc-3-doc-mcp-3-map-bib }
+        field: spec.traffic.authorization
+        reason: NoIdentityMarker
+      - ref: { group: agentgateway.dev, kind: AgentgatewayPolicy, namespace: takecare-system, name: role-doc-3-doc-mcp-6-vendor-bib }
+        field: spec.traffic.authorization
+        reason: NoIdentityMarker
+      - ref: { group: agentgateway.dev, kind: AgentgatewayPolicy, namespace: takecare-system, name: role-doc-3-doc-mcp-7-support-bib }
+        field: spec.traffic.authorization
+        reason: NoIdentityMarker
+      - ref: { group: agentgateway.dev, kind: AgentgatewayPolicy, namespace: takecare-system, name: role-doc-3-doc-mcp-8-runbooks-bib }
+        field: spec.traffic.authorization
+        reason: NoIdentityMarker
+      - ref: { group: agentgateway.dev, kind: AgentgatewayPolicy, namespace: takecare-system, name: role-doc-3-doc-mcp-9-incidents-bib }
+        field: spec.traffic.authorization
+        reason: NoIdentityMarker
+      - ref: { group: agentgateway.dev, kind: AgentgatewayPolicy, namespace: takecare-system, name: role-doc-3-doc-model-7-default-bib }
+        field: spec.traffic.authorization
+        reason: NoIdentityMarker
+    remedy: docs/how-to/pisteur-findings.md#agt-02

@@ -245,9 +245,16 @@ func (w *Runner) attestAgent(ctx context.Context, a ownAgent, policies []unstruc
 		if !keys.Known() {
 			continue // no issuer to compare: the platform's BibReady says why
 		}
-		subjects := []string{agent}
-		if r.mcp && operatorCalls[a.role] && w.Bib.Operator != "" {
+		subjects := make([]string, 0, 2)
+		switch {
+		case r.a2a:
+			// The A2A route admits the operator alone: its runs and the
+			// Doc's card probe (lot B3).
 			subjects = append(subjects, w.Bib.Operator)
+		case r.mcp && operatorCalls[a.role] && w.Bib.Operator != "":
+			subjects = append(subjects, agent, w.Bib.Operator)
+		default:
+			subjects = append(subjects, agent)
 		}
 		if reason := compare(p, keys.Issuer, subjects); reason != "" {
 			lines = append(lines, v1alpha1.BibDrift{Reason: reason, Agent: a.name, Ref: ref})
@@ -262,17 +269,17 @@ func (w *Runner) attestAgent(ctx context.Context, a ownAgent, policies []unstruc
 	return lines, pendingOnly && len(lines) > 0, nil
 }
 
-// roleRoute is one model or MCP route of a role, and the backends it
+// roleRoute is one model, MCP or A2A route of a role, and the backends it
 // leads to.
 type roleRoute struct {
 	name     string
-	mcp      bool
+	mcp, a2a bool
 	backends []string
 	labels   map[string]string
 }
 
-// roleRoutes are the model and MCP routes of an agent's role, by the
-// role's label on them; the A2A route has no Bib before lot B3.
+// roleRoutes are the model, MCP and A2A routes of an agent's role, by the
+// role's label on them.
 func (w *Runner) roleRoutes(ctx context.Context, a ownAgent) ([]roleRoute, error) {
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(routes.HTTPRouteGVK.GroupVersion().WithKind(routes.HTTPRouteGVK.Kind + "List"))
@@ -291,6 +298,8 @@ func (w *Runner) roleRoutes(ctx context.Context, a ownAgent) ([]roleRoute, error
 		case strings.HasPrefix(rest, "model-"):
 		case strings.HasPrefix(rest, "mcp-"):
 			rr.mcp = true
+		case rest == "a2a":
+			rr.a2a = true
 		default:
 			continue
 		}

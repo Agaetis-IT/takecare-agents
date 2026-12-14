@@ -116,8 +116,9 @@ const (
 // carries, which the equipment list must hold (spec 18 §3.3).
 var instructions = sync.OnceValue(func() string { return equipment.InstructionSetDigest(doc.InstructionSet()) })
 
-// CardProbe asks for an agent card at a URL; nil means it answered.
-type CardProbe func(ctx context.Context, url string) error
+// CardProbe asks for an agent card at a URL on the Doc's A2A route; nil
+// means it answered.
+type CardProbe func(ctx context.Context, url string, route types.NamespacedName) error
 
 // Reconciler reconciles TakeCareDocs.
 type Reconciler struct {
@@ -216,15 +217,24 @@ func (r *Reconciler) unsay(d *v1alpha1.TakeCareDoc) {
 }
 
 // HTTPCardProbe probes with a shared client; the caller bounds the time.
-func HTTPCardProbe(c *http.Client) CardProbe {
-	return func(ctx context.Context, url string) error {
+// With a2a set, the probe carries the operator's own token on the Doc's
+// A2A route once its Bib policy is in force (roleagent.A2ABib), as the
+// Doc's runs do.
+func HTTPCardProbe(c *http.Client, a2a *roleagent.A2ABib) CardProbe {
+	return func(ctx context.Context, url string, route types.NamespacedName) error {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return fmt.Errorf("build request: %w", err)
 		}
-		resp, err := c.Do(req)
+		hc := c
+		if a2a != nil {
+			wrapped := *c
+			wrapped.Transport = a2a.Transport(c.Transport, route)
+			hc = &wrapped
+		}
+		resp, err := hc.Do(req)
 		if err != nil {
 			return fmt.Errorf("get the agent card: %w", err)
 		}
@@ -547,7 +557,7 @@ func (r *Reconciler) engineReady(ctx context.Context, d *v1alpha1.TakeCareDoc, a
 		st.set(v1alpha1.ConditionEngineReady, false, readiness.Reason, readiness.Message)
 		return nil
 	}
-	probeErr := r.Probe(ctx, cardURL)
+	probeErr := r.Probe(ctx, cardURL, roleagent.A2ARoute(r.role(d)))
 	if probeErr == nil {
 		r.forget(key)
 		st.set(v1alpha1.ConditionEngineReady, true, ReasonReady, "the agent's card answers through the gateway's A2A route")
@@ -631,7 +641,8 @@ func (r *Reconciler) modelReadiness(ctx context.Context, model, name string, st 
 // agent's subject alone, and carries their state into EngineReady (ADR
 // 0030, decision 8).
 func (r *Reconciler) bib(ctx context.Context, role routes.Role, desired engine.Agent, names []string, st *status) error {
-	state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, roleagent.Routes(names, roleagent.AgentSubject(desired)))
+	rs := append(roleagent.Routes(names, roleagent.AgentSubject(desired)), r.Bib.A2A(role))
+	state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, rs)
 	if err != nil {
 		return err
 	}

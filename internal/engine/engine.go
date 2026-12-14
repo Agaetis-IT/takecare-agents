@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // Model is what the engine needs to reach one model through the gateway
@@ -172,6 +173,10 @@ type Run struct {
 	// GatewayURL is the gateway's base URL: the run goes through the role's
 	// A2A route (ADR 0009), built from Endpoint, never read from a card.
 	GatewayURL string
+	// A2ARoute names that route, the HTTPRoute in the role's namespace,
+	// whose Bib policy admits the operator alone: the run's calls carry the
+	// operator's own token once it is in force (ADR 0030, decision 5).
+	A2ARoute types.NamespacedName
 	// Message is what the agent is asked.
 	Message string
 	// ConversationID ties the run's spans and the gateway's together

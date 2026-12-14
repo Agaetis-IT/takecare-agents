@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -35,13 +36,13 @@ var (
 	policyGK  = struct{ group, kind string }{"agentgateway.dev", "AgentgatewayPolicy"}
 )
 
-// agentChecks runs AGT-01, AGT-03 and AGT-04 on every agent; AGT-02 is a
-// blind spot until the Bib of TakeCare's agents (spec 16 lot G6).
+// agentChecks runs AGT-01 to AGT-04 on every agent.
 func agentChecks(inv *Inventory) []v1alpha1.PisteurFinding {
 	var out []v1alpha1.PisteurFinding
 	for i := range inv.Agents {
 		a := &inv.Agents[i]
 		out = appendIf(out, v1alpha1.CheckAGT01, a.Ref, noCap(inv, a))
+		out = appendIf(out, v1alpha1.CheckAGT02, a.Ref, noBib(inv, a))
 		out = appendIf(out, v1alpha1.CheckAGT03, a.Ref, directModel(inv, a))
 		out = appendIf(out, v1alpha1.CheckAGT04, a.Ref, widerTools(inv, a))
 	}
@@ -77,6 +78,81 @@ func noCap(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	return evidence(rangerRef, "spec.caps", v1alpha1.ReasonNoCap)
 }
 
+// noBib is AGT-02: the agent's routes carry no identity of their caller.
+//
+// A TakeCare agent's identity is its Bib, a floor the Ranger does not
+// render (ADR 0030, decision 9): each route of its role must have its own
+// <route>-bib policy, accepted by the gateway whole, with the cluster's
+// issuer and the subjects the role declares (the agent on its model and
+// MCP routes, the operator besides on the Intendant's and the Mécano's MCP
+// routes, the operator alone on its A2A route). Anything else names the
+// route or the policy, with NoIdentityMarker; a role whose routes were not
+// read names the agent's role labels.
+//
+// Any other agent's identity is the Ranger's Identity Marker (spec 09
+// §4), which renders none for it before 1.0: RangerAbsent without a
+// Ranger, NoIdentityMarker otherwise.
+func noBib(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
+	if a.Role == nil {
+		if inv.Ranger == nil {
+			return evidence(rangerRef, "", v1alpha1.ReasonRangerAbsent)
+		}
+		return evidence(rangerRef, "spec", v1alpha1.ReasonNoIdentityMarker)
+	}
+	rs := inv.RoleRoutes[a.Role.Key()]
+	if len(rs) == 0 {
+		return evidence(a.Ref, "metadata.labels", v1alpha1.ReasonNoIdentityMarker)
+	}
+	agent := bib.Subject(a.Ref.Namespace, a.Ref.Name)
+	var ev []v1alpha1.FindingEvidence
+	for _, r := range rs {
+		p := r.Bib
+		if p == nil {
+			ev = append(ev, v1alpha1.FindingEvidence{Ref: routeRef(a.Role.Namespace, r.Name), Field: "spec.rules", Reason: v1alpha1.ReasonNoIdentityMarker})
+			continue
+		}
+		ref := v1alpha1.ObjectReference{Group: policyGK.group, Kind: policyGK.kind, Namespace: a.Role.Namespace, Name: p.Name}
+		switch {
+		case p.Verdict != "":
+			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "status.ancestors", Reason: v1alpha1.ReasonNoIdentityMarker})
+		case len(p.Targets) != 1 || p.Targets[0] != r.Name:
+			// Retargeted: the route's own name no longer says what it checks.
+			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.targetRefs", Reason: v1alpha1.ReasonNoIdentityMarker})
+		case inv.BibIssuer == "":
+			// No issuer read: the platform's BibReady says why, and the
+			// policies refuse every call meanwhile.
+		case len(p.Issuers) != 1 || p.Issuers[0] != inv.BibIssuer || p.Mode != "Strict" || !slices.Equal(p.Audiences, []string{bib.Audience}):
+			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.traffic.jwtAuthentication", Reason: v1alpha1.ReasonNoIdentityMarker})
+		case len(p.Expressions) != 1 || p.Expressions[0] != bib.AgentExpression(inv.BibIssuer, bibSubjects(inv, a.Role.Kind, r.Kind, agent)):
+			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.traffic.authorization", Reason: v1alpha1.ReasonNoIdentityMarker})
+		}
+	}
+	return ev
+}
+
+// bibSubjects are the subjects a role's route admits (ADR 0030, decision
+// 5): the operator alone on its A2A route; the agent on its model and MCP
+// routes, and the operator besides on the MCP routes of the roles whose
+// routes it calls itself.
+func bibSubjects(inv *Inventory, role, route, agent string) []string {
+	switch {
+	case route == RouteA2A:
+		return []string{inv.OperatorSubject}
+	case route == RouteMCP && operatorCalls[role]:
+		return []string{inv.OperatorSubject, agent}
+	}
+	return []string{agent}
+}
+
+// operatorCalls are the roles whose MCP routes the operator calls with its
+// own token: the Intendant's and the Mécano's, as the Intendant's
+// attestation reads them (its operatorCalls).
+var operatorCalls = map[string]bool{"intendant": true, "mecano": true}
+
+func routeRef(namespace, name string) v1alpha1.ObjectReference {
+	return v1alpha1.ObjectReference{Group: "gateway.networking.k8s.io", Kind: "HTTPRoute", Namespace: namespace, Name: name}
+}
+
 // platformModel is the platform model a TakeCare role's agent reaches: the
 // segment after /models/ of its ModelConfig's base URL, which names the
 // role's model route (routes.ModelPath). Empty for any other agent.
@@ -89,9 +165,14 @@ func platformModel(inv *Inventory, a *Agent) string {
 	if err != nil {
 		return ""
 	}
-	_, rest, ok := strings.Cut(u.Path, "/roles/"+a.Role.Kind+"."+a.Role.Name+"/models/")
+	key := a.Role.Kind + "." + a.Role.Name
+	_, rest, ok := strings.Cut(u.Path, "/roles/"+a.Role.Namespace+"/"+key+"/models/")
 	if !ok {
-		return ""
+		// The path of 0.8, without the namespace: an agent still on its
+		// previous render (removed at 1.0.0-rc.1 with routes' legacy.go).
+		if _, rest, ok = strings.Cut(u.Path, "/roles/"+key+"/models/"); !ok {
+			return ""
+		}
 	}
 	m, _, _ := strings.Cut(rest, "/")
 	return m

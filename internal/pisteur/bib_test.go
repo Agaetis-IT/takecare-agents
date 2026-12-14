@@ -43,7 +43,7 @@ func withBib(inv *Inventory) {
 	inv.BibImage = bibImage
 	a := &inv.Agents[0]
 	a.Sidecar = &Sidecar{Image: bibImage, Args: []string{"--config", bibSidecarConfig("agentgateway-proxy.takecare-system.svc:80")}}
-	setModelBase(inv, bib.LoopbackURL()+"/roles/doc.doc/models/default/v1")
+	setModelBase(inv, bib.LoopbackURL()+docModelPath+"/v1")
 	inv.MCPServers[1].URL = bib.LoopbackURL() + routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connKubernetes)
 }
 

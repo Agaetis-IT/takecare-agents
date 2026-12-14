@@ -157,7 +157,8 @@ func (r *Reconciler) bib(ctx context.Context, role routes.Role, b binding, model
 		return err
 	}
 	agent := roleagent.AgentSubject(*st.agent)
-	rs := make([]roleagent.Route, 0, len(b.routes)+len(models))
+	rs := make([]roleagent.Route, 0, 1+len(b.routes)+len(models))
+	rs = append(rs, r.Bib.A2A(role))
 	for _, m := range models {
 		rs = append(rs, roleagent.Route{Name: routes.ModelRouteName(role, m), Subjects: []string{agent}})
 	}

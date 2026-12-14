@@ -36,8 +36,9 @@ import (
 )
 
 // The Mécano's model route admits its agent alone; every MCP route, the
-// collector's and the propose route included, its agent and the operator
-// (ADR 0030, decision 5).
+// collector's and the propose route included, its agent and the operator;
+// its A2A route the operator alone, applied at once (ADR 0030, decision
+// 5; lot B3).
 func TestBibRoutes(t *testing.T) {
 	m := &v1alpha1.TakeCareMecano{Name: "m", Namespace: "takecare-system"}
 	b := binding{routes: []routes.MCP{{Connector: "cluster"}, {Connector: "propose"}, {Connector: "releases"}}}
@@ -45,6 +46,7 @@ func TestBibRoutes(t *testing.T) {
 	got := bibRoutes(RoleOf(m), b, "default", agent, op)
 	want := []roleagent.Route{
 		{Name: "role-mecano-1-m-model-7-default", Subjects: []string{agent}},
+		{Name: "role-mecano-1-m-a2a", Subjects: []string{op}, OperatorOnly: true},
 		{Name: "role-mecano-1-m-mcp-7-cluster", Subjects: []string{op, agent}},
 		{Name: "role-mecano-1-m-mcp-7-propose", Subjects: []string{op, agent}},
 		{Name: "role-mecano-1-m-mcp-8-releases", Subjects: []string{op, agent}},

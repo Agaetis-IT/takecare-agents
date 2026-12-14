@@ -52,12 +52,15 @@ const (
 	ReasonAuditOnly        = "AuditOnly"
 	ReasonEnforcing        = "Enforcing"
 	ReasonSupported        = "Supported"
-	ReasonIdentityPending  = "IdentityPending"
 	ReasonLevelChanged     = "LevelChanged"
 	ReasonEnforcingChanged = "EnforcingChanged"
 	// ReasonModelNotAllowed: a role's route to a model its kind may not
 	// call is refused (spec 09 §4, allowed models).
 	ReasonModelNotAllowed = "ModelNotAllowed"
+	// ReasonA2AExclusionSkipped: Enforcing, but the budget per agent counts
+	// on the roles' A2A routes too, their condition being past maxCondition
+	// (spec 09 §4).
+	ReasonA2AExclusionSkipped = "A2AExclusionSkipped"
 
 	labelRanger = "takecare.agaetis.fr/ranger"
 )
@@ -102,11 +105,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	before := rg.DeepCopy()
 	st := &status{generation: rg.Generation}
 	lvl := level(&rg)
-	if lvl == v1alpha1.LevelExpert {
-		st.set(v1alpha1.ConditionLevelSupported, false, ReasonIdentityPending, "the identity per agent waits for the Intendant's Bib; the Practitioner's Markers and the extra ones are enforced")
-	} else {
-		st.set(v1alpha1.ConditionLevelSupported, true, ReasonSupported, "level "+string(lvl))
-	}
+	st.set(v1alpha1.ConditionLevelSupported, true, ReasonSupported, "level "+string(lvl))
 
 	switch {
 	case rg.Spec.Suspend:
@@ -161,7 +160,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{}, fmt.Errorf("apply backend %s: %w", backendWebhook, err)
 		}
 	}
-	desired := render(&rg, gateway, modelRoutes)
+	a2a, err := r.a2aRoutes(ctx)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	desired := render(&rg, gateway, modelRoutes, a2a)
+	if a2aExclusionSkipped(&rg, a2a) {
+		st.set(ConditionEnforcing, true, ReasonA2AExclusionSkipped, fmt.Sprintf(
+			"masking, filtering and caps are applied; the budget per agent counts on the roles' A2A routes too: the condition naming the %d A2A routes is longer than the %d characters the gateway allows",
+			len(a2a.names), maxCondition))
+	}
 	var pending, refused []string
 	if r.RopeGateway != "" {
 		switch found, err := r.gatewayExists(ctx, r.RopeGateway); {
@@ -356,6 +364,48 @@ func (r *Reconciler) modelRoutes(ctx context.Context) ([]modelRoute, error) {
 	return slices.CompactFunc(out, func(a, b modelRoute) bool { return a.name == b.name }), nil
 }
 
+// a2aRoutes are the roles' A2A routes, which the budget per agent leaves
+// out (spec 16 §17.1): the routes a role controls whose name is its A2A
+// route's (routes.IsA2ARoute), read from the same cache as the model
+// routes.
+func (r *Reconciler) a2aRoutes(ctx context.Context) (a2aRoutes, error) {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(routes.HTTPRouteGVK.GroupVersion().WithKind(routes.HTTPRouteGVK.Kind + "List"))
+	if err := r.List(ctx, list, client.InNamespace(r.OperatorNamespace), client.HasLabels{routes.RoleLabel}); err != nil {
+		return a2aRoutes{}, fmt.Errorf("list the A2A routes: %w", err)
+	}
+	out := a2aRoutes{namespace: r.OperatorNamespace}
+	for i := range list.Items {
+		if isA2ARoute(&list.Items[i]) {
+			out.names = append(out.names, list.Items[i].GetName())
+		}
+	}
+	slices.Sort(out.names)
+	return out, nil
+}
+
+// a2aExclusionSkipped says whether ranger-caps falls back to counting the
+// budget per agent on the roles' A2A routes too (gatewayCaps): there is a
+// budget per agent and an A2A route, but their condition does not fit in
+// maxCondition.
+func a2aExclusionSkipped(rg *v1alpha1.TakeCareRanger, a2a a2aRoutes) bool {
+	if len(perAgent(rg)) == 0 || len(a2a.names) == 0 {
+		return false
+	}
+	_, fits := a2a.condition()
+	return !fits
+}
+
+// isA2ARoute says whether o is a role's A2A route: named as its role's,
+// and controlled by a role resource.
+func isA2ARoute(o client.Object) bool {
+	if !routes.IsA2ARoute(o.GetName(), o.GetLabels()[routes.RoleLabel]) {
+		return false
+	}
+	_, ok := roleKind(o)
+	return ok
+}
+
 // renamedRoute is the name a route to a model of 0.8 takes in this
 // release (routes.ModelRouteName), when o has its legacy name: its role's
 // operator renders the new route after the Ranger's policies on it, which
@@ -378,7 +428,7 @@ func renamedRoute(o *unstructured.Unstructured, model string) (string, bool) {
 // roleKind is the kind spec.models names for a model route: the kind of
 // the role resource that controls it (routes.Role.Owner). Every role's
 // routes carry it, so a new role kind needs no entry here.
-func roleKind(o *unstructured.Unstructured) (string, bool) {
+func roleKind(o metav1.Object) (string, bool) {
 	ref := metav1.GetControllerOfNoCopy(o)
 	if ref == nil {
 		return "", false
@@ -454,6 +504,9 @@ func (r *Reconciler) writeStatus(ctx context.Context, before, rg *v1alpha1.TakeC
 	if enforcing != nil && wasEnforcing != nil && enforcing.Status != wasEnforcing.Status {
 		r.Recorder.Eventf(rg, nil, corev1.EventTypeNormal, ReasonEnforcingChanged, "Reconcile", "Enforcing is %s: %s", enforcing.Status, enforcing.Message)
 	}
+	if enforcing != nil && enforcing.Reason == ReasonA2AExclusionSkipped && (wasEnforcing == nil || wasEnforcing.Reason != ReasonA2AExclusionSkipped) {
+		r.Recorder.Eventf(rg, nil, corev1.EventTypeWarning, ReasonA2AExclusionSkipped, "Reconcile", "%s", enforcing.Message)
+	}
 	return nil
 }
 
@@ -489,11 +542,13 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	pol.SetGroupVersionKind(policyGVK)
 	backend := &unstructured.Unstructured{}
 	backend.SetGroupVersionKind(routes.BackendGVK)
-	// The roles' model routes come and go with the roles: the per-model
-	// Markers follow them.
+	// The roles' model and A2A routes come and go with the roles: the
+	// per-model Markers and ranger-caps' A2A condition follow them.
 	route := &unstructured.Unstructured{}
 	route.SetGroupVersionKind(routes.HTTPRouteGVK)
-	modelRoute := predicate.NewPredicateFuncs(func(o client.Object) bool { return o.GetLabels()[routes.ModelLabel] != "" })
+	modelRoute := predicate.NewPredicateFuncs(func(o client.Object) bool {
+		return o.GetLabels()[routes.ModelLabel] != "" || isA2ARoute(o)
+	})
 	b := ctrl.NewControllerManagedBy(mgr)
 	if r.RopeGateway != "" {
 		// The Rope's Gateway may be created after the Ranger: its policies

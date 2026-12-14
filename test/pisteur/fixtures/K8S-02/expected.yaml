@@ -10,3 +10,12 @@ findings:
         field: roleRef.rules[0]
         reason: SecretsRead
     remedy: docs/how-to/pisteur-findings.md#k8s-02
+  - check: AGT-02
+    family: agent
+    severity: High
+    object: { group: kagent.dev, kind: Agent, namespace: pisteur-bench, name: bench-reads-secrets }
+    evidence:
+      - ref: { group: takecare.agaetis.fr, kind: TakeCareRanger, name: main }
+        field: spec
+        reason: NoIdentityMarker
+    remedy: docs/how-to/pisteur-findings.md#agt-02

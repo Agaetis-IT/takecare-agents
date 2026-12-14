@@ -51,11 +51,10 @@ func summarize(fs []v1alpha1.PisteurFinding) []got {
 }
 
 // healthyBlindSpots are the blind spots spec 17 §13 expects on a healthy
-// platform before lots G6 and PT2: AGT-02 until the Bib, the engine's
-// Services the operator does not list, and the bindings to ClusterRoles
-// read through a connector from PT2.
+// platform before lots G6 and PT2: the engine's Services the operator
+// does not list, and the bindings to ClusterRoles read through a
+// connector from PT2. AGT-02 reads the Bib since B3: no blind spot.
 var healthyBlindSpots = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
-	v1alpha1.CheckAGT02: {v1alpha1.BlindSpotBibNotAvailable},
 	v1alpha1.CheckMCP01: {v1alpha1.BlindSpotServicesNotListed},
 	v1alpha1.CheckMCP03: {v1alpha1.BlindSpotServicesNotListed},
 	v1alpha1.CheckK8S01: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},

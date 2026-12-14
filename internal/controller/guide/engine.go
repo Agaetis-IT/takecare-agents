@@ -78,9 +78,11 @@ func (r *Reconciler) renderAgent(ctx context.Context, g *v1alpha1.TakeCareGuide,
 		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
 	}
 	if r.Bib != nil {
-		// The Guide's routes are its agent's alone: the operator calls none
-		// of its MCP routes (ADR 0030, decision 5).
-		state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, roleagent.Routes(bibRoutes, roleagent.AgentSubject(desired)))
+		// The Guide's model and MCP routes are its agent's alone: the
+		// operator calls none of them; its A2A route is the operator's
+		// alone (ADR 0030, decision 5).
+		rs := append(roleagent.Routes(bibRoutes, roleagent.AgentSubject(desired)), r.Bib.A2A(role))
+		state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, rs)
 		if err != nil {
 			return 0, err
 		}

@@ -233,6 +233,11 @@ func (in *Caps) DeepCopyInto(out *Caps) {
 		*out = new(Budget)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.PerAgent != nil {
+		in, out := &in.PerAgent, &out.PerAgent
+		*out = new(Budget)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.Models != nil {
 		in, out := &in.Models, &out.Models
 		*out = make([]ModelCap, len(*in))

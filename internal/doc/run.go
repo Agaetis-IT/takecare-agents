@@ -11,8 +11,11 @@ import (
 	"text/template"
 	"time"
 
+	"k8s.io/apimachinery/pkg/types"
+
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
 //go:embed message.tmpl
@@ -44,6 +47,7 @@ func Run(d *v1alpha1.TakeCareDoc, inv *v1alpha1.TakeCareInvestigation, engineNam
 		Namespace:      engineNamespace,
 		Agent:          AgentName(d),
 		GatewayURL:     gatewayURL,
+		A2ARoute:       types.NamespacedName{Namespace: d.Namespace, Name: routes.A2ARouteName(routes.Role{Kind: Kind, Name: d.Name, Namespace: d.Namespace})},
 		Message:        text,
 		ConversationID: inv.Name,
 	}, nil

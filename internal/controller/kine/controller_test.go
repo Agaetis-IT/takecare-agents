@@ -414,7 +414,7 @@ func TestRoutes(t *testing.T) {
 	for _, c := range []struct{ route, match, path, backend string }{
 		{"role-kine-4-kine-mcp-7-history", "Exact", "/mcp/" + ns + "/kine.kine/history", "mcp-history"},
 		{"role-kine-4-kine-a2a", "PathPrefix", "/api/a2a/" + engineNS + "/takecare-kine-kine", "role-kine-4-kine-a2a"},
-		{"role-kine-4-kine-model-7-default", "PathPrefix", "/roles/kine.kine/models/default", "model-default"},
+		{"role-kine-4-kine-model-7-default", "PathPrefix", "/roles/" + ns + "/kine.kine/models/default", "model-default"},
 	} {
 		r, err := f.get(routes.HTTPRouteGVK, c.route)
 		if err != nil {

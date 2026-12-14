@@ -46,20 +46,23 @@ func TestGuideBib(t *testing.T) {
 	}
 	policies := f.bibPolicies(t)
 	want := bib.AgentExpression(keys.Issuer, []string{bib.Subject("kagent", name)})
-	model, mcps := 0, 0
+	operator := bib.AgentExpression(keys.Issuer, []string{bib.Subject(ns, "takecare-operator")})
+	model, mcps, a2a := 0, 0, 0
 	for n, rule := range policies {
 		switch {
 		case strings.Contains(n, "-model-") && rule == want:
 			model++
 		case strings.Contains(n, "-mcp-") && rule == want:
 			mcps++
+		case strings.HasSuffix(n, "-a2a"+bib.PolicySuffix) && rule == operator:
+			a2a++
 		case n == ropePolicy:
 		default:
 			t.Errorf("%s: %s", n, rule)
 		}
 	}
-	if model != 1 || mcps != len(a.Tools) {
-		t.Errorf("%d model and %d MCP policies, want 1 and %d", model, mcps, len(a.Tools))
+	if model != 1 || mcps != len(a.Tools) || a2a != 1 {
+		t.Errorf("%d model, %d MCP and %d A2A policies, want 1, %d and 1", model, mcps, a2a, len(a.Tools))
 	}
 	if c := meta.FindStatusCondition(g.Status.Conditions, v1alpha1.ConditionEngineReady); c == nil || c.Reason != v1alpha1.ReasonBibPending {
 		t.Errorf("EngineReady %+v, want BibPending", c)

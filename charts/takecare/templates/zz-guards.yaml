@@ -67,6 +67,9 @@ reverse path order, so this file, last by name, is evaluated first.
 {{- if and .Values.ranger.create .Values.ranger.extra (ne .Values.ranger.level "Expert") }}
 {{- fail "ranger.extra is the Expert's: set ranger.level=Expert or remove the extra Markers" }}
 {{- end }}
+{{- if and .Values.ranger.create (dig "perAgent" nil (.Values.ranger.caps | default dict)) (ne .Values.ranger.level "Expert") }}
+{{- fail "ranger.caps.perAgent is the Expert's: set ranger.level=Expert or remove the budget per agent" }}
+{{- end }}
 {{- if and .Values.addons.demoCorpus.enabled (not .Values.demo.enabled) }}
 {{- fail "addons.demoCorpus is DEMO ONLY: it needs demo.enabled (the TakeCareDemo controller writes its corpus)" }}
 {{- end }}

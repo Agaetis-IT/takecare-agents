@@ -108,7 +108,8 @@ func TestBibWithoutAgent(t *testing.T) {
 // With an agent, its Agent carries the sidecar; its model and MCP routes
 // get their -bib once it is Ready at that render, the MCP routes'
 // admitting the operator and the agent, the model route's the agent
-// alone (ADR 0030, decisions 5 and 8).
+// alone (ADR 0030, decisions 5 and 8); its A2A route's admits the operator
+// alone, applied at once.
 func TestBibWithAgent(t *testing.T) {
 	t.Parallel()
 	f := startWith(t, false, withBib)
@@ -118,13 +119,16 @@ func TestBibWithAgent(t *testing.T) {
 	f.connector(t, connMetrics, v1alpha1.ConnectorMetrics, []string{mcp.RulesTool})
 	f.intendant(t, "agent", nil)
 	agent := surveyagent.AgentName(&v1alpha1.TakeCareIntendant{Name: "agent"})
-	eventuallyBib(t, "the agent carries the sidecar, and no -bib before it is Ready", func() (bool, string) {
+	operatorRule := bib.AgentExpression(envKeys.Issuer, []string{envOperator})
+	a2aBib := routes.A2ARouteName(routes.Role{Kind: Kind, Name: "agent"}) + bib.PolicySuffix
+	eventuallyBib(t, "the agent carries the sidecar, and before it is Ready one -bib, its A2A route's, admitting the operator alone", func() (bool, string) {
 		a, err := f.engineObject(agentGVK, agent)
 		if err != nil {
 			return false, err.Error()
 		}
 		extra, _, _ := unstructured.NestedSlice(a.Object, "spec", "declarative", "deployment", "extraContainers")
-		return len(extra) == 1 && len(f.bibRules(t, "agent")) == 0, fmt.Sprintf("%d extra containers, policies %v", len(extra), f.bibRules(t, "agent"))
+		got := f.bibRules(t, "agent")
+		return len(extra) == 1 && len(got) == 1 && got[a2aBib] == operatorRule, fmt.Sprintf("%d extra containers, policies %v", len(extra), got)
 	})
 	obj, err := f.engineObject(agentGVK, agent)
 	if err != nil {
@@ -142,6 +146,7 @@ func TestBibWithAgent(t *testing.T) {
 		models, mcps := 0, 0
 		for n, rule := range got {
 			switch {
+			case n == a2aBib && rule == operatorRule:
 			case strings.Contains(n, "-model-") && rule == model:
 				models++
 			case strings.Contains(n, "-mcp-") && rule == mcpRule:
@@ -150,7 +155,7 @@ func TestBibWithAgent(t *testing.T) {
 				return false, n + ": " + rule
 			}
 		}
-		return models == 1 && mcps == 3, fmt.Sprintf("%d model, %d MCP policies", models, mcps)
+		return got[a2aBib] != "" && models == 1 && mcps == 3, fmt.Sprintf("%d model, %d MCP policies", models, mcps)
 	})
 
 	// Its instructions left out of the equipment list: no agent is
@@ -159,12 +164,12 @@ func TestBibWithAgent(t *testing.T) {
 	// is left as it is.
 	testenv.Pin(t, f.c, ns, connMap, connCluster, connMetrics)
 	testenv.EquipmentList(t, f.c, v1alpha1.EnforcementEnforce, v1alpha1.EquipmentRoleIntendant, testenv.OtherSet, connMap, connCluster, connMetrics)
-	operatorRule := bib.AgentExpression(envKeys.Issuer, []string{envOperator})
 	eventuallyBib(t, "instructions left out: each MCP route admits the operator alone, the model route its agent still", func() (bool, string) {
 		got := f.bibRules(t, "agent")
 		models, mcps := 0, 0
 		for n, rule := range got {
 			switch {
+			case n == a2aBib && rule == operatorRule:
 			case strings.Contains(n, "-model-") && rule == model:
 				models++
 			case strings.Contains(n, "-mcp-") && rule == operatorRule:
