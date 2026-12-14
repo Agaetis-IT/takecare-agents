@@ -495,10 +495,17 @@ func TestA2AExclusionSkippedSaid(t *testing.T) {
 		name := routes.A2ARouteName(role)
 		h.route(name, v1alpha1.KindTakeCareDoc, map[string]string{routes.RoleLabel: role.Key()}, name)
 	}
-	rg := h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonA2AExclusionSkipped)
-	if c := meta.FindStatusCondition(rg.Status.Conditions, ConditionEnforcing); !strings.Contains(c.Message, fmt.Sprintf("the %d A2A routes", n)) || !strings.Contains(c.Message, "16384") {
-		t.Errorf("Enforcing message = %q", c.Message)
-	}
+	h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonA2AExclusionSkipped)
+	// The reason turns as soon as the names no longer fit, a few routes
+	// before the last one: wait for the message to count them all.
+	h.eventually("Enforcing names every A2A route and the limit", func() (bool, string) {
+		var rg v1alpha1.TakeCareRanger
+		if err := h.c.Get(h.ctx, client.ObjectKey{Name: Name}, &rg); err != nil {
+			return false, err.Error()
+		}
+		c := meta.FindStatusCondition(rg.Status.Conditions, ConditionEnforcing)
+		return c != nil && c.Reason == ReasonA2AExclusionSkipped && strings.Contains(c.Message, fmt.Sprintf("the %d A2A routes", n)) && strings.Contains(c.Message, "16384"), fmt.Sprintf("%+v", c)
+	})
 	caps, err := h.policy(policyCaps)
 	h.must(err)
 	if _, conditional, _ := unstructured.NestedSlice(caps.Object, "spec", keyTraffic, keyRateLimit, "conditional"); conditional {
