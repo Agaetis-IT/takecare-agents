@@ -475,6 +475,50 @@ func (h *harness) route(name, kind string, labels map[string]string, backend str
 	h.must(h.c.Create(h.ctx, r))
 }
 
+// Past the CRD's 16384 characters, ranger-caps counts the budget per agent
+// on the A2A routes too, and the Ranger says so: Enforcing's reason and a
+// Warning event, once for the transition; the condition fits again once
+// the routes are gone.
+func TestA2AExclusionSkippedSaid(t *testing.T) {
+	h := start(t)
+	tokens, agentTokens := int64(1000), int64(100)
+	h.must(h.c.Create(h.ctx, &v1alpha1.TakeCareRanger{Name: Name, Spec: v1alpha1.TakeCareRangerSpec{
+		Level: v1alpha1.LevelExpert,
+		Caps:  v1alpha1.Caps{Gateway: &v1alpha1.Budget{TokensPerHour: &tokens}, PerAgent: &v1alpha1.Budget{TokensPerHour: &agentTokens}},
+	}}))
+	h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonEnforcing)
+	// Role names of 58 characters keep the role label within 63: about 78
+	// characters a route in the condition, 215 routes past 16384.
+	const n = 215
+	for i := range n {
+		role := routes.Role{Kind: legacyKind, Name: fmt.Sprintf("r%03d-", i) + strings.Repeat("a", 53)}
+		name := routes.A2ARouteName(role)
+		h.route(name, v1alpha1.KindTakeCareDoc, map[string]string{routes.RoleLabel: role.Key()}, name)
+	}
+	rg := h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonA2AExclusionSkipped)
+	if c := meta.FindStatusCondition(rg.Status.Conditions, ConditionEnforcing); !strings.Contains(c.Message, fmt.Sprintf("the %d A2A routes", n)) || !strings.Contains(c.Message, "16384") {
+		t.Errorf("Enforcing message = %q", c.Message)
+	}
+	caps, err := h.policy(policyCaps)
+	h.must(err)
+	if _, conditional, _ := unstructured.NestedSlice(caps.Object, "spec", keyTraffic, keyRateLimit, "conditional"); conditional {
+		t.Errorf("ranger-caps holds a condition past the length: %v", caps.Object["spec"])
+	}
+	h.eventually("one A2AExclusionSkipped Warning", func() (bool, string) {
+		e := h.typedEvents(ReasonA2AExclusionSkipped)
+		return len(e) == 1 && strings.HasPrefix(e[0], "Warning: ") && strings.Contains(e[0], "16384"), strings.Join(e, " | ")
+	})
+
+	// Every route gone: Enforcing as before, and no second event.
+	route := &unstructured.Unstructured{}
+	route.SetGroupVersionKind(routes.HTTPRouteGVK)
+	h.must(h.c.DeleteAllOf(h.ctx, route, client.InNamespace(operatorNS), client.HasLabels{routes.RoleLabel}))
+	h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonEnforcing)
+	if e := h.typedEvents(ReasonA2AExclusionSkipped); len(e) != 1 {
+		t.Errorf("A2AExclusionSkipped events %v, want one", e)
+	}
+}
+
 // Per-model Markers follow the roles' model routes: a cap on the route to
 // a capped model, a refusal of a model the kind may not call, said once;
 // a route gone takes its Markers with it.

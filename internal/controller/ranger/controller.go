@@ -57,6 +57,10 @@ const (
 	// ReasonModelNotAllowed: a role's route to a model its kind may not
 	// call is refused (spec 09 §4, allowed models).
 	ReasonModelNotAllowed = "ModelNotAllowed"
+	// ReasonA2AExclusionSkipped: Enforcing, but the budget per agent counts
+	// on the roles' A2A routes too, their condition being past maxCondition
+	// (spec 09 §4).
+	ReasonA2AExclusionSkipped = "A2AExclusionSkipped"
 
 	labelRanger = "takecare.agaetis.fr/ranger"
 )
@@ -161,6 +165,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 	desired := render(&rg, gateway, modelRoutes, a2a)
+	if a2aExclusionSkipped(&rg, a2a) {
+		st.set(ConditionEnforcing, true, ReasonA2AExclusionSkipped, fmt.Sprintf(
+			"masking, filtering and caps are applied; the budget per agent counts on the roles' A2A routes too: the condition naming the %d A2A routes is longer than the %d characters the gateway allows",
+			len(a2a.names), maxCondition))
+	}
 	var pending, refused []string
 	if r.RopeGateway != "" {
 		switch found, err := r.gatewayExists(ctx, r.RopeGateway); {
@@ -375,6 +384,18 @@ func (r *Reconciler) a2aRoutes(ctx context.Context) (a2aRoutes, error) {
 	return out, nil
 }
 
+// a2aExclusionSkipped says whether ranger-caps falls back to counting the
+// budget per agent on the roles' A2A routes too (gatewayCaps): there is a
+// budget per agent and an A2A route, but their condition does not fit in
+// maxCondition.
+func a2aExclusionSkipped(rg *v1alpha1.TakeCareRanger, a2a a2aRoutes) bool {
+	if len(perAgent(rg)) == 0 || len(a2a.names) == 0 {
+		return false
+	}
+	_, fits := a2a.condition()
+	return !fits
+}
+
 // isA2ARoute says whether o is a role's A2A route: named as its role's,
 // and controlled by a role resource.
 func isA2ARoute(o client.Object) bool {
@@ -482,6 +503,9 @@ func (r *Reconciler) writeStatus(ctx context.Context, before, rg *v1alpha1.TakeC
 	wasEnforcing := meta.FindStatusCondition(before.Status.Conditions, ConditionEnforcing)
 	if enforcing != nil && wasEnforcing != nil && enforcing.Status != wasEnforcing.Status {
 		r.Recorder.Eventf(rg, nil, corev1.EventTypeNormal, ReasonEnforcingChanged, "Reconcile", "Enforcing is %s: %s", enforcing.Status, enforcing.Message)
+	}
+	if enforcing != nil && enforcing.Reason == ReasonA2AExclusionSkipped && (wasEnforcing == nil || wasEnforcing.Reason != ReasonA2AExclusionSkipped) {
+		r.Recorder.Eventf(rg, nil, corev1.EventTypeWarning, ReasonA2AExclusionSkipped, "Reconcile", "%s", enforcing.Message)
 	}
 	return nil
 }

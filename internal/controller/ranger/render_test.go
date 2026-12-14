@@ -248,6 +248,56 @@ func TestRenderPerAgentCaps(t *testing.T) {
 	}
 }
 
+// The fallback is said exactly when ranger-caps holds a budget per agent
+// and A2A routes, yet renders no condition naming them: past the CRD's
+// length, at Expert, with or without a gateway budget.
+func TestA2AExclusionSkipped(t *testing.T) {
+	tokens, agentTokens := int64(1000), int64(100)
+	gateway := &v1alpha1.Budget{TokensPerHour: &tokens}
+	agent := &v1alpha1.Budget{TokensPerHour: &agentTokens}
+	some := a2aRoutes{namespace: operatorNS, names: []string{routes.A2ARouteName(routes.Role{Kind: legacyKind, Name: legacyKind})}}
+	tooMany := a2aRoutes{namespace: operatorNS}
+	for i := range 1000 {
+		tooMany.names = append(tooMany.names, fmt.Sprintf("role-doc-7-doc%04d-a2a", i))
+	}
+	for _, tc := range []struct {
+		name           string
+		level          v1alpha1.Level
+		gateway, agent *v1alpha1.Budget
+		a2a            a2aRoutes
+		skipped        bool
+	}{
+		{"expert, past the length", v1alpha1.LevelExpert, gateway, agent, tooMany, true},
+		{"expert, perAgent alone, past the length", v1alpha1.LevelExpert, nil, agent, tooMany, true},
+		{"expert, condition fits", v1alpha1.LevelExpert, gateway, agent, some, false},
+		{"expert, no A2A route", v1alpha1.LevelExpert, gateway, agent, a2aRoutes{namespace: operatorNS}, false},
+		{"expert without perAgent, past the length", v1alpha1.LevelExpert, gateway, nil, tooMany, false},
+		{"practitioner ignores perAgent, past the length", v1alpha1.LevelPractitioner, gateway, agent, tooMany, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rg := &v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{
+				Level: tc.level,
+				Caps:  v1alpha1.Caps{Gateway: tc.gateway, PerAgent: tc.agent},
+			}}
+			if got := a2aExclusionSkipped(rg, tc.a2a); got != tc.skipped {
+				t.Fatalf("a2aExclusionSkipped = %v, want %v", got, tc.skipped)
+			}
+			// What render does agrees: a budget per agent and A2A routes,
+			// but no conditional, exactly when the fallback is said.
+			for _, p := range render(rg, "agentgateway-proxy", nil, tc.a2a) {
+				if p.name != policyCaps {
+					continue
+				}
+				_, conditional := p.spec[keyTraffic].(map[string]any)[keyRateLimit].(map[string]any)["conditional"]
+				fellBack := len(perAgent(rg)) > 0 && len(tc.a2a.names) > 0 && !conditional
+				if fellBack != tc.skipped {
+					t.Errorf("render conditional %v, fallback said %v", conditional, tc.skipped)
+				}
+			}
+		})
+	}
+}
+
 // conditionalEntries lists a rate limit's entries, each after its branch
 // (TestRenderPerAgentCaps), the A2A condition being a2a. A conditional
 // entry without a condition must be the last one, as the CRD's validation
