@@ -1002,6 +1002,16 @@ ranger_per_agent_checks() {
   opcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Authorization: Bearer ${op}" \
     "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
   log "the Doc's agent under its 30 a minute: ${#codes[@]} calls, last ${code}; the operator right after: ${opcode:-none}"
+  if [[ "$n429" != 1 ]]; then
+    # What the gateway holds, and a control burst of the operator on the
+    # Doc's A2A card (the route the live check measured), for the log only.
+    log "ranger-caps: $(kubectl -n "$NS" get agentgatewaypolicy ranger-caps -o jsonpath='{.metadata.generation} {.spec.traffic.rateLimit.local} {range .status.ancestors[*].conditions[*]}{.type}={.status}/{.observedGeneration} {end}' 2>&1)"
+    log "the Ranger: $(kubectl get takecareranger main -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason} {end}' 2>&1)"
+    # shellcheck disable=SC2016 # expanded by the pod's shell, not here
+    local control='i=0; while [ "$i" -lt 60 ]; do c=$(curl -s -o /dev/null -m 10 -w "%{http_code}" -H "Authorization: Bearer $1" "$2"); printf "%s " "$c"; [ "$c" = 429 ] && break; i=$((i + 1)); done'
+    log "control, the operator on the Doc's A2A card: $(kubectl -n kagent exec smoke-a2a -- sh -c "$control" sh "$op" "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
+    log "control, the Doc's agent on its MCP route: $(printf '%s ' "${codes[@]}" | cut -c1-200)"
+  fi
   check "one agent over its own budget gets 429 (the Doc's agent on its MCP route)" \
     test "$n429" = 1
   check "another caller still passes while that agent is held: the shared budget is not exhausted (operator, 200)" \
