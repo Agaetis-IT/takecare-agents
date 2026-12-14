@@ -20,7 +20,7 @@ TakeCare Agents is a collection of specialised roles (AI agents and guardrails) 
 > - the **Kiné** (problem management): after each incident, it finds the recurrences and the corrective actions still undone, and at `Practitioner` drafts the post-mortem;
 > - the **Mécano** (lifecycle management): it surveys versions, end of support, removed APIs and certificates on the clusters and in your Git, and at `Practitioner` proposes its plan as draft pull requests, which your teams review and merge;
 > - the **Guide** (team upskilling): it answers your teams' AI assistants through the Rope, read-only, with its sources, and at `Practitioner` walks them through a runbook's steps, in lead-climber mode ([how-to](docs/how-to/guide.md)); from 0.8.0, it also holds a person's own conversations through `takecare guide`, in full mode;
-> - the **Pisteur** (AI agent security testing), from 0.8.0, at `Apprentice` only: without a model and read-only, it checks the agent platform (MCP servers, agents, Kubernetes rights, the gateway, images, traces) and says where it gives way ([how-to](docs/how-to/pisteur-findings.md)).
+> - the **Pisteur** (vulnerability management), from 0.8.0, at `Apprentice` only: without a model and read-only, it checks the agent platform (MCP servers, agents, Kubernetes rights, the gateway, images, traces) and says where it gives way ([how-to](docs/how-to/pisteur-findings.md)).
 >
 > The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster; from 0.6.0, `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)), and `training`, the demo on a k3d cluster of your own from the released and signed images and charts; from 0.7.0, `completion`, and `guide`, a client of a Guide's Rope (a person's conversations from 0.8.0). The Coach and the Nutri are not built yet. The nine images (the operator; the report, Map, front, history, code, releases and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
 
@@ -120,7 +120,7 @@ The picture predates the Pisteur: it shows the nine other roles.
 | **Govern**<br><sub>The agentic foundation</sub> | **Intendant** | Infra inventory and mapping | Agents and tools coming from everywhere? |
 | | **Ranger** | AI agent governance | Your agents tempted to go off-piste? |
 | | **Psy** | AI agent quality control | Agents that make up paths or go round in circles? |
-| | **Pisteur** | AI agent security testing | Your agents facing an attack? |
+| | **Pisteur** | Vulnerability management | Your agents facing an attack? |
 | **Prepare**<br><sub>Incident anticipation</sub> | **Coach** | Peak readiness | A peak of activity ahead? |
 | | **Nutri** | FinOps | A cloud bill that climbs without warning? |
 | | **Guide** | Team upskilling | Your team needs to level up? |
@@ -241,7 +241,7 @@ The Guide is not part of the default demo: `make demo-bench-guide N=5` sets up i
 
 `DEMO_IMAGES=build` builds the images from this tree and imports them into the cluster. Without it, `demo-up` pulls the images of the version the charts name, the latest release, from the registry. A second `make demo-up` changes nothing and takes seconds. With `TAKECARE_SLACK_BOT_TOKEN` and `TAKECARE_SLACK_ONCALL_CHANNEL` (and optionally `TAKECARE_SLACK_REVIEW_CHANNEL`), diagnoses are posted to Slack; without them they go to the report server's log, and `make demo-verdict` reads them from the investigation. `make demo-bench N=5` runs the accuracy bench on the ongoing incident (see `test/bench/README.md`).
 
-Prerequisites from a checkout: Docker with at least 6 GiB of memory (the stack uses about 4 GiB idle and up to 4.62 GiB during incidents and runs, measured on k3d with Grafana's dashboards and the Intendant's agent pass), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
+Prerequisites from a checkout: Docker with at least 6 GiB of memory (the stack uses about 4 GiB idle and up to 4.89 GiB during the Guide's bench, the heaviest, measured on k3d with Grafana's dashboards and the Intendant's agent pass), k3d, kubectl, make; Helm 4 is downloaded by the Makefile.
 
 The demo caps each role's route to its model at 2,000,000 tokens an hour (`ranger.caps.models` in `charts/takecare/values-demo.yaml`), so that a run the engine cannot cancel stays bounded; the benches stay far below it.
 

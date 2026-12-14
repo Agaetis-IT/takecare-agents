@@ -46,8 +46,8 @@ const (
 	CosignMajor = 3
 )
 
-// MinDockerMemory is the Docker memory the training needs: the demo needs about 4 GiB idle and 4.62 GiB at its
-// peak in incidents and runs (AGENTS.md, Docker memory).
+// MinDockerMemory is the Docker memory the training needs: the demo needs about 4 GiB idle and 4.89 GiB at its
+// peak, during the Guide's bench, the heaviest (AGENTS.md, Docker memory).
 const MinDockerMemory = 6 << 30
 
 // Namespace is the demo's release namespace.
