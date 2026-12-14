@@ -46,6 +46,8 @@ gh pr list --repo Agaetis-IT/takecare-agents --state merged --search "merged:>=2
   while IFS=$'\t' read -r n t; do PR="$n" TITLE="$t" REPO=Agaetis-IT/takecare-agents hack/pr-label.sh apply; done
 ```
 
+**Roadmap board.** Each version is a milestone, and the organization's roadmap project shows it in its "Version" field, a single-select field whose options are named exactly like the milestones (the native Milestone field sorts 0.10.0 before 0.9.0). The `roadmap-version` workflow copies an issue's milestone into that field when the issue is opened, reopened, milestoned or demilestoned; it adds an open issue the board does not hold yet, clears the field when the milestone is removed, and fails, naming the milestone, when no option has its name: a new milestone needs its option first. It uses the `ROADMAP_PROJECT_TOKEN` secret of the `roadmap` environment, which only `main` may use. A manual run of the workflow (Actions, "Run workflow") resyncs every open issue; by default it only prints what it would change, and unticking `dry_run` applies it.
+
 ## Procedure
 
 A version is released in this order:
