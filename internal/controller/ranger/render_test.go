@@ -147,47 +147,69 @@ func TestRenderGatewayOnCappedRoutes(t *testing.T) {
 	}
 }
 
-// The Expert keeps the gateway budget shared and adds the same limits
-// keyed on the caller's identity: the total never loosens. Below Expert,
-// and on a capped model route (one agent per route), nothing is keyed.
-func TestRenderPerCallerCaps(t *testing.T) {
+// The Expert's budget per agent: its own entries keyed on the caller's
+// identity, with its own values, beside the gateway's shared ones, on the
+// Gateway and repeated on a capped model route. Below Expert, or without
+// perAgent, nothing is keyed: equal keyed entries would bound no agent.
+func TestRenderPerAgentCaps(t *testing.T) {
 	tokens, requests, burst := int64(1000), int32(60), int32(10)
+	agentTokens, agentRequests, agentBurst := int64(100), int32(6), int32(2)
 	gateway := &v1alpha1.Budget{TokensPerHour: &tokens, RequestsPerMinute: &requests, Burst: &burst}
+	agent := &v1alpha1.Budget{TokensPerHour: &agentTokens, RequestsPerMinute: &agentRequests, Burst: &agentBurst}
 	shared := []string{"map[tokens:1000 unit:Hours]", "map[burst:10 requests:60 unit:Minutes]"}
 	keyed := []string{
-		"map[key:" + callerKey + " tokens:1000 unit:Hours]",
-		"map[burst:10 key:" + callerKey + " requests:60 unit:Minutes]",
+		"map[key:" + callerKey + " tokens:100 unit:Hours]",
+		"map[burst:2 key:" + callerKey + " requests:6 unit:Minutes]",
 	}
+	sharedMarkers := []string{"budget", "request-limit"}
+	keyedMarkers := []string{"per-agent-budget", "per-agent-request-limit"}
 	routes := []modelRoute{{name: "role-doc-3-doc-model-7-default", kind: "TakeCareDoc", model: "default"}}
+	modelCap := "map[requests:60 unit:Minutes]"
 	for _, tc := range []struct {
-		level v1alpha1.Level
-		want  []string
+		name           string
+		level          v1alpha1.Level
+		gateway, agent *v1alpha1.Budget
+		caps, markers  []string
+		route          []string
 	}{
-		{v1alpha1.LevelPractitioner, shared},
-		{v1alpha1.LevelExpert, append(slices.Clone(shared), keyed...)},
+		{"practitioner ignores perAgent", v1alpha1.LevelPractitioner, gateway, agent, shared, sharedMarkers,
+			append([]string{modelCap}, shared...)},
+		{"expert without perAgent", v1alpha1.LevelExpert, gateway, nil, shared, sharedMarkers,
+			append([]string{modelCap}, shared...)},
+		{"expert with perAgent", v1alpha1.LevelExpert, gateway, agent,
+			append(slices.Clone(shared), keyed...), append(slices.Clone(sharedMarkers), keyedMarkers...),
+			append(append([]string{modelCap}, shared...), keyed...)},
+		{"expert with perAgent alone", v1alpha1.LevelExpert, nil, agent, keyed, keyedMarkers,
+			append([]string{modelCap}, keyed...)},
 	} {
-		t.Run(string(tc.level), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			rg := &v1alpha1.TakeCareRanger{Spec: v1alpha1.TakeCareRangerSpec{
 				Level: tc.level,
-				Caps:  v1alpha1.Caps{Gateway: gateway, Models: []v1alpha1.ModelCap{{Name: "default", RequestsPerMinute: &requests}}},
+				Caps:  v1alpha1.Caps{Gateway: tc.gateway, PerAgent: tc.agent, Models: []v1alpha1.ModelCap{{Name: "default", RequestsPerMinute: &requests}}},
 			}}
-			var caps []string
+			var caps, markers, route []string
 			for _, p := range render(rg, "agentgateway-proxy", routes) {
-				local := fmt.Sprint(p.spec[keyTraffic])
+				local := func() (out []string) {
+					for _, l := range p.spec[keyTraffic].(map[string]any)["rateLimit"].(map[string]any)["local"].([]any) {
+						out = append(out, fmt.Sprint(l))
+					}
+					return out
+				}
 				switch {
 				case p.name == policyCaps:
-					for _, l := range p.spec[keyTraffic].(map[string]any)["rateLimit"].(map[string]any)["local"].([]any) {
-						caps = append(caps, fmt.Sprint(l))
+					caps = local()
+					for _, m := range p.markers {
+						markers = append(markers, m.Name)
 					}
-					if len(p.markers) != 2 {
-						t.Errorf("caps Markers %v, want the budget and the request limit only", p.markers)
-					}
-				case strings.HasPrefix(p.name, policyCapPrefix) && strings.Contains(local, "key:"):
-					t.Errorf("%s is keyed: %s", p.name, local)
+				case strings.HasPrefix(p.name, policyCapPrefix):
+					route = local()
 				}
 			}
-			if !slices.Equal(caps, tc.want) {
-				t.Errorf("ranger-caps local %v, want %v", caps, tc.want)
+			if !slices.Equal(caps, tc.caps) || !slices.Equal(markers, tc.markers) {
+				t.Errorf("ranger-caps local %v, Markers %v; want %v, %v", caps, markers, tc.caps, tc.markers)
+			}
+			if !slices.Equal(route, tc.route) {
+				t.Errorf("route cap local %v, want %v", route, tc.route)
 			}
 		})
 	}

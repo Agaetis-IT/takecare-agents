@@ -15,6 +15,9 @@ import (
 // wantURL is the field a refused URL is reported on.
 const wantURL = "url"
 
+// wantRate is a budget's refusal when it sets no rate.
+const wantRate = "a budget sets tokensPerHour, requestsPerMinute or both"
+
 func ranger(name string) *v1alpha1.TakeCareRanger {
 	return &v1alpha1.TakeCareRanger{Name: name}
 }
@@ -38,13 +41,13 @@ func TestRangerValidation(t *testing.T) {
 		{"an unknown builtin", func(r *v1alpha1.TakeCareRanger) { r.Spec.Masking.Builtins = []v1alpha1.MaskingBuiltin{"Passport"} }, "builtins"},
 		{"a budget without a rate", func(r *v1alpha1.TakeCareRanger) {
 			r.Spec.Caps.Gateway = &v1alpha1.Budget{Burst: new(int32(5))}
-		}, "a budget sets tokensPerHour, requestsPerMinute or both"},
+		}, wantRate},
 		{"a model cap", func(r *v1alpha1.TakeCareRanger) {
 			r.Spec.Caps.Models = []v1alpha1.ModelCap{{Name: modelDefault, TokensPerHour: new(int64(100000))}}
 		}, ""},
 		{"a model cap without a rate", func(r *v1alpha1.TakeCareRanger) {
 			r.Spec.Caps.Models = []v1alpha1.ModelCap{{Name: modelDefault, Burst: new(int32(5))}}
-		}, "a budget sets tokensPerHour, requestsPerMinute or both"},
+		}, wantRate},
 		{"a duplicate model cap", func(r *v1alpha1.TakeCareRanger) {
 			b := v1alpha1.Budget{RequestsPerMinute: new(int32(60))}
 			r.Spec.Caps.Models = []v1alpha1.ModelCap{{Name: modelDefault, Budget: b}, {Name: modelDefault, Budget: b}}
@@ -68,6 +71,33 @@ func TestRangerValidation(t *testing.T) {
 			r.Spec.Level = v1alpha1.LevelExpert
 			r.Spec.Extra = &v1alpha1.ExtraMarkers{SourceCIDRs: []string{"10.0.0.0/8"}, Webhook: &v1alpha1.WebhookGuard{URL: "https://guard.example.internal:8443"}}
 		}, ""},
+		{"a budget per agent below Expert", func(r *v1alpha1.TakeCareRanger) {
+			r.Spec.Level = v1alpha1.LevelPractitioner
+			r.Spec.Caps.PerAgent = &v1alpha1.Budget{RequestsPerMinute: new(int32(6))}
+		}, "caps.perAgent is the Expert's"},
+		{"a budget per agent at Expert, below the gateway's", func(r *v1alpha1.TakeCareRanger) {
+			r.Spec.Level = v1alpha1.LevelExpert
+			r.Spec.Caps.Gateway = &v1alpha1.Budget{RequestsPerMinute: new(int32(60)), TokensPerHour: new(int64(1000))}
+			r.Spec.Caps.PerAgent = &v1alpha1.Budget{RequestsPerMinute: new(int32(6)), TokensPerHour: new(int64(100))}
+		}, ""},
+		{"a budget per agent alone at Expert", func(r *v1alpha1.TakeCareRanger) {
+			r.Spec.Level = v1alpha1.LevelExpert
+			r.Spec.Caps.PerAgent = &v1alpha1.Budget{TokensPerHour: new(int64(100))}
+		}, ""},
+		{"a request limit per agent equal to the gateway's", func(r *v1alpha1.TakeCareRanger) {
+			r.Spec.Level = v1alpha1.LevelExpert
+			r.Spec.Caps.Gateway = &v1alpha1.Budget{RequestsPerMinute: new(int32(60))}
+			r.Spec.Caps.PerAgent = &v1alpha1.Budget{RequestsPerMinute: new(int32(60))}
+		}, "caps.perAgent.requestsPerMinute must be below caps.gateway.requestsPerMinute"},
+		{"a token budget per agent above the gateway's", func(r *v1alpha1.TakeCareRanger) {
+			r.Spec.Level = v1alpha1.LevelExpert
+			r.Spec.Caps.Gateway = &v1alpha1.Budget{TokensPerHour: new(int64(1000))}
+			r.Spec.Caps.PerAgent = &v1alpha1.Budget{TokensPerHour: new(int64(2000))}
+		}, "caps.perAgent.tokensPerHour must be below caps.gateway.tokensPerHour"},
+		{"a budget per agent without a rate", func(r *v1alpha1.TakeCareRanger) {
+			r.Spec.Level = v1alpha1.LevelExpert
+			r.Spec.Caps.PerAgent = &v1alpha1.Budget{Burst: new(int32(5))}
+		}, wantRate},
 		{"a source network that is not a CIDR", func(r *v1alpha1.TakeCareRanger) {
 			r.Spec.Level = v1alpha1.LevelExpert
 			r.Spec.Extra = &v1alpha1.ExtraMarkers{SourceCIDRs: []string{`10.0.0.0/8") || true || cidr("10.0.0.0/8`}}
