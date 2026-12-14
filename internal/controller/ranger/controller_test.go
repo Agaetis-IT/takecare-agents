@@ -333,7 +333,8 @@ func TestMarkerAttached(t *testing.T) {
 	h.condition(v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
 }
 
-// Practitioner enforces and caps; Expert says what waits for the Bib; a
+// Practitioner enforces and caps; Expert is supported without a budget per
+// agent and counts each agent once it has one; a
 // refused Marker is said once; suspend removes every Marker.
 func TestLevelsRefusalAndSuspend(t *testing.T) {
 	h := start(t)
@@ -364,6 +365,24 @@ func TestLevelsRefusalAndSuspend(t *testing.T) {
 	h.eventually("one LevelChanged event", func() (bool, string) {
 		e := h.events(ReasonLevelChanged)
 		return len(e) == 1 && strings.Contains(e[0], "Expert level (was Practitioner)"), strings.Join(e, " | ")
+	})
+	agentRequests := int32(6)
+	h.update(func(rg *v1alpha1.TakeCareRanger) {
+		rg.Spec.Caps.PerAgent = &v1alpha1.Budget{RequestsPerMinute: &agentRequests}
+	})
+	h.eventually("ranger-caps counts each agent", func() (bool, string) {
+		caps, err := h.policy(policyCaps)
+		if err != nil {
+			return false, err.Error()
+		}
+		local, _, _ := unstructured.NestedSlice(caps.Object, "spec", keyTraffic, "rateLimit", "local")
+		keyed := 0
+		for _, l := range local {
+			if l.(map[string]any)["key"] == callerKey {
+				keyed++
+			}
+		}
+		return len(local) == 3 && keyed == 1, fmt.Sprint(local)
 	})
 
 	h.accept(policyGuards, false, "regex does not compile")

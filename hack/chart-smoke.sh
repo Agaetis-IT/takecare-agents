@@ -91,8 +91,10 @@ DIAG="$(mktemp "${TMPDIR:-/tmp}/chart-smoke-diag.XXXXXX")"
 # it while it stands, and the gateway-cap check sets a low gateway limit
 # that would starve the checks after it; the server-lock checks create an
 # account that may read Secrets; the listener check creates a namespace:
-# all are undone right after their checks, and again on any exit.
-RANGER_CAPS_SAVED=""
+# all are undone right after their checks, and again on any exit. The
+# per-agent check also sets the Ranger's level, restored after its caps
+# (the API refuses a budget per agent below Expert).
+RANGER_CAPS_SAVED="" RANGER_LEVEL_SAVED=""
 # The Ranger's spec.models as found before the Kiné's deny check (empty
 # when absent), and whether the check changed them.
 RANGER_MODELS_SAVED=""
@@ -102,7 +104,7 @@ RANGER_MODELS_TOUCHED=""
 BIB_TOKEN="" BIB_EXPIRED="" BIB_MINTED=0
 # shellcheck source=hack/run-window.sh
 source hack/run-window.sh
-trap 'c1_cleanup 2>/dev/null || true; url_cleanup 2>/dev/null || true; rope_cleanup 2>/dev/null || true; kubectl delete namespace smoke-foreign --ignore-not-found --wait=false --request-timeout=5s >/dev/null 2>&1 || true; rm -f "$DIAG"; kubectl -n "$NS" delete agentgatewaypolicy smoke-override smoke-bib-allow smoke-foreign-jwt --ignore-not-found --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_CAPS_SAVED" ]] || kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_MODELS_TOUCHED" ]] || ranger_models_restore >/dev/null 2>&1 || true; power_guard' EXIT
+trap 'c1_cleanup 2>/dev/null || true; url_cleanup 2>/dev/null || true; rope_cleanup 2>/dev/null || true; kubectl delete namespace smoke-foreign --ignore-not-found --wait=false --request-timeout=5s >/dev/null 2>&1 || true; rm -f "$DIAG"; kubectl -n "$NS" delete agentgatewaypolicy smoke-override smoke-bib-allow smoke-foreign-jwt --ignore-not-found --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_CAPS_SAVED" ]] || kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_LEVEL_SAVED" ]] || kubectl patch takecareranger main --type=merge -p "{\"spec\":{\"level\":\"${RANGER_LEVEL_SAVED}\"}}" --request-timeout=5s >/dev/null 2>&1 || true; [[ -z "$RANGER_MODELS_TOUCHED" ]] || ranger_models_restore >/dev/null 2>&1 || true; power_guard' EXIT
 check() { # NAME COMMAND...: PASS when the command succeeds
   local name="$1"; shift
   checks=$((checks + 1))
@@ -958,6 +960,51 @@ survey_drift() {
     jq -e --arg r "$2" --arg f "$3" '.status.inventory.bibDrifts > 0 and ([.status.inventory.bibDrift[]? | select(.reason == $r and .ref == $f)] | length > 0)' >/dev/null
 }
 
+# ranger_per_agent_checks GW AGENT: the Expert's budget per agent (spec 09
+# §4). At Expert with perAgent at 30 requests a minute under the gateway's
+# 600, quick calls of the Doc's agent on its MCP route meet its own bucket
+# (429), and the operator, another caller, still passes on the Doc's A2A
+# route right after: the agent was held by its own budget, the shared one
+# still has room. A changed limit starts fresh buckets. The level and the
+# caps are restored (caps first), here and by the EXIT trap.
+ranger_per_agent_checks() {
+  local gw="$1" agent="$2" mcp="${1}/mcp/${NS}/doc.smoke-doc/kubernetes" op codes=() n429=0 code opcode _
+  RANGER_LEVEL_SAVED="$(kubectl get takecareranger main -o jsonpath='{.spec.level}')"
+  RANGER_CAPS_SAVED="$(kubectl get takecareranger main -o jsonpath='{.spec.caps}')"
+  kubectl patch takecareranger main --type=merge \
+    -p '{"spec":{"level":"Expert","caps":{"perAgent":{"requestsPerMinute":30}}}}' >/dev/null
+  # ranger-caps: the gateway's shared entry first, then the agent's, keyed.
+  for _ in $(seq 30); do
+    [[ "$(kubectl -n "$NS" get agentgatewaypolicy ranger-caps -o jsonpath='{.spec.traffic.rateLimit.local[1].requests}')" == 30 ]] && break
+    sleep 2
+  done
+  check "at Expert, ranger-caps counts a budget per agent and the Ranger lists per-agent-request-limit" \
+    bash -c "[[ \$(kubectl -n ${NS} get agentgatewaypolicy ranger-caps -o jsonpath='{.spec.traffic.rateLimit.local[1].requests}/{.spec.traffic.rateLimit.local[1].key}') == '30/jwt.iss + \" \" + jwt.sub' ]] && kubectl get takecareranger main -o jsonpath='{range .status.markers[?(@.policy==\"ranger-caps\")]}{.name} {end}' | grep -q per-agent-request-limit"
+  op="$(op_token)"
+  for _ in $(seq 80); do
+    code="$(bib_code "$BIB_TOKEN" "$mcp")"
+    codes+=("$code")
+    [[ "$code" == 429 ]] && n429=$((n429 + 1)) && break
+  done
+  opcode="$(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Authorization: Bearer ${op}" \
+    "${gw}/api/a2a/kagent/${agent}/.well-known/agent-card.json" 2>/dev/null || true)"
+  log "the Doc's agent under its 30 a minute: ${#codes[@]} calls, last ${code}; the operator right after: ${opcode:-none}"
+  check "one agent over its own budget gets 429 (the Doc's agent on its MCP route)" \
+    test "$n429" = 1
+  check "another caller still passes while that agent is held: the shared budget is not exhausted (operator, 200)" \
+    test "${opcode:-none}" = 200
+  # Caps first: the API refuses perAgent below Expert.
+  kubectl patch takecareranger main --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/caps\",\"value\":${RANGER_CAPS_SAVED}}]" >/dev/null
+  kubectl patch takecareranger main --type=merge -p "{\"spec\":{\"level\":\"${RANGER_LEVEL_SAVED}\"}}" >/dev/null
+  check "the Ranger's level and caps are restored exactly as they were" \
+    test "$(kubectl get takecareranger main -o jsonpath='{.spec.level}|{.spec.caps}')" = "${RANGER_LEVEL_SAVED}|${RANGER_CAPS_SAVED}"
+  RANGER_CAPS_SAVED="" RANGER_LEVEL_SAVED=""
+  for _ in $(seq 30); do
+    [[ "$(bib_code "$BIB_TOKEN" "$mcp")" != 429 ]] && break
+    sleep 2
+  done
+}
+
 # verify: the ADR 0007 installation requirements, as they hold on the
 # cluster, not as they render (test/chart covers the rendering).
 verify() {
@@ -1213,6 +1260,7 @@ EOF
     [[ "$gcode" != 429 ]] && break
     sleep 2
   done
+  ranger_per_agent_checks "$gw" "$agent"
 
   log "the Doc's runs (spec 02 §2): no model provider in the smoke, a run fails"
   local reports_before run_payload
@@ -2944,7 +2992,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=332 CHECKS_UPGRADE=332 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
+CHECKS_INSTALL=336 CHECKS_UPGRADE=336CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
