@@ -2265,8 +2265,48 @@ operator_admission() {
     -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"takecare.agaetis.fr/restarted-at\":\"${now}\"}}}}}"
   check "a BYO kagent Agent of the operator's is refused by takecare-operator-declarative-agents" \
     refused_by takecare-operator-declarative-agents create_byo_agent
+  check "a declarative Agent of the operator's with an image registry is refused by takecare-operator-declarative-agents" \
+    refused_by takecare-operator-declarative-agents create_registry_agent
+  check "a ModelConfig of the operator's whose base URL is not the gateway is refused by takecare-operator-model-configs" \
+    refused_by takecare-operator-model-configs create_direct_model
   check "a cluster admin's unlabelled ConfigMap is admitted" \
     kubectl -n "$NS" create configmap smoke-op-foreign --dry-run=server
+}
+
+# create_registry_agent: the operator asks for an Agent shaped as it renders
+# one, a role's prefix and the rendering's hash included, with an image
+# registry of its choice.
+create_registry_agent() {
+  as_operator -n kagent create -f - <<EOF
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: takecare-doc-smoke-registry
+  annotations: { takecare.agaetis.fr/render-hash: "0123456789abcdef" }
+spec:
+  type: Declarative
+  description: smoke
+  declarative:
+    modelConfig: takecare-doc-smoke-registry
+    systemMessageFrom: { type: ConfigMap, name: takecare-doc-smoke-registry-instructions, key: instructions.md }
+    deployment: { imageRegistry: example.invalid }
+EOF
+}
+
+# create_direct_model: the operator asks for a ModelConfig that reaches a
+# provider directly.
+create_direct_model() {
+  as_operator -n kagent create -f - <<EOF
+apiVersion: kagent.dev/v1alpha2
+kind: ModelConfig
+metadata: { name: smoke-direct }
+spec:
+  provider: OpenAI
+  model: smoke
+  apiKeySecret: takecare-engine-dummy-key
+  apiKeySecretKey: apiKey
+  openAI: { baseUrl: "https://api.example.invalid/v1" }
+EOF
 }
 
 # create_instructions: the operator asks for an agent's instructions
@@ -3148,7 +3188,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=345 CHECKS_UPGRADE=345 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
+CHECKS_INSTALL=347 CHECKS_UPGRADE=347 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

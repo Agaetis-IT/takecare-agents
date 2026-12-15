@@ -389,9 +389,9 @@ func TestBackToBackReconcilesCreateOneSurvey(t *testing.T) {
 	f.stop()
 	f.update(t, "twice", func(in *v1alpha1.TakeCareIntendant) { in.Spec.Suspend = false })
 	r := &Reconciler{
-		Client: staleSurveys{f.c}, Reader: f.c, Recorder: kevents.NewFakeRecorder(10), OperatorNamespace: ns,
+		Client: staleSurveys{f.op}, Reader: f.op, Recorder: kevents.NewFakeRecorder(10), OperatorNamespace: ns,
 		EngineNamespace: engineNS, AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Now: f.clock.reconcilerNow, Metrics: f.metrics, PassTimeout: passTimeout,
-		Agents: &kagent0103.Agents{Client: f.c}, Models: &kagent0103.Models{Client: f.c},
+		Agents: &kagent0103.Agents{Client: f.op}, Models: &kagent0103.Models{Client: f.op},
 	}
 	req := ctrl.Request{Namespace: ns, Name: "twice"}
 	for range 2 {

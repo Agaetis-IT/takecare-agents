@@ -2,10 +2,27 @@
 The operator's own writes, bounded where RBAC cannot name them (spec 02
 section 3). RBAC grants create and delete on ConfigMaps without names (a
 create has no name to authorize), patch on one Deployment by name, and
-create and patch on kagent Agents: these policies say what those writes may
-be. Each matches only requests made as the operator's ServiceAccount: no
-person, controller or other ServiceAccount is affected. Each fails closed.
+create and patch on kagent Agents, ModelConfigs and RemoteMCPServers: these
+policies say what those writes may be. Each matches only requests made as
+the operator's ServiceAccount: no person, controller or other
+ServiceAccount is affected, but for the last, which reserves the names of
+the operator's ModelConfigs and RemoteMCPServers to it. Each fails closed.
 */}}
+{{- /*
+takecare.celLiteral renders a value as a CEL literal: maps and lists with
+each element as dyn, since a CEL literal holds one type of value.
+*/}}
+{{- define "takecare.celLiteral" -}}
+{{- if kindIs "map" . -}}
+{ {{- $sep := "" }}{{ range $k, $v := . }}{{ $sep }}{{ $k | squote }}: dyn({{ include "takecare.celLiteral" $v }}){{ $sep = ", " }}{{ end -}} }
+{{- else if kindIs "slice" . -}}
+[ {{- $sep := "" }}{{ range . }}{{ $sep }}dyn({{ include "takecare.celLiteral" . }}){{ $sep = ", " }}{{ end -}} ]
+{{- else if kindIs "string" . -}}
+{{ squote . }}
+{{- else -}}
+{{ toJson . }}
+{{- end -}}
+{{- end -}}
 {{- $operator := printf "system:serviceaccount:%s:takecare-operator" .Release.Namespace }}
 {{- $corpus := list }}
 {{- $scenery := "" }}
@@ -134,9 +151,46 @@ spec:
   policyName: takecare-operator-restart-only
   validationActions: ["Deny"]
 ---
+{{- /*
+What the operator renders into kagent objects (internal/engine/kagent0103,
+internal/bib), as the policies below hold it. The gateway is reached either
+through an agent's Bib sidecar, on loopback (ADR 0030), or at the Service
+of the platform's Gateway, which the operator requires in the release
+namespace; the sidecar dials that Service. Every object is compared whole
+with a CEL literal (takecare.celLiteral).
+*/}}
+{{- $gatewayHost := printf "%s.%s.svc" (include "takecare.gatewayName" .) (include "takecare.gatewayNamespace" .) }}
+{{- $loopback := "http://127.0.0.1:15080/" }}
+{{- $bibImage := include "takecare.demoImage" (dict "image" .Values.bibSidecar.image "global" .Values.global) }}
+{{- $readiness := int .Values.bibSidecar.readinessPort }}
+{{- $tokenDir := "/var/run/secrets/takecare.agaetis.fr/bib" }}
+{{- $configHead := printf `{"config":{"adminAddr":"127.0.0.1:15000","readinessAddr":"0.0.0.0:%d","session":{"key":"disabled"},"statsAddr":"127.0.0.1:15020"},"gateways":{"bib":{"bindAddress":"127.0.0.1","port":15080}},"routes":[{"backends":[{"host":"%s:` $readiness $gatewayHost }}
+{{- $configTail := printf `"}],"gateways":"bib","name":"gateway","policies":{"backendAuth":{"key":{"file":"%s/token"}}}}]}` $tokenDir }}
+{{- $bibVolume := dict "name" "takecare-bib-token" "projected" (dict "sources" (list (dict "serviceAccountToken" (dict "audience" "takecare-gateway" "expirationSeconds" 600 "path" "token")))) }}
+{{- $bibMounts := list (dict "name" "takecare-bib-token" "mountPath" $tokenDir "readOnly" true) }}
+{{- $bibPorts := list (dict "name" "bib-ready" "containerPort" $readiness "protocol" "TCP") }}
+{{- $bibProbe := dict "httpGet" (dict "path" "/healthz/ready" "port" $readiness) "periodSeconds" 10 }}
+{{- $bibSecurity := dict "allowPrivilegeEscalation" false "capabilities" (dict "drop" (list "ALL")) "readOnlyRootFilesystem" true "runAsNonRoot" true "runAsUser" 10101 "seccompProfile" (dict "type" "RuntimeDefault") }}
+{{- $toGateway := printf "u.startsWith('%s') || u.startsWith('http://%s/') || u.matches('^http://%s:[0-9]{1,5}/')" $loopback $gatewayHost (replace "." "[.]" $gatewayHost) }}
+{{- /*
+The prefixes of the roles' agent names (api/v1alpha1, <Role>AgentPrefix):
+an agent's ModelConfig is named after it and its RemoteMCPServers start
+with its name, so the three carry the role's prefix.
+*/}}
+{{- $prefixes := list "takecare-doc-" "takecare-guide-" "takecare-intendant-" "takecare-kine-" "takecare-mecano-" }}
+{{- $hashKey := "takecare.agaetis.fr/render-hash" }}
 # kagent Agents: the operator writes declarative agents only, never a
-# bring-your-own one, whose image and command would be the operator's
-# choice (ADR 0001).
+# bring-your-own one, and each holds what the operator renders and nothing
+# else: a role's name, its instructions from its own ConfigMap, its own
+# ModelConfig, tools from its own RemoteMCPServers, two fixed environment
+# variables, and the Bib sidecar with its token volume, the pinned image
+# and the configuration the operator gives it. Its one annotation is the
+# rendering's hash: kagent copies the Agent's annotations onto the
+# ServiceAccount, Deployment, Service and Secret it creates. The agent's
+# image, its ServiceAccount and the rest of its pod are kagent's defaults,
+# never the operator's choice (ADR 0001). Each level is a list of the keys
+# allowed, so that a field a later kagent adds is refused until this policy
+# names it.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -154,9 +208,86 @@ spec:
   matchConditions:
     - name: the-operator
       expression: "request.userInfo.username == '{{ $operator }}'"
+  variables:
+    - name: declarative
+      expression: "dyn(object.spec).?declarative.orValue({})"
+    - name: deployment
+      expression: "variables.declarative.?deployment.orValue({})"
+    - name: sidecars
+      expression: "variables.deployment.?extraContainers.orValue([])"
+    - name: configHead
+      expression: {{ printf "'%s'" $configHead | quote }}
+    - name: configTail
+      expression: {{ printf "'%s'" $configTail | quote }}
+    - name: prefixes
+      expression: {{ include "takecare.celLiteral" $prefixes | quote }}
+    - name: hashKey
+      expression: {{ squote $hashKey | quote }}
+    - name: na
+      expression: "object.metadata.?annotations.orValue({})"
+    - name: oa
+      expression: "request.operation == 'UPDATE' ? oldObject.metadata.?annotations.orValue({}) : {}"
   validations:
-    - expression: "object.spec.?type.orValue('') == 'Declarative' && !object.spec.?byo.hasValue()"
-      message: "the operator writes declarative kagent Agents only: spec.type Declarative, no spec.byo"
+    - expression: "variables.prefixes.exists(p, object.metadata.name.startsWith(p))"
+      message: "an Agent the operator writes is named after its role, with the prefix takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine- or takecare-mecano-, so that the ModelConfig and the RemoteMCPServers it uses carry it too"
+      reason: Forbidden
+    - expression: >-
+        variables.hashKey in variables.na && variables.na[variables.hashKey].matches('^[0-9a-f]{16}$') &&
+        variables.na.all(k, k == variables.hashKey || (k in variables.oa && variables.oa[k] == variables.na[k])) &&
+        variables.oa.all(k, k == variables.hashKey || k in variables.na)
+      message: "an Agent the operator writes carries one annotation of its own, takecare.agaetis.fr/render-hash, and leaves every other unchanged: kagent copies them onto the objects it creates for the agent"
+      reason: Forbidden
+    - expression: "object.spec.?type.orValue('') == 'Declarative' && dyn(object.spec).all(k, k in ['type', 'description', 'declarative'])"
+      message: "the operator writes declarative kagent Agents only, holding spec.type Declarative, spec.description and spec.declarative: no spec.byo or other part"
+      reason: Forbidden
+    - expression: "variables.declarative.all(k, k in ['runtime', 'modelConfig', 'stream', 'systemMessageFrom', 'tools', 'a2aConfig', 'deployment'])"
+      message: "an Agent the operator writes holds only runtime, modelConfig, stream, systemMessageFrom, tools, a2aConfig and deployment under spec.declarative"
+      reason: Forbidden
+    - expression: >-
+        variables.declarative.?modelConfig.orValue('') == object.metadata.name &&
+        variables.declarative.?systemMessageFrom.orValue({}) == {'type': 'ConfigMap', 'name': object.metadata.name + '-instructions', 'key': 'instructions.md'}
+      message: "an Agent the operator writes uses its own ModelConfig and its own instructions' ConfigMap, both named after it"
+      reason: Forbidden
+    - expression: >-
+        variables.declarative.?tools.orValue([]).all(t,
+        t.all(k, k in ['type', 'mcpServer']) && t.type == 'McpServer' &&
+        t.mcpServer.all(k, k in ['apiGroup', 'kind', 'name', 'toolNames', 'allowedHeaders']) &&
+        t.mcpServer.?apiGroup.orValue('') == 'kagent.dev' && t.mcpServer.?kind.orValue('') == 'RemoteMCPServer' &&
+        t.mcpServer.name.startsWith(object.metadata.name + '-') &&
+        t.mcpServer.?allowedHeaders.orValue([]).all(h, h in ['traceparent', 'x-conversation-id']))
+      message: "an Agent the operator writes calls tools only through its own RemoteMCPServers, in its namespace"
+      reason: Forbidden
+    - expression: "variables.deployment.all(k, k in ['env', 'resources', 'volumes', 'extraContainers'])"
+      message: "an Agent the operator writes sets only env, resources, volumes and extraContainers under spec.declarative.deployment: no image registry, ServiceAccount, pull Secret or other pod setting"
+      reason: Forbidden
+    - expression: >-
+        variables.deployment.?env.orValue([]).all(e,
+        e.all(k, k in ['name', 'value']) && e.name in ['ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS', 'TRACELOOP_TRACE_CONTENT'])
+      message: "an Agent the operator writes sets only ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS and TRACELOOP_TRACE_CONTENT, each by value"
+      reason: Forbidden
+    - expression: >-
+        variables.deployment.?volumes.orValue([]).size() <= 1 &&
+        variables.deployment.?volumes.orValue([]).all(v, v == {{ include "takecare.celLiteral" $bibVolume }})
+      message: "an Agent the operator writes adds only the Bib's token volume to its pod"
+      reason: Forbidden
+    - expression: >-
+        variables.sidecars.size() <= 1 &&
+        variables.sidecars.all(c,
+        c.all(k, k in ['name', 'image', 'args', 'ports', 'resources', 'volumeMounts', 'readinessProbe', 'securityContext']) &&
+        c.name == 'takecare-bib' && c.image == {{ $bibImage | squote }} &&
+        c.?ports.orValue([]) == {{ include "takecare.celLiteral" $bibPorts }} &&
+        c.?volumeMounts.orValue([]) == {{ include "takecare.celLiteral" $bibMounts }} &&
+        c.?readinessProbe.orValue({}) == {{ include "takecare.celLiteral" $bibProbe }} &&
+        c.?securityContext.orValue({}) == {{ include "takecare.celLiteral" $bibSecurity }})
+      message: "an Agent the operator writes runs one extra container at most: the Bib sidecar, with the pinned image, its token mount, its probe and its security context"
+      reason: Forbidden
+    - expression: >-
+        variables.sidecars.all(c,
+        c.?args.orValue([]).size() == 2 && c.args[0] == '--config' &&
+        c.args[1].size() > variables.configHead.size() + variables.configTail.size() &&
+        c.args[1].startsWith(variables.configHead) && c.args[1].endsWith(variables.configTail) &&
+        c.args[1].substring(variables.configHead.size(), c.args[1].size() - variables.configTail.size()).matches('^[0-9]{1,5}$'))
+      message: "the Bib sidecar runs with the configuration the operator renders, whose one upstream is the platform's gateway Service"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -167,4 +298,133 @@ metadata:
     {{- include "takecare.labels" . | nindent 4 }}
 spec:
   policyName: takecare-operator-declarative-agents
+  validationActions: ["Deny"]
+---
+# kagent ModelConfigs: the operator's model configurations reach the model
+# through the gateway only (ADR 0004), with the engine's dummy key; the
+# provider key never leaves the gateway.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-operator-model-configs
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kagent.dev"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["modelconfigs"]
+  matchConditions:
+    - name: the-operator
+      expression: "request.userInfo.username == '{{ $operator }}'"
+  variables:
+    - name: openAI
+      expression: "dyn(object.spec).?openAI.orValue({})"
+  validations:
+    - expression: "dyn(object.spec).all(k, k in ['provider', 'model', 'apiKeySecret', 'apiKeySecretKey', 'openAI'])"
+      message: "a ModelConfig the operator writes holds only provider, model, apiKeySecret, apiKeySecretKey and openAI"
+      reason: Forbidden
+    - expression: >-
+        object.spec.?provider.orValue('') == 'OpenAI' &&
+        object.spec.?apiKeySecret.orValue('') == 'takecare-engine-dummy-key' && object.spec.?apiKeySecretKey.orValue('') == 'apiKey'
+      message: "a ModelConfig the operator writes uses the OpenAI provider through the gateway, with the engine's dummy key"
+      reason: Forbidden
+    - expression: "variables.openAI.all(k, k in ['baseUrl', 'apiFormat'])"
+      message: "a ModelConfig the operator writes sets only baseUrl and apiFormat under spec.openAI"
+      reason: Forbidden
+    - expression: "[variables.openAI.?baseUrl.orValue('')].all(u, {{ $toGateway }})"
+      message: "a ModelConfig the operator writes reaches the model through the gateway: its base URL is the Bib sidecar's loopback or the gateway Service"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-operator-model-configs
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-operator-model-configs
+  validationActions: ["Deny"]
+---
+# kagent RemoteMCPServers: the operator's tool servers are the gateway's
+# MCP routes (ADR 0008), with no header taken from a Secret.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-operator-mcp-servers
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kagent.dev"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["remotemcpservers"]
+  matchConditions:
+    - name: the-operator
+      expression: "request.userInfo.username == '{{ $operator }}'"
+  validations:
+    - expression: "dyn(object.spec).all(k, k in ['description', 'protocol', 'url', 'timeout', 'terminateOnClose'])"
+      message: "a RemoteMCPServer the operator writes holds only description, protocol, url, timeout and terminateOnClose"
+      reason: Forbidden
+    - expression: "[object.spec.?url.orValue('')].all(u, {{ $toGateway }})"
+      message: "a RemoteMCPServer the operator writes is a gateway route: its URL is the Bib sidecar's loopback or the gateway Service"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-operator-mcp-servers
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-operator-mcp-servers
+  validationActions: ["Deny"]
+---
+# The names of the operator's ModelConfigs and RemoteMCPServers in the
+# engine namespace, those with a role's prefix, are the operator's alone:
+# nobody else creates or changes one, so that an operator's Agent never
+# uses a model or a tool server someone else wrote under its name. A
+# deletion stays allowed: the namespace's deletion and the cleanup after an
+# uninstall go on, and the operator writes the object again.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-engine-reserved-names
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kagent.dev"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["modelconfigs", "remotemcpservers"]
+  matchConditions:
+    - name: not-the-operator
+      expression: "request.userInfo.username != '{{ $operator }}'"
+    - name: engine-namespace
+      expression: "request.namespace == '{{ .Values.platform.engine.namespace }}'"
+  variables:
+    - name: prefixes
+      expression: {{ include "takecare.celLiteral" $prefixes | quote }}
+  validations:
+    - expression: "!variables.prefixes.exists(p, object.metadata.name.startsWith(p))"
+      message: "the ModelConfigs and RemoteMCPServers named takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine- or takecare-mecano- in the engine namespace are the TakeCare operator's: only it creates or changes them"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-engine-reserved-names
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-engine-reserved-names
   validationActions: ["Deny"]

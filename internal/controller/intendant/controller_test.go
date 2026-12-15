@@ -119,8 +119,13 @@ type fixture struct {
 	clock       *clock
 	cfg         *rest.Config // admin: the fixtures and assertions
 	operator    *rest.Config // the operator's ServiceAccount: the manager
-	scheme      *runtime.Scheme
-	stop        context.CancelFunc
+	// op is a client as the operator, for the reconcilers a test calls
+	// directly and the objects it stores as an earlier operator wrote
+	// them: the names of its ModelConfigs and RemoteMCPServers are
+	// reserved to it.
+	op     client.Client
+	scheme *runtime.Scheme
+	stop   context.CancelFunc
 	// runner, when set, runs the survey queue and runner too, their routes
 	// to a connector, by "<intendant>/<connector>", pointing at test servers.
 	runner bool
@@ -203,8 +208,12 @@ func startWith(t *testing.T, runner bool, opts ...func(*fixture)) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	op, err := client.New(env.Operator, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{counted: counted,
-		c: c, clock: &clock{now: testStart}, cfg: cfg, operator: env.Operator, scheme: scheme, runner: runner,
+		c: c, clock: &clock{now: testStart}, cfg: cfg, operator: env.Operator, op: op, scheme: scheme, runner: runner,
 		spans: tracetest.NewInMemoryExporter(), metrics: metrics,
 		runs: &fakeRuns{}, passClock: &offsetClock{base: testStart, t0: time.Now()}, poster: &fakePoster{},
 	}

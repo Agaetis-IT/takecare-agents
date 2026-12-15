@@ -233,7 +233,7 @@ func TestStoredLongNameDeleted(t *testing.T) {
 	}
 	role, gw, agentName := roleOf(&in), routes.Gateway{Name: p.Spec.Gateway.GatewayRef.Name}, surveyagent.AgentName(&in)
 	model, _, _ := roleagent.Model(&p, nil)
-	agents, models := &kagent0103.Agents{Client: f.c}, &kagent0103.Models{Client: f.c}
+	agents, models := &kagent0103.Agents{Client: f.op}, &kagent0103.Models{Client: f.op}
 	desired, err := surveyagent.Agent{Intendant: &in, EngineNamespace: engineNS, Model: agentName,
 		Tools: []engine.ToolServer{{Connector: connMap, URL: gwURL + routes.MCPPath(role, connMap), Tools: []string{toolPath}}}}.Render()
 	if err != nil {
@@ -252,6 +252,8 @@ func TestStoredLongNameDeleted(t *testing.T) {
 	}
 	if err := agents.EnsureAgent(ctx, desired); err == nil {
 		t.Error("the agent of a 50-character name was created: an earlier release could leave it behind")
+	} else if !strings.Contains(err.Error(), "must be no more than 63 bytes") {
+		t.Errorf("the agent of a 50-character name was refused for another reason than its label's length: %v", err)
 	}
 	if err := f.c.Delete(ctx, &in); err != nil {
 		t.Fatal(err)
@@ -339,9 +341,9 @@ func (u unindexed) List(ctx context.Context, list client.ObjectList, opts ...cli
 // directly to read the Result the manager's keeps to itself.
 func (f *fixture) reconciler() *Reconciler {
 	return &Reconciler{
-		Client: unindexed{f.c}, Reader: f.c, OperatorNamespace: ns, EngineNamespace: engineNS,
+		Client: unindexed{f.op}, Reader: f.op, OperatorNamespace: ns, EngineNamespace: engineNS,
 		AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Now: f.clock.reconcilerNow, PassTimeout: passTimeout,
-		Agents: &kagent0103.Agents{Client: f.c}, Models: &kagent0103.Models{Client: f.c},
+		Agents: &kagent0103.Agents{Client: f.op}, Models: &kagent0103.Models{Client: f.op},
 	}
 }
 
