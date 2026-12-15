@@ -915,7 +915,7 @@ status:
       reason: Accepted
   issuers: 1
   callers: 2`},
- {kind:"TakeCareEquipmentList", card:"campdebase", sub:"La liste d'équipement, une seule, nommée main : les serveurs MCP admis, chacun par son add-on ou son URL avec les empreintes des jeux d'outils relus, et les empreintes des instructions de chaque rôle. Appliquée par votre GitOps, l'opérateur ne fait que la lire ; en Audit, par défaut, il dit ce que Enforce refuserait. Aucun rôle n'est encore filtré par elle.", spec:"18-base-camp-list.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+ {kind:"TakeCareEquipmentList", card:"campdebase", sub:"La liste d'équipement, une seule, nommée main : les serveurs MCP admis, chacun par son add-on ou son URL avec les empreintes des jeux d'outils relus, et les empreintes des instructions de chaque rôle. Appliquée par votre GitOps, l'opérateur ne fait que la lire ; en Audit, par défaut, il dit ce que Enforce refuserait. En Enforce, un rôle n'est équipé que de ce que la liste contient, et sa condition Equipped nomme ce qui a été laissé de côté.", spec:"18-base-camp-list.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareEquipmentList
 metadata:
   name: main  # the only name accepted
@@ -1102,7 +1102,7 @@ status:
   phase: Completed
   counts: { findings: 4, now: 1, pullRequests: 1 }
   traceID: 0af7651916cd43dd8448eb211c80319c`},
- {kind:"TakeCareGuide", card:"guide", sub:"Le Guide : son niveau, son terrain, ses connecteurs (la connaissance d'abord) et sa Corde, avec les assistants et les personnes de la liste approuvée qu'elle sert et leurs limites. L'opérateur rend son agent, ses routes et la route de la Corde avec le contrôle du Dossard, et répond par la Corde aux assistants qu'il sert. Converser soi-même avec le Guide (takecare guide) arrive : d'ici là, la Corde répond 403 à une personne.", spec:"16-guide.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+ {kind:"TakeCareGuide", card:"guide", sub:"Le Guide : son niveau, son terrain, ses connecteurs (la connaissance d'abord) et sa Corde, avec les assistants et les personnes de la liste approuvée qu'elle sert et leurs limites. L'opérateur rend son agent, ses routes et la route de la Corde avec le contrôle du Dossard, et répond par la Corde aux assistants qu'il sert. Depuis la 0.8, les personnes de la liste approuvée conversent aussi avec lui par takecare guide.", spec:"16-guide.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareGuide
 metadata:
   name: platform
