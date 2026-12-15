@@ -87,7 +87,11 @@ func (c *clock) Advance(d time.Duration) {
 }
 
 type fixture struct {
-	c      client.Client
+	c client.Client
+	// op is the operator's identity, for the objects a test stores as an
+	// earlier operator wrote them: the names of its ModelConfigs and
+	// RemoteMCPServers are reserved to it.
+	op     client.Client
 	cfg    *rest.Config
 	clock  *clock
 	answer atomic.Bool
@@ -116,7 +120,11 @@ func startWith(t *testing.T, opt func(*Reconciler)) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{c: c, cfg: cfg, clock: &clock{now: time.Now()}, maps: &mapCaller{}}
+	op, err := client.New(env.Operator, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{c: c, op: op, cfg: cfg, clock: &clock{now: time.Now()}, maps: &mapCaller{}}
 	skip := true
 	mgr, err := ctrl.NewManager(env.Operator, ctrl.Options{
 		Scheme: scheme, Cache: cachescope.Options(ns, engineNS, platform.OperatorNamespaceKinds()), Client: cachescope.ClientOptions(),

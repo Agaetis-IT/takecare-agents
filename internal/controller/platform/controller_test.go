@@ -28,6 +28,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -51,8 +52,12 @@ const (
 // harness runs the controller under a manager against envtest, with the
 // product's CRDs, exactly as the operator wires it.
 type harness struct {
-	t      *testing.T
-	c      client.Client
+	t *testing.T
+	c client.Client
+	// op is the operator's identity, for the objects a test stores as an
+	// earlier operator wrote them: the names of its ModelConfigs and
+	// RemoteMCPServers are reserved to it.
+	op     client.Client
 	ctx    context.Context
 	cancel context.CancelFunc
 	// promMode drives the fake Prometheus of the probe.
@@ -117,7 +122,11 @@ func startWith(t *testing.T, opt func(*Reconciler)) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, c: c, ctx: ctx, cancel: cancel, promMode: promMode, promURL: prom.URL}
+	op, err := client.New(env.Operator, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &harness{t: t, c: c, op: op, ctx: ctx, cancel: cancel, promMode: promMode, promURL: prom.URL}
 }
 
 func (h *harness) must(err error) {
@@ -445,23 +454,32 @@ func TestPlatformRetiresSharedModels(t *testing.T) {
 	h.secret(engineNS, DummyKeySecretName, DummyKeyField, "dummy")
 	h.secret(operatorNS, providerSecret, apiKeyField, "k")
 	labels := map[string]string{"takecare.agaetis.fr/platform": PlatformName}
-	old := func(gvk schema.GroupVersionKind, ns, name string, labels map[string]string, spec map[string]any) {
+	oldAs := func(c client.Client, gvk schema.GroupVersionKind, ns, name string, labels map[string]string, spec map[string]any) {
 		obj := &unstructured.Unstructured{}
 		obj.SetGroupVersionKind(gvk)
 		obj.SetNamespace(ns)
 		obj.SetName(name)
 		obj.SetLabels(labels)
 		obj.Object["spec"] = spec
-		h.must(h.c.Create(h.ctx, obj))
+		h.must(c.Create(h.ctx, obj))
+	}
+	old := func(gvk schema.GroupVersionKind, ns, name string, labels map[string]string, spec map[string]any) {
+		oldAs(h.c, gvk, ns, name, labels, spec)
 	}
 	mcSpec := map[string]any{"provider": "OpenAI", "model": "m", "openAI": map[string]any{"baseUrl": "http://x/v1"}}
+	// A Doc's ModelConfig carries a reserved name: the operator wrote it,
+	// as it writes one, through the Bib's loopback with the dummy key.
+	docSpec := map[string]any{
+		"provider": "OpenAI", "model": "m", "apiKeySecret": DummyKeySecretName, "apiKeySecretKey": DummyKeyField,
+		"openAI": map[string]any{"baseUrl": fmt.Sprintf("http://127.0.0.1:%d/v1", bib.LoopbackPort)},
+	}
 	old(retiredModelGVK, operatorNS, defaultModel, labels, map[string]any{
 		"parentRefs": []any{map[string]any{fieldName: gatewayNm}},
 		"provider":   "OpenAI", "baseURL": "https://x/v1",
 		"policies": map[string]any{"auth": map[string]any{"secretRef": map[string]any{fieldName: providerSecret, "key": apiKeyField}}},
 	})
 	old(retiredModelConfigGVK, engineNS, defaultModel, labels, mcSpec)
-	old(retiredModelConfigGVK, engineNS, "takecare-doc-doc", map[string]string{"takecare.agaetis.fr/role": "doc"}, mcSpec)
+	oldAs(h.op, retiredModelConfigGVK, engineNS, "takecare-doc-doc", map[string]string{"takecare.agaetis.fr/role": "doc"}, docSpec)
 	removed, err := modelBackendSpec(model("removed", providerSecret))
 	h.must(err)
 	old(backendGVK, operatorNS, "model-removed", labels, removed)

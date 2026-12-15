@@ -105,8 +105,8 @@ func AdmissionObjects(t *testing.T) []*unstructured.Unstructured {
 	for _, o := range objs {
 		kinds[o.GetKind()]++
 	}
-	if len(kinds) != 2 || kinds["ValidatingAdmissionPolicy"] != 5 || kinds["ValidatingAdmissionPolicyBinding"] != 5 {
-		t.Fatalf("the rendered admission is not five policies and their bindings: %v", kinds)
+	if len(kinds) != 2 || kinds["ValidatingAdmissionPolicy"] != 6 || kinds["ValidatingAdmissionPolicyBinding"] != 6 {
+		t.Fatalf("the rendered admission is not six policies and their bindings: %v", kinds)
 	}
 	return objs
 }

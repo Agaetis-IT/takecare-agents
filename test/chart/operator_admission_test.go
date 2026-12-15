@@ -25,7 +25,9 @@ const kindVAP = "ValidatingAdmissionPolicy"
 // profiles: each matches the operator's ServiceAccount only, so that no
 // person, controller or other ServiceAccount is affected, fails closed and
 // denies; the ConfigMaps' policy names the release and engine namespaces
-// and, with the demo only, the corpus' ConfigMaps.
+// and, with the demo only, the corpus' ConfigMaps. The last reserves the
+// names of the operator's ModelConfigs and RemoteMCPServers: it matches
+// everyone but the operator, in the engine namespace only.
 func TestOperatorAdmission(t *testing.T) {
 	operator := admissionv1.MatchCondition{Name: "the-operator", Expression: "request.userInfo.username == 'system:serviceaccount:" + releaseNamespace + ":" + operatorName + "'"}
 	policies := map[string][]admissionv1.MatchCondition{
@@ -34,6 +36,10 @@ func TestOperatorAdmission(t *testing.T) {
 		"takecare-operator-declarative-agents": {operator},
 		"takecare-operator-model-configs":      {operator},
 		"takecare-operator-mcp-servers":        {operator},
+		"takecare-engine-reserved-names": {
+			{Name: "not-the-operator", Expression: "request.userInfo.username != 'system:serviceaccount:" + releaseNamespace + ":" + operatorName + "'"},
+			{Name: "engine-namespace", Expression: "request.namespace == '" + engineNamespace + "'"},
+		},
 	}
 	// The validations of each policy, every one with reason Forbidden: the
 	// engine objects' policies bound one level or part of what the
@@ -41,9 +47,10 @@ func TestOperatorAdmission(t *testing.T) {
 	validations := map[string]int{
 		configMapsPolicy:                       1,
 		"takecare-operator-restart-only":       1,
-		"takecare-operator-declarative-agents": 9,
+		"takecare-operator-declarative-agents": 11,
 		"takecare-operator-model-configs":      4,
 		"takecare-operator-mcp-servers":        2,
+		"takecare-engine-reserved-names":       1,
 	}
 	corpus := map[string][]string{
 		profileProd: {},

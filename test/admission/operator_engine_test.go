@@ -35,6 +35,8 @@ const (
 	gatewayURL = "http://agentgateway-proxy." + ns + ".svc"
 	// The messages of each validation, one per clause of the policies.
 	msgAgentKind   = "declarative kagent Agents only"
+	msgPrefix      = "is named after its role"
+	msgAnnotations = "carries one annotation of its own"
 	msgDeclarative = "holds only runtime, modelConfig"
 	msgOwn         = "its own ModelConfig and its own instructions"
 	msgTools       = "calls tools only through its own RemoteMCPServers"
@@ -140,15 +142,62 @@ func refusedWith(err error, policy, msg string) error {
 }
 
 // change is one negative case: a change to an object the operator
-// renders, refused by one validation of one policy.
+// renders, refused by one validation of one policy. edit changes its
+// spec; meta, when set, its name or metadata.
 type change struct {
 	name   string
 	gvk    schema.GroupVersionKind
 	object string // the rendered object's name
 	edit   func(spec map[string]any)
+	meta   func(obj *unstructured.Unstructured)
 	policy string
 	msg    string
 }
+
+// changed is the rendered object of c with c's change applied.
+func changed(t *testing.T, f *operatorFixture, c change) *unstructured.Unstructured {
+	t.Helper()
+	obj := stored(t, f, c.gvk, c.object)
+	if c.edit != nil {
+		c.edit(obj.Object["spec"].(map[string]any))
+	}
+	if c.meta != nil {
+		c.meta(obj)
+	}
+	return obj
+}
+
+// renamed gives a rendered Agent another name, with the ModelConfig, the
+// instructions and the tool servers named after it, as the operator would
+// render an agent of that name.
+func renamed(obj *unstructured.Unstructured, name string) {
+	old := obj.GetName()
+	obj.SetName(name)
+	d := at(obj.Object["spec"].(map[string]any), "declarative")
+	d["modelConfig"] = name
+	at(d, "systemMessageFrom")[keyName] = name + "-instructions"
+	for _, tool := range d["tools"].([]any) {
+		s := tool.(map[string]any)["mcpServer"].(map[string]any)
+		s[keyName] = name + strings.TrimPrefix(s[keyName].(string), old)
+	}
+}
+
+// annotated adds an annotation to an object.
+func annotated(obj *unstructured.Unstructured, key, value string) {
+	a := obj.GetAnnotations()
+	if a == nil {
+		a = map[string]string{}
+	}
+	a[key] = value
+	obj.SetAnnotations(a)
+}
+
+// personsModel is a person's ModelConfig in the engine namespace, straight
+// to a provider: the operator's Agents never use it.
+const personsModel = "persons-model"
+
+// hashAnnotation is the one annotation the operator writes on an Agent.
+const hashAnnotation = "takecare.agaetis.fr/render-hash"
 
 func at(m map[string]any, path ...string) map[string]any {
 	for _, p := range path {
@@ -171,6 +220,9 @@ func changes(t *testing.T) []change {
 	image := testenv.BibImage(t)
 	agentChange := func(name, msg string, edit func(map[string]any)) change {
 		return change{name: name, gvk: agentGVK, object: bibAgentName, edit: edit, policy: policyAgents, msg: msg}
+	}
+	agentMeta := func(name, msg string, meta func(*unstructured.Unstructured)) change {
+		return change{name: name, gvk: agentGVK, object: bibAgentName, meta: meta, policy: policyAgents, msg: msg}
 	}
 	deployment := func(spec map[string]any) map[string]any { return at(spec, "declarative", keyDeployment) }
 	config := func(spec map[string]any) string { return sidecar(spec)["args"].([]any)[1].(string) }
@@ -195,6 +247,21 @@ func changes(t *testing.T) []change {
 		agentChange("skills", msgAgentKind, func(s map[string]any) {
 			s["skills"] = map[string]any{"refs": []any{"example.invalid/skill:1"}}
 		}),
+		// The Agent's name, and so its ModelConfig's and tool servers'.
+		agentMeta("an Agent named after a person's ModelConfig", msgPrefix, func(o *unstructured.Unstructured) { renamed(o, personsModel) }),
+		agentMeta("an Agent named after a role the operator does not render", msgPrefix, func(o *unstructured.Unstructured) { renamed(o, "takecare-psy-x") }),
+		agentMeta("a role's prefix inside the name", msgPrefix, func(o *unstructured.Unstructured) { renamed(o, "team-takecare-doc-x") }),
+		// The Agent's annotations, which kagent copies onto the
+		// ServiceAccount, Deployment, Service and Secret it creates.
+		agentMeta("a workload identity on update", msgAnnotations, func(o *unstructured.Unstructured) {
+			annotated(o, "eks.amazonaws.com/role-arn", "arn:aws:iam::000000000000:role/example")
+		}),
+		agentMeta("a workload identity on create", msgAnnotations, func(o *unstructured.Unstructured) {
+			renamed(o, "takecare-doc-other")
+			annotated(o, "iam.gke.io/gcp-service-account", "x@example.invalid")
+		}),
+		agentMeta("the rendering's hash taken out", msgAnnotations, func(o *unstructured.Unstructured) { o.SetAnnotations(nil) }),
+		agentMeta("another value as the hash", msgAnnotations, func(o *unstructured.Unstructured) { annotated(o, hashAnnotation, "x") }),
 		// spec.declarative.
 		agentChange("executeCodeBlocks", msgDeclarative, func(s map[string]any) { at(s, "declarative")["executeCodeBlocks"] = true }),
 		agentChange("a promptTemplate", msgDeclarative, func(s map[string]any) {
@@ -368,13 +435,6 @@ func TestOperatorEngineObjects(t *testing.T) {
 	if err := apply.Strict(ctx, f.operator, stored(t, f, agentGVK, bibAgentName)); err != nil {
 		t.Errorf("the agent applied again: %v", err)
 	}
-	for _, c := range changes(t) {
-		obj := stored(t, f, c.gvk, c.object)
-		c.edit(obj.Object["spec"].(map[string]any))
-		if err := refusedWith(dryApply(f.operator, obj), c.policy, c.msg); err != nil {
-			t.Errorf("%s: %v", c.name, err)
-		}
-	}
 	// A person's objects: the policies match the operator only.
 	persons := byoAgent("persons-byo")
 	persons.Object["spec"].(map[string]any)["byo"].(map[string]any)[keyDeployment].(map[string]any)["serviceAccountName"] = "kagent-controller"
@@ -382,10 +442,29 @@ func TestOperatorEngineObjects(t *testing.T) {
 		t.Errorf("a person's BYO Agent: %v", err)
 	}
 	mc := stored(t, f, modelConfigGVK, bibAgentName)
-	mc.SetName("persons-model")
+	mc.SetName(personsModel)
 	at(mc.Object["spec"].(map[string]any), "openAI")["baseUrl"] = "https://api.example.invalid/v1"
 	if err := f.admin.Create(ctx, mc); err != nil {
 		t.Errorf("a person's ModelConfig: %v", err)
+	}
+	for _, c := range changes(t) {
+		if err := refusedWith(dryApply(f.operator, changed(t, f, c)), c.policy, c.msg); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	// An annotation someone else put on the operator's Agent stays as it
+	// is when the operator applies the Agent again; the operator never
+	// changes it.
+	if err := f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), mergePatch(`{"metadata":{"annotations":{"example.invalid/note":"a"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply.Strict(ctx, f.operator, stored(t, f, agentGVK, bibAgentName)); err != nil {
+		t.Errorf("the agent applied again beside a person's annotation: %v", err)
+	}
+	theirs := stored(t, f, agentGVK, bibAgentName)
+	annotated(theirs, "example.invalid/note", "b")
+	if err := refusedWith(dryApply(f.operator, theirs), policyAgents, msgAnnotations); err != nil {
+		t.Errorf("a person's annotation changed by the operator: %v", err)
 	}
 	if err := (&kagent0103.Agents{Client: f.operator}).DeleteAgent(ctx, engineNS, bibAgentName); err != nil {
 		t.Errorf("an agent deleted: %v", err)
@@ -403,11 +482,7 @@ func TestOperatorEnginePolicyMutants(t *testing.T) {
 	for _, c := range changes(t) {
 		cases[c.msg] = append(cases[c.msg], c)
 	}
-	try := func(c change) error {
-		obj := stored(t, f, c.gvk, c.object)
-		c.edit(obj.Object["spec"].(map[string]any))
-		return dryApply(f.operator, obj)
-	}
+	try := func(c change) error { return dryApply(f.operator, changed(t, f, c)) }
 	mutants := 0
 	for _, policy := range []string{policyAgents, policyModels, policyMCP} {
 		original := &unstructured.Unstructured{}
@@ -445,8 +520,8 @@ func TestOperatorEnginePolicyMutants(t *testing.T) {
 			eventually(t, "the policy restored", func() error { return refusedWith(try(own[0]), policy, own[0].msg) })
 		}
 	}
-	if mutants != 15 {
-		t.Errorf("%d mutants tried, want 15: one per validation of the three policies", mutants)
+	if mutants != 17 {
+		t.Errorf("%d mutants tried, want 17: one per validation of the three policies", mutants)
 	}
 }
 

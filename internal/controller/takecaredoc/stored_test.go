@@ -95,7 +95,7 @@ func TestStoredLongDocDeleted(t *testing.T) {
 	role, agentName := r.role(d), doc.AgentName(d)
 	gw := routes.Gateway{Name: p.Spec.Gateway.GatewayRef.Name}
 	model, _, _ := roleagent.Model(&p, nil)
-	agents, models := &kagent0103.Agents{Client: f.c}, &kagent0103.Models{Client: f.c}
+	agents, models := &kagent0103.Agents{Client: f.c}, &kagent0103.Models{Client: f.op}
 	for _, seed := range []func() error{
 		func() error { return routes.EnsureA2A(ctx, f.c, gw, role, agents.Endpoint(engineNS, agentName)) },
 		func() error { return routes.EnsureModel(ctx, f.c, gw, role, model) },
