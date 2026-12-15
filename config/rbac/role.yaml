@@ -93,6 +93,12 @@ rules:
   verbs:
   - get
 - apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - get
+- apiGroups:
   - kagent.dev
   resources:
   - agents

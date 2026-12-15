@@ -248,7 +248,7 @@ func (f *fixture) startManager(t *testing.T) {
 	r := &Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"), OperatorNamespace: ns,
 		EngineNamespace: engineNS, AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Now: f.clock.reconcilerNow, Metrics: f.metrics, PassTimeout: passTimeout,
-		Agents: &kagent0103.Agents{Client: mgr.GetClient(), Live: f.c}, Models: &kagent0103.Models{Client: mgr.GetClient()},
+		Agents: &kagent0103.Agents{Client: mgr.GetClient(), Live: mgr.GetAPIReader()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Quiet: f.quiet, FirstPassWait: f.firstPassWait, Bib: f.bib,
 	}
 	if err := r.SetupWithManager(mgr); err != nil {

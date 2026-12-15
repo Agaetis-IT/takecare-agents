@@ -79,6 +79,7 @@ var ErrEmptyAllowList = errors.New("a tool server without an allow-list would ex
 // +kubebuilder:rbac:groups=kagent.dev,resources=agents,verbs=get;list;watch;create;patch;delete,namespace=kagent
 // +kubebuilder:rbac:groups=kagent.dev,resources=remotemcpservers,verbs=list;watch;create;patch;delete,namespace=kagent
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=create;patch;delete,namespace=kagent
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get,namespace=kagent
 
 // Agents provisions kagent Agents, their RemoteMCPServers and the ConfigMap
 // of their instructions.

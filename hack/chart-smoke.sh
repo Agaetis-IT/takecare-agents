@@ -2100,6 +2100,17 @@ EOF
     kubectl auth can-i patch deployments.apps/takecare-addon-kubernetes -n "$NS" --as="$op"
   check "the operator can list Deployments in ${NS}" \
     kubectl auth can-i list deployments.apps -n "$NS" --as="$op"
+  # The agents' rollouts (spec 16 §17.1): get by name, nothing more.
+  check "the operator can get a Deployment in kagent" \
+    kubectl auth can-i get deployments.apps -n kagent --as="$op"
+  check "the operator cannot list Deployments in kagent" \
+    test "$(kubectl auth can-i list deployments.apps -n kagent --as="$op")" = no
+  check "the operator cannot watch Deployments in kagent" \
+    test "$(kubectl auth can-i watch deployments.apps -n kagent --as="$op")" = no
+  check "the operator cannot patch a Deployment in kagent" \
+    test "$(kubectl auth can-i patch deployments.apps -n kagent --as="$op")" = no
+  check "the operator cannot get a Deployment in demo-apps" \
+    test "$(kubectl auth can-i get deployments.apps -n demo-apps --as="$op")" = no
   check "the operator can get the intake's token Secret by name" \
     kubectl auth can-i get secrets/takecare-alerting -n "$NS" --as="$op"
   check "the operator cannot patch every Deployment of ${NS}" \
