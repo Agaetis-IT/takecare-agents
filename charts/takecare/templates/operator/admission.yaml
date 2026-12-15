@@ -171,15 +171,25 @@ with a CEL literal (takecare.celLiteral).
 {{- $bibProbe := dict "httpGet" (dict "path" "/healthz/ready" "port" $readiness) "periodSeconds" 10 }}
 {{- $bibSecurity := dict "allowPrivilegeEscalation" false "capabilities" (dict "drop" (list "ALL")) "readOnlyRootFilesystem" true "runAsNonRoot" true "runAsUser" 10101 "seccompProfile" (dict "type" "RuntimeDefault") }}
 {{- $toGateway := printf "u.startsWith('%s') || u.startsWith('http://%s/') || u.matches('^http://%s:[0-9]{1,5}/')" $loopback $gatewayHost (replace "." "[.]" $gatewayHost) }}
+{{- /*
+The prefixes of the roles' agent names (api/v1alpha1, <Role>AgentPrefix):
+an agent's ModelConfig is named after it and its RemoteMCPServers start
+with its name, so the three carry the role's prefix.
+*/}}
+{{- $prefixes := list "takecare-doc-" "takecare-guide-" "takecare-intendant-" "takecare-kine-" "takecare-mecano-" }}
+{{- $hashKey := "takecare.agaetis.fr/render-hash" }}
 # kagent Agents: the operator writes declarative agents only, never a
 # bring-your-own one, and each holds what the operator renders and nothing
-# else: its instructions from its own ConfigMap, its own ModelConfig, tools
-# from its own RemoteMCPServers, two fixed environment variables, and the
-# Bib sidecar with its token volume, the pinned image and the configuration
-# the operator gives it. The agent's image, its ServiceAccount and the
-# rest of its pod are kagent's defaults, never the operator's choice
-# (ADR 0001). Each level is a list of the keys allowed, so that a field a
-# later kagent adds is refused until this policy names it.
+# else: a role's name, its instructions from its own ConfigMap, its own
+# ModelConfig, tools from its own RemoteMCPServers, two fixed environment
+# variables, and the Bib sidecar with its token volume, the pinned image
+# and the configuration the operator gives it. Its one annotation is the
+# rendering's hash: kagent copies the Agent's annotations onto the
+# ServiceAccount, Deployment, Service and Secret it creates. The agent's
+# image, its ServiceAccount and the rest of its pod are kagent's defaults,
+# never the operator's choice (ADR 0001). Each level is a list of the keys
+# allowed, so that a field a later kagent adds is refused until this policy
+# names it.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -208,7 +218,24 @@ spec:
       expression: {{ printf "'%s'" $configHead | quote }}
     - name: configTail
       expression: {{ printf "'%s'" $configTail | quote }}
+    - name: prefixes
+      expression: {{ include "takecare.celLiteral" $prefixes | quote }}
+    - name: hashKey
+      expression: {{ squote $hashKey | quote }}
+    - name: na
+      expression: "object.metadata.?annotations.orValue({})"
+    - name: oa
+      expression: "request.operation == 'UPDATE' ? oldObject.metadata.?annotations.orValue({}) : {}"
   validations:
+    - expression: "variables.prefixes.exists(p, object.metadata.name.startsWith(p))"
+      message: "an Agent the operator writes is named after its role, with the prefix takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine- or takecare-mecano-, so that the ModelConfig and the RemoteMCPServers it uses carry it too"
+      reason: Forbidden
+    - expression: >-
+        variables.hashKey in variables.na && variables.na[variables.hashKey].matches('^[0-9a-f]{16}$') &&
+        variables.na.all(k, k == variables.hashKey || (k in variables.oa && variables.oa[k] == variables.na[k])) &&
+        variables.oa.all(k, k == variables.hashKey || k in variables.na)
+      message: "an Agent the operator writes carries one annotation of its own, takecare.agaetis.fr/render-hash, and leaves every other unchanged: kagent copies them onto the objects it creates for the agent"
+      reason: Forbidden
     - expression: "object.spec.?type.orValue('') == 'Declarative' && dyn(object.spec).all(k, k in ['type', 'description', 'declarative'])"
       message: "the operator writes declarative kagent Agents only, holding spec.type Declarative, spec.description and spec.declarative: no spec.byo or other part"
       reason: Forbidden
