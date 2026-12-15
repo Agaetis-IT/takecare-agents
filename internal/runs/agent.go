@@ -13,8 +13,8 @@ import (
 )
 
 // AgentGate says whether the engine runs the agent's current rendering:
-// the engine has reconciled its latest generation and calls it Ready
-// (kagent0103.Agents.AgentCurrent).
+// the engine has reconciled its latest generation, calls it Ready and has
+// finished its rollout (kagent0103.Agents.AgentCurrent).
 type AgentGate interface {
 	AgentCurrent(ctx context.Context, namespace, name string) (engine.Readiness, error)
 }
@@ -22,8 +22,10 @@ type AgentGate interface {
 // DefaultAgentWait bounds the wait for the agent's current rendering
 // before a send: the engine rolls the agent's Deployment on a new
 // rendering (a level change, an equipping), and until the new pod runs,
-// the old one, on its way out, still reports Ready.
-const DefaultAgentWait = 2 * time.Minute
+// the old one, on its way out, still reports Ready. An upgrade rolls every
+// agent at once and pulls the sidecar's image: about two and a half
+// minutes measured on k3d, so twice that.
+const DefaultAgentWait = 5 * time.Minute
 
 // ErrAgentNotCurrent is why a run was not sent: the engine did not run the
 // agent's current rendering within the wait.

@@ -79,11 +79,18 @@ var ErrEmptyAllowList = errors.New("a tool server without an allow-list would ex
 // +kubebuilder:rbac:groups=kagent.dev,resources=agents,verbs=get;list;watch;create;patch;delete,namespace=kagent
 // +kubebuilder:rbac:groups=kagent.dev,resources=remotemcpservers,verbs=list;watch;create;patch;delete,namespace=kagent
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=create;patch;delete,namespace=kagent
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get,namespace=kagent
 
 // Agents provisions kagent Agents, their RemoteMCPServers and the ConfigMap
 // of their instructions.
 type Agents struct {
 	Client client.Client
+	// Live reads the agents' Deployments from the API server, never from a
+	// cache (AgentCurrent, ADR 0041). The operator always sets it; only
+	// tests leave it nil, which reads through Client: a cached Client
+	// would start an informer on Deployments, which needs list and watch,
+	// rights the operator's Role does not grant.
+	Live client.Reader
 }
 
 var _ engine.Agents = (*Agents)(nil)
@@ -334,7 +341,8 @@ func (g *Agents) AgentReadiness(ctx context.Context, namespace, name string) (en
 // (status.observedGeneration, v1alpha2 AgentStatus in kagent 0.10.6).
 // Until it has, Accepted and Ready describe the previous rendering: its
 // Ready only says that the Deployment has an available replica
-// (AvailableReplicas > 0), which an old pod still being replaced is.
+// (AvailableReplicas > 0), which an old pod still being replaced is. So
+// the agent's Deployment must also have finished its rollout (rollout).
 func (g *Agents) AgentCurrent(ctx context.Context, namespace, name string) (engine.Readiness, error) {
 	obj, r, err := g.agent(ctx, namespace, name)
 	if obj == nil {
@@ -345,7 +353,10 @@ func (g *Agents) AgentCurrent(ctx context.Context, namespace, name string) (engi
 		return engine.Readiness{Reason: "AgentGenerationPending", Message: fmt.Sprintf(
 			"Agent %s/%s: the engine has reconciled generation %d, not the current %d", namespace, name, observed, gen)}, nil
 	}
-	return readiness(obj, namespace, name), nil
+	if r := readiness(obj, namespace, name); !r.Ready {
+		return r, nil
+	}
+	return g.rollout(ctx, obj)
 }
 
 // agent reads the Agent; nil with the readiness to report when it does

@@ -5,6 +5,7 @@ package roleagent
 
 import (
 	"context"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -13,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -52,33 +54,55 @@ type currentAgents interface {
 }
 
 // CurrentReady says whether the engine holds desired's render, has
-// reconciled it, and calls the agent Ready: for a render carrying the
-// sidecar, the proof that the sidecar serves, after which the agent's Bib
-// policies are applied (ADR 0030, decision 8).
+// reconciled it, calls the agent Ready and has replaced its old pod: for
+// a render carrying the sidecar, the proof that the sidecar serves, after
+// which the agent's Bib policies are applied (ADR 0030, decision 8).
 func CurrentReady(ctx context.Context, agents engine.Agents, desired engine.Agent) (bool, error) {
-	current, err := agents.RenderedHash(ctx, desired.Namespace, desired.Name)
-	if err != nil || current != agents.Hash(desired) {
-		return false, err
-	}
-	var readiness engine.Readiness
-	if c, ok := agents.(currentAgents); ok {
-		readiness, err = c.AgentCurrent(ctx, desired.Namespace, desired.Name)
-	} else {
-		readiness, err = agents.AgentReadiness(ctx, desired.Namespace, desired.Name)
-	}
+	readiness, err := current(ctx, agents, desired)
 	return readiness.Ready, err
+}
+
+// current is the engine's verdict on desired's render (CurrentReady).
+func current(ctx context.Context, agents engine.Agents, desired engine.Agent) (engine.Readiness, error) {
+	held, err := agents.RenderedHash(ctx, desired.Namespace, desired.Name)
+	if err != nil || held != agents.Hash(desired) {
+		return engine.Readiness{}, err
+	}
+	if c, ok := agents.(currentAgents); ok {
+		return c.AgentCurrent(ctx, desired.Namespace, desired.Name)
+	}
+	return agents.AgentReadiness(ctx, desired.Namespace, desired.Name)
 }
 
 // Declare declares the Bib of a role's agent on its routes (spec 16
 // §17.1): each route's policy, first applied once the agent is Ready at
 // desired's render (CurrentReady), then at every call; and their state,
-// for the role's EngineReady (BibState.CarryEngineReady).
+// for the role's EngineReady (BibState.CarryEngineReady). A pending Bib
+// whose agent the operator may not read says so.
 func (b *Bib) Declare(ctx context.Context, c client.Client, agents engine.Agents, role routes.Role, desired engine.Agent, rs []Route) (BibState, error) {
-	ready, err := CurrentReady(ctx, agents, desired)
+	readiness, err := current(ctx, agents, desired)
 	if err != nil {
 		return BibState{}, err
 	}
-	return b.Policies(ctx, c, role, rs, ready)
+	state, err := b.Policies(ctx, c, role, rs, readiness.Ready)
+	if err == nil && !state.InForce && !state.Rejected && readiness.Reason == engine.ReasonAgentUnreadable {
+		state.Message = readiness.Message
+	}
+	return state, err
+}
+
+// requeuePending is how soon a role looks again while its Bib is pending.
+const requeuePending = 10 * time.Second
+
+// Requeue is when a role looks again, given its EngineReady's reason: wait
+// (zero for never), and at most requeuePending while its Bib is pending.
+// Nothing else wakes the role as its agent's rollout ends: the engine's
+// Agent stays Ready through it.
+func Requeue(engineReason string, wait time.Duration) time.Duration {
+	if engineReason != v1alpha1.ReasonBibPending || (wait > 0 && wait < requeuePending) {
+		return wait
+	}
+	return requeuePending
 }
 
 // WatchKeys wakes every resource of a role (all) when the cluster's

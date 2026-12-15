@@ -190,8 +190,16 @@ func assertAgentCurrent(ctx context.Context, t *testing.T, c client.Client, g *A
 	if err := c.Status().Update(ctx, agent); err != nil {
 		t.Fatal(err)
 	}
+	if r, err := g.AgentCurrent(ctx, engineNS, "takecare-doc"); err != nil || r.Ready || r.Reason != "AgentDeploymentMissing" {
+		t.Errorf("no Deployment: %+v, %v", r, err)
+	}
+	testenv.SetRollout(ctx, t, c, agent, testenv.Rollout{})
+	if r, err := g.AgentCurrent(ctx, engineNS, "takecare-doc"); err != nil || r.Ready || r.Reason != "AgentRolloutPending" {
+		t.Errorf("mid-rollout: %+v, %v", r, err)
+	}
+	testenv.SetRollout(ctx, t, c, agent, testenv.Rollout{Finished: true})
 	if r, err := g.AgentCurrent(ctx, engineNS, "takecare-doc"); err != nil || !r.Ready {
-		t.Fatalf("reconciled: %+v, %v", r, err)
+		t.Fatalf("rolled out: %+v, %v", r, err)
 	}
 	b := sampleAgent()
 	b.Description += " Rendered anew."

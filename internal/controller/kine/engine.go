@@ -110,6 +110,7 @@ func (r *Reconciler) renderAgent(ctx context.Context, k *v1alpha1.TakeCareKine, 
 			return 0, err
 		}
 		state.CarryEngineReady(st.isTrue(v1alpha1.ConditionEngineReady), st.reason(v1alpha1.ConditionEngineReady), st.set)
+		wait = roleagent.Requeue(st.reason(v1alpha1.ConditionEngineReady), wait)
 	}
 	return wait, nil
 }

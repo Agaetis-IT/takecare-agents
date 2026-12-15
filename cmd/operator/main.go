@@ -359,6 +359,13 @@ type roleRuns struct {
 // the chart mounts at bib.TokenPath.
 var operatorBib = bib.TokenSource{Path: bib.TokenPath}
 
+// engineAgents is the engine's agents behind every role's controller and
+// runner. Their Deployments are read live: a cached one could still show
+// the previous rollout finished while the Agent already shows the new one.
+func engineAgents(mgr ctrl.Manager) *kagent0103.Agents {
+	return &kagent0103.Agents{Client: mgr.GetClient(), Live: mgr.GetAPIReader()}
+}
+
 // setupKine sets up the Kiné (spec 11): the retention of its reviews, its
 // controller (its conditions, its scope, its routes on the gateway and the
 // triggers of its reviews), and its reviews, queued as they come and run
@@ -376,7 +383,7 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 	if err := (&kine.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
-		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
+		Engine: engineAgents(mgr), Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}}, Metrics: metrics,
 		Bib: rr.bib, BibEvents: rr.keys.Subscribe(),
 	}).SetupWithManager(mgr); err != nil {
@@ -392,7 +399,7 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 		Poster: &mcp.Client{HTTP: mcpClient}, Recorder: mgr.GetEventRecorder("takecare-operator"), Metrics: metrics,
 		// The send waits for the agent's current rendering, read from the
 		// kagent Agent the Kiné controller already watches.
-		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
+		Agents: engineAgents(mgr),
 	}
 	// The queuer ends a Running review the runner does not hold at its
 	// bound (spec 11 §6).
@@ -438,7 +445,7 @@ func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cl
 	if err := (&mecano.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
-		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
+		Engine: engineAgents(mgr), Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}}, Metrics: metrics,
 		Bib: rr.bib, BibEvents: rr.keys.Subscribe(),
 	}).SetupWithManager(mgr); err != nil {
@@ -461,7 +468,7 @@ func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cl
 		Poster: &mcp.Client{HTTP: mcpClient}, Metrics: metrics,
 		// The send waits for the agent's current rendering, read from the
 		// kagent Agent the Mécano controller already watches.
-		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
+		Agents: engineAgents(mgr),
 	}
 	// The queuer ends a Running maintenance the runner does not hold at
 	// its bound.
@@ -580,7 +587,7 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 	}
 	if err := (&guide.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
-		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
+		Engine: engineAgents(mgr), Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
 		Bib:    rr.bib, BibEvents: rr.keys.Subscribe(),
 		Rope:     guide.Rope{Gateway: cfg.ropeGateway, Host: cfg.ropeHost, Service: cfg.ropeService, Port: int32(cfg.ropePort)}, //nolint:gosec // checked as a port
@@ -605,7 +612,7 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 		RunMetrics: rr.metrics, Metrics: metrics, Tracer: rr.tracer, UsageMetrics: rr.counted,
 		// A turn's send waits for the agent's current rendering, read from
 		// the kagent Agent the Guide controller already watches.
-		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
+		Agents: engineAgents(mgr),
 	}); err != nil {
 		return fmt.Errorf("add the turn runner: %w", err)
 	}
@@ -720,7 +727,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		},
 		// A new run waits for the agent's current rendering, read from the
 		// kagent Agent the Doc controller already watches.
-		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
+		Agents: engineAgents(mgr),
 	}
 	if err := mgr.Add(worker); err != nil {
 		return nil, fmt.Errorf("add the investigation worker: %w", err)
@@ -742,7 +749,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	if err := (&takecaredoc.Reconciler{
 		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
-		Engine: &kagent0103.Agents{Client: mgr.GetClient()},
+		Engine: engineAgents(mgr),
 		Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Probe:  takecaredoc.HTTPCardProbe(gatewayClient, a2aBib),
 		MCP:    &mcp.Client{HTTP: mcpClient},
@@ -760,7 +767,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		Client:  mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		AgentKinds: (&kagent0103.Agents{}).AgentTypes(),
-		Agents:     &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
+		Agents:     engineAgents(mgr), Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Quiet: intendant.DefaultQuiet, FirstPassWait: intendant.DefaultFirstPassWait,
 		Bib: roleBib, BibEvents: keys.Subscribe(),
 	}).SetupWithManager(mgr); err != nil {
@@ -784,7 +791,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Bib: roleBib,
 		// The pass waits for the agent's current rendering, read from the
 		// kagent Agent the Intendant controller already watches.
-		Agents: &kagent0103.Agents{Client: mgr.GetClient()},
+		Agents: engineAgents(mgr),
 	}
 	// The queuer ends a Running survey the runner does not hold at its
 	// bound (spec 10 §5), with the runner's timeouts.

@@ -442,9 +442,9 @@ func (r *Reconciler) reconcileDoc(ctx context.Context, d *v1alpha1.TakeCareDoc, 
 	case st.reason(v1alpha1.ConditionEngineReady) == ReasonAgentStarting:
 		return ctrl.Result{RequeueAfter: requeueStarting}, nil
 	case !st.isTrue(v1alpha1.ConditionReady):
-		return ctrl.Result{RequeueAfter: requeueNotReady}, nil
+		requeue = requeueNotReady
 	}
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: roleagent.Requeue(st.reason(v1alpha1.ConditionEngineReady), requeue)}, nil
 }
 
 // gatewayLayer applies the Doc's routes: one MCP route per rendered

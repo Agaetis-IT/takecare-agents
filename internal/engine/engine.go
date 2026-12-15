@@ -49,6 +49,11 @@ type Readiness struct {
 	Message string
 }
 
+// ReasonAgentUnreadable is the Readiness reason of an agent the operator
+// may not read to its end (ADR 0041: its Deployment): it is not current,
+// and the message names the missing right.
+const ReasonAgentUnreadable = "AgentDeploymentUnreadable"
+
 // Models provisions the engine's model configuration. Implementations write
 // their own objects and report on them; the platform controller never sees
 // an engine type.
