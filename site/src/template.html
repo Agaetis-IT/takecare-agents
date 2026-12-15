@@ -15,7 +15,7 @@
   --orange:#FC693A; --orange-soft:rgba(252,105,58,.14);
   --mint:#7FD9B3;
   /* familles de cartes : la couleur dit le type */
-  --c-agent:#FC693A; --c-guard:#FFFFFF; --c-outil:#7FA982; --c-rapport:#8DB9D9; --c-consigne:#7A8489; --c-lieu:#B08C6E; --c-exo:#E6C34E; --c-hum:#2E9690; --c-exp:#E9C46A;
+  --c-agent:#FC693A; --c-guard:#FFFFFF; --c-outil:#7FA982; --c-rapport:#8DB9D9; --c-consigne:#7A8489; --c-lieu:#B08C6E; --c-ground:#3F62A6; --c-exo:#E6C34E; --c-hum:#2E9690; --c-exp:#E9C46A;
   --display:"Poppins",system-ui,sans-serif;
   --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   --r:14px;
@@ -128,7 +128,7 @@ section.tight{padding-top:0}
 .dr .tc .type,.dr .tc b,.dr .tc small{display:none}
 .dr.hd{padding-block:0 .2rem}
 .dr.hd .cell{position:relative}
-.dr.hd .cell.ar::after{content:"→";position:absolute;z-index:2;right:calc(-.5 * var(--g) - 15px);top:calc(var(--s)*.7 - 15px);width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:700 1rem var(--display);color:#fff;background:var(--orange)}
+.dr.hd .ar{position:absolute;z-index:2;right:calc(-.5 * var(--g) - 15px);top:calc(var(--s)*.7 - 15px);width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:700 1rem var(--display);color:#fff;background:var(--orange)}
 .dr.hd .arw{flex:1;align-self:start;margin-top:calc(var(--s)*.7 - 1.2rem);text-align:center;font:700 2rem var(--display);color:var(--orange)}
 .dr.hd .lab{font:500 .92rem/1.5 var(--display);color:var(--mute);padding-top:.3rem}
 .dr.band{background:var(--b);color:#fff}
@@ -151,10 +151,7 @@ section.tight{padding-top:0}
 .box3 div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.7rem .9rem}
 .box3 b{display:block;font:600 .74rem var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--orange);margin-bottom:.25rem}
 .box3 p{color:var(--ink);line-height:1.55;font-size:.95rem}
-.flip.cf .face.back{background:none}
-.flip.cf .face.back img{width:100%;height:100%;object-fit:contain;display:block;background:#0C0D0F}
-.flip.cf .fh{top:auto;bottom:12px;right:12px}
-.sheet .big .flip.cf img,.talk .flip.cf img{border:0;border-radius:0;box-shadow:none}
+.talk .bim{position:relative;display:block}.talk .bim img{width:100%;display:block;border-radius:14px;border:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.4)}
 .talk{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:2.4rem;align-items:start;margin-top:1.6rem}
 @media (max-width:800px){.talk{grid-template-columns:1fr}.talk .fl{max-width:280px;margin-inline:auto;width:100%}}
 .flips{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:2rem 1.6rem}
@@ -489,17 +486,16 @@ const img = k => `${ASSETS}img/${k}.webp`, av = k => `${ASSETS}img/av-${k}.webp`
 const nick = r => r.nick.replace(/^(Le |La |Les |L')/,m=>m.toLowerCase());
 const bare = r => r.nick.replace(/^(Les |Le |La |L')/,"");
 const tOf = r => r.fam==="family" ? r.of : r.fam;
-const TY = {agent:["Agent","--c-agent"],guard:["Garde-fou","--c-guard"],outil:["Outil","--c-outil"],rapport:["Rapport","--c-rapport"],consigne:["Consigne","--c-consigne"],lieu:["Lieu","--c-lieu"],exo:["Exercice","--c-exo"],hum:["Humain","--c-hum"]};
-const TYP = {agent:"Les agents",guard:"Les garde-fous",outil:"Les outils",rapport:"Les rapports",consigne:"Les consignes",lieu:"Les lieux",exo:"Les exercices",hum:"Les humains"};
+const TY = {agent:["Agent","--c-agent"],guard:["Garde-fou","--c-guard"],outil:["Outil","--c-outil"],rapport:["Rapport","--c-rapport"],consigne:["Consigne","--c-consigne"],lieu:["Lieu","--c-lieu"],ground:["Terrain","--c-ground"],exo:["Exercice","--c-exo"],hum:["Humain","--c-hum"]};
+const TYP = {agent:"Les agents",guard:"Les garde-fous",outil:"Les outils",rapport:"Les rapports",consigne:"Les consignes",lieu:"Les lieux",ground:"Les terrains",exo:"Les exercices",hum:"Les humains"};
 const DARKINK = ["guard","rapport","exo"]; // pills with dark text (concept note, §5)
 const kv = r => `--k:var(${TY[tOf(r)][1]});--ki:${DARKINK.includes(tOf(r))?"#1A1A1A":"#fff"}`;
 /* each family opens on its family card, fam-<family> */
-const FAMKEY = {agent:"fam-agent",guard:"fam-guard",outil:"fam-outil",rapport:"fam-rapport",consigne:"fam-consigne",lieu:"fam-lieu",exo:"fam-exo",hum:"fam-hum"};
+const FAMKEY = {agent:"fam-agent",guard:"fam-guard",outil:"fam-outil",rapport:"fam-rapport",consigne:"fam-consigne",lieu:"fam-lieu",ground:"fam-ground",exo:"fam-exo",hum:"fam-hum"};
 /* each agent's colour, the band of its row in the deck (concept note, §5); lt: a light band, dark text */
 const BAND = {doc:["#152235"],intendant:["#3A2E22"],guide:["#1E4A40"],coach:["#EDF1F4",1],nutri:["#E4EFD3",1],kine:["#D8EFEC",1],mecano:["#F5ECC8",1],ranger:["#2F3A28"],psy:["#3E2A3C"],pisteur:["#4A2624"]};
 /* old card addresses land on the new card: #carte-plan shows the Programme */
 const ALIAS = {plan:"programme", echeancier:"planning", carnet:"planning", sifflet:"bip"};
-const vimg = k => `${ASSETS}img/${k}-verso.webp`;
 const type = r => `<span class="type" style="${kv(r)}">${TY[tOf(r)][0]}</span>`;
 /* the badge on a card, from its own fields: a delivered role shows level, the highest level the
    product can do, in words; a grey card (next, "soon" or "later") says when. Delivered equipment
@@ -508,11 +504,13 @@ const NEXT = {soon:"Bientôt", later:"Plus tard"};
 const LV = {Apprentice:"Apprenti", Practitioner:"Compagnon", Expert:"Maître"};
 const st = k => { const r = byK[k]; return r.level ? `<span class="st live">${LV[r.level]}</span>` : r.next ? `<span class="st">${NEXT[r.next]}</span>` : ""; };
 /* an agent's ground badges (ADR 0018): one pin per ground, its stars the level shipped there
-   (1 Apprentice, 2 Practitioner, 3 Expert), grey until a level ships. Only Kubernetes ships today. */
-const GROUNDS = [["kubernetes","Kubernetes",true],["azure","Azure"],["gcp","GCP"],["aws","AWS"],["vsphere","vSphere"]];
+   (1 Apprentice, 2 Practitioner, 3 Expert), grey until a level ships. A ground ships when its
+   card is in colour: only Kubernetes today. */
+const GROUNDS = byK["fam-ground"].members;
+const lvOn = (r,g) => r.since && !byK[g].next ? r.level : null;
 const pin = (g,lv) =>`${ASSETS}img/pin/${g}-${lv?["Apprentice","Practitioner","Expert"].indexOf(lv)+1:"grey"}.webp`;
 const pinAlt = (n,lv) => lv ? `${n}, niveau ${LV[lv]}` : `${n}, à venir`;
-const pins = r => GROUNDS.map(([g,n,ships])=>{ const lv = ships && r.since ? r.level : null; return `<img src="${pin(g,lv)}" alt="${pinAlt(n,lv)}" title="${pinAlt(n,lv)}" width="88" height="81" loading="lazy">`; }).join("");
+const pins = r => GROUNDS.map(g=>{ const lv = lvOn(r,g), a = pinAlt(byK[g].nick,lv); return `<img src="${pin(g,lv)}" alt="${a}" title="${a}" width="88" height="81" loading="lazy">`; }).join("");
 const tcard = k => { const r = byK[k]; return `<a class="tc${r.next?" wip":""}${r.fam==="family"?" famc":""}" href="#carte-${k}" style="${kv(r)}" data-t="${tOf(r)}"><span class="im"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}" loading="lazy">${st(k)}</span>${type(r)}<b>${esc(r.nick)}</b><small>${esc(r.job)}</small></a>`; };
 
 /* La carte côté cluster : le vocabulaire du jeu traduit en objets techniques.
@@ -570,7 +568,12 @@ const TECH = {
  visite:"Une TakeCareMaintenance : l'inventaire et ses constats ; au Compagnon, le plan et ses pull requests brouillons. Spec 12.",
  registre:"TakeCareEquipmentList, une seule, nommée main : les serveurs MCP et les jeux d'instructions admis, chacun épinglé aux empreintes relues. En Audit par défaut ; en Enforce, ce qui n'y est pas n'équipe aucun agent. L'Intendant en propose les entrées. Spec 18, ADR 0029.",
  therapie:"Prévue avec le Psy : les critères de qualité qu'il applique, validés par vos collègues. Spec 15.",
- permis:"Prévu avec le niveau Compagnon du Pisteur et ses attaques sur une copie d'un agent : ce qu'il a le droit d'attaquer. Spec 17."
+ permis:"Prévu avec le niveau Compagnon du Pisteur et ses attaques sur une copie d'un agent : ce qu'il a le droit d'attaquer. Spec 17.",
+ kubernetes:"Les connecteurs cluster et metrics, servis par les add-ons kubernetes et prometheus, en lecture seule : l'état du cluster, ses événements, les journaux de ses pods et ses métriques. Spec 05.",
+ azure:"Le type de connecteur cloud est dans l'API, avec les abonnements qu'il a le droit de lire (spec.reach) ; son serveur viendra plus tard. ADR 0018, ADR 0021.",
+ aws:"Prévu : le terrain s'ajoutera au connecteur de type cloud. Pas encore codé. ADR 0018.",
+ gcp:"Prévu : le terrain s'ajoutera au connecteur de type cloud. Pas encore codé. ADR 0018.",
+ vsphere:"Prévu. Pas encore codé. ADR 0018."
 };
 const LEX = [
  ["Apprenti, Compagnon, Maître","Les niveaux","spec.level: Apprentice | Practitioner | Expert. Le niveau décide des outils autorisés. Le changer, c'est modifier la ressource : une PR relue et validée par vos équipes, un changement tracé."]
@@ -693,18 +696,18 @@ function oldHome(){
 }
 
 /* The deck: the Tool → Report → Instruction cycle as column headers, then one row per agent and
-   per guardrail, each on its band; then the places, the exercises and the humans, each opening on
+   per guardrail, each on its band; then the places, the grounds, the exercises and the humans, each opening on
    its family card. The pills jump to a family. */
-const PILLS = ["agent","guard","outil","rapport","consigne","lieu","exo","hum"];
+const PILLS = ["agent","guard","outil","rapport","consigne","lieu","ground","exo","hum"];
 const pillGo = t => ["outil","rapport","consigne"].includes(t) ? "d-cycle" : "d-"+t;
 function deck(){
   const cards = ks => ks.map(k=>tcard(k)).join("");
-  const cell = (ks, ar) => `<div class="cell${ar?" ar":""}">${cards(ks)}</div>`;
+  const cell = (ks, ar) => `<div class="cell">${cards(ks)}${ar?`<span class="ar" aria-hidden="true">→</span>`:""}</div>`;
   const row = k => { const r = byK[k], [b,lt] = BAND[k]; return `<div class="dr band${lt?" lt":""}" style="--b:${b}">${cell([k])}${cell(r.outils||[])}${cell([r.rapport])}${cell(r.consignes||[])}</div>`; };
   const famrow = f => { const r = byK[FAMKEY[f]]; return `<div class="dr fam" id="d-${f}">${cell([r.k])}<div class="txt"><b>${esc(r.nick)} · ${r.members.length}</b><p>${esc(r.recto)} ${esc(r.cycle)}</p></div></div>`; };
   const grid = f => { const r = byK[FAMKEY[f]]; return `<div class="dsec" id="d-${f}"><div class="dgh"><h3>${esc(r.nick)}</h3><span>${r.members.length} · ${esc(r.q)}</span></div><div class="fgrid">${cards([r.k,...r.members])}</div></div>`; };
   return `<section><div class="wrap">
-    <div class="sec-head"><p class="eyebrow">Le deck · ${R.length} cartes</p><h2>Toutes les cartes du jeu.</h2><p class="lead">Sept agents et trois garde-fous, chacun sur sa ligne : ses outils, son rapport, ses consignes. Puis les lieux, les exercices et les humains. Chaque carte se retourne sur sa fiche ; un rôle livré porte le plus haut niveau qu'il sait tenir, et en gris, ce qui n'est pas encore codé.</p></div>
+    <div class="sec-head"><p class="eyebrow">Le deck · ${R.length} cartes</p><h2>Toutes les cartes du jeu.</h2><p class="lead">Sept agents et trois garde-fous, chacun sur sa ligne : ses outils, son rapport, ses consignes. Puis les lieux, les terrains, les exercices et les humains. Chaque carte ouvre sa fiche ; un rôle livré porte le plus haut niveau qu'il sait tenir, et en gris, ce qui n'est pas encore codé.</p></div>
     <div class="pills" role="group" aria-label="Les familles de cartes">${PILLS.map(t=>`<button type="button" data-go="${pillGo(t)}" style="${kv({fam:t})}">${TYP[t]}<span>${byK[FAMKEY[t]].members.length}</span></button>`).join("")}</div>
     <div class="dkw"><div class="dk">
       <div class="dr hd" id="d-cycle"><div class="cell"><p class="lab">Le cycle de chaque agent : il travaille avec ses outils, vous remet son rapport, et ce que vous validez devient sa consigne.</p></div><div class="cell">${tcard("fam-outil")}<span class="arw" aria-hidden="true">→</span></div>${cell(["fam-rapport"],1)}${cell(["fam-consigne"])}</div>
@@ -713,7 +716,7 @@ function deck(){
       ${famrow("guard")}
       ${ROWS.guard.map(row).join("")}
     </div></div>
-    ${["lieu","exo","hum"].map(grid).join("")}
+    ${["lieu","ground","exo","hum"].map(grid).join("")}
   </div></section>`;
 }
 function bindDeck(){
@@ -740,11 +743,10 @@ function carte(k){
   const steps = r.levels ? `<div class="blk"><h2>${famc?"Les trois temps":"Ses paliers"}</h2><div class="steps">${r.levels.map((l,j)=>famc
       ? `<div class="step"><span class="k">${esc(l[0])}</span><b>${esc(l[1])}</b><p>${esc(l[2])}</p></div>`
       : `<div class="step${role&&API[j]===r.level?" cur":""}"><span class="k">${r.fam==="rapport"?RL[j]:["Apprenti","Compagnon","Maître"][j]+` <code class="api">${API[j]}</code>`}</span><b>${esc(l[0])}</b><p>${esc(l[1])}</p></div>`).join("")}</div></div>` : "";
-  const flip = `<div class="flip cf" role="button" tabindex="0" aria-pressed="false" aria-label="Retourner la carte : ${esc(r.nick)}"><span class="fin"><span class="face front"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}, ${esc(r.job)}, recto">${st(k)}<span class="fh">↻ Verso</span></span><span class="face back"><img src="${vimg(k)}" alt="Carte : ${esc(r.nick)}, verso" loading="lazy"></span></span></div>`;
   return `<section><div class="wrap">
     <div class="crumb"><a href="#deck">Le deck</a><span>/</span><span>${famc?"Les familles":TYP[t]}</span><span>/</span><span>${i+1} sur ${list.length}</span></div>
     <div class="sheet">
-      <div class="big">${flip}<p class="fsub" style="margin-top:.7rem">Cliquez sur la carte pour la retourner.${kd?` Côté cluster, la ressource <code>${kd.kind}</code> : son YAML est dans la <a href="#reference">Référence</a>${REF.kinds[kd.kind]?`, avec <a href="#champs-${kd.kind}">ses champs</a>`:""}.`:""}</p></div>
+      <div class="big"><span class="bim"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}, ${esc(r.job)}">${st(k)}</span>${kd?`<p class="fsub" style="margin-top:.7rem">Côté cluster, la ressource <code>${kd.kind}</code> : son YAML est dans la <a href="#reference">Référence</a>${REF.kinds[kd.kind]?`, avec <a href="#champs-${kd.kind}">ses champs</a>`:""}.</p>`:""}</div>
       <div>
         ${type(r)}
         <h1>${esc(r.nick)}</h1>
@@ -760,6 +762,7 @@ function carte(k){
         ${f.scene?`<div class="blk"><h2>En action</h2><div class="scene2"><span class="sc-t">// scène</span><p>${esc(f.scene)}</p></div></div>`:""}
         ${steps}
         ${r.fam==="agent"?`<div class="blk"><h2>Ses badges</h2><div class="pins">${pins(r)}</div><p class="fsub">Un badge par terrain ; les étoiles suivent le palier livré.</p></div>`:""}
+        ${r.fam==="ground"?`<div class="blk"><h2>Les agents sur ce terrain</h2>${r.next?`<p class="fsub">Aucun agent n'y a encore de badge.</p>`:mini(ROWS.agent.map(a=>[a,lvOn(byK[a],k)?LV[lvOn(byK[a],k)]:"À venir"]))}</div>`:""}
         ${kit.length?`<div class="blk"><h2>Sa ligne</h2>${mini(kit)}</div>`:""}
         ${famc?`<div class="blk"><h2>Ses cartes</h2>${mini(r.members.map(x=>[x,null]))}</div>`:""}
         ${rel.length?`<div class="blk"><h2>${role?"Joue avec":"Avec"}</h2>${mini(rel)}</div>`:""}
@@ -851,7 +854,7 @@ function demarrer(){
     </div>
     <div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Le Talkie · la console de vos collègues</p><h2>Garder le contact avec vos agents ?</h2><p class="lead">Vos collègues les suivent et leur répondent, du camp au terrain. La démo lancée, la même commande <code>takecare</code> parle à vos agents, avec vos propres droits.</p></div>
     <div class="talk">
-      <div class="fl"><div class="flip cf" role="button" tabindex="0" aria-pressed="false" aria-label="Retourner la carte : ${esc(byK.talkie.nick)}"><span class="fin"><span class="face front"><img src="${img("talkie")}" alt="Carte : ${esc(byK.talkie.nick)}, recto">${st("talkie")}<span class="fh">↻ Verso</span></span><span class="face back"><img src="${vimg("talkie")}" alt="Carte : ${esc(byK.talkie.nick)}, verso" loading="lazy"></span></span></div>
+      <div class="fl"><span class="bim"><img src="${img("talkie")}" alt="Carte : ${esc(byK.talkie.nick)}">${st("talkie")}</span>
         <p class="fsub"><a href="#carte-talkie">La fiche du Talkie ›</a></p></div>
       <div>
         <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare</span></div>

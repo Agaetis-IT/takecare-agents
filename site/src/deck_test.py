@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Agaetis
 # SPDX-License-Identifier: Apache-2.0
-"""Tests of the deck's data: the same 63 cards in French and in English,
-both images of every card, a band for every role row, and the old card
-addresses (renamed keys) landing on a card that exists.
+"""Tests of the deck's data: the same 69 product cards in French and in
+English and no other, the front image of every card and no back image, a band
+for every role row, and the old card addresses (renamed keys) landing on a
+card that exists.
 
     python3 -m unittest discover -s site/src -p '*_test.py'
 """
@@ -10,6 +11,23 @@ import json, pathlib, re, unittest
 
 SRC = pathlib.Path(__file__).resolve().parent
 IMG = SRC.parent / 'assets' / 'img'
+
+# The product's cards, in deck order. The deck holds these and nothing else:
+# any other key, in the cards or in a relation between them, fails below.
+PRODUCT = '''
+fam-agent intendant coach nutri guide doc kine mecano
+fam-guard ranger psy pisteur
+fam-outil jumelles dossard journal barometre dynamite chrono balance boussole
+corde bip moniteur table catalogues
+fam-rapport releve trace observation bulletin score pesee itineraire
+ordonnance bilan visite
+fam-consigne carte registre balises therapie permis programme ration topo
+trousse reeduc planning
+fam-lieu campdebase terrain archives reserve sac
+fam-ground kubernetes azure aws gcp vsphere
+fam-exo relais bootcamp stresstest
+fam-hum plateforme equipes talkie
+'''.split()
 
 
 def cards(lang):
@@ -29,23 +47,47 @@ def js_object(name, text):
     return json.loads(re.sub(r'([{,]\s*)([A-Za-z_][\w-]*)\s*:', r'\1"\2":', m.group(1)))
 
 
+def rows(lang):
+    return js_object('ROWS', (SRC / f'data.{lang}.js').read_text(encoding='utf-8'))
+
+
 class Deck(unittest.TestCase):
     def setUp(self):
         self.fr, self.en = cards('fr'), cards('en')
         self.template = (SRC / 'template.html').read_text(encoding='utf-8')
 
-    def test_same_63_cards_in_both_languages(self):
-        self.assertEqual(len(self.fr), 63)
-        self.assertEqual(list(self.fr), list(self.en))
+    def test_same_69_cards_in_both_languages(self):
+        self.assertEqual(len(PRODUCT), 69)
+        self.assertEqual(list(self.fr), PRODUCT)
+        self.assertEqual(list(self.en), PRODUCT)
         for k in self.fr:
-            for field in ('fam', 'of', 'owner', 'members', 'avec'):
+            for field in ('fam', 'of', 'owner', 'members', 'avec', 'outils', 'rapport', 'consignes'):
                 self.assertEqual(self.fr[k].get(field), self.en[k].get(field), f'{k}.{field}')
 
-    def test_every_card_has_its_recto_and_verso(self):
-        for k in self.fr:
-            for name in (f'{k}.webp', f'{k}-verso.webp'):
-                p = IMG / name
-                self.assertTrue(p.is_file() and p.stat().st_size > 0, name)
+    def test_every_relation_names_a_product_card(self):
+        for lang, deck in (('fr', self.fr), ('en', self.en)):
+            refs = [(f'ROWS.{fam}', x) for fam, keys in rows(lang).items() for x in keys]
+            for k, c in deck.items():
+                for field in ('members', 'avec', 'outils', 'consignes'):
+                    refs += [(f'{k}.{field}', x) for x in c.get(field, [])]
+                refs += [(f'{k}.{field}', c[field]) for field in ('owner', 'rapport') if field in c]
+            self.assertGreater(len(refs), 69)
+            for where, x in refs:
+                self.assertIn(x, PRODUCT, f'{lang}: {where}')
+
+    def test_every_family_opens_on_its_card(self):
+        famkey = js_object('FAMKEY', self.template)
+        self.assertEqual(set(famkey.values()), {k for k in PRODUCT if k.startswith('fam-')})
+        for fam, key in famkey.items():
+            self.assertEqual(self.fr[key]['of'], fam)
+            self.assertEqual(self.fr[key]['members'], [k for k in PRODUCT if self.fr[k]['fam'] == fam])
+
+    def test_every_card_has_its_front_image_and_no_back(self):
+        for k in PRODUCT:
+            p = IMG / f'{k}.webp'
+            self.assertTrue(p.is_file() and p.stat().st_size > 0, p.name)
+        self.assertEqual([p.name for p in IMG.rglob('*-verso*')], [])
+        self.assertNotIn('-verso', self.template)
 
     def test_renamed_keys_land_on_a_card(self):
         alias = js_object('ALIAS', self.template)
@@ -59,8 +101,7 @@ class Deck(unittest.TestCase):
     def test_every_role_row_has_a_band(self):
         band = js_object('BAND', self.template)
         for lang in ('fr', 'en'):
-            rows = js_object('ROWS', (SRC / f'data.{lang}.js').read_text(encoding='utf-8'))
-            for fam, keys in rows.items():
+            for fam, keys in rows(lang).items():
                 for k in keys:
                     self.assertEqual(self.fr[k]['fam'], fam, k)
                     self.assertIn(k, band, k)
