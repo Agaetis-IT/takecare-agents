@@ -113,7 +113,8 @@ func TestDeclareUnreadable(t *testing.T) {
 		{engine.Readiness{Reason: "AgentRolloutPending", Message: "rolling out"}, "2 of the agent's 2 routes"},
 	} {
 		s := &store{objs: map[string]*unstructured.Unstructured{}}
-		f := currentEngine{fakeEngine: &fakeEngine{held: "h-a-v2"}, verdict: tt.verdict}
+		f := currentEngine{fakeEngine: &fakeEngine{}, verdict: tt.verdict}
+		f.held = f.Hash(desired)
 		st, err := b.Declare(context.Background(), s, f, docRole, desired, Routes(docRoutes, subject))
 		if err != nil || st.InForce || st.Rejected || len(s.objs) != 0 || !strings.Contains(st.Message, tt.want) {
 			t.Errorf("%s: %+v, %v, %d policies; want pending, none applied, message with %q", tt.verdict.Reason, st, err, len(s.objs), tt.want)

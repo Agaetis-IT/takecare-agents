@@ -125,10 +125,11 @@ func TestBibWithAgent(t *testing.T) {
 	f.connector(t, connMap, v1alpha1.ConnectorMap, []string{mcp.MapEntryTool, mcp.MapListTool, toolPath})
 	f.connector(t, connCluster, v1alpha1.ConnectorCluster, []string{toolNamespaces, toolResources, toolGet})
 	f.connector(t, connMetrics, v1alpha1.ConnectorMetrics, []string{mcp.RulesTool})
-	f.intendant(t, "agent", nil)
-	agent := surveyagent.AgentName(&v1alpha1.TakeCareIntendant{Name: "agent"})
+	const name = "agent"
+	f.intendant(t, name, nil)
+	agent := surveyagent.AgentName(&v1alpha1.TakeCareIntendant{Name: name})
 	operatorRule := bib.AgentExpression(envKeys.Issuer, []string{envOperator})
-	a2aBib := routes.A2ARouteName(routes.Role{Kind: Kind, Name: "agent"}) + bib.PolicySuffix
+	a2aBib := routes.A2ARouteName(routes.Role{Kind: Kind, Name: name}) + bib.PolicySuffix
 	eventuallyBib(t, "the agent carries the sidecar, and before it is Ready one -bib, its A2A route's, admitting the operator alone", func() (bool, string) {
 		a, err := f.engineObject(agentGVK, agent)
 		if err != nil {
@@ -151,11 +152,11 @@ func TestBibWithAgent(t *testing.T) {
 	f.engineStatus(t, agentGVK, agent, map[string]any{
 		keyObserved: obj.GetGeneration(), keyConditions: []any{ready("Accepted"), ready(v1alpha1.ConditionReady)},
 	})
-	f.wait(t, "agent", func(in *v1alpha1.TakeCareIntendant) bool {
+	f.wait(t, name, func(in *v1alpha1.TakeCareIntendant) bool {
 		c := cond(in, v1alpha1.ConditionEngineReady)
 		return c != nil && c.Reason == v1alpha1.ReasonBibPending
 	})
-	if got := f.bibRules(t, "agent"); len(got) != 1 {
+	if got := f.bibRules(t, name); len(got) != 1 {
 		t.Fatalf("mid-rollout: policies %v, want the A2A route's alone", got)
 	}
 	// While the Bib is pending, a reconcile looks again within
@@ -168,7 +169,7 @@ func TestBibWithAgent(t *testing.T) {
 		Agents: &kagent0103.Agents{Client: f.op, Live: f.op}, Models: &kagent0103.Models{Client: f.op},
 		Quiet: f.quiet, FirstPassWait: f.firstPassWait, Bib: f.bib,
 	}
-	res, err := direct.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: "agent"})
+	res, err := direct.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: name})
 	if err != nil || res.RequeueAfter <= 0 || res.RequeueAfter > 10*time.Second {
 		t.Fatalf("a reconcile while the Bib is pending: %+v, %v; want a requeue within 10s", res, err)
 	}
