@@ -13,10 +13,13 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kevents "k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -139,11 +142,38 @@ func TestBibWithAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testenv.SetRollout(context.Background(), t, f.c, obj, testenv.Rollout{Extra: true, Finished: true})
+	// kagent calls the agent Ready while its new pod rolls out: the Bib
+	// stays pending. The rollout then ends with nothing on the Agent
+	// changing: only the role's own requeue (roleagent.Requeue) applies
+	// the policies below.
+	testenv.SetRollout(context.Background(), t, f.c, obj, testenv.Rollout{Extra: true})
 	ready := func(typ string) map[string]any { return observedAt(condition(typ, condTrue), obj) }
 	f.engineStatus(t, agentGVK, agent, map[string]any{
 		keyObserved: obj.GetGeneration(), keyConditions: []any{ready("Accepted"), ready(v1alpha1.ConditionReady)},
 	})
+	f.wait(t, "agent", func(in *v1alpha1.TakeCareIntendant) bool {
+		c := cond(in, v1alpha1.ConditionEngineReady)
+		return c != nil && c.Reason == v1alpha1.ReasonBibPending
+	})
+	if got := f.bibRules(t, "agent"); len(got) != 1 {
+		t.Fatalf("mid-rollout: policies %v, want the A2A route's alone", got)
+	}
+	// While the Bib is pending, a reconcile looks again within
+	// roleagent's 10 seconds, sooner than any other wait of the Intendant.
+	// No survey exists: the uncached client needs no survey index.
+	f.stop()
+	direct := &Reconciler{
+		Client: staleSurveys{f.op}, Reader: f.op, Recorder: kevents.NewFakeRecorder(10), OperatorNamespace: ns,
+		EngineNamespace: engineNS, AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Now: f.clock.reconcilerNow, Metrics: f.metrics, PassTimeout: passTimeout,
+		Agents: &kagent0103.Agents{Client: f.op, Live: f.op}, Models: &kagent0103.Models{Client: f.op},
+		Quiet: f.quiet, FirstPassWait: f.firstPassWait, Bib: f.bib,
+	}
+	res, err := direct.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: "agent"})
+	if err != nil || res.RequeueAfter <= 0 || res.RequeueAfter > 10*time.Second {
+		t.Fatalf("a reconcile while the Bib is pending: %+v, %v; want a requeue within 10s", res, err)
+	}
+	f.startManager(t)
+	testenv.SetRollout(context.Background(), t, f.c, obj, testenv.Rollout{Extra: true, Finished: true})
 	subject := bib.Subject(engineNS, agent)
 	model := bib.AgentExpression(envKeys.Issuer, []string{subject})
 	mcpRule := bib.AgentExpression(envKeys.Issuer, []string{subject, envOperator})
