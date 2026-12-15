@@ -6,6 +6,7 @@ package roleagent
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,6 +83,40 @@ func TestCurrentReady(t *testing.T) {
 		got, err := CurrentReady(context.Background(), &fakeEngine{held: tt.held, ready: tt.ready}, desired)
 		if err != nil || got != tt.want {
 			t.Errorf("held %q ready %t: %t %v, want %t", tt.held, tt.ready, got, err, tt.want)
+		}
+	}
+}
+
+// currentEngine is a fakeEngine with the engine's verdict on the current
+// render (AgentCurrent).
+type currentEngine struct {
+	*fakeEngine
+	verdict engine.Readiness
+}
+
+func (c currentEngine) AgentCurrent(context.Context, string, string) (engine.Readiness, error) {
+	return c.verdict, nil
+}
+
+// An agent whose Deployment the operator may not read keeps its Bib
+// pending, and the state says which right is missing (ADR 0041); any
+// other verdict keeps the Bib's own message.
+func TestDeclareUnreadable(t *testing.T) {
+	desired := engine.Agent{Name: "a", Instructions: "v2"}
+	b := &Bib{Keys: func() bib.Keys { return testKeys }}
+	const why = "the operator cannot get Deployments in kagent: it needs get on apps/deployments"
+	for _, tt := range []struct {
+		verdict engine.Readiness
+		want    string
+	}{
+		{engine.Readiness{Reason: engine.ReasonAgentUnreadable, Message: why}, why},
+		{engine.Readiness{Reason: "AgentRolloutPending", Message: "rolling out"}, "2 of the agent's 2 routes"},
+	} {
+		s := &store{objs: map[string]*unstructured.Unstructured{}}
+		f := currentEngine{fakeEngine: &fakeEngine{held: "h-a-v2"}, verdict: tt.verdict}
+		st, err := b.Declare(context.Background(), s, f, docRole, desired, Routes(docRoutes, subject))
+		if err != nil || st.InForce || st.Rejected || len(s.objs) != 0 || !strings.Contains(st.Message, tt.want) {
+			t.Errorf("%s: %+v, %v, %d policies; want pending, none applied, message with %q", tt.verdict.Reason, st, err, len(s.objs), tt.want)
 		}
 	}
 }

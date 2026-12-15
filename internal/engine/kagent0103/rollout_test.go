@@ -4,12 +4,19 @@
 package kagent0103
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/agaetis-it/takecare-agents/internal/engine"
 )
 
 // A rollout is finished as `kubectl rollout status` reads it: each clause
@@ -42,6 +49,34 @@ func TestUnfinished(t *testing.T) {
 				t.Errorf("unfinished = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// forbiddenReader refuses every read, as the API server does for an
+// operator whose Role lacks get on apps/deployments.
+type forbiddenReader struct{ client.Reader }
+
+func (forbiddenReader) Get(_ context.Context, key client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+	return apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "deployments"}, key.Name, errors.New("no rule"))
+}
+
+// A refused read keeps the rollout pending with a reason that names the
+// missing right, rather than an error that leaves the role's condition
+// at its last value.
+func TestRolloutForbidden(t *testing.T) {
+	agent := &unstructured.Unstructured{Object: map[string]any{}}
+	agent.SetNamespace("kagent")
+	agent.SetName("takecare-doc-main")
+	g := &Agents{Live: forbiddenReader{}}
+	r, err := g.rollout(context.Background(), agent)
+	if err != nil {
+		t.Fatalf("rollout: %v", err)
+	}
+	if r.Ready || r.Reason != engine.ReasonAgentUnreadable {
+		t.Errorf("readiness = %+v, want not ready, AgentDeploymentUnreadable", r)
+	}
+	if want := "cannot get Deployments in kagent: it needs get on apps/deployments"; !strings.Contains(r.Message, want) {
+		t.Errorf("message = %q, want it to contain %q", r.Message, want)
 	}
 }
 

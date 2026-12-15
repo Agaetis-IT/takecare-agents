@@ -34,6 +34,12 @@ func (g *Agents) rollout(ctx context.Context, agent *unstructured.Unstructured) 
 		if apierrors.IsNotFound(err) {
 			return engine.Readiness{Reason: "AgentDeploymentMissing", Message: fmt.Sprintf("the Deployment of Agent %s does not exist", key)}, nil
 		}
+		if apierrors.IsForbidden(err) {
+			// A Role rendered without ADR 0041's right: the rollout stays
+			// pending, and the role's condition says why.
+			return engine.Readiness{Reason: engine.ReasonAgentUnreadable, Message: fmt.Sprintf(
+				"Agent %s: the operator cannot get Deployments in %s: it needs get on apps/deployments", key, key.Namespace)}, nil
+		}
 		return engine.Readiness{}, fmt.Errorf("get the Deployment of Agent %s: %w", key, err)
 	}
 	if why := unfinished(&dep); why != "" {

@@ -86,7 +86,10 @@ var ErrEmptyAllowList = errors.New("a tool server without an allow-list would ex
 type Agents struct {
 	Client client.Client
 	// Live reads the agents' Deployments from the API server, never from a
-	// cache (AgentCurrent); Client when nil.
+	// cache (AgentCurrent, ADR 0041). The operator always sets it; only
+	// tests leave it nil, which reads through Client: a cached Client
+	// would start an informer on Deployments, which needs list and watch,
+	// rights the operator's Role does not grant.
 	Live client.Reader
 }
 
