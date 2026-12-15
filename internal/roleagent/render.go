@@ -5,6 +5,7 @@ package roleagent
 
 import (
 	"context"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -13,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -52,7 +54,7 @@ type currentAgents interface {
 }
 
 // CurrentReady says whether the engine holds desired's render, has
-// reconciled it, and calls the agent Ready: for a render carrying the
+// reconciled it, calls the agent Ready and has replaced its old pod: for a render carrying the
 // sidecar, the proof that the sidecar serves, after which the agent's Bib
 // policies are applied (ADR 0030, decision 8).
 func CurrentReady(ctx context.Context, agents engine.Agents, desired engine.Agent) (bool, error) {
@@ -79,6 +81,20 @@ func (b *Bib) Declare(ctx context.Context, c client.Client, agents engine.Agents
 		return BibState{}, err
 	}
 	return b.Policies(ctx, c, role, rs, ready)
+}
+
+// requeuePending is how soon a role looks again while its Bib is pending.
+const requeuePending = 10 * time.Second
+
+// Requeue is when a role looks again, given its EngineReady's reason: wait
+// (zero for never), and at most requeuePending while its Bib is pending.
+// Nothing else wakes the role as its agent's rollout ends: the engine's
+// Agent stays Ready through it.
+func Requeue(engineReason string, wait time.Duration) time.Duration {
+	if engineReason != v1alpha1.ReasonBibPending || (wait > 0 && wait < requeuePending) {
+		return wait
+	}
+	return requeuePending
 }
 
 // WatchKeys wakes every resource of a role (all) when the cluster's

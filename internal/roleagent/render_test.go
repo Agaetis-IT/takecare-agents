@@ -7,6 +7,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -81,6 +82,25 @@ func TestCurrentReady(t *testing.T) {
 		got, err := CurrentReady(context.Background(), &fakeEngine{held: tt.held, ready: tt.ready}, desired)
 		if err != nil || got != tt.want {
 			t.Errorf("held %q ready %t: %t %v, want %t", tt.held, tt.ready, got, err, tt.want)
+		}
+	}
+}
+
+// A pending Bib is looked at again soon; any other state keeps the role's
+// own wait, and a sooner one always wins.
+func TestRequeue(t *testing.T) {
+	for _, tt := range []struct {
+		reason     string
+		wait, want time.Duration
+	}{
+		{v1alpha1.ReasonBibPending, 0, requeuePending},
+		{v1alpha1.ReasonBibPending, time.Hour, requeuePending},
+		{v1alpha1.ReasonBibPending, time.Second, time.Second},
+		{reasonReady, 0, 0},
+		{v1alpha1.ReasonBibRejected, time.Hour, time.Hour},
+	} {
+		if got := Requeue(tt.reason, tt.wait); got != tt.want {
+			t.Errorf("Requeue(%s, %s) = %s, want %s", tt.reason, tt.wait, got, tt.want)
 		}
 	}
 }

@@ -139,6 +139,7 @@ func TestBibWithAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testenv.SetRollout(context.Background(), t, f.c, obj, testenv.Rollout{Extra: true, Finished: true})
 	ready := func(typ string) map[string]any { return observedAt(condition(typ, condTrue), obj) }
 	f.engineStatus(t, agentGVK, agent, map[string]any{
 		keyObserved: obj.GetGeneration(), keyConditions: []any{ready("Accepted"), ready(v1alpha1.ConditionReady)},

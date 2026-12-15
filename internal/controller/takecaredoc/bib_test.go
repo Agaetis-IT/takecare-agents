@@ -5,11 +5,13 @@ package takecaredoc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -18,8 +20,10 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
+	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
@@ -174,8 +178,40 @@ func TestBib(t *testing.T) {
 		t.Errorf("the A2A route's Require = %v, want %q: the operator alone", expr, want)
 	}
 
+	// kagent calls the agent Ready while its old pod, without the sidecar,
+	// is the one serving: the Bib stays pending and a run is held, first on
+	// a finished rollout of the old template, then while the new one rolls
+	// out. The new keys show that the Doc was reconciled in between.
+	a, err := f.get(agentGVK, engineNS, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := func(reason string) {
+		t.Helper()
+		gate := runs.AgentAwait{Gate: &kagent0103.Agents{Client: f.c}, Wait: time.Millisecond}
+		if err := gate.Await(context.Background(), engineNS, agent, time.Now().Add(time.Minute)); !errors.Is(err, runs.ErrAgentNotCurrent) || !strings.Contains(err.Error(), reason) {
+			t.Errorf("a run is not held with %s: %v", reason, err)
+		}
+		if got := mapKeys(names(f.bibPolicies(t))); !slices.Equal(got, []string{a2aBib}) {
+			t.Errorf("%s: policies %v, want the A2A route's alone", reason, got)
+		}
+	}
+	testenv.SetRollout(context.Background(), t, f.c, a, testenv.Rollout{Finished: true})
 	f.answer.Store(true)
 	f.agentAt(t, metav1.ConditionTrue)
+	f.waitCondition(t, "doc", v1alpha1.ConditionEngineReady, metav1.ConditionTrue, v1alpha1.ReasonBibPending)
+	held("AgentContainerMissing")
+	testenv.SetRollout(context.Background(), t, f.c, a, testenv.Rollout{Extra: true})
+	keys.set(bib.Keys{Issuer: bibIssuer, JWKS: jwks("mid-rollout")})
+	eventually(t, "the A2A route's -bib has the new keys", func() (bool, string) {
+		providers, _, _ := unstructured.NestedSlice(f.bibPolicies(t)[a2aBib].Object, "spec", "traffic", "jwtAuthentication", "providers")
+		return strings.Contains(fmt.Sprint(providers...), "mid-rollout"), fmt.Sprint(providers...)
+	})
+	f.waitCondition(t, "doc", v1alpha1.ConditionEngineReady, metav1.ConditionTrue, v1alpha1.ReasonBibPending)
+	held("AgentRolloutPending")
+
+	// The rollout ends: nothing on the Agent changes, the Doc looks again.
+	testenv.SetRollout(context.Background(), t, f.c, a, testenv.Rollout{Extra: true, Finished: true})
 	var want []string
 	eventually(t, "a -bib policy on each model, MCP and A2A route", func() (bool, string) {
 		list := &unstructured.UnstructuredList{}

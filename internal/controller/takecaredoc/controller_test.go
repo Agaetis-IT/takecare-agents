@@ -136,7 +136,7 @@ func startWith(t *testing.T, opt func(*Reconciler)) *fixture {
 	r := &Reconciler{
 		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("test"),
 		OperatorNamespace: ns, EngineNamespace: engineNS,
-		Engine: &kagent0103.Agents{Client: mgr.GetClient()},
+		Engine: &kagent0103.Agents{Client: mgr.GetClient(), Live: c},
 		Models: &kagent0103.Models{Client: mgr.GetClient()},
 		MCP:    f.maps,
 		Probe: func(_ context.Context, url string, route ktypes.NamespacedName) error {

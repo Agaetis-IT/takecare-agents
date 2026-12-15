@@ -203,7 +203,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 	// The pause's end wakes the reconcile, unless something sooner does.
-	return ctrl.Result{RequeueAfter: pause.Earliest(r.requeueAfter(st, requeue, next, t, now), st.pause.Wake(now))}, nil
+	wait := roleagent.Requeue(st.reason(v1alpha1.ConditionEngineReady), r.requeueAfter(st, requeue, next, t, now))
+	return ctrl.Result{RequeueAfter: pause.Earliest(wait, st.pause.Wake(now))}, nil
 }
 
 // requeueAfter is when the reconcile looks again, zero for never.
