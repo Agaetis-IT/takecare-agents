@@ -8,6 +8,8 @@
 <p align="center"><b>The AI that helps you take care of your production.</b><br>
 <i>Always there, never in your place.</i></p>
 
+<p align="center"><a href="https://agaetis-it.github.io/takecare-agents/"><b>Product site</b></a></p>
+
 ---
 
 TakeCare Agents is a collection of specialised roles (AI agents and guardrails) that take care of your production alongside your teams: Kubernetes and the managed cloud services around it. They govern every AI agent, prepare for the peaks and heal incidents down to their cause. It installs at the customer's site as a **Kubernetes operator**, on an open source stack (agentgateway for every model, tool and agent call, kagent to run the agents, MCP servers as connectors), with the model of their choice. A built-in **demo mode** runs the same product on a local cluster, with a scenery and replayable incidents.
