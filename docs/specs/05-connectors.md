@@ -51,6 +51,8 @@ The `map` type is the Map's connector (spec 08, ADR 0015): read tools only.
 kubectl -n <release namespace> label secret <name> takecare.agaetis.fr/connector-credential=<connector>
 ```
 
+The label binds a Secret to a connector's name, not to a destination: a Secret labelled for a connector goes wherever that connector's `url` points. Whoever may write a `TakeCareConnector` in the operator's namespace, or create one under the name a label holds, therefore decides where such a Secret is sent. Until connector hosts are limited (a separate change), writing connectors there is a privileged right, granted like the right to write Secrets there (ADR 0037).
+
 A rotated header Secret reaches the gateway without a restart. agentgateway 1.6's documentation does not say so; the chart smoke measures it: on 2026-11-17 the first call through the gateway after the Secret's update already carried the new value (under a second), the gateway's pod unchanged.
 
 The operator needs no right for this: the gateway's controller reads the Secrets it is pointed at. A `cluster` connector keeps its own backend TLS (ADR 0016) and no credential: its front strips them.
