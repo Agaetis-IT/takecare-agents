@@ -2274,18 +2274,21 @@ operator_admission() {
 }
 
 # create_registry_agent: the operator asks for an Agent shaped as it renders
-# one, with an image registry of its choice.
+# one, a role's prefix and the rendering's hash included, with an image
+# registry of its choice.
 create_registry_agent() {
   as_operator -n kagent create -f - <<EOF
 apiVersion: kagent.dev/v1alpha2
 kind: Agent
-metadata: { name: smoke-registry }
+metadata:
+  name: takecare-doc-smoke-registry
+  annotations: { takecare.agaetis.fr/render-hash: "0123456789abcdef" }
 spec:
   type: Declarative
   description: smoke
   declarative:
-    modelConfig: smoke-registry
-    systemMessageFrom: { type: ConfigMap, name: smoke-registry-instructions, key: instructions.md }
+    modelConfig: takecare-doc-smoke-registry
+    systemMessageFrom: { type: ConfigMap, name: takecare-doc-smoke-registry-instructions, key: instructions.md }
     deployment: { imageRegistry: example.invalid }
 EOF
 }
