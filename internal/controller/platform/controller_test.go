@@ -6,6 +6,7 @@ package platform
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -469,10 +470,9 @@ func TestPlatformRetiresSharedModels(t *testing.T) {
 	mcSpec := map[string]any{"provider": "OpenAI", "model": "m", "openAI": map[string]any{"baseUrl": "http://x/v1"}}
 	// A Doc's ModelConfig carries a reserved name: the operator wrote it,
 	// as it writes one, through the Bib's loopback with the dummy key.
-	docSpec := map[string]any{
-		"provider": "OpenAI", "model": "m", "apiKeySecret": DummyKeySecretName, "apiKeySecretKey": DummyKeyField,
-		"openAI": map[string]any{"baseUrl": fmt.Sprintf("http://127.0.0.1:%d/v1", bib.LoopbackPort)},
-	}
+	docSpec := maps.Clone(mcSpec)
+	docSpec["apiKeySecret"], docSpec["apiKeySecretKey"] = DummyKeySecretName, DummyKeyField
+	docSpec["openAI"] = map[string]any{"baseUrl": fmt.Sprintf("http://127.0.0.1:%d/v1", bib.LoopbackPort)}
 	old(retiredModelGVK, operatorNS, defaultModel, labels, map[string]any{
 		"parentRefs": []any{map[string]any{fieldName: gatewayNm}},
 		"provider":   "OpenAI", "baseURL": "https://x/v1",
