@@ -98,6 +98,23 @@ class Deck(unittest.TestCase):
             self.assertNotIn(old, self.fr, f'{old} is still a card')
             self.assertIn(new, self.fr, f'{old} -> {new}: no such card')
 
+    def test_status_and_tech_keys_are_product_cards(self):
+        def keys(name, text, pattern):
+            body = re.search(r'^const ' + name + r' = \{\n(.*?)\n\};$', text, re.S | re.M)
+            if body is None:
+                raise AssertionError(f'no {name} object')
+            return re.findall(pattern, body.group(1), re.M)
+        tech = keys('TECH', self.template, r'^ ([a-z][\w-]*):"')
+        self.assertGreater(len(tech), 50)
+        for k in tech:
+            self.assertIn(k, PRODUCT, f'TECH.{k}')
+        for lang in ('fr', 'en'):
+            text = (SRC / f'data.{lang}.js').read_text(encoding='utf-8')
+            st = keys('ST', text, r'(?:^ |\}, ?)([a-z][\w-]*):\{')
+            self.assertGreater(len(st), 50)
+            for k in st:
+                self.assertIn(k, PRODUCT, f'{lang}: ST.{k}')
+
     def test_every_role_row_has_a_band(self):
         band = js_object('BAND', self.template)
         for lang in ('fr', 'en'):
