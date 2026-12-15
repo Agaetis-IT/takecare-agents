@@ -5,7 +5,8 @@ create has no name to authorize), patch on one Deployment by name, and
 create and patch on kagent Agents, ModelConfigs and RemoteMCPServers: these
 policies say what those writes may be. Each matches only requests made as
 the operator's ServiceAccount: no person, controller or other
-ServiceAccount is affected. Each fails closed.
+ServiceAccount is affected, but for the last, which reserves the names of
+the operator's ModelConfigs and RemoteMCPServers to it. Each fails closed.
 */}}
 {{- /*
 takecare.celLiteral renders a value as a CEL literal: maps and lists with
@@ -383,4 +384,47 @@ metadata:
     {{- include "takecare.labels" . | nindent 4 }}
 spec:
   policyName: takecare-operator-mcp-servers
+  validationActions: ["Deny"]
+---
+# The names of the operator's ModelConfigs and RemoteMCPServers in the
+# engine namespace, those with a role's prefix, are the operator's alone:
+# nobody else creates or changes one, so that an operator's Agent never
+# uses a model or a tool server someone else wrote under its name. A
+# deletion stays allowed: the namespace's deletion and the cleanup after an
+# uninstall go on, and the operator writes the object again.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-engine-reserved-names
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kagent.dev"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["modelconfigs", "remotemcpservers"]
+  matchConditions:
+    - name: not-the-operator
+      expression: "request.userInfo.username != '{{ $operator }}'"
+    - name: engine-namespace
+      expression: "request.namespace == '{{ .Values.platform.engine.namespace }}'"
+  variables:
+    - name: prefixes
+      expression: {{ include "takecare.celLiteral" $prefixes | quote }}
+  validations:
+    - expression: "!variables.prefixes.exists(p, object.metadata.name.startsWith(p))"
+      message: "the ModelConfigs and RemoteMCPServers named takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine- or takecare-mecano- in the engine namespace are the TakeCare operator's: only it creates or changes them"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-engine-reserved-names
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-engine-reserved-names
   validationActions: ["Deny"]
