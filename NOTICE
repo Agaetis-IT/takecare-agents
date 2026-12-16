@@ -66,6 +66,8 @@ github.com/atotto/clipboard
   License: BSD-3-Clause
 github.com/beorn7/perks/quantile
   License: MIT
+github.com/bits-and-blooms/bitset
+  License: BSD-3-Clause
 github.com/blang/semver/v4
   License: MIT
 github.com/catppuccin/go
