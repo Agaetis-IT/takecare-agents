@@ -67,6 +67,8 @@ func TestNameBoundsAgree(t *testing.T) {
 		{"takecarereviews", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxReviewName), v1alpha1.MessageReviewName, v1alpha1.MaxReviewName},
 		{"takecaremecanos", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxMecanoName), v1alpha1.MessageMecanoName, v1alpha1.MaxMecanoName},
 		{"takecareguides", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxGuideName), v1alpha1.MessageGuideName, v1alpha1.MaxGuideName},
+		{"takecarecoaches", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxCoachName), v1alpha1.MessageCoachName, v1alpha1.MaxCoachName},
+		{"takecarepeakreviews", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxPeakReviewName), v1alpha1.MessagePeakReviewName, v1alpha1.MaxPeakReviewName},
 		{"takecaremaintenances", fmt.Sprintf("oldSelf.hasValue() || (size(self.metadata.name) <= %d && !self.metadata.name.contains('.'))", v1alpha1.MaxMaintenanceName), v1alpha1.MessageMaintenanceName, v1alpha1.MaxMaintenanceName},
 	} {
 		t.Run(tc.plural, func(t *testing.T) {
