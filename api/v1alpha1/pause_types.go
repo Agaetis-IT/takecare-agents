@@ -7,7 +7,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // AnnotationPausedUntil is a person's temporary pause of a role (ADR
 // 0023): an RFC 3339 time in UTC with the Z suffix, set on a TakeCareDoc,
-// TakeCareIntendant, TakeCareKine or TakeCareMecano, never on a
+// TakeCareIntendant, TakeCareKine, TakeCareMecano or TakeCareCoach, never on a
 // TakeCareRanger. The operator reads it and never writes it.
 const AnnotationPausedUntil = "takecare.agaetis.fr/paused-until"
 

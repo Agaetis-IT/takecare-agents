@@ -324,6 +324,7 @@ spec:
                       - TakeCareIntendant
                       - TakeCareKine
                       - TakeCareMecano
+                      - TakeCareCoach
                       type: string
                   required:
                   - allowed

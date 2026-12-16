@@ -40,7 +40,7 @@ const (
 )
 
 // VerdictTargetKind is the kind of a run a verdict judges.
-// +kubebuilder:validation:Enum=TakeCareInvestigation;TakeCareReview;TakeCareMaintenance
+// +kubebuilder:validation:Enum=TakeCareInvestigation;TakeCareReview;TakeCareMaintenance;TakeCarePeakReview
 type VerdictTargetKind string
 
 // The kinds a verdict judges.
@@ -48,6 +48,7 @@ const (
 	VerdictOnInvestigation VerdictTargetKind = "TakeCareInvestigation"
 	VerdictOnReview        VerdictTargetKind = "TakeCareReview"
 	VerdictOnMaintenance   VerdictTargetKind = "TakeCareMaintenance"
+	VerdictOnPeakReview    VerdictTargetKind = "TakeCarePeakReview"
 )
 
 // VerdictTargetRef names the record judged, in the verdict's namespace.
