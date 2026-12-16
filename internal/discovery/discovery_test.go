@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"sigs.k8s.io/yaml"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/golden"
@@ -30,6 +32,14 @@ const (
 	ackSystem  = "ack-system"
 	connector  = "kubernetes"
 	deployment = "Deployment"
+
+	statefulSet                = "StatefulSet"
+	keyOld                     = "compute/old"
+	keyOldProxy                = "network/old"
+	apiOfDemo                  = "demo-apps/Deployment/api"
+	apiByKind                  = "service/api.demo-apps.deployment"
+	wantUnrecognizedNamespaces = "unrecognized namespaces_list output"
+	cronJob                    = "CronJob"
 
 	wantUnrecognizedList = "unrecognized resources_list output"
 	oldDate              = "2026-11-01"
@@ -153,8 +163,13 @@ func demoIndex(t *testing.T, extra ...mapserver.Entry) *Index {
 
 func survey(t *testing.T, srv *mcptest.Server, ix *Index, namespaces ...string) Result {
 	t.Helper()
+	return surveyGrounds(t, []Ground{{Connector: connector, Endpoint: endpoint(srv.URL), Namespaces: namespaces}}, ix)
+}
+
+func surveyGrounds(t *testing.T, grounds []Ground, ix *Index) Result {
+	t.Helper()
 	caller := &mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}
-	res, err := Import(context.Background(), caller, []Ground{{Connector: connector, Endpoint: endpoint(srv.URL), Namespaces: namespaces}}, nil, ix, today)
+	res, err := Import(context.Background(), caller, grounds, nil, ix, today)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +241,7 @@ func TestNotSeen(t *testing.T) {
 		{"a text table without structured content", fakeGround{lists: map[string]answer{demoApps + "/Service": textOnly}}, nil, nil,
 			LayerNetwork, NotSeen{Ref: demoApps + "/Service", Reason: wantUnrecognizedList}},
 		{"namespaces_list with another header", fakeGround{namespaces: &badHeader}, nil, nil,
-			LayerEnvironment, NotSeen{Ref: connector, Reason: "unrecognized namespaces_list output"}},
+			LayerEnvironment, NotSeen{Ref: connector, Reason: wantUnrecognizedNamespaces}},
 		{"a namespace of the scope that does not exist", fakeGround{}, []string{demoApps, "ghost"}, nil,
 			LayerEnvironment, NotSeen{Ref: "ghost", Reason: reasonNoNamespace}},
 		{"a tool the operator may not call", fakeGround{}, nil, map[string]bool{toolList: true},
@@ -331,6 +346,380 @@ func TestServiceFromLabels(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Errorf("no proposal for %v", want)
+	}
+}
+
+// #426: a workload whose listing gave its labels and that has neither
+// app.kubernetes.io label gives a service named after itself, running as
+// its compute entry, the evidence saying why; qualified by its namespace
+// when the name is a labeled service's too. A listing without labels
+// still proposes no service.
+func TestServiceWithoutLabels(t *testing.T) {
+	deployments := listed(
+		item("apps/v1", deployment, "billing-api", "app.kubernetes.io/part-of=takecare-demo"),
+		item("apps/v1", deployment, "notifications-worker", "app.kubernetes.io/name=notifications"),
+		item("apps/v1", deployment, "legacy-web", "app=legacy-web,release=production"),
+		item("apps/v1", deployment, "notifications", "<none>"),
+	)
+	res := survey(t, fakeGround{lists: map[string]answer{demoApps + "/" + deployment: deployments}}.start(t), NewIndex(nil), demoApps)
+	want := map[string][]string{
+		"service/takecare-demo":           {"runsAs:\n  - compute/billing-api\n"},
+		"service/notifications":           {"runsAs:\n  - compute/notifications-worker\n", "kubernetes: demo-apps/Deployment/notifications-worker\n"},
+		"service/legacy-web":              {"runsAs:\n  - compute/legacy-web\n", "kubernetes: demo-apps/Deployment/legacy-web\n"},
+		"service/notifications.demo-apps": {"runsAs:\n  - compute/notifications\n", "kubernetes: demo-apps/Deployment/notifications\n"},
+	}
+	fallback := map[string]bool{"service/legacy-web": true, "service/notifications.demo-apps": true}
+	services := 0
+	for _, p := range res.Proposals {
+		if p.Layer != LayerService {
+			continue
+		}
+		services++
+		w, ok := want[p.Key]
+		if !ok {
+			t.Errorf("unexpected service proposal %s:\n%s", p.Key, p.Entry)
+			continue
+		}
+		for _, s := range w {
+			if p.Action != v1alpha1.ProposalAdd || !strings.Contains(p.Entry, s) {
+				t.Errorf("%s: %s, want %q in\n%s", p.Key, p.Action, s, p.Entry)
+			}
+		}
+		if got := slices.Contains(p.Evidence, evidenceNoLabels); got != fallback[p.Key] {
+			t.Errorf("%s: evidence %v, the fallback's phrase %v", p.Key, p.Evidence, fallback[p.Key])
+		}
+		delete(want, p.Key)
+	}
+	if len(want) != 0 {
+		t.Errorf("no proposal for %v", slices.Sorted(maps.Keys(want)))
+	}
+	if l := res.Layers[2]; l.Name != LayerService || l.Seen != 4 || l.Proposed != 4 || int(l.Proposed) != services {
+		t.Errorf("service layer %+v, %d service proposals", l, services)
+	}
+
+	// The labels unknown: no service from the listing, as before.
+	noLabels := listed(item("apps/v1", deployment, "legacy-web"), item("apps/v1", deployment, "notifications"))
+	res = survey(t, fakeGround{lists: map[string]answer{demoApps + "/" + deployment: noLabels}}.start(t), NewIndex(nil), demoApps)
+	for _, p := range res.Proposals {
+		if p.Layer == LayerService {
+			t.Errorf("a service from a listing without labels: %s", p.Key)
+		}
+	}
+}
+
+// #426: the same name without labels in two namespaces gives two
+// services, each qualified by its namespace; a Map service of that name
+// mapping another workload qualifies it too.
+func TestServiceWithoutLabelsQualified(t *testing.T) {
+	inNamespace := func(ns string) answer {
+		it := item("apps/v1", deployment, "web", "<none>")
+		it["Namespace"] = ns
+		return listed(it)
+	}
+	ground := fakeGround{lists: map[string]answer{demoApps + "/" + deployment: inNamespace(demoApps), ackSystem + "/" + deployment: inNamespace(ackSystem)}}
+	keys := func(res Result) []string {
+		var out []string
+		for _, p := range res.Proposals {
+			if p.Layer == LayerService {
+				out = append(out, p.Key)
+			}
+		}
+		return out
+	}
+	srv := ground.start(t)
+	if got, want := keys(survey(t, srv, NewIndex(nil), demoApps, ackSystem)), []string{"service/web.ack-system", "service/web.demo-apps"}; !slices.Equal(got, want) {
+		t.Errorf("two namespaces: services %v, want %v", got, want)
+	}
+	taken := NewIndex([]mapserver.Entry{{Key: "service/web", Provenance: provDeclared, Status: statusValidated, Created: oldDate, LastSeen: oldDate,
+		Sources: []map[string]string{{sourceKubernetes: "shop/Deployment/web"}}}})
+	if got, want := keys(survey(t, srv, taken, demoApps)), []string{"service/web.demo-apps"}; !slices.Equal(got, want) {
+		t.Errorf("a Map service of that name: services %v, want %v", got, want)
+	}
+}
+
+// #426: the validated entries of a namespace the cluster no longer has are
+// proposed for removal, the evidence saying so, its environment entry as
+// before. A namespace that exists out of the scope, or a cluster whose
+// namespaces were not listed, keeps its entries.
+func TestRemoveDeletedNamespace(t *testing.T) {
+	entry := func(key, source string) mapserver.Entry {
+		return mapserver.Entry{Key: key, Provenance: provDeclared, Status: statusValidated, Created: oldDate, LastSeen: oldDate,
+			Sources: []map[string]string{{sourceKubernetes: source}}}
+	}
+	ix := func() *Index {
+		return demoIndex(t,
+			entry("environment/retired", "retired"),
+			entry("compute/old-worker", "retired/Deployment/old-worker"),
+			entry("network/old-worker", "retired/Service/old-worker"),
+			entry("identity/old-worker", "retired/ServiceAccount/old-worker"),
+			entry("compute/kept", ackSystem+"/Deployment/kept"),
+			entry("compute/east-worker", "east/retired/Deployment/east-worker"),
+		)
+	}
+	res := survey(t, fakeGround{}.start(t), ix(), demoApps)
+	removed := map[string]Proposal{}
+	for _, p := range res.Proposals {
+		if p.Action == v1alpha1.ProposalRemove {
+			removed[p.Key] = p
+		}
+	}
+	for key, layer := range map[string]string{"compute/old-worker": LayerCompute, "network/old-worker": LayerNetwork, "identity/old-worker": LayerIdentity} {
+		p, ok := removed[key]
+		if !ok {
+			t.Errorf("no removal of %s: %v", key, slices.Sorted(maps.Keys(removed)))
+			continue
+		}
+		if p.Layer != layer || !slices.Equal(p.Evidence, []string{toolNamespaces, evidenceNamespaceGone}) ||
+			!strings.Contains(p.Entry, "lastSeen: \"2026-11-01\"") || p.ID != ProposalID(v1alpha1.ProposalRemove, key) {
+			t.Errorf("removal of %s: layer %s, id %s, evidence %v, entry\n%s", key, p.Layer, p.ID, p.Evidence, p.Entry)
+		}
+	}
+	if p, ok := removed["environment/retired"]; !ok || !slices.Equal(p.Evidence, []string{toolNamespaces}) {
+		t.Errorf("the namespace's own entry: %+v", p)
+	}
+	for _, key := range []string{"compute/kept", "compute/east-worker"} {
+		if _, ok := removed[key]; ok {
+			t.Errorf("%s is proposed for removal", key)
+		}
+	}
+
+	// namespaces_list failed: nothing says the namespace is gone.
+	bad := answer{Content: []struct {
+		Text string `json:"text"`
+	}{{Text: "NAME   STATUS\n"}}}
+	if res := survey(t, fakeGround{namespaces: &bad}.start(t), ix(), demoApps); hasRemoval(res, "compute/old-worker") {
+		t.Error("an entry is proposed for removal although the cluster's namespaces were not listed")
+	}
+}
+
+// workload is a compute item of any kind and namespace, its Labels column
+// set.
+func workload(apiVersion, kind, ns, name, labels string) map[string]any {
+	it := item(apiVersion, kind, name, labels)
+	it["Namespace"] = ns
+	return it
+}
+
+// serviceSources are the kubernetes sources of each service a survey
+// proposes to add.
+func serviceSources(t *testing.T, res Result) map[string][]string {
+	t.Helper()
+	out := map[string][]string{}
+	for _, p := range res.Proposals {
+		if p.Layer != LayerService || p.Action != v1alpha1.ProposalAdd {
+			continue
+		}
+		var e mapserver.Entry
+		if err := yaml.UnmarshalStrict([]byte(p.Entry), &e); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range e.Sources {
+			out[p.Key] = append(out[p.Key], s[sourceKubernetes])
+		}
+	}
+	return out
+}
+
+// #426: a StatefulSet, a DaemonSet and a CronJob without labels give their
+// service as a Deployment does.
+func TestServiceWithoutLabelsOtherKinds(t *testing.T) {
+	srv := fakeGround{lists: map[string]answer{
+		demoApps + "/" + deployment:  listed(),
+		demoApps + "/" + statefulSet: listed(workload(apps, statefulSet, demoApps, "db-node", "<none>")),
+		demoApps + "/DaemonSet":      listed(workload(apps, "DaemonSet", demoApps, "log-agent", "tier=node")),
+		demoApps + "/" + cronJob:     listed(workload("batch/v1", cronJob, demoApps, "nightly-sync", "<none>")),
+	}}.start(t)
+	res := survey(t, srv, NewIndex(nil), demoApps)
+	want := map[string][]string{
+		"service/db-node":      {demoApps + "/StatefulSet/db-node"},
+		"service/log-agent":    {demoApps + "/DaemonSet/log-agent"},
+		"service/nightly-sync": {demoApps + "/CronJob/nightly-sync"},
+	}
+	if diff := cmp.Diff(want, serviceSources(t, res)); diff != "" {
+		t.Errorf("services (-want +got):\n%s", diff)
+	}
+	for key := range want {
+		p, _ := proposal(res, key)
+		if compute := "runsAs:\n  - compute/" + strings.TrimPrefix(key, "service/") + "\n"; !strings.Contains(p.Entry, compute) {
+			t.Errorf("%s: want %q in\n%s", key, compute, p.Entry)
+		}
+	}
+}
+
+// #426: on named clusters, one name on two of them is two services,
+// qualified by cluster and namespace; one workload listed by two
+// connectors of a cluster is one service with one source.
+func TestServiceWithoutLabelsNamedCluster(t *testing.T) {
+	srv := fakeGround{lists: map[string]answer{demoApps + "/" + deployment: listed(workload(apps, deployment, demoApps, "web", "<none>"))}}.start(t)
+	ground := func(connector, cluster string) Ground {
+		return Ground{Connector: connector, Cluster: cluster, Endpoint: endpoint(srv.URL), Namespaces: []string{demoApps}}
+	}
+	for _, tc := range []struct {
+		name    string
+		grounds []Ground
+		want    map[string][]string
+	}{
+		{"two clusters", []Ground{ground("east-k8s", "east"), ground("west-k8s", "west")}, map[string][]string{
+			"service/web.east.demo-apps": {"east/demo-apps/Deployment/web"},
+			"service/web.west.demo-apps": {"west/demo-apps/Deployment/web"},
+		}},
+		{"two connectors of one cluster", []Ground{ground("east-a", "east"), ground("east-b", "east")}, map[string][]string{
+			"service/web": {"east/demo-apps/Deployment/web"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if diff := cmp.Diff(tc.want, serviceSources(t, surveyGrounds(t, tc.grounds, NewIndex(nil)))); diff != "" {
+				t.Errorf("services (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// #426: two unlabeled workloads never share a service, nor take another
+// service's name: a name taken is qualified further, and a workload with no
+// free name is a notSeen line.
+func TestServiceWithoutLabelsNeverMerged(t *testing.T) {
+	inMap := func(keys ...string) *Index {
+		entries := make([]mapserver.Entry, 0, len(keys))
+		for _, k := range keys {
+			entries = append(entries, mapserver.Entry{Key: k, Provenance: provDeclared, Status: statusValidated, Created: oldDate,
+				Sources: []map[string]string{{sourceKubernetes: "shop/Deployment/" + strings.TrimPrefix(k, "service/")}}})
+		}
+		return NewIndex(entries)
+	}
+	api := workload(apps, deployment, demoApps, "api", "<none>")
+	otherAPI := workload(apps, deployment, ackSystem, "api", "<none>")
+	for _, tc := range []struct {
+		name    string
+		lists   map[string]answer
+		ix      *Index
+		want    map[string][]string
+		notSeen []NotSeen
+	}{
+		{"another workload has the qualified name", map[string]answer{
+			demoApps + "/" + deployment:  listed(api),
+			ackSystem + "/" + deployment: listed(otherAPI, workload(apps, deployment, ackSystem, "api.demo-apps", "<none>")),
+		}, inMap(), map[string][]string{
+			"service/api.ack-system": {"ack-system/Deployment/api"},
+			"service/api.demo-apps":  {"ack-system/Deployment/api.demo-apps"},
+			apiByKind:                {apiOfDemo},
+		}, nil},
+		{"a labeled service has the qualified name", map[string]answer{
+			demoApps + "/" + deployment:  listed(api),
+			ackSystem + "/" + deployment: listed(otherAPI, workload(apps, deployment, ackSystem, "gateway", "app.kubernetes.io/name=api.demo-apps")),
+		}, inMap(), map[string][]string{
+			"service/api.ack-system": {"ack-system/Deployment/api"},
+			"service/api.demo-apps":  {"ack-system/Deployment/gateway"},
+			apiByKind:                {apiOfDemo},
+		}, nil},
+		{"the Map has the name and the qualified name", map[string]answer{demoApps + "/" + deployment: listed(api)},
+			inMap("service/api", "service/api.demo-apps"), map[string][]string{
+				apiByKind: {apiOfDemo},
+			}, nil},
+		{"two kinds of one name in a namespace", map[string]answer{
+			demoApps + "/" + deployment: listed(api),
+			demoApps + "/" + cronJob:    listed(workload("batch/v1", cronJob, demoApps, "api", "<none>")),
+		}, inMap(), map[string][]string{
+			"service/api.demo-apps.cronjob": {"demo-apps/CronJob/api"},
+			apiByKind:                       {apiOfDemo},
+		}, nil},
+		{"no free name", map[string]answer{demoApps + "/" + deployment: listed(api)},
+			inMap("service/api", "service/api.demo-apps", apiByKind), map[string][]string{},
+			[]NotSeen{{Ref: apiOfDemo, Reason: reasonNoServiceName}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := survey(t, fakeGround{lists: tc.lists}.start(t), tc.ix, demoApps, ackSystem)
+			if diff := cmp.Diff(tc.want, serviceSources(t, res)); diff != "" {
+				t.Errorf("services (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.notSeen, res.Layers[2].NotSeen); diff != "" {
+				t.Errorf("service layer's notSeen (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// #426: what a deleted namespace removes beyond the kinds the import
+// lists, and what it keeps: an entry with another kind of source, one
+// still proposed, one of a cluster not listed.
+func TestRemoveDeletedNamespaceEntries(t *testing.T) {
+	src := func(kind, ref string) map[string]string { return map[string]string{kind: ref} }
+	k8s := func(ref string) map[string]string { return src(sourceKubernetes, ref) }
+	const vm = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm"
+	namespaceGone := []string{toolNamespaces, evidenceNamespaceGone}
+	for _, tc := range []struct {
+		name, key, status string
+		sources           []map[string]string
+		cluster           string
+		layer             string // "" keeps the entry
+		evidence          []string
+	}{
+		{"a service", "service/old", statusValidated, []map[string]string{k8s("retired/Deployment/old")}, "", LayerCompute, namespaceGone},
+		{"a DBProxy", keyOldProxy, statusValidated, []map[string]string{k8s("retired/DBProxy/old")}, "", LayerNetwork, namespaceGone},
+		{"a database's Cluster, whose type has no layer", "datastore/old", statusValidated, []map[string]string{k8s("retired/Cluster/old")}, "", LayerEnvironment, namespaceGone},
+		{"an object gone with its namespace, another from a listed one", keyOld, statusValidated,
+			[]map[string]string{k8s("retired/Deployment/old"), k8s(demoApps + "/Deployment/old")}, "", LayerCompute, append(slices.Clone(namespaceGone), toolList)},
+		{"on a named cluster", keyOld, statusValidated, []map[string]string{k8s("east/retired/Deployment/old")}, "east", LayerCompute, namespaceGone},
+		{"on a cluster not listed", keyOld, statusValidated, []map[string]string{k8s("west/retired/Deployment/old")}, "east", "", nil},
+		{"another object seen", "service/old", statusValidated, []map[string]string{k8s("retired/Deployment/old"), k8s(demoApps + "/Deployment/billing-api")}, "", "", nil},
+		{"a proposed entry", keyOld, "proposed", []map[string]string{k8s("retired/Deployment/old")}, "", "", nil},
+		{"an azure source too", keyOld, statusValidated, []map[string]string{k8s("retired/Deployment/old"), src("azure", vm)}, "", "", nil},
+		{"an aws source first", keyOldProxy, statusValidated, []map[string]string{src("aws", "arn:aws:rds:eu-west-1:1:db:old"), k8s("retired/DBProxy/old")}, "", "", nil},
+		{"an environment with a url source", "environment/retired", statusValidated, []map[string]string{k8s("retired"), src("url", "https://example.com/retired")}, "", "", nil},
+		{"a url source, its object gone from a listed namespace: as before", keyOld, statusValidated,
+			[]map[string]string{k8s(demoApps + "/Deployment/old"), src("url", "https://example.com/old")}, "", LayerCompute, []string{toolList}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ix := NewIndex([]mapserver.Entry{{Key: tc.key, Provenance: provDeclared, Status: tc.status, Created: oldDate, LastSeen: oldDate, Sources: tc.sources}})
+			res := surveyGrounds(t, []Ground{{Connector: connector, Cluster: tc.cluster, Endpoint: endpoint(fakeGround{}.start(t).URL), Namespaces: []string{demoApps}}}, ix)
+			if !hasRemoval(res, tc.key) {
+				if tc.layer != "" {
+					t.Errorf("%s is not proposed for removal", tc.key)
+				}
+				return
+			}
+			p, _ := proposal(res, tc.key)
+			if p.Layer != tc.layer || !slices.Equal(p.Evidence, tc.evidence) {
+				t.Errorf("removal of %s: layer %q, evidence %v, want %q, %v", tc.key, p.Layer, p.Evidence, tc.layer, tc.evidence)
+			}
+		})
+	}
+}
+
+// #426: a namespaces_list answer with no row, or an error, says nothing of
+// which namespaces exist: none is gone, and without a scope to survey
+// nothing is proposed.
+func TestNamespacesListingEmpty(t *testing.T) {
+	failed := func(s string) answer { a := text(s); a.IsError = true; return a }
+	for _, tc := range []struct {
+		name, reason string
+		namespaces   answer
+	}{
+		{"a table with no row", wantUnrecognizedNamespaces, text(strings.Join(namespacesHeader, "   ") + "\n")},
+		{"an empty text", wantUnrecognizedNamespaces, text("")},
+		{"an error", reasonToolError, failed("failed to list namespaces: connection refused")},
+		{"forbidden", reasonForbidden, failed(`namespaces is forbidden: User "x" cannot list resource "namespaces" in API group "" at the cluster scope`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ix := demoIndex(t,
+				mapserver.Entry{Key: "environment/retired", Provenance: provDeclared, Status: statusValidated, Created: oldDate,
+					Sources: []map[string]string{{sourceKubernetes: "retired"}}},
+				mapserver.Entry{Key: keyOldProxy, Provenance: provDeclared, Status: statusValidated, Created: oldDate,
+					Sources: []map[string]string{{sourceKubernetes: "retired/DBProxy/old"}}})
+			srv := fakeGround{namespaces: &tc.namespaces}.start(t)
+			res := survey(t, srv, ix)
+			if want := (NotSeen{Ref: connector, Reason: tc.reason}); !slices.Contains(res.Layers[0].NotSeen, want) {
+				t.Errorf("environment notSeen %v, want %v", res.Layers[0].NotSeen, want)
+			}
+			if len(res.Proposals) != 0 {
+				t.Errorf("proposals without a namespaces listing: %+v", res.Proposals)
+			}
+			for _, p := range survey(t, srv, ix, demoApps).Proposals {
+				if p.Action == v1alpha1.ProposalRemove {
+					t.Errorf("%s is proposed for removal although no namespace was listed", p.Key)
+				}
+			}
+		})
 	}
 }
 

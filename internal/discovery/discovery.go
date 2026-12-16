@@ -286,8 +286,10 @@ func Import(ctx context.Context, caller Caller, grounds []Ground, metrics *Metri
 	if o.Rules != nil && metrics != nil {
 		o.Rules(start, time.Now())
 	}
-	r.flushUpdates()
+	// First the removals: an entry whose objects are gone can still have a
+	// loaded alert, and its Update would hide its Remove.
 	r.removals()
+	r.flushUpdates()
 	// By layer, then key: the order a reviewer reads them in.
 	slices.SortStableFunc(r.proposals, func(a, b Proposal) int {
 		if a.layer != b.layer {
@@ -479,8 +481,10 @@ func (r *run) environmentOf(o seenObject) string {
 
 // services proposes a service per app.kubernetes.io/part-of (or, without
 // it, app.kubernetes.io/name) of the compute objects no service entry
-// maps, running as their compute entries. A service entry already mapping
-// a workload is matched and kept up to date.
+// maps, running as their compute entries. A workload whose listing gave
+// its labels and that has neither is a service of its own, named after
+// it (ownNames, #426). A listing without labels gives no service. A
+// service entry already mapping a workload is matched and kept up to date.
 func (r *run) services() {
 	l := r.layers[LayerService]
 	type group struct {
@@ -488,6 +492,21 @@ func (r *run) services() {
 		evidence     []string
 	}
 	groups := map[string]*group{}
+	join := func(name string, o seenObject, evidence []string) {
+		g, ok := groups[name]
+		if !ok {
+			g = &group{}
+			groups[name] = g
+			l.Seen++
+		}
+		g.refs = append(g.refs, o.ref())
+		if compute := r.computeOf(o); compute != "" {
+			g.runsAs = append(g.runsAs, compute)
+		}
+		g.evidence = evidence
+	}
+	// By ref: two connectors can list the same workload.
+	unlabeled := map[string]seenObject{}
 	for _, o := range r.objects[LayerCompute] {
 		evidence := []string{o.connector + "/" + toolList}
 		if keys := r.ix.matching(o.ref(), "service"); len(keys) > 0 {
@@ -503,19 +522,26 @@ func (r *run) services() {
 			name = o.AppName
 		}
 		if name == "" {
+			if o.Labeled {
+				unlabeled[o.ref()] = o
+			}
 			continue
 		}
-		g, ok := groups[name]
+		join(name, o, evidence)
+	}
+	names := ownNames(unlabeled, func(name string) bool {
+		_, inMap := r.ix.entries["service/"+name]
+		return inMap || groups[name] != nil
+	})
+	for _, ref := range slices.Sorted(maps.Keys(unlabeled)) {
+		name, ok := names[ref]
 		if !ok {
-			g = &group{}
-			groups[name] = g
 			l.Seen++
+			r.notSeen(LayerService, ref, reasonNoServiceName)
+			continue
 		}
-		g.refs = append(g.refs, o.ref())
-		if compute := r.computeOf(o); compute != "" {
-			g.runsAs = append(g.runsAs, compute)
-		}
-		g.evidence = evidence
+		o := unlabeled[ref]
+		join(name, o, []string{o.connector + "/" + toolList, evidenceNoLabels})
 	}
 	for _, name := range slices.Sorted(maps.Keys(groups)) {
 		key := "service/" + name
@@ -531,6 +557,37 @@ func (r *run) services() {
 	}
 }
 
+// ownNames names the service of each unlabeled workload, by its ref: the
+// workload's name, else <name>.[<cluster>.]<namespace>, else that and its
+// kind, the first that is neither taken nor another unlabeled workload's.
+// Two workloads never share a name, whatever the order they were listed
+// in; one with no free name is left out.
+func ownNames(workloads map[string]seenObject, taken func(name string) bool) map[string]string {
+	qualified := func(o seenObject) string {
+		return o.Name + "." + strings.ReplaceAll(clusterRef(o.cluster, o.Namespace), "/", ".")
+	}
+	forms := []func(seenObject) string{
+		func(o seenObject) string { return o.Name },
+		qualified,
+		func(o seenObject) string { return qualified(o) + "." + strings.ToLower(o.Kind) },
+	}
+	names, used := map[string]string{}, map[string]bool{}
+	for _, form := range forms {
+		wanted := map[string][]string{}
+		for ref, o := range workloads {
+			if names[ref] == "" {
+				wanted[form(o)] = append(wanted[form(o)], ref)
+			}
+		}
+		for name, refs := range wanted {
+			if len(refs) == 1 && !used[name] && !taken(name) {
+				names[refs[0]], used[name] = name, true
+			}
+		}
+	}
+	return names
+}
+
 // computeOf is the key of an object's compute entry: the Map's, or the one
 // the import proposes for it.
 func (r *run) computeOf(o seenObject) string {
@@ -540,50 +597,84 @@ func (r *run) computeOf(o seenObject) string {
 	return r.computeKeys[o.ref()]
 }
 
-// removals proposes removing a validated entry whose kubernetes sources
-// were all surveyed and none seen. A source of a kind or namespace the
-// survey could not list keeps the entry.
+// removals proposes removing the validated entries removalOf finds gone.
 func (r *run) removals() {
 	for _, key := range slices.Sorted(maps.Keys(r.ix.entries)) {
 		e := r.ix.entries[key]
 		if e.Status != "validated" {
 			continue
 		}
-		var refs []string
-		for _, s := range e.Sources {
-			if ref, ok := s[sourceKubernetes]; ok {
-				refs = append(refs, ref)
-			}
+		if layer, evidence := r.removalOf(e); layer != "" {
+			r.propose(r.layers[layer], v1alpha1.ProposalRemove, e, evidence)
 		}
-		if len(refs) == 0 {
-			continue
-		}
-		gone, layer := true, ""
-		for _, ref := range refs {
-			src, ok := mapschema.ParseKubernetes(ref)
-			if !ok {
-				gone = false
-				break
-			}
-			surveyed := r.listedClusters[src.Cluster]
-			if src.Kind != "" {
-				surveyed = r.surveyed[clusterRef(src.Cluster, src.Namespace+"/"+src.Kind)]
-			}
-			if !surveyed || r.seen[ref] {
-				gone = false
-				break
-			}
-			layer = layerOfKind(src.Kind)
-		}
-		if !gone || layer == "" {
-			continue
-		}
-		evidence := []string{toolNamespaces}
-		if layer != LayerEnvironment {
-			evidence = []string{toolList}
-		}
-		r.propose(r.layers[layer], v1alpha1.ProposalRemove, e, evidence)
 	}
+}
+
+// removalOf says which layer proposes removing an entry, and on what
+// evidence: its kubernetes sources were all surveyed and none seen. A
+// source in a namespace its cluster's listing no longer holds counts as
+// surveyed, in scope or not (#426): its kind can no longer be listed
+// there. "" keeps the entry: a source was seen, or is of a kind or
+// namespace the survey could not list; or a namespace is gone and the
+// entry has another kind of source too, which the import does not read
+// and which may still exist.
+func (r *run) removalOf(e mapserver.Entry) (layer string, evidence []string) {
+	var refs []string
+	for _, s := range e.Sources {
+		if ref, ok := s[sourceKubernetes]; ok {
+			refs = append(refs, ref)
+		}
+	}
+	hybrid := len(refs) < len(e.Sources)
+	// listed: an object's kind was listed in its namespace. orphan: an
+	// object's namespace is gone.
+	listed, orphan := false, false
+	for _, ref := range refs {
+		src, ok := mapschema.ParseKubernetes(ref)
+		if !ok || r.seen[ref] {
+			return "", nil
+		}
+		namespaceGone := r.listedClusters[src.Cluster] && !r.seen[clusterRef(src.Cluster, src.Namespace)]
+		if namespaceGone && hybrid {
+			return "", nil
+		}
+		layer = layerOfKind(src.Kind)
+		switch {
+		case src.Kind == "" && namespaceGone:
+		case src.Kind != "" && r.surveyed[clusterRef(src.Cluster, src.Namespace+"/"+src.Kind)]:
+			listed = true
+		case src.Kind != "" && namespaceGone:
+			orphan = true
+			if layer == "" {
+				layer = r.layerOfType(e.Key)
+			}
+		default:
+			return "", nil
+		}
+	}
+	switch {
+	case orphan && listed:
+		evidence = []string{toolNamespaces, evidenceNamespaceGone, toolList}
+	case orphan:
+		evidence = []string{toolNamespaces, evidenceNamespaceGone}
+	case layer == LayerEnvironment:
+		evidence = []string{toolNamespaces}
+	default:
+		evidence = []string{toolList}
+	}
+	return layer, evidence
+}
+
+// layerOfType is the layer of an entry whose source is of a kind the
+// import does not list (a DBProxy, a database's Cluster): its type's, or
+// the environment layer, which saw its namespace gone, for a type with no
+// layer (a datastore).
+func (r *run) layerOfType(key string) string {
+	typ, _, _ := strings.Cut(key, "/")
+	if _, ok := r.layers[typ]; ok {
+		return typ
+	}
+	return LayerEnvironment
 }
 
 func layerOfKind(k string) string {

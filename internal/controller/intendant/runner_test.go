@@ -80,6 +80,13 @@ func clusterServer(t *testing.T) string { return clusterServerWith(t, nil) }
 // non-nil before runs first on each call's arguments.
 func clusterServerWith(t *testing.T, before func(args map[string]any)) string {
 	t.Helper()
+	return clusterServerServing(t, before, nil)
+}
+
+// clusterServerServing is clusterServerWith whose resources_list answers
+// lists' structured content for a "<namespace>-<Kind>" it holds.
+func clusterServerServing(t *testing.T, before func(args map[string]any), lists map[string]any) string {
+	t.Helper()
 	answer := func(name string) (string, any, bool) {
 		raw, err := os.ReadFile(filepath.Join(kmsFixtures, name)) //nolint:gosec // a test's own testdata
 		if err != nil {
@@ -102,6 +109,9 @@ func clusterServerWith(t *testing.T, before func(args map[string]any)) string {
 		mcptest.ToolSpec{Name: toolResources, ReadOnly: true, Handle: func(args map[string]any) (string, any, bool) {
 			if before != nil {
 				before(args)
+			}
+			if structured, ok := lists[args["namespace"].(string)+"-"+args["kind"].(string)]; ok {
+				return "", structured, false
 			}
 			name := args["namespace"].(string) + "-" + args["kind"].(string) + ".json"
 			if _, err := os.Stat(filepath.Join(kmsFixtures, name)); err == nil {
