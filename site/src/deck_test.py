@@ -123,6 +123,13 @@ class Deck(unittest.TestCase):
                     self.assertEqual(self.fr[k]['fam'], fam, k)
                     self.assertIn(k, band, k)
 
+    def test_every_role_row_fits_its_band(self):
+        # the width of a deck card (--s) is a fifth of a band: the role, its report, and three more at most
+        for lang, deck in (('fr', self.fr), ('en', self.en)):
+            for k in sum(rows(lang).values(), []):
+                self.assertTrue(deck[k]['outils'] and deck[k]['rapport'] and deck[k]['consignes'], f'{lang}: {k}')
+                self.assertLessEqual(len(deck[k]['outils']) + len(deck[k]['consignes']), 3, f'{lang}: {k}')
+
 
 if __name__ == '__main__':
     unittest.main()

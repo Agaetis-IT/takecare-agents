@@ -108,6 +108,8 @@ section.tight{padding-top:0}
 .tc.wip:hover .im img,.tc.wip:focus-visible .im img{filter:none}
 .st{position:absolute;top:8px;right:8px;font:600 .66rem var(--mono);padding:.18rem .45rem;border-radius:5px;background:rgba(12,13,15,.85);color:var(--mute);border:1px solid var(--line)}
 .st.live{color:var(--night);background:var(--mint);border-color:var(--mint)}
+/* on a deck card, under the picture and above the printed name: the top holds the printed family tag */
+.dr .tc .st,.fgrid .tc .st{top:auto;bottom:37%;right:7%}
 .lvl{display:flex;gap:.7rem;align-items:baseline;margin-top:1rem;color:var(--mute);font-size:.94rem}.lvl .st{position:static;flex:none;font-size:.74rem}
 
 .dgrp{margin-top:2.6rem;display:grid;gap:1.2rem}
@@ -115,32 +117,36 @@ section.tight{padding-top:0}
 .dgh{display:flex;align-items:baseline;gap:1rem;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:.6rem}
 .dgh h3{font:700 1.35rem var(--display)}
 .dgh span{font:500 .78rem var(--mono);color:var(--mute)}
-/* the deck: one row per agent, on a band in its colour; a row scrolls sideways on a narrow screen */
+/* the deck: one row per agent, on a band in its colour. The cards (--s) share the width of a five-card
+   row, the links between them (.ar) take the rest; a band scrolls sideways on a narrow screen. */
 .pills{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1.6rem}
 .pills button{all:unset;cursor:pointer;font:600 .72rem var(--mono);letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:.32rem .8rem;background:var(--k);color:var(--ki,#fff)}
 .pills button:focus-visible{outline:2px solid var(--orange);outline-offset:3px}
 .pills button span{opacity:.75;margin-left:.35rem}
-.dkw{overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:.6rem}
-.dk{--s:132px;--g:14px;display:grid;gap:12px;min-width:calc(6*var(--s) + 5*var(--g) + 2*var(--g))}
-.dr{display:grid;grid-template-columns:var(--s) calc(2*var(--s) + var(--g)) var(--s) calc(2*var(--s) + var(--g));gap:var(--g);padding:var(--g);border-radius:16px;align-items:start}
-.dr .cell{display:flex;gap:var(--g);align-items:start}
+.dkw{container-type:inline-size}
+.dk{--g:14px;--a:36px;--s:clamp(132px,(100cqw - 9*var(--g) - 3*var(--a))/5,184px);display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.dr{display:flex;gap:var(--g);padding:var(--g);border-radius:16px;align-items:center}
+.dr .cell{flex:none;display:flex;gap:var(--g)}
 .dr .tc{width:var(--s)}
 .dr .tc .type,.dr .tc b,.dr .tc small{display:none}
-.dr.hd{padding-block:0 .2rem}
-.dr.hd .cell{position:relative}
-.dr.hd .ar{position:absolute;z-index:2;right:calc(-.5 * var(--g) - 15px);top:calc(var(--s)*.7 - 15px);width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:700 1rem var(--display);color:#fff;background:var(--orange)}
-.dr.hd .arw{flex:1;align-self:start;margin-top:calc(var(--s)*.7 - 1.2rem);text-align:center;font:700 2rem var(--display);color:var(--orange)}
-.dr.hd .lab{font:500 .92rem/1.5 var(--display);color:var(--mute);padding-top:.3rem}
+.dr .ar{flex:1 0 var(--a);display:flex;align-items:center;gap:.3rem;font:700 1.15rem/1 var(--display);color:var(--orange)}
+.dr .ar::before{content:"";flex:1;height:2px;border-radius:1px;background:currentColor;opacity:.55}
+.dr.hd{gap:2rem;padding-block:5px}
+.dr.hd .lab{flex:1;max-width:46ch;font:500 1.05rem/1.6 var(--display);color:var(--mute)}
+.dr.hd .cyc{flex:none;margin-left:auto;display:flex;gap:var(--g)}
+@container (max-width:860px){.dr.hd{flex-direction:column;align-items:stretch;gap:1rem}.dr.hd .lab{max-width:62ch}.dr.hd .cyc{--g:8px;--a:30px;margin:0}.dr.hd .cyc .tc{width:min(var(--s),(100cqw - 28px - 4*var(--g) - 2*var(--a))/3)}.dr.hd .cyc .ar{flex-grow:0}}
+.dr.band{overflow-x:auto}
 .dr.band{background:var(--b);color:#fff}
 .dr.band .tc small{color:rgba(255,255,255,.72)}
 .dr.band.lt{color:#1A1A1A}.dr.band.lt .tc b{color:#1A1A1A}.dr.band.lt .tc small{color:#4a4a4a}
 .dr.band .tc b{color:#fff}
-.dr.fam{grid-template-columns:var(--s) minmax(0,1fr);border:1px solid var(--line)}
-.dr.fam .txt{display:grid;gap:.6rem;align-content:start;padding-top:.2rem}
+.dr.fam{align-items:flex-start;border:1px solid var(--line)}
+.dr.fam .txt{flex:1;min-width:0;display:grid;gap:.6rem;align-content:start;padding-top:.2rem}
 .dr.fam .txt p{color:var(--mute);font-size:.94rem;line-height:1.55;max-width:62ch}
 .dr.fam .txt b{font:700 1.2rem var(--display)}
 .dsec{margin-top:3rem}
 .dsec:first-of-type{margin-top:1rem}
+.dsec .fgrid{margin-top:14px}
 .fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1.4rem 1.1rem}
 .tc.famc .im{outline:2px solid var(--k);outline-offset:3px}
 .terr{display:grid;gap:.45rem}
@@ -704,15 +710,16 @@ const PILLS = ["agent","guard","outil","rapport","consigne","lieu","ground","exo
 const pillGo = t => ["outil","rapport","consigne"].includes(t) ? "d-cycle" : "d-"+t;
 function deck(){
   const cards = ks => ks.map(k=>tcard(k)).join("");
-  const cell = (ks, ar) => `<div class="cell">${cards(ks)}${ar?`<span class="ar" aria-hidden="true">→</span>`:""}</div>`;
-  const row = k => { const r = byK[k], [b,lt] = BAND[k]; return `<div class="dr band${lt?" lt":""}" style="--b:${b}">${cell([k])}${cell(r.outils||[])}${cell([r.rapport])}${cell(r.consignes||[])}</div>`; };
+  const cell = ks => `<div class="cell">${cards(ks)}</div>`;
+  const chain = groups => groups.map(cell).join(`<span class="ar" aria-hidden="true">→</span>`);
+  const row = k => { const r = byK[k], [b,lt] = BAND[k]; return `<div class="dr band${lt?" lt":""}" style="--b:${b}">${chain([[k],r.outils,[r.rapport],r.consignes])}</div>`; };
   const famrow = f => { const r = byK[FAMKEY[f]]; return `<div class="dr fam" id="d-${f}">${cell([r.k])}<div class="txt"><b>${esc(r.nick)} · ${r.members.length}</b><p>${esc(r.recto)} ${esc(r.cycle)}</p></div></div>`; };
   const grid = f => { const r = byK[FAMKEY[f]]; return `<div class="dsec" id="d-${f}"><div class="dgh"><h3>${esc(r.nick)}</h3><span>${r.members.length} · ${esc(r.q)}</span></div><div class="fgrid">${cards([r.k,...r.members])}</div></div>`; };
   return `<section><div class="wrap">
     <div class="sec-head"><p class="eyebrow">Le deck · ${R.length} cartes</p><h2>Toutes les cartes du jeu.</h2><p class="lead">Sept agents et trois garde-fous, chacun sur sa ligne : ses outils, son rapport, ses consignes. Puis les lieux, les terrains, les exercices et les humains. Chaque carte ouvre sa fiche ; un rôle livré porte le plus haut niveau qu'il sait tenir, et en gris, ce qui n'est pas encore codé.</p></div>
     <div class="pills" role="group" aria-label="Les familles de cartes">${PILLS.map(t=>`<button type="button" data-go="${pillGo(t)}" style="${kv({fam:t})}">${TYP[t]}<span>${byK[FAMKEY[t]].members.length}</span></button>`).join("")}</div>
     <div class="dkw"><div class="dk">
-      <div class="dr hd" id="d-cycle"><div class="cell"><p class="lab">Le cycle de chaque agent : il travaille avec ses outils, vous remet son rapport, et ce que vous validez devient sa consigne.</p></div><div class="cell">${tcard("fam-outil")}<span class="arw" aria-hidden="true">→</span></div>${cell(["fam-rapport"],1)}${cell(["fam-consigne"])}</div>
+      <div class="dr hd" id="d-cycle"><p class="lab">Le cycle de chaque agent : il travaille avec ses outils, vous remet son rapport, et ce que vous validez devient sa consigne.</p><div class="cyc">${chain([["fam-outil"],["fam-rapport"],["fam-consigne"]])}</div></div>
       ${famrow("agent")}
       ${ROWS.agent.map(row).join("")}
       ${famrow("guard")}
