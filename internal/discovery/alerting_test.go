@@ -220,6 +220,27 @@ func TestAlertingWorkloadKind(t *testing.T) {
 	}
 }
 
+// #426: an entry whose namespace is gone is proposed for removal even when
+// Prometheus still has an alert of its: the alert's Update does not hide
+// the Remove, and one proposal is made for the entry.
+func TestRemoveBeatsAlertingUpdate(t *testing.T) {
+	ix := NewIndex([]mapserver.Entry{{
+		Key: "service/old-api", Provenance: provDeclared, Status: statusValidated, Created: oldDate, LastSeen: oldDate,
+		Sources:   []map[string]string{{sourceKubernetes: "retired/Deployment/old-api"}},
+		Relations: mapserver.Relations{AlertedBy: []mapserver.Alert{{Name: "OldAPIDown"}}},
+	}})
+	rules := text("Prometheus Rules:\n{Groups:[{Name:g File:/etc/prometheus/rules.yml Interval:5 Rules:[" +
+		`{Name:OldAPIDown Query:up{service="old-api"} == 0 Duration:0 Labels:{} Annotations:{} Alerts:[] Health:ok LastError: EvaluationTime:0 LastEvaluation:0001-01-01 00:00:00 +0000 UTC State:inactive}]}]}`)
+	res := surveyWithRules(t, fakeRules(t, rules, rules), ix)
+	if l := alertingLayer(res); l.Matched != 1 || l.Proposed != 0 {
+		t.Errorf("alerting layer %+v, want the alert matched and no update", l)
+	}
+	p, ok := proposal(res, "service/old-api")
+	if !ok || p.Action != v1alpha1.ProposalRemove || strings.Contains(p.Entry, "expr:") || !strings.Contains(p.Entry, `lastSeen: "`+oldDate+`"`) {
+		t.Errorf("service/old-api: %+v, want its Remove, the entry as the Map has it", p)
+	}
+}
+
 // mcp A1: get_rules' every-rule answer is cut at 50,000 characters
 // (mcp-prometheus 0.11.11, its bulkAdvice; get_rules-truncated.json is a
 // real answer, cut inside the group corpus-12 of forty). The groups the cut

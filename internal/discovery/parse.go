@@ -35,6 +35,20 @@ const (
 	// labels.
 	reasonNoLabels    = "the %s listing through %s gave no labels: no service is proposed from app.kubernetes.io/part-of or app.kubernetes.io/name"
 	reasonNoNamespace = "the namespace does not exist"
+	// reasonNoServiceName: an unlabeled workload whose every name is
+	// another service's (ownNames).
+	reasonNoServiceName = "no service is proposed for this workload without labels: its name and its qualified names are other services'"
+)
+
+// Fixed phrases a proposal's evidence adds after the tool call, so that a
+// reviewer reads why the import proposed it (#426); never the server's text.
+const (
+	// evidenceNoLabels: a service named after its workload, which has
+	// neither label the import groups by.
+	evidenceNoLabels = "no app.kubernetes.io/part-of or app.kubernetes.io/name label: the service is named after its workload"
+	// evidenceNamespaceGone: an entry whose namespace the cluster no
+	// longer lists.
+	evidenceNamespaceGone = "its namespace no longer exists"
 )
 
 var errUnrecognized = errors.New("unrecognized output")
@@ -44,6 +58,9 @@ var errUnrecognized = errors.New("unrecognized output")
 type object struct {
 	Namespace, Kind, Name string
 	PartOf, AppName       string
+	// Labeled says the listing gave the object's labels: without both
+	// labels above, it has neither, rather than the import not knowing.
+	Labeled bool
 }
 
 // keptLabels reads a LABELS cell ("k=v,k2=v2" or "<none>") and keeps the
@@ -120,7 +137,7 @@ func parseList(res mcp.Result, apiVersion, kind, namespace string) (objects []ob
 		o := object{Namespace: namespace, Kind: kind, Name: *it.Name}
 		if it.Labels != nil {
 			withLabels++
-			o.PartOf, o.AppName = it.Labels.partOf, it.Labels.name
+			o.PartOf, o.AppName, o.Labeled = it.Labels.partOf, it.Labels.name, true
 		}
 		objects = append(objects, o)
 	}
@@ -135,7 +152,9 @@ func parseList(res mcp.Result, apiVersion, kind, namespace string) (objects []ob
 var namespacesHeader = []string{"APIVERSION", "KIND", "NAME", "STATUS", "AGE", "LABELS"}
 
 // parseNamespaces reads namespaces_list's text table: the exact header,
-// then rows of as many fields, each a v1 Namespace.
+// then rows of as many fields, each a v1 Namespace. A table with no row is
+// unrecognized: a cluster always has namespaces, and reading it as none
+// would say that every namespace of the Map is gone.
 func parseNamespaces(res mcp.Result) ([]string, error) {
 	lines := strings.Split(strings.TrimRight(res.Text, "\n"), "\n")
 	if len(lines) == 0 || !slices.Equal(strings.Fields(lines[0]), namespacesHeader) {
@@ -148,6 +167,9 @@ func parseNamespaces(res mcp.Result) ([]string, error) {
 			return nil, errUnrecognized
 		}
 		names = append(names, f[2])
+	}
+	if len(names) == 0 {
+		return nil, errUnrecognized
 	}
 	return names, nil
 }
