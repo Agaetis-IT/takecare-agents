@@ -1,3 +1,0 @@
-Fixed
-
-- A role agent's Bib was applied, and its runs sent, as soon as kagent called the agent Ready, which it does while the previous pod, without the sidecar, still serves: for about two minutes after an upgrade, the gateway refused that pod's model and tool calls, and a run sent then failed without a model call. The operator now also reads the agent's `Deployment` and waits until its rollout is finished, as `kubectl rollout status` checks it, with the `takecare-bib` container in its pod. The Intendant's inventory says the Bib is `Pending` until then. A run waits up to five minutes for it, instead of two, never past its deadline.

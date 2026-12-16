@@ -1,4 +1,0 @@
-Fixed
-
-- Two roles, or two connectors of one role, can no longer produce the same gateway object name. A role's routes and their policies were named by joining the role's, the connector's and the model's names with `-`, so a Doc `x` bound to a connector `y-mcp-z` and a Doc `x-mcp-y` bound to a connector `z` wrote the same route, and a connector named `c-calls` or `c-bib` wrote the name of connector `c`'s argument rule or Bib policy. Each free name is now written after its length (`role-doc-1-x-mcp-7-y-mcp-z`, `role-doc-7-x-mcp-y-mcp-1-z`), which makes every name unambiguous by construction; no connector name is refused for it. The paths on the gateway do not change, so the agents do not roll (spec 05).
-- A `TakeCareConnector`'s `spec.kubernetes.extraResources` refuses `serviceaccounts/token` and `nodes/proxy` at the API, as both charts already did.
