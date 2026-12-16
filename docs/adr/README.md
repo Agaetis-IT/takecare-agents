@@ -45,5 +45,6 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0039](0039-every-guardrail-kind-is-never-paused.md) | Every guardrail kind gets its own never-paused admission policy, named after its role, with the guards that count them in the same pull request; a test keeps every role kind either pausable or never paused | Accepted |
 | [0040](0040-pisteur-vulnerability-management.md) | The Pisteur manages vulnerabilities: it watches the advisories against the agent platform's components by exact package identity, triages them by KEV and EPSS, routes each one by code from the Map, and never fixes (amends ADR 0028) | Accepted |
 | [0041](0041-operator-gets-agent-deployments-by-name.md) | The operator gets its agents' Deployments by name, live, in the engine namespace, so that a role's Bib and its runs wait for the agent's rollout (amends ADR 0030's decision 7) | Accepted |
+| [0042](0042-training-ground-own-issuer.md) | The training ground's own issuer: a key per training cluster on the person's machine, public keys only in that cluster, nothing a real install can render; the planted flaw under the same rules (amends ADR 0026's decision 1 for the training ground only) | Proposed |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.

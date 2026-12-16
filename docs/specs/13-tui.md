@@ -5,7 +5,7 @@
 | Status | Proposed |
 | Date | 2026-11-24 |
 | Related decisions | ADR 0001, 0008, 0014, 0015, 0019, 0023; specs 03, 04, 06 (§5, §11), 08 (§4, §6), 10 (§3, §4, §7), 14 |
-| Amended | by ADR 0023 (Accepted): the training ground (§13), the action commands and the write scope (§14), a role's pause in `status` (§3.2); the settings files, read the way kubectl reads its kubeconfig (§3.7, §13.2) |
+| Amended | by ADR 0023 (Accepted): the training ground (§13), the action commands and the write scope (§14), a role's pause in `status` (§3.2); the settings files, read the way kubectl reads its kubeconfig (§3.7, §13.2); the training ground per role, its full list of writes and its shared guard (§13.1, §13.6), with ADR 0042 (Proposed) for its Guide |
 
 ## 1. Purpose
 
@@ -32,9 +32,9 @@ It does not:
 
 - create, update, patch or delete any object in a cluster, other than the human actions of §14 and, in its own training cluster only, what §13 installs; change the user's kubeconfig or its current context;
 - run Helm, `kubectl apply` or a GitOps sync against any cluster but its own training cluster (§13): for an install, it writes files, and the user's Helm or GitOps applies them;
-- call a model, an agent, the gateway or an MCP server (the training ground's roles call their model through their own gateway, in the training cluster, never the command). One exception: `takecare guide` calls a Guide's Rope, at its public address and no other, as a caller with the person's own token (spec 16 §6.1): no model, no MCP server, no other gateway route, no agent's A2A endpoint;
+- call a model, an agent, the gateway or an MCP server (the training ground's roles call their model through their own gateway, in the training cluster, never the command). One exception: `takecare guide` calls a Guide's Rope, at its public address and no other, as a caller with the person's own token (spec 16 §6.1): no model, no MCP server, no other gateway route, no agent's A2A endpoint. `takecare training guide` makes the same calls to the training Guide's Rope, in the training cluster only (§13.6.6);
 - push to a remote, open a pull request, or hold a forge credential;
-- ask for, print or store a secret value: a question asks where a Secret lives, by name and key, never its value. One exception, for one credential: `takecare guide` holds the person's token for the Rope, read from the standard output of their own token command (§3.7), in memory only, for its calls to the Rope; it is never written to disk, a log, a process argument, an environment variable or the screen, and never asked for at the prompt;
+- ask for, print or store a secret value: a question asks where a Secret lives, by name and key, never its value. One exception, for one credential: `takecare guide` holds the person's token for the Rope, read from the standard output of their own token command (§3.7), in memory only, for its calls to the Rope; it is never written to disk, a log, a process argument, an environment variable or the screen, and never asked for at the prompt. In the training ground only, `takecare training guide` signs its own short-lived token for the training Guide, with a key of that training cluster kept in its state directory (§13.6.6, ADR 0042);
 - send telemetry anywhere.
 
 ## 3. Commands
@@ -330,6 +330,8 @@ None sent anywhere. Logs go to standard error, off by default, `--verbose` to tu
 17. The settings files of §3.7: the three sources in their order, the environment first; a `.env` in the current directory not read; only `TAKECARE_` keys read, nothing expanded or run; a file holding the model key with a mode wider than `0600` refused with exit 2 and the value in no output; `--env-file` naming a missing file refused; `config view` masking every value; no value exported and no file written.
 18. `takecare completion zsh|bash|fish` prints a script that names every command of the command table and every flag of each, exits 0 with no kubeconfig and no settings file, and changes when a command is added to the table; another shell exits 2 (unit tests, a golden script per shell, and each shell's syntax check when it is installed).
 
+Criteria 19 to 36, the training ground per role and its shared guard, are in §13.6.8.
+
 ## 12. Lots and order
 
 Four code lots and the distribution lot, in this order, then the training ground and the action commands (TR1, TR2 and H2 in 0.6.0; TR3 in 0.7.0), each one pull request up to about 1,500 lines of code, excluding tests and generated files (`AGENTS.md`). Estimates are code / tests.
@@ -345,6 +347,9 @@ Four code lots and the distribution lot, in this order, then the training ground
 | **TR2** | `takecare training incident`, `follow` and `verdict` (§13.3) | ~500 / ~450 | 14 |
 | **H2** | `takecare verdict`, `pause` and `resume` (§14), after the verdict kind and the policies of ADR 0023 (lot H1) | ~400 / ~450 | 15, 16 |
 | **TR3** | 0.7.0: `takecare training bench`, a scenario directory, a real cluster as training ground (§13.5) | ~650 / ~600 | later |
+| **TR4a** | 0.10.0: the shared guard (§13.6.1) under every `training` command, old and new, and its table test; `follow` and `verdict` on to the Kiné's review; `training maintenance`; `training survey` (§13.6.2 to §13.6.4) | ~750 / ~850 | 19 to 27 |
+| **TR4b** | 0.10.0: `training ranger`; the demo's Pisteur and `training pisteur` (§13.6.5) | ~600 / ~700 | 28 to 31 |
+| **TR4c** | 0.10.0, once ADR 0042 is accepted: `training guide`, its issuer and its key (§13.6.6) | ~750 / ~800 | 32 to 36 |
 
 T2 comes before T1 because `review` replaces the most used hand procedure. The screens of T0 and T2 are plain text output and Huh forms; Bubble Tea's full-screen views come with T1, when there is a flow long enough to need them.
 
@@ -354,9 +359,28 @@ A person learns TakeCare on a cluster of their own, on their laptop, before it m
 
 ### 13.1 What it may write, and where
 
-- **Only into the k3d cluster it created.** `training up` creates a k3d cluster named `takecare-training` (`--name` to change it), and records it in its state directory (`$XDG_STATE_HOME/takecare/training/<name>/`, the user's state directory on macOS and Windows). Every other `training` command refuses to run when the cluster is not one it created and recorded there, or when the cluster's k3d label does not match the record.
+- **Only into the k3d cluster it created, which runs the demo.** `training up` creates a k3d cluster named `takecare-training` (`--name` to change it), and records it in its state directory (`$XDG_STATE_HOME/takecare/training/<name>/`, the user's state directory on macOS and Windows). Every `training` command passes the shared guard of §13.6.1 before it sends any request: the record, the owner token on each node, an API server on this machine, and the cluster's `TakeCareDemo`. A command that fails it stops with exit 2, having done nothing.
 - **With its own kubeconfig.** It writes the cluster's kubeconfig into its state directory (`k3d kubeconfig write`), and uses that file only, for itself and for Helm. It never reads the user's kubeconfig for a training command, never merges into it, and never changes its current context (`--kubeconfig-update-default=false --kubeconfig-switch-context=false`, as `hack/demo.sh` does). `--kubeconfig` and `--context` are refused on `training` commands.
-- Nothing else is written: no file outside the state directory, no Docker object but those k3d makes for its cluster.
+- **Only what the table below lists.** Each write goes through a client whose transport lets through exactly the requests of its rows (method, path and content type) and refuses any other before it leaves the process, as `training up`'s and `training verdict`'s clients do since TR1 and TR2; a test per client lists the requests it lets through, and fails on one the table does not name. These writes are the training ground's own: they are not the write client of §14, whose three operations do not change, and they never reach another cluster. A person's verdict keeps ADR 0023's form: a `TakeCareVerdict` whose actor is the API's answer to a `SelfSubjectReview`, with the identity of the training kubeconfig.
+- **No Docker object** but those k3d makes for its cluster, and **no file** outside the state directory.
+
+The full list of writes, by command. "Demo namespace" is `takecare-system`, the demo's release namespace; "app namespace" is the demo's application namespace (`TakeCareDemo.spec.appNamespace`, `demo-apps` by default). Nothing else is written, by any `training` command, in any cluster.
+
+| Command | Into the training cluster | On the machine |
+|---|---|---|
+| `up` | the k3d cluster itself (k3d, its nodes labelled with the record's owner token); the demo namespace; the Secret `takecare-model` (the model key); the fake forge's Secrets `takecare-fake-forge-tls`, `takecare-fake-forge-tokens` and the ConfigMap `takecare-demo-ca`; the Helm releases `takecare-crds` and `takecare` (Helm, the training kubeconfig); the objects of `demo/manifests`: the `TakeCareDemo`, the Doc, the Intendant, the Kiné and, from TR4b, the `TakeCarePisteur` `main` (server-side apply) | the state directory: `record.json`, `kubeconfig` (mode `0600`), the pulled charts, Helm's and cosign's caches; from TR4c, the training issuer's key `issuer.key` (mode `0600`, §13.6.6) |
+| `reset` | the `TakeCareDemo`'s reset annotation (merge patch); from TR4b, the deletion of the planted flaw's objects, by their label (§13.6.5) | nothing |
+| `incident` | the `TakeCareDemo`'s `spec.scenario` and its incident annotation (merge patch) | nothing |
+| `follow` | nothing | nothing |
+| `verdict` | a `TakeCareVerdict` on the investigation and, from TR4a, one on the Kiné's review (with a `SelfSubjectReview`, which the API does not store) | nothing |
+| `maintenance` (TR4a) | one `TakeCareMaintenance` for the demo Mécano, `OnDemand`; a `TakeCareVerdict` on its plan (with a `SelfSubjectReview`) | nothing |
+| `survey` (TR4a) | with `--new` only, one `TakeCareSurvey` for the demo Intendant, `OnDemand` | nothing |
+| `ranger` (TR4b) | nothing | nothing |
+| `pisteur` (TR4b) | with `--plant`, the planted flaw's objects in the app namespace (§13.6.5); with `--heal`, their deletion by their label | nothing |
+| `guide` (TR4c) | the Helm release `takecare` upgraded with the Rope's values of §13.6.6; in the demo namespace, the Rope's TLS Secret, the issuer's TLS Secret, JWKS ConfigMap and CA ConfigMap, the issuer's Deployment, Service and NetworkPolicy, the `TakeCareGuide` `training`; the cluster-scoped `TakeCareApprovedList` `main`; a port-forward to the Rope Gateway's pod, held for the session | the issuer's key, made at `up` and read here, never written by `guide` |
+| `down` | the k3d cluster, deleted (k3d) | the state directory, deleted |
+
+The `TakeCareConversation` records, the reviews, surveys' ConfigMaps and every other object the roles produce are the operator's writes, as in any install, never the command's.
 
 ### 13.2 `training up`, `down`, `reset` (TR1)
 
@@ -382,6 +406,106 @@ Before installing, `up` checks with `cosign verify` (cosign v3) each image diges
 - `training bench`: N passes of a scenario, scored by the scenario's player (spec 14), with the bench's report; it spends the model key, so it asks before it starts.
 - A scenario directory (`--scenarios <dir>`) for scenarios kept outside the binary, reserved ones included (spec 14 §3.11).
 - A real cluster as training ground, given by the person, with its own rules on what may be written there: decided with TR3, not now.
+
+### 13.6 The training ground per role (TR4, 0.10.0)
+
+The training ground plays every role of the demo, not only the Doc: the Kiné's review of the investigation, the Mécano's maintenance, the Intendant's survey, the Ranger's Markers, the Pisteur's findings and the Guide's conversation. Each command acts on the demo training cluster the command created itself, and nowhere else (§13.6.1). The Coach's `training peak` comes later, after its lot CO3 (spec 19 §13).
+
+#### 13.6.1 The shared guard
+
+One function, the guard, runs before any request of every `training` command, old and new. It checks, in this order:
+
+1. **The record**: the state directory holds `record.json` for the cluster's name, with its owner token. Without it, nothing was created by the command under that name.
+2. **The owner token**: the k3d cluster of that name has at least one server or agent node, and each of them carries the label `takecare.agaetis.fr/training` equal to the record's token (`docker ps`, nothing sent to the API).
+3. **An API server on this machine**: the training kubeconfig, the state directory's file and no other, names an API server whose host is a loopback address, the unspecified address or `host.docker.internal`, as k3d writes it.
+4. **The demo**: the cluster's `TakeCareDemo` `demo` exists in the demo namespace. This read, a `GET` through a client fenced like the others, is the only request the guard sends, and it is sent only once checks 1 to 3 pass.
+
+A check that fails stops the command with exit 2, naming the check and what it found, before any other request, any `helm` or `k3d` call, any port-forward and any write. Checks 1 to 3 send nothing to the cluster.
+
+- **The clients come from the guard.** The training clients (the ground's, the view's, the verdict writer's, the port-forward of §13.6.6) are opened only from the value the guard returns when it passes; no other constructor reaches the training kubeconfig. A command therefore cannot reach the cluster without the guard.
+- **`up`**: with no record and no k3d cluster of that name, it creates both (§13.2), which is the guard's beginning, not a way around it. With a record, it runs the guard before any write; check 4 is waived only until the record says the demo's first install completed (a field `demoInstalled`, set at the end of the first `up` that reached `SceneryReady`), so that an interrupted first `up` can finish. With a k3d cluster of that name and no record, it refuses, as today.
+- **`down`**: it runs checks 1 and 2 and sends no request to the API: it deletes through `k3d` only, so that a half-made or broken cluster of its own can still be removed. It never deletes a cluster whose nodes do not all carry the token.
+- **`--kubeconfig` and `--context`** stay refused on every `training` command, and the user's kubeconfig is never read.
+- **The table test.** A test in `internal/cli` lists every `training` subcommand of the command table. For each, it runs the command against a ground where each of the four checks fails in turn, and asserts exit 2, the check named, and no request, no binary run and no file written outside the state directory; it fails when a subcommand of the table has no row, or when a subcommand reaches a training client without the guard. The two waivers above are the only ones, each a row of the test with its reason.
+
+#### 13.6.2 `training follow` and `training verdict`: on to the Kiné's review (TR4a)
+
+- **`follow`**, once the investigation has ended and is published, goes on to the Kiné's review of it, the newest `TakeCareReview` whose `spec.investigations` names it: it shows the review's phase, its problem and its actions (each with its id), as `make demo-verdict` prints them. It waits for the review at most 10 minutes after the investigation's end (the demo Kiné's grace is 2 minutes, then its run), says when none came, and says why none will come: a Kiné suspended, an investigation not `Completed` (the Kiné reviews only those). `--no-review` stops at the publication, as before. `Ctrl-C` stops following, nothing written.
+- **`verdict`**, after the person's verdict on the diagnosis, shows the review when it has ended and asks for a verdict on the review (`right`, `partly`, `wrong`), then on each of its actions by id (or skip), and records one `TakeCareVerdict` on the review, with an item per action judged (ADR 0023, at most 20). Without a terminal, `--review-value <value>`, `--item <id>=<value>` (repeated) and `--review-note <text>` give it; without `--review-value`, no verdict on the review is recorded and the command says so. A review still running is said, and nothing is recorded on it: `training verdict --review` judges the review alone later, without the diagnosis again. The notes are checked for credential shapes as `verdict`'s note is (§14).
+- The review is not scored: the scenario files score the diagnosis and the maintenance only (spec 14).
+
+#### 13.6.3 `training maintenance` (TR4a)
+
+`takecare training maintenance [--value <value>] [--item <id>=<value> ...] [--note <text>] [--yes]`:
+
+1. It says that the maintenance spends the model key (a run of the demo Mécano at its level, through the training cluster's gateway), and asks before it starts; `--yes` without a terminal.
+2. It creates one `TakeCareMaintenance` for the demo Mécano, `trigger: OnDemand`, as `make demo-maintenance` does, and follows it: its phase, then its findings, its plan and its steps, its pull requests on the fake forge, its blind spots and its publication. It waits at most the time `make demo-maintenance` waits, and `Ctrl-C` stops following without deleting the record.
+3. It scores the maintenance against the scenario `removed-api-upgrade` (spec 14), embedded in the binary, as `make demo-verdict` prints it.
+4. It asks the person's verdict on the plan, then on each step by id (or skip), and records one `TakeCareVerdict` on the maintenance with an item per step judged. Without a terminal, `--value` and `--item` give it; without `--value`, no verdict is recorded and the command says so.
+
+A maintenance already running for the demo Mécano is followed rather than a second one created.
+
+#### 13.6.4 `training survey` (TR4a)
+
+`takecare training survey [--new] [--yes]` shows the demo Intendant's newest survey: its phase, trigger, age, its proposals counted by action and source, then each proposal (id, action, key, source, evidence), read from the survey's status and from the ConfigMap its `status.proposalsConfigMap` names, as `review` reads them (§3.4). It needs no Map checkout and writes no file: turning proposals into Map files stays `takecare review`'s, on a working copy. With `--new`, it first asks for a new survey, `trigger: OnDemand`, which spends the model key for its agent pass: it asks before it starts (`--yes` without a terminal), then waits for its end and shows it. A survey already in flight is followed rather than a second one created.
+
+#### 13.6.5 `training ranger` and `training pisteur` (TR4b)
+
+- **`training ranger`**, read-only: the Ranger's level, its Markers as its status lists them (enforced or not, with the reason), its caps and its masking and filtering patterns by name (never a pattern's content beyond its name), then what it masked, refused or limited since the incident started (since the `TakeCareDemo` was created when no incident ran): the three counts of `takecare_ranger_alerts_total` (`masked`, `rejected`, `rate-limited`), read from the demo's Prometheus as the difference between now and then, a series that did not exist then counting from zero. Zero is a result and is printed; a Prometheus that cannot be read is said, never printed as zero. The view reads it through the API server's service proxy, with one `GET` on the demo Prometheus's query path, the only proxy path its fence lets through. The demo's Doc often has nothing to mask: a count of zero for each kind is an accepted outcome of this lot.
+- **The demo's Pisteur.** `demo/manifests/pisteur.yaml` holds the `TakeCarePisteur` `main` of both demos, applied by `make demo-up` and by `training up` with the other manifests: `Apprentice`, `scope.namespaces` the app namespace, `connectors.cluster` the demo's `kubernetes` connector, `connectors.map` the demo's Map, and a schedule every five minutes (it calls no model; the app namespace is read through the connector, so only a scheduled sweep sees a change there). It is read-only, as in spec 17, and adds no right. The blind spots the demo's connector gives (its `readRBAC` is off, its `extraResources` list no kagent kind) are expected and said.
+- **`training pisteur`**, without a flag, read-only: the last sweep's time and outcome, the open findings by severity, then each finding (check, severity, object, evidence keys, remedy), and the blind spots with their reasons.
+- **`training pisteur --plant <check>`** creates, behind the guard, a flaw for the Pisteur to find, in the app namespace only, then waits for the next sweep (at most 10 minutes) and shows the findings it expected and those it got. The plantable checks and their objects are fixed in the command's code, never read from a file, a value or a scenario:
+  - `MCP-01`: a Service carrying the label `takecare.agaetis.fr/mcp-server: "true"` and a Pod it selects, with no ingress NetworkPolicy (it gives `MCP-03` too, said as expected);
+  - `MCP-03`: such a Service alone, which no `TakeCareConnector` names;
+  - `SUP-01`: a Pod of that Service whose image is named by tag, and a NetworkPolicy that admits only the gateway's and the operator's pods (it gives `MCP-03` too, said as expected).
+
+  TR4b confirms each row on the demo before it ships, as the Pisteur's bench fixtures were confirmed (spec 17 §17, lot PT3). Every Pod it plants is never scheduled (a node selector no node carries) and names an image under the reserved `.invalid` domain, as the Pisteur's bench fixtures do: nothing runs, nothing is pulled, and no alert of the demo fires. Nothing it plants grants a right, holds a Secret or a credential, or opens a path to anything: no RBAC object, no Secret, no Ingress, no Gateway route. Each planted object carries the label `takecare.agaetis.fr/training-plant: <check>`. One check is planted at a time; a second `--plant` replaces the first.
+- **`--heal`** deletes the objects carrying that label in the app namespace, and nothing else, then waits for the sweep that resolves the findings; `reset` heals too, and `down` removes them with the cluster.
+- **Never in a real install.** The planted flaw exists only through `training pisteur --plant`, behind the guard: no chart, value, template, scenario file or operator path can create it, and no package of the operator or of an in-cluster image imports the code that builds it. ADR 0042 states the boundary and its proofs (criterion 31).
+
+#### 13.6.6 `training guide` (TR4c, once ADR 0042 is accepted)
+
+`takecare training guide [--ask <question>] [--continue <conversation>] [--yes]` holds a conversation with a Guide of the training cluster, as `takecare guide` does with a real one (spec 16 §6), with the same screens, exit codes and `--output json` for one question. The Guide is opt-in: nothing of it runs until the first `training guide`, which keeps the demo's memory as it is for those who never use it.
+
+- **On demand, in the training cluster only**, its first run sets up:
+  - the Rope: the `takecare` release upgraded, with the values `training up` gives plus `rope.enabled=true`, `rope.host=rope.<name>.training.invalid`, `rope.tls.secretName` the Rope's TLS Secret it creates, and `rope.service.type=ClusterIP`; the record notes it, so that a later `up` keeps these values. These are the chart's ordinary Rope values: nothing in them names the issuer;
+  - the training issuer, a mode of the `demo-app` image, in the demo namespace: it serves the public half of the training key (the JWKS, and the discovery document) over HTTPS, and nothing else. It holds no private key and has no token endpoint: it can sign nothing;
+  - the `TakeCareApprovedList` `main` with one issuer (the training issuer, `caConfigMap` its CA ConfigMap, the audience below) and one caller of kind `Person` (the subject `training`), and the `TakeCareGuide` `training` at `Practitioner`, whose `people` names that caller and whose ground is the app namespace, with the demo's connectors.
+- **The key** is made by `up`, per training cluster: an RSA key in the state directory (`issuer.key`, mode `0600`), never sent to the cluster, deleted with the state directory by `down`. A cluster made before TR4c has none: `training guide` says to run `up` again, which makes it.
+- **The token** is signed by the command in memory, for each turn: issuer the training issuer's URL, subject `training`, audience `takecare-training-rope-<id>`, where `<id>` is a digest of the record's owner token, so that a token of one training cluster never matches another's audience; lifetime 5 minutes, under the approved list's 15. It is never written to disk, a log, a process argument, an environment variable or the screen. The person's own token command (`TAKECARE_GUIDE_TOKEN_COMMAND`) is not read.
+- **The issuer's certificate** is signed by a CA the command makes at each run of `training guide`, valid 24 hours, whose own key is never written; the CA's certificate goes to the CA ConfigMap the approved list names. A training issuer copied elsewhere stops being trusted by the gateway within a day.
+- **The path.** The command reaches the Rope Gateway through a port-forward on the loopback, held for the session and closed at its end, with TLS verified against the Rope's own training CA for the host `rope.<name>.training.invalid`, a name that resolves nowhere.
+- **Model spend.** Each turn spends the model key: the first turn of a session asks before it starts (`--yes` without a terminal).
+- **Never in a real install.** The training issuer and its key exist only through `training guide` and `training up`, behind the guard: no chart value, template or operator path renders the issuer, no `TakeCare*` kind or field is made for it, and a production Rope trusts only the issuers a person writes in its approved list. ADR 0042 states the boundary and its proofs (criteria 33 to 35).
+
+#### 13.6.7 What stays
+
+- `training survey` and `training ranger` show; neither turns a proposal into a file nor changes a Marker. `training pisteur` changes nothing of the Pisteur, its Markers or its findings.
+- The commands that spend the model key (`maintenance`, `survey --new`, each `guide` session) ask first, with the person's own key, in the training cluster's gateway, under the demo Ranger's caps.
+- §14's write scope, for every other cluster, does not change.
+
+#### 13.6.8 Acceptance criteria
+
+| # | Criterion | Checked by |
+|---|---|---|
+| 19 | The guard runs before any request of every `training` subcommand: each of its four checks failing in turn gives exit 2, the check named, no request, no binary run and no file written outside the state directory; a subcommand added to the table without a row fails the test | `TestTrainingGuardCoversEverySubcommand` (unit, `internal/cli`) |
+| 20 | No record for the name: refused before any request | `TestGuardRefusesWithoutRecord` (unit) |
+| 21 | A node of the cluster without the record's token, or with another: refused before any request | `TestGuardRefusesForeignOwnerToken` (unit, a fake `docker`) |
+| 22 | A training kubeconfig naming an API server not on this machine: refused, and the server receives no request | `TestGuardRefusesForeignAPIServer` (envtest behind a counting proxy named by a non-local address) |
+| 23 | A cluster without its `TakeCareDemo`: refused after that one read, and nothing else is sent | `TestGuardRefusesClusterWithoutDemo` (envtest) |
+| 24 | The training clients open only from the guard's result; `--kubeconfig` and `--context` refused on every subcommand; `up`'s and `down`'s waivers exactly as §13.6.1 says | `TestTrainingClientsNeedTheGuard`, `TestTrainingRefusesKubeconfigFlags`, rows of criterion 19's test |
+| 25 | Each training client lets through exactly the requests of its rows of §13.1, and refuses any other before it leaves the process | one table test per client, `TestGroundFence`, `TestViewFence`, `TestVerdictWriterFence` and the new clients' |
+| 26 | `follow` shows the review after the investigation; `verdict` records a verdict on the review with its items, from a terminal and from flags, and nothing on a review still running | unit tests on a fake view; the e2e records a review verdict in the demo |
+| 27 | `maintenance` asks before it spends, creates one `OnDemand` maintenance (or follows the running one), scores it on `removed-api-upgrade` and records a verdict with items on the plan; `survey` shows the proposals without a Map checkout, and `--new` asks, then creates one `OnDemand` survey | unit tests on a fake ground; envtest for the created records' exact spec |
+| 28 | `ranger` prints the Markers, caps and the three counts since the incident, zero included, and says when Prometheus cannot be read | unit tests on a fake Prometheus answer |
+| 29 | The demo's Pisteur is applied by `make demo-up` and `training up`, and its sweep on the demo profile gives no finding beyond those the chart's tests expect, with its blind spots asserted | the chart test of spec 17 §13 extended to `demo/manifests/pisteur.yaml`; the e2e reads its `Swept` condition |
+| 30 | `pisteur --plant <check>` creates only the objects of its row, labelled, in the app namespace, with no right, Secret or route; the next sweep gives the expected findings; `--heal`, `reset` and `down` remove them | unit tests on the planted objects (a golden file per check); an envtest that plants and heals and reads back the namespace |
+| 31 | The planted flaw cannot reach a real install: no chart template renders an object with the `takecare.agaetis.fr/training-plant` label in the default, production or demo profile, and no in-cluster binary (the operator, the add-ons, `demo-app`, the fake servers) imports `internal/training`, which holds the plant's code | `TestChartRendersNoTrainingPlant` (`test/chart`), `TestNoInClusterBinaryImportsTraining` (`go list -deps` of each `cmd/` but `cmd/takecare`) |
+| 32 | `training guide` sets up the Rope, the issuer, the approved list and the Guide in the training cluster only, then holds a conversation with tokens it signs in memory; the key is made at `up`, mode `0600`, in the state directory, and gone after `down` | unit tests on the token and the key file; the e2e holds one training conversation |
+| 33 | The training issuer serves public keys only: no private key in the cluster, no token endpoint, and the token's audience is bound to the cluster's record | unit tests of the issuer mode (its routes listed); a test that reads every object `guide` applies and finds no private key |
+| 34 | No chart template or value renders the training issuer or its key: the default, production and demo profiles rendered hold no `demo-app` container in its issuer mode and none of its names | `TestChartRendersNoTrainingIssuer` (`test/chart`) |
+| 35 | A production Rope never trusts it: the operator renders a Rope's issuers from the approved list only, and no code path adds one; the code that makes the key and signs tokens lives in `internal/training`, which no in-cluster binary imports, `demo-app`'s issuer mode included | `TestBibIssuersComeFromTheApprovedListOnly` (golden), `TestNoInClusterBinaryImportsTraining` |
+| 36 | The token, the key and the model key appear in no output, log, process argument or file outside the state directory | a test greps the outputs, the logs and the state directory for test values, as criterion 13 does |
 
 ## 14. The action commands and the write scope
 
@@ -413,3 +537,6 @@ Exit codes are those of §3: 0 when the record is created or the annotation set 
 3. A kubectl plugin name (`kubectl-takecare`) and a krew index entry.
 4. Per-role questions for later roles (Kiné, Mécano) come with their specs, as question files beside the built-in set.
 5. `review` handles a survey's proposals for the Map only. Whether it also shows a Kiné's reviews and their actions (spec 11 §2 and §6 leave that to this command, later) is decided with the Kiné's lots.
+6. The guard's check 3 accepts the API server's host as k3d writes it (loopback, unspecified, `host.docker.internal`). Binding it further, to the port Docker publishes for the cluster's own load balancer, would also refuse a loopback address forwarded elsewhere; left out of TR4a unless its review asks for it (§13.6.1).
+7. `training guide --off`, to remove the Rope, the issuer and the Guide and give the memory back without `down`: not in TR4c unless its memory measurement asks for it (§13.6.6).
+8. `reset` heals a planted flaw (§13.6.5), beyond what issue #552 lists (`--heal` and `down`): the conservative reading of "brings the demo back to its healthy state".
