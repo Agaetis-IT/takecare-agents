@@ -117,29 +117,34 @@ section.tight{padding-top:0}
 .dgh{display:flex;align-items:baseline;gap:1rem;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:.6rem}
 .dgh h3{font:700 1.35rem var(--display)}
 .dgh span{font:500 .78rem var(--mono);color:var(--mute)}
-/* the deck: one row per agent, on a band in its colour. The cards (--s) share the width of a five-card
-   row, the links between them (.ar) take the rest; a band scrolls sideways on a narrow screen. */
-.pills{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1.6rem}
-.pills button{all:unset;cursor:pointer;font:600 .72rem var(--mono);letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:.32rem .8rem;background:var(--k);color:var(--ki,#fff)}
-.pills button:focus-visible{outline:2px solid var(--orange);outline-offset:3px}
+/* the deck: one row per agent, on a neutral band; the colour stays on the cards' own pills. The cards (--s)
+   share the width of a five-card row, the two arrows (.ar) take the rest, after a thin line (.sep) beside
+   the role's card; a band scrolls sideways on a narrow screen. */
+.dkh .lead{max-width:none;font-size:1rem;text-wrap:pretty}
+.dkbar{display:flex;gap:.6rem 1.2rem;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:1.6rem}
+.pills{display:flex;gap:.5rem;flex-wrap:wrap}
+.pills button{all:unset;cursor:pointer;font:600 .72rem var(--mono);letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:.32rem .8rem;background:var(--k,var(--panel-2));color:var(--ki,var(--ink))}
+.pills button:focus-visible,.dkl:focus-visible{outline:2px solid var(--orange);outline-offset:3px}
+.pills button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--night),0 0 0 4px var(--ink)}
 .pills button span{opacity:.75;margin-left:.35rem}
+.dkl[aria-pressed="true"]::before{content:"✓ "}
+.dkv [hidden]{display:none!important}
+.dkv[data-nolater] .tc.later,.dkv[data-nolater] .cell.later,.dkv[data-nolater] .ar:has(+ .cell.later){display:none}
 .dkw{container-type:inline-size}
-.dk{--g:14px;--a:36px;--s:clamp(132px,(100cqw - 9*var(--g) - 3*var(--a))/5,184px);display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.dk{--g:14px;--a:36px;--s:clamp(132px,(100cqw - 9*var(--g) - 2*var(--a) - 1px)/5,184px);display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .dr{display:flex;gap:var(--g);padding:var(--g);border-radius:16px;align-items:center}
 .dr .cell{flex:none;display:flex;gap:var(--g)}
 .dr .tc{width:var(--s)}
 .dr .tc .type,.dr .tc b,.dr .tc small{display:none}
-.dr .ar{flex:1 0 var(--a);display:flex;align-items:center;gap:.3rem;font:700 1.15rem/1 var(--display);color:var(--orange)}
-.dr .ar::before{content:"";flex:1;height:2px;border-radius:1px;background:currentColor;opacity:.55}
+.dr .ar{flex:1 0 var(--a);position:relative;height:14px;color:var(--orange)}
+.dr .ar::before{content:"";position:absolute;left:0;right:2px;top:6px;height:2px;background:currentColor}
+.dr .ar::after{content:"";position:absolute;right:2px;top:2px;width:10px;height:10px;box-sizing:border-box;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg)}
+.dr .sep{flex:none;width:1px;align-self:stretch;background:var(--line)}
 .dr.hd{gap:2rem;padding-block:5px}
 .dr.hd .lab{flex:1;max-width:46ch;font:500 1.05rem/1.6 var(--display);color:var(--mute)}
 .dr.hd .cyc{flex:none;margin-left:auto;display:flex;gap:var(--g)}
 @container (max-width:860px){.dr.hd{flex-direction:column;align-items:stretch;gap:1rem}.dr.hd .lab{max-width:62ch}.dr.hd .cyc{--g:8px;--a:30px;margin:0}.dr.hd .cyc .tc{width:min(var(--s),(100cqw - 28px - 4*var(--g) - 2*var(--a))/3)}.dr.hd .cyc .ar{flex-grow:0}}
-.dr.band{overflow-x:auto}
-.dr.band{background:var(--b);color:#fff}
-.dr.band .tc small{color:rgba(255,255,255,.72)}
-.dr.band.lt{color:#1A1A1A}.dr.band.lt .tc b{color:#1A1A1A}.dr.band.lt .tc small{color:#4a4a4a}
-.dr.band .tc b{color:#fff}
+.dr.band{overflow-x:auto;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
 .dr.fam{align-items:flex-start;border:1px solid var(--line)}
 .dr.fam .txt{flex:1;min-width:0;display:grid;gap:.6rem;align-content:start;padding-top:.2rem}
 .dr.fam .txt p{color:var(--mute);font-size:.94rem;line-height:1.55;max-width:62ch}
@@ -500,8 +505,6 @@ const DARKINK = ["guard","rapport","exo"]; // pills with dark text (concept note
 const kv = r => `--k:var(${TY[tOf(r)][1]});--ki:${DARKINK.includes(tOf(r))?"#1A1A1A":"#fff"}`;
 /* each family opens on its family card, fam-<family> */
 const FAMKEY = {agent:"fam-agent",guard:"fam-guard",outil:"fam-outil",rapport:"fam-rapport",consigne:"fam-consigne",lieu:"fam-lieu",ground:"fam-ground",exo:"fam-exo",hum:"fam-hum"};
-/* each agent's colour, the band of its row in the deck (concept note, §5); lt: a light band, dark text */
-const BAND = {doc:["#152235"],intendant:["#3A2E22"],guide:["#1E4A40"],coach:["#EDF1F4",1],nutri:["#E4EFD3",1],kine:["#D8EFEC",1],mecano:["#F5ECC8",1],ranger:["#2F3A28"],psy:["#3E2A3C"],pisteur:["#4A2624"]};
 /* old card addresses land on the new card: #carte-plan shows the Programme */
 const ALIAS = {plan:"programme", echeancier:"planning", carnet:"planning", sifflet:"bip"};
 const type = r => `<span class="type" style="${kv(r)}">${TY[tOf(r)][0]}</span>`;
@@ -519,7 +522,7 @@ const lvOn = (r,g) => r.since && !byK[g].next ? r.level : null;
 const pin = (g,lv) =>`${ASSETS}img/pin/${g}-${lv?["Apprentice","Practitioner","Expert"].indexOf(lv)+1:"grey"}.webp`;
 const pinAlt = (n,lv,r) => lv ? `${n}, niveau ${LV[lv]}${r.lvPart?" "+r.lvPart:""}` : `${n}, à venir`;
 const pins = r => GROUNDS.map(g=>{ const lv = lvOn(r,g), a = pinAlt(byK[g].nick,lv,r); return `<img src="${pin(g,lv)}" alt="${a}" title="${a}" width="88" height="81" loading="lazy">`; }).join("");
-const tcard = k => { const r = byK[k]; return `<a class="tc${r.next?" wip":""}${r.fam==="family"?" famc":""}" href="#carte-${k}" style="${kv(r)}" data-t="${tOf(r)}"><span class="im"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}" loading="lazy">${st(k)}</span>${type(r)}<b>${esc(r.nick)}</b><small>${esc(r.job)}</small></a>`; };
+const tcard = k => { const r = byK[k]; return `<a class="tc${r.next?" wip":""}${r.next==="later"?" later":""}${r.fam==="family"?" famc":""}" href="#carte-${k}" style="${kv(r)}" data-t="${tOf(r)}"><span class="im"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}" loading="lazy">${st(k)}</span>${type(r)}<b>${esc(r.nick)}</b><small>${esc(r.job)}</small></a>`; };
 
 /* La carte côté cluster : le vocabulaire du jeu traduit en objets techniques.
    Les noms exacts des ressources Kubernetes arriveront avec la Référence. */
@@ -704,32 +707,45 @@ function oldHome(){
 }
 
 /* The deck: the Tool → Report → Instruction cycle as column headers, then one row per agent and
-   per guardrail, each on its band; then the places, the grounds, the exercises and the humans, each opening on
-   its family card. The pills jump to a family. */
+   per guardrail; then the places, the grounds, the exercises and the humans, each opening on
+   its family card. A pill shows its family's cards alone (the tools, reports and instructions in a grid of
+   their own); "Plus tard" hides the cards planned for later. Every block names its family (data-fam). */
 const PILLS = ["agent","guard","outil","rapport","consigne","lieu","ground","exo","hum"];
-const pillGo = t => ["outil","rapport","consigne"].includes(t) ? "d-cycle" : "d-"+t;
+let DKF = "", DKL = false; // the family shown alone ("" for all), and whether the cards planned for later are hidden
 function deck(){
   const cards = ks => ks.map(k=>tcard(k)).join("");
-  const cell = ks => `<div class="cell">${cards(ks)}</div>`;
-  const chain = groups => groups.map(cell).join(`<span class="ar" aria-hidden="true">→</span>`);
-  const row = k => { const r = byK[k], [b,lt] = BAND[k]; return `<div class="dr band${lt?" lt":""}" style="--b:${b}">${chain([[k],r.outils,[r.rapport],r.consignes])}</div>`; };
-  const famrow = f => { const r = byK[FAMKEY[f]]; return `<div class="dr fam" id="d-${f}">${cell([r.k])}<div class="txt"><b>${esc(r.nick)} · ${r.members.length}</b><p>${esc(r.recto)} ${esc(r.cycle)}</p></div></div>`; };
-  const grid = f => { const r = byK[FAMKEY[f]]; return `<div class="dsec" id="d-${f}"><div class="dgh"><h3>${esc(r.nick)}</h3><span>${r.members.length} · ${esc(r.q)}</span></div><div class="fgrid">${cards([r.k,...r.members])}</div></div>`; };
+  const cell = ks => `<div class="cell${ks.every(k=>byK[k].next==="later")?" later":""}">${cards(ks)}</div>`;
+  const chain = groups => groups.map(cell).join(`<span class="ar" aria-hidden="true"></span>`);
+  const row = k => { const r = byK[k]; return `<div class="dr band" data-fam="${r.fam}">${cell([k])}<span class="sep" aria-hidden="true"></span>${chain([r.outils,[r.rapport],r.consignes])}</div>`; };
+  const famrow = f => { const r = byK[FAMKEY[f]]; return `<div class="dr fam" id="d-${f}" data-fam="${f}">${cell([r.k])}<div class="txt"><b>${esc(r.nick)} · ${r.members.length}</b><p>${esc(r.recto)} ${esc(r.cycle)}</p></div></div>`; };
+  const grid = (f, alone) => { const r = byK[FAMKEY[f]]; return `<div class="dsec" id="d-${f}" data-fam="${f}"${alone?' data-alone=""':""}><div class="dgh"><h3>${esc(r.nick)}</h3><span>${r.members.length} · ${esc(r.q)}</span></div><div class="fgrid">${cards([r.k,...r.members])}</div></div>`; };
+  const pill = (t, n, label) => `<button type="button" data-f="${t}" aria-pressed="${DKF===t}"${t?` style="${kv({fam:t})}"`:""}>${label}<span>${n}</span></button>`;
   return `<section><div class="wrap">
-    <div class="sec-head"><p class="eyebrow">Le deck · ${R.length} cartes</p><h2>Toutes les cartes du jeu.</h2><p class="lead">Sept agents et trois garde-fous, chacun sur sa ligne : ses outils, son rapport, ses consignes. Puis les lieux, les terrains, les exercices et les humains. Chaque carte ouvre sa fiche ; un rôle livré porte le plus haut niveau qu'il sait tenir, et en gris, ce qui n'est pas encore codé.</p></div>
-    <div class="pills" role="group" aria-label="Les familles de cartes">${PILLS.map(t=>`<button type="button" data-go="${pillGo(t)}" style="${kv({fam:t})}">${TYP[t]}<span>${byK[FAMKEY[t]].members.length}</span></button>`).join("")}</div>
-    <div class="dkw"><div class="dk">
-      <div class="dr hd" id="d-cycle"><p class="lab">Le cycle de chaque agent : il travaille avec ses outils, vous remet son rapport, et ce que vous validez devient sa consigne.</p><div class="cyc">${chain([["fam-outil"],["fam-rapport"],["fam-consigne"]])}</div></div>
+    <div class="sec-head dkh"><p class="eyebrow">Le deck · ${R.length} cartes</p><h2>Toutes les cartes du jeu.</h2><p class="lead">Sept agents et trois garde-fous, chacun sur sa ligne : ses outils, son rapport, ses consignes. Puis les lieux, les terrains, les exercices et les humains. Chaque carte ouvre sa fiche ; un rôle livré porte le plus haut niveau qu'il sait tenir, et en gris, ce qui n'est pas encore codé.</p></div>
+    <div class="dkbar"><div class="pills" role="group" aria-label="Les familles de cartes">${pill("",R.length,"Toutes")}${PILLS.map(t=>pill(t,byK[FAMKEY[t]].members.length,TYP[t])).join("")}</div>
+      <button type="button" class="chip dkl" aria-pressed="${DKL}">Masquer les cartes « Plus tard »</button></div>
+    <div class="dkv"${DKL?' data-nolater=""':""}><div class="dkw"><div class="dk">
+      <div class="dr hd" id="d-cycle" data-fam="cycle"><p class="lab">Le cycle de chaque agent : il travaille avec ses outils, vous remet son rapport, et ce que vous validez devient sa consigne.</p><div class="cyc">${chain([["fam-outil"],["fam-rapport"],["fam-consigne"]])}</div></div>
       ${famrow("agent")}
       ${ROWS.agent.map(row).join("")}
       ${famrow("guard")}
       ${ROWS.guard.map(row).join("")}
     </div></div>
-    ${["lieu","ground","exo","hum"].map(grid).join("")}
+    ${["outil","rapport","consigne"].map(f=>grid(f,true)).join("")}
+    ${["lieu","ground","exo","hum"].map(f=>grid(f)).join("")}</div>
   </div></section>`;
 }
+function showDeck(){
+  const v = document.querySelector(".dkv"); if(!v) return;
+  v.querySelectorAll("[data-fam]").forEach(e=>e.hidden = DKF ? e.dataset.fam!==DKF : e.hasAttribute("data-alone"));
+  v.toggleAttribute("data-nolater", DKL);
+  document.querySelectorAll(".pills [data-f]").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.f===DKF)));
+  const l = document.querySelector(".dkl"); if(l) l.setAttribute("aria-pressed", String(DKL));
+}
 function bindDeck(){
-  document.querySelectorAll(".pills button").forEach(b=>b.addEventListener("click",()=>{ const e=document.getElementById(b.dataset.go); if(e) scrollTo({top:scrollY+e.getBoundingClientRect().top-90,behavior:"smooth"}); }));
+  document.querySelectorAll(".pills [data-f]").forEach(b=>b.addEventListener("click",()=>{ DKF = DKF===b.dataset.f ? "" : b.dataset.f; showDeck(); }));
+  document.querySelector(".dkl")?.addEventListener("click",()=>{ DKL = !DKL; showDeck(); });
+  showDeck();
 }
 
 function carte(k){
@@ -755,7 +771,7 @@ function carte(k){
   return `<section><div class="wrap">
     <div class="crumb"><a href="#deck">Le deck</a><span>/</span><span>${famc?"Les familles":TYP[t]}</span><span>/</span><span>${i+1} sur ${list.length}</span></div>
     <div class="sheet">
-      <div class="big"><span class="bim"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}, ${esc(r.job)}">${st(k)}</span>${kd?`<p class="fsub" style="margin-top:.7rem">Côté cluster, la ressource <code>${kd.kind}</code> : son YAML est dans la <a href="#reference">Référence</a>${REF.kinds[kd.kind]?`, avec <a href="#champs-${kd.kind}">ses champs</a>`:""}.</p>`:""}</div>
+      <div class="big">${kd?flipCard(kd)+`<p class="fsub" style="margin-top:.7rem">Retournez la carte : derrière, la ressource <code>${kd.kind}</code>.</p>`:`<span class="bim"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}, ${esc(r.job)}">${st(k)}</span>`}</div>
       <div>
         ${type(r)}
         <h1>${esc(r.nick)}</h1>
@@ -1295,7 +1311,9 @@ status:
 ];
 const PLANNED = ROLES.filter(r=>r.next).map(r=>[r.k,"TakeCare"+r.k[0].toUpperCase()+r.k.slice(1)]).filter(([,kind])=>!KINDS.some(x=>x.kind===kind)); // a kind already in the Reference is not listed again
 const hl = y => esc(y).split("\n").map(l=>{ const m=l.match(/^(\s*-?\s*)([A-Za-z][\w.\/-]*)(:)(.*)$/); let s = m ? `${m[1]}<span class="yk">${m[2]}</span>${m[3]}${m[4]}` : l; return s.replace(/(#.*)$/,'<span class="yc">$1</span>'); }).join("\n");
-const KBYCARD = Object.fromEntries(KINDS.slice().reverse().map(x=>[x.card,x])); // the first kind of a card wins: the Intendant's sheet flips to TakeCareIntendant
+/* A card's sheet turns over to its kind: the link comes from kind_cards.py (REF.cards), derived from the
+   specs; the YAML from KINDS. A card with no kind keeps its plain picture. */
+const KBYCARD = Object.fromEntries(Object.entries(REF.cards).map(([k,kind])=>[k,{...KINDS.find(x=>x.kind===kind),card:k}]));
 const flipCard = x => `<div class="flip" role="button" tabindex="0" aria-pressed="false" data-kind="${x.kind}" aria-label="Retourner la carte ${x.kind}">
   <span class="fin">
     <span class="face front"><img src="${img(x.card)}" alt="" loading="lazy">${st(x.card)}<span class="fh">↻ YAML</span></span>
