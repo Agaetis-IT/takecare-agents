@@ -170,7 +170,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, "pods_delete")
 			key := routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")
 			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
-		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[takecare-doc-doc-kubernetes].toolNames[pods_delete]"}}}},
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[" + docServer + "].toolNames[pods_delete]"}}}},
 		{"AGT-04: an allow-list wider than the agent's tools", func(inv *Inventory) {
 			key := routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")
 			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
@@ -486,7 +486,6 @@ func TestLongToolNameStaysUnderTheFieldBound(t *testing.T) {
 	long := func(c string) string { return strings.Repeat(c, 600) }
 	fields := func() []string {
 		inv := healthy()
-		inv.Agents[0].Tools[0].Server = docAgent + "-kubernetes"
 		inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, long("x"), long("y"))
 		var out []string
 		for _, f := range Sweep(inv, nil).Findings {
@@ -503,7 +502,7 @@ func TestLongToolNameStaysUnderTheFieldBound(t *testing.T) {
 		t.Fatalf("fields %q, want two distinct", first)
 	}
 	for i, f := range first {
-		want := "spec.declarative.tools[takecare-doc-doc-kubernetes].toolNames[#" + strconv.Itoa(i+2) + "~"
+		want := "spec.declarative.tools[" + docServer + "].toolNames[#" + strconv.Itoa(i+2) + "~"
 		if len(f) > 512 || !strings.HasPrefix(f, want) {
 			t.Errorf("field %q (%d characters), want under 512 starting %q", f, len(f), want)
 		}

@@ -22,10 +22,13 @@ const (
 	engNS      = "kagent"
 	gatewayURL = "http://agentgateway-proxy.takecare-system.svc"
 	docAgent   = "takecare-doc-doc"
-	dummyKey   = "takecare-engine-dummy-key"
-	collector  = "http://takecare-otel-collector.takecare-system.svc:4317"
+	// docServer is the Doc's kubernetes tool server, named after its
+	// render (issue #549): the connector is read from its URL, never
+	// from its name.
+	docServer = docAgent + "-0123456789abcdef-kubernetes"
+	dummyKey  = "takecare-engine-dummy-key"
+	collector = "http://takecare-otel-collector.takecare-system.svc:4317"
 
-	kagentGroup        = "kagent.dev"
 	gwName             = "agentgateway-proxy"
 	roleDoc            = "doc"
 	labelApp           = "app"
@@ -60,7 +63,7 @@ func healthy() *Inventory {
 		Agents: []Agent{{
 			Ref:         v1alpha1.ObjectReference{Group: kagentGroup, Kind: "Agent", Namespace: engNS, Name: docAgent},
 			ModelConfig: docAgent,
-			Tools:       []AgentTools{{Server: docAgent + "-kubernetes", Names: []string{toolPodsList, toolEventsList}}},
+			Tools:       []AgentTools{{Server: docServer, Names: []string{toolPodsList, toolEventsList}}},
 			Role:        doc,
 			Pods: []Pod{{
 				Name: docAgent + "-7d9f", Namespace: engNS, ServiceAccount: docAgent,
@@ -100,7 +103,7 @@ func healthy() *Inventory {
 				}},
 			},
 			{
-				Ref: v1alpha1.ObjectReference{Group: kagentGroup, Kind: kindRemoteMCPServer, Namespace: engNS, Name: docAgent + "-" + connKubernetes},
+				Ref: v1alpha1.ObjectReference{Group: kagentGroup, Kind: kindRemoteMCPServer, Namespace: engNS, Name: docServer},
 				URL: gatewayURL + routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connKubernetes), Field: fieldURL, Connector: connKubernetes,
 			},
 		},
@@ -114,13 +117,12 @@ func healthy() *Inventory {
 }
 
 const (
-	connKubernetes      = "kubernetes"
-	addonService        = "takecare-addon-kubernetes"
-	kindRemoteMCPServer = "RemoteMCPServer"
-	fieldURL            = "spec.url"
-	verbGet             = "get"
-	releaseName         = "takecare"
-	labelInstance       = "app.kubernetes.io/instance"
+	connKubernetes = "kubernetes"
+	addonService   = "takecare-addon-kubernetes"
+	fieldURL       = "spec.url"
+	verbGet        = "get"
+	releaseName    = "takecare"
+	labelInstance  = "app.kubernetes.io/instance"
 )
 
 // pinned is an image named by a digest.

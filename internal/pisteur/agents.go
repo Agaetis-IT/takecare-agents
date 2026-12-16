@@ -242,7 +242,7 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	ref := a.Ref
 	var ev []v1alpha1.FindingEvidence
 	for i, t := range a.Tools {
-		connector := strings.TrimPrefix(t.Server, a.Ref.Name+"-")
+		connector := serverConnector(inv, a.Ref.Namespace, t.Server)
 		c := inv.Connectors[connector]
 		if c == nil {
 			continue
@@ -265,6 +265,27 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 		}
 	}
 	return ev
+}
+
+// The group and kind of kagent's tool servers.
+const (
+	kagentGroup         = "kagent.dev"
+	kindRemoteMCPServer = "RemoteMCPServer"
+)
+
+// serverConnector is the connector a RemoteMCPServer of the namespace
+// reaches, read from its URL when it was collected (MCPServer.Connector):
+// a role's tool server is named after its render, <agent>-<hash>-<connector>
+// (issue #549), and its name is not parsed. Empty when no such server was
+// collected or it reaches no connector.
+func serverConnector(inv *Inventory, namespace, server string) string {
+	for i := range inv.MCPServers {
+		s := &inv.MCPServers[i]
+		if s.Ref.Group == kagentGroup && s.Ref.Kind == kindRemoteMCPServer && s.Ref.Namespace == namespace && s.Ref.Name == server {
+			return s.Connector
+		}
+	}
+	return ""
 }
 
 // maxFieldKey bounds a list item's key in an evidence field: two keys and

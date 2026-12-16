@@ -118,7 +118,7 @@ func TestBibLoopbackFlaws(t *testing.T) {
 func TestThroughBib(t *testing.T) {
 	inv := healthy()
 	withBib(inv)
-	server := docAgent + "-" + connKubernetes
+	server := docServer
 	path := routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connKubernetes)
 	got, ok := ThroughBib(inv, server, bib.LoopbackURL()+path)
 	if !ok || got != gatewayURL+path || ConnectorOf(inv, got, nil) != connKubernetes {
