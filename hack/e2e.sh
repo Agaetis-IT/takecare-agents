@@ -576,6 +576,17 @@ masked_phase() {
 # identity on its journal lines (spec 09 §7, lot B3): the demo Doc's agent
 # on its model and MCP paths, the operator on its A2A route's. The log is
 # captured, then searched, never printed.
+# agent_server AGENT CONNECTOR prints the RemoteMCPServer the Agent names
+# for a connector: <agent>-<render hash>-<connector> (issue #549). It fails
+# when the Agent names none, or more than one.
+agent_server() {
+  local names
+  names="$(kubectl -n kagent get agent "$1" -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}{"\n"}{end}')" || return 1
+  names="$(grep -xE "$1-[0-9a-f]{16}-$2" <<<"$names")" || return 1
+  [[ "$names" != *$'\n'* ]] && printf '%s\n' "$names"
+}
+export -f agent_server
+
 doc_journal() {
   local lines agent="system:serviceaccount:kagent:takecare-doc-doc" op="system:serviceaccount:${NS}:takecare-operator"
   lines="$(kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=agentgateway-proxy --tail=-1 2>/dev/null || true)"
@@ -757,7 +768,7 @@ run() {
   check "connector map has MapCurrent=True with a revision (spec 08 §9)" \
     bash -c "[[ \"\$(kubectl -n $NS get takecareconnector map -o jsonpath='{.status.conditions[?(@.type==\"MapCurrent\")].status} {.status.conditions[?(@.type==\"MapCurrent\")].message}')\" =~ ^True\ serving\ revision\ [0-9a-f]+ ]]"
   check "the demo Doc's agent is given the map connector's five read tools (spec 08 §9)" \
-    bash -c "[[ \$(kubectl -n kagent get agent takecare-doc-doc -o jsonpath='{.spec.declarative.tools[?(@.mcpServer.name==\"takecare-doc-doc-map\")].mcpServer.toolNames}') == '[\"blast_radius\",\"entry\",\"map_at\",\"neighbours\",\"path\"]' ]]"
+    bash -c "s=\$(agent_server takecare-doc-doc map) && [[ \$(kubectl -n kagent get agent takecare-doc-doc -o jsonpath=\"{.spec.declarative.tools[?(@.mcpServer.name==\\\"\$s\\\")].mcpServer.toolNames}\") == '[\"blast_radius\",\"entry\",\"map_at\",\"neighbours\",\"path\"]' ]]"
   check "the demo Doc's scope.entities is covered through the Map: no blind spot, ConnectorsReady=True (spec 08 §7)" \
     bash -c "[[ -z \$(kubectl -n $NS get takecaredoc doc -o jsonpath='{.status.blindSpots}') && \$(kubectl -n $NS get takecaredoc doc -o jsonpath='{.spec.scope.entities[0]} {.status.conditions[?(@.type==\"ConnectorsReady\")].status}') == 'service/billing-api True' ]]"
   check "one investigation of demo-apps, Completed, for HighErrorRate, by the demo Doc" \
@@ -766,7 +777,7 @@ run() {
   # every route's -bib policy accepted by the gateway (ADR 0030, spec 16
   # §17.1): the investigation above could only complete through it.
   check "the investigation went through the demo Doc's Bib: loopback URLs, sidecar ready, every -bib policy accepted, EngineReady Ready" \
-    bash -c "[[ \$(kubectl -n kagent get modelconfig takecare-doc-doc -o jsonpath='{.spec.openAI.baseUrl}') == http://127.0.0.1:15080/roles/$NS/doc.doc/* && \$(kubectl -n kagent get remotemcpserver takecare-doc-doc-map -o jsonpath='{.spec.url}') == http://127.0.0.1:15080/mcp/* && \$(kubectl -n kagent get pods -l kagent=takecare-doc-doc -o jsonpath='{.items[*].status.containerStatuses[?(@.name==\"takecare-bib\")].ready}') == true && \$(kubectl -n $NS get takecaredoc doc -o jsonpath='{.status.conditions[?(@.type==\"EngineReady\")].reason}') == Ready ]] && s=\$(kubectl -n $NS get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=doc.doc -o jsonpath='{range .items[*]}{.metadata.name}={.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status}{\"\\n\"}{end}' | grep -- '-bib=') && ! grep -qv '=True\$' <<<\"\$s\""
+    bash -c "[[ \$(kubectl -n kagent get modelconfig takecare-doc-doc -o jsonpath='{.spec.openAI.baseUrl}') == http://127.0.0.1:15080/roles/$NS/doc.doc/* && \$(kubectl -n kagent get remotemcpserver \"\$(agent_server takecare-doc-doc map)\" -o jsonpath='{.spec.url}') == http://127.0.0.1:15080/mcp/* && \$(kubectl -n kagent get pods -l kagent=takecare-doc-doc -o jsonpath='{.items[*].status.containerStatuses[?(@.name==\"takecare-bib\")].ready}') == true && \$(kubectl -n $NS get takecaredoc doc -o jsonpath='{.status.conditions[?(@.type==\"EngineReady\")].reason}') == Ready ]] && s=\$(kubectl -n $NS get agentgatewaypolicies -l takecare.agaetis.fr/role-instance=doc.doc -o jsonpath='{range .items[*]}{.metadata.name}={.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status}{\"\\n\"}{end}' | grep -- '-bib=') && ! grep -qv '=True\$' <<<\"\$s\""
   log "the demo Doc's Bib sidecar logged $(kubectl -n kagent logs -l kagent=takecare-doc-doc -c takecare-bib --tail=-1 2>/dev/null | grep -c 'doc.doc/' || true) requests on its routes"
   # The platform Gateway's journal names each call's caller at every level
   # (spec 16 §17.1, lot B3): the investigation's model and MCP calls carry

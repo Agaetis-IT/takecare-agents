@@ -157,7 +157,12 @@ type change struct {
 // changed is the rendered object of c with c's change applied.
 func changed(t *testing.T, f *operatorFixture, c change) *unstructured.Unstructured {
 	t.Helper()
-	obj := stored(t, f, c.gvk, c.object)
+	name := c.object
+	if c.gvk == mcpServerGVK {
+		// A tool server is named after its render: it is read back.
+		name = bibServer(t, f)
+	}
+	obj := stored(t, f, c.gvk, name)
 	if c.edit != nil {
 		c.edit(obj.Object["spec"].(map[string]any))
 	}
@@ -165,6 +170,18 @@ func changed(t *testing.T, f *operatorFixture, c change) *unstructured.Unstructu
 		c.meta(obj)
 	}
 	return obj
+}
+
+// bibServer is the name of the tool server the operator wrote for the
+// Bib agent's kubernetes connector.
+func bibServer(t *testing.T, f *operatorFixture) string {
+	t.Helper()
+	const connector = "kubernetes"
+	name := testenv.ToolServerName(context.Background(), t, f.admin, engineNS, bibAgentName, connector)
+	if name == "" {
+		t.Fatalf("no %s tool server of %s", connector, bibAgentName)
+	}
+	return name
 }
 
 // renamed gives a rendered Agent another name, with the ModelConfig, the
@@ -232,7 +249,7 @@ func changes(t *testing.T) []change {
 		return change{name: name, gvk: modelConfigGVK, object: bibAgentName, edit: edit, policy: policyModels, msg: msg}
 	}
 	mcp := func(name, msg string, edit func(map[string]any)) change {
-		return change{name: name, gvk: mcpServerGVK, object: bibAgentName + "-kubernetes", edit: edit, policy: policyMCP, msg: msg}
+		return change{name: name, gvk: mcpServerGVK, edit: edit, policy: policyMCP, msg: msg}
 	}
 	return []change{
 		// The Agent's kind and its top-level parts.

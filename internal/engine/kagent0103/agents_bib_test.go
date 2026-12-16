@@ -35,7 +35,7 @@ func bibAgent() engine.Agent {
 // kagent's discovery, and the Bib is in the render hash.
 func TestRenderBib(t *testing.T) {
 	a := bibAgent()
-	obj := renderAgent(a, map[string]string{agentLabel: a.Name}, "h")
+	obj := renderAgent(a, map[string]string{agentLabel: a.Name}, "h", []string{"s1", "s2"})
 	dep, _, _ := unstructured.NestedMap(obj.Object, "spec", "declarative", "deployment")
 	extra, _ := dep["extraContainers"].([]any)
 	volumes, _ := dep["volumes"].([]any)
@@ -61,7 +61,7 @@ func TestRenderBib(t *testing.T) {
 	if s := remoteMCPServer(plain, plain.Tools[0], map[string]string{agentLabel: plain.Name}); s.GetLabels()[discoveryLabel] != "" {
 		t.Errorf("an agent without the Bib lost kagent's discovery: %v", s.GetLabels())
 	}
-	if d, _, _ := unstructured.NestedMap(renderAgent(plain, nil, "h").Object, "spec", "declarative", "deployment"); d["extraContainers"] != nil || d["volumes"] != nil {
+	if d, _, _ := unstructured.NestedMap(renderAgent(plain, nil, "h", []string{"s1", "s2"}).Object, "spec", "declarative", "deployment"); d["extraContainers"] != nil || d["volumes"] != nil {
 		t.Errorf("an agent without the Bib renders a sidecar: %v", d)
 	}
 	g := &Agents{}
@@ -99,7 +99,7 @@ func TestEnsureAgentWithBib(t *testing.T) {
 	}
 	server := &unstructured.Unstructured{}
 	server.SetGroupVersionKind(remoteMCPServerGVK)
-	if err := c.Get(ctx, client.ObjectKey{Namespace: engineNS, Name: a.Name + "-kubernetes"}, server); err != nil {
+	if err := c.Get(ctx, client.ObjectKey{Namespace: engineNS, Name: serverOf(t, a, 0)}, server); err != nil {
 		t.Fatal(err)
 	}
 	if server.GetLabels()[discoveryLabel] != discoveryDisabled {

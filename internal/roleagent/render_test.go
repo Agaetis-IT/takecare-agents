@@ -71,6 +71,36 @@ func TestApplyOrder(t *testing.T) {
 	}
 }
 
+// pruningEngine is fakeEngine with the engine's PruneServers.
+type pruningEngine struct{ fakeEngine }
+
+const callPrune = "prune"
+
+func (p *pruningEngine) PruneServers(context.Context, engine.Agent) error {
+	p.calls = append(p.calls, callPrune)
+	return nil
+}
+
+// A render the engine already holds finishes its prune (issue #549): the
+// tool servers of an earlier render left by a failed or deferred prune go
+// at the next reconcile, after the model configuration. A new render
+// leaves its prune to EnsureAgent.
+func TestApplyFinishesThePrune(t *testing.T) {
+	desired := engine.Agent{Name: "takecare-kine-k", Instructions: "v2"}
+	for held, want := range map[string][]string{
+		"h-takecare-kine-k-v2": {callModel, callPrune},
+		"h-takecare-kine-k-v1": {callAgent, callModel},
+	} {
+		p := &pruningEngine{fakeEngine{held: held}}
+		if err := Apply(context.Background(), p, p, desired, engine.Model{}); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(want, p.calls); diff != "" {
+			t.Errorf("held %s (-want +got):\n%s", held, diff)
+		}
+	}
+}
+
 // The policies wait for the agent Ready at the render that carries the
 // sidecar: Ready at an older render does not count.
 func TestCurrentReady(t *testing.T) {
