@@ -392,10 +392,15 @@ func TestCoachStatusSizeAtItsBound(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name string
+		spec func(*testing.T, *v1alpha1.TakeCareCoach)
 		fill func(*v1alpha1.TakeCareCoach)
-	}{{"1,000 realistic lines", realistic}, {"the byte cap at the longest names", longest}} {
+	}{
+		{"1,000 realistic lines", func(*testing.T, *v1alpha1.TakeCareCoach) {}, realistic},
+		{"the byte cap at the longest names, under the longest spec", longestCoachSpec, longest},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := coachFixture()
+			tc.spec(t, c)
 			if err := createIn(ctx, t, c); err != nil {
 				t.Fatal(err)
 			}
@@ -417,8 +422,8 @@ func TestCoachStatusSizeAtItsBound(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("%d floor lines, %d floorIncomplete entries, %d managedFields entries: %d bytes stored",
-				len(stored.Status.Floor), len(stored.Status.FloorIncomplete), len(stored.ManagedFields), len(raw))
+			t.Logf("%d floor lines, %d floorIncomplete entries, spec %d bytes, annotations %d bytes, managedFields %d bytes: %d bytes stored",
+				len(stored.Status.Floor), len(stored.Status.FloorIncomplete), jsonSize(t, stored.Spec), jsonSize(t, stored.Annotations), jsonSize(t, stored.ManagedFields), len(raw))
 			if len(raw) >= maxStoredBytes {
 				t.Errorf("the stored Coach is %d bytes, want under %d", len(raw), maxStoredBytes)
 			}
@@ -523,21 +528,28 @@ func TestPeakReviewStatusSizeAtItsBound(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name string
+		spec func(*testing.T, *v1alpha1.TakeCarePeakReview)
 		fill func(*testing.T, *v1alpha1.TakeCarePeakReviewStatus)
 	}{
-		{"1,000 realistic lines and full lists", realistic},
-		{"the byte caps at the longest findings", longestFindings},
-		{"the byte caps at the longest closes", longestCloses},
+		{"1,000 realistic lines and full lists", func(*testing.T, *v1alpha1.TakeCarePeakReview) {}, realistic},
+		{"the byte caps at the longest findings, under the longest spec", longestReviewSpec, longestFindings},
+		{"the byte caps at the longest closes, under the longest spec", longestReviewSpec, longestCloses},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := peakReviewFixture()
+			tc.spec(t, r)
 			if err := createIn(ctx, t, r); err != nil {
 				t.Fatal(err)
 			}
 			tc.fill(t, &r.Status)
 			floor := jsonSize(t, r.Status.Plan.Floor) + jsonSize(t, r.Status.Plan.FloorIncomplete)
 			results := jsonSize(t, r.Status) - floor
-			// The list's own keys and brackets are the few bytes allowed past the cap.
+			// The collector's cap counts the result lists' values. What is
+			// left of the status beside them is the slack: the keys "peaks",
+			// "findings", "verdicts", "plan" with its "changes", "floor" and
+			// "floorIncomplete", "blindSpots" and "notes", their commas and
+			// braces, and the run's own fields (phase, counts,
+			// sendContextID, published), small or unset here.
 			if floor > v1alpha1.MaxReviewFloorBytes || results > v1alpha1.MaxReviewResultBytes+1024 {
 				t.Fatalf("the fixture passes its own caps: floor %d, results %d", floor, results)
 			}
@@ -553,8 +565,9 @@ func TestPeakReviewStatusSizeAtItsBound(t *testing.T) {
 				t.Fatal(err)
 			}
 			size := jsonSize(t, &stored)
-			t.Logf("%d floor lines (%d bytes), %d findings, %d changes (results %d bytes), managedFields %d bytes: %d bytes stored",
-				len(stored.Status.Plan.Floor), floor, len(stored.Status.Findings), len(stored.Status.Plan.Changes), results, jsonSize(t, stored.ManagedFields), size)
+			t.Logf("%d floor lines (%d bytes), %d findings, %d changes (results %d bytes), spec %d bytes, annotations %d bytes, managedFields %d bytes: %d bytes stored",
+				len(stored.Status.Plan.Floor), floor, len(stored.Status.Findings), len(stored.Status.Plan.Changes), results,
+				jsonSize(t, stored.Spec), jsonSize(t, stored.Annotations), jsonSize(t, stored.ManagedFields), size)
 			if size >= maxStoredBytes {
 				t.Errorf("the stored review is %d bytes, want under %d", size, maxStoredBytes)
 			}
@@ -583,6 +596,74 @@ func jsonSize(t *testing.T, v any) int {
 		t.Fatal(err)
 	}
 	return len(raw)
+}
+
+// longestCoachSpec fills a Coach's name and spec at their bounds, applied
+// with kubectl. The API puts no length on a report destination nor on a
+// content tool's name: they take 253 and 63 characters here.
+func longestCoachSpec(t *testing.T, c *v1alpha1.TakeCareCoach) {
+	t.Helper()
+	long := func(prefix string, i, n int) string { return padded(fmt.Sprintf("%s%03d", prefix, i), n) }
+	slot := func() []string {
+		out := make([]string, 16)
+		for i := range out {
+			out[i] = long("c", i, 253)
+		}
+		return out
+	}
+	c.Name = padded(c.Name, v1alpha1.MaxCoachName)
+	c.Spec = v1alpha1.TakeCareCoachSpec{
+		Connectors: v1alpha1.CoachConnectors{
+			Cluster: slot(), Metrics: long("c", 0, 253), Map: long("c", 0, 253), Changes: slot(),
+			History: long("c", 0, 253), Knowledge: slot(), Report: long("c", 0, 253),
+		},
+		Report: v1alpha1.ReportDestinations{Apprentice: long("d", 0, 253), Practitioner: long("d", 1, 253)},
+		Peaks:  peaks(v1alpha1.MaxCoachPeaks),
+		Reviews: v1alpha1.CoachReviewSettings{Before: []metav1.Duration{
+			{Duration: 168 * time.Hour}, {Duration: 72 * time.Hour}, {Duration: 24 * time.Hour}, {Duration: time.Hour},
+		}},
+	}
+	c.Spec.Level, c.Spec.Model = v1alpha1.LevelPractitioner, &v1alpha1.ModelRef{Name: long("m", 0, 63)}
+	c.Spec.DisplayName = v1alpha1.DisplayName(strings.Repeat("🏔", 32))
+	for i := range v1alpha1.MaxCoachNamespaces {
+		c.Spec.Scope.Namespaces = append(c.Spec.Scope.Namespaces, v1alpha1.Namespace(long("n", i, 63)))
+	}
+	for i := range 200 {
+		c.Spec.Scope.Entities = append(c.Spec.Scope.Entities, v1alpha1.EntityKey(long("compute/e", i, 253)))
+	}
+	for i := range 50 {
+		c.Spec.ContentTools = append(c.Spec.ContentTools, long("t", i, 63))
+	}
+	for i := range c.Spec.Peaks {
+		p := &c.Spec.Peaks[i]
+		p.Name = v1alpha1.PeakName(long("p", i, 40))
+		p.Baseline = v1alpha1.PeakBaseline{From: ptrAt("2026-11-20T07:00:00Z"), To: ptrAt("2026-11-27T07:00:00Z")}
+	}
+	lastApplied(t, c)
+}
+
+// longestReviewSpec fills a review's name and spec at their bounds, applied
+// with kubectl.
+func longestReviewSpec(t *testing.T, r *v1alpha1.TakeCarePeakReview) {
+	t.Helper()
+	r.Name = padded(r.Name, 63)
+	r.Spec.CoachRef.Name = strings.Repeat("c", v1alpha1.MaxCoachName)
+	r.Spec.Trigger, r.Spec.Level, r.Spec.Silent = v1alpha1.PeakReviewTriggerOnDemand, v1alpha1.LevelPractitioner, true
+	r.Spec.Peaks = nil
+	for i := range 4 {
+		r.Spec.Peaks = append(r.Spec.Peaks, v1alpha1.PeakName(padded(fmt.Sprintf("p%d", i), 40)))
+	}
+	lastApplied(t, r)
+}
+
+// lastApplied adds the copy of the object kubectl apply keeps on it.
+func lastApplied(t *testing.T, obj client.Object) {
+	t.Helper()
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj.SetAnnotations(map[string]string{"kubectl.kubernetes.io/last-applied-configuration": string(raw)})
 }
 
 // longestFloorLine is a floor line at the longest values CEL admits.
