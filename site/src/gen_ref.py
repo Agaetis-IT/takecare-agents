@@ -27,7 +27,8 @@ def _walk(sch, path, req, out):
 def kinds(root):
     out = {}
     for f in sorted(glob.glob(f'{root}/config/crd/*.yaml')):
-        d = yaml.safe_load(open(f)); n = d['spec']['names']; ver = d['spec']['versions'][0]
+        with open(f) as crd: d = yaml.safe_load(crd)
+        n = d['spec']['names']; ver = d['spec']['versions'][0]
         s = ver['schema']['openAPIV3Schema']; sp = s['properties'].get('spec', {}); st = s['properties'].get('status', {})
         spec, status = [], []
         _walk(sp, 'spec', sp.get('required', []), spec); _walk(st, 'status', [], status)

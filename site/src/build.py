@@ -15,7 +15,7 @@ the canonical and social links to a custom domain later.
 import argparse, json, pathlib, re, shutil, sys
 SRC = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(SRC))
-import gen_ref, i18n_en, whats_new
+import gen_ref, i18n_en, kind_cards, whats_new
 
 SHOWCASE = 'https://takecare.agaetis.fr'
 SITE = 'https://agaetis-it.github.io/takecare-agents'
@@ -77,12 +77,18 @@ def check_version(tpl, changelog):
     whats_new.check_badge(SRC.parent.parent, badge.group(1))
 
 
-def check_kinds(tpl, crds):
+def check_kinds(tpl, crds, shown):
     """The Reference lists every kind of config/crd, and only those: a CRD
     added without its card, or a card left after its CRD, fails the build.
-    The English page only translates the subs, so the source is enough."""
+    Every kind a card's sheet turns over to (shown, from kind_cards.py) has
+    its YAML there. The English page only translates the subs, so the source
+    is enough."""
     i = tpl.index('const KINDS = ['); j = tpl.index('\n];', i)
-    listed = set(re.findall(r'^ \{kind:"([A-Za-z]+)"', tpl[i:j], re.M))
+    entries = re.findall(r'^ \{kind:"([A-Za-z]+)"(.*)', tpl[i:j], re.M)
+    listed = {k for k, _ in entries}
+    bare = sorted(set(shown.values()) - {k for k, rest in entries if 'yaml:`' in rest})
+    if bare:
+        sys.exit(f'template.html: no YAML in KINDS for {", ".join(bare)}, which a card\'s sheet turns over to (site/src/kind_cards.py)')
     missing, extra = sorted(set(crds) - listed), sorted(listed - set(crds))
     if missing or extra:
         sys.exit('template.html: the Reference (KINDS) and config/crd differ:'
@@ -100,7 +106,11 @@ def main():
     tpl = (SRC / 'template.html').read_text()
     changelog = (SRC.parent.parent / 'CHANGELOG.md').read_text()
     check_version(tpl, changelog)
-    check_kinds(tpl, ref['kinds'])
+    try:
+        ref['cards'] = kind_cards.link(kind_cards.cards('fr'), ref['kinds'])
+    except ValueError as e:
+        sys.exit(str(e))
+    check_kinds(tpl, ref['kinds'], ref['cards'])
     # the head of the template only serves the claude.ai previews: drop its font links
     shutil.rmtree(out, ignore_errors=True); (out / 'fr').mkdir(parents=True); (out / 'en').mkdir()
     (out / 'fr' / 'index.html').write_text(page('fr', tpl, (SRC / 'data.fr.js').read_text(), ref, site))

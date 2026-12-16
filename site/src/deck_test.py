@@ -9,6 +9,8 @@ card that exists.
 """
 import json, pathlib, re, unittest
 
+from kind_cards import cards
+
 SRC = pathlib.Path(__file__).resolve().parent
 IMG = SRC.parent / 'assets' / 'img'
 
@@ -28,15 +30,6 @@ fam-ground kubernetes azure aws gcp vsphere
 fam-exo relais bootcamp stresstest
 fam-hum plateforme equipes talkie
 '''.split()
-
-
-def cards(lang):
-    """The CARDS object of data.<lang>.js: one card per line, JSON."""
-    text = (SRC / f'data.{lang}.js').read_text(encoding='utf-8')
-    body = re.search(r'^const CARDS = \{\n(.*?)\n\};$', text, re.S | re.M)
-    if body is None:
-        raise AssertionError(f'data.{lang}.js: no CARDS object')
-    return json.loads('{' + body.group(1) + '}')
 
 
 def js_object(name, text):
@@ -115,16 +108,49 @@ class Deck(unittest.TestCase):
             for k in st:
                 self.assertIn(k, PRODUCT, f'{lang}: ST.{k}')
 
-    def test_every_role_row_has_a_band(self):
-        band = js_object('BAND', self.template)
+    def test_every_role_row_is_neutral(self):
+        # the rows share one neutral band; the colour stays on the cards' pills
         for lang in ('fr', 'en'):
             for fam, keys in rows(lang).items():
                 for k in keys:
                     self.assertEqual(self.fr[k]['fam'], fam, k)
-                    self.assertIn(k, band, k)
+        # an inset line, not a border: a border would widen the band past the width --s counts on
+        self.assertNotIn('const BAND', self.template)
+        self.assertEqual(re.findall(r'\.dr\.band[^{]*\{[^}]*', self.template),
+                         ['.dr.band{overflow-x:auto;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)'])
+
+    def test_every_pill_filters_a_block_of_its_family(self):
+        # a pill shows its family alone: the rows of the agents and the guardrails, a grid for the others
+        pills = json.loads(re.search(r'^const PILLS = (\[.*?\]);', self.template, re.M).group(1))
+        self.assertEqual(sorted(pills), sorted(set(c['of'] for c in self.fr.values() if c['fam'] == 'family')))
+        grids = re.findall(r'\$\{(\[[^\]]*\])\.map\(f=>grid\(f(?:,true)?\)\)', self.template)
+        self.assertEqual(len(grids), 2)
+        shown = {'agent', 'guard'} | {f for g in grids for f in json.loads(g)}
+        self.assertEqual(shown, set(pills))
+        self.assertIn('data-fam="${r.fam}"', self.template)
+        self.assertIn('e.hidden = DKF ? e.dataset.fam!==DKF : e.hasAttribute("data-alone")', self.template)
+        self.assertIn('.dkv [hidden]{display:none!important}', self.template)
+
+    def test_later_cards_hide_on_demand(self):
+        # shown by default; the filter hides the cards planned for later, and an arrow to nothing
+        later = [k for k in PRODUCT if self.fr[k].get('next') == 'later' or k in re.findall(r'(\w+):\{next:"later"', (SRC / 'data.fr.js').read_text(encoding='utf-8'))]
+        self.assertGreater(len(later), 5)
+        self.assertIn('let DKF = "", DKL = false;', self.template)
+        self.assertIn('${r.next==="later"?" later":""}', self.template)
+        self.assertIn('.dkv[data-nolater] .tc.later,.dkv[data-nolater] .cell.later,.dkv[data-nolater] .ar:has(+ .cell.later){display:none}',
+                      self.template)
 
     def test_every_role_row_fits_its_band(self):
-        # the width of a deck card (--s) is a fifth of a band: the role, its report, and three more at most
+        # A row is the role, a line, then its tools, report and instructions joined by two arrows. The width
+        # of a card (--s) leaves out a band's gaps, its arrows and its line, so five cards fill it.
+        self.assertIn('${cell([k])}<span class="sep" aria-hidden="true"></span>${chain([r.outils,[r.rapport],r.consignes])}</div>',
+                      self.template)
+        self.assertIn('.dr .sep{flex:none;width:1px;', self.template)
+        size = re.search(r'--s:clamp\(\d+px,\(100cqw - (\d+)\*var\(--g\) - (\d+)\*var\(--a\) - (\d+)px\)/(\d+),', self.template)
+        self.assertIsNotNone(size, 'the formula of --s')
+        groups, links, cards_ = 4, 3, 5  # four groups of cards, a line and two arrows between them
+        gaps = 2 + (groups + links - 1) + (cards_ - groups)  # the padding, between the items, inside the groups
+        self.assertEqual([int(n) for n in size.groups()], [gaps, 2, 1, cards_])
         for lang, deck in (('fr', self.fr), ('en', self.en)):
             for k in sum(rows(lang).values(), []):
                 self.assertTrue(deck[k]['outils'] and deck[k]['rapport'] and deck[k]['consignes'], f'{lang}: {k}')
