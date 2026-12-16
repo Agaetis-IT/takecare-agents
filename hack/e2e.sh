@@ -567,15 +567,6 @@ masked_phase() {
   kubectl -n "$NS" get takecareinvestigations -o jsonpath='{range .items[?(@.spec.alert.service=="e2e-masking")]}{.status.phase}{end}'
 }
 
-# tool_output_guards checks the Ranger's guards on what a tool returns
-# (spec 09 §4), on the Doc's model route through the gateway, the fake
-# model's /last showing what the provider received. The order of the
-# entries is the guarantee: secret shapes masked whole first, then the PII
-# mask, then the Reject. The samples are made up.
-# doc_journal: the platform Gateway's access log carries the caller's
-# identity on its journal lines (spec 09 §7, lot B3): the demo Doc's agent
-# on its model and MCP paths, the operator on its A2A route's. The log is
-# captured, then searched, never printed.
 # agent_server AGENT CONNECTOR prints the RemoteMCPServer the Agent names
 # for a connector: <agent>-<render hash>-<connector> (issue #549). It fails
 # when the Agent names none, or more than one.
@@ -587,6 +578,15 @@ agent_server() {
 }
 export -f agent_server
 
+# tool_output_guards checks the Ranger's guards on what a tool returns
+# (spec 09 §4), on the Doc's model route through the gateway, the fake
+# model's /last showing what the provider received. The order of the
+# entries is the guarantee: secret shapes masked whole first, then the PII
+# mask, then the Reject. The samples are made up.
+# doc_journal: the platform Gateway's access log carries the caller's
+# identity on its journal lines (spec 09 §7, lot B3): the demo Doc's agent
+# on its model and MCP paths, the operator on its A2A route's. The log is
+# captured, then searched, never printed.
 doc_journal() {
   local lines agent="system:serviceaccount:kagent:takecare-doc-doc" op="system:serviceaccount:${NS}:takecare-operator"
   lines="$(kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=agentgateway-proxy --tail=-1 2>/dev/null || true)"
