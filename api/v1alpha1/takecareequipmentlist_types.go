@@ -21,7 +21,7 @@ const (
 
 // EquipmentRole is a role kind whose instructions the list pins, by its
 // short name.
-// +kubebuilder:validation:Enum=Doc;Kine;Mecano;Guide;Intendant
+// +kubebuilder:validation:Enum=Doc;Kine;Mecano;Guide;Intendant;Coach
 type EquipmentRole string
 
 // Role kinds of the equipment list.
@@ -31,6 +31,7 @@ const (
 	EquipmentRoleMecano    EquipmentRole = "Mecano"
 	EquipmentRoleGuide     EquipmentRole = "Guide"
 	EquipmentRoleIntendant EquipmentRole = "Intendant"
+	EquipmentRoleCoach     EquipmentRole = "Coach"
 )
 
 // EquipmentDigest is a tool set's or an instruction set's digest:

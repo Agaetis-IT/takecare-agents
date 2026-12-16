@@ -55,7 +55,7 @@ spec:
         - sha256:41aa…
       image: registry.example.com/runbooks-mcp@sha256:77be…   # optional, declared, never checked by the operator (§3.2)
   instructions:                 # at most 16
-    - role: Doc                 # Doc, Kine, Mecano, Guide, Intendant
+    - role: Doc                 # Doc, Kine, Mecano, Guide, Intendant, Coach
       digests:                  # 1 to 4: the instruction sets reviewed (§3.3)
         - sha256:c03d…
     - role: Intendant

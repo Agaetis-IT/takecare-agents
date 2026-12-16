@@ -34,7 +34,7 @@ type TakeCareInvestigationSpec struct {
 // RoleRef names the role resource that owns a record: an investigation,
 // a survey or a review.
 type RoleRef struct {
-	// +kubebuilder:validation:Enum=TakeCareDoc;TakeCareIntendant;TakeCareKine;TakeCareMecano
+	// +kubebuilder:validation:Enum=TakeCareDoc;TakeCareIntendant;TakeCareKine;TakeCareMecano;TakeCareCoach
 	Kind string `json:"kind"`
 	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name"`

@@ -1238,6 +1238,35 @@ status:
       answer: "Follow the runbook payments/restart-order: …"
       sources: [{ kind: Runbook, ref: payments/restart-order }]
       outcome: Answered`},
+ {kind:"TakeCareCoach", card:"coach", sub:"Le Coach : son niveau, son périmètre, ses connecteurs (le cluster et les métriques d'abord) et les pics que votre équipe déclare. Seule l'API est livrée : le rôle est prévu en 0.10, et aucun contrôleur ne lit encore cette ressource.", spec:"19-coach.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareCoach
+metadata:
+  name: coach
+  namespace: takecare-system
+spec:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+    report: report
+  report:
+    apprentice: review
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300`},
+ {kind:"TakeCarePeakReview", card:"coach", sub:"Une revue des pics du Coach, avant un pic, après lui ou à la demande. Seule l'API est livrée : le rôle est prévu en 0.10, et aucune revue ne tourne encore.", spec:"19-coach.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCarePeakReview
+metadata:
+  name: review-by-hand
+  namespace: takecare-system
+spec:
+  coachRef: { kind: TakeCareCoach, name: coach }
+  trigger: OnDemand  # PeakDeclared | BeforePeak | AfterPeak | OnDemand
+  peaks: [winter-sales]`},
  {kind:"TakeCareDemo", card:"terrain", sub:"Le Terrain d'entraînement de la démo : le décor billing-api et l'incident à rejouer.", spec:"03-demo.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareDemo
 metadata:

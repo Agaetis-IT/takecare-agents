@@ -132,6 +132,7 @@ spec:
                     - TakeCareIntendant
                     - TakeCareKine
                     - TakeCareMecano
+                    - TakeCareCoach
                     type: string
                   name:
                     minLength: 1

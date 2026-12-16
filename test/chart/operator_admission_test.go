@@ -132,6 +132,18 @@ func TestOperatorAdmission(t *testing.T) {
 // open question, never a default for a new kind.
 var notPausedYet = map[string]string{
 	"takecareguides": "the Guide answers people on request; ADR 0023 predates it",
+	// Decided: a person may pause the Coach (spec 19 §19). The right comes
+	// with its controller, lot CO1b1, which takes it out of this list.
+	"takecarecoaches": "the Coach's API ships before its controller and its pause right",
+}
+
+// plural is a kind's resource name, as controller-gen derives it.
+func plural(kind string) string {
+	k := strings.ToLower(kind)
+	if strings.HasSuffix(k, "ch") {
+		return k + "es"
+	}
+	return k + "s"
 }
 
 // Every role or guardrail kind is either one a person may pause or one
@@ -152,7 +164,7 @@ func TestEveryRoleKindPausedOrNeverPaused(t *testing.T) {
 		}
 		for f := range spec.Type.Fields() {
 			if f.Anonymous && (f.Type == role || f.Type == guardrail) {
-				kinds = append(kinds, strings.ToLower(kind)+"s")
+				kinds = append(kinds, kind)
 			}
 		}
 	}
@@ -184,9 +196,10 @@ func TestEveryRoleKindPausedOrNeverPaused(t *testing.T) {
 			}
 		}
 	}
-	for _, k := range kinds {
+	for _, kind := range kinds {
+		k := plural(kind)
 		paused, policy := slices.Contains(pausable, k), neverPaused[k]
-		role := strings.TrimSuffix(strings.TrimPrefix(k, "takecare"), "s")
+		role := strings.TrimPrefix(strings.ToLower(kind), "takecare")
 		switch {
 		case paused && policy != "":
 			t.Errorf("%s: a person may pause it, and %s refuses the pause", k, policy)

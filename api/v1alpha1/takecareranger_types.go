@@ -133,7 +133,7 @@ type Budget struct {
 
 // RoleModels are the models a role kind may call.
 type RoleModels struct {
-	// +kubebuilder:validation:Enum=TakeCareDoc;TakeCareGuide;TakeCareIntendant;TakeCareKine;TakeCareMecano
+	// +kubebuilder:validation:Enum=TakeCareDoc;TakeCareGuide;TakeCareIntendant;TakeCareKine;TakeCareMecano;TakeCareCoach
 	Kind string `json:"kind"`
 	// The platform's model names.
 	// +kubebuilder:validation:MinItems=1
