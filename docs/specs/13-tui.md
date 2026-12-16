@@ -330,7 +330,7 @@ None sent anywhere. Logs go to standard error, off by default, `--verbose` to tu
 17. The settings files of §3.7: the three sources in their order, the environment first; a `.env` in the current directory not read; only `TAKECARE_` keys read, nothing expanded or run; a file holding the model key with a mode wider than `0600` refused with exit 2 and the value in no output; `--env-file` naming a missing file refused; `config view` masking every value; no value exported and no file written.
 18. `takecare completion zsh|bash|fish` prints a script that names every command of the command table and every flag of each, exits 0 with no kubeconfig and no settings file, and changes when a command is added to the table; another shell exits 2 (unit tests, a golden script per shell, and each shell's syntax check when it is installed).
 
-Criteria 19 to 36, the training ground per role and its shared guard, are in §13.6.8.
+Criteria 19 to 37, the training ground per role and its shared guard, are in §13.6.8.
 
 ## 12. Lots and order
 
@@ -349,7 +349,7 @@ Four code lots and the distribution lot, in this order, then the training ground
 | **TR3** | 0.7.0: `takecare training bench`, a scenario directory, a real cluster as training ground (§13.5) | ~650 / ~600 | later |
 | **TR4a** | 0.10.0: the shared guard (§13.6.1) under every `training` command, old and new, and its table test; `follow` and `verdict` on to the Kiné's review; `training maintenance`; `training survey` (§13.6.2 to §13.6.4) | ~750 / ~850 | 19 to 27 |
 | **TR4b** | 0.10.0: `training ranger`; the demo's Pisteur and `training pisteur` (§13.6.5) | ~600 / ~700 | 28 to 31 |
-| **TR4c** | 0.10.0, once ADR 0042 is accepted: `training guide`, its issuer and its key (§13.6.6) | ~750 / ~800 | 32 to 36 |
+| **TR4c** | 0.10.0, once ADR 0042 is accepted: `training guide`, its issuer and its key (§13.6.6) | ~750 / ~800 | 32 to 37 |
 
 T2 comes before T1 because `review` replaces the most used hand procedure. The screens of T0 and T2 are plain text output and Huh forms; Bubble Tea's full-screen views come with T1, when there is a flow long enough to need them.
 
@@ -441,13 +441,13 @@ A check that fails stops the command with exit 2, naming the check and what it f
 1. It says that the maintenance spends the model key (a run of the demo Mécano at its level, through the training cluster's gateway), and asks before it starts; `--yes` without a terminal.
 2. It creates one `TakeCareMaintenance` for the demo Mécano, `trigger: OnDemand`, as `make demo-maintenance` does, and follows it: its phase, then its findings, its plan and its steps, its pull requests on the fake forge, its blind spots and its publication. It waits at most the time `make demo-maintenance` waits, and `Ctrl-C` stops following without deleting the record.
 3. It scores the maintenance against the scenario `removed-api-upgrade` (spec 14), embedded in the binary, as `make demo-verdict` prints it.
-4. It asks the person's verdict on the plan, then on each step by id (or skip), and records one `TakeCareVerdict` on the maintenance with an item per step judged. Without a terminal, `--value` and `--item` give it; without `--value`, no verdict is recorded and the command says so.
+4. It asks the person's verdict on the plan, then on each step by id (or skip), and records one `TakeCareVerdict` on the maintenance with an item per step judged. Without a terminal, `--value` and `--item` give it, and `--value` is required with `--yes`: without either, the command stops with exit 2 before it creates anything, so that no run is spent without its verdict.
 
 A maintenance already running for the demo Mécano is followed rather than a second one created.
 
 #### 13.6.4 `training survey` (TR4a)
 
-`takecare training survey [--new] [--yes]` shows the demo Intendant's newest survey: its phase, trigger, age, its proposals counted by action and source, then each proposal (id, action, key, source, evidence), read from the survey's status and from the ConfigMap its `status.proposalsConfigMap` names, as `review` reads them (§3.4). It needs no Map checkout and writes no file: turning proposals into Map files stays `takecare review`'s, on a working copy. With `--new`, it first asks for a new survey, `trigger: OnDemand`, which spends the model key for its agent pass: it asks before it starts (`--yes` without a terminal), then waits for its end and shows it. A survey already in flight is followed rather than a second one created.
+`takecare training survey [--new] [--yes]` shows the demo Intendant's newest survey: its phase, trigger, age, its proposals counted by action and source, then each proposal (id, action, key, source, evidence) and the equipment proposals (spec 18 §6), read from the survey's status and from the ConfigMaps its status names, as `review` reads them (§3.4). It ends with the line that, on a real install, `takecare review` turns proposals into Map files and a local commit for a pull request. No verdict is asked: ADR 0023 gives the Intendant none. It needs no Map checkout and writes no file: turning proposals into Map files stays `takecare review`'s, on a working copy. With `--new`, it first asks for a new survey, `trigger: OnDemand`, which spends the model key for its agent pass: it asks before it starts (`--yes` without a terminal), then waits for its end and shows it. A survey already in flight is followed rather than a second one created.
 
 #### 13.6.5 `training ranger` and `training pisteur` (TR4b)
 
@@ -506,6 +506,7 @@ A maintenance already running for the demo Mécano is followed rather than a sec
 | 34 | No chart template or value renders the training issuer or its key: the default, production and demo profiles rendered hold no `demo-app` container in its issuer mode and none of its names | `TestChartRendersNoTrainingIssuer` (`test/chart`) |
 | 35 | A production Rope never trusts it: the operator renders a Rope's issuers from the approved list only, and no code path adds one; the code that makes the key and signs tokens lives in `internal/training`, which no in-cluster binary imports, `demo-app`'s issuer mode included | `TestBibIssuersComeFromTheApprovedListOnly` (golden), `TestNoInClusterBinaryImportsTraining` |
 | 36 | The token, the key and the model key appear in no output, log, process argument or file outside the state directory | a test greps the outputs, the logs and the state directory for test values, as criterion 13 does |
+| 37 | With the Guide on, the training ground stays within `AGENTS.md`'s Docker memory budget (at least 6 GiB), measured on the k3d nodes every 15 s on a released build, as that figure was taken; a figure that moves changes `AGENTS.md`'s line, with the product owner's go | TR4c's measurement, in its pull request |
 
 ## 14. The action commands and the write scope
 
