@@ -1,6 +1,0 @@
-Upgrade note
-
-- On upgrade, every role's routes, policies and A2A backend on the gateway are renamed once, for example `role-doc-doc-mcp-kubernetes` to `role-doc-3-doc-mcp-10-kubernetes` and `ranger-cap-role-doc-doc-model-default` to `ranger-cap-role-doc-3-doc-model-7-default`. The new route and every policy on it, the Bib's and the Ranger's copied from the old route's, exist before the old route is removed, so no call meets fewer checks during the change. Anything of your own that names these objects (a dashboard, an alert on the gateway's `route` label, a script) must use the new names; `kubectl get httproutes,agentgatewaypolicies -n takecare-system -l takecare.agaetis.fr/role-instance` lists them. The carry-over of the old names is removed at 1.0.0-rc.1: upgrade through this release.
-- The model usage of a run in flight across the upgrade is approximate: the part metered on the old route's label is lost, as for a run in flight across any operator restart.
-- Rolling back to the previous release renames the objects back in that release's order, which applies each route before its Bib policy: for a few seconds per route, the route keeps its path identity and is not checked by the Bib.
-- Stored connectors keep validating (CRD validation ratcheting), and a change to one that lists `serviceaccounts/token` or `nodes/proxy` is refused.
