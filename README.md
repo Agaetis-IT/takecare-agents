@@ -14,10 +14,10 @@
 
 TakeCare Agents is a collection of specialised roles (AI agents and guardrails) that take care of your production alongside your teams: Kubernetes and the managed cloud services around it. They govern every AI agent, prepare for the peaks and heal incidents down to their cause. It installs at the customer's site as a **Kubernetes operator**, on an open source stack (agentgateway for every model, tool and agent call, kagent to run the agents, MCP servers as connectors), with the model of their choice. A built-in **demo mode** runs the same product on a local cluster, with a scenery and replayable incidents.
 
-> **Status: 0.9.0-rc.1**, the release candidate of 0.9.0. Seven roles ship: six up to `Practitioner`, the highest level the product offers today, and the Pisteur at `Apprentice`:
+> **Status: 0.9.0-rc.1**, the release candidate of 0.9.0. Seven roles ship: five up to `Practitioner`, the Ranger up to `Expert` in part (a budget per agent and your own Markers; an identity for your own agents after 1.0), and the Pisteur at `Apprentice`:
 >
 > - the **Doc** (incident diagnosis): an alert in, a sourced diagnosis published, with its trace and its cost;
-> - the **Ranger** (AI agent governance): the same rules on every agent at the gateway: a journal, masking, filtering, caps and allowed models, and from 0.9.0, in its `Expert` settings, a budget per agent;
+> - the **Ranger** (AI agent governance): the same rules on every agent at the gateway: a journal, masking, filtering, caps and allowed models, and at `Expert`, in part, a budget per agent from 0.9.0 and your own Markers;
 > - the **Intendant** (infra inventory and mapping): it surveys the ground and proposes what the Map lacks and, from 0.9.0, the entries of the equipment list;
 > - the **Kiné** (problem management): after each incident, it finds the recurrences and the corrective actions still undone, and at `Practitioner` drafts the post-mortem;
 > - the **Mécano** (lifecycle management): it surveys versions, end of support, removed APIs and certificates on the clusters and in your Git, and at `Practitioner` proposes its plan as draft pull requests, which your teams review and merge;
@@ -146,7 +146,7 @@ Every role is a Kubernetes resource that carries its **intervention level**. The
 |---|---|---|
 | Apprentice | `Apprentice` | It observes, on your history or dry-run, touching nothing |
 | Practitioner | `Practitioner` | It works daily and proposes; you approve and launch |
-| Expert | `Expert` | It acts alone, action by action, only where you decided (no role offers it yet) |
+| Expert | `Expert` | It acts alone, action by action, only where you decided (the Ranger, in part, since 0.9.0) |
 
 ```yaml
 apiVersion: takecare.agaetis.fr/v1alpha1
