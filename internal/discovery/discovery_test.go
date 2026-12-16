@@ -358,7 +358,9 @@ func TestServiceWithoutLabels(t *testing.T) {
 	deployments := listed(
 		item("apps/v1", deployment, "billing-api", "app.kubernetes.io/part-of=takecare-demo"),
 		item("apps/v1", deployment, "notifications-worker", "app.kubernetes.io/name=notifications"),
-		item("apps/v1", deployment, "legacy-web", "app=legacy-web,release=production"),
+		// Labels the import does not read (the product owner's choice):
+		// they group nothing, and give no service/other.
+		item("apps/v1", deployment, "legacy-web", "app=other,app.kubernetes.io/instance=other,release=production"),
 		item("apps/v1", deployment, "notifications", "<none>"),
 	)
 	res := survey(t, fakeGround{lists: map[string]answer{demoApps + "/" + deployment: deployments}}.start(t), NewIndex(nil), demoApps)
@@ -392,6 +394,9 @@ func TestServiceWithoutLabels(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Errorf("no proposal for %v", slices.Sorted(maps.Keys(want)))
+	}
+	if p, ok := proposal(res, "service/other"); ok {
+		t.Errorf("a service from a label the import does not read:\n%s", p.Entry)
 	}
 	if l := res.Layers[2]; l.Name != LayerService || l.Seen != 4 || l.Proposed != 4 || int(l.Proposed) != services {
 		t.Errorf("service layer %+v, %d service proposals", l, services)
@@ -636,6 +641,83 @@ func TestServiceWithoutLabelsNeverMerged(t *testing.T) {
 				t.Errorf("service layer's notSeen (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// #426: a fallback name does not move from one survey to the next when a
+// person validates one of two workloads of a name, or validates its
+// compute entry and skips its service: the remaining proposal keeps its
+// key, and so its proposal id in takecare review.
+func TestServiceWithoutLabelsStableAfterValidation(t *testing.T) {
+	validated := func(key, ref string) mapserver.Entry {
+		return mapserver.Entry{Key: key, Provenance: "discovered", Status: statusValidated, Created: oldDate, LastSeen: oldDate,
+			Sources: []map[string]string{{sourceKubernetes: ref}}}
+	}
+	webOf := func(ns string) string { return ns + "/Deployment/web" }
+	const (
+		cronAPI   = "demo-apps/CronJob/api"
+		apiCron   = "service/api.demo-apps.cronjob"
+		webOfDemo = "service/web.demo-apps"
+		webOfACK  = "service/web.ack-system"
+	)
+	for _, tc := range []struct {
+		name  string
+		lists map[string]answer
+		first map[string][]string
+		ix    *Index
+		then  map[string][]string
+	}{
+		{"one of two namespaces validated", map[string]answer{
+			demoApps + "/" + deployment:  listed(workload(apps, deployment, demoApps, "web", "<none>")),
+			ackSystem + "/" + deployment: listed(workload(apps, deployment, ackSystem, "web", "<none>")),
+		}, map[string][]string{
+			webOfDemo: {webOf(demoApps)},
+			webOfACK:  {webOf(ackSystem)},
+		}, NewIndex([]mapserver.Entry{validated(webOfDemo, webOf(demoApps))}), map[string][]string{
+			webOfACK: {webOf(ackSystem)},
+		}},
+		{"one of two kinds validated", map[string]answer{
+			demoApps + "/" + deployment: listed(workload(apps, deployment, demoApps, "api", "<none>")),
+			demoApps + "/" + cronJob:    listed(workload("batch/v1", cronJob, demoApps, "api", "<none>")),
+		}, map[string][]string{
+			apiByKind: {apiOfDemo},
+			apiCron:   {cronAPI},
+		}, NewIndex([]mapserver.Entry{validated(apiByKind, apiOfDemo)}), map[string][]string{
+			apiCron: {cronAPI},
+		}},
+		{"a compute entry validated, its service skipped", map[string]answer{
+			demoApps + "/" + deployment:  listed(workload(apps, deployment, demoApps, "web", "<none>")),
+			ackSystem + "/" + deployment: listed(workload(apps, deployment, ackSystem, "web", "<none>")),
+		}, map[string][]string{
+			webOfDemo: {webOf(demoApps)},
+			webOfACK:  {webOf(ackSystem)},
+		}, NewIndex([]mapserver.Entry{validated("compute/web.demo-apps", webOf(demoApps))}), map[string][]string{
+			webOfDemo: {webOf(demoApps)},
+			webOfACK:  {webOf(ackSystem)},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := fakeGround{lists: tc.lists}.start(t)
+			if diff := cmp.Diff(tc.first, serviceSources(t, survey(t, srv, NewIndex(nil), demoApps, ackSystem))); diff != "" {
+				t.Errorf("first survey (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.then, serviceSources(t, survey(t, srv, tc.ix, demoApps, ackSystem))); diff != "" {
+				t.Errorf("second survey (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// removalOf keeps an entry without kubernetes sources with ("", nil),
+// as on every other path that keeps an entry.
+func TestRemovalOfWithoutKubernetesSources(t *testing.T) {
+	for _, e := range []mapserver.Entry{
+		{Key: "service/billing"},
+		{Key: "environment/prod", Sources: []map[string]string{{"url": "https://billing.example.com"}}},
+	} {
+		if layer, evidence := (&run{}).removalOf(e); layer != "" || evidence != nil {
+			t.Errorf("%s: removalOf = (%q, %v), want (\"\", nil)", e.Key, layer, evidence)
+		}
 	}
 }
 

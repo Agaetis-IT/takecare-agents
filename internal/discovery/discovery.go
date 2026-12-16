@@ -506,8 +506,9 @@ func (r *run) services() {
 		g.evidence = evidence
 	}
 	// By ref: two connectors can list the same workload.
-	unlabeled := map[string]seenObject{}
+	unlabeled, all := map[string]seenObject{}, map[string]seenObject{}
 	for _, o := range r.objects[LayerCompute] {
+		all[o.ref()] = o
 		evidence := []string{o.connector + "/" + toolList}
 		if keys := r.ix.matching(o.ref(), "service"); len(keys) > 0 {
 			l.Seen++
@@ -529,7 +530,7 @@ func (r *run) services() {
 		}
 		join(name, o, evidence)
 	}
-	names := ownNames(unlabeled, func(name string) bool {
+	names := ownNames(unlabeled, all, func(name string) bool {
 		_, inMap := r.ix.entries["service/"+name]
 		return inMap || groups[name] != nil
 	})
@@ -559,10 +560,14 @@ func (r *run) services() {
 
 // ownNames names the service of each unlabeled workload, by its ref: the
 // workload's name, else <name>.[<cluster>.]<namespace>, else that and its
-// kind, the first that is neither taken nor another unlabeled workload's.
-// Two workloads never share a name, whatever the order they were listed
-// in; one with no free name is left out.
-func ownNames(workloads map[string]seenObject, taken func(name string) bool) map[string]string {
+// kind, the first that is not taken, that no other workload of the
+// ground has at that level and that an earlier level did not give
+// another workload. The other workloads are all those listed, those a
+// service already maps included, so that validating or skipping one of
+// two workloads of a name does not rename the other's proposal at the
+// next survey (#426). Two workloads never share a name, whatever the
+// order they were listed in; one with no free name is left out.
+func ownNames(workloads, all map[string]seenObject, taken func(name string) bool) map[string]string {
 	qualified := func(o seenObject) string {
 		return o.Name + "." + strings.ReplaceAll(clusterRef(o.cluster, o.Namespace), "/", ".")
 	}
@@ -573,15 +578,15 @@ func ownNames(workloads map[string]seenObject, taken func(name string) bool) map
 	}
 	names, used := map[string]string{}, map[string]bool{}
 	for _, form := range forms {
-		wanted := map[string][]string{}
-		for ref, o := range workloads {
-			if names[ref] == "" {
-				wanted[form(o)] = append(wanted[form(o)], ref)
-			}
+		count := map[string]int{}
+		for _, o := range all {
+			count[form(o)]++
 		}
-		for name, refs := range wanted {
-			if len(refs) == 1 && !used[name] && !taken(name) {
-				names[refs[0]], used[name] = name, true
+		// At one level, a name counted once is one workload's: the order
+		// of this loop does not matter.
+		for ref, o := range workloads {
+			if name := form(o); names[ref] == "" && count[name] == 1 && !used[name] && !taken(name) {
+				names[ref], used[name] = name, true
 			}
 		}
 	}
@@ -624,6 +629,9 @@ func (r *run) removalOf(e mapserver.Entry) (layer string, evidence []string) {
 		if ref, ok := s[sourceKubernetes]; ok {
 			refs = append(refs, ref)
 		}
+	}
+	if len(refs) == 0 {
+		return "", nil
 	}
 	hybrid := len(refs) < len(e.Sources)
 	// listed: an object's kind was listed in its namespace. orphan: an
