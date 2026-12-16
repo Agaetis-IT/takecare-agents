@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
@@ -82,9 +83,11 @@ const verbApply, verbDelete = "apply", "delete"
 func (w write) String() string { return w.verb + " " + w.kind + " " + w.name }
 
 // recorder wraps a client, records every write and fails the one whose
-// index is failAt (from 0; negative fails none).
+// index is failAt (from 0; negative fails none). It records the kind of
+// every list too.
 type recorder struct {
 	writes []write
+	lists  []string
 	failAt int
 }
 
@@ -115,6 +118,12 @@ func (r *recorder) client(c client.WithWatch) client.WithWatch {
 				return err
 			}
 			return c.Delete(ctx, obj, opts...)
+		},
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if u, ok := list.(*unstructured.UnstructuredList); ok {
+				r.lists = append(r.lists, u.GetKind())
+			}
+			return c.List(ctx, list, opts...)
 		},
 	})
 }
@@ -286,9 +295,27 @@ func TestEnsureAgentFailures(t *testing.T) {
 	}
 }
 
-// An agent rendered by 0.9.0 has its servers named <agent>-<connector>:
-// the first render after the upgrade switches it to the new names and
-// deletes them.
+// noModels stands for the engine's model configurations, which the tool
+// servers do not depend on.
+type noModels struct{ engine.Models }
+
+func (noModels) EnsureModel(context.Context, engine.Model) error { return nil }
+
+// sorted is a sorted copy of names.
+func sorted(names []string) []string {
+	out := slices.Clone(names)
+	slices.Sort(out)
+	return out
+}
+
+// An agent rendered by 0.9.0 has its servers named <agent>-<connector>,
+// and its Agent the hash of its render, which server names are not part
+// of. Through roleagent.Apply, its render is held: it keeps 0.9.0's
+// servers, nothing is written or deleted, and the namespace's agents are
+// not listed at each reconcile. Its next render change writes the new
+// servers, switches the Agent to them and deletes 0.9.0's (the product
+// owner's decision on issue #549: no forced roll at the upgrade). Before,
+// every held reconcile listed the namespace's Agents.
 func TestUpgradeFromConnectorNames(t *testing.T) {
 	c := watchClient(t)
 	ctx := context.Background()
@@ -303,27 +330,51 @@ func TestUpgradeFromConnectorNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	agent := renderAgent(a, labels, "0.9.0", old)
+	g := &Agents{Client: c}
+	agent := renderAgent(a, labels, g.Hash(a), old)
 	if err := c.Patch(ctx, agent, client.Apply, client.FieldOwner("takecare-operator"), client.ForceOwnership); err != nil { //nolint:staticcheck // as above
 		t.Fatal(err)
 	}
-	if err := (&Agents{Client: c}).EnsureAgent(ctx, a); err != nil {
+
+	held := func(t *testing.T, d engine.Agent, servers []string) {
+		t.Helper()
+		rec := &recorder{failAt: -1}
+		if err := roleagent.Apply(ctx, &Agents{Client: rec.client(c)}, noModels{}, d, engine.Model{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(rec.writes) != 0 {
+			t.Errorf("a held render wrote %v", rec.writes)
+		}
+		if slices.ContainsFunc(rec.lists, func(k string) bool { return k != "RemoteMCPServerList" }) {
+			t.Errorf("a held render listed %v, want its servers only", rec.lists)
+		}
+		if got := agentServers(ctx, t, c, d.Name); fmt.Sprint(got) != fmt.Sprint(servers) {
+			t.Errorf("the Agent names %v, want %v", got, servers)
+		}
+		if got := serverNames(ctx, t, c, d.Name); fmt.Sprint(sorted(got)) != fmt.Sprint(sorted(servers)) {
+			t.Errorf("servers %v, want %v", got, servers)
+		}
+	}
+	for range 2 {
+		held(t, a, old)
+	}
+
+	b := changed()
+	if err := roleagent.Apply(ctx, g, noModels{}, b, engine.Model{}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{serverOf(t, a, 0), serverOf(t, a, 1)}
-	if got := agentServers(ctx, t, c, a.Name); fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("the Agent names %v, want %v", got, want)
+	want := []string{serverOf(t, b, 0), serverOf(t, b, 1)}
+	if got := agentServers(ctx, t, c, b.Name); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("after the render change, the Agent names %v, want %v", got, want)
 	}
-	got := serverNames(ctx, t, c, a.Name)
-	slices.Sort(got)
-	slices.Sort(want)
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("servers %v, want %v: 0.9.0's %v gone", got, want, old)
+	if got := serverNames(ctx, t, c, b.Name); fmt.Sprint(sorted(got)) != fmt.Sprint(sorted(want)) {
+		t.Errorf("after the render change, servers %v, want %v: 0.9.0's %v gone", got, want, old)
 	}
+	held(t, b, want)
 }
 
-// A server an Agent still names is kept, whoever's Agent it is, and goes
-// at the first prune after no Agent names it.
+// A server an Agent or a SandboxAgent still names is kept, whoever's it
+// is, and goes at the first prune after none names it.
 func TestPruneWaitsForTheAgents(t *testing.T) {
 	c := watchClient(t)
 	ctx := context.Background()
@@ -345,14 +396,30 @@ func TestPruneWaitsForTheAgents(t *testing.T) {
 	if !slices.Contains(serverNames(ctx, t, c, a.Name), gone) {
 		t.Fatalf("%s deleted while an Agent names it", gone)
 	}
+	// A person's SandboxAgent naming it keeps it as well: kagent watches
+	// a server for both kinds.
+	sandbox := renderAgent(other, map[string]string{}, "h", []string{"unrelated", gone})
+	sandbox.SetGroupVersionKind(sandboxAgentGVK)
+	if err := c.Create(ctx, sandbox); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.Delete(ctx, holder); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.PruneServers(ctx, b); err != nil {
 		t.Fatal(err)
 	}
+	if !slices.Contains(serverNames(ctx, t, c, a.Name), gone) {
+		t.Fatalf("%s deleted while a SandboxAgent names it", gone)
+	}
+	if err := c.Delete(ctx, sandbox); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.PruneServers(ctx, b); err != nil {
+		t.Fatal(err)
+	}
 	if slices.Contains(serverNames(ctx, t, c, a.Name), gone) {
-		t.Errorf("%s left once no Agent names it", gone)
+		t.Errorf("%s left once no agent names it", gone)
 	}
 	if err := g.DeleteAgent(ctx, engineNS, b.Name); err != nil {
 		t.Fatal(err)

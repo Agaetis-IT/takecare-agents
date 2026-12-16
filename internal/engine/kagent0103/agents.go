@@ -29,6 +29,7 @@ import (
 var (
 	agentGVK           = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "Agent"}
 	remoteMCPServerGVK = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "RemoteMCPServer"}
+	sandboxAgentGVK    = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "SandboxAgent"}
 )
 
 // Field names that recur in the rendered objects.
@@ -200,7 +201,10 @@ func (g *Agents) EnsureAgent(ctx context.Context, a engine.Agent) error {
 // that no Agent names any more: EnsureAgent's last step, for a render the
 // engine already holds. A prune that failed, or that kept a server an
 // Agent read from a cache that had not seen the switch still named, ends
-// here at a later reconcile.
+// here at a later reconcile. An agent rendered by 0.9.0 keeps its
+// <agent>-<connector> servers, which its own Agent names, until its next
+// render change: nothing is deleted, and one Get of that Agent is the
+// only read beyond its servers' list.
 func (g *Agents) PruneServers(ctx context.Context, a engine.Agent) error {
 	labels := agentLabels(a)
 	keep := map[string]bool{}
@@ -356,8 +360,11 @@ func toAny(in []string) []any {
 }
 
 // prune deletes the agent's tool servers that are no longer rendered
-// (keep) and that no Agent of the namespace names: one still named by an
-// Agent, as read, waits for a later call. With deleting, the agent itself
+// (keep) and that no Agent or SandboxAgent of the namespace names: one
+// still named, as read, waits for a later call. The agent's own Agent is
+// read first: when it names every stale server, as it does for an agent
+// rendered by 0.9.0 until its next render change, nothing is deleted and
+// the namespace's agents are not listed. With deleting, the agent itself
 // is gone, and every tool server of it goes.
 func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[string]bool, deleting bool) error {
 	if len(validation.IsValidLabelValue(name)) > 0 {
@@ -372,9 +379,9 @@ func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[str
 		return fmt.Errorf("list RemoteMCPServers of %s: %w", name, err)
 	}
 	named := map[string]bool{}
-	if !deleting && slices.ContainsFunc(list.Items, func(s unstructured.Unstructured) bool { return !keep[s.GetName()] }) {
+	if !deleting {
 		var err error
-		if named, err = g.namedServers(ctx, namespace); err != nil {
+		if named, err = g.namedServers(ctx, namespace, name, list.Items, keep); err != nil {
 			return err
 		}
 	}
@@ -389,31 +396,62 @@ func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[str
 	return nil
 }
 
-// namedServers are the RemoteMCPServers of the namespace that an Agent of
-// it names among its tools (v1alpha2 McpServerTool: apiGroup kagent.dev or
-// empty, kind RemoteMCPServer, the Agent's namespace unless it names one).
-func (g *Agents) namedServers(ctx context.Context, namespace string) (map[string]bool, error) {
-	agents := &unstructured.UnstructuredList{}
-	agents.SetGroupVersionKind(agentGVK.GroupVersion().WithKind("AgentList"))
-	if err := g.Client.List(ctx, agents, client.InNamespace(namespace)); err != nil {
-		return nil, fmt.Errorf("list Agents of %s: %w", namespace, err)
-	}
+// namedServers are the stale servers (those of servers not in keep) that
+// an Agent or a SandboxAgent of the namespace names, read live. None
+// stale: nothing is read. The agent's own Agent is read first, with one
+// Get; the namespace's Agents and SandboxAgents are listed only when it
+// leaves a stale server unnamed, that is once a render switched it to
+// new servers. Both kinds are read: a person's agent may name a role's
+// server, and kagent watches its servers for both.
+func (g *Agents) namedServers(ctx context.Context, namespace, name string, servers []unstructured.Unstructured, keep map[string]bool) (map[string]bool, error) {
 	named := map[string]bool{}
-	for _, a := range agents.Items {
-		tools, _, _ := unstructured.NestedSlice(a.Object, "spec", "declarative", "tools")
-		for _, t := range tools {
-			item, _ := t.(map[string]any)
-			ref, _ := item["mcpServer"].(map[string]any)
-			group, _ := ref["apiGroup"].(string)
-			kind, _ := ref["kind"].(string)
-			ns, _ := ref["namespace"].(string)
-			server, _ := ref[keyName].(string)
-			if (group == kagentGroup || group == "") && kind == remoteMCPServerGVK.Kind && (ns == "" || ns == namespace) {
-				named[server] = true
-			}
+	unnamed := func() bool {
+		return slices.ContainsFunc(servers, func(s unstructured.Unstructured) bool { return !keep[s.GetName()] && !named[s.GetName()] })
+	}
+	if !unnamed() {
+		return named, nil
+	}
+	own := &unstructured.Unstructured{}
+	own.SetGroupVersionKind(agentGVK)
+	switch err := g.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, own); {
+	case err == nil:
+		addNamed(named, own, namespace)
+		if !unnamed() {
+			return named, nil
+		}
+	case !apierrors.IsNotFound(err):
+		return nil, fmt.Errorf("get Agent %s/%s: %w", namespace, name, err)
+	}
+	for _, gvk := range []schema.GroupVersionKind{agentGVK, sandboxAgentGVK} {
+		agents := &unstructured.UnstructuredList{}
+		agents.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+		if err := g.Client.List(ctx, agents, client.InNamespace(namespace)); err != nil {
+			return nil, fmt.Errorf("list %ss of %s: %w", gvk.Kind, namespace, err)
+		}
+		for i := range agents.Items {
+			addNamed(named, &agents.Items[i], namespace)
 		}
 	}
 	return named, nil
+}
+
+// addNamed adds the RemoteMCPServers of the namespace an Agent or a
+// SandboxAgent names among its tools (v1alpha2 McpServerTool: apiGroup
+// kagent.dev or empty, kind RemoteMCPServer, the agent's namespace unless
+// it names one).
+func addNamed(named map[string]bool, agent *unstructured.Unstructured, namespace string) {
+	tools, _, _ := unstructured.NestedSlice(agent.Object, "spec", "declarative", "tools")
+	for _, t := range tools {
+		item, _ := t.(map[string]any)
+		ref, _ := item["mcpServer"].(map[string]any)
+		group, _ := ref["apiGroup"].(string)
+		kind, _ := ref["kind"].(string)
+		ns, _ := ref["namespace"].(string)
+		server, _ := ref[keyName].(string)
+		if (group == kagentGroup || group == "") && kind == remoteMCPServerGVK.Kind && (ns == "" || ns == namespace) {
+			named[server] = true
+		}
+	}
 }
 
 // AgentReadiness implements engine.Agents: kagent sets Accepted once it
