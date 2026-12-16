@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -426,5 +428,40 @@ func TestPruneWaitsForTheAgents(t *testing.T) {
 	}
 	if left := serverNames(ctx, t, c, b.Name); len(left) != 0 {
 		t.Errorf("servers left after the deletion: %v", left)
+	}
+}
+
+// Without the SandboxAgent CRD (a kagent installed without it), the
+// prune reads that kind as an empty list and still deletes a stale
+// server; without the Agent CRD it fails, as every other read does.
+func TestPruneWithoutSandboxAgentKind(t *testing.T) {
+	c := watchClient(t)
+	ctx := context.Background()
+	a, b := sampleAgent(), changed()
+	if err := (&Agents{Client: c}).EnsureAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	gone := serverOf(t, a, 0)
+	missing := func(kind string) client.WithWatch {
+		return interceptor.NewClient(c, interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if u, ok := list.(*unstructured.UnstructuredList); ok && u.GetKind() == kind+"List" {
+					return &meta.NoKindMatchError{GroupKind: schema.GroupKind{Group: kagentGroup, Kind: kind}, SearchedVersions: []string{kagentVersion}}
+				}
+				return c.List(ctx, list, opts...)
+			},
+		})
+	}
+	if err := (&Agents{Client: missing("Agent")}).EnsureAgent(ctx, b); !meta.IsNoMatchError(err) {
+		t.Fatalf("without the Agent kind: got %v, want a no-match error", err)
+	}
+	if !slices.Contains(serverNames(ctx, t, c, a.Name), gone) {
+		t.Fatalf("%s deleted while the Agents could not be read", gone)
+	}
+	if err := (&Agents{Client: missing("SandboxAgent")}).EnsureAgent(ctx, b); err != nil {
+		t.Fatalf("without the SandboxAgent kind: %v", err)
+	}
+	if slices.Contains(serverNames(ctx, t, c, a.Name), gone) {
+		t.Errorf("%s left without the SandboxAgent kind", gone)
 	}
 }

@@ -798,7 +798,7 @@ run() {
   check "the Doc east (demo-apps on east) is Ready, no blind spot, no ScopeOverlap with the demo Doc (ADR 0016 §5)" \
     bash -c "[[ \$(kubectl -n $NS get takecaredoc east -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}{.status.blindSpots}') == True && \$(kubectl -n $NS get takecaredoc doc east -o jsonpath='{.items[*].status.conditions[?(@.type==\"Ready\")].reason}') != *ScopeOverlap* ]]"
   check "the Doc east's agent is given the east connector's tools (pods_list)" \
-    bash -c "[[ \$(kubectl -n kagent get agent takecare-doc-east -o jsonpath='{.spec.declarative.tools[?(@.mcpServer.name==\"takecare-doc-east-east\")].mcpServer.toolNames}') == *pods_list* ]]"
+    bash -c "s=\$(agent_server takecare-doc-east east) && [[ \$(kubectl -n kagent get agent takecare-doc-east -o jsonpath=\"{.spec.declarative.tools[?(@.mcpServer.name==\\\"\$s\\\")].mcpServer.toolNames}\") == *pods_list* ]]"
   check "no investigation routes to the Doc east yet (the alerts are on the unnamed cluster)" \
     bash -c "[[ -z \$(kubectl -n $NS get takecareinvestigations -o jsonpath='{.items[?(@.spec.roleRef.name==\"east\")].metadata.name}') ]]"
   east_alert

@@ -16,6 +16,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -402,7 +403,8 @@ func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[str
 // Get; the namespace's Agents and SandboxAgents are listed only when it
 // leaves a stale server unnamed, that is once a render switched it to
 // new servers. Both kinds are read: a person's agent may name a role's
-// server, and kagent watches its servers for both.
+// server, and kagent watches its servers for both. A cluster without the
+// SandboxAgent CRD has none; without the Agent CRD the read fails.
 func (g *Agents) namedServers(ctx context.Context, namespace, name string, servers []unstructured.Unstructured, keep map[string]bool) (map[string]bool, error) {
 	named := map[string]bool{}
 	unnamed := func() bool {
@@ -425,7 +427,12 @@ func (g *Agents) namedServers(ctx context.Context, namespace, name string, serve
 	for _, gvk := range []schema.GroupVersionKind{agentGVK, sandboxAgentGVK} {
 		agents := &unstructured.UnstructuredList{}
 		agents.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
-		if err := g.Client.List(ctx, agents, client.InNamespace(namespace)); err != nil {
+		switch err := g.Client.List(ctx, agents, client.InNamespace(namespace)); {
+		case gvk == sandboxAgentGVK && meta.IsNoMatchError(err):
+			// A kagent installed without the SandboxAgent CRD: none can
+			// name a server (the Pisteur skips that kind the same way).
+			continue
+		case err != nil:
 			return nil, fmt.Errorf("list %ss of %s: %w", gvk.Kind, namespace, err)
 		}
 		for i := range agents.Items {
