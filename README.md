@@ -14,15 +14,17 @@
 
 TakeCare Agents is a collection of specialised roles (AI agents and guardrails) that take care of your production alongside your teams: Kubernetes and the managed cloud services around it. They govern every AI agent, prepare for the peaks and heal incidents down to their cause. It installs at the customer's site as a **Kubernetes operator**, on an open source stack (agentgateway for every model, tool and agent call, kagent to run the agents, MCP servers as connectors), with the model of their choice. A built-in **demo mode** runs the same product on a local cluster, with a scenery and replayable incidents.
 
-> **Status: 0.8.0.** Seven roles ship: six up to `Practitioner`, the highest level the product offers today, and the Pisteur at `Apprentice`:
+> **Status: 0.9.0-rc.1**, the release candidate of 0.9.0. Seven roles ship: five up to `Practitioner`, the Ranger up to `Expert` in part (a budget per agent and your own Markers; an identity for your own agents after 1.0), and the Pisteur at `Apprentice`:
 >
 > - the **Doc** (incident diagnosis): an alert in, a sourced diagnosis published, with its trace and its cost;
-> - the **Ranger** (AI agent governance): the same rules on every agent at the gateway: a journal, masking, filtering, caps and allowed models;
-> - the **Intendant** (infra inventory and mapping): it surveys the ground and proposes what the Map lacks;
+> - the **Ranger** (AI agent governance): the same rules on every agent at the gateway: a journal, masking, filtering, caps and allowed models, and at `Expert`, in part, a budget per agent from 0.9.0 and your own Markers;
+> - the **Intendant** (infra inventory and mapping): it surveys the ground and proposes what the Map lacks and, from 0.9.0, the entries of the equipment list;
 > - the **Kiné** (problem management): after each incident, it finds the recurrences and the corrective actions still undone, and at `Practitioner` drafts the post-mortem;
 > - the **Mécano** (lifecycle management): it surveys versions, end of support, removed APIs and certificates on the clusters and in your Git, and at `Practitioner` proposes its plan as draft pull requests, which your teams review and merge;
 > - the **Guide** (team upskilling): it answers your teams' AI assistants through the Rope, read-only, with its sources, and at `Practitioner` walks them through a runbook's steps, in lead-climber mode ([how-to](docs/how-to/guide.md)); from 0.8.0, it also holds a person's own conversations through `takecare guide`, in full mode;
 > - the **Pisteur** (vulnerability management), from 0.8.0, at `Apprentice` only: without a model and read-only, it checks the agent platform (MCP servers, agents, Kubernetes rights, the gateway, images, traces) and says where it gives way ([how-to](docs/how-to/pisteur-findings.md)).
+>
+> From 0.9.0, each TakeCare agent wears its **Bib**, an identity the gateway checks at every call ([ADR 0030](docs/adr/0030-bib-sidecar-for-takecare-agents.md)), and the **equipment list**, kept in your Git, pins the MCP servers and the instructions that may equip an agent ([how-to](docs/how-to/equipment-list.md)).
 >
 > The [`takecare` command](docs/how-to/takecare-command.md), the teams' console, ships with each release: `init`, `status`, `discover`, `review`, `validate` and `version`, read-only on the cluster; from 0.6.0, `verdict`, `pause` and `resume`, which write only a person's own verdict on a run and a role's pause, with their own identity ([ADR 0023](docs/adr/0023-human-actions.md)), and `training`, the demo on a k3d cluster of your own from the released and signed images and charts; from 0.7.0, `completion`, and `guide`, a client of a Guide's Rope (a person's conversations from 0.8.0). The Coach and the Nutri are not built yet. The nine images (the operator; the report, Map, front, history, code, releases and corpus MCP servers; the demo application) and the three charts are on `ghcr.io/agaetis-it`; the [CHANGELOG](CHANGELOG.md) says what each release brings.
 
@@ -42,15 +44,17 @@ helm install takecare      oci://ghcr.io/agaetis-it/charts/takecare      -n take
 
 From 0.7.0, the Guide's Rope, the only entry exposed outside the cluster, is off by default (`rope.enabled`); it needs the chart's NetworkPolicies and the bundled agentgateway, and an upgrade from 0.6.x upgrades `takecare-crds` first for its kinds ([the Guide](docs/how-to/guide.md), [CHANGELOG](CHANGELOG.md)).
 
-From 0.8.0, an upgrade from 0.7.x upgrades `takecare-crds` first for the `TakeCarePisteur` kind; the engine's agent pods get an egress NetworkPolicy that lets them reach only DNS, the gateway, kagent's controller and your collector (named in `networkPolicies.engineAgentsEgress.otlp` if kagent exports traces); and the released charts name the images by digest, so a mirror copies each image's index as is. Read the upgrade notes in the [CHANGELOG](CHANGELOG.md) before upgrading.
+From 0.8.0, an upgrade from 0.7.x upgrades `takecare-crds` first for the `TakeCarePisteur` kind; the engine's agent pods get an egress NetworkPolicy that lets them reach only DNS, the gateway, kagent's controller and your collector (named in `networkPolicies.engineAgentsEgress.otlp` if kagent exports traces); and the released charts name the images by digest, so a mirror copies each image's index as is.
+
+From 0.9.0, an upgrade from 0.8.x upgrades `takecare-crds` first for the `TakeCareEquipmentList` kind. Before it, label the Secrets your url connectors send as headers, and list the files the Mécano may change in each repository of `addons.codePropose`; the upgrade rolls every role's agent, whose pod gains the Bib's sidecar, an image a mirror must hold. Read the upgrade notes in the [CHANGELOG](CHANGELOG.md) before upgrading.
 
 From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest, with cosign v3 (or v2.6+ with `--new-bundle-format`), against the exact identity of the version you install: the release workflow at its tag (each release page shows the commands for its version):
 
 ```bash
-cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.8.0' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.8.0
-cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.8.0' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.8.0
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.9.0-rc.1' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.9.0-rc.1
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.9.0-rc.1' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.9.0-rc.1
 ```
 
 To accept any release of this repository without naming the version, replace `--certificate-identity '…'` with `--certificate-identity-regexp '^https://github\.com/Agaetis-IT/takecare-agents/\.github/workflows/release\.yaml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'`: it matches the release workflow at a version tag, and nothing else.
@@ -70,30 +74,30 @@ The formula installs the release's own binary, for Apple silicon or Intel, and c
 
 From 0.7.0 on, the formula also installs the shell completions for zsh, bash and fish; elsewhere, `takecare completion zsh|bash|fish` prints the script ([how to load it](docs/how-to/takecare-command.md#shell-completion)).
 
-On Linux and Windows, each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command on `amd64` and `arm64`: archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt` (the macOS archives are attached too, for the formula). Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.8.0 on Linux amd64:
+On Linux and Windows, each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command on `amd64` and `arm64`: archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt` (the macOS archives are attached too, for the formula). Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.9.0-rc.1 on Linux amd64:
 
 ```bash
-gh release download v0.8.0 --repo Agaetis-IT/takecare-agents -p 'takecare-0.8.0-linux-amd64.tar.gz' -p 'takecare-0.8.0-checksums.txt'
-sha256sum -c --ignore-missing takecare-0.8.0-checksums.txt
-tar -xzf takecare-0.8.0-linux-amd64.tar.gz
-install -m 0755 takecare-0.8.0-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
+gh release download v0.9.0-rc.1 --repo Agaetis-IT/takecare-agents -p 'takecare-0.9.0-rc.1-linux-amd64.tar.gz' -p 'takecare-0.9.0-rc.1-checksums.txt'
+sha256sum -c --ignore-missing takecare-0.9.0-rc.1-checksums.txt
+tar -xzf takecare-0.9.0-rc.1-linux-amd64.tar.gz
+install -m 0755 takecare-0.9.0-rc.1-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
 takecare version
 ```
 
 From 0.6.0, the checksums file is signed too, keyless with cosign, and its signature is attached as `takecare-<version>-checksums.txt.sigstore.json`. Download it with the checksums file, check the signature with cosign v3 (or v2.6+ with `--new-bundle-format`), then the archive against the checksums file:
 
 ```bash
-cosign verify-blob --bundle takecare-0.8.0-checksums.txt.sigstore.json \
-  --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.8.0' \
+cosign verify-blob --bundle takecare-0.9.0-rc.1-checksums.txt.sigstore.json \
+  --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.9.0-rc.1' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  takecare-0.8.0-checksums.txt
-sha256sum -c --ignore-missing takecare-0.8.0-checksums.txt
+  takecare-0.9.0-rc.1-checksums.txt
+sha256sum -c --ignore-missing takecare-0.9.0-rc.1-checksums.txt
 ```
 
 On any system, Go builds it from source (the module path is lower case):
 
 ```bash
-go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.8.0
+go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.9.0-rc.1
 ```
 
 Its settings, the model key of `takecare training` among them, come from the environment, a file named with `--env-file`, or your user file `~/.config/takecare/env` (`~/Library/Application Support/takecare/env` on macOS), kept at mode `0600`; a `.env` in the current directory is not read ([settings](docs/how-to/takecare-command.md#settings-and-the-model-key)).
@@ -132,7 +136,7 @@ The picture predates the Pisteur: it shows the nine other roles.
 
 Agents: Intendant, Coach, Nutri, Guide, Doc, Kiné, Mécano. Guardrails, which are not agents and apply to every agent, vendors' agents included: Ranger, Psy and Pisteur.
 
-Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests; and the **Guide**, which answers the teams' assistants through the Rope, read-only, in lead-climber mode (and, from 0.8.0, a person's conversations through `takecare guide`). Each goes up to `Practitioner`. From 0.8.0, the **Pisteur** too, at `Apprentice` only: it checks the agent platform, read-only and without a model, and reports its findings and the Markers it would propose in its status.
+Delivered so far: the **Doc**, which on every alert investigates read-only and posts a sourced diagnosis to Slack (the root cause, the ruled-out leads, who should act), and you decide on the treatment; the **Ranger**; the **Intendant**; the **Kiné**, which reviews each incident against the history; the **Mécano**, which keeps versions, end of support and certificates in check and proposes its upgrade plan as draft pull requests; and the **Guide**, which answers the teams' assistants through the Rope, read-only, in lead-climber mode (and, from 0.8.0, a person's conversations through `takecare guide`). Each goes up to `Practitioner`. From 0.8.0, the **Pisteur** too, at `Apprentice` only: it checks the agent platform, read-only and without a model, and reports its findings and the Markers it would propose in its status. From 0.9.0, each of these agents wears its Bib, and the equipment list decides what may equip them.
 
 ## The principle: the level is declared
 
@@ -142,7 +146,7 @@ Every role is a Kubernetes resource that carries its **intervention level**. The
 |---|---|---|
 | Apprentice | `Apprentice` | It observes, on your history or dry-run, touching nothing |
 | Practitioner | `Practitioner` | It works daily and proposes; you approve and launch |
-| Expert | `Expert` | It acts alone, action by action, only where you decided (no role offers it yet) |
+| Expert | `Expert` | It acts alone, action by action, only where you decided (the Ranger, in part, since 0.9.0) |
 
 ```yaml
 apiVersion: takecare.agaetis.fr/v1alpha1
@@ -187,7 +191,7 @@ Alertmanager ──webhook──▶ takecare-operator ──A2A task──▶ ka
 every investigation = one OpenTelemetry trace (GenAI semantic conventions) ──▶ OTLP
 ```
 
-The diagram follows the Doc; the Intendant, the Kiné, the Mécano and the Guide run the same way, on kagent behind the gateway. A2A calls, tool calls and model calls all go through agentgateway. The Guide is also reached from outside: your teams' assistants, and the people it names through `takecare guide`, call it through the Rope, an A2A endpoint of the operator behind a Gateway of its own, in TLS, each call carrying its Bib, an OIDC token checked against the approved list ([ADR 0026](docs/adr/0026-bib-customer-oidc-jwt.md), [ADR 0027](docs/adr/0027-rope-external-tls-listener.md)). The Pisteur runs no agent: the operator itself checks the agent platform, read-only and without a model, and reads your namespaces through a `kubernetes` connector ([ADR 0028](docs/adr/0028-pisteur-role.md)).
+The diagram follows the Doc; the Intendant, the Kiné, the Mécano and the Guide run the same way, on kagent behind the gateway. A2A calls, tool calls and model calls all go through agentgateway. The Guide is also reached from outside: your teams' assistants, and the people it names through `takecare guide`, call it through the Rope, an A2A endpoint of the operator behind a Gateway of its own, in TLS, each call carrying its Bib, an OIDC token checked against the approved list ([ADR 0026](docs/adr/0026-bib-customer-oidc-jwt.md), [ADR 0027](docs/adr/0027-rope-external-tls-listener.md)). Inside the cluster, TakeCare's own agents carry theirs too, their ServiceAccount's token, presented by a sidecar and checked by the gateway at every call ([ADR 0030](docs/adr/0030-bib-sidecar-for-takecare-agents.md)). The Pisteur runs no agent: the operator itself checks the agent platform, read-only and without a model, and reads your namespaces through a `kubernetes` connector ([ADR 0028](docs/adr/0028-pisteur-role.md)).
 
 - **`takecare-operator`** (Go, kubebuilder) translates TakeCare resources into building-block configuration and RBAC, triggers investigations and publishes their results. It installs nothing and does not reason itself.
 - **kagent** runs the agents ([ADR 0007](docs/adr/0007-agent-engine-kagent.md), confirmed by [spike 001](docs/spikes/001-kagent-doc-engine.md)). Agents talk to each other over **A2A** ([ADR 0009](docs/adr/0009-agents-talk-over-a2a.md)).
@@ -268,14 +272,15 @@ The demo caps each role's route to its model at 2,000,000 tokens an hour (`range
 | [`docs/specs/14-scenarios.md`](docs/specs/14-scenarios.md) | Scenarios (draft): one format for the demo, the benches and the training ground |
 | [`docs/specs/15-psy-homologation.md`](docs/specs/15-psy-homologation.md) | The Psy for 1.0: scoring grids, a calibrated judge, test grounds, homologation and the release gate |
 | [`docs/specs/15b-psy-kind.md`](docs/specs/15b-psy-kind.md) | The Psy in the customer's cluster for 1.0: the `TakeCarePsy` kind samples the roles' runs and scores them on their grids' live criteria with the calibrated judge, flags drift and never acts |
-| [`docs/specs/16-guide.md`](docs/specs/16-guide.md) | The Guide (lead-climber mode shipped in 0.7.0): lead climber through the Rope, full mode in the `takecare` command (Slack after 1.0), the Bib, the conversation record and the bench; the plan of lot G6, the Bib of TakeCare's own agents (ADR 0030, accepted) |
+| [`docs/specs/16-guide.md`](docs/specs/16-guide.md) | The Guide (lead-climber mode shipped in 0.7.0): lead climber through the Rope, full mode in the `takecare` command (Slack after 1.0), the Bib, the conversation record and the bench; lot G6, the Bib of TakeCare's own agents (ADR 0030, shipped in 0.9.0) |
 | [`docs/specs/17-pisteur.md`](docs/specs/17-pisteur.md) | The Pisteur: vulnerability management, model-free checks of the agent platform at Apprentice from 0.8.0, the watch of advisories on the agent platform planned for 1.0 (ADR 0040), attacks on a copy of an agent from Practitioner |
-| [`docs/specs/18-base-camp-list.md`](docs/specs/18-base-camp-list.md) | The base camp's equipment list: the MCP servers and instructions an agent may be equipped with, pinned in the customer's Git, applied by the operator, proposed by the Intendant |
+| [`docs/specs/18-base-camp-list.md`](docs/specs/18-base-camp-list.md) | The base camp's equipment list (shipped in 0.9.0): the MCP servers and instructions an agent may be equipped with, pinned in the customer's Git, applied by the operator, proposed by the Intendant |
 | [`docs/specs/19-coach.md`](docs/specs/19-coach.md) | The Coach: peak readiness on Kubernetes, Apprentice in 1.0, past peaks replayed and next peaks projected from a deterministic collector, the Plan and the floor the Nutri never goes below |
 | [`docs/specs/20-nutri.md`](docs/specs/20-nutri.md) | The Nutri: Kubernetes cost control, Apprentice in 1.0, requests against usage and forgotten resources from a deterministic collector, priced by OpenCost, against the Ration and above the Coach's floor |
 | [`docs/how-to/takecare-command.md`](docs/how-to/takecare-command.md) | The `takecare` command: install, the rights it reads and acts with, `init`, `status`, `discover`, `review`, `validate`, `verdict`, `pause`, `resume`, `training`, `completion`, `guide` and `version` |
 | [`docs/how-to/guide.md`](docs/how-to/guide.md) | The Guide: the Rope, what your network must allow, its bench |
 | [`docs/how-to/pisteur-findings.md`](docs/how-to/pisteur-findings.md) | The Pisteur's findings: running it, reading your namespaces, its blind spots, and how to close each of its 15 checks |
+| [`docs/how-to/equipment-list.md`](docs/how-to/equipment-list.md) | The equipment list: writing a first one in `Audit`, reading what `Enforce` would leave out, switching, and the Intendant's proposals |
 | [`docs/how-to/review-proposals.md`](docs/how-to/review-proposals.md) | Reviewing the Intendant's proposals and turning them into a Map pull request |
 | [`docs/spikes/001-kagent-doc-engine.md`](docs/spikes/001-kagent-doc-engine.md) | Spike 001: can kagent run the Doc as well as HolmesGPT? |
 | [`docs/specs/90-agent-output-localization.md`](docs/specs/90-agent-output-localization.md) | Localized agent output (deferred) |
