@@ -23,7 +23,7 @@ var (
 	digestRe  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	imageRe   = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
 	serverURL = regexp.MustCompile(`^(https://[^\s/?#@]+(/[^\s?#]*)?|http://[^\s/?#@:]+\.svc(\.cluster\.local)?(:[0-9]{1,5})?(/[^\s?#]*)?)$`)
-	roles     = []v1alpha1.EquipmentRole{v1alpha1.EquipmentRoleDoc, v1alpha1.EquipmentRoleKine, v1alpha1.EquipmentRoleMecano, v1alpha1.EquipmentRoleGuide, v1alpha1.EquipmentRoleIntendant}
+	roles     = []v1alpha1.EquipmentRole{v1alpha1.EquipmentRoleDoc, v1alpha1.EquipmentRoleKine, v1alpha1.EquipmentRoleMecano, v1alpha1.EquipmentRoleGuide, v1alpha1.EquipmentRoleIntendant, v1alpha1.EquipmentRoleCoach}
 )
 
 // Validate reads the list again with the CRD's rules and those the CRD

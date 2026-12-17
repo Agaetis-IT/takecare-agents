@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
-// Package roleset gathers the five roles' instruction sets (spec 18
+// Package roleset gathers the six roles' instruction sets (spec 18
 // §3.3): what this operator carries, by the role kind the equipment list
 // names, with their digests. config/equipment/digests.yaml is written from
 // it, and its tests are the sets' guards.
@@ -9,6 +9,7 @@ package roleset
 
 import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/coach"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/guide"
@@ -31,7 +32,7 @@ type Set struct {
 // Digest is the set's digest.
 func (s Set) Digest() string { return equipment.InstructionSetDigest(s.Parts) }
 
-// Sets are the five role kinds' sets, in the list's order.
+// Sets are the six role kinds' sets, in the list's order.
 func Sets() []Set {
 	return []Set{
 		{v1alpha1.EquipmentRoleDoc, []string{"internal/doc"}, doc.InstructionSet(), doc.InstructionExclusions()},
@@ -39,6 +40,7 @@ func Sets() []Set {
 		{v1alpha1.EquipmentRoleMecano, []string{"internal/mecano"}, mecano.InstructionSet(), mecano.InstructionExclusions()},
 		{v1alpha1.EquipmentRoleGuide, []string{"internal/guide"}, guide.InstructionSet(), guide.InstructionExclusions()},
 		{v1alpha1.EquipmentRoleIntendant, []string{"internal/surveyagent"}, surveyagent.InstructionSet(), surveyagent.InstructionExclusions()},
+		{v1alpha1.EquipmentRoleCoach, []string{"internal/coach"}, coach.InstructionSet(), coach.InstructionExclusions()},
 	}
 }
 

@@ -67,6 +67,7 @@ var roleKinds = map[string]func() client.Object{
 	"mecano":    func() client.Object { return &v1alpha1.TakeCareMecano{} },
 	"intendant": func() client.Object { return &v1alpha1.TakeCareIntendant{} },
 	"guide":     func() client.Object { return &v1alpha1.TakeCareGuide{} },
+	"coach":     func() client.Object { return &v1alpha1.TakeCareCoach{} },
 }
 
 // collect reads what the checks need: TakeCare's two namespaces from the
@@ -291,6 +292,8 @@ func (r *Reconciler) role(ctx context.Context, l map[string]string) (*pisteur.Ro
 	case *v1alpha1.TakeCareIntendant:
 		out.Level = o.Status.Level
 	case *v1alpha1.TakeCareGuide:
+		out.Level = o.Status.Level
+	case *v1alpha1.TakeCareCoach:
 		out.Level = o.Status.Level
 	}
 	if out.Level == "" {

@@ -110,6 +110,7 @@ func roleLists() map[v1alpha1.EquipmentRole]client.ObjectList {
 		v1alpha1.EquipmentRoleMecano:    &v1alpha1.TakeCareMecanoList{},
 		v1alpha1.EquipmentRoleGuide:     &v1alpha1.TakeCareGuideList{},
 		v1alpha1.EquipmentRoleIntendant: &v1alpha1.TakeCareIntendantList{},
+		v1alpha1.EquipmentRoleCoach:     &v1alpha1.TakeCareCoachList{},
 	}
 }
 

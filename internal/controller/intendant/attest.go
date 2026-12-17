@@ -30,11 +30,12 @@ const maxBibDrift = 50
 // their agents' role label, with their resource's kind.
 var roleKinds = map[string]string{
 	"doc": v1alpha1.KindTakeCareDoc, "kine": v1alpha1.KindTakeCareKine, "mecano": v1alpha1.KindTakeCareMecano,
-	"guide": v1alpha1.KindTakeCareGuide, Kind: v1alpha1.KindTakeCareIntendant,
+	"guide": v1alpha1.KindTakeCareGuide, Kind: v1alpha1.KindTakeCareIntendant, "coach": v1alpha1.KindTakeCareCoach,
 }
 
 // operatorCalls are the roles whose MCP routes the operator calls itself,
-// with its own token (ADR 0030, decision 5).
+// with its own token (ADR 0030, decision 5). Not the Coach yet: its
+// collector calls its metrics route from lot CO2, which adds it here.
 var operatorCalls = map[string]bool{"mecano": true, Kind: true}
 
 // ownAgent is a TakeCare agent as the attestation reads it.
