@@ -41,6 +41,8 @@ const (
 	qAnswer         = "answer"
 	qSlow           = "slow"
 	qRefuse         = "refuse"
+	qEnded          = "ended"
+	qHostile        = "hostile"
 	flagAsk         = "--ask"
 	flagCAFile      = "--ca-file"
 	keyTurn         = "turn"
@@ -224,6 +226,9 @@ func (s *stubRope) task(m *a2a.Message, q string) *a2a.Task {
 		}
 		return t
 	}
+	if cause, ok := strings.CutPrefix(q, "ended "); ok {
+		return phrase(a2a.TaskStateRejected, "This conversation has ended: start a new one.", map[string]any{keyOutcome: "Ended", keyConversation: ctxID, "endCause": cause})
+	}
 	switch q {
 	case "ask-back":
 		return phrase(a2a.TaskStateInputRequired, "Which namespace do you mean?", nil)
@@ -238,12 +243,12 @@ func (s *stubRope) task(m *a2a.Message, q string) *a2a.Task {
 		return phrase(a2a.TaskStateRejected, "The question holds a secret shape: it is refused and not kept.", nil)
 	case "fail":
 		return phrase(a2a.TaskStateFailed, "The run failed.", nil)
-	case "ended":
+	case qEnded:
 		return phrase(a2a.TaskStateRejected, "This conversation has ended: start a new one.", map[string]any{keyOutcome: "Ended", keyConversation: ctxID})
 	case qSlow, "hang":
 		t.Status.State = a2a.TaskStateWorking
 		return t
-	case "hostile":
+	case qHostile:
 		t = s.answer(t, hostile, turn)
 		t.Artifacts[0].Parts[1] = a2a.NewDataPart(map[string]any{keyConversation: ctxID, keyTurn: turn,
 			"sources": []map[string]any{{keyKind: "Runbook", keyRef: "payments/\x1b]0;owned\x07restart"}}})
@@ -387,7 +392,7 @@ func TestGuideAskOutcomes(t *testing.T) {
 		{qRefuse, "Refused: payments-db is outside my ground", ExitFinding},
 		{"secret", "Refused: The question holds a secret shape", ExitFinding},
 		{"fail", "Failed: The run failed.", ExitFinding},
-		{"ended", "Ended: This conversation has ended", ExitFinding},
+		{qEnded, "Ended: This conversation has ended", ExitFinding},
 		{qSlow, "answered after a while", ExitOK},
 		{"401", "the Rope refused the call (HTTP 401): authentication failed", ExitError},
 		{"403", "the Rope refused the call (HTTP 403): authorization failed", ExitError},
@@ -569,24 +574,93 @@ func TestGuideContinue(t *testing.T) {
 	}
 }
 
+// A message into an ended conversation, the first one or --continue's,
+// prints why it ended in plain words, the cause the Rope gives (the Ended
+// condition's reason), and --output json gives it as endCause; a cause
+// the command does not know (a hostile one, the operator's kebab-case log
+// form), or none, prints no reason and no endCause (spec 16 §6.3, §6.4).
+func TestGuideEndedCause(t *testing.T) {
+	token := testJWT(time.Now().Add(time.Hour))
+	const line = "The conversation ended: "
+	for _, tc := range []struct{ cause, want string }{
+		{v1alpha1.ReasonEndMaxTurns, line + "it reached the Guide's limit of turns.\n"},
+		{v1alpha1.ReasonEndStoredSize, line + "its record reached its size limit.\n"},
+		{v1alpha1.ReasonEndIdle, line + "it had no turn for the Guide's idle time.\n"},
+		{v1alpha1.ReasonEndGuideGone, line + "its Guide was deleted.\n"},
+		{"max-turns", ""},
+		{"\x1b]0;owned\x07", ""},
+		{"", ""},
+	} {
+		for _, cont := range []bool{false, true} {
+			args := []string{flagAsk, "ended " + tc.cause}
+			if cont {
+				args = append(args, "--continue", "guide-platform-0011223344556677")
+			}
+			t.Run(fmt.Sprintf("%q continue=%v", tc.cause, cont), func(t *testing.T) {
+				guideEnv(t, token)
+				s := newStubRope(t, token)
+				a, out, errOut := guideApp(strings.NewReader(""), false)
+				if code := a.run(t.Context(), s.args(t, args...)); code != ExitFinding {
+					t.Fatalf("exit %d, want %d\n%s%s", code, ExitFinding, out, errOut)
+				}
+				got := out.String()
+				if !strings.HasPrefix(got, "Ended: This conversation has ended") {
+					t.Errorf("stdout %q, want the ended phrase first", got)
+				}
+				switch {
+				case tc.want == "" && strings.Contains(got, line):
+					t.Errorf("stdout %q prints a cause it does not know", got)
+				case tc.want != "" && !strings.Contains(got, tc.want):
+					t.Errorf("stdout %q lacks %q", got, tc.want)
+				}
+				if strings.Contains(got, "\x1b") || strings.Contains(got, "owned") {
+					t.Errorf("stdout %q carries the hostile cause", got)
+				}
+			})
+			t.Run(fmt.Sprintf("%q continue=%v json", tc.cause, cont), func(t *testing.T) {
+				guideEnv(t, token)
+				s := newStubRope(t, token)
+				a, out, errOut := guideApp(strings.NewReader(""), false)
+				if code := a.run(t.Context(), s.args(t, append(args, outputFlag, outputJSON)...)); code != ExitFinding {
+					t.Fatalf("exit %d, want %d\n%s%s", code, ExitFinding, out, errOut)
+				}
+				var v GuideTurn
+				if err := json.Unmarshal([]byte(out.String()), &v); err != nil {
+					t.Fatal(err)
+				}
+				want := ""
+				if tc.want != "" {
+					want = tc.cause
+				}
+				if v.Outcome != outcomeEnded || v.EndCause != want {
+					t.Errorf("outcome %q, endCause %q, want Ended and %q", v.Outcome, v.EndCause, want)
+				}
+				if raw := out.String(); want == "" && strings.Contains(raw, "endCause") || strings.Contains(raw, "owned") {
+					t.Errorf("the object %s carries an endCause it does not know", raw)
+				}
+			})
+		}
+	}
+}
+
 // --output json: the shape of spec 16 §6.4, by golden files, every text
 // through the printable filter.
 func TestGuideAskJSON(t *testing.T) {
 	token := testJWT(time.Now().Add(time.Hour))
-	for _, q := range []string{qAnswer, qRefuse, "hostile"} {
-		t.Run(q, func(t *testing.T) {
+	for q, file := range map[string]string{qAnswer: qAnswer, qRefuse: qRefuse, qHostile: qHostile, qEnded + " " + v1alpha1.ReasonEndMaxTurns: qEnded} {
+		t.Run(file, func(t *testing.T) {
 			guideEnv(t, token)
 			s := newStubRope(t, token)
 			a, out, errOut := guideApp(strings.NewReader(""), false)
 			code := a.run(t.Context(), s.args(t, flagAsk, q, outputFlag, outputJSON))
 			want := ExitOK
-			if q == qRefuse {
+			if file == qRefuse || file == qEnded {
 				want = ExitFinding
 			}
 			if code != want {
 				t.Fatalf("exit %d\n%s%s", code, out, errOut)
 			}
-			golden.Assert(t, "guide-"+q+".json", []byte(out.String()))
+			golden.Assert(t, "guide-"+file+".json", []byte(out.String()))
 			var v GuideTurn
 			if err := json.Unmarshal([]byte(out.String()), &v); err != nil || v.SchemaVersion != 1 {
 				t.Fatalf("not a versioned object: %v", err)
@@ -605,7 +679,7 @@ func TestGuidePrintableFilter(t *testing.T) {
 			guideEnv(t, token)
 			s := newStubRope(t, token)
 			a, out, errOut := guideApp(strings.NewReader(""), false)
-			if code := a.run(t.Context(), s.args(t, flagAsk, "hostile", outputFlag, output)); code != ExitOK {
+			if code := a.run(t.Context(), s.args(t, flagAsk, qHostile, outputFlag, output)); code != ExitOK {
 				t.Fatalf("exit %d\n%s%s", code, out, errOut)
 			}
 			got := out.String()
@@ -657,14 +731,17 @@ func TestGuideInteractive(t *testing.T) {
 // it with 1; no terminal refuses it with 2.
 func TestGuideInteractiveEnds(t *testing.T) {
 	token := testJWT(time.Now().Add(time.Hour))
+	const idle = "The conversation ended: it had no turn for the Guide's idle time."
 	cases := []struct {
 		name, input string
 		terminal    bool
 		code        int
+		why         string
 	}{
-		{"end of input", "answer\n", true, ExitOK},
-		{"ended conversation", "ended\nanswer\n", true, ExitFinding},
-		{"no terminal", "answer\n", false, ExitError},
+		{"end of input", "answer\n", true, ExitOK, ""},
+		{"ended conversation", "ended\nanswer\n", true, ExitFinding, ""},
+		{"ended conversation, its cause", "ended " + v1alpha1.ReasonEndIdle + "\nanswer\n", true, ExitFinding, idle},
+		{"no terminal", "answer\n", false, ExitError, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -673,6 +750,12 @@ func TestGuideInteractiveEnds(t *testing.T) {
 			a, out, errOut := guideApp(strings.NewReader(tc.input), tc.terminal)
 			if code := a.run(t.Context(), s.args(t, flagAccessible)); code != tc.code {
 				t.Fatalf("exit %d, want %d\n%s%s", code, tc.code, out, errOut)
+			}
+			switch got := out.String(); {
+			case tc.why != "" && !strings.Contains(got, tc.why):
+				t.Errorf("the session's output lacks %q:\n%s", tc.why, got)
+			case tc.why == "" && strings.Contains(got, "The conversation ended:"):
+				t.Errorf("the session's output gives a cause the Rope did not:\n%s", got)
 			}
 		})
 	}

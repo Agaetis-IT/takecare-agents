@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "guide": "platform",
+  "conversation": "guide-platform-3f9a1c2e7b04d8a1",
+  "turn": 1,
+  "outcome": "Ended",
+  "answer": "This conversation has ended: start a new one.",
+  "sources": [],
+  "endCause": "MaxTurns"
+}

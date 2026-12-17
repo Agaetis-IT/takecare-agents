@@ -15,6 +15,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/go-logr/logr/funcr"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -200,7 +201,7 @@ func TestQueuerEndsConversations(t *testing.T) {
 	g.Spec.Rope.Conversation = v1alpha1.GuideConversation{MaxTurns: 3, IdleHours: 24}
 	ended := func(name string, n int, last time.Time) *v1alpha1.TakeCareConversation {
 		c := personTurn(name, n)
-		c.Status.Phase, c.Status.Turns[n-1].Outcome = v1alpha1.RunCompleted, v1alpha1.TurnAnswered
+		c.Status.Phase, c.Status.Turns[n-1].Outcome, c.Status.Reason = v1alpha1.RunCompleted, v1alpha1.TurnAnswered, lastTurnReason
 		c.Status.LastTurnTime = &metav1.Time{Time: last}
 		return c
 	}
@@ -219,6 +220,7 @@ func TestQueuerEndsConversations(t *testing.T) {
 		full.Name: v1alpha1.ConversationEnded, idle.Name: v1alpha1.ConversationEnded,
 		open.Name: v1alpha1.RunCompleted, running.Name: v1alpha1.RunRunning, lead.Name: v1alpha1.RunCompleted,
 	}
+	why := map[string]string{full.Name: v1alpha1.ReasonEndMaxTurns, idle.Name: v1alpha1.ReasonEndIdle}
 	for name, phase := range want {
 		res, err := q.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: name})
 		if err != nil {
@@ -231,6 +233,7 @@ func TestQueuerEndsConversations(t *testing.T) {
 		if c.Status.Phase != phase {
 			t.Errorf("%s: phase %s, want %s", name, c.Status.Phase, phase)
 		}
+		checkEndCause(t, &c, why[name])
 		if name == open.Name && res.RequeueAfter != 23*time.Hour {
 			t.Errorf("the open conversation is read again in %s, want at its idle end (23h)", res.RequeueAfter)
 		}
@@ -252,6 +255,7 @@ func TestQueuerEndsAtStoredSize(t *testing.T) {
 		big.Status.Turns[i] = v1alpha1.ConversationTurn{Author: alice, Question: strings.Repeat("q", 4096), Answer: strings.Repeat("a", 16384), Sources: sources, Outcome: v1alpha1.TurnAnswered}
 	}
 	big.Status.Phase, big.Status.LastTurnTime = v1alpha1.RunCompleted, &metav1.Time{Time: now.Add(-time.Minute)}
+	big.Status.Reason = lastTurnReason
 	f := newRunner(t, engine.Result{}, g, big)
 	var logs strings.Builder
 	logger := funcr.New(func(prefix, args string) { fmt.Fprintln(&logs, prefix, args) }, funcr.Options{})
@@ -266,8 +270,119 @@ func TestQueuerEndsAtStoredSize(t *testing.T) {
 	if c.Status.Phase != v1alpha1.ConversationEnded || len(c.Status.Turns) != 30 {
 		t.Errorf("phase %s with %d turns, want Ended with 30", c.Status.Phase, len(c.Status.Turns))
 	}
+	checkEndCause(t, &c, v1alpha1.ReasonEndStoredSize)
 	if l := logs.String(); !strings.Contains(l, `"cause"="stored-size"`) || !strings.Contains(l, `"conversation"="guide-platform-big"`) || strings.Contains(l, "qqqq") || strings.Contains(l, "rb-000") {
 		t.Errorf("the end's log line = %q, want its cause and no content", l)
+	}
+}
+
+// checkEndCause checks the Ended condition that keeps why a conversation
+// ended: True with the cause as its reason, or absent when reason is "".
+// The record's own reason stays its last turn's (spec 16 §6.3).
+func checkEndCause(t *testing.T, c *v1alpha1.TakeCareConversation, reason string) {
+	t.Helper()
+	cond := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionEnded)
+	switch {
+	case reason == "" && cond != nil:
+		t.Errorf("%s: Ended condition %+v on a conversation not ended", c.Name, *cond)
+	case reason == "":
+	case cond == nil:
+		t.Errorf("%s: no Ended condition, want reason %s", c.Name, reason)
+	case cond.Status != metav1.ConditionTrue || cond.Reason != reason || cond.Message == "" || cond.ObservedGeneration != c.Generation:
+		t.Errorf("%s: Ended condition %+v, want True with reason %s, a message and generation %d", c.Name, *cond, reason, c.Generation)
+	}
+	if reason != "" && c.Status.Reason != lastTurnReason {
+		t.Errorf("%s: the record's reason is %q, want its last turn's %q", c.Name, c.Status.Reason, lastTurnReason)
+	}
+}
+
+// lastTurnReason is the reason the records the end tests start from keep
+// from their last turn.
+const lastTurnReason = "the last turn's reason"
+
+// The queuer ends a conversation whose Guide was deleted, once its turn
+// has ended, and keeps that cause on the record (spec 16 §6.3).
+func TestQueuerEndsWithGuideGone(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	c := personTurn("guide-platform-orphan", 1)
+	c.Status.Phase, c.Status.Turns[0].Outcome, c.Status.Reason = v1alpha1.RunCompleted, v1alpha1.TurnAnswered, lastTurnReason
+	c.Status.LastTurnTime = &metav1.Time{Time: now.Add(-time.Minute)}
+	f := newRunner(t, engine.Result{}, c) // no Guide
+	var logs strings.Builder
+	logger := funcr.New(func(prefix, args string) { fmt.Fprintln(&logs, prefix, args) }, funcr.Options{})
+	q := &Queuer{Client: f.c, Reader: f.c, Turns: f.runner.Turns, Metrics: f.metrics, Now: func() time.Time { return now }}
+	if _, err := q.Reconcile(log.IntoContext(context.Background(), logger), ctrl.Request{Namespace: ns, Name: c.Name}); err != nil {
+		t.Fatal(err)
+	}
+	var got v1alpha1.TakeCareConversation
+	if err := f.c.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: c.Name}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != v1alpha1.ConversationEnded {
+		t.Errorf("phase %s, want Ended", got.Status.Phase)
+	}
+	checkEndCause(t, &got, v1alpha1.ReasonEndGuideGone)
+	if l := logs.String(); !strings.Contains(l, `"cause"="guide-gone"`) {
+		t.Errorf("the end's log line = %q, want its cause", l)
+	}
+	// The cause is written once: a later reconcile of the ended record
+	// changes nothing.
+	if _, err := q.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: c.Name}); err != nil {
+		t.Fatal(err)
+	}
+	var again v1alpha1.TakeCareConversation
+	if err := f.c.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: c.Name}, &again); err != nil {
+		t.Fatal(err)
+	}
+	if again.ResourceVersion != got.ResourceVersion {
+		t.Errorf("an ended record was written again: resourceVersion %s, then %s", got.ResourceVersion, again.ResourceVersion)
+	}
+}
+
+// A conversation whose last turn failed ends like one whose last turn
+// answered, its cause kept; a later reconcile, the clock past its idle
+// end, does not write the record again nor change the cause (spec 16
+// §6.3, the cause written once).
+func TestQueuerEndsFailedTurnOnce(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	g := readyGuide()
+	g.Spec.Rope.Conversation = v1alpha1.GuideConversation{MaxTurns: 2, IdleHours: 24}
+	c := personTurn("guide-platform-failed", 2)
+	c.Status.Phase, c.Status.Turns[1].Outcome, c.Status.Reason = v1alpha1.RunFailed, v1alpha1.TurnFailed, lastTurnReason
+	c.Status.LastTurnTime = &metav1.Time{Time: now.Add(-time.Minute)}
+	f := newRunner(t, engine.Result{}, g, c)
+	clock := now
+	q := &Queuer{Client: f.c, Reader: f.c, Turns: f.runner.Turns, Metrics: f.metrics, Now: func() time.Time { return clock }}
+	read := func() v1alpha1.TakeCareConversation {
+		t.Helper()
+		if _, err := q.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: c.Name}); err != nil {
+			t.Fatal(err)
+		}
+		var got v1alpha1.TakeCareConversation
+		if err := f.c.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: c.Name}, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := read()
+	if first.Status.Phase != v1alpha1.ConversationEnded {
+		t.Fatalf("phase %s, want Ended", first.Status.Phase)
+	}
+	checkEndCause(t, &first, v1alpha1.ReasonEndMaxTurns)
+	// The clock past the idle end, then the Guide deleted too: each would
+	// give another cause to a record written again.
+	clock = now.Add(48 * time.Hour)
+	for _, step := range []string{"clock moved", "guide deleted"} {
+		if step == "guide deleted" {
+			if err := f.c.Delete(context.Background(), g); err != nil {
+				t.Fatal(err)
+			}
+		}
+		again := read()
+		if again.ResourceVersion != first.ResourceVersion {
+			t.Errorf("%s: an ended record was written again: resourceVersion %s, then %s", step, first.ResourceVersion, again.ResourceVersion)
+		}
+		checkEndCause(t, &again, v1alpha1.ReasonEndMaxTurns)
 	}
 }
 
