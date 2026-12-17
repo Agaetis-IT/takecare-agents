@@ -300,6 +300,67 @@ func TestToolClassByLevel(t *testing.T) {
 	}
 }
 
+// A tool server the sweep did not collect never turns AGT-04 into a pass:
+// its connector is read from its name, in the render's form or in 0.9.0's,
+// and a name that names no connector counts every tool on it as act.
+func TestMissingToolServerFailsClosed(t *testing.T) {
+	tools := func(names ...string) []string {
+		out := make([]string, 0, len(names))
+		for _, n := range names {
+			out = append(out, "spec.declarative.tools[%s].toolNames["+n+"]")
+		}
+		return out
+	}
+	tests := []struct {
+		name   string
+		server string
+		extra  []string
+		want   []string
+	}{
+		{"render name, read tools", docServer, nil, nil},
+		{"render name, an act tool", docServer, []string{toolPodsDelete}, tools(toolPodsDelete)},
+		{"0.9.0 name, an act tool", docAgent + "-" + connKubernetes, []string{toolPodsDelete}, tools(toolPodsDelete)},
+		{"a name of no connector", docAgent + "-0123456789abcdef-unknown", nil, tools(toolPodsList, toolEventsList)},
+		{"another agent's name", "someone-else-kubernetes", nil, tools(toolPodsList, toolEventsList)},
+		{"a hash of another length", docAgent + "-0123-kubernetes", nil, tools(toolPodsList, toolEventsList)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := healthy()
+			inv.MCPServers = slices.DeleteFunc(inv.MCPServers, func(s MCPServer) bool { return s.Ref.Kind == kindRemoteMCPServer })
+			inv.Agents[0].Tools[0].Server = tt.server
+			inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, tt.extra...)
+			var got []string
+			for _, f := range Sweep(inv, nil).Findings {
+				if f.Check != v1alpha1.CheckAGT04 {
+					continue
+				}
+				for _, e := range f.Evidence {
+					if e.Reason == v1alpha1.ReasonClassAboveLevel {
+						got = append(got, e.Field)
+					}
+				}
+			}
+			var want []string
+			for _, w := range tt.want {
+				want = append(want, strings.Replace(w, "%s", tt.server, 1))
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("AGT-04 class findings (-want +got):\n%s", diff)
+			}
+		})
+	}
+	// A collected server keeps its URL's verdict, whatever its name says:
+	// one that reaches no connector is MCP-03's, not AGT-04's.
+	inv := healthy()
+	inv.MCPServers[len(inv.MCPServers)-1].Connector = ""
+	for _, f := range Sweep(inv, nil).Findings {
+		if f.Check == v1alpha1.CheckAGT04 {
+			t.Errorf("AGT-04 on a collected server reaching no connector: %+v", f)
+		}
+	}
+}
+
 // Disabled checks are listed as such, with no finding; a namespace of the
 // scope the sweep could not read is a blind spot of the agent checks,
 // never a pass.

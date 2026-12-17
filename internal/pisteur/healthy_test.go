@@ -34,6 +34,7 @@ const (
 	labelApp           = "app"
 	toolPodsList       = "pods_list"
 	toolEventsList     = "events_list"
+	toolPodsDelete     = "pods_delete"
 	envOpenAIKey       = "OPENAI_API_KEY"
 	envFromSecret      = "FROM_SECRET"
 	fieldOpenAIBaseURL = "spec.openAI.baseUrl"
@@ -86,7 +87,7 @@ func healthy() *Inventory {
 			Status: v1alpha1.TakeCareConnectorStatus{Tools: []v1alpha1.ToolStatus{
 				{Name: toolPodsList, Class: v1alpha1.ToolRead, Source: v1alpha1.ToolSourceAnnotation},
 				{Name: toolEventsList, Class: v1alpha1.ToolRead, Source: v1alpha1.ToolSourceAnnotation},
-				{Name: "pods_delete", Class: v1alpha1.ToolAct, Source: v1alpha1.ToolSourceAnnotation},
+				{Name: toolPodsDelete, Class: v1alpha1.ToolAct, Source: v1alpha1.ToolSourceAnnotation},
 			}},
 		}},
 		AllowLists: map[string][]string{

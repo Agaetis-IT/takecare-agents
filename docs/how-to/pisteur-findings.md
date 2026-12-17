@@ -146,7 +146,7 @@ AGT-03 reads the variables a pod spec names, in every kind of container. A conta
 
 **Tools wider than its level allows** (Critical), on TakeCare's roles only. Reasons:
 
-- `ClassAboveLevel`: the role's agent is given a `propose` tool below `Practitioner`, or an `act` tool below `Expert` or outside `actTools` ([ADR 0008](../adr/0008-everything-is-an-mcp-connector.md)). The operator never renders one: the agent was changed by hand. Let the role's controller render it again.
+- `ClassAboveLevel`: the role's agent is given a `propose` tool below `Practitioner`, or an `act` tool below `Expert` or outside `actTools` ([ADR 0008](../adr/0008-everything-is-an-mcp-connector.md)). The operator never renders one: the agent was changed by hand. Let the role's controller render it again. A tool server the Pisteur cannot find, and whose name (`<agent>-<hash>-<connector>`, or 0.9.0's `<agent>-<connector>`) names no known connector, has no listed tools: each tool the agent takes from it counts as `act`.
 - `AllowListWider`: the role's MCP route admits tools the agent is not given, or its authorization policy is not the allow-list the operator writes. The policy was changed by hand: let the operator render it again.
 
 ## K8S-01
