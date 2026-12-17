@@ -177,7 +177,7 @@ The prefixes of the roles' agent names (api/v1alpha1, <Role>AgentPrefix):
 an agent's ModelConfig is named after it and its RemoteMCPServers start
 with its name, so the three carry the role's prefix.
 */}}
-{{- $prefixes := list "takecare-doc-" "takecare-guide-" "takecare-intendant-" "takecare-kine-" "takecare-mecano-" }}
+{{- $prefixes := list "takecare-doc-" "takecare-guide-" "takecare-intendant-" "takecare-kine-" "takecare-mecano-" "takecare-coach-" }}
 {{- $hashKey := "takecare.agaetis.fr/render-hash" }}
 # kagent Agents: the operator writes declarative agents only, never a
 # bring-your-own one, and each holds what the operator renders and nothing
@@ -229,7 +229,7 @@ spec:
       expression: "request.operation == 'UPDATE' ? oldObject.metadata.?annotations.orValue({}) : {}"
   validations:
     - expression: "variables.prefixes.exists(p, object.metadata.name.startsWith(p))"
-      message: "an Agent the operator writes is named after its role, with the prefix takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine- or takecare-mecano-, so that the ModelConfig and the RemoteMCPServers it uses carry it too"
+      message: "an Agent the operator writes is named after its role, with the prefix takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine-, takecare-mecano- or takecare-coach-, so that the ModelConfig and the RemoteMCPServers it uses carry it too"
       reason: Forbidden
     - expression: >-
         variables.hashKey in variables.na && variables.na[variables.hashKey].matches('^[0-9a-f]{16}$') &&
@@ -416,7 +416,7 @@ spec:
       expression: {{ include "takecare.celLiteral" $prefixes | quote }}
   validations:
     - expression: "!variables.prefixes.exists(p, object.metadata.name.startsWith(p))"
-      message: "the ModelConfigs and RemoteMCPServers named takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine- or takecare-mecano- in the engine namespace are the TakeCare operator's: only it creates or changes them"
+      message: "the ModelConfigs and RemoteMCPServers named takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine-, takecare-mecano- or takecare-coach- in the engine namespace are the TakeCare operator's: only it creates or changes them"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
