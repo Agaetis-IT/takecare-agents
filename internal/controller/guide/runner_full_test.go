@@ -369,12 +369,21 @@ func TestQueuerEndsFailedTurnOnce(t *testing.T) {
 		t.Fatalf("phase %s, want Ended", first.Status.Phase)
 	}
 	checkEndCause(t, &first, v1alpha1.ReasonEndMaxTurns)
+	// The clock past the idle end, then the Guide deleted too: each would
+	// give another cause to a record written again.
 	clock = now.Add(48 * time.Hour)
-	again := read()
-	if again.ResourceVersion != first.ResourceVersion {
-		t.Errorf("an ended record was written again: resourceVersion %s, then %s", first.ResourceVersion, again.ResourceVersion)
+	for _, step := range []string{"clock moved", "guide deleted"} {
+		if step == "guide deleted" {
+			if err := f.c.Delete(context.Background(), g); err != nil {
+				t.Fatal(err)
+			}
+		}
+		again := read()
+		if again.ResourceVersion != first.ResourceVersion {
+			t.Errorf("%s: an ended record was written again: resourceVersion %s, then %s", step, first.ResourceVersion, again.ResourceVersion)
+		}
+		checkEndCause(t, &again, v1alpha1.ReasonEndMaxTurns)
 	}
-	checkEndCause(t, &again, v1alpha1.ReasonEndMaxTurns)
 }
 
 // In a conversation, a source an earlier turn kept is kept again when a
