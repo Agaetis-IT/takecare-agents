@@ -63,11 +63,17 @@ func TestBibAgentHasNoFinding(t *testing.T) {
 // second upstream, another backend, no sidecar, no known pinned image, a
 // sidecar that is not on the loopback port.
 func TestBibLoopbackFlaws(t *testing.T) {
-	// Not the gateway, the dummy key kagent injects is no longer exempt.
+	// Not the gateway, the dummy key kagent injects is no longer exempt;
+	// and the tool server on the loopback is not the role's own route
+	// through this agent's Bib: AGT-04 fails closed on its tools.
 	notGateway := []got{{
 		v1alpha1.CheckAGT03, v1alpha1.SeverityCritical,
 		[]v1alpha1.FindingReason{v1alpha1.ReasonNotGateway, v1alpha1.ReasonProviderKeyVariable},
 		[]string{fieldOpenAIBaseURL, fieldKagentOpenAIKey},
+	}, {
+		v1alpha1.CheckAGT04, v1alpha1.SeverityCritical,
+		[]v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel, v1alpha1.ReasonClassAboveLevel},
+		[]string{"spec.declarative.tools[" + docServer + "].toolNames[" + toolPodsList + "]", "spec.declarative.tools[" + docServer + "].toolNames[" + toolEventsList + "]"},
 	}}
 	bibFlaw := func(name string, mutate func(*Inventory)) flaw {
 		return flaw{name, func(inv *Inventory) { withBib(inv); mutate(inv) }, notGateway}
@@ -106,9 +112,11 @@ func TestBibLoopbackFlaws(t *testing.T) {
 		bibFlaw("AGT-03: a command override", func(inv *Inventory) {
 			inv.Agents[0].Sidecar.Command = []string{"/bin/sh", "-c", "agentgateway -f /tmp/x.yaml"}
 		}),
-		bibFlaw("AGT-03: loopback on another port", func(inv *Inventory) {
+		// The sidecar itself is sound: its tool server stays the role's route.
+		{"AGT-03: loopback on another port", func(inv *Inventory) {
+			withBib(inv)
 			setModelBase(inv, "http://127.0.0.1:8081/roles/doc.doc/models/default/v1")
-		}),
+		}, notGateway[:1]},
 	})
 }
 
@@ -118,7 +126,7 @@ func TestBibLoopbackFlaws(t *testing.T) {
 func TestThroughBib(t *testing.T) {
 	inv := healthy()
 	withBib(inv)
-	server := docAgent + "-" + connKubernetes
+	server := docServer
 	path := routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connKubernetes)
 	got, ok := ThroughBib(inv, server, bib.LoopbackURL()+path)
 	if !ok || got != gatewayURL+path || ConnectorOf(inv, got, nil) != connKubernetes {
@@ -126,6 +134,20 @@ func TestThroughBib(t *testing.T) {
 	}
 	if _, ok := ThroughBib(inv, "someone-else", bib.LoopbackURL()+path); ok {
 		t.Error("a server no Bib agent names was read through the Bib")
+	}
+	// A reference of the same name that is not a RemoteMCPServer of the
+	// agent's namespace does not name this server.
+	for name, mutate := range map[string]func(*AgentTools){
+		"another kind":      func(t *AgentTools) { t.Kind = kindMCPServer },
+		"another group":     func(t *AgentTools) { t.Group = groupOther },
+		"another namespace": func(t *AgentTools) { t.Namespace = opNS },
+	} {
+		other := healthy()
+		withBib(other)
+		mutate(&other.Agents[0].Tools[0])
+		if _, ok := ThroughBib(other, server, bib.LoopbackURL()+path); ok {
+			t.Errorf("%s: a loopback URL was read through the Bib of an agent that does not name the server", name)
+		}
 	}
 	inv.Agents[0].Sidecar.Image = "evil/proxy:1@sha256:00"
 	if _, ok := ThroughBib(inv, server, bib.LoopbackURL()+path); ok {

@@ -167,15 +167,16 @@ func TestPT1bNotFindings(t *testing.T) {
 		"a binding to a missing Role": bindAddon("Role", "missing"),
 		"a binding to a ClusterRole":  bindAddon("ClusterRole", "view"),
 		"create on Secrets":           grant(rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{resSecrets}, Verbs: []string{"create"}}),
-		"Secrets of another group":    grant(rbacv1.PolicyRule{APIGroups: []string{"example.com"}, Resources: []string{resSecrets}, Verbs: []string{verbGet}}),
+		"Secrets of another group":    grant(rbacv1.PolicyRule{APIGroups: []string{groupOther}, Resources: []string{resSecrets}, Verbs: []string{verbGet}}),
 		"a verb with no separator": func(inv *Inventory) {
 			c := inv.Connectors[connKubernetes]
 			c.Status.Tools = append(c.Status.Tools, v1alpha1.ToolStatus{Name: "updates_list", Class: v1alpha1.ToolRead, Source: v1alpha1.ToolSourceAnnotation})
 		},
 		"a write tool classed act": func(inv *Inventory) { inv.Connectors[connKubernetes].Status.Tools[2].Name = "delete_pod" },
-		"https to an outside host": func(inv *Inventory) { inv.MCPServers[1].URL = outsideHTTPS },
+		// A RemoteMCPServer no agent names: AGT-04 does not read it.
+		"https to an outside host": func(inv *Inventory) { standaloneServer(inv).URL = outsideHTTPS },
 		"http to a Service in the cluster": func(inv *Inventory) {
-			inv.MCPServers[1].URL = "http://kubernetes-mcp.tools.svc.cluster.local:8080/mcp"
+			standaloneServer(inv).URL = "http://kubernetes-mcp.tools.svc.cluster.local:8080/mcp"
 		},
 		"an agent with no pod running": func(inv *Inventory) {
 			inv.Agents[0].Pods = nil
@@ -189,6 +190,15 @@ func TestPT1bNotFindings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// standaloneServer adds a RemoteMCPServer of the engine's namespace that
+// no agent names, a copy of the Doc's, and returns it.
+func standaloneServer(inv *Inventory) *MCPServer {
+	s := inv.MCPServers[1]
+	s.Ref.Name = "standalone"
+	inv.MCPServers = append(inv.MCPServers, s)
+	return &inv.MCPServers[len(inv.MCPServers)-1]
 }
 
 // MCP-03 reads which connector a RemoteMCPServer reaches: a role's route

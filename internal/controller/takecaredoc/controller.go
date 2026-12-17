@@ -490,7 +490,7 @@ func (r *Reconciler) renderAgent(ctx context.Context, d *v1alpha1.TakeCareDoc, d
 	}
 	if current == r.Engine.Hash(desired) {
 		st.pendingSince = nil
-		return 0, r.Models.EnsureModel(ctx, model)
+		return 0, roleagent.Apply(ctx, r.Engine, r.Models, desired, model)
 	}
 	if current != "" {
 		running, until, err := r.runningUntil(ctx, d)

@@ -37,7 +37,7 @@ declarative:
       - x-conversation-id
       apiGroup: kagent.dev
       kind: RemoteMCPServer
-      name: takecare-doc-kubernetes
+      name: takecare-doc-56bc38f553000355-kubernetes
       toolNames:
       - pods_list
       - pods_log
@@ -48,7 +48,7 @@ declarative:
       - x-conversation-id
       apiGroup: kagent.dev
       kind: RemoteMCPServer
-      name: takecare-doc-prometheus
+      name: takecare-doc-e13d3167edad5d7d-prometheus
       toolNames:
       - execute_query
     type: McpServer

@@ -27,7 +27,7 @@ func reserveCases(t *testing.T, f *operatorFixture) map[string]func() error {
 	ctx := context.Background()
 	dry := client.DryRunAll
 	model := stored(t, f, modelConfigGVK, bibAgentName)
-	server := stored(t, f, mcpServerGVK, bibAgentName+"-kubernetes")
+	server := stored(t, f, mcpServerGVK, bibServer(t, f))
 	theirModel := model.DeepCopy()
 	theirModel.SetName("takecare-doc-team")
 	at(theirModel.Object["spec"].(map[string]any), "openAI")["baseUrl"] = reserveProvider
@@ -81,7 +81,7 @@ func TestEngineReservedNames(t *testing.T) {
 	gone := &unstructured.Unstructured{}
 	gone.SetGroupVersionKind(mcpServerGVK)
 	gone.SetNamespace(engineNS)
-	gone.SetName(bibAgentName + "-kubernetes")
+	gone.SetName(bibServer(t, f))
 	if err := f.admin.Delete(ctx, gone, dry); err != nil {
 		t.Errorf("a deletion of the operator's RemoteMCPServer: %v", err)
 	}

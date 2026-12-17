@@ -153,7 +153,7 @@ func TestBib(t *testing.T) {
 			return false, err.Error()
 		}
 		base, _, _ := unstructured.NestedString(m.Object, "spec", "openAI", "baseUrl")
-		s, err := f.get(serverGVK, engineNS, agent+"-"+k8sConnector)
+		s, err := f.get(serverGVK, engineNS, testenv.NamedToolServer(a, k8sConnector))
 		if err != nil {
 			return false, err.Error()
 		}

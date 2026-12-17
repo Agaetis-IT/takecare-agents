@@ -27,15 +27,22 @@ import (
 // and its model configuration right after: kagent rolls the Deployment on
 // a changed model configuration too, and the other order would roll the
 // old template once, without the sidecar the new base URL names. With the
-// render already held, only the model configuration is applied again. A
-// caller that defers a render defers its model configuration with it.
+// render already held, the model configuration is applied again and the
+// tool servers of earlier renders still left are removed (serverPruner).
+// A caller that defers a render defers its model configuration with it.
 func Apply(ctx context.Context, agents engine.Agents, models engine.Models, desired engine.Agent, model engine.Model) error {
 	current, err := agents.RenderedHash(ctx, desired.Namespace, desired.Name)
 	if err != nil {
 		return err
 	}
 	if current == agents.Hash(desired) {
-		return models.EnsureModel(ctx, model)
+		if err := models.EnsureModel(ctx, model); err != nil {
+			return err
+		}
+		if p, ok := agents.(serverPruner); ok {
+			return p.PruneServers(ctx, desired)
+		}
+		return nil
 	}
 	first, then := func() error { return models.EnsureModel(ctx, model) }, func() error { return agents.EnsureAgent(ctx, desired) }
 	if current != "" {
@@ -45,6 +52,13 @@ func Apply(ctx context.Context, agents engine.Agents, models engine.Models, desi
 		return err
 	}
 	return then()
+}
+
+// serverPruner finishes a render the engine already holds: it removes the
+// tool servers of earlier renders that no agent names any more
+// (kagent0103.Agents.PruneServers, issue #549).
+type serverPruner interface {
+	PruneServers(ctx context.Context, desired engine.Agent) error
 }
 
 // currentAgents is the engine's verdict on an agent at its latest
