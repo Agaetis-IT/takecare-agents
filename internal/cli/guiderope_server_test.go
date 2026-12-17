@@ -120,10 +120,11 @@ func TestRopeTurnTasksReadByTheCommand(t *testing.T) {
 		"turn 1":         {ropesrv.TurnTask(c, g, 1), turnResult{Conversation: ropeRecord, Turn: 1, Outcome: outcomeAnswered, Text: stepFour, Sources: []ropeSource{{Kind: kindRunbook, Ref: rb014}}}},
 		"asked":          {ropesrv.TurnTask(c, g, 2), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeAsked, Text: "Which namespace, shop or payments?", Sources: []ropeSource{}}},
 		"after its end":  {ropesrv.EndedTask(c, ""), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded}},
-		"at max turns":   {ropesrv.EndedTask(c, ropesrv.EndMaxTurns), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: "max-turns"}},
-		"at stored size": {ropesrv.EndedTask(c, ropesrv.EndStoredSize), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: "stored-size"}},
-		"when idle":      {ropesrv.EndedTask(c, ropesrv.EndIdle), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: "idle"}},
-		"guide gone":     {ropesrv.EndedTask(c, ropesrv.EndGuideGone), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: "guide-gone"}},
+		"at max turns":   {ropesrv.EndedTask(c, ropesrv.EndReason(ropesrv.EndMaxTurns)), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: v1alpha1.ReasonEndMaxTurns}},
+		"at stored size": {ropesrv.EndedTask(c, ropesrv.EndReason(ropesrv.EndStoredSize)), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: v1alpha1.ReasonEndStoredSize}},
+		"when idle":      {ropesrv.EndedTask(c, ropesrv.EndReason(ropesrv.EndIdle)), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: v1alpha1.ReasonEndIdle}},
+		"guide gone":     {ropesrv.EndedTask(c, ropesrv.EndReason(ropesrv.EndGuideGone)), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: v1alpha1.ReasonEndGuideGone}},
+		"log form":       {ropesrv.EndedTask(c, ropesrv.EndMaxTurns), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if d := cmp.Diff(tc.want, read(tc.task)); d != "" {
@@ -137,7 +138,7 @@ func TestRopeTurnTasksReadByTheCommand(t *testing.T) {
 	// Every cause the Rope gives has its plain words in the command.
 	causes := []string{ropesrv.EndMaxTurns, ropesrv.EndStoredSize, ropesrv.EndIdle, ropesrv.EndGuideGone}
 	for _, cause := range causes {
-		if _, ok := endCauses[cause]; !ok {
+		if _, ok := endCauses[ropesrv.EndReason(cause)]; !ok {
 			t.Errorf("the command has no plain words for the cause %s", cause)
 		}
 	}

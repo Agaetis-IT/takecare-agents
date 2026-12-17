@@ -192,17 +192,19 @@ type turnResult struct {
 	Sources      []ropeSource
 	Runbook      *ropeRunbook
 	BlindSpots   []v1alpha1.BlindSpot
-	// EndCause is why an Ended conversation ended, as the Rope says it.
+	// EndCause is why an Ended conversation ended, one of the record's
+	// Ended condition's reasons, or "" when the Rope gives none or one the
+	// command does not know.
 	EndCause string
 }
 
-// endCauses say in plain words why a conversation ended (spec 16 §6.3);
-// a cause the command does not know is not printed.
+// endCauses say in plain words why a conversation ended (spec 16 §6.3),
+// keyed on the Ended condition's reasons the Rope gives as endCause.
 var endCauses = map[string]string{
-	"max-turns":   "it reached the Guide's limit of turns",
-	"stored-size": "its record reached its size limit",
-	"idle":        "it had no turn for the Guide's idle time",
-	"guide-gone":  "its Guide was deleted",
+	v1alpha1.ReasonEndMaxTurns:   "it reached the Guide's limit of turns",
+	v1alpha1.ReasonEndStoredSize: "its record reached its size limit",
+	v1alpha1.ReasonEndIdle:       "it had no turn for the Guide's idle time",
+	v1alpha1.ReasonEndGuideGone:  "its Guide was deleted",
 }
 
 // ropeSource is one source an answer cites.
@@ -302,7 +304,10 @@ func result(t *a2a.Task) *turnResult {
 	case a2a.TaskStateRejected:
 		r.Outcome = outcomeRefused
 		if d.Outcome == outcomeEnded {
-			r.Outcome, r.EndCause = outcomeEnded, d.EndCause
+			r.Outcome = outcomeEnded
+			if _, known := endCauses[d.EndCause]; known {
+				r.EndCause = d.EndCause
+			}
 		}
 	default:
 		r.Outcome = outcomeFailed

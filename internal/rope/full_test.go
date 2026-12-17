@@ -225,7 +225,7 @@ func fullThirdAndEnd(t *testing.T, f *fixture, name string) {
 		t.Fatalf("after maxTurns: %+v", ended)
 	}
 	data, _ := json.Marshal(ended.Artifacts[0].Parts[0].Data())
-	if !strings.Contains(string(data), `"outcome":"Ended"`) || !strings.Contains(string(data), `"endCause":"max-turns"`) || len(f.record(name).Status.Turns) != 3 || refusals(f, RefusedEnded) != 1 {
+	if !strings.Contains(string(data), `"outcome":"Ended"`) || !strings.Contains(string(data), `"endCause":"MaxTurns"`) || len(f.record(name).Status.Turns) != 3 || refusals(f, RefusedEnded) != 1 {
 		t.Errorf("the ended answer %s, %d turns", data, len(f.record(name).Status.Turns))
 	}
 	if n := len(f.conversations()); n != 1 {
@@ -268,7 +268,7 @@ func TestFullIdleAndLeadContext(t *testing.T) {
 	if task.Status.State != a2a.TaskStateRejected || task.Status.Message.Parts[0].Text() != PhraseEnded || len(task.Artifacts) != 1 {
 		t.Fatalf("an idle conversation: %+v", task.Status)
 	}
-	if data, _ := json.Marshal(task.Artifacts[0].Parts[0].Data()); !strings.Contains(string(data), `"endCause":"idle"`) {
+	if data, _ := json.Marshal(task.Artifacts[0].Parts[0].Data()); !strings.Contains(string(data), `"endCause":"Idle"`) {
 		t.Errorf("an idle conversation's ended answer %s, want its cause", data)
 	}
 	if _, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("hi", "m-l", lead.Name, "")); r.Error == nil || r.Error.Code != codeTaskNotFound {
@@ -423,7 +423,7 @@ func TestFullEndsAtStoredSize(t *testing.T) {
 		t.Fatalf("a conversation past its stored size: %+v", ended.Status)
 	}
 	data, _ := json.Marshal(ended.Artifacts[0].Parts[0].Data())
-	if !strings.Contains(string(data), `"outcome":"Ended"`) || !strings.Contains(string(data), `"turn":30`) || !strings.Contains(string(data), `"endCause":"stored-size"`) || len(f.record(conv.Name).Status.Turns) != 30 || refusals(f, RefusedEnded) != 1 {
+	if !strings.Contains(string(data), `"outcome":"Ended"`) || !strings.Contains(string(data), `"turn":30`) || !strings.Contains(string(data), `"endCause":"StoredSize"`) || len(f.record(conv.Name).Status.Turns) != 30 || refusals(f, RefusedEnded) != 1 {
 		t.Errorf("the ended answer %s, %d turns", data, len(f.record(conv.Name).Status.Turns))
 	}
 }
@@ -432,35 +432,125 @@ func TestFullEndsAtStoredSize(t *testing.T) {
 // cause its record keeps, the Ended condition's reason; a record that
 // keeps none (ended before it was kept) is answered with no cause.
 func TestFullEndedKeepsItsCause(t *testing.T) {
-	for _, cause := range []string{EndMaxTurns, EndStoredSize, EndIdle, EndGuideGone, ""} {
-		t.Run(cmp.Or(cause, "none"), func(t *testing.T) {
-			conv := &v1alpha1.TakeCareConversation{Name: "guide-platform-55555555", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
-				Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
-			// One recent turn: the rule alone would not end it.
-			conv.Status.Phase, conv.Status.LastTurnTime = v1alpha1.ConversationEnded, new(metav1.Now())
-			conv.Status.Turns = []v1alpha1.ConversationTurn{{Author: personAlice, Question: "q", Answer: "a", Outcome: v1alpha1.TurnAnswered}}
-			if cond, ok := EndCondition(cause, 1); ok {
+	for _, tc := range []struct{ cause, reason string }{
+		{EndMaxTurns, v1alpha1.ReasonEndMaxTurns},
+		{EndStoredSize, v1alpha1.ReasonEndStoredSize},
+		{EndIdle, v1alpha1.ReasonEndIdle},
+		{EndGuideGone, v1alpha1.ReasonEndGuideGone},
+		{"", ""},
+	} {
+		t.Run(cmp.Or(tc.reason, "none"), func(t *testing.T) {
+			conv := endedRecord()
+			if cond, ok := EndCondition(tc.cause, 1); ok {
 				conv.Status.Conditions = []metav1.Condition{cond}
-			} else if cause != "" {
-				t.Fatalf("no condition for %s", cause)
+			} else if tc.cause != "" {
+				t.Fatalf("no condition for %s", tc.cause)
 			}
-			if got := RecordedEndCause(conv); got != cause {
-				t.Errorf("the record keeps %q, want %q", got, cause)
+			if got := RecordedEndReason(conv); got != tc.reason {
+				t.Errorf("the record keeps %q, want %q", got, tc.reason)
 			}
 			f := newFixture(t, conv)
 			_, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("still there?", "m-e", conv.Name, ""))
-			ended := r.task(t)
-			if ended.Status.State != a2a.TaskStateRejected || ended.Status.Message.Parts[0].Text() != PhraseEnded || len(ended.Artifacts) != 1 {
-				t.Fatalf("an ended conversation: %+v", ended.Status)
-			}
-			data, _ := json.Marshal(ended.Artifacts[0].Parts[0].Data())
-			has := strings.Contains(string(data), `"endCause"`)
-			if cause == "" && has || cause != "" && !strings.Contains(string(data), `"endCause":"`+cause+`"`) {
-				t.Errorf("the ended answer %s, want the cause %q", data, cause)
-			}
+			checkEndedAnswer(t, r.task(t), tc.reason)
 		})
 	}
 	if _, ok := EndCondition(EndPhase, 1); ok {
 		t.Error("the phase is not a cause the record keeps")
+	}
+}
+
+// endedRecord is a full-mode conversation the operator ended, with one
+// recent turn: the rule alone would not end it.
+func endedRecord() *v1alpha1.TakeCareConversation {
+	conv := &v1alpha1.TakeCareConversation{Name: "guide-platform-55555555", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
+	conv.Status.Phase, conv.Status.LastTurnTime = v1alpha1.ConversationEnded, new(metav1.Now())
+	conv.Status.Turns = []v1alpha1.ConversationTurn{{Author: personAlice, Question: "q", Answer: "a", Outcome: v1alpha1.TurnAnswered}}
+	return conv
+}
+
+// checkEndedAnswer checks the endpoint's answer to a message into an
+// ended conversation: rejected, the ended phrase, and endCause the
+// reason, or no endCause when reason is "".
+func checkEndedAnswer(t *testing.T, ended *a2a.Task, reason string) {
+	t.Helper()
+	if ended.Status.State != a2a.TaskStateRejected || ended.Status.Message.Parts[0].Text() != PhraseEnded || len(ended.Artifacts) != 1 {
+		t.Fatalf("an ended conversation: %+v", ended.Status)
+	}
+	data, _ := json.Marshal(ended.Artifacts[0].Parts[0].Data())
+	has := strings.Contains(string(data), `"endCause"`)
+	if reason == "" && has || reason != "" && !strings.Contains(string(data), `"endCause":"`+reason+`"`) {
+		t.Errorf("the ended answer %s, want the cause %q", data, reason)
+	}
+}
+
+// The record keeps a cause only in an Ended condition that is True with
+// one of the four reasons; any other gives none, and the endpoint's
+// answer carries no endCause.
+func TestRecordedEndReasonRefuses(t *testing.T) {
+	for name, cond := range map[string]metav1.Condition{
+		"status False":   {Type: v1alpha1.ConditionEnded, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonEndIdle},
+		"status Unknown": {Type: v1alpha1.ConditionEnded, Status: metav1.ConditionUnknown, Reason: v1alpha1.ReasonEndMaxTurns},
+		"unknown reason": {Type: v1alpha1.ConditionEnded, Status: metav1.ConditionTrue, Reason: "Owned"},
+		"log form":       {Type: v1alpha1.ConditionEnded, Status: metav1.ConditionTrue, Reason: EndMaxTurns},
+		"another type":   {Type: "Ready", Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonEndIdle},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conv := endedRecord()
+			conv.Status.Conditions = []metav1.Condition{cond}
+			if got := RecordedEndReason(conv); got != "" {
+				t.Errorf("the record keeps %q, want none", got)
+			}
+			f := newFixture(t, conv)
+			_, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("still there?", "m-e", conv.Name, ""))
+			checkEndedAnswer(t, r.task(t), "")
+		})
+	}
+}
+
+// Ended does not change what a turn's task says: the last turn's task
+// still reads the record's reason, its last turn's, never the end's.
+func TestTurnTaskAfterEnded(t *testing.T) {
+	conv := endedRecord()
+	conv.Status.Turns[0].Outcome = v1alpha1.TurnFailed
+	conv.Status.Reason = "the engine did not answer in time"
+	cond, _ := EndCondition(EndMaxTurns, 1)
+	conv.Status.Conditions = []metav1.Condition{cond}
+	task := TurnTask(conv, guideFixture(), 1)
+	if task.Status.State != a2a.TaskStateFailed || task.Status.Message == nil || task.Status.Message.Parts[0].Text() != conv.Status.Reason {
+		t.Errorf("the last turn's task after Ended: %+v, want failed with %q", task.Status, conv.Status.Reason)
+	}
+}
+
+// staleOpen serves the conversation as still open, as a cache that has
+// not seen the operator's Ended yet: the endpoint passes its first check
+// and meets the end at its write (errEnded).
+type staleOpen struct {
+	client.Reader
+	name string
+}
+
+func (s staleOpen) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := s.Reader.Get(ctx, key, obj, opts...); err != nil || key.Name != s.name {
+		return err
+	}
+	if c, ok := obj.(*v1alpha1.TakeCareConversation); ok {
+		c.Status.Phase, c.Status.Conditions = v1alpha1.RunCompleted, nil
+	}
+	return nil
+}
+
+// A conversation the operator ends between the endpoint's read and its
+// write is answered as ended, with the cause the record keeps at the
+// write, and records no turn.
+func TestFullEndedAtTheWrite(t *testing.T) {
+	conv := endedRecord()
+	cond, _ := EndCondition(EndGuideGone, 1)
+	conv.Status.Conditions = []metav1.Condition{cond}
+	f := newFixtureReading(t, func(c client.Client) client.Reader { return staleOpen{Reader: c, name: conv.Name} }, conv)
+	_, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("still there?", "m-e", conv.Name, ""))
+	checkEndedAnswer(t, r.task(t), v1alpha1.ReasonEndGuideGone)
+	if n := len(f.record(conv.Name).Status.Turns); n != 1 || refusals(f, RefusedEnded) != 1 {
+		t.Errorf("%d turns and %v ended refusals, want 1 and 1", n, refusals(f, RefusedEnded))
 	}
 }

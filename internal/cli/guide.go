@@ -78,7 +78,10 @@ type GuideTurn struct {
 	Sources       []ropeSource         `json:"sources"`
 	Runbook       *ropeRunbook         `json:"runbook,omitempty"`
 	BlindSpots    []v1alpha1.BlindSpot `json:"blindSpots,omitempty"`
-	VersionSkew   string               `json:"versionSkew,omitempty"`
+	// EndCause is why the conversation ended, one of the Ended
+	// condition's four reasons, on an Ended outcome only.
+	EndCause    string `json:"endCause,omitempty"`
+	VersionSkew string `json:"versionSkew,omitempty"`
 }
 
 type guideOpts struct {
@@ -453,6 +456,9 @@ func (s *guideSession) json(r *turnResult) GuideTurn {
 		Outcome: r.Outcome, Answer: p(r.Text), Sources: []ropeSource{}}
 	if s.skew != nil {
 		t.VersionSkew = s.skew.Message
+	}
+	if _, known := endCauses[r.EndCause]; known && r.Outcome == outcomeEnded {
+		t.EndCause = r.EndCause
 	}
 	for _, src := range r.Sources {
 		t.Sources = append(t.Sources, ropeSource{Kind: p(src.Kind), Ref: p(src.Ref)})
