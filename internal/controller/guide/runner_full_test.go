@@ -339,6 +339,44 @@ func TestQueuerEndsWithGuideGone(t *testing.T) {
 	}
 }
 
+// A conversation whose last turn failed ends like one whose last turn
+// answered, its cause kept; a later reconcile, the clock past its idle
+// end, does not write the record again nor change the cause (spec 16
+// §6.3, the cause written once).
+func TestQueuerEndsFailedTurnOnce(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	g := readyGuide()
+	g.Spec.Rope.Conversation = v1alpha1.GuideConversation{MaxTurns: 2, IdleHours: 24}
+	c := personTurn("guide-platform-failed", 2)
+	c.Status.Phase, c.Status.Turns[1].Outcome, c.Status.Reason = v1alpha1.RunFailed, v1alpha1.TurnFailed, lastTurnReason
+	c.Status.LastTurnTime = &metav1.Time{Time: now.Add(-time.Minute)}
+	f := newRunner(t, engine.Result{}, g, c)
+	clock := now
+	q := &Queuer{Client: f.c, Reader: f.c, Turns: f.runner.Turns, Metrics: f.metrics, Now: func() time.Time { return clock }}
+	read := func() v1alpha1.TakeCareConversation {
+		t.Helper()
+		if _, err := q.Reconcile(context.Background(), ctrl.Request{Namespace: ns, Name: c.Name}); err != nil {
+			t.Fatal(err)
+		}
+		var got v1alpha1.TakeCareConversation
+		if err := f.c.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: c.Name}, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := read()
+	if first.Status.Phase != v1alpha1.ConversationEnded {
+		t.Fatalf("phase %s, want Ended", first.Status.Phase)
+	}
+	checkEndCause(t, &first, v1alpha1.ReasonEndMaxTurns)
+	clock = now.Add(48 * time.Hour)
+	again := read()
+	if again.ResourceVersion != first.ResourceVersion {
+		t.Errorf("an ended record was written again: resourceVersion %s, then %s", first.ResourceVersion, again.ResourceVersion)
+	}
+	checkEndCause(t, &again, v1alpha1.ReasonEndMaxTurns)
+}
+
 // In a conversation, a source an earlier turn kept is kept again when a
 // later answer cites it with no call of this turn's run; a source no turn
 // read is still dropped (spec 16 §6.3, the earlier sources CheckIn gets).
