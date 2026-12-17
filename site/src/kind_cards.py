@@ -58,7 +58,11 @@ def pairs(deck):
 def link(deck, crds):
     """The cards whose sheet turns over to a kind, {card: kind}. A card with
     two kinds, a kind with two cards, or a CRD that is neither on a card nor
-    fields-only, is an error."""
+    fields-only, is an error, and so is a link by hand to a card the deck
+    does not have."""
+    unknown = sorted(set(BY_HAND) - set(deck))
+    if unknown:
+        raise ValueError(f'kind_cards.py: no card {", ".join(unknown)} in the deck for BY_HAND')
     given = pairs(deck)
     for what, i in (('card', 0), ('kind', 1)):
         names = [p[i] for p in given]

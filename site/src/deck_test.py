@@ -127,7 +127,8 @@ class Deck(unittest.TestCase):
         self.assertEqual(len(grids), 2)
         shown = {'agent', 'guard'} | {f for g in grids for f in json.loads(g)}
         self.assertEqual(shown, set(pills))
-        self.assertIn('data-fam="${r.fam}"', self.template)
+        self.assertIn('<div class="dr band" data-fam="${r.fam}">', self.template)
+        self.assertIn('<div class="dr fam" id="d-${f}" data-fam="${f}">', self.template)
         self.assertIn('e.hidden = DKF ? e.dataset.fam!==DKF : e.hasAttribute("data-alone")', self.template)
         self.assertIn('.dkv [hidden]{display:none!important}', self.template)
 
@@ -137,8 +138,19 @@ class Deck(unittest.TestCase):
         self.assertGreater(len(later), 5)
         self.assertIn('let DKF = "", DKL = false;', self.template)
         self.assertIn('${r.next==="later"?" later":""}', self.template)
-        self.assertIn('.dkv[data-nolater] .tc.later,.dkv[data-nolater] .cell.later,.dkv[data-nolater] .ar:has(+ .cell.later){display:none}',
+        self.assertIn('.dkv[data-nolater] .tc.later{display:none}', self.template)
+        # a row's cell of later cards keeps its room, and so do the arrows before and after it: the
+        # other cells stay in their columns instead of one arrow stretching across the gap
+        self.assertIn('.dkv[data-nolater] .cell.later,.dkv[data-nolater] .ar:has(+ .cell.later),.dkv[data-nolater] .cell.later + .ar{visibility:hidden}',
                       self.template)
+        self.assertIn('.dkv[data-nolater] .cell.later .tc.later{display:grid}', self.template)
+        self.assertNotRegex(self.template, r'\.cell\.later[^{]*\{display:none')
+
+    def test_a_family_shown_alone_starts_at_the_top(self):
+        # a filtered grid has no rows above it, so no top margin either
+        self.assertIn('v.toggleAttribute("data-filtered", !!DKF);', self.template)
+        self.assertIn('.dkv[data-filtered] .dsec{margin-top:0}', self.template)
+        self.assertNotIn(':first-of-type', self.template)
 
     def test_every_role_row_fits_its_band(self):
         # A row is the role, a line, then its tools, report and instructions joined by two arrows. The width

@@ -7,12 +7,11 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  ('aria-label="Navigation principale"', 'aria-label="Main navigation"'),
  ('data-r="deck">Le deck</a>', 'data-r="deck">The deck</a>'),
  ('data-r="regles">Les règles</a>', 'data-r="regles">The rules</a>'),
- ('data-r="lexique">Lexique</a>', 'data-r="lexique">Lexicon</a>'),
  ('data-r="reference">Référence</a>', 'data-r="reference">Reference</a>'),
- ('data-r="contribuer">Contribuer</a>', 'data-r="contribuer">Contribute</a>'),
- ('<a href="__WHATSNEW__">Nouveautés</a>', '<a href="__WHATSNEW__">What\'s new</a>'),
+ ('<nav class="fnav" aria-label="Pied de page"><a href="#contribuer" data-r="contribuer">Contribuer</a><a href="__WHATSNEW__">Nouveautés</a><a href="#mentions" data-r="mentions">Mentions légales</a></nav>',
+  '<nav class="fnav" aria-label="Footer"><a href="#contribuer" data-r="contribuer">Contribute</a><a href="__WHATSNEW__">What\'s new</a><a href="#mentions" data-r="mentions">Legal notice</a></nav>'),
  ('· opérateur Kubernetes open source<br>Maintenu par Agaetis', '· open source Kubernetes operator<br>Maintained by Agaetis'),
- ('<div>Toujours là, jamais à votre place.<br>', '<div>Always there, never in your place.<br>'),
+ ('<div>Toujours là, jamais à votre place.</div>', '<div>Always there, never in your place.</div>'),
  ('const nick = r => r.nick.replace(/^(Le |La |Les |L\')/,m=>m.toLowerCase());\nconst bare = r => r.nick.replace(/^(Les |Le |La |L\')/,"");',
   'const nick = r => r.nick.replace(/^The /,"the ");\nconst bare = r => r.nick.replace(/^The /,"");'),
  ('const TY = {agent:["Agent","--c-agent"],guard:["Garde-fou","--c-guard"],outil:["Outil","--c-outil"],rapport:["Rapport","--c-rapport"],consigne:["Consigne","--c-consigne"],lieu:["Lieu","--c-lieu"],ground:["Terrain","--c-ground"],exo:["Exercice","--c-exo"],hum:["Humain","--c-hum"]};\n'
@@ -80,16 +79,12 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  (' stresstest:"Un exercice, pas une ressource : montée en charge sur une copie, avec le Coach et le Nutri.",',
   ' stresstest:"An exercise, not a resource: load ramp-up on a copy, with the Coach and the Nutri.",'),
  (' relais:"Un exercice, pas une ressource : transmission du savoir avec le Guide et le Mécano."', ' relais:"An exercise, not a resource: knowledge transfer with the Guide and the Mécano."'),
- (' ["Apprenti, Compagnon, Maître","Les niveaux","spec.level: Apprentice | Practitioner | Expert. Le niveau décide des outils autorisés. Le changer, c\'est modifier la ressource : une PR relue et '
-  'validée par vos équipes, un changement tracé."]',
-  ' ["Apprentice, Practitioner, Expert","The levels","spec.level: Apprentice | Practitioner | Expert. The level decides which tools are allowed. Changing it means changing the resource: a PR '
-  'reviewed and approved by your teams, a traced change."]'),
- (' ["Une enquête","Hors deck","TakeCareInvestigation : un enregistrement par alerte, avec sa phase, son niveau de confiance, son usage et son traceID."],',
-  ' ["An investigation","Off deck","TakeCareInvestigation: one record per alert, with its phase, its confidence level, its usage and its traceID."],'),
- (' ["Les outils","Hors deck","TakeCareConnector : des serveurs MCP derrière la passerelle (kubernetes, prometheus, la Carte, runbooks, Slack…)."],',
-  ' ["The tools","Off deck","TakeCareConnector: MCP servers behind the gateway (kubernetes, prometheus, the Map, runbooks, Slack…)."],'),
- (' ["Le staff","Hors deck","kubectl get takecare -A : tous les rôles, avec leur niveau et leur état."]',
-  ' ["The staff","Off deck","kubectl get takecare -A: every role, with its level and its state."]'),
+ (' ranger:"Il fixe ce que chaque agent a le droit d\'appeler : les modèles, les outils un par un, les autres agents. Il masque et filtre ce qui passe, et plafonne les jetons et les requêtes, sans modèle.",',
+  ' ranger:"It sets what each agent may call: the models, the tools one by one, the other agents. It masks and filters what goes through, and caps tokens and requests, with no model.",'),
+ (' psy:"Il notera le travail des agents sur des grilles qu\'une personne peut vérifier, avec un autre modèle que celui qu\'il juge. Il évalue, il n\'agit pas.",',
+  ' psy:"It will score the agents\' work on grids a person can check, with another model than the one it judges. It assesses, it does not act.",'),
+ (' pisteur:"Il cherche les failles de votre plateforme d\'agents avant un attaquant : serveurs MCP, droits, passerelle, images, traces. Sans modèle et en lecture seule ; ce qu\'il ne peut pas lire est signalé comme non vu."',
+  ' pisteur:"It looks for the flaws of your agent platform before an attacker does: MCP servers, rights, gateway, images, traces. With no model and read-only; what it cannot read is reported as not seen."'),
  ('href="#deck">Ouvrir le deck</a><a class="btn${big?"":" sm"}" href="#demarrer">Lancer la démo</a>', 'href="#deck">Open the deck</a><a class="btn${big?"":" sm"}" href="#demarrer">Run the demo</a>'),
  ('<div class="h1txt"><p class="eyebrow">Opérateur Kubernetes · open source</p><h1>Des agents SRE <em>à l\'épreuve du terrain.</em></h1></div>',
   '<div class="h1txt"><p class="eyebrow">Kubernetes operator · open source</p><h1>SRE agents, <em>proven in the field.</em></h1></div>'),
@@ -142,18 +137,19 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  ('<span class="n">niveau 3</span><h3>Maître</h3>', '<span class="n">level 3</span><h3>Expert</h3>'),
  ('<ul><li>agit seul, action par action</li><li>rend compte après coup</li><li>jamais hors du cadre validé</li></ul><span class="how">→ devient Maître, geste par geste, par une PR relue sur <code>spec.level</code></span>',
   '<ul><li>acts alone, action by action</li><li>reports afterwards</li><li>never outside the validated frame</li></ul><span class="how">→ becomes Expert, one action at a time, through a reviewed PR on <code>spec.level</code></span>'),
- ('<p class="note"><b>Sous le capot :</b> le niveau est déclaré dans la ressource du rôle, champ <code>spec.level</code> (<code>Apprentice</code>, <code>Practitioner</code> ou <code>Expert</code>). '
+ ('<details class="uh"><summary>Sous le capot</summary><p>Le niveau est déclaré dans la ressource du rôle, champ <code>spec.level</code> (<code>Apprentice</code>, <code>Practitioner</code> ou <code>Expert</code>). '
   "L'opérateur en déduit les outils autorisés, et la passerelle les applique outil par outil. Changer de niveau, c'est modifier la ressource : une PR relue et validée par vos équipes, un changement "
-  'tracé.</p>',
-  '<p class="note"><b>Under the hood:</b> the level is declared in the role\'s resource, field <code>spec.level</code> (<code>Apprentice</code>, <code>Practitioner</code> or <code>Expert</code>). '
+  'tracé.</p></details>',
+  '<details class="uh"><summary>Under the hood</summary><p>The level is declared in the role\'s resource, field <code>spec.level</code> (<code>Apprentice</code>, <code>Practitioner</code> or <code>Expert</code>). '
   'The operator derives the allowed tools from it, and the gateway enforces them tool by tool. Changing level means changing the resource: a PR reviewed and approved by your teams, a traced '
-  'change.</p>'),
+  'change.</p></details>'),
  ('<p class="eyebrow">Les règles · l\'encadrement</p><h2>Les mêmes règles pour tous les agents.</h2><p class="lead">Le pilier Encadrer : un agent et trois garde-fous. Les garde-fous n\'agissent '
-  "jamais sur votre infra : le Ranger fixe ce que chaque agent a le droit d'appeler, le Psy vérifie après coup ce qu'il a fait, le Pisteur cherche les failles de votre plateforme d'agents avant qu'un attaquant ne les trouve. Le but : les appliquer aussi aux agents de vos éditeurs, en faisant "
-  'passer leurs appels par la même passerelle (à venir).</p><p><a class="btn" href="#lexique">Le lexique complet ›</a></p>',
-  '<p class="eyebrow">The rules · governance</p><h2>The same rules for every agent.</h2><p class="lead">The Govern pillar: one agent and three guardrails. The guardrails never act on your infra: the '
-  "Ranger sets what each agent may call, the Psy checks afterwards what it did, the Pisteur looks for the flaws of your agent platform before an attacker finds them. The goal: apply them to your vendors' agents too, by routing their calls through the same gateway (coming).</p><p><a "
-  'class="btn" href="#lexique">The full lexicon ›</a></p>'),
+  'jamais sur votre infra : ils encadrent les agents.</p><p class="lead">Demain, les mêmes règles pour les agents de vos éditeurs : leurs appels passeront par la même passerelle.</p>'
+  '<p><a class="btn" href="#reference">La référence complète ›</a></p>',
+  '<p class="eyebrow">The rules · governance</p><h2>The same rules for every agent.</h2><p class="lead">The Govern pillar: one agent and three guardrails. The guardrails never act on your infra: '
+  'they govern the agents.</p><p class="lead">Next, the same rules for your vendors\' agents: their calls will go through the same gateway.</p>'
+  '<p><a class="btn" href="#reference">The full reference ›</a></p>'),
+ ('<details class="uh"><summary>Sous le capot</summary><p>${esc(TECH[k])}</p></details>', '<details class="uh"><summary>Under the hood</summary><p>${esc(TECH[k])}</p></details>'),
  ("<span><b>Et l'Intendant ?</b> Il est dans le pilier Encadrer, mais c'est un agent comme les autres : il tient la Carte, recense les agents et les connecteurs en circulation, et propose chaque entrée à vos équipes. Il passe donc lui aussi par le Ranger et le Psy.</span>",
   '<span><b>What about the Intendant?</b> It belongs to the Govern pillar, but it is an agent like the others: it keeps the Map, lists the agents and connectors in circulation, and proposes each entry to your teams. So it goes through the Ranger and the Psy too.</span>'),
  ('<div class="sec-head"><p class="eyebrow">La pile</p><h2>Des briques reconnues, assemblées.</h2><p class="lead">Pas de réinvention : TakeCare orchestre des projets open source et y ajoute les '
@@ -214,16 +210,6 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  (':"À venir"]))}', ':"Coming"]))}'),
  ('const pinAlt = (n,lv,r) => lv ? `${n}, niveau ${LV[lv]}${r.lvPart?" "+r.lvPart:""}` : `${n}, à venir`;', 'const pinAlt = (n,lv,r) => lv ? `${n}, ${LV[lv]} level${r.lvPart?" "+r.lvPart:""}` : `${n}, coming`;'),
  ('<h2>${role?"Joue avec":"Avec"}</h2>', '<h2>${role?"Plays with":"With"}</h2>'),
- ('<div class="sec-head"><p class="eyebrow">Lexique</p><h2>Du jeu au cluster.</h2><p class="lead">Le vocabulaire des cartes sert à parler du système sans jargon. Voici ce qu\'il y a derrière chaque '
-  'mot. Les ressources elles-mêmes, YAML compris, sont dans la <a href="#reference">Référence</a>.</p></div>',
-  '<div class="sec-head"><p class="eyebrow">Lexicon</p><h2>From the game to the cluster.</h2><p class="lead">The card vocabulary is a way to talk about the system without jargon. Here is what lies '
-  'behind each word. The resources themselves, YAML included, are in the <a href="#reference">Reference</a>.</p></div>'),
- ("<thead><tr><th>Dans le jeu</th><th>Ce que c'est</th><th>Dans le cluster</th></tr></thead>", '<thead><tr><th>In the game</th><th>What it is</th><th>In the cluster</th></tr></thead>'),
- ('["exo","de l\'outillage, sans ressource Kubernetes"]', '["exo","tooling, no Kubernetes resource"]'),
- ('<tr class="lgh"><th colspan="3">Hors deck</th></tr>', '<tr class="lgh"><th colspan="3">Off deck</th></tr>'),
- ('<div class="sec-head" style="margin-top:3.5rem"><p class="eyebrow">Les rôles</p><h2>Qui fait quoi, techniquement.</h2></div>',
-  '<div class="sec-head" style="margin-top:3.5rem"><p class="eyebrow">The roles</p><h2>Who does what, technically.</h2></div>'),
- ('<thead><tr><th>Rôle</th><th>Type</th><th>Dans le cluster</th></tr></thead>', '<thead><tr><th>Role</th><th>Type</th><th>In the cluster</th></tr></thead>'),
  ('const mb = [["Doc · Kiné",["doc","kine"],"Un modèle puissant","Une enquête longue, beaucoup d\'outils à interroger, un raisonnement à tenir."],["Guide",["guide"],"Un modèle rapide","Des réponses '
   'tirées de vos procédures, éventuellement sur un modèle hébergé chez vous."],["Coach · Nutri",["coach","nutri"],"Un modèle économe","Des analyses régulières de chiffres, où le coût compte plus que '
   'la finesse."],["Psy",["psy"],"Un autre modèle","Celui qui juge les réponses ne doit pas être celui qui les a écrites."]];',
@@ -295,12 +281,38 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
   '0004), et la passerelle mesure le coût de chaque appel. Les profils ci-dessous sont une illustration, <b>à mesurer</b> : seule la règle du Psy est écrite dans les specs.</p></div>',
   '<div class="sec-head" style="margin-top:4rem"><p class="eyebrow">A model per role</p><h2>Each role has its job, so its model.</h2><p class="lead">The model is chosen role by role (ADR 0004), and '
   "the gateway measures the cost of every call. The profiles below are an illustration, <b>still to be measured</b>: only the Psy's rule is written in the specs.</p></div>"),
- ('<div class="sec-head"><p class="eyebrow">Getting started · mode démo</p><h2>Le Doc en action, sur votre poste.</h2><p class="lead">Le même produit, sur un cluster k3d à vous, avec un décor '
-  "(<code>billing-api</code>) et trois incidents qu'on rejoue. La commande <code>takecare</code> l'installe sans le dépôt, depuis les images et les charts signés de sa version, et ne touche jamais "
-  "à votre contexte kube : son cluster a son propre kubeconfig, dans le dossier d'état de la commande.</p></div>",
-  '<div class="sec-head"><p class="eyebrow">Getting started · demo mode</p><h2>The Doc in action, on your machine.</h2><p class="lead">The same product, on a k3d cluster of your own, with a scenery '
-  "(<code>billing-api</code>) and three incidents we replay. The <code>takecare</code> command installs it without the repository, from the signed images and charts of its version, and never touches "
-  "your kube context: its cluster has its own kubeconfig, in the command's state directory.</p></div>"),
+ ('<div class="sec-head"><p class="eyebrow">Getting started · le Talkie</p><h2>Le staff sur votre poste, en trois temps.</h2><p class="lead">Le Talkie, c\'est la commande <code>takecare</code>. '
+  'Elle installe la démo sur un cluster k3d à vous, puis vous fait parler à ses agents.</p></div>',
+  '<div class="sec-head"><p class="eyebrow">Getting started · the Talkie</p><h2>The staff on your machine, in three steps.</h2><p class="lead">The Talkie is the <code>takecare</code> command. '
+  'It installs the demo on a k3d cluster of your own, then lets you talk to its agents.</p></div>'),
+ ('<ol class="gsteps">\n        <li><h3>Installer le Talkie</h3>', '<ol class="gsteps">\n        <li><h3>Install the Talkie</h3>'),
+ ('<p class="fsub">Il vous faut Docker avec au moins 6 Gio de mémoire, k3d 5.9.0 ou plus, Helm 4.3.1 ou plus et cosign v3, et une clé pour un modèle compatible OpenAI. Linux et Windows : voir « Aller plus loin ».</p></li>',
+  '<p class="fsub">You need Docker with at least 6 GiB of memory, k3d 5.9.0 or later, Helm 4.3.1 or later and cosign v3, and a key for an OpenAI-compatible model. Linux and Windows: see "Going further".</p></li>'),
+ ('<li><h3>Lancer la démo</h3>', '<li><h3>Run the demo</h3>'),
+ ('<span class="c"># le cluster, TakeCare, le décor, le Doc, le Kiné, l\'Intendant</span>', '<span class="c"># the cluster, TakeCare, the scenery, the Doc, the Kiné, the Intendant</span>'),
+ ('<span class="c"># la panne, et l\'heure attendue de l\'alerte</span>', '<span class="c"># the failure, and when the alert is expected</span>'),
+ ('<span class="c"># l\'alerte, l\'enquête, le diagnostic</span>', '<span class="c"># the alert, the investigation, the diagnosis</span>'),
+ ('<p class="fsub">Tout vient des images et des charts signés de la version de la commande. Votre contexte kube n\'est jamais touché : le cluster a son propre kubeconfig, que <code>up</code> affiche.</p></li>',
+  '<p class="fsub">Everything comes from the signed images and charts of the command\'s own version. Your kube context is never touched: the cluster has its own kubeconfig, which <code>up</code> prints.</p></li>'),
+ ('<li><h3>Parler à ses agents</h3>', '<li><h3>Talk to its agents</h3>'),
+ ('export KUBECONFIG="&lt;le kubeconfig affiché par up&gt;"', 'export KUBECONFIG="&lt;the kubeconfig up prints&gt;"'),
+ ('<span class="c"># l\'état du staff, rôle par rôle</span>', '<span class="c"># the staff\'s state, role by role</span>'),
+ ('takecare verdict investigation &lt;enquête&gt; <span class="c"># le diagnostic du Doc, et votre verdict</span>',
+  'takecare verdict investigation &lt;name&gt;    <span class="c"># the Doc\'s diagnosis, and your verdict</span>'),
+ ('<span class="c"># le Doc en pause, 24 heures au plus</span>', '<span class="c"># the Doc paused, 24 hours at most</span>'),
+ ('<span class="c"># la pause levée</span>', '<span class="c"># the pause lifted</span>'),
+ ('<p class="fsub">La commande lit avec vos propres droits. Dans un cluster, elle n\'écrit que vos gestes, avec votre identité : un verdict, une pause.</p></li>',
+  '<p class="fsub">The command reads with your own rights. Into a cluster, it writes only your own actions, with your identity: a verdict, a pause.</p></li>'),
+ ('<details class="uh gfar"><summary>Aller plus loin</summary>', '<details class="uh gfar"><summary>Going further</summary>'),
+ ('<h3>Les autres incidents</h3>', '<h3>The other incidents</h3>'),
+ ('<span class="c"># ou missing-secret-key ; proxy-timeout par défaut</span>', '<span class="c"># or missing-secret-key; proxy-timeout by default</span>'),
+ ('<p class="fsub">La clé de modèle vient de l\'environnement, ou de votre fichier de réglages : <code>~/.config/takecare/env</code> (<code>~/Library/Application Support/takecare/env</code> sur macOS), en mode <code>0600</code>. '
+  'Elle ne va que dans le Secret du cluster, jamais dans un autre fichier, un journal ou à l\'écran.</p>',
+  '<p class="fsub">The model key comes from the environment, or from your settings file: <code>~/.config/takecare/env</code> (<code>~/Library/Application Support/takecare/env</code> on macOS), at mode <code>0600</code>. '
+  'It goes only into the cluster\'s Secret, never to another file, a log or the screen.</p>'),
+ ('<h3>Linux et Windows</h3>', '<h3>Linux and Windows</h3>'),
+ ('<h3>Plus de commandes</h3>', '<h3>More commands</h3>'),
+ ('<span class="c"># ses propositions changées en fichiers de votre Git, sur une branche locale</span>', '<span class="c"># its proposals turned into files of your Git, on a local branch</span>'),
  ('<span class="c"># une clé de modèle, ou un fichier .env ignoré par git</span>', '<span class="c"># a model key, or a .env file ignored by git</span>'),
  ('<span class="c"># cluster, TakeCare, décor, Doc, Kiné, Mécano</span>', '<span class="c"># cluster, TakeCare, scenery, Doc, Kiné, Mécano</span>'),
  ('<span class="c"># le diagnostic, la revue du Kiné, leur consommation</span>', '<span class="c"># the diagnosis, the Kiné\'s review, their usage</span>'),
@@ -308,52 +320,36 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  ('<span class="c"># le banc de précision, sur l\'incident en cours</span>', '<span class="c"># the accuracy bench, on the current incident</span>'),
  ('<span class="c"># le décor remis en état</span>', '<span class="c"># the scenery restored</span>'),
  ('<span class="c"># on range tout</span>', '<span class="c"># tidy everything up</span>'),
- ('<span class="c"># macOS ; Linux et Windows : l\'archive de la release</span>', '<span class="c"># macOS; Linux and Windows: the release archive</span>'),
- ('<span class="c"># la clé de modèle : l\'environnement, ou votre fichier de réglages en 0600</span>',
-  '<span class="c"># the model key: the environment, or your settings file at mode 0600</span>'),
  ('<span class="c"># d\'où vient chaque réglage, les secrets masqués</span>', '<span class="c"># where each setting comes from, secrets masked</span>'),
- ('<span class="c"># les signatures vérifiées, puis le cluster, TakeCare, le décor, les rôles</span>',
-  '<span class="c"># the signatures checked, then the cluster, TakeCare, the scenery, the roles</span>'),
- ('<span class="c"># la panne ; l\'heure attendue de l\'alerte</span>', '<span class="c"># the failure; when the alert is expected</span>'),
- ('<span class="c"># l\'alerte, l\'enquête, le diagnostic, sa publication</span>', '<span class="c"># the alert, the investigation, the diagnosis, its publication</span>'),
  ('<span class="c"># le diagnostic noté, puis votre verdict</span>', '<span class="c"># the diagnosis scored, then your verdict</span>'),
- ('<span class="c"># un autre incident</span>', '<span class="c"># another incident</span>'),
- ('<p class="note">Trois incidents : <code>proxy-timeout</code>, <code>bad-config-rollout</code> et <code>missing-secret-key</code>. Relancé, <code>up</code> ne change rien de ce qui est à jour ; '
-  "<code>down</code> nomme ce qu'il supprime et demande avant. La commande n'écrit que dans le cluster qu'elle a créé, et votre verdict y reste. La clé de modèle va de l'environnement ou de "
-  "votre fichier de réglages au Secret du cluster, jamais dans un autre fichier, un journal ou à l'écran. Ce fichier est <code>~/.config/takecare/env</code> "
-  "(<code>~/Library/Application Support/takecare/env</code> sur macOS), en mode <code>0600</code>, ou celui que nomme <code>--env-file</code> ; un <code>.env</code> du dossier courant n'est pas lu.</p>",
-  '<p class="note">Three incidents: <code>proxy-timeout</code>, <code>bad-config-rollout</code> and <code>missing-secret-key</code>. Run again, <code>up</code> changes nothing that is current; '
-  "<code>down</code> names what it deletes and asks first. The command writes only into the cluster it created, and your verdict stays there. The model key goes from the environment or "
-  "your settings file to the cluster's Secret, never to another file, a log or the screen. That file is <code>~/.config/takecare/env</code> "
-  "(<code>~/Library/Application Support/takecare/env</code> on macOS), at mode <code>0600</code>, or the one <code>--env-file</code> names; a <code>.env</code> in the current directory is not read.</p>"),
  ('<span class="c"># l\'archive de votre plateforme et le fichier de sommes signé, ici Linux amd64</span>',
   '<span class="c"># your platform\'s archive and the signed checksums file, here Linux amd64</span>'),
- ('<p class="note">Chaque release joint la commande pour Linux, macOS et Windows, en <code>amd64</code> et <code>arm64</code> (une archive <code>.zip</code> pour Windows), avec le fichier de sommes et sa signature cosign. '
-  "La formule Homebrew vérifie l'archive contre ce fichier de sommes, dont la release a vérifié la signature. Avec Go, sur tout système : ",
-  '<p class="note">Each release attaches the command for Linux, macOS and Windows, on <code>amd64</code> and <code>arm64</code> (a <code>.zip</code> archive for Windows), with the checksums file and its cosign signature. '
-  'The Homebrew formula checks the archive against that checksums file, whose signature the release verified. With Go, on any system: '),
- ('<p class="eyebrow" style="margin-bottom:.8rem">Prérequis</p><ul class="todo" style="--x:0"><li>Docker, avec au moins 6 Go de mémoire (la pile en prend environ 4 Gio au repos et au plus 4,89 Gio au banc du Guide, le plus lourd)</li>'
-  "<li>k3d 5.9.0 ou plus, Helm 4.3.1 ou plus (Helm 4 seulement) et cosign v3, dans le <code>PATH</code> : <code>up</code> les vérifie d'abord, et nomme ce qui manque</li><li>Une clé pour un modèle compatible OpenAI</li></ul>",
-  '<p class="eyebrow" style="margin-bottom:.8rem">Prerequisites</p><ul class="todo" style="--x:0"><li>Docker, with at least 6 GB of memory (the stack uses about 4 GiB idle and up to 4.89 GiB during the Guide\'s bench, the heaviest)</li>'
-  '<li>k3d 5.9.0 or later, Helm 4.3.1 or later (Helm 4 only) and cosign v3, on your <code>PATH</code>: <code>up</code> checks them first, and names what is missing</li><li>A key for an OpenAI-compatible model</li></ul>'),
- ('<p class="eyebrow" style="margin-bottom:.8rem">En option : Slack</p><p style="color:var(--mute);font-size:.94rem"><code>takecare training</code> ne poste pas sur Slack : les diagnostics restent dans le '
-  "journal du serveur de publication, et <code>takecare training follow</code> les montre à mesure qu'ils sont publiés. Pour les voir partir sur Slack, lancez la démo depuis le dépôt (ci-dessous) avec "
+ ('<p class="fsub">Chaque release joint la commande pour Linux, macOS et Windows, en <code>amd64</code> et <code>arm64</code> (une archive <code>.zip</code> pour Windows), avec le fichier de sommes et sa signature cosign. '
+  'Avec Go, sur tout système : ',
+  '<p class="fsub">Each release attaches the command for Linux, macOS and Windows, on <code>amd64</code> and <code>arm64</code> (a <code>.zip</code> archive for Windows), with the checksums file and its cosign signature. '
+  'With Go, on any system: '),
+ ('<p class="fsub"><code>takecare training</code> ne poste pas sur Slack : <code>follow</code> montre les diagnostics à mesure qu\'ils sont publiés. Pour les voir partir sur Slack, lancez la démo depuis le dépôt (ci-dessous) avec '
   "<code>TAKECARE_SLACK_BOT_TOKEN</code> et <code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (et <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> pour le canal de relecture d'un Apprenti).</p>",
-  '<p class="eyebrow" style="margin-bottom:.8rem">Optional: Slack</p><p style="color:var(--mute);font-size:.94rem"><code>takecare training</code> does not post to Slack: diagnoses stay in the '
-  "publishing server's log, and <code>takecare training follow</code> shows them as they are published. To see them go to Slack, run the demo from the repository (below) with "
+  '<p class="fsub"><code>takecare training</code> does not post to Slack: <code>follow</code> shows the diagnoses as they are published. To see them go to Slack, run the demo from the repository (below) with '
   "<code>TAKECARE_SLACK_BOT_TOKEN</code> and <code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (and <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> for an Apprentice's review channel).</p>"),
- ('<p class="eyebrow" style="margin-bottom:.8rem">En production</p><p style="color:var(--mute);font-size:.94rem">Deux charts : <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> d\'abord (jamais désinstallé tant que TakeCare tourne), puis <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> avec <code>values-prod.yaml</code>, chaque valeur à fournir marquée <code>REQUIRED</code>. Lisez le README de chaque chart avant d\'installer ; les charts sont publiés depuis la 0.1.0, et signés avec cosign, comme les images, depuis la 0.6.0 : le README donne la commande qui le vérifie. Depuis la 0.7.0, la Corde du Guide est désactivée par défaut (<code>rope.enabled</code>) ; elle exige les NetworkPolicies du chart, et <code>takecare-crds</code>, mis à jour d\'abord, apporte ses ressources. Avant de passer à la 0.9.0, lisez ses notes dans le <a href="${REPO}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a> : des Secrets à étiqueter, des fichiers à lister, des noms qui changent.</p>',
-  '<p class="eyebrow" style="margin-bottom:.8rem">In production</p><p style="color:var(--mute);font-size:.94rem">Two charts: <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> first (never uninstalled while TakeCare runs), then <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> with <code>values-prod.yaml</code>, every value to provide marked <code>REQUIRED</code>. Read each chart\'s README before installing; the charts are published since 0.1.0, and signed with cosign, as the images are, since 0.6.0: the README gives the command that checks it. Since 0.7.0, the Guide\'s Rope is off by default (<code>rope.enabled</code>); it needs the chart\'s NetworkPolicies, and <code>takecare-crds</code>, upgraded first, brings its kinds. Before moving to 0.9.0, read its notes in the <a href="${REPO}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a>: Secrets to label, files to list, names that change.</p>'),
- ('<div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Depuis le dépôt · contributeurs</p><h2>La démo depuis le code.</h2><p class="lead">Avec un clone du dépôt, <code>make</code> lance la même démo, '
-  "et ce que <code>takecare training</code> n'offre pas : les images construites depuis le code, les écrans, la maintenance du Mécano, les bancs et Slack. Son kubeconfig est <code>bin/takecare-demo.kubeconfig</code>.</p></div>",
-  '<div class="sec-head" style="margin-top:4rem"><p class="eyebrow">From the repository · contributors</p><h2>The demo from the code.</h2><p class="lead">With a clone of the repository, <code>make</code> runs the same demo, '
-  'and what <code>takecare training</code> does not offer: images built from the code, the screens, the Mécano\'s maintenance, the benches and Slack. Its kubeconfig is <code>bin/takecare-demo.kubeconfig</code>.</p></div>'),
- ('<p class="note">Il faut en plus kubectl et make ; Helm 4 est téléchargé par le Makefile. Sans <code>DEMO_IMAGES=build</code>, <code>make demo-up</code> installe les images de la dernière release, depuis <code>ghcr.io/agaetis-it</code> ; '
-  "avec, il construit les images depuis le code et les importe dans le cluster. Un second <code>make demo-up</code> ne change rien et prend quelques secondes. Avec les variables Slack, les diagnostics partent sur Slack ; sans, "
-  "<code>make demo-verdict</code> les lit dans l'enquête.</p>",
-  '<p class="note">It also needs kubectl and make; Helm 4 is downloaded by the Makefile. Without <code>DEMO_IMAGES=build</code>, <code>make demo-up</code> installs the images of the latest release, from <code>ghcr.io/agaetis-it</code>; '
-  'with it, it builds the images from the code and imports them into the cluster. A second <code>make demo-up</code> changes nothing and takes a few seconds. With the Slack variables, diagnoses go to Slack; without them, '
-  '<code>make demo-verdict</code> reads them from the investigation.</p>'),
+ ('<h3>En production</h3>', '<h3>In production</h3>'),
+ ('<p class="fsub">Deux charts : <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> d\'abord, jamais désinstallé tant que TakeCare tourne, puis '
+  '<a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> avec <code>values-prod.yaml</code>, chaque valeur à fournir marquée <code>REQUIRED</code>. '
+  'Lisez le README de chaque chart avant d\'installer : il donne la commande qui vérifie sa signature. Avant une mise à jour, lisez les notes de la version dans le '
+  '<a href="${REPO}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a>.</p>',
+  '<p class="fsub">Two charts: <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> first, never uninstalled while TakeCare runs, then '
+  '<a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> with <code>values-prod.yaml</code>, every value to provide marked <code>REQUIRED</code>. '
+  'Read each chart\'s README before installing: it gives the command that checks its signature. Before an upgrade, read the version\'s notes in the '
+  '<a href="${REPO}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a>.</p>'),
+ ('<h3>Depuis le dépôt</h3>', '<h3>From the repository</h3>'),
+ ('<p class="fsub">Avec un clone, <code>make</code> lance la même démo, et ce que <code>takecare training</code> n\'offre pas : les images construites depuis le code, les écrans, la maintenance du Mécano, les bancs et Slack. '
+  'Son kubeconfig est <code>bin/takecare-demo.kubeconfig</code>.</p>',
+  '<p class="fsub">With a clone, <code>make</code> runs the same demo, and what <code>takecare training</code> does not offer: images built from the code, the screens, the Mécano\'s maintenance, the benches and Slack. '
+  'Its kubeconfig is <code>bin/takecare-demo.kubeconfig</code>.</p>'),
+ ('<p class="fsub">Il faut en plus kubectl et make ; Helm 4 est téléchargé par le Makefile. Sans <code>DEMO_IMAGES=build</code>, <code>make demo-up</code> installe les images de la dernière release ; '
+  'avec, il les construit depuis le code. Avec les variables Slack, les diagnostics partent sur Slack ; sans, <code>make demo-verdict</code> les lit dans l\'enquête.</p>',
+  '<p class="fsub">It also needs kubectl and make; Helm 4 is downloaded by the Makefile. Without <code>DEMO_IMAGES=build</code>, <code>make demo-up</code> installs the images of the latest release; '
+  'with it, it builds them from the code. With the Slack variables, diagnoses go to Slack; without them, <code>make demo-verdict</code> reads them from the investigation.</p>'),
  ('target="_blank" rel="noopener">La commande takecare, en détail ↗</a>', 'target="_blank" rel="noopener">The takecare command, in detail ↗</a>'),
  ('target="_blank" rel="noopener">Le README, à jour ↗</a>', 'target="_blank" rel="noopener">The README, up to date ↗</a>'),
  ('sub:"Le Camp de base : modèles, passerelle, moteur, télémétrie. Une seule instance, rendue par le chart. Le matériel des agents vient du Git du client, épinglé par la liste du matériel (TakeCareEquipmentList)."',
@@ -395,20 +391,20 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  ('aria-label="Retourner la carte ${x.kind}"', 'aria-label="Flip the ${x.kind} card"'),
  ('data-kind="${x.kind}">Copier</button>', 'data-kind="${x.kind}">Copy</button>'),
  ('href="#champs-${x.kind}">Champs ›</a>', 'href="#champs-${x.kind}">Fields ›</a>'),
- ('<div class="sec-head"><p class="eyebrow">Référence · takecare.agaetis.fr/v1alpha1</p><h2>Retournez la carte : derrière, la ressource.</h2><p class="lead">Chaque ressource Kubernetes a sa carte. '
-  "Cliquez pour voir son YAML, tiré des specs du dépôt. L'API est en <code>v1alpha1</code> : elle bougera.</p></div>",
-  '<div class="sec-head"><p class="eyebrow">Reference · takecare.agaetis.fr/v1alpha1</p><h2>Flip the card: behind it, the resource.</h2><p class="lead">Every Kubernetes resource has its card. Click '
-  "to see its YAML, taken from the repository's specs. The API is <code>v1alpha1</code>: it will change.</p></div>"),
- ('<div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Prévues</p><h2>Les prochaines cartes de l\'API.</h2><p class="lead">Une ressource par rôle, sur le même modèle que TakeCareDoc. '
-  "Leur dos s'écrira avec leur spec.</p></div>",
-  '<div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Planned</p><h2>The next cards of the API.</h2><p class="lead">One resource per role, on the same model as TakeCareDoc. Their back '
-  'will be written with their spec.</p></div>'),
+ ('alt="Carte : ${esc(byK[x.card].nick)}, ${esc(byK[x.card].job)}"', 'alt="Card: ${esc(byK[x.card].nick)}, ${esc(byK[x.card].job)}"'),
+ ('<div class="sec-head"><p class="eyebrow">Référence · takecare.agaetis.fr/v1alpha1</p><h2>Chaque ressource, champ par champ.</h2><p class="lead">Ce que l\'API et les charts acceptent vraiment, tiré du dépôt. '
+  "L'API est en <code>v1alpha1</code> : elle bougera.</p></div>",
+  '<div class="sec-head"><p class="eyebrow">Reference · takecare.agaetis.fr/v1alpha1</p><h2>Every resource, field by field.</h2><p class="lead">What the API and the charts really accept, taken from the repository. '
+  'The API is <code>v1alpha1</code>: it will change.</p></div>'),
+ ('<nav class="rside" aria-label="La référence"><p>Les ressources</p>', '<nav class="rside" aria-label="The reference"><p>The resources</p>'),
+ ('<p>Les charts</p>${CHARTS.map(', '<p>The charts</p>${CHARTS.map('),
+ ('<summary>Un exemple, en YAML</summary>', '<summary>An example, in YAML</summary>'),
  ('f.r?\'<span class="rq">requis</span>\':""', 'f.r?\'<span class="rq">required</span>\':""'),
  ('`<span class="df">défaut <code>${esc(fv(f.def))}</code></span>`', '`<span class="df">default <code>${esc(fv(f.def))}</code></span>`'),
- ('<p class="eyebrow">Les champs</p><h2>Champ par champ, ressource par ressource.</h2><p class="lead">Tiré des CRD du dépôt : ce que l\'API accepte vraiment, avec ses valeurs permises et ses '
-  'défauts. Les descriptions sont celles du code, en anglais.</p>',
-  '<p class="eyebrow">The fields</p><h2>Field by field, resource by resource.</h2><p class="lead">Taken from the repository\'s CRDs: what the API really accepts, with its allowed values and its '
-  "defaults. The descriptions are the code's own.</p>"),
+ ('<p class="eyebrow">Les ressources</p><h2>Les champs, ressource par ressource.</h2><p class="lead">Tirés des CRD du dépôt, avec leurs valeurs permises et leurs défauts. '
+  'Les descriptions sont celles du code, en anglais.</p>',
+  '<p class="eyebrow">The resources</p><h2>The fields, resource by resource.</h2><p class="lead">Taken from the repository\'s CRDs, with their allowed values and their defaults. '
+  "The descriptions are the code's own.</p>"),
  ('aria-label="Ressources"', 'aria-label="Resources"'),
  ('<dl><div><dt>Portée</dt><dd>${x.scope==="Cluster"?"cluster":"namespace"}</dd></div><div><dt>Nom court</dt>',
   '<dl><div><dt>Scope</dt><dd>${x.scope==="Cluster"?"cluster":"namespace"}</dd></div><div><dt>Short name</dt>'),
@@ -416,6 +412,7 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  ('<thead><tr><th>Champ</th><th>Type</th><th>Description</th></tr></thead>', '<thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>'),
  ("<summary>Le statut, écrit par l'opérateur <span>${x.status.length} champs</span></summary>", '<summary>The status, written by the operator <span>${x.status.length} fields</span></summary>'),
  ('\'<span class="rq">requis en prod</span>\'', '\'<span class="rq">required in prod</span>\''),
+ ('${n[t]>1?"valeurs":"valeur"}${nreq[t]?` · ${nreq[t]} requis en prod`:""}', '${n[t]>1?"values":"value"}${nreq[t]?` · ${nreq[t]} required in prod`:""}'),
  ('<p class="eyebrow">Les charts</p><h2>Les valeurs, une par une.</h2><p class="lead">Deux charts : <code>takecare-crds</code> d\'abord, puis <code>takecare</code>. En production, '
   '<code>values-prod.yaml</code> refuse de s\'installer tant qu\'une valeur marquée <span class="rq">requis en prod</span> manque.</p>',
   '<p class="eyebrow">The charts</p><h2>The values, one by one.</h2><p class="lead">Two charts: <code>takecare-crds</code> first, then <code>takecare</code>. In production, '
@@ -483,7 +480,6 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  ('c.textContent="Sélectionné"', 'c.textContent="Selected"'),
  ('<a class="lang" id="lang" href="__OTHERLANG__" hreflang="en" lang="en" title="English version">EN</a>',
   '<a class="lang" id="lang" href="__OTHERLANG__" hreflang="fr" lang="fr" title="Version française">FR</a>'),
- ('<a href="#mentions">Mentions légales</a></div>', '<a href="#mentions">Legal notice</a></div>'),
  ('    <div class="sec-head"><p class="eyebrow">Mentions légales</p><h2>Qui publie ce site.</h2><p class="lead">Le site du projet open source TakeCare Agents. Il ne collecte aucune donnée '
   'personnelle.</p></div>',
   '    <div class="sec-head"><p class="eyebrow">Legal notice</p><h2>Who publishes this site.</h2><p class="lead">The site of the TakeCare Agents open source project. It collects no personal '
@@ -567,17 +563,7 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
  (' gcp:"Prévu : le terrain s\'ajoutera au connecteur de type cloud. Pas encore codé. ADR 0018.",', ' gcp:"Planned: the ground will join the cloud connector type. Not coded yet. ADR 0018.",'),
  (' vsphere:"Prévu. Pas encore codé. ADR 0018."', ' vsphere:"Planned. Not coded yet. ADR 0018."'),
  # Getting started: the Talkie
- ('<p class="eyebrow">Le Talkie · la console de vos collègues</p><h2>Garder le contact avec vos agents ?</h2><p class="lead">Vos collègues les suivent et leur répondent, du camp au terrain. La démo lancée, la même commande <code>takecare</code> parle à vos agents, avec vos propres droits.</p>',
-  '<p class="eyebrow">The Talkie · your colleagues\' console</p><h2>Keep in touch with your agents?</h2><p class="lead">Your colleagues follow them and answer them, from the camp to the ground. With the demo running, the same <code>takecare</code> command talks to your agents, with your own rights.</p>'),
  ('alt="Carte : ${esc(byK.talkie.nick)}"', 'alt="Card: ${esc(byK.talkie.nick)}"'),
  ('<a href="#carte-talkie">La fiche du Talkie ›</a>', '<a href="#carte-talkie">The Talkie\'s sheet ›</a>'),
- ('<span class="c"># l\'état du staff : la plateforme, chaque rôle, ses connecteurs</span>', '<span class="c"># the staff\'s state: the platform, each role, its connectors</span>'),
  ('<span class="c"># le dernier relevé de l\'Intendant</span>', '<span class="c"># the Intendant\'s newest survey</span>'),
- ('<span class="c"># ses propositions changées en fichiers (la Carte, la liste du matériel), sur une branche locale</span>', '<span class="c"># its proposals turned into files (the Map, the equipment list), on a local branch</span>'),
- ('takecare verdict investigation &lt;enquête&gt; right   <span class="c"># votre verdict sur un diagnostic du Doc</span>',
-  'takecare verdict investigation &lt;run&gt; right       <span class="c"># your verdict on a diagnosis of the Doc</span>'),
- ('<span class="c"># une pause, 24 heures au plus</span>', '<span class="c"># a pause, 24 hours at most</span>'),
- ('<span class="c"># la pause levée</span>', '<span class="c"># the pause lifted</span>'),
- ('<span class="c"># converser avec le Guide, avec votre propre jeton</span>', '<span class="c"># talk with the Guide, with your own token</span>'),
- ('<p class="note">Chaque commande lit le cluster avec vos propres droits. Dans un cluster, elle n\'écrit que vos gestes, avec votre identité : un verdict, la pause d\'un rôle ; et le cluster d\'entraînement qu\'elle crée elle-même. Sur la démo, <code>takecare training verdict</code> enregistre déjà votre verdict sur le diagnostic du Doc.</p>',
-  '<p class="note">Each command reads the cluster with your own rights. In a cluster, it writes only your own actions, with your identity: a verdict, a role\'s pause; and the training cluster it creates itself. On the demo, <code>takecare training verdict</code> already records your verdict on the Doc\'s diagnosis.</p>')]
+ ('<span class="c"># converser avec le Guide, avec votre propre jeton</span>', '<span class="c"># talk with the Guide, with your own token</span>')]

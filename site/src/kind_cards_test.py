@@ -57,6 +57,16 @@ class KindCards(unittest.TestCase):
                 kind_cards.BY_HAND.clear()
                 kind_cards.BY_HAND.update(old)
 
+    def test_a_link_by_hand_names_a_card_of_the_deck(self):
+        old = dict(kind_cards.BY_HAND)
+        try:
+            kind_cards.BY_HAND['camp-de-base'] = kind_cards.BY_HAND.pop('campdebase')
+            with self.assertRaisesRegex(ValueError, 'no card camp-de-base in the deck'):
+                kind_cards.link(self.deck, self.crds)
+        finally:
+            kind_cards.BY_HAND.clear()
+            kind_cards.BY_HAND.update(old)
+
     def test_every_crd_is_on_a_card_or_fields_only(self):
         self.assertEqual(set(self.shown.values()) | kind_cards.FIELDS_ONLY, set(self.crds))
         self.assertFalse(set(self.shown.values()) & kind_cards.FIELDS_ONLY)
@@ -70,6 +80,14 @@ class KindCards(unittest.TestCase):
         build.check_kinds(self.template, self.crds, self.shown)
         self.assertIn('const KBYCARD = Object.fromEntries(Object.entries(REF.cards).map(', self.template)
         self.assertIn('<div class="big">${kd?flipCard(kd)', self.template)
+
+    def test_a_sheets_flip_keeps_its_name_and_hides_its_back(self):
+        # the front says the card's name and job; the back's Copy and Fields leave the Tab order until it is turned
+        flip = re.search(r'^const flipCard = .*?</div>`;$', self.template, re.S | re.M).group(0)
+        self.assertIn('alt="Carte : ${esc(byK[x.card].nick)}, ${esc(byK[x.card].job)}"', flip)
+        self.assertNotIn('alt=""', flip)
+        self.assertIn('<span class="face back" inert>', flip)
+        self.assertIn('b.setAttribute("aria-pressed", on); b.querySelector(".back").inert = !on;', self.template)
 
     def test_reference_check_bites(self):
         # an entry without its CRD, a CRD without its entry, a sheet's kind without its YAML
