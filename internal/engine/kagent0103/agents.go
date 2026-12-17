@@ -88,7 +88,8 @@ var ErrEmptyAllowList = errors.New("a tool server without an allow-list would ex
 type Agents struct {
 	Client client.Client
 	// Live reads the agents' Deployments from the API server, never from a
-	// cache (AgentCurrent, ADR 0041). The operator always sets it; only
+	// cache (AgentCurrent, ADR 0041), and the Agents and SandboxAgents
+	// that name a stale tool server (namedServers). The operator always sets it; only
 	// tests leave it nil, which reads through Client: a cached Client
 	// would start an informer on Deployments, which needs list and watch,
 	// rights the operator's Role does not grant.
@@ -413,9 +414,15 @@ func (g *Agents) namedServers(ctx context.Context, namespace, name string, serve
 	if !unnamed() {
 		return named, nil
 	}
+	// Read live, as rollout does: the invariant then holds whatever the
+	// Client caches, unstructured objects included.
+	var live client.Reader = g.Client
+	if g.Live != nil {
+		live = g.Live
+	}
 	own := &unstructured.Unstructured{}
 	own.SetGroupVersionKind(agentGVK)
-	switch err := g.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, own); {
+	switch err := live.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, own); {
 	case err == nil:
 		addNamed(named, own, namespace)
 		if !unnamed() {
@@ -427,7 +434,7 @@ func (g *Agents) namedServers(ctx context.Context, namespace, name string, serve
 	for _, gvk := range []schema.GroupVersionKind{agentGVK, sandboxAgentGVK} {
 		agents := &unstructured.UnstructuredList{}
 		agents.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
-		switch err := g.Client.List(ctx, agents, client.InNamespace(namespace)); {
+		switch err := live.List(ctx, agents, client.InNamespace(namespace)); {
 		case gvk == sandboxAgentGVK && meta.IsNoMatchError(err):
 			// A kagent installed without the SandboxAgent CRD: none can
 			// name a server (the Pisteur skips that kind the same way).

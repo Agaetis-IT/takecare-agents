@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -428,6 +429,54 @@ func TestPruneWaitsForTheAgents(t *testing.T) {
 	}
 	if left := serverNames(ctx, t, c, b.Name); len(left) != 0 {
 		t.Errorf("servers left after the deletion: %v", left)
+	}
+}
+
+// The prune reads the agents that name a server through Live when it is
+// set, as rollout does: a Client that would answer from a stale cache
+// (here, one that sees no agent at all) never lets it delete a server an
+// agent still names.
+func TestPruneReadsTheAgentsLive(t *testing.T) {
+	c := watchClient(t)
+	ctx := context.Background()
+	a, b := sampleAgent(), changed()
+	if err := (&Agents{Client: c}).EnsureAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	gone := serverOf(t, a, 0)
+	other := sampleAgent()
+	other.Name = "someone-else"
+	if err := c.Create(ctx, renderAgent(other, map[string]string{}, "h", []string{gone, other.Name + "-other"})); err != nil {
+		t.Fatal(err)
+	}
+	// The render change: the role's own Agent no longer names gone, the
+	// person's still does.
+	if err := (&Agents{Client: c}).EnsureAgent(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(serverNames(ctx, t, c, a.Name), gone) {
+		t.Fatalf("%s deleted while an Agent names it", gone)
+	}
+	agentKinds := map[string]bool{agentGVK.Kind: true, sandboxAgentGVK.Kind: true}
+	stale := interceptor.NewClient(c, interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if u, ok := obj.(*unstructured.Unstructured); ok && agentKinds[u.GetKind()] {
+				return apierrors.NewNotFound(schema.GroupResource{Group: kagentGroup, Resource: "agents"}, key.Name)
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if u, ok := list.(*unstructured.UnstructuredList); ok && agentKinds[strings.TrimSuffix(u.GetKind(), "List")] {
+				return nil
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
+	if err := (&Agents{Client: stale, Live: c}).PruneServers(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(serverNames(ctx, t, c, a.Name), gone) {
+		t.Errorf("%s deleted while an Agent names it: the prune read the Client, not Live", gone)
 	}
 }
 
