@@ -39,7 +39,8 @@ def kinds(root):
     return out
 
 def _table(md):
-    s = open(md).read(); i = s.index('## Values'); rows = []
+    with open(md) as f: s = f.read()
+    i = s.index('## Values'); rows = []
     for l in s[i:].splitlines():
         if l.startswith('| ') and not l.startswith('| Key'):
             c = [x.strip() for x in re.split(r'(?<!\\)\|', l)[1:-1]]
@@ -48,7 +49,8 @@ def _table(md):
 
 def _required(f):
     out, stack = [], []
-    for l in open(f):
+    with open(f) as fh: lines = fh.readlines()
+    for l in lines:
         m = re.match(r'^(\s*)([A-Za-z0-9_.-]+):', l)
         if m:
             ind = len(m.group(1))

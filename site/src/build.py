@@ -79,22 +79,37 @@ def check_version(tpl, changelog):
 
 def check_kinds(tpl, crds, shown):
     """The Reference lists every kind of config/crd, and only those: a CRD
-    added without its card, or a card left after its CRD, fails the build.
-    Every kind a card's sheet turns over to (shown, from kind_cards.py) has
-    its YAML there. The English page only translates the subs, so the source
+    added without its entry, or an entry left after its CRD, fails the build.
+    Every entry has its YAML, which the Reference's tab of that kind shows,
+    and so does every kind a card's sheet turns over to (shown, from
+    kind_cards.py). The English page only translates the subs, so the source
     is enough."""
     i = tpl.index('const KINDS = ['); j = tpl.index('\n];', i)
     entries = re.findall(r'^ \{kind:"([A-Za-z]+)"(.*)', tpl[i:j], re.M)
     listed = {k for k, _ in entries}
-    bare = sorted(set(shown.values()) - {k for k, rest in entries if 'yaml:`' in rest})
+    with_yaml = {k for k, rest in entries if 'yaml:`' in rest}
+    bare = sorted(set(shown.values()) - with_yaml)
     if bare:
         sys.exit(f'template.html: no YAML in KINDS for {", ".join(bare)}, which a card\'s sheet turns over to (site/src/kind_cards.py)')
+    bare = sorted(listed - with_yaml)
+    if bare:
+        sys.exit(f'template.html: no YAML in KINDS for {", ".join(bare)}, which the Reference shows')
     missing, extra = sorted(set(crds) - listed), sorted(listed - set(crds))
     if missing or extra:
         sys.exit('template.html: the Reference (KINDS) and config/crd differ:'
                  + (f' no entry for {", ".join(missing)};' if missing else '')
                  + (f' no CRD for {", ".join(extra)};' if extra else '')
                  + ' add or remove the entry (docs/release.md step 2)')
+
+
+def check_charts(tpl, values):
+    """The Reference's side menu and tabs name every chart whose values it
+    reads (gen_ref.reference), and only those."""
+    m = re.search(r'^const CHARTS = (\[[^\]]*\]);$', tpl, re.M)
+    charts = json.loads(m.group(1)) if m else None
+    want = [k for k in values if k != 'required']
+    if charts != want:
+        sys.exit(f'template.html: the Reference\'s CHARTS are {charts}, but it reads the values of {want}: list the same charts')
 
 
 def main():
@@ -111,6 +126,7 @@ def main():
     except ValueError as e:
         sys.exit(str(e))
     check_kinds(tpl, ref['kinds'], ref['cards'])
+    check_charts(tpl, ref['values'])
     # the head of the template only serves the claude.ai previews: drop its font links
     shutil.rmtree(out, ignore_errors=True); (out / 'fr').mkdir(parents=True); (out / 'en').mkdir()
     (out / 'fr' / 'index.html').write_text(page('fr', tpl, (SRC / 'data.fr.js').read_text(), ref, site))

@@ -129,7 +129,10 @@ section.tight{padding-top:0}
 .pills button span{opacity:.75;margin-left:.35rem}
 .dkl[aria-pressed="true"]::before{content:"✓ "}
 .dkv [hidden]{display:none!important}
-.dkv[data-nolater] .tc.later,.dkv[data-nolater] .cell.later,.dkv[data-nolater] .ar:has(+ .cell.later){display:none}
+.dkv[data-nolater] .tc.later{display:none}
+/* a row's cell of later cards only, and its arrows, keep their room: the other cells stay in their columns */
+.dkv[data-nolater] .cell.later,.dkv[data-nolater] .ar:has(+ .cell.later),.dkv[data-nolater] .cell.later + .ar{visibility:hidden}
+.dkv[data-nolater] .cell.later .tc.later{display:grid}
 .dkw{container-type:inline-size}
 .dk{--g:14px;--a:36px;--s:clamp(132px,(100cqw - 9*var(--g) - 2*var(--a) - 1px)/5,184px);display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .dr{display:flex;gap:var(--g);padding:var(--g);border-radius:16px;align-items:center}
@@ -150,7 +153,7 @@ section.tight{padding-top:0}
 .dr.fam .txt p{color:var(--mute);font-size:.94rem;line-height:1.55;max-width:62ch}
 .dr.fam .txt b{font:700 1.2rem var(--display)}
 .dsec{margin-top:3rem}
-.dsec:first-of-type{margin-top:1rem}
+.dkv[data-filtered] .dsec{margin-top:0}
 .dsec .fgrid{margin-top:14px}
 .fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1.4rem 1.1rem}
 .tc.famc .im{outline:2px solid var(--k);outline-offset:3px}
@@ -164,8 +167,16 @@ section.tight{padding-top:0}
 .box3 p{color:var(--ink);line-height:1.55;font-size:.95rem}
 .talk .bim{position:relative;display:block}.talk .bim img{width:100%;display:block;border-radius:14px;border:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.4)}
 .talk{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:2.4rem;align-items:start;margin-top:1.6rem}
-@media (max-width:800px){.talk{grid-template-columns:1fr}.talk .fl{max-width:280px;margin-inline:auto;width:100%}}
-.flips{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:2rem 1.6rem}
+@media (max-width:800px){.talk{grid-template-columns:1fr}.talk .fl{max-width:170px;margin-inline:auto;width:100%;text-align:center}}
+/* Getting started: three numbered steps beside the Talkie, then "Aller plus loin", folded */
+.gsteps{list-style:none;margin:0;padding:0;display:grid;gap:2rem;counter-reset:gs;min-width:0}
+.gsteps li{counter-increment:gs;display:grid;gap:.7rem;min-width:0}
+.gsteps h3{font:700 1.2rem var(--display);display:flex;align-items:center;gap:.7rem}
+.gsteps h3::before{content:counter(gs);flex:none;display:grid;place-items:center;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--orange);color:#1A1A1A;font:700 .95rem var(--mono)}
+.gsteps .term,.gblk .term{margin:0}
+details.gfar{margin-top:3rem}
+details.gfar>.gblk{display:grid;gap:.7rem;margin:1.4rem 1.2rem;min-width:0}
+.gblk h3{font:700 1.05rem var(--display);color:var(--ink)}
 .fl{display:grid;gap:.8rem;align-content:start}
 .flip{all:unset;cursor:pointer;display:block;perspective:1600px;width:100%;aspect-ratio:5/7}
 .flip:focus-visible{outline:2px solid var(--orange);outline-offset:4px;border-radius:14px}
@@ -173,9 +184,7 @@ section.tight{padding-top:0}
 .flip[aria-pressed="true"] .fin{transform:rotateY(180deg)}
 .face{position:absolute;inset:0;border-radius:14px;overflow:hidden;backface-visibility:hidden;-webkit-backface-visibility:hidden;border:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.4)}
 .front img{width:100%;height:100%;object-fit:cover;display:block}
-.fk{position:absolute;left:10px;right:10px;bottom:42px;font:600 .95rem var(--mono);color:#fff;background:rgba(12,13,15,.85);padding:.45rem .7rem;border-radius:8px;text-align:center}
 .fh{position:absolute;top:44px;right:10px;font:600 .72rem var(--mono);color:var(--night);background:var(--ink);padding:.22rem .5rem;border-radius:6px}
-.fkn{display:block;font:600 .95rem var(--mono);color:var(--ink);margin-bottom:.25rem}
 .back{transform:rotateY(180deg);background:#0C0D0F;display:flex;flex-direction:column}
 .bh{display:flex;justify-content:space-between;align-items:center;padding:.7rem .9rem;border-bottom:1px solid var(--line);font:600 .85rem var(--mono);color:var(--orange)}
 .bh span{color:var(--mute)}
@@ -190,6 +199,20 @@ section.tight{padding-top:0}
 .fsub{font-size:.9rem;color:var(--mute)}
 .lg{display:grid;gap:1rem;max-width:820px}.lg-b b{display:block;font-size:1.05rem;margin-bottom:.4rem}.lg-b p{color:var(--mute);line-height:1.6}.lg-b p b{display:inline;font-size:inherit;color:var(--ink);margin:0}.lg-b a{color:var(--orange)}
 .flink{display:inline-block;margin-top:.45rem;font:600 .85rem var(--display);color:var(--orange);text-decoration:none}.flink:hover{text-decoration:underline}
+/* the Reference: a side menu that stays in view, one entry per kind and per chart; the tabs take over below 900px */
+.refl{display:grid;grid-template-columns:230px minmax(0,1fr);gap:2.2rem;align-items:start}
+.rside{position:sticky;top:84px;max-height:calc(100vh - 100px);overflow-y:auto;display:grid;gap:.1rem;padding:0 .4rem .6rem 0}
+.rside p{font:600 .7rem var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:.2rem 0 .35rem}
+.rside a+p{margin-top:1.2rem}
+.rside a{font:500 .8rem var(--mono);color:var(--mute);text-decoration:none;padding:.3rem .6rem;border-radius:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rside a:hover{color:var(--ink);background:var(--panel)}
+.rside a[aria-current]{color:var(--ink);background:var(--panel-2);box-shadow:inset 2px 0 0 var(--orange)}
+.rside a:focus-visible{outline:2px solid var(--orange);outline-offset:-2px}
+.rmain #ref-valeurs{margin-top:4rem}
+@media (min-width:901px){#ref-champs+.rtabs{display:none}}
+@media (max-width:900px){.refl{grid-template-columns:minmax(0,1fr)}.rside{display:none}}
+.rk-h p.rk-d{font-size:.84rem;color:var(--dim)}
+.ryaml{margin:.8rem 0 0;padding:.8rem .9rem;background:#0C0D0F;border:1px solid var(--line);border-radius:10px;font:400 .76rem/1.5 var(--mono);color:var(--ink);overflow:auto}
 .rtabs{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem}
 .chip.on{border-color:var(--orange);color:var(--ink);background:var(--orange-soft)}
 .rkind{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:1.2rem 1.3rem}
@@ -220,7 +243,12 @@ section.tight{padding-top:0}
 .rsearch input{font:inherit;font-size:.9rem;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .8rem;min-width:260px}
 .rsearch input:focus-visible{outline:2px solid var(--orange)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.rv tr.vg td{font:600 .78rem var(--mono);color:var(--orange);padding-top:1.1rem;border-bottom-color:var(--orange-soft)}
+.rv tr.vg td{font:600 .78rem var(--mono);color:var(--orange);padding:.25rem .6rem;border-bottom-color:var(--orange-soft)}
+.rv tr.vg button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:.8rem;align-items:baseline;width:100%;padding:.55rem 0;font:600 .82rem var(--mono);color:var(--orange)}
+.rv tr.vg button::before{content:"▸";transition:transform .15s}
+.rv tr.vg button[aria-expanded="true"]::before{transform:rotate(90deg)}
+.rv tr.vg button span{font-weight:500;color:var(--mute)}
+.rv tr.vg button:focus-visible{outline:2px solid var(--orange);outline-offset:2px;border-radius:4px}
 .rv td.fp{white-space:normal;word-break:break-word;min-width:200px}
 .rv td.ft{white-space:normal;width:190px;max-width:190px}.rv td.ft code{white-space:nowrap}
 .vd{margin-top:.25rem}.vd code{color:var(--mute)!important;white-space:normal;word-break:break-all}
@@ -254,6 +282,13 @@ code.api{font-size:.68rem;color:var(--mute);background:var(--panel-2);margin-lef
 .lv .how{font:500 .76rem var(--mono);color:var(--c-exp);border-top:1px dashed var(--line);padding-top:.7rem}
 .note{margin-top:1.4rem;border-left:3px solid var(--orange);background:var(--panel);padding:1rem 1.2rem;border-radius:0 10px 10px 0;font-size:.95rem;color:var(--mute)}
 .note b{color:var(--ink)}
+/* a folded box: "Sous le capot" (versions, specs, ADRs) and "Aller plus loin" */
+details.uh{margin-top:1rem;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:.92rem;color:var(--mute)}
+details.uh>summary{cursor:pointer;padding:.55rem .9rem;font:600 .74rem var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--ink);border-radius:10px}
+details.uh>summary:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+details.uh[open]>summary{border-bottom:1px solid var(--line);border-radius:10px 10px 0 0}
+details.uh>:not(summary){margin:.8rem .9rem}
+details.uh>p{line-height:1.6}
 .note code,code{font-family:var(--mono);font-size:.88em;background:var(--panel-2);padding:.08rem .35rem;border-radius:5px;color:var(--ink)}
 @media (max-width:900px){.xp{grid-template-columns:1fr}}
 
@@ -333,18 +368,11 @@ code.api{font-size:.68rem;color:var(--mute);background:var(--panel-2);margin-lef
 .pager a:hover{color:var(--ink)}
 @media (max-width:800px){.sheet{grid-template-columns:1fr}.sheet .big{position:static;width:100%;max-width:300px;margin-inline:auto}.steps{grid-template-columns:1fr}}
 
-/* lexique */
-.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r)}
+/* tables (the Reference's) */
 table{border-collapse:collapse;width:100%;min-width:720px}
 th,td{text-align:left;padding:.85rem 1rem;border-bottom:1px solid var(--line);vertical-align:top;font-size:.93rem}
 th{font:500 .72rem var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.06em;background:var(--panel)}
 tr:last-child td{border-bottom:none}
-td.c a{display:flex;gap:.7rem;align-items:center;text-decoration:none;font-weight:600}
-td.c img{width:40px;border-radius:5px}
-td.t{font-family:var(--mono);font-size:.84rem;color:var(--ink)}
-td.g{color:var(--mute)}
-tr.lgh th{background:var(--panel-2);font:600 .72rem var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--orange);text-align:left;padding:.6rem 1rem}
-tr.lgh th span{color:var(--dim);text-transform:none;letter-spacing:0}
 
 /* architecture */
 .arch{display:grid;gap:.9rem}
@@ -373,8 +401,6 @@ tr.lgh th span{color:var(--dim);text-transform:none;letter-spacing:0}
 .dg .a{fill:none;stroke:var(--mute);stroke-width:1.4}
 .dg .a.d{stroke-dasharray:4 3}
 .dg .ahp{fill:var(--mute)}
-.gs3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-top:1.4rem;align-items:start}
-@media (max-width:900px){.gs3{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:700px){.layer{grid-template-columns:minmax(0,1fr)}}
 .avs{flex-wrap:wrap;row-gap:4px}
 .issues{list-style:none;margin:.8rem 0 0;padding:0;display:grid;gap:.4rem}
@@ -405,9 +431,6 @@ tr.lgh th span{color:var(--dim);text-transform:none;letter-spacing:0}
 .loading{font:500 .86rem var(--mono);color:var(--mute);display:grid;gap:.6rem}
 .loading .meter i{background:repeating-linear-gradient(45deg,var(--c-exp) 0 10px,#c9a54f 10px 20px);background-size:28px 28px;animation:stripes 1s linear infinite}
 @keyframes stripes{to{background-position:28px 0}}
-.todo{list-style:none;margin:0;padding:0;display:grid;gap:.6rem;font:400 .92rem/1.5 var(--mono)}
-.todo li{display:flex;gap:.7rem;align-items:baseline}
-.todo li::before{content:"[ ]";color:var(--dim);flex-shrink:0;white-space:nowrap}
 @media (max-width:900px){.soon{grid-template-columns:minmax(0,1fr)}}
 
 .contrib{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
@@ -452,7 +475,8 @@ tr.lgh th span{color:var(--dim);text-transform:none;letter-spacing:0}
 .nav a.lang{margin-left:.35rem;font:600 .8rem var(--mono);color:var(--orange);border:1.5px solid var(--orange);border-radius:8px;padding:.32rem .6rem;line-height:1;text-decoration:none}.nav a.lang:hover{background:var(--orange);color:#1A1A1A}
 @media (max-width:900px){.top .wrap{position:relative}.top a.lang{position:absolute;right:16px;top:16px;margin:0;background:var(--night)}}
 .hvid video{display:block;width:min(calc(100vw - 32px),1180px,calc((100svh - 66px - 210px) * 16 / 9));min-width:min(calc(100vw - 32px),560px);aspect-ratio:16/9;border-radius:16px;border:1px solid var(--line);background:#0C0D0F;box-shadow:0 30px 60px rgba(0,0,0,.4)}
-body.is-home .foot{display:none}
+.fnav{display:flex;flex-direction:column;align-items:flex-start}
+.fnav a{color:var(--mute)}.fnav a:hover,.fnav a[aria-current="page"]{color:var(--ink)}
 .foot{border-top:1px solid var(--line);padding-block:2.2rem 3rem;margin-top:2rem}
 .foot .wrap{display:flex;justify-content:space-between;gap:1.5rem;flex-wrap:wrap;font:400 .82rem/1.7 var(--mono);color:var(--mute)}
 .foot b{color:var(--ink);font-weight:500}
@@ -467,12 +491,9 @@ body.is-home .foot{display:none}
     <nav class="nav" aria-label="Navigation principale">
       <a href="#deck" data-r="deck">Le deck</a>
       <a href="#regles" data-r="regles">Les règles</a>
-      <a href="#lexique" data-r="lexique">Lexique</a>
       <a href="#architecture" data-r="architecture">Architecture</a>
       <a href="#demarrer" data-r="demarrer">Getting started</a>
       <a href="#reference" data-r="reference">Référence</a>
-      <a href="#contribuer" data-r="contribuer">Contribuer</a>
-      <a href="__WHATSNEW__">Nouveautés</a>
       <a class="gh" href="https://github.com/Agaetis-IT/takecare-agents" target="_blank" rel="noopener"><svg class="ghi" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub ↗</a>
       <a class="lang" id="lang" href="__OTHERLANG__" hreflang="en" lang="en" title="English version">EN</a>
     </nav>
@@ -483,7 +504,8 @@ body.is-home .foot{display:none}
 
 <footer class="foot"><div class="wrap">
   <div><b>TakeCare Agents</b> · opérateur Kubernetes open source<br>Maintenu par Agaetis · <a href="https://github.com/Agaetis-IT/takecare-agents" target="_blank" rel="noopener">github.com/Agaetis-IT/takecare-agents</a></div>
-  <div>Toujours là, jamais à votre place.<br><a href="#mentions">Mentions légales</a></div>
+  <nav class="fnav" aria-label="Pied de page"><a href="#contribuer" data-r="contribuer">Contribuer</a><a href="__WHATSNEW__">Nouveautés</a><a href="#mentions" data-r="mentions">Mentions légales</a></nav>
+  <div>Toujours là, jamais à votre place.</div>
 </div></footer>
 
 <script>
@@ -586,15 +608,12 @@ const TECH = {
  gcp:"Prévu : le terrain s'ajoutera au connecteur de type cloud. Pas encore codé. ADR 0018.",
  vsphere:"Prévu. Pas encore codé. ADR 0018."
 };
-const LEX = [
- ["Apprenti, Compagnon, Maître","Les niveaux","spec.level: Apprentice | Practitioner | Expert. Le niveau décide des outils autorisés. Le changer, c'est modifier la ressource : une PR relue et validée par vos équipes, un changement tracé."]
-];
-const LEXHD = [
- ["Une enquête","Hors deck","TakeCareInvestigation : un enregistrement par alerte, avec sa phase, son niveau de confiance, son usage et son traceID."],
- ["Les outils","Hors deck","TakeCareConnector : des serveurs MCP derrière la passerelle (kubernetes, prometheus, la Carte, runbooks, Slack…)."],
- ["Le staff","Hors deck","kubectl get takecare -A : tous les rôles, avec leur niveau et leur état."]
-];
-
+/* Les règles: what each guardrail does, one idea; versions, specs and ADRs stay in TECH, under the hood */
+const RULE = {
+ ranger:"Il fixe ce que chaque agent a le droit d'appeler : les modèles, les outils un par un, les autres agents. Il masque et filtre ce qui passe, et plafonne les jetons et les requêtes, sans modèle.",
+ psy:"Il notera le travail des agents sur des grilles qu'une personne peut vérifier, avec un autre modèle que celui qu'il juge. Il évalue, il n'agit pas.",
+ pisteur:"Il cherche les failles de votre plateforme d'agents avant un attaquant : serveurs MCP, droits, passerelle, images, traces. Sans modèle et en lecture seule ; ce qu'il ne peut pas lire est signalé comme non vu."
+};
 
 const pick = (html, txt) => { const x = html.split(/(?=<section)/).find(t=>t.includes(txt)); return x ? x.slice(0, x.lastIndexOf("</section>")+10) : ""; };
 function home(){
@@ -668,14 +687,14 @@ function oldHome(){
       <div class="lv"><span class="n">niveau 2</span><h3>Compagnon</h3><code class="spec">spec.level: Practitioner</code><div class="meter"><i style="width:58%"></i></div><ul><li>travaille au quotidien</li><li>propose ; vos équipes valident et lancent</li><li>diagnostics vers l'astreinte</li></ul><span class="how">→ devient Compagnon par une PR relue sur <code>spec.level</code></span></div>
       <div class="lv"><span class="n">niveau 3</span><h3>Maître</h3><code class="spec">spec.level: Expert</code><div class="meter"><i style="width:100%"></i></div><ul><li>agit seul, action par action</li><li>rend compte après coup</li><li>jamais hors du cadre validé</li></ul><span class="how">→ devient Maître, geste par geste, par une PR relue sur <code>spec.level</code></span></div>
     </div>
-    <p class="note"><b>Sous le capot :</b> le niveau est déclaré dans la ressource du rôle, champ <code>spec.level</code> (<code>Apprentice</code>, <code>Practitioner</code> ou <code>Expert</code>). L'opérateur en déduit les outils autorisés, et la passerelle les applique outil par outil. Changer de niveau, c'est modifier la ressource : une PR relue et validée par vos équipes, un changement tracé.</p>
+    <details class="uh"><summary>Sous le capot</summary><p>Le niveau est déclaré dans la ressource du rôle, champ <code>spec.level</code> (<code>Apprentice</code>, <code>Practitioner</code> ou <code>Expert</code>). L'opérateur en déduit les outils autorisés, et la passerelle les applique outil par outil. Changer de niveau, c'est modifier la ressource : une PR relue et validée par vos équipes, un changement tracé.</p></details>
   </div></section>
 
   <section class="tight"><div class="wrap rules">
-    <div class="sec-head" style="margin:0"><p class="eyebrow">Les règles · l'encadrement</p><h2>Les mêmes règles pour tous les agents.</h2><p class="lead">Le pilier Encadrer : un agent et trois garde-fous. Les garde-fous n'agissent jamais sur votre infra : le Ranger fixe ce que chaque agent a le droit d'appeler, le Psy vérifie après coup ce qu'il a fait, le Pisteur cherche les failles de votre plateforme d'agents avant qu'un attaquant ne les trouve. Le but : les appliquer aussi aux agents de vos éditeurs, en faisant passer leurs appels par la même passerelle (à venir).</p><p><a class="btn" href="#lexique">Le lexique complet ›</a></p></div>
+    <div class="sec-head" style="margin:0"><p class="eyebrow">Les règles · l'encadrement</p><h2>Les mêmes règles pour tous les agents.</h2><p class="lead">Le pilier Encadrer : un agent et trois garde-fous. Les garde-fous n'agissent jamais sur votre infra : ils encadrent les agents.</p><p class="lead">Demain, les mêmes règles pour les agents de vos éditeurs : leurs appels passeront par la même passerelle.</p><p><a class="btn" href="#reference">La référence complète ›</a></p></div>
     <div>
     <ol>
-      ${["ranger","psy","pisteur"].map(k=>`<li><a href="#carte-${k}"><img src="${av(k)}" alt="${esc(byK[k].nick)}"></a><div><b>${esc(byK[k].nick)} · ${esc(byK[k].job)}</b><p>${esc(TECH[k])}</p></div></li>`).join("")}
+      ${["ranger","psy","pisteur"].map(k=>`<li><a href="#carte-${k}"><img src="${av(k)}" alt="${esc(byK[k].nick)}"></a><div><b>${esc(byK[k].nick)} · ${esc(byK[k].job)}</b><p>${esc(RULE[k])}</p><details class="uh"><summary>Sous le capot</summary><p>${esc(TECH[k])}</p></details></div></li>`).join("")}
     </ol>
     <p class="rnote"><a href="#carte-intendant"><img src="${av("intendant")}" alt="${esc(byK.intendant.nick)}"></a><span><b>Et l'Intendant ?</b> Il est dans le pilier Encadrer, mais c'est un agent comme les autres : il tient la Carte, recense les agents et les connecteurs en circulation, et propose chaque entrée à vos équipes. Il passe donc lui aussi par le Ranger et le Psy.</span></p>
     </div>
@@ -739,6 +758,7 @@ function showDeck(){
   const v = document.querySelector(".dkv"); if(!v) return;
   v.querySelectorAll("[data-fam]").forEach(e=>e.hidden = DKF ? e.dataset.fam!==DKF : e.hasAttribute("data-alone"));
   v.toggleAttribute("data-nolater", DKL);
+  v.toggleAttribute("data-filtered", !!DKF);
   document.querySelectorAll(".pills [data-f]").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.f===DKF)));
   const l = document.querySelector(".dkl"); if(l) l.setAttribute("aria-pressed", String(DKL));
 }
@@ -797,24 +817,6 @@ function carte(k){
   </div></section>`;
 }
 
-function lexique(){
-  return `<section><div class="wrap">
-    <div class="sec-head"><p class="eyebrow">Lexique</p><h2>Du jeu au cluster.</h2><p class="lead">Le vocabulaire des cartes sert à parler du système sans jargon. Voici ce qu'il y a derrière chaque mot. Les ressources elles-mêmes, YAML compris, sont dans la <a href="#reference">Référence</a>.</p></div>
-    <div class="tbl-wrap"><table>
-      <thead><tr><th>Dans le jeu</th><th>Ce que c'est</th><th>Dans le cluster</th></tr></thead>
-      <tbody>${LEX.map(([n,fam,t])=>`<tr><td class="c"><b>${n}</b></td><td class="g">${fam}</td><td class="t">${t}</td></tr>`).join("")}
-      ${[["outil"],["rapport"],["consigne"],["lieu"],["exo","de l'outillage, sans ressource Kubernetes"],["hum"]].map(([f,sub])=>`<tr class="lgh"><th colspan="3">${TYP[f]}${sub?` <span>· ${sub}</span>`:""}</th></tr>`+R.filter(r=>r.fam===f).map(r=>`<tr><td class="c"><a href="#carte-${r.k}"><img src="${img(r.k)}" alt="">${esc(r.nick)}</a></td><td class="g">${esc(r.job)}</td><td class="t">${esc(TECH[r.k]||"")}</td></tr>`).join("")).join("")}
-      <tr class="lgh"><th colspan="3">Hors deck</th></tr>
-      ${LEXHD.map(([n,fam,t])=>`<tr><td class="c"><b>${n}</b></td><td class="g">${fam}</td><td class="t">${t}</td></tr>`).join("")}</tbody>
-    </table></div>
-    <div class="sec-head" style="margin-top:3.5rem"><p class="eyebrow">Les rôles</p><h2>Qui fait quoi, techniquement.</h2></div>
-    <div class="tbl-wrap"><table>
-      <thead><tr><th>Rôle</th><th>Type</th><th>Dans le cluster</th></tr></thead>
-      <tbody>${["soigner","preparer","encadrer"].flatMap(p=>ROLES.filter(r=>r.p===p)).map(r=>`<tr><td class="c"><a href="#carte-${r.k}"><img src="${img(r.k)}" alt="">${esc(r.nick)}</a></td><td class="g">${TY[r.fam][0]}${r.since?` · <span style="color:var(--mint)">v${r.since}</span>`:""}</td><td class="t">${esc(TECH[r.k])}</td></tr>`).join("")}</tbody>
-    </table></div>
-  </div></section>`;
-}
-
 function archi(){
   const tools = [["kubernetes","kubernetes"],["prometheus","prometheus"],[null,"map"],[null,"runbooks"],[null,"post-mortems"],[null,"history"],[null,"code"],[null,"propose"],[null,"Slack (publication)"]];
   const mb = [["Doc · Kiné",["doc","kine"],"Un modèle puissant","Une enquête longue, beaucoup d'outils à interroger, un raisonnement à tenir."],["Guide",["guide"],"Un modèle rapide","Des réponses tirées de vos procédures, éventuellement sur un modèle hébergé chez vous."],["Coach · Nutri",["coach","nutri"],"Un modèle économe","Des analyses régulières de chiffres, où le coût compte plus que la finesse."],["Psy",["psy"],"Un autre modèle","Celui qui juge les réponses ne doit pas être celui qui les a écrites."]];
@@ -844,23 +846,43 @@ function archi(){
 
 function demarrer(){
   return `<section><div class="wrap">
-    <div class="sec-head"><p class="eyebrow">Getting started · mode démo</p><h2>Le Doc en action, sur votre poste.</h2><p class="lead">Le même produit, sur un cluster k3d à vous, avec un décor (<code>billing-api</code>) et trois incidents qu'on rejoue. La commande <code>takecare</code> l'installe sans le dépôt, depuis les images et les charts signés de sa version, et ne touche jamais à votre contexte kube : son cluster a son propre kubeconfig, dans le dossier d'état de la commande.</p></div>
-    <div>
-      <div>
+    <div class="sec-head"><p class="eyebrow">Getting started · le Talkie</p><h2>Le staff sur votre poste, en trois temps.</h2><p class="lead">Le Talkie, c'est la commande <code>takecare</code>. Elle installe la démo sur un cluster k3d à vous, puis vous fait parler à ses agents.</p></div>
+    <div class="talk">
+      <div class="fl"><span class="bim"><img src="${img("talkie")}" alt="Carte : ${esc(byK.talkie.nick)}">${st("talkie")}</span>
+        <p class="fsub"><a href="#carte-talkie">La fiche du Talkie ›</a></p></div>
+      <ol class="gsteps">
+        <li><h3>Installer le Talkie</h3>
+        <div class="term"><div class="bar"><i></i><i></i><i></i><span>macOS</span></div>
+<pre><span class="p">$</span> brew install agaetis-it/tap/takecare</pre></div>
+        <p class="fsub">Il vous faut Docker avec au moins 6 Go de mémoire, k3d 5.9.0 ou plus, Helm 4.3.1 ou plus et cosign v3, et une clé pour un modèle compatible OpenAI. Linux et Windows : voir « Aller plus loin ».</p></li>
+        <li><h3>Lancer la démo</h3>
         <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare training</span></div>
-<pre><span class="p">$</span> brew install agaetis-it/tap/takecare    <span class="c"># macOS ; Linux et Windows : l'archive de la release</span>
-<span class="c"># la clé de modèle : l'environnement, ou votre fichier de réglages en 0600</span>
-<span class="p">$</span> export TAKECARE_MODEL_API_KEY=…
-<span class="p">$</span> takecare config view                     <span class="c"># d'où vient chaque réglage, les secrets masqués</span>
-<span class="p">$</span> takecare training up                     <span class="c"># les signatures vérifiées, puis le cluster, TakeCare, le décor, les rôles</span>
-<span class="p">$</span> takecare training incident               <span class="c"># la panne ; l'heure attendue de l'alerte</span>
-<span class="p">$</span> takecare training follow                 <span class="c"># l'alerte, l'enquête, le diagnostic, sa publication</span>
-<span class="p">$</span> takecare training verdict                <span class="c"># le diagnostic noté, puis votre verdict</span>
-<span class="p">$</span> takecare training reset                  <span class="c"># le décor remis en état</span>
-<span class="p">$</span> takecare training incident --scenario bad-config-rollout   <span class="c"># un autre incident</span>
+<pre><span class="p">$</span> export TAKECARE_MODEL_API_KEY=…
+<span class="p">$</span> takecare training up         <span class="c"># le cluster, TakeCare, le décor, le Doc, le Kiné, l'Intendant</span>
+<span class="p">$</span> takecare training incident   <span class="c"># la panne, et l'heure attendue de l'alerte</span>
+<span class="p">$</span> takecare training follow     <span class="c"># l'alerte, l'enquête, le diagnostic</span>
+<span class="p">$</span> takecare training verdict    <span class="c"># le diagnostic noté, puis votre verdict</span></pre></div>
+        <p class="fsub">Tout vient des images et des charts signés de la version de la commande. Votre contexte kube n'est jamais touché : le cluster a son propre kubeconfig, que <code>up</code> affiche.</p></li>
+        <li><h3>Parler à ses agents</h3>
+        <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare</span></div>
+<pre><span class="p">$</span> export KUBECONFIG=&lt;le kubeconfig affiché par up&gt;
+<span class="p">$</span> takecare status                          <span class="c"># l'état du staff, rôle par rôle</span>
+<span class="p">$</span> takecare verdict investigation &lt;enquête&gt; <span class="c"># le diagnostic du Doc, et votre verdict</span>
+<span class="p">$</span> takecare pause doc doc --for 2h          <span class="c"># le Doc en pause, 24 heures au plus</span>
+<span class="p">$</span> takecare resume doc doc                  <span class="c"># la pause levée</span>
 <span class="p">$</span> takecare training down                   <span class="c"># on range tout</span></pre></div>
-        <p class="note">Trois incidents : <code>proxy-timeout</code>, <code>bad-config-rollout</code> et <code>missing-secret-key</code>. Relancé, <code>up</code> ne change rien de ce qui est à jour ; <code>down</code> nomme ce qu'il supprime et demande avant. La commande n'écrit que dans le cluster qu'elle a créé, et votre verdict y reste. La clé de modèle va de l'environnement ou de votre fichier de réglages au Secret du cluster, jamais dans un autre fichier, un journal ou à l'écran. Ce fichier est <code>~/.config/takecare/env</code> (<code>~/Library/Application Support/takecare/env</code> sur macOS), en mode <code>0600</code>, ou celui que nomme <code>--env-file</code> ; un <code>.env</code> du dossier courant n'est pas lu.</p>
-        <div class="term" style="margin-top:1.4rem"><div class="bar"><i></i><i></i><i></i><span>Linux</span></div>
+        <p class="fsub">La commande lit avec vos propres droits. Dans un cluster, elle n'écrit que vos gestes, avec votre identité : un verdict, une pause.</p></li>
+      </ol>
+    </div>
+    <details class="uh gfar"><summary>Aller plus loin</summary>
+      <div class="gblk"><h3>Les autres incidents</h3>
+        <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare training</span></div>
+<pre><span class="p">$</span> takecare training reset                                    <span class="c"># le décor remis en état</span>
+<span class="p">$</span> takecare training incident --scenario bad-config-rollout   <span class="c"># ou missing-secret-key ; proxy-timeout par défaut</span>
+<span class="p">$</span> takecare config view                                       <span class="c"># d'où vient chaque réglage, les secrets masqués</span></pre></div>
+        <p class="fsub">La clé de modèle vient de l'environnement, ou de votre fichier de réglages : <code>~/.config/takecare/env</code> (<code>~/Library/Application Support/takecare/env</code> sur macOS), en mode <code>0600</code>. Elle ne va que dans le Secret du cluster, jamais dans un autre fichier, un journal ou à l'écran.</p></div>
+      <div class="gblk"><h3>Linux et Windows</h3>
+        <div class="term"><div class="bar"><i></i><i></i><i></i><span>Linux</span></div>
 <pre><span class="c"># l'archive de votre plateforme et le fichier de sommes signé, ici Linux amd64</span>
 <span class="p">$</span> gh release download v&lt;version&gt; --repo Agaetis-IT/takecare-agents -p 'takecare-&lt;version&gt;-linux-amd64.tar.gz' -p 'takecare-&lt;version&gt;-checksums.txt*'
 <span class="p">$</span> cosign verify-blob --bundle takecare-&lt;version&gt;-checksums.txt.sigstore.json \\
@@ -869,31 +891,18 @@ function demarrer(){
 <span class="p">$</span> sha256sum -c --ignore-missing takecare-&lt;version&gt;-checksums.txt
 <span class="p">$</span> tar -xzf takecare-&lt;version&gt;-linux-amd64.tar.gz
 <span class="p">$</span> install -m 0755 takecare-&lt;version&gt;-linux-amd64/takecare ~/.local/bin/takecare</pre></div>
-        <p class="note">Chaque release joint la commande pour Linux, macOS et Windows, en <code>amd64</code> et <code>arm64</code> (une archive <code>.zip</code> pour Windows), avec le fichier de sommes et sa signature cosign. La formule Homebrew vérifie l'archive contre ce fichier de sommes, dont la release a vérifié la signature. Avec Go, sur tout système : <code>go install github.com/agaetis-it/takecare-agents/cmd/takecare@v&lt;version&gt;</code>.</p>
-      </div>
-<div class="gs3">
-        <div class="panel"><p class="eyebrow" style="margin-bottom:.8rem">Prérequis</p><ul class="todo" style="--x:0"><li>Docker, avec au moins 6 Go de mémoire (la pile en prend environ 4 Gio au repos et au plus 4,89 Gio au banc du Guide, le plus lourd)</li><li>k3d 5.9.0 ou plus, Helm 4.3.1 ou plus (Helm 4 seulement) et cosign v3, dans le <code>PATH</code> : <code>up</code> les vérifie d'abord, et nomme ce qui manque</li><li>Une clé pour un modèle compatible OpenAI</li></ul></div>
-        <div class="panel"><p class="eyebrow" style="margin-bottom:.8rem">En option : Slack</p><p style="color:var(--mute);font-size:.94rem"><code>takecare training</code> ne poste pas sur Slack : les diagnostics restent dans le journal du serveur de publication, et <code>takecare training follow</code> les montre à mesure qu'ils sont publiés. Pour les voir partir sur Slack, lancez la démo depuis le dépôt (ci-dessous) avec <code>TAKECARE_SLACK_BOT_TOKEN</code> et <code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (et <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> pour le canal de relecture d'un Apprenti).</p></div>
-        <div class="panel"><p class="eyebrow" style="margin-bottom:.8rem">En production</p><p style="color:var(--mute);font-size:.94rem">Deux charts : <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> d'abord (jamais désinstallé tant que TakeCare tourne), puis <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> avec <code>values-prod.yaml</code>, chaque valeur à fournir marquée <code>REQUIRED</code>. Lisez le README de chaque chart avant d'installer ; les charts sont publiés depuis la 0.1.0, et signés avec cosign, comme les images, depuis la 0.6.0 : le README donne la commande qui le vérifie. Depuis la 0.7.0, la Corde du Guide est désactivée par défaut (<code>rope.enabled</code>) ; elle exige les NetworkPolicies du chart, et <code>takecare-crds</code>, mis à jour d'abord, apporte ses ressources. Avant de passer à la 0.9.0, lisez ses notes dans le <a href="${REPO}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a> : des Secrets à étiqueter, des fichiers à lister, des noms qui changent.</p></div>
-      </div>
-    </div>
-    <div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Le Talkie · la console de vos collègues</p><h2>Garder le contact avec vos agents ?</h2><p class="lead">Vos collègues les suivent et leur répondent, du camp au terrain. La démo lancée, la même commande <code>takecare</code> parle à vos agents, avec vos propres droits.</p></div>
-    <div class="talk">
-      <div class="fl"><span class="bim"><img src="${img("talkie")}" alt="Carte : ${esc(byK.talkie.nick)}">${st("talkie")}</span>
-        <p class="fsub"><a href="#carte-talkie">La fiche du Talkie ›</a></p></div>
-      <div>
+        <p class="fsub">Chaque release joint la commande pour Linux, macOS et Windows, en <code>amd64</code> et <code>arm64</code> (une archive <code>.zip</code> pour Windows), avec le fichier de sommes et sa signature cosign. Avec Go, sur tout système : <code>go install github.com/agaetis-it/takecare-agents/cmd/takecare@v&lt;version&gt;</code>.</p></div>
+      <div class="gblk"><h3>Plus de commandes</h3>
         <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare</span></div>
-<pre><span class="p">$</span> takecare status                                  <span class="c"># l'état du staff : la plateforme, chaque rôle, ses connecteurs</span>
-<span class="p">$</span> takecare discover                                <span class="c"># le dernier relevé de l'Intendant</span>
-<span class="p">$</span> takecare review                                  <span class="c"># ses propositions changées en fichiers (la Carte, la liste du matériel), sur une branche locale</span>
-<span class="p">$</span> takecare verdict investigation &lt;enquête&gt; right   <span class="c"># votre verdict sur un diagnostic du Doc</span>
-<span class="p">$</span> takecare pause doc doc --for 2h                  <span class="c"># une pause, 24 heures au plus</span>
-<span class="p">$</span> takecare resume doc doc                          <span class="c"># la pause levée</span>
-<span class="p">$</span> takecare guide &lt;guide&gt;                           <span class="c"># converser avec le Guide, avec votre propre jeton</span></pre></div>
-        <p class="note">Chaque commande lit le cluster avec vos propres droits. Dans un cluster, elle n'écrit que vos gestes, avec votre identité : un verdict, la pause d'un rôle ; et le cluster d'entraînement qu'elle crée elle-même. Sur la démo, <code>takecare training verdict</code> enregistre déjà votre verdict sur le diagnostic du Doc.</p>
-      </div>
-    </div>
-    <div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Depuis le dépôt · contributeurs</p><h2>La démo depuis le code.</h2><p class="lead">Avec un clone du dépôt, <code>make</code> lance la même démo, et ce que <code>takecare training</code> n'offre pas : les images construites depuis le code, les écrans, la maintenance du Mécano, les bancs et Slack. Son kubeconfig est <code>bin/takecare-demo.kubeconfig</code>.</p></div>
+<pre><span class="p">$</span> takecare discover          <span class="c"># le dernier relevé de l'Intendant</span>
+<span class="p">$</span> takecare review            <span class="c"># ses propositions changées en fichiers de votre Git, sur une branche locale</span>
+<span class="p">$</span> takecare guide &lt;guide&gt;     <span class="c"># converser avec le Guide, avec votre propre jeton</span></pre></div></div>
+      <div class="gblk"><h3>Slack</h3>
+        <p class="fsub"><code>takecare training</code> ne poste pas sur Slack : <code>follow</code> montre les diagnostics à mesure qu'ils sont publiés. Pour les voir partir sur Slack, lancez la démo depuis le dépôt (ci-dessous) avec <code>TAKECARE_SLACK_BOT_TOKEN</code> et <code>TAKECARE_SLACK_ONCALL_CHANNEL</code> (et <code>TAKECARE_SLACK_REVIEW_CHANNEL</code> pour le canal de relecture d'un Apprenti).</p></div>
+      <div class="gblk"><h3>En production</h3>
+        <p class="fsub">Deux charts : <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener"><code>takecare-crds</code></a> d'abord, jamais désinstallé tant que TakeCare tourne, puis <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener"><code>takecare</code></a> avec <code>values-prod.yaml</code>, chaque valeur à fournir marquée <code>REQUIRED</code>. Lisez le README de chaque chart avant d'installer : il donne la commande qui vérifie sa signature. Avant une mise à jour, lisez les notes de la version dans le <a href="${REPO}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a>.</p></div>
+      <div class="gblk"><h3>Depuis le dépôt</h3>
+        <p class="fsub">Avec un clone, <code>make</code> lance la même démo, et ce que <code>takecare training</code> n'offre pas : les images construites depuis le code, les écrans, la maintenance du Mécano, les bancs et Slack. Son kubeconfig est <code>bin/takecare-demo.kubeconfig</code>.</p>
     <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare-agents</span></div>
 <pre><span class="p">$</span> git clone ${REPO}.git
 <span class="p">$</span> cd takecare-agents
@@ -910,7 +919,8 @@ function demarrer(){
 <span class="p">$</span> make demo-bench-mecano N=5        <span class="c"># le banc du Mécano, sur le dépôt en retard</span>
 <span class="p">$</span> make demo-reset                   <span class="c"># le décor remis en état</span>
 <span class="p">$</span> make demo-down                    <span class="c"># on range tout</span></pre></div>
-    <p class="note">Il faut en plus kubectl et make ; Helm 4 est téléchargé par le Makefile. Sans <code>DEMO_IMAGES=build</code>, <code>make demo-up</code> installe les images de la dernière release, depuis <code>ghcr.io/agaetis-it</code> ; avec, il construit les images depuis le code et les importe dans le cluster. Un second <code>make demo-up</code> ne change rien et prend quelques secondes. Avec les variables Slack, les diagnostics partent sur Slack ; sans, <code>make demo-verdict</code> les lit dans l'enquête.</p>
+    <p class="fsub">Il faut en plus kubectl et make ; Helm 4 est téléchargé par le Makefile. Sans <code>DEMO_IMAGES=build</code>, <code>make demo-up</code> installe les images de la dernière release ; avec, il les construit depuis le code. Avec les variables Slack, les diagnostics partent sur Slack ; sans, <code>make demo-verdict</code> les lit dans l'enquête.</p></div>
+    </details>
     <p style="margin-top:1.6rem;display:flex;gap:.6rem;flex-wrap:wrap"><a class="btn pri" href="${REPO}/blob/main/docs/how-to/takecare-command.md#takecare-training" target="_blank" rel="noopener">La commande takecare, en détail ↗</a><a class="btn" href="${REPO}#demo-mode" target="_blank" rel="noopener">Le README, à jour ↗</a></p>
   </div></section>`;
 }
@@ -1309,26 +1319,27 @@ status:
     - type: Ready
     - type: SceneryReady`}
 ];
-const PLANNED = ROLES.filter(r=>r.next).map(r=>[r.k,"TakeCare"+r.k[0].toUpperCase()+r.k.slice(1)]).filter(([,kind])=>!KINDS.some(x=>x.kind===kind)); // a kind already in the Reference is not listed again
 const hl = y => esc(y).split("\n").map(l=>{ const m=l.match(/^(\s*-?\s*)([A-Za-z][\w.\/-]*)(:)(.*)$/); let s = m ? `${m[1]}<span class="yk">${m[2]}</span>${m[3]}${m[4]}` : l; return s.replace(/(#.*)$/,'<span class="yc">$1</span>'); }).join("\n");
 /* A card's sheet turns over to its kind: the link comes from kind_cards.py (REF.cards), derived from the
-   specs; the YAML from KINDS. A card with no kind keeps its plain picture. */
+   specs; the YAML from KINDS. A card with no kind keeps its plain picture. The front keeps the card's
+   name and job; the back stays out of the Tab order (inert) until the card is turned over. */
 const KBYCARD = Object.fromEntries(Object.entries(REF.cards).map(([k,kind])=>[k,{...KINDS.find(x=>x.kind===kind),card:k}]));
 const flipCard = x => `<div class="flip" role="button" tabindex="0" aria-pressed="false" data-kind="${x.kind}" aria-label="Retourner la carte ${x.kind}">
   <span class="fin">
-    <span class="face front"><img src="${img(x.card)}" alt="" loading="lazy">${st(x.card)}<span class="fh">↻ YAML</span></span>
-    <span class="face back"><span class="bh"><b>${x.kind}</b><span class="bha"><button class="cpy" type="button" data-kind="${x.kind}">Copier</button>${REF.kinds[x.kind]?`<a class="cpy fld" href="#champs-${x.kind}">Champs ›</a>`:""}<span aria-hidden="true">↻</span></span></span><pre>${hl(x.yaml)}</pre></span>
+    <span class="face front"><img src="${img(x.card)}" alt="Carte : ${esc(byK[x.card].nick)}, ${esc(byK[x.card].job)}" loading="lazy">${st(x.card)}<span class="fh">↻ YAML</span></span>
+    <span class="face back" inert><span class="bh"><b>${x.kind}</b><span class="bha"><button class="cpy" type="button" data-kind="${x.kind}">Copier</button>${REF.kinds[x.kind]?`<a class="cpy fld" href="#champs-${x.kind}">Champs ›</a>`:""}<span aria-hidden="true">↻</span></span></span><pre>${hl(x.yaml)}</pre></span>
   </span></div>`;
+/* The Reference: the fields of every kind of config/crd (REF.kinds), then the values of the charts, with a
+   side menu of one entry per kind and per chart. The cards stay in the deck. */
+const CHARTS = ["takecare","takecare-crds"];
 function reference(){
+  const item = (href, key, cur, t) => `<a href="#${href}" data-${key}${cur?' aria-current="true"':""}>${t}</a>`;
   return `<section><div class="wrap">
-    <div class="sec-head"><p class="eyebrow">Référence · takecare.agaetis.fr/v1alpha1</p><h2>Retournez la carte : derrière, la ressource.</h2><p class="lead">Chaque ressource Kubernetes a sa carte. Cliquez pour voir son YAML, tiré des specs du dépôt. L'API est en <code>v1alpha1</code> : elle bougera.</p></div>
-    <div class="flips">${KINDS.map(x=>`<div class="fl">${flipCard(x)}
-      <p class="fsub"><b class="fkn">${x.kind}</b>${x.sub} <a href="${SPECS}${x.spec}" target="_blank" rel="noopener">${x.spec} ↗</a></p>
-    </div>`).join("")}</div>
-    <div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Prévues</p><h2>Les prochaines cartes de l'API.</h2><p class="lead">Une ressource par rôle, sur le même modèle que TakeCareDoc. Leur dos s'écrira avec leur spec.</p></div>
-    <div class="grid">${PLANNED.map(([k,kind])=>`<a class="tc" href="#carte-${k}" style="${kv(byK[k])}"><span class="im"><img src="${img(k)}" alt="" loading="lazy" style="filter:grayscale(.6) brightness(.75)">${st(k)}</span><b class="mono" style="font-size:.85rem">${kind}</b><small>${esc(byK[k].job)}</small></a>`).join("")}</div>
-    ${refFields()}
-    ${refValues()}
+    <div class="sec-head"><p class="eyebrow">Référence · takecare.agaetis.fr/v1alpha1</p><h2>Chaque ressource, champ par champ.</h2><p class="lead">Ce que l'API et les charts acceptent vraiment, tiré du dépôt. L'API est en <code>v1alpha1</code> : elle bougera.</p></div>
+    <div class="refl">
+      <nav class="rside" aria-label="La référence"><p>Les ressources</p>${Object.keys(REF.kinds).map(k=>item("champs-"+k,`sk="${k}"`,k===REFK,k)).join("")}<p>Les charts</p>${CHARTS.map(c=>item("valeurs-"+c,`sc="${c}"`,c===REFC,c)).join("")}</nav>
+      <div class="rmain">${refFields()}${refValues()}</div>
+    </div>
   </div></section>`;
 }
 /* --- le guide de référence, généré depuis le code (CRD et README des charts) --- */
@@ -1342,40 +1353,53 @@ function fieldRows(rows){
 }
 function refFields(){
   const K = REF.kinds, x = K[REFK], kc = KINDS.find(k=>k.kind===REFK);
-  return `<div class="sec-head" style="margin-top:4rem" id="ref-champs"><p class="eyebrow">Les champs</p><h2>Champ par champ, ressource par ressource.</h2><p class="lead">Tiré des CRD du dépôt : ce que l'API accepte vraiment, avec ses valeurs permises et ses défauts. Les descriptions sont celles du code, en anglais.</p></div>
+  return `<div class="sec-head" id="ref-champs"><p class="eyebrow">Les ressources</p><h2>Les champs, ressource par ressource.</h2><p class="lead">Tirés des CRD du dépôt, avec leurs valeurs permises et leurs défauts. Les descriptions sont celles du code, en anglais.</p></div>
     <div class="rtabs" role="tablist" aria-label="Ressources">${Object.keys(K).map(k=>`<button type="button" class="chip${k===REFK?" on":""}" role="tab" aria-selected="${k===REFK}" data-rk="${k}">${k}</button>`).join("")}</div>
     <div class="rkind">
-      <div class="rk-h"><div><b class="mono">${REFK}</b><p>${md(x.desc)}</p></div>
+      <div class="rk-h"><div><b class="mono">${REFK}</b>${kc?`<p>${kc.sub}</p>`:""}<p class="rk-d">${md(x.desc)}</p></div>
         <dl><div><dt>Portée</dt><dd>${x.scope==="Cluster"?"cluster":"namespace"}</dd></div><div><dt>Nom court</dt><dd><code>${x.short.join(", ")||"—"}</code></dd></div><div><dt>Catégories</dt><dd><code>${x.cats.join(", ")||"—"}</code></dd></div>${kc?`<div><dt>Spec</dt><dd><a href="${SPECS}${kc.spec}" target="_blank" rel="noopener">${kc.spec} ↗</a></dd></div>`:""}</dl></div>
       ${x.cols.length?`<p class="rk-cols"><span>kubectl get ${x.short[0]||REFK.toLowerCase()}</span>${x.cols.map(c=>`<code title="${esc(c.j)}">${esc(c.n)}</code>`).join("")}</p>`:""}
       <div class="rtw"><table class="rt"><thead><tr><th>Champ</th><th>Type</th><th>Description</th></tr></thead><tbody>${fieldRows(x.spec)}</tbody></table></div>
       ${x.status.length?`<details class="rst"><summary>Le statut, écrit par l'opérateur <span>${x.status.length} champs</span></summary><div class="rtw"><table class="rt"><tbody>${fieldRows(x.status)}</tbody></table></div></details>`:""}
+      ${kc?`<details class="rst"><summary>Un exemple, en YAML</summary><pre class="ryaml">${hl(kc.yaml)}</pre></details>`:""}
     </div>`;
 }
+/* the values fold by their top-level key: a group opens on its button, or when the filter matches in it */
+const VOPEN = new Set();
 function valueRows(){
   const req = new Set(REF.values.required), rows = REF.values[REFC];
-  let top = "";
-  return rows.map(v=>{ const t=v.k.split(".")[0], head = t!==top ? (top=t, `<tr class="vg"><td colspan="3">${esc(t)}</td></tr>`) : "";
-    const isReq = REFC==="takecare" && [...req].some(q=>q===v.k);
-    return head + `<tr data-q="${esc((v.k+" "+v.d).toLowerCase())}"><td class="fp"><b>${esc(v.k)}</b>${isReq?'<span class="rq">requis en prod</span>':""}</td><td class="ft"><code>${esc(v.t)}</code>${v.def&&v.def!=="see the keys below"?`<div class="vd"><code>${esc(v.def.length>90?v.def.slice(0,88)+"…":v.def)}</code></div>`:""}</td><td class="fd">${md(v.d)}</td></tr>`; }).join("");
+  const top = v => v.k.split(".")[0], isReq = v => REFC==="takecare" && req.has(v.k);
+  const n = {}, nreq = {}; rows.forEach(v=>{ n[top(v)] = (n[top(v)]||0)+1; if(isReq(v)) nreq[top(v)] = (nreq[top(v)]||0)+1; });
+  let cur = "";
+  return rows.map(v=>{ const t=top(v), head = t!==cur ? (cur=t, `<tr class="vg"><td colspan="3"><button type="button" aria-expanded="${VOPEN.has(t)}" data-vg="${esc(t)}">${esc(t)}<span>${n[t]} ${n[t]>1?"valeurs":"valeur"}${nreq[t]?` · ${nreq[t]} requis en prod`:""}</span></button></td></tr>`) : "";
+    return head + `<tr data-g="${esc(t)}" data-q="${esc((v.k+" "+v.d).toLowerCase())}"><td class="fp"><b>${esc(v.k)}</b>${isReq(v)?'<span class="rq">requis en prod</span>':""}</td><td class="ft"><code>${esc(v.t)}</code>${v.def&&v.def!=="see the keys below"?`<div class="vd"><code>${esc(v.def.length>90?v.def.slice(0,88)+"…":v.def)}</code></div>`:""}</td><td class="fd">${md(v.d)}</td></tr>`; }).join("");
 }
 function refValues(){
-  return `<div class="sec-head" style="margin-top:4rem" id="ref-valeurs"><p class="eyebrow">Les charts</p><h2>Les valeurs, une par une.</h2><p class="lead">Deux charts : <code>takecare-crds</code> d'abord, puis <code>takecare</code>. En production, <code>values-prod.yaml</code> refuse de s'installer tant qu'une valeur marquée <span class="rq">requis en prod</span> manque.</p></div>
-    <div class="rbar"><div class="rtabs" role="tablist" aria-label="Charts">${["takecare","takecare-crds"].map(c=>`<button type="button" class="chip${c===REFC?" on":""}" role="tab" aria-selected="${c===REFC}" data-rc="${c}">${c}</button>`).join("")}</div>
+  return `<div class="sec-head" id="ref-valeurs"><p class="eyebrow">Les charts</p><h2>Les valeurs, une par une.</h2><p class="lead">Deux charts : <code>takecare-crds</code> d'abord, puis <code>takecare</code>. En production, <code>values-prod.yaml</code> refuse de s'installer tant qu'une valeur marquée <span class="rq">requis en prod</span> manque.</p></div>
+    <div class="rbar"><div class="rtabs" role="tablist" aria-label="Charts">${CHARTS.map(c=>`<button type="button" class="chip${c===REFC?" on":""}" role="tab" aria-selected="${c===REFC}" data-rc="${c}">${c}</button>`).join("")}</div>
       <label class="rsearch"><span class="sr">Filtrer les valeurs</span><input type="search" id="rq" placeholder="Filtrer : slack, otlp, proxy…" autocomplete="off"></label></div>
     <div class="rtw"><table class="rt rv"><thead><tr><th>Clé</th><th>Type et défaut</th><th>Description</th></tr></thead><tbody id="rv-body">${valueRows()}</tbody></table></div>
     <p class="note">Généré depuis le dépôt, commit <code>${esc(REF.commit.split("|")[0])}</code> du ${new Date(REF.commit.split("|")[1]).toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"})}. Pour tout le contexte (prérequis, profils, exigences de sécurité), lisez le README de chaque chart : <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener">takecare ↗</a> · <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener">takecare-crds ↗</a>. Et <code>kubectl get takecare -A</code> liste tout le staff, avec le niveau et l'état de chaque rôle.</p>`;
 }
+const sideCur = (attr, v) => document.querySelectorAll(`.rside [data-${attr}]`).forEach(a=>{ if(a.dataset[attr]===v) a.setAttribute("aria-current","true"); else a.removeAttribute("aria-current"); });
 function bindRefTabs(){
-  document.querySelectorAll("[data-rk]").forEach(b=>b.addEventListener("click",()=>{ REFK=b.dataset.rk; history.replaceState(null,"","#champs-"+REFK); const h=document.getElementById("ref-champs"); const box=h.parentNode; const tmp=document.createElement("div"); tmp.innerHTML=refFields(); const old=[h,h.nextElementSibling,h.nextElementSibling.nextElementSibling]; old[2].replaceWith(tmp.children[2]); old[1].replaceWith(tmp.children[1]); bindRefTabs(); }));
-  document.querySelectorAll("[data-rc]").forEach(b=>b.addEventListener("click",()=>{ REFC=b.dataset.rc; document.querySelectorAll("[data-rc]").forEach(x=>{x.classList.toggle("on",x===b);x.setAttribute("aria-selected",String(x===b));}); document.getElementById("rv-body").innerHTML=valueRows(); filterVals(); }));
+  document.querySelectorAll("[data-rk]").forEach(b=>b.addEventListener("click",()=>{ REFK=b.dataset.rk; history.replaceState(null,"","#champs-"+REFK); sideCur("sk",REFK); const h=document.getElementById("ref-champs"); const box=h.parentNode; const tmp=document.createElement("div"); tmp.innerHTML=refFields(); const old=[h,h.nextElementSibling,h.nextElementSibling.nextElementSibling]; old[2].replaceWith(tmp.children[2]); old[1].replaceWith(tmp.children[1]); bindRefTabs(); }));
+  document.querySelectorAll("[data-rc]").forEach(b=>b.addEventListener("click",()=>{ REFC=b.dataset.rc; history.replaceState(null,"","#valeurs-"+REFC); sideCur("sc",REFC); document.querySelectorAll("[data-rc]").forEach(x=>{x.classList.toggle("on",x===b);x.setAttribute("aria-selected",String(x===b));}); document.getElementById("rv-body").innerHTML=valueRows(); bindVals(); }));
 }
 function filterVals(){ const q=(document.getElementById("rq")?.value||"").trim().toLowerCase();
-  document.querySelectorAll("#rv-body tr[data-q]").forEach(tr=>tr.hidden = !!q && !tr.dataset.q.includes(q));
-  document.querySelectorAll("#rv-body tr.vg").forEach(g=>{ let n=g.nextElementSibling, any=false; while(n && !n.classList.contains("vg")){ if(!n.hidden) any=true; n=n.nextElementSibling; } g.hidden=!any; }); }
+  document.querySelectorAll("#rv-body tr[data-q]").forEach(tr=>tr.hidden = q ? !tr.dataset.q.includes(q) : !VOPEN.has(tr.dataset.g));
+  document.querySelectorAll("#rv-body tr.vg").forEach(g=>{ const b=g.querySelector("button"); let n=g.nextElementSibling, any=false; while(n && !n.classList.contains("vg")){ if(!n.hidden) any=true; n=n.nextElementSibling; }
+    g.hidden = !!q && !any; b.setAttribute("aria-expanded", String(any)); }); }
+function bindVals(){
+  document.querySelectorAll("#rv-body [data-vg]").forEach(b=>b.addEventListener("click",()=>{ const t=b.dataset.vg, q=document.getElementById("rq");
+    /* during a filter, a group's button shows the whole group */
+    if(q && q.value){ q.value=""; VOPEN.add(t); } else if(VOPEN.has(t)) VOPEN.delete(t); else VOPEN.add(t);
+    filterVals(); }));
+  filterVals();
+}
 function bindRef(){
-  bindRefTabs(); document.getElementById("rq")?.addEventListener("input", filterVals);
-  const tog = b => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed")!=="true");
+  bindRefTabs(); bindVals(); document.getElementById("rq")?.addEventListener("input", filterVals);
+  const tog = b => { const on = b.getAttribute("aria-pressed")!=="true"; b.setAttribute("aria-pressed", on); b.querySelector(".back").inert = !on; };
   document.querySelectorAll(".flip").forEach(b=>{
     b.addEventListener("click",e=>{ if(e.target.closest(".cpy")||e.target.closest(".fld")||e.target.closest("pre")) return; tog(b); });
     b.addEventListener("keydown",e=>{ if(e.target!==b) return; if(e.key==="Enter"||e.key===" "){ e.preventDefault(); tog(b); } });
@@ -1426,19 +1450,23 @@ const app = document.getElementById("app");
 function render(){
   let h = (location.hash||"#accueil").slice(1);
   if(h.startsWith("carte-") && ALIAS[h.slice(6)]){ h = "carte-"+ALIAS[h.slice(6)]; history.replaceState(null,"","#"+h); }
+  /* the Lexicon is gone: its old address lands on the Reference */
+  if(h==="lexique"){ h = "reference"; history.replaceState(null,"","#"+h); }
   let html, cur = h, jump = null;
   if(h.startsWith("carte-")){ html = carte(h.slice(6)); cur = "deck"; }
   else if(h.startsWith("champs-") && REF.kinds[h.slice(7)]){ REFK = h.slice(7); html = reference(); cur = "reference"; jump = "ref-champs"; }
+  else if(h.startsWith("valeurs-") && CHARTS.includes(h.slice(8))){ REFC = h.slice(8); html = reference(); cur = "reference"; jump = "ref-valeurs"; }
   else if(h==="feuille-de-route"){ html = contrib(); cur = "contribuer"; jump = "feuille-de-route"; }
-  else html = ({deck, regles, lexique, architecture:archi, demarrer, reference, contribuer:contrib, mentions}[h]||home)();
-  document.body.classList.toggle("is-home", !h.startsWith("carte-") && !h.startsWith("champs-") && !["deck","regles","lexique","architecture","demarrer","reference","contribuer","mentions","feuille-de-route"].includes(h));
+  else html = ({deck, regles, architecture:archi, demarrer, reference, contribuer:contrib, mentions}[h]||home)();
   app.innerHTML = html;
-  document.querySelectorAll(".nav a[data-r]").forEach(a=>{ if(a.dataset.r===cur) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
+  document.querySelectorAll(".nav a[data-r],.fnav a[data-r]").forEach(a=>{ if(a.dataset.r===cur) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
   const r = byK[h.slice(6)];
   document.title = r && h.startsWith("carte-") ? `${r.nick} · TakeCare Agents` : "TakeCare Agents";
   const lg2=document.getElementById("lang"); if(lg2) lg2.href = OTHERLANG + (location.hash||"");
   window.scrollTo(0,0);
-  if(jump) requestAnimationFrame(()=>{ const e=document.getElementById(jump); if(e) scrollTo({top:scrollY+e.getBoundingClientRect().top-90}); });
+  if(jump) requestAnimationFrame(()=>{ const e=document.getElementById(jump); if(e) scrollTo({top:scrollY+e.getBoundingClientRect().top-90});
+    /* a side menu entry keeps the focus once its page is drawn again */
+    document.querySelector(`.rside [data-${jump==="ref-valeurs"?"sc":"sk"}][aria-current]`)?.focus({preventScroll:true}); });
   bindDeck();
   bindHome();
   bindRef();
