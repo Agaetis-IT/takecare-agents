@@ -25,6 +25,7 @@ import (
 var finalizerRules = []string{
 	"takecareplatforms/finalizers", "takecarerangers/finalizers",
 	"takecareconnectors/finalizers", "takecaresurveys/finalizers",
+	"takecarecoaches/finalizers",
 }
 
 // owner is a kind whose controller sets blockOwnerDeletion on the objects
@@ -38,10 +39,12 @@ var blockingOwners = []owner{
 	{"TakeCareRanger", "main"},
 	{"TakeCareConnector", "slack"},
 	{"TakeCareSurvey", "weekly"},
+	// A Coach's routes on the gateway carry a controller reference to it.
+	{"TakeCareCoach", "coach"},
 }
 
 // The operator writes objects owned with blockOwnerDeletion by platforms,
-// rangers, connectors and surveys (NewControllerRef sets it). Where the
+// rangers, connectors, surveys and Coaches (NewControllerRef sets it). Where the
 // OwnerReferencesPermissionEnforcement plugin is on, as in OpenShift, each
 // write needs update on the owner's finalizers: granted by the chart's
 // Roles, for the two singletons only under the name main, and refused
