@@ -4,6 +4,7 @@
 package rope
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -224,7 +225,7 @@ func fullThirdAndEnd(t *testing.T, f *fixture, name string) {
 		t.Fatalf("after maxTurns: %+v", ended)
 	}
 	data, _ := json.Marshal(ended.Artifacts[0].Parts[0].Data())
-	if !strings.Contains(string(data), `"outcome":"Ended"`) || len(f.record(name).Status.Turns) != 3 || refusals(f, RefusedEnded) != 1 {
+	if !strings.Contains(string(data), `"outcome":"Ended"`) || !strings.Contains(string(data), `"endCause":"max-turns"`) || len(f.record(name).Status.Turns) != 3 || refusals(f, RefusedEnded) != 1 {
 		t.Errorf("the ended answer %s, %d turns", data, len(f.record(name).Status.Turns))
 	}
 	if n := len(f.conversations()); n != 1 {
@@ -263,8 +264,12 @@ func TestFullIdleAndLeadContext(t *testing.T) {
 	lead.Status.Phase = v1alpha1.RunCompleted
 	f := newFixture(t, idle, lead)
 	_, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("still there?", "m-i", idle.Name, ""))
-	if task := r.task(t); task.Status.State != a2a.TaskStateRejected || task.Status.Message.Parts[0].Text() != PhraseEnded {
-		t.Errorf("an idle conversation: %+v", task.Status)
+	task := r.task(t)
+	if task.Status.State != a2a.TaskStateRejected || task.Status.Message.Parts[0].Text() != PhraseEnded || len(task.Artifacts) != 1 {
+		t.Fatalf("an idle conversation: %+v", task.Status)
+	}
+	if data, _ := json.Marshal(task.Artifacts[0].Parts[0].Data()); !strings.Contains(string(data), `"endCause":"idle"`) {
+		t.Errorf("an idle conversation's ended answer %s, want its cause", data)
 	}
 	if _, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("hi", "m-l", lead.Name, "")); r.Error == nil || r.Error.Code != codeTaskNotFound {
 		t.Errorf("a lead-climber record as a context: %+v, want not found", r.Error)
@@ -418,7 +423,44 @@ func TestFullEndsAtStoredSize(t *testing.T) {
 		t.Fatalf("a conversation past its stored size: %+v", ended.Status)
 	}
 	data, _ := json.Marshal(ended.Artifacts[0].Parts[0].Data())
-	if !strings.Contains(string(data), `"outcome":"Ended"`) || !strings.Contains(string(data), `"turn":30`) || len(f.record(conv.Name).Status.Turns) != 30 || refusals(f, RefusedEnded) != 1 {
+	if !strings.Contains(string(data), `"outcome":"Ended"`) || !strings.Contains(string(data), `"turn":30`) || !strings.Contains(string(data), `"endCause":"stored-size"`) || len(f.record(conv.Name).Status.Turns) != 30 || refusals(f, RefusedEnded) != 1 {
 		t.Errorf("the ended answer %s, %d turns", data, len(f.record(conv.Name).Status.Turns))
+	}
+}
+
+// A message into a conversation the operator ended is answered with the
+// cause its record keeps, the Ended condition's reason; a record that
+// keeps none (ended before it was kept) is answered with no cause.
+func TestFullEndedKeepsItsCause(t *testing.T) {
+	for _, cause := range []string{EndMaxTurns, EndStoredSize, EndIdle, EndGuideGone, ""} {
+		t.Run(cmp.Or(cause, "none"), func(t *testing.T) {
+			conv := &v1alpha1.TakeCareConversation{Name: "guide-platform-55555555", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
+				Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
+			// One recent turn: the rule alone would not end it.
+			conv.Status.Phase, conv.Status.LastTurnTime = v1alpha1.ConversationEnded, new(metav1.Now())
+			conv.Status.Turns = []v1alpha1.ConversationTurn{{Author: personAlice, Question: "q", Answer: "a", Outcome: v1alpha1.TurnAnswered}}
+			if cond, ok := EndCondition(cause, 1); ok {
+				conv.Status.Conditions = []metav1.Condition{cond}
+			} else if cause != "" {
+				t.Fatalf("no condition for %s", cause)
+			}
+			if got := RecordedEndCause(conv); got != cause {
+				t.Errorf("the record keeps %q, want %q", got, cause)
+			}
+			f := newFixture(t, conv)
+			_, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("still there?", "m-e", conv.Name, ""))
+			ended := r.task(t)
+			if ended.Status.State != a2a.TaskStateRejected || ended.Status.Message.Parts[0].Text() != PhraseEnded || len(ended.Artifacts) != 1 {
+				t.Fatalf("an ended conversation: %+v", ended.Status)
+			}
+			data, _ := json.Marshal(ended.Artifacts[0].Parts[0].Data())
+			has := strings.Contains(string(data), `"endCause"`)
+			if cause == "" && has || cause != "" && !strings.Contains(string(data), `"endCause":"`+cause+`"`) {
+				t.Errorf("the ended answer %s, want the cause %q", data, cause)
+			}
+		})
+	}
+	if _, ok := EndCondition(EndPhase, 1); ok {
+		t.Error("the phase is not a cause the record keeps")
 	}
 }

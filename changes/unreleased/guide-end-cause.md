@@ -1,0 +1,3 @@
+Added
+
+- A conversation with the Guide keeps why it ended: when the operator ends it, the `TakeCareConversation` record gets an `Ended` condition whose reason is the cause (`MaxTurns`, `StoredSize`, `Idle` or `GuideGone`), and the record's `reason` stays its last turn's. A message sent into an ended conversation is answered with the cause as `endCause` in the data part, and `takecare guide`, with `--ask`, `--continue` or interactively, prints it in plain words under the ended phrase ("The conversation ended: it reached the Guide's limit of turns."). A conversation ended before this version keeps no cause.

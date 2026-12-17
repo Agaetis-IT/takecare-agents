@@ -51,7 +51,7 @@ func (h *handler) sendFull(ctx context.Context, m *a2a.Message) (a2a.SendMessage
 	switch {
 	case Ended(conv, g, h.s.now()):
 		h.s.Metrics.Refuse(g.Name, RefusedEnded)
-		return EndedTask(conv), nil
+		return EndedTask(conv, endedCause(conv, g, h.s.now())), nil
 	case !terminal(conv):
 		h.s.Metrics.Refuse(g.Name, RefusedTurnRunning)
 		return nil, errTurnRunning
@@ -69,7 +69,7 @@ func (h *handler) sendFull(ctx context.Context, m *a2a.Message) (a2a.SendMessage
 	switch {
 	case errors.Is(err, errEnded):
 		h.s.Metrics.Refuse(g.Name, RefusedEnded)
-		return EndedTask(conv), nil
+		return EndedTask(conv, endedCause(conv, g, h.s.now())), nil
 	case errors.Is(err, errTurnRunning):
 		h.s.Metrics.Refuse(g.Name, RefusedTurnRunning)
 		return nil, err

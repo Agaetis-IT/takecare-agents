@@ -224,6 +224,9 @@ func (s *stubRope) task(m *a2a.Message, q string) *a2a.Task {
 		}
 		return t
 	}
+	if cause, ok := strings.CutPrefix(q, "ended "); ok {
+		return phrase(a2a.TaskStateRejected, "This conversation has ended: start a new one.", map[string]any{keyOutcome: "Ended", keyConversation: ctxID, "endCause": cause})
+	}
 	switch q {
 	case "ask-back":
 		return phrase(a2a.TaskStateInputRequired, "Which namespace do you mean?", nil)
@@ -569,6 +572,50 @@ func TestGuideContinue(t *testing.T) {
 	}
 }
 
+// A message into an ended conversation, the first one or --continue's,
+// prints why it ended in plain words, the cause the Rope gives; a cause
+// the command does not know, or none, prints no reason (spec 16 §6.3).
+func TestGuideEndedCause(t *testing.T) {
+	token := testJWT(time.Now().Add(time.Hour))
+	const line = "The conversation ended: "
+	for _, tc := range []struct{ cause, want string }{
+		{"max-turns", line + "it reached the Guide's limit of turns.\n"},
+		{"stored-size", line + "its record reached its size limit.\n"},
+		{"idle", line + "it had no turn for the Guide's idle time.\n"},
+		{"guide-gone", line + "its Guide was deleted.\n"},
+		{"\x1b]0;owned\x07", ""},
+		{"", ""},
+	} {
+		for _, cont := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%q continue=%v", tc.cause, cont), func(t *testing.T) {
+				guideEnv(t, token)
+				s := newStubRope(t, token)
+				args := []string{flagAsk, "ended " + tc.cause}
+				if cont {
+					args = append(args, "--continue", "guide-platform-0011223344556677")
+				}
+				a, out, errOut := guideApp(strings.NewReader(""), false)
+				if code := a.run(t.Context(), s.args(t, args...)); code != ExitFinding {
+					t.Fatalf("exit %d, want %d\n%s%s", code, ExitFinding, out, errOut)
+				}
+				got := out.String()
+				if !strings.HasPrefix(got, "Ended: This conversation has ended") {
+					t.Errorf("stdout %q, want the ended phrase first", got)
+				}
+				switch {
+				case tc.want == "" && strings.Contains(got, line):
+					t.Errorf("stdout %q prints a cause it does not know", got)
+				case tc.want != "" && !strings.Contains(got, tc.want):
+					t.Errorf("stdout %q lacks %q", got, tc.want)
+				}
+				if strings.Contains(got, "\x1b") {
+					t.Errorf("stdout %q carries a raw escape", got)
+				}
+			})
+		}
+	}
+}
+
 // --output json: the shape of spec 16 §6.4, by golden files, every text
 // through the printable filter.
 func TestGuideAskJSON(t *testing.T) {
@@ -663,7 +710,7 @@ func TestGuideInteractiveEnds(t *testing.T) {
 		code        int
 	}{
 		{"end of input", "answer\n", true, ExitOK},
-		{"ended conversation", "ended\nanswer\n", true, ExitFinding},
+		{"ended conversation", "ended idle\nanswer\n", true, ExitFinding},
 		{"no terminal", "answer\n", false, ExitError},
 	}
 	for _, tc := range cases {
@@ -673,6 +720,9 @@ func TestGuideInteractiveEnds(t *testing.T) {
 			a, out, errOut := guideApp(strings.NewReader(tc.input), tc.terminal)
 			if code := a.run(t.Context(), s.args(t, flagAccessible)); code != tc.code {
 				t.Fatalf("exit %d, want %d\n%s%s", code, tc.code, out, errOut)
+			}
+			if why := "The conversation ended: it had no turn for the Guide's idle time."; tc.code == ExitFinding && !strings.Contains(out.String(), why) {
+				t.Errorf("the session's output lacks %q:\n%s", why, out)
 			}
 		})
 	}

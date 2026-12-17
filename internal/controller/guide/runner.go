@@ -62,10 +62,6 @@ const (
 	usageMeasured = "usage from the engine's task, summed over the conversation's turns"
 )
 
-// causeGuideGone is why a conversation whose Guide was deleted ended,
-// beside rope.EndCause's causes; it is logged, not kept.
-const causeGuideGone = "guide-gone"
-
 // QueueCapacity bounds the turns queued on the leader, every Guide's:
 // each Guide's own bound is its concurrency and queue, which the endpoint
 // holds (spec 16 §5.5), at most 8 + 50.
@@ -139,7 +135,8 @@ func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 // endConversation writes Ended on a conversation whose last turn has
 // ended once it reaches its Guide's maxTurns or idleHours, and reads it
 // again at its idle end otherwise. Its Guide gone, the conversation ends:
-// no turn can follow.
+// no turn can follow. The same write keeps the cause on the record, as
+// the Ended condition's reason.
 func (q *Queuer) endConversation(ctx context.Context, c *v1alpha1.TakeCareConversation) (ctrl.Result, error) {
 	var g v1alpha1.TakeCareGuide
 	err := q.Get(ctx, client.ObjectKey{Namespace: c.Namespace, Name: c.Spec.Guide}, &g)
@@ -151,7 +148,7 @@ func (q *Queuer) endConversation(ctx context.Context, c *v1alpha1.TakeCareConver
 		return ctrl.Result{RequeueAfter: max(rope.IdleEnd(c, &g).Sub(q.now()), time.Second)}, nil
 	}
 	gone := err != nil
-	cause := causeGuideGone
+	cause := rope.EndGuideGone
 	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
 		if st.Phase != v1alpha1.RunCompleted && st.Phase != v1alpha1.RunFailed {
 			return false // a turn was added meanwhile, or it ended already
@@ -163,11 +160,15 @@ func (q *Queuer) endConversation(ctx context.Context, c *v1alpha1.TakeCareConver
 			}
 		}
 		st.Phase = v1alpha1.ConversationEnded
+		if cond, ok := rope.EndCondition(cause, c.Generation); ok {
+			meta.SetStatusCondition(&st.Conditions, cond)
+		}
 		return true
 	})
 	if err == nil && ended {
 		// The record's reason stays its last turn's, which its task reads:
-		// why the conversation ended is said here, with no content.
+		// why the conversation ended is its Ended condition, and is said
+		// here, with no content.
 		ctrl.LoggerFrom(ctx).Info("conversation ended", "conversation", c.Name, "guide", c.Spec.Guide, "cause", cause, "turns", len(c.Status.Turns))
 	}
 	return ctrl.Result{}, err

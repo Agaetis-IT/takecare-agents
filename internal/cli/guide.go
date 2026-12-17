@@ -420,6 +420,9 @@ func (s *guideSession) print(r *turnResult, footer bool) error {
 		fmt.Fprintf(&b, "%s: %s", r.Outcome, p(r.Text))
 	}
 	b.WriteString("\n")
+	if why, ok := endCauses[r.EndCause]; ok && r.Outcome == outcomeEnded {
+		fmt.Fprintf(&b, "The conversation ended: %s.\n", why)
+	}
 	if len(r.Sources) > 0 {
 		b.WriteString("\nSources:\n")
 		for _, src := range r.Sources {

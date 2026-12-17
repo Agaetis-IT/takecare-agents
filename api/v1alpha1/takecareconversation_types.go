@@ -18,6 +18,21 @@ const (
 // its turns or its idle time (spec 16 §6.3).
 const ConversationEnded RunPhase = "Ended"
 
+// ConditionEnded says why a full-mode conversation ended (spec 16 §6.3):
+// the operator sets it True, once, with the phase Ended, its reason the
+// cause. The record's reason stays its last turn's.
+const ConditionEnded = "Ended"
+
+// Reasons of the Ended condition: the conversation held its Guide's
+// maxTurns turns, its stored turns reached their bound, it had no turn
+// for idleHours, or its Guide was deleted.
+const (
+	ReasonEndMaxTurns   = "MaxTurns"
+	ReasonEndStoredSize = "StoredSize"
+	ReasonEndIdle       = "Idle"
+	ReasonEndGuideGone  = "GuideGone"
+)
+
 // ConversationMode says where the conversation lives (spec 16 §1).
 // +kubebuilder:validation:Enum=LeadClimber;Full
 type ConversationMode string

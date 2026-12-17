@@ -16,6 +16,8 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -276,15 +278,20 @@ func TurnTask(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, n int
 
 // EndedTask answers a message sent into a conversation that has ended
 // (spec 16 §6.3): a rejected task with the fixed phrase inviting a new
-// conversation, its data part saying Ended. No turn is recorded for it.
-func EndedTask(c *v1alpha1.TakeCareConversation) *a2a.Task {
+// conversation, its data part saying Ended and, when known, why (cause,
+// as EndCause says it). No turn is recorded for it.
+func EndedTask(c *v1alpha1.TakeCareConversation, cause string) *a2a.Task {
 	t := &a2a.Task{ID: a2a.TaskID(c.Name + taskSep + "ended"), ContextID: c.Name}
 	t.Status = a2a.TaskStatus{State: a2a.TaskStateRejected, Message: &a2a.Message{
 		ID: string(t.ID) + "-status", Role: a2a.MessageRoleAgent, TaskID: t.ID, ContextID: c.Name, Parts: a2a.ContentParts{a2a.NewTextPart(PhraseEnded)},
 	}}
-	t.Artifacts = []*a2a.Artifact{{ID: answerName, Name: answerName, Parts: a2a.ContentParts{a2a.NewDataPart(map[string]any{
+	data := map[string]any{
 		"conversation": c.Name, "turn": len(c.Status.Turns), "outcome": string(v1alpha1.ConversationEnded), "level": string(c.Spec.Level),
-	})}}}
+	}
+	if _, kept := endReasons[cause]; kept {
+		data["endCause"] = cause
+	}
+	t.Artifacts = []*a2a.Artifact{{ID: answerName, Name: answerName, Parts: a2a.ContentParts{a2a.NewDataPart(data)}}}
 	return t
 }
 
@@ -340,13 +347,67 @@ func StoredBytes(c *v1alpha1.TakeCareConversation) int {
 }
 
 // Why a full-mode conversation has ended (spec 16 §6.3), as EndCause
-// says it.
+// says it; EndGuideGone is the operator's, once the Guide is deleted.
 const (
 	EndPhase      = "ended"
 	EndMaxTurns   = "max-turns"
 	EndStoredSize = "stored-size"
 	EndIdle       = "idle"
+	EndGuideGone  = "guide-gone"
 )
+
+// endReasons are the Ended condition's reasons of the causes the record
+// keeps.
+var endReasons = map[string]string{
+	EndMaxTurns:   v1alpha1.ReasonEndMaxTurns,
+	EndStoredSize: v1alpha1.ReasonEndStoredSize,
+	EndIdle:       v1alpha1.ReasonEndIdle,
+	EndGuideGone:  v1alpha1.ReasonEndGuideGone,
+}
+
+// endMessages are the Ended condition's messages, with no content.
+var endMessages = map[string]string{
+	EndMaxTurns:   "the conversation reached its Guide's maxTurns",
+	EndStoredSize: "the conversation's stored turns reached their bound",
+	EndIdle:       "the conversation had no turn for its Guide's idleHours",
+	EndGuideGone:  "the conversation's Guide was deleted",
+}
+
+// EndCondition is the Ended condition that keeps a cause on the record,
+// and false for a cause it does not keep.
+func EndCondition(cause string, generation int64) (metav1.Condition, bool) {
+	reason, ok := endReasons[cause]
+	if !ok {
+		return metav1.Condition{}, false
+	}
+	return metav1.Condition{Type: v1alpha1.ConditionEnded, Status: metav1.ConditionTrue, Reason: reason,
+		Message: endMessages[cause], ObservedGeneration: generation}, true
+}
+
+// RecordedEndCause is the cause an ended conversation's record keeps, or
+// "" when it keeps none (ended before the record kept it).
+func RecordedEndCause(c *v1alpha1.TakeCareConversation) string {
+	cond := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionEnded)
+	if cond == nil || cond.Status != metav1.ConditionTrue {
+		return ""
+	}
+	for cause, reason := range endReasons {
+		if reason == cond.Reason {
+			return cause
+		}
+	}
+	return ""
+}
+
+// endedCause is why a conversation the endpoint finds ended has ended:
+// the cause its record keeps once the operator wrote Ended, else the one
+// the rule finds.
+func endedCause(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, now time.Time) string {
+	if cause := EndCause(c, g, now); cause != EndPhase {
+		return cause
+	}
+	return RecordedEndCause(c)
+}
 
 // EndCause says why a full-mode conversation has ended, or "" while it is
 // open: its phase says so, or, with no turn running, it holds the Guide's
