@@ -136,6 +136,8 @@ spec:
               rule: self == oldSelf
             - message: a peak review belongs to a TakeCareCoach
               rule: self.coachRef.kind == 'TakeCareCoach'
+            - message: coachRef.name is at most 253 characters
+              rule: size(self.coachRef.name) <= 253
             - message: a BeforePeak or AfterPeak review covers exactly one peak
               rule: '!(self.trigger in [''BeforePeak'', ''AfterPeak'']) || (has(self.peaks)
                 && size(self.peaks) == 1)'

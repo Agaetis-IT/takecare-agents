@@ -93,8 +93,10 @@ spec:
                   Tools classed content (their result carries payload: logs, object
                   contents, ConfigMap data) the role may use, at every level; a
                   content tool not listed here never enters the role's allow-list
-                  (ADR 0014 §5). Not enforced yet.
+                  (ADR 0014 §5). Not enforced yet. A name is at most 128 characters,
+                  MCP's bound for a tool's name.
                 items:
+                  maxLength: 128
                   minLength: 1
                   type: string
                 maxItems: 50

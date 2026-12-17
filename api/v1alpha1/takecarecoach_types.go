@@ -62,6 +62,8 @@ const ConditionPeaksValid = "PeaksValid"
 // would give at the next one, and which changes would close it.
 // +kubebuilder:validation:XValidation:rule="has(self.scope.namespaces) && size(self.scope.namespaces) > 0",message="the Coach needs scope.namespaces: it reads workloads, which live in namespaces"
 // +kubebuilder:validation:XValidation:rule="!has(self.scope.namespaces) || size(self.scope.namespaces) <= 64",message="a Coach's scope names at most 64 namespaces"
+// +kubebuilder:validation:XValidation:rule="!has(self.contentTools) || self.contentTools.all(t, t.matches('^[A-Za-z0-9_.-]+$'))",message="a content tool's name is made of A-Z, a-z, 0-9, _, - and . (MCP's tool names)"
+// +kubebuilder:validation:XValidation:rule="!has(self.report) || ((!has(self.report.apprentice) || size(self.report.apprentice) <= 253) && (!has(self.report.practitioner) || size(self.report.practitioner) <= 253))",message="a report destination is at most 253 characters"
 type TakeCareCoachSpec struct {
 	RoleCommonSpec `json:",inline"`
 
@@ -94,40 +96,48 @@ type TakeCareCoachSpec struct {
 }
 
 // CoachConnectors lists TakeCareConnector names, by slot (spec 19 §3.1).
+// Each is an object's name: a DNS subdomain of at most 253 characters.
 type CoachConnectors struct {
 	// The objects: workloads, autoscalers, quotas, disruption budgets.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +listType=set
 	Cluster []string `json:"cluster"`
 	// The customer's Prometheus, read in place by the collector only,
 	// never given to the agent.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	Metrics string `json:"metrics"`
 	// Entities and their dependencies.
 	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +optional
 	Map string `json:"map,omitempty"`
 	// What changed since the last peak.
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +listType=set
 	// +optional
 	Changes []string `json:"changes,omitempty"`
 	// Incidents and the Kiné's reviews, for context.
 	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +optional
 	History string `json:"history,omitempty"`
 	// The team's peak runbooks.
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +listType=set
 	// +optional
 	Knowledge []string `json:"knowledge,omitempty"`
 	// The report connector: where the operator publishes the reviews.
 	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +optional
 	Report string `json:"report,omitempty"`
 }
@@ -198,6 +208,8 @@ type CoachReadiness struct {
 	// The peak's preparation: the floor applies from the peak's start
 	// minus warmup.
 	// +kubebuilder:default="1h"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
 	// +optional
 	Warmup *metav1.Duration `json:"warmup,omitempty"`
 }
@@ -205,12 +217,14 @@ type CoachReadiness struct {
 // CoachReviewSettings sets the Coach's reviews.
 // +kubebuilder:validation:XValidation:rule="!has(self.before) || self.before.all(d, duration(d) >= duration('1h') && duration(d) <= duration('720h'))",message="each reviews.before offset is between 1h and 720h"
 // +kubebuilder:validation:XValidation:rule="!has(self.after) || self.after == 'none' || (duration(self.after) >= duration('0s') && duration(self.after) <= duration('720h'))",message="reviews.after is none, or between 0 and 720h"
-// +kubebuilder:validation:XValidation:rule="!has(self.timeout) || duration(self.timeout) > duration('0s')",message="reviews.timeout must be positive"
+// +kubebuilder:validation:XValidation:rule="!has(self.timeout) || (duration(self.timeout) > duration('0s') && duration(self.timeout) <= duration('2h'))",message="reviews.timeout is positive, at most 2h"
 type CoachReviewSettings struct {
 	// How long before each future peak's start it is reviewed.
 	// +kubebuilder:default={"168h","24h"}
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=4
+	// +kubebuilder:validation:items:Type=string
+	// +kubebuilder:validation:items:MaxLength=32
 	// +listType=set
 	// +optional
 	Before []metav1.Duration `json:"before,omitempty"`
@@ -222,6 +236,8 @@ type CoachReviewSettings struct {
 	After string `json:"after,omitempty"`
 	// A review's deadline, counted from its start.
 	// +kubebuilder:default="15m"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
 	// +optional
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
 }
