@@ -204,7 +204,8 @@ type Agent struct {
 
 // AgentTools are the tools an agent is given on one MCP server.
 type AgentTools struct {
-	// Server is the name the tools' mcpServer reference gives.
+	// Server is the name the tools' mcpServer reference gives; for an
+	// entry naming no tool server, the agent it calls or #<index>.
 	Server string
 	// Group, Kind and Namespace are the reference's apiGroup, kind and
 	// namespace, as the agent writes them (empty when it writes none).

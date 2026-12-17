@@ -71,7 +71,7 @@ func bibLoopback(inv *Inventory, a *Agent, raw string) bool {
 func ThroughBib(inv *Inventory, server, raw string) (string, bool) {
 	for i := range inv.Agents {
 		a := &inv.Agents[i]
-		if !slices.ContainsFunc(a.Tools, func(t AgentTools) bool { return t.Server == server }) || !bibLoopback(inv, a, raw) {
+		if !slices.ContainsFunc(a.Tools, func(t AgentTools) bool { return t.Server == server && t.remote(a.Ref.Namespace) }) || !bibLoopback(inv, a, raw) {
 			continue
 		}
 		return strings.TrimSuffix(inv.Platform.GatewayURL, "/") + strings.TrimPrefix(raw, bib.LoopbackURL()), true

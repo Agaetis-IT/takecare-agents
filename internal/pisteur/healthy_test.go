@@ -62,7 +62,7 @@ func healthy() *Inventory {
 			Caps:                v1alpha1.Caps{Models: []v1alpha1.ModelCap{{Name: "default", TokensPerHour: new(int64(2000000))}}},
 		}},
 		Agents: []Agent{{
-			Ref:         v1alpha1.ObjectReference{Group: kagentGroup, Kind: "Agent", Namespace: engNS, Name: docAgent},
+			Ref:         v1alpha1.ObjectReference{Group: kagentGroup, Kind: kindAgent, Namespace: engNS, Name: docAgent},
 			ModelConfig: docAgent,
 			Tools:       []AgentTools{{Server: docServer, Group: kagentGroup, Kind: kindRemoteMCPServer, Names: []string{toolPodsList, toolEventsList}}},
 			Role:        doc,

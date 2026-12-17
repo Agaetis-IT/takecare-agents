@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -230,11 +231,23 @@ func agentOf(o *unstructured.Unstructured, kind string, pods []corev1.Pod) piste
 		a.ModelConfig = kagentDefaultModelConfig
 	}
 	tools, _, _ := unstructured.NestedSlice(o.Object, "spec", "declarative", "tools")
-	for _, t := range tools {
+	for i, t := range tools {
 		tm, _ := t.(map[string]any)
 		server, _, _ := unstructured.NestedString(tm, "mcpServer", "name")
 		names, _, _ := unstructured.NestedStringSlice(tm, "mcpServer", "toolNames")
-		if server != "" {
+		if server == "" {
+			// An entry naming no tool server (an agent as a tool, or an
+			// mcpServer without a name) gives the agent what the sweep
+			// cannot place: kept with its type as its kind, named after
+			// the agent it calls or its index, so that AGT-04 fails
+			// closed on it.
+			typ, _, _ := unstructured.NestedString(tm, "type")
+			name, _, _ := unstructured.NestedString(tm, "agent", "name")
+			if name == "" {
+				name = "#" + strconv.Itoa(i)
+			}
+			a.Tools = append(a.Tools, pisteur.AgentTools{Server: name, Kind: typ})
+		} else {
 			t := pisteur.AgentTools{Server: server, Names: names}
 			// The reference as written: AGT-04 places only a RemoteMCPServer
 			// of the agent's namespace, by the URL of the one collected.
