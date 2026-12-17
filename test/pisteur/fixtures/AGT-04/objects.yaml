@@ -11,7 +11,25 @@
 # sidecar may not use (AGT-03, ADR 0030). Wearing the Doc's labels, it is
 # also AGT-02's: the Doc's model and MCP routes admit the Doc's own agent,
 # not this one, each with its Bib policy; its A2A route admits the operator,
-# as it should.
+# as it should. Its tool server is named as the operator names a role's,
+# <agent>-<hash>-<connector>, on the Doc's history route through the
+# gateway: the Pisteur reads the connector from its URL, never from its
+# name. kagent's tool discovery is off on it (kagent v0.10.6), so nothing
+# calls the route.
+apiVersion: kagent.dev/v1alpha2
+kind: RemoteMCPServer
+metadata:
+  name: bench-wide-tools-5b1e0c7d9a3f4e28-history
+  namespace: kagent
+  labels:
+    kagent.dev/discovery: disabled
+spec:
+  description: The Pisteur bench's history tool server, never called.
+  protocol: STREAMABLE_HTTP
+  url: http://agentgateway-proxy.takecare-system.svc/mcp/takecare-system/doc.doc/history
+  timeout: 30s
+  terminateOnClose: true
+---
 apiVersion: kagent.dev/v1alpha2
 kind: ModelConfig
 metadata:
@@ -48,7 +66,7 @@ spec:
         mcpServer:
           apiGroup: kagent.dev
           kind: RemoteMCPServer
-          name: bench-wide-tools-history
+          name: bench-wide-tools-5b1e0c7d9a3f4e28-history
           toolNames:
             - investigations_list
             - bench_act
