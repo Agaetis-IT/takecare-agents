@@ -109,6 +109,7 @@ spec:
                       - Mecano
                       - Guide
                       - Intendant
+                      - Coach
                       type: string
                   required:
                   - digests

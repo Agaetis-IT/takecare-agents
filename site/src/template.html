@@ -108,6 +108,8 @@ section.tight{padding-top:0}
 .tc.wip:hover .im img,.tc.wip:focus-visible .im img{filter:none}
 .st{position:absolute;top:8px;right:8px;font:600 .66rem var(--mono);padding:.18rem .45rem;border-radius:5px;background:rgba(12,13,15,.85);color:var(--mute);border:1px solid var(--line)}
 .st.live{color:var(--night);background:var(--mint);border-color:var(--mint)}
+/* on a deck card, under the picture and above the printed name: the top holds the printed family tag */
+.dr .tc .st,.fgrid .tc .st{top:auto;bottom:37%;right:7%}
 .lvl{display:flex;gap:.7rem;align-items:baseline;margin-top:1rem;color:var(--mute);font-size:.94rem}.lvl .st{position:static;flex:none;font-size:.74rem}
 
 .dgrp{margin-top:2.6rem;display:grid;gap:1.2rem}
@@ -115,32 +117,41 @@ section.tight{padding-top:0}
 .dgh{display:flex;align-items:baseline;gap:1rem;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:.6rem}
 .dgh h3{font:700 1.35rem var(--display)}
 .dgh span{font:500 .78rem var(--mono);color:var(--mute)}
-/* the deck: one row per agent, on a band in its colour; a row scrolls sideways on a narrow screen */
-.pills{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1.6rem}
-.pills button{all:unset;cursor:pointer;font:600 .72rem var(--mono);letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:.32rem .8rem;background:var(--k);color:var(--ki,#fff)}
-.pills button:focus-visible{outline:2px solid var(--orange);outline-offset:3px}
+/* the deck: one row per agent, on a neutral band; the colour stays on the cards' own pills. The cards (--s)
+   share the width of a five-card row, the two arrows (.ar) take the rest, after a thin line (.sep) beside
+   the role's card; a band scrolls sideways on a narrow screen. */
+.dkh .lead{max-width:none;font-size:1rem;text-wrap:pretty}
+.dkbar{display:flex;gap:.6rem 1.2rem;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:1.6rem}
+.pills{display:flex;gap:.5rem;flex-wrap:wrap}
+.pills button{all:unset;cursor:pointer;font:600 .72rem var(--mono);letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:.32rem .8rem;background:var(--k,var(--panel-2));color:var(--ki,var(--ink))}
+.pills button:focus-visible,.dkl:focus-visible{outline:2px solid var(--orange);outline-offset:3px}
+.pills button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--night),0 0 0 4px var(--ink)}
 .pills button span{opacity:.75;margin-left:.35rem}
-.dkw{overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:.6rem}
-.dk{--s:132px;--g:14px;display:grid;gap:12px;min-width:calc(6*var(--s) + 5*var(--g) + 2*var(--g))}
-.dr{display:grid;grid-template-columns:var(--s) calc(2*var(--s) + var(--g)) var(--s) calc(2*var(--s) + var(--g));gap:var(--g);padding:var(--g);border-radius:16px;align-items:start}
-.dr .cell{display:flex;gap:var(--g);align-items:start}
+.dkl[aria-pressed="true"]::before{content:"✓ "}
+.dkv [hidden]{display:none!important}
+.dkv[data-nolater] .tc.later,.dkv[data-nolater] .cell.later,.dkv[data-nolater] .ar:has(+ .cell.later){display:none}
+.dkw{container-type:inline-size}
+.dk{--g:14px;--a:36px;--s:clamp(132px,(100cqw - 9*var(--g) - 2*var(--a) - 1px)/5,184px);display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.dr{display:flex;gap:var(--g);padding:var(--g);border-radius:16px;align-items:center}
+.dr .cell{flex:none;display:flex;gap:var(--g)}
 .dr .tc{width:var(--s)}
 .dr .tc .type,.dr .tc b,.dr .tc small{display:none}
-.dr.hd{padding-block:0 .2rem}
-.dr.hd .cell{position:relative}
-.dr.hd .ar{position:absolute;z-index:2;right:calc(-.5 * var(--g) - 15px);top:calc(var(--s)*.7 - 15px);width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:700 1rem var(--display);color:#fff;background:var(--orange)}
-.dr.hd .arw{flex:1;align-self:start;margin-top:calc(var(--s)*.7 - 1.2rem);text-align:center;font:700 2rem var(--display);color:var(--orange)}
-.dr.hd .lab{font:500 .92rem/1.5 var(--display);color:var(--mute);padding-top:.3rem}
-.dr.band{background:var(--b);color:#fff}
-.dr.band .tc small{color:rgba(255,255,255,.72)}
-.dr.band.lt{color:#1A1A1A}.dr.band.lt .tc b{color:#1A1A1A}.dr.band.lt .tc small{color:#4a4a4a}
-.dr.band .tc b{color:#fff}
-.dr.fam{grid-template-columns:var(--s) minmax(0,1fr);border:1px solid var(--line)}
-.dr.fam .txt{display:grid;gap:.6rem;align-content:start;padding-top:.2rem}
+.dr .ar{flex:1 0 var(--a);position:relative;height:14px;color:var(--orange)}
+.dr .ar::before{content:"";position:absolute;left:0;right:2px;top:6px;height:2px;background:currentColor}
+.dr .ar::after{content:"";position:absolute;right:2px;top:2px;width:10px;height:10px;box-sizing:border-box;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg)}
+.dr .sep{flex:none;width:1px;align-self:stretch;background:var(--line)}
+.dr.hd{gap:2rem;padding-block:5px}
+.dr.hd .lab{flex:1;max-width:46ch;font:500 1.05rem/1.6 var(--display);color:var(--mute)}
+.dr.hd .cyc{flex:none;margin-left:auto;display:flex;gap:var(--g)}
+@container (max-width:860px){.dr.hd{flex-direction:column;align-items:stretch;gap:1rem}.dr.hd .lab{max-width:62ch}.dr.hd .cyc{--g:8px;--a:30px;margin:0}.dr.hd .cyc .tc{width:min(var(--s),(100cqw - 28px - 4*var(--g) - 2*var(--a))/3)}.dr.hd .cyc .ar{flex-grow:0}}
+.dr.band{overflow-x:auto;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
+.dr.fam{align-items:flex-start;border:1px solid var(--line)}
+.dr.fam .txt{flex:1;min-width:0;display:grid;gap:.6rem;align-content:start;padding-top:.2rem}
 .dr.fam .txt p{color:var(--mute);font-size:.94rem;line-height:1.55;max-width:62ch}
 .dr.fam .txt b{font:700 1.2rem var(--display)}
 .dsec{margin-top:3rem}
 .dsec:first-of-type{margin-top:1rem}
+.dsec .fgrid{margin-top:14px}
 .fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1.4rem 1.1rem}
 .tc.famc .im{outline:2px solid var(--k);outline-offset:3px}
 .terr{display:grid;gap:.45rem}
@@ -307,6 +318,8 @@ code.api{font-size:.68rem;color:var(--mute);background:var(--panel-2);margin-lef
 .step b{font-size:.95rem;line-height:1.3}
 .step p{font-size:.86rem;color:var(--mute)}
 .step.cur{border-color:var(--mint);box-shadow:inset 0 0 0 1px var(--mint)}
+/* the current step when only part of that level ships (lvPart) */
+.step.cur.part{border-style:dashed;box-shadow:none}
 .pins{display:flex;flex-wrap:wrap;gap:.8rem}
 .pins img{width:88px;height:auto}
 .mini{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.6rem}
@@ -492,8 +505,6 @@ const DARKINK = ["guard","rapport","exo"]; // pills with dark text (concept note
 const kv = r => `--k:var(${TY[tOf(r)][1]});--ki:${DARKINK.includes(tOf(r))?"#1A1A1A":"#fff"}`;
 /* each family opens on its family card, fam-<family> */
 const FAMKEY = {agent:"fam-agent",guard:"fam-guard",outil:"fam-outil",rapport:"fam-rapport",consigne:"fam-consigne",lieu:"fam-lieu",ground:"fam-ground",exo:"fam-exo",hum:"fam-hum"};
-/* each agent's colour, the band of its row in the deck (concept note, §5); lt: a light band, dark text */
-const BAND = {doc:["#152235"],intendant:["#3A2E22"],guide:["#1E4A40"],coach:["#EDF1F4",1],nutri:["#E4EFD3",1],kine:["#D8EFEC",1],mecano:["#F5ECC8",1],ranger:["#2F3A28"],psy:["#3E2A3C"],pisteur:["#4A2624"]};
 /* old card addresses land on the new card: #carte-plan shows the Programme */
 const ALIAS = {plan:"programme", echeancier:"planning", carnet:"planning", sifflet:"bip"};
 const type = r => `<span class="type" style="${kv(r)}">${TY[tOf(r)][0]}</span>`;
@@ -509,9 +520,9 @@ const st = k => { const r = byK[k]; return r.level ? `<span class="st live">${LV
 const GROUNDS = byK["fam-ground"].members;
 const lvOn = (r,g) => r.since && !byK[g].next ? r.level : null;
 const pin = (g,lv) =>`${ASSETS}img/pin/${g}-${lv?["Apprentice","Practitioner","Expert"].indexOf(lv)+1:"grey"}.webp`;
-const pinAlt = (n,lv) => lv ? `${n}, niveau ${LV[lv]}` : `${n}, à venir`;
-const pins = r => GROUNDS.map(g=>{ const lv = lvOn(r,g), a = pinAlt(byK[g].nick,lv); return `<img src="${pin(g,lv)}" alt="${a}" title="${a}" width="88" height="81" loading="lazy">`; }).join("");
-const tcard = k => { const r = byK[k]; return `<a class="tc${r.next?" wip":""}${r.fam==="family"?" famc":""}" href="#carte-${k}" style="${kv(r)}" data-t="${tOf(r)}"><span class="im"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}" loading="lazy">${st(k)}</span>${type(r)}<b>${esc(r.nick)}</b><small>${esc(r.job)}</small></a>`; };
+const pinAlt = (n,lv,r) => lv ? `${n}, niveau ${LV[lv]}${r.lvPart?" "+r.lvPart:""}` : `${n}, à venir`;
+const pins = r => GROUNDS.map(g=>{ const lv = lvOn(r,g), a = pinAlt(byK[g].nick,lv,r); return `<img src="${pin(g,lv)}" alt="${a}" title="${a}" width="88" height="81" loading="lazy">`; }).join("");
+const tcard = k => { const r = byK[k]; return `<a class="tc${r.next?" wip":""}${r.next==="later"?" later":""}${r.fam==="family"?" famc":""}" href="#carte-${k}" style="${kv(r)}" data-t="${tOf(r)}"><span class="im"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}" loading="lazy">${st(k)}</span>${type(r)}<b>${esc(r.nick)}</b><small>${esc(r.job)}</small></a>`; };
 
 /* La carte côté cluster : le vocabulaire du jeu traduit en objets techniques.
    Les noms exacts des ressources Kubernetes arriveront avec la Référence. */
@@ -624,7 +635,7 @@ function oldHome(){
       <p class="lead">TakeCare Agents fait tourner un staff d'exploitation en agents IA dans votre cluster : dix rôles, chacun son métier. Chaque agent commence Apprenti, en lecture seule, et gagne son autonomie palier par palier. Et tous vos agents passent par les mêmes règles, ceux des éditeurs compris.</p>
       <div class="acts"><a class="btn pri" href="${REPO}" target="_blank" rel="noopener">Voir le dépôt GitHub ↗</a><a class="btn" href="#deck">Ouvrir le deck</a></div>
       <div class="badges">
-        <span class="badge"><span>version</span><b class="m">v0.9.0-rc.1 · le Doc, le Ranger, l'Intendant, le Kiné, le Mécano, le Guide et le Pisteur</b></span>
+        <span class="badge"><span>version</span><b class="m">v0.9.0 · le Doc, le Ranger, l'Intendant, le Kiné, le Mécano, le Guide et le Pisteur</b></span>
         <span class="badge"><span>moteur</span><b class="o">kagent</b></span>
         <span class="badge"><span>passerelle</span><b class="o">agentgateway</b></span>
         <span class="badge"><span>licence</span><b class="y">Apache-2.0</b></span>
@@ -683,7 +694,7 @@ function oldHome(){
       <div class="road">
         <div><span>fait · v0.1.0</span><b>Le Doc</b><p>Diagnostic d'incident de bout en bout : alerte, enquête en lecture seule, diagnostic sourcé sur Slack, trace et coût ; images et charts publiés.</p></div>
         <div><span>fait · v0.2.0</span><b>Le Ranger, la Carte, plusieurs clusters</b><p>Le Ranger : les mêmes règles pour tous les agents à la passerelle, journal, masquage, filtrage, plafonds, modèles autorisés. La Carte, lue par le Doc. Un cluster d'administration qui supervise plusieurs clusters de charge. Une route de modèle par rôle.</p></div>
-        <div><span>fait · v0.3.0</span><b>L'Intendant</b><p>La Carte tenue : l'inventaire du cluster, la découverte par les connecteurs et une passe agent, des propositions que vos équipes relisent, et leur résumé posté quand elles changent.</p></div><div><span>fait · v0.4.0</span><b>Les corrections</b><p>Les règles du Ranger appliquées aussi à ce que renvoient les outils, des droits de l'opérateur resserrés, des relevés de l'Intendant qui ne se perdent plus, une publication jamais postée deux fois ; kagent 0.10.6 et agentgateway 1.7.0.</p></div><div><span>fait · v0.5.0</span><b>Le Talkie et le Kiné</b><p>La console takecare pour vos équipes : l'état du staff, la Carte relue et validée sur une branche de leur Git, le questionnaire d'installation. Le Kiné au Compagnon : après chaque incident, les récurrences et les actions correctives, avec un brouillon de post-mortem. Et un premier pas vers un terrain sans Kubernetes : un connecteur pour Azure, dans l'API.</p></div><div><span>fait · v0.6.0</span><b>Le Mécano et vos gestes</b><p>Le Mécano au Compagnon : l'état du parc, ses constats et un plan ouvert en pull requests brouillons sur vos dépôts. Depuis la console, vos équipes notent chaque résultat, mettent un rôle en pause et s'entraînent sur leur poste ; des tableaux de bord Grafana suivent le staff. Le Doc dit son niveau de confiance, chaque rôle peut porter un surnom, et les releases sont signées.</p></div><div><span>fait · v0.7.0</span><b>Le Guide et la Corde</b><p>Les assistants de vos équipes posent leurs questions au Guide par la Corde, avec leur Dossard ; son banc ; l'autocomplétion de la console.</p></div><div><span>fait · v0.8.0</span><b>Le Pisteur, et le Guide dans la console</b><p>Le Pisteur passe votre plateforme d'agents au crible, sans modèle : 15 contrôles, rien de modifié. Vos équipes conversent avec le Guide dans leur terminal, par la Corde. Les charts publiés épinglent leurs images par digest.</p></div><div class="now"><span>maintenant · v0.9.0</span><b>La liste du matériel et le Dossard</b><p>Une liste dans votre Git épingle les serveurs MCP et les instructions des agents ; en Enforce, rien d'autre ne les équipe, et l'Intendant en propose les entrées. Chaque agent de TakeCare porte son Dossard, vérifié par la passerelle à chaque appel.</p></div><div><span>ensuite · v0.10.0</span><b>Le Coach</b><p>Le Coach à l'Apprenti, sur Kubernetes d'abord : sur vos derniers pics, il repère ce qui a cédé ou aurait cédé, sans rien toucher.</p></div><div><span>puis · v0.11.0</span><b>Le Nutri</b><p>Le Nutri à l'Apprenti, sur Kubernetes d'abord : le gaspillage du cluster chiffré, et le coût des agents de TakeCare mesuré par la passerelle, sans rien toucher.</p></div><div><span>puis · v0.12.0</span><b>Le Psy</b><p>Le juge au banc : il note les passes des rôles sur des grilles qu'une personne peut vérifier, avec un autre modèle que celui qu'il juge.</p></div><div><span>puis · v0.13.0</span><b>Les rejeux</b><p>Le Psy rejoue les incidents des scénarios et distingue l'erreur d'un agent du manque de données ; le Guide rejoue les questions déjà posées par vos équipes.</p></div><div><span>puis · v0.14.0</span><b>Les Archives et la Réserve</b><p>Les deux mémoires de l'Intendant : les passages de vos rôles, que lit le Kiné, et ce que les garde-fous ont appris sur vos agents ; une Carte qui tient à l'échelle de centaines d'applications.</p></div><div><span>puis · v0.15.0</span><b>Vos outils</b><p>GitHub, GitLab, Confluence et Jira branchés en lecture, tout autre serveur MCP déclaré pas à pas ; une installation qui choisit les familles de rôles, le modèle de chaque agent et les outils de vos équipes.</p></div><div><span>puis · v0.16.0</span><b>La console</b><p>Le camp dans votre terminal, l'explication des codes de TakeCare, et un site relu de bout en bout.</p></div><div><span>puis · v1.0</span><b>La 1.0 : des rôles homologués</b><p>Les rôles livrés, Coach et Nutri compris, notés au banc par le Psy, sur des grilles et des terrains d'essai.</p></div>
+        <div><span>fait · v0.3.0</span><b>L'Intendant</b><p>La Carte tenue : l'inventaire du cluster, la découverte par les connecteurs et une passe agent, des propositions que vos équipes relisent, et leur résumé posté quand elles changent.</p></div><div><span>fait · v0.4.0</span><b>Les corrections</b><p>Les règles du Ranger appliquées aussi à ce que renvoient les outils, des droits de l'opérateur resserrés, des relevés de l'Intendant qui ne se perdent plus, une publication jamais postée deux fois ; kagent 0.10.6 et agentgateway 1.7.0.</p></div><div><span>fait · v0.5.0</span><b>Le Talkie et le Kiné</b><p>La console takecare pour vos équipes : l'état du staff, la Carte relue et validée sur une branche de leur Git, le questionnaire d'installation. Le Kiné au Compagnon : après chaque incident, les récurrences et les actions correctives, avec un brouillon de post-mortem. Et un premier pas vers un terrain sans Kubernetes : un connecteur pour Azure, dans l'API.</p></div><div><span>fait · v0.6.0</span><b>Le Mécano et vos gestes</b><p>Le Mécano au Compagnon : l'état du parc, ses constats et un plan ouvert en pull requests brouillons sur vos dépôts. Depuis la console, vos équipes notent chaque résultat, mettent un rôle en pause et s'entraînent sur leur poste ; des tableaux de bord Grafana suivent le staff. Le Doc dit son niveau de confiance, chaque rôle peut porter un surnom, et les releases sont signées.</p></div><div><span>fait · v0.7.0</span><b>Le Guide et la Corde</b><p>Les assistants de vos équipes posent leurs questions au Guide par la Corde, avec leur Dossard ; son banc ; l'autocomplétion de la console.</p></div><div><span>fait · v0.8.0</span><b>Le Pisteur, et le Guide dans la console</b><p>Le Pisteur passe votre plateforme d'agents au crible, sans modèle : 15 contrôles, rien de modifié. Vos équipes conversent avec le Guide dans leur terminal, par la Corde. Les charts publiés épinglent leurs images par digest.</p></div><div><span>fait · v0.9.0</span><b>La liste du matériel et le Dossard</b><p>Une liste dans votre Git épingle les serveurs MCP et les instructions des agents ; en Enforce, rien d'autre ne les équipe, et l'Intendant en propose les entrées. Chaque agent de TakeCare porte son Dossard, vérifié par la passerelle à chaque appel.</p></div><div class="now"><span>maintenant · v0.10.0</span><b>Le Coach</b><p>Le Coach à l'Apprenti, sur Kubernetes d'abord : sur vos derniers pics, il repère ce qui a cédé ou aurait cédé, sans rien toucher.</p></div><div><span>ensuite · v0.11.0</span><b>Le Nutri</b><p>Le Nutri à l'Apprenti, sur Kubernetes d'abord : le gaspillage du cluster chiffré, et le coût des agents de TakeCare mesuré par la passerelle, sans rien toucher.</p></div><div><span>puis · v0.12.0</span><b>Le Psy</b><p>Le juge au banc : il note les passes des rôles sur des grilles qu'une personne peut vérifier, avec un autre modèle que celui qu'il juge.</p></div><div><span>puis · v0.13.0</span><b>Les rejeux</b><p>Le Psy rejoue les incidents des scénarios et distingue l'erreur d'un agent du manque de données ; le Guide rejoue les questions déjà posées par vos équipes.</p></div><div><span>puis · v0.14.0</span><b>Les Archives et la Réserve</b><p>Les deux mémoires de l'Intendant : les passages de vos rôles, que lit le Kiné, et ce que les garde-fous ont appris sur vos agents ; une Carte qui tient à l'échelle de centaines d'applications.</p></div><div><span>puis · v0.15.0</span><b>Vos outils</b><p>GitHub, GitLab, Confluence et Jira branchés en lecture, tout autre serveur MCP déclaré pas à pas ; une installation qui choisit les familles de rôles, le modèle de chaque agent et les outils de vos équipes.</p></div><div><span>puis · v0.16.0</span><b>La console</b><p>Le camp dans votre terminal, l'explication des codes de TakeCare, et un site relu de bout en bout.</p></div><div><span>puis · v1.0</span><b>La 1.0 : des rôles homologués</b><p>Les rôles livrés, Coach et Nutri compris, notés au banc par le Psy, sur des grilles et des terrains d'essai.</p></div>
         <div><span>plus tard</span><b>Le Mécano Maître, et ce qui n'est pas dans la 1.0</b><p>Le Bip, le Psy qui relit la production. Ordre de la feuille de route actuelle ; il peut bouger.</p></div>
       </div>
     </div>
@@ -696,31 +707,45 @@ function oldHome(){
 }
 
 /* The deck: the Tool → Report → Instruction cycle as column headers, then one row per agent and
-   per guardrail, each on its band; then the places, the grounds, the exercises and the humans, each opening on
-   its family card. The pills jump to a family. */
+   per guardrail; then the places, the grounds, the exercises and the humans, each opening on
+   its family card. A pill shows its family's cards alone (the tools, reports and instructions in a grid of
+   their own); "Plus tard" hides the cards planned for later. Every block names its family (data-fam). */
 const PILLS = ["agent","guard","outil","rapport","consigne","lieu","ground","exo","hum"];
-const pillGo = t => ["outil","rapport","consigne"].includes(t) ? "d-cycle" : "d-"+t;
+let DKF = "", DKL = false; // the family shown alone ("" for all), and whether the cards planned for later are hidden
 function deck(){
   const cards = ks => ks.map(k=>tcard(k)).join("");
-  const cell = (ks, ar) => `<div class="cell">${cards(ks)}${ar?`<span class="ar" aria-hidden="true">→</span>`:""}</div>`;
-  const row = k => { const r = byK[k], [b,lt] = BAND[k]; return `<div class="dr band${lt?" lt":""}" style="--b:${b}">${cell([k])}${cell(r.outils||[])}${cell([r.rapport])}${cell(r.consignes||[])}</div>`; };
-  const famrow = f => { const r = byK[FAMKEY[f]]; return `<div class="dr fam" id="d-${f}">${cell([r.k])}<div class="txt"><b>${esc(r.nick)} · ${r.members.length}</b><p>${esc(r.recto)} ${esc(r.cycle)}</p></div></div>`; };
-  const grid = f => { const r = byK[FAMKEY[f]]; return `<div class="dsec" id="d-${f}"><div class="dgh"><h3>${esc(r.nick)}</h3><span>${r.members.length} · ${esc(r.q)}</span></div><div class="fgrid">${cards([r.k,...r.members])}</div></div>`; };
+  const cell = ks => `<div class="cell${ks.every(k=>byK[k].next==="later")?" later":""}">${cards(ks)}</div>`;
+  const chain = groups => groups.map(cell).join(`<span class="ar" aria-hidden="true"></span>`);
+  const row = k => { const r = byK[k]; return `<div class="dr band" data-fam="${r.fam}">${cell([k])}<span class="sep" aria-hidden="true"></span>${chain([r.outils,[r.rapport],r.consignes])}</div>`; };
+  const famrow = f => { const r = byK[FAMKEY[f]]; return `<div class="dr fam" id="d-${f}" data-fam="${f}">${cell([r.k])}<div class="txt"><b>${esc(r.nick)} · ${r.members.length}</b><p>${esc(r.recto)} ${esc(r.cycle)}</p></div></div>`; };
+  const grid = (f, alone) => { const r = byK[FAMKEY[f]]; return `<div class="dsec" id="d-${f}" data-fam="${f}"${alone?' data-alone=""':""}><div class="dgh"><h3>${esc(r.nick)}</h3><span>${r.members.length} · ${esc(r.q)}</span></div><div class="fgrid">${cards([r.k,...r.members])}</div></div>`; };
+  const pill = (t, n, label) => `<button type="button" data-f="${t}" aria-pressed="${DKF===t}"${t?` style="${kv({fam:t})}"`:""}>${label}<span>${n}</span></button>`;
   return `<section><div class="wrap">
-    <div class="sec-head"><p class="eyebrow">Le deck · ${R.length} cartes</p><h2>Toutes les cartes du jeu.</h2><p class="lead">Sept agents et trois garde-fous, chacun sur sa ligne : ses outils, son rapport, ses consignes. Puis les lieux, les terrains, les exercices et les humains. Chaque carte ouvre sa fiche ; un rôle livré porte le plus haut niveau qu'il sait tenir, et en gris, ce qui n'est pas encore codé.</p></div>
-    <div class="pills" role="group" aria-label="Les familles de cartes">${PILLS.map(t=>`<button type="button" data-go="${pillGo(t)}" style="${kv({fam:t})}">${TYP[t]}<span>${byK[FAMKEY[t]].members.length}</span></button>`).join("")}</div>
-    <div class="dkw"><div class="dk">
-      <div class="dr hd" id="d-cycle"><div class="cell"><p class="lab">Le cycle de chaque agent : il travaille avec ses outils, vous remet son rapport, et ce que vous validez devient sa consigne.</p></div><div class="cell">${tcard("fam-outil")}<span class="arw" aria-hidden="true">→</span></div>${cell(["fam-rapport"],1)}${cell(["fam-consigne"])}</div>
+    <div class="sec-head dkh"><p class="eyebrow">Le deck · ${R.length} cartes</p><h2>Toutes les cartes du jeu.</h2><p class="lead">Sept agents et trois garde-fous, chacun sur sa ligne : ses outils, son rapport, ses consignes. Puis les lieux, les terrains, les exercices et les humains. Chaque carte ouvre sa fiche ; un rôle livré porte le plus haut niveau qu'il sait tenir, et en gris, ce qui n'est pas encore codé.</p></div>
+    <div class="dkbar"><div class="pills" role="group" aria-label="Les familles de cartes">${pill("",R.length,"Toutes")}${PILLS.map(t=>pill(t,byK[FAMKEY[t]].members.length,TYP[t])).join("")}</div>
+      <button type="button" class="chip dkl" aria-pressed="${DKL}">Masquer les cartes « Plus tard »</button></div>
+    <div class="dkv"${DKL?' data-nolater=""':""}><div class="dkw"><div class="dk">
+      <div class="dr hd" id="d-cycle" data-fam="cycle"><p class="lab">Le cycle de chaque agent : il travaille avec ses outils, vous remet son rapport, et ce que vous validez devient sa consigne.</p><div class="cyc">${chain([["fam-outil"],["fam-rapport"],["fam-consigne"]])}</div></div>
       ${famrow("agent")}
       ${ROWS.agent.map(row).join("")}
       ${famrow("guard")}
       ${ROWS.guard.map(row).join("")}
     </div></div>
-    ${["lieu","ground","exo","hum"].map(grid).join("")}
+    ${["outil","rapport","consigne"].map(f=>grid(f,true)).join("")}
+    ${["lieu","ground","exo","hum"].map(f=>grid(f)).join("")}</div>
   </div></section>`;
 }
+function showDeck(){
+  const v = document.querySelector(".dkv"); if(!v) return;
+  v.querySelectorAll("[data-fam]").forEach(e=>e.hidden = DKF ? e.dataset.fam!==DKF : e.hasAttribute("data-alone"));
+  v.toggleAttribute("data-nolater", DKL);
+  document.querySelectorAll(".pills [data-f]").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.f===DKF)));
+  const l = document.querySelector(".dkl"); if(l) l.setAttribute("aria-pressed", String(DKL));
+}
 function bindDeck(){
-  document.querySelectorAll(".pills button").forEach(b=>b.addEventListener("click",()=>{ const e=document.getElementById(b.dataset.go); if(e) scrollTo({top:scrollY+e.getBoundingClientRect().top-90,behavior:"smooth"}); }));
+  document.querySelectorAll(".pills [data-f]").forEach(b=>b.addEventListener("click",()=>{ DKF = DKF===b.dataset.f ? "" : b.dataset.f; showDeck(); }));
+  document.querySelector(".dkl")?.addEventListener("click",()=>{ DKL = !DKL; showDeck(); });
+  showDeck();
 }
 
 function carte(k){
@@ -742,11 +767,11 @@ function carte(k){
   const box3 = rows => `<div class="box3">${rows.filter(x=>x[1]).map(([a,b])=>`<div><b>${esc(a)}</b><p>${esc(b)}</p></div>`).join("")}</div>`;
   const steps = r.levels ? `<div class="blk"><h2>${famc?"Les trois temps":"Ses paliers"}</h2><div class="steps">${r.levels.map((l,j)=>famc
       ? `<div class="step"><span class="k">${esc(l[0])}</span><b>${esc(l[1])}</b><p>${esc(l[2])}</p></div>`
-      : `<div class="step${role&&API[j]===r.level?" cur":""}"><span class="k">${r.fam==="rapport"?RL[j]:["Apprenti","Compagnon","Maître"][j]+` <code class="api">${API[j]}</code>`}</span><b>${esc(l[0])}</b><p>${esc(l[1])}</p></div>`).join("")}</div></div>` : "";
+      : `<div class="step${role&&API[j]===r.level?" cur"+(r.lvPart?" part":""):""}"><span class="k">${r.fam==="rapport"?RL[j]:["Apprenti","Compagnon","Maître"][j]+` <code class="api">${API[j]}</code>`}${role&&API[j]===r.level&&r.lvPart?" · "+r.lvPart:""}</span><b>${esc(l[0])}</b><p>${esc(l[1])}</p></div>`).join("")}</div></div>` : "";
   return `<section><div class="wrap">
     <div class="crumb"><a href="#deck">Le deck</a><span>/</span><span>${famc?"Les familles":TYP[t]}</span><span>/</span><span>${i+1} sur ${list.length}</span></div>
     <div class="sheet">
-      <div class="big"><span class="bim"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}, ${esc(r.job)}">${st(k)}</span>${kd?`<p class="fsub" style="margin-top:.7rem">Côté cluster, la ressource <code>${kd.kind}</code> : son YAML est dans la <a href="#reference">Référence</a>${REF.kinds[kd.kind]?`, avec <a href="#champs-${kd.kind}">ses champs</a>`:""}.</p>`:""}</div>
+      <div class="big">${kd?flipCard(kd)+`<p class="fsub" style="margin-top:.7rem">Retournez la carte : derrière, la ressource <code>${kd.kind}</code>.</p>`:`<span class="bim"><img src="${img(k)}" alt="Carte : ${esc(r.nick)}, ${esc(r.job)}">${st(k)}</span>`}</div>
       <div>
         ${type(r)}
         <h1>${esc(r.nick)}</h1>
@@ -1236,6 +1261,35 @@ status:
       answer: "Follow the runbook payments/restart-order: …"
       sources: [{ kind: Runbook, ref: payments/restart-order }]
       outcome: Answered`},
+ {kind:"TakeCareCoach", card:"coach", sub:"Le Coach : son niveau, son périmètre, ses connecteurs (le cluster et les métriques d'abord) et les pics que votre équipe déclare. Seule l'API est livrée : le rôle est prévu en 0.10, et aucun contrôleur ne lit encore cette ressource.", spec:"19-coach.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareCoach
+metadata:
+  name: coach
+  namespace: takecare-system
+spec:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+    report: report
+  report:
+    apprentice: review
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300`},
+ {kind:"TakeCarePeakReview", card:"coach", sub:"Une revue des pics du Coach, avant un pic, après lui ou à la demande. Seule l'API est livrée : le rôle est prévu en 0.10, et aucune revue ne tourne encore.", spec:"19-coach.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCarePeakReview
+metadata:
+  name: review-by-hand
+  namespace: takecare-system
+spec:
+  coachRef: { kind: TakeCareCoach, name: coach }
+  trigger: OnDemand  # PeakDeclared | BeforePeak | AfterPeak | OnDemand
+  peaks: [winter-sales]`},
  {kind:"TakeCareDemo", card:"terrain", sub:"Le Terrain d'entraînement de la démo : le décor billing-api et l'incident à rejouer.", spec:"03-demo.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareDemo
 metadata:
@@ -1257,7 +1311,9 @@ status:
 ];
 const PLANNED = ROLES.filter(r=>r.next).map(r=>[r.k,"TakeCare"+r.k[0].toUpperCase()+r.k.slice(1)]).filter(([,kind])=>!KINDS.some(x=>x.kind===kind)); // a kind already in the Reference is not listed again
 const hl = y => esc(y).split("\n").map(l=>{ const m=l.match(/^(\s*-?\s*)([A-Za-z][\w.\/-]*)(:)(.*)$/); let s = m ? `${m[1]}<span class="yk">${m[2]}</span>${m[3]}${m[4]}` : l; return s.replace(/(#.*)$/,'<span class="yc">$1</span>'); }).join("\n");
-const KBYCARD = Object.fromEntries(KINDS.slice().reverse().map(x=>[x.card,x])); // the first kind of a card wins: the Intendant's sheet flips to TakeCareIntendant
+/* A card's sheet turns over to its kind: the link comes from kind_cards.py (REF.cards), derived from the
+   specs; the YAML from KINDS. A card with no kind keeps its plain picture. */
+const KBYCARD = Object.fromEntries(Object.entries(REF.cards).map(([k,kind])=>[k,{...KINDS.find(x=>x.kind===kind),card:k}]));
 const flipCard = x => `<div class="flip" role="button" tabindex="0" aria-pressed="false" data-kind="${x.kind}" aria-label="Retourner la carte ${x.kind}">
   <span class="fin">
     <span class="face front"><img src="${img(x.card)}" alt="" loading="lazy">${st(x.card)}<span class="fh">↻ YAML</span></span>

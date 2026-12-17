@@ -117,6 +117,7 @@ spec:
                     - TakeCareInvestigation
                     - TakeCareReview
                     - TakeCareMaintenance
+                    - TakeCarePeakReview
                     type: string
                   name:
                     maxLength: 253

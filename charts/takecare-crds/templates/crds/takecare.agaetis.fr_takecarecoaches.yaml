@@ -1,0 +1,754 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+    helm.sh/resource-policy: keep
+  name: takecarecoaches.takecare.agaetis.fr
+spec:
+  group: takecare.agaetis.fr
+  names:
+    categories:
+    - takecare
+    kind: TakeCareCoach
+    listKind: TakeCareCoachList
+    plural: takecarecoaches
+    shortNames:
+    - tccoach
+    singular: takecarecoach
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.level
+      name: Level
+      type: string
+    - jsonPath: .spec.displayName
+      name: Nickname
+      priority: 1
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.lastReview
+      name: Last review
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TakeCareCoach is the Coach: it checks what will hold at the next peak of
+          activity and prepares the fixes, read-only.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              TakeCareCoachSpec configures the Coach, the peak readiness role (spec
+              19): before each declared peak it says what gave at the last ones, what
+              would give at the next one, and which changes would close it.
+            properties:
+              connectors:
+                description: |-
+                  Connectors bound to the Coach, by slot. The cluster and metrics
+                  connectors are required.
+                properties:
+                  changes:
+                    description: What changed since the last peak.
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                  cluster:
+                    description: 'The objects: workloads, autoscalers, quotas, disruption
+                      budgets.'
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  history:
+                    description: Incidents and the Kiné's reviews, for context.
+                    maxLength: 253
+                    type: string
+                  knowledge:
+                    description: The team's peak runbooks.
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                  map:
+                    description: Entities and their dependencies.
+                    maxLength: 253
+                    type: string
+                  metrics:
+                    description: |-
+                      The customer's Prometheus, read in place by the collector only,
+                      never given to the agent.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  report:
+                    description: 'The report connector: where the operator publishes
+                      the reviews.'
+                    maxLength: 253
+                    type: string
+                required:
+                - cluster
+                - metrics
+                type: object
+              contentTools:
+                description: |-
+                  Tools classed content (their result carries payload: logs, object
+                  contents, ConfigMap data) the role may use, at every level; a
+                  content tool not listed here never enters the role's allow-list
+                  (ADR 0014 §5). Not enforced yet.
+                items:
+                  minLength: 1
+                  type: string
+                maxItems: 50
+                type: array
+                x-kubernetes-list-type: set
+              displayName:
+                description: |-
+                  A nickname for the role, shown as "nickname · role" in its posts,
+                  its reports and the takecare status; its name, labels, trace
+                  attributes and identity stay the resource's. Never a real
+                  colleague's first name (not enforced). Printable: no control or
+                  format character (an emoji built with a zero-width joiner is
+                  refused), no letter that shows nothing. Escaped where a message
+                  would read markup.
+                maxLength: 32
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: displayName must be printable, on one line
+                  rule: '!self.matches(r''[\p{C}\p{Zl}\p{Zp}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}]'')'
+              level:
+                default: Apprentice
+                description: Intervention level. Defaults to Apprentice.
+                enum:
+                - Apprentice
+                - Practitioner
+                - Expert
+                type: string
+              model:
+                description: Overrides the model declared in the TakeCarePlatform.
+                properties:
+                  name:
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                required:
+                - name
+                type: object
+              peaks:
+                description: |-
+                  The peaks of activity the team declares: past ones are replayed,
+                  future ones projected.
+                items:
+                  description: Peak is one window of activity, with the load it is
+                    expected to bring.
+                  properties:
+                    baseline:
+                      default: {}
+                      description: |-
+                        What loadPercent multiplies. Empty: the same window one week
+                        earlier.
+                      properties:
+                        from:
+                          description: RFC 3339, in UTC with the Z suffix.
+                          format: date-time
+                          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$
+                          type: string
+                        to:
+                          description: RFC 3339, in UTC with the Z suffix.
+                          format: date-time
+                          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: a baseline sets both from and to, or neither
+                        rule: has(self.from) == has(self.to)
+                      - message: a baseline ends after it starts
+                        rule: '!has(self.from) || !has(self.to) || self.to > self.from'
+                      - message: a baseline lasts at most 7 days
+                        rule: '!has(self.from) || !has(self.to) || self.to - self.from
+                          <= duration(''168h'')'
+                    end:
+                      description: |-
+                        RFC 3339, in UTC with the Z suffix. A peak whose end is past is
+                        replayed.
+                      format: date-time
+                      pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$
+                      type: string
+                    loadPercent:
+                      description: 'The load expected, in percent of the baseline:
+                        300 is three times.'
+                      format: int32
+                      maximum: 2000
+                      minimum: 100
+                      type: integer
+                    name:
+                      description: Unique in the list.
+                      maxLength: 40
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    start:
+                      description: RFC 3339, in UTC with the Z suffix.
+                      format: date-time
+                      pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$
+                      type: string
+                  required:
+                  - end
+                  - loadPercent
+                  - name
+                  - start
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a peak ends after it starts
+                    rule: self.end > self.start
+                  - message: a peak lasts at most 7 days
+                    rule: self.end - self.start <= duration('168h')
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              readiness:
+                default: {}
+                description: The margin kept, and how early the capacity must be in
+                  place.
+                properties:
+                  headroomPercent:
+                    default: 20
+                    description: The margin kept above the projected need, in percent.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
+                  warmup:
+                    default: 1h
+                    description: |-
+                      The peak's preparation: the floor applies from the peak's start
+                      minus warmup.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: readiness.warmup is between 0 and 24h
+                  rule: '!has(self.warmup) || (duration(self.warmup) >= duration(''0s'')
+                    && duration(self.warmup) <= duration(''24h''))'
+              report:
+                description: Destinations of the report connector, by level.
+                properties:
+                  apprentice:
+                    description: 'Destination at the Apprentice level. Unset: diagnoses
+                      stay in status.'
+                    type: string
+                  practitioner:
+                    description: Destination at the Practitioner level.
+                    type: string
+                type: object
+              reviews:
+                default: {}
+                description: |-
+                  When each peak is reviewed, besides at once when it is declared or
+                  changed.
+                properties:
+                  after:
+                    default: 2h
+                    description: How long after each peak's end it is replayed, or
+                      "none".
+                    maxLength: 32
+                    minLength: 1
+                    type: string
+                  before:
+                    default:
+                    - 168h
+                    - 24h
+                    description: How long before each future peak's start it is reviewed.
+                    items:
+                      type: string
+                    maxItems: 4
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  timeout:
+                    default: 15m
+                    description: A review's deadline, counted from its start.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: each reviews.before offset is between 1h and 720h
+                  rule: '!has(self.before) || self.before.all(d, duration(d) >= duration(''1h'')
+                    && duration(d) <= duration(''720h''))'
+                - message: reviews.after is none, or between 0 and 720h
+                  rule: '!has(self.after) || self.after == ''none'' || (duration(self.after)
+                    >= duration(''0s'') && duration(self.after) <= duration(''720h''))'
+                - message: reviews.timeout must be positive
+                  rule: '!has(self.timeout) || duration(self.timeout) > duration(''0s'')'
+              scope:
+                description: |-
+                  What the role works on: namespaces, Map entries, or both. Each kind
+                  says which selectors it accepts (spec 06 §1).
+                properties:
+                  entities:
+                    description: |-
+                      Map entries in scope, by key (spec 08); only validated entries
+                      count. Routing by entity lands with ADR 0015's intake.
+                    items:
+                      description: |-
+                        EntityKey is a Map entry's key, type/name, with one of spec 08's eleven
+                        type prefixes.
+                      maxLength: 253
+                      pattern: ^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                      type: string
+                    maxItems: 200
+                    type: array
+                    x-kubernetes-list-type: set
+                  namespaces:
+                    description: Namespaces the role may read (and, at the Expert
+                      level, modify).
+                    items:
+                      description: Namespace is a Kubernetes namespace name.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+                x-kubernetes-validations:
+                - message: 'scope needs at least one selector: namespaces or entities'
+                  rule: (has(self.namespaces) && size(self.namespaces) > 0) || (has(self.entities)
+                    && size(self.entities) > 0)
+              suspend:
+                description: 'Pause without deletion: the role stops handling anything.'
+                type: boolean
+            required:
+            - connectors
+            - scope
+            type: object
+            x-kubernetes-validations:
+            - message: 'the Coach needs scope.namespaces: it reads workloads, which
+                live in namespaces'
+              rule: has(self.scope.namespaces) && size(self.scope.namespaces) > 0
+            - message: a Coach's scope names at most 64 namespaces
+              rule: '!has(self.scope.namespaces) || size(self.scope.namespaces) <=
+                64'
+          status:
+            description: |-
+              TakeCareCoachStatus is the observed state of the Coach. Its
+              observedGeneration is set only once floor and floorIncomplete reflect
+              the spec at that generation: below metadata.generation, the floor is not
+              known.
+            properties:
+              blindSpots:
+                description: |-
+                  Entities of the scope the role cannot read, filled from coverage
+                  (ADR 0014 §2); empty until coverage is computed.
+                items:
+                  description: BlindSpot is an entity of the scope the role cannot
+                    read.
+                  properties:
+                    entity:
+                      description: |-
+                        EntityKey is a Map entry's key, type/name, with one of spec 08's eleven
+                        type prefixes.
+                      maxLength: 253
+                      pattern: ^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                      type: string
+                    message:
+                      type: string
+                    reason:
+                      description: BlindSpotReason says why an entity is not covered.
+                      enum:
+                      - NoAccess
+                      - ConnectorNotReady
+                      - NotInMap
+                      - NotValidated
+                      type: string
+                  required:
+                  - entity
+                  - reason
+                  type: object
+                maxItems: 200
+                type: array
+                x-kubernetes-list-map-keys:
+                - entity
+                x-kubernetes-list-type: map
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              floor:
+                description: |-
+                  The floor of each future peak, from the newest completed, non-silent
+                  review covering it: what the Nutri reads. At most 1,000 lines,
+                  per-workload floorIncomplete entries included.
+                items:
+                  description: |-
+                    FloorLine is the capacity one workload needs at one peak, without the
+                    margin: a capacity, not today's settings (spec 19 §8). The Nutri never
+                    recommends below it.
+                  properties:
+                    containers:
+                      description: The memory each container needs.
+                      items:
+                        description: FloorContainer is a container's projected working
+                          set.
+                        properties:
+                          memory:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          name:
+                            maxLength: 63
+                            minLength: 1
+                            type: string
+                        required:
+                        - memory
+                        - name
+                        type: object
+                      maxItems: 16
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    cpuRequestPerPodMin:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: The per-pod minimum cpuRequests implies.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    cpuRequests:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: The total CPU requests the peak needs.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    entity:
+                      description: The Map key; empty without a Map.
+                      maxLength: 253
+                      pattern: ^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                      type: string
+                    minPods:
+                      description: The projected pods; fixed workloads (no autoscaler)
+                        only.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    peak:
+                      description: 'PeakName names a peak: a DNS label of at most
+                        40 characters.'
+                      maxLength: 40
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    window:
+                      description: From the peak's start minus readiness.warmup to
+                        its end.
+                      properties:
+                        from:
+                          format: date-time
+                          type: string
+                        to:
+                          format: date-time
+                          type: string
+                      required:
+                      - from
+                      - to
+                      type: object
+                    workload:
+                      description: WorkloadRef names a workload of the Coach's scope.
+                      properties:
+                        kind:
+                          description: PeakWorkloadKind is a kind of workload the
+                            Coach projects (spec 19 §4.1).
+                          enum:
+                          - Deployment
+                          - StatefulSet
+                          type: string
+                        name:
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        namespace:
+                          description: Namespace is a Kubernetes namespace name.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      - namespace
+                      type: object
+                  required:
+                  - cpuRequestPerPodMin
+                  - cpuRequests
+                  - peak
+                  - window
+                  - workload
+                  type: object
+                maxItems: 1000
+                type: array
+                x-kubernetes-list-type: atomic
+              floorIncomplete:
+                description: What has no floor line at a future peak, and why.
+                items:
+                  description: |-
+                    FloorIncomplete is a workload, or the Coach's whole scope, without a
+                    floor line at a peak: nothing there may be reduced until the window ends.
+                  properties:
+                    peak:
+                      description: 'PeakName names a peak: a DNS label of at most
+                        40 characters.'
+                      maxLength: 40
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    reason:
+                      description: FloorIncompleteReason says why there is no floor
+                        line.
+                      enum:
+                      - NotReviewed
+                      - PeakChanged
+                      - ProjectionBlind
+                      - FloorTooLarge
+                      - ProjectionByReplicas
+                      type: string
+                    window:
+                      description: PeakWindow is when something must hold.
+                      properties:
+                        from:
+                          format: date-time
+                          type: string
+                        to:
+                          format: date-time
+                          type: string
+                      required:
+                      - from
+                      - to
+                      type: object
+                    workload:
+                      description: 'Empty: every workload of the Coach''s scope.'
+                      properties:
+                        kind:
+                          description: PeakWorkloadKind is a kind of workload the
+                            Coach projects (spec 19 §4.1).
+                          enum:
+                          - Deployment
+                          - StatefulSet
+                          type: string
+                        name:
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        namespace:
+                          description: Namespace is a Kubernetes namespace name.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      - namespace
+                      type: object
+                  required:
+                  - peak
+                  - reason
+                  - window
+                  type: object
+                maxItems: 1032
+                type: array
+                x-kubernetes-list-type: atomic
+              lastReview:
+                description: The last TakeCarePeakReview started.
+                type: string
+              lastReviewTime:
+                format: date-time
+                type: string
+              level:
+                description: Effective level, which differs from spec.level when the
+                  requested one is not supported.
+                enum:
+                - Apprentice
+                - Practitioner
+                - Expert
+                type: string
+              nextReview:
+                description: NextPeakReview is the next review the Coach's peaks plan.
+                properties:
+                  offset:
+                    description: |-
+                      The reviews.before offset it runs at; empty for the replay after the
+                      peak's end.
+                    type: string
+                  peak:
+                    description: 'PeakName names a peak: a DNS label of at most 40
+                      characters.'
+                    maxLength: 40
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                required:
+                - peak
+                type: object
+              nextReviewTime:
+                description: When the next planned review runs, and which one it is.
+                format: date-time
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              pause:
+                description: |-
+                  The pause annotation's value as the operator first saw it (ADR
+                  0023); unset when the role carries none or an unreadable one.
+                properties:
+                  since:
+                    description: When the operator first saw that value.
+                    format: date-time
+                    type: string
+                  until:
+                    description: The annotation's time.
+                    format: date-time
+                    type: string
+                required:
+                - since
+                - until
+                type: object
+              peaksChange:
+                description: A change of the peaks not yet given to a review.
+                properties:
+                  first:
+                    format: date-time
+                    type: string
+                  hash:
+                    description: |-
+                      A hash of the future peaks' names, windows, loads and baselines at
+                      the last edit.
+                    maxLength: 64
+                    type: string
+                  last:
+                    format: date-time
+                    type: string
+                required:
+                - first
+                - hash
+                - last
+                type: object
+              pendingTrigger:
+                description: What started the due review that waits for the running
+                  one to end.
+                enum:
+                - PeakDeclared
+                - BeforePeak
+                - AfterPeak
+                - OnDemand
+                type: string
+              renderPendingSince:
+                description: |-
+                  RenderPendingSince is set while a new rendering of the engine's agent
+                  waits for a running review to end (a re-rendered agent restarts and
+                  loses its task). The gateway's policies are never deferred.
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'a Coach''s name is at most 47 characters: its engine agent takecare-coach-<name>
+            is a Kubernetes service name (63)'
+          optionalOldSelf: true
+          rule: oldSelf.hasValue() || size(self.metadata.name) <= 47
+    served: true
+    storage: true
+    subresources:
+      status: {}
