@@ -204,9 +204,21 @@ type Agent struct {
 
 // AgentTools are the tools an agent is given on one MCP server.
 type AgentTools struct {
-	// Server names the kagent RemoteMCPServer.
+	// Server is the name the tools' mcpServer reference gives; for an
+	// entry naming no tool server, the agent it calls or #<index>.
 	Server string
-	Names  []string
+	// Group, Kind and Namespace are the reference's apiGroup, kind and
+	// namespace, as the agent writes them (empty when it writes none).
+	Group, Kind, Namespace string
+	Names                  []string
+}
+
+// remote says whether the reference names a RemoteMCPServer of the
+// agent's namespace (v1alpha2 McpServerTool: apiGroup kagent.dev or
+// empty, the agent's namespace unless it names one): the only reference
+// AGT-04 places, by that server's URL.
+func (t *AgentTools) remote(namespace string) bool {
+	return (t.Group == kagentGroup || t.Group == "") && t.Kind == kindRemoteMCPServer && (t.Namespace == "" || t.Namespace == namespace)
 }
 
 // Role is a TakeCare role, as AGT-04 reads it.

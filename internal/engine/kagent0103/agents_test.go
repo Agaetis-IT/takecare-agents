@@ -114,7 +114,7 @@ func TestEnsureAgent(t *testing.T) {
 		if err := g.EnsureAgent(ctx, b); err != nil {
 			t.Fatal(err)
 		}
-		if names := serverNames(ctx, t, c, "takecare-doc"); len(names) != 1 || names[0] != "takecare-doc-kubernetes" {
+		if names := serverNames(ctx, t, c, "takecare-doc"); len(names) != 1 || names[0] != serverOf(t, b, 0) {
 			t.Errorf("tool servers = %v", names)
 		}
 	})

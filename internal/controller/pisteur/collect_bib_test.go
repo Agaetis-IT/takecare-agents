@@ -152,3 +152,32 @@ func TestSidecarOf(t *testing.T) {
 		}
 	}
 }
+
+// The collector keeps each tool reference's apiGroup, kind and namespace
+// as the Agent writes them: AGT-04 places only a RemoteMCPServer of the
+// agent's namespace, so a reference of another kind or namespace named
+// like a collected server must reach it as written.
+func TestAgentOfKeepsTheToolReference(t *testing.T) {
+	o := &unstructured.Unstructured{}
+	if err := json.Unmarshal([]byte(`{"spec":{"declarative":{"tools":[
+		{"type":"McpServer","mcpServer":{"apiGroup":"kagent.dev","kind":"RemoteMCPServer","name":"s1","toolNames":["pods_list"]}},
+		{"type":"McpServer","mcpServer":{"kind":"Service","namespace":"engine","name":"s2"}},
+		{"type":"McpServer","mcpServer":{"apiGroup":"kagent.dev","kind":"MCPServer","namespace":"other","name":"s3","toolNames":["a","b"]}},
+		{"type":"Agent","agent":{"name":"helper"}},
+		{"type":"McpServer","mcpServer":{"kind":"RemoteMCPServer","toolNames":["a"]}}
+	]}}}`), &o.Object); err != nil {
+		t.Fatal(err)
+	}
+	// An entry naming no tool server is kept too, under its type: AGT-04
+	// places none of them.
+	want := []pisteur.AgentTools{
+		{Server: "s1", Group: kagentGroup, Kind: remoteMCPServerGVK.Kind, Names: []string{"pods_list"}},
+		{Server: "s2", Kind: "Service", Namespace: "engine"},
+		{Server: "s3", Group: kagentGroup, Kind: "MCPServer", Namespace: "other", Names: []string{"a", "b"}},
+		{Server: "helper", Kind: tAgent},
+		{Server: "#4", Kind: "McpServer"},
+	}
+	if diff := cmp.Diff(want, agentOf(o, tAgent, nil).Tools); diff != "" {
+		t.Errorf("tools (-want +got):\n%s", diff)
+	}
+}

@@ -117,18 +117,29 @@ check_not() { # NAME COMMAND...: PASS when the command fails
   : >"$DIAG"
   if "$@" >/dev/null 2>&1; then printf 'FAIL  %s\n' "$name"; failed=$((failed + 1)); else printf 'PASS  %s\n' "$name"; fi
 }
+# agent_server AGENT CONNECTOR prints the RemoteMCPServer the Agent names
+# for a connector: <agent>-<render hash>-<connector> (issue #549). It fails
+# when the Agent names none, or more than one.
+agent_server() {
+  local names
+  names="$(kubectl -n kagent get agent "$1" -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}{"\n"}{end}')" || return 1
+  names="$(grep -xE "$1-[0-9a-f]{16}-$2" <<<"$names")" || return 1
+  [[ "$names" != *$'\n'* ]] && printf '%s\n' "$names"
+}
+export -f agent_server
 # twin_doc_gone ROLE_INSTANCE DOC_AGENT INTENDANT_AGENT: once the Doc named
 # like the Intendant is deleted, nothing of it is left, on the gateway or in
 # kagent, and the Intendant's route, agent and map server are still there.
 # Every kubectl must succeed: an API error is a failure, never an empty list.
 twin_doc_gone() {
-  local instance="$1" docagent="$2" iagent="$3" routes kagent
+  local instance="$1" docagent="$2" iagent="$3" routes kagent server
   routes="$(kubectl -n "$NS" get httproutes,agentgatewaypolicies -l "takecare.agaetis.fr/role-instance=${instance}" -o name)" || return 1
   kagent="$(kubectl -n kagent get agents,remotemcpservers -o name)" || return 1
   [[ -z "$routes" ]] || return 1
   ! grep -qE "/${docagent}(-|\$)" <<<"$kagent" || return 1
   grep -qx "agent[.a-z0-9]*/${iagent}" <<<"$kagent" || return 1
-  grep -qx "remotemcpserver[.a-z0-9]*/${iagent}-map" <<<"$kagent" || return 1
+  server="$(agent_server "$iagent" map)" || return 1
+  grep -qx "remotemcpserver[.a-z0-9]*/${server}" <<<"$kagent" || return 1
   kubectl -n "$NS" get httproute role-intendant-15-smoke-intendant-mcp-10-prometheus >/dev/null
 }
 retry_twin_doc_gone() { # the garbage collection is asynchronous: the last try decides
@@ -1495,7 +1506,7 @@ EOF
   # The Intendant's agent (spec 10 §5): its own tools, never get_rules, and
   # its card through its A2A route once the engine runs it.
   check "the Intendant's agent is given the map's and the cluster's read tools, and no metrics tool" \
-    bash -c "for _ in \$(seq 30); do kubectl -n kagent get agent ${iagent} >/dev/null 2>&1 && break; sleep 2; done; t=\$(kubectl -n kagent get agent ${iagent} -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}={.mcpServer.toolNames}{\"\\n\"}{end}'); [[ \"\$t\" == *${iagent}-map=*map_at* && \"\$t\" == *${iagent}-kubernetes=*resources_list* && \"\$t\" != *get_rules* && \"\$t\" != *pods_log* ]]"
+    bash -c "for _ in \$(seq 30); do kubectl -n kagent get agent ${iagent} >/dev/null 2>&1 && break; sleep 2; done; m=\$(agent_server ${iagent} map) && k=\$(agent_server ${iagent} kubernetes) && t=\$(kubectl -n kagent get agent ${iagent} -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}={.mcpServer.toolNames}{\"\\n\"}{end}') && [[ \"\$t\" == *\"\$m\"=*map_at* && \"\$t\" == *\"\$k\"=*resources_list* && \"\$t\" != *get_rules* && \"\$t\" != *pods_log* ]]"
   check "EngineReady=True: the engine runs the Intendant's agent" \
     wait_condition_long takecareintendant smoke-intendant EngineReady True 300
   # Its A2A route admits the operator alone (lot B3).
@@ -1665,7 +1676,7 @@ EOF
   check "the path without the role's kind has no route (404)" \
     mcp_not_found kagent smoke-a2a "${gw}/mcp/${NS}/smoke-intendant/prometheus" execute_query '{"query":"up"}'
   check "each RemoteMCPServer's URL ends with its own role's path" \
-    bash -c "for _ in \$(seq 30); do kubectl -n kagent get remotemcpserver ${twinagent}-prometheus >/dev/null 2>&1 && break; sleep 2; done; [[ \$(kubectl -n kagent get remotemcpserver ${twinagent}-prometheus -o jsonpath='{.spec.url}') == */mcp/${NS}/doc.smoke-intendant/prometheus && \$(kubectl -n kagent get remotemcpserver ${iagent}-map -o jsonpath='{.spec.url}') == */mcp/${NS}/intendant.smoke-intendant/map && \$(kubectl -n kagent get remotemcpserver takecare-doc-smoke-doc-kubernetes -o jsonpath='{.spec.url}') == */mcp/${NS}/doc.smoke-doc/kubernetes ]]"
+    bash -c "for _ in \$(seq 30); do agent_server ${twinagent} prometheus >/dev/null 2>&1 && break; sleep 2; done; [[ \$(kubectl -n kagent get remotemcpserver \"\$(agent_server ${twinagent} prometheus)\" -o jsonpath='{.spec.url}') == */mcp/${NS}/doc.smoke-intendant/prometheus && \$(kubectl -n kagent get remotemcpserver \"\$(agent_server ${iagent} map)\" -o jsonpath='{.spec.url}') == */mcp/${NS}/intendant.smoke-intendant/map && \$(kubectl -n kagent get remotemcpserver \"\$(agent_server takecare-doc-smoke-doc kubernetes)\" -o jsonpath='{.spec.url}') == */mcp/${NS}/doc.smoke-doc/kubernetes ]]"
   kubectl -n "$NS" delete takecaredoc smoke-intendant --wait=true --timeout=60s >/dev/null
   check "deleting the Doc named like the Intendant removed its routes and left the Intendant's" \
     retry_twin_doc_gone doc.smoke-intendant "$twinagent" "$iagent"

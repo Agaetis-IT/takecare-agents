@@ -310,7 +310,8 @@ func (f *fixture) agentTools(t *testing.T) map[string][]string {
 		if len(names) == 0 {
 			t.Errorf("tool reference %v has no toolNames", ref["name"])
 		}
-		out[ref["name"].(string)] = names
+		server, _ := ref["name"].(string)
+		out[testenv.ToolServer(agent, server)] = names
 	}
 	return out
 }
@@ -498,7 +499,7 @@ func TestRendering(t *testing.T) {
 	if _, err := f.get(routes.HTTPRouteGVK, ns, "role-doc-3-doc-a2a"); err != nil {
 		t.Errorf("no A2A route: %v", err)
 	}
-	if _, err := f.get(serverGVK, engineNS, agent+"-runbooks"); err == nil {
+	if testenv.ToolServerName(context.Background(), t, f.c, engineNS, agent, "runbooks") != "" {
 		t.Error("a connector never discovered is given to the agent")
 	}
 	d := f.waitCondition(t, "doc", v1alpha1.ConditionEngineReady, metav1.ConditionFalse, "AgentAcceptedPending")
@@ -623,6 +624,10 @@ func TestRendering(t *testing.T) {
 	})
 
 	t.Run("deleting the Doc removes its objects in both namespaces", func(t *testing.T) {
+		server := testenv.ToolServerName(context.Background(), t, f.c, engineNS, agent, "kubernetes")
+		if server == "" {
+			t.Fatal("no kubernetes tool server before the deletion")
+		}
 		if err := f.c.Delete(context.Background(), f.getDoc(t, "doc")); err != nil {
 			t.Fatal(err)
 		}
@@ -638,7 +643,7 @@ func TestRendering(t *testing.T) {
 			{agentGVK, engineNS, agent},
 			{modelConfigGVK, engineNS, agent},
 			{routes.HTTPRouteGVK, ns, "role-doc-3-doc-model-7-default"},
-			{serverGVK, engineNS, agent + "-kubernetes"},
+			{serverGVK, engineNS, server},
 			{schema.GroupVersionKind{Version: "v1", Kind: kindConfigMap}, engineNS, agent + "-instructions"},
 			{routes.HTTPRouteGVK, ns, "role-doc-3-doc-a2a"},
 			{routes.HTTPRouteGVK, ns, "role-doc-3-doc-mcp-10-kubernetes"},

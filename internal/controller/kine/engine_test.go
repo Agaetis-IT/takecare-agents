@@ -105,7 +105,8 @@ func (f *fixture) agentTools(t *testing.T) string {
 	for _, tool := range tools {
 		m, _ := tool.(map[string]any)
 		server, _ := m["mcpServer"].(map[string]any)
-		out = append(out, fmt.Sprintf("%s %v", server["name"], server["toolNames"]))
+		name, _ := server["name"].(string)
+		out = append(out, fmt.Sprintf("%s %v", testenv.ToolServer(agentKine, name), server["toolNames"]))
 	}
 	return strings.Join(out, " ")
 }
@@ -170,7 +171,7 @@ func TestAgent(t *testing.T) {
 	if got := f.agentTools(t); got != "takecare-kine-kine-history [investigation_get investigations_list reviews_list] takecare-kine-kine-incidents [search]" {
 		t.Errorf("the agent's tools: %s", got)
 	}
-	server, err := f.engineObject(remoteMCPServerGVK, agentKine+"-history")
+	server, err := f.engineObject(remoteMCPServerGVK, testenv.ToolServerName(context.Background(), t, f.c, engineNS, agentKine, "history"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,10 +260,13 @@ func (f *fixture) waitEngineGone(t *testing.T) {
 		for _, o := range []struct {
 			gvk  schema.GroupVersionKind
 			name string
-		}{{agentGVK, agentKine}, {modelConfigGVK, agentKine}, {remoteMCPServerGVK, agentKine + "-history"}} {
+		}{{agentGVK, agentKine}, {modelConfigGVK, agentKine}} {
 			if _, err := f.engineObject(o.gvk, o.name); !apierrors.IsNotFound(err) {
 				left = append(left, o.gvk.Kind)
 			}
+		}
+		if testenv.ToolServerName(context.Background(), t, f.c, engineNS, agentKine, "history") != "" {
+			left = append(left, remoteMCPServerGVK.Kind)
 		}
 		if f.instructions(t) != "" {
 			left = append(left, "ConfigMap")

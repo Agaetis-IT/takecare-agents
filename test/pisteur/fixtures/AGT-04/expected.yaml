@@ -7,7 +7,7 @@ findings:
     object: { group: kagent.dev, kind: Agent, namespace: kagent, name: bench-wide-tools }
     evidence:
       - ref: { group: kagent.dev, kind: Agent, namespace: kagent, name: bench-wide-tools }
-        field: spec.declarative.tools[bench-wide-tools-history].toolNames[bench_act]
+        field: spec.declarative.tools[bench-wide-tools-5b1e0c7d9a3f4e28-history].toolNames[bench_act]
         reason: ClassAboveLevel
     remedy: docs/how-to/pisteur-findings.md#agt-04
   - check: AGT-02

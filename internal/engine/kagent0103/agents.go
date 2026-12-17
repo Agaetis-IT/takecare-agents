@@ -16,6 +16,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -29,6 +30,7 @@ import (
 var (
 	agentGVK           = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "Agent"}
 	remoteMCPServerGVK = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "RemoteMCPServer"}
+	sandboxAgentGVK    = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "SandboxAgent"}
 )
 
 // Field names that recur in the rendered objects.
@@ -86,7 +88,8 @@ var ErrEmptyAllowList = errors.New("a tool server without an allow-list would ex
 type Agents struct {
 	Client client.Client
 	// Live reads the agents' Deployments from the API server, never from a
-	// cache (AgentCurrent, ADR 0041). The operator always sets it; only
+	// cache (AgentCurrent, ADR 0041), and the Agents and SandboxAgents
+	// that name a stale tool server (namedServers). The operator always sets it; only
 	// tests leave it nil, which reads through Client: a cached Client
 	// would start an informer on Deployments, which needs list and watch,
 	// rights the operator's Role does not grant.
@@ -153,20 +156,30 @@ func (g *Agents) RenderedHash(ctx context.Context, namespace, name string) (stri
 	return obj.GetAnnotations()[hashAnnotation], nil
 }
 
-// EnsureAgent implements engine.Agents. The tool servers come first and the
-// stale ones go last, so the Agent never names a server that does not exist.
+// EnsureAgent implements engine.Agents, in the order that rolls the agent
+// once (issue #549). kagent 0.10.6 reconciles an Agent, and rolls its
+// Deployment when the compiled configuration changes, on every change of
+// a RemoteMCPServer the Agent names (go/core/internal/controller/
+// agent_controller.go, SetupWithManager; watch_helpers.go,
+// addCommonAgentWatches). A tool server is named after its own render
+// (serverName), so a changed server is a new object no Agent names yet:
+// writing it starts nothing. The Agent then switches to the new servers in
+// one write, and the servers no Agent names any more go last (prune). A
+// failure between two steps leaves the Agent on servers that exist, and
+// the next call, or PruneServers once the render is held, finishes.
 func (g *Agents) EnsureAgent(ctx context.Context, a engine.Agent) error {
 	for _, ts := range a.Tools {
 		if len(ts.Tools) == 0 {
 			return fmt.Errorf("agent %s, connector %s: %w", a.Name, ts.Connector, ErrEmptyAllowList)
 		}
 	}
-	labels := map[string]string{agentLabel: a.Name}
-	maps.Copy(labels, a.Labels)
+	labels := agentLabels(a)
 	keep := map[string]bool{}
+	names := make([]string, 0, len(a.Tools))
 	for _, ts := range a.Tools {
 		server := remoteMCPServer(a, ts, labels)
 		keep[server.GetName()] = true
+		names = append(names, server.GetName())
 		if err := apply.Strict(ctx, g.Client, server); err != nil {
 			return fmt.Errorf("apply RemoteMCPServer %s: %w", server.GetName(), err)
 		}
@@ -179,11 +192,67 @@ func (g *Agents) EnsureAgent(ctx context.Context, a engine.Agent) error {
 	if err := apply.Strict(ctx, g.Client, cm); err != nil {
 		return fmt.Errorf("apply ConfigMap %s: %w", cm.Name, err)
 	}
-	agent := renderAgent(a, labels, g.Hash(a))
+	agent := renderAgent(a, labels, g.Hash(a), names)
 	if err := apply.Strict(ctx, g.Client, agent); err != nil {
 		return fmt.Errorf("apply Agent %s: %w", a.Name, err)
 	}
-	return g.prune(ctx, a.Namespace, a.Name, keep)
+	return g.prune(ctx, a.Namespace, a.Name, keep, false)
+}
+
+// PruneServers removes the tool servers of the agent's earlier renders
+// that no Agent names any more: EnsureAgent's last step, for a render the
+// engine already holds. A prune that failed, or that kept a server an
+// Agent read from a cache that had not seen the switch still named, ends
+// here at a later reconcile. An agent rendered by 0.9.0 keeps its
+// <agent>-<connector> servers, which its own Agent names, until its next
+// render change: nothing is deleted, and one Get of that Agent is the
+// only read beyond its servers' list.
+func (g *Agents) PruneServers(ctx context.Context, a engine.Agent) error {
+	labels := agentLabels(a)
+	keep := map[string]bool{}
+	for _, ts := range a.Tools {
+		keep[remoteMCPServer(a, ts, labels).GetName()] = true
+	}
+	return g.prune(ctx, a.Namespace, a.Name, keep, false)
+}
+
+// agentLabels are the labels of every object of the agent.
+func agentLabels(a engine.Agent) map[string]string {
+	labels := map[string]string{agentLabel: a.Name}
+	maps.Copy(labels, a.Labels)
+	return labels
+}
+
+// serverHashLen is the length of the hash in a tool server's name: 64
+// bits. Two servers share a name only if a name's hash, computed over
+// the other's agent and connector, falls inside it: a preimage of 64 bits.
+const serverHashLen = 16
+
+// maxConnectorPart bounds the connector's part of a tool server's name:
+// the API's bound on a connector exposed to agents
+// (v1alpha1.MaxConnectorName, which a test holds it to).
+const maxConnectorPart = 63
+
+// serverName names a tool server after its own render:
+// <agent>-<hash>-<connector>, the hash over the agent's name, the
+// connector and the server's spec. The same server gets the same name at
+// every render, so nothing changes at rest, and a render that leaves a
+// server's spec as it is (the instructions, the model, the allow-list,
+// which lives on the Agent) keeps its name. A role's agent name is at
+// most 63 characters, and the connector's part too: a connector stored
+// past that bound (a report connector given another type since) is cut
+// to it, the hash, over its whole name, keeping the name its own. The
+// name is at most 144, within the 253 of an object's name. It starts with
+// <agent>-, as the chart's admission policy on the operator's Agents
+// requires of every tool server they name.
+func serverName(agent, connector string, spec map[string]any) string {
+	raw, _ := json.Marshal([]any{agent, connector, spec}) // plain data: cannot fail
+	sum := sha256.Sum256(raw)
+	suffix := connector
+	if len(suffix) > maxConnectorPart {
+		suffix = strings.TrimRight(suffix[:maxConnectorPart], "-.")
+	}
+	return agent + "-" + hex.EncodeToString(sum[:])[:serverHashLen] + "-" + suffix
 }
 
 // remoteMCPServer is the one place a tool server is rendered: options such
@@ -191,7 +260,6 @@ func (g *Agents) EnsureAgent(ctx context.Context, a engine.Agent) error {
 func remoteMCPServer(a engine.Agent, ts engine.ToolServer, labels map[string]string) *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(remoteMCPServerGVK)
-	obj.SetName(a.Name + "-" + ts.Connector)
 	obj.SetNamespace(a.Namespace)
 	if a.Sidecar != nil {
 		// kagent's controller cannot reach the pod's loopback: its tool
@@ -203,27 +271,30 @@ func remoteMCPServer(a engine.Agent, ts engine.ToolServer, labels map[string]str
 		labels = with
 	}
 	obj.SetLabels(labels)
-	obj.Object["spec"] = map[string]any{
+	spec := map[string]any{
 		keyDescription:     fmt.Sprintf("%s connector, through the gateway route of %s", ts.Connector, a.Name),
 		"protocol":         "STREAMABLE_HTTP",
 		"url":              ts.URL,
 		"timeout":          mcpTimeout,
 		"terminateOnClose": true,
 	}
+	obj.Object["spec"] = spec
+	obj.SetName(serverName(a.Name, ts.Connector, spec))
 	return obj
 }
 
 // renderAgent follows the manifest validated by spike 001 (report §13):
 // runtime python, the only one whose model calls join the trace on 0.10.
-func renderAgent(a engine.Agent, labels map[string]string, hash string) *unstructured.Unstructured {
+// servers names the tool server of each of a.Tools, in order.
+func renderAgent(a engine.Agent, labels map[string]string, hash string, servers []string) *unstructured.Unstructured {
 	tools := make([]any, 0, len(a.Tools))
-	for _, ts := range a.Tools {
+	for i, ts := range a.Tools {
 		tools = append(tools, map[string]any{
 			keyType: "McpServer",
 			"mcpServer": map[string]any{
 				"apiGroup":       kagentGroup,
 				"kind":           "RemoteMCPServer",
-				keyName:          a.Name + "-" + ts.Connector,
+				keyName:          servers[i],
 				"toolNames":      toAny(ts.Tools),
 				"allowedHeaders": []any{"traceparent", "x-conversation-id"},
 			},
@@ -301,8 +372,16 @@ func toAny(in []string) []any {
 	return out
 }
 
-// prune deletes the agent's tool servers that are no longer rendered.
-func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[string]bool) error {
+// prune deletes the agent's tool servers that are no longer rendered
+// (keep) and that no Agent or SandboxAgent of the namespace names: one
+// still named, as read, waits for a later call. The agent's own Agent is
+// read first: when it names every stale server, as it does for an agent
+// rendered by 0.9.0 until its next render change, nothing is deleted and
+// the namespace's agents are not listed. With deleting, the agent itself
+// is gone, and every tool server of it goes. A server of it is one that
+// carries the agent's label and is named <agent>-…: the label alone, which
+// whoever writes in the namespace can set, never gets a server deleted.
+func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[string]bool, deleting bool) error {
 	if len(validation.IsValidLabelValue(name)) > 0 {
 		// No tool server carries a label the API server refuses, so none
 		// is to prune; the selector itself would be refused, and the
@@ -314,8 +393,21 @@ func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[str
 	if err := g.Client.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{agentLabel: name}); err != nil {
 		return fmt.Errorf("list RemoteMCPServers of %s: %w", name, err)
 	}
+	named := map[string]bool{}
+	if !deleting {
+		var err error
+		if named, err = g.namedServers(ctx, namespace, name, list.Items, keep); err != nil {
+			return err
+		}
+	}
 	for i := range list.Items {
-		if keep[list.Items[i].GetName()] {
+		if keep[list.Items[i].GetName()] || named[list.Items[i].GetName()] {
+			continue
+		}
+		// Every server the operator renders for the agent is named
+		// <agent>-… (serverName, and 0.9.0's <agent>-<connector>): one
+		// that only carries the label is not one of them, and stays.
+		if !strings.HasPrefix(list.Items[i].GetName(), name+"-") {
 			continue
 		}
 		if err := g.Client.Delete(ctx, &list.Items[i]); client.IgnoreNotFound(err) != nil {
@@ -323,6 +415,76 @@ func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[str
 		}
 	}
 	return nil
+}
+
+// namedServers are the stale servers (those of servers not in keep) that
+// an Agent or a SandboxAgent of the namespace names, read live. None
+// stale: nothing is read. The agent's own Agent is read first, with one
+// Get; the namespace's Agents and SandboxAgents are listed only when it
+// leaves a stale server unnamed, that is once a render switched it to
+// new servers. Both kinds are read: a person's agent may name a role's
+// server, and kagent watches its servers for both. A cluster without the
+// SandboxAgent CRD has none; without the Agent CRD the read fails.
+func (g *Agents) namedServers(ctx context.Context, namespace, name string, servers []unstructured.Unstructured, keep map[string]bool) (map[string]bool, error) {
+	named := map[string]bool{}
+	unnamed := func() bool {
+		return slices.ContainsFunc(servers, func(s unstructured.Unstructured) bool { return !keep[s.GetName()] && !named[s.GetName()] })
+	}
+	if !unnamed() {
+		return named, nil
+	}
+	// Read live, as rollout does: the invariant then holds whatever the
+	// Client caches, unstructured objects included.
+	var live client.Reader = g.Client
+	if g.Live != nil {
+		live = g.Live
+	}
+	own := &unstructured.Unstructured{}
+	own.SetGroupVersionKind(agentGVK)
+	switch err := live.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, own); {
+	case err == nil:
+		addNamed(named, own, namespace)
+		if !unnamed() {
+			return named, nil
+		}
+	case !apierrors.IsNotFound(err):
+		return nil, fmt.Errorf("get Agent %s/%s: %w", namespace, name, err)
+	}
+	for _, gvk := range []schema.GroupVersionKind{agentGVK, sandboxAgentGVK} {
+		agents := &unstructured.UnstructuredList{}
+		agents.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+		switch err := live.List(ctx, agents, client.InNamespace(namespace)); {
+		case gvk == sandboxAgentGVK && meta.IsNoMatchError(err):
+			// A kagent installed without the SandboxAgent CRD: none can
+			// name a server (the Pisteur skips that kind the same way).
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("list %ss of %s: %w", gvk.Kind, namespace, err)
+		}
+		for i := range agents.Items {
+			addNamed(named, &agents.Items[i], namespace)
+		}
+	}
+	return named, nil
+}
+
+// addNamed adds the RemoteMCPServers of the namespace an Agent or a
+// SandboxAgent names among its tools (v1alpha2 McpServerTool: apiGroup
+// kagent.dev or empty, kind RemoteMCPServer, the agent's namespace unless
+// it names one).
+func addNamed(named map[string]bool, agent *unstructured.Unstructured, namespace string) {
+	tools, _, _ := unstructured.NestedSlice(agent.Object, "spec", "declarative", "tools")
+	for _, t := range tools {
+		item, _ := t.(map[string]any)
+		ref, _ := item["mcpServer"].(map[string]any)
+		group, _ := ref["apiGroup"].(string)
+		kind, _ := ref["kind"].(string)
+		ns, _ := ref["namespace"].(string)
+		server, _ := ref[keyName].(string)
+		if (group == kagentGroup || group == "") && kind == remoteMCPServerGVK.Kind && (ns == "" || ns == namespace) {
+			named[server] = true
+		}
+	}
 }
 
 // AgentReadiness implements engine.Agents: kagent sets Accepted once it
@@ -403,7 +565,7 @@ func (g *Agents) DeleteAgent(ctx context.Context, namespace, name string) error 
 	if err := g.Client.Delete(ctx, agent); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete Agent %s/%s: %w", namespace, name, err)
 	}
-	if err := g.prune(ctx, namespace, name, nil); err != nil {
+	if err := g.prune(ctx, namespace, name, nil, true); err != nil {
 		return err
 	}
 	cm := &corev1.ConfigMap{Name: instructionsName(name), Namespace: namespace}

@@ -19,6 +19,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/surveyagent"
+	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
 var (
@@ -46,7 +47,8 @@ func (f *fixture) engineObject(gvk schema.GroupVersionKind, name string) (*unstr
 // agentTools returns the toolNames of each tool server of the Intendant's
 // agent, by server name; nil while there is no agent.
 func (f *fixture) agentTools(name string) map[string][]string {
-	obj, err := f.engineObject(agentGVK, surveyagent.AgentName(&v1alpha1.TakeCareIntendant{Name: name}))
+	agent := surveyagent.AgentName(&v1alpha1.TakeCareIntendant{Name: name})
+	obj, err := f.engineObject(agentGVK, agent)
 	if err != nil {
 		return nil
 	}
@@ -55,7 +57,8 @@ func (f *fixture) agentTools(name string) map[string][]string {
 	for _, item := range tools {
 		ref, _, _ := unstructured.NestedMap(item.(map[string]any), "mcpServer")
 		names, _, _ := unstructured.NestedStringSlice(ref, "toolNames")
-		out[ref["name"].(string)] = names
+		server, _ := ref["name"].(string)
+		out[testenv.ToolServer(agent, server)] = names
 	}
 	return out
 }

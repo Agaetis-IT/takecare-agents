@@ -395,7 +395,8 @@ func (f *fixture) agentTools(t *testing.T) string {
 	for _, tool := range list {
 		m, _ := tool.(map[string]any)
 		server, _ := m["mcpServer"].(map[string]any)
-		out = append(out, fmt.Sprintf("%s %v", server[keyName], server["toolNames"]))
+		name, _ := server[keyName].(string)
+		out = append(out, fmt.Sprintf("%s %v", testenv.ToolServer(agentMecano, name), server["toolNames"]))
 	}
 	return strings.Join(out, " ")
 }

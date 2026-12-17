@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
@@ -27,6 +28,16 @@ const fieldKagentOpenAIKey = "spec.containers[kagent].env[OPENAI_API_KEY]"
 const (
 	fieldRangerLevel  = "spec.level"
 	fieldPlatformOTLP = "spec.observability.otlp"
+	// An MCP route's allow-list, in its authorization policy.
+	fieldAllowList = "spec.backend.mcp.authorization.policy.matchExpressions[0]"
+)
+
+// Kinds and a group of references that are not a RemoteMCPServer of
+// kagent.dev.
+const (
+	kindAgent     = "Agent"
+	kindMCPServer = "MCPServer"
+	groupOther    = "example.com"
 )
 
 // got is what a check found: its reasons and evidence fields, in order.
@@ -170,14 +181,38 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, "pods_delete")
 			key := routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")
 			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
-		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[takecare-doc-doc-kubernetes].toolNames[pods_delete]"}}}},
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[" + docServer + "].toolNames[pods_delete]"}}}},
 		{"AGT-04: an allow-list wider than the agent's tools", func(inv *Inventory) {
 			key := routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")
 			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
-		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{"spec.backend.mcp.authorization.policy.matchExpressions[0]"}}}},
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{fieldAllowList}}}},
 		{"AGT-04: an allow-list the operator does not write", func(inv *Inventory) {
 			inv.AllowLists[routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")] = nil
-		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{"spec.backend.mcp.authorization.policy.matchExpressions[0]"}}}},
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{fieldAllowList}}}},
+		// No toolNames on a server the sweep places is every tool of it
+		// (kagent 0.10.6), which the operator never renders: flagged
+		// whatever the route's allow-list, which is wider only when it
+		// admits every tool too.
+		{"AGT-04: no toolNames on the role's own route, its allow-list in force", func(inv *Inventory) {
+			inv.Agents[0].Tools[0].Names = nil
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[" + docServer + "].toolNames"}}}},
+		{"AGT-04: no toolNames on the role's own route, an allow-list admitting nothing", func(inv *Inventory) {
+			inv.Agents[0].Tools[0].Names = nil
+			inv.AllowLists[routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")] = []string{}
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[" + docServer + "].toolNames"}}}},
+		{"AGT-04: no toolNames on the role's own route, an allow-list the operator does not write", func(inv *Inventory) {
+			inv.Agents[0].Tools[0].Names = nil
+			inv.AllowLists[routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")] = nil
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical,
+			[]v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel, v1alpha1.ReasonAllowListWider},
+			[]string{"spec.declarative.tools[" + docServer + "].toolNames", fieldAllowList}}}},
+		{"AGT-04: an agent called as a tool", func(inv *Inventory) {
+			inv.Agents[0].Tools = append(inv.Agents[0].Tools, AgentTools{Server: "helper", Kind: kindAgent})
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[helper].toolNames"}}}},
+		{"AGT-04: no toolNames on the role's own route, no allow-list on it", func(inv *Inventory) {
+			inv.Agents[0].Tools[0].Names = nil
+			delete(inv.AllowLists, routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes"))
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[" + docServer + "].toolNames"}}}},
 		{"GW-01: no egress policy", func(inv *Inventory) { inv.NetworkPolicies = inv.NetworkPolicies[1:] }, []got{
 			{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{fieldLabels}},
 		}},
@@ -300,6 +335,188 @@ func TestToolClassByLevel(t *testing.T) {
 	}
 }
 
+// AGT-04 places a tool server by the URL of the RemoteMCPServer the sweep
+// collected, never by a name: any server it cannot place that way counts
+// every tool on it as act, and an empty toolNames on one (every tool of the
+// server, kagent 0.10.6) is flagged as well.
+func TestMissingToolServerFailsClosed(t *testing.T) {
+	const (
+		connShell   = "shell"
+		connHistory = "history"
+		allTools    = "*"
+	)
+	tools := func(names ...string) []string {
+		out := make([]string, 0, len(names))
+		for _, n := range names {
+			if n == allTools {
+				out = append(out, "spec.declarative.tools[%s].toolNames")
+				continue
+			}
+			out = append(out, "spec.declarative.tools[%s].toolNames["+n+"]")
+		}
+		return out
+	}
+	// server is the Doc's collected RemoteMCPServer; tools its reference.
+	server := func(inv *Inventory) *MCPServer { return &inv.MCPServers[len(inv.MCPServers)-1] }
+	tools0 := func(inv *Inventory) *AgentTools { return &inv.Agents[0].Tools[0] }
+	// reaching points the collected server's URL at another connector.
+	reaching := func(inv *Inventory, connector string) {
+		server(inv).Connector = connector
+		server(inv).URL = gatewayURL + routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connector)
+	}
+	notCollected := func(inv *Inventory) {
+		inv.MCPServers = slices.DeleteFunc(inv.MCPServers, func(s MCPServer) bool { return s.Ref.Kind == kindRemoteMCPServer })
+	}
+	rename := func(inv *Inventory, name string) {
+		server(inv).Ref.Name = name
+		tools0(inv).Server = name
+	}
+	tests := []struct {
+		name   string
+		mutate func(*Inventory)
+		want   []string
+	}{
+		{"collected, read tools", func(*Inventory) {}, nil},
+		{"collected, an act tool", func(inv *Inventory) {
+			tools0(inv).Names = append(tools0(inv).Names, toolPodsDelete)
+		}, tools(toolPodsDelete)},
+		{"collected, the namespace and an empty apiGroup written", func(inv *Inventory) {
+			tools0(inv).Group, tools0(inv).Namespace = "", engNS
+		}, nil},
+		{"a name saying kubernetes, a URL reaching the shell", func(inv *Inventory) {
+			reaching(inv, connShell)
+		}, tools(toolPodsList)},
+		{"a render name saying kubernetes, a URL reaching a connector without pods_list", func(inv *Inventory) {
+			reaching(inv, connHistory)
+		}, tools(toolPodsList, toolEventsList)},
+		{"a 0.9.0 name saying kubernetes, a URL reaching the shell", func(inv *Inventory) {
+			rename(inv, docAgent+"-"+connKubernetes)
+			reaching(inv, connShell)
+		}, tools(toolPodsList)},
+		{"collected, reaching no connector", func(inv *Inventory) {
+			server(inv).URL = gatewayURL + "/v1/chat/completions"
+		}, tools(toolPodsList, toolEventsList)},
+		{"collected, reaching a connector the sweep does not know", func(inv *Inventory) {
+			server(inv).URL = gatewayURL + routes.MCPPath(docRouteRole, "unknown")
+		}, tools(toolPodsList, toolEventsList)},
+		{"collected, reaching no connector, no toolNames", func(inv *Inventory) {
+			server(inv).URL = gatewayURL + "/v1/chat/completions"
+			tools0(inv).Names = nil
+		}, tools(allTools)},
+		{"collected, its own route, no toolNames", func(inv *Inventory) {
+			tools0(inv).Names = nil
+		}, tools(allTools)},
+		// The URL must be the role's own route, as the operator renders
+		// it, whatever MCP-03's wider lookup says (Connector kept).
+		{"another role's route to the same connector", func(inv *Inventory) {
+			server(inv).URL = gatewayURL + routes.MCPPath(routes.Role{Kind: roleDoc, Name: nameOther, Namespace: opNS}, connKubernetes)
+		}, tools(toolPodsList, toolEventsList)},
+		{"its own route, with a query", func(inv *Inventory) {
+			server(inv).URL += "?x=1"
+		}, tools(toolPodsList, toolEventsList)},
+		{"its own route, with a fragment", func(inv *Inventory) {
+			server(inv).URL += "#f"
+		}, tools(toolPodsList, toolEventsList)},
+		{"its own route, the connector escaped", func(inv *Inventory) {
+			server(inv).URL = strings.TrimSuffix(server(inv).URL, connKubernetes) + "%6Bubernetes"
+		}, tools(toolPodsList, toolEventsList)},
+		// The roles write the platform's gateway URL as it stands, followed
+		// by the route's path (roleagent.Bib.Render).
+		{"its own route after a gateway URL with a final slash, as the roles write it", func(inv *Inventory) {
+			inv.Platform.GatewayURL += "/"
+			server(inv).URL = inv.Platform.GatewayURL + routes.MCPPath(docRouteRole, connKubernetes)
+		}, nil},
+		{"its own route, a path after it", func(inv *Inventory) {
+			server(inv).URL += "/more"
+		}, tools(toolPodsList, toolEventsList)},
+		{"its own route's path on another port of the gateway's host", func(inv *Inventory) {
+			server(inv).URL = gatewayURL + ":8080" + routes.MCPPath(docRouteRole, connKubernetes)
+		}, tools(toolPodsList, toolEventsList)},
+		{"a direct URL to the connector's Service", func(inv *Inventory) {
+			server(inv).URL = "http://" + addonService + "." + opNS + ".svc.cluster.local:8080/mcp"
+		}, tools(toolPodsList, toolEventsList)},
+		{"its own route on the loopback, without the agent's Bib", func(inv *Inventory) {
+			server(inv).URL = bib.LoopbackURL() + routes.MCPPath(docRouteRole, connKubernetes)
+		}, tools(toolPodsList, toolEventsList)},
+		{"its own route on its own Bib", withBib, nil},
+		// A collected entry of the reference's name that is not a
+		// RemoteMCPServer of the agent's namespace does not place it.
+		{"a collected entry of that name of another kind", func(inv *Inventory) {
+			server(inv).Ref.Kind = kindMCPServer
+		}, tools(toolPodsList, toolEventsList)},
+		{"a collected entry of that name of another group", func(inv *Inventory) {
+			server(inv).Ref.Group = groupOther
+		}, tools(toolPodsList, toolEventsList)},
+		{"a collected entry of that name in another namespace", func(inv *Inventory) {
+			server(inv).Ref.Namespace = opNS
+		}, tools(toolPodsList, toolEventsList)},
+		{"not collected, a render name", notCollected, tools(toolPodsList, toolEventsList)},
+		{"not collected, a 0.9.0 name", func(inv *Inventory) {
+			notCollected(inv)
+			tools0(inv).Server = docAgent + "-" + connKubernetes
+		}, tools(toolPodsList, toolEventsList)},
+		{"not collected, no toolNames", func(inv *Inventory) {
+			notCollected(inv)
+			tools0(inv).Names = nil
+		}, tools(allTools)},
+		{"an MCPServer named like the collected server", func(inv *Inventory) {
+			tools0(inv).Kind = kindMCPServer
+		}, tools(toolPodsList, toolEventsList)},
+		{"a Service named like the collected server", func(inv *Inventory) {
+			tools0(inv).Group, tools0(inv).Kind = "", inv.MCPServers[0].Ref.Kind // the add-on's Service
+		}, tools(toolPodsList, toolEventsList)},
+		{"no kind written", func(inv *Inventory) {
+			tools0(inv).Kind = ""
+		}, tools(toolPodsList, toolEventsList)},
+		{"a RemoteMCPServer of another group", func(inv *Inventory) {
+			tools0(inv).Group = groupOther
+		}, tools(toolPodsList, toolEventsList)},
+		{"a RemoteMCPServer of another namespace", func(inv *Inventory) {
+			tools0(inv).Namespace = opNS
+		}, tools(toolPodsList, toolEventsList)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := healthy()
+			shell := &v1alpha1.TakeCareConnector{Status: v1alpha1.TakeCareConnectorStatus{Tools: []v1alpha1.ToolStatus{
+				{Name: toolPodsList, Class: v1alpha1.ToolAct, Source: v1alpha1.ToolSourceAnnotation},
+				{Name: toolEventsList, Class: v1alpha1.ToolRead, Source: v1alpha1.ToolSourceAnnotation},
+			}}}
+			shell.Name, shell.Namespace = connShell, opNS
+			history := &v1alpha1.TakeCareConnector{}
+			history.Name, history.Namespace = connHistory, opNS
+			inv.Connectors[connShell], inv.Connectors[connHistory] = shell, history
+			tt.mutate(inv)
+			var got []string
+			for _, f := range Sweep(inv, nil).Findings {
+				if f.Check != v1alpha1.CheckAGT04 {
+					continue
+				}
+				for _, e := range f.Evidence {
+					if e.Reason == v1alpha1.ReasonClassAboveLevel {
+						got = append(got, e.Field)
+					}
+				}
+			}
+			var want []string
+			for _, w := range tt.want {
+				want = append(want, strings.Replace(w, "%s", tools0(inv).Server, 1))
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("AGT-04 class findings (-want +got):\n%s", diff)
+			}
+		})
+	}
+	// A collected server reaching no connector stays MCP-03's as well.
+	inv := healthy()
+	server(inv).Connector = ""
+	if !slices.ContainsFunc(Sweep(inv, nil).Findings, func(f v1alpha1.PisteurFinding) bool {
+		return f.Check == v1alpha1.CheckMCP03 && f.Object == server(inv).Ref
+	}) {
+		t.Error("no MCP-03 on a collected server reaching no connector")
+	}
+}
+
 // Disabled checks are listed as such, with no finding; a namespace of the
 // scope the sweep could not read is a blind spot of the agent checks,
 // never a pass.
@@ -415,7 +632,7 @@ func TestProposedMarkers(t *testing.T) {
 // Findings sort by severity, check and object; their ids are stable and
 // tell objects apart.
 func TestFindingOrderAndIDs(t *testing.T) {
-	a := v1alpha1.ObjectReference{Group: kagentGroup, Kind: "Agent", Namespace: engNS, Name: "a"}
+	a := v1alpha1.ObjectReference{Group: kagentGroup, Kind: kindAgent, Namespace: engNS, Name: "a"}
 	b := a
 	b.Name = "b"
 	a2 := a
@@ -486,7 +703,6 @@ func TestLongToolNameStaysUnderTheFieldBound(t *testing.T) {
 	long := func(c string) string { return strings.Repeat(c, 600) }
 	fields := func() []string {
 		inv := healthy()
-		inv.Agents[0].Tools[0].Server = docAgent + "-kubernetes"
 		inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, long("x"), long("y"))
 		var out []string
 		for _, f := range Sweep(inv, nil).Findings {
@@ -503,7 +719,7 @@ func TestLongToolNameStaysUnderTheFieldBound(t *testing.T) {
 		t.Fatalf("fields %q, want two distinct", first)
 	}
 	for i, f := range first {
-		want := "spec.declarative.tools[takecare-doc-doc-kubernetes].toolNames[#" + strconv.Itoa(i+2) + "~"
+		want := "spec.declarative.tools[" + docServer + "].toolNames[#" + strconv.Itoa(i+2) + "~"
 		if len(f) > 512 || !strings.HasPrefix(f, want) {
 			t.Errorf("field %q (%d characters), want under 512 starting %q", f, len(f), want)
 		}

@@ -1,0 +1,3 @@
+Upgrade note
+
+- The roles' kagent `RemoteMCPServer`s change names, from `<agent>-<connector>` to `<agent>-<hash>-<connector>`, but not at the upgrade: a role keeps its servers of 0.9.0 until its next render that changes its `Agent` (a change of its connectors, its instructions, its model or its level). That render writes the new servers, switches the `Agent` to them and deletes the old ones, in the one roll the change costs anyway. A script or a dashboard that reads a role's tool server by its name should select it by its label `takecare.agaetis.fr/agent` and read the connector from its URL instead.

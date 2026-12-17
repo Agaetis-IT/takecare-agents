@@ -1,0 +1,3 @@
+Changed
+
+- The Pisteur's AGT-04 places a role's tool server only by the URL of the `RemoteMCPServer` it collected in the agent's namespace, never by its name, and only when that URL is the role's own MCP route, on the gateway or on the agent's own Bib sidecar, exactly as the operator writes it. It now fails closed on every other server (another kind or namespace, not found, another URL) and on a tool entry that names no server: their tools are each counted as `act` and reported as `ClassAboveLevel` below `Expert`, where it skipped them before. An empty `toolNames`, which gives the agent every tool of the server, is reported whatever the server.

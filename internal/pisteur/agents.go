@@ -242,11 +242,24 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	ref := a.Ref
 	var ev []v1alpha1.FindingEvidence
 	for i, t := range a.Tools {
-		connector := strings.TrimPrefix(t.Server, a.Ref.Name+"-")
-		c := inv.Connectors[connector]
-		if c == nil {
+		// No toolNames gives every tool of the server (kagent 0.10.6),
+		// whatever the server reaches: the operator never renders one
+		// (kagent0103.ErrEmptyAllowList), so it is flagged, resolved or not.
+		if len(t.Names) == 0 {
+			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.declarative.tools[" + fieldKey(t.Server, i) + "].toolNames", Reason: v1alpha1.ReasonClassAboveLevel})
+		}
+		connector, resolved := serverConnector(inv, a, &t)
+		if !resolved {
+			// No connector's status lists a tool of a server the sweep
+			// cannot place: each counts as act (classOf), never a pass.
+			for j, name := range t.Names {
+				if !allowed(v1alpha1.ToolAct, name, r) {
+					ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.declarative.tools[" + fieldKey(t.Server, i) + "].toolNames[" + fieldKey(name, j) + "]", Reason: v1alpha1.ReasonClassAboveLevel})
+				}
+			}
 			continue
 		}
+		c := inv.Connectors[connector]
 		for j, name := range t.Names {
 			if !allowed(classOf(c, name), name, r) {
 				ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.declarative.tools[" + fieldKey(t.Server, i) + "].toolNames[" + fieldKey(name, j) + "]", Reason: v1alpha1.ReasonClassAboveLevel})
@@ -257,7 +270,14 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 		if !ok {
 			continue
 		}
-		if admitted == nil || slices.ContainsFunc(admitted, func(n string) bool { return !slices.Contains(t.Names, n) }) {
+		// An agent given every tool (no toolNames, flagged above) is
+		// bounded by the allow-list itself: it is wider only when it
+		// admits every tool too.
+		wider := admitted == nil
+		if len(t.Names) > 0 {
+			wider = wider || slices.ContainsFunc(admitted, func(n string) bool { return !slices.Contains(t.Names, n) })
+		}
+		if wider {
 			ev = append(ev, v1alpha1.FindingEvidence{
 				Ref:   v1alpha1.ObjectReference{Group: policyGK.group, Kind: policyGK.kind, Namespace: r.Namespace, Name: policy},
 				Field: "spec.backend.mcp.authorization.policy.matchExpressions[0]", Reason: v1alpha1.ReasonAllowListWider,
@@ -265,6 +285,65 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 		}
 	}
 	return ev
+}
+
+// The group and kind of kagent's tool servers.
+const (
+	kagentGroup         = "kagent.dev"
+	kindRemoteMCPServer = "RemoteMCPServer"
+)
+
+// serverConnector is the connector an agent's tool server reaches, read
+// from the URL of the RemoteMCPServer the sweep collected, never from a
+// name: whoever edits the Agent chooses a name, the URL is what is
+// called. The URL must be the role's own MCP route to a connector of the
+// sweep, as the operator renders it (ownRoute). Anything else is
+// unresolved and the caller fails closed on its tools: a reference of
+// another kind or namespace, a server the sweep did not collect, a
+// collected server whose URL is not that route.
+func serverConnector(inv *Inventory, a *Agent, t *AgentTools) (connector string, resolved bool) {
+	if !t.remote(a.Ref.Namespace) {
+		return "", false
+	}
+	for i := range inv.MCPServers {
+		s := &inv.MCPServers[i]
+		if s.Ref.Group == kagentGroup && s.Ref.Kind == kindRemoteMCPServer && s.Ref.Namespace == a.Ref.Namespace && s.Ref.Name == t.Server {
+			return ownRoute(inv, a, s.URL)
+		}
+	}
+	return "", false
+}
+
+// ownRoute is the connector whose MCP route of the agent's own role a URL
+// is, exactly as the operator renders it: the platform's gateway URL, or
+// the Bib sidecar's loopback address of this very agent (bibLoopback),
+// followed by routes.MCPPath(role, connector) for a connector of the
+// sweep, with nothing after it: the URL is compared as a string, so a
+// query, a fragment, an escape, a path after the route, another role's
+// route, another port or a direct URL to a server is not the role's
+// route, and is unresolved. MCP-03's ConnectorOf is wider on purpose (it
+// asks whether any connector names a server, not which allow-list binds
+// this role) and is not used here.
+func ownRoute(inv *Inventory, a *Agent, raw string) (string, bool) {
+	if inv.Platform == nil || inv.Platform.GatewayURL == "" || a.Role == nil {
+		return "", false
+	}
+	role := routes.Role{Kind: a.Role.Kind, Name: a.Role.Name, Namespace: a.Role.Namespace}
+	prefix := routes.MCPPath(role, "")
+	var path string
+	switch gateway := inv.Platform.GatewayURL; {
+	case strings.HasPrefix(raw, gateway+prefix):
+		path = strings.TrimPrefix(raw, gateway)
+	case strings.HasPrefix(raw, bib.LoopbackURL()+prefix) && bibLoopback(inv, a, raw):
+		path = strings.TrimPrefix(raw, bib.LoopbackURL())
+	default:
+		return "", false
+	}
+	connector := strings.TrimPrefix(path, prefix)
+	if connector == "" || inv.Connectors[connector] == nil || routes.MCPPath(role, connector) != path {
+		return "", false
+	}
+	return connector, true
 }
 
 // maxFieldKey bounds a list item's key in an evidence field: two keys and
