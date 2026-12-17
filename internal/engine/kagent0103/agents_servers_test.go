@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
@@ -63,9 +64,25 @@ func TestServerName(t *testing.T) {
 	}
 
 	longest := engine.Agent{Name: "takecare-doc-" + strings.Repeat("a", 50), Namespace: engineNS}
-	ts := engine.ToolServer{Connector: strings.Repeat("c", 63), URL: "http://gw/mcp/x"}
+	const gw = "http://gw/mcp/x"
+	ts := engine.ToolServer{Connector: strings.Repeat("c", 63), URL: gw}
 	if long := remoteMCPServer(longest, ts, nil).GetName(); len(long) > 144 || len(validation.IsDNS1123Subdomain(long)) > 0 {
 		t.Errorf("the longest name %q (%d characters): %v", long, len(long), validation.IsDNS1123Subdomain(long))
+	}
+
+	// A connector stored past the API's bound (a report connector given
+	// another type since) is cut to it: still a valid name within the
+	// bound, still its own.
+	if maxConnectorPart != v1alpha1.MaxConnectorName {
+		t.Errorf("the connector's part is bound to %d, the API's connectors to %d", maxConnectorPart, v1alpha1.MaxConnectorName)
+	}
+	past := strings.Repeat("c", 62) + "-" + strings.Repeat("d", 190)
+	cut := remoteMCPServer(longest, engine.ToolServer{Connector: past, URL: gw}, nil).GetName()
+	if len(cut) > 144 || len(validation.IsDNS1123Subdomain(cut)) > 0 {
+		t.Errorf("a connector past the bound gives %q (%d characters): %v", cut, len(cut), validation.IsDNS1123Subdomain(cut))
+	}
+	if other := remoteMCPServer(longest, engine.ToolServer{Connector: past + "e", URL: gw}, nil).GetName(); other == cut {
+		t.Errorf("two connectors past the bound share the name %q", cut)
 	}
 
 	// Under <agent>-<connector>, the Doc x's connector y-map and the Doc
@@ -457,16 +474,20 @@ func TestPruneReadsTheAgentsLive(t *testing.T) {
 	if !slices.Contains(serverNames(ctx, t, c, a.Name), gone) {
 		t.Fatalf("%s deleted while an Agent names it", gone)
 	}
+	// Every read of an agent through the Client fails the test, the Get of
+	// the role's own Agent as much as the namespace's lists.
 	agentKinds := map[string]bool{agentGVK.Kind: true, sandboxAgentGVK.Kind: true}
 	stale := interceptor.NewClient(c, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if u, ok := obj.(*unstructured.Unstructured); ok && agentKinds[u.GetKind()] {
+				t.Errorf("the prune read the %s %s through the Client, not Live", u.GetKind(), key.Name)
 				return apierrors.NewNotFound(schema.GroupResource{Group: kagentGroup, Resource: "agents"}, key.Name)
 			}
 			return c.Get(ctx, key, obj, opts...)
 		},
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			if u, ok := list.(*unstructured.UnstructuredList); ok && agentKinds[strings.TrimSuffix(u.GetKind(), "List")] {
+				t.Errorf("the prune listed the %s through the Client, not Live", u.GetKind())
 				return nil
 			}
 			return c.List(ctx, list, opts...)
@@ -477,6 +498,36 @@ func TestPruneReadsTheAgentsLive(t *testing.T) {
 	}
 	if !slices.Contains(serverNames(ctx, t, c, a.Name), gone) {
 		t.Errorf("%s deleted while an Agent names it: the prune read the Client, not Live", gone)
+	}
+}
+
+// A server that carries the agent's label but is not named <agent>-… is
+// not one the operator rendered for it: neither the prune of a render
+// change nor the agent's deletion removes it.
+func TestPruneKeepsServersNamedForAnother(t *testing.T) {
+	c := watchClient(t)
+	ctx := context.Background()
+	a := sampleAgent()
+	g := &Agents{Client: c}
+	if err := g.EnsureAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	foreign := remoteMCPServer(a, a.Tools[0], agentLabels(a))
+	foreign.SetName("someone-else-server")
+	if err := c.Create(ctx, foreign); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.EnsureAgent(ctx, changed()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(serverNames(ctx, t, c, a.Name), foreign.GetName()) {
+		t.Fatalf("the prune deleted %s, which is not named after %s", foreign.GetName(), a.Name)
+	}
+	if err := g.DeleteAgent(ctx, engineNS, a.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got := serverNames(ctx, t, c, a.Name); !slices.Equal(got, []string{foreign.GetName()}) {
+		t.Errorf("servers after the deletion: %v, want only %s", got, foreign.GetName())
 	}
 }
 

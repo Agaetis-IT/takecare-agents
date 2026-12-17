@@ -228,20 +228,31 @@ func agentLabels(a engine.Agent) map[string]string {
 // the other's agent and connector, falls inside it: a preimage of 64 bits.
 const serverHashLen = 16
 
+// maxConnectorPart bounds the connector's part of a tool server's name:
+// the API's bound on a connector exposed to agents
+// (v1alpha1.MaxConnectorName, which a test holds it to).
+const maxConnectorPart = 63
+
 // serverName names a tool server after its own render:
 // <agent>-<hash>-<connector>, the hash over the agent's name, the
 // connector and the server's spec. The same server gets the same name at
 // every render, so nothing changes at rest, and a render that leaves a
 // server's spec as it is (the instructions, the model, the allow-list,
 // which lives on the Agent) keeps its name. A role's agent name is at
-// most 63 characters, a connector with a gateway route too: the name is
-// at most 144, within the 253 of an object's name. It starts with
+// most 63 characters, and the connector's part too: a connector stored
+// past that bound (a report connector given another type since) is cut
+// to it, the hash, over its whole name, keeping the name its own. The
+// name is at most 144, within the 253 of an object's name. It starts with
 // <agent>-, as the chart's admission policy on the operator's Agents
 // requires of every tool server they name.
 func serverName(agent, connector string, spec map[string]any) string {
 	raw, _ := json.Marshal([]any{agent, connector, spec}) // plain data: cannot fail
 	sum := sha256.Sum256(raw)
-	return agent + "-" + hex.EncodeToString(sum[:])[:serverHashLen] + "-" + connector
+	suffix := connector
+	if len(suffix) > maxConnectorPart {
+		suffix = strings.TrimRight(suffix[:maxConnectorPart], "-.")
+	}
+	return agent + "-" + hex.EncodeToString(sum[:])[:serverHashLen] + "-" + suffix
 }
 
 // remoteMCPServer is the one place a tool server is rendered: options such
@@ -367,7 +378,9 @@ func toAny(in []string) []any {
 // read first: when it names every stale server, as it does for an agent
 // rendered by 0.9.0 until its next render change, nothing is deleted and
 // the namespace's agents are not listed. With deleting, the agent itself
-// is gone, and every tool server of it goes.
+// is gone, and every tool server of it goes. A server of it is one that
+// carries the agent's label and is named <agent>-…: the label alone, which
+// whoever writes in the namespace can set, never gets a server deleted.
 func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[string]bool, deleting bool) error {
 	if len(validation.IsValidLabelValue(name)) > 0 {
 		// No tool server carries a label the API server refuses, so none
@@ -389,6 +402,12 @@ func (g *Agents) prune(ctx context.Context, namespace, name string, keep map[str
 	}
 	for i := range list.Items {
 		if keep[list.Items[i].GetName()] || named[list.Items[i].GetName()] {
+			continue
+		}
+		// Every server the operator renders for the agent is named
+		// <agent>-… (serverName, and 0.9.0's <agent>-<connector>): one
+		// that only carries the label is not one of them, and stays.
+		if !strings.HasPrefix(list.Items[i].GetName(), name+"-") {
 			continue
 		}
 		if err := g.Client.Delete(ctx, &list.Items[i]); client.IgnoreNotFound(err) != nil {
