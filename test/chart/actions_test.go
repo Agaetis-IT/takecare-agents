@@ -25,7 +25,7 @@ const (
 
 // roleKinds are the role kinds a person may pause (ADR 0023): never the
 // Ranger.
-var roleKinds = []string{"takecaredocs", "takecareintendants", "takecarekines", "takecaremecanos"}
+var roleKinds = []string{"takecaredocs", "takecareintendants", "takecarekines", "takecaremecanos", "takecarecoaches"}
 
 // People's ClusterRoles (ADR 0023), in both profiles: exactly their rules,
 // bound by no one, aggregated into neither edit, admin nor view, and
