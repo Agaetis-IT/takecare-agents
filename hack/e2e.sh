@@ -1499,7 +1499,8 @@ agent_logs() {
 
 # status prints the cluster's state after a failed run: the pods not
 # running, the TakeCare objects, the surveys that did not Complete, the
-# Intendant's and the Doc's agents (logs filtered) with kagent's events,
+# Intendant's, the Doc's and the e2e Guide's agents (logs filtered, the
+# Guide's Bib access log showing how its tool calls ended) with kagent's events,
 # and the logs of the operator and the fakes.
 status() {
   kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded || true
@@ -1510,7 +1511,7 @@ status() {
     kubectl -n "$NS" get takecaresurvey "$s" -o yaml --show-managed-fields=false || true
   done
   { kubectl -n kagent get events --sort-by=.lastTimestamp 2>&1 | credential_free; } || true
-  for pod in $(kubectl -n kagent get pods -o name | grep -E '^pod/takecare-(intendant-intendant|doc-doc)-'); do
+  for pod in $(kubectl -n kagent get pods -o name | grep -E '^pod/takecare-(intendant-intendant|doc-doc|guide-e2e)-'); do
     agent_logs "$pod"
   done
   kubectl -n "$NS" logs deployment/takecare-operator --tail=200 || true
