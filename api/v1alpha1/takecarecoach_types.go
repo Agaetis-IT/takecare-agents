@@ -46,8 +46,11 @@ const (
 	MaxFloorContainers = 16
 	// MaxFloorBytes bounds the serialized floor and floorIncomplete of a
 	// Coach's status, so that the object stays under etcd's request limit
-	// at the longest names. The controller holds it, not the CRD.
-	MaxFloorBytes = 1 << 20
+	// at the longest names. The controller holds it, not the CRD. 1 MiB
+	// less 32 KiB: the room the Coach's conditions, its other status
+	// fields, its pause and their managedFields take (api/v1alpha1's size
+	// test).
+	MaxFloorBytes = 1<<20 - 32<<10
 )
 
 // ReviewAfterNone is reviews.after's value for no replay after a peak.
