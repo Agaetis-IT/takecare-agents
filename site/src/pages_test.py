@@ -66,7 +66,8 @@ class Pages(unittest.TestCase):
         self.assertEqual(routes, 'deck, regles, architecture:archi, demarrer, reference, contribuer:contrib, mentions')
         self.assertNotIn('function lexique', self.fr)
         # no page links to the Lexicon any more
-        for f in [SRC / 'template.html', SRC / 'data.fr.js', SRC / 'data.en.js', SRC / 'i18n_en.py', *sorted((SRC / 'whats-new').glob('*.md'))]:
+        for f in [SRC / 'template.html', SRC / 'data.fr.js', SRC / 'data.en.js', SRC / 'i18n_en.py', *sorted((SRC / 'whats-new').glob('*.md')),
+                  *sorted((ROOT / 'docs' / 'whats-new').glob('*.md'))]:
             self.assertNotIn('#lexique', f.read_text(encoding='utf-8').replace('"lexique"', ''), f.name)
         self.assertNotIn('#lexique', self.en)
 
@@ -117,9 +118,10 @@ class Pages(unittest.TestCase):
 
     def test_under_the_hood_boxes_fold(self):
         # versions, specs and ADRs of the rules go to a folded box; the main text says what the product does
-        for k in ('ranger', 'psy', 'pisteur'):
-            rule = re.search(r'^ ' + k + r':"([^"]*)"', block(self.fr, 'const RULE = {', '\n};'), re.M).group(1)
-            self.assertNotRegex(rule, r'\b(?:[Ss]pec \d|ADR \d|0\.\d+|1\.0)\b', k)
+        for lang, page in (('fr', self.fr), ('en', self.en)):
+            for k in ('ranger', 'psy', 'pisteur'):
+                rule = re.search(r'^ ' + k + r':"([^"]*)"', block(page, 'const RULE = {', '\n};'), re.M).group(1)
+                self.assertNotRegex(rule, r'\b(?:[Ss]pec \d+|ADR \d+|0\.\d+|1\.0)\b', f'{lang} {k}')
         self.assertEqual(self.fr.count('<summary>Sous le capot</summary>'), 2)
         self.assertEqual(self.en.count('<summary>Under the hood</summary>'), 2)
         self.assertIn('<details class="uh gfar"><summary>Going further</summary>', self.en)

@@ -854,7 +854,7 @@ function demarrer(){
         <li><h3>Installer le Talkie</h3>
         <div class="term"><div class="bar"><i></i><i></i><i></i><span>macOS</span></div>
 <pre><span class="p">$</span> brew install agaetis-it/tap/takecare</pre></div>
-        <p class="fsub">Il vous faut Docker avec au moins 6 Go de mémoire, k3d 5.9.0 ou plus, Helm 4.3.1 ou plus et cosign v3, et une clé pour un modèle compatible OpenAI. Linux et Windows : voir « Aller plus loin ».</p></li>
+        <p class="fsub">Il vous faut Docker avec au moins 6 Gio de mémoire, k3d 5.9.0 ou plus, Helm 4.3.1 ou plus et cosign v3, et une clé pour un modèle compatible OpenAI. Linux et Windows : voir « Aller plus loin ».</p></li>
         <li><h3>Lancer la démo</h3>
         <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare training</span></div>
 <pre><span class="p">$</span> export TAKECARE_MODEL_API_KEY=…
@@ -865,7 +865,7 @@ function demarrer(){
         <p class="fsub">Tout vient des images et des charts signés de la version de la commande. Votre contexte kube n'est jamais touché : le cluster a son propre kubeconfig, que <code>up</code> affiche.</p></li>
         <li><h3>Parler à ses agents</h3>
         <div class="term"><div class="bar"><i></i><i></i><i></i><span>takecare</span></div>
-<pre><span class="p">$</span> export KUBECONFIG=&lt;le kubeconfig affiché par up&gt;
+<pre><span class="p">$</span> export KUBECONFIG="&lt;le kubeconfig affiché par up&gt;"
 <span class="p">$</span> takecare status                          <span class="c"># l'état du staff, rôle par rôle</span>
 <span class="p">$</span> takecare verdict investigation &lt;enquête&gt; <span class="c"># le diagnostic du Doc, et votre verdict</span>
 <span class="p">$</span> takecare pause doc doc --for 2h          <span class="c"># le Doc en pause, 24 heures au plus</span>
@@ -1382,8 +1382,12 @@ function refValues(){
     <p class="note">Généré depuis le dépôt, commit <code>${esc(REF.commit.split("|")[0])}</code> du ${new Date(REF.commit.split("|")[1]).toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"})}. Pour tout le contexte (prérequis, profils, exigences de sécurité), lisez le README de chaque chart : <a href="${REPO}/blob/main/charts/takecare/README.md" target="_blank" rel="noopener">takecare ↗</a> · <a href="${REPO}/blob/main/charts/takecare-crds/README.md" target="_blank" rel="noopener">takecare-crds ↗</a>. Et <code>kubectl get takecare -A</code> liste tout le staff, avec le niveau et l'état de chaque rôle.</p>`;
 }
 const sideCur = (attr, v) => document.querySelectorAll(`.rside [data-${attr}]`).forEach(a=>{ if(a.dataset[attr]===v) a.setAttribute("aria-current","true"); else a.removeAttribute("aria-current"); });
+/* the kind tabs are redrawn on each click: bind only them again, and give the focus back to the active one */
+function bindKindTabs(){
+  document.querySelectorAll("[data-rk]").forEach(b=>b.addEventListener("click",()=>{ REFK=b.dataset.rk; history.replaceState(null,"","#champs-"+REFK); sideCur("sk",REFK); const h=document.getElementById("ref-champs"); const tmp=document.createElement("div"); tmp.innerHTML=refFields(); const old=[h,h.nextElementSibling,h.nextElementSibling.nextElementSibling]; old[2].replaceWith(tmp.children[2]); old[1].replaceWith(tmp.children[1]); bindKindTabs(); document.querySelector(`[data-rk="${REFK}"]`)?.focus(); }));
+}
 function bindRefTabs(){
-  document.querySelectorAll("[data-rk]").forEach(b=>b.addEventListener("click",()=>{ REFK=b.dataset.rk; history.replaceState(null,"","#champs-"+REFK); sideCur("sk",REFK); const h=document.getElementById("ref-champs"); const box=h.parentNode; const tmp=document.createElement("div"); tmp.innerHTML=refFields(); const old=[h,h.nextElementSibling,h.nextElementSibling.nextElementSibling]; old[2].replaceWith(tmp.children[2]); old[1].replaceWith(tmp.children[1]); bindRefTabs(); }));
+  bindKindTabs();
   document.querySelectorAll("[data-rc]").forEach(b=>b.addEventListener("click",()=>{ REFC=b.dataset.rc; history.replaceState(null,"","#valeurs-"+REFC); sideCur("sc",REFC); document.querySelectorAll("[data-rc]").forEach(x=>{x.classList.toggle("on",x===b);x.setAttribute("aria-selected",String(x===b));}); document.getElementById("rv-body").innerHTML=valueRows(); bindVals(); }));
 }
 function filterVals(){ const q=(document.getElementById("rq")?.value||"").trim().toLowerCase();
