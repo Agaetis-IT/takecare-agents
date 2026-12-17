@@ -1,3 +1,3 @@
 Changed
 
-- The Pisteur's AGT-04 reads the connector of a role's tool server from the `RemoteMCPServer`'s URL. A server it cannot find is read from its name, in the new form `<agent>-<hash>-<connector>` or in 0.9.0's `<agent>-<connector>`; a server whose name names no known connector now counts every tool on it as `act`, reported as `ClassAboveLevel` below `Expert`, where it was skipped before.
+- The Pisteur's AGT-04 places a role's tool server only by the URL of the `RemoteMCPServer` it collected in the agent's namespace, never by its name. It now flags the tools of a server it cannot place by URL (another kind or namespace, not found, or a URL that reaches no connector), each counted as `act` and reported as `ClassAboveLevel` below `Expert`, where it skipped them before, and an empty `toolNames` on such a server, which gives the agent every tool of it.

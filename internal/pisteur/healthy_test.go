@@ -64,7 +64,7 @@ func healthy() *Inventory {
 		Agents: []Agent{{
 			Ref:         v1alpha1.ObjectReference{Group: kagentGroup, Kind: "Agent", Namespace: engNS, Name: docAgent},
 			ModelConfig: docAgent,
-			Tools:       []AgentTools{{Server: docServer, Names: []string{toolPodsList, toolEventsList}}},
+			Tools:       []AgentTools{{Server: docServer, Group: kagentGroup, Kind: kindRemoteMCPServer, Names: []string{toolPodsList, toolEventsList}}},
 			Role:        doc,
 			Pods: []Pod{{
 				Name: docAgent + "-7d9f", Namespace: engNS, ServiceAccount: docAgent,

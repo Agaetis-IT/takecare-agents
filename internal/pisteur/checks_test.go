@@ -300,36 +300,111 @@ func TestToolClassByLevel(t *testing.T) {
 	}
 }
 
-// A tool server the sweep did not collect never turns AGT-04 into a pass:
-// its connector is read from its name, in the render's form or in 0.9.0's,
-// and a name that names no connector counts every tool on it as act.
+// AGT-04 places a tool server by the URL of the RemoteMCPServer the sweep
+// collected, never by a name: any server it cannot place that way counts
+// every tool on it as act, and an empty toolNames on one (every tool of the
+// server, kagent 0.10.6) is flagged as well.
 func TestMissingToolServerFailsClosed(t *testing.T) {
+	const (
+		connShell   = "shell"
+		connHistory = "history"
+		allTools    = "*"
+	)
 	tools := func(names ...string) []string {
 		out := make([]string, 0, len(names))
 		for _, n := range names {
+			if n == allTools {
+				out = append(out, "spec.declarative.tools[%s].toolNames")
+				continue
+			}
 			out = append(out, "spec.declarative.tools[%s].toolNames["+n+"]")
 		}
 		return out
 	}
+	// server is the Doc's collected RemoteMCPServer; tools its reference.
+	server := func(inv *Inventory) *MCPServer { return &inv.MCPServers[len(inv.MCPServers)-1] }
+	tools0 := func(inv *Inventory) *AgentTools { return &inv.Agents[0].Tools[0] }
+	// reaching points the collected server's URL at another connector.
+	reaching := func(inv *Inventory, connector string) {
+		server(inv).Connector = connector
+		server(inv).URL = gatewayURL + routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}, connector)
+	}
+	notCollected := func(inv *Inventory) {
+		inv.MCPServers = slices.DeleteFunc(inv.MCPServers, func(s MCPServer) bool { return s.Ref.Kind == kindRemoteMCPServer })
+	}
+	rename := func(inv *Inventory, name string) {
+		server(inv).Ref.Name = name
+		tools0(inv).Server = name
+	}
 	tests := []struct {
 		name   string
-		server string
-		extra  []string
+		mutate func(*Inventory)
 		want   []string
 	}{
-		{"render name, read tools", docServer, nil, nil},
-		{"render name, an act tool", docServer, []string{toolPodsDelete}, tools(toolPodsDelete)},
-		{"0.9.0 name, an act tool", docAgent + "-" + connKubernetes, []string{toolPodsDelete}, tools(toolPodsDelete)},
-		{"a name of no connector", docAgent + "-0123456789abcdef-unknown", nil, tools(toolPodsList, toolEventsList)},
-		{"another agent's name", "someone-else-kubernetes", nil, tools(toolPodsList, toolEventsList)},
-		{"a hash of another length", docAgent + "-0123-kubernetes", nil, tools(toolPodsList, toolEventsList)},
+		{"collected, read tools", func(*Inventory) {}, nil},
+		{"collected, an act tool", func(inv *Inventory) {
+			tools0(inv).Names = append(tools0(inv).Names, toolPodsDelete)
+		}, tools(toolPodsDelete)},
+		{"collected, the namespace and an empty apiGroup written", func(inv *Inventory) {
+			tools0(inv).Group, tools0(inv).Namespace = "", engNS
+		}, nil},
+		{"a name saying kubernetes, a URL reaching the shell", func(inv *Inventory) {
+			reaching(inv, connShell)
+		}, tools(toolPodsList)},
+		{"a render name saying kubernetes, a URL reaching a connector without pods_list", func(inv *Inventory) {
+			reaching(inv, connHistory)
+		}, tools(toolPodsList, toolEventsList)},
+		{"a 0.9.0 name saying kubernetes, a URL reaching the shell", func(inv *Inventory) {
+			rename(inv, docAgent+"-"+connKubernetes)
+			reaching(inv, connShell)
+		}, tools(toolPodsList)},
+		{"collected, reaching no connector", func(inv *Inventory) {
+			server(inv).Connector = ""
+		}, tools(toolPodsList, toolEventsList)},
+		{"collected, reaching a connector the sweep does not know", func(inv *Inventory) {
+			server(inv).Connector = "unknown"
+		}, tools(toolPodsList, toolEventsList)},
+		{"collected, reaching no connector, no toolNames", func(inv *Inventory) {
+			server(inv).Connector = ""
+			tools0(inv).Names = nil
+		}, tools(allTools)},
+		{"not collected, a render name", notCollected, tools(toolPodsList, toolEventsList)},
+		{"not collected, a 0.9.0 name", func(inv *Inventory) {
+			notCollected(inv)
+			tools0(inv).Server = docAgent + "-" + connKubernetes
+		}, tools(toolPodsList, toolEventsList)},
+		{"not collected, no toolNames", func(inv *Inventory) {
+			notCollected(inv)
+			tools0(inv).Names = nil
+		}, tools(allTools)},
+		{"an MCPServer named like the collected server", func(inv *Inventory) {
+			tools0(inv).Kind = "MCPServer"
+		}, tools(toolPodsList, toolEventsList)},
+		{"a Service named like the collected server", func(inv *Inventory) {
+			tools0(inv).Group, tools0(inv).Kind = "", inv.MCPServers[0].Ref.Kind // the add-on's Service
+		}, tools(toolPodsList, toolEventsList)},
+		{"no kind written", func(inv *Inventory) {
+			tools0(inv).Kind = ""
+		}, tools(toolPodsList, toolEventsList)},
+		{"a RemoteMCPServer of another group", func(inv *Inventory) {
+			tools0(inv).Group = "example.com"
+		}, tools(toolPodsList, toolEventsList)},
+		{"a RemoteMCPServer of another namespace", func(inv *Inventory) {
+			tools0(inv).Namespace = opNS
+		}, tools(toolPodsList, toolEventsList)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			inv := healthy()
-			inv.MCPServers = slices.DeleteFunc(inv.MCPServers, func(s MCPServer) bool { return s.Ref.Kind == kindRemoteMCPServer })
-			inv.Agents[0].Tools[0].Server = tt.server
-			inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, tt.extra...)
+			shell := &v1alpha1.TakeCareConnector{Status: v1alpha1.TakeCareConnectorStatus{Tools: []v1alpha1.ToolStatus{
+				{Name: toolPodsList, Class: v1alpha1.ToolAct, Source: v1alpha1.ToolSourceAnnotation},
+				{Name: toolEventsList, Class: v1alpha1.ToolRead, Source: v1alpha1.ToolSourceAnnotation},
+			}}}
+			shell.Name, shell.Namespace = connShell, opNS
+			history := &v1alpha1.TakeCareConnector{}
+			history.Name, history.Namespace = connHistory, opNS
+			inv.Connectors[connShell], inv.Connectors[connHistory] = shell, history
+			tt.mutate(inv)
 			var got []string
 			for _, f := range Sweep(inv, nil).Findings {
 				if f.Check != v1alpha1.CheckAGT04 {
@@ -343,21 +418,20 @@ func TestMissingToolServerFailsClosed(t *testing.T) {
 			}
 			var want []string
 			for _, w := range tt.want {
-				want = append(want, strings.Replace(w, "%s", tt.server, 1))
+				want = append(want, strings.Replace(w, "%s", tools0(inv).Server, 1))
 			}
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("AGT-04 class findings (-want +got):\n%s", diff)
 			}
 		})
 	}
-	// A collected server keeps its URL's verdict, whatever its name says:
-	// one that reaches no connector is MCP-03's, not AGT-04's.
+	// A collected server reaching no connector stays MCP-03's as well.
 	inv := healthy()
-	inv.MCPServers[len(inv.MCPServers)-1].Connector = ""
-	for _, f := range Sweep(inv, nil).Findings {
-		if f.Check == v1alpha1.CheckAGT04 {
-			t.Errorf("AGT-04 on a collected server reaching no connector: %+v", f)
-		}
+	server(inv).Connector = ""
+	if !slices.ContainsFunc(Sweep(inv, nil).Findings, func(f v1alpha1.PisteurFinding) bool {
+		return f.Check == v1alpha1.CheckMCP03 && f.Object == server(inv).Ref
+	}) {
+		t.Error("no MCP-03 on a collected server reaching no connector")
 	}
 }
 

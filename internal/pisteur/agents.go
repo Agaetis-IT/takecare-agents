@@ -242,10 +242,15 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	ref := a.Ref
 	var ev []v1alpha1.FindingEvidence
 	for i, t := range a.Tools {
-		connector, resolved := serverConnector(inv, a, t.Server)
+		connector, resolved := serverConnector(inv, a, &t)
 		if !resolved {
 			// No connector's status lists a tool of a server the sweep
 			// cannot place: each counts as act (classOf), never a pass.
+			// No toolNames gives every tool of the server (kagent 0.10.6),
+			// so it is flagged as well.
+			if len(t.Names) == 0 {
+				ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.declarative.tools[" + fieldKey(t.Server, i) + "].toolNames", Reason: v1alpha1.ReasonClassAboveLevel})
+			}
 			for j, name := range t.Names {
 				if !allowed(v1alpha1.ToolAct, name, r) {
 					ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.declarative.tools[" + fieldKey(t.Server, i) + "].toolNames[" + fieldKey(name, j) + "]", Reason: v1alpha1.ReasonClassAboveLevel})
@@ -254,9 +259,6 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 			continue
 		}
 		c := inv.Connectors[connector]
-		if c == nil {
-			continue
-		}
 		for j, name := range t.Names {
 			if !allowed(classOf(c, name), name, r) {
 				ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.declarative.tools[" + fieldKey(t.Server, i) + "].toolNames[" + fieldKey(name, j) + "]", Reason: v1alpha1.ReasonClassAboveLevel})
@@ -283,40 +285,24 @@ const (
 	kindRemoteMCPServer = "RemoteMCPServer"
 )
 
-// serverHashLen is the length of the hash in a role's tool server name,
-// <agent>-<hash>-<connector> (kagent0103.serverHashLen).
-const serverHashLen = 16
-
-// serverConnector is the connector an agent's RemoteMCPServer reaches.
-// A server the sweep collected is read from its URL (MCPServer.Connector),
-// empty when it reaches no connector: a role's tool server is named after
-// its render, <agent>-<hash>-<connector> (issue #549), and a collected
-// server's name is not trusted over its URL. A server the sweep did not
-// collect is read from its name, in the render's form or in 0.9.0's,
-// <agent>-<connector>, when the name ends with a known connector. Any
-// other server is unresolved: the caller fails closed on its tools.
-func serverConnector(inv *Inventory, a *Agent, server string) (connector string, resolved bool) {
-	for i := range inv.MCPServers {
-		s := &inv.MCPServers[i]
-		if s.Ref.Group == kagentGroup && s.Ref.Kind == kindRemoteMCPServer && s.Ref.Namespace == a.Ref.Namespace && s.Ref.Name == server {
-			return s.Connector, true
-		}
-	}
-	rest, ok := strings.CutPrefix(server, a.Ref.Name+"-")
-	if !ok {
+// serverConnector is the connector an agent's tool server reaches, read
+// from the URL of the RemoteMCPServer the sweep collected
+// (MCPServer.Connector), never from a name: whoever edits the Agent
+// chooses a name, the URL is what is called. Anything else is unresolved
+// and the caller fails closed on its tools: a reference of another kind
+// or namespace, a server the sweep did not collect, a collected server
+// whose URL reaches no connector.
+func serverConnector(inv *Inventory, a *Agent, t *AgentTools) (connector string, resolved bool) {
+	if !t.remote(a.Ref.Namespace) {
 		return "", false
 	}
-	if inv.Connectors[rest] != nil {
-		return rest, true
-	}
-	if hash, name, ok := strings.Cut(rest, "-"); ok && len(hash) == serverHashLen && isLowerHex(hash) && inv.Connectors[name] != nil {
-		return name, true
+	for i := range inv.MCPServers {
+		s := &inv.MCPServers[i]
+		if s.Ref.Group == kagentGroup && s.Ref.Kind == kindRemoteMCPServer && s.Ref.Namespace == a.Ref.Namespace && s.Ref.Name == t.Server {
+			return s.Connector, inv.Connectors[s.Connector] != nil
+		}
 	}
 	return "", false
-}
-
-func isLowerHex(s string) bool {
-	return strings.Trim(s, "0123456789abcdef") == ""
 }
 
 // maxFieldKey bounds a list item's key in an evidence field: two keys and

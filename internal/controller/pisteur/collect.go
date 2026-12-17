@@ -235,7 +235,13 @@ func agentOf(o *unstructured.Unstructured, kind string, pods []corev1.Pod) piste
 		server, _, _ := unstructured.NestedString(tm, "mcpServer", "name")
 		names, _, _ := unstructured.NestedStringSlice(tm, "mcpServer", "toolNames")
 		if server != "" {
-			a.Tools = append(a.Tools, pisteur.AgentTools{Server: server, Names: names})
+			t := pisteur.AgentTools{Server: server, Names: names}
+			// The reference as written: AGT-04 places only a RemoteMCPServer
+			// of the agent's namespace, by the URL of the one collected.
+			t.Group, _, _ = unstructured.NestedString(tm, "mcpServer", "apiGroup")
+			t.Kind, _, _ = unstructured.NestedString(tm, "mcpServer", "kind")
+			t.Namespace, _, _ = unstructured.NestedString(tm, "mcpServer", "namespace")
+			a.Tools = append(a.Tools, t)
 		}
 	}
 	for i := range pods {
