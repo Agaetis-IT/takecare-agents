@@ -422,13 +422,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	for _, gvk := range append(r.Engine.AgentTypes(), r.Models.OwnedTypes()...) {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(gvk)
-		b = b.Watches(u, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
-			l := o.GetLabels()
-			if l[v1alpha1.LabelRole] != Kind || l["takecare.agaetis.fr/owner"] == "" {
-				return nil
-			}
-			return []reconcile.Request{{Namespace: l["takecare.agaetis.fr/owner-ns"], Name: l["takecare.agaetis.fr/owner"]}}
-		}))
+		b = b.Watches(u, roleagent.EnqueueOwner(Kind, r.OperatorNamespace))
 	}
 	return roleagent.WatchKeys(b, r.BibEvents, r.kines).Complete(r)
 }
