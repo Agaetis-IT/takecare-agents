@@ -26,18 +26,20 @@ import (
 // maxBibDrift bounds status.inventory.bibDrift; bibDrifts counts them all.
 const maxBibDrift = 50
 
-// roleKinds are the roles whose agents carry a Bib, by the value of
-// their agents' role label, with their resource's kind.
-var roleKinds = map[string]string{
-	"doc": v1alpha1.KindTakeCareDoc, "kine": v1alpha1.KindTakeCareKine, "mecano": v1alpha1.KindTakeCareMecano,
-	"guide": v1alpha1.KindTakeCareGuide, Kind: v1alpha1.KindTakeCareIntendant, "coach": v1alpha1.KindTakeCareCoach,
-}
+// bibRole is a role whose agents carry a Bib: its resource's kind, and
+// the prefix of its Agent's name, which a role names with its prefix and
+// its own name.
+type bibRole struct{ kind, agentPrefix string }
 
-// agentPrefixes are the prefixes of each role's Agent name, by its role
-// label: a role names its Agent with its prefix and its own name.
-var agentPrefixes = map[string]string{
-	"doc": v1alpha1.DocAgentPrefix, "kine": v1alpha1.KineAgentPrefix, "mecano": v1alpha1.MecanoAgentPrefix,
-	"guide": v1alpha1.GuideAgentPrefix, Kind: v1alpha1.IntendantAgentPrefix, "coach": v1alpha1.CoachAgentPrefix,
+// bibRoles are the roles whose agents carry a Bib, by the value of their
+// agents' role label.
+var bibRoles = map[string]bibRole{
+	"doc":    {v1alpha1.KindTakeCareDoc, v1alpha1.DocAgentPrefix},
+	"kine":   {v1alpha1.KindTakeCareKine, v1alpha1.KineAgentPrefix},
+	"mecano": {v1alpha1.KindTakeCareMecano, v1alpha1.MecanoAgentPrefix},
+	"guide":  {v1alpha1.KindTakeCareGuide, v1alpha1.GuideAgentPrefix},
+	Kind:     {v1alpha1.KindTakeCareIntendant, v1alpha1.IntendantAgentPrefix},
+	"coach":  {v1alpha1.KindTakeCareCoach, v1alpha1.CoachAgentPrefix},
 }
 
 // operatorCalls are the roles whose MCP routes the operator calls itself,
@@ -181,8 +183,9 @@ func (w *Runner) ownAgents(ctx context.Context, namespace string) ([]ownAgent, e
 			o := &list.Items[i]
 			l := o.GetLabels()
 			role := l[v1alpha1.LabelRole]
-			if roleKinds[role] == "" || l[ownerLabel] == "" || namespace == "" || l[ownerNSLabel] != namespace ||
-				o.GetName() != agentPrefixes[role]+l[ownerLabel] {
+			r, ok := bibRoles[role]
+			if !ok || l[ownerLabel] == "" || namespace == "" || l[ownerNSLabel] != namespace ||
+				o.GetName() != r.agentPrefix+l[ownerLabel] {
 				continue
 			}
 			out = append(out, ownAgent{name: o.GetName(), role: l[v1alpha1.LabelRole], owner: l[ownerLabel], ownerNS: l[ownerNSLabel], sidecar: w.hasSidecar(o)})
@@ -467,7 +470,7 @@ func targets(p *unstructured.Unstructured) []target {
 // the reason BibPending: its policies wait for the agent's roll.
 func (w *Runner) bibPending(ctx context.Context, a ownAgent) (bool, error) {
 	u := &unstructured.Unstructured{}
-	u.SetGroupVersionKind(schema.GroupVersionKind{Group: v1alpha1.GroupVersion.Group, Version: v1alpha1.GroupVersion.Version, Kind: roleKinds[a.role]})
+	u.SetGroupVersionKind(schema.GroupVersionKind{Group: v1alpha1.GroupVersion.Group, Version: v1alpha1.GroupVersion.Version, Kind: bibRoles[a.role].kind})
 	if err := w.Client.Get(ctx, client.ObjectKey{Namespace: a.ownerNS, Name: a.owner}, u); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
