@@ -88,6 +88,34 @@ func TestPeaksValid(t *testing.T) {
 	}
 }
 
+// At the exact boundary the answer has not changed yet, and changes a
+// moment later: the reconcile still looks again (spec 19 §3.1).
+func TestPeaksValidAtTheBoundary(t *testing.T) {
+	end := clock0.Add(-PeakHorizon)
+	from := clock0.Add(-PeakHorizon)
+	for _, tc := range []struct {
+		name  string
+		peaks []v1alpha1.Peak
+		then  string
+	}{
+		{"a peak ended exactly 400 days ago", []v1alpha1.Peak{peakAt("old", end.Add(-8*time.Hour), end)}, ReasonPeakTooFar},
+		{"a baseline started exactly 400 days ago", []v1alpha1.Peak{withBaseline(peakAt("sales", clock0.Add(60*day), clock0.Add(61*day)), from, from.Add(day))}, ReasonBaselineDate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, wake := readPeaks(tc.peaks, clock0)
+			if c.Reason != ReasonPeaksValid {
+				t.Fatalf("at the boundary: %s: %s", c.Reason, c.Message)
+			}
+			if wake <= 0 {
+				t.Fatalf("no requeue at the boundary")
+			}
+			if later, _ := readPeaks(tc.peaks, clock0.Add(wake)); later.Reason != tc.then {
+				t.Errorf("after the requeue (%v): %s: %s", wake, later.Reason, later.Message)
+			}
+		})
+	}
+}
+
 // The reconciler reads its injected clock.
 func TestNow(t *testing.T) {
 	r := &Reconciler{Now: func() time.Time { return clock0 }}

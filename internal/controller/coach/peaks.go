@@ -34,8 +34,9 @@ func peaksValid(peaks []v1alpha1.Peak, now time.Time, st *status) time.Duration 
 	var broken []string
 	reason := ReasonPeakTooFar
 	var next time.Time
+	// A boundary at now still counts: the answer changes just past it.
 	soonest := func(t time.Time) {
-		if t.After(now) && (next.IsZero() || t.Before(next)) {
+		if !t.Before(now) && (next.IsZero() || t.Before(next)) {
 			next = t
 		}
 	}
