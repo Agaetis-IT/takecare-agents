@@ -28,16 +28,26 @@ import (
 // a changed model configuration too, and the other order would roll the
 // old template once, without the sidecar the new base URL names. With the
 // render already held, the model configuration is applied again and the
-// tool servers of earlier renders still left are removed (serverPruner).
-// A caller that defers a render defers its model configuration with it.
+// tool servers of earlier renders still left are removed (serverPruner),
+// and the agent's instructions, which the operator may not read, are
+// applied again (instructionsEnsurer). An agent whose objects drifted
+// from its render has no held render (RenderedHash): it is applied again
+// at once, whatever runs; kagent rolls it only when that apply changes
+// what it compiles. A caller that defers a render defers its model
+// configuration with it.
 func Apply(ctx context.Context, agents engine.Agents, models engine.Models, desired engine.Agent, model engine.Model) error {
-	current, err := agents.RenderedHash(ctx, desired.Namespace, desired.Name)
+	current, err := agents.RenderedHash(ctx, desired)
 	if err != nil {
 		return err
 	}
 	if current == agents.Hash(desired) {
 		if err := models.EnsureModel(ctx, model); err != nil {
 			return err
+		}
+		if i, ok := agents.(instructionsEnsurer); ok {
+			if err := i.EnsureInstructions(ctx, desired); err != nil {
+				return err
+			}
 		}
 		if p, ok := agents.(serverPruner); ok {
 			return p.PruneServers(ctx, desired)
@@ -61,6 +71,12 @@ type serverPruner interface {
 	PruneServers(ctx context.Context, desired engine.Agent) error
 }
 
+// instructionsEnsurer applies the instructions of a render the engine
+// already holds (kagent0103.Agents.EnsureInstructions).
+type instructionsEnsurer interface {
+	EnsureInstructions(ctx context.Context, desired engine.Agent) error
+}
+
 // currentAgents is the engine's verdict on an agent at its latest
 // rendering (kagent0103.Agents.AgentCurrent).
 type currentAgents interface {
@@ -78,7 +94,7 @@ func CurrentReady(ctx context.Context, agents engine.Agents, desired engine.Agen
 
 // current is the engine's verdict on desired's render (CurrentReady).
 func current(ctx context.Context, agents engine.Agents, desired engine.Agent) (engine.Readiness, error) {
-	held, err := agents.RenderedHash(ctx, desired.Namespace, desired.Name)
+	held, err := agents.RenderedHash(ctx, desired)
 	if err != nil || held != agents.Hash(desired) {
 		return engine.Readiness{}, err
 	}

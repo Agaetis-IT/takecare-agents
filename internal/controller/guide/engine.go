@@ -121,7 +121,7 @@ func (r *Reconciler) apply(ctx context.Context, g *v1alpha1.TakeCareGuide, desir
 // naming the turn and the deadline; the reconcile looks again at the
 // deadline, and the turn's end wakes it sooner. Zero means apply now.
 func (r *Reconciler) hold(ctx context.Context, g *v1alpha1.TakeCareGuide, desired engine.Agent, st *status) (time.Duration, error) {
-	current, err := r.Engine.RenderedHash(ctx, desired.Namespace, desired.Name)
+	current, err := r.Engine.RenderedHash(ctx, desired)
 	if err != nil {
 		return 0, err
 	}

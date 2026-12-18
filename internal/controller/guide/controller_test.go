@@ -62,8 +62,8 @@ func (f *fakeEngine) EnsureAgent(_ context.Context, a engine.Agent) error {
 }
 
 // RenderedHash is the hash of the agent the engine holds, empty for none.
-func (f *fakeEngine) RenderedHash(_ context.Context, _, name string) (string, error) {
-	a, ok := f.agents[name]
+func (f *fakeEngine) RenderedHash(_ context.Context, d engine.Agent) (string, error) {
+	a, ok := f.agents[d.Name]
 	if !ok {
 		return "", nil
 	}

@@ -1,0 +1,4 @@
+Fixed
+
+- A role's agent whose objects in the engine differ from what the operator renders (the `Agent`'s spec, labels or annotations, a tool server changed or deleted) is applied again at once, once. A difference that apply cannot undo, or an apply the operator's own admission policies refuse, sets the role's `EngineReady` to `False` with the reason `EngineObjectDrifted`, naming the object, and is not applied again until the object or the render changes. Before, a held render was judged on the `Agent`'s render-hash annotation alone, and a deleted tool server was not written again until the next render change. The agent's instructions are applied again at every reconcile.
+- The Doc, the Guide, the Kiné and the Mécano no longer retry, at every backoff, a request made from an engine object whose owner labels name another namespace than the operator's.

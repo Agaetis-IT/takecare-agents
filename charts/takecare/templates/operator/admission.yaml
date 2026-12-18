@@ -5,8 +5,10 @@ create has no name to authorize), patch on one Deployment by name, and
 create and patch on kagent Agents, ModelConfigs and RemoteMCPServers: these
 policies say what those writes may be. Each matches only requests made as
 the operator's ServiceAccount: no person, controller or other
-ServiceAccount is affected, but for the last, which reserves the names of
-the operator's ModelConfigs and RemoteMCPServers to it. Each fails closed.
+ServiceAccount is affected, but for the last, which reserves to it the
+names of its kagent objects (Agents and the kagent kinds that share their
+names, ModelConfigs, RemoteMCPServers) and of its agents' instructions'
+ConfigMaps in the engine namespace. Each fails closed.
 */}}
 {{- /*
 takecare.celLiteral renders a value as a CEL literal: maps and lists with
@@ -386,12 +388,18 @@ spec:
   policyName: takecare-operator-mcp-servers
   validationActions: ["Deny"]
 ---
-# The names of the operator's ModelConfigs and RemoteMCPServers in the
-# engine namespace, those with a role's prefix, are the operator's alone:
-# nobody else creates or changes one, so that an operator's Agent never
-# uses a model or a tool server someone else wrote under its name. A
-# deletion stays allowed: the namespace's deletion and the cleanup after an
-# uninstall go on, and the operator writes the object again.
+# The operator's objects in the engine namespace, named with a role's
+# prefix, are the operator's alone: its kagent Agents, the kagent kinds
+# that share an Agent's names (SandboxAgents, AgentHarnesses), its
+# ModelConfigs and RemoteMCPServers, and its agents' instructions'
+# ConfigMaps (<agent>-instructions). Nobody else creates or changes one,
+# so that an operator's agent never runs with an Agent, a model, a tool
+# server or instructions someone else wrote under its name. Status writes
+# (kagent's) are a subresource, not matched. A deletion stays allowed: the
+# namespace's deletion and the cleanup after an uninstall go on, and the
+# operator writes the object again. On an object being deleted, the one
+# change admitted is the removal of some of its finalizers with nothing
+# else changed, the garbage collector's.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -405,7 +413,11 @@ spec:
       - apiGroups: ["kagent.dev"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["modelconfigs", "remotemcpservers"]
+        resources: ["agents", "sandboxagents", "agentharnesses", "modelconfigs", "remotemcpservers"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["configmaps"]
   matchConditions:
     - name: not-the-operator
       expression: "request.userInfo.username != '{{ $operator }}'"
@@ -414,9 +426,36 @@ spec:
   variables:
     - name: prefixes
       expression: {{ include "takecare.celLiteral" $prefixes | quote }}
+    # A kagent object under a role's prefix, or a ConfigMap of an agent's
+    # instructions under it; a generated name is judged by its prefix too.
+    - name: reserved
+      expression: >-
+        [object.metadata.name, object.metadata.?generateName.orValue('')].exists(n,
+        variables.prefixes.exists(p, n.startsWith(p)) &&
+        (request.resource.group == 'kagent.dev' || n.endsWith('-instructions')))
+    - name: nf
+      expression: "object.metadata.?finalizers.orValue([])"
+    - name: of
+      expression: "request.operation == 'UPDATE' ? oldObject.metadata.?finalizers.orValue([]) : []"
+    # The garbage collector's write on an object being deleted: fewer
+    # finalizers, none added or repeated, and nothing else changed. A part
+    # is read optionally: no kagent kind requires a spec.
+    - name: finalizersRemoved
+      expression: >-
+        request.operation == 'UPDATE' && oldObject.metadata.?deletionTimestamp.hasValue() &&
+        object.metadata.?generateName == oldObject.metadata.?generateName &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
+        variables.nf.size() < variables.of.size() &&
+        variables.nf.all(f, variables.nf.filter(x, x == f).size() <= variables.of.filter(x, x == f).size()) &&
+        dyn(object).?spec == dyn(oldObject).?spec &&
+        dyn(object).?data == dyn(oldObject).?data &&
+        dyn(object).?binaryData == dyn(oldObject).?binaryData &&
+        dyn(object).?immutable == dyn(oldObject).?immutable
   validations:
-    - expression: "!variables.prefixes.exists(p, object.metadata.name.startsWith(p))"
-      message: "the ModelConfigs and RemoteMCPServers named takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine- or takecare-mecano- in the engine namespace are the TakeCare operator's: only it creates or changes them"
+    - expression: "!variables.reserved || variables.finalizersRemoved"
+      message: "the kagent Agents, SandboxAgents, AgentHarnesses, ModelConfigs and RemoteMCPServers named takecare-doc-, takecare-guide-, takecare-intendant-, takecare-kine- or takecare-mecano- in the engine namespace, and the ConfigMaps of their instructions, are the TakeCare operator's: only it creates or changes them; on an object being deleted, the removal of finalizers alone is admitted"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

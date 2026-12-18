@@ -64,8 +64,8 @@ func phased(name, intendant string, phase v1alpha1.RunPhase, started time.Time) 
 // heldAgents is an engine holding another rendering than the desired one.
 type heldAgents struct{ engine.Agents }
 
-func (heldAgents) RenderedHash(context.Context, string, string) (string, error) { return "old", nil }
-func (heldAgents) Hash(engine.Agent) string                                     { return "new" }
+func (heldAgents) RenderedHash(context.Context, engine.Agent) (string, error) { return "old", nil }
+func (heldAgents) Hash(engine.Agent) string                                   { return "new" }
 
 // The no-re-render guard (N2) reads the cache through the index; when the
 // cache does not show the survey the last reconcile created as Running

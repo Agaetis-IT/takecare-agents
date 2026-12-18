@@ -152,7 +152,7 @@ func (r *Reconciler) apply(ctx context.Context, m *v1alpha1.TakeCareMecano, desi
 // deadline, and the maintenance's end wakes it sooner. Zero means apply
 // now. The gateway's policies are never deferred.
 func (r *Reconciler) hold(ctx context.Context, m *v1alpha1.TakeCareMecano, desired engine.Agent, st *status) (time.Duration, error) {
-	current, err := r.Engine.RenderedHash(ctx, desired.Namespace, desired.Name)
+	current, err := r.Engine.RenderedHash(ctx, desired)
 	if err != nil {
 		return 0, err
 	}
