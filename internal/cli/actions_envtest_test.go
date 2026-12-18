@@ -29,6 +29,8 @@ const (
 	personBot   = "system:serviceaccount:" + testenv.OperatorNamespace + ":bot"
 	actionsNS   = testenv.OperatorNamespace
 	docNickname = "Pip"
+	coachName   = "peaks"
+	coachNick   = "Sky"
 	ownerTeam   = "sre"
 )
 
@@ -58,11 +60,16 @@ func TestActionsAsPerson(t *testing.T) {
 		Spec: v1alpha1.TakeCareDocSpec{RoleCommonSpec: v1alpha1.RoleCommonSpec{DisplayName: docNickname,
 			Scope: v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{nsApps}}}}}
 	ranger := &v1alpha1.TakeCareRanger{Name: rangerName}
+	coach := &v1alpha1.TakeCareCoach{Name: coachName, Namespace: actionsNS}
+	coach.Spec.DisplayName = coachNick
+	coach.Spec.Scope = v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{nsApps}}
+	coach.Spec.Connectors.Cluster = []string{"kubernetes"}
+	coach.Spec.Connectors.Metrics = "prometheus"
 	for _, obj := range []client.Object{
 		bind("alice-verdict", "takecare-verdict", alice),
 		bind("alice-pause", "takecare-pause", alice),
 		bind("bot-verdict", "takecare-verdict", rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: "bot", Namespace: actionsNS}),
-		doc, ranger,
+		doc, ranger, coach,
 	} {
 		if err := admin.Create(ctx, obj); err != nil {
 			t.Fatalf("create %T %s: %v", obj, obj.GetName(), err)
@@ -72,6 +79,7 @@ func TestActionsAsPerson(t *testing.T) {
 	awaitPolicies(ctx, t, env, scheme, doc)
 	t.Run("verdict", func(t *testing.T) { checkVerdicts(ctx, t, admin, alicePath, kubeconfigAs(t, env.Admin, personBot)) })
 	t.Run("pause and resume", func(t *testing.T) { checkPause(ctx, t, admin, alicePath, doc, ranger) })
+	t.Run("pause and resume a Coach", func(t *testing.T) { checkPauseCoach(ctx, t, admin, alicePath, coach) })
 	t.Run("without rights", func(t *testing.T) { checkNoRights(ctx, t, kubeconfigAs(t, env.Admin, "nobody@example.com")) })
 	t.Run("version skew", func(t *testing.T) { checkActionSkew(ctx, t, admin, alicePath) })
 }
@@ -228,6 +236,32 @@ func checkPause(ctx context.Context, t *testing.T, admin client.Client, alicePat
 		t.Errorf("the Ranger: %v, annotations %v", err, ranger.Annotations)
 	}
 
+}
+
+// checkPauseCoach pauses and resumes a Coach as alice, by its word and
+// its nickname shown; the annotation alone changes.
+func checkPauseCoach(ctx context.Context, t *testing.T, admin client.Client, alicePath string, coach *v1alpha1.TakeCareCoach) {
+	code, out, stderr := runAction(ctx, alicePath, cmdPause, "coach", coachName, "--for", "30m")
+	if code != ExitOK || !strings.Contains(out, coachNick+" · TakeCareCoach/"+coachName+" is paused until") {
+		t.Fatalf("pause a Coach: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	got := &v1alpha1.TakeCareCoach{}
+	if err := admin.Get(ctx, client.ObjectKeyFromObject(coach), got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Annotations[v1alpha1.AnnotationPausedUntil] == "" || got.Spec.DisplayName != coachNick || got.Generation != 1 {
+		t.Errorf("the Coach after its pause: annotations %v, generation %d", got.Annotations, got.Generation)
+	}
+	code, out, stderr = runAction(ctx, alicePath, cmdResume, "coach/"+coachName)
+	if code != ExitOK || !strings.Contains(out, "resumed: its pause until") {
+		t.Errorf("resume a Coach: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	if err := admin.Get(ctx, client.ObjectKeyFromObject(coach), got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Annotations[v1alpha1.AnnotationPausedUntil]; ok {
+		t.Errorf("annotations after resume = %v", got.Annotations)
+	}
 }
 
 // checkNoRights runs each command as a user without the ClusterRoles: the
