@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
 // coachAgent is a Coach's engine agent, named with the Coach's prefix.
@@ -25,7 +26,12 @@ func TestCoachEngineNames(t *testing.T) {
 	dry := client.DryRunAll
 	renderOwn(t, f, coachAgent, true)
 	model := stored(t, f, modelConfigGVK, coachAgent)
-	server := stored(t, f, mcpServerGVK, coachAgent+"-kubernetes")
+	// A tool server is named after its render: it is read back.
+	serverName := testenv.ToolServerName(ctx, t, f.admin, engineNS, coachAgent, "kubernetes")
+	if serverName == "" {
+		t.Fatalf("no kubernetes tool server of %s", coachAgent)
+	}
+	server := stored(t, f, mcpServerGVK, serverName)
 	theirModel := model.DeepCopy()
 	theirModel.SetName(v1alpha1.CoachAgentPrefix + "team")
 	at(theirModel.Object["spec"].(map[string]any), "openAI")["baseUrl"] = reserveProvider
