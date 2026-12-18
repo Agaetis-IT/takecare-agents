@@ -607,6 +607,10 @@ func TestScopeOverlap(t *testing.T) {
 	if msg := meta.FindStatusCondition(second.Status.Conditions, v1alpha1.ConditionReady).Message; !strings.Contains(msg, "TakeCareCoach coach, which came first (entity compute/checkout-api in namespace shop)") {
 		t.Errorf("message = %q", msg)
 	}
+	// Equipped speaks of the current generation, under ScopeOverlap too.
+	if e := meta.FindStatusCondition(second.Status.Conditions, v1alpha1.ConditionEquipped); e == nil || e.ObservedGeneration != second.Generation {
+		t.Errorf("Equipped at generation %d: %+v", second.Generation, e)
+	}
 	eventually(t, "the later Coach's routes and agent removed", func() (bool, string) {
 		objs := f.roleObjects(t, "second")
 		_, err := f.get(agentGVK, engineNS, "takecare-coach-second")

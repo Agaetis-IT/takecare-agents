@@ -120,6 +120,8 @@ func (r *Reconciler) connectors(ctx context.Context, c *v1alpha1.TakeCareCoach, 
 		var failed []string
 		usable := 0
 		for _, name := range s.names {
+			// A connector the equipment list leaves out is treated as not
+			// bound: it is not inspected, so it gets no tool and no route.
 			problem := res.LeftOutWhy(name)
 			if problem == "" {
 				var err error

@@ -196,6 +196,13 @@ func level(c *v1alpha1.TakeCareCoach, st *status) v1alpha1.Level {
 // for never.
 func (r *Reconciler) reconcileCoach(ctx context.Context, c *v1alpha1.TakeCareCoach, st *status) (time.Duration, error) {
 	role := roleOf(c)
+	// Equipped says what the list makes of the Coach's spec at this
+	// generation, whether or not it renders: under ScopeOverlap too.
+	res, err := equipment.Equip(ctx, r.Client, v1alpha1.EquipmentRoleCoach, instructions(), c.Namespace, agentNames(c))
+	if err != nil {
+		return 0, err
+	}
+	meta.SetStatusCondition(&st.conditions, equipment.Condition(res, c.Generation))
 	other, shared, err := r.overlap(ctx, c)
 	if err != nil {
 		return 0, err
@@ -217,11 +224,6 @@ func (r *Reconciler) reconcileCoach(ctx context.Context, c *v1alpha1.TakeCareCoa
 	} else {
 		st.set(v1alpha1.ConditionModelResolved, true, ReasonResolved, "model "+model)
 	}
-	res, err := equipment.Equip(ctx, r.Client, v1alpha1.EquipmentRoleCoach, instructions(), c.Namespace, agentNames(c))
-	if err != nil {
-		return 0, err
-	}
-	meta.SetStatusCondition(&st.conditions, equipment.Condition(res, c.Generation))
 	b, err := r.connectors(ctx, c, res, st)
 	if err != nil {
 		return 0, err
