@@ -93,13 +93,15 @@ func slots(c *v1alpha1.TakeCareCoach) []slot {
 	}
 }
 
-// boundNames are every connector the Coach binds, for the equipment list.
-func boundNames(c *v1alpha1.TakeCareCoach) []string {
+// agentNames are the connectors the agent may be given, which the
+// equipment list gates (spec 18 §5.2, §7.1): neither the metrics connector,
+// the collector's, nor the report connector, the operator's.
+func agentNames(c *v1alpha1.TakeCareCoach) []string {
 	var names []string
 	for _, s := range slots(c) {
 		names = append(names, s.names...)
 	}
-	return append(names, one(c.Spec.Connectors.Metrics)...)
+	return names
 }
 
 // connectors checks the bound connectors and sets ConnectorsReady. A
@@ -107,7 +109,8 @@ func boundNames(c *v1alpha1.TakeCareCoach) []string {
 // ready or not (a review degrades and says so, a blip does not remove the
 // route): its read tools, content tools only when spec.contentTools lists
 // them (ADR 0014 §5). A connector the equipment list leaves out under
-// Enforce is treated as not bound: no tool, no route (spec 18 §5.3). The
+// Enforce is treated as not bound: it is given no tool and no route, and
+// is named among the connectors that cannot be read (spec 18 §5.3). The
 // metrics connector gets no route in this lot: its route admits the
 // collector's query tool only, under an argument rule (spec 19 §11, lot
 // CO2).
@@ -140,7 +143,7 @@ func (r *Reconciler) connectors(ctx context.Context, c *v1alpha1.TakeCareCoach, 
 		}
 		b.unavailable = append(b.unavailable, failed...)
 	}
-	if err := r.inspectMetrics(ctx, c, res, &b); err != nil {
+	if err := r.inspectMetrics(ctx, c, &b); err != nil {
 		return b, err
 	}
 	if err := r.inspectReport(ctx, c, &b); err != nil {
@@ -214,11 +217,11 @@ func (b *binding) addRoute(m routes.MCP) {
 }
 
 // inspectMetrics checks the metrics connector, which the agent never
-// gets: required to be bound (it exists and declares the metrics type);
-// one that is not ready, or that the equipment list leaves out, is a blind
-// spot of every check that needs it, and the review runs on objects alone
-// (spec 19 §3.1).
-func (r *Reconciler) inspectMetrics(ctx context.Context, c *v1alpha1.TakeCareCoach, res equipment.Resolution, b *binding) error {
+// gets, and which the equipment list does not gate (spec 18 §5.2, §7.1):
+// required to be bound (it exists and declares the metrics type); one that
+// is not ready is a blind spot of every check that needs it, and the
+// review runs on objects alone (spec 19 §3.1).
+func (r *Reconciler) inspectMetrics(ctx context.Context, c *v1alpha1.TakeCareCoach, b *binding) error {
 	name := c.Spec.Connectors.Metrics
 	if name == "" {
 		// The API requires it; stored before it, none may be given.
@@ -233,8 +236,6 @@ func (r *Reconciler) inspectMetrics(ctx context.Context, c *v1alpha1.TakeCareCoa
 		b.metrics = fmt.Sprintf("metrics connector %s does not exist", name)
 	case !slices.Contains(conn.Spec.Types, v1alpha1.ConnectorMetrics):
 		b.metrics = fmt.Sprintf("connector %s is bound as metrics but does not declare that type", name)
-	case res.LeftOutWhy(name) != "":
-		b.unavailable = append(b.unavailable, res.LeftOutWhy(name))
 	case !meta.IsStatusConditionTrue(conn.Status.Conditions, v1alpha1.ConditionReady):
 		b.unavailable = append(b.unavailable, fmt.Sprintf("metrics connector %s is not Ready", name))
 	}

@@ -216,7 +216,7 @@ func (r *Reconciler) reconcileCoach(ctx context.Context, c *v1alpha1.TakeCareCoa
 	} else {
 		st.set(v1alpha1.ConditionModelResolved, true, ReasonResolved, "model "+model)
 	}
-	res, err := equipment.Equip(ctx, r.Client, v1alpha1.EquipmentRoleCoach, instructions(), c.Namespace, boundNames(c))
+	res, err := equipment.Equip(ctx, r.Client, v1alpha1.EquipmentRoleCoach, instructions(), c.Namespace, agentNames(c))
 	if err != nil {
 		return 0, err
 	}
