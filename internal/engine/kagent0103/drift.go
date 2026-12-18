@@ -294,7 +294,8 @@ func viaJSON(v any) any {
 // fingerprint is what the agent's objects hold, their status aside: a
 // drift is the same while it is unchanged.
 func fingerprint(live *unstructured.Unstructured, servers []unstructured.Unstructured) string {
-	parts := []any{live.GetLabels(), live.GetAnnotations(), live.Object["spec"]}
+	parts := make([]any, 0, 3+3*len(servers))
+	parts = append(parts, live.GetLabels(), live.GetAnnotations(), live.Object["spec"])
 	for _, s := range servers {
 		parts = append(parts, s.GetName(), s.GetLabels(), s.Object["spec"])
 	}

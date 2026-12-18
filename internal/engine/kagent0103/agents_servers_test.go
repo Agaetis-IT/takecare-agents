@@ -378,7 +378,7 @@ func TestUpgradeFromConnectorNames(t *testing.T) {
 		}
 		// The instructions, which the operator may not read, are applied
 		// again: nothing else is written, and nothing changes stored.
-		if want := []write{{verbApply, "ConfigMap", instructionsName(d.Name)}}; fmt.Sprint(rec.writes) != fmt.Sprint(want) {
+		if want := []write{{verbApply, instructionsConfigMap(d).Kind, instructionsName(d.Name)}}; fmt.Sprint(rec.writes) != fmt.Sprint(want) {
 			t.Errorf("a held render wrote %v, want %v", rec.writes, want)
 		}
 		if slices.ContainsFunc(rec.lists, func(k string) bool { return k != "RemoteMCPServerList" }) {

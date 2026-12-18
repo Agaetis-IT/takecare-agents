@@ -527,6 +527,9 @@ func (g *Agents) AgentCurrent(ctx context.Context, namespace, name string) (engi
 	return g.rollout(ctx, obj)
 }
 
+// reasonAgentMissing is the readiness reason of an agent without Agent.
+const reasonAgentMissing = "AgentMissing"
+
 // agent reads the Agent; nil with the readiness to report when one of
 // the agent's objects drifted from its render (RenderedHash) or the Agent
 // does not exist, or with the error.
@@ -538,7 +541,7 @@ func (g *Agents) agent(ctx context.Context, namespace, name string) (*unstructur
 	obj.SetGroupVersionKind(agentGVK)
 	if err := g.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, obj); err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil, engine.Readiness{Reason: "AgentMissing", Message: fmt.Sprintf("Agent %s/%s does not exist", namespace, name)}, nil
+			return nil, engine.Readiness{Reason: reasonAgentMissing, Message: fmt.Sprintf("Agent %s/%s does not exist", namespace, name)}, nil
 		}
 		return nil, engine.Readiness{}, fmt.Errorf("get Agent %s/%s: %w", namespace, name, err)
 	}

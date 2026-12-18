@@ -488,8 +488,9 @@ func TestOperatorEngineObjects(t *testing.T) {
 	// reserve (planted with it unbound; now refused) stays as it is when
 	// the operator applies the Agent again; the operator never changes it.
 	note := mergePatch(`{"metadata":{"annotations":{"example.invalid/note":"a"}}}`)
+	own := stored(t, f, agentGVK, bibAgentName)
 	unbound(t, f, func() {
-		if err := f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), note); err != nil {
+		if err := f.admin.Patch(ctx, own, note); err != nil {
 			t.Fatal(err)
 		}
 	})

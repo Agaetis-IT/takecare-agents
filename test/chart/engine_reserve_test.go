@@ -20,7 +20,9 @@ const reservePolicy = "takecare-engine-reserved-names"
 // namespace and name, whatever the kind: a SandboxAgent or an
 // AgentHarness of an Agent's name shares its database row), and the
 // ModelConfigs and RemoteMCPServers the operator's Agents name.
-var reservedKagentKinds = []string{"agents", "sandboxagents", "agentharnesses", "modelconfigs", "remotemcpservers"}
+var reservedKagentKinds = []string{resAgents, resSandboxAgents, "agentharnesses", "modelconfigs", "remotemcpservers"}
+
+const resSandboxAgents = "sandboxagents"
 
 // exemptKagentKinds are the kagent kinds the pinned chart serves that the
 // reserve leaves, each with its reason: none is an agent, and the
@@ -58,12 +60,8 @@ func reserve(t *testing.T, profile string) admissionv1.ValidatingAdmissionPolicy
 func TestEngineReserveRules(t *testing.T) {
 	write := []admissionv1.OperationType{admissionv1.Create, admissionv1.Update}
 	want := []admissionv1.NamedRuleWithOperations{
-		{RuleWithOperations: admissionv1.RuleWithOperations{Operations: write, Rule: admissionv1.Rule{
-			APIGroups: []string{"kagent.dev"}, APIVersions: []string{"*"}, Resources: reservedKagentKinds,
-		}}},
-		{RuleWithOperations: admissionv1.RuleWithOperations{Operations: write, Rule: admissionv1.Rule{
-			APIGroups: []string{""}, APIVersions: []string{"v1"}, Resources: []string{"configmaps"},
-		}}},
+		{Operations: write, APIGroups: []string{"kagent.dev"}, APIVersions: []string{"*"}, Resources: reservedKagentKinds},
+		{Operations: write, APIGroups: []string{""}, APIVersions: []string{"v1"}, Resources: []string{resConfigMaps}},
 	}
 	for _, profile := range profiles {
 		t.Run(profile, func(t *testing.T) {

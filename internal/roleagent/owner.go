@@ -31,6 +31,6 @@ func EnqueueOwner(kind, operatorNamespace string) handler.EventHandler {
 		if l[v1alpha1.LabelRole] != kind || l[ownerLabel] == "" || l[ownerNSLabel] != operatorNamespace {
 			return nil
 		}
-		return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: operatorNamespace, Name: l[ownerLabel]}}}
+		return []reconcile.Request{{Namespace: operatorNamespace, Name: l[ownerLabel]}}
 	})
 }

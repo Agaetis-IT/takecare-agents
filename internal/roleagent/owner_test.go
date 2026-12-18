@@ -106,7 +106,7 @@ func TestEnqueueOwnerInTheOperatorsNamespace(t *testing.T) {
 	create("probe-no-namespace", "kine", "nowhere", "")
 	create("probe-other-role", "guide", "other", ns)
 	create("probe-own", "kine", "ours", ns)
-	want := reconcile.Request{NamespacedName: client.ObjectKey{Namespace: ns, Name: "ours"}}
+	want := reconcile.Request{Namespace: ns, Name: "ours"}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		requests, failed := probe.seen()

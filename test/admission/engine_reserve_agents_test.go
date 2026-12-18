@@ -27,7 +27,17 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
+const (
+	kindConfigMap  = "ConfigMap"
+	instructionsMD = "instructions.md"
+	// mutTrue makes a clause of the reserve true in a mutant.
+	mutTrue     = "true"
+	varReserved = "reserved"
+)
+
 var (
+	configMapGVK    = schema.GroupVersionKind{Version: "v1", Kind: kindConfigMap}
+	heldFinalizers  = []string{"example.invalid/a", "example.invalid/b", "example.invalid/c"}
 	sandboxAgentGVK = agentGVK.GroupVersion().WithKind("SandboxAgent")
 	harnessGVK      = agentGVK.GroupVersion().WithKind("AgentHarness")
 	bindingGVK      = vapGVK.GroupVersion().WithKind("ValidatingAdmissionPolicyBinding")
@@ -47,6 +57,7 @@ func TestEngineReservedAgents(t *testing.T) {
 	eventually(t, "the reserve applies to Agents", func() error {
 		return refusedWith(f.admin.Create(ctx, byoAgent("takecare-doc-theirs"), dry), policyReserve, msgReserved)
 	})
+	own := stored(t, f, agentGVK, bibAgentName)
 	refused := map[string]func() error{
 		"a person's BYO Agent under a role's prefix": func() error {
 			return f.admin.Create(ctx, byoAgent("takecare-kine-theirs"), dry)
@@ -86,19 +97,19 @@ func TestEngineReservedAgents(t *testing.T) {
 			return f.admin.Create(ctx, h, dry)
 		},
 		"a person's change of the operator's Agent, its hash kept": func() error {
-			return f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), mergePatch(`{"spec":{"declarative":{"modelConfig":"`+personsModel+`"}}}`), dry)
+			return f.admin.Patch(ctx, own.DeepCopy(), mergePatch(`{"spec":{"declarative":{"modelConfig":"`+personsModel+`"}}}`), dry)
 		},
 		"a person's no-op update of the operator's Agent": func() error {
-			return f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), mergePatch(`{}`), dry)
+			return f.admin.Patch(ctx, own.DeepCopy(), mergePatch(`{}`), dry)
 		},
 		"a person's same-content apply of the operator's Agent": func() error {
-			return f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), client.Apply, client.FieldOwner("someone-else"), client.ForceOwnership, dry) //nolint:staticcheck // the API server's apply
+			return f.admin.Patch(ctx, own.DeepCopy(), client.Apply, client.FieldOwner("someone-else"), client.ForceOwnership, dry) //nolint:staticcheck // the API server's apply
 		},
 		"a person's annotation on the operator's Agent": func() error {
-			return f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), mergePatch(`{"metadata":{"annotations":{"example.invalid/note":"a"}}}`), dry)
+			return f.admin.Patch(ctx, own.DeepCopy(), mergePatch(`{"metadata":{"annotations":{"example.invalid/note":"a"}}}`), dry)
 		},
 		"a person's finalizer on the operator's Agent": func() error {
-			return f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), mergePatch(`{"metadata":{"finalizers":["example.invalid/hold"]}}`), dry)
+			return f.admin.Patch(ctx, own.DeepCopy(), mergePatch(`{"metadata":{"finalizers":["example.invalid/hold"]}}`), dry)
 		},
 		"a person's instructions under a role's prefix": func() error {
 			return f.admin.Create(ctx, configMap(engineNS, "takecare-mecano-theirs-instructions", nil), dry)
@@ -162,7 +173,7 @@ func TestEngineReserveDeletion(t *testing.T) {
 	renderOwn(t, f, bibAgentName, true)
 	// Objects the operator never writes, under a role's prefix, held by
 	// finalizers: written with the reserve unbound, as before an upgrade.
-	held := []string{"example.invalid/a", "example.invalid/b", "example.invalid/c"}
+	held := heldFinalizers
 	sandbox := byoAgent("takecare-doc-sandbox")
 	sandbox.SetGroupVersionKind(sandboxAgentGVK)
 	bare := &unstructured.Unstructured{}
@@ -170,10 +181,10 @@ func TestEngineReserveDeletion(t *testing.T) {
 	bare.SetName("takecare-doc-bare")
 	bare.SetNamespace(engineNS)
 	heldCM := &unstructured.Unstructured{}
-	heldCM.SetGroupVersionKind(schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"})
+	heldCM.SetGroupVersionKind(configMapGVK)
 	heldCM.SetName("takecare-doc-held-instructions")
 	heldCM.SetNamespace(engineNS)
-	heldCM.Object["data"] = map[string]any{"instructions.md": "x"}
+	heldCM.Object["data"] = map[string]any{instructionsMD: "x"}
 	unbound(t, f, func() {
 		for _, o := range []*unstructured.Unstructured{sandbox, bare, heldCM} {
 			o.SetFinalizers(held)
@@ -261,11 +272,11 @@ func TestEngineReserveCost(t *testing.T) {
 		return refusedWith(f.admin.Create(ctx, byoAgent("takecare-doc-theirs"), client.DryRunAll), policyReserve, msgReserved)
 	})
 	big := &unstructured.Unstructured{}
-	big.SetGroupVersionKind(schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"})
+	big.SetGroupVersionKind(configMapGVK)
 	big.SetName("takecare-doc-big-instructions")
 	big.SetNamespace(engineNS)
-	big.Object["data"] = map[string]any{"instructions.md": strings.Repeat("x", 512<<10)}
-	big.SetFinalizers([]string{"example.invalid/a", "example.invalid/b"})
+	big.Object["data"] = map[string]any{instructionsMD: strings.Repeat("x", 512<<10)}
+	big.SetFinalizers(heldFinalizers[:2])
 	unbound(t, f, func() {
 		if err := f.admin.Create(ctx, big.DeepCopy()); err != nil {
 			t.Fatal(err)
@@ -298,7 +309,7 @@ func TestEngineReserveCost(t *testing.T) {
 	// The checker skips a rule whose versions hold a wildcard, as the
 	// kagent rule's do: a copy names each served version, so that the
 	// kagent kinds are checked too.
-	for _, version := range []string{"v1alpha2", "v1alpha1"} {
+	for _, version := range []string{agentGVK.Version, "v1alpha1"} {
 		explicit := p.DeepCopy()
 		explicit.Spec.MatchConstraints.ResourceRules[0].APIVersions = []string{version}
 		if w := checker.Check(explicit); len(w) != 0 {
@@ -308,7 +319,7 @@ func TestEngineReserveCost(t *testing.T) {
 	// The checker skips a kind whose schema it cannot resolve: an ill-typed
 	// probe must be reported for each kind, or the check did not run.
 	probe := p.DeepCopy()
-	probe.Spec.MatchConstraints.ResourceRules[0].APIVersions = []string{"v1alpha2"}
+	probe.Spec.MatchConstraints.ResourceRules[0].APIVersions = []string{agentGVK.Version}
 	probe.Spec.Validations = append(probe.Spec.Validations, admissionregistrationv1.Validation{Expression: "object.metadata.name == 1"})
 	w := checker.Check(probe)
 	if len(w) != 1 {
@@ -346,13 +357,13 @@ func TestEngineReserveMutants(t *testing.T) {
 	ctx := context.Background()
 	dry := client.DryRunAll
 	renderOwn(t, f, bibAgentName, true)
-	held := []string{"example.invalid/a", "example.invalid/b", "example.invalid/c"}
+	held := heldFinalizers
 	cm := func(name string) *unstructured.Unstructured {
 		u := &unstructured.Unstructured{}
-		u.SetGroupVersionKind(schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"})
+		u.SetGroupVersionKind(configMapGVK)
 		u.SetName(name)
 		u.SetNamespace(engineNS)
-		u.Object["data"] = map[string]any{"instructions.md": "x"}
+		u.Object["data"] = map[string]any{instructionsMD: "x"}
 		u.SetFinalizers(held)
 		return u
 	}
@@ -388,24 +399,24 @@ func TestEngineReserveMutants(t *testing.T) {
 		// caught says the mutant decides a case otherwise than the reserve.
 		caught func() bool
 	}{
-		{"deletionTimestamp", removed, "oldObject.metadata.?deletionTimestamp.hasValue()", "true", admitted(live, `{"metadata":{`+strip+`}}`)},
-		{"generateName", removed, "object.metadata.?generateName == oldObject.metadata.?generateName", "true", admitted(gone, `{"metadata":{`+strip+`,"generateName":"takecare-doc-"}}`)},
-		{"labels", removed, "object.metadata.?labels == oldObject.metadata.?labels", "true", admitted(gone, `{"metadata":{`+strip+`,"labels":{"example.invalid/x":"y"}}}`)},
-		{"annotations", removed, "object.metadata.?annotations == oldObject.metadata.?annotations", "true", admitted(gone, `{"metadata":{`+strip+`,"annotations":{"example.invalid/x":"y"}}}`)},
-		{"ownerReferences", removed, "object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences", "true", admitted(gone, `{"metadata":{`+strip+`,"ownerReferences":[{"apiVersion":"v1","kind":"ConfigMap","name":"x","uid":"00000000-0000-0000-0000-000000000001"}]}}`)},
-		{"fewer", removed, "variables.nf.size() < variables.of.size()", "true", admitted(gone, `{}`)},
-		{"multiset", removed, "variables.nf.all(f, variables.nf.filter(x, x == f).size() <= variables.of.filter(x, x == f).size())", "true", admitted(gone, `{"metadata":{"finalizers":["example.invalid/a","example.invalid/a"]}}`)},
-		{"spec", removed, "dyn(object).?spec == dyn(oldObject).?spec", "true", admitted(sandbox, `{"metadata":{`+strip+`},"spec":{"description":"another"}}`)},
-		{"data", removed, "dyn(object).?data == dyn(oldObject).?data", "true", admitted(gone, `{"metadata":{`+strip+`},"data":{"instructions.md":"y"}}`)},
-		{"binaryData", removed, "dyn(object).?binaryData == dyn(oldObject).?binaryData", "true", admitted(gone, `{"metadata":{`+strip+`},"binaryData":{"k":"eQ=="}}`)},
-		{"immutable", removed, "dyn(object).?immutable == dyn(oldObject).?immutable", "true", admitted(gone, `{"metadata":{`+strip+`},"immutable":false}`)},
+		{"deletionTimestamp", removed, "oldObject.metadata.?deletionTimestamp.hasValue()", mutTrue, admitted(live, `{"metadata":{`+strip+`}}`)},
+		{"generateName", removed, "object.metadata.?generateName == oldObject.metadata.?generateName", mutTrue, admitted(gone, `{"metadata":{`+strip+`,"generateName":"takecare-doc-"}}`)},
+		{"labels kept", removed, "object.metadata.?labels == oldObject.metadata.?labels", mutTrue, admitted(gone, `{"metadata":{`+strip+`,"labels":{"example.invalid/x":"y"}}}`)},
+		{"annotations kept", removed, "object.metadata.?annotations == oldObject.metadata.?annotations", mutTrue, admitted(gone, `{"metadata":{`+strip+`,"annotations":{"example.invalid/x":"y"}}}`)},
+		{"ownerReferences", removed, "object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences", mutTrue, admitted(gone, `{"metadata":{`+strip+`,"ownerReferences":[{"apiVersion":"v1","kind":"ConfigMap","name":"x","uid":"00000000-0000-0000-0000-000000000001"}]}}`)},
+		{"fewer", removed, "variables.nf.size() < variables.of.size()", mutTrue, admitted(gone, `{}`)},
+		{"multiset", removed, "variables.nf.all(f, variables.nf.filter(x, x == f).size() <= variables.of.filter(x, x == f).size())", mutTrue, admitted(gone, `{"metadata":{"finalizers":["example.invalid/a","example.invalid/a"]}}`)},
+		{"spec kept", removed, "dyn(object).?spec == dyn(oldObject).?spec", mutTrue, admitted(sandbox, `{"metadata":{`+strip+`},"spec":{"description":"another"}}`)},
+		{"data kept", removed, "dyn(object).?data == dyn(oldObject).?data", mutTrue, admitted(gone, `{"metadata":{`+strip+`},"data":{"instructions.md":"y"}}`)},
+		{"binaryData", removed, "dyn(object).?binaryData == dyn(oldObject).?binaryData", mutTrue, admitted(gone, `{"metadata":{`+strip+`},"binaryData":{"k":"eQ=="}}`)},
+		{"immutable", removed, "dyn(object).?immutable == dyn(oldObject).?immutable", mutTrue, admitted(gone, `{"metadata":{`+strip+`},"immutable":false}`)},
 		{"spec read without the optional access", removed, "dyn(object).?spec == dyn(oldObject).?spec", "dyn(object).spec == dyn(oldObject).spec", refused(gone, `{"metadata":{`+strip+`}}`)},
-		{"reserved: the generated name", "reserved", "[object.metadata.name, object.metadata.?generateName.orValue('')]", "[object.metadata.name]", created(named)},
-		{"reserved: the prefixes", "reserved", "variables.prefixes.exists(p, n.startsWith(p))", "true", func() bool { return f.admin.Create(ctx, byoAgent("persons-agent"), dry) != nil }},
-		{"reserved: the instructions alone", "reserved", "(request.resource.group == 'kagent.dev' || n.endsWith('-instructions'))", "true", func() bool {
+		{"reserved: the generated name", varReserved, "[object.metadata.name, object.metadata.?generateName.orValue('')]", "[object.metadata.name]", created(named)},
+		{"reserved: the prefixes", varReserved, "variables.prefixes.exists(p, n.startsWith(p))", mutTrue, func() bool { return f.admin.Create(ctx, byoAgent("persons-agent"), dry) != nil }},
+		{"reserved: the instructions alone", varReserved, "(request.resource.group == 'kagent.dev' || n.endsWith('-instructions'))", mutTrue, func() bool {
 			return f.admin.Create(ctx, configMap(engineNS, "takecare-doc-bib-skills-init", nil), dry) != nil
 		}},
-		{"reserved: the instructions", "reserved", "(request.resource.group == 'kagent.dev' || n.endsWith('-instructions'))", "request.resource.group == 'kagent.dev'", created(configMap(engineNS, "takecare-mecano-theirs-instructions", nil))},
+		{"reserved: the instructions", varReserved, "(request.resource.group == 'kagent.dev' || n.endsWith('-instructions'))", "request.resource.group == 'kagent.dev'", created(configMap(engineNS, "takecare-mecano-theirs-instructions", nil))},
 	}
 	original := &unstructured.Unstructured{}
 	original.SetGroupVersionKind(vapGVK)
@@ -424,7 +435,7 @@ func TestEngineReserveMutants(t *testing.T) {
 		if v.(map[string]any)["name"] != removed {
 			continue
 		}
-		for _, clause := range strings.Split(v.(map[string]any)["expression"].(string), "&&") {
+		for clause := range strings.SplitSeq(v.(map[string]any)["expression"].(string), "&&") {
 			if c := strings.TrimSpace(clause); !covered[c] {
 				t.Errorf("the clause %q has no mutant", c)
 			}
@@ -482,7 +493,7 @@ func TestEngineReserveFinalizers(t *testing.T) {
 		many[i] = fmt.Sprintf("example.invalid/f%02d", i)
 	}
 	o := &unstructured.Unstructured{}
-	o.SetGroupVersionKind(schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"})
+	o.SetGroupVersionKind(configMapGVK)
 	o.SetName("takecare-doc-many-instructions")
 	o.SetNamespace(engineNS)
 	o.SetFinalizers(many)

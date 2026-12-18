@@ -36,7 +36,7 @@ func someone(ctx context.Context, t *testing.T, c client.Client, gvk schema.Grou
 
 // agentWrites counts the Agent's applies among writes.
 func agentWrites(writes []write) int {
-	return len(slices.DeleteFunc(slices.Clone(writes), func(w write) bool { return w.kind != "Agent" }))
+	return len(slices.DeleteFunc(slices.Clone(writes), func(w write) bool { return w.kind != agentGVK.Kind }))
 }
 
 // A render the engine holds is applied again when one of its objects is
@@ -177,7 +177,7 @@ func TestDriftIsBounded(t *testing.T) {
 	if err := g.DeleteAgent(ctx, engineNS, a.Name); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := g.AgentReadiness(ctx, engineNS, a.Name); r.Reason != "AgentMissing" {
+	if r, _ := g.AgentReadiness(ctx, engineNS, a.Name); r.Reason != reasonAgentMissing {
 		t.Errorf("a deleted agent: readiness %+v, want AgentMissing", r)
 	}
 }
@@ -220,7 +220,7 @@ func TestOwnRefusalIsDrift(t *testing.T) {
 	var agentApplies int
 	c := interceptor.NewClient(base, interceptor.Funcs{
 		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
-			if u, ok := obj.(*unstructured.Unstructured); ok && u.GetKind() == "Agent" {
+			if u, ok := obj.(*unstructured.Unstructured); ok && u.GetKind() == agentGVK.Kind {
 				agentApplies++
 				if refuse {
 					return apierrors.NewForbidden(schema.GroupResource{Group: kagentGroup, Resource: "agents"}, obj.GetName(),
