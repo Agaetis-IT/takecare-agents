@@ -5,6 +5,7 @@ package coach
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -259,26 +260,31 @@ func (r *Reconciler) reconcileCoach(ctx context.Context, c *v1alpha1.TakeCareCoa
 // it), the A2A route to its agent, and its model route once the model is
 // resolved; it prunes the rest, routes before their policies. The metrics
 // route is the collector's, under its argument rule: it comes with lot
-// CO2.
+// CO2. A route that fails to apply does not stop the others, the A2A and
+// model routes or the prune: its previous objects are kept as they are,
+// and the failures are returned together, so the Coach is reconciled
+// again.
 func (r *Reconciler) render(ctx context.Context, c *v1alpha1.TakeCareCoach, role routes.Role, gw routes.Gateway, b binding, model string) error {
 	keep := map[string]bool{}
+	var errs []error
 	for _, m := range b.routes {
 		keep[m.Connector] = true
 		if err := routes.EnsureMCP(ctx, r.Client, gw, role, m); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("route to connector %s: %w", m.Connector, err))
 		}
 	}
 	if err := routes.EnsureA2A(ctx, r.Client, gw, role, r.Engine.Endpoint(r.EngineNamespace, coachagent.AgentName(c))); err != nil {
-		return err
+		errs = append(errs, err)
 	}
 	var models []string
 	if model != "" {
 		if err := routes.EnsureModel(ctx, r.Client, gw, role, model); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 		models = []string{model}
 	}
-	return routes.Prune(ctx, r.Client, role, keep, models, true)
+	errs = append(errs, routes.Prune(ctx, r.Client, role, keep, models, true))
+	return errors.Join(errs...)
 }
 
 // remove deletes what the Coach has in the engine namespace and on the
