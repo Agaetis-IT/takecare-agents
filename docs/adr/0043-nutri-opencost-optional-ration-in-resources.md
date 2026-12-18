@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Proposed |
-| Date | 2026-12-17 |
+| Status | Accepted (by the product owner) |
+| Date | 2026-12-18 |
 | Amends | ADR 0032 (decision 5: OpenCost is no longer required, and "missing means not ready" becomes "missing means not priced"; decision 6: the Ration gains a form in resources) |
 | Relates to | ADR 0014, ADR 0032; specs 06 (§11, the glossary), 20 (§1 to §7, §9 to §11, §13 to §19) |
 
