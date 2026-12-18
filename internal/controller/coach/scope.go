@@ -48,34 +48,64 @@ func (r *Reconciler) overlap(ctx context.Context, c *v1alpha1.TakeCareCoach) (st
 		}
 		return 1
 	})
-	mine := r.scopeOf(ctx, c)
+	mine, err := r.scopeOf(ctx, c)
+	if err != nil {
+		return "", nil, err
+	}
 	for _, o := range others {
-		if shared := sharedScope(mine, r.scopeOf(ctx, o)); len(shared) > 0 {
+		theirs, err := r.scopeOf(ctx, o)
+		if err != nil {
+			return "", nil, err
+		}
+		if shared := sharedScope(mine, theirs); len(shared) > 0 {
 			return o.Name, shared, nil
 		}
 	}
 	return "", nil, nil
 }
 
-// coachScope is what a Coach reviews: the workloads of its namespaces, or
-// of its entities; and where its entities lie.
+// coachScope is what a Coach reviews, by place (ADR 0016 §5): its
+// namespaces on every cluster its cluster connectors read, its entities,
+// and where its entities lie.
 type coachScope struct {
-	namespaces   []v1alpha1.Namespace
+	places       []coverage.Place
 	entities     []v1alpha1.EntityKey
 	entityPlaces map[v1alpha1.EntityKey][]coverage.Place
 }
 
-func (r *Reconciler) scopeOf(ctx context.Context, c *v1alpha1.TakeCareCoach) coachScope {
-	return coachScope{namespaces: c.Spec.Scope.Namespaces, entities: c.Spec.Scope.Entities, entityPlaces: r.entityPlaces(ctx, c)}
+// scopeOf is a Coach's scope; a cluster connector not found reads the
+// local cluster, as none at all does.
+func (r *Reconciler) scopeOf(ctx context.Context, c *v1alpha1.TakeCareCoach) (coachScope, error) {
+	var clusters []string
+	for _, name := range c.Spec.Connectors.Cluster {
+		conn, err := r.connector(ctx, c.Namespace, name)
+		if err != nil {
+			return coachScope{}, err
+		}
+		if conn != nil && !slices.Contains(clusters, connector.ClusterOf(conn)) {
+			clusters = append(clusters, connector.ClusterOf(conn))
+		}
+	}
+	if len(clusters) == 0 {
+		clusters = []string{""}
+	}
+	sc := coachScope{entities: c.Spec.Scope.Entities, entityPlaces: r.entityPlaces(ctx, c)}
+	for _, ns := range c.Spec.Scope.Namespaces {
+		for _, cl := range clusters {
+			sc.places = append(sc.places, coverage.Place{Cluster: cl, Namespace: ns})
+		}
+	}
+	return sc, nil
 }
 
-// sharedScope lists what two scopes share, sorted: a namespace, an entity,
-// or an entity of one in a namespace of the other.
+// sharedScope lists what two scopes share, sorted: a place, an entity, or
+// an entity of one at a place of the other. Two Coaches on one namespace
+// of two clusters share nothing.
 func sharedScope(a, b coachScope) []string {
 	var shared []string
-	for _, ns := range a.namespaces {
-		if slices.Contains(b.namespaces, ns) {
-			shared = append(shared, "namespace "+string(ns))
+	for _, p := range a.places {
+		if slices.Contains(b.places, p) {
+			shared = append(shared, "namespace "+p.String())
 		}
 	}
 	for _, e := range a.entities {
@@ -83,17 +113,17 @@ func sharedScope(a, b coachScope) []string {
 			shared = append(shared, "entity "+string(e))
 		}
 	}
-	within := func(entities map[v1alpha1.EntityKey][]coverage.Place, namespaces []v1alpha1.Namespace) {
-		for e, places := range entities {
-			for _, p := range places {
-				if slices.Contains(namespaces, p.Namespace) {
-					shared = append(shared, fmt.Sprintf("entity %s in namespace %s", e, p.Namespace))
+	within := func(entities map[v1alpha1.EntityKey][]coverage.Place, places []coverage.Place) {
+		for e, ps := range entities {
+			for _, p := range ps {
+				if slices.Contains(places, p) {
+					shared = append(shared, fmt.Sprintf("entity %s in namespace %s", e, p))
 				}
 			}
 		}
 	}
-	within(a.entityPlaces, b.namespaces)
-	within(b.entityPlaces, a.namespaces)
+	within(a.entityPlaces, b.places)
+	within(b.entityPlaces, a.places)
 	slices.Sort(shared)
 	return slices.Compact(shared)
 }
