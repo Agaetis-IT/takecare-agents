@@ -33,6 +33,13 @@ var roleKinds = map[string]string{
 	"guide": v1alpha1.KindTakeCareGuide, Kind: v1alpha1.KindTakeCareIntendant, "coach": v1alpha1.KindTakeCareCoach,
 }
 
+// agentPrefixes are the prefixes of each role's Agent name, by its role
+// label: a role names its Agent with its prefix and its own name.
+var agentPrefixes = map[string]string{
+	"doc": v1alpha1.DocAgentPrefix, "kine": v1alpha1.KineAgentPrefix, "mecano": v1alpha1.MecanoAgentPrefix,
+	"guide": v1alpha1.GuideAgentPrefix, Kind: v1alpha1.IntendantAgentPrefix, "coach": v1alpha1.CoachAgentPrefix,
+}
+
 // operatorCalls are the roles whose MCP routes the operator calls itself,
 // with its own token (ADR 0030, decision 5). Not the Coach yet: its
 // collector calls its metrics route from lot CO2, which adds it here.
@@ -80,7 +87,7 @@ func (w *Runner) attest(ctx context.Context, in *v1alpha1.TakeCareIntendant, gat
 	if w.Bib == nil || w.EngineNamespace == "" {
 		return out, nil
 	}
-	agents, err := w.ownAgents(ctx)
+	agents, err := w.ownAgents(ctx, in.Namespace)
 	if err != nil {
 		return out, err
 	}
@@ -153,10 +160,13 @@ func (a attestation) apply(inv *v1alpha1.Inventory, engineNamespace string) {
 // maxSubject is status.inventory.items[].subject's bound in the API.
 const maxSubject = 339
 
-// ownAgents are the engine namespace's Agents that a role owns, by their
-// role and owner labels, with whether each carries the Bib sidecar with
-// the pinned image.
-func (w *Runner) ownAgents(ctx context.Context) ([]ownAgent, error) {
+// ownAgents are the engine namespace's Agents that a role of namespace
+// owns, with whether each carries the Bib sidecar with the pinned image.
+// An engine object is trusted as a role's only when its name and owner
+// namespace match: its owner namespace is namespace, and its name is the
+// role's agent prefix and the owner's name. Any other Agent is not
+// attested.
+func (w *Runner) ownAgents(ctx context.Context, namespace string) ([]ownAgent, error) {
 	var out []ownAgent
 	for _, gvk := range w.AgentKinds {
 		if gvk.Kind != discovery.ItemAgent {
@@ -170,7 +180,9 @@ func (w *Runner) ownAgents(ctx context.Context) ([]ownAgent, error) {
 		for i := range list.Items {
 			o := &list.Items[i]
 			l := o.GetLabels()
-			if roleKinds[l[v1alpha1.LabelRole]] == "" || l[ownerLabel] == "" || l[ownerNSLabel] == "" {
+			role := l[v1alpha1.LabelRole]
+			if roleKinds[role] == "" || l[ownerLabel] == "" || namespace == "" || l[ownerNSLabel] != namespace ||
+				o.GetName() != agentPrefixes[role]+l[ownerLabel] {
 				continue
 			}
 			out = append(out, ownAgent{name: o.GetName(), role: l[v1alpha1.LabelRole], owner: l[ownerLabel], ownerNS: l[ownerNSLabel], sidecar: w.hasSidecar(o)})

@@ -1,0 +1,105 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package intendant
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/cachescope"
+	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
+	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
+	"github.com/agaetis-it/takecare-agents/internal/testenv"
+)
+
+// An engine object is trusted as a role's only when its name and owner
+// namespace match. Agents of the engine namespace carrying a role's labels
+// with another owner namespace, none, or the survey's naming a real role
+// but not named after it are not attested: the attestation, read from the
+// operator's cache as the manager runs it, succeeds with no subject and no
+// drift line for them.
+func TestAttestLabelledAgents(t *testing.T) {
+	t.Parallel()
+	env := testenv.StartOperator(t)
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin, err := client.New(env.Admin, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	c := &v1alpha1.TakeCareCoach{Name: "peaks", Namespace: ns}
+	c.Spec.Scope = v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{"shop"}}
+	c.Spec.Connectors.Cluster = []string{connCluster}
+	c.Spec.Connectors.Metrics = connMetrics
+	if err := admin.Create(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	gvk := (&kagent0103.Agents{}).AgentTypes()[0]
+	agent := func(name string, l map[string]string) *unstructured.Unstructured {
+		a := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"type": "Declarative", "description": name,
+			"declarative": map[string]any{"systemMessage": "s"}}}}
+		a.SetGroupVersionKind(gvk)
+		a.SetNamespace(engineNS)
+		a.SetName(name)
+		a.SetLabels(l)
+		return a
+	}
+	agents := []*unstructured.Unstructured{
+		agent("foreign-coach", map[string]string{v1alpha1.LabelRole: "coach", ownerLabel: "peaks", ownerNSLabel: "elsewhere"}),
+		agent("foreign-doc", map[string]string{v1alpha1.LabelRole: "doc", ownerLabel: "d", ownerNSLabel: "elsewhere"}),
+		agent("no-ns-coach", map[string]string{v1alpha1.LabelRole: "coach", ownerLabel: "peaks"}),
+		agent("no-ns-doc", map[string]string{v1alpha1.LabelRole: "doc", ownerLabel: "d"}),
+		agent("unprefixed-coach", map[string]string{v1alpha1.LabelRole: "coach", ownerLabel: "peaks", ownerNSLabel: ns}),
+	}
+	for _, a := range agents {
+		if err := admin.Create(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mgr, err := ctrl.NewManager(env.Operator, ctrl.Options{
+		Scheme: scheme, Cache: cachescope.Options(ns, engineNS, platform.OperatorNamespaceKinds()), Client: cachescope.ClientOptions(),
+		Metrics: metricsserver.Options{BindAddress: "0"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = mgr.Start(ctx) }()
+	f := &fixture{}
+	withBib(t)(f)
+	w := &Runner{Client: mgr.GetClient(), Bib: f.bib, EngineNamespace: engineNS, AgentKinds: (&kagent0103.Agents{}).AgentTypes()}
+	eventuallyBib(t, "every agent in the cache", func() (bool, string) {
+		list := &unstructured.UnstructuredList{}
+		list.SetGroupVersionKind(schema.GroupVersionKind{Group: gvk.Group, Version: gvk.Version, Kind: gvk.Kind + "List"})
+		if err := mgr.GetClient().List(ctx, list, client.InNamespace(engineNS)); err != nil {
+			return false, err.Error()
+		}
+		return len(list.Items) == len(agents), fmt.Sprintf("%d agents", len(list.Items))
+	})
+	actx, acancel := context.WithTimeout(ctx, 30*time.Second)
+	defer acancel()
+	got, err := w.attest(actx, &v1alpha1.TakeCareIntendant{Name: "i", Namespace: ns}, "agentgateway-proxy")
+	if err != nil {
+		t.Fatalf("attest: %v", err)
+	}
+	if len(got.subjects) != 0 || len(got.drift) != 0 {
+		t.Errorf("attested %v, drift %+v; want neither", got.subjects, got.drift)
+	}
+}

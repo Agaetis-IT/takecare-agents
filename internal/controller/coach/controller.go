@@ -133,6 +133,10 @@ func (r *Reconciler) now() time.Time {
 // Reconcile computes the Coach's state from its spec and what it depends
 // on, applies it and reports it.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	if req.Namespace != r.OperatorNamespace {
+		// The Coaches live in the operator namespace only.
+		return ctrl.Result{}, nil
+	}
 	var c v1alpha1.TakeCareCoach
 	if err := r.Get(ctx, req.NamespacedName, &c); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -383,15 +387,20 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	for _, gvk := range append(r.Engine.AgentTypes(), r.Models.OwnedTypes()...) {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(gvk)
-		b = b.Watches(u, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
-			l := o.GetLabels()
-			if l[v1alpha1.LabelRole] != Kind || l["takecare.agaetis.fr/owner"] == "" {
-				return nil
-			}
-			return []reconcile.Request{{Namespace: l["takecare.agaetis.fr/owner-ns"], Name: l["takecare.agaetis.fr/owner"]}}
-		}))
+		b = b.Watches(u, handler.EnqueueRequestsFromMapFunc(r.owner))
 	}
 	return roleagent.WatchKeys(b, r.BibEvents, r.coaches).Complete(r)
+}
+
+// owner is the Coach an engine object's labels name. An engine object is
+// trusted as a Coach's only when its owner namespace is the operator's:
+// the Coaches live there.
+func (r *Reconciler) owner(_ context.Context, o client.Object) []reconcile.Request {
+	l := o.GetLabels()
+	if l[v1alpha1.LabelRole] != Kind || l["takecare.agaetis.fr/owner"] == "" || l["takecare.agaetis.fr/owner-ns"] != r.OperatorNamespace {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: r.OperatorNamespace, Name: l["takecare.agaetis.fr/owner"]}}}
 }
 
 func (r *Reconciler) coaches(ctx context.Context) []reconcile.Request {

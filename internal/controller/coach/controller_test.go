@@ -76,6 +76,8 @@ type fixture struct {
 	c client.Client
 	// maps routes the Coach's entry calls to a test Map server.
 	maps *mapCaller
+	// r is the reconciler the manager runs, on its cache.
+	r *Reconciler
 }
 
 // start runs the Coach's reconciler as the operator, under its own Roles:
@@ -111,6 +113,7 @@ func start(t *testing.T) *fixture {
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
+	f.r = r
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = mgr.Start(ctx) }()

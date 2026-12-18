@@ -42,9 +42,9 @@ func TestCollectCoachAgent(t *testing.T) {
 	s.AddKnownTypeWithName(AgentGVK, &unstructured.Unstructured{})
 	s.AddKnownTypeWithName(AgentGVK.GroupVersion().WithKind(AgentGVK.Kind+"List"), &unstructured.UnstructuredList{})
 	r := &Reconciler{
-		Client:          fake.NewClientBuilder().WithScheme(s).WithObjects(c, agent).Build(),
-		Reader:          stubReader{missing: true},
-		EngineNamespace: engineNS,
+		Client:            fake.NewClientBuilder().WithScheme(s).WithObjects(c, agent).Build(),
+		Reader:            stubReader{missing: true},
+		OperatorNamespace: operatorNS, EngineNamespace: engineNS,
 	}
 	inv := &pisteur.Inventory{}
 	if err := r.collectAgents(t.Context(), inv); err != nil {
