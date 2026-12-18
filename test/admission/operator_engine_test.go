@@ -23,6 +23,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
@@ -469,11 +470,31 @@ func TestOperatorEngineObjects(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	// An annotation someone else put on the operator's Agent stays as it
-	// is when the operator applies the Agent again; the operator never
-	// changes it.
-	if err := f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), mergePatch(`{"metadata":{"annotations":{"example.invalid/note":"a"}}}`)); err != nil {
-		t.Fatal(err)
+	// The held render, as the operator's Role allows it: the Agent read,
+	// its tool servers listed, its instructions applied again, nothing
+	// else read (no ConfigMap, no RemoteMCPServer by name).
+	agents := &kagent0103.Agents{Client: f.operator}
+	models := &kagent0103.Models{Client: f.operator}
+	a, m := rendered(t, bibAgentName, true)
+	for range 2 {
+		if err := roleagent.Apply(ctx, agents, models, a, m); err != nil {
+			t.Fatalf("the held render: %v", err)
+		}
+	}
+	if h, err := agents.RenderedHash(ctx, a); err != nil || h != agents.Hash(a) {
+		t.Errorf("the held render's hash: %q, %v", h, err)
+	}
+	// An annotation someone else put on the operator's Agent before the
+	// reserve (planted with it unbound; now refused) stays as it is when
+	// the operator applies the Agent again; the operator never changes it.
+	note := mergePatch(`{"metadata":{"annotations":{"example.invalid/note":"a"}}}`)
+	unbound(t, f, func() {
+		if err := f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), note); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := refusedWith(f.admin.Patch(ctx, stored(t, f, agentGVK, bibAgentName), note, client.DryRunAll), policyReserve, msgReserved); err != nil {
+		t.Errorf("a person's annotation once the reserve is bound: %v", err)
 	}
 	if err := apply.Strict(ctx, f.operator, stored(t, f, agentGVK, bibAgentName)); err != nil {
 		t.Errorf("the agent applied again beside a person's annotation: %v", err)
@@ -483,7 +504,17 @@ func TestOperatorEngineObjects(t *testing.T) {
 	if err := refusedWith(dryApply(f.operator, theirs), policyAgents, msgAnnotations); err != nil {
 		t.Errorf("a person's annotation changed by the operator: %v", err)
 	}
-	if err := (&kagent0103.Agents{Client: f.operator}).DeleteAgent(ctx, engineNS, bibAgentName); err != nil {
+	// The engine reads that annotation as a drift its apply cannot undo,
+	// and reports it, naming the Agent.
+	for range 2 {
+		if err := roleagent.Apply(ctx, agents, models, a, m); err != nil {
+			t.Fatalf("the drifted render: %v", err)
+		}
+	}
+	if r, err := agents.AgentReadiness(ctx, engineNS, bibAgentName); err != nil || r.Reason != engine.ReasonObjectDrifted || !strings.Contains(r.Message, "Agent "+engineNS+"/"+bibAgentName) {
+		t.Errorf("the drifted agent's readiness: %+v, %v", r, err)
+	}
+	if err := agents.DeleteAgent(ctx, engineNS, bibAgentName); err != nil {
 		t.Errorf("an agent deleted: %v", err)
 	}
 }
