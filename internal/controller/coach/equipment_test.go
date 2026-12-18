@@ -4,6 +4,7 @@
 package coach
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,4 +119,25 @@ func TestEquipment(t *testing.T) {
 	if got := testenv.Equipped(c.Status.Conditions); !strings.HasPrefix(got, "True "+v1alpha1.ReasonEquipped+": ") {
 		t.Errorf("Equipped = %s", got)
 	}
+}
+
+// A connector's act tool reaches neither the Coach's agent nor its
+// route's allow-list, at any level: the Coach reads (spec 19 §9, ADR 0014).
+func TestActToolNeverGiven(t *testing.T) {
+	t.Parallel()
+	f := start(t)
+	f.platform(t)
+	withAct := append(slices.Clone(k8sTools), v1alpha1.ToolStatus{Name: "pods_delete", Class: v1alpha1.ToolAct, Source: "annotation"})
+	f.connector(t, connK8s, v1alpha1.ConnectorCluster, withAct, true)
+	f.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{queryRange}), true)
+	const name, agent = "coach", "takecare-coach-coach"
+	f.coach(t, name, func(c *v1alpha1.TakeCareCoach) { c.Spec.ContentTools = []string{podsLog} })
+	f.agentReady(t, agent)
+	c := f.waitCondition(t, name, v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
+	route := routes.MCPRouteName(roleOf(c), connK8s)
+	eventually(t, "the agent and the allow-list hold the read tools alone", func() (bool, string) {
+		got, allow := f.agentTools(t, agent), f.expression(t, route)
+		return strings.Contains(got, "pods_list") && !strings.Contains(got, "pods_delete") &&
+			allow == `mcp.tool.name in ["pods_list", "pods_log", "resources_list"]`, got + " | " + allow
+	})
 }
