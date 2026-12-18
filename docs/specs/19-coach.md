@@ -96,14 +96,14 @@ spec:
   reviews:
     before: [168h, 24h]            # reviews before each future peak: 1 to 4 offsets, each 1h to 720h
     after: 2h                      # the replay after each peak's end, or "none"; 2h by default
-    timeout: 15m                   # a review's deadline, 15 minutes by default
+    timeout: 15m                   # a review's deadline: positive, at most 2h; 15 minutes by default
 ```
 
 - **`peaks[]`**: `start` and `end` are RFC 3339 times in UTC with the `Z` suffix; `end` is after `start`, at most 7 days later (CEL). A peak whose `end` is past is a **past peak**: it is replayed (§5.1). A peak is a one-off window in 1.0; a recurring peak (every month-end) is declared as its next occurrences (open question 2).
 - **`loadPercent`**: an integer, so that no float enters the API (`300` means three times the baseline). On a past peak it records what the team expected, and the replay records the CPU ratio observed against the peak's own baseline (§5.1).
 - **`readiness.headroomPercent`**: the target is the projected need plus this margin. It is the Coach's side of the tension with the Nutri (§8).
 - **`readiness.warmup`**: the peak's **preparation**, the time before `start` from which the capacity must already be in place. It has this one meaning: the floor's window starts at `start − warmup` (§6.3, §8). It is not a ramp duration.
-- **`reviews`**: offsets from each future peak's `start`, and one replay after each peak's `end`. No cron: a Coach reviews a peak at once when it is declared or changed, then around it, and an on-demand review covers the rest (§7).
+- **`reviews`**: offsets from each future peak's `start`, and one replay after each peak's `end`. No cron: a Coach reviews a peak at once when it is declared or changed, then around it, and an on-demand review covers the rest (§7). `reviews.timeout`, a review's deadline counted from its start, is positive and at most 2 hours (CEL).
 
 No field of the Coach holds PromQL, a metric name or a label matcher: the only values substituted into the catalogue's queries are the scope's namespaces, fixed durations and instants (§4.2).
 

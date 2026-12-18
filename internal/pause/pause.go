@@ -3,7 +3,8 @@
 
 // Package pause reads a person's temporary pause of a role (ADR 0023): the
 // annotation takecare.agaetis.fr/paused-until on a TakeCareDoc,
-// TakeCareIntendant, TakeCareKine or TakeCareMecano. It decides whether
+// TakeCareIntendant, TakeCareKine, TakeCareMecano or TakeCareCoach. It
+// decides whether
 // the pause is honored, and what the role's Paused condition, status.pause
 // and events say. The operator reads the annotation and never writes it.
 package pause

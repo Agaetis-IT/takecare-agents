@@ -110,7 +110,7 @@ complete -c takecare -n '__takecare_is verdict' -l note -x -d 'a note, at most 1
 complete -c takecare -n '__takecare_is verdict' -l output -x -a 'text json' -d 'output format: text or json'
 complete -c takecare -n '__takecare_is verdict' -l value -x -a 'right partly wrong' -d 'right, partly or wrong (or as the argument after the name)'
 
-complete -c takecare -n '__takecare_first pause' -a 'doc intendant kine mecano'
+complete -c takecare -n '__takecare_first pause' -a 'doc intendant kine mecano coach'
 complete -c takecare -n '__takecare_is pause' -l accessible -d 'line prompts instead of full screens'
 complete -c takecare -n '__takecare_is pause' -l context -x -d 'the kubeconfig context, for this run only'
 complete -c takecare -n '__takecare_is pause' -l for -x -d 'how long the pause lasts, at most 24h (for example 2h or 90m)'
@@ -120,7 +120,7 @@ complete -c takecare -n '__takecare_is pause' -l no-color -d 'print no color'
 complete -c takecare -n '__takecare_is pause' -l output -x -a 'text json' -d 'output format: text or json'
 complete -c takecare -n '__takecare_is pause' -l yes -d 'replace a pause already set without asking'
 
-complete -c takecare -n '__takecare_first resume' -a 'doc intendant kine mecano'
+complete -c takecare -n '__takecare_first resume' -a 'doc intendant kine mecano coach'
 complete -c takecare -n '__takecare_is resume' -l accessible -d 'line prompts instead of full screens'
 complete -c takecare -n '__takecare_is resume' -l context -x -d 'the kubeconfig context, for this run only'
 complete -c takecare -n '__takecare_is resume' -l kubeconfig -r -F -d 'the kubeconfig file (default: KUBECONFIG, then ~/.kube/config)'

@@ -68,6 +68,18 @@ var roleKinds = map[string]func() client.Object{
 	"mecano":    func() client.Object { return &v1alpha1.TakeCareMecano{} },
 	"intendant": func() client.Object { return &v1alpha1.TakeCareIntendant{} },
 	"guide":     func() client.Object { return &v1alpha1.TakeCareGuide{} },
+	"coach":     func() client.Object { return &v1alpha1.TakeCareCoach{} },
+}
+
+// agentPrefixes are the prefixes of each role's Agent name, by its role
+// label: a role names its Agent with its prefix and its own name.
+var agentPrefixes = map[string]string{
+	"doc":       v1alpha1.DocAgentPrefix,
+	"kine":      v1alpha1.KineAgentPrefix,
+	"mecano":    v1alpha1.MecanoAgentPrefix,
+	"intendant": v1alpha1.IntendantAgentPrefix,
+	"guide":     v1alpha1.GuideAgentPrefix,
+	"coach":     v1alpha1.CoachAgentPrefix,
 }
 
 // collect reads what the checks need: TakeCare's two namespaces from the
@@ -217,7 +229,10 @@ func (r *Reconciler) collectAgents(ctx context.Context, inv *pisteur.Inventory) 
 
 func (r *Reconciler) agent(ctx context.Context, o *unstructured.Unstructured, kind string, pods []corev1.Pod) (pisteur.Agent, error) {
 	a := agentOf(o, kind, pods)
-	role, err := r.role(ctx, o.GetLabels())
+	if kind != AgentGVK.Kind {
+		return a, nil
+	}
+	role, err := r.role(ctx, o.GetName(), o.GetLabels())
 	a.Role = role
 	return a, err
 }
@@ -285,15 +300,22 @@ func sidecarOf(o *unstructured.Unstructured) *pisteur.Sidecar {
 	return s
 }
 
-// role is the TakeCare role an engine agent's owner labels name, with the
-// level it works at; nil for any other agent, or a role gone.
-func (r *Reconciler) role(ctx context.Context, l map[string]string) (*pisteur.Role, error) {
-	newObj, ok := roleKinds[l[v1alpha1.LabelRole]]
-	if !ok || l["takecare.agaetis.fr/owner"] == "" {
+// role is the TakeCare role an engine Agent's owner labels name, with the
+// level it works at; nil for any other agent, or a role gone. An engine
+// object is trusted as a role's only when its name and owner namespace
+// match: the owner namespace is the operator's, and the Agent's name is
+// the role's agent prefix and the owner's name. Any other agent is a
+// third-party one, swept as such.
+func (r *Reconciler) role(ctx context.Context, name string, l map[string]string) (*pisteur.Role, error) {
+	kind := l[v1alpha1.LabelRole]
+	newObj, ok := roleKinds[kind]
+	owner := l["takecare.agaetis.fr/owner"]
+	if !ok || owner == "" || r.OperatorNamespace == "" || l["takecare.agaetis.fr/owner-ns"] != r.OperatorNamespace ||
+		name != agentPrefixes[kind]+owner {
 		return nil, nil
 	}
 	obj := newObj()
-	switch err := r.Get(ctx, client.ObjectKey{Namespace: l["takecare.agaetis.fr/owner-ns"], Name: l["takecare.agaetis.fr/owner"]}, obj); {
+	switch err := r.Get(ctx, client.ObjectKey{Namespace: r.OperatorNamespace, Name: owner}, obj); {
 	case apierrors.IsNotFound(err):
 		return nil, nil
 	case err != nil:
@@ -310,6 +332,8 @@ func (r *Reconciler) role(ctx context.Context, l map[string]string) (*pisteur.Ro
 	case *v1alpha1.TakeCareIntendant:
 		out.Level = o.Status.Level
 	case *v1alpha1.TakeCareGuide:
+		out.Level = o.Status.Level
+	case *v1alpha1.TakeCareCoach:
 		out.Level = o.Status.Level
 	}
 	if out.Level == "" {

@@ -40,6 +40,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
 	"github.com/agaetis-it/takecare-agents/internal/controller/approvedlist"
+	"github.com/agaetis-it/takecare-agents/internal/controller/coach"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 	"github.com/agaetis-it/takecare-agents/internal/controller/demo"
 	"github.com/agaetis-it/takecare-agents/internal/controller/equipment"
@@ -411,6 +412,22 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 	}
 	if err := mgr.Add(runner); err != nil {
 		return fmt.Errorf("add the review runner: %w", err)
+	}
+	return nil
+}
+
+// setupCoach sets up the Coach (spec 19): its controller (its conditions,
+// its scope, the validity of its peaks, its routes on the gateway and its
+// agent in the engine). Its reviews come with lot CO1b2.
+func setupCoach(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns) error {
+	if err := (&coach.Reconciler{
+		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("takecare-operator"),
+		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
+		Engine: engineAgents(mgr), Models: &kagent0103.Models{Client: mgr.GetClient()},
+		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
+		Bib:    rr.bib, BibEvents: rr.keys.Subscribe(),
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Coach controller: %w", err)
 	}
 	return nil
 }
@@ -821,7 +838,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
 		bib:    roleBib, keys: keys,
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
-		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupGuide(mgr, cfg, mcpClient, roleRuns{
+		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupCoach(mgr, cfg, mcpClient, roleRuns{bib: roleBib, keys: keys}), setupGuide(mgr, cfg, mcpClient, roleRuns{
 			a2a: a2aRuns, metrics: runMetrics,
 			tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/guide"),
 			bib:    roleBib, keys: keys,

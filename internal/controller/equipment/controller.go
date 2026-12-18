@@ -94,7 +94,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 	return ctrl.Result{}, nil
 }
 
-// roles lists the five role kinds of the operator namespace.
+// roles lists the six role kinds of the operator namespace.
 func (r *Reconciler) roles(ctx context.Context) ([]role, error) {
 	var out []role
 	in := client.InNamespace(r.OperatorNamespace)
@@ -103,7 +103,8 @@ func (r *Reconciler) roles(ctx context.Context) ([]role, error) {
 	var mecanos v1alpha1.TakeCareMecanoList
 	var guides v1alpha1.TakeCareGuideList
 	var intendants v1alpha1.TakeCareIntendantList
-	for _, l := range []client.ObjectList{&docs, &kines, &mecanos, &guides, &intendants} {
+	var coaches v1alpha1.TakeCareCoachList
+	for _, l := range []client.ObjectList{&docs, &kines, &mecanos, &guides, &intendants, &coaches} {
 		if err := r.List(ctx, l, in); err != nil {
 			return nil, fmt.Errorf("list the roles: %w", err)
 		}
@@ -126,6 +127,9 @@ func (r *Reconciler) roles(ctx context.Context) ([]role, error) {
 	for i := range intendants.Items {
 		add(KindIntendant, &intendants.Items[i], intendants.Items[i].Status.RoleStatus)
 	}
+	for i := range coaches.Items {
+		add(KindCoach, &coaches.Items[i], coaches.Items[i].Status.RoleStatus)
+	}
 	return out, nil
 }
 
@@ -136,9 +140,10 @@ const (
 	KindMecano    = "TakeCareMecano"
 	KindGuide     = "TakeCareGuide"
 	KindIntendant = "TakeCareIntendant"
+	KindCoach     = "TakeCareCoach"
 )
 
-var kinds = []string{KindDoc, KindKine, KindMecano, KindGuide, KindIntendant}
+var kinds = []string{KindDoc, KindKine, KindMecano, KindGuide, KindIntendant, KindCoach}
 
 var pieces = []v1alpha1.EquipmentPiece{v1alpha1.PieceMCPServer, v1alpha1.PieceInstructions}
 
@@ -269,6 +274,8 @@ func equipped(o client.Object) *metav1.Condition {
 		conds = x.Status.Conditions
 	case *v1alpha1.TakeCareIntendant:
 		conds = x.Status.Conditions
+	case *v1alpha1.TakeCareCoach:
+		conds = x.Status.Conditions
 	}
 	c := meta.FindStatusCondition(conds, v1alpha1.ConditionEquipped)
 	if c == nil {
@@ -288,7 +295,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	b := ctrl.NewControllerManagedBy(mgr).
 		Named("equipment").
 		For(&v1alpha1.TakeCareEquipmentList{}, builder.WithPredicates(predicate.GenerationChangedPredicate{}))
-	for _, o := range []client.Object{&v1alpha1.TakeCareDoc{}, &v1alpha1.TakeCareKine{}, &v1alpha1.TakeCareMecano{}, &v1alpha1.TakeCareGuide{}, &v1alpha1.TakeCareIntendant{}} {
+	for _, o := range []client.Object{&v1alpha1.TakeCareDoc{}, &v1alpha1.TakeCareKine{}, &v1alpha1.TakeCareMecano{}, &v1alpha1.TakeCareGuide{}, &v1alpha1.TakeCareIntendant{}, &v1alpha1.TakeCareCoach{}} {
 		b = b.Watches(o, toList, builder.WithPredicates(inOperatorNS, equippedChanged))
 	}
 	return b.Complete(r)

@@ -14,9 +14,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 )
 
 const (
@@ -31,12 +33,16 @@ const (
 	wantOnePeak      = "a BeforePeak or AfterPeak review covers exactly one peak"
 	wantClusterSlot  = "connectors.cluster"
 	wantLoad         = "loadPercent"
+	wantDestination  = "a report destination is at most 253 characters"
+	wantContentTool  = "a content tool's name is made of A-Z, a-z, 0-9, _, - and ."
+	wantTimeout      = "reviews.timeout is positive, at most 2h"
 	connChanges      = "deployments"
 	nsProduction     = "shop-production"
 	peakFirst        = "winter-sales-00"
 	wlCheckout       = "checkout-api"
 	kindHPA          = "HorizontalPodAutoscaler"
 	groupAutoscaling = "autoscaling"
+	keyTimeout       = "timeout"
 )
 
 func at(s string) metav1.Time {
@@ -105,6 +111,26 @@ func TestCoachValidation(t *testing.T) {
 		{case17Knowledge, func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Knowledge = names(17) }, wantKnowledge},
 		{"changes slot past 16", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Changes = names(17) }, "connectors.changes"},
 		{"map name past 253", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Map = strings.Repeat("m", 254) }, connMap},
+		{"connector names at 253, with dots", func(c *v1alpha1.TakeCareCoach) {
+			c.Spec.Connectors.Metrics, c.Spec.Connectors.Report = padded("prom.team-a.", 253), "slack.ops"
+		}, ""},
+		{"a metrics connector in upper case", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Metrics = "Prometheus" }, wantPattern},
+		{"a cluster connector with an underscore", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Cluster = []string{"kube_1"} }, wantPattern},
+		{"a knowledge connector ending in a dash", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Knowledge = []string{"runbooks-"} }, wantPattern},
+		{"a report connector with a space", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Report = "slack ops" }, wantPattern},
+		{"a history connector with a slash", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.History = "a/b" }, wantPattern},
+		{"a changes connector with a leading dot", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Changes = []string{".deploys"} }, wantPattern},
+		{"a map connector in upper case", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Map = "Map" }, wantPattern},
+		{"report destinations at 253", func(c *v1alpha1.TakeCareCoach) {
+			c.Spec.Report = v1alpha1.ReportDestinations{Apprentice: strings.Repeat("é", 253), Practitioner: strings.Repeat("d", 253)}
+		}, ""},
+		{"an apprentice destination past 253", func(c *v1alpha1.TakeCareCoach) { c.Spec.Report.Apprentice = strings.Repeat("d", 254) }, wantDestination},
+		{"a practitioner destination past 253", func(c *v1alpha1.TakeCareCoach) { c.Spec.Report.Practitioner = strings.Repeat("é", 254) }, wantDestination},
+		{"a content tool at 128", func(c *v1alpha1.TakeCareCoach) { c.Spec.ContentTools = []string{toolPodsLog, strings.Repeat("t", 128)} }, ""},
+		{"a content tool past 128", func(c *v1alpha1.TakeCareCoach) { c.Spec.ContentTools = []string{"pods_log", strings.Repeat("t", 129)} }, wantTooLong},
+		{"a content tool with dots and dashes", func(c *v1alpha1.TakeCareCoach) { c.Spec.ContentTools = []string{"admin.tools-list_v2"} }, ""},
+		{"a content tool with a slash", func(c *v1alpha1.TakeCareCoach) { c.Spec.ContentTools = []string{"pods/log"} }, wantContentTool},
+		{"a content tool with a letter outside ASCII", func(c *v1alpha1.TakeCareCoach) { c.Spec.ContentTools = []string{"journalé"} }, wantContentTool},
 		{caseUnknownLevel, func(c *v1alpha1.TakeCareCoach) { c.Spec.Level = badLevel }, wantLevel},
 		{caseNameAtBound, func(c *v1alpha1.TakeCareCoach) { c.Name = padded(c.Name, v1alpha1.MaxCoachName) }, ""},
 		{caseNamePastBound, func(c *v1alpha1.TakeCareCoach) { c.Name = padded(c.Name, v1alpha1.MaxCoachName+1) }, v1alpha1.MessageCoachName},
@@ -149,7 +175,9 @@ func TestCoachValidation(t *testing.T) {
 		{"replay at the end", func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.After = "0s" }, ""},
 		{"replay in upper case none", func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.After = "None" }, "reviews.after is none, or between 0 and 720h"},
 		{"replay not a duration", func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.After = "tomorrow" }, "reviews.after"},
-		{"a review deadline of zero", func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.Timeout = duration(0) }, "reviews.timeout must be positive"},
+		{"a review deadline of zero", func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.Timeout = duration(0) }, wantTimeout},
+		{"a review deadline of 2h", func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.Timeout = duration(2 * time.Hour) }, ""},
+		{"a review deadline past 2h", func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.Timeout = duration(2*time.Hour + time.Second) }, wantTimeout},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,6 +231,40 @@ func TestCoachPeakTimesInUTC(t *testing.T) {
 	checkError(t, createRaw(t, doc("2027-13-07T07:00:00Z")), "start")
 }
 
+// The Coach's durations are at most 32 characters, the longest a valid
+// value padded with zeros can take: the size of the stored object is
+// measured at that bound.
+func TestCoachDurationsAtMost32Characters(t *testing.T) {
+	doc := func(set func(spec map[string]any, d string), d string) map[string]any {
+		c := coachFixture()
+		c.TypeMeta = metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: v1alpha1.KindTakeCareCoach}
+		raw, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		set(m["spec"].(map[string]any), d)
+		return m
+	}
+	at32, at33 := strings.Repeat("0", 30)+"1h", strings.Repeat("0", 31)+"1h"
+	for _, f := range []struct {
+		name string
+		set  func(spec map[string]any, d string)
+	}{
+		{"readiness.warmup", func(s map[string]any, d string) { s["readiness"] = map[string]any{"warmup": d} }},
+		{"reviews.before", func(s map[string]any, d string) { s["reviews"] = map[string]any{"before": []any{d}} }},
+		{"reviews.timeout", func(s map[string]any, d string) { s["reviews"] = map[string]any{keyTimeout: d} }},
+	} {
+		t.Run(f.name, func(t *testing.T) {
+			checkError(t, createRaw(t, doc(f.set, at32)), "")
+			checkError(t, createRaw(t, doc(f.set, at33)), wantTooLong)
+		})
+	}
+}
+
 func peakReviewFixture() *v1alpha1.TakeCarePeakReview {
 	return &v1alpha1.TakeCarePeakReview{
 		Name: uniqueName("peakreview"), Namespace: testNamespace,
@@ -246,6 +308,8 @@ func TestPeakReviewValidation(t *testing.T) {
 		}, wantDuplicate},
 		{"another role's kind", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Kind = v1alpha1.KindTakeCareMecano }, "a peak review belongs to a TakeCareCoach"},
 		{caseUnknownRoleKind, func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Kind = "TakeCareNutri" }, wantKind},
+		{"a Coach's name at 253", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = strings.Repeat("é", 253) }, ""},
+		{"a Coach's name past 253", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = strings.Repeat("c", 254) }, "coachRef.name is at most 253 characters"},
 		{"a trigger outside the list", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.Trigger = "Schedule" }, "spec.trigger"},
 		{caseNameAtBound, func(r *v1alpha1.TakeCarePeakReview) { r.Name = padded(r.Name, v1alpha1.MaxPeakReviewName) }, ""},
 		{caseNamePastBound, func(r *v1alpha1.TakeCarePeakReview) { r.Name = padded(r.Name, v1alpha1.MaxPeakReviewName+1) }, v1alpha1.MessagePeakReviewName},
@@ -354,8 +418,24 @@ func floorLine(peak v1alpha1.PeakName, wl v1alpha1.WorkloadRef, win v1alpha1.Pea
 
 // The Coach's status at its bound (spec 19 §6.3): 1,000 floor lines of
 // realistic names, then the byte cap at the longest names CEL admits,
-// written through the status subresource. The stored object, managedFields
-// included, stays under 1.25 MiB.
+// written through the status subresource, as the real Coach is stored:
+// every condition it writes with its message at the controller's cap,
+// every other status field at its bound, a person's pause annotation and
+// the controller's finalizer, each written by its own field manager. The
+// stored object, managedFields included, stays under 1.25 MiB. The Coach
+// never writes RoleStatus's blind spots (its reviews hold them, spec 19
+// §6.4), so they are left out. Any new field of the Coach, spec or status,
+// runs this test again with the field at its bound.
+//
+// Every value of a Coach or a peak review has a bound in characters: a
+// name or a connector's at its pattern's longest, a duration at 32, a
+// content tool's name at 128 of MCP's characters, a report destination
+// and a review's coachRef.name at 253 of any character. A bound counts
+// characters, not bytes: the free text is filled with "<", which JSON
+// writes as < (six bytes, more than any UTF-8 character's four), and
+// the durations' 32 characters are added to what a typed object writes.
+// This corrects #555's open question 19, which named two unbounded fields
+// where six were.
 func TestCoachStatusSizeAtItsBound(t *testing.T) {
 	ctx := context.Background()
 	win := v1alpha1.PeakWindow{From: at("2027-01-07T06:00:00Z"), To: at("2027-01-07T22:00:00Z")}
@@ -401,16 +481,27 @@ func TestCoachStatusSizeAtItsBound(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := coachFixture()
 			tc.spec(t, c)
+			c.Finalizers = []string{"takecare.agaetis.fr/engine-objects"}
 			if err := createIn(ctx, t, c); err != nil {
 				t.Fatal(err)
+			}
+			// Runs before createIn's deletion: the finalizer goes first.
+			t.Cleanup(func() {
+				_ = k8sClient.Patch(context.WithoutCancel(ctx), c.DeepCopy(), client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`)))
+			})
+			// A person's pause, written by the command's own field manager.
+			pause := fmt.Sprintf(`{"metadata":{"annotations":{%q:"2027-01-07T22:00:00Z"}}}`, v1alpha1.AnnotationPausedUntil)
+			if err := k8sClient.Patch(ctx, c, client.RawPatch(types.MergePatchType, []byte(pause)), client.FieldOwner("takecare")); err != nil {
+				t.Fatalf("pause the Coach: %v", err)
 			}
 			tc.fill(c)
 			if err := k8sClient.Status().Update(ctx, c); err != nil {
 				t.Fatalf("write the status: %v", err)
 			}
 			// A second writer's field manager, as the controller and a
-			// person's edit would leave.
-			c.Status.LastReview = "peakdecl-0123456789"
+			// person's edit would leave, with every status field at its
+			// bound.
+			fullStatus(c)
 			if err := k8sClient.Status().Update(ctx, c, client.FieldOwner("takecare-operator")); err != nil {
 				t.Fatalf("write the status again: %v", err)
 			}
@@ -422,10 +513,16 @@ func TestCoachStatusSizeAtItsBound(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("%d floor lines, %d floorIncomplete entries, spec %d bytes, annotations %d bytes, managedFields %d bytes: %d bytes stored",
-				len(stored.Status.Floor), len(stored.Status.FloorIncomplete), jsonSize(t, stored.Spec), jsonSize(t, stored.Annotations), jsonSize(t, stored.ManagedFields), len(raw))
-			if len(raw) >= maxStoredBytes {
-				t.Errorf("the stored Coach is %d bytes, want under %d", len(raw), maxStoredBytes)
+			if len(stored.Status.Conditions) != len(coachConditions) || stored.Status.PeaksChange == nil || stored.Annotations[v1alpha1.AnnotationPausedUntil] == "" || len(stored.Finalizers) != 1 {
+				t.Fatalf("the stored Coach is not at its bound: %d conditions, peaksChange %v, annotations %v, finalizers %v",
+					len(stored.Status.Conditions), stored.Status.PeaksChange, stored.Annotations, stored.Finalizers)
+			}
+			size := len(raw) + durationSlack(&stored)
+			t.Logf("%d floor lines, %d floorIncomplete entries, spec %d bytes, annotations %d bytes, conditions %d bytes, managedFields %d bytes, durations at 32 characters %d bytes: %d bytes stored, %d under %d",
+				len(stored.Status.Floor), len(stored.Status.FloorIncomplete), jsonSize(t, stored.Spec), jsonSize(t, stored.Annotations), jsonSize(t, stored.Status.Conditions),
+				jsonSize(t, stored.ManagedFields), durationSlack(&stored), size, maxStoredBytes-size, maxStoredBytes)
+			if size >= maxStoredBytes {
+				t.Errorf("the stored Coach is %d bytes, want under %d", size, maxStoredBytes)
 			}
 		})
 	}
@@ -598,9 +695,85 @@ func jsonSize(t *testing.T, v any) int {
 	return len(raw)
 }
 
+// costliest is the character JSON writes the longest: "<" is written
+// <, six bytes, more than any UTF-8 character (four at most). A
+// bound counts characters, so the free-text fields are filled with it.
+const costliest = "<"
+
+// coachConditions are the conditions the Coach's controller writes, each
+// with the reason of its longest message (internal/controller/coach).
+var coachConditions = map[string]string{
+	v1alpha1.ConditionReady:           "InstructionsNotListed",
+	v1alpha1.ConditionLevelSupported:  "NotImplemented",
+	v1alpha1.ConditionModelResolved:   "ModelNotResolved",
+	v1alpha1.ConditionConnectorsReady: "ClusterConnectorMissing",
+	v1alpha1.ConditionEngineReady:     "TooManyToolServers",
+	v1alpha1.ConditionPeaksValid:      "BaselineOutOfRange",
+	v1alpha1.ConditionPaused:          "PauseIgnored",
+	v1alpha1.ConditionEquipped:        "ConnectorLeftOut",
+}
+
+// fullStatus sets every status field but the floor at its bound: each
+// condition with a message at the controller's cap (equipment.MaxMessage,
+// which the Coach's controller and the equipment list hold), the review
+// fields at their longest. RoleStatus's blind spots stay unset: the Coach
+// never writes them.
+func fullStatus(c *v1alpha1.TakeCareCoach) {
+	st := &c.Status
+	when := metav1.NewTime(time.Date(2027, 1, 7, 22, 0, 0, 0, time.UTC))
+	line := "connector c000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not Ready; "
+	message := strings.Repeat(line, equipment.MaxMessage/len(line)+1)[:equipment.MaxMessage]
+	st.Conditions = nil
+	for condType, reason := range coachConditions {
+		st.Conditions = append(st.Conditions, metav1.Condition{
+			Type: condType, Status: metav1.ConditionFalse, Reason: reason, Message: message,
+			ObservedGeneration: 1 << 62, LastTransitionTime: when,
+		})
+	}
+	st.ObservedGeneration = 1 << 62
+	st.Level = v1alpha1.LevelPractitioner
+	st.Pause = &v1alpha1.PauseStatus{Until: when, Since: when}
+	st.LastReview = strings.Repeat("r", 63)
+	st.LastReviewTime, st.NextReviewTime, st.RenderPendingSince = &when, &when, &when
+	st.NextReview = &v1alpha1.NextPeakReview{Peak: v1alpha1.PeakName(strings.Repeat("p", 40)), Offset: &metav1.Duration{Duration: 720 * time.Hour}}
+	st.PendingTrigger = v1alpha1.PeakReviewTriggerDeclared
+	st.PeaksChange = &v1alpha1.PeaksChange{Hash: strings.Repeat("0", 64), First: when, Last: when}
+}
+
+// wide is n characters of free text, starting with prefix, at the most
+// bytes each.
+func wide(prefix string, n int) string {
+	return prefix + strings.Repeat(costliest, n-len([]rune(prefix)))
+}
+
+// durationSlack is what the Coach's durations would add at 32 characters
+// each: a typed object writes them in their shortest form, so the measure
+// adds the difference. A spec duration is written in the spec and in
+// kubectl's copy; a reviews.before offset a third time, as the key of its
+// entry in managedFields (a set's values are its keys); the next review's
+// offset once, in the status.
+func durationSlack(c *v1alpha1.TakeCareCoach) int {
+	short := func(d *metav1.Duration) int {
+		if d == nil {
+			return 0
+		}
+		return 32 - len(d.Duration.String())
+	}
+	n := 2 * (32 - len(c.Spec.Reviews.After) + short(c.Spec.Readiness.Warmup) + short(c.Spec.Reviews.Timeout))
+	for i := range c.Spec.Reviews.Before {
+		n += 3 * short(&c.Spec.Reviews.Before[i])
+	}
+	if c.Status.NextReview != nil {
+		n += short(c.Status.NextReview.Offset)
+	}
+	return n
+}
+
 // longestCoachSpec fills a Coach's name and spec at their bounds, applied
-// with kubectl. The API puts no length on a report destination nor on a
-// content tool's name: they take 253 and 63 characters here.
+// with kubectl. Every field has a bound in characters: a name or a
+// connector's or a content tool's at its pattern's longest, a duration at
+// 32 characters (added by durationSlack), and the free text (the nickname,
+// the report destinations) at its bound in the costliest character.
 func longestCoachSpec(t *testing.T, c *v1alpha1.TakeCareCoach) {
 	t.Helper()
 	long := func(prefix string, i, n int) string { return padded(fmt.Sprintf("%s%03d", prefix, i), n) }
@@ -617,14 +790,18 @@ func longestCoachSpec(t *testing.T, c *v1alpha1.TakeCareCoach) {
 			Cluster: slot(), Metrics: long("c", 0, 253), Map: long("c", 0, 253), Changes: slot(),
 			History: long("c", 0, 253), Knowledge: slot(), Report: long("c", 0, 253),
 		},
-		Report: v1alpha1.ReportDestinations{Apprentice: long("d", 0, 253), Practitioner: long("d", 1, 253)},
+		Report: v1alpha1.ReportDestinations{Apprentice: wide("d0", 253), Practitioner: wide("d1", 253)},
 		Peaks:  peaks(v1alpha1.MaxCoachPeaks),
-		Reviews: v1alpha1.CoachReviewSettings{Before: []metav1.Duration{
-			{Duration: 168 * time.Hour}, {Duration: 72 * time.Hour}, {Duration: 24 * time.Hour}, {Duration: time.Hour},
-		}},
+		// Every defaulted field written explicitly, so that kubectl's copy
+		// holds it too.
+		Reviews: v1alpha1.CoachReviewSettings{
+			Before: []metav1.Duration{{Duration: 168 * time.Hour}, {Duration: 72 * time.Hour}, {Duration: 24 * time.Hour}, {Duration: time.Hour}},
+			After:  "720h", Timeout: &metav1.Duration{Duration: 2 * time.Hour},
+		},
+		Readiness: v1alpha1.CoachReadiness{HeadroomPercent: new(int32(100)), Warmup: &metav1.Duration{Duration: 24 * time.Hour}},
 	}
-	c.Spec.Level, c.Spec.Model = v1alpha1.LevelPractitioner, &v1alpha1.ModelRef{Name: long("m", 0, 63)}
-	c.Spec.DisplayName = v1alpha1.DisplayName(strings.Repeat("🏔", 32))
+	c.Spec.Level, c.Spec.Model, c.Spec.Suspend = v1alpha1.LevelPractitioner, &v1alpha1.ModelRef{Name: long("m", 0, 63)}, true
+	c.Spec.DisplayName = v1alpha1.DisplayName(wide("", 32))
 	for i := range v1alpha1.MaxCoachNamespaces {
 		c.Spec.Scope.Namespaces = append(c.Spec.Scope.Namespaces, v1alpha1.Namespace(long("n", i, 63)))
 	}
@@ -632,7 +809,7 @@ func longestCoachSpec(t *testing.T, c *v1alpha1.TakeCareCoach) {
 		c.Spec.Scope.Entities = append(c.Spec.Scope.Entities, v1alpha1.EntityKey(long("compute/e", i, 253)))
 	}
 	for i := range 50 {
-		c.Spec.ContentTools = append(c.Spec.ContentTools, long("t", i, 63))
+		c.Spec.ContentTools = append(c.Spec.ContentTools, long("t", i, 128))
 	}
 	for i := range c.Spec.Peaks {
 		p := &c.Spec.Peaks[i]
@@ -643,11 +820,12 @@ func longestCoachSpec(t *testing.T, c *v1alpha1.TakeCareCoach) {
 }
 
 // longestReviewSpec fills a review's name and spec at their bounds, applied
-// with kubectl.
+// with kubectl: the Coach's name, free text for the API, at 253 characters
+// in the costliest character.
 func longestReviewSpec(t *testing.T, r *v1alpha1.TakeCarePeakReview) {
 	t.Helper()
 	r.Name = padded(r.Name, 63)
-	r.Spec.CoachRef.Name = strings.Repeat("c", v1alpha1.MaxCoachName)
+	r.Spec.CoachRef.Name = wide("", 253)
 	r.Spec.Trigger, r.Spec.Level, r.Spec.Silent = v1alpha1.PeakReviewTriggerOnDemand, v1alpha1.LevelPractitioner, true
 	r.Spec.Peaks = nil
 	for i := range 4 {

@@ -159,9 +159,11 @@ type RoleCommonSpec struct {
 	// Tools classed content (their result carries payload: logs, object
 	// contents, ConfigMap data) the role may use, at every level; a
 	// content tool not listed here never enters the role's allow-list
-	// (ADR 0014 §5). Not enforced yet.
+	// (ADR 0014 §5). Not enforced yet. A name is at most 128 characters,
+	// MCP's bound for a tool's name.
 	// +kubebuilder:validation:MaxItems=50
 	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=128
 	// +listType=set
 	// +optional
 	ContentTools []string `json:"contentTools,omitempty"`

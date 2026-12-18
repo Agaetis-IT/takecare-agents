@@ -4,7 +4,7 @@
 // Package kubeact is the takecare command's write client (ADR 0023, spec
 // 13 §14): it creates a TakeCareVerdict, sets or removes the annotation
 // takecare.agaetis.fr/paused-until on a TakeCareDoc, TakeCareIntendant,
-// TakeCareKine or TakeCareMecano, and creates the SelfSubjectReview that
+// TakeCareKine, TakeCareMecano or TakeCareCoach, and creates the SelfSubjectReview that
 // names the verdict's actor. No other write, kind or field is reachable
 // from it: its method set holds these operations only, and its transport
 // refuses any other request before it leaves the process.
@@ -53,11 +53,12 @@ var Pausable = map[string]string{
 	v1alpha1.KindTakeCareIntendant: "takecareintendants",
 	v1alpha1.KindTakeCareKine:      "takecarekines",
 	v1alpha1.KindTakeCareMecano:    "takecaremecanos",
+	v1alpha1.KindTakeCareCoach:     "takecarecoaches",
 }
 
 // ErrNotPausable is the refusal of a kind outside Pausable, the Ranger's
 // and the Pisteur's included, before any request.
-var ErrNotPausable = errors.New("only a TakeCareDoc, TakeCareIntendant, TakeCareKine or TakeCareMecano is paused: a guardrail (the Ranger, the Pisteur) never is")
+var ErrNotPausable = errors.New("only a TakeCareDoc, TakeCareIntendant, TakeCareKine, TakeCareMecano or TakeCareCoach is paused: a guardrail (the Ranger, the Pisteur) never is")
 
 // Role names a role to pause or resume, in its namespace.
 type Role struct {
@@ -237,7 +238,7 @@ var groupPath = "/apis/" + v1alpha1.GroupVersion.String()
 // patch of one pausable role, the SelfSubjectReview.
 var (
 	verdictPath = regexp.MustCompile(`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/[a-z0-9-]+/takecareverdicts$`)
-	rolePath    = regexp.MustCompile(`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/[a-z0-9-]+/(takecaredocs|takecareintendants|takecarekines|takecaremecanos)/[a-z0-9.-]+$`)
+	rolePath    = regexp.MustCompile(`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/[a-z0-9-]+/(takecaredocs|takecareintendants|takecarekines|takecaremecanos|takecarecoaches)/[a-z0-9.-]+$`)
 )
 
 // actionsOnly refuses, before it leaves the process, every request but

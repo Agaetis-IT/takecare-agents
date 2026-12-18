@@ -26,15 +26,25 @@ import (
 // maxBibDrift bounds status.inventory.bibDrift; bibDrifts counts them all.
 const maxBibDrift = 50
 
-// roleKinds are the roles whose agents carry a Bib, by the value of
-// their agents' role label, with their resource's kind.
-var roleKinds = map[string]string{
-	"doc": v1alpha1.KindTakeCareDoc, "kine": v1alpha1.KindTakeCareKine, "mecano": v1alpha1.KindTakeCareMecano,
-	"guide": v1alpha1.KindTakeCareGuide, Kind: v1alpha1.KindTakeCareIntendant,
+// bibRole is a role whose agents carry a Bib: its resource's kind, and
+// the prefix of its Agent's name, which a role names with its prefix and
+// its own name.
+type bibRole struct{ kind, agentPrefix string }
+
+// bibRoles are the roles whose agents carry a Bib, by the value of their
+// agents' role label.
+var bibRoles = map[string]bibRole{
+	"doc":    {v1alpha1.KindTakeCareDoc, v1alpha1.DocAgentPrefix},
+	"kine":   {v1alpha1.KindTakeCareKine, v1alpha1.KineAgentPrefix},
+	"mecano": {v1alpha1.KindTakeCareMecano, v1alpha1.MecanoAgentPrefix},
+	"guide":  {v1alpha1.KindTakeCareGuide, v1alpha1.GuideAgentPrefix},
+	Kind:     {v1alpha1.KindTakeCareIntendant, v1alpha1.IntendantAgentPrefix},
+	"coach":  {v1alpha1.KindTakeCareCoach, v1alpha1.CoachAgentPrefix},
 }
 
 // operatorCalls are the roles whose MCP routes the operator calls itself,
-// with its own token (ADR 0030, decision 5).
+// with its own token (ADR 0030, decision 5). Not the Coach yet: its
+// collector calls its metrics route from lot CO2, which adds it here.
 var operatorCalls = map[string]bool{"mecano": true, Kind: true}
 
 // ownAgent is a TakeCare agent as the attestation reads it.
@@ -79,7 +89,7 @@ func (w *Runner) attest(ctx context.Context, in *v1alpha1.TakeCareIntendant, gat
 	if w.Bib == nil || w.EngineNamespace == "" {
 		return out, nil
 	}
-	agents, err := w.ownAgents(ctx)
+	agents, err := w.ownAgents(ctx, in.Namespace)
 	if err != nil {
 		return out, err
 	}
@@ -152,10 +162,13 @@ func (a attestation) apply(inv *v1alpha1.Inventory, engineNamespace string) {
 // maxSubject is status.inventory.items[].subject's bound in the API.
 const maxSubject = 339
 
-// ownAgents are the engine namespace's Agents that a role owns, by their
-// role and owner labels, with whether each carries the Bib sidecar with
-// the pinned image.
-func (w *Runner) ownAgents(ctx context.Context) ([]ownAgent, error) {
+// ownAgents are the engine namespace's Agents that a role of namespace
+// owns, with whether each carries the Bib sidecar with the pinned image.
+// An engine object is trusted as a role's only when its name and owner
+// namespace match: its owner namespace is namespace, and its name is the
+// role's agent prefix and the owner's name. Any other Agent is not
+// attested.
+func (w *Runner) ownAgents(ctx context.Context, namespace string) ([]ownAgent, error) {
 	var out []ownAgent
 	for _, gvk := range w.AgentKinds {
 		if gvk.Kind != discovery.ItemAgent {
@@ -169,7 +182,10 @@ func (w *Runner) ownAgents(ctx context.Context) ([]ownAgent, error) {
 		for i := range list.Items {
 			o := &list.Items[i]
 			l := o.GetLabels()
-			if roleKinds[l[v1alpha1.LabelRole]] == "" || l[ownerLabel] == "" || l[ownerNSLabel] == "" {
+			role := l[v1alpha1.LabelRole]
+			r, ok := bibRoles[role]
+			if !ok || l[ownerLabel] == "" || namespace == "" || l[ownerNSLabel] != namespace ||
+				o.GetName() != r.agentPrefix+l[ownerLabel] {
 				continue
 			}
 			out = append(out, ownAgent{name: o.GetName(), role: l[v1alpha1.LabelRole], owner: l[ownerLabel], ownerNS: l[ownerNSLabel], sidecar: w.hasSidecar(o)})
@@ -454,7 +470,7 @@ func targets(p *unstructured.Unstructured) []target {
 // the reason BibPending: its policies wait for the agent's roll.
 func (w *Runner) bibPending(ctx context.Context, a ownAgent) (bool, error) {
 	u := &unstructured.Unstructured{}
-	u.SetGroupVersionKind(schema.GroupVersionKind{Group: v1alpha1.GroupVersion.Group, Version: v1alpha1.GroupVersion.Version, Kind: roleKinds[a.role]})
+	u.SetGroupVersionKind(schema.GroupVersionKind{Group: v1alpha1.GroupVersion.Group, Version: v1alpha1.GroupVersion.Version, Kind: bibRoles[a.role].kind})
 	if err := w.Client.Get(ctx, client.ObjectKey{Namespace: a.ownerNS, Name: a.owner}, u); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}

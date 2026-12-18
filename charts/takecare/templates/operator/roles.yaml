@@ -273,14 +273,22 @@ rules:
 - apiGroups:
   - takecare.agaetis.fr
   resources:
-  - takecareconnectors
+  - takecarecoaches
+  - takecaredemos
+  - takecaredocs
+  - takecareguides
+  - takecareintendants
+  - takecarekines
+  - takecaremecanos
   verbs:
   - get
   - list
+  - update
   - watch
 - apiGroups:
   - takecare.agaetis.fr
   resources:
+  - takecarecoaches/finalizers
   - takecareconnectors/finalizers
   - takecareconnectors/status
   - takecaredocs/finalizers
@@ -291,6 +299,30 @@ rules:
   - takecaresurveys/finalizers
   verbs:
   - update
+- apiGroups:
+  - takecare.agaetis.fr
+  resources:
+  - takecarecoaches/status
+  - takecaredemos/status
+  - takecaredocs/status
+  - takecareintendants/status
+  - takecareinvestigations/status
+  - takecarekines/status
+  - takecaremaintenances/status
+  - takecaremecanos/status
+  - takecarereviews/status
+  - takecaresurveys/status
+  - takecareverdicts/status
+  verbs:
+  - patch
+- apiGroups:
+  - takecare.agaetis.fr
+  resources:
+  - takecareconnectors
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - takecare.agaetis.fr
   resources:
@@ -310,35 +342,6 @@ rules:
   verbs:
   - patch
   - update
-- apiGroups:
-  - takecare.agaetis.fr
-  resources:
-  - takecaredemos
-  - takecaredocs
-  - takecareguides
-  - takecareintendants
-  - takecarekines
-  - takecaremecanos
-  verbs:
-  - get
-  - list
-  - update
-  - watch
-- apiGroups:
-  - takecare.agaetis.fr
-  resources:
-  - takecaredemos/status
-  - takecaredocs/status
-  - takecareintendants/status
-  - takecareinvestigations/status
-  - takecarekines/status
-  - takecaremaintenances/status
-  - takecaremecanos/status
-  - takecarereviews/status
-  - takecaresurveys/status
-  - takecareverdicts/status
-  verbs:
-  - patch
 - apiGroups:
   - takecare.agaetis.fr
   resources:

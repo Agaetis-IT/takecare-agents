@@ -30,7 +30,7 @@ rules:
   # patch to the annotation takecare.agaetis.fr/paused-until. Never update,
   # never the status, never the Ranger.
   - apiGroups: ["takecare.agaetis.fr"]
-    resources: ["takecaredocs", "takecareintendants", "takecarekines", "takecaremecanos"]
+    resources: ["takecaredocs", "takecareintendants", "takecarekines", "takecaremecanos", "takecarecoaches"]
     verbs: ["get", "list", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -101,7 +101,7 @@ spec:
       - apiGroups: ["takecare.agaetis.fr"]
         apiVersions: ["*"]
         operations: ["UPDATE"]
-        resources: ["takecaredocs", "takecareintendants", "takecarekines", "takecaremecanos"]
+        resources: ["takecaredocs", "takecareintendants", "takecarekines", "takecaremecanos", "takecarecoaches"]
   matchConditions:
     - name: requester-without-update
       expression: "!authorizer.group('takecare.agaetis.fr').resource(request.resource.resource).namespace(request.namespace).name(request.name).check('update').allowed()"
