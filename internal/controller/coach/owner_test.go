@@ -9,7 +9,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
@@ -23,20 +22,26 @@ func TestLabelledAgentsAreNotCoaches(t *testing.T) {
 	t.Parallel()
 	f := start(t)
 	f.platform(t)
-	const owner, ownerNS = "takecare.agaetis.fr/owner", "takecare.agaetis.fr/owner-ns"
-	agent := func(name string, l map[string]string) *unstructured.Unstructured {
-		a := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"type": "Declarative", "description": name,
-			"declarative": map[string]any{"systemMessage": "s"}}}}
+	// agent is an engine Agent of role, owned by otherCoach of ownerNS
+	// when ownerNS is not empty.
+	agent := func(name, role, ownerNS string) *unstructured.Unstructured {
+		a := &unstructured.Unstructured{}
 		a.SetGroupVersionKind(agentGVK)
 		a.SetNamespace(engineNS)
 		a.SetName(name)
+		l := map[string]string{v1alpha1.LabelRole: role, "takecare.agaetis.fr/owner": otherCoach}
+		if ownerNS != "" {
+			l["takecare.agaetis.fr/owner-ns"] = ownerNS
+		}
 		a.SetLabels(l)
+		const typeField = "type"
+		a.Object["spec"] = map[string]any{typeField: "Declarative", "description": name, "declarative": map[string]any{"systemMessage": "s"}}
 		return a
 	}
 	for _, a := range []*unstructured.Unstructured{
-		agent("foreign-coach", map[string]string{v1alpha1.LabelRole: Kind, owner: "peaks", ownerNS: "elsewhere"}),
-		agent("no-ns-coach", map[string]string{v1alpha1.LabelRole: Kind, owner: "peaks"}),
-		agent("foreign-doc", map[string]string{v1alpha1.LabelRole: "doc", owner: "peaks", ownerNS: "elsewhere"}),
+		agent("foreign-coach", Kind, elsewhere),
+		agent("no-ns-coach", Kind, ""),
+		agent("foreign-doc", "doc", elsewhere),
 	} {
 		if err := f.c.Create(context.Background(), a); err != nil {
 			t.Fatal(err)
@@ -47,12 +52,12 @@ func TestLabelledAgentsAreNotCoaches(t *testing.T) {
 	}
 	// The operator namespace's Coach is the one an agent naming it
 	// enqueues, whatever the agent's name: its reconcile renders its own.
-	own := agent("unprefixed-coach", map[string]string{v1alpha1.LabelRole: Kind, owner: "peaks", ownerNS: ns})
-	if got := f.r.owner(context.Background(), own); len(got) != 1 || got[0].Namespace != ns || got[0].Name != "peaks" {
+	own := agent("unprefixed-coach", Kind, ns)
+	if got := f.r.owner(context.Background(), own); len(got) != 1 || got[0].Namespace != ns || got[0].Name != otherCoach {
 		t.Errorf("an agent naming the operator namespace's Coach enqueues %v", got)
 	}
-	for _, namespace := range []string{"elsewhere", ""} {
-		req := ctrl.Request{NamespacedName: client.ObjectKey{Namespace: namespace, Name: "peaks"}}
+	for _, namespace := range []string{elsewhere, ""} {
+		req := ctrl.Request{Namespace: namespace, Name: otherCoach}
 		if res, err := f.r.Reconcile(context.Background(), req); err != nil || !res.IsZero() {
 			t.Errorf("a Coach in %q: %+v, %v; want nothing to do", namespace, res, err)
 		}

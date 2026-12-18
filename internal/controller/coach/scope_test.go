@@ -18,13 +18,16 @@ import (
 
 const checkout = v1alpha1.EntityKey("compute/checkout-api")
 
+// Two named clusters, each read by a cluster connector of its name.
+const eastCluster, westCluster = "east", "west"
+
 // The overlap of two Coaches' scopes (spec 19 §3.1, ADR 0015 §5).
 // On named clusters (ADR 0016 §5) a place is a namespace of one cluster:
 // the same namespace on two clusters is not shared.
 func TestSharedScope(t *testing.T) {
 	local := func(ns v1alpha1.Namespace) coverage.Place { return coverage.Place{Namespace: ns} }
-	east := func(ns v1alpha1.Namespace) coverage.Place { return coverage.Place{Cluster: "east", Namespace: ns} }
-	west := func(ns v1alpha1.Namespace) coverage.Place { return coverage.Place{Cluster: "west", Namespace: ns} }
+	east := func(ns v1alpha1.Namespace) coverage.Place { return coverage.Place{Cluster: eastCluster, Namespace: ns} }
+	west := func(ns v1alpha1.Namespace) coverage.Place { return coverage.Place{Cluster: westCluster, Namespace: ns} }
 	inShop := map[v1alpha1.EntityKey][]coverage.Place{checkout: {local(shop)}}
 	inEastShop := map[v1alpha1.EntityKey][]coverage.Place{checkout: {east(shop)}}
 	for _, tc := range []struct {
@@ -68,7 +71,7 @@ func TestScopeOfPlaces(t *testing.T) {
 		}
 		return c
 	}
-	r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(s).WithObjects(named("east", "east"), named("west", "west"), named("local", "")).Build()}
+	r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(s).WithObjects(named(eastCluster, eastCluster), named(westCluster, westCluster), named("local", "")).Build()}
 	for _, tc := range []struct {
 		name     string
 		clusters []string
@@ -76,7 +79,7 @@ func TestScopeOfPlaces(t *testing.T) {
 	}{
 		{"no cluster connector", nil, []coverage.Place{{Namespace: shop}}},
 		{"the local cluster", []string{"local"}, []coverage.Place{{Namespace: shop}}},
-		{"two named clusters", []string{"east", "west", "east"}, []coverage.Place{{Cluster: "east", Namespace: shop}, {Cluster: "west", Namespace: shop}}},
+		{"two named clusters", []string{eastCluster, westCluster, eastCluster}, []coverage.Place{{Cluster: eastCluster, Namespace: shop}, {Cluster: westCluster, Namespace: shop}}},
 		{"a connector gone", []string{"gone"}, []coverage.Place{{Namespace: shop}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -45,29 +45,37 @@ func TestAttestLabelledAgents(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	c := &v1alpha1.TakeCareCoach{Name: "peaks", Namespace: ns}
-	c.Spec.Scope = v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{"shop"}}
+	const coach, doc, peaks, foreign = "coach", "doc", "peaks", "elsewhere"
+	c := &v1alpha1.TakeCareCoach{Name: peaks, Namespace: ns}
+	c.Spec.Scope = v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{shopNS}}
 	c.Spec.Connectors.Cluster = []string{connCluster}
 	c.Spec.Connectors.Metrics = connMetrics
 	if err := admin.Create(ctx, c); err != nil {
 		t.Fatal(err)
 	}
 	gvk := (&kagent0103.Agents{}).AgentTypes()[0]
-	agent := func(name string, l map[string]string) *unstructured.Unstructured {
-		a := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"type": "Declarative", "description": name,
-			"declarative": map[string]any{"systemMessage": "s"}}}}
+	// agent is an engine Agent of role and owner, whose owner namespace
+	// is ownerNS when not empty.
+	agent := func(name, role, owner, ownerNS string) *unstructured.Unstructured {
+		a := &unstructured.Unstructured{}
 		a.SetGroupVersionKind(gvk)
 		a.SetNamespace(engineNS)
 		a.SetName(name)
+		l := map[string]string{v1alpha1.LabelRole: role, ownerLabel: owner}
+		if ownerNS != "" {
+			l[ownerNSLabel] = ownerNS
+		}
 		a.SetLabels(l)
+		const typeField = "type"
+		a.Object["spec"] = map[string]any{typeField: "Declarative", "description": name, "declarative": map[string]any{"systemMessage": "s"}}
 		return a
 	}
 	agents := []*unstructured.Unstructured{
-		agent("foreign-coach", map[string]string{v1alpha1.LabelRole: "coach", ownerLabel: "peaks", ownerNSLabel: "elsewhere"}),
-		agent("foreign-doc", map[string]string{v1alpha1.LabelRole: "doc", ownerLabel: "d", ownerNSLabel: "elsewhere"}),
-		agent("no-ns-coach", map[string]string{v1alpha1.LabelRole: "coach", ownerLabel: "peaks"}),
-		agent("no-ns-doc", map[string]string{v1alpha1.LabelRole: "doc", ownerLabel: "d"}),
-		agent("unprefixed-coach", map[string]string{v1alpha1.LabelRole: "coach", ownerLabel: "peaks", ownerNSLabel: ns}),
+		agent("foreign-coach", coach, peaks, foreign),
+		agent("foreign-doc", doc, "d", foreign),
+		agent("no-ns-coach", coach, peaks, ""),
+		agent("no-ns-doc", doc, "d", ""),
+		agent("unprefixed-coach", coach, peaks, ns),
 	}
 	for _, a := range agents {
 		if err := admin.Create(ctx, a); err != nil {

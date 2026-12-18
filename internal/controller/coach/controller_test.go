@@ -54,6 +54,15 @@ const (
 	// queryRange is the metrics connector's tool.
 	queryRange = "query_range"
 	podsLog    = "pods_log"
+	// listDeployments is the deployments connector's tool.
+	listDeployments = "list_deployments"
+	// coachName is the Coach the fixtures create, coachAgent its agent.
+	coachName  = "coach"
+	coachAgent = v1alpha1.CoachAgentPrefix + coachName
+	// otherCoach is a Coach that never exists; elsewhere a namespace
+	// that is not the operator's.
+	otherCoach = "peaks"
+	elsewhere  = "elsewhere"
 	// reasonTest is the reason of the conditions the tests set.
 	reasonTest = "Test"
 )
@@ -273,15 +282,15 @@ func (f *fixture) get(gvk schema.GroupVersionKind, namespace, name string) (*uns
 	return obj, err
 }
 
-// agentReady writes the conditions kagent sets once the pod runs, on the
-// Coach's model configuration and on its agent.
-func (f *fixture) agentReady(t *testing.T, agent string) {
+// agentReady writes the conditions kagent sets once the pod runs, on
+// coachName's model configuration and on its agent.
+func (f *fixture) agentReady(t *testing.T) {
 	t.Helper()
 	for _, gvk := range []schema.GroupVersionKind{modelConfigGVK, agentGVK} {
 		var obj *unstructured.Unstructured
-		eventually(t, gvk.Kind+" "+agent, func() (bool, string) {
+		eventually(t, gvk.Kind+" "+coachAgent, func() (bool, string) {
 			var err error
-			obj, err = f.get(gvk, engineNS, agent)
+			obj, err = f.get(gvk, engineNS, coachAgent)
 			return err == nil, fmt.Sprint(err)
 		})
 		// The controller applies these objects too: retry on a conflict.
@@ -395,14 +404,14 @@ func TestRoutes(t *testing.T) {
 	f.platform(t)
 	f.connector(t, connK8s, v1alpha1.ConnectorCluster, k8sTools, true)
 	f.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{queryRange}), true)
-	f.connector(t, connDep, v1alpha1.ConnectorChanges, tools([]string{"list_deployments"}), true)
+	f.connector(t, connDep, v1alpha1.ConnectorChanges, tools([]string{listDeployments}), true)
 	f.connector(t, connRep, v1alpha1.ConnectorReport, tools([]string{"post_message"}), true)
 	f.coach(t, "coach", func(c *v1alpha1.TakeCareCoach) {
 		c.Spec.Connectors.Changes = []string{connDep}
 		c.Spec.Connectors.Report = connRep
 		c.Spec.ContentTools = []string{podsLog}
 	})
-	f.agentReady(t, "takecare-coach-coach")
+	f.agentReady(t)
 	c := f.waitCondition(t, "coach", v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
 	for _, x := range []struct {
 		condType string
@@ -490,7 +499,7 @@ func TestRoutes(t *testing.T) {
 	eventually(t, "the Coach, its routes and its agent gone", func() (bool, string) {
 		err := f.c.Get(context.Background(), client.ObjectKeyFromObject(c), &v1alpha1.TakeCareCoach{})
 		objs := f.roleObjects(t, "coach")
-		_, agentErr := f.get(agentGVK, engineNS, "takecare-coach-coach")
+		_, agentErr := f.get(agentGVK, engineNS, coachAgent)
 		return apierrors.IsNotFound(err) && len(objs) == 0 && apierrors.IsNotFound(agentErr), fmt.Sprint(err, objs, agentErr)
 	})
 }
@@ -549,7 +558,7 @@ func TestConnectors(t *testing.T) {
 			t.Fatal(err)
 		}
 		if name == connDep {
-			conn.Status.Tools = tools([]string{"list_deployments"})
+			conn.Status.Tools = tools([]string{listDeployments})
 		}
 		f.setReady(t, &conn, true)
 	}

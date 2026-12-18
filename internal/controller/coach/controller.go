@@ -408,7 +408,7 @@ func (r *Reconciler) owner(_ context.Context, o client.Object) []reconcile.Reque
 	if l[v1alpha1.LabelRole] != Kind || l["takecare.agaetis.fr/owner"] == "" || l["takecare.agaetis.fr/owner-ns"] != r.OperatorNamespace {
 		return nil
 	}
-	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: r.OperatorNamespace, Name: l["takecare.agaetis.fr/owner"]}}}
+	return []reconcile.Request{{Namespace: r.OperatorNamespace, Name: l["takecare.agaetis.fr/owner"]}}
 }
 
 func (r *Reconciler) coaches(ctx context.Context) []reconcile.Request {

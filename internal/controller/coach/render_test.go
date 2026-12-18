@@ -49,7 +49,7 @@ func TestRenderKeepsGoing(t *testing.T) {
 	r := &Reconciler{Client: cl, Engine: &kagent0103.Agents{Client: cl}, EngineNamespace: engineNS}
 	b := binding{routes: []routes.MCP{
 		{Connector: connK8s, Backend: "mcp-" + connK8s, Tools: []string{"pods_list"}},
-		{Connector: connDep, Backend: "mcp-" + connDep, Tools: []string{"list_deployments"}},
+		{Connector: connDep, Backend: "mcp-" + connDep, Tools: []string{listDeployments}},
 	}}
 	err := r.render(context.Background(), c, role, routes.Gateway{Name: "gw"}, b, "default")
 	if !errors.Is(err, refused) || !strings.Contains(err.Error(), "connector "+connK8s) {

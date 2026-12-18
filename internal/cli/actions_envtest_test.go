@@ -31,6 +31,7 @@ const (
 	docNickname = "Pip"
 	coachName   = "peaks"
 	coachNick   = "Sky"
+	coachKube   = "kubernetes"
 	ownerTeam   = "sre"
 )
 
@@ -63,7 +64,7 @@ func TestActionsAsPerson(t *testing.T) {
 	coach := &v1alpha1.TakeCareCoach{Name: coachName, Namespace: actionsNS}
 	coach.Spec.DisplayName = coachNick
 	coach.Spec.Scope = v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{nsApps}}
-	coach.Spec.Connectors.Cluster = []string{"kubernetes"}
+	coach.Spec.Connectors.Cluster = []string{coachKube}
 	coach.Spec.Connectors.Metrics = "prometheus"
 	for _, obj := range []client.Object{
 		bind("alice-verdict", "takecare-verdict", alice),
