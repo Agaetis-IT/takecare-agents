@@ -94,8 +94,14 @@ func TestEnsureAgentWithBib(t *testing.T) {
 	if len(args) != 2 || args[0] != "--config" || args[1] != a.Sidecar.Container.Args[1] {
 		t.Errorf("args = %v, want the configuration inline", args)
 	}
-	if h, err := g.RenderedHash(ctx, engineNS, a.Name); err != nil || h != g.Hash(a) {
+	// The spec the API server stores is the render whole: an Agent with
+	// the Bib is not drifted at rest (the same, without it, in
+	// TestEnsureAgent).
+	if h, err := g.RenderedHash(ctx, a); err != nil || h != g.Hash(a) {
 		t.Errorf("rendered hash %q, %v", h, err)
+	}
+	if obj := getAgent(ctx, t, g.Client, a.Name); !sameJSON(obj.Object["spec"], renderAgent(a, agentLabels(a), g.Hash(a), namedTools(obj)).Object["spec"]) {
+		t.Errorf("the stored spec differs from the render:\n%v", obj.Object["spec"])
 	}
 	server := &unstructured.Unstructured{}
 	server.SetGroupVersionKind(remoteMCPServerGVK)

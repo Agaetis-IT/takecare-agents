@@ -484,7 +484,7 @@ func (r *Reconciler) gatewayLayer(ctx context.Context, p *v1alpha1.TakeCarePlatf
 // the running agent does not have yet. Applied in one pass, the render
 // rolls the agent once (ADR 0030, decision 8).
 func (r *Reconciler) renderAgent(ctx context.Context, d *v1alpha1.TakeCareDoc, desired engine.Agent, model engine.Model, st *status) (time.Duration, error) {
-	current, err := r.Engine.RenderedHash(ctx, desired.Namespace, desired.Name)
+	current, err := r.Engine.RenderedHash(ctx, desired)
 	if err != nil {
 		return 0, err
 	}

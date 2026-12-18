@@ -122,14 +122,21 @@ func TestEnsureAgent(t *testing.T) {
 	t.Run("the hash changes with the rendering, and is recorded", func(t *testing.T) {
 		b := sampleAgent()
 		b.Tools = b.Tools[:1]
-		got, err := g.RenderedHash(ctx, engineNS, "takecare-doc")
+		got, err := g.RenderedHash(ctx, b)
 		if err != nil || got != g.Hash(b) {
 			t.Errorf("rendered hash %q, %v; want %q", got, err, g.Hash(b))
+		}
+		// The spec the API server stores is the render whole: the Agent
+		// is not drifted at rest.
+		if obj := getAgent(ctx, t, c, b.Name); !sameJSON(obj.Object["spec"], renderAgent(b, agentLabels(b), g.Hash(b), namedTools(obj)).Object["spec"]) {
+			t.Errorf("the stored spec differs from the render:\n%v", obj.Object["spec"])
 		}
 		if g.Hash(b) == g.Hash(sampleAgent()) {
 			t.Error("two renderings share a hash")
 		}
-		if h, err := g.RenderedHash(ctx, engineNS, "absent"); err != nil || h != "" {
+		absent := sampleAgent()
+		absent.Name = "absent"
+		if h, err := g.RenderedHash(ctx, absent); err != nil || h != "" {
 			t.Errorf("absent agent: %q, %v", h, err)
 		}
 	})

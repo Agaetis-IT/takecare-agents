@@ -297,7 +297,7 @@ func TestEnsureAgentFailures(t *testing.T) {
 		}
 		assertNamedExist(ctx, t, base, a.Name, fmt.Sprintf("after a failure at %v", rec.writes[step]))
 		g := &Agents{Client: base}
-		if h, _ := g.RenderedHash(ctx, engineNS, b.Name); h == g.Hash(b) {
+		if h, _ := g.RenderedHash(ctx, b); h == g.Hash(b) {
 			err = g.PruneServers(ctx, b)
 		} else {
 			err = g.EnsureAgent(ctx, b)
@@ -355,15 +355,31 @@ func TestUpgradeFromConnectorNames(t *testing.T) {
 	if err := c.Patch(ctx, agent, client.Apply, client.FieldOwner("takecare-operator"), client.ForceOwnership); err != nil { //nolint:staticcheck // as above
 		t.Fatal(err)
 	}
+	if err := c.Patch(ctx, instructionsConfigMap(a), client.Apply, client.FieldOwner("takecare-operator"), client.ForceOwnership); err != nil { //nolint:staticcheck // as above
+		t.Fatal(err)
+	}
 
 	held := func(t *testing.T, d engine.Agent, servers []string) {
 		t.Helper()
+		versions := func() string {
+			cm := &corev1.ConfigMap{}
+			if err := c.Get(ctx, client.ObjectKey{Namespace: engineNS, Name: instructionsName(d.Name)}, cm); err != nil {
+				t.Fatal(err)
+			}
+			return cm.ResourceVersion + "/" + getAgent(ctx, t, c, d.Name).GetResourceVersion()
+		}
+		was := versions()
 		rec := &recorder{failAt: -1}
 		if err := roleagent.Apply(ctx, &Agents{Client: rec.client(c)}, noModels{}, d, engine.Model{}); err != nil {
 			t.Fatal(err)
 		}
-		if len(rec.writes) != 0 {
-			t.Errorf("a held render wrote %v", rec.writes)
+		if now := versions(); now != was {
+			t.Errorf("a held render changed the instructions or the Agent: %s, then %s", was, now)
+		}
+		// The instructions, which the operator may not read, are applied
+		// again: nothing else is written, and nothing changes stored.
+		if want := []write{{verbApply, "ConfigMap", instructionsName(d.Name)}}; fmt.Sprint(rec.writes) != fmt.Sprint(want) {
+			t.Errorf("a held render wrote %v, want %v", rec.writes, want)
 		}
 		if slices.ContainsFunc(rec.lists, func(k string) bool { return k != "RemoteMCPServerList" }) {
 			t.Errorf("a held render listed %v, want its servers only", rec.lists)
