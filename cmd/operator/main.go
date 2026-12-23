@@ -428,7 +428,7 @@ func setupCoach(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 	if err := (&coach.Reconciler{
 		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
-		Engine: engineAgents(mgr), Models: &kagent0103.Models{Client: mgr.GetClient()},
+		Engine: rr.agents, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
 		Bib:    rr.bib, BibEvents: rr.keys.Subscribe(),
 	}).SetupWithManager(mgr); err != nil {
@@ -844,7 +844,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
 		bib:    roleBib, keys: keys, agents: agents,
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
-		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupCoach(mgr, cfg, mcpClient, roleRuns{bib: roleBib, keys: keys}), setupGuide(mgr, cfg, mcpClient, roleRuns{
+		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupCoach(mgr, cfg, mcpClient, roleRuns{bib: roleBib, keys: keys, agents: agents}), setupGuide(mgr, cfg, mcpClient, roleRuns{
 			a2a: a2aRuns, metrics: runMetrics,
 			tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/guide"),
 			bib:    roleBib, keys: keys, agents: agents,
