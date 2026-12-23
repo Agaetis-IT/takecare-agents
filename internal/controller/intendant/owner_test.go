@@ -76,6 +76,11 @@ func TestAttestLabelledAgents(t *testing.T) {
 		agent("no-ns-coach", coach, peaks, ""),
 		agent("no-ns-doc", doc, "d", ""),
 		agent("unprefixed-coach", coach, peaks, ns),
+		// Named as the role names its Agent, so that only the owner
+		// namespace keeps them out: another namespace, or none.
+		agent(v1alpha1.CoachAgentPrefix+peaks, coach, peaks, foreign),
+		agent(v1alpha1.DocAgentPrefix+"ghost", doc, "ghost", foreign),
+		agent(v1alpha1.DocAgentPrefix+"d", doc, "d", ""),
 	}
 	for _, a := range agents {
 		if err := admin.Create(ctx, a); err != nil {
