@@ -494,8 +494,12 @@ func (surveyPhaseChanged) Update(e event.UpdateEvent) bool {
 // which a generation-only predicate missed: kagent flips Ready without a
 // new generation). Every Intendant is enqueued: an engine object's change
 // may settle any Intendant's registrations, and its own agent's Ready is
-// one of them.
-var engineWatch = predicate.Or(predicate.GenerationChangedPredicate{}, engineStatusChanged{})
+// one of them. A change of labels or annotations alone passes too: no new
+// generation, but a drift of the Intendant's own agent
+// (EngineObjectDrifted), seen at once rather than at the next poll; kagent's
+// status writes change neither, so they reconcile no more than before.
+var engineWatch = predicate.Or(predicate.GenerationChangedPredicate{}, engineStatusChanged{},
+	predicate.LabelChangedPredicate{}, predicate.AnnotationChangedPredicate{})
 
 // engineStatusChanged passes an engine object's update whose observed
 // generation or Ready condition changed.
