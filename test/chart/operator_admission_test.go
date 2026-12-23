@@ -26,8 +26,9 @@ const kindVAP = "ValidatingAdmissionPolicy"
 // person, controller or other ServiceAccount is affected, fails closed and
 // denies; the ConfigMaps' policy names the release and engine namespaces
 // and, with the demo only, the corpus' ConfigMaps. The last reserves the
-// names of the operator's ModelConfigs and RemoteMCPServers: it matches
-// everyone but the operator, in the engine namespace only.
+// names of the operator's kagent objects and of its agents' instructions
+// (TestEngineReserveRules): it matches everyone but the operator, in the
+// engine namespace only.
 func TestOperatorAdmission(t *testing.T) {
 	operator := admissionv1.MatchCondition{Name: "the-operator", Expression: "request.userInfo.username == 'system:serviceaccount:" + releaseNamespace + ":" + operatorName + "'"}
 	policies := map[string][]admissionv1.MatchCondition{

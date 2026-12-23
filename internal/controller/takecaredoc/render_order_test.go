@@ -25,7 +25,7 @@ type orderEngine struct {
 	calls    *[]string
 }
 
-func (o orderEngine) RenderedHash(context.Context, string, string) (string, error) {
+func (o orderEngine) RenderedHash(context.Context, engine.Agent) (string, error) {
 	return o.rendered, nil
 }
 

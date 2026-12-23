@@ -30,7 +30,7 @@ type fakeEngine struct {
 	calls []string
 }
 
-func (f *fakeEngine) RenderedHash(context.Context, string, string) (string, error) {
+func (f *fakeEngine) RenderedHash(context.Context, engine.Agent) (string, error) {
 	return f.held, nil
 }
 func (f *fakeEngine) Hash(a engine.Agent) string { return "h-" + a.Name + "-" + a.Instructions }

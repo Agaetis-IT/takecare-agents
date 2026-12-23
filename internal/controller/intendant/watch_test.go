@@ -31,6 +31,12 @@ func agentObj(gen, observed int64, conditions ...map[string]any) *unstructured.U
 	return u
 }
 
+// with is u changed by f.
+func with(u *unstructured.Unstructured, f func(*unstructured.Unstructured)) *unstructured.Unstructured {
+	f(u)
+	return u
+}
+
 func readyCond(typ, status string) map[string]any {
 	return map[string]any{"type": typ, keyStatus: status}
 }
@@ -52,6 +58,15 @@ func TestEngineWatchPassesReadyFlips(t *testing.T) {
 		{"a new generation", agentObj(2, 2, readyCond("Ready", "True")), agentObj(3, 2, readyCond("Ready", "True")), true, true},
 		{"another condition changes", agentObj(2, 2, readyCond("Ready", "True"), readyCond("Accepted", "False")), agentObj(2, 2, readyCond("Ready", "True"), readyCond("Accepted", "True")), false, false},
 		{"nothing the Intendant reads changes", agentObj(2, 2, readyCond("Ready", "True")), agentObj(2, 2, readyCond("Ready", "True")), false, false},
+		{"a label changes alone (a drift)", agentObj(2, 2, readyCond("Ready", "True")), with(agentObj(2, 2, readyCond("Ready", "True")), func(u *unstructured.Unstructured) {
+			u.SetLabels(map[string]string{"example.invalid/x": "y"})
+		}), true, false},
+		{"an annotation changes alone (a drift)", agentObj(2, 2, readyCond("Ready", "True")), with(agentObj(2, 2, readyCond("Ready", "True")), func(u *unstructured.Unstructured) {
+			u.SetAnnotations(map[string]string{"example.invalid/note": "a"})
+		}), true, false},
+		{"a status write only (kagent's)", agentObj(2, 2, readyCond("Ready", "True")), with(agentObj(2, 2, readyCond("Ready", "True")), func(u *unstructured.Unstructured) {
+			_ = unstructured.SetNestedField(u.Object, "2026-12-23T00:00:00Z", keyStatus, "lastTransition")
+		}), false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := event.UpdateEvent{ObjectOld: tc.old, ObjectNew: tc.new}

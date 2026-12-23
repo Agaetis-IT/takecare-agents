@@ -54,6 +54,12 @@ type Readiness struct {
 // and the message names the missing right.
 const ReasonAgentUnreadable = "AgentDeploymentUnreadable"
 
+// ReasonObjectDrifted is the Readiness reason of an agent one of whose
+// objects in the engine is not what the operator renders, after the
+// operator applied it again or had that apply refused: the message names
+// the object. It holds until the object or the render changes.
+const ReasonObjectDrifted = "EngineObjectDrifted"
+
 // Models provisions the engine's model configuration. Implementations write
 // their own objects and report on them; the platform controller never sees
 // an engine type.
@@ -145,10 +151,14 @@ type Agents interface {
 	// EnsureAgent creates or updates the agent and its tool servers, and
 	// removes the tool servers the agent no longer has.
 	EnsureAgent(ctx context.Context, a Agent) error
-	// RenderedHash returns the hash of the rendering the engine holds, empty
-	// when there is none: a different hash means EnsureAgent would restart
-	// the agent.
-	RenderedHash(ctx context.Context, namespace, name string) (string, error)
+	// RenderedHash returns the hash of the rendering the engine holds for
+	// a's agent, empty when there is none: a different hash means
+	// EnsureAgent would restart the agent. The engine's objects at a's own
+	// rendering are compared with it: when they drifted from it, the hash
+	// is empty, so that the caller applies a again at once, once per
+	// drift; a drift that outlives that apply keeps a's hash, and
+	// AgentReadiness reports it (ReasonObjectDrifted).
+	RenderedHash(ctx context.Context, a Agent) (string, error)
 	// Hash returns the hash EnsureAgent records for a rendering.
 	Hash(a Agent) string
 	// AgentReadiness reports whether the engine runs the agent.
