@@ -206,9 +206,9 @@ func TestDriftInvariants(t *testing.T) {
 }
 
 // A write the operator's own admission policies refuse stops the render
-// without an error: the agent's readiness names the object, the next
-// reconcile does not write it again while nothing changed, and once the
-// object changes the render is applied again.
+// without an error: the agent's readiness names the object, each
+// reconcile tries the write once again (never more), and once the
+// refusal is gone the render lands.
 func TestOwnRefusalIsDrift(t *testing.T) {
 	base := watchClient(t)
 	ctx := context.Background()
@@ -237,8 +237,8 @@ func TestOwnRefusalIsDrift(t *testing.T) {
 			t.Fatalf("a refused apply: %v, want none", err)
 		}
 	}
-	if agentApplies != 1 {
-		t.Errorf("the refused Agent applied %d times, want 1", agentApplies)
+	if agentApplies != 3 {
+		t.Errorf("the refused Agent applied %d times over 3 reconciles, want 3", agentApplies)
 	}
 	r, err := g.AgentReadiness(ctx, engineNS, a.Name)
 	if err != nil || r.Reason != engine.ReasonObjectDrifted || !strings.Contains(r.Message, "Agent "+engineNS+"/"+a.Name) || !strings.Contains(r.Message, "refused") {

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -49,8 +50,9 @@ func (g *Agents) RenderedHash(ctx context.Context, a engine.Agent) (string, erro
 	live.SetGroupVersionKind(agentGVK)
 	if err := g.Client.Get(ctx, key, live); err != nil {
 		if apierrors.IsNotFound(err) {
-			g.forget(key)
-			return "", nil
+			// No Agent holds no drift, but a refusal of the render that
+			// would write it stays reported (judge).
+			return g.judge(key, g.Hash(a), "", "", ""), nil
 		}
 		return "", fmt.Errorf("get Agent %s: %w", key, err)
 	}
@@ -71,10 +73,18 @@ func (g *Agents) RenderedHash(ctx context.Context, a engine.Agent) (string, erro
 
 // judge decides what RenderedHash returns for a drift (object, "" for
 // none): the held hash without one; at the first sight of one, "" so that
-// the caller applies the render again; once that apply is done (or was
-// refused) and the objects still hold what they held, the render's hash:
-// the drift is reported (AgentReadiness), never applied again in a loop.
-// A drift that changes is a new one.
+// the caller applies the render again; once that apply is done and the
+// objects still hold what they held, the render's hash: the drift is
+// reported (AgentReadiness), never applied again in a loop. A drift that
+// changes is a new one.
+//
+// A write the operator's own admission policies refused (refused) is
+// never the render's hash, which the stored Agent does not prove: the
+// held hash at another render (applied again as any render change), none
+// at its own (applied again at once, as a drift). So the caller tries the
+// write again, once per reconcile: its cause gone, the render lands and
+// the refusal is over (applied); staying, it stays reported, and a
+// refused write changes nothing that wakes the role.
 func (g *Agents) judge(key client.ObjectKey, hash, held, object, seen string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -82,21 +92,19 @@ func (g *Agents) judge(key client.ObjectKey, hash, held, object, seen string) st
 	if d != nil && d.hash != hash {
 		d = nil
 	}
-	if object == "" && (d == nil || !d.refused) {
+	if d != nil && d.refused {
+		if held == hash {
+			return ""
+		}
+		return held
+	}
+	if object == "" {
 		delete(g.drift, key)
 		return held
 	}
 	if d != nil && d.applied && (d.seen == "" || d.seen == seen) {
-		d.seen = seen
-		if object != "" && !d.refused {
-			d.object = object
-		}
+		d.seen, d.object = seen, object
 		return hash
-	}
-	if object == "" {
-		// A refused object the operator cannot read (a ConfigMap) beside
-		// objects that changed since: applied again once.
-		object = d.object
 	}
 	if g.drift == nil {
 		g.drift = map[client.ObjectKey]*drift{}
@@ -136,15 +144,6 @@ func (g *Agents) refused(key client.ObjectKey, hash, object string) {
 		g.drift[key] = d
 	}
 	d.object, d.applied, d.refused = object, true, true
-}
-
-// accepted clears a refusal of object, now applied.
-func (g *Agents) accepted(key client.ObjectKey, object string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if d := g.drift[key]; d != nil && d.refused && d.object == object {
-		delete(g.drift, key)
-	}
 }
 
 func (g *Agents) forget(key client.ObjectKey) {
@@ -195,11 +194,7 @@ func ownRefusal(err error) bool {
 // engine already holds: the operator may not read the ConfigMap, so it
 // writes it, which changes nothing stored when it is unchanged.
 func (g *Agents) EnsureInstructions(ctx context.Context, a engine.Agent) error {
-	cm := instructionsConfigMap(a)
-	ok, err := g.write(ctx, a, cm)
-	if ok {
-		g.accepted(client.ObjectKey{Namespace: a.Namespace, Name: a.Name}, "ConfigMap "+cm.Namespace+"/"+cm.Name)
-	}
+	_, err := g.write(ctx, a, instructionsConfigMap(a))
 	return err
 }
 
@@ -292,11 +287,17 @@ func viaJSON(v any) any {
 }
 
 // fingerprint is what the agent's objects hold, their status aside: a
-// drift is the same while it is unchanged.
+// drift is the same while it is unchanged. Its objects are the Agent and
+// the tool servers it names, by name: a list's order is not the API's
+// promise, and a server that only carries the agent's label (another
+// writer's) is none of them.
 func fingerprint(live *unstructured.Unstructured, servers []unstructured.Unstructured) string {
-	parts := make([]any, 0, 3+3*len(servers))
+	named := namedTools(live)
+	mine := slices.DeleteFunc(slices.Clone(servers), func(s unstructured.Unstructured) bool { return !slices.Contains(named, s.GetName()) })
+	slices.SortFunc(mine, func(x, y unstructured.Unstructured) int { return strings.Compare(x.GetName(), y.GetName()) })
+	parts := make([]any, 0, 3+3*len(mine))
 	parts = append(parts, live.GetLabels(), live.GetAnnotations(), live.Object["spec"])
-	for _, s := range servers {
+	for _, s := range mine {
 		parts = append(parts, s.GetName(), s.GetLabels(), s.Object["spec"])
 	}
 	raw, _ := json.Marshal(parts) // unstructured content: cannot fail
