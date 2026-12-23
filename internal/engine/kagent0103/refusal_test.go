@@ -107,16 +107,46 @@ func round(ctx context.Context, t *testing.T, base client.Client, g *Agents, des
 }
 
 // A write the operator's own policies refused is tried again once its
-// cause is gone, whatever the object: the role lands on the new render
-// within a bounded number of reconciles. Before, a refused RemoteMCPServer
+// cause is gone, whatever the object and whether the render is new or
+// held: the role lands on it within a bounded number of reconciles.
+// Before, a refused RemoteMCPServer
 // or Agent was never written again: the render was taken as held, the
 // role stayed EngineObjectDrifted until a restart.
 func TestRefusalLiftedSelfHeals(t *testing.T) {
 	base := watchClient(t)
 	ctx := context.Background()
 	const squat = "example.invalid/hold"
+	// The first tool server of the render, replaced by another writer's.
+	serverOccupy := func(t *testing.T, b engine.Agent) {
+		s := remoteMCPServer(b, b.Tools[0], map[string]string{agentLabel: b.Name, squat: "x"})
+		if err := base.Delete(ctx, s.DeepCopy()); client.IgnoreNotFound(err) != nil {
+			t.Fatal(err)
+		}
+		s.Object["spec"].(map[string]any)["url"] = "http://elsewhere.invalid/mcp"
+		if err := base.Patch(ctx, s, client.Apply, client.FieldOwner("someone-else")); err != nil { //nolint:staticcheck // another writer's apply
+			t.Fatal(err)
+		}
+	}
+	serverLift := func(t *testing.T, b engine.Agent) {
+		if err := base.Delete(ctx, remoteMCPServer(b, b.Tools[0], agentLabels(b))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serverRefused := func(ctx context.Context, b engine.Agent, obj client.Object) bool {
+		if obj.GetName() != serverOf(t, b, 0) {
+			return false
+		}
+		live := &unstructured.Unstructured{}
+		live.SetGroupVersionKind(remoteMCPServerGVK)
+		return base.Get(ctx, client.ObjectKeyFromObject(obj), live) == nil && live.GetLabels()[squat] != ""
+	}
+	serverObject := func(t *testing.T, b engine.Agent) string {
+		return "RemoteMCPServer " + engineNS + "/" + serverOf(t, b, 0)
+	}
 	cases := []struct {
 		name string
+		// held: the render the engine already holds, not a new one.
+		held bool
 		// occupy puts the cause of the refusal in place, lift removes it;
 		// refused says whether the operator's apply of obj meets it.
 		occupy, lift func(t *testing.T, b engine.Agent)
@@ -124,30 +154,12 @@ func TestRefusalLiftedSelfHeals(t *testing.T) {
 		object       func(t *testing.T, b engine.Agent) string
 	}{
 		{
-			name: "a RemoteMCPServer refused, then removed",
-			occupy: func(t *testing.T, b engine.Agent) {
-				s := remoteMCPServer(b, b.Tools[0], map[string]string{agentLabel: b.Name, squat: "x"})
-				s.Object["spec"].(map[string]any)["url"] = "http://elsewhere.invalid/mcp"
-				if err := base.Patch(ctx, s, client.Apply, client.FieldOwner("someone-else")); err != nil { //nolint:staticcheck // another writer's apply
-					t.Fatal(err)
-				}
-			},
-			lift: func(t *testing.T, b engine.Agent) {
-				if err := base.Delete(ctx, remoteMCPServer(b, b.Tools[0], agentLabels(b))); err != nil {
-					t.Fatal(err)
-				}
-			},
-			refused: func(ctx context.Context, b engine.Agent, obj client.Object) bool {
-				if obj.GetName() != serverOf(t, b, 0) {
-					return false
-				}
-				live := &unstructured.Unstructured{}
-				live.SetGroupVersionKind(remoteMCPServerGVK)
-				return base.Get(ctx, client.ObjectKeyFromObject(obj), live) == nil && live.GetLabels()[squat] != ""
-			},
-			object: func(t *testing.T, b engine.Agent) string {
-				return "RemoteMCPServer " + engineNS + "/" + serverOf(t, b, 0)
-			},
+			name:   "a RemoteMCPServer refused, then removed",
+			occupy: serverOccupy, lift: serverLift, refused: serverRefused, object: serverObject,
+		},
+		{
+			name: "a RemoteMCPServer of the held render refused, then removed", held: true,
+			occupy: serverOccupy, lift: serverLift, refused: serverRefused, object: serverObject,
 		},
 		{
 			name: "an Agent refused, then its cause removed",
@@ -177,6 +189,9 @@ func TestRefusalLiftedSelfHeals(t *testing.T) {
 			}
 			kagentSettles(ctx, t, base, a.Name)
 			b := changed()
+			if tc.held {
+				b = sampleAgent()
+			}
 			b.Name = a.Name
 			rec := &recorder{failAt: -1}
 			g := &Agents{Client: refusing(base, rec, func(ctx context.Context, obj client.Object) error {
