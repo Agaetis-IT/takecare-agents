@@ -309,6 +309,59 @@ func TestConfigMapRefusalLiftedNeverReadyOnTheOldRender(t *testing.T) {
 	}
 }
 
+// A drift another writer holds outlives a refusal lifted: on a held
+// render, a foreign annotation on the Agent is EngineObjectDrifted; the
+// instructions' ConfigMap is then refused for a few reconciles; once the
+// refusal is lifted, the role goes back to EngineObjectDrifted naming the
+// Agent, and is never Ready while the annotation stays. Before, the
+// lifted refusal cleared the whole record without reading the objects
+// again, and the role was Ready for one reconcile on a drifted Agent.
+func TestRefusalLiftedKeepsTheDriftItOutlived(t *testing.T) {
+	base := watchClient(t)
+	ctx := context.Background()
+	a := sampleAgent()
+	a.Name = "takecare-doc-outlived"
+	if err := (&Agents{Client: base}).EnsureAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	kagentSettles(ctx, t, base, a.Name)
+	refuse := false
+	g := &Agents{Client: refusing(base, &recorder{failAt: -1}, func(_ context.Context, obj client.Object) error {
+		if refuse && obj.GetName() == instructionsName(a.Name) {
+			return ownForbidden("configmaps", obj.GetName(), "takecare-operator-configmaps")
+		}
+		return nil
+	})}
+	agent := "Agent " + engineNS + "/" + a.Name
+	someone(ctx, t, base, agentGVK, a.Name, `{"metadata":{"annotations":{"example.invalid/foreign":"x"}}}`)
+	if r := round(ctx, t, base, g, a); r.Reason != engine.ReasonObjectDrifted || !strings.Contains(r.Message, agent+" ") {
+		t.Fatalf("a foreign annotation: readiness %+v; want %s naming %s", r, engine.ReasonObjectDrifted, agent)
+	}
+	refuse = true
+	for range 3 {
+		if r := round(ctx, t, base, g, a); r.Reason != engine.ReasonObjectDrifted || !strings.Contains(r.Message, "ConfigMap "+engineNS+"/"+instructionsName(a.Name)) {
+			t.Fatalf("while refused: readiness %+v; want %s naming the ConfigMap", r, engine.ReasonObjectDrifted)
+		}
+	}
+	refuse = false
+	for n := 1; n <= rounds; n++ {
+		if r := round(ctx, t, base, g, a); r.Ready || r.Reason != engine.ReasonObjectDrifted || !strings.Contains(r.Message, agent+" ") {
+			t.Fatalf("reconcile %d after the lift, the foreign annotation still there: readiness %+v; want %s naming %s",
+				n, r, engine.ReasonObjectDrifted, agent)
+		}
+	}
+	// The annotation removed, the drift is over: the role lands Ready.
+	someone(ctx, t, base, agentGVK, a.Name, `{"metadata":{"annotations":{"example.invalid/foreign":null}}}`)
+	healed := false
+	for n := 1; n <= rounds && !healed; n++ {
+		healed = round(ctx, t, base, g, a).Ready
+	}
+	if !healed {
+		r, _ := g.AgentReadiness(ctx, engineNS, a.Name)
+		t.Errorf("the annotation removed: readiness %+v, want Ready", r)
+	}
+}
+
 // A new agent (no Agent yet) whose ConfigMap is refused is
 // EngineObjectDrifted naming the ConfigMap, also through the Bib's own
 // reading of the render (roleagent.CurrentReady), never AgentMissing; its
@@ -347,6 +400,125 @@ func TestRefusedNewAgentIsDrifted(t *testing.T) {
 	}
 }
 
+// refusalModel is the model configuration of the refusal tests.
+func refusalModel() engine.Model {
+	return engine.Model{
+		Name: testModel, Namespace: engineNS, Model: "example/model", GatewayURL: "http://gw.invalid/v1",
+		DummyKeySecret: "example-dummy", DummyKeyField: "field",
+	}
+}
+
+// A new agent whose ModelConfig the operator's own policies refuse is not
+// written on it: no Agent is applied while the refusal stays, and the
+// role is EngineObjectDrifted naming the ModelConfig; once lifted, the
+// render lands. An agent already held keeps its Agent, the refusal
+// reported on the model alone. Before, a refused ModelConfig let the new
+// Agent be written on a ModelConfig the operator did not render.
+func TestRefusedModelStopsANewAgent(t *testing.T) {
+	base := watchClient(t)
+	ctx := context.Background()
+	refuse := true
+	models := &Models{Client: interceptor.NewClient(base, interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if refuse {
+				return ownForbidden("modelconfigs", obj.GetName(), "takecare-operator-model-configs")
+			}
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	})}
+	model := refusalModel()
+	want := "ModelConfig " + engineNS + "/" + testModel + " "
+
+	t.Run("a new agent", func(t *testing.T) {
+		a := sampleAgent()
+		a.Name = "takecare-doc-newmodel"
+		rec := &recorder{failAt: -1}
+		g := &Agents{Client: rec.client(base)}
+		for range 3 {
+			if err := roleagent.Apply(ctx, g, models, a, model); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			r, err := g.AgentReadiness(ctx, engineNS, a.Name)
+			if err != nil || r.Reason != engine.ReasonObjectDrifted || !strings.Contains(r.Message, want) {
+				t.Fatalf("readiness %+v, %v; want %s naming %s", r, err, engine.ReasonObjectDrifted, want)
+			}
+			if ready, err := roleagent.CurrentReady(ctx, g, a); err != nil || ready {
+				t.Fatalf("the Bib's reading: %t, %v", ready, err)
+			}
+		}
+		if n := agentWrites(rec.writes); n != 0 || storedHash(ctx, t, base, a.Name) != "" {
+			t.Fatalf("the Agent written %d times over a refused ModelConfig: %v", n, rec.writes)
+		}
+		refuse = false
+		defer func() { refuse = true }()
+		healed := false
+		for n := 1; n <= rounds && !healed; n++ {
+			if err := roleagent.Apply(ctx, g, models, a, model); err != nil {
+				t.Fatal(err)
+			}
+			kagentSettles(ctx, t, base, a.Name)
+			r, err := g.AgentReadiness(ctx, engineNS, a.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			healed = r.Ready
+		}
+		if !healed || storedHash(ctx, t, base, a.Name) != g.Hash(a) {
+			t.Errorf("lifted: ready %t, stored render %q; want Ready on %q", healed, storedHash(ctx, t, base, a.Name), g.Hash(a))
+		}
+	})
+
+	t.Run("an agent already held", func(t *testing.T) {
+		a := sampleAgent()
+		a.Name = "takecare-doc-heldmodel"
+		if err := (&Agents{Client: base}).EnsureAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		kagentSettles(ctx, t, base, a.Name)
+		refuse = true
+		g := &Agents{Client: base}
+		for range 3 {
+			if err := roleagent.Apply(ctx, g, models, a, model); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			if r, err := g.AgentReadiness(ctx, engineNS, a.Name); err != nil || !r.Ready {
+				t.Fatalf("the held agent: readiness %+v, %v; want Ready, the refusal on the model alone", r, err)
+			}
+			if r, err := models.ModelReadiness(ctx, engineNS, testModel); err != nil || r.Reason != engine.ReasonObjectDrifted {
+				t.Fatalf("the model: readiness %+v, %v; want %s", r, err, engine.ReasonObjectDrifted)
+			}
+		}
+	})
+}
+
+// A refusal recorded for a ModelConfig ends with its deletion: the next
+// readiness is read from the API server.
+func TestDeleteModelForgetsItsRefusal(t *testing.T) {
+	base := watchClient(t)
+	ctx := context.Background()
+	m := &Models{Client: interceptor.NewClient(base, interceptor.Funcs{
+		Patch: func(_ context.Context, _ client.WithWatch, obj client.Object, _ client.Patch, _ ...client.PatchOption) error {
+			return ownForbidden("modelconfigs", obj.GetName(), "takecare-operator-model-configs")
+		},
+	})}
+	model := refusalModel()
+	if err := m.EnsureModel(ctx, model); err != nil {
+		t.Fatal(err)
+	}
+	if !m.ModelRefused(engineNS, testModel) {
+		t.Fatal("the refusal was not recorded")
+	}
+	if err := m.DeleteModel(ctx, engineNS, testModel); err != nil {
+		t.Fatal(err)
+	}
+	if m.ModelRefused(engineNS, testModel) {
+		t.Error("the refusal outlived the ModelConfig's deletion")
+	}
+	if r, err := m.ModelReadiness(ctx, engineNS, testModel); err != nil || r.Reason != "ModelConfigMissing" {
+		t.Errorf("after the deletion: readiness %+v, %v; want ModelConfigMissing", r, err)
+	}
+}
+
 // A ModelConfig refused by the operator's own policies is no error: the
 // model's readiness is EngineObjectDrifted naming it, the next apply tries
 // again, and the refusal lifted, the readiness goes back to kagent's. An
@@ -363,10 +535,7 @@ func TestModelRefusalIsDrift(t *testing.T) {
 			return c.Patch(ctx, obj, patch, opts...)
 		},
 	})}
-	model := engine.Model{
-		Name: testModel, Namespace: engineNS, Model: "example/model", GatewayURL: "http://gw.invalid/v1",
-		DummyKeySecret: "example-dummy", DummyKeyField: "field",
-	}
+	model := refusalModel()
 	refuse = ownForbidden("modelconfigs", testModel, "takecare-operator-model-configs")
 	for range 2 {
 		if err := m.EnsureModel(ctx, model); err != nil {

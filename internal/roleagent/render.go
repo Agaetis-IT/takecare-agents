@@ -34,7 +34,10 @@ import (
 // from its render has no held render (RenderedHash): it is applied again
 // at once, whatever runs; kagent rolls it only when that apply changes
 // what it compiles. A caller that defers a render defers its model
-// configuration with it.
+// configuration with it. A new agent whose model configuration the
+// operator's own admission policies refused is not written at that pass:
+// the role reports the model configuration (EngineObjectDrifted), and the
+// next pass tries again.
 func Apply(ctx context.Context, agents engine.Agents, models engine.Models, desired engine.Agent, model engine.Model) error {
 	current, err := agents.RenderedHash(ctx, desired)
 	if err != nil {
@@ -54,14 +57,38 @@ func Apply(ctx context.Context, agents engine.Agents, models engine.Models, desi
 		}
 		return nil
 	}
-	first, then := func() error { return models.EnsureModel(ctx, model) }, func() error { return agents.EnsureAgent(ctx, desired) }
 	if current != "" {
-		first, then = then, first
+		if err := agents.EnsureAgent(ctx, desired); err != nil {
+			return err
+		}
+		return models.EnsureModel(ctx, model)
 	}
-	if err := first(); err != nil {
+	if err := models.EnsureModel(ctx, model); err != nil {
 		return err
 	}
-	return then()
+	// A model configuration the operator's own admission policies refused
+	// holds what the operator does not render: the agent, which needs it,
+	// is not written on it at this pass, and the role reports it.
+	if m, ok := models.(modelRefusals); ok && m.ModelRefused(model.Namespace, model.Name) {
+		if r, ok := agents.(modelRefusalRecorder); ok {
+			r.ModelRefused(desired, model)
+		}
+		return nil
+	}
+	return agents.EnsureAgent(ctx, desired)
+}
+
+// modelRefusals tells a model configuration whose last apply the
+// operator's own admission policies refused
+// (kagent0103.Models.ModelRefused).
+type modelRefusals interface {
+	ModelRefused(namespace, name string) bool
+}
+
+// modelRefusalRecorder records that refusal for the agent's readiness
+// (kagent0103.Agents.ModelRefused).
+type modelRefusalRecorder interface {
+	ModelRefused(desired engine.Agent, model engine.Model)
 }
 
 // serverPruner finishes a render the engine already holds: it removes the

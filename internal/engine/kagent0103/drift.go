@@ -115,16 +115,18 @@ func (g *Agents) judge(key client.ObjectKey, hash, held, object, seen string) st
 
 // applied records that the render hash of the agent was applied whole: a
 // drift seen before it is then judged on what the objects hold after it
-// (true: the caller reads them again), and a refusal is over.
+// (true: the caller reads them again), and a refusal is over. A refusal
+// lifted is judged the same way: a drift another writer holds may have
+// outlived it, and the role must not be Ready on it for one reconcile.
 func (g *Agents) applied(key client.ObjectKey, hash string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch d := g.drift[key]; {
 	case d == nil:
-	case d.refused || d.hash != hash:
+	case d.hash != hash:
 		delete(g.drift, key)
 	default:
-		d.applied = true
+		d.applied, d.refused, d.seen = true, false, ""
 		return true
 	}
 	return false
@@ -144,6 +146,14 @@ func (g *Agents) refused(key client.ObjectKey, hash, object string) {
 		g.drift[key] = d
 	}
 	d.object, d.applied, d.refused = object, true, true
+}
+
+// ModelRefused records that the operator's own admission policies
+// refused the apply of the ModelConfig a's render needs before its Agent
+// (roleagent.Apply): the render stops there, and the role reports it
+// (AgentReadiness) as a refusal of its own objects.
+func (g *Agents) ModelRefused(a engine.Agent, model engine.Model) {
+	g.refused(client.ObjectKey{Namespace: a.Namespace, Name: a.Name}, g.Hash(a), "ModelConfig "+model.Namespace+"/"+model.Name)
 }
 
 func (g *Agents) forget(key client.ObjectKey) {

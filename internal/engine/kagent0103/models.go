@@ -108,15 +108,25 @@ func (m *Models) DeleteModel(ctx context.Context, namespace, name string) error 
 	if err := m.Client.Delete(ctx, obj); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete ModelConfig %s/%s: %w", namespace, name, err)
 	}
+	m.mu.Lock()
+	delete(m.refused, client.ObjectKey{Namespace: namespace, Name: name})
+	m.mu.Unlock()
 	return nil
+}
+
+// ModelRefused says whether the operator's own admission policies refused
+// the last apply of the ModelConfig (EnsureModel): a new agent is not
+// written on a ModelConfig the operator did not render
+// (roleagent.Apply).
+func (m *Models) ModelRefused(namespace, name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.refused[client.ObjectKey{Namespace: namespace, Name: name}]
 }
 
 // ModelReadiness reads the ModelConfig's Accepted condition.
 func (m *Models) ModelReadiness(ctx context.Context, namespace, name string) (engine.Readiness, error) {
-	m.mu.Lock()
-	refused := m.refused[client.ObjectKey{Namespace: namespace, Name: name}]
-	m.mu.Unlock()
-	if refused {
+	if m.ModelRefused(namespace, name) {
 		return engine.Readiness{Reason: engine.ReasonObjectDrifted, Message: fmt.Sprintf(
 			"ModelConfig %s/%s holds what the operator does not render, and the operator's admission policies refused its apply; deleting it lets the operator write it again",
 			namespace, name)}, nil
