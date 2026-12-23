@@ -138,7 +138,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		}},
 		{"AGT-01: no cap on the agent's model", func(inv *Inventory) {
 			inv.Ranger.Spec.Caps.Models[0].Name = "other"
-		}, []got{{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{"spec.caps"}}}},
+		}, []got{{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{fieldCaps}}}},
 		{"AGT-03: the ModelConfig aimed at a provider", func(inv *Inventory) {
 			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = ModelConfig{Provider: "OpenAI", BaseURL: "https://api.openai.com/v1", Field: fieldOpenAIBaseURL, APIKeySecret: dummyKey}
 		}, []got{
@@ -146,7 +146,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			// knows the agent's model, and the dummy key is no longer
 			// exempt.
 			{v1alpha1.CheckAGT03, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonNotGateway, v1alpha1.ReasonProviderKeyVariable}, []string{fieldOpenAIBaseURL, fieldKagentOpenAIKey}},
-			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{"spec.caps"}},
+			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{fieldCaps}},
 		}},
 		{"AGT-03: a provider with no endpoint field", func(inv *Inventory) {
 			inv.ModelConfigs[NamespacedName{engNS, docAgent}] = ModelConfig{Provider: "GeminiVertexAI"}
@@ -213,6 +213,31 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			inv.Agents[0].Tools[0].Names = nil
 			delete(inv.AllowLists, routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes"))
 		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[" + docServer + "].toolNames"}}}},
+		// An agent that only wears the Doc's labels is held to Apprentice,
+		// whatever level and actTools the role it claims has, and no
+		// allow-list of that role is read for it.
+		{"AGT-04: an agent wearing a role's labels, given an act tool the role may use", func(inv *Inventory) {
+			r := inv.Agents[0].Role
+			r.Unverified, r.Level, r.ActTools = true, v1alpha1.LevelExpert, []string{"pods_delete"}
+			inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, "pods_delete")
+		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[" + docServer + "].toolNames[pods_delete]"}}}},
+		{"AGT-04: an agent wearing a role's labels, the role's allow-list wider", func(inv *Inventory) {
+			inv.Agents[0].Role.Unverified = true
+			key := routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")
+			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
+		}, []got{}},
+		// Its labels naming another namespace, its tool server is not
+		// placed (no route of that namespace is read): every tool is act.
+		{"AGT-04: an agent wearing a role's labels of another namespace", func(inv *Inventory) {
+			inv.Agents[0].Role.Unverified, inv.Agents[0].Role.Namespace = true, "elsewhere"
+		}, []got{
+			{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel, v1alpha1.ReasonClassAboveLevel},
+				[]string{"spec.declarative.tools[" + docServer + "].toolNames[" + toolPodsList + "]", "spec.declarative.tools[" + docServer + "].toolNames[" + toolEventsList + "]"}},
+			{v1alpha1.CheckAGT02, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoIdentityMarker}, []string{fieldLabels}},
+			// The model route of a role of another namespace is not read:
+			// no model cap is matched.
+			{v1alpha1.CheckAGT01, v1alpha1.SeverityMedium, []v1alpha1.FindingReason{v1alpha1.ReasonNoCap}, []string{fieldCaps}},
+		}},
 		{"GW-01: no egress policy", func(inv *Inventory) { inv.NetworkPolicies = inv.NetworkPolicies[1:] }, []got{
 			{v1alpha1.CheckGW01, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoEgressPolicy}, []string{fieldLabels}},
 		}},

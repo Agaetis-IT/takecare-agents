@@ -144,7 +144,7 @@ AGT-03 reads the variables a pod spec names, in every kind of container. A conta
 
 ## AGT-04
 
-**Tools wider than its level allows** (Critical), on TakeCare's roles only. Reasons:
+**Tools wider than its level allows** (Critical), on TakeCare's roles only. An agent that wears a role's labels without being that role's agent (another name or owner namespace than the role gives its own) is held to `Apprentice`: every `propose` or `act` tool it is given is `ClassAboveLevel`. Reasons:
 
 - `ClassAboveLevel`: the role's agent is given a `propose` tool below `Practitioner`, or an `act` tool below `Expert` or outside `actTools` ([ADR 0008](../adr/0008-everything-is-an-mcp-connector.md)). The operator never renders one: the agent was changed by hand. Let the role's controller render it again. The Pisteur places a tool server only by the URL of the `RemoteMCPServer` it collected in the agent's namespace, never by its name, and only when that URL is the role's own MCP route on the gateway, or on the agent's own Bib sidecar, exactly as the operator writes it. A server it cannot place that way (another kind or namespace, not found, another URL, or a tool entry that names no server) has no listed tools: each tool the agent takes from it counts as `act`. An empty `toolNames`, which gives the agent every tool of the server, is reported on `toolNames` itself, whatever the server.
 - `AllowListWider`: the role's MCP route admits tools the agent is not given, or its authorization policy is not the allow-list the operator writes. The policy was changed by hand: let the operator render it again.

@@ -4,12 +4,16 @@
 package pisteur
 
 import (
+	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
@@ -21,6 +25,7 @@ const (
 	tDocRole   = "doc"
 	tPeaks     = "peaks"
 	tForeignNS = "elsewhere"
+	tGhost     = "ghost"
 )
 
 // directModelConfig creates the engine's model configuration tDirect,
@@ -58,12 +63,40 @@ func roleAgent(gvk schema.GroupVersionKind, name, role, owner, ownerNS string) *
 	return engineAgent(gvk, name, l)
 }
 
+// recordingClient records the namespace of every Get and List made
+// through it.
+type recordingClient struct {
+	client.Client
+	mu         sync.Mutex
+	namespaces []string
+}
+
+func (c *recordingClient) record(ns string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.namespaces = append(c.namespaces, ns)
+}
+
+func (c *recordingClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	c.record(key.Namespace)
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+func (c *recordingClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	o := &client.ListOptions{}
+	o.ApplyOptions(opts)
+	c.record(o.Namespace)
+	return c.Client.List(ctx, list, opts...)
+}
+
 // An engine object is trusted as a role's only when its name and owner
-// namespace match. Third-party agents carrying a role's labels with
-// another owner namespace, none, or the operator's naming a real role but
-// not named after it are swept as unowned agents: the sweep completes
-// and records their findings, under the operator's cache as the manager
-// runs it.
+// namespace match. Agents carrying a role's labels with another owner
+// namespace, none, or the operator's naming a real role but not named
+// after it are not that role's: each Agent gets the role its labels
+// claim, Unverified at Apprentice, read from nothing. The sweep
+// completes and records their findings, under the operator's cache as
+// the manager runs it, and nothing is read outside TakeCare's two
+// namespaces.
 func TestLabelledAgentsAreNotRoles(t *testing.T) {
 	h := start(t)
 	c := &v1alpha1.TakeCareCoach{Name: tPeaks, Namespace: operatorNS}
@@ -78,6 +111,11 @@ func TestLabelledAgentsAreNotRoles(t *testing.T) {
 		roleAgent(AgentGVK, "no-ns-coach", tCoachRole, tPeaks, ""),
 		roleAgent(AgentGVK, "no-ns-doc", tDocRole, "d", ""),
 		roleAgent(AgentGVK, "unprefixed-coach", tCoachRole, tPeaks, operatorNS),
+		// Named as the role names its Agent, so that only the owner
+		// namespace keeps them out: another namespace, or none.
+		roleAgent(AgentGVK, v1alpha1.CoachAgentPrefix+tPeaks, tCoachRole, tPeaks, tForeignNS),
+		roleAgent(AgentGVK, v1alpha1.DocAgentPrefix+tGhost, tDocRole, tGhost, tForeignNS),
+		roleAgent(AgentGVK, v1alpha1.DocAgentPrefix+"d", tDocRole, "d", ""),
 		roleAgent(SandboxAgentGVK, v1alpha1.CoachAgentPrefix+tPeaks, tCoachRole, tPeaks, operatorNS),
 		roleAgent(SandboxAgentGVK, "sandboxed-doc", tDocRole, "d", tForeignNS),
 	}
@@ -99,18 +137,39 @@ func TestLabelledAgentsAreNotRoles(t *testing.T) {
 		return p.Status.LastSweep != nil && p.Status.LastSweep.Outcome == v1alpha1.SweepCompleted, fmt.Sprintf("last sweep %+v", p.Status.LastSweep)
 	})
 
-	// None of them is a role's, read from the operator's cache.
+	// None of them is a role's, read from the operator's cache: each
+	// Agent claims its labels' role, Unverified at Apprentice; a
+	// SandboxAgent has none.
+	rec := &recordingClient{Client: h.r.Client}
+	r := &Reconciler{Client: rec, Reader: h.r.Reader, OperatorNamespace: h.r.OperatorNamespace, EngineNamespace: h.r.EngineNamespace}
 	inv := &pisteur.Inventory{}
 	h.eventually("every agent in the cache", func() (bool, string) {
 		inv = &pisteur.Inventory{}
-		if err := h.r.collectAgents(h.ctx, inv); err != nil {
+		if err := r.collectAgents(h.ctx, inv); err != nil {
 			return false, err.Error()
 		}
 		return len(inv.Agents) == len(agents), fmt.Sprintf("%d agents", len(inv.Agents))
 	})
+	if err := r.collectRoleRoutes(h.ctx, inv); err != nil {
+		t.Fatalf("collect the role routes: %v", err)
+	}
 	for _, a := range inv.Agents {
-		if a.Role != nil {
-			t.Errorf("%s/%s is read as %+v's", a.Ref.Kind, a.Ref.Name, a.Role)
+		var want *pisteur.Role
+		if a.Ref.Kind == AgentGVK.Kind {
+			src := slices.IndexFunc(agents, func(o *unstructured.Unstructured) bool {
+				return o.GetKind() == a.Ref.Kind && o.GetName() == a.Ref.Name
+			})
+			l := agents[src].GetLabels()
+			want = &pisteur.Role{Kind: l[v1alpha1.LabelRole], Name: l["takecare.agaetis.fr/owner"], Namespace: l["takecare.agaetis.fr/owner-ns"],
+				Level: v1alpha1.LevelApprentice, Unverified: true}
+		}
+		if diff := cmp.Diff(want, a.Role); diff != "" {
+			t.Errorf("%s/%s role (-want +got):\n%s", a.Ref.Kind, a.Ref.Name, diff)
+		}
+	}
+	for _, ns := range rec.namespaces {
+		if ns != operatorNS && ns != engineNS {
+			t.Errorf("read in namespace %q; want TakeCare's two only (all reads: %q)", ns, rec.namespaces)
 		}
 	}
 }

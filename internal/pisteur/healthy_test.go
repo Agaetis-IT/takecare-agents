@@ -39,6 +39,7 @@ const (
 	envFromSecret      = "FROM_SECRET"
 	fieldOpenAIBaseURL = "spec.openAI.baseUrl"
 	fieldLabels        = "metadata.labels"
+	fieldCaps          = "spec.caps"
 	fieldEgress3       = "spec.egress[3].to[0]"
 	fieldEgress4       = "spec.egress[4].to[0]"
 	containerKagent    = "spec.containers[kagent]"

@@ -233,7 +233,9 @@ func sameOrigin(raw, gateway string) bool {
 
 // widerTools is AGT-04, on TakeCare's roles only: a tool of a class the
 // role's level does not allow (ADR 0008), or an MCP route's allow-list
-// that admits more tools than the agent is given.
+// that admits more tools than the agent is given. An agent that only
+// wears a role's labels (Role.Unverified) is judged at Apprentice, with
+// no allow-list.
 func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	r := a.Role
 	if r == nil {
@@ -264,6 +266,11 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 			if !allowed(classOf(c, name), name, r) {
 				ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.declarative.tools[" + fieldKey(t.Server, i) + "].toolNames[" + fieldKey(name, j) + "]", Reason: v1alpha1.ReasonClassAboveLevel})
 			}
+		}
+		if r.Unverified {
+			// The role's allow-list binds the role's own agent, not one
+			// that only wears its labels.
+			continue
 		}
 		policy := routes.MCPPolicyName(routes.Role{Kind: r.Kind, Name: r.Name, Namespace: r.Namespace}, connector)
 		admitted, ok := inv.AllowLists[policy]
@@ -325,7 +332,7 @@ func serverConnector(inv *Inventory, a *Agent, t *AgentTools) (connector string,
 // asks whether any connector names a server, not which allow-list binds
 // this role) and is not used here.
 func ownRoute(inv *Inventory, a *Agent, raw string) (string, bool) {
-	if inv.Platform == nil || inv.Platform.GatewayURL == "" || a.Role == nil {
+	if inv.Platform == nil || inv.Platform.GatewayURL == "" || a.Role == nil || a.Role.Namespace != inv.OperatorNamespace {
 		return "", false
 	}
 	role := routes.Role{Kind: a.Role.Kind, Name: a.Role.Name, Namespace: a.Role.Namespace}
@@ -374,12 +381,15 @@ func classOf(c *v1alpha1.TakeCareConnector, name string) v1alpha1.ToolClass {
 }
 
 // allowed says whether a role's level allows a tool of a class: propose
-// from Practitioner, act at Expert and in actTools only (ADR 0008).
+// from Practitioner, act at Expert and in actTools only (ADR 0008). A role
+// an agent only claims is held to Apprentice, whatever it says.
 func allowed(class v1alpha1.ToolClass, name string, r *Role) bool {
-	switch class {
-	case v1alpha1.ToolRead:
+	switch {
+	case class == v1alpha1.ToolRead:
 		return true
-	case v1alpha1.ToolPropose:
+	case r.Unverified:
+		return false
+	case class == v1alpha1.ToolPropose:
 		return r.Level == v1alpha1.LevelPractitioner || r.Level == v1alpha1.LevelExpert
 	}
 	return r.Level == v1alpha1.LevelExpert && slices.Contains(r.ActTools, name)

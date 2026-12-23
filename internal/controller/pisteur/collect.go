@@ -60,26 +60,22 @@ var endpointFields = map[string][]string{
 	"Ollama":      {"ollama", "host"},
 }
 
-// roleKinds maps the role label of an engine agent to its kind, for its
-// level and act tools.
-var roleKinds = map[string]func() client.Object{
-	"doc":       func() client.Object { return &v1alpha1.TakeCareDoc{} },
-	"kine":      func() client.Object { return &v1alpha1.TakeCareKine{} },
-	"mecano":    func() client.Object { return &v1alpha1.TakeCareMecano{} },
-	"intendant": func() client.Object { return &v1alpha1.TakeCareIntendant{} },
-	"guide":     func() client.Object { return &v1alpha1.TakeCareGuide{} },
-	"coach":     func() client.Object { return &v1alpha1.TakeCareCoach{} },
+// roleKind is what the collector knows of a role by its engine agents'
+// role label: its kind, read for its level and act tools, and its agent
+// prefix, with which the role names its Agent before its own name.
+type roleKind struct {
+	newObj      func() client.Object
+	agentPrefix string
 }
 
-// agentPrefixes are the prefixes of each role's Agent name, by its role
-// label: a role names its Agent with its prefix and its own name.
-var agentPrefixes = map[string]string{
-	"doc":       v1alpha1.DocAgentPrefix,
-	"kine":      v1alpha1.KineAgentPrefix,
-	"mecano":    v1alpha1.MecanoAgentPrefix,
-	"intendant": v1alpha1.IntendantAgentPrefix,
-	"guide":     v1alpha1.GuideAgentPrefix,
-	"coach":     v1alpha1.CoachAgentPrefix,
+// roleKinds are the roles an engine agent's role label may name.
+var roleKinds = map[string]roleKind{
+	"doc":       {func() client.Object { return &v1alpha1.TakeCareDoc{} }, v1alpha1.DocAgentPrefix},
+	"kine":      {func() client.Object { return &v1alpha1.TakeCareKine{} }, v1alpha1.KineAgentPrefix},
+	"mecano":    {func() client.Object { return &v1alpha1.TakeCareMecano{} }, v1alpha1.MecanoAgentPrefix},
+	"intendant": {func() client.Object { return &v1alpha1.TakeCareIntendant{} }, v1alpha1.IntendantAgentPrefix},
+	"guide":     {func() client.Object { return &v1alpha1.TakeCareGuide{} }, v1alpha1.GuideAgentPrefix},
+	"coach":     {func() client.Object { return &v1alpha1.TakeCareCoach{} }, v1alpha1.CoachAgentPrefix},
 }
 
 // collect reads what the checks need: TakeCare's two namespaces from the
@@ -304,17 +300,22 @@ func sidecarOf(o *unstructured.Unstructured) *pisteur.Sidecar {
 // level it works at; nil for any other agent, or a role gone. An engine
 // object is trusted as a role's only when its name and owner namespace
 // match: the owner namespace is the operator's, and the Agent's name is
-// the role's agent prefix and the owner's name. Any other agent is a
-// third-party one, swept as such.
+// the role's agent prefix and the owner's name. An agent that wears a
+// role's labels (a known role and an owner) without that match is not
+// the role's agent: it gets the role its labels claim, Unverified, at
+// the strictest level, without reading anything (no role is fetched, in
+// no namespace). Any other agent is a third-party one, swept as such.
 func (r *Reconciler) role(ctx context.Context, name string, l map[string]string) (*pisteur.Role, error) {
 	kind := l[v1alpha1.LabelRole]
-	newObj, ok := roleKinds[kind]
-	owner := l["takecare.agaetis.fr/owner"]
-	if !ok || owner == "" || r.OperatorNamespace == "" || l["takecare.agaetis.fr/owner-ns"] != r.OperatorNamespace ||
-		name != agentPrefixes[kind]+owner {
+	rk, ok := roleKinds[kind]
+	owner, ownerNS := l["takecare.agaetis.fr/owner"], l["takecare.agaetis.fr/owner-ns"]
+	switch {
+	case !ok || owner == "" || r.OperatorNamespace == "":
 		return nil, nil
+	case ownerNS != r.OperatorNamespace || name != rk.agentPrefix+owner:
+		return &pisteur.Role{Kind: kind, Name: owner, Namespace: ownerNS, Level: v1alpha1.LevelApprentice, Unverified: true}, nil
 	}
-	obj := newObj()
+	obj := rk.newObj()
 	switch err := r.Get(ctx, client.ObjectKey{Namespace: r.OperatorNamespace, Name: owner}, obj); {
 	case apierrors.IsNotFound(err):
 		return nil, nil
@@ -378,7 +379,10 @@ func (r *Reconciler) collectRoleRoutes(ctx context.Context, inv *pisteur.Invento
 	}
 	inv.RoleRoutes = map[string][]pisteur.RoleRoute{}
 	for _, a := range inv.Agents {
-		if a.Role == nil {
+		// A role's routes are read in the operator's namespace only: an
+		// Unverified role whose labels name another namespace, or none,
+		// has none read, which AGT-02 reports on the agent's labels.
+		if a.Role == nil || a.Role.Namespace != r.OperatorNamespace {
 			continue
 		}
 		if _, done := inv.RoleRoutes[a.Role.Key()]; done {

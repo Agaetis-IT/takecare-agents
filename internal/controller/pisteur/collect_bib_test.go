@@ -78,7 +78,7 @@ func TestCollectRoleRoutes(t *testing.T) {
 		accepted, allow,
 		route(other, routes.A2ARouteName(other), nil), policy(other, routes.A2ARouteName(other), operator),
 	).Build()
-	r := &Reconciler{Client: c, Bib: &roleagent.Bib{Keys: func() bib.Keys { return keys }, Operator: operator}}
+	r := &Reconciler{Client: c, OperatorNamespace: operatorNS, Bib: &roleagent.Bib{Keys: func() bib.Keys { return keys }, Operator: operator}}
 	inv := &pisteur.Inventory{Agents: []pisteur.Agent{
 		{Role: &pisteur.Role{Kind: role.Kind, Name: role.Name, Namespace: role.Namespace}},
 		{Role: &pisteur.Role{Kind: role.Kind, Name: role.Name, Namespace: role.Namespace}},
