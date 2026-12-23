@@ -1,0 +1,3 @@
+Changed
+
+- The engine's role objects are written by the operator only: in the engine namespace, the admission policy `takecare-engine-reserved-names` now also judges the role `Agent`s, the kagent kinds kagent keys like an `Agent` (`SandboxAgent`, `AgentHarness`) and the ConfigMaps of the role agents' instructions (`<agent>-instructions`), beside the `ModelConfig`s and `RemoteMCPServer`s it judged, at every kagent API version and for a name generated from a role's prefix. A creation or a change of one by anyone else is refused; a deletion stays open, and so does the garbage collector's removal of finalizers from an object being deleted when nothing else changes, which the policy refused before on a `ModelConfig` or a `RemoteMCPServer` under a role's prefix.

@@ -144,7 +144,7 @@ func (r *Reconciler) apply(ctx context.Context, k *v1alpha1.TakeCareKine, desire
 // deadline; the reconcile looks again at the deadline, and the review's
 // end wakes it sooner. Zero means apply now.
 func (r *Reconciler) hold(ctx context.Context, k *v1alpha1.TakeCareKine, desired engine.Agent, st *status) (time.Duration, error) {
-	current, err := r.Engine.RenderedHash(ctx, desired.Namespace, desired.Name)
+	current, err := r.Engine.RenderedHash(ctx, desired)
 	if err != nil {
 		return 0, err
 	}

@@ -13,6 +13,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -23,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/agaetis-it/takecare-agents/internal/apply"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 )
 
@@ -94,6 +94,12 @@ type Agents struct {
 	// would start an informer on Deployments, which needs list and watch,
 	// rights the operator's Role does not grant.
 	Live client.Reader
+
+	// mu guards drift: the agents whose objects drifted from their
+	// render, by the Agent's key (RenderedHash). A role's controller and
+	// its runs share one Agents, so that both see the drift.
+	mu    sync.Mutex
+	drift map[client.ObjectKey]*drift
 }
 
 var _ engine.Agents = (*Agents)(nil)
@@ -143,19 +149,6 @@ func (*Agents) Hash(a engine.Agent) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// RenderedHash implements engine.Agents.
-func (g *Agents) RenderedHash(ctx context.Context, namespace, name string) (string, error) {
-	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(agentGVK)
-	if err := g.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, obj); err != nil {
-		if apierrors.IsNotFound(err) {
-			return "", nil
-		}
-		return "", fmt.Errorf("get Agent %s/%s: %w", namespace, name, err)
-	}
-	return obj.GetAnnotations()[hashAnnotation], nil
-}
-
 // EnsureAgent implements engine.Agents, in the order that rolls the agent
 // once (issue #549). kagent 0.10.6 reconciles an Agent, and rolls its
 // Deployment when the compiled configuration changes, on every change of
@@ -176,27 +169,40 @@ func (g *Agents) EnsureAgent(ctx context.Context, a engine.Agent) error {
 	labels := agentLabels(a)
 	keep := map[string]bool{}
 	names := make([]string, 0, len(a.Tools))
+	objects := make([]client.Object, 0, len(a.Tools)+2)
 	for _, ts := range a.Tools {
 		server := remoteMCPServer(a, ts, labels)
 		keep[server.GetName()] = true
 		names = append(names, server.GetName())
-		if err := apply.Strict(ctx, g.Client, server); err != nil {
-			return fmt.Errorf("apply RemoteMCPServer %s: %w", server.GetName(), err)
+		objects = append(objects, server)
+	}
+	objects = append(objects, instructionsConfigMap(a), renderAgent(a, labels, g.Hash(a), names))
+	for _, obj := range objects {
+		// A write the operator's own policies refuse stops the render:
+		// the role reports the object (AgentReadiness).
+		if ok, err := g.write(ctx, a, obj); !ok {
+			return err
 		}
 	}
-	cm := &corev1.ConfigMap{
-		APIVersion: "v1", Kind: "ConfigMap",
-		Name: instructionsName(a.Name), Namespace: a.Namespace, Labels: labels,
-		Data: map[string]string{instructionsKey: a.Instructions},
-	}
-	if err := apply.Strict(ctx, g.Client, cm); err != nil {
-		return fmt.Errorf("apply ConfigMap %s: %w", cm.Name, err)
-	}
-	agent := renderAgent(a, labels, g.Hash(a), names)
-	if err := apply.Strict(ctx, g.Client, agent); err != nil {
-		return fmt.Errorf("apply Agent %s: %w", a.Name, err)
+	if g.applied(client.ObjectKey{Namespace: a.Namespace, Name: a.Name}, g.Hash(a)) {
+		// The render applied again over a drift: what the objects hold
+		// now says at once whether the drift outlived it, so that the
+		// role reports it at this reconcile.
+		if _, err := g.RenderedHash(ctx, a); err != nil {
+			return err
+		}
 	}
 	return g.prune(ctx, a.Namespace, a.Name, keep, false)
+}
+
+// instructionsConfigMap is the ConfigMap of the agent's instructions, the
+// one render of it (EnsureAgent, EnsureInstructions).
+func instructionsConfigMap(a engine.Agent) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		APIVersion: "v1", Kind: "ConfigMap",
+		Name: instructionsName(a.Name), Namespace: a.Namespace, Labels: agentLabels(a),
+		Data: map[string]string{instructionsKey: a.Instructions},
+	}
 }
 
 // PruneServers removes the tool servers of the agent's earlier renders
@@ -521,14 +527,21 @@ func (g *Agents) AgentCurrent(ctx context.Context, namespace, name string) (engi
 	return g.rollout(ctx, obj)
 }
 
-// agent reads the Agent; nil with the readiness to report when it does
-// not exist, or with the error.
+// reasonAgentMissing is the readiness reason of an agent without Agent.
+const reasonAgentMissing = "AgentMissing"
+
+// agent reads the Agent; nil with the readiness to report when one of
+// the agent's objects drifted from its render (RenderedHash) or the Agent
+// does not exist, or with the error.
 func (g *Agents) agent(ctx context.Context, namespace, name string) (*unstructured.Unstructured, engine.Readiness, error) {
+	if r, ok := g.drifting(namespace, name); ok {
+		return nil, r, nil
+	}
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(agentGVK)
 	if err := g.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, obj); err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil, engine.Readiness{Reason: "AgentMissing", Message: fmt.Sprintf("Agent %s/%s does not exist", namespace, name)}, nil
+			return nil, engine.Readiness{Reason: reasonAgentMissing, Message: fmt.Sprintf("Agent %s/%s does not exist", namespace, name)}, nil
 		}
 		return nil, engine.Readiness{}, fmt.Errorf("get Agent %s/%s: %w", namespace, name, err)
 	}
@@ -558,6 +571,7 @@ func readiness(obj *unstructured.Unstructured, namespace, name string) engine.Re
 
 // DeleteAgent implements engine.Agents.
 func (g *Agents) DeleteAgent(ctx context.Context, namespace, name string) error {
+	g.forget(client.ObjectKey{Namespace: namespace, Name: name})
 	agent := &unstructured.Unstructured{}
 	agent.SetGroupVersionKind(agentGVK)
 	agent.SetName(name)

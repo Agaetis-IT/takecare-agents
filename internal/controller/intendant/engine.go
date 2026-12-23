@@ -191,7 +191,7 @@ func (r *Reconciler) removeEngine(ctx context.Context, in *v1alpha1.TakeCareInte
 // with RenderPending naming the survey and the deadline; the reconcile
 // looks again at the deadline, and the survey's end wakes it sooner.
 func (r *Reconciler) holdAgent(ctx context.Context, in *v1alpha1.TakeCareIntendant, desired engine.Agent, st *status) (bool, error) {
-	current, err := r.Agents.RenderedHash(ctx, desired.Namespace, desired.Name)
+	current, err := r.Agents.RenderedHash(ctx, desired)
 	if err != nil {
 		return false, err
 	}

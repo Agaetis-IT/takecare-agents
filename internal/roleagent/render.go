@@ -28,10 +28,18 @@ import (
 // a changed model configuration too, and the other order would roll the
 // old template once, without the sidecar the new base URL names. With the
 // render already held, the model configuration is applied again and the
-// tool servers of earlier renders still left are removed (serverPruner).
-// A caller that defers a render defers its model configuration with it.
+// tool servers of earlier renders still left are removed (serverPruner),
+// and the agent's instructions, which the operator may not read, are
+// applied again (instructionsEnsurer). An agent whose objects drifted
+// from its render has no held render (RenderedHash): it is applied again
+// at once, whatever runs; kagent rolls it only when that apply changes
+// what it compiles. A caller that defers a render defers its model
+// configuration with it. A new agent whose model configuration the
+// operator's own admission policies refused is not written at that pass:
+// the role reports the model configuration (EngineObjectDrifted), and the
+// next pass tries again.
 func Apply(ctx context.Context, agents engine.Agents, models engine.Models, desired engine.Agent, model engine.Model) error {
-	current, err := agents.RenderedHash(ctx, desired.Namespace, desired.Name)
+	current, err := agents.RenderedHash(ctx, desired)
 	if err != nil {
 		return err
 	}
@@ -39,19 +47,48 @@ func Apply(ctx context.Context, agents engine.Agents, models engine.Models, desi
 		if err := models.EnsureModel(ctx, model); err != nil {
 			return err
 		}
+		if i, ok := agents.(instructionsEnsurer); ok {
+			if err := i.EnsureInstructions(ctx, desired); err != nil {
+				return err
+			}
+		}
 		if p, ok := agents.(serverPruner); ok {
 			return p.PruneServers(ctx, desired)
 		}
 		return nil
 	}
-	first, then := func() error { return models.EnsureModel(ctx, model) }, func() error { return agents.EnsureAgent(ctx, desired) }
 	if current != "" {
-		first, then = then, first
+		if err := agents.EnsureAgent(ctx, desired); err != nil {
+			return err
+		}
+		return models.EnsureModel(ctx, model)
 	}
-	if err := first(); err != nil {
+	if err := models.EnsureModel(ctx, model); err != nil {
 		return err
 	}
-	return then()
+	// A model configuration the operator's own admission policies refused
+	// holds what the operator does not render: the agent, which needs it,
+	// is not written on it at this pass, and the role reports it.
+	if m, ok := models.(modelRefusals); ok && m.ModelRefused(model.Namespace, model.Name) {
+		if r, ok := agents.(modelRefusalRecorder); ok {
+			r.ModelRefused(desired, model)
+		}
+		return nil
+	}
+	return agents.EnsureAgent(ctx, desired)
+}
+
+// modelRefusals tells a model configuration whose last apply the
+// operator's own admission policies refused
+// (kagent0103.Models.ModelRefused).
+type modelRefusals interface {
+	ModelRefused(namespace, name string) bool
+}
+
+// modelRefusalRecorder records that refusal for the agent's readiness
+// (kagent0103.Agents.ModelRefused).
+type modelRefusalRecorder interface {
+	ModelRefused(desired engine.Agent, model engine.Model)
 }
 
 // serverPruner finishes a render the engine already holds: it removes the
@@ -59,6 +96,12 @@ func Apply(ctx context.Context, agents engine.Agents, models engine.Models, desi
 // (kagent0103.Agents.PruneServers, issue #549).
 type serverPruner interface {
 	PruneServers(ctx context.Context, desired engine.Agent) error
+}
+
+// instructionsEnsurer applies the instructions of a render the engine
+// already holds (kagent0103.Agents.EnsureInstructions).
+type instructionsEnsurer interface {
+	EnsureInstructions(ctx context.Context, desired engine.Agent) error
 }
 
 // currentAgents is the engine's verdict on an agent at its latest
@@ -78,7 +121,7 @@ func CurrentReady(ctx context.Context, agents engine.Agents, desired engine.Agen
 
 // current is the engine's verdict on desired's render (CurrentReady).
 func current(ctx context.Context, agents engine.Agents, desired engine.Agent) (engine.Readiness, error) {
-	held, err := agents.RenderedHash(ctx, desired.Namespace, desired.Name)
+	held, err := agents.RenderedHash(ctx, desired)
 	if err != nil || held != agents.Hash(desired) {
 		return engine.Readiness{}, err
 	}

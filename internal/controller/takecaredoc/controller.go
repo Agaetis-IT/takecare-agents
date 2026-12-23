@@ -484,7 +484,7 @@ func (r *Reconciler) gatewayLayer(ctx context.Context, p *v1alpha1.TakeCarePlatf
 // the running agent does not have yet. Applied in one pass, the render
 // rolls the agent once (ADR 0030, decision 8).
 func (r *Reconciler) renderAgent(ctx context.Context, d *v1alpha1.TakeCareDoc, desired engine.Agent, model engine.Model, st *status) (time.Duration, error) {
-	current, err := r.Engine.RenderedHash(ctx, desired.Namespace, desired.Name)
+	current, err := r.Engine.RenderedHash(ctx, desired)
 	if err != nil {
 		return 0, err
 	}
@@ -1011,13 +1011,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	for _, gvk := range append(r.Engine.AgentTypes(), r.Models.OwnedTypes()...) {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(gvk)
-		b = b.Watches(u, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
-			l := o.GetLabels()
-			if l["takecare.agaetis.fr/role"] != doc.Kind || l["takecare.agaetis.fr/owner"] == "" {
-				return nil
-			}
-			return []reconcile.Request{{Namespace: l["takecare.agaetis.fr/owner-ns"], Name: l["takecare.agaetis.fr/owner"]}}
-		}))
+		b = b.Watches(u, roleagent.EnqueueOwner(doc.Kind, r.OperatorNamespace))
 	}
 	return b.Complete(r)
 }
