@@ -6,6 +6,7 @@ package intendant
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,9 +26,10 @@ import (
 )
 
 // An engine object is trusted as a role's only when its name and owner
-// namespace match. Agents of the engine namespace carrying a role's labels
-// with another owner namespace, none, or the survey's naming a real role
-// but not named after it are not attested: the attestation, read from the
+// namespace match, and its role exists. Agents of the engine namespace
+// carrying a role's labels with another owner namespace, none, the
+// survey's naming a real role but not named after it, or named after a
+// role that does not exist are not attested: the attestation, read from the
 // operator's cache as the manager runs it, succeeds with no subject and no
 // drift line for them.
 func TestAttestLabelledAgents(t *testing.T) {
@@ -46,6 +48,7 @@ func TestAttestLabelledAgents(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	const coach, doc, peaks, foreign = "coach", "doc", "peaks", "elsewhere"
+	longOwner := strings.Repeat("a", 63)
 	c := &v1alpha1.TakeCareCoach{Name: peaks, Namespace: ns}
 	c.Spec.Scope = v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{shopNS}}
 	c.Spec.Connectors.Cluster = []string{connCluster}
@@ -81,6 +84,11 @@ func TestAttestLabelledAgents(t *testing.T) {
 		agent(v1alpha1.CoachAgentPrefix+peaks, coach, peaks, foreign),
 		agent(v1alpha1.DocAgentPrefix+"ghost", doc, "ghost", foreign),
 		agent(v1alpha1.DocAgentPrefix+"d", doc, "d", ""),
+		// Named and carrying the labels of a role's agent, in the operator namespace, for a
+		// role that does not exist: an owner of 63 characters, whose
+		// role key no label may hold, and an owner with no role.
+		agent(v1alpha1.IntendantAgentPrefix+longOwner, Kind, longOwner, ns),
+		agent(v1alpha1.DocAgentPrefix+"gone", doc, "gone", ns),
 	}
 	for _, a := range agents {
 		if err := admin.Create(ctx, a); err != nil {

@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -188,11 +190,36 @@ func (w *Runner) ownAgents(ctx context.Context, namespace string) ([]ownAgent, e
 				o.GetName() != r.agentPrefix+l[ownerLabel] {
 				continue
 			}
+			// The name and the labels are written by the same hand: the
+			// agent is a role's only once that role is read in namespace.
+			switch exists, err := w.roleExists(ctx, r.kind, namespace, l[ownerLabel]); {
+			case err != nil:
+				return nil, err
+			case !exists:
+				continue
+			}
 			out = append(out, ownAgent{name: o.GetName(), role: l[v1alpha1.LabelRole], owner: l[ownerLabel], ownerNS: l[ownerNSLabel], sidecar: w.hasSidecar(o)})
 		}
 	}
 	slices.SortFunc(out, func(x, y ownAgent) int { return cmp.Compare(x.name, y.name) })
 	return out, nil
+}
+
+// roleExists says whether a role of kind named name exists in namespace;
+// a name no role may bear is no role, without a read.
+func (w *Runner) roleExists(ctx context.Context, kind, namespace, name string) (bool, error) {
+	if len(validation.IsDNS1123Subdomain(name)) > 0 {
+		return false, nil
+	}
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(schema.GroupVersionKind{Group: v1alpha1.GroupVersion.Group, Version: v1alpha1.GroupVersion.Version, Kind: kind})
+	switch err := w.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, u); {
+	case apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("get the %s %s of an engine agent: %w", kind, name, err)
+	}
+	return true, nil
 }
 
 // The labels that name a role agent's owner (OwnerLabels of each role).
@@ -297,9 +324,14 @@ type roleRoute struct {
 // roleRoutes are the model, MCP and A2A routes of an agent's role, by the
 // role's label on them.
 func (w *Runner) roleRoutes(ctx context.Context, a ownAgent) ([]roleRoute, error) {
+	key := a.role + "." + a.owner
+	if len(validation.IsValidLabelValue(key)) > 0 {
+		// No route bears a label no label may hold.
+		return nil, nil
+	}
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(routes.HTTPRouteGVK.GroupVersion().WithKind(routes.HTTPRouteGVK.Kind + "List"))
-	if err := w.Client.List(ctx, list, client.InNamespace(a.ownerNS), client.MatchingLabels{routes.RoleLabel: a.role + "." + a.owner}); err != nil {
+	if err := w.Client.List(ctx, list, client.InNamespace(a.ownerNS), client.MatchingLabels{routes.RoleLabel: key}); err != nil {
 		return nil, fmt.Errorf("list the routes of %s %s: %w", a.role, a.owner, err)
 	}
 	prefix := routes.NamePrefix(routes.Role{Kind: a.role, Name: a.owner})
