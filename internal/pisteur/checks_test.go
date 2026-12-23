@@ -222,12 +222,26 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			r := inv.Agents[0].Role
 			r.Unverified, r.Level, r.ActTools = true, v1alpha1.LevelExpert, []string{"pods_delete"}
 			inv.Agents[0].Tools[0].Names = append(inv.Agents[0].Tools[0].Names, "pods_delete")
-		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[" + docServer + "].toolNames[pods_delete]"}}}},
+		}, []got{
+			{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel}, []string{"spec.declarative.tools[" + docServer + "].toolNames[pods_delete]"}},
+			{v1alpha1.CheckAGT02, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoIdentityMarker}, []string{fieldLabels}},
+		}},
 		{"AGT-04: an agent wearing a role's labels, the role's allow-list wider", func(inv *Inventory) {
 			inv.Agents[0].Role.Unverified = true
 			key := routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")
 			inv.AllowLists[key] = append(inv.AllowLists[key], "pods_delete")
-		}, []got{}},
+		}, []got{{v1alpha1.CheckAGT02, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoIdentityMarker}, []string{fieldLabels}}}},
+		// Beside the verified Doc, an agent wearing its labels is never
+		// judged against the Doc's routes: none is read for it.
+		{"AGT-02: an agent wearing a role's labels beside that role's own agent", func(inv *Inventory) {
+			ghost := inv.Agents[0]
+			ghost.Ref.Name += "-ghost"
+			r := *ghost.Role
+			r.Unverified = true
+			ghost.Role = &r
+			ghost.Tools = nil
+			inv.Agents = append(inv.Agents, ghost)
+		}, []got{{v1alpha1.CheckAGT02, v1alpha1.SeverityHigh, []v1alpha1.FindingReason{v1alpha1.ReasonNoIdentityMarker}, []string{fieldLabels}}}},
 		// Its labels naming another namespace, its tool server is not
 		// placed (no route of that namespace is read): every tool is act.
 		{"AGT-04: an agent wearing a role's labels of another namespace", func(inv *Inventory) {

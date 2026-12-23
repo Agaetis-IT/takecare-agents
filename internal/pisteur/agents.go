@@ -99,8 +99,10 @@ func noBib(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 		}
 		return evidence(rangerRef, "spec", v1alpha1.ReasonNoIdentityMarker)
 	}
+	// An Unverified role shares its key with the role it claims: it is
+	// never judged against that role's routes, none is read for it.
 	rs := inv.RoleRoutes[a.Role.Key()]
-	if len(rs) == 0 {
+	if a.Role.Unverified || len(rs) == 0 {
 		return evidence(a.Ref, "metadata.labels", v1alpha1.ReasonNoIdentityMarker)
 	}
 	agent := bib.Subject(a.Ref.Namespace, a.Ref.Name)
