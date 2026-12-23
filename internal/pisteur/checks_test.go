@@ -38,6 +38,8 @@ const (
 	kindAgent     = "Agent"
 	kindMCPServer = "MCPServer"
 	groupOther    = "example.com"
+	// A namespace that is not the operator's.
+	nsElsewhere = "elsewhere"
 )
 
 // got is what a check found: its reasons and evidence fields, in order.
@@ -229,7 +231,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 		// Its labels naming another namespace, its tool server is not
 		// placed (no route of that namespace is read): every tool is act.
 		{"AGT-04: an agent wearing a role's labels of another namespace", func(inv *Inventory) {
-			inv.Agents[0].Role.Unverified, inv.Agents[0].Role.Namespace = true, "elsewhere"
+			inv.Agents[0].Role.Unverified, inv.Agents[0].Role.Namespace = true, nsElsewhere
 		}, []got{
 			{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonClassAboveLevel, v1alpha1.ReasonClassAboveLevel},
 				[]string{"spec.declarative.tools[" + docServer + "].toolNames[" + toolPodsList + "]", "spec.declarative.tools[" + docServer + "].toolNames[" + toolEventsList + "]"}},
@@ -435,6 +437,17 @@ func TestMissingToolServerFailsClosed(t *testing.T) {
 		// it, whatever MCP-03's wider lookup says (Connector kept).
 		{"another role's route to the same connector", func(inv *Inventory) {
 			server(inv).URL = gatewayURL + routes.MCPPath(routes.Role{Kind: roleDoc, Name: nameOther, Namespace: opNS}, connKubernetes)
+		}, tools(toolPodsList, toolEventsList)},
+		// A role of another namespace has no route the operator renders:
+		// its labels' own route, as a role of that namespace would name
+		// it, places nothing.
+		{"an Unverified role of another namespace, on that namespace's route", func(inv *Inventory) {
+			inv.Agents[0].Role.Unverified, inv.Agents[0].Role.Namespace = true, nsElsewhere
+			server(inv).URL = gatewayURL + routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: nsElsewhere}, connKubernetes)
+		}, tools(toolPodsList, toolEventsList)},
+		{"a role of another namespace, on that namespace's route", func(inv *Inventory) {
+			inv.Agents[0].Role.Namespace = nsElsewhere
+			server(inv).URL = gatewayURL + routes.MCPPath(routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: nsElsewhere}, connKubernetes)
 		}, tools(toolPodsList, toolEventsList)},
 		{"its own route, with a query", func(inv *Inventory) {
 			server(inv).URL += "?x=1"

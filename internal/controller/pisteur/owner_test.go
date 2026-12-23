@@ -17,6 +17,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
 // The values of the role labels the agents below carry.
@@ -26,6 +27,7 @@ const (
 	tPeaks     = "peaks"
 	tForeignNS = "elsewhere"
 	tGhost     = "ghost"
+	tLongOwner = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 )
 
 // directModelConfig creates the engine's model configuration tDirect,
@@ -90,10 +92,11 @@ func (c *recordingClient) List(ctx context.Context, list client.ObjectList, opts
 }
 
 // An engine object is trusted as a role's only when its name and owner
-// namespace match. Agents carrying a role's labels with another owner
-// namespace, none, or the operator's naming a real role but not named
-// after it are not that role's: each Agent gets the role its labels
-// claim, Unverified at Apprentice, read from nothing. The sweep
+// namespace match and its role exists. Agents carrying a role's labels
+// with another owner namespace, none, the operator's naming a real role
+// but not named after it, or named after a role that does not exist are
+// not that role's: each Agent gets the role its labels claim, Unverified
+// at Apprentice, with no route read for it. The sweep
 // completes and records their findings, under the operator's cache as
 // the manager runs it, and nothing is read outside TakeCare's two
 // namespaces.
@@ -118,6 +121,14 @@ func TestLabelledAgentsAreNotRoles(t *testing.T) {
 		roleAgent(AgentGVK, v1alpha1.DocAgentPrefix+"d", tDocRole, "d", ""),
 		roleAgent(SandboxAgentGVK, v1alpha1.CoachAgentPrefix+tPeaks, tCoachRole, tPeaks, operatorNS),
 		roleAgent(SandboxAgentGVK, "sandboxed-doc", tDocRole, "d", tForeignNS),
+		// In the operator namespace, owners of 63 characters, a valid
+		// label value whose role key no label may hold: named as the
+		// Intendant names its Agent, and not named after the Doc.
+		roleAgent(AgentGVK, v1alpha1.IntendantAgentPrefix+tLongOwner, "intendant", tLongOwner, operatorNS),
+		roleAgent(AgentGVK, "long-doc", tDocRole, tLongOwner, operatorNS),
+		// Named as the Doc names its Agent, in the operator namespace,
+		// for a Doc that does not exist.
+		roleAgent(AgentGVK, v1alpha1.DocAgentPrefix+"gone", tDocRole, "gone", operatorNS),
 	}
 	for _, a := range agents {
 		h.must(h.c.Create(h.ctx, a))
@@ -166,6 +177,15 @@ func TestLabelledAgentsAreNotRoles(t *testing.T) {
 		if diff := cmp.Diff(want, a.Role); diff != "" {
 			t.Errorf("%s/%s role (-want +got):\n%s", a.Ref.Kind, a.Ref.Name, diff)
 		}
+	}
+	// An Unverified role has no route read, in any namespace: AGT-02
+	// names the agent's labels, never the routes of the role it claims.
+	for key, rs := range inv.RoleRoutes {
+		t.Errorf("routes read for %s: %+v; want none for an Unverified role", key, rs)
+	}
+	// No List is built from a key no label may hold.
+	if rs, err := r.roleRoutes(h.ctx, routes.Role{Kind: "intendant", Name: tLongOwner, Namespace: operatorNS}); err != nil || rs != nil {
+		t.Errorf("routes of a role keyed past a label's bound = %+v, %v; want none, no error", rs, err)
 	}
 	for _, ns := range rec.namespaces {
 		if ns != operatorNS && ns != engineNS {

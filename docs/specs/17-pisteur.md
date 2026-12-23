@@ -154,7 +154,7 @@ A Pod read, by the operator's cache or through the connector, returns the variab
 
 An absent Ranger is a finding, never a blind spot: the operator reads `TakeCareRanger` `main` with its own client, so its absence is known, and the missing guardrail is the flaw. AGT-01, AGT-02 (since lot G6's B3, for a customer's agent) and GW-02 report it with reason `RangerAbsent`.
 
-AGT-04 applies to TakeCare's roles only: a customer's agent has no TakeCare level. Its tools are still counted by class in the finding's evidence of MCP-04. An engine agent that wears a role's labels (a known role and an owner) but is not that role's agent, its owner namespace not the operator's or its name not the role's agent prefix and the owner's name, is judged by AGT-02 against the routes of the role its labels name, when they are in the operator's namespace, and by AGT-04 at `Apprentice` with no `actTools` and no route allow-list, the role itself never read.
+AGT-04 applies to TakeCare's roles only: a customer's agent has no TakeCare level. Its tools are still counted by class in the finding's evidence of MCP-04. An engine agent that wears a role's labels (a known role and an owner) but is not that role's agent, its owner namespace not the operator's, its name not the role's agent prefix and the owner's name, or no such role in the operator's namespace, is judged by AGT-02 on its labels, no route of any role read for it, and by AGT-04 at `Apprentice` with no `actTools` and no route allow-list, no role read in another namespace.
 
 ### 5.3 Kubernetes rights of agent and MCP ServiceAccounts
 

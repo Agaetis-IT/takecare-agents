@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -297,28 +298,29 @@ func sidecarOf(o *unstructured.Unstructured) *pisteur.Sidecar {
 }
 
 // role is the TakeCare role an engine Agent's owner labels name, with the
-// level it works at; nil for any other agent, or a role gone. An engine
-// object is trusted as a role's only when its name and owner namespace
-// match: the owner namespace is the operator's, and the Agent's name is
-// the role's agent prefix and the owner's name. An agent that wears a
-// role's labels (a known role and an owner) without that match is not
-// the role's agent: it gets the role its labels claim, Unverified, at
-// the strictest level, without reading anything (no role is fetched, in
-// no namespace). Any other agent is a third-party one, swept as such.
+// level it works at; nil for any other agent. An engine object is trusted
+// as a role's only when its name and owner namespace match and its role
+// exists: the owner namespace is the operator's, the Agent's name is the
+// role's agent prefix and the owner's name, and that role is read there.
+// An agent that wears a role's labels (a known role and an owner) without
+// all three is not the role's agent: it gets the role its labels claim,
+// Unverified, at the strictest level (no role is fetched for it in any
+// other namespace). Any other agent is a third-party one, swept as such.
 func (r *Reconciler) role(ctx context.Context, name string, l map[string]string) (*pisteur.Role, error) {
 	kind := l[v1alpha1.LabelRole]
 	rk, ok := roleKinds[kind]
 	owner, ownerNS := l["takecare.agaetis.fr/owner"], l["takecare.agaetis.fr/owner-ns"]
+	unverified := &pisteur.Role{Kind: kind, Name: owner, Namespace: ownerNS, Level: v1alpha1.LevelApprentice, Unverified: true}
 	switch {
 	case !ok || owner == "" || r.OperatorNamespace == "":
 		return nil, nil
-	case ownerNS != r.OperatorNamespace || name != rk.agentPrefix+owner:
-		return &pisteur.Role{Kind: kind, Name: owner, Namespace: ownerNS, Level: v1alpha1.LevelApprentice, Unverified: true}, nil
+	case ownerNS != r.OperatorNamespace || name != rk.agentPrefix+owner || len(validation.IsDNS1123Subdomain(owner)) > 0:
+		return unverified, nil
 	}
 	obj := rk.newObj()
 	switch err := r.Get(ctx, client.ObjectKey{Namespace: r.OperatorNamespace, Name: owner}, obj); {
 	case apierrors.IsNotFound(err):
-		return nil, nil
+		return unverified, nil
 	case err != nil:
 		return nil, fmt.Errorf("get the role of an engine agent: %w", err)
 	}
@@ -379,10 +381,10 @@ func (r *Reconciler) collectRoleRoutes(ctx context.Context, inv *pisteur.Invento
 	}
 	inv.RoleRoutes = map[string][]pisteur.RoleRoute{}
 	for _, a := range inv.Agents {
-		// A role's routes are read in the operator's namespace only: an
-		// Unverified role whose labels name another namespace, or none,
-		// has none read, which AGT-02 reports on the agent's labels.
-		if a.Role == nil || a.Role.Namespace != r.OperatorNamespace {
+		// A role's routes are read for a verified role only, in the
+		// operator's namespace: an Unverified role has none read, in any
+		// namespace, which AGT-02 reports on the agent's labels.
+		if a.Role == nil || a.Role.Unverified || a.Role.Namespace != r.OperatorNamespace {
 			continue
 		}
 		if _, done := inv.RoleRoutes[a.Role.Key()]; done {
@@ -398,6 +400,10 @@ func (r *Reconciler) collectRoleRoutes(ctx context.Context, inv *pisteur.Invento
 }
 
 func (r *Reconciler) roleRoutes(ctx context.Context, role routes.Role) ([]pisteur.RoleRoute, error) {
+	if len(validation.IsValidLabelValue(role.Key())) > 0 {
+		// No route bears a label no label may hold.
+		return nil, nil
+	}
 	of := func(gvk schema.GroupVersionKind) (*unstructured.UnstructuredList, error) {
 		list := &unstructured.UnstructuredList{}
 		list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
