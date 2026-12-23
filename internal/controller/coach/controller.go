@@ -405,7 +405,8 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 // the Coaches live there.
 func (r *Reconciler) owner(_ context.Context, o client.Object) []reconcile.Request {
 	l := o.GetLabels()
-	if l[v1alpha1.LabelRole] != Kind || l["takecare.agaetis.fr/owner"] == "" || l["takecare.agaetis.fr/owner-ns"] != r.OperatorNamespace {
+	if l[v1alpha1.LabelRole] != Kind || l["takecare.agaetis.fr/owner"] == "" || r.OperatorNamespace == "" ||
+		l["takecare.agaetis.fr/owner-ns"] != r.OperatorNamespace {
 		return nil
 	}
 	return []reconcile.Request{{Namespace: r.OperatorNamespace, Name: l["takecare.agaetis.fr/owner"]}}

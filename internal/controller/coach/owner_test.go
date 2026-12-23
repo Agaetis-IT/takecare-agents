@@ -56,6 +56,11 @@ func TestLabelledAgentsAreNotCoaches(t *testing.T) {
 	if got := f.r.owner(context.Background(), own); len(got) != 1 || got[0].Namespace != ns || got[0].Name != otherCoach {
 		t.Errorf("an agent naming the operator namespace's Coach enqueues %v", got)
 	}
+	// Without an operator namespace, an agent naming none enqueues
+	// nothing either.
+	if got := (&Reconciler{}).owner(context.Background(), agent("no-ns-coach", Kind, "")); len(got) != 0 {
+		t.Errorf("with no operator namespace, an agent naming none enqueues %v", got)
+	}
 	for _, namespace := range []string{elsewhere, ""} {
 		req := ctrl.Request{Namespace: namespace, Name: otherCoach}
 		if res, err := f.r.Reconcile(context.Background(), req); err != nil || !res.IsZero() {
