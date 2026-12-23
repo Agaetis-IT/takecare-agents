@@ -60,6 +60,16 @@ class Pages(unittest.TestCase):
         self.assertNotIn('is-home', self.fr)
         self.assertIn('document.querySelectorAll(".nav a[data-r],.fnav a[data-r]")', self.fr)
 
+    def test_the_footer_says_logos_and_names_belong_to_their_owners(self):
+        line = {'fr': "Les logos et noms cités appartiennent à leurs propriétaires ; leur usage n'implique aucun soutien de leur part.",
+                'en': 'Logos and names shown belong to their owners; their use implies no endorsement.'}
+        for lang, tpl in (('fr', self.fr), ('en', self.en)):
+            foot = block(tpl, '<footer class="foot">', '</footer>')
+            self.assertIn(f'<div class="tm">{line[lang]}</div>', foot, lang)
+            self.assertNotIn(line['en' if lang == 'fr' else 'fr'], tpl, lang)
+        # the footer's own small print, on a line of its own
+        self.assertIn('.foot .tm{flex-basis:100%}', self.fr)
+
     def test_the_lexicon_lands_on_the_reference(self):
         self.assertIn('if(h==="lexique"){ h = "reference"; history.replaceState(null,"","#"+h); }', self.fr)
         routes = re.search(r'html = \(\{([^}]*)\}\[h\]\|\|home\)\(\);', self.fr).group(1)
@@ -133,10 +143,11 @@ class Pages(unittest.TestCase):
         self.assertIn('<figure class="tc-capot" aria-label="Sous le capot : l\'architecture de TakeCare Agents">', fr)
         self.assertIn('<figure class="tc-capot" aria-label="Under the hood: the architecture of TakeCare Agents">', en)
         for said in ('<span class="lbl">Your infrastructure</span>', '<span class="lbl">The gateway</span>', '<span class="lbl">Your tools, over MCP</span>',
-                     '[["Inventory",[', '<span class="lbl">The Talkie, on your machine</span>', 'kagent, OpenTelemetry: CNCF.'):
+                     '[["Inventory",[', '<span class="lbl">The Talkie, on your machine</span>', 'kagent, OpenTelemetry: CNCF.',
+                     '<p><b>agentgateway</b>, the single control point: every call goes through it, and the Ranger sets its Markers there</p>'):
             self.assertIn(said, en)
-        # no French left in the English figure (the card names come from data.en.js)
-        for french in re.findall(r'<(?:span class="lbl"|small|p(?: class="[a-z-]+")?)>([^<$]+)<', fig) + re.findall(r'\["([^"]+)",\[\[', fig):
+        # no French left in the English figure (the card names come from data.en.js); a paragraph may open on a bold name
+        for french in re.findall(r'<(?:span class="lbl"|small|p(?: class="[a-z-]+")?)>((?:<b>[^<]*</b>)?[^<$]+)<', fig) + re.findall(r'\["([^"]+)",\[\[', fig):
             if french not in ('traces', 'Documentation', 'Tickets', 'Versions'):
                 self.assertNotIn(french, block(en, '<figure class="tc-capot"', '</figure>'), french)
         # at least 980 px wide, scrolling sideways inside its own box only

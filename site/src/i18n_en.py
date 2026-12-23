@@ -12,6 +12,8 @@ PAIRS = [('aria-label="TakeCare Agents, accueil"', 'aria-label="TakeCare Agents,
   '<nav class="fnav" aria-label="Footer"><a href="#contribuer" data-r="contribuer">Contribute</a><a href="__WHATSNEW__">What\'s new</a><a href="#mentions" data-r="mentions">Legal notice</a></nav>'),
  ('· opérateur Kubernetes open source<br>Maintenu par Agaetis', '· open source Kubernetes operator<br>Maintained by Agaetis'),
  ('<div>Toujours là, jamais à votre place.</div>', '<div>Always there, never in your place.</div>'),
+ ('<div class="tm">Les logos et noms cités appartiennent à leurs propriétaires ; leur usage n\'implique aucun soutien de leur part.</div>',
+  '<div class="tm">Logos and names shown belong to their owners; their use implies no endorsement.</div>'),
  ('const nick = r => r.nick.replace(/^(Le |La |Les |L\')/,m=>m.toLowerCase());\nconst bare = r => r.nick.replace(/^(Les |Le |La |L\')/,"");',
   'const nick = r => r.nick.replace(/^The /,"the ");\nconst bare = r => r.nick.replace(/^The /,"");'),
  ('const TY = {agent:["Agent","--c-agent"],guard:["Garde-fou","--c-guard"],outil:["Outil","--c-outil"],rapport:["Rapport","--c-rapport"],consigne:["Consigne","--c-consigne"],lieu:["Lieu","--c-lieu"],ground:["Terrain","--c-ground"],exo:["Exercice","--c-exo"],hum:["Humain","--c-hum"]};\n'
