@@ -8,10 +8,11 @@
 # has no replica: no pod runs. Its ModelConfig is its own, on the Doc's
 # model route through the gateway with the engine's dummy key: the Doc's
 # own ModelConfig is on its Bib's loopback, which an agent without the Bib
-# sidecar may not use (AGT-03, ADR 0030). Wearing the Doc's labels, it is
-# also AGT-02's: the Doc's model and MCP routes admit the Doc's own agent,
-# not this one, each with its Bib policy; its A2A route admits the operator,
-# as it should. Its tool server is named as the operator names a role's,
+# sidecar may not use (AGT-03, ADR 0030). Wearing the Doc's labels without
+# being the Doc's agent, it is also AGT-02's, reported on its own labels:
+# no route of the Doc is read for it, and the Doc's own policies, right for
+# the Doc's agent, are never named as the fault. Its tool server is named
+# as the operator names a role's,
 # <agent>-<hash>-<connector>, on the Doc's history route through the
 # gateway: the Pisteur reads the connector from its URL, never from its
 # name. kagent's tool discovery is off on it (kagent v0.10.6), so nothing
