@@ -483,8 +483,9 @@ func TestEngineReserveMutants(t *testing.T) {
 
 // TestEngineReserveFinalizers: the collector's removal is judged on the
 // multiset of finalizers, whose cost grows with their square: at a count
-// an object really holds it is admitted. The API server's CEL budget
-// refuses it near 800 finalizers on one reserved object (spec 02).
+// an object really holds it is admitted. Measured against the API
+// server's CEL budget: admitted up to 300 finalizers on one reserved
+// object, refused from about 325 (spec 02).
 func TestEngineReserveFinalizers(t *testing.T) {
 	f := setupOperator(t)
 	ctx := context.Background()
