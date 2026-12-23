@@ -381,26 +381,97 @@ tr:last-child td{border-bottom:none}
 .layer>div:first-child span{font:500 .74rem var(--mono);color:var(--mute)}
 .layer .cont{display:flex;gap:.55rem;flex-wrap:wrap;align-items:center}
 .layer .cont p{color:var(--mute);font-size:.9rem;flex-basis:100%;margin-top:.3rem}
-.dgw{background:#0C0D0F;border:1px solid var(--line);border-radius:12px;padding:1.2rem;margin-bottom:1.6rem;overflow-x:auto}
-.dg{display:block;width:100%;min-width:860px;height:auto}
-.dg .b,.dg .gw,.dg .chip,.dg .pill,.dg .badge{fill:var(--panel);stroke:var(--line);stroke-width:1.2}
-.dg .pill{fill:var(--panel-2)}
-.dg .gw{fill:var(--orange-soft);stroke:var(--orange);stroke-width:1.6}
-.dg .chip.live{stroke:var(--mint);stroke-width:1.6}
-.dg .chip,.dg .badge,.dg .plan{stroke-dasharray:4 3}
-.dg .chip.live{stroke-dasharray:none}
-.dg .badge{fill:var(--panel)}
-.dg text{fill:var(--ink);font-family:var(--mono)}
-.dg .th{font:700 15px var(--display);fill:var(--ink)}
-.dg .ts{font-size:11.5px;fill:var(--mute)}
-.dg .tc{font-size:12.5px}
-.dg .tc.live{fill:var(--mint);font-weight:700}
-.dg .tl{font-size:10.5px;fill:var(--dim)}
-.dg .tp{font-size:11.5px;fill:var(--mute);font-style:italic}
-.dg .cap{font-size:10.5px;letter-spacing:.08em;fill:var(--orange)}
-.dg .a{fill:none;stroke:var(--mute);stroke-width:1.4}
-.dg .a.d{stroke-dasharray:4 3}
-.dg .ahp{fill:var(--mute)}
+/* the "under the hood" diagram (the concept's, as drawn): everything is prefixed .tc-capot, light and dark */
+.tc-capot{--paper:#FFFFFF;--peach:#FBE9E1;--ink:#1A1A1A;--ink-2:#4A4644;--mute:#7A7370;--line:#E8E0DB;--orange:#FC693A;--orange-ink:#C8461C;
+  margin:0;color:var(--ink);font-family:"Poppins",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .tc-capot{--paper:#141517;--peach:#2A1E19;--ink:#F2EEEA;--ink-2:#CFC8C3;--mute:#9A938E;--line:#2E2F34;--orange:#FF7A4D;--orange-ink:#FF9A73}}
+:root[data-theme="dark"] .tc-capot{--paper:#141517;--peach:#2A1E19;--ink:#F2EEEA;--ink-2:#CFC8C3;--mute:#9A938E;--line:#2E2F34;--orange:#FF7A4D;--orange-ink:#FF9A73}
+.tc-capot *{box-sizing:border-box}
+.tc-capot p{margin:0}
+.tc-capot .lbl{font-weight:600;font-size:.7rem;line-height:1;letter-spacing:.14em;text-transform:uppercase}
+.tc-capot .cap-scroll{overflow-x:auto;padding-top:.6rem}
+.tc-capot .cap{min-width:980px;padding:1.4rem 0 0}
+.tc-capot .cap-frame{border:1.5px solid var(--line);border-radius:22px;padding:1.2rem 1.6rem 1.6rem}
+.tc-capot .cap-tab{display:flex;align-items:center;justify-content:center;gap:2rem;white-space:nowrap;padding-bottom:1.2rem;margin-bottom:2.6rem;border-bottom:1px dashed var(--line)}
+.tc-capot .cap-tab .lbl{color:var(--orange-ink);margin-right:.3rem}
+.tc-capot .infra{display:inline-flex;align-items:center;gap:.7rem;font-size:.88rem;font-weight:500}
+.tc-capot .tpair{position:relative;display:block;line-height:0}
+.tc-capot .tpair .tile{width:44px;height:44px;border:1px solid var(--line)}
+.tc-capot .tpair .tile img{width:28px;height:28px}
+.tc-capot .tpair .mini{position:absolute;right:-14px;top:-12px}
+.tc-capot .tpair .mini .pt img{width:26px;height:26px;border-width:2px}
+/* the grid: the Journal | the Base camp above, agents → gateway → models, tools below */
+.tc-capot .grid{display:grid;grid-template-columns:minmax(0,1fr) 44px minmax(0,1.1fr) 44px minmax(0,.9fr);grid-template-rows:auto 54px auto 54px auto}
+.tc-capot .r1{grid-row:1}.tc-capot .r2{grid-row:2}.tc-capot .r3{grid-row:3}.tc-capot .r4{grid-row:4}.tc-capot .r5{grid-row:5}
+.tc-capot .c1{grid-column:1}.tc-capot .c2{grid-column:2}.tc-capot .c3{grid-column:3}.tc-capot .c4{grid-column:4}.tc-capot .c5{grid-column:5}
+.tc-capot .c35{grid-column:3/6}.tc-capot .c15{grid-column:1/6}
+.tc-capot .cbox{border-radius:16px;padding:1.1rem 1.2rem 1.15rem;display:grid;gap:.7rem;align-content:start;position:relative}
+.tc-capot .cbox p{font-size:.86rem;line-height:1.45;font-weight:500}
+.tc-capot .cjournal,.tc-capot .ccamp{background:var(--paper);border:1.5px solid var(--line)}
+.tc-capot .cjournal .lbl,.tc-capot .ccamp .lbl{color:var(--orange-ink)}
+.tc-capot .cagents{background:#FC693A;color:#1A1A1A}
+.tc-capot .cagents .lbl{color:#1A1A1A;opacity:.8}
+.tc-capot .cgate{background:#3A3946;color:#F4F1EE;box-shadow:0 0 0 3px #FC693A}
+.tc-capot .cgate .lbl{color:#FF9A73}
+.tc-capot .cmodel{background:var(--peach)}
+.tc-capot .cmodel .lbl{color:var(--orange-ink)}
+.tc-capot .ctools{background:var(--peach)}
+.tc-capot .ctools .lbl{color:var(--orange-ink)}
+.tc-capot .tile{width:40px;height:40px;border-radius:50%;background:#FFFFFF;display:grid;place-items:center;box-shadow:0 0 0 1px rgba(0,0,0,.06);flex:none}
+.tc-capot .tile img{width:24px;height:24px;object-fit:contain}
+.tc-capot .tile.big{width:48px;height:48px;border-radius:12px}
+.tc-capot .tile.big img{width:32px;height:32px}
+.tc-capot .tile.sm{width:36px;height:36px}
+.tc-capot .tile.sm img{width:22px;height:22px}
+.tc-capot .tile.otel{font:700 .8rem/1 "JetBrains Mono",ui-monospace,Menlo,monospace;color:#1A1A1A}
+.tc-capot .tile.txt{width:auto;border-radius:999px;padding:0 .55rem;font:700 .68rem/1 "JetBrains Mono",ui-monospace,Menlo,monospace;color:#1A1A1A}
+.tc-capot .tiles{display:flex;align-items:center;gap:.6rem}
+.tc-capot .tiles .inl{display:flex;gap:.35rem;margin-left:.2rem}
+.tc-capot .tiles4{display:grid;grid-template-columns:repeat(4,40px);gap:.5rem}
+.tc-capot .cap-note{font-size:.8rem!important;color:var(--ink-2)}
+.tc-capot .perch{position:absolute;top:-22px;right:14px;display:flex}
+.tc-capot .pk{display:block}
+.tc-capot .perch>*+*{margin-left:-9px}
+.tc-capot .perch .pt img{width:40px;height:40px}
+.tc-capot .pk img{width:40px;height:40px;border-radius:50%;border:2.5px solid var(--paper);display:block}
+.tc-capot .pt{display:block;flex:none;line-height:0}
+.tc-capot .pt img{width:34px;height:34px;border-radius:50%;display:block;border:2.5px solid var(--ring);object-fit:cover}
+.tc-capot .f-ground{--ring:#3F62A6}.tc-capot .f-outil{--ring:#7FA982}.tc-capot .f-consigne{--ring:#7A8489}.tc-capot .f-hum{--ring:#FFFFFF}
+.tc-capot .pt.xl img{width:72px;height:72px;border-width:3px}
+/* arrows */
+.tc-capot .ha{height:100%;display:grid;place-items:center;padding:0 4px}
+.tc-capot .ha span,.tc-capot .va span{display:block;background:var(--mute);position:relative}
+.tc-capot .ha span{width:100%;height:2px}
+.tc-capot .ha span::before,.tc-capot .ha span::after{content:"";position:absolute;top:-4px;border:5px solid transparent}
+.tc-capot .ha span::before{left:-2px;border-right-color:var(--mute);border-left:0}
+.tc-capot .ha span::after{right:-2px;border-left-color:var(--mute);border-right:0}
+.tc-capot .va{height:100%;display:flex;justify-content:center;position:relative}
+.tc-capot .va.left{justify-content:flex-start;padding-left:22%}
+.tc-capot .va span{width:2px;height:100%;min-height:30px}
+.tc-capot .va span::after{content:"";position:absolute;left:-4px;bottom:-1px;border:5px solid transparent;border-top-color:var(--mute);border-bottom:0}
+.tc-capot .va.up span::after{bottom:auto;top:-1px;border-top-color:transparent;border-bottom:5px solid var(--mute);border-top:0}
+.tc-capot .va small{position:absolute;top:50%;transform:translateY(-50%);left:calc(50% + 12px);font-size:.74rem;color:var(--mute);white-space:nowrap}
+.tc-capot .va.left small{left:calc(22% + 14px)}
+.tc-capot .va.lab-l small{left:auto;right:calc(50% + 12px)}
+/* tools */
+.tc-capot .tgroups{display:grid;grid-template-columns:repeat(7,auto);justify-content:space-between;gap:1rem;padding-top:.2rem}
+.tc-capot .tg{display:grid;justify-items:center;align-content:start;gap:.45rem;text-align:center}
+.tc-capot .tg b{font-size:.8rem;font-weight:600;line-height:1.25}
+.tc-capot .tcard{position:relative;display:flex;gap:.3rem;align-items:center;justify-content:center;background:var(--paper);border-radius:14px;padding:.75rem .7rem .55rem;min-width:64px}
+.tc-capot .tperch{position:absolute;top:-24px;right:-10px;display:flex}
+.tc-capot .tperch .pt+.pt{margin-left:-9px}
+/* the Talkie, outside the infrastructure */
+.tc-capot .out{height:54px}
+.tc-capot .patate{width:44%;margin:0 auto;display:grid;grid-template-columns:auto minmax(0,1fr);gap:1.2rem;align-items:center;background:#2E9690;color:#FFFFFF;
+  padding:1.3rem 2.6rem 1.3rem 2.8rem;border-radius:64% 36% 58% 42% / 52% 64% 36% 48%}
+.tc-capot .patate .lbl{color:#FFFFFF;opacity:.9}
+.tc-capot .patate p{font-size:.95rem;line-height:1.4;margin:.45rem 0 0;font-weight:500}
+.tc-capot .src{font-size:.78rem;color:var(--mute);margin-top:1.2rem;text-align:center}
+/* fitting it into the site: the site's own .grid and .mini rules would reach into the diagram, so undo them there;
+   the page is dark, so the diagram brings its own paper (white in light mode); space it from what follows */
+.tc-capot .grid{gap:0}
+.tc-capot .tpair .mini{display:block;gap:0;grid-template-columns:none}
+.tc-capot{background:var(--paper);border-radius:22px;padding:.4rem 6px 1rem;margin-bottom:2.4rem}
 @media (max-width:700px){.layer{grid-template-columns:minmax(0,1fr)}}
 .avs{flex-wrap:wrap;row-gap:4px}
 .issues{list-style:none;margin:.8rem 0 0;padding:0;display:grid;gap:.4rem}
@@ -409,10 +480,6 @@ tr:last-child td{border-bottom:none}
 .inum{font:600 .78rem var(--mono);color:var(--mint)}
 .ilab{font:500 .7rem var(--mono);color:var(--c-exp);margin-left:auto}
 .h2c{font:inherit;background:none;padding:0;color:var(--orange)}
-.legend{display:flex;gap:1.2rem;flex-wrap:wrap;font:500 .76rem var(--mono);color:var(--mute);margin:-.4rem 0 .9rem}
-.legend span{display:flex;gap:.45rem;align-items:center}
-.dot{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--dim);display:inline-block}
-.dot.live{background:var(--mint);border-color:var(--mint)}
 .tech b.live{color:var(--mint);font-weight:700}
 .avs a.wip img{opacity:.45;filter:grayscale(.6)}
 .layer.hl{border-color:var(--orange);background:linear-gradient(90deg,var(--orange-soft),var(--panel) 60%)}
@@ -821,11 +888,52 @@ function archi(){
   const tools = [["kubernetes","kubernetes"],["prometheus","prometheus"],[null,"map"],[null,"runbooks"],[null,"post-mortems"],[null,"history"],[null,"code"],[null,"propose"],[null,"Slack (publication)"]];
   const mb = [["Doc · Kiné",["doc","kine"],"Un modèle puissant","Une enquête longue, beaucoup d'outils à interroger, un raisonnement à tenir."],["Guide",["guide"],"Un modèle rapide","Des réponses tirées de vos procédures, éventuellement sur un modèle hébergé chez vous."],["Coach · Nutri",["coach","nutri"],"Un modèle économe","Des analyses régulières de chiffres, où le coût compte plus que la finesse."],["Psy",["psy"],"Un autre modèle","Celui qui juge les réponses ne doit pas être celui qui les a écrites."]];
   const br = (l,t) => `<span class="brick">${l?`<img src="${lg(l)}" alt="">`:""}${t}</span>`;
+  // the "under the hood" diagram: the cards' badges (img/pt) perched on its boxes, named by the deck's cards
+  const pt = k => `${ASSETS}img/pt/${k}.webp`, nk = k => esc(byK[k].nick);
+  const pk = k => `<span class="pk"><img src="${av(k)}" alt="${nk(k)}" title="${nk(k)}"></span>`;
+  const pc = (f,k) => `<span class="pt f-${f}"><img src="${pt(k)}" alt="${nk(k)}" title="${nk(k)}"></span>`;
+  const tile = (c,l,n) => `<span class="tile${c}" title="${n}"><img src="${lg(l)}" alt="${n}"></span>`;
+  const infra = k => `<span class="infra"><span class="tpair"><span class="tile"><img src="${lg(k)}" alt=""></span><span class="mini">${pc("ground",k)}</span></span>${nk(k)}</span>`;
   const who = ks => `<span class="avs">${ks.map(k=>`<a href="#carte-${k}"${byK[k].since?"":` class="wip"`}><img src="${av(k)}" alt="${esc(byK[k].nick)}" title="${esc(byK[k].nick)}"></a>`).join("")}</span>`;
   return `<section><div class="wrap">
     <div class="sec-head"><p class="eyebrow">Architecture</p><h2>Tout passe par la passerelle.</h2><p class="lead">Dix rôles, une seule plateforme. L'opérateur traduit les ressources TakeCare, kagent fait tourner les agents, et tous leurs appels (modèles, outils, entre agents) traversent agentgateway. Le Ranger y pose les règles, le Psy relit les traces, l'Intendant tient le matériel validé et la Carte.</p></div>
-    <p class="legend"><span><i class="dot live"></i>disponible</span><span><i class="dot"></i>pointillés : prévu</span></p>
-    <div class="dgw"><svg class="dg" viewBox="-4 20 1190 426" role="img" aria-label="Architecture de TakeCare Agents : déclencheurs, opérateur, agents kagent, agentgateway, modèles et connecteurs MCP, traces et matériel validé"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ahp"/></marker></defs><text class="cap" x="0" y="48" text-anchor="start">DÉCLENCHEURS</text><rect class="pill" x="0" y="66" width="140" height="34" rx="17"/><text class="ts" x="70" y="88" text-anchor="middle">une alerte</text><path class="a" d="M142 83 C 170 83, 170 130, 196 130" marker-end="url(#ah)"/><rect class="pill" x="0" y="114" width="140" height="34" rx="17"/><text class="ts" x="70" y="136" text-anchor="middle">une échéance</text><path class="a" d="M142 131 C 170 131, 170 130, 196 130" marker-end="url(#ah)"/><rect class="pill" x="0" y="162" width="140" height="34" rx="17"/><text class="ts" x="70" y="184" text-anchor="middle">une question</text><path class="a" d="M142 179 C 170 179, 170 130, 196 130" marker-end="url(#ah)"/><rect class="pill plan" x="0" y="210" width="140" height="34" rx="17"/><text class="ts" x="70" y="232" text-anchor="middle">Bip · vos outils</text><path class="a d" d="M142 227 C 172 227, 170 130, 196 130" marker-end="url(#ah)"/><rect class="pill" x="0" y="258" width="140" height="34" rx="17"/><text class="ts" x="70" y="280" text-anchor="middle">Corde · assistants</text><path class="a" d="M142 275 C 200 340, 380 340, 432 274" marker-end="url(#ah)"/><text class="tl" x="290" y="346" text-anchor="middle">au Guide</text><rect class="b" x="200" y="90" width="170" height="80" rx="12"/><text class="th" x="285" y="124" text-anchor="middle">takecare-operator</text><text class="ts" x="285" y="146" text-anchor="middle">traduit les ressources</text><path class="a" d="M285 172 L285 262" marker-end="url(#ah)"/><rect class="b" x="200" y="266" width="170" height="46" rx="12"/><text class="ts" x="285" y="294" text-anchor="middle">publication · Slack…</text><rect class="b" x="420" y="30" width="290" height="240" rx="12"/><text class="th" x="440" y="60" text-anchor="start">Les agents</text><text class="ts" x="440" y="80" text-anchor="start">kagent · ils se parlent en A2A</text><rect class="chip live" x="440" y="98" width="120" height="30" rx="15"/><text class="tc live" x="500" y="118" text-anchor="middle">Doc · v0.1</text><rect class="chip live" x="570" y="98" width="120" height="30" rx="15"/><text class="tc live" x="630" y="118" text-anchor="middle">Kiné · v0.5</text><rect class="chip live" x="440" y="138" width="120" height="30" rx="15"/><text class="tc live" x="500" y="158" text-anchor="middle">Mécano · v0.6</text><rect class="chip" x="570" y="138" width="120" height="30" rx="15"/><text class="tc" x="630" y="158" text-anchor="middle">Coach</text><rect class="chip" x="440" y="178" width="120" height="30" rx="15"/><text class="tc" x="500" y="198" text-anchor="middle">Nutri</text><rect class="chip live" x="570" y="178" width="120" height="30" rx="15"/><text class="tc live" x="630" y="198" text-anchor="middle">Guide · v0.7</text><rect class="chip live" x="440" y="218" width="120" height="30" rx="15"/><text class="tc live" x="500" y="238" text-anchor="middle">Intendant · v0.3</text><path class="a" d="M372 118 L416 118" marker-end="url(#ah)"/><text class="tl" x="394" y="108" text-anchor="middle">tâche</text><path class="a" d="M418 150 L376 150" marker-end="url(#ah)"/><text class="tl" x="397" y="166" text-anchor="middle">résultat</text><rect class="gw" x="760" y="30" width="180" height="240" rx="12"/><text class="th" x="850" y="62" text-anchor="middle">agentgateway</text><text class="ts" x="850" y="82" text-anchor="middle">le seul point de contrôle</text><text class="tc" x="850" y="118" text-anchor="middle">appels de modèles</text><text class="tc" x="850" y="144" text-anchor="middle">appels d'outils MCP</text><text class="tc" x="850" y="170" text-anchor="middle">appels entre agents</text><rect class="badge" x="772" y="196" width="156" height="58" rx="10"/><text class="tc" x="850" y="220" text-anchor="middle">Balises du Ranger</text><text class="tl" x="850" y="240" text-anchor="middle">mêmes règles pour tous</text><path class="a" d="M712 150 L756 150" marker-end="url(#ah)"/><text class="tl" x="734" y="140" text-anchor="middle">outils</text><text class="tl" x="734" y="168" text-anchor="middle">du niveau</text><rect class="b" x="990" y="30" width="190" height="100" rx="12"/><text class="th" x="1085" y="64" text-anchor="middle">Modèle par rôle</text><text class="ts" x="1085" y="88" text-anchor="middle">Mistral, Claude, OpenAI,</text><text class="ts" x="1085" y="106" text-anchor="middle">Gemini, vLLM… au choix</text><rect class="b" x="990" y="170" width="190" height="100" rx="12"/><text class="th" x="1085" y="204" text-anchor="middle">Connecteurs MCP</text><text class="ts" x="1085" y="228" text-anchor="middle">kubernetes, prometheus,</text><text class="ts" x="1085" y="246" text-anchor="middle">map, runbooks…</text><path class="a" d="M942 100 L986 80" marker-end="url(#ah)"/><path class="a" d="M942 200 L986 220" marker-end="url(#ah)"/><rect class="b" x="420" y="340" width="290" height="96" rx="12"/><text class="th" x="440" y="372" text-anchor="start">Traces OpenTelemetry</text><text class="ts" x="440" y="394" text-anchor="start">une par action, conventions GenAI, OTLP</text><text class="tp" x="440" y="418" text-anchor="start">relues par le Psy, avec un modèle juge</text><path class="a" d="M565 272 L565 336" marker-end="url(#ah)"/><rect class="b" x="760" y="340" width="420" height="96" rx="12"/><text class="th" x="780" y="372" text-anchor="start">Matériel validé et Carte</text><text class="ts" x="780" y="394" text-anchor="start">dans votre Git · serveurs MCP, instructions, Carte</text><text class="tp" x="780" y="418" text-anchor="start">tenus par l'Intendant, validés par vos équipes</text><path class="a" d="M850 338 L850 274" marker-end="url(#ah)"/><text class="tl" x="860" y="312" text-anchor="start">Dossards vérifiés</text></svg></div>
+    <figure class="tc-capot" aria-label="Sous le capot : l'architecture de TakeCare Agents">
+      <div class="cap-scroll"><div class="cap">
+        <div class="cap-frame">
+          <div class="cap-tab"><span class="lbl">Votre infrastructure</span>${["kubernetes","aws","azure","gcp","vsphere"].map(infra).join("")}</div>
+          <div class="grid">
+            <div class="cbox cjournal r1 c1"><div class="perch">${pk("psy")}${pc("outil","journal")}</div><span class="lbl">Le Journal</span>
+              <div class="tiles"><span class="tile big otel" title="OpenTelemetry">OTel</span></div>
+              <p>Les traces de chaque agent, relues par le Psy</p></div>
+            <div class="cbox ccamp r1 c3"><div class="perch">${pk("intendant")}${pc("consigne","registre")}${pc("consigne","carte")}</div><span class="lbl">Le Camp de base</span>
+              <div class="tiles">${tile(" big","git","Git")}</div>
+              <p>Dans votre Git : le Registre et la Carte, validés par vos collègues</p></div>
+            <div class="r2 c1"><div class="va up left" aria-hidden="true"><span></span><small>traces</small></div></div>
+            <div class="r2 c3"><div class="va lab-l" aria-hidden="true"><span></span><small>Dossards et Balises</small></div></div>
+            <div class="cbox cagents r3 c1"><div class="perch">${["coach","nutri","guide","doc","kine","mecano"].map(pk).join("")}</div><span class="lbl">Les agents</span>
+              <div class="tiles">${tile(" big","kagent","kagent")}</div>
+              <p>kagent les fait tourner, chacun avec son Sac</p></div>
+            <div class="r3 c2"><div class="ha" aria-hidden="true"><span></span></div></div>
+            <div class="cbox cgate r3 c3"><div class="perch">${pk("ranger")}${pk("pisteur")}${pc("outil","dossard")}${pc("consigne","balises")}</div><span class="lbl">La passerelle</span>
+              <div class="tiles">${tile(" big","agentgateway","agentgateway")}</div>
+              <p><b>agentgateway</b>, le seul point de contrôle : tout appel y passe, et le Ranger y pose ses Balises</p></div>
+            <div class="r3 c4"><div class="ha" aria-hidden="true"><span></span></div></div>
+            <div class="cbox cmodel r3 c5"><span class="lbl">Un modèle par rôle</span>
+              <div class="tiles4">${[["mistral","Mistral"],["claude","Claude"],["openai","OpenAI"],["gemini","Gemini"],["qwen","Qwen"],["deepseek","DeepSeek"],["meta","Llama"],["vllm","vLLM"]].map(([l,n])=>tile("",l,n)).join("")}</div>
+              <p class="cap-note">en API ou chez vous (vLLM)</p></div>
+            <div class="r4 c3"><div class="va lab-l" aria-hidden="true"><span></span><small>lecture par défaut, écriture sur autorisation</small></div></div>
+            <div class="cbox ctools r5 c15"><div class="perch">${["jumelles","moniteur","chrono","bip","balance","barometre","boussole","table","catalogues"].map(k=>pc("outil",k)).join("")}</div><span class="lbl">Vos outils, via MCP</span>
+              <div class="tgroups">${[["Inventaire",[["kubernetes","Kubernetes"],["aws","AWS"],["azure","Azure"],["vsphere","vSphere"]]],["Supervision et alertes",[["prometheus","Prometheus"],[null,"Loki"]]],["Coûts",[["opencost","OpenCost"]]],["Failles",[["trivy","Trivy"],["github","GitHub"]]],["Documentation",[["confluence","Confluence"],["sharepoint","SharePoint"]]],["Tickets",[["jira","Jira"]]],["Versions",[["github","GitHub"]]]].map(([b,ts])=>`<div class="tg"><div class="tcard">${ts.map(([l,n])=>l?tile(" sm",l,n):`<span class="tile sm txt">${n}</span>`).join("")}</div><b>${b}</b></div>`).join("")}</div></div>
+          </div>
+        </div>
+        <div class="out"><div class="va up" aria-hidden="true"><span></span><small>chaque geste avec vos droits, chaque changement par PR</small></div></div>
+        <div class="patate"><span class="pt f-hum xl"><img src="${pt("talkie")}" alt="${nk("talkie")}" title="${nk("talkie")}"></span>
+          <div><span class="lbl">Le Talkie, sur votre poste</span>
+            <p>Vous suivez vos agents, et c'est vous qui décidez.</p></div>
+        </div>
+      </div></div>
+      <figcaption><p class="src">agentgateway : Agentic AI Foundation (Linux Foundation). kagent, OpenTelemetry : CNCF.</p></figcaption>
+    </figure>
     <div class="arch">
       <div class="layer"><div><b>takecare-operator</b><span>Go, kubebuilder</span></div><div class="cont">${br("kubernetes","opérateur")}<p>Traduit les ressources TakeCare en configuration des briques et en RBAC, déclenche le travail des agents et publie leurs résultats. Il n'installe rien et ne raisonne pas. Un cluster d'administration supervise plusieurs clusters de charge, chacun derrière son front mTLS. Des alertes d'autres outils lui parviendront par le Bip (prévu).</p></div></div>
       <div class="layer"><div><b>Les agents</b><span>kagent, en A2A</span></div><div class="cont">${br("kagent","kagent")}${who(["doc","kine","mecano","coach","nutri","guide","intendant"])}<p>kagent fait tourner les sept agents, et ils se parlent en A2A : le Kiné part des enquêtes du Doc, par exemple. Chacun a sa ressource, son niveau et son modèle. Disponibles : le Doc, l'Intendant (son inventaire, ses propositions et leur résumé), le Kiné (ses revues après chaque incident), le Mécano (ses maintenances et ses pull requests brouillons) et le Guide, qui répond par la Corde aux assistants IA de vos équipes et, dans leur terminal, aux personnes que vous nommez.</p></div></div>

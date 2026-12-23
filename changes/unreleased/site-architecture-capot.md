@@ -1,0 +1,3 @@
+Changed
+
+- The product site's Architecture page opens on a new "under the hood" diagram, in French and in English, light and dark: your infrastructure (Kubernetes, AWS, Azure, GCP, vSphere), the Logbook and the Base camp, the agents on kagent, agentgateway as the single control point, one model per role, your tools over MCP grouped by use, and the Talkie on your machine, with each role's avatar and each card's badge perched on its box. It draws the architecture of the final version on purpose, so it is not redrawn at each release. On a narrow screen it scrolls sideways inside its own box; the page itself does not. It replaces the previous diagram and its "available / planned" legend. The roles' avatars across the site now match the deck's cards.
