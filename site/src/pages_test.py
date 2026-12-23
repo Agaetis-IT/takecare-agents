@@ -60,6 +60,16 @@ class Pages(unittest.TestCase):
         self.assertNotIn('is-home', self.fr)
         self.assertIn('document.querySelectorAll(".nav a[data-r],.fnav a[data-r]")', self.fr)
 
+    def test_the_footer_says_logos_and_names_belong_to_their_owners(self):
+        line = {'fr': "Les logos et noms cités appartiennent à leurs propriétaires ; leur usage n'implique aucun soutien de leur part.",
+                'en': 'Logos and names shown belong to their owners; their use implies no endorsement.'}
+        for lang, tpl in (('fr', self.fr), ('en', self.en)):
+            foot = block(tpl, '<footer class="foot">', '</footer>')
+            self.assertIn(f'<div class="tm">{line[lang]}</div>', foot, lang)
+            self.assertNotIn(line['en' if lang == 'fr' else 'fr'], tpl, lang)
+        # the footer's own small print, on a line of its own
+        self.assertIn('.foot .tm{flex-basis:100%}', self.fr)
+
     def test_the_lexicon_lands_on_the_reference(self):
         self.assertIn('if(h==="lexique"){ h = "reference"; history.replaceState(null,"","#"+h); }', self.fr)
         routes = re.search(r'html = \(\{([^}]*)\}\[h\]\|\|home\)\(\);', self.fr).group(1)
@@ -125,6 +135,42 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.fr.count('<summary>Sous le capot</summary>'), 2)
         self.assertEqual(self.en.count('<summary>Under the hood</summary>'), 2)
         self.assertIn('<details class="uh gfar"><summary>Going further</summary>', self.en)
+
+    def test_the_architecture_shows_the_under_the_hood_diagram(self):
+        fr, en = function(self.fr, 'archi'), function(self.en, 'archi')
+        fig = block(fr, '<figure class="tc-capot"', '</figure>')
+        # the figure, in French and in English
+        self.assertIn('<figure class="tc-capot" aria-label="Sous le capot : l\'architecture de TakeCare Agents">', fr)
+        self.assertIn('<figure class="tc-capot" aria-label="Under the hood: the architecture of TakeCare Agents">', en)
+        for said in ('<span class="lbl">Your infrastructure</span>', '<span class="lbl">The gateway</span>', '<span class="lbl">Your tools, over MCP</span>',
+                     '[["Inventory",[', '<span class="lbl">The Talkie, on your machine</span>', 'kagent, OpenTelemetry: CNCF.',
+                     '<p><b>agentgateway</b>, the single control point: every call goes through it, and the Ranger sets its Markers there</p>'):
+            self.assertIn(said, en)
+        # no French left in the English figure (the card names come from data.en.js); a paragraph may open on a bold name
+        for french in re.findall(r'<(?:span class="lbl"|small|p(?: class="[a-z-]+")?)>((?:<b>[^<]*</b>)?[^<$]+)<', fig) + re.findall(r'\["([^"]+)",\[\[', fig):
+            if french not in ('traces', 'Documentation', 'Tickets', 'Versions'):
+                self.assertNotIn(french, block(en, '<figure class="tc-capot"', '</figure>'), french)
+        # at least 980 px wide, scrolling sideways inside its own box only
+        self.assertIn('.tc-capot .cap-scroll{overflow-x:auto;', self.fr)
+        self.assertIn('.tc-capot .cap{min-width:980px;', self.fr)
+        # light and dark
+        self.assertIn('@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .tc-capot{', self.fr)
+        # every badge of img/pt is perched on the figure, and every logo and avatar it names exists
+        img = SRC.parent / 'assets' / 'img'
+        for f in sorted((img / 'pt').glob('*.webp')):
+            self.assertIn(f'"{f.stem}"', fig, f.name)
+        self.assertEqual(len(list((img / 'pt').glob('*.webp'))), 20)
+        logos = re.findall(r'\["([a-z]+)","[^"]+"\]', fig) + re.findall(r'tile\("[^"]*","([a-z]+)"', fig) + ['kubernetes', 'aws', 'azure', 'gcp', 'vsphere']
+        self.assertIn('opencost', logos)
+        self.assertIn('trivy', logos)
+        for n in logos:
+            self.assertTrue((img / 'lg' / f'{n}.webp').is_file(), n)
+        for k in re.findall(r'pk\("([a-z]+)"\)', fig) + ['coach', 'nutri', 'guide', 'doc', 'kine', 'mecano']:
+            self.assertTrue((img / f'av-{k}.webp').is_file(), k)
+        # the old diagram, its legend and their CSS are gone
+        for gone in ('class="dgw"', '<svg class="dg"', '.dgw{', '.dg ', 'class="legend"', '.legend{', 'class="dot', '.dot{', 'DÉCLENCHEURS', 'TRIGGERS'):
+            self.assertNotIn(gone, self.fr, gone)
+            self.assertNotIn(gone, self.en, gone)
 
 
 if __name__ == '__main__':
