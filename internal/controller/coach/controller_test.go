@@ -538,7 +538,14 @@ func TestConnectors(t *testing.T) {
 	// Bound and not ready, with the changes connector never discovered:
 	// degraded, the content tools unknown while it is.
 	f.connector(t, connDep, v1alpha1.ConnectorChanges, nil, false)
-	c = f.waitCondition(t, "coach", v1alpha1.ConditionConnectorsReady, metav1.ConditionFalse, ReasonConnectorsDegraded)
+	// Degraded already held before the connector existed: wait for the
+	// message that names it, then read the Coach.
+	eventually(t, "ConnectorsReady degraded, naming the changes connector", func() (bool, string) {
+		c = f.getCoach(t, "coach")
+		x := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionConnectorsReady)
+		return x != nil && x.Status == metav1.ConditionFalse && x.Reason == ReasonConnectorsDegraded &&
+			strings.Contains(x.Message, "connector deployments was never discovered"), describe(c)
+	})
 	msg := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionConnectorsReady).Message
 	if !strings.Contains(msg, "connector deployments was never discovered") || !strings.Contains(msg, "metrics connector metrics is not Ready") || strings.Contains(msg, "logs_get") {
 		t.Errorf("ConnectorsReady message = %q", msg)
@@ -569,9 +576,10 @@ func TestConnectors(t *testing.T) {
 	}
 	f.update(t, "coach", func(c *v1alpha1.TakeCareCoach) { c.Spec.Suspend = true })
 	f.waitCondition(t, "coach", v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonSuspended)
-	if e := f.events(t, ReasonContentToolUnknown); len(e) != 1 || e[0] != phrase {
-		t.Errorf("ContentToolUnknown events: %q", e)
-	}
+	eventually(t, "one ContentToolUnknown event", func() (bool, string) {
+		e := f.events(t, ReasonContentToolUnknown)
+		return len(e) == 1 && e[0] == phrase, strings.Join(e, " | ")
+	})
 
 	// A report connector of another type.
 	f.update(t, "coach", func(c *v1alpha1.TakeCareCoach) {
