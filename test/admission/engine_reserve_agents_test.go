@@ -128,6 +128,11 @@ func TestEngineReservedAgents(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	for name, try := range otherServiceAccounts(t, f) {
+		if err := refusedWith(try(), policyReserve, msgReserved); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	// kagent's controller writes the status of each reserved kind, a
 	// subresource: the SandboxAgent and the AgentHarness are written as
 	// before the reserve.
@@ -160,6 +165,85 @@ func TestEngineReservedAgents(t *testing.T) {
 	}
 	if err := f.admin.Delete(ctx, &corev1.ConfigMap{Name: instructions, Namespace: engineNS}, dry); err != nil {
 		t.Errorf("a deletion of the operator's instructions: %v", err)
+	}
+}
+
+// otherServiceAccounts are writes of the engine's role objects made as
+// ServiceAccounts other than the operator's: one of the operator's own
+// namespace and kagent's controller. Each is also in system:masters, so
+// that RBAC admits the write and the reserve alone judges it.
+func otherServiceAccounts(t *testing.T, f *operatorFixture) map[string]func() error {
+	t.Helper()
+	ctx := context.Background()
+	dry := client.DryRunAll
+	own := stored(t, f, agentGVK, bibAgentName)
+	cases := map[string]func() error{}
+	for who, user := range map[string]string{
+		"a ServiceAccount of the operator's namespace": botSA,
+		"kagent's controller":                          "system:serviceaccount:" + engineNS + ":kagent-controller",
+	} {
+		namespace := strings.Split(user, ":")[2]
+		c := newClient(t, f.env.As(user, "system:serviceaccounts", "system:serviceaccounts:"+namespace, "system:masters"))
+		cases[who+": an Agent under a role's prefix"] = func() error {
+			return c.Create(ctx, byoAgent("takecare-doc-theirs"), dry)
+		}
+		cases[who+": an annotation on the operator's Agent"] = func() error {
+			return c.Patch(ctx, own.DeepCopy(), mergePatch(`{"metadata":{"annotations":{"example.invalid/note":"a"}}}`), dry)
+		}
+		cases[who+": a ModelConfig under a role's prefix"] = func() error {
+			return c.Create(ctx, v1alpha1Object("ModelConfig", "takecare-doc-theirs"), dry)
+		}
+		cases[who+": instructions under a role's prefix"] = func() error {
+			return c.Create(ctx, configMap(engineNS, "takecare-doc-theirs-instructions", nil), dry)
+		}
+	}
+	return cases
+}
+
+// TestEngineReserveUsernameMutant: the reserve matches every username but
+// the operator's, ServiceAccounts included. With its match condition made
+// to spare every system: username (a scratch change of the policy the
+// test's API server holds, rendered from the chart), the writes of other
+// ServiceAccounts are admitted, so that such a weakening fails a test.
+func TestEngineReserveUsernameMutant(t *testing.T) {
+	f := setupOperator(t)
+	ctx := context.Background()
+	renderOwn(t, f, bibAgentName, true)
+	cases := otherServiceAccounts(t, f)
+	original := &unstructured.Unstructured{}
+	original.SetGroupVersionKind(vapGVK)
+	if err := f.admin.Get(ctx, client.ObjectKey{Name: policyReserve}, original); err != nil {
+		t.Fatal(err)
+	}
+	conditions, _, _ := unstructured.NestedSlice(original.Object, "spec", "matchConditions")
+	const from = "request.userInfo.username != 'system:serviceaccount:" + ns + ":takecare-operator'"
+	mutated := make([]any, 0, len(conditions))
+	found := false
+	for _, c := range conditions {
+		m := maps.Clone(c.(map[string]any))
+		if m["expression"] == from {
+			m["expression"] = "!request.userInfo.username.startsWith('system:')"
+			found = true
+		}
+		mutated = append(mutated, m)
+	}
+	if !found {
+		t.Fatalf("%s matches no %q: %v", policyReserve, from, conditions)
+	}
+	for name, try := range cases {
+		if err := refusedWith(try(), policyReserve, msgReserved); err != nil {
+			t.Fatalf("%s, before the mutant: %v", name, err)
+		}
+	}
+	setReserveField(t, f, mutated, "spec", "matchConditions")
+	for name, try := range cases {
+		if err := poll(try); err != nil {
+			t.Errorf("%s, with every system: username spared: %v", name, err)
+		}
+	}
+	setReserveField(t, f, conditions, "spec", "matchConditions")
+	for name, try := range cases {
+		eventually(t, "the reserve restored, "+name, func() error { return refusedWith(try(), policyReserve, msgReserved) })
 	}
 }
 
@@ -456,7 +540,7 @@ func TestEngineReserveMutants(t *testing.T) {
 		if err != nil {
 			t.Errorf("mutant %s: %v", m.name, err)
 		}
-		setPolicyField(t, f, policyReserve, variables, "spec", "variables")
+		setReserveField(t, f, variables, "spec", "variables")
 		eventually(t, "the reserve restored after "+m.name, func() error {
 			if m.caught() {
 				return errors.New("not yet")
@@ -573,13 +657,14 @@ func setVariable(t *testing.T, f *operatorFixture, variables []any, name, from, 
 	if !found {
 		t.Fatalf("the reserve's variable %s holds no %q", name, from)
 	}
-	setPolicyField(t, f, policyReserve, mutated, "spec", "variables")
+	setReserveField(t, f, mutated, "spec", "variables")
 }
 
-// setPolicyField sets a field of a live policy, retried on conflicts.
-func setPolicyField(t *testing.T, f *operatorFixture, policy string, value []any, path ...string) {
+// setReserveField sets a field of the live reserve, retried on conflicts.
+func setReserveField(t *testing.T, f *operatorFixture, value []any, path ...string) {
 	t.Helper()
 	ctx := context.Background()
+	const policy = policyReserve
 	err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, settle, true, func(ctx context.Context) (bool, error) {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(vapGVK)

@@ -34,6 +34,9 @@ const (
 
 type operatorFixture struct {
 	admin, operator client.Client
+	// env gives other identities (env.As); zero in a fixture built
+	// without it.
+	env testenv.Env
 }
 
 // setupOperator starts the API server with the operator's Roles and the
@@ -42,7 +45,7 @@ type operatorFixture struct {
 func setupOperator(t *testing.T) *operatorFixture {
 	t.Helper()
 	env := testenv.StartOperatorAdmission(t)
-	f := &operatorFixture{admin: newClient(t, env.Admin), operator: newClient(t, env.Operator)}
+	f := &operatorFixture{admin: newClient(t, env.Admin), operator: newClient(t, env.Operator), env: env}
 	ctx := context.Background()
 	dep := &appsv1.Deployment{
 		Name: addon, Namespace: ns,
