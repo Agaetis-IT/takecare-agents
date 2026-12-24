@@ -34,7 +34,7 @@ case "${tool} ${1:-} ${2:-}" in
       prev="$a"
     done
     ;;
-  "helm version "*) cat "${d}/helm-version" 2>/dev/null || echo "v4.3.1+g0123abc" ;;
+  "helm version "*) cat "${d}/helm-version" 2>/dev/null || echo "v4.3.3+g0123abc" ;;
   "helm pull "*)
     chart="$(basename "$2")"
     prev=""

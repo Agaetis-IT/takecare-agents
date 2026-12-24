@@ -1,0 +1,3 @@
+Security
+
+- The charts are linted, rendered, installed and published with Helm 4.3.3 (was 4.3.1), which fixes seven Helm advisories: GHSA-7jrj-346p-74mh (high, the chart content cache accepted an unverified repository-supplied digest as its key), GHSA-pc4m-vgvp-h97q (provenance verification bypassed when building dependencies), GHSA-qjw6-785x-f32h (OCI registry credentials given on the command line sent to every registry a chart names), GHSA-93vf-7wpc-3qjq (memory exhaustion and limited blind SSRF through schema `$ref` resolution), GHSA-2hw7-vh8c-mm54, GHSA-57p9-mwjh-ccg7 and GHSA-h9jf-x595-f46h (memory exhaustion from repository responses and chart archives). `takecare training` now requires Helm 4.3.3 or later.
