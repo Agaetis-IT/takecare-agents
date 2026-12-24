@@ -90,11 +90,21 @@ func TestAttestLabelledAgents(t *testing.T) {
 		agent(v1alpha1.IntendantAgentPrefix+longOwner, Kind, longOwner, ns),
 		agent(v1alpha1.DocAgentPrefix+"gone", doc, "gone", ns),
 	}
+	// Under the engine reserve, an Agent named after a role is the
+	// operator's or was there before the upgrade that brought the
+	// reserve: those are planted with it unbound; the others anyone may
+	// create.
+	var reserved []client.Object
 	for _, a := range agents {
+		if strings.HasPrefix(a.GetName(), "takecare-") {
+			reserved = append(reserved, a)
+			continue
+		}
 		if err := admin.Create(ctx, a); err != nil {
 			t.Fatal(err)
 		}
 	}
+	testenv.PlantBeforeReserve(t, env, reserved...)
 	mgr, err := ctrl.NewManager(env.Operator, ctrl.Options{
 		Scheme: scheme, Cache: cachescope.Options(ns, engineNS, platform.OperatorNamespaceKinds()), Client: cachescope.ClientOptions(),
 		Metrics: metricsserver.Options{BindAddress: "0"},

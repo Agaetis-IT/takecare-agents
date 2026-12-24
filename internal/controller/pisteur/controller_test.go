@@ -47,6 +47,7 @@ type harness struct {
 	ctx     context.Context
 	metrics *Metrics
 	r       *Reconciler
+	env     testenv.Env
 }
 
 // start runs the Pisteur's controller under the operator's own Roles, with
@@ -94,7 +95,7 @@ func start(t *testing.T, tune ...func(*Reconciler)) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, c: c, cache: mgr.GetClient(), ctx: ctx, metrics: metrics, r: r}
+	h := &harness{t: t, c: c, cache: mgr.GetClient(), ctx: ctx, metrics: metrics, r: r, env: env}
 	p := &v1alpha1.TakeCarePlatform{Name: Name, Spec: v1alpha1.TakeCarePlatformSpec{
 		Models:  []v1alpha1.ModelSpec{{Name: "default", Model: "m", BaseURL: "https://x/v1", APIKeySecretRef: v1alpha1.SecretKeyRef{Name: "k", Key: "k"}}},
 		Gateway: v1alpha1.GatewaySpec{GatewayRef: &v1alpha1.ObjectRef{Name: "agentgateway-proxy", Namespace: operatorNS}},

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
+	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
 // The values of the role labels the agents below carry.
@@ -130,9 +132,19 @@ func TestLabelledAgentsAreNotRoles(t *testing.T) {
 		// for a Doc that does not exist.
 		roleAgent(AgentGVK, v1alpha1.DocAgentPrefix+"gone", tDocRole, "gone", operatorNS),
 	}
+	// Under the engine reserve, an Agent named after a role is the
+	// operator's or was there before the upgrade that brought the
+	// reserve: those are planted with it unbound; the others anyone may
+	// create.
+	var reserved []client.Object
 	for _, a := range agents {
+		if strings.HasPrefix(a.GetName(), "takecare-") {
+			reserved = append(reserved, a)
+			continue
+		}
 		h.must(h.c.Create(h.ctx, a))
 	}
+	testenv.PlantBeforeReserve(t, h.env, reserved...)
 	h.pisteur(nil)
 	h.eventually("a completed sweep with every agent's findings", func() (bool, string) {
 		p := h.get()
