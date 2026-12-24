@@ -208,7 +208,7 @@ The same product on a local k3d cluster, with the `billing-api` scenery and thre
 
 ### With the `takecare` command
 
-[`takecare training`](docs/how-to/takecare-command.md#takecare-training) installs the demo without a checkout, from the signed images and charts of the command's own version, on a k3d cluster of its own with its own kubeconfig. Install the command first ([The `takecare` command](#the-takecare-command)); it needs Docker with at least 6 GiB of memory, k3d 5.9.0 or later, Helm 4.3.1 or later (Helm 4 only) and cosign v3, and checks them first.
+[`takecare training`](docs/how-to/takecare-command.md#takecare-training) installs the demo without a checkout, from the signed images and charts of the command's own version, on a k3d cluster of its own with its own kubeconfig. Install the command first ([The `takecare` command](#the-takecare-command)); it needs Docker with at least 6 GiB of memory, k3d 5.9.0 or later, Helm 4.3.3 or later (Helm 4 only) and cosign v3, and checks them first.
 
 ```bash
 export TAKECARE_MODEL_API_KEY=...   # or in your user settings file, at mode 0600; a .env in the current directory is not read

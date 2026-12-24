@@ -38,10 +38,10 @@ import (
 // them equal.
 const (
 	// K3sImage is the training cluster's node image.
-	K3sImage = "rancher/k3s:v1.36.5-k3s1"
+	K3sImage = "rancher/k3s:v1.36.8-k3s1"
 	// MinK3D and MinHelm are the lowest versions accepted.
 	MinK3D  = "v5.9.0"
-	MinHelm = "v4.3.1"
+	MinHelm = "v4.3.3"
 	// CosignMajor is the cosign line the signatures need.
 	CosignMajor = 3
 )
