@@ -133,7 +133,7 @@ func TestEachPT1bFlawGivesItsFinding(t *testing.T) {
 			inv.RoleBindings = append(inv.RoleBindings, roleBinding("admin", engNS, rbacv1.Subject{Kind: rbacv1.UserKind, Name: "system:serviceaccount:" + engNS + ":" + docAgent}, "ClusterRole", clusterAdmin))
 		}, []got{{v1alpha1.CheckK8S03, v1alpha1.SeverityCritical, reasonsOf(v1alpha1.ReasonClusterAdmin), []string{"roleRef"}}}},
 		{"SUP-01: an agent's image by tag", func(inv *Inventory) {
-			inv.Agents[0].Pods[0].Images[0].Image = "cr.kagent.dev/kagent-dev/kagent/app:0.10.6"
+			inv.Agents[0].Pods[0].Images[0].Image = "cr.kagent.dev/kagent-dev/kagent/app:0.10.7"
 		}, []got{{v1alpha1.CheckSUP01, v1alpha1.SeverityMedium, reasonsOf(v1alpha1.ReasonTagOnly), []string{containerKagent + ".image"}}}},
 		{"SUP-01: an MCP server's init container by tag", func(inv *Inventory) {
 			p := addonPod(inv)

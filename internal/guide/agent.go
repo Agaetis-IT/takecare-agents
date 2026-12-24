@@ -45,7 +45,7 @@ var Skill = engine.Skill{
 	Tags:        []string{"sre", "upskilling", "read-only"},
 }
 
-// description is the engine agent's description. kagent 0.10.6's ADK
+// description is the engine agent's description. kagent 0.10.7's ADK
 // runtime writes it into the system instruction, so it reaches the model
 // and is a part of the instruction set.
 const description = "TakeCare Guide: answers the teams' questions on their infrastructure and guides them through their runbooks, read-only."

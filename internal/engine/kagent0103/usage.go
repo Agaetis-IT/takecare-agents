@@ -12,7 +12,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 )
 
-// How kagent 0.10.6 reports a run's usage in its task (kagent-adk,
+// How kagent 0.10.7 reports a run's usage in its task (kagent-adk,
 // converters/event_converter.py, _get_context_metadata): every message an
 // ADK event becomes carries the event's usage_metadata under
 // kagent_usage_metadata, google-genai's GenerateContentResponseUsageMetadata

@@ -16,7 +16,7 @@ import (
 const reservePolicy = "takecare-engine-reserved-names"
 
 // reservedKagentKinds are the kagent kinds the reserve judges: the
-// operator's Agents, the kinds kagent 0.10.6 keys like an Agent (by
+// operator's Agents, the kinds kagent 0.10.7 keys like an Agent (by
 // namespace and name, whatever the kind: a SandboxAgent or an
 // AgentHarness of an Agent's name shares its database row), and the
 // ModelConfigs and RemoteMCPServers the operator's Agents name.

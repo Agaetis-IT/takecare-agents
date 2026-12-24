@@ -36,7 +36,7 @@ type Authorizer interface {
 // A request carries the token once the route's Bib policy is applied and
 // accepted by the gateway at its generation (InForce), read from the
 // operator's cache at each request. Before, it goes without the token:
-// kagent 0.10.6 forwards an incoming Authorization header to the agent's
+// kagent 0.10.7 forwards an incoming Authorization header to the agent's
 // pod, and only the gateway's Strict JWT check removes it first.
 //
 // Between the gateway enforcing a new policy and the cache seeing it
@@ -46,7 +46,7 @@ type Authorizer interface {
 // request created by a redirect never carries the token.
 //
 // The resend assumes that every 401 to a request without the token is the
-// gateway's: it holds with kagent 0.10.6's default UnsecureAuthenticator,
+// gateway's: it holds with kagent 0.10.7's default UnsecureAuthenticator,
 // which never answers 401. Were kagent run with an authenticator that
 // answers 401 itself (its ProxyAuthenticator, for one), a route whose Bib
 // policy exists but is not yet enforced would let the resend carry the

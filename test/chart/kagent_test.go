@@ -50,7 +50,7 @@ func TestKagentSessionRetention(t *testing.T) {
 // kagent's agents' image is pinned by digest in both profiles (spec 17,
 // SUP-01): the controller's ConfigMap carries the tag@digest of
 // KAGENT_VERSION's app image and its "-full" variant's digest, which the
-// 0.10.6 controller requires once the tag embeds a digest.
+// 0.10.7 controller requires once the tag embeds a digest.
 func TestKagentAgentImageByDigest(t *testing.T) {
 	env := versionsEnv(t)
 	wantTag := env["KAGENT_VERSION"] + "@" + env["KAGENT_APP_DIGEST"]
@@ -90,7 +90,7 @@ func TestKagentAgentImageByDigest(t *testing.T) {
 
 // The prod profile takes kagent's database URL as a file (urlFile) and
 // refuses an inline url, alone or beside urlFile, with the steps to follow
-// and never the value: kagent 0.10.6 logs its configuration at each start.
+// and never the value: kagent 0.10.7 logs its configuration at each start.
 // The demo's bundled PostgreSQL sets no url and renders.
 func TestKagentDatabaseURLFile(t *testing.T) {
 	const inline = "postgres://takecare:not-a-real-password@db.example.invalid:5432/kagent" //nolint:gosec // a refused placeholder, never rendered

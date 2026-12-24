@@ -26,7 +26,7 @@ const (
 	ReasonTooManyToolServers = "TooManyToolServers"
 )
 
-// maxToolServers is the most tool servers kagent 0.10.6 takes on an agent:
+// maxToolServers is the most tool servers kagent 0.10.7 takes on an agent:
 // its Agent CRD bounds spec.declarative.tools with maxItems 20. A Coach
 // may bind up to 50 connectors to its agent; past the bound the engine
 // would refuse the agent.
