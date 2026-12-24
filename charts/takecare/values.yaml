@@ -796,21 +796,17 @@ addons:
 # Subcharts. Keys below are the upstream charts' own values.
 # ---------------------------------------------------------------------------
 
-# -- agentgateway v1.7.0 (ADR 0002). The chart installs the controller; the
+# -- agentgateway v1.8.1 (ADR 0002). The chart installs the controller; the
 # proxy pods are created from the Gateway above.
 # @default -- see values.yaml (agentgateway chart values)
 agentgateway:
   enabled: true
-  # -- Gateway-attached models (AgentgatewayModel): off, each role routes to
-  # its model's backend (spec 01).
-  agentgatewayModels:
-    enabled: false
   istio:
     enabled: false
   # -- The controller writes what it deploys for a Gateway (the proxy's
   # Deployment, Service, ConfigMap, Secret) in the release namespace only,
   # where the chart's Gateways live: a RoleBinding there instead of a
-  # ClusterRoleBinding (agentgateway v1.7.0 chart, rbac.gatewayNamespaces).
+  # ClusterRoleBinding (agentgateway v1.8.1 chart, rbac.gatewayNamespaces).
   # Its reads stay cluster-wide, Secrets included: the upstream chart has no
   # setting for them. The chart is installed in takecare-system only
   # (zz-guards.yaml), so the name is written here.

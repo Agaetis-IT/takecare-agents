@@ -2714,6 +2714,17 @@ rope_journal() {
   return 1
 }
 
+# rope_log_no_claims: no line of the Rope Gateway's log carries the email or
+# the group of pay's token (since v1.8.0 agentgateway logs them by default;
+# the chart sets both, templates/rope/gateway.yaml). It fails when the log
+# holds no line of pay's: rope_journal, just before, made its calls.
+rope_log_no_claims() {
+  local lines
+  lines="$(kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=takecare-rope --tail=-1)" || return 1
+  [[ "$lines" == *"$ROPE_PAY"* && -n "$ROPE_PAY_EMAIL" && -n "$ROPE_PAY_GROUP" ]] || { echo "  no line of ${ROPE_PAY} in the Rope Gateway's log" >>"$DIAG"; return 1; }
+  [[ "$lines" != *"$ROPE_PAY_EMAIL"* && "$lines" != *"$ROPE_PAY_GROUP"* ]]
+}
+
 # rope_upgrade ARGS...: turns the Rope on or off on the installed release.
 # Its checks need the operator's new flag and nothing else Helm installs
 # (the Rope's proxy is agentgateway's, which Helm does not wait for), so it
@@ -3009,7 +3020,7 @@ rope_gateway() {
   kubectl -n "$NS" create configmap smoke-rope-jwks --from-file=jwks.json="${ROPE_DIR}/jwks.json" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   # agentgateway's controller fetches both issuers' keys, the stub's on
   # 8080 and the Guide's issuer's on 8443, and hands them to the proxy
-  # (v1.7.0, controller/pkg/agentgateway/jwks): the chart puts no egress
+  # (v1.8.1, controller/pkg/agentgateway/jwks): the chart puts no egress
   # policy on the controller, and the proxy's has no rule for the keys.
   # The smoke-only NetworkPolicy smoke-rope-stub below opens the proxy's
   # egress to the stub, the smoke route's backend, and nothing else. It
@@ -3095,6 +3106,7 @@ YAML
   check "the Ranger's journal is on the Rope Gateway" rope_marker journal
   check "the Ranger's request limit is on it too (Practitioner)" rope_marker request-limit
   check "the Rope Gateway's journal names the caller" rope_journal
+  check "its log carries neither the email nor the group of the caller's token" rope_log_no_claims
   check "the Rope's proxy cannot open TCP 443 outside the cluster, while another pod can" rope_no_outside
   rope_open_gateway
   kubectl apply -f "${ROPE_DIR}/bib-removed.yaml" >/dev/null
@@ -3210,7 +3222,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=352 CHECKS_UPGRADE=352 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=38
+CHECKS_INSTALL=352 CHECKS_UPGRADE=352 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
