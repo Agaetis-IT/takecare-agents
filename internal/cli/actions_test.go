@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,7 @@ func TestRoleKind(t *testing.T) {
 	for word, want := range map[string]string{
 		docName: v1alpha1.KindTakeCareDoc, "takecaredoc": v1alpha1.KindTakeCareDoc, "intendant": v1alpha1.KindTakeCareIntendant,
 		"kine": v1alpha1.KindTakeCareKine, "kiné": v1alpha1.KindTakeCareKine, "mecano": v1alpha1.KindTakeCareMecano, "takecaremecano": v1alpha1.KindTakeCareMecano,
+		"coach": v1alpha1.KindTakeCareCoach, "takecarecoach": v1alpha1.KindTakeCareCoach,
 	} {
 		if got, err := roleKind(word); err != nil || got != want {
 			t.Errorf("roleKind(%q) = %q, %v; want %q", word, got, err, want)
@@ -79,6 +81,28 @@ func TestRoleKind(t *testing.T) {
 	}
 	if _, err := roleKind("survey"); err == nil {
 		t.Error("a survey is a role")
+	}
+}
+
+// Every pausable kind has its object and its nickname.
+func TestNewRoleAndNickname(t *testing.T) {
+	for _, kind := range []string{v1alpha1.KindTakeCareDoc, v1alpha1.KindTakeCareIntendant, v1alpha1.KindTakeCareKine, v1alpha1.KindTakeCareMecano, v1alpha1.KindTakeCareCoach} {
+		obj, ok := newRole(kind)
+		if !ok {
+			t.Errorf("newRole(%s) gives nothing", kind)
+			continue
+		}
+		if got := reflect.TypeOf(obj).Elem().Name(); got != kind {
+			t.Errorf("newRole(%s) gives a %s", kind, got)
+		}
+		field := reflect.ValueOf(obj).Elem().FieldByName("Spec").FieldByName("DisplayName")
+		field.Set(reflect.ValueOf(v1alpha1.DisplayName("Nick")))
+		if got := nickname(obj); got != "Nick" {
+			t.Errorf("nickname of a %s = %q", kind, got)
+		}
+	}
+	if _, ok := newRole(v1alpha1.KindTakeCarePisteur); ok {
+		t.Error("the Pisteur is a pausable role")
 	}
 }
 

@@ -28,20 +28,8 @@ func TestSandboxAgent(t *testing.T) {
 		Masking:             v1alpha1.Masking{Builtins: []v1alpha1.MaskingBuiltin{"CreditCard"}},
 		Caps:                v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: new(int32(60))}},
 	}}))
-	mc := &unstructured.Unstructured{}
-	mc.SetGroupVersionKind(modelConfigGVK)
-	mc.SetName("direct")
-	mc.SetNamespace(engineNS)
-	mc.Object["spec"] = map[string]any{"provider": "OpenAI", "model": "m", "apiKeySecret": "real-key", "apiKeySecretKey": "k",
-		"openAI": map[string]any{"baseUrl": "https://api.openai.com/v1"}}
-	h.must(h.c.Create(h.ctx, mc))
-	sa := &unstructured.Unstructured{}
-	sa.SetGroupVersionKind(SandboxAgentGVK)
-	sa.SetName("sandboxed")
-	sa.SetNamespace(engineNS)
-	sa.Object["spec"] = map[string]any{"type": "Declarative", "description": "sandboxed",
-		"declarative": map[string]any{"modelConfig": "direct", "systemMessage": "s"}}
-	h.must(h.c.Create(h.ctx, sa))
+	h.directModelConfig()
+	h.must(h.c.Create(h.ctx, engineAgent(SandboxAgentGVK, "sandboxed", nil)))
 	h.pisteur(nil)
 	// The harness's platform exports no traces: TRC-01 on every agent; and
 	// a customer's agent is AGT-02's.

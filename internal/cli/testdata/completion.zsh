@@ -119,7 +119,7 @@ _takecare() {
             '--no-color[print no color]' \
             '--output=[output format\: text or json]:output:(text json)' \
             '--yes[replace a pause already set without asking]' \
-            '1:argument:(doc intendant kine mecano)'
+            '1:argument:(doc intendant kine mecano coach)'
           ;;
         (resume)
           _arguments \
@@ -129,7 +129,7 @@ _takecare() {
             '--namespace=[the operator'\''s namespace]:namespace: ' \
             '--no-color[print no color]' \
             '--output=[output format\: text or json]:output:(text json)' \
-            '1:argument:(doc intendant kine mecano)'
+            '1:argument:(doc intendant kine mecano coach)'
           ;;
         (training)
           _takecare_training

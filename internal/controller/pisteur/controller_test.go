@@ -18,7 +18,6 @@ import (
 	eventsv1 "k8s.io/api/events/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/util/retry"
@@ -48,6 +47,7 @@ type harness struct {
 	ctx     context.Context
 	metrics *Metrics
 	r       *Reconciler
+	env     testenv.Env
 }
 
 // start runs the Pisteur's controller under the operator's own Roles, with
@@ -95,7 +95,7 @@ func start(t *testing.T, tune ...func(*Reconciler)) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, c: c, cache: mgr.GetClient(), ctx: ctx, metrics: metrics, r: r}
+	h := &harness{t: t, c: c, cache: mgr.GetClient(), ctx: ctx, metrics: metrics, r: r, env: env}
 	p := &v1alpha1.TakeCarePlatform{Name: Name, Spec: v1alpha1.TakeCarePlatformSpec{
 		Models:  []v1alpha1.ModelSpec{{Name: "default", Model: "m", BaseURL: "https://x/v1", APIKeySecretRef: v1alpha1.SecretKeyRef{Name: "k", Key: "k"}}},
 		Gateway: v1alpha1.GatewaySpec{GatewayRef: &v1alpha1.ObjectRef{Name: "agentgateway-proxy", Namespace: operatorNS}},
@@ -388,20 +388,8 @@ func TestRogueAgent(t *testing.T) {
 		Masking:             v1alpha1.Masking{Builtins: []v1alpha1.MaskingBuiltin{"Email"}},
 		Caps:                v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: new(int32(60))}},
 	}}))
-	mc := &unstructured.Unstructured{}
-	mc.SetGroupVersionKind(modelConfigGVK)
-	mc.SetName("direct")
-	mc.SetNamespace(engineNS)
-	mc.Object["spec"] = map[string]any{"provider": "OpenAI", "model": "m", "apiKeySecret": "real-key", "apiKeySecretKey": "k",
-		"openAI": map[string]any{"baseUrl": "https://api.openai.com/v1"}}
-	h.must(h.c.Create(h.ctx, mc))
-	agent := &unstructured.Unstructured{}
-	agent.SetGroupVersionKind(AgentGVK)
-	agent.SetName("rogue")
-	agent.SetNamespace(engineNS)
-	agent.Object["spec"] = map[string]any{"type": "Declarative", "description": "rogue",
-		"declarative": map[string]any{"modelConfig": "direct", "systemMessage": "s"}}
-	h.must(h.c.Create(h.ctx, agent))
+	h.directModelConfig()
+	h.must(h.c.Create(h.ctx, engineAgent(AgentGVK, "rogue", nil)))
 	h.must(h.c.Create(h.ctx, &corev1.Pod{
 		Name: "rogue-1", Namespace: engineNS, Labels: map[string]string{labelKagentApp: kagentAppValue, labelKagentAgent: "rogue"},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "kagent", Image: "example.invalid/agent@sha256:" + strings.Repeat("0", 64),

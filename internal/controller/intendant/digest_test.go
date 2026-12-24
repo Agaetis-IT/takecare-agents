@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/golden"
 )
 
@@ -219,5 +220,15 @@ func TestDigestWording(t *testing.T) {
 	}
 	if n, v := strings.Count(string(raw), `"type":"mrkdwn"`), strings.Count(string(raw), `"verbatim":true`); n == 0 || n != v {
 		t.Errorf("%d mrkdwn texts, %d verbatim", n, v)
+	}
+}
+
+// Every role kind an instructions proposal may name is printed as it is
+// in a digest, never as "?" (spec 18 §6.1).
+func TestDigestPrintsEveryRole(t *testing.T) {
+	for _, role := range equipment.Roles() {
+		if got := safe(safeEquipment, string(role)); got != string(role) {
+			t.Errorf("role %s is printed %q", role, got)
+		}
 	}
 }

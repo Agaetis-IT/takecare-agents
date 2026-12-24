@@ -90,6 +90,12 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 			add(v1alpha1.KindTakeCareIntendant, intendants.Items[i].Name, &intendants.Items[i].Status.RoleStatus)
 		}
 	}
+	var coaches v1alpha1.TakeCareCoachList
+	if c.list(ctx, &coaches, v1alpha1.KindTakeCareCoach) {
+		for i := range coaches.Items {
+			add(v1alpha1.KindTakeCareCoach, coaches.Items[i].Name, &coaches.Items[i].Status.RoleStatus)
+		}
+	}
 	for r, v := range n {
 		ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, v, r.kind, r.name, r.level, r.ready)
 	}

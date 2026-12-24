@@ -58,12 +58,14 @@ func objects() []client.Object {
 	g.Status.Conditions = []metav1.Condition{refused(true, instructions)}
 	in := &v1alpha1.TakeCareIntendant{ObjectMeta: om("survey")}
 	in.Status.Conditions = []metav1.Condition{{Type: v1alpha1.ConditionEquipped, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonEquipped}}
+	co := &v1alpha1.TakeCareCoach{ObjectMeta: om("peaks")}
+	co.Status.Conditions = []metav1.Condition{refused(true, instructions, server("deployments", v1alpha1.ReasonNotListed))}
 	other := &v1alpha1.TakeCareDoc{ObjectMeta: om("billing")}
 	other.Status.Conditions = []metav1.Condition{refused(true, server("logs", v1alpha1.ReasonNotListed))}
 	list := &v1alpha1.TakeCareEquipmentList{}
 	list.Name, list.Generation = ListName, 3
 	list.Spec.MCPServers = []v1alpha1.EquipmentMCPServer{{Name: connKube, Addon: connKube, ToolsDigests: []v1alpha1.EquipmentDigest{v1alpha1.EquipmentDigest("sha256:" + strings.Repeat("a", 64))}}}
-	return []client.Object{d, k, m, g, in, other, list}
+	return []client.Object{d, k, m, g, in, co, other, list}
 }
 
 func newReconciler(t *testing.T, objs ...client.Object) (*Reconciler, client.Client) {
@@ -80,7 +82,7 @@ func newReconciler(t *testing.T, objs ...client.Object) (*Reconciler, client.Cli
 	return &Reconciler{Client: c, OperatorNamespace: ns, Refused: g}, c
 }
 
-// Spec 18 §3.1 and §7.1: five role kinds with refused pieces make one
+// Spec 18 §3.1 and §7.1: six role kinds with refused pieces make one
 // status, sorted, the same over repeated reconciles; the gauge counts the
 // roles per kind and piece.
 func TestOneStatusFromEveryRole(t *testing.T) {
@@ -104,6 +106,8 @@ func TestOneStatusFromEveryRole(t *testing.T) {
 		}
 	}
 	want := []v1alpha1.EquipmentRefusal{
+		{Kind: KindCoach, Namespace: ns, Name: "peaks", Piece: v1alpha1.PieceInstructions, Reason: v1alpha1.ReasonInstructionsNotListed},
+		{Kind: KindCoach, Namespace: ns, Name: "peaks", Piece: v1alpha1.PieceMCPServer, Connector: "deployments", Reason: v1alpha1.ReasonNotListed},
 		{Kind: KindDoc, Namespace: ns, Name: "billing", Piece: v1alpha1.PieceMCPServer, Connector: "logs", Reason: v1alpha1.ReasonNotListed},
 		{Kind: KindDoc, Namespace: ns, Name: roleShop, Piece: v1alpha1.PieceInstructions, Reason: v1alpha1.ReasonInstructionsNotListed},
 		{Kind: KindDoc, Namespace: ns, Name: roleShop, Piece: v1alpha1.PieceMCPServer, Connector: connKube, Reason: v1alpha1.ReasonDigestNotListed},
@@ -115,7 +119,7 @@ func TestOneStatusFromEveryRole(t *testing.T) {
 	if diff := cmp.Diff(want, first.Status.Refusals); diff != "" {
 		t.Errorf("refusals (-want +got):\n%s", diff)
 	}
-	if first.Status.Refused != 7 || first.Status.MCPServers != 1 || first.Status.Instructions != 0 || first.Status.ObservedGeneration != 3 {
+	if first.Status.Refused != 9 || first.Status.MCPServers != 1 || first.Status.Instructions != 0 || first.Status.ObservedGeneration != 3 {
 		t.Errorf("counts: %+v", first.Status)
 	}
 	if !meta.IsStatusConditionTrue(first.Status.Conditions, v1alpha1.ConditionReady) {
@@ -129,6 +133,7 @@ func TestOneStatusFromEveryRole(t *testing.T) {
 		{KindDoc, v1alpha1.PieceMCPServer, 2}, {KindDoc, v1alpha1.PieceInstructions, 1},
 		{KindGuide, v1alpha1.PieceInstructions, 1}, {KindKine, v1alpha1.PieceMCPServer, 1},
 		{KindMecano, v1alpha1.PieceMCPServer, 1}, {KindIntendant, v1alpha1.PieceMCPServer, 0},
+		{KindCoach, v1alpha1.PieceMCPServer, 1}, {KindCoach, v1alpha1.PieceInstructions, 1},
 	} {
 		if got := testutil.ToFloat64(r.Refused.WithLabelValues(g.kind, string(g.piece))); got != g.want {
 			t.Errorf("gauge %s/%s = %v, want %v", g.kind, g.piece, got, g.want)

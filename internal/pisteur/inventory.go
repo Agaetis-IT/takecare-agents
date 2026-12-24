@@ -229,6 +229,11 @@ type Role struct {
 	// Level is the level the role works at (status.level).
 	Level    v1alpha1.Level
 	ActTools []string
+	// Unverified is set on the role an agent's labels claim when the
+	// agent is not that role's (its name or owner namespace do not
+	// match): Level is then Apprentice and ActTools empty, and AGT-04
+	// reads no allow-list for it.
+	Unverified bool
 }
 
 // Key is the role's key in RoleRoutes: its namespace, kind and name.

@@ -141,6 +141,9 @@ type fixture struct {
 	// quiet and firstPassWait are the reconciler's waits; zero, none.
 	quiet, firstPassWait time.Duration
 	passClock            *offsetClock
+	// passTimeout, when set, replaces the package's passTimeout for the
+	// reconciler, the runner and the backstop.
+	passTimeout time.Duration
 	// usageURL, when set, is the Prometheus the runner measures its
 	// passes with.
 	usageURL atomic.Value
@@ -233,6 +236,14 @@ func (f *fixture) usage(*v1alpha1.TakeCarePlatform) usage.Source {
 	return usage.Prometheus{HTTP: &http.Client{Timeout: 10 * time.Second}, URL: u}
 }
 
+// pass is the fixture's pass timeout: passTimeout unless a test sets one.
+func (f *fixture) pass() time.Duration {
+	if f.passTimeout != 0 {
+		return f.passTimeout
+	}
+	return passTimeout
+}
+
 // startManager runs a manager with the Intendant's reconciler; restart
 // stops it and runs a fresh one, as an operator restart would.
 func (f *fixture) startManager(t *testing.T) {
@@ -247,7 +258,7 @@ func (f *fixture) startManager(t *testing.T) {
 	}
 	r := &Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"), OperatorNamespace: ns,
-		EngineNamespace: engineNS, AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Now: f.clock.reconcilerNow, Metrics: f.metrics, PassTimeout: passTimeout,
+		EngineNamespace: engineNS, AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Now: f.clock.reconcilerNow, Metrics: f.metrics, PassTimeout: f.pass(),
 		Agents: &kagent0103.Agents{Client: mgr.GetClient(), Live: mgr.GetAPIReader()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Quiet: f.quiet, FirstPassWait: f.firstPassWait, Bib: f.bib,
 	}
@@ -259,7 +270,7 @@ func (f *fixture) startManager(t *testing.T) {
 		runner := &Runner{
 			Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: queue, GateRetry: 100 * time.Millisecond,
 			Caller: &mcp.Client{HTTP: &http.Client{Timeout: time.Minute}}, Canary: &f.canary, Now: f.passClock.Now, Metrics: f.metrics,
-			Runs: f.runs, EngineKind: kagent0103.Kind, EngineNamespace: engineNS, OperatorNamespace: ns, Usage: f.usage, UsageMetrics: f.counted, PassTimeout: passTimeout, PassInterval: 50 * time.Millisecond, PassClock: f.passClock,
+			Runs: f.runs, EngineKind: kagent0103.Kind, EngineNamespace: engineNS, OperatorNamespace: ns, Usage: f.usage, UsageMetrics: f.counted, PassTimeout: f.pass(), PassInterval: 50 * time.Millisecond, PassClock: f.passClock,
 			Tracer: sdktrace.NewTracerProvider(sdktrace.WithSyncer(f.spans)).Tracer("test"),
 			Poster: f.poster, Backoff: time.Millisecond, Recorder: mgr.GetEventRecorder("test"), PublishTimeout: f.publishTimeout, After: f.after,
 			AgentKinds: (&kagent0103.Agents{}).AgentTypes(), Bib: f.bib,
@@ -272,7 +283,7 @@ func (f *fixture) startManager(t *testing.T) {
 		}
 		// The backstop as the operator wires it, on the runner's clock.
 		if err := (&SurveyQueuer{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: queue, Recorder: mgr.GetEventRecorder("test"),
-			Runs: runner, PassTimeout: passTimeout, Now: f.passClock.Now}).SetupWithManager(mgr); err != nil {
+			Runs: runner, PassTimeout: f.pass(), Now: f.passClock.Now}).SetupWithManager(mgr); err != nil {
 			t.Fatal(err)
 		}
 		if err := mgr.Add(runner); err != nil {

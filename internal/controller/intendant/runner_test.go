@@ -260,9 +260,11 @@ func (f *fixture) checkInventory(t *testing.T, s *v1alpha1.TakeCareSurvey) {
 }
 
 // An Intendant whose survey runs holds back only its own: another's runs.
+// Its passes get a longer timeout: slow's import is held while fast's
+// survey runs, which under load takes more than the default allows.
 func TestSurveysDoNotStarve(t *testing.T) {
 	t.Parallel()
-	f := startRunner(t)
+	f := startWith(t, true, func(f *fixture) { f.passTimeout = 20 * time.Second })
 	f.grounded(t)
 	hold := newGate()
 	f.surveyed(t, "slow", mapServer(t, hold), nil)

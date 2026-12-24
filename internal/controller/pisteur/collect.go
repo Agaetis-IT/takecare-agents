@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -60,14 +61,22 @@ var endpointFields = map[string][]string{
 	"Ollama":      {"ollama", "host"},
 }
 
-// roleKinds maps the role label of an engine agent to its kind, for its
-// level and act tools.
-var roleKinds = map[string]func() client.Object{
-	"doc":       func() client.Object { return &v1alpha1.TakeCareDoc{} },
-	"kine":      func() client.Object { return &v1alpha1.TakeCareKine{} },
-	"mecano":    func() client.Object { return &v1alpha1.TakeCareMecano{} },
-	"intendant": func() client.Object { return &v1alpha1.TakeCareIntendant{} },
-	"guide":     func() client.Object { return &v1alpha1.TakeCareGuide{} },
+// roleKind is what the collector knows of a role by its engine agents'
+// role label: its kind, read for its level and act tools, and its agent
+// prefix, with which the role names its Agent before its own name.
+type roleKind struct {
+	newObj      func() client.Object
+	agentPrefix string
+}
+
+// roleKinds are the roles an engine agent's role label may name.
+var roleKinds = map[string]roleKind{
+	"doc":       {func() client.Object { return &v1alpha1.TakeCareDoc{} }, v1alpha1.DocAgentPrefix},
+	"kine":      {func() client.Object { return &v1alpha1.TakeCareKine{} }, v1alpha1.KineAgentPrefix},
+	"mecano":    {func() client.Object { return &v1alpha1.TakeCareMecano{} }, v1alpha1.MecanoAgentPrefix},
+	"intendant": {func() client.Object { return &v1alpha1.TakeCareIntendant{} }, v1alpha1.IntendantAgentPrefix},
+	"guide":     {func() client.Object { return &v1alpha1.TakeCareGuide{} }, v1alpha1.GuideAgentPrefix},
+	"coach":     {func() client.Object { return &v1alpha1.TakeCareCoach{} }, v1alpha1.CoachAgentPrefix},
 }
 
 // collect reads what the checks need: TakeCare's two namespaces from the
@@ -217,7 +226,10 @@ func (r *Reconciler) collectAgents(ctx context.Context, inv *pisteur.Inventory) 
 
 func (r *Reconciler) agent(ctx context.Context, o *unstructured.Unstructured, kind string, pods []corev1.Pod) (pisteur.Agent, error) {
 	a := agentOf(o, kind, pods)
-	role, err := r.role(ctx, o.GetLabels())
+	if kind != AgentGVK.Kind {
+		return a, nil
+	}
+	role, err := r.role(ctx, o.GetName(), o.GetLabels())
 	a.Role = role
 	return a, err
 }
@@ -285,17 +297,30 @@ func sidecarOf(o *unstructured.Unstructured) *pisteur.Sidecar {
 	return s
 }
 
-// role is the TakeCare role an engine agent's owner labels name, with the
-// level it works at; nil for any other agent, or a role gone.
-func (r *Reconciler) role(ctx context.Context, l map[string]string) (*pisteur.Role, error) {
-	newObj, ok := roleKinds[l[v1alpha1.LabelRole]]
-	if !ok || l["takecare.agaetis.fr/owner"] == "" {
+// role is the TakeCare role an engine Agent's owner labels name, with the
+// level it works at; nil for any other agent. An engine object is trusted
+// as a role's only when its name and owner namespace match and its role
+// exists: the owner namespace is the operator's, the Agent's name is the
+// role's agent prefix and the owner's name, and that role is read there.
+// An agent that wears a role's labels (a known role and an owner) without
+// all three is not the role's agent: it gets the role its labels claim,
+// Unverified, at the strictest level (no role is fetched for it in any
+// other namespace). Any other agent is a third-party one, swept as such.
+func (r *Reconciler) role(ctx context.Context, name string, l map[string]string) (*pisteur.Role, error) {
+	kind := l[v1alpha1.LabelRole]
+	rk, ok := roleKinds[kind]
+	owner, ownerNS := l["takecare.agaetis.fr/owner"], l["takecare.agaetis.fr/owner-ns"]
+	unverified := &pisteur.Role{Kind: kind, Name: owner, Namespace: ownerNS, Level: v1alpha1.LevelApprentice, Unverified: true}
+	switch {
+	case !ok || owner == "" || r.OperatorNamespace == "":
 		return nil, nil
+	case ownerNS != r.OperatorNamespace || name != rk.agentPrefix+owner || len(validation.IsDNS1123Subdomain(owner)) > 0:
+		return unverified, nil
 	}
-	obj := newObj()
-	switch err := r.Get(ctx, client.ObjectKey{Namespace: l["takecare.agaetis.fr/owner-ns"], Name: l["takecare.agaetis.fr/owner"]}, obj); {
+	obj := rk.newObj()
+	switch err := r.Get(ctx, client.ObjectKey{Namespace: r.OperatorNamespace, Name: owner}, obj); {
 	case apierrors.IsNotFound(err):
-		return nil, nil
+		return unverified, nil
 	case err != nil:
 		return nil, fmt.Errorf("get the role of an engine agent: %w", err)
 	}
@@ -310,6 +335,8 @@ func (r *Reconciler) role(ctx context.Context, l map[string]string) (*pisteur.Ro
 	case *v1alpha1.TakeCareIntendant:
 		out.Level = o.Status.Level
 	case *v1alpha1.TakeCareGuide:
+		out.Level = o.Status.Level
+	case *v1alpha1.TakeCareCoach:
 		out.Level = o.Status.Level
 	}
 	if out.Level == "" {
@@ -354,7 +381,10 @@ func (r *Reconciler) collectRoleRoutes(ctx context.Context, inv *pisteur.Invento
 	}
 	inv.RoleRoutes = map[string][]pisteur.RoleRoute{}
 	for _, a := range inv.Agents {
-		if a.Role == nil {
+		// A role's routes are read for a verified role only, in the
+		// operator's namespace: an Unverified role has none read, in any
+		// namespace, which AGT-02 reports on the agent's labels.
+		if a.Role == nil || a.Role.Unverified || a.Role.Namespace != r.OperatorNamespace {
 			continue
 		}
 		if _, done := inv.RoleRoutes[a.Role.Key()]; done {
@@ -370,6 +400,10 @@ func (r *Reconciler) collectRoleRoutes(ctx context.Context, inv *pisteur.Invento
 }
 
 func (r *Reconciler) roleRoutes(ctx context.Context, role routes.Role) ([]pisteur.RoleRoute, error) {
+	if len(validation.IsValidLabelValue(role.Key())) > 0 {
+		// No route bears a label no label may hold.
+		return nil, nil
+	}
 	of := func(gvk schema.GroupVersionKind) (*unstructured.UnstructuredList, error) {
 		list := &unstructured.UnstructuredList{}
 		list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))

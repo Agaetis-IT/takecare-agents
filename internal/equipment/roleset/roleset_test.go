@@ -21,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/coach"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
@@ -159,6 +160,13 @@ var render = map[v1alpha1.EquipmentRole]func(t *testing.T, in install) []string{
 			Proposals: []discovery.Proposal{{Action: v1alpha1.ProposalAdd, Key: "service/" + in.namespaces[0]}},
 		}
 		return append(sys, surveyagent.Message(res, in.scope, in.revision), surveyagent.Message(discovery.Result{}, v1alpha1.Scope{}, ""))
+	},
+	// The Coach's system message only: its review's message comes with
+	// lot CO1b2.
+	v1alpha1.EquipmentRoleCoach: func(t *testing.T, in install) []string {
+		c := &v1alpha1.TakeCareCoach{}
+		c.Name, c.Spec.Scope = "coach-1", in.scope
+		return engineTexts(t, coach.Agent{Coach: c, Types: allTypes}.Render)
 	},
 }
 

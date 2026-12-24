@@ -58,8 +58,8 @@ Commands:
             review --maintenance <name>: show a Mécano's plan and record your verdict
   validate  check the Map files and question files, offline
   verdict   record your verdict on a run: verdict investigation <name> right|partly|wrong
-  pause     pause a role for at most 24h: pause doc|intendant|kine|mecano <name> --for 2h
-  resume    end a role's pause now: resume doc|intendant|kine|mecano <name>
+  pause     pause a role for at most 24h: pause doc|intendant|kine|mecano|coach <name> --for 2h
+  resume    end a role's pause now: resume doc|intendant|kine|mecano|coach <name>
   training  the demo on a k3d cluster of your own:
             training up|incident|follow|verdict|reset|down
   config    config view: the TAKECARE_ settings and the files they come from, values masked
@@ -174,7 +174,7 @@ func (a *app) commandList() []cmd {
 
 // commandTable lists the commands, in the usage's order.
 func commandTable() []cmd {
-	roles := []string{"doc", "intendant", "kine", "mecano"}
+	roles := []string{"doc", "intendant", "kine", "mecano", "coach"}
 	return []cmd{
 		{name: "init", summary: "write the first files of an install, on a local branch", run: (*app).init},
 		{name: "status", summary: "show what the install says about itself", run: (*app).status},

@@ -75,6 +75,7 @@ spec:
                     description: What changed since the last peak.
                     items:
                       maxLength: 253
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
                     maxItems: 16
                     type: array
@@ -84,6 +85,7 @@ spec:
                       budgets.'
                     items:
                       maxLength: 253
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
                     maxItems: 16
                     minItems: 1
@@ -92,11 +94,13 @@ spec:
                   history:
                     description: Incidents and the Kiné's reviews, for context.
                     maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   knowledge:
                     description: The team's peak runbooks.
                     items:
                       maxLength: 253
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
                     maxItems: 16
                     type: array
@@ -104,6 +108,7 @@ spec:
                   map:
                     description: Entities and their dependencies.
                     maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   metrics:
                     description: |-
@@ -111,11 +116,13 @@ spec:
                       never given to the agent.
                     maxLength: 253
                     minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   report:
                     description: 'The report connector: where the operator publishes
                       the reviews.'
                     maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                 required:
                 - cluster
@@ -126,8 +133,10 @@ spec:
                   Tools classed content (their result carries payload: logs, object
                   contents, ConfigMap data) the role may use, at every level; a
                   content tool not listed here never enters the role's allow-list
-                  (ADR 0014 §5). Not enforced yet.
+                  (ADR 0014 §5). Not enforced yet. A name is at most 128 characters,
+                  MCP's bound for a tool's name.
                 items:
+                  maxLength: 128
                   minLength: 1
                   type: string
                 maxItems: 50
@@ -258,6 +267,7 @@ spec:
                     description: |-
                       The peak's preparation: the floor applies from the peak's start
                       minus warmup.
+                    maxLength: 32
                     type: string
                 type: object
                 x-kubernetes-validations:
@@ -294,6 +304,7 @@ spec:
                     - 24h
                     description: How long before each future peak's start it is reviewed.
                     items:
+                      maxLength: 32
                       type: string
                     maxItems: 4
                     minItems: 1
@@ -302,6 +313,7 @@ spec:
                   timeout:
                     default: 15m
                     description: A review's deadline, counted from its start.
+                    maxLength: 32
                     type: string
                 type: object
                 x-kubernetes-validations:
@@ -311,8 +323,9 @@ spec:
                 - message: reviews.after is none, or between 0 and 720h
                   rule: '!has(self.after) || self.after == ''none'' || (duration(self.after)
                     >= duration(''0s'') && duration(self.after) <= duration(''720h''))'
-                - message: reviews.timeout must be positive
-                  rule: '!has(self.timeout) || duration(self.timeout) > duration(''0s'')'
+                - message: reviews.timeout is positive, at most 2h
+                  rule: '!has(self.timeout) || (duration(self.timeout) > duration(''0s'')
+                    && duration(self.timeout) <= duration(''2h''))'
               scope:
                 description: |-
                   What the role works on: namespaces, Map entries, or both. Each kind
@@ -362,6 +375,13 @@ spec:
             - message: a Coach's scope names at most 64 namespaces
               rule: '!has(self.scope.namespaces) || size(self.scope.namespaces) <=
                 64'
+            - message: a content tool's name is made of A-Z, a-z, 0-9, _, - and .
+                (MCP's tool names)
+              rule: '!has(self.contentTools) || self.contentTools.all(t, t.matches(''^[A-Za-z0-9_.-]+$''))'
+            - message: a report destination is at most 253 characters
+              rule: '!has(self.report) || ((!has(self.report.apprentice) || size(self.report.apprentice)
+                <= 253) && (!has(self.report.practitioner) || size(self.report.practitioner)
+                <= 253))'
           status:
             description: |-
               TakeCareCoachStatus is the observed state of the Coach. Its

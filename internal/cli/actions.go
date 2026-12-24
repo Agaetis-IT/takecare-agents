@@ -137,7 +137,7 @@ var roleKinds = map[string]string{
 	"doc": v1alpha1.KindTakeCareDoc, "intendant": v1alpha1.KindTakeCareIntendant,
 	"kine": v1alpha1.KindTakeCareKine, "kiné": v1alpha1.KindTakeCareKine,
 	"mecano": v1alpha1.KindTakeCareMecano, "mécano": v1alpha1.KindTakeCareMecano, "ranger": "TakeCareRanger",
-	"pisteur": v1alpha1.KindTakeCarePisteur,
+	"pisteur": v1alpha1.KindTakeCarePisteur, "coach": v1alpha1.KindTakeCareCoach,
 }
 
 func roleKind(word string) (string, error) {
@@ -150,7 +150,7 @@ func roleKind(word string) (string, error) {
 		}
 	}
 	if !ok {
-		return "", fmt.Errorf("unknown role %q: doc, intendant, kine or mecano", word)
+		return "", fmt.Errorf("unknown role %q: doc, intendant, kine, mecano or coach", word)
 	}
 	if _, pausable := kubeact.Pausable[kind]; !pausable {
 		return "", kubeact.ErrNotPausable
@@ -406,6 +406,8 @@ func newRole(kind string) (client.Object, bool) {
 		return &v1alpha1.TakeCareKine{}, true
 	case v1alpha1.KindTakeCareMecano:
 		return &v1alpha1.TakeCareMecano{}, true
+	case v1alpha1.KindTakeCareCoach:
+		return &v1alpha1.TakeCareCoach{}, true
 	}
 	return nil, false
 }
@@ -419,6 +421,8 @@ func nickname(obj client.Object) v1alpha1.DisplayName {
 	case *v1alpha1.TakeCareKine:
 		return o.Spec.DisplayName
 	case *v1alpha1.TakeCareMecano:
+		return o.Spec.DisplayName
+	case *v1alpha1.TakeCareCoach:
 		return o.Spec.DisplayName
 	}
 	return ""

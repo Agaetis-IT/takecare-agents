@@ -353,6 +353,8 @@ func TestDocValidation(t *testing.T) {
 		{"entity key with an unknown type", func(d *v1alpha1.TakeCareDoc) { d.Spec.Scope.Entities = []v1alpha1.EntityKey{"pod/x"} }, wantEntities},
 		{"entity key without a name", func(d *v1alpha1.TakeCareDoc) { d.Spec.Scope.Entities = []v1alpha1.EntityKey{"service/"} }, wantEntities},
 		{"content tools", func(d *v1alpha1.TakeCareDoc) { d.Spec.ContentTools = []string{toolPodsLog} }, ""},
+		{"a content tool at 128", func(d *v1alpha1.TakeCareDoc) { d.Spec.ContentTools = []string{strings.Repeat("t", 128)} }, ""},
+		{"a content tool past 128", func(d *v1alpha1.TakeCareDoc) { d.Spec.ContentTools = []string{strings.Repeat("t", 129)} }, wantTooLong},
 		{badNamespace, func(d *v1alpha1.TakeCareDoc) {
 			d.Spec.Scope.Namespaces = []v1alpha1.Namespace{"Demo_Apps"}
 		}, wantNamespace},

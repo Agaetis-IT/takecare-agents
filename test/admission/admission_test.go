@@ -59,6 +59,7 @@ type fixture struct {
 	carol                         client.Client // takecare-pause and delete, not update
 	kine                          *v1alpha1.TakeCareKine
 	doc                           *v1alpha1.TakeCareDoc
+	coach                         *v1alpha1.TakeCareCoach
 }
 
 func newClient(t *testing.T, cfg *rest.Config) client.Client {
@@ -112,7 +113,14 @@ func setup(t *testing.T) *fixture {
 		Name: "doc", Namespace: ns,
 		Spec: v1alpha1.TakeCareDocSpec{RoleCommonSpec: v1alpha1.RoleCommonSpec{Scope: v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{"demo-apps"}}}},
 	}
-	objs = append(objs, f.kine, f.doc)
+	f.coach = &v1alpha1.TakeCareCoach{
+		Name: "coach", Namespace: ns,
+		Spec: v1alpha1.TakeCareCoachSpec{
+			RoleCommonSpec: v1alpha1.RoleCommonSpec{Scope: v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{demoApps}}},
+			Connectors:     v1alpha1.CoachConnectors{Cluster: []string{"cluster"}, Metrics: "prometheus"},
+		},
+	}
+	objs = append(objs, f.kine, f.doc, f.coach)
 	for _, o := range objs {
 		if err := f.admin.Create(ctx, o); err != nil {
 			t.Fatalf("create %T %s: %v", o, o.GetName(), err)
@@ -308,6 +316,27 @@ func TestPauseOnly(t *testing.T) {
 	}
 	if err := f.alice.Update(ctx, k); !apierrors.IsForbidden(err) {
 		t.Errorf("alice updates the Kiné: %v, want Forbidden", err)
+	}
+
+	// The Coach, paused as the other roles (spec 19 §19): its pause set
+	// and cleared; its spec, its status and an update refused.
+	for _, p := range []client.Patch{pausePatch(until), mergePatch(fmt.Sprintf(`{"metadata":{"annotations":{%q:null}}}`, keyPause))} {
+		if err := f.alice.Patch(ctx, f.coach.DeepCopy(), p); err != nil {
+			t.Errorf("alice pauses the Coach: %v", err)
+		}
+	}
+	if err := refusedBy(f.alice.Patch(ctx, f.coach.DeepCopy(), mergePatch(`{"spec":{"suspend":true}}`)), policyPause); err != nil {
+		t.Errorf("alice changes the Coach's spec: %v", err)
+	}
+	c := f.coach.DeepCopy()
+	if err := f.alice.Status().Patch(ctx, c, mergePatch(`{"status":{"level":"Expert"}}`)); !apierrors.IsForbidden(err) {
+		t.Errorf("alice patches the Coach's status: %v, want Forbidden", err)
+	}
+	if err := f.alice.Get(ctx, client.ObjectKeyFromObject(c), c); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.alice.Update(ctx, c); !apierrors.IsForbidden(err) {
+		t.Errorf("alice updates the Coach: %v, want Forbidden", err)
 	}
 
 	// Whoever holds update is not constrained: their lasting changes go

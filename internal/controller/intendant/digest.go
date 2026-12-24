@@ -73,7 +73,7 @@ const EquipmentLine = "Equipment proposals: "
 
 // safeEquipment is what a digest may print of an equipment entry's name:
 // a DNS label, or a role kind.
-var safeEquipment = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]*[a-z0-9])?|Doc|Kine|Mecano|Guide|Intendant)$`)
+var safeEquipment = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]*[a-z0-9])?|Doc|Kine|Mecano|Guide|Intendant|Coach)$`)
 
 // NewDigest builds the digest of a completed survey: the counts by action
 // from its status, which counts the full set; the counts by source from

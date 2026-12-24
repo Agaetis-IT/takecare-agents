@@ -43,12 +43,15 @@ func TestCollect(t *testing.T) {
 	m := &v1alpha1.TakeCareMecano{Name: "mecano", Namespace: ns}
 	m.Status.RoleStatus = status(v1alpha1.LevelApprentice, metav1.ConditionUnknown)
 	i := &v1alpha1.TakeCareIntendant{Name: "intendant", Namespace: ns}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(d, k, m, i).Build()
+	co := &v1alpha1.TakeCareCoach{Name: "coach", Namespace: ns}
+	co.Status.RoleStatus = status(v1alpha1.LevelApprentice, metav1.ConditionTrue)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(d, k, m, i, co).Build()
 	col := &Collector{Reader: c, Log: logr.Discard()}
 
 	want := `
 # HELP takecare_role_info ` + help + `
 # TYPE takecare_role_info gauge
+takecare_role_info{level="Apprentice",name="coach",ready="true",role="TakeCareCoach"} 1
 takecare_role_info{level="Practitioner",name="doc",ready="true",role="TakeCareDoc"} 1
 takecare_role_info{level="",name="intendant",ready="unknown",role="TakeCareIntendant"} 1
 takecare_role_info{level="Apprentice",name="kine",ready="false",role="TakeCareKine"} 1
@@ -61,8 +64,8 @@ takecare_role_info{level="Apprentice",name="mecano",ready="unknown",role="TakeCa
 	if err := c.Delete(t.Context(), client.Object(k)); err != nil {
 		t.Fatal(err)
 	}
-	if n := testutil.CollectAndCount(col); n != 3 {
-		t.Errorf("%d series after the Kiné went, want 3", n)
+	if n := testutil.CollectAndCount(col); n != 4 {
+		t.Errorf("%d series after the Kiné went, want 4", n)
 	}
 }
 

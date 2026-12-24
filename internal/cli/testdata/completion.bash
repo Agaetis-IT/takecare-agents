@@ -20,8 +20,8 @@ _takecare() {
     'review') flags='--accept --accessible --all --branch --context --equipment-file --intendant --item --kubeconfig --maintenance --map-dir --mark-validated --namespace --no-color --no-commit --note --output --skip --state-dir --survey --verdict'; valued='--accept --branch --context --equipment-file --intendant --item --kubeconfig --maintenance --map-dir --namespace --note --output --skip --state-dir --survey --verdict'; ;;
     'validate') flags='--accessible --equipment --map-dir --no-color --output --questions'; valued='--equipment --map-dir --output --questions'; ;;
     'verdict') flags='--accessible --context --item --kubeconfig --namespace --no-color --note --output --value'; valued='--context --item --kubeconfig --namespace --note --output --value'; words='investigation maintenance review'; ;;
-    'pause') flags='--accessible --context --for --kubeconfig --namespace --no-color --output --yes'; valued='--context --for --kubeconfig --namespace --output'; words='doc intendant kine mecano'; ;;
-    'resume') flags='--accessible --context --kubeconfig --namespace --no-color --output'; valued='--context --kubeconfig --namespace --output'; words='doc intendant kine mecano'; ;;
+    'pause') flags='--accessible --context --for --kubeconfig --namespace --no-color --output --yes'; valued='--context --for --kubeconfig --namespace --output'; words='doc intendant kine mecano coach'; ;;
+    'resume') flags='--accessible --context --kubeconfig --namespace --no-color --output'; valued='--context --kubeconfig --namespace --output'; words='doc intendant kine mecano coach'; ;;
     'training') words='up incident follow verdict reset down'; ;;
     'training up') flags='--accessible --env-file --name --no-color --output'; valued='--env-file --name --output'; ;;
     'training incident') flags='--accessible --env-file --name --no-color --output --scenario'; valued='--env-file --name --output --scenario'; ;;

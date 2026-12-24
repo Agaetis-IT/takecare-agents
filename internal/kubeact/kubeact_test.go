@@ -77,6 +77,8 @@ func TestActionsOnly(t *testing.T) {
 		{"verdict", http.MethodPost, vdctPath, "", true},
 		{"pause a doc", http.MethodPatch, docPath, merge, true},
 		{"pause a mecano", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/namespaces/x/takecaremecanos/m", merge, true},
+		{"pause a coach", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/namespaces/x/takecarecoaches/c", merge, true},
+		{"patch a peak review", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/namespaces/x/takecarepeakreviews/r", merge, false},
 		{"pause a ranger", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/takecarerangers/main", merge, false},
 		{"pause a namespaced ranger path", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/namespaces/x/takecarerangers/main", merge, false},
 		{"pause a pisteur", http.MethodPatch, "/apis/takecare.agaetis.fr/v1alpha1/takecarepisteurs/main", merge, false},
