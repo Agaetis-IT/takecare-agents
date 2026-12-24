@@ -104,7 +104,7 @@ operator:
 bibSidecar:
   # -- The gateway's own data-plane image, pinned by digest; a mirror
   # (global.imageRegistry) rewrites its registry.
-  image: cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b # pin: AGENTGATEWAY_IMAGE
+  image: cr.agentgateway.dev/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695 # pin: AGENTGATEWAY_IMAGE
   # -- Requests and limit of the sidecar container, in each agent's pod.
   resources:
     requests: { cpu: 10m, memory: 32Mi }
