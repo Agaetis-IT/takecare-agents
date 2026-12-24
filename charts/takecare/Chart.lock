@@ -4,7 +4,7 @@ dependencies:
   version: v1.7.0
 - name: kagent
   repository: oci://ghcr.io/kagent-dev/kagent/helm
-  version: 0.10.6
+  version: 0.10.7
 - name: prometheus
   repository: https://prometheus-community.github.io/helm-charts
   version: 29.37.0
@@ -14,5 +14,5 @@ dependencies:
 - name: grafana
   repository: https://grafana-community.github.io/helm-charts
   version: 14.6.1
-digest: sha256:7a5108a4b188371f2eef1e91e6d560b2dc2d27814c02be86cd4668ff69289884
-generated: "2026-11-30T22:15:25.253339+01:00"
+digest: sha256:f4f394d941ce1a13fd2d19cb27a537982f61a2fc9f69634fdfb3f1d550571a50
+generated: "2026-12-24T11:13:17.984847+01:00"

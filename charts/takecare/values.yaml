@@ -821,7 +821,7 @@ agentgateway:
   monitoring:
     enabled: false
 
-# -- kagent 0.10.6, the agent engine (ADR 0007). Installed in its own namespace,
+# -- kagent 0.10.7, the agent engine (ADR 0007). Installed in its own namespace,
 # created by this chart, with the installation requirements of ADR 0007.
 # @default -- see values.yaml (kagent chart values; rbac.namespaces is an ADR 0007 requirement)
 kagent:
@@ -842,7 +842,7 @@ kagent:
       # rbac.namespaces: do not rely on the controller's own access control
       # (ADR 0007). `trusted-proxy` makes the controller answer 401 to any
       # call without a bearer JWT, whose signature and expiry it does not
-      # verify (kagent v0.10.6, go/core/internal/httpserver/auth/proxy_authn.go;
+      # verify (kagent v0.10.7, go/core/internal/httpserver/auth/proxy_authn.go;
       # `kagent#2971` documents the network isolation it requires).
       # It stays off until the agent pods' callbacks are verified under it
       # (PR 4): a default that breaks investigations is worse than a written
@@ -858,10 +858,10 @@ kagent:
     # -- The agents' image, pinned by digest (spec 17, SUP-01): the tag is
     # tag@digest, which the controller gives the agent pods as is, and the
     # "-full" variant's digest, which it then requires for agents with
-    # skills or code execution (kagent 0.10.6 chart, controller.agentImage).
+    # skills or code execution (kagent 0.10.7 chart, controller.agentImage).
     agentImage:
-      tag: 0.10.6@sha256:d8e8d6a53a35884c4889acf64483fd151efb17be79ace3ce5463a72379e4b5ef # pin: KAGENT_APP_IMAGE_TAG
-      fullDigest: sha256:7dff93287f6b476115ee52f615009a162d02f1020d251e1d5367fd26f0511e08 # pin: KAGENT_APP_FULL_DIGEST
+      tag: 0.10.7@sha256:1c5a14124f2f0234291ea85a27188159001c1bf1687f4a5a8e1db85c3fae1713 # pin: KAGENT_APP_IMAGE_TAG
+      fullDigest: sha256:a9cd3cf8652f4d2ec33e171ec7a827bc66f544ac512078c9c4cc6c19a4ea1370 # pin: KAGENT_APP_FULL_DIGEST
   # -- The chart deploys a UI and a PostgreSQL. The UI has no place in TakeCare
   # (nothing reaches the controller but the gateway): zero replicas.
   ui:
