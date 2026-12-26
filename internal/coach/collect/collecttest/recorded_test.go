@@ -17,7 +17,10 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 )
 
-const recordedNS = "demo-apps"
+const (
+	recordedNS   = "demo-apps"
+	recordedConn = "kubernetes"
+)
 
 func recordedObjects(t *testing.T) []*unstructured.Unstructured {
 	t.Helper()
@@ -40,9 +43,9 @@ func collected(t *testing.T, objects []*unstructured.Unstructured, answers []Ans
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
-	in := collect.Input{Now: now, Clusters: []collect.Cluster{{Connector: "kubernetes", Namespaces: []string{recordedNS}, Endpoint: Endpoint("kubernetes", []string{recordedNS})}}}
+	in := collect.Input{Now: now, Clusters: []collect.Cluster{{Connector: recordedConn, Namespaces: []string{recordedNS}, Endpoint: Endpoint(recordedConn, []string{recordedNS})}}}
 	in.Spec.Scope.Namespaces = []v1alpha1.Namespace{recordedNS}
-	in.Spec.Connectors = v1alpha1.CoachConnectors{Cluster: []string{"kubernetes"}, Metrics: "prometheus"}
+	in.Spec.Connectors = v1alpha1.CoachConnectors{Cluster: []string{recordedConn}, Metrics: "prometheus"}
 	in.Spec.Peaks = []v1alpha1.Peak{{Name: "sales", Start: metav1.NewTime(now.Add(24 * time.Hour)), End: metav1.NewTime(now.Add(36 * time.Hour)), LoadPercent: 200}}
 	got, err := collect.Collect(t.Context(), replay, in)
 	if err != nil {
@@ -61,7 +64,7 @@ func TestRecordedAnswers(t *testing.T) {
 	var answers []Answer
 	listed := map[string]bool{}
 	for _, o := range objects {
-		a := Answer{Connector: "kubernetes", Tool: toolList, APIVersion: o.GetAPIVersion(), Kind: o.GetKind(), Namespace: recordedNS, File: "list-" + o.GetKind() + ".json"}
+		a := Answer{Connector: recordedConn, Tool: toolList, APIVersion: o.GetAPIVersion(), Kind: o.GetKind(), Namespace: recordedNS, File: "list-" + o.GetKind() + ".json"}
 		if !listed[a.Kind] {
 			listed[a.Kind] = true
 			answers = append(answers, a)
@@ -96,7 +99,7 @@ func TestRecordedFailures(t *testing.T) {
 		vpaAPI   = "autoscaling.k8s.io/v1"
 	)
 	answer := func(tool, apiVersion, kind, name, file string) Answer {
-		return Answer{Connector: "kubernetes", Tool: tool, APIVersion: apiVersion, Kind: kind, Namespace: recordedNS, Name: name, File: file}
+		return Answer{Connector: recordedConn, Tool: tool, APIVersion: apiVersion, Kind: kind, Namespace: recordedNS, Name: name, File: file}
 	}
 	for _, tc := range []struct {
 		name   string
