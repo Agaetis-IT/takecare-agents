@@ -6,7 +6,7 @@ The Guide answers your teams' questions about their infrastructure and walks the
 
 The Rope needs the chart's NetworkPolicies (`networkPolicies.enabled`, on by default): the operator trusts the caller the gateway names, so only the Rope Gateway's proxy may reach its Rope port, and the chart refuses to render the Rope without them.
 
-Your identity provider's keys (its JWKS) are fetched by agentgateway's controller, not by the Rope's proxy, which reaches nothing outside the cluster. In agentgateway v1.7.0 the controller resolves each issuer's JWKS URL (or, for an issuer with `caConfigMap`, its backend and CA), fetches the keys and hands them to the proxy. So allow agentgateway's controller pod, in `takecare-system`, DNS and TCP to each identity provider's JWKS host and port (443 by default), through any egress control of your own. The chart puts no egress policy on that controller. Without that path every call through the Rope gets 401.
+Your identity provider's keys (its JWKS) are fetched by agentgateway's controller, not by the Rope's proxy, which reaches nothing outside the cluster. In agentgateway v1.8.1 the controller resolves each issuer's JWKS URL (or, for an issuer with `caConfigMap`, its backend and CA), fetches the keys and hands them to the proxy. So allow agentgateway's controller pod, in `takecare-system`, DNS and TCP to each identity provider's JWKS host and port (443 by default), through any egress control of your own. The chart puts no egress policy on that controller. Without that path every call through the Rope gets 401.
 
 ## Talking with it yourself
 

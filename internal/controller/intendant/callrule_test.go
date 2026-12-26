@@ -32,7 +32,7 @@ import (
 const gated = "gated"
 
 const (
-	rulesFixtures = "../../discovery/testdata/mcp-prometheus-v0.11.11"
+	rulesFixtures = "../../discovery/testdata/mcp-prometheus-v0.17.0"
 	condTime      = "2026-11-11T00:00:00Z"
 	condTrue      = "True"
 	condFalse     = "False"
