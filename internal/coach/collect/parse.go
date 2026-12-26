@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -30,6 +31,7 @@ var (
 	kindQuota       = [2]string{"v1", "ResourceQuota"}
 	kindLimitRange  = [2]string{"v1", "LimitRange"}
 	kindPDB         = [2]string{"policy/v1", "PodDisruptionBudget"}
+	kindVPA         = [2]string{groupVPA + "/v1", "VerticalPodAutoscaler"}
 )
 
 // errShape is every answer the collector does not know: it never holds
@@ -68,6 +70,7 @@ func (q requirements) requested(r corev1.ResourceName) bool {
 type container struct {
 	name, path string
 	resources  requirements
+	sidecar    bool
 }
 
 // workload is what is kept of a Deployment or a StatefulSet.
@@ -116,6 +119,25 @@ type budget struct {
 	selector labels.Selector
 	field    string
 	value    intstr.IntOrString
+}
+
+// vpa is what is kept of a VerticalPodAutoscaler: targets are its
+// recommendation, by container; target is nil when it acts on another kind
+// than the Coach's.
+type vpa struct {
+	name     string
+	target   *v1alpha1.WorkloadRef
+	mode     string
+	policies []vpaPolicy
+	targets  map[string]amounts
+}
+
+type vpaPolicy struct {
+	ContainerName       string                `json:"containerName"`
+	Mode                string                `json:"mode"`
+	MinAllowed          amounts               `json:"minAllowed"`
+	ControlledResources []corev1.ResourceName `json:"controlledResources"`
+	ControlledValues    string                `json:"controlledValues"`
 }
 
 // decode reads JSON into a type that names the kept fields only, so that
@@ -184,6 +206,8 @@ func parseObject(raw json.RawMessage, kind [2]string, namespace, name string) (a
 		return parseLimitRange(raw, name)
 	case kindPDB:
 		return parsePDB(raw, name)
+	case kindVPA:
+		return parseVPA(raw, namespace, name)
 	}
 	return nil, errShape
 }
@@ -220,17 +244,17 @@ func parseWorkload(raw json.RawMessage, ref v1alpha1.WorkloadRef) (*workload, er
 		}
 		w.replicas = int(*n)
 	}
-	add := func(path string, c rawContainer) bool {
-		w.containers = append(w.containers, container{name: c.Name, path: path + "[" + c.Name + "]", resources: c.Resources})
+	add := func(path string, c rawContainer, sidecar bool) bool {
+		w.containers = append(w.containers, container{name: c.Name, path: path + "[" + c.Name + "]", resources: c.Resources, sidecar: sidecar})
 		return len(validation.IsDNS1123Label(c.Name)) == 0
 	}
 	for _, c := range pod.Containers {
-		if !add("spec.template.spec.containers", c) {
+		if !add("spec.template.spec.containers", c, false) {
 			return nil, errShape
 		}
 	}
 	for _, c := range pod.InitContainers {
-		if c.RestartPolicy == string(corev1.ContainerRestartPolicyAlways) && !add("spec.template.spec.initContainers", c) {
+		if c.RestartPolicy == string(corev1.ContainerRestartPolicyAlways) && !add("spec.template.spec.initContainers", c, true) {
 			return nil, errShape
 		}
 	}
@@ -400,4 +424,53 @@ func parsePDB(raw json.RawMessage, name string) (*budget, error) {
 		return nil, errShape
 	}
 	return b, nil
+}
+
+const (
+	// anyContainer names the policy of the containers that have none.
+	anyContainer = "*"
+	// vpaOff and vpaAuto are update modes, and a container policy's two.
+	vpaOff      = "Off"
+	vpaAuto     = "Auto"
+	vpaRecreate = "Recreate"
+	vpaInPlace  = "InPlaceOrRecreate"
+)
+
+func parseVPA(raw json.RawMessage, namespace, name string) (*vpa, error) {
+	o, err := decode[struct {
+		Spec struct {
+			TargetRef    targetRef `json:"targetRef"`
+			UpdatePolicy struct {
+				UpdateMode string `json:"updateMode"`
+			} `json:"updatePolicy"`
+			ResourcePolicy struct {
+				ContainerPolicies []vpaPolicy `json:"containerPolicies"`
+			} `json:"resourcePolicy"`
+		} `json:"spec"`
+		Status struct {
+			Recommendation struct {
+				ContainerRecommendations []struct {
+					ContainerName string  `json:"containerName"`
+					Target        amounts `json:"target"`
+				} `json:"containerRecommendations"`
+			} `json:"recommendation"`
+		} `json:"status"`
+	}](raw)
+	mode := cmp.Or(o.Spec.UpdatePolicy.UpdateMode, vpaRecreate)
+	if err != nil || !o.Spec.TargetRef.valid() || !slices.Contains([]string{vpaOff, "Initial", vpaRecreate, vpaAuto, vpaInPlace, "InPlace"}, mode) {
+		return nil, errShape
+	}
+	for _, p := range o.Spec.ResourcePolicy.ContainerPolicies {
+		if p.ContainerName != anyContainer && len(validation.IsDNS1123Label(p.ContainerName)) > 0 ||
+			!slices.Contains([]string{"", vpaAuto, vpaOff}, p.Mode) ||
+			!slices.Contains([]string{"", "RequestsAndLimits", "RequestsOnly"}, p.ControlledValues) ||
+			slices.ContainsFunc(p.ControlledResources, func(r corev1.ResourceName) bool { return !slices.Contains(resources, r) }) {
+			return nil, errShape
+		}
+	}
+	v := &vpa{name: name, target: o.Spec.TargetRef.workload(namespace), mode: mode, policies: o.Spec.ResourcePolicy.ContainerPolicies, targets: map[string]amounts{}}
+	for _, c := range o.Status.Recommendation.ContainerRecommendations {
+		v.targets[c.ContainerName] = c.Target
+	}
+	return v, nil
 }

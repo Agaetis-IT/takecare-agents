@@ -72,8 +72,13 @@ func (s *space) disruption(rv *review) {
 	}
 }
 
-func (s *space) zeroFacts(_ *workload, b *budget, pods int) []v1alpha1.PeakFact {
-	return []v1alpha1.PeakFact{count(factPods, pods, fieldReplicas), count(b.field, b.limit(pods), "spec."+b.field)}
+// zeroFacts names the VPA whose evictions the budget blocks too.
+func (s *space) zeroFacts(w *workload, b *budget, pods int) []v1alpha1.PeakFact {
+	facts := []v1alpha1.PeakFact{count(factPods, pods, fieldReplicas), count(b.field, b.limit(pods), "spec."+b.field)}
+	if v := s.vpa(w); v != nil && slices.Contains([]string{vpaRecreate, vpaAuto, vpaInPlace}, v.mode) {
+		facts = append(facts, v1alpha1.PeakFact{Name: "verticalPodAutoscaler", Value: v.name, From: "spec.updatePolicy.updateMode"})
+	}
+	return facts
 }
 
 // addPDB is D-NONE's change: a budget named after the workload that lets

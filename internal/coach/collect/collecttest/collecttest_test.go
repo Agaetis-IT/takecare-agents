@@ -147,3 +147,6 @@ func TestReplay(t *testing.T) {
 		t.Errorf("a list of nothing: %+v, %v", res, err)
 	}
 }
+
+// The example case runs whole, as an acceptance case does.
+func TestExample(t *testing.T) { RunAll(t, "testdata/cases") }

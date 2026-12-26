@@ -93,6 +93,7 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 		for _, s := range spaces {
 			s.autoscaling(rv)
 			s.projections(rv)
+			s.vertical(rv)
 			s.disruption(rv)
 		}
 	}

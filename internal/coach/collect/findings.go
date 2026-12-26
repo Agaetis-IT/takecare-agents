@@ -28,11 +28,14 @@ var rules = map[v1alpha1.PeakCheck]struct {
 	layer    v1alpha1.PeakLayer
 	severity v1alpha1.PeakSeverity
 }{
-	v1alpha1.CheckHPARequest: {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
-	v1alpha1.CheckHPAActive:  {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
-	v1alpha1.CheckPDBZero:    {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
-	v1alpha1.CheckPDBNone:    {v1alpha1.LayerDisruption, v1alpha1.PeakWatch},
-	v1alpha1.CheckPDBOverlap: {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
+	v1alpha1.CheckHPARequest:  {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckHPAActive:   {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckLimitRange:  {v1alpha1.LayerQuota, v1alpha1.PeakGives},
+	v1alpha1.CheckPDBZero:     {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
+	v1alpha1.CheckPDBNone:     {v1alpha1.LayerDisruption, v1alpha1.PeakWatch},
+	v1alpha1.CheckPDBOverlap:  {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
+	v1alpha1.CheckVPAWithHPA:  {v1alpha1.LayerVertical, v1alpha1.PeakTight},
+	v1alpha1.CheckVPAMultiple: {v1alpha1.LayerVertical, v1alpha1.PeakTight},
 }
 
 // severities, the worst first.

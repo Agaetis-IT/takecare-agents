@@ -38,6 +38,7 @@ func TestParseObject(t *testing.T) {
 		ref    = "scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: api}, maxReplicas: 3"
 		cpu    = "{name: cpu, target: {type: Utilization}}"
 		limits = "spec: {limits: [{type: Container, "
+		target = "targetRef: {apiVersion: apps/v1, kind: Deployment, name: api}"
 	)
 	for _, tc := range []struct {
 		name string
@@ -80,6 +81,15 @@ func TestParseObject(t *testing.T) {
 		{"a percentage past 100", kindPDB, "spec: {minAvailable: 101%}", false},
 		{"text for a number", kindPDB, "spec: {maxUnavailable: few}", false},
 		{"a negative number", kindPDB, "spec: {maxUnavailable: -1}", false},
+
+		{"a VPA", kindVPA, "spec: {" + target + ", resourcePolicy: {containerPolicies: [{containerName: '*', mode: 'Off', controlledResources: [cpu], controlledValues: RequestsOnly}]}}", true},
+		{"a VPA without its target", kindVPA, "spec: {}", false},
+		{"an unknown update mode", kindVPA, "spec: {" + target + ", updatePolicy: {updateMode: Later}}", false},
+		{"an unknown container mode", kindVPA, "spec: {" + target + ", resourcePolicy: {containerPolicies: [{containerName: app, mode: Initial}]}}", false},
+		{"an unknown controlled resource", kindVPA, "spec: {" + target + ", resourcePolicy: {containerPolicies: [{containerName: app, controlledResources: [gpu]}]}}", false},
+		{"an unknown controlled value", kindVPA, "spec: {" + target + ", resourcePolicy: {containerPolicies: [{containerName: app, controlledValues: LimitsOnly}]}}", false},
+		{"a policy without its container", kindVPA, "spec: {" + target + ", resourcePolicy: {containerPolicies: [{mode: Auto}]}}", false},
+		{"a VPA with an unreadable quantity", kindVPA, "spec: {" + target + "}\nstatus: {recommendation: {containerRecommendations: [{containerName: app, target: {cpu: much}}]}}", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parseObject(object(t, tc.kind, tc.body), tc.kind, testNS, testName)
@@ -136,5 +146,17 @@ func TestParseList(t *testing.T) {
 		if names, err := parseList(res, kindLimitRange, testNS); !errors.Is(err, errShape) {
 			t.Errorf("%s: %v, %v", name, names, err)
 		}
+	}
+}
+
+// The kinds this package names are the client's, no more and no less.
+func TestKinds(t *testing.T) {
+	for _, k := range mcp.CoachKinds {
+		if blinds[k] == nil {
+			t.Errorf("%v is read by the client's rule and blinds no check", k)
+		}
+	}
+	if len(blinds) != len(mcp.CoachKinds) {
+		t.Errorf("%d kinds blind checks, the client admits %d", len(blinds), len(mcp.CoachKinds))
 	}
 }

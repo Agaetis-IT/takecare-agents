@@ -90,8 +90,12 @@ func (s *space) missing(w *workload, h *autoscaler) []v1alpha1.PeakFact {
 }
 
 // requested says whether the pods' container has a request for r, as the
-// autoscaler sees it: the template's, or the one a LimitRange fills.
-func (s *space) requested(_ *workload, c container, r corev1.ResourceName) bool {
+// autoscaler sees it: the template's, the one a VPA sets, or the one a
+// LimitRange fills.
+func (s *space) requested(w *workload, c container, r corev1.ResourceName) bool {
+	if v := s.vpa(w); v != nil && v.sets(c, r) {
+		return true
+	}
 	return c.resources.requested(r) || slices.ContainsFunc(s.ranges, func(l *limitRange) bool {
 		return slices.ContainsFunc(l.items, func(i limitItem) bool {
 			// The API server derives a default request from the default
@@ -104,7 +108,8 @@ func (s *space) requested(_ *workload, c container, r corev1.ResourceName) bool 
 // projections notes the workloads the linear model projects by their
 // replicas, as far as the objects say so (spec 19 §5): a container without
 // a CPU request, or an autoscaler that does not scale on the pods' CPU
-// utilization, or not on it alone among CPU targets.
+// utilization, or not on it alone among CPU targets, or whose CPU request
+// a VPA moves.
 func (s *space) projections(rv *review) {
 	for _, w := range s.workloads {
 		bare := !s.partial[kindLimitRange] && !w.pod.requested(corev1.ResourceCPU) && slices.ContainsFunc(w.containers, func(c container) bool {
@@ -118,7 +123,7 @@ func (s *space) projections(rv *review) {
 	}
 }
 
-func (s *space) byReplicas(_ *workload, h *autoscaler) bool {
+func (s *space) byReplicas(w *workload, h *autoscaler) bool {
 	utilization, other := false, false
 	for _, m := range h.metrics {
 		if m.resource == corev1.ResourceCPU {
@@ -126,7 +131,8 @@ func (s *space) byReplicas(_ *workload, h *autoscaler) bool {
 			utilization, other = utilization || pod, other || !pod
 		}
 	}
-	return !utilization || other
+	v := s.vpa(w)
+	return !utilization || other || v != nil && slices.ContainsFunc(w.containers, func(c container) bool { return v.sets(c, corev1.ResourceCPU) })
 }
 
 // count is a fact that counts.

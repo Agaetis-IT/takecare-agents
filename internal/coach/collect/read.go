@@ -41,6 +41,7 @@ type space struct {
 	hpas      []*autoscaler
 	ranges    []*limitRange
 	budgets   []*budget
+	vpas      []*vpa
 	// partial are the kinds not fully read: "there is none" cannot be said
 	// of them.
 	partial map[[2]string]bool
@@ -65,6 +66,8 @@ func (s *space) keep(o any) {
 		s.ranges = append(s.ranges, o)
 	case *budget:
 		s.budgets = append(s.budgets, o)
+	case *vpa:
+		s.vpas = append(s.vpas, o)
 	}
 }
 
@@ -96,9 +99,6 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 			}
 			s := &space{connector: cl.Connector, name: ns, partial: map[[2]string]bool{}}
 			for _, kind := range mcp.CoachKinds {
-				if blinds[kind] == nil {
-					continue
-				}
 				b := &batch{cluster: cl, space: s, kind: kind}
 				if cl.NotReady || taken[ns] {
 					b.why = v1alpha1.PeakBlindConnectorNotReady
@@ -216,7 +216,9 @@ func (b *batch) call(ctx context.Context, caller Caller, tool, name string) (mcp
 
 // notListed is why a kind that needs the connector's extraResources, a
 // values choice, is not read without them: one blind spot per connector.
-var notListed = map[[2]string]v1alpha1.PeakBlindSpotReason{kindPDB: v1alpha1.PeakBlindPDBNotListed}
+var notListed = map[[2]string]v1alpha1.PeakBlindSpotReason{
+	kindPDB: v1alpha1.PeakBlindPDBNotListed, kindVPA: v1alpha1.PeakBlindVPANotListed,
+}
 
 // settle keeps what the batch read and declares what it did not.
 func (b *batch) settle(rv *review) {
@@ -236,11 +238,13 @@ func (b *batch) settle(rv *review) {
 
 func (b *batch) unread(rv *review, why v1alpha1.PeakBlindSpotReason, name string) {
 	b.space.partial[b.kind] = true
-	ref := b.space.ref(b.kind) + name
+	ref, checks := b.space.ref(b.kind)+name, blinds[b.kind]
 	if why == notListed[b.kind] {
-		ref = b.space.connector
+		// VPANotListed leaves R-LIM out, so that it leaves the verdict as
+		// it is (spec 19 §6.2).
+		ref, checks = b.space.connector, without(checks, v1alpha1.CheckLimitRange)
 	}
-	rv.blind(why, ref, blinds[b.kind])
+	rv.blind(why, ref, checks)
 }
 
 // ref is a kind of the namespace, in a blind spot.

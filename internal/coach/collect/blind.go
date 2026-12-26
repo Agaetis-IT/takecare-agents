@@ -50,6 +50,7 @@ var blinds = map[[2]string][]v1alpha1.PeakCheck{
 	kindQuota:      {v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom},
 	kindLimitRange: {v1alpha1.CheckHPARequest, v1alpha1.CheckLimitRange, v1alpha1.CheckVPAMax},
 	kindPDB:        {v1alpha1.CheckPDBZero, v1alpha1.CheckPDBNone, v1alpha1.CheckPDBOverlap},
+	kindVPA:        {v1alpha1.CheckLimitRange, v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA, v1alpha1.CheckVPAMultiple},
 }
 
 // maxRef is the longest ref the API stores.
