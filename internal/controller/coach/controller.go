@@ -67,6 +67,9 @@ const (
 	// conflictRetry: a status write that met a newer Coach is made again
 	// on a new read.
 	conflictRetry = time.Second
+	// maxWake bounds every requeue: what is further ahead is planned again
+	// by then.
+	maxWake = 24 * time.Hour
 )
 
 // Reconciler reconciles TakeCareCoaches: their conditions, their scope
@@ -188,14 +191,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	st.pause = pause.Read(c.Annotations, c.Status.Pause, now)
 	meta.SetStatusCondition(&st.conditions, st.pause.Condition(c.Generation, now))
 	peaksWake := peaksValid(c.Spec.Peaks, now, st)
-	requeue, err := r.reconcileCoach(ctx, &c, st)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	// A review that could not be created does not keep the floor from being
-	// written: the review stays due, and the error comes after.
-	var failed error
-	if st.plan, failed = r.plan(ctx, &c, st); st.plan == nil {
+	// Neither an error here nor a review that could not be created keeps the
+	// floor from being written: the error comes after. With one here the
+	// Coach is not Ready, so no review is created and the due ones wait.
+	requeue, failed := r.reconcileCoach(ctx, &c, st)
+	var err error
+	st.plan, err = r.plan(ctx, &c, st)
+	if failed = errors.Join(failed, err); st.plan == nil {
 		return ctrl.Result{}, failed
 	}
 	if err := r.writeStatus(ctx, &c, st); err != nil {
@@ -209,7 +211,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, failed
 	}
 	log.FromContext(ctx).V(1).Info("reconciled", "level", st.level, "ready", st.isTrue(v1alpha1.ConditionReady))
-	return ctrl.Result{RequeueAfter: pause.Earliest(pause.Earliest(requeue, st.pause.Wake(now)), pause.Earliest(peaksWake, st.plan.wake))}, nil
+	return ctrl.Result{RequeueAfter: soonest(requeue, st.pause.Wake(now), peaksWake, st.plan.wake)}, nil
+}
+
+// soonest is the shortest of the waits above zero, at most maxWake, zero
+// for none.
+func soonest(waits ...time.Duration) time.Duration {
+	out := time.Duration(0)
+	for _, w := range waits {
+		out = pause.Earliest(out, w)
+	}
+	return min(out, maxWake)
 }
 
 // level is the level the Coach works at: Apprentice only in 1.0 (spec 19
@@ -527,11 +539,18 @@ func clip(message string) string {
 		return message
 	}
 	const more = " (cut)"
-	cut := message[:MaxMessage-len(more)]
-	for !utf8.ValidString(cut) {
-		cut = cut[:len(cut)-1]
+	return cut(message, MaxMessage-len(more)) + more
+}
+
+// cut is the start of s, at most n bytes, on a character boundary.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return cut + more
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func (s *status) set(condType string, ok bool, reason, message string) {

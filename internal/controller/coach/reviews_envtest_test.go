@@ -132,10 +132,6 @@ func TestReviewsUnderTheOperatorsRoles(t *testing.T) {
 		if err == nil {
 			t.Fatal("the API server took an object past etcd's limit")
 		}
-		if apierrors.IsConflict(err) {
-			// A last write of the operator that stops.
-			return false, err.Error()
-		}
 		t.Logf("the refusal: %d %s: %v", err.(apierrors.APIStatus).Status().Code, apierrors.ReasonForError(err), err) //nolint:errorlint // the API server's own answer, not wrapped
 		if !tooLarge(err) {
 			t.Fatalf("not recognized as too large: %v", err)

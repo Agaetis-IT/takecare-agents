@@ -43,7 +43,7 @@ func (d *desk) queue(q *ReviewQueuer, name string) *v1alpha1.TakeCarePeakReview 
 }
 
 // A review made by hand has no phase and no owner.
-func byHand(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = "" }
+func byHand(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase, rv.OwnerReferences = "", nil }
 
 // With no runner, as in this version, a review stays Queued and says so,
 // owned by its Coach, and nothing enters the queue.
@@ -94,8 +94,9 @@ func TestQueuedReviewsSayWhyTheyWait(t *testing.T) {
 // its owner and ends Failed, saying why; so does one whose Coach does not
 // exist or goes.
 func TestAdoption(t *testing.T) {
+	const uidPlain = types.UID("uid-cm")
 	other := metav1.OwnerReference{APIVersion: v1alpha1.GroupVersion.String(), Kind: v1alpha1.KindTakeCareCoach, Name: otherCoach, UID: uidOther, Controller: new(true)}
-	plain := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "cm", UID: "uid-cm"}
+	plain := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "cm", UID: uidPlain}
 	for _, tc := range []struct {
 		name   string
 		change func(*v1alpha1.TakeCarePeakReview)
@@ -105,8 +106,17 @@ func TestAdoption(t *testing.T) {
 		failed string
 	}{
 		{"no owner", nil, false, []types.UID{uidCoach}, ""},
-		{"an owner that is not its controller", func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = []metav1.OwnerReference{plain} }, false, []types.UID{"uid-cm", uidCoach}, ""},
-		{"another Coach's review", func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = []metav1.OwnerReference{other} }, false, []types.UID{uidOther}, "belongs to another object, TakeCareCoach " + otherCoach},
+		{"an owner that is not its controller", func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = []metav1.OwnerReference{plain} }, false, []types.UID{uidPlain, uidCoach}, ""},
+		{"another Coach's review", func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = []metav1.OwnerReference{other} }, false, []types.UID{uidOther}, `belongs to another object, "TakeCareCoach" "` + otherCoach + `"`},
+		{"a plain reference to its Coach", func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.OwnerReferences = []metav1.OwnerReference{plain, {APIVersion: v1alpha1.GroupVersion.String(), Kind: v1alpha1.KindTakeCareCoach, Name: coachName, UID: uidCoach}}
+		}, false, []types.UID{uidPlain, uidCoach}, ""},
+		{"no owner, already queued", func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunQueued }, false, nil, reasonNoOwner},
+		{"no owner, a planned trigger", func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Spec.Trigger, rv.Spec.Peaks = beforeBy, []v1alpha1.PeakName{winter}
+		}, false, nil, reasonNoOwner},
+		{"another level than its Coach's", func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Level = v1alpha1.LevelExpert }, false, nil, "asks for the Expert level"},
+		{"its Coach's level", func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Level = v1alpha1.LevelApprentice }, false, []types.UID{uidCoach}, ""},
 		{"no such Coach", func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.CoachRef.Name = otherCoach }, false, nil, "the Coach peaks does not exist"},
 		{"its Coach goes", nil, true, nil, "the Coach coach is being deleted"},
 	} {
@@ -133,7 +143,7 @@ func TestAdoption(t *testing.T) {
 				t.Errorf("owners %v, want %v", owners, tc.owners)
 			}
 			if tc.failed == "" {
-				if rv.Status.Phase != v1alpha1.RunQueued {
+				if rv.Status.Phase != v1alpha1.RunQueued || !metav1.IsControlledBy(rv, d.coach()) {
 					t.Errorf("%+v", rv.Status.RunStatus)
 				}
 				return

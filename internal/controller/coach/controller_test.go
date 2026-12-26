@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -87,9 +88,10 @@ type fixture struct {
 	maps *mapCaller
 	// r is the reconciler the manager runs, on its cache.
 	r *Reconciler
-	// clock is how far the operator's time is ahead; stop stops it.
+	// clock is how far the operator's time is ahead; stop stops it and
+	// waits until it has.
 	clock atomic.Int64
-	stop  context.CancelFunc
+	stop  func()
 }
 
 // start runs the Coach's reconciler as the operator, under its own Roles:
@@ -134,9 +136,16 @@ func start(t *testing.T) *fixture {
 	}
 	f.r = r
 	ctx, cancel := context.WithCancel(context.Background())
-	f.stop = cancel
-	t.Cleanup(cancel)
-	go func() { _ = mgr.Start(ctx) }()
+	done := make(chan struct{})
+	f.stop = sync.OnceFunc(func() {
+		cancel()
+		<-done
+	})
+	t.Cleanup(f.stop)
+	go func() {
+		defer close(done)
+		_ = mgr.Start(ctx)
+	}()
 	return f
 }
 

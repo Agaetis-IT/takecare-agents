@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -47,6 +48,12 @@ func TestSweep(t *testing.T) {
 	old("covering-older", 500, winter, v1alpha1.RunCompleted, nil)
 	old("covering", 490, winter, v1alpha1.RunCompleted, nil)
 	old("silent", 480, winter, v1alpha1.RunCompleted, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Silent = true })
+	// Nobody's: it gives no floor, so it is not kept, however recent.
+	old("nobodys", 435, winter, v1alpha1.RunCompleted, func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = nil })
+	// Created before the covering one and ended after it: not the newest.
+	old("ended-late", 495, winter, v1alpha1.RunCompleted, func(rv *v1alpha1.TakeCarePeakReview) {
+		rv.Status.CompletedAt = new(metav1.NewTime(clock0.Add(-436 * day)))
+	})
 	old("failed", 470, winter, v1alpha1.RunFailed, nil)
 	old("replay-newest-of-the-peak", 460, winter, v1alpha1.RunCompleted, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Trigger = afterBy })
 	old("gone-older", 450, gone, v1alpha1.RunCompleted, nil)
@@ -80,7 +87,7 @@ func TestSweep(t *testing.T) {
 	s := &Sweeper{Client: d.c, Namespace: ns, Clock: fixedClock(clock0)}
 	n, err := s.Sweep(context.Background())
 	const want = "covering newest-ended no-coach-recent queued replay-newest-of-the-peak running"
-	if got := names(); err != nil || n != 5 || got != want {
+	if got := names(); err != nil || n != 7 || got != want {
 		t.Errorf("deleted %d (%v), kept %s, want %s", n, err, got, want)
 	}
 	// The floor still comes from the review kept for it.

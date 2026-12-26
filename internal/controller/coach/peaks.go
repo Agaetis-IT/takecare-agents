@@ -87,5 +87,6 @@ func peaksValid(peaks []v1alpha1.Peak, now time.Time, st *status) time.Duration 
 		return 0
 	}
 	// One second past the boundary, so that the next reading is past it.
-	return next.Sub(now) + time.Second
+	// The addition is inside Sub, which saturates.
+	return next.Sub(now.Add(-time.Second))
 }

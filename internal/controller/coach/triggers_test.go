@@ -211,6 +211,7 @@ func unitReview(name string, change func(*v1alpha1.TakeCarePeakReview)) *v1alpha
 	rv := &v1alpha1.TakeCarePeakReview{Name: name, Namespace: ns, UID: types.UID("uid-" + name)}
 	rv.Spec = v1alpha1.TakeCarePeakReviewSpec{CoachRef: v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}, Trigger: demandBy}
 	rv.Status.Phase = v1alpha1.RunQueued
+	rv.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(unitCoach(), v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareCoach))}
 	if change != nil {
 		change(rv)
 	}
@@ -496,8 +497,16 @@ func TestOffsetsAndReplay(t *testing.T) {
 			{3 * day, func(d *desk) {
 				d.end(v1alpha1.RunCompleted)
 				d.add("by-hand", func(rv *v1alpha1.TakeCarePeakReview) { rv.CreationTimestamp = metav1.NewTime(clock0.Add(3 * day)) })
-			}, first + ", OnDemand []", atDay, ""},
+			}, first + ", OnDemand []", atWeek, beforeBy},
 			{4 * day, end, first + ", OnDemand []", atDay, ""},
+		}},
+		{"an offset waits for a review made since, and is due if it fails", nil, []step{
+			{coalesceLast, nil, first, atWeek, ""},
+			{3 * day, func(d *desk) {
+				d.end(v1alpha1.RunCompleted)
+				d.add("by-hand", func(rv *v1alpha1.TakeCarePeakReview) { rv.CreationTimestamp = metav1.NewTime(clock0.Add(3 * day)) })
+			}, first + ", OnDemand []", atWeek, beforeBy},
+			{4 * day, func(d *desk) { d.end(v1alpha1.RunFailed) }, first + ", OnDemand [], BeforePeak [winter]", atDay, ""},
 		}},
 		{"a silent review gives no offset", nil, []step{
 			{coalesceLast, nil, first, atWeek, ""},

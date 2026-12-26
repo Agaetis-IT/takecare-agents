@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -135,7 +136,7 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 	}
 	immediate := unreviewed(c, h, st.now)
 	out.change = coalesce(c, immediate, st.now)
-	waiting := out.schedule(c, h, immediate, seen, st.now)
+	waiting, given := out.schedule(c, h, immediate, seen, st.now)
 	if st.pause.Honored() {
 		return out, nil
 	}
@@ -166,28 +167,43 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 		out.wait(waiting)
 		return out, nil
 	}
-	first := waiting[0]
-	rv, err := r.create(ctx, c, h, st.level, first)
-	if err != nil {
-		out.wait(waiting)
-		if errors.Is(err, errNamesTaken) {
-			out.wakeAt(st.now, st.now.Add(namesRetry))
-			return out, nil
+	// The first that can be created. One whose names are all taken stays
+	// due, and gives its turn to the next; the offsets an immediate review
+	// would have given are due without it.
+	var taken []due
+	for len(waiting) > 0 {
+		first := waiting[0]
+		waiting = waiting[1:]
+		rv, err := r.create(ctx, c, h, st.level, first)
+		if err != nil && !errors.Is(err, errNamesTaken) {
+			out.wait(slices.Concat(taken, []due{first}, waiting))
+			return out, err
 		}
-		return out, err
-	}
-	out.last = rv
-	waiting = waiting[1:]
-	if first.trigger == v1alpha1.PeakReviewTriggerDeclared {
-		if rest := immediate[len(first.peaks):]; len(rest) > 0 {
-			waiting = append(waiting, nextDeclared(rest, first.at))
-		} else {
-			out.change = nil
+		if isDeclared(first) {
+			if immediate = immediate[len(first.peaks):]; len(immediate) > 0 {
+				waiting = append(waiting, nextDeclared(immediate, first.at))
+			} else if err == nil && !slices.ContainsFunc(taken, isDeclared) {
+				out.change = nil
+			}
 		}
+		if err == nil {
+			out.last = rv
+			break
+		}
+		taken = append(taken, first)
+		out.wakeAt(st.now, st.now.Add(namesRetry))
+		for _, d := range given {
+			if isDeclared(first) && slices.ContainsFunc(first.peaks, func(p v1alpha1.Peak) bool { return p.Name == d.peaks[0].Name }) {
+				waiting = append(waiting, d)
+			}
+		}
+		sortDue(waiting)
 	}
-	out.wait(waiting)
+	out.wait(slices.Concat(taken, waiting))
 	return out, nil
 }
+
+func isDeclared(d due) bool { return d.trigger == v1alpha1.PeakReviewTriggerDeclared }
 
 // wakeAt looks again at t, if it is still to come.
 func (p *planned) wakeAt(now, t time.Time) {
@@ -204,7 +220,7 @@ func (p *planned) wait(waiting []due) {
 	}
 	sortDue(waiting)
 	p.pending = waiting[0].trigger
-	if i := slices.IndexFunc(waiting, func(d due) bool { return d.trigger != v1alpha1.PeakReviewTriggerDeclared }); i >= 0 {
+	if i := slices.IndexFunc(waiting, func(d due) bool { return !isDeclared(d) }); i >= 0 {
 		p.setNext(waiting[i])
 	}
 }
@@ -234,16 +250,18 @@ func (p *planned) setNext(d due) {
 
 // schedule plans the offsets before the peaks and the replays after them:
 // it sets the next one to come and returns those that are due and not
-// skipped. The status's nextReviewTime was the first to come at the last
-// reconcile, so everything from it to now has become due since. Skipped:
+// skipped, and apart those the immediate review gives. The status's
+// nextReviewTime was the first to come at the last reconcile, so
+// everything from it to now has become due since. Skipped:
 //   - one whose time had passed when its peak was declared or changed;
 //   - one already created;
 //   - an offset of a peak whose immediate review waits, or that a review
 //     created since covers: triggers that pile up for a peak give one
 //     review;
 //   - every due one while a person's pause is honored (ADR 0023).
-func (p *planned) schedule(c *v1alpha1.TakeCareCoach, h records, immediate []v1alpha1.Peak, seen map[string]time.Time, now time.Time) []due {
-	newest := map[v1alpha1.PeakName]due{}
+func (p *planned) schedule(c *v1alpha1.TakeCareCoach, h records, immediate []v1alpha1.Peak, seen map[string]time.Time, now time.Time) (waiting, given []due) {
+	// In order of time: a peak's last due one stands for the others.
+	newest, byImmediate := map[v1alpha1.PeakName]due{}, map[v1alpha1.PeakName]due{}
 	from := c.Status.NextReviewTime
 	for _, d := range offsets(c, now) {
 		peak := d.peaks[0]
@@ -254,21 +272,22 @@ func (p *planned) schedule(c *v1alpha1.TakeCareCoach, h records, immediate []v1a
 		}
 		before := d.trigger == v1alpha1.PeakReviewTriggerBefore
 		switch {
+		// The first case is a time that had passed; the others are in the
+		// order of the list above.
 		case from == nil || d.at.Before(from.Time) || d.at.Before(seen[definition(peak)]):
 		case h.done(c, d):
-		case before && (h.coveredSince(peak.Name, d.at) || slices.ContainsFunc(immediate, func(x v1alpha1.Peak) bool { return x.Name == peak.Name })):
+			delete(newest, peak.Name)
+			delete(byImmediate, peak.Name)
+		case before && h.coveredSince(peak, d.at):
+		case before && slices.ContainsFunc(immediate, func(x v1alpha1.Peak) bool { return x.Name == peak.Name }):
+			byImmediate[peak.Name] = d
 		default:
-			// In order of time: the peak's last due one stands for the
-			// others.
 			newest[peak.Name] = d
 		}
 	}
-	out := make([]due, 0, len(newest))
-	for _, d := range newest {
-		out = append(out, d)
-	}
-	sortDue(out)
-	return out
+	waiting = slices.Collect(maps.Values(newest))
+	sortDue(waiting)
+	return waiting, slices.Collect(maps.Values(byImmediate))
 }
 
 // offsets are the reviews each valid peak plans around it, in order of
@@ -367,11 +386,18 @@ func coalesce(c *v1alpha1.TakeCareCoach, immediate []v1alpha1.Peak, now time.Tim
 		parts = append(parts, definition(p))
 	}
 	hash, at := digest(parts...), metav1.NewTime(now)
+	// A time ahead of now would hold the review back until it comes.
+	past := func(t metav1.Time) metav1.Time {
+		if t.After(now) {
+			return at
+		}
+		return t
+	}
 	old := c.Status.PeaksChange
 	if old == nil {
 		return &v1alpha1.PeaksChange{Hash: hash, First: at, Last: at}
 	}
-	out := *old
+	out := v1alpha1.PeaksChange{Hash: old.Hash, First: past(old.First), Last: past(old.Last)}
 	if out.Hash != hash {
 		out.Hash = hash
 		// A peak that ends changes the hash too, and is no edit.
@@ -423,12 +449,19 @@ func (r *Reconciler) seen(c *v1alpha1.TakeCareCoach, now time.Time) map[string]t
 // tried. Any other object is not the Coach's review and is never touched.
 func (r *Reconciler) create(ctx context.Context, c *v1alpha1.TakeCareCoach, h records, lvl v1alpha1.Level, d due) (*v1alpha1.TakeCarePeakReview, error) {
 	var taken []string
+	left := true
 	defer func() {
-		if len(taken) == 0 {
+		msg := fmt.Sprintf("another object has the name of the Coach's %s review: %s", d.trigger, strings.Join(taken, ", "))
+		switch {
+		case !left:
+			// Taken by other objects, by earlier reviews of the same peaks,
+			// or by both.
+			msg = fmt.Sprintf("no name is left for the Coach's %s review of %s: it waits until %s or a later name is free", d.trigger, d.peaks[0].Name, d.name(c.UID, 0))
+		case len(taken) == 0:
 			return
 		}
-		msg := fmt.Sprintf("another object has the name of the Coach's %s review: %s", d.trigger, strings.Join(taken, ", "))
-		if r.say(c, ReasonReviewNameTaken, msg) {
+		// Per review: two that wait do not say theirs in turn.
+		if r.say(c, ReasonReviewNameTaken+"/"+d.name(c.UID, 0), msg) {
 			r.Recorder.Eventf(c, nil, corev1.EventTypeWarning, ReasonReviewNameTaken, "Review", "%s", msg)
 		}
 	}()
@@ -452,6 +485,7 @@ func (r *Reconciler) create(ctx context.Context, c *v1alpha1.TakeCareCoach, h re
 			return &got, nil
 		}
 	}
+	left = false
 	return nil, errNamesTaken
 }
 

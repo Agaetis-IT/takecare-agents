@@ -118,13 +118,12 @@ func kept(c *v1alpha1.TakeCareCoach, h records) records {
 		}
 	}
 	newest := func(match func(*v1alpha1.TakeCarePeakReview) bool) *v1alpha1.TakeCarePeakReview {
-		var found *v1alpha1.TakeCarePeakReview
 		for _, rv := range h {
-			if ended(rv.Status.Phase) && match(rv) && (found == nil || endedAt(rv).After(endedAt(found))) {
-				found = rv
+			if ended(rv.Status.Phase) && match(rv) {
+				return rv
 			}
 		}
-		return found
+		return nil
 	}
 	add(newest(func(*v1alpha1.TakeCarePeakReview) bool { return true }))
 	for _, p := range c.Spec.Peaks {

@@ -47,14 +47,23 @@ func recordsOf(items []v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) r
 	return out
 }
 
-// ofCoach says whether a review names the Coach and is not another
-// object's: a review made by hand has no controller until it is adopted.
+// ofCoach says whether a review names the Coach and is controlled by it.
+// One with no controller counts only while it is fresh, as a review in
+// flight: it gives nothing until the Coach controls it.
 func ofCoach(rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) bool {
 	if rv.Spec.CoachRef.Kind != v1alpha1.KindTakeCareCoach || rv.Spec.CoachRef.Name != c.Name {
 		return false
 	}
-	owner := metav1.GetControllerOf(rv)
-	return owner == nil || owner.UID == c.UID
+	if owner := metav1.GetControllerOf(rv); owner != nil {
+		return owner.UID == c.UID
+	}
+	return fresh(rv)
+}
+
+// fresh says whether a review is one a person asks for that the queuer has
+// not taken yet, the only kind a Coach adopts: on demand, with no phase.
+func fresh(rv *v1alpha1.TakeCarePeakReview) bool {
+	return rv.Status.Phase == "" && (rv.Spec.Trigger == "" || rv.Spec.Trigger == v1alpha1.PeakReviewTriggerOnDemand)
 }
 
 // has says whether the review of this UID is among the records.
@@ -69,33 +78,34 @@ func (h records) inFlight() bool {
 }
 
 // covering is the review the peak's floor comes from: the newest
-// completed, non-silent one that covers the peak as it is declared now.
-// changed says that none does, and that one covered the peak before its
-// window, load or baseline changed.
+// completed, non-silent one with a Plan that read the peak as it is
+// declared now. changed says that none did, and that one read the peak
+// before its window, load or baseline changed.
 func (h records) covering(p v1alpha1.Peak) (rv *v1alpha1.TakeCarePeakReview, changed bool) {
 	for _, x := range h {
 		if x.Status.Phase != v1alpha1.RunCompleted || x.Spec.Silent || x.Status.Plan == nil || !covers(x, p.Name) {
 			continue
 		}
-		if !slices.ContainsFunc(x.Status.Peaks, func(read v1alpha1.ReviewedPeak) bool { return sameAsRead(p, read) }) {
+		i := slices.IndexFunc(x.Status.Peaks, func(read v1alpha1.ReviewedPeak) bool { return read.Name == p.Name })
+		switch {
+		case i < 0:
+			// It never read the peak, declared since for instance.
+		case sameAsRead(p, x.Status.Peaks[i]):
+			return x, false
+		default:
 			changed = true
-			continue
-		}
-		if rv == nil || endedAt(x).After(endedAt(rv)) {
-			rv = x
 		}
 	}
-	return rv, changed && rv == nil
+	return nil, changed
 }
 
-// coveredSince says whether a non-silent review covering the peak, one
-// that did not fail, was created at t or after: the peak's reviews due
-// before it are given by it (spec 19 §7).
-func (h records) coveredSince(p v1alpha1.PeakName, t time.Time) bool {
-	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool {
-		return !rv.Spec.Silent && covers(rv, p) && !rv.CreationTimestamp.Time.Before(t) &&
-			rv.Status.Phase != v1alpha1.RunFailed && rv.Status.Phase != v1alpha1.RunDropped
-	})
+// coveredSince says whether the peak's floor comes from a review created
+// at t or after: the peak's reviews due before it are given by it (spec 19
+// §7). One that has not ended gives nothing yet; it holds the triggers
+// back while it runs.
+func (h records) coveredSince(p v1alpha1.Peak, t time.Time) bool {
+	rv, _ := h.covering(p)
+	return rv != nil && !rv.CreationTimestamp.Time.Before(t)
 }
 
 // tried says whether the peak's newest immediate review was made for the
@@ -119,10 +129,12 @@ func (h records) tried(c *v1alpha1.TakeCareCoach, p v1alpha1.PeakName) bool {
 	return false
 }
 
-// done says whether the records hold the due review.
+// done says whether the records hold the due review: one of its names, and
+// the whole of what it is.
 func (h records) done(c *v1alpha1.TakeCareCoach, d due) bool {
+	want := newReview(c, "", "", d)
 	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool {
-		return rv.Spec.Trigger == d.trigger && d.names(c.UID, rv.Name)
+		return sameReview(rv, want) && d.names(c.UID, rv.Name)
 	})
 }
 

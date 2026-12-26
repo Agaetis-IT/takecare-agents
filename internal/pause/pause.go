@@ -168,12 +168,12 @@ func (s State) Waiting(role, name string) string {
 	return v1alpha1.ReasonPaused + ": the " + role + " " + name + " is paused until " + s.Until.UTC().Format(time.RFC3339)
 }
 
-// Earliest returns the shorter non-zero wait.
+// Earliest returns the shorter wait of those above zero, zero for none.
 func Earliest(a, b time.Duration) time.Duration {
 	switch {
-	case a == 0:
-		return b
-	case b == 0:
+	case a <= 0:
+		return max(b, 0)
+	case b <= 0:
 		return a
 	}
 	return min(a, b)

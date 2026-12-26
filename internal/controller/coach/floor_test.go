@@ -64,6 +64,17 @@ func TestTheFloorComesFromTheCoveringReview(t *testing.T) {
 		})}, 0, unread + ", spring NotReviewed"},
 		{"the peak changed since", []*v1alpha1.TakeCarePeakReview{ended0("old", 1, []v1alpha1.Peak{moved, s}, 1, nil)}, 0, "winter PeakChanged"},
 		{"the peak changed and changed back", []*v1alpha1.TakeCarePeakReview{ended0("old", 1, both, 1, nil), ended0("new", 2, []v1alpha1.Peak{moved}, 2, trigger(declaredBy, winter))}, 1, ""},
+		{"nobody's", []*v1alpha1.TakeCarePeakReview{ended0("new", 2, both, 2, func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = nil })}, 0, unread + ", spring NotReviewed"},
+		{"the newest says nothing of the peaks", []*v1alpha1.TakeCarePeakReview{ended0("old", 1, both, 1, nil), ended0("new", 2, both, 0, nil)}, 0, "winter ProjectionBlind, spring ProjectionBlind"},
+		{"the only one has no Plan", []*v1alpha1.TakeCarePeakReview{ended0("new", 2, both, 2, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Plan = nil })}, 0, unread + ", spring NotReviewed"},
+		{"a peak the review never read", []*v1alpha1.TakeCarePeakReview{ended0("new", 2, both[1:], 2, nil)}, 0, unread},
+		{"the newest is the last created, not the last ended", []*v1alpha1.TakeCarePeakReview{
+			ended0("old", 1, both, 1, func(rv *v1alpha1.TakeCarePeakReview) {
+				rv.Status.CompletedAt = new(metav1.NewTime(clock0.Add(2*day + time.Hour)))
+			}),
+			ended0("new", 2, both, 2, nil),
+		}, 2, ""},
+		{"created together, the first name", []*v1alpha1.TakeCarePeakReview{ended0("b", 2, both, 2, nil), ended0("a", 2, both, 1, nil)}, 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := unitCoach(s, w)

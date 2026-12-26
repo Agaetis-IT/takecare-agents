@@ -6,6 +6,8 @@ package coach
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,12 +16,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
@@ -31,11 +35,20 @@ const (
 	ReasonNoRunner = "NotImplemented"
 )
 
+// Why a review never starts.
+const (
+	reasonBadCoachName = "coachRef.name is not the name of a Coach"
+	reasonDeleted      = "the review was deleted before it started"
+	reasonNoOwner      = "the review has no owner and is not a new on-demand one: only its Coach makes such a review"
+)
+
 const messageNoRunner = ReasonNoRunner + ": this version does not run peak reviews yet; the review stays queued for the one that does"
 
 const (
 	// defaultTimeout is reviews.timeout's default.
 	defaultTimeout = 15 * time.Minute
+	// maxTimeout is the longest reviews.timeout the API takes.
+	maxTimeout = 2 * time.Hour
 	// queuedResync: a Queued review is looked at again this often, so that
 	// one that left the queue without running is put back.
 	queuedResync = time.Minute
@@ -72,7 +85,7 @@ type ReviewQueuer struct {
 
 	mu sync.Mutex
 	// full holds the Coaches told that the queue is full: said once, until
-	// a review of theirs fits again.
+	// it has room again.
 	full map[types.NamespacedName]bool
 }
 
@@ -82,11 +95,12 @@ func (q *ReviewQueuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 	if err := q.Get(ctx, req.NamespacedName, &rv); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if !rv.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, nil
-	}
 	switch rv.Status.Phase {
 	case "", v1alpha1.RunQueued:
+		if !rv.DeletionTimestamp.IsZero() {
+			// Ended, so that one a finalizer keeps holds no trigger back.
+			return ctrl.Result{}, client.IgnoreNotFound(q.refuse(ctx, &rv, reasonDeleted))
+		}
 		c, err := q.adopt(ctx, &rv)
 		if err != nil || c == nil {
 			return ctrl.Result{}, err
@@ -102,13 +116,19 @@ func (q *ReviewQueuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 }
 
 // adopt reads a waiting review's Coach, nil when the review has none and
-// was ended for it: its Coach does not exist or is being deleted, or the
-// review is another object's (spec 19 §7). A review made by hand gets its
-// Coach's controller reference, once: an owner already set, another
+// was ended for it: its Coach does not exist or is being deleted, the
+// review is another object's, or nobody's and not fresh (spec 19 §7), or
+// it asks for another level than its Coach's. A review made by hand gets
+// its Coach's controller reference, once: a controller already set, another
 // Coach's included, is never replaced. The lock on the version read makes
 // that hold against a write in between.
 func (q *ReviewQueuer) adopt(ctx context.Context, rv *v1alpha1.TakeCarePeakReview) (*v1alpha1.TakeCareCoach, error) {
 	name := rv.Spec.CoachRef.Name
+	if len(validation.IsDNS1123Subdomain(name)) > 0 {
+		// Never sent: the API client refuses some of these names itself, and
+		// the review would be tried again for good.
+		return nil, q.refuse(ctx, rv, reasonBadCoachName)
+	}
 	var c v1alpha1.TakeCareCoach
 	reason := ""
 	switch err := q.reader().Get(ctx, types.NamespacedName{Namespace: rv.Namespace, Name: name}, &c); {
@@ -119,22 +139,36 @@ func (q *ReviewQueuer) adopt(ctx context.Context, rv *v1alpha1.TakeCarePeakRevie
 	case !c.DeletionTimestamp.IsZero():
 		reason = fmt.Sprintf("the Coach %s is being deleted", name)
 	default:
-		if owner := metav1.GetControllerOf(rv); owner != nil && owner.UID != c.UID {
-			reason = fmt.Sprintf("the review names the Coach %s and belongs to another object, %s %s", name, owner.Kind, owner.Name)
+		owner, lvl := metav1.GetControllerOf(rv), level(&c, &status{})
+		switch {
+		case owner != nil && owner.UID != c.UID:
+			// Any text can stand there: quoted and cut.
+			reason = fmt.Sprintf("the review belongs to another object, %.63q %.63q, and names the Coach %s", owner.Kind, owner.Name, name)
+		case owner == nil && !fresh(rv):
+			reason = reasonNoOwner
+		case rv.Spec.Level != "" && rv.Spec.Level != lvl:
+			reason = fmt.Sprintf("the review asks for the %s level and its Coach works at the %s level", rv.Spec.Level, lvl)
 		}
 	}
 	if reason != "" {
-		_, err := patchStatus(ctx, q.Client, q.reader(), client.ObjectKeyFromObject(rv), fail(reason, metav1.NewTime(q.now())))
-		return nil, err
+		return nil, q.refuse(ctx, rv, reason)
 	}
 	if metav1.GetControllerOf(rv) == nil {
 		before := rv.DeepCopy()
-		rv.OwnerReferences = append(rv.OwnerReferences, *metav1.NewControllerRef(&c, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareCoach)))
+		// A plain reference to the Coach becomes its controller reference.
+		rv.OwnerReferences = append(slices.DeleteFunc(rv.OwnerReferences, func(o metav1.OwnerReference) bool { return o.UID == c.UID }),
+			*metav1.NewControllerRef(&c, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareCoach)))
 		if err := q.Patch(ctx, rv, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			return nil, fmt.Errorf("set the owner of peak review %s: %w", rv.Name, err)
 		}
 	}
 	return &c, nil
+}
+
+// refuse ends a review that never started, saying why.
+func (q *ReviewQueuer) refuse(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, reason string) error {
+	_, err := patchStatus(ctx, q.Client, q.reader(), client.ObjectKeyFromObject(rv), fail(reason, metav1.NewTime(q.now())))
+	return err
 }
 
 // enqueue puts a Queued review in the queue and says why it waits. A full
@@ -148,10 +182,13 @@ func (q *ReviewQueuer) enqueue(ctx context.Context, rv *v1alpha1.TakeCarePeakRev
 	if q.Runs == nil {
 		return ctrl.Result{}, say(messageNoRunner)
 	}
-	if q.Queue.Add(key, rv.CreationTimestamp.Time) {
+	if q.Queue.Len() < q.Queue.Cap() {
+		// Room again: the next refusal is said again.
 		q.mu.Lock()
-		delete(q.full, owner)
+		clear(q.full)
 		q.mu.Unlock()
+	}
+	if q.Queue.Add(key, rv.CreationTimestamp.Time) {
 		h, err := reviewsOf(ctx, q.Client, c)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -182,21 +219,22 @@ func (q *ReviewQueuer) enqueue(ctx context.Context, rv *v1alpha1.TakeCarePeakRev
 }
 
 // backstop ends a Running review nobody holds once past its bound, its
-// start plus the Coach's reviews.timeout, the scrape wait and a grace: its
-// outcome was never written. A held review is never ended here.
+// start plus its Coach's reviews.timeout, the scrape wait and a grace: its
+// outcome was never written. A start that is not known, or is ahead of any
+// clock's drift, is its creation. A held review is never ended here.
 func (q *ReviewQueuer) backstop(ctx context.Context, rv *v1alpha1.TakeCarePeakReview) (ctrl.Result, error) {
 	timeout := defaultTimeout
 	var c v1alpha1.TakeCareCoach
-	if err := q.Get(ctx, types.NamespacedName{Namespace: rv.Namespace, Name: rv.Spec.CoachRef.Name}, &c); err == nil {
+	if err := q.Get(ctx, types.NamespacedName{Namespace: rv.Namespace, Name: rv.Spec.CoachRef.Name}, &c); err == nil && metav1.IsControlledBy(rv, &c) {
 		if t := c.Spec.Reviews.Timeout; t != nil && t.Duration > 0 {
-			timeout = t.Duration
+			timeout = min(t.Duration, maxTimeout)
 		}
 	}
-	start := rv.CreationTimestamp.Time
-	if rv.Status.StartedAt != nil {
-		start = rv.Status.StartedAt.Time
+	now, start := q.now(), rv.CreationTimestamp.Time
+	if at := rv.Status.StartedAt; at != nil && !at.After(now.Add(pause.Tolerance)) {
+		start = at.Time
 	}
-	bound, now := start.Add(timeout+q.ScrapeWait+backstopGrace), q.now()
+	bound := start.Add(timeout + q.ScrapeWait + backstopGrace)
 	if now.Before(bound) {
 		return ctrl.Result{RequeueAfter: bound.Sub(now) + time.Second}, nil
 	}
@@ -247,11 +285,20 @@ func setQueued(st *v1alpha1.TakeCarePeakReviewStatus) bool {
 	return true
 }
 
-// waitingFor: why a Queued review waits, written only when it changes.
+// waitingFor: why a Queued review waits, written only when it changes. A
+// reason of the runner's (a pause, the agent's equipment) stays while the
+// runner has the review in its queue.
 func waitingFor(reason string) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
-	reason = reason[:min(len(reason), maxReason)]
+	reason = cut(reason, maxReason)
+	has := func(s string, reasons ...string) bool {
+		return slices.ContainsFunc(reasons, func(r string) bool { return strings.HasPrefix(s, r+": ") })
+	}
 	return func(st *v1alpha1.TakeCarePeakReviewStatus) bool {
 		if st.Phase != v1alpha1.RunQueued || st.Reason == reason {
+			return false
+		}
+		queued := !has(reason, ReasonQueueFull, ReasonNoRunner)
+		if queued && st.Reason != "" && !has(st.Reason, ReasonCoachBusy, ReasonQueueFull, ReasonNoRunner) {
 			return false
 		}
 		st.Reason = reason
@@ -261,7 +308,7 @@ func waitingFor(reason string) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
 
 // fail ends a review that never started.
 func fail(reason string, at metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
-	reason = reason[:min(len(reason), maxReason)]
+	reason = cut(reason, maxReason)
 	return func(st *v1alpha1.TakeCarePeakReviewStatus) bool {
 		if st.Phase != "" && st.Phase != v1alpha1.RunQueued {
 			return false
@@ -274,7 +321,7 @@ func fail(reason string, at metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus
 // abandon: the backstop ends a review still Running, its usage said not
 // measured; an outcome written meanwhile stands.
 func abandon(reason string, at metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
-	reason = reason[:min(len(reason), maxReason)]
+	reason = cut(reason, maxReason)
 	return func(st *v1alpha1.TakeCarePeakReviewStatus) bool {
 		if st.Phase != v1alpha1.RunRunning {
 			return false

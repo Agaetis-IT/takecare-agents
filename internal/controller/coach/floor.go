@@ -53,11 +53,13 @@ const silences = "; nothing in the Coach's scope may be reduced until the peak e
 
 // fill takes each future peak's floor from the review covering it, the
 // nearest peak first. A peak no review covers has one scope-wide entry,
-// NotReviewed, or PeakChanged when it changed after its review. The windows
-// are the spec's as it is now: a warmup changed after the review moves
-// them. A peak that would pass the status's lines or bytes has one
-// scope-wide FloorTooLarge entry instead of its lines; the bytes of the
-// scope-wide entries the later peaks may need are kept for them.
+// NotReviewed, or PeakChanged when it changed after its review; so does one
+// whose review says nothing of it, ProjectionBlind: an empty floor never
+// reads as nothing to protect. The windows are the spec's as it is now: a
+// warmup changed after the review moves them. A peak that would pass the
+// status's lines or bytes has one scope-wide FloorTooLarge entry instead of
+// its lines; the bytes of the scope-wide entries the later peaks may need
+// are kept for them.
 func fill(c *v1alpha1.TakeCareCoach, h records, now time.Time) floor {
 	out := floor{tooLarge: map[v1alpha1.PeakName]string{}}
 	peaks := futurePeaks(c, now)
@@ -68,10 +70,11 @@ func fill(c *v1alpha1.TakeCareCoach, h records, now time.Time) floor {
 	window := func(p v1alpha1.Peak) v1alpha1.PeakWindow {
 		return v1alpha1.PeakWindow{From: metav1.NewTime(p.Start.Add(-warmup)), To: p.End}
 	}
-	// Two empty lists, and every peak's scope-wide entry.
+	// Two empty lists, and every peak's scope-wide entry, at the longest
+	// reason.
 	bytes := 4
 	for _, p := range peaks {
-		bytes += size(scopeWide(p.Name, window(p), v1alpha1.FloorTooLarge))
+		bytes += size(scopeWide(p.Name, window(p), v1alpha1.FloorProjectionByReplicas))
 	}
 	total := 0
 	for _, p := range peaks {
@@ -94,6 +97,10 @@ func fill(c *v1alpha1.TakeCareCoach, h records, now time.Time) floor {
 			continue
 		}
 		n, b := len(lines)+len(incomplete), 0
+		if n == 0 {
+			out.incomplete = append(out.incomplete, scopeWide(p.Name, w, v1alpha1.FloorProjectionBlind))
+			continue
+		}
 		for _, l := range lines {
 			b += size(l)
 		}
@@ -109,9 +116,7 @@ func fill(c *v1alpha1.TakeCareCoach, h records, now time.Time) floor {
 		total, bytes = total+n, bytes+b
 		out.lines = append(out.lines, lines...)
 		out.incomplete = append(out.incomplete, incomplete...)
-		if n > 0 {
-			out.kept = append(out.kept, peakLines{peak: p.Name, window: w, lines: n})
-		}
+		out.kept = append(out.kept, peakLines{peak: p.Name, window: w, lines: n})
 	}
 	return out
 }
@@ -180,19 +185,21 @@ func tooLarge(err error) bool {
 }
 
 // sayFloor emits the Warning of each scope-wide FloorTooLarge entry the
-// status did not hold before, once written.
+// status did not hold before, once written. A peak that has none any more,
+// or left the spec, is forgotten: its next one is said again.
 func (r *Reconciler) sayFloor(c *v1alpha1.TakeCareCoach, before []v1alpha1.FloorIncomplete, f floor) {
-	for _, p := range c.Spec.Peaks {
-		key := ReasonFloorTooLarge + "/" + string(p.Name)
-		why, cut := f.tooLarge[p.Name]
-		if !cut {
-			r.unsay(c, key)
-			continue
-		}
+	r.mu.Lock()
+	maps.DeleteFunc(r.said, func(key, _ string) bool {
+		peak, ok := strings.CutPrefix(key, string(c.UID)+"/"+ReasonFloorTooLarge+"/")
+		return ok && f.tooLarge[v1alpha1.PeakName(peak)] == ""
+	})
+	r.mu.Unlock()
+	for _, p := range slices.Sorted(maps.Keys(f.tooLarge)) {
+		why := f.tooLarge[p]
 		had := slices.ContainsFunc(before, func(i v1alpha1.FloorIncomplete) bool {
-			return i.Peak == p.Name && i.Workload == nil && i.Reason == v1alpha1.FloorTooLarge
+			return i.Peak == p && i.Workload == nil && i.Reason == v1alpha1.FloorTooLarge
 		})
-		if r.say(c, key, why) && !had {
+		if r.say(c, ReasonFloorTooLarge+"/"+string(p), why) && !had {
 			r.Recorder.Eventf(c, nil, corev1.EventTypeWarning, ReasonFloorTooLarge, "Reconcile", "%s", why)
 		}
 	}
