@@ -142,6 +142,8 @@ func TestParseRulesWalk(t *testing.T) {
 		{"an item opening in an error", answerOf(failedRule("bad {Name:x"), honestAfter), nil, true},
 		{"an item opening in an error, before a quoted value", answerOf(failedRule(`bad {Name:x "y"`), honestAfter), nil, true},
 		{"an annotation without its equals sign", answerOf(strings.Replace(ruleText("Real", realExpr), "Annotations:{}", `Annotations:{summary "x"}`, 1), honestAfter), nil, true},
+		{"two labels without their separator", answerOf(strings.Replace(ruleText("Real", realExpr), "Labels:{}", `Labels:{a="x"b="y"}`, 1), honestAfter), nil, true},
+		{"text between the annotations and the alerts", answerOf(strings.Replace(ruleText("Real", realExpr), " Alerts:", "junk Alerts:", 1), honestAfter), nil, true},
 		{"an error spelling out a rule's end, no item after it", answerOf(failedRule("x" + ruleTail + " y")), []rule{realRule}, false},
 		// The error's lone quote would pair with the next rule's first one
 		// and leave that rule's annotation to be read as items.
