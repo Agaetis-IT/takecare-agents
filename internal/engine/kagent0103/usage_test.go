@@ -14,7 +14,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 )
 
-// usageHistory is a task history as kagent-adk 0.10.6 writes it on a
+// usageHistory is a task history as kagent-adk 0.10.7 writes it on a
 // streaming run of two model calls: the first call's chunk, partial, then
 // its final event; the tool's response; another task's message of the same
 // context; the answer, with cache reads and thinking tokens, sent twice.

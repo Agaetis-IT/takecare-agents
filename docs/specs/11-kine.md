@@ -169,7 +169,7 @@ The engine is the Doc's and the Intendant's: a kagent `Agent` named `takecare-ki
 
 **Tools**: the read tools of the bound `history`, `knowledge`, `tickets`, `changes` and `map` connectors, without content tools unless `spec.contentTools` lists them. A listed content tool that no bound connector exposes is named in `ConnectorsReady`'s message and in one `ContentToolUnknown` warning, as for the Doc.
 
-**Cancellation**: kagent 0.10.6's runtime refuses it (spec 02 §2). A run past its deadline may go on in its pod and call the model; the Ranger's per-model cap on the Kiné's model route is what bounds it (§9).
+**Cancellation**: kagent 0.10.7's runtime refuses it (spec 02 §2). A run past its deadline may go on in its pod and call the model; the Ranger's per-model cap on the Kiné's model route is what bounds it (§9).
 
 ## 7. Levels
 

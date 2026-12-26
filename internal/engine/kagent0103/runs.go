@@ -28,7 +28,7 @@ import (
 // the gateway (ADR 0006); kagent's agents forward it to their tools.
 const conversationHeader = "x-conversation-id"
 
-// cancelUnsupported is how kagent 0.10.6's python runtime answers a
+// cancelUnsupported is how kagent 0.10.7's python runtime answers a
 // cancellation (JSON-RPC -32603): python/packages/kagent-adk/src/kagent/adk/
 // _agent_executor.py, A2aAgentExecutor.cancel raises
 // NotImplementedError("Cancellation is not supported"). Checked on a
@@ -36,9 +36,9 @@ const conversationHeader = "x-conversation-id"
 //
 // a2a-go maps -32603 to a2a.ErrInternalError, not to
 // a2a.ErrUnsupportedOperation (-32004; internal/jsonrpc/jsonrpc.go in
-// v2.6.0): on 0.10.6 only this string match recognizes the refusal. Cancel
+// v2.6.0): on 0.10.7 only this string match recognizes the refusal. Cancel
 // keeps both: the sentinel for an engine that answers per the A2A
-// specification, the string for kagent 0.10.6. Do not drop the string
+// specification, the string for kagent 0.10.7. Do not drop the string
 // match as redundant.
 const cancelUnsupported = "Cancellation is not supported"
 
@@ -50,10 +50,10 @@ const cancelUnsupported = "Cancellation is not supported"
 // EngineReady. The client is created from that URL (NewFromEndpoints) and
 // never fetches a card.
 //
-// Runs are sent non-blocking (returnImmediately): kagent 0.10.6 passes the
+// Runs are sent non-blocking (returnImmediately): kagent 0.10.7 passes the
 // request through to the agent, which answers at once with the task
 // SUBMITTED and its ID (checked on a cluster at 0.10.3; the code path is
-// unchanged in 0.10.6), so that the caller records
+// unchanged in 0.10.7), so that the caller records
 // the ID before following the task with GetTask.
 type Runs struct {
 	// HTTP is the shared client for A2A calls; its timeout bounds one call.
@@ -160,7 +160,7 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 const refusedConnect = "connect: connection refused"
 
 // refusedAtConnect says whether a send failed before any byte of it was
-// sent: the connection to the gateway refused, or kagent 0.10.6's
+// sent: the connection to the gateway refused, or kagent 0.10.7's
 // controller refused when it opens its own connection to the agent's
 // Service, which kube-proxy rejects while no pod of the agent serves
 // (right after a rollout the engine already calls Ready). The controller
@@ -171,7 +171,7 @@ const refusedConnect = "connect: connection refused"
 // store, for one) names another host: the agent may have taken the
 // request, so it is not taken for a send that never reached it. A reset, a
 // timeout or any other answer may come after the agent took the request.
-// The text is kagent 0.10.6's: recheck it at each kagent bump.
+// The text is kagent 0.10.7's: recheck it at each kagent bump.
 func refusedAtConnect(err error, agent string) bool {
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		return true
@@ -189,7 +189,7 @@ func refusedAtConnect(err error, agent string) bool {
 // (a2a-go's task store keeps the message that opened a task in its
 // history), "" when every task's history is read and none holds it.
 //
-// kagent 0.10.6 answers ListTasks from its task store, filtered by
+// kagent 0.10.7 answers ListTasks from its task store, filtered by
 // contextId (go/core/internal/a2a/task_query_store.go), and its python
 // runtime keeps the context the message carries as the session's ID
 // (kagent-adk converters/request_converter.py). A context it never saw is
@@ -233,7 +233,7 @@ func (g *Runs) FindTask(ctx context.Context, r engine.Run) (string, error) {
 	return "", nil
 }
 
-// findPageSize is the page FindTask asks for: kagent 0.10.6 serves at most
+// findPageSize is the page FindTask asks for: kagent 0.10.7 serves at most
 // 100 tasks a page (go/core/internal/a2a/task_query_store.go), more than a
 // conversation's 50 turns.
 const findPageSize = 100
@@ -361,7 +361,7 @@ func outcome(t *a2a.Task) engine.Result {
 	switch t.Status.State {
 	case a2a.TaskStateCompleted:
 		// kagent puts the answer in the artifacts; a completed status
-		// carries no message (kagent-adk 0.10.6, _agent_executor.py).
+		// carries no message (kagent-adk 0.10.7, _agent_executor.py).
 		if strings.TrimSpace(answer) == "" && t.Status.Message != nil {
 			answer = partsText(t.Status.Message.Parts)
 		}
@@ -388,7 +388,7 @@ func outcome(t *a2a.Task) engine.Result {
 // asked reads the agent's question back on a run with AskBack (the
 // Guide's full mode, spec 16 §6.2): the status message's text, else the
 // questions of kagent's ask_user call it carries, as a function call or
-// inside the confirmation kagent asks for it (kagent-adk 0.10.6,
+// inside the confirmation kagent asks for it (kagent-adk 0.10.7,
 // tools/ask_user_tool.py: args.questions[].question). Nothing else of the
 // message is read: no tool argument, no payload.
 func asked(t *a2a.Task) engine.Result {
@@ -444,7 +444,7 @@ func askUserQuestions(data map[string]any) []string {
 // A failed task's status message is kagent's str(exception) or an ADK
 // error message: a model provider's error carries its whole response body
 // ("Error code: 401 - {…}"), which can quote the conversation, and a tool
-// server's error its own text (kagent-adk 0.10.6, _agent_executor.py,
+// server's error its own text (kagent-adk 0.10.7, _agent_executor.py,
 // converters/event_converter.py). None of it is kept: only kagent's error
 // code, when it is one (kagent_error_code: API_ERROR, SAFETY, MAX_TOKENS…),
 // and the HTTP status a provider error opens with.

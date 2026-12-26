@@ -15,7 +15,7 @@
 # as the operator names a role's,
 # <agent>-<hash>-<connector>, on the Doc's history route through the
 # gateway: the Pisteur reads the connector from its URL, never from its
-# name. kagent's tool discovery is off on it (kagent v0.10.6), so nothing
+# name. kagent's tool discovery is off on it (kagent v0.10.7), so nothing
 # calls the route.
 apiVersion: kagent.dev/v1alpha2
 kind: RemoteMCPServer

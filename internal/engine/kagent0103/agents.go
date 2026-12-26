@@ -40,7 +40,7 @@ const (
 	keyDescription = "description"
 )
 
-// Names and values kagent 0.10.6 and the chart agree on.
+// Names and values kagent 0.10.7 and the chart agree on.
 const (
 	// agentLabel marks every object of one agent, for pruning and deletion.
 	agentLabel = "takecare.agaetis.fr/agent"
@@ -55,19 +55,19 @@ const (
 	// mcpTimeout bounds one tool call of the agent.
 	mcpTimeout = "30s"
 	// discoveryLabel set to discoveryDisabled on a RemoteMCPServer stops
-	// the controller's tool discovery (kagent v0.10.6).
+	// the controller's tool discovery (kagent v0.10.7).
 	discoveryLabel    = "kagent.dev/discovery"
 	discoveryDisabled = "disabled"
 )
 
-// ErrEmptyAllowList refuses a tool server without tools. On kagent 0.10.6 an
+// ErrEmptyAllowList refuses a tool server without tools. On kagent 0.10.7 an
 // empty toolNames gives the agent every tool of the server, read in the
 // sources pinned by ADR 0007:
 //
-//  1. kagent v0.10.6, go/core/internal/controller/translator/agent/adk_api_translator.go,
+//  1. kagent v0.10.7, go/core/internal/controller/translator/agent/adk_api_translator.go,
 //     translateRemoteMCPServerTarget: toolNames is copied into the agent's
 //     config as "tools", a field marked omitempty (go/api/adk/types.go);
-//  2. kagent v0.10.6, python/packages/kagent-adk/src/kagent/adk/types.py:
+//  2. kagent v0.10.7, python/packages/kagent-adk/src/kagent/adk/types.py:
 //     "tools" defaults to an empty list and is passed as tool_filter to the
 //     MCP toolset;
 //  3. google-adk 1.38.0 (pinned by kagent's uv.lock),
@@ -104,7 +104,7 @@ type Agents struct {
 
 var _ engine.Agents = (*Agents)(nil)
 
-// Engine is the kagent 0.10.6 implementation of the whole boundary.
+// Engine is the kagent 0.10.7 implementation of the whole boundary.
 type Engine struct {
 	Models
 	Agents
@@ -122,7 +122,7 @@ func (*Agents) AgentTypes() []schema.GroupVersionKind {
 // Endpoint implements engine.Agents: kagent serves every agent's A2A on its
 // controller, at /api/a2a/<namespace>/<agent>.
 //
-// What the controller serves below that path, read in kagent v0.10.6
+// What the controller serves below that path, read in kagent v0.10.7
 // (checked on a cluster at 0.10.3; these files are unchanged since):
 // go/core/internal/httpserver/server.go routes the
 // prefix /api/a2a/{namespace}/{name} to the A2A mux, which picks the
@@ -132,7 +132,7 @@ func (*Agents) AgentTypes() []schema.GroupVersionKind {
 // agent's A2A JSON-RPC endpoint, whatever the rest of the path: an
 // invented sub-path is the agent's own endpoint (a GET answers JSON-RPC
 // -32600, invalid request). Nothing else lives below an agent's path on
-// 0.10.6; the smoke pins that answer so that a version that serves more
+// 0.10.7; the smoke pins that answer so that a version that serves more
 // there is noticed.
 func (*Agents) Endpoint(namespace, name string) engine.Endpoint {
 	return engine.Endpoint{
@@ -150,7 +150,7 @@ func (*Agents) Hash(a engine.Agent) string {
 }
 
 // EnsureAgent implements engine.Agents, in the order that rolls the agent
-// once (issue #549). kagent 0.10.6 reconciles an Agent, and rolls its
+// once (issue #549). kagent 0.10.7 reconciles an Agent, and rolls its
 // Deployment when the compiled configuration changes, on every change of
 // a RemoteMCPServer the Agent names (go/core/internal/controller/
 // agent_controller.go, SetupWithManager; watch_helpers.go,
@@ -271,7 +271,7 @@ func remoteMCPServer(a engine.Agent, ts engine.ToolServer, labels map[string]str
 		// kagent's controller cannot reach the pod's loopback: its tool
 		// discovery is off, the server stays Accepted with the reason
 		// DiscoveryDisabled and the agent resolves its tools at run time
-		// (kagent v0.10.6, go/core/pkg/consts/labels.go; ADR 0030).
+		// (kagent v0.10.7, go/core/pkg/consts/labels.go; ADR 0030).
 		with := maps.Clone(labels)
 		with[discoveryLabel] = discoveryDisabled
 		labels = with
@@ -324,7 +324,7 @@ func renderAgent(a engine.Agent, labels map[string]string, hash string, servers 
 		},
 	}
 	if a.Sidecar != nil {
-		// SharedDeploymentSpec (kagent v0.10.6): volumes are added to the
+		// SharedDeploymentSpec (kagent v0.10.7): volumes are added to the
 		// pod, extraContainers run beside the agent's container, which
 		// mounts none of them (its volumeMounts are left unset).
 		volumes := make([]any, 0, len(a.Sidecar.Volumes))
@@ -506,7 +506,7 @@ func (g *Agents) AgentReadiness(ctx context.Context, namespace, name string) (en
 
 // AgentCurrent is AgentReadiness for the agent's latest rendering: kagent
 // must also have reconciled the Agent's current generation
-// (status.observedGeneration, v1alpha2 AgentStatus in kagent 0.10.6).
+// (status.observedGeneration, v1alpha2 AgentStatus in kagent 0.10.7).
 // Until it has, Accepted and Ready describe the previous rendering: its
 // Ready only says that the Deployment has an available replica
 // (AvailableReplicas > 0), which an old pod still being replaced is. So

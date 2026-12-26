@@ -192,7 +192,7 @@ func TestEachFlawGivesItsFinding(t *testing.T) {
 			inv.AllowLists[routes.MCPPolicyName(routes.Role{Kind: roleDoc, Name: roleDoc}, "kubernetes")] = nil
 		}, []got{{v1alpha1.CheckAGT04, v1alpha1.SeverityCritical, []v1alpha1.FindingReason{v1alpha1.ReasonAllowListWider}, []string{fieldAllowList}}}},
 		// No toolNames on a server the sweep places is every tool of it
-		// (kagent 0.10.6), which the operator never renders: flagged
+		// (kagent 0.10.7), which the operator never renders: flagged
 		// whatever the route's allow-list, which is wider only when it
 		// admits every tool too.
 		{"AGT-04: no toolNames on the role's own route, its allow-list in force", func(inv *Inventory) {
@@ -379,7 +379,7 @@ func TestToolClassByLevel(t *testing.T) {
 // AGT-04 places a tool server by the URL of the RemoteMCPServer the sweep
 // collected, never by a name: any server it cannot place that way counts
 // every tool on it as act, and an empty toolNames on one (every tool of the
-// server, kagent 0.10.6) is flagged as well.
+// server, kagent 0.10.7) is flagged as well.
 func TestMissingToolServerFailsClosed(t *testing.T) {
 	const (
 		connShell   = "shell"

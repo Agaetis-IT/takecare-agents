@@ -194,7 +194,7 @@ func TestClusterRolesNeeded(t *testing.T) {
 // A finding names the Map entry whose kubernetes source is its object.
 func TestFindingEntity(t *testing.T) {
 	inv := healthy()
-	inv.Agents[0].Pods[0].Images[0].Image = "cr.kagent.dev/kagent-dev/kagent/app:0.10.6"
+	inv.Agents[0].Pods[0].Images[0].Image = "cr.kagent.dev/kagent-dev/kagent/app:0.10.7"
 	inv.Entities = map[string]v1alpha1.EntityKey{engNS + "/Agent/" + docAgent: "service/doc"}
 	inv.MCPServers[0].Pods[0].Images[0].Image = "quay.io/x:1"
 	res := Sweep(inv, nil)

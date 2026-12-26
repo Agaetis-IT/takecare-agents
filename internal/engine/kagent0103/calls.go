@@ -13,7 +13,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 )
 
-// How kagent records a tool call in a task's history (kagent-adk 0.10.6,
+// How kagent records a tool call in a task's history (kagent-adk 0.10.7,
 // converters/part_converter.py, convert_genai_part_to_a2a_part; the keys
 // in kagent-core's a2a/_consts.py): a data part whose metadata
 // kagent_type is function_call, its data ADK's FunctionCall {id, name,
