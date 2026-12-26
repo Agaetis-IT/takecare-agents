@@ -245,5 +245,6 @@ func Endpoint(connector string, namespaces []string) mcp.Endpoint {
 		Types:      []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster},
 		StateTools: map[string]bool{toolList: true, toolGet: true},
 		Namespaces: namespaces,
+		Coach:      true,
 	}
 }

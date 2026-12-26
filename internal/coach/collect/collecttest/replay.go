@@ -178,6 +178,9 @@ func (r *Replay) Call(ctx context.Context, ep mcp.Endpoint, tool string, args ma
 	}
 	text := func(k string) string { s, _ := args[k].(string); return s }
 	c := call{strings.TrimPrefix(ep.URL, replayScheme), tool, text("apiVersion"), text("kind"), text("namespace"), text("name")}
+	if !ep.Allowed(tool, args) {
+		return mcp.Result{}, fmt.Errorf("replay: %w: %s", mcp.ErrCallForbidden, c)
+	}
 	r.mu.Lock()
 	r.asked[c]++
 	r.mu.Unlock()

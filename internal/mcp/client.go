@@ -137,6 +137,10 @@ type Endpoint struct {
 	// only by its controller: Allowed then admits its shapes and nothing
 	// else (pisteurAllowed), in Namespaces for a namespaced kind.
 	Pisteur bool
+	// Coach marks the Coach collector's endpoint on a cluster connector
+	// (spec 19 §4.1), set only by its runner: Allowed then admits its
+	// shapes and nothing else (coachAllowed), in Namespaces.
+	Coach bool
 	// Bib marks an endpoint on one of the Intendant's or the Mécano's MCP
 	// routes whose Bib policy is in force (ADR 0030, decision 5): every
 	// request to it carries the operator's own token (Client.Bib), read at
@@ -238,6 +242,9 @@ func (ep Endpoint) Allowed(tool string, args map[string]any) bool {
 	}
 	if ep.Pisteur {
 		return ep.pisteurAllowed(tool, args)
+	}
+	if ep.Coach {
+		return ep.coachAllowed(tool, args)
 	}
 	if slices.Contains(ep.Types, v1alpha1.ConnectorReport) {
 		return true
