@@ -4,6 +4,7 @@
 package coach
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -24,15 +25,40 @@ const (
 // ahead, no offset (at most 30 days) is near.
 const PeakHorizon = 400 * 24 * time.Hour
 
-// peaksValid sets PeaksValid from the rules CEL cannot state, which need a
-// clock: a peak starts at most PeakHorizon ahead and ended at most
+// fault is a rule a declared peak breaks.
+type fault struct{ reason, message string }
+
+// faults are the rules CEL cannot state, which need a clock: a peak starts at most PeakHorizon ahead and ended at most
 // PeakHorizon ago; an explicit baseline has ended (it has samples) and
-// started at most PeakHorizon ago. It returns how long until a rule's
-// answer changes for one of the peaks, zero for never: a peak far ahead
-// comes into range, an old one goes out.
+// started at most PeakHorizon ago. A peak that breaks one is not reviewed.
+func faults(p v1alpha1.Peak, now time.Time) []fault {
+	var out []fault
+	switch start, end := p.Start.Time, p.End.Time; {
+	case start.Sub(now) > PeakHorizon:
+		out = append(out, fault{ReasonPeakTooFar, fmt.Sprintf("peak %s starts more than 400 days ahead (%s)", p.Name, instant(start))})
+	case now.Sub(end) > PeakHorizon:
+		out = append(out, fault{ReasonPeakTooFar, fmt.Sprintf("peak %s ended more than 400 days ago (%s)", p.Name, instant(end))})
+	}
+	from, to := p.Baseline.From, p.Baseline.To
+	if from == nil || to == nil {
+		return out
+	}
+	switch {
+	case to.After(now):
+		out = append(out, fault{ReasonBaselineDate, fmt.Sprintf("peak %s's baseline is not in the past: it ends at %s", p.Name, instant(to.Time))})
+	case now.Sub(from.Time) > PeakHorizon:
+		out = append(out, fault{ReasonBaselineDate, fmt.Sprintf("peak %s's baseline started more than 400 days ago (%s)", p.Name, instant(from.Time))})
+	}
+	return out
+}
+
+// peaksValid sets PeaksValid from the peaks' faults, its reason the first
+// one's. It returns how long until a rule's answer changes for one of the
+// peaks, zero for never: a peak far ahead comes into range, an old one
+// goes out.
 func peaksValid(peaks []v1alpha1.Peak, now time.Time, st *status) time.Duration {
 	var broken []string
-	reason := ReasonPeakTooFar
+	reason := ""
 	var next time.Time
 	// A boundary at now still counts: the answer changes just past it.
 	soonest := func(t time.Time) {
@@ -41,33 +67,16 @@ func peaksValid(peaks []v1alpha1.Peak, now time.Time, st *status) time.Duration 
 		}
 	}
 	for _, p := range peaks {
-		start, end := p.Start.Time, p.End.Time
-		switch {
-		case start.Sub(now) > PeakHorizon:
-			broken = append(broken, fmt.Sprintf("peak %s starts more than 400 days ahead (%s)", p.Name, start.UTC().Format(time.RFC3339)))
-		case now.Sub(end) > PeakHorizon:
-			broken = append(broken, fmt.Sprintf("peak %s ended more than 400 days ago (%s)", p.Name, end.UTC().Format(time.RFC3339)))
+		for _, f := range faults(p, now) {
+			reason = cmp.Or(reason, f.reason)
+			broken = append(broken, f.message)
 		}
-		soonest(start.Add(-PeakHorizon))
-		soonest(end.Add(PeakHorizon))
-		from, to := p.Baseline.From, p.Baseline.To
-		if from == nil || to == nil {
-			continue
+		soonest(p.Start.Add(-PeakHorizon))
+		soonest(p.End.Add(PeakHorizon))
+		if from, to := p.Baseline.From, p.Baseline.To; from != nil && to != nil {
+			soonest(to.Time)
+			soonest(from.Add(PeakHorizon))
 		}
-		switch {
-		case to.After(now):
-			broken = append(broken, fmt.Sprintf("peak %s's baseline is not in the past: it ends at %s", p.Name, to.UTC().Format(time.RFC3339)))
-			if len(broken) == 1 {
-				reason = ReasonBaselineDate
-			}
-		case now.Sub(from.Time) > PeakHorizon:
-			broken = append(broken, fmt.Sprintf("peak %s's baseline started more than 400 days ago (%s)", p.Name, from.UTC().Format(time.RFC3339)))
-			if len(broken) == 1 {
-				reason = ReasonBaselineDate
-			}
-		}
-		soonest(to.Time)
-		soonest(from.Add(PeakHorizon))
 	}
 	if len(broken) == 0 {
 		st.set(v1alpha1.ConditionPeaksValid, true, ReasonPeaksValid, fmt.Sprintf("every declared peak can be reviewed (%d)", len(peaks)))

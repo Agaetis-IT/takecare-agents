@@ -1,0 +1,90 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package coach
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+)
+
+type fixedClock time.Time
+
+func (c fixedClock) Now() time.Time                       { return time.Time(c) }
+func (fixedClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+
+// Retention (spec 19 §16): however old, a Coach keeps its newest ended
+// review and, per peak still in its spec, the newest review of that peak
+// and the one its floor comes from; a Queued or Running review is never
+// deleted.
+func TestSweep(t *testing.T) {
+	w := ahead(winter, 60)
+	d := newDesk(t, w)
+	// old adds an ended review of peak, days before clock0.
+	old := func(name string, days int, peak v1alpha1.PeakName, phase v1alpha1.RunPhase, change func(*v1alpha1.TakeCarePeakReview)) {
+		d.add(name, func(rv *v1alpha1.TakeCarePeakReview) {
+			*rv = *ended0(name, -days, []v1alpha1.Peak{w}, 1, func(rv *v1alpha1.TakeCarePeakReview) {
+				rv.Spec.Trigger, rv.Spec.Peaks, rv.Status.Phase = beforeBy, []v1alpha1.PeakName{peak}, phase
+				if peak != winter {
+					rv.Status.Peaks = nil
+				}
+			})
+			if change != nil {
+				change(rv)
+			}
+		})
+	}
+	const gone = "last-year"
+	old("covering-older", 500, winter, v1alpha1.RunCompleted, nil)
+	old("covering", 490, winter, v1alpha1.RunCompleted, nil)
+	old("silent", 480, winter, v1alpha1.RunCompleted, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Silent = true })
+	old("failed", 470, winter, v1alpha1.RunFailed, nil)
+	old("replay-newest-of-the-peak", 460, winter, v1alpha1.RunCompleted, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Trigger = afterBy })
+	old("gone-older", 450, gone, v1alpha1.RunCompleted, nil)
+	old("newest-ended", 440, gone, v1alpha1.RunDropped, nil)
+	old("running", 600, winter, v1alpha1.RunRunning, nil)
+	old("queued", 600, winter, v1alpha1.RunQueued, nil)
+	old("no-coach", 400, winter, v1alpha1.RunFailed, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.CoachRef.Name = otherCoach })
+	old("no-coach-recent", 364, winter, v1alpha1.RunFailed, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.CoachRef.Name = otherCoach })
+
+	names := func() string {
+		rvs := d.reviews()
+		out := make([]string, 0, len(rvs))
+		for _, rv := range rvs {
+			out = append(out, rv.Name)
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+	all := names()
+	// The Coaches cannot be read: nothing is known to be kept, nothing is
+	// deleted.
+	broken := interceptor.NewClient(d.c, interceptor.Funcs{List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+		if _, ok := list.(*v1alpha1.TakeCareCoachList); ok {
+			return errors.New("no answer")
+		}
+		return c.List(ctx, list, opts...)
+	}})
+	if n, err := (&Sweeper{Client: broken, Namespace: ns, Clock: fixedClock(clock0)}).Sweep(context.Background()); err == nil || n != 0 || names() != all {
+		t.Errorf("Coaches not read: deleted %d, %v", n, err)
+	}
+	s := &Sweeper{Client: d.c, Namespace: ns, Clock: fixedClock(clock0)}
+	n, err := s.Sweep(context.Background())
+	const want = "covering newest-ended no-coach-recent queued replay-newest-of-the-peak running"
+	if got := names(); err != nil || n != 5 || got != want {
+		t.Errorf("deleted %d (%v), kept %s, want %s", n, err, got, want)
+	}
+	// The floor still comes from the review kept for it.
+	if c := d.at(0); len(c.Status.Floor) != 1 {
+		t.Errorf("floor %+v, entries %q", c.Status.Floor, entries(c))
+	}
+}

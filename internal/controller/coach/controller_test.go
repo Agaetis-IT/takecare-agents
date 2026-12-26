@@ -87,6 +87,9 @@ type fixture struct {
 	maps *mapCaller
 	// r is the reconciler the manager runs, on its cache.
 	r *Reconciler
+	// clock is how far the operator's time is ahead; stop stops it.
+	clock atomic.Int64
+	stop  context.CancelFunc
 }
 
 // start runs the Coach's reconciler as the operator, under its own Roles:
@@ -113,8 +116,9 @@ func start(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := func() time.Time { return time.Now().Add(time.Duration(f.clock.Load())) }
 	r := &Reconciler{
-		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("test"),
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"), Now: now,
 		OperatorNamespace: ns, EngineNamespace: engineNS,
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: f.maps},
@@ -122,8 +126,15 @@ func start(t *testing.T) *fixture {
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
+	// The reviews' queuer, with no runner, as the operator runs it.
+	if err := (&ReviewQueuer{
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"), Now: now,
+	}).SetupWithManager(mgr); err != nil {
+		t.Fatal(err)
+	}
 	f.r = r
 	ctx, cancel := context.WithCancel(context.Background())
+	f.stop = cancel
 	t.Cleanup(cancel)
 	go func() { _ = mgr.Start(ctx) }()
 	return f
@@ -431,9 +442,9 @@ func TestRoutes(t *testing.T) {
 	if c.Status.Level != v1alpha1.LevelApprentice || !slices.Contains(c.Finalizers, Finalizer) {
 		t.Errorf("level %s, finalizers %v", c.Status.Level, c.Finalizers)
 	}
-	// The floor is not known in this lot: observedGeneration stays unset,
-	// and the Coach never writes RoleStatus's blind spots.
-	if c.Status.ObservedGeneration != 0 || c.Status.BlindSpots != nil {
+	// The floor is known, with no peak to give one, and the Coach never
+	// writes RoleStatus's blind spots.
+	if c.Status.ObservedGeneration != c.Generation || c.Status.BlindSpots != nil {
 		t.Errorf("observedGeneration %d, blind spots %v", c.Status.ObservedGeneration, c.Status.BlindSpots)
 	}
 	role := roleOf(c)

@@ -430,17 +430,30 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 }
 
 // setupCoach sets up the Coach (spec 19): its controller (its conditions,
-// its scope, the validity of its peaks, its routes on the gateway and its
-// agent in the engine). Its reviews come with lot CO1b2.
+// its scope, the validity of its peaks, its routes on the gateway, its
+// agent in the engine, the triggers of its reviews and its floor), the
+// retention of its reviews, and their queuer. No runner takes them yet:
+// they stay Queued, saying so, until lot CO3 brings it.
 func setupCoach(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns) error {
 	if err := (&coach.Reconciler{
-		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("takecare-operator"),
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Engine: rr.agents, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
 		Bib:    rr.bib, BibEvents: rr.keys.Subscribe(),
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Coach controller: %w", err)
+	}
+	if err := (&coach.ReviewQueuer{
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(),
+		Recorder: mgr.GetEventRecorder("takecare-operator"), ScrapeWait: cfg.usageScrapeWait,
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the peak review queue: %w", err)
+	}
+	if err := mgr.Add(&coach.Sweeper{
+		Client: mgr.GetClient(), Namespace: cfg.operatorNamespace, Retention: cfg.peakReviewRetention,
+	}); err != nil {
+		return fmt.Errorf("add the peak review retention: %w", err)
 	}
 	return nil
 }
