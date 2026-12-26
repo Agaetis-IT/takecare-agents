@@ -106,7 +106,7 @@ It reads with your own rights. The charts ship no role for it: give the people w
 | `review` | `get`, `list` on `takecareintendants`, `takecaresurveys` (`takecare.agaetis.fr`); `get` on `configmaps` in the operator's namespace, for the survey's full set of proposals, the Map's and the equipment's |
 | reading the equipment list | `get`, `list`, `watch` on `takecareequipmentlists` (`takecare.agaetis.fr`), so that a team sees why a role is not equipped |
 | `review --maintenance` | `get` on `takecaremaintenances` and `takecaremecanos`; for a verdict, the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace |
-| `verdict` | the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace; `get` on the investigation, review or maintenance to show it when you give no value |
+| `verdict` | the chart's `takecare-verdict` ClusterRole (or `takecare-actions`), bound in the operator's namespace; `get` on the investigation, review, maintenance or peak review to show it when you give no value |
 | `pause`, `resume` | the chart's `takecare-pause` ClusterRole (or `takecare-actions`), bound in the operator's namespace |
 | `guide` | without `--url`: `get` on `takecareguides`, for the Guide's `status.rope.url` (spec 16 §6.1); `list` on `takecareplatforms` for the version skew warning only, which is skipped without it |
 | `init`, `validate`, `completion`, `version` | none |
@@ -281,15 +281,16 @@ takecare validate --equipment base-camp/equipment.yaml --map-dir map
 
 ## `takecare verdict`
 
-Records your verdict on a Doc's investigation, a Kiné's review or a Mécano's maintenance: a `TakeCareVerdict` in the operator's namespace, whose `actor` is the username the API answers for you (a `SelfSubjectReview`, what `kubectl auth whoami` reads), never a name you type. The cluster's admission policy checks it, and refuses a verdict from a ServiceAccount.
+Records your verdict on a Doc's investigation, a Kiné's review, a Mécano's maintenance or a Coach's peak review: a `TakeCareVerdict` in the operator's namespace, whose `actor` is the username the API answers for you (a `SelfSubjectReview`, what `kubectl auth whoami` reads), never a name you type. The cluster's admission policy checks it, and refuses a verdict from a ServiceAccount.
 
 ```bash
 takecare verdict investigation doc-7k2p9 wrong --note "the database failover was the cause"
 takecare verdict review/kine-4x8q2 partly --item a1=right --item a3=wrong
 takecare verdict maintenance mecano-2c9r1 --value right
+takecare verdict peakreview peak-0a1b2c3d4e partly --item c-1=wrong
 ```
 
-The target is `<kind> <name>` or `<kind>/<name>`, the kind being `investigation`, `review` or `maintenance`; the value is `right`, `partly` or `wrong`, as the argument after the name or with `--value`. `--item <id>=<value>` judges one action of a review or one step of a plan (at most 20, none on an investigation). `--note` takes at most 1,024 characters on one line; a note shaped like a credential is refused, and not echoed. On a terminal and without a value, `verdict` shows the run's result (the diagnosis, the review's actions or the plan's steps, with their ids) and asks. A verdict is never changed: to change your mind, create a new one; the newest of yours on a run is the one that counts. The operator records it once the run has ended (condition `Recorded`).
+The target is `<kind> <name>` or `<kind>/<name>`, the kind being `investigation`, `review`, `maintenance` or `peakreview`; the value is `right`, `partly` or `wrong`, as the argument after the name or with `--value`. `--item <id>=<value>` judges one action of a review, one step of a plan or one change of a peak review (at most 20, none on an investigation). `--note` takes at most 1,024 characters on one line; a note shaped like a credential is refused, and not echoed. On a terminal and without a value, `verdict` shows the run's result (the diagnosis, the review's actions, the plan's steps or the peak review's changes, with their ids) and asks. A verdict is never changed: to change your mind, create a new one; the newest of yours on a run is the one that counts. The operator records it once the run has ended (condition `Recorded`).
 
 ## `takecare pause` and `takecare resume`
 
