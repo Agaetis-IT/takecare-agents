@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
@@ -18,10 +19,14 @@ import (
 // a dump, not a contract: the parser is strict, and a shape it does not know
 // is a notSeen line, never a guess.
 const (
-	rulesPrefix    = "Prometheus Rules:\n{Groups:["
-	rulesNone      = "Prometheus Rules:\n{Groups:[]}"
-	rulesSuffix    = "}]}]}"
-	rulesTruncated = "RESULT TRUNCATED"
+	rulesPrefix = "Prometheus Rules:\n{Groups:["
+	rulesNone   = "Prometheus Rules:\n{Groups:[]}"
+	rulesSuffix = "}]}]}"
+	// The notice the server appends to a cut answer. A quoted value prints
+	// its newlines escaped, so it cannot hold the notice.
+	rulesTruncated = "\n\n⚠️  RESULT TRUNCATED:"
+	// Every item's opening, a rule's or a group's.
+	itemOpen = "{Name:"
 )
 
 // rule is what the import keeps of an alerting rule: its name and its
@@ -35,8 +40,11 @@ var (
 	ruleOpen = regexp.MustCompile(`^\{Name:([A-Za-z][A-Za-z0-9_]*) Query:`)
 	// The field %+v prints after a rule's Query.
 	ruleQueryEnd = regexp.MustCompile(`^ Duration:[0-9]+ Labels:`)
-	// Every item opening, a rule's or a group's.
-	itemOpen  = regexp.MustCompile(`\{Name:`)
+	// The fields after a rule's annotations, up to its error's text.
+	ruleHealth = regexp.MustCompile(`^ Alerts:\[\] Health:[a-z]* LastError:`)
+	// The fields after a rule's error, and what may follow the rule: the
+	// next rule, the next group or the answer's end.
+	ruleEnd   = regexp.MustCompile(` EvaluationTime:[^ ]+ LastEvaluation:[^{}"]* State:[a-z]*(\})(?: \{Name:|\]\} \{Name:|\]\}\]\}$)`)
 	groupItem = regexp.MustCompile(`^\{Name:[^ ]* File:`)
 
 	errTruncated = errors.New("truncated")
@@ -54,17 +62,31 @@ var (
 // shape may be any text. An item is a group when " File:" comes before
 // " Query:" and before the next item, a rule when " Query:" comes first;
 // an item cut before either is past the last group named, which the
-// layer's line on the cut covers.
+// layer's line on the cut covers. A rule is read whole (readRule), so a
+// group's opening in a quoted value names no group; the reading stops at
+// the rule the cut is in, or at one of a shape it does not know.
 func groupsBeforeCut(text string, limit int) (groups []string, other int) {
-	opens := itemOpen.FindAllStringIndex(text, -1)
-	for i, at := range opens {
-		end := len(text)
-		if i+1 < len(opens) {
-			end = opens[i+1][0]
+	for {
+		open := strings.Index(text, itemOpen)
+		if open < 0 {
+			return groups, other
 		}
-		item := text[at[0]:end]
+		text = text[open:]
+		item := text
+		if next := strings.Index(text[len(itemOpen):], itemOpen); next >= 0 {
+			item = text[:len(itemOpen)+next]
+		}
 		file, query := strings.Index(item, " File:"), strings.Index(item, " Query:")
-		if file < 0 || query >= 0 && query < file {
+		if query >= 0 && (file < 0 || query < file) {
+			_, rest, ok := readRule(text[query+len(" Query:"):])
+			if !ok {
+				return groups, other
+			}
+			text = rest
+			continue
+		}
+		text = text[len(item):]
+		if file < 0 {
 			continue
 		}
 		m := groupOpen.FindStringSubmatch(item)
@@ -78,26 +100,21 @@ func groupsBeforeCut(text string, limit int) (groups []string, other int) {
 			groups = append(groups, m[1])
 		}
 	}
-	return groups, other
 }
 
 // parseRules reads get_rules' answer, item by item: a group's opening, or
-// a rule's name and its expression, which runs to the first
-// " Duration:<n> Labels:" outside PromQL's string literals ("…", '…', `…`),
-// so a matcher value in the expression holding either text no longer cuts
-// it or blinds the layer. Any other "{Name:" between the items makes the
-// answer unrecognized.
+// a whole rule (readRule), of which it keeps the name and the expression.
+// The text of a quoted value (a label's, an annotation's, a PromQL string
+// literal's) is never read as an item; any other "{Name:" makes the answer
+// unrecognized.
 //
-// Known limits: the pinned server (mcp-prometheus v0.17.0) prints a
-// rule's label and annotation values as Go-quoted strings, and this parser
-// does not read that quoting, so someone who can already write alerting
-// rules on that Prometheus can write, in an annotation, a whole rule that
-// does not exist, and the import reads it: a name and an expression,
-// nothing a real rule of theirs would not give; the rules after it are
-// still read. A label or annotation value holding "{Name:" without a whole
-// rule makes the answer unrecognized. Reading the quoting would close both
-// there, but a group's name is printed unquoted and can hold a rule too:
-// only a structured answer from the server closes them all.
+// Known limit: the pinned server (mcp-prometheus v0.17.0) quotes values
+// only. A group's name, an alert's name, a label's or annotation's name
+// (any UTF-8 text in Prometheus 3), a rules file's path and an evaluation
+// error print as they are: one that spells out a whole rule and the fields
+// around it cannot be told from them, and the import reads that rule, a
+// name and an expression. Only a structured answer from the server closes
+// it.
 func parseRules(res mcp.Result) ([]rule, error) {
 	text := res.Text
 	if strings.Contains(text, rulesTruncated) {
@@ -110,26 +127,107 @@ func parseRules(res mcp.Result) ([]rule, error) {
 		return nil, errUnrecognized
 	}
 	var rules []rule
-	for at := 0; ; {
-		next := itemOpen.FindStringIndex(text[at:])
-		if next == nil {
+	for {
+		open := strings.Index(text, itemOpen)
+		if open < 0 {
+			// Only the last rule's end is followed by the answer's.
+			if text != rulesSuffix[1:] {
+				return nil, errUnrecognized
+			}
 			return rules, nil
 		}
-		item := text[at+next[0]:]
-		if groupItem.MatchString(item) {
-			at += next[1]
+		text = text[open:]
+		if group := groupItem.FindString(text); group != "" {
+			text = text[len(group):]
 			continue
 		}
-		m := ruleOpen.FindStringSubmatchIndex(item)
+		m := ruleOpen.FindStringSubmatch(text)
 		if m == nil {
 			return nil, errUnrecognized
 		}
-		expr, rest, ok := ruleExpr(item[m[1]:])
+		expr, rest, ok := readRule(text[len(m[0]):])
 		if !ok || strings.TrimSpace(expr) == "" {
 			return nil, errUnrecognized
 		}
-		rules = append(rules, rule{Name: item[m[2]:m[3]], Expr: strings.TrimSpace(expr)})
-		at = len(text) - len(rest)
+		rules = append(rules, rule{Name: m[1], Expr: strings.TrimSpace(expr)})
+		text = rest
+	}
+}
+
+// readRule reads a rule from the start of its expression to its end, and
+// returns the expression and what follows the rule; ok is false for a rule
+// cut before its end, or of a shape it does not know.
+func readRule(s string) (expr, rest string, ok bool) {
+	if expr, s, ok = ruleExpr(s); !ok {
+		return "", "", false
+	}
+	if s, ok = skipLabelSet(s); !ok {
+		return "", "", false
+	}
+	if s, ok = strings.CutPrefix(s, " Annotations:"); !ok {
+		return "", "", false
+	}
+	if s, ok = skipLabelSet(s); !ok {
+		return "", "", false
+	}
+	health := ruleHealth.FindString(s)
+	if health == "" {
+		return "", "", false
+	}
+	s = s[len(health):]
+	// The first end, quoted or not: an error that leaves a quote open there
+	// is refused, its quote never paired with one of the next rule.
+	end := ruleEnd.FindStringSubmatchIndex(s)
+	if end == nil || !closedError(s[:end[0]]) {
+		return "", "", false
+	}
+	return expr, s[end[3]:], true
+}
+
+// skipLabelSet skips a label set as prometheus/common prints it,
+// {name="value", other="value"}, each value Go-quoted, and returns what
+// follows it; ok is false for a value left open, or a quote or a brace
+// outside the values.
+func skipLabelSet(s string) (rest string, ok bool) {
+	if s, ok = strings.CutPrefix(s, "{"); !ok {
+		return "", false
+	}
+	if rest, ok = strings.CutPrefix(s, "}"); ok {
+		return rest, true
+	}
+	for {
+		at := strings.IndexAny(s, `"{}`)
+		if at < 2 || s[at] != '"' || s[at-1] != '=' {
+			return "", false
+		}
+		value, err := strconv.QuotedPrefix(s[at:])
+		if err != nil {
+			return "", false
+		}
+		s = s[at+len(value):]
+		if rest, ok = strings.CutPrefix(s, "}"); ok {
+			return rest, true
+		}
+		if s, ok = strings.CutPrefix(s, ", "); !ok {
+			return "", false
+		}
+	}
+}
+
+// closedError tells whether a rule's error, printed as it is, closes every
+// quote it opens (Prometheus quotes the label values it names in one) and
+// holds no item's opening outside them.
+func closedError(s string) bool {
+	for {
+		at := strings.IndexByte(s, '"')
+		if at < 0 {
+			return !strings.Contains(s, itemOpen)
+		}
+		value, err := strconv.QuotedPrefix(s[at:])
+		if err != nil || strings.Contains(s[:at], itemOpen) {
+			return false
+		}
+		s = s[at+len(value):]
 	}
 }
 
@@ -150,7 +248,7 @@ func ruleExpr(s string) (expr, rest string, ok bool) {
 			}
 		case c == '"' || c == '\'' || c == '`':
 			quote = c
-		case strings.HasPrefix(s[i:], "{Name:"):
+		case strings.HasPrefix(s[i:], itemOpen):
 			// Not PromQL outside a literal (a selector's matchers take =):
 			// the dump would print it only in another item.
 			return "", "", false
