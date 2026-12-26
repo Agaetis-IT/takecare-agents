@@ -138,6 +138,9 @@ spec:
               rule: self.coachRef.kind == 'TakeCareCoach'
             - message: coachRef.name is at most 253 characters
               rule: size(self.coachRef.name) <= 253
+            - message: 'coachRef.name is a Coach''s name: lower case letters, digits,
+                - and ., starting and ending with a letter or a digit'
+              rule: self.coachRef.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$')
             - message: a BeforePeak or AfterPeak review covers exactly one peak
               rule: '!(self.trigger in [''BeforePeak'', ''AfterPeak'']) || (has(self.peaks)
                 && size(self.peaks) == 1)'

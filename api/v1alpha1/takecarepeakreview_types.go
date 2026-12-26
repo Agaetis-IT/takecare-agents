@@ -57,6 +57,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the spec of a peak review is immutable"
 // +kubebuilder:validation:XValidation:rule="self.coachRef.kind == 'TakeCareCoach'",message="a peak review belongs to a TakeCareCoach"
 // +kubebuilder:validation:XValidation:rule="size(self.coachRef.name) <= 253",message="coachRef.name is at most 253 characters"
+// +kubebuilder:validation:XValidation:rule="self.coachRef.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$')",message="coachRef.name is a Coach's name: lower case letters, digits, - and ., starting and ending with a letter or a digit"
 // +kubebuilder:validation:XValidation:rule="!(self.trigger in ['BeforePeak', 'AfterPeak']) || (has(self.peaks) && size(self.peaks) == 1)",message="a BeforePeak or AfterPeak review covers exactly one peak"
 // +kubebuilder:validation:XValidation:rule="self.trigger != 'PeakDeclared' || (has(self.peaks) && size(self.peaks) > 0)",message="a PeakDeclared review names the peaks it covers"
 type TakeCarePeakReviewSpec struct {
