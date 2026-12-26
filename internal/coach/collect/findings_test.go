@@ -116,6 +116,33 @@ func TestClosesNamesNoCutFinding(t *testing.T) {
 	}
 }
 
+// One change closes a finding at every peak: it names those kept only.
+func TestClosesAcrossPeaks(t *testing.T) {
+	var r Result
+	for i := range v1alpha1.MaxPeakFindings + 20 {
+		r.Findings = append(r.Findings, none(fmt.Sprintf("p-%03d", i), "api"))
+	}
+	r.bound(1 << 30)
+	if len(r.Changes) != 1 || len(r.Changes[0].Closes) != v1alpha1.MaxPeakFindings {
+		t.Fatalf("changes = %+v", r.Changes)
+	}
+	for i, f := range r.Findings {
+		if r.Changes[0].Closes[i] != f.ID {
+			t.Errorf("closes %s, want %s", r.Changes[0].Closes[i], f.ID)
+		}
+	}
+}
+
+// A finding whose id is not one is counted, not written, nor closed.
+func TestBadID(t *testing.T) {
+	r := Result{Findings: []v1alpha1.PeakFinding{none("p", "a\u202eb"), none("p", "api")}}
+	r.count()
+	r.bound(1 << 30)
+	if len(r.Findings) != 1 || len(r.Changes) != 1 || r.Changes[0].Closes[0] != none("p", "api").ID || r.Counts.FindingsOmitted != 1 || r.Counts.ChangesOmitted != 1 {
+		t.Errorf("result = %+v", r)
+	}
+}
+
 // Past the byte cap, the notes go first, then the changes, the blind spots
 // and the findings.
 func TestByteCap(t *testing.T) {
