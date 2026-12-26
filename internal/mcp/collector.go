@@ -30,12 +30,6 @@ const maxCollectorString = 253
 
 const appsV1 = "apps/v1"
 
-// The arguments naming a kind.
-const (
-	argAPIVersion = "apiVersion"
-	argKind       = "kind"
-)
-
 // collectorKinds are the apiVersion and kind pairs the collector lists
 // besides the dataset's removed apiVersions and their replacements: the
 // workloads, cert-manager's Certificates and the GitOps tools' objects
@@ -89,8 +83,8 @@ func (ep Endpoint) collectorAllowed(tool string, args map[string]any) bool {
 	case collectorList:
 		return has(v1alpha1.ConnectorCluster) && ep.listAllowed(args)
 	case collectorGet:
-		return has(v1alpha1.ConnectorCluster) && exactKeys(args, argAPIVersion, argKind, "namespace", "name") &&
-			args[argAPIVersion] == "cert-manager.io/v1" && args[argKind] == "Certificate" &&
+		return has(v1alpha1.ConnectorCluster) && exactKeys(args, "apiVersion", "kind", "namespace", "name") &&
+			args["apiVersion"] == "cert-manager.io/v1" && args["kind"] == "Certificate" &&
 			ep.inScope(args["namespace"]) && bounded(args["name"])
 	case collectorRepositories:
 		return has(v1alpha1.ConnectorCode) && len(args) == 0
@@ -111,12 +105,12 @@ func (ep Endpoint) collectorAllowed(tool string, args map[string]any) bool {
 // namespace of the scope.
 func (ep Endpoint) listAllowed(args map[string]any) bool {
 	for k := range args {
-		if k != argAPIVersion && k != argKind && k != "namespace" {
+		if k != "apiVersion" && k != "kind" && k != "namespace" {
 			return false
 		}
 	}
-	apiVersion, ok1 := args[argAPIVersion].(string)
-	kind, ok2 := args[argKind].(string)
+	apiVersion, ok1 := args["apiVersion"].(string)
+	kind, ok2 := args["kind"].(string)
 	if !ok1 || !ok2 {
 		return false
 	}

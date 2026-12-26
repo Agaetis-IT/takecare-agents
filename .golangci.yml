@@ -55,6 +55,12 @@ linters:
     generated: lax
     presets:
       - std-error-handling
+    rules:
+      # The allow-lists of what the operator may call each name an MCP
+      # tool's arguments as the tool does, so that each reads on its own.
+      - path: ^internal/mcp/(coach|collector|pisteur)\.go$
+        linters: [goconst]
+        text: string `(apiVersion|kind)`
     paths:
       # Throwaway spike code is not part of the product (spec 04).
       - ^spikes/
