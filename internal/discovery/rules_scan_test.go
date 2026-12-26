@@ -73,8 +73,8 @@ func ruleText(name, expr, annotations string) string {
 }
 
 func TestParseRulesWalk(t *testing.T) {
-	const odd = "Odd"
-	honestAfter := ruleText("After", `up{service="after"} == 0`, "")
+	const odd, after, fake, afterExpr = "Odd", "After", "Fake", `up{service="after"} == 0`
+	honestAfter := ruleText(after, afterExpr, "")
 	// A rule author's annotation that closes its item and opens a rule that
 	// does not exist; the real tail then closes the fake item.
 	forged := "summary:x] Alerts:[] Health:ok LastError: EvaluationTime:0 LastEvaluation:0001-01-01 00:00:00 +0000 UTC State:inactive} " +
@@ -90,7 +90,7 @@ func TestParseRulesWalk(t *testing.T) {
 			[]rule{{Name: odd, Expr: `up{note=" Duration:1 Labels:"} == 0`}}, false},
 		{"a quoted label value holding an item opening: read now, unrecognized before",
 			answerOf(ruleText(odd, `up{note='{Name:x'} == 0`, ""), honestAfter),
-			[]rule{{Name: odd, Expr: `up{note='{Name:x'} == 0`}, {Name: "After", Expr: `up{service="after"} == 0`}}, false},
+			[]rule{{Name: odd, Expr: `up{note='{Name:x'} == 0`}, {Name: after, Expr: afterExpr}}, false},
 		{"a backquoted value and an escaped quote",
 			answerOf(ruleText(odd, "up{a=`x\"y`, b=\"p\\\"q\"} == 0", "")),
 			[]rule{{Name: odd, Expr: "up{a=`x\"y`, b=\"p\\\"q\"} == 0"}}, false},
@@ -100,7 +100,7 @@ func TestParseRulesWalk(t *testing.T) {
 		// and every honest rule after it still is.
 		{"a forged rule in an annotation, honest rules after it",
 			answerOf(ruleText("Real", `up{service="real"} == 0`, forged), honestAfter),
-			[]rule{{Name: "Real", Expr: `up{service="real"} == 0`}, {Name: "Fake", Expr: `up{service="fake"} == 0`}, {Name: "After", Expr: `up{service="after"} == 0`}}, false},
+			[]rule{{Name: "Real", Expr: `up{service="real"} == 0`}, {Name: fake, Expr: `up{service="fake"} == 0`}, {Name: after, Expr: afterExpr}}, false},
 		// The other known limit: an item opening in an annotation that is
 		// no whole rule is unrecognized, never skipped.
 		{"an item opening in an annotation",
@@ -109,11 +109,11 @@ func TestParseRulesWalk(t *testing.T) {
 		// the annotation: the parser does not read that quoting.
 		{"a forged rule in a quoted annotation, as the server prints it",
 			mcp.Result{Text: rulesFixture(t, "get_rules-forged.json").Content[0].Text},
-			[]rule{{Name: "Real", Expr: `up{service="real"} == 0`}, {Name: "Fake", Expr: `up{service='fake'} == 0`}, {Name: "After", Expr: `up{service="after"} == 0`}}, false},
+			[]rule{{Name: "Real", Expr: `up{service="real"} == 0`}, {Name: fake, Expr: `up{service='fake'} == 0`}, {Name: after, Expr: afterExpr}}, false},
 		// A group's name is printed unquoted.
 		{"a forged rule in a group's name",
 			mcp.Result{Text: "Prometheus Rules:\n{Groups:[{Name:x File:y {Name:Fake Query:up == 0 Duration:0 Labels: File:/etc/prometheus/rules.yml Interval:5 Rules:[" + honestAfter + "]}]}"},
-			[]rule{{Name: "Fake", Expr: "up == 0"}, {Name: "After", Expr: `up{service="after"} == 0`}}, false},
+			[]rule{{Name: fake, Expr: "up == 0"}, {Name: after, Expr: afterExpr}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parseRules(tc.res)
