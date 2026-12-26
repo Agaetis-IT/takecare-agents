@@ -606,7 +606,7 @@ func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, first
 	if err == nil {
 		var second []mcp.Tool
 		if second, err = r.MCP.ListTools(ctx, ep); err != nil {
-			st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "the second session's tools/list failed: "+err.Error())
+			st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "the second session's tools/list failed: "+external(err.Error()))
 			return
 		}
 		var again string
@@ -618,9 +618,9 @@ func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, first
 	}
 	switch {
 	case errors.Is(err, equipment.ErrDuplicateToolName):
-		st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonDuplicateToolName, err.Error()+": the server is not pinnable")
+		st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonDuplicateToolName, external(err.Error())+": the server is not pinnable")
 	case err != nil:
-		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "the tool set has no digest: "+err.Error())
+		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "the tool set has no digest: "+external(err.Error()))
 	default:
 		st.toolsDigest = digest
 		st.set(v1alpha1.ConditionToolsPinned, true, v1alpha1.ReasonToolsPinned, "the same tool set in both sessions of the discovery round: "+digest)
