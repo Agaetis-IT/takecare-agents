@@ -232,7 +232,7 @@ func (d *desk) end(phase v1alpha1.RunPhase) {
 
 // complete writes a review's end, with n floor lines per peak it is about.
 func complete(rv *v1alpha1.TakeCarePeakReview, phase v1alpha1.RunPhase, at time.Time, peaks []v1alpha1.Peak, n int) {
-	rv.Status.Phase, rv.Status.CompletedAt = phase, new(metav1.NewTime(at))
+	rv.Status.Phase, rv.Status.StartedAt, rv.Status.CompletedAt = phase, new(metav1.NewTime(at)), new(metav1.NewTime(at))
 	if phase != v1alpha1.RunCompleted {
 		return
 	}
@@ -539,6 +539,34 @@ func TestOffsetsAndReplay(t *testing.T) {
 			// Ready in its stored status too, which the runner reads.
 			{4*day + time.Second, nil, first + ", BeforePeak [winter]", atDay, ""},
 		}},
+		{"an offset stays due behind an immediate review, which gives it", nil, []step{
+			{coalesceLast, func(d *desk) { d.ready, d.reason = false, ReasonNotReady }, "", atWeek, declaredBy},
+			{3 * day, nil, "", atWeek, declaredBy},
+			{4 * day, func(d *desk) { d.ready, d.reason = true, "" }, "", atWeek, declaredBy},
+			{4*day + time.Second, nil, first, atWeek, beforeBy},
+			{4*day + time.Minute, nil, first, atWeek, beforeBy},
+			{5 * day, end, first, atDay, ""},
+		}},
+		{"an offset stays due behind an immediate review, and is made if it fails", nil, []step{
+			{coalesceLast, func(d *desk) { d.ready, d.reason = false, ReasonNotReady }, "", atWeek, declaredBy},
+			{3 * day, func(d *desk) { d.ready, d.reason = true, "" }, "", atWeek, declaredBy},
+			{3*day + time.Second, nil, first, atWeek, beforeBy},
+			{4 * day, func(d *desk) { d.end(v1alpha1.RunFailed) }, first + ", BeforePeak [winter]", atDay, ""},
+		}},
+		{"an offset stays due while a change is coalesced", nil, []step{
+			{coalesceLast, nil, first, atWeek, ""},
+			{3*day - time.Minute, func(d *desk) { end(d); d.edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks[0].LoadPercent = 300 }) }, first, atWeek, ""},
+			{3 * day, nil, first, atWeek, beforeBy},
+			{3*day + 4*time.Minute, nil, first + ", PeakDeclared [winter]", atWeek, beforeBy},
+			{4 * day, func(d *desk) { d.end(v1alpha1.RunFailed) }, first + ", PeakDeclared [winter], BeforePeak [winter]", atDay, ""},
+		}},
+		{"an offset behind an immediate review is skipped by a pause", nil, []step{
+			{coalesceLast, func(d *desk) { d.ready, d.reason = false, ReasonNotReady }, "", atWeek, declaredBy},
+			{3 * day, nil, "", atWeek, declaredBy},
+			{4 * day, func(d *desk) { d.ready, d.reason, d.paused = true, "", true }, "", atDay, ""},
+			{5 * day, func(d *desk) { d.paused = false }, first, atDay, ""},
+			{6 * day, func(d *desk) { d.end(v1alpha1.RunFailed) }, first, atDay, ""},
+		}},
 		{"a suspended Coach plans nothing, and starts again from its return", nil, []step{
 			{coalesceLast, nil, first, atWeek, ""},
 			{2 * day, func(d *desk) { end(d); d.edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Suspend = true }) }, first, "", ""},
@@ -661,7 +689,7 @@ func TestAReviewNameAlreadyTaken(t *testing.T) {
 		rv.UID = "uid-taken"
 		// Ended, so that it holds nothing back, and failed: it covers
 		// nothing.
-		rv.Status.Phase = v1alpha1.RunFailed
+		rv.Status.Phase, rv.Status.StartedAt = v1alpha1.RunFailed, new(metav1.NewTime(clock0))
 	}
 	for _, tc := range []struct {
 		name   string
@@ -677,6 +705,8 @@ func TestAReviewNameAlreadyTaken(t *testing.T) {
 		{"by a review of another trigger", func(rv *v1alpha1.TakeCarePeakReview) { own(rv); rv.Spec.Trigger = demandBy }, 1, 1, true},
 		{"by a review of other peaks", func(rv *v1alpha1.TakeCarePeakReview) { own(rv); rv.Spec.Peaks = []v1alpha1.PeakName{spring} }, 1, 1, true},
 		{"by a silent review", func(rv *v1alpha1.TakeCarePeakReview) { own(rv); rv.Spec.Silent = true }, 1, 1, true},
+		{"by a review at another level", func(rv *v1alpha1.TakeCarePeakReview) { own(rv); rv.Spec.Level = v1alpha1.LevelExpert }, 1, 1, true},
+		{"by a review that never started", func(rv *v1alpha1.TakeCarePeakReview) { own(rv); rv.Status.StartedAt = nil }, 1, 1, true},
 		{"by a review of another Coach", func(rv *v1alpha1.TakeCarePeakReview) { own(rv); rv.Spec.CoachRef.Name = otherCoach }, 1, 1, true},
 		{"the first four names", func(rv *v1alpha1.TakeCarePeakReview) { own(rv); rv.Spec.Silent = true }, nameTries - 1, nameTries - 1, true},
 		{"every name", func(rv *v1alpha1.TakeCarePeakReview) { own(rv); rv.Spec.Silent = true }, nameTries, -1, true},
@@ -760,4 +790,34 @@ func TestACreateThatFailsKeepsTheReviewDue(t *testing.T) {
 	d.r.Client = d.c
 	d.tick()
 	d.want("once the API answers", "PeakDeclared [winter]")
+}
+
+// An error on the way to the immediate review loses no offset it holds
+// back: the reviews not read live, or the create refused.
+func TestAnErrorKeepsTheOffsetDue(t *testing.T) {
+	noAnswer := errors.New("no answer")
+	for name, funcs := range map[string]interceptor.Funcs{
+		"the live read": {List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+			return noAnswer
+		}},
+		"the create": {Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error { return noAnswer }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDesk(t, ahead(winter, 10))
+			d.at(0)
+			broken := interceptor.NewClient(d.c, funcs)
+			if d.r.Reader = broken; funcs.Create != nil {
+				d.r.Client, d.r.Reader = broken, nil
+			}
+			for range 2 {
+				d.now = clock0.Add(3 * day)
+				if _, err := d.tryTick(); !errors.Is(err, noAnswer) {
+					t.Fatalf("err %v", err)
+				}
+				if c := d.coach(); !c.Status.NextReviewTime.Equal(new(metav1.NewTime(d.now))) || c.Status.PendingTrigger != declaredBy {
+					t.Errorf("next %v, pending %q", c.Status.NextReviewTime, c.Status.PendingTrigger)
+				}
+			}
+		})
+	}
 }

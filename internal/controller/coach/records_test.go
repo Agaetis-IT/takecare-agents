@@ -77,7 +77,7 @@ func TestOnlyTheCoachsReviewsCount(t *testing.T) {
 			if n := len(d.reviews()); (n == 1) != tc.holds || (c.Status.PendingTrigger == declaredBy) != tc.holds {
 				t.Errorf("%d reviews, pending %q; want held back %t", n, c.Status.PendingTrigger, tc.holds)
 			}
-			if !tc.holds && c.Status.LastReview == tc.review {
+			if c.Status.LastReview == tc.review {
 				t.Error("it is the Coach's last review")
 			}
 		})
@@ -94,7 +94,13 @@ func TestAPlannedReviewIsRecognizedWhole(t *testing.T) {
 			"other peaks":   func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Peaks = []v1alpha1.PeakName{spring} },
 			"no owner":      func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = nil },
 			"another owner": func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences[0].UID = uidOther },
-			"itself":        nil,
+			"an owner reference that is not the operator's": func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences[0].BlockOwnerDeletion = nil },
+			"another level": func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Level = v1alpha1.LevelExpert },
+			beforeItsTime: func(rv *v1alpha1.TakeCarePeakReview) {
+				rv.CreationTimestamp = metav1.NewTime(clock0.Add(at - time.Second))
+			},
+			neverStarted: func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.StartedAt = nil },
+			"itself":     nil,
 		} {
 			t.Run(string(trigger)+", "+name, func(t *testing.T) {
 				d := newDesk(t, ahead(winter, 10))
@@ -112,7 +118,8 @@ func TestAPlannedReviewIsRecognizedWhole(t *testing.T) {
 				want := all[slices.IndexFunc(all, func(x due) bool { return x.at.Equal(clock0.Add(at)) })]
 				d.add(want.name(uidCoach, 0), func(rv *v1alpha1.TakeCarePeakReview) {
 					*rv = *newReview(unitCoach(), v1alpha1.LevelApprentice, rv.Name, want)
-					rv.UID, rv.CreationTimestamp, rv.Status.Phase = "uid-planted", metav1.NewTime(clock0), v1alpha1.RunFailed
+					rv.UID, rv.CreationTimestamp, rv.Status.Phase = "uid-planted", metav1.NewTime(clock0.Add(at)), v1alpha1.RunFailed
+					rv.Status.StartedAt = &rv.CreationTimestamp
 					if change != nil {
 						change(rv)
 					}
@@ -120,13 +127,149 @@ func TestAPlannedReviewIsRecognizedWhole(t *testing.T) {
 				before := len(d.reviews())
 				d.at(at)
 				made := slices.ContainsFunc(d.reviews(), func(rv v1alpha1.TakeCarePeakReview) bool {
-					return rv.Name == want.name(uidCoach, 1) && sameReview(&rv, newReview(unitCoach(), "", "", want))
+					return rv.Name == want.name(uidCoach, 1) && sameReview(&rv, newReview(unitCoach(), v1alpha1.LevelApprentice, "", want))
 				})
-				if made != (change != nil) || len(d.reviews())-before != len(d.events()) || made != (len(d.reviews()) > before) {
+				// One of the Coach's own that does not stand for this one is
+				// no other object: nothing to warn about.
+				warned := change != nil && name != beforeItsTime && name != neverStarted
+				if made != (change != nil) || (len(d.events()) == 1) != warned || made != (len(d.reviews()) > before) {
 					t.Errorf("made %t, %d reviews after %d", made, len(d.reviews()), before)
 				}
 			})
 		}
+	}
+}
+
+const (
+	beforeItsTime = "created before its time"
+	neverStarted  = "failed without starting"
+)
+
+// The immediate review of a changed peak is recognized the same way: one
+// created before the change, at another level, or that failed without
+// starting does not stand for it, whichever operator looks.
+func TestAnImmediateReviewIsRecognizedWhole(t *testing.T) {
+	w := ahead(winter, 60)
+	want := declared([]v1alpha1.Peak{w}, time.Time{})
+	const change = time.Hour
+	declare := func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = append(c.Spec.Peaks, w) }
+	for _, tc := range []struct {
+		name string
+		// created is when the review of that name is, restarted whether
+		// another operator takes over once the peak is declared, down
+		// whether none runs when it is.
+		created         time.Duration
+		restarted, down bool
+		edit            func(*v1alpha1.TakeCarePeakReview)
+		made            bool
+	}{
+		{"itself", change, false, false, nil, false},
+		{"itself, after a restart", change, true, false, nil, false},
+		{beforeItsTime, change - time.Second, false, false, nil, true},
+		{beforeItsTime + ", then a restart", change - time.Second, true, false, nil, true},
+		{beforeItsTime + ", no operator running", change - time.Second, false, true, nil, true},
+		{neverStarted, change, false, false, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.StartedAt = nil }, true},
+		{"another level", change, false, false, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Level = v1alpha1.LevelExpert }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDesk(t)
+			d.at(0)
+			takeOver := func() { d.r = &Reconciler{Client: d.c, Recorder: d.rec} }
+			d.add(want.name(uidCoach, 0), func(rv *v1alpha1.TakeCarePeakReview) {
+				*rv = *newReview(unitCoach(), v1alpha1.LevelApprentice, rv.Name, want)
+				rv.UID, rv.CreationTimestamp, rv.Status.Phase = "uid-planted", metav1.NewTime(clock0.Add(tc.created)), v1alpha1.RunFailed
+				rv.Status.StartedAt = &rv.CreationTimestamp
+				if tc.edit != nil {
+					tc.edit(rv)
+				}
+			})
+			d.edit(declare)
+			if tc.down {
+				takeOver()
+			}
+			d.at(change)
+			if tc.restarted {
+				takeOver()
+			}
+			d.at(change + time.Minute)
+			d.at(change + coalesceLast)
+			if n := len(d.reviews()); (n == 2) != tc.made {
+				t.Errorf("%d reviews, change %v", n, d.coach().Status.PeaksChange)
+			}
+			// Made once: it is recognized in turn, even when it fails.
+			if tc.made {
+				d.end(v1alpha1.RunFailed)
+			}
+			n := len(d.reviews())
+			d.at(change + time.Hour)
+			d.at(change + 2*time.Hour)
+			if got := len(d.reviews()); got != n {
+				t.Errorf("%d reviews after %d", got, n)
+			}
+		})
+	}
+}
+
+// A peak declared beside one whose immediate review failed does not have
+// that one made again.
+func TestAnotherPeakDoesNotRetryAFailedReview(t *testing.T) {
+	d := newDesk(t, ahead(winter, 60))
+	d.at(0)
+	d.at(coalesceLast)
+	d.end(v1alpha1.RunFailed)
+	d.r = &Reconciler{Client: d.c, Recorder: d.rec}
+	d.at(time.Hour)
+	d.edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = append(c.Spec.Peaks, ahead(spring, 90)) })
+	d.at(2 * time.Hour)
+	d.at(2*time.Hour + coalesceLast)
+	d.want("with a new peak", "PeakDeclared [winter], PeakDeclared [spring]")
+}
+
+// A reconcile that failed before it looked at the scopes keeps to what the
+// status says of them: a Coach whose scope overlapped plans nothing.
+func TestAStoredOverlapPlansNothing(t *testing.T) {
+	d := newDesk(t, ahead(winter, 10))
+	d.ready, d.reason = false, v1alpha1.ReasonScopeOverlap
+	d.at(0)
+	d.r.Client = interceptor.NewClient(d.c, interceptor.Funcs{List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+		if _, ok := list.(*v1alpha1.TakeCareCoachList); ok {
+			return errors.New("no answer")
+		}
+		return c.List(ctx, list, opts...)
+	}})
+	if _, err := d.reconcile(); err == nil || !strings.Contains(err.Error(), "no answer") {
+		t.Fatalf("err %v", err)
+	}
+	if st := d.coach().Status; st.PeaksChange != nil || st.NextReview != nil || entries(d.coach()) != unread {
+		t.Errorf("status %+v", st)
+	}
+}
+
+// What was said of a review's names is forgotten once nothing is due.
+func TestATakenNameIsForgotten(t *testing.T) {
+	d := newDesk(t, ahead(winter, 60))
+	d.at(0)
+	d.takeNames(declared(d.coach().Spec.Peaks, time.Time{}))
+	held := func() (n int) {
+		for key := range d.r.said {
+			if strings.Contains(key, ReasonReviewNameTaken) {
+				n++
+			}
+		}
+		return n
+	}
+	if d.at(coalesceLast); held() != 1 {
+		t.Fatalf("said %v", d.r.said)
+	}
+	for _, rv := range d.reviews() {
+		if err := d.c.Delete(context.Background(), &rv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.at(coalesceLast + time.Minute)
+	d.want("once the names are free", "PeakDeclared [winter]")
+	if d.at(coalesceLast + 2*time.Minute); held() != 0 {
+		t.Errorf("said %v", d.r.said)
 	}
 }
 
@@ -176,7 +319,7 @@ func TestATakenReviewDoesNotStopTheOthers(t *testing.T) {
 	// The spring review fails: it was made, and is not made again.
 	for _, rv := range d.reviews() {
 		if rv.Spec.Trigger == beforeBy {
-			rv.Status.Phase = v1alpha1.RunFailed
+			rv.Status.Phase, rv.Status.StartedAt = v1alpha1.RunFailed, new(metav1.NewTime(d.now))
 			if err := d.c.Status().Update(context.Background(), &rv); err != nil {
 				t.Fatal(err)
 			}

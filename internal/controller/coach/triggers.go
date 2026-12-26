@@ -114,7 +114,8 @@ type planned struct {
 // Ready, waits in pendingTrigger. While a person's pause is honored no
 // review is created: a due offset or replay is skipped, and a change of
 // the peaks, which has no other time to be reviewed, waits for the pause's
-// end. The floor is kept in every case.
+// end. An offset due behind an immediate review stays due until a review
+// covers it. The floor is kept in every case.
 //
 // What it returns with an error is still what the status says: a review
 // that could not be created stays due.
@@ -124,22 +125,30 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 		return nil, err
 	}
 	out := &planned{floor: fill(c, h, st.now)}
-	if len(h) > 0 {
-		out.last = h[0]
+	// A new on-demand one is not the Coach's yet: it may be refused.
+	if i := slices.IndexFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool { return controls(c.UID, rv) }); i >= 0 {
+		out.last = h[i]
 	}
 	for _, p := range futurePeaks(c, st.now) {
 		out.wakeAt(st.now, p.End.Time)
 	}
 	seen := r.seen(c, st.now)
-	if c.Spec.Suspend || st.reason(v1alpha1.ConditionReady) == v1alpha1.ReasonScopeOverlap {
+	stored := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionReady)
+	why := st.reason(v1alpha1.ConditionReady)
+	if why == "" && stored != nil {
+		// This reconcile failed before it could say.
+		why = stored.Reason
+	}
+	if c.Spec.Suspend || why == v1alpha1.ReasonScopeOverlap {
 		return out, nil
 	}
-	immediate := unreviewed(c, h, st.now)
+	immediate := unreviewed(c, h, st.level, seen, st.now)
 	out.change = coalesce(c, immediate, st.now)
-	waiting, given := out.schedule(c, h, immediate, seen, st.now)
+	waiting, given := out.schedule(c, h, st.level, immediate, seen, st.now)
 	if st.pause.Honored() {
 		return out, nil
 	}
+	wait := func(due ...due) { out.wait(slices.Concat(due, given)) }
 	if out.change != nil {
 		if at := startOf(out.change); at.After(st.now) {
 			out.wakeAt(st.now, at)
@@ -148,23 +157,24 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 		}
 	}
 	if len(waiting) == 0 {
+		r.unsayTaken(c)
+		wait()
 		return out, nil
 	}
 	sortDue(waiting)
-	stored := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionReady)
 	ready := st.isTrue(v1alpha1.ConditionReady) && stored != nil && stored.Status == metav1.ConditionTrue
 	busy := h.inFlight()
 	if ready && !busy {
 		// The cache may not hold the review created a moment ago.
 		live, err := reviewsOf(ctx, r.reader(), c)
 		if err != nil {
-			out.wait(waiting)
+			wait(waiting...)
 			return out, err
 		}
 		busy = live.inFlight()
 	}
 	if !ready || busy {
-		out.wait(waiting)
+		wait(waiting...)
 		return out, nil
 	}
 	// The first that can be created. One whose names are all taken stays
@@ -176,7 +186,7 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 		waiting = waiting[1:]
 		rv, err := r.create(ctx, c, h, st.level, first)
 		if err != nil && !errors.Is(err, errNamesTaken) {
-			out.wait(slices.Concat(taken, []due{first}, waiting))
+			wait(slices.Concat(taken, []due{first}, waiting)...)
 			return out, err
 		}
 		if isDeclared(first) {
@@ -192,14 +202,16 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 		}
 		taken = append(taken, first)
 		out.wakeAt(st.now, st.now.Add(namesRetry))
-		for _, d := range given {
-			if isDeclared(first) && slices.ContainsFunc(first.peaks, func(p v1alpha1.Peak) bool { return p.Name == d.peaks[0].Name }) {
+		given = slices.DeleteFunc(given, func(d due) bool {
+			without := isDeclared(first) && slices.ContainsFunc(first.peaks, func(p v1alpha1.Peak) bool { return p.Name == d.peaks[0].Name })
+			if without {
 				waiting = append(waiting, d)
 			}
-		}
+			return without
+		})
 		sortDue(waiting)
 	}
-	out.wait(slices.Concat(taken, waiting))
+	wait(slices.Concat(taken, waiting)...)
 	return out, nil
 }
 
@@ -259,7 +271,7 @@ func (p *planned) setNext(d due) {
 //     created since covers: triggers that pile up for a peak give one
 //     review;
 //   - every due one while a person's pause is honored (ADR 0023).
-func (p *planned) schedule(c *v1alpha1.TakeCareCoach, h records, immediate []v1alpha1.Peak, seen map[string]time.Time, now time.Time) (waiting, given []due) {
+func (p *planned) schedule(c *v1alpha1.TakeCareCoach, h records, lvl v1alpha1.Level, immediate []v1alpha1.Peak, seen sights, now time.Time) (waiting, given []due) {
 	// In order of time: a peak's last due one stands for the others.
 	newest, byImmediate := map[v1alpha1.PeakName]due{}, map[v1alpha1.PeakName]due{}
 	from := c.Status.NextReviewTime
@@ -274,8 +286,8 @@ func (p *planned) schedule(c *v1alpha1.TakeCareCoach, h records, immediate []v1a
 		switch {
 		// The first case is a time that had passed; the others are in the
 		// order of the list above.
-		case from == nil || d.at.Before(from.Time) || d.at.Before(seen[definition(peak)]):
-		case h.done(c, d):
+		case from == nil || d.at.Before(from.Time) || d.at.Before(seen.at[definition(peak)]):
+		case h.done(c, lvl, d):
 			delete(newest, peak.Name)
 			delete(byImmediate, peak.Name)
 		case before && h.coveredSince(peak, d.at):
@@ -360,10 +372,10 @@ func futurePeaks(c *v1alpha1.TakeCareCoach, now time.Time) []v1alpha1.Peak {
 // unreviewed are the future peaks an immediate review is owed to, the
 // nearest first: valid, covered by no completed review as they are
 // declared now, and not tried yet.
-func unreviewed(c *v1alpha1.TakeCareCoach, h records, now time.Time) []v1alpha1.Peak {
+func unreviewed(c *v1alpha1.TakeCareCoach, h records, lvl v1alpha1.Level, seen sights, now time.Time) []v1alpha1.Peak {
 	return slices.DeleteFunc(futurePeaks(c, now), func(p v1alpha1.Peak) bool {
 		rv, _ := h.covering(p)
-		return rv != nil || len(faults(p, now)) > 0 || h.tried(c, p.Name)
+		return rv != nil || len(faults(p, now)) > 0 || h.tried(c, lvl, p.Name, seen.since(p))
 	})
 }
 
@@ -417,25 +429,52 @@ func startOf(ch *v1alpha1.PeaksChange) time.Time {
 	return last
 }
 
-// seen is when this operator first saw each of the Coach's peaks as it is
-// declared now, zero for those the Coach already had at its first
-// reconcile. It tells an offset or a replay that was missed from one whose
-// time had passed when its peak was declared.
-func (r *Reconciler) seen(c *v1alpha1.TakeCareCoach, now time.Time) map[string]time.Time {
+// sights is what this operator saw of a Coach's peaks.
+type sights struct {
+	// at is when each peak was first seen as it is declared now, zero for
+	// those the Coach already had at its first reconcile. It tells an
+	// offset or a replay that was missed from one whose time had passed
+	// when its peak was declared.
+	at map[string]time.Time
+	// change is the start of the change that waited at that first
+	// reconcile, zero for none: which of the peaks it is about is not
+	// known.
+	change time.Time
+}
+
+// since is when the peak was declared as it is now, as far as this
+// operator knows.
+func (s sights) since(p v1alpha1.Peak) time.Time {
+	if at := s.at[definition(p)]; !at.IsZero() {
+		return at
+	}
+	return s.change
+}
+
+// seen is what this operator saw of the Coach's peaks, now included.
+func (r *Reconciler) seen(c *v1alpha1.TakeCareCoach, now time.Time) sights {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	last, known := r.peaks[c.UID]
-	out := make(map[string]time.Time, len(c.Spec.Peaks))
+	out := sights{at: make(map[string]time.Time, len(c.Spec.Peaks)), change: last.change}
+	if ch := c.Status.PeaksChange; !known && ch != nil {
+		// One ahead of now counts as now (coalesce).
+		if out.change = ch.First.Time; out.change.After(now) {
+			out.change = now
+		}
+	} else if !known && c.Generation != c.Status.ObservedGeneration {
+		out.change = now
+	}
 	for _, p := range c.Spec.Peaks {
 		key := definition(p)
-		at, ok := last[key]
+		at, ok := last.at[key]
 		if !ok && known {
 			at = now
 		}
-		out[key] = at
+		out.at[key] = at
 	}
 	if r.peaks == nil {
-		r.peaks = map[types.UID]map[string]time.Time{}
+		r.peaks = map[types.UID]sights{}
 	}
 	r.peaks[c.UID] = out
 	return out
@@ -479,9 +518,10 @@ func (r *Reconciler) create(ctx context.Context, c *v1alpha1.TakeCareCoach, h re
 			return nil, fmt.Errorf("read peak review %s: %w", rv.Name, err)
 		}
 		switch {
-		case !sameReview(&got, rv):
+		case sameReview(&got, rv) && h.has(got.UID):
+		case !sameReview(&got, rv) || !madeSince(&got, d.at):
 			taken = append(taken, rv.Name)
-		case !h.has(got.UID):
+		default:
 			return &got, nil
 		}
 	}
@@ -490,11 +530,12 @@ func (r *Reconciler) create(ctx context.Context, c *v1alpha1.TakeCareCoach, h re
 }
 
 // sameReview says whether got is the review want: the same Coach, its UID
-// included, the same trigger, peaks and silence.
+// included, the same trigger, peaks, level and silence.
 func sameReview(got, want *v1alpha1.TakeCarePeakReview) bool {
-	a, b := metav1.GetControllerOf(got), metav1.GetControllerOf(want)
-	return a != nil && b != nil && a.UID == b.UID && got.Spec.CoachRef == want.Spec.CoachRef &&
-		got.Spec.Trigger == want.Spec.Trigger && got.Spec.Silent == want.Spec.Silent && slices.Equal(got.Spec.Peaks, want.Spec.Peaks)
+	owner := metav1.GetControllerOf(want)
+	return owner != nil && controls(owner.UID, got) && got.Spec.CoachRef == want.Spec.CoachRef &&
+		got.Spec.Trigger == want.Spec.Trigger && got.Spec.Level == want.Spec.Level &&
+		got.Spec.Silent == want.Spec.Silent && slices.Equal(got.Spec.Peaks, want.Spec.Peaks)
 }
 
 // newReview is a review of the Coach, owned by it, at its level.

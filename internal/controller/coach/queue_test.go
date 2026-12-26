@@ -111,6 +111,9 @@ func TestAdoption(t *testing.T) {
 		{"a plain reference to its Coach", func(rv *v1alpha1.TakeCarePeakReview) {
 			rv.OwnerReferences = []metav1.OwnerReference{plain, {APIVersion: v1alpha1.GroupVersion.String(), Kind: v1alpha1.KindTakeCareCoach, Name: coachName, UID: uidCoach}}
 		}, false, []types.UID{uidPlain, uidCoach}, ""},
+		{"a controller reference the operator does not write", func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.OwnerReferences = []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: v1alpha1.KindTakeCareCoach, Name: coachName, UID: uidCoach, Controller: new(true)}}
+		}, false, []types.UID{uidCoach}, reasonNotOurs},
 		{"no owner, already queued", func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunQueued }, false, nil, reasonNoOwner},
 		{"no owner, a planned trigger", func(rv *v1alpha1.TakeCarePeakReview) {
 			rv.Spec.Trigger, rv.Spec.Peaks = beforeBy, []v1alpha1.PeakName{winter}

@@ -54,10 +54,22 @@ func ofCoach(rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) bool {
 	if rv.Spec.CoachRef.Kind != v1alpha1.KindTakeCareCoach || rv.Spec.CoachRef.Name != c.Name {
 		return false
 	}
-	if owner := metav1.GetControllerOf(rv); owner != nil {
-		return owner.UID == c.UID
-	}
-	return fresh(rv)
+	return controls(c.UID, rv) || metav1.GetControllerOf(rv) == nil && fresh(rv)
+}
+
+// controls says whether the review has the controller reference the
+// operator writes for the Coach of that UID, blockOwnerDeletion set.
+func controls(coach types.UID, rv *v1alpha1.TakeCarePeakReview) bool {
+	owner := metav1.GetControllerOf(rv)
+	return owner != nil && owner.UID == coach && owner.BlockOwnerDeletion != nil && *owner.BlockOwnerDeletion
+}
+
+// madeSince says whether a review can be the one due at t: created at t or
+// after, both to the second as the API server writes it, and not refused
+// before it started.
+func madeSince(rv *v1alpha1.TakeCarePeakReview, t time.Time) bool {
+	return !rv.CreationTimestamp.Time.Before(t.Truncate(time.Second)) &&
+		(rv.Status.Phase != v1alpha1.RunFailed || rv.Status.StartedAt != nil)
 }
 
 // fresh says whether a review is one a person asks for that the queuer has
@@ -110,10 +122,13 @@ func (h records) coveredSince(p v1alpha1.Peak, t time.Time) bool {
 
 // tried says whether the peak's newest immediate review was made for the
 // peaks as they are declared now. One that failed is not made again until
-// one of its peaks changes (spec 19 §7).
-func (h records) tried(c *v1alpha1.TakeCareCoach, p v1alpha1.PeakName) bool {
+// one of its peaks changes (spec 19 §7). since is when the peak was
+// declared so: a review made before it, or at another level than lvl, is
+// not that one.
+func (h records) tried(c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, p v1alpha1.PeakName, since time.Time) bool {
 	for _, rv := range h {
-		if rv.Spec.Trigger != v1alpha1.PeakReviewTriggerDeclared || rv.Spec.Silent || !slices.Contains(rv.Spec.Peaks, p) {
+		if rv.Spec.Trigger != v1alpha1.PeakReviewTriggerDeclared || rv.Spec.Silent || rv.Spec.Level != lvl ||
+			!slices.Contains(rv.Spec.Peaks, p) || !madeSince(rv, since) {
 			continue
 		}
 		var peaks []v1alpha1.Peak
@@ -129,12 +144,12 @@ func (h records) tried(c *v1alpha1.TakeCareCoach, p v1alpha1.PeakName) bool {
 	return false
 }
 
-// done says whether the records hold the due review: one of its names, and
-// the whole of what it is.
-func (h records) done(c *v1alpha1.TakeCareCoach, d due) bool {
-	want := newReview(c, "", "", d)
+// done says whether the records hold the due review: one of its names, the
+// whole of what it is, made once it was due.
+func (h records) done(c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, d due) bool {
+	want := newReview(c, lvl, "", d)
 	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool {
-		return sameReview(rv, want) && d.names(c.UID, rv.Name)
+		return sameReview(rv, want) && d.names(c.UID, rv.Name) && madeSince(rv, d.at)
 	})
 }
 

@@ -40,6 +40,7 @@ const (
 	reasonBadCoachName = "coachRef.name is not the name of a Coach"
 	reasonDeleted      = "the review was deleted before it started"
 	reasonNoOwner      = "the review has no owner and is not a new on-demand one: only its Coach makes such a review"
+	reasonNotOurs      = "the review's reference to its Coach is not one the operator writes"
 )
 
 const messageNoRunner = ReasonNoRunner + ": this version does not run peak reviews yet; the review stays queued for the one that does"
@@ -144,6 +145,8 @@ func (q *ReviewQueuer) adopt(ctx context.Context, rv *v1alpha1.TakeCarePeakRevie
 		case owner != nil && owner.UID != c.UID:
 			// Any text can stand there: quoted and cut.
 			reason = fmt.Sprintf("the review belongs to another object, %.63q %.63q, and names the Coach %s", owner.Kind, owner.Name, name)
+		case owner != nil && !controls(c.UID, rv):
+			reason = reasonNotOurs
 		case owner == nil && !fresh(rv):
 			reason = reasonNoOwner
 		case rv.Spec.Level != "" && rv.Spec.Level != lvl:

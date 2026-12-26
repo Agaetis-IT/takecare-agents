@@ -112,7 +112,7 @@ type Reconciler struct {
 	said map[string]string
 	// peaks holds, per Coach, when each of its peaks was first seen as it
 	// is declared (seen).
-	peaks map[types.UID]map[string]time.Time
+	peaks map[types.UID]sights
 }
 
 // say reports whether message is new for the Coach and the reason, and
@@ -137,6 +137,15 @@ func (r *Reconciler) unsay(c *v1alpha1.TakeCareCoach, reason string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.said, string(c.UID)+"/"+reason)
+}
+
+// unsayTaken forgets what was said of the names of the Coach's reviews.
+func (r *Reconciler) unsayTaken(c *v1alpha1.TakeCareCoach) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	maps.DeleteFunc(r.said, func(key, _ string) bool {
+		return strings.HasPrefix(key, string(c.UID)+"/"+ReasonReviewNameTaken+"/")
+	})
 }
 
 // forget drops everything held for a Coach that goes.
