@@ -301,7 +301,7 @@ func TestGroupsBeforeCut(t *testing.T) {
 		return "{Name:" + name + " File:/etc/prometheus/rules.yml Interval:15 Rules:[" + strings.Join(rules, " ") + "]} "
 	}
 	const notice = "\n\n⚠️  RESULT TRUNCATED: The response exceeded 50k characters.\n   • If the tool exposes a \"limit\" parameter, pass one"
-	quoted := ruleText("A1", "up == 0", labelled{"summary", "x {Name:evil File:/r.yml Interval:5 Rules:["})
+	quoted := ruleText("A1", "up == 0", labelPair{"note", "x {Name:evil File:/r.yml Interval:5 Rules:["})
 	for _, tc := range []struct {
 		name   string
 		text   string

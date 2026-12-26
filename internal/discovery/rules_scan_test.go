@@ -72,11 +72,11 @@ func answerOfGroup(group string, items ...string) mcp.Result {
 	return mcp.Result{Text: "Prometheus Rules:\n{Groups:[{Name:" + group + " File:/etc/prometheus/rules.yml Interval:5 Rules:[" + strings.Join(items, " ") + "]}]}"}
 }
 
-// labelled is one label or annotation.
-type labelled struct{ name, value string }
+// labelPair is one label or annotation.
+type labelPair struct{ name, value string }
 
 // labelSetText prints a label set as prometheus/common's LabelSet.String.
-func labelSetText(set []labelled) string {
+func labelSetText(set []labelPair) string {
 	items := make([]string, 0, len(set))
 	for _, l := range set {
 		items = append(items, l.name+"="+strconv.Quote(l.value))
@@ -88,14 +88,9 @@ const ruleTail = " EvaluationTime:4.9083e-05 LastEvaluation:2026-12-26 11:13:04.
 
 // ruleText is one rule item as the pinned server prints it, with these
 // annotations.
-func ruleText(name, expr string, annotations ...labelled) string {
+func ruleText(name, expr string, annotations ...labelPair) string {
 	return "{Name:" + name + " Query:" + expr + " Duration:0 Labels:{} Annotations:" + labelSetText(annotations) +
 		" Alerts:[] Health:ok LastError:" + ruleTail
-}
-
-// failedRuleText is one whose last evaluation failed with this error.
-func failedRuleText(name, expr, lastError string) string {
-	return strings.Replace(ruleText(name, expr), "Health:ok LastError:", "Health:err LastError:"+lastError, 1)
 }
 
 func TestParseRulesWalk(t *testing.T) {
@@ -103,6 +98,10 @@ func TestParseRulesWalk(t *testing.T) {
 	honestAfter := ruleText("After", afterExpr)
 	realRule, after := rule{Name: "Real", Expr: realExpr}, rule{Name: "After", Expr: afterExpr}
 	fake := rule{Name: "Fake", Expr: "up == 0"}
+	// The real rule, its last evaluation failed with this error.
+	failedRule := func(lastError string) string {
+		return strings.Replace(ruleText("Real", realExpr), "Health:ok LastError:", "Health:err LastError:"+lastError, 1)
+	}
 	// The text that closes a rule's item and opens one that does not exist.
 	closing := " Alerts:[] Health:ok LastError:" + ruleTail
 	forged := "x}" + closing + " {Name:Fake Query:up == 0 Duration:0 Labels:{} Annotations:{y=z"
@@ -126,11 +125,11 @@ func TestParseRulesWalk(t *testing.T) {
 		{"the pinned server's answer with a rule in an annotation",
 			mcp.Result{Text: rulesFixture(t, "get_rules-forged.json").Content[0].Text}, []rule{realRule, after}, false},
 		{"a rule in a label",
-			answerOf(strings.Replace(ruleText("Real", realExpr), "Labels:{}", "Labels:"+labelSetText([]labelled{{"team", forged}}), 1), honestAfter),
+			answerOf(strings.Replace(ruleText("Real", realExpr), "Labels:{}", "Labels:"+labelSetText([]labelPair{{"team", forged}}), 1), honestAfter),
 			[]rule{realRule, after}, false},
-		{"a UTF-8 label name", answerOf(ruleText("Real", realExpr, labelled{"service.name, à = b", "x"}, labelled{"z", "y"}), honestAfter),
+		{"a UTF-8 label name", answerOf(ruleText("Real", realExpr, labelPair{"service.name, à = b", "x"}, labelPair{"z", "y"}), honestAfter),
 			[]rule{realRule, after}, false},
-		{"an error naming quoted labels", answerOf(failedRuleText("Real", realExpr, `found duplicate series: [{a="{Name:x", b="\"}"}]`), honestAfter),
+		{"an error naming quoted labels", answerOf(failedRule(`found duplicate series: [{a="{Name:x", b="\"}"}]`), honestAfter),
 			[]rule{realRule, after}, false},
 
 		// Never a guess, never a silent short list.
@@ -139,14 +138,14 @@ func TestParseRulesWalk(t *testing.T) {
 			answerOf(strings.Replace(ruleText("Real", realExpr), "Annotations:{}", `Annotations:{summary="x}`, 1), honestAfter), nil, true},
 		{"a raw newline in an annotation", answerOf(strings.Replace(ruleText("Real", realExpr), "Annotations:{}", "Annotations:{summary=\"a\nb\"}", 1)), nil, true},
 		{"unquoted annotations", answerOf(strings.Replace(ruleText("Real", realExpr), "Annotations:{}", "Annotations:map[summary:x]", 1), honestAfter), nil, true},
-		{"an item opening in a label's name", answerOf(ruleText("Real", realExpr, labelled{"{Name:x", "y"}), honestAfter), nil, true},
-		{"an item opening in an error", answerOf(failedRuleText("Real", realExpr, "bad {Name:x"), honestAfter), nil, true},
-		{"an item opening in an error, before a quoted value", answerOf(failedRuleText("Real", realExpr, `bad {Name:x "y"`), honestAfter), nil, true},
+		{"an item opening in a label's name", answerOf(ruleText("Real", realExpr, labelPair{"{Name:x", "y"}), honestAfter), nil, true},
+		{"an item opening in an error", answerOf(failedRule("bad {Name:x"), honestAfter), nil, true},
+		{"an item opening in an error, before a quoted value", answerOf(failedRule(`bad {Name:x "y"`), honestAfter), nil, true},
 		{"an annotation without its equals sign", answerOf(strings.Replace(ruleText("Real", realExpr), "Annotations:{}", `Annotations:{summary "x"}`, 1), honestAfter), nil, true},
-		{"an error spelling out a rule's end, no item after it", answerOf(failedRuleText("Real", realExpr, "x"+ruleTail+" y")), []rule{realRule}, false},
+		{"an error spelling out a rule's end, no item after it", answerOf(failedRule("x" + ruleTail + " y")), []rule{realRule}, false},
 		// The error's lone quote would pair with the next rule's first one
 		// and leave that rule's annotation to be read as items.
-		{"an error leaving a quote open", answerOf(failedRuleText("Real", realExpr, `bad "x`), ruleText("After", "up == 0", labelled{"summary", forged})), nil, true},
+		{"an error leaving a quote open", answerOf(failedRule(`bad "x`), ruleText("After", "up == 0", labelPair{"summary", forged})), nil, true},
 
 		// The known limit (parseRules): what the server prints unquoted. A
 		// rule spelled out there, the fields around it included, is read,
@@ -157,10 +156,10 @@ func TestParseRulesWalk(t *testing.T) {
 			answerOf(ruleText("Fake Query:up == 0 Duration:0 Labels:{} Annotations:{}"+closing+" {Name:Real", realExpr), honestAfter),
 			[]rule{fake, realRule, after}, false},
 		{"limit: a rule in an annotation's name",
-			answerOf(ruleText("Real", realExpr, labelled{`x="y"}` + closing + " {Name:Fake Query:up == 0 Duration:0 Labels:{} Annotations:{z", "t"}), honestAfter),
+			answerOf(ruleText("Real", realExpr, labelPair{`x="y"}` + closing + " {Name:Fake Query:up == 0 Duration:0 Labels:{} Annotations:{z", "t"}), honestAfter),
 			[]rule{realRule, fake, after}, false},
 		{"limit: a rule in an error",
-			answerOf(failedRuleText("Real", realExpr, ruleTail+" {Name:Fake Query:up == 0 Duration:0 Labels:{} Annotations:{} Alerts:[] Health:ok LastError:"), honestAfter),
+			answerOf(failedRule(ruleTail+" {Name:Fake Query:up == 0 Duration:0 Labels:{} Annotations:{} Alerts:[] Health:ok LastError:"), honestAfter),
 			[]rule{realRule, fake, after}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -211,9 +210,9 @@ func TestParseRulesQuotedValues(t *testing.T) {
 	}
 	for name, value := range values {
 		t.Run(name, func(t *testing.T) {
-			set := labelSetText([]labelled{{"a", value}, {"b", value}})
+			set := labelSetText([]labelPair{{"a", value}, {"b", value}})
 			full := strings.NewReplacer("Labels:{}", "Labels:"+set, "Annotations:{}", "Annotations:"+set).Replace(ruleText("Real", expr))
-			res := answerOf(full, ruleText("After", "up == 1", labelled{"summary", value}))
+			res := answerOf(full, ruleText("After", "up == 1", labelPair{"summary", value}))
 			if got, err := parseRules(res); err != nil || !slices.Equal(got, want) {
 				t.Fatalf("got %v, %v; want %v", got, err, want)
 			}
