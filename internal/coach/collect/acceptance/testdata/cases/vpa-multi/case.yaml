@@ -1,5 +1,5 @@
 description: >-
-  Spec 19 §5.8 (V-MULTI): two active VPAs targeting the same workload give
+  After spec 19 §5.8 (V-MULTI): two active VPAs targeting the same workload give
   V-MULTI (Tight), naming the first VPA by name as object and the VPA count in
   facts.
 now: "2026-12-26T09:00:00Z"

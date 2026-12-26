@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §5.3 (R-LIM): a VPA wildcard containerPolicy minAllowed memory exceeds
-  the namespace LimitRange Container max memory, reported in bytes.
+  After spec 19 §5.3 (R-LIM): a VPA wildcard containerPolicy minAllowed memory
+  exceeds the namespace LimitRange Container max memory, reported in bytes.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

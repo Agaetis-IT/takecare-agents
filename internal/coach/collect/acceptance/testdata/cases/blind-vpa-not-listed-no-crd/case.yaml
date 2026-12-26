@@ -1,6 +1,7 @@
 description: >-
-  Spec 19 §6.4: "`VPANotListed` names `R-LIM` beside the vertical checks": "no
-  matches for kind" on VerticalPodAutoscaler gives it once for the connector.
+  Spec 19 §6.4: "`VPANotListed` names `R-LIM` beside the vertical checks": the
+  server knows no VerticalPodAutoscaler kind, which gives it once for the
+  connector.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

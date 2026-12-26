@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §3.3 and api.go: when Input.Peaks names a subset of the Coach's peaks,
-  only those peaks are reviewed, ordered nearest first.
+  After spec 19 §3.3 and api.go: when Input.Peaks names a subset of the Coach's
+  peaks, only those peaks are reviewed, ordered nearest first.
 now: "2026-12-26T09:00:00Z"
 peaks: [gamma-peak, alpha-peak]
 coach:

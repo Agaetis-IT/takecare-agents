@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §5.2 (H-ACT): ScalingActive is False on the HPA (no metrics), giving
-  H-ACT with severity Gives.
+  After spec 19 §5.2 (H-ACT): ScalingActive is False on the HPA (no metrics),
+  giving H-ACT with severity Gives.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

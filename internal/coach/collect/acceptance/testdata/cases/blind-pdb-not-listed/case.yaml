@@ -1,5 +1,5 @@
 description: >-
-  Spec 19 §4.1 and §6.4 (PDBNotListed): a forbidden resources_list on
+  After spec 19 §4.1 and §6.4 (PDBNotListed): a forbidden resources_list on
   PodDisruptionBudget produces PDBNotListed for the connector and suppresses
   D-NONE.
 now: "2026-12-26T09:00:00Z"

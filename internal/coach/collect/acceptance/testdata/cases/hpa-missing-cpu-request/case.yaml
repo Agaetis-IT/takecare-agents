@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §5.2 (H-REQ): the HPA targets CPU utilization and one container of the
-  workload has no CPU request; §5 also gives ProjectionByReplicas.
+  After spec 19 §5.2 (H-REQ): the HPA targets CPU utilization and one container
+  of the workload has no CPU request; §5 also gives ProjectionByReplicas.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

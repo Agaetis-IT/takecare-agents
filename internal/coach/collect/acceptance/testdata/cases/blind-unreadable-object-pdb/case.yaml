@@ -1,7 +1,7 @@
 description: >-
-  Spec 19 §4.1: "an answer of another shape [...] is a blind spot, never a
-  guess": one unreadable PodDisruptionBudget (text without structured content)
-  is AnswerUnknown and no D-NONE is said in its namespace.
+  Spec 19 §4.1: "an answer of another shape" is "a blind spot, never a guess":
+  one unreadable PodDisruptionBudget (text without structured content) is
+  AnswerUnknown and no D-NONE is said in its namespace.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

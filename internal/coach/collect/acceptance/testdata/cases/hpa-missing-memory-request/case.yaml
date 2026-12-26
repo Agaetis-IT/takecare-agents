@@ -1,5 +1,5 @@
 description: >-
-  Spec 19 §5.2 (H-REQ): the HPA targets memory utilization beside CPU
+  After spec 19 §5.2 (H-REQ): the HPA targets memory utilization beside CPU
   utilization and one container of the workload has no memory request; all
   containers have CPU requests, so no ProjectionByReplicas note is emitted.
 now: "2026-12-26T09:00:00Z"

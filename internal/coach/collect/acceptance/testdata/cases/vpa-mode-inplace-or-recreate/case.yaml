@@ -1,7 +1,7 @@
 description: >-
-  Spec 19 §5.4 and §5.8 (updateMode InPlaceOrRecreate): InPlaceOrRecreate falls
-  back to eviction through the eviction API, so a D-ZERO PDB on the workload
-  names the VPA in its facts.
+  After spec 19 §5.4 and §5.8 (updateMode InPlaceOrRecreate): InPlaceOrRecreate
+  falls back to eviction through the eviction API, so a D-ZERO PDB on the
+  workload names the VPA in its facts.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

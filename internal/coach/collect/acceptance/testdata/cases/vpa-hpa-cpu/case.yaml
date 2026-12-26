@@ -1,6 +1,7 @@
 description: >-
-  Spec 19 §5.8 (V-HPA): a VPA in Recreate moving CPU alongside an HPA scaling on
-  CPU gives V-HPA (Tight) with sharedCpuMetrics and emits ProjectionByReplicas.
+  After spec 19 §5.8 (V-HPA): a VPA in Recreate moving CPU alongside an HPA
+  scaling on CPU gives V-HPA (Tight) with sharedCpuMetrics and emits
+  ProjectionByReplicas.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

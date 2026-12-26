@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §4.1: "a call that fails or is refused" is `ConnectorNotReady` for
-  that kind and namespace.
+  Spec 19 §4.1: "A call that fails or is refused is `ConnectorNotReady` for that
+  kind and namespace".
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

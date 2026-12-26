@@ -1,5 +1,5 @@
 description: >-
-  Spec 19 §5.3 (R-LIM): a VPA's minAllowed CPU on a named container policy
+  After spec 19 §5.3 (R-LIM): a VPA's minAllowed CPU on a named container policy
   exceeds the namespace LimitRange Container max CPU, giving R-LIM (Gives).
 now: "2026-12-26T09:00:00Z"
 coach:

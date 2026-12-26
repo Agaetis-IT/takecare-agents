@@ -1,8 +1,8 @@
 description: >-
-  Spec 19 §5.8 (V-HPA): a VPA moving memory only alongside an HPA with both a
-  CPU Utilization target and a memory Utilization target gives V-HPA (Tight)
-  with sharedMemoryMetrics and keeps the CPU projection (no ProjectionByReplicas
-  note).
+  After spec 19 §5.8 (V-HPA): a VPA moving memory only alongside an HPA with
+  both a CPU Utilization target and a memory Utilization target gives V-HPA
+  (Tight) with sharedMemoryMetrics and keeps the CPU projection (no
+  ProjectionByReplicas note).
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

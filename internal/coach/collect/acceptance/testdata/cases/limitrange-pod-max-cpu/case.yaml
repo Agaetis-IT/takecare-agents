@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §5.3 (R-LIM): a VPA's minAllowed CPU exceeds the namespace LimitRange
-  Pod max CPU on a single-container workload, giving R-LIM (Gives).
+  After spec 19 §5.3 (R-LIM): a VPA's minAllowed CPU exceeds the namespace
+  LimitRange Pod max CPU on a single-container workload, giving R-LIM (Gives).
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

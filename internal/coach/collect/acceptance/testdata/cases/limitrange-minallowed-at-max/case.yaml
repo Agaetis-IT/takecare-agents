@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §5.3 (R-LIM): a VPA's minAllowed equal to (not above) the LimitRange
-  max gives no R-LIM finding.
+  After spec 19 §5.3 (R-LIM): a VPA's minAllowed equal to (not above) the
+  LimitRange max gives no R-LIM finding.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

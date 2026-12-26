@@ -1,5 +1,5 @@
 description: >-
-  Spec 19 §5.2 (H-ACT): AbleToScale is False on the HPA, giving H-ACT with
+  After spec 19 §5.2 (H-ACT): AbleToScale is False on the HPA, giving H-ACT with
   severity Gives.
 now: "2026-12-26T09:00:00Z"
 coach:

@@ -1,5 +1,5 @@
 description: >-
-  Spec 19 §3.3 and api.go: when Input.Peaks is empty, every future peak is
+  After spec 19 §3.3 and api.go: when Input.Peaks is empty, every future peak is
   reviewed and past peaks (including one whose end equals now) are omitted.
 now: "2026-12-26T09:00:00Z"
 coach:

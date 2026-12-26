@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §5.4 and §5.8 (updateMode InPlace): InPlace moves CPU (giving V-HPA
-  and ProjectionByReplicas beside a CPU HPA) and resizes in place without
+  After spec 19 §5.4 and §5.8 (updateMode InPlace): InPlace moves CPU (giving
+  V-HPA and ProjectionByReplicas beside a CPU HPA) and resizes in place without
   evicting (so a D-ZERO PDB on the workload does not name the VPA).
 now: "2026-12-26T09:00:00Z"
 coach:

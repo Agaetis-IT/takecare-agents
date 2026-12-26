@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §3.2 and §3.3: an explicit peak baseline {from, to} is resolved into
-  status.peaks[].baseline as <from>/<to> in UTC instead of start - 168h.
+  After spec 19 §3.2 and §3.3: an explicit peak baseline {from, to} is resolved
+  into status.peaks[].baseline as <from>/<to> in UTC instead of start - 168h.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §5 (ProjectionByReplicas): an HPA with a ContainerResource CPU target
-  beside a pod Resource CPU Utilization target is projected by replicas.
+  After spec 19 §5 (ProjectionByReplicas): an HPA with a ContainerResource CPU
+  target beside a pod Resource CPU Utilization target is projected by replicas.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

@@ -1,7 +1,7 @@
 description: >-
-  Spec 19 §5.4 (D-OVER): two PDBs selecting the same workload's pods give D-OVER
-  (Tight), naming the first PDB by name as object and the matching PDB count in
-  facts.
+  After spec 19 §5.4 (D-OVER): two PDBs selecting the same workload's pods give
+  D-OVER (Tight), naming the first PDB by name as object and the matching PDB
+  count in facts.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice
