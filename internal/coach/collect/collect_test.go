@@ -346,6 +346,15 @@ func TestAddPDBSameName(t *testing.T) {
 	expect(t, "changes", got, []string{"c-1 api [D-NONE/winter-sales/shop/Deployment/api]", "c-2 api-statefulset [D-NONE/winter-sales/shop/StatefulSet/api]"})
 }
 
+// A namespace a connector lists twice is read once, and is no blind spot.
+func TestNamespaceTwice(t *testing.T) {
+	in := input(shop)
+	in.Clusters[0].Namespaces = []string{shop, shop}
+	res := review(t, in, workload("api", requested))
+	expect(t, "findings", findings(res), []string{noPDB})
+	expect(t, "blind spots", blind(res), nil)
+}
+
 func TestPeaks(t *testing.T) {
 	in := input(shop)
 	in.Spec.Peaks[1].Baseline = v1alpha1.PeakBaseline{From: new(at("2026-10-01T00:00:00Z")), To: new(at("2026-10-01T01:00:00Z"))}

@@ -36,6 +36,9 @@ const (
 	// readWave is how many calls are charged to maxBytes together, in
 	// their own order: the same answers are cut at the same place.
 	readWave = 8 * readConcurrency
+	// maxTogether is the most one of the calls that run at once may read,
+	// 2 MiB for them all. A larger answer is asked for again, alone.
+	maxTogether = 256 << 10
 )
 
 // reasonGone is an object deleted between its list and its get: it no
@@ -127,6 +130,9 @@ type job struct {
 	why    v1alpha1.PeakBlindSpotReason
 	names  []string
 	object any
+	// alone is a call that must not run beside another: its answer is
+	// large, or nothing says how large it is.
+	alone bool
 }
 
 // read reads the scope through its clusters, and declares in rv what it
@@ -137,19 +143,25 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 	var spaces []*space
 	var batches []*batch
 	var lists []*job
-	taken := map[string]bool{}
+	// The cluster each namespace is left to.
+	taken := map[string]*Cluster{}
 	for i := range in.Clusters {
 		cl := &in.Clusters[i]
 		for _, ns := range cl.Namespaces {
 			if !slices.Contains(in.Spec.Scope.Namespaces, v1alpha1.Namespace(ns)) {
 				continue
 			}
-			if cl.NotReady || taken[ns] {
-				rv.blind(v1alpha1.PeakBlindConnectorNotReady, cl.Connector+":"+ns, objectChecks)
-				taken[ns] = true
+			by := taken[ns]
+			if by == cl {
 				continue
 			}
-			taken[ns] = true
+			if by == nil {
+				taken[ns] = cl
+			}
+			if cl.NotReady || by != nil {
+				rv.blind(v1alpha1.PeakBlindConnectorNotReady, cl.Connector+":"+ns, objectChecks)
+				continue
+			}
 			s := &space{connector: cl.Connector, name: ns, partial: map[[2]string]bool{}}
 			spaces = append(spaces, s)
 			for _, kind := range mcp.CoachKinds {
@@ -159,7 +171,7 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 		}
 	}
 	for _, ns := range in.Spec.Scope.Namespaces {
-		if !taken[string(ns)] {
+		if taken[string(ns)] == nil {
 			rv.blind(v1alpha1.PeakBlindConnectorNotReady, string(ns), objectChecks)
 		}
 	}
@@ -226,23 +238,29 @@ type reader struct {
 	left   int
 }
 
-// run runs the calls, some at once. Past the byte budget the rest is cut:
-// not called, or dropped when it was.
+// run runs the calls, some at once, and those with a large answer one at a
+// time, each charged before the next. Past the byte budget the rest is cut:
+// not called, or dropped when it was. Only the operator's own client says
+// how much a call reads: through any other caller, each is alone.
 func (r *reader) run(ctx context.Context, jobs []*job) error {
+	_, measured := r.caller.(*mcp.Client)
 	for wave := range slices.Chunk(jobs, readWave) {
 		g, gctx := errgroup.WithContext(ctx)
 		g.SetLimit(readConcurrency)
 		for _, j := range wave {
-			if r.left < 0 {
-				j.why = v1alpha1.PeakBlindAnswerCut
-				continue
+			if j.alone = !measured; measured && r.left >= 0 {
+				g.Go(func() error { return j.do(gctx, r.caller, maxTogether) })
 			}
-			g.Go(func() error { return j.do(gctx, r.caller) })
 		}
 		if err := g.Wait(); err != nil {
 			return err
 		}
 		for _, j := range wave {
+			if j.alone && r.left >= 0 {
+				if err := j.do(ctx, r.caller, 0); err != nil {
+					return err
+				}
+			}
 			if r.left -= j.size; r.left < 0 && j.why == "" {
 				j.names, j.object, j.why = nil, nil, v1alpha1.PeakBlindAnswerCut
 			}
@@ -251,14 +269,23 @@ func (r *reader) run(ctx context.Context, jobs []*job) error {
 	return nil
 }
 
-// do calls and parses, so that no answer outlives its call.
-func (j *job) do(ctx context.Context, caller Caller) error {
+// do calls and parses, so that no answer outlives its call. Past limit,
+// when there is one, the job is left to run alone.
+func (j *job) do(ctx context.Context, caller Caller, limit int64) error {
 	b, tool := j.batch, toolList
 	if j.name != "" {
 		tool = toolGet
 	}
-	res, why, err := b.call(ctx, caller, tool, j.name)
+	m := &meter{limit: limit}
+	res, why, err := b.call(ctx, caller, m, tool, j.name)
+	if j.alone = why != "" && m.over(); j.alone {
+		return err
+	}
 	j.size, j.why = len(res.Text)+len(res.Structured), why
+	if limit == 0 {
+		// A refused answer was read too.
+		j.size = max(j.size, int(m.read.Load()))
+	}
 	if err != nil || why != "" {
 		return err
 	}
@@ -278,14 +305,19 @@ func (j *job) do(ctx context.Context, caller Caller) error {
 
 // call runs a tool and says why it gave nothing, if so. Neither the call's
 // error nor the server's text goes further. An error only when ctx ended.
-func (b *batch) call(ctx context.Context, caller Caller, tool, name string) (mcp.Result, v1alpha1.PeakBlindSpotReason, error) {
+func (b *batch) call(ctx context.Context, caller Caller, m *meter, tool, name string) (mcp.Result, v1alpha1.PeakBlindSpotReason, error) {
 	args := map[string]any{"apiVersion": b.kind[0], "kind": b.kind[1], "namespace": b.space.name}
 	if name != "" {
 		args["name"] = name
 	}
 	cctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	res, err := caller.Call(cctx, b.cluster.Endpoint, tool, args)
+	ep := b.cluster.Endpoint
+	if c, ok := caller.(*mcp.Client); ok {
+		m.end = cancel
+		ep = m.endpoint(c, ep)
+	}
+	res, err := caller.Call(cctx, ep, tool, args)
 	switch {
 	case ctx.Err() != nil:
 		return mcp.Result{}, "", ctx.Err()
