@@ -22,8 +22,10 @@ const defaultSweepInterval = time.Hour
 // Sweeper deletes the peak reviews past their retention, every hour, on
 // the leader only (spec 19 §16). However old they are, each Coach keeps
 // its newest ended review and, for each peak still in its spec, the newest
-// ended review of that peak and the one its floor comes from. A Queued or
-// Running review is never deleted.
+// ended review of that peak and the one its floor comes from. Where that
+// newest one failed, was dropped or is silent, the newest completed,
+// non-silent one is kept beside it. A Queued or Running review is never
+// deleted.
 type Sweeper struct {
 	Client    client.Client
 	Namespace string
@@ -125,9 +127,16 @@ func kept(c *v1alpha1.TakeCareCoach, h records) records {
 		}
 		return nil
 	}
-	add(newest(func(*v1alpha1.TakeCarePeakReview) bool { return true }))
+	// The newest, and the newest that says something.
+	both := func(match func(*v1alpha1.TakeCarePeakReview) bool) {
+		add(newest(match))
+		add(newest(func(rv *v1alpha1.TakeCarePeakReview) bool {
+			return rv.Status.Phase == v1alpha1.RunCompleted && !rv.Spec.Silent && match(rv)
+		}))
+	}
+	both(func(*v1alpha1.TakeCarePeakReview) bool { return true })
 	for _, p := range c.Spec.Peaks {
-		add(newest(func(rv *v1alpha1.TakeCarePeakReview) bool { return about(rv, p.Name) }))
+		both(func(rv *v1alpha1.TakeCarePeakReview) bool { return about(rv, p.Name) })
 		covering, _ := h.covering(p)
 		add(covering)
 	}

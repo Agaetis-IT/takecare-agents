@@ -23,10 +23,71 @@ type fixedClock time.Time
 func (c fixedClock) Now() time.Time                       { return time.Time(c) }
 func (fixedClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
+// A review that failed, was dropped or is silent never replaces the last
+// real one: both are kept, whether its peak has changed since, or left the
+// spec.
+func TestTheLastRealReviewIsKept(t *testing.T) {
+	w := ahead(winter, 60)
+	changed := w
+	changed.LoadPercent = 900
+	const last, newer = "last-real", "newer"
+	for name, change := range map[string]func(*v1alpha1.TakeCarePeakReview){
+		"failed":       func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunFailed },
+		"dropped":      func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunDropped },
+		"a silent one": func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Silent = true },
+		"failed, no peaks named": func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Spec.Peaks, rv.Status.Peaks, rv.Status.Phase = nil, nil, v1alpha1.RunFailed
+		},
+		"silent, no peaks named": func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Silent, rv.Spec.Peaks = true, nil },
+	} {
+		for spec, peaks := range map[string][]v1alpha1.Peak{
+			"its peak changed": {changed},
+			"its peak left":    nil,
+			// Another peak's real review is the newest: the winter one is
+			// kept for its peak.
+			"another peak's is newer": {changed, ahead(spring, 90)},
+		} {
+			t.Run(name+", "+spec, func(t *testing.T) {
+				d := newDesk(t, peaks...)
+				want := []string{last, newer}
+				for i, n := range []string{"older", last, newer} {
+					d.add(n, func(rv *v1alpha1.TakeCarePeakReview) {
+						*rv = *ended0(n, -372+i, []v1alpha1.Peak{w}, 1, func(rv *v1alpha1.TakeCarePeakReview) {
+							rv.Spec.Peaks = []v1alpha1.PeakName{winter}
+							if n == newer {
+								change(rv)
+							}
+						})
+					})
+				}
+				if len(peaks) == 2 {
+					want = append(want, spring)
+					d.add(spring, func(rv *v1alpha1.TakeCarePeakReview) {
+						*rv = *ended0(spring, -369, peaks[1:], 1, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Peaks = []v1alpha1.PeakName{spring} })
+					})
+				}
+				_, err := (&Sweeper{Client: d.c, Namespace: ns, Clock: fixedClock(clock0)}).Sweep(context.Background())
+				rvs := d.reviews()
+				got := make([]string, 0, len(rvs))
+				for _, rv := range rvs {
+					got = append(got, rv.Name)
+				}
+				if name == "failed, no peaks named" && len(peaks) == 2 {
+					// About no peak, and no longer the newest.
+					want = []string{last, spring}
+				}
+				if err != nil || !slices.Equal(got, want) {
+					t.Errorf("kept %v (%v), want %v", got, err, want)
+				}
+			})
+		}
+	}
+}
+
 // Retention (spec 19 §16): however old, a Coach keeps its newest ended
 // review and, per peak still in its spec, the newest review of that peak
-// and the one its floor comes from; a Queued or Running review is never
-// deleted.
+// and the one its floor comes from, with the newest real one beside a
+// newest that was dropped; a Queued or Running review is never deleted.
 func TestSweep(t *testing.T) {
 	w := ahead(winter, 60)
 	d := newDesk(t, w)
@@ -86,8 +147,8 @@ func TestSweep(t *testing.T) {
 	}
 	s := &Sweeper{Client: d.c, Namespace: ns, Clock: fixedClock(clock0)}
 	n, err := s.Sweep(context.Background())
-	const want = "covering newest-ended no-coach-recent queued replay-newest-of-the-peak running"
-	if got := names(); err != nil || n != 7 || got != want {
+	const want = "covering gone-older newest-ended no-coach-recent queued replay-newest-of-the-peak running"
+	if got := names(); err != nil || n != 6 || got != want {
 		t.Errorf("deleted %d (%v), kept %s, want %s", n, err, got, want)
 	}
 	// The floor still comes from the review kept for it.

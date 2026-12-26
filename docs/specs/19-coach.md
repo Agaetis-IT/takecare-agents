@@ -697,7 +697,7 @@ The Coach's line in `takecare status` (spec 13 §3.2) comes after 1.0 (§2).
 
 ## 16. Retention
 
-`peakReviews.retention`: **8760h** (365 days) by default, as a chart value, so that last year's peak is still there when this year's is reviewed. Each Coach keeps its newest ended review and, per peak still in its spec, the newest review of that peak and the newest completed, non-silent review covering it, the one its floor comes from (§8), however old. Queued and Running records are never deleted. The leader's hourly sweep covers them.
+`peakReviews.retention`: **8760h** (365 days) by default, as a chart value, so that last year's peak is still there when this year's is reviewed. Each Coach keeps its newest ended review and, per peak still in its spec, the newest review of that peak and the newest completed, non-silent review covering it, the one its floor comes from (§8), however old. A review that failed, was dropped or is silent never takes the place of the last real one: where it is the newest, of the Coach or of a peak, the newest completed, non-silent one is kept beside it. Queued and Running records are never deleted. The leader's hourly sweep covers them.
 
 ## 17. Test plan
 
