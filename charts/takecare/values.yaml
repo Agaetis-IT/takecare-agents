@@ -267,6 +267,15 @@ maintenances:
   # are; Queued and Running ones are never deleted.
   retention: 8760h
 
+peakReviews:
+  # -- How long an ended review of the Coach (Completed, Failed, Dropped) is
+  # kept before the operator deletes it: 365 days, so that last year's peak
+  # is still there when this year's is reviewed. However old they are, each
+  # Coach keeps its newest ended review and, for each peak still in its
+  # spec, the newest review of that peak and the one its floor comes from;
+  # Queued and Running ones are never deleted. A positive duration.
+  retention: 8760h
+
 verdicts:
   # -- How long a person's verdict (TakeCareVerdict, ADR 0023) is kept
   # before the operator deletes it, whatever its target became.

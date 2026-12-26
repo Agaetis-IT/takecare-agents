@@ -105,6 +105,9 @@ type config struct {
 	// maintenanceRetention is how long an ended maintenance is kept; its
 	// sweep lands with the Mécano's runner (spec 12 §14, lot M3).
 	maintenanceRetention time.Duration
+	// peakReviewRetention is how long an ended peak review is kept (spec 19
+	// §16).
+	peakReviewRetention time.Duration
 	// verdictRetention is how long a person's verdict is kept (ADR 0023).
 	verdictRetention time.Duration
 	// demo runs the TakeCareDemo controller, with demoAppImage as
@@ -223,6 +226,8 @@ func run(args []string) error {
 		"How long an ended review is kept before it is deleted; each Kiné keeps its newest ended review.")
 	fs.DurationVar(&cfg.maintenanceRetention, "maintenance-retention", mecano.DefaultMaintenanceRetention,
 		"How long an ended maintenance is kept before it is deleted; each Mécano keeps its newest ended and newest published maintenances.")
+	fs.DurationVar(&cfg.peakReviewRetention, "peak-review-retention", coach.DefaultReviewRetention,
+		"How long an ended peak review is kept before it is deleted; each Coach keeps its newest ended review and, per declared peak, the newest review and the one its floor comes from.")
 	fs.DurationVar(&cfg.verdictRetention, "verdict-retention", verdict.DefaultRetention,
 		"How long a person's verdict is kept before it is deleted, whatever its target became.")
 	fs.DurationVar(&cfg.usageScrapeWait, "usage-scrape-wait", 30*time.Second,
@@ -261,6 +266,9 @@ func run(args []string) error {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 	if cfg.maintenanceRetention <= 0 {
 		return errors.New("maintenance-retention must be positive")
+	}
+	if cfg.peakReviewRetention <= 0 {
+		return errors.New("peak-review-retention must be positive")
 	}
 	if cfg.verdictRetention <= 0 {
 		return errors.New("verdict-retention must be positive")

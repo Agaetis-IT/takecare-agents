@@ -40,6 +40,7 @@ spec:
             - --investigation-max-kept={{ .Values.investigations.maxKept }}
             - --review-retention={{ .Values.reviews.retention }}
             - --maintenance-retention={{ .Values.maintenances.retention }}
+            - --peak-review-retention={{ .Values.peakReviews.retention }}
             - --verdict-retention={{ .Values.verdicts.retention }}
             - --conversation-retention={{ .Values.conversations.retention }}
             - --conversation-max-kept={{ .Values.conversations.maxKept }}
