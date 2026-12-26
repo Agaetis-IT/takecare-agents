@@ -4,6 +4,8 @@
 package collect
 
 import (
+	"cmp"
+	"context"
 	"slices"
 
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -14,6 +16,7 @@ import (
 const (
 	groupPolicy   = "policy"
 	factPods      = "pods"
+	factBudgets   = "podDisruptionBudgets"
 	fieldReplicas = "spec.replicas"
 )
 
@@ -37,10 +40,13 @@ func (b *budget) blocks(pods int, counted bool) bool {
 
 // disruption runs D-ZERO, D-NONE and D-OVER on every workload of the
 // namespace, at the replicas it asks for today.
-func (s *space) disruption(rv *review) {
+func (s *space) disruption(ctx context.Context, rv *review) error {
 	pods := make([]int, len(s.budgets))
-	for i, b := range s.budgets {
-		for _, w := range s.workloads {
+	for _, w := range s.workloads {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		for i, b := range s.budgets {
 			if b.selector.Matches(w.labels) {
 				pods[i] += w.replicas
 			}
@@ -48,37 +54,52 @@ func (s *space) disruption(rv *review) {
 	}
 	counted := !s.partial[kindDeployment] && !s.partial[kindStatefulSet]
 	for _, w := range s.workloads {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if w.replicas == 0 {
 			continue
 		}
 		var selecting []string
+		var blocking string
+		var zero facts
 		for i, b := range s.budgets {
 			if !b.selector.Matches(w.labels) {
 				continue
 			}
 			selecting = append(selecting, b.name)
 			if b.blocks(pods[i], counted) {
-				rv.find(v1alpha1.CheckPDBZero, w.ref, s.reference(groupPolicy, kindPDB, b.name), s.zeroFacts(w, b, pods[i])...)
+				blocking = cmp.Or(blocking, b.name)
+				zero.add(func() []v1alpha1.PeakFact { return zeroFacts(w, b, pods[i], zero.list) })
 			}
+		}
+		if zero.n > 0 {
+			list := zero.list
+			if zero.cut {
+				list = zero.counted(factBudgets, "spec.selector")
+			}
+			rv.find(v1alpha1.CheckPDBZero, w.ref, s.reference(groupPolicy, kindPDB, blocking), list...)
 		}
 		switch {
 		case len(selecting) > 1:
-			rv.find(v1alpha1.CheckPDBOverlap, w.ref, s.reference(groupPolicy, kindPDB, slices.Min(selecting)),
-				count("podDisruptionBudgets", len(selecting), "spec.selector"))
+			rv.find(v1alpha1.CheckPDBOverlap, w.ref, s.reference(groupPolicy, kindPDB, selecting[0]),
+				count(factBudgets, len(selecting), "spec.selector"))
 		case len(selecting) == 0 && w.replicas >= 2 && !s.partial[kindPDB]:
 			rv.find(v1alpha1.CheckPDBNone, w.ref, v1alpha1.ObjectReference{Group: "apps", Kind: string(w.ref.Kind), Namespace: s.name, Name: w.ref.Name},
 				count(factPods, w.replicas, fieldReplicas))
 		}
 	}
+	return nil
 }
 
-// zeroFacts names the VPA whose evictions the budget blocks too.
-func (s *space) zeroFacts(w *workload, b *budget, pods int) []v1alpha1.PeakFact {
-	facts := []v1alpha1.PeakFact{count(factPods, pods, fieldReplicas), count(b.field, b.limit(pods), "spec."+b.field)}
-	if v := s.vpa(w); v != nil && slices.Contains([]string{vpaRecreate, vpaAuto, vpaInPlace}, v.mode) {
-		facts = append(facts, v1alpha1.PeakFact{Name: "verticalPodAutoscaler", Value: v.name, From: "spec.updatePolicy.updateMode"})
+// zeroFacts are a budget's that said does not hold yet. They name the VPA
+// whose evictions the budget blocks too.
+func zeroFacts(w *workload, b *budget, pods int, said []v1alpha1.PeakFact) []v1alpha1.PeakFact {
+	list := []v1alpha1.PeakFact{count(factPods, pods, fieldReplicas), count(b.field, b.limit(pods), "spec."+b.field)}
+	if v := w.vpa(); v != nil && slices.Contains([]string{vpaRecreate, vpaAuto, vpaInPlace}, v.mode) {
+		list = append(list, v1alpha1.PeakFact{Name: "verticalPodAutoscaler", Value: v.name, From: "spec.updatePolicy.updateMode"})
 	}
-	return facts
+	return slices.DeleteFunc(list, func(f v1alpha1.PeakFact) bool { return slices.Contains(said, f) })
 }
 
 // addPDB is D-NONE's change: a budget named after the workload that lets

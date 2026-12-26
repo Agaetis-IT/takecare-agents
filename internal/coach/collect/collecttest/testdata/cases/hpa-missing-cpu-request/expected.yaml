@@ -20,7 +20,7 @@ verdicts:
 blindSpots:
   # Blind for every peak first, then per peak; by reason within each.
   - { reason: NoMap }
-  - { reason: VPANotListed, ref: kubernetes, checks: [V-MAX, V-HPA, V-MULTI] }
+  - { reason: VPANotListed, ref: kubernetes, checks: [R-LIM, V-MAX, V-HPA, V-MULTI] }
   - reason: MetricsRouteUnproven
     peak: winter-sales
     ref: prometheus

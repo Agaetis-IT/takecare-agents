@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
@@ -25,8 +26,16 @@ const (
 	// maxGets bounds the objects one review gets one by one, all
 	// connectors together.
 	maxGets = 2000
+	// maxBytes bounds the answers one review reads, and so what it keeps
+	// of them: 32 KiB for each of maxGets objects, several times a usual
+	// workload's, in an operator limited to 512 MiB by default. What one
+	// answer may weigh is the client's to bound.
+	maxBytes = 64 << 20
 	// readConcurrency is how many calls run at once.
 	readConcurrency = 8
+	// readWave is how many calls are charged to maxBytes together, in
+	// their own order: the same answers are cut at the same place.
+	readWave = 8 * readConcurrency
 )
 
 // reasonGone is an object deleted between its list and its get: it no
@@ -45,15 +54,42 @@ type space struct {
 	// partial are the kinds not fully read: "there is none" cannot be said
 	// of them.
 	partial map[[2]string]bool
+	// filled are the resources for which a LimitRange gives a container
+	// without a request one. Set by link.
+	filled map[corev1.ResourceName]bool
 }
 
-// workload finds a workload read in the namespace; nil when it was not.
-func (s *space) workload(ref v1alpha1.WorkloadRef) *workload {
-	i := slices.IndexFunc(s.workloads, func(w *workload) bool { return w.ref == ref })
-	if i < 0 {
-		return nil
+// link gives each workload what scales it and what acts on it, so that no
+// check goes through the whole namespace for each workload.
+func (s *space) link() {
+	byRef := make(map[v1alpha1.WorkloadRef]*workload, len(s.workloads))
+	for _, w := range s.workloads {
+		byRef[w.ref] = w
 	}
-	return s.workloads[i]
+	for _, h := range s.hpas {
+		if h.target != nil && byRef[*h.target] != nil {
+			w := byRef[*h.target]
+			w.hpas = append(w.hpas, h)
+		}
+	}
+	for _, v := range s.vpas {
+		if v.target != nil && v.mode != vpaOff && byRef[*v.target] != nil {
+			w := byRef[*v.target]
+			w.vpas = append(w.vpas, v)
+		}
+	}
+	s.filled = map[corev1.ResourceName]bool{}
+	for _, l := range s.ranges {
+		for _, i := range l.items {
+			for _, r := range resources {
+				// The API server derives a default request from the default
+				// limit, and that one from the maximum.
+				if i.Type == corev1.LimitTypeContainer && (i.DefaultRequest.of(r) != nil || i.Default.of(r) != nil || i.Max.of(r) != nil) {
+					s.filled[r] = true
+				}
+			}
+		}
+	}
 }
 
 func (s *space) keep(o any) {
@@ -71,16 +107,26 @@ func (s *space) keep(o any) {
 	}
 }
 
-// batch is one kind of one namespace: its names, then its objects. why is
-// how its list failed, fails how each get did, both empty when read.
+// batch is one kind of one namespace: its list, then a get per name. why
+// is how the list failed, empty when it was read.
 type batch struct {
 	cluster *Cluster
 	space   *space
 	kind    [2]string
 	why     v1alpha1.PeakBlindSpotReason
 	names   []string
-	objects []any
-	fails   []v1alpha1.PeakBlindSpotReason
+	gets    []*job
+}
+
+// job is one call of a batch: its list when it has no name, else the get
+// of that object. why is how it failed, empty when it was read.
+type job struct {
+	batch  *batch
+	name   string
+	size   int
+	why    v1alpha1.PeakBlindSpotReason
+	names  []string
+	object any
 }
 
 // read reads the scope through its clusters, and declares in rv what it
@@ -90,6 +136,7 @@ type batch struct {
 func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, error) {
 	var spaces []*space
 	var batches []*batch
+	var lists []*job
 	taken := map[string]bool{}
 	for i := range in.Clusters {
 		cl := &in.Clusters[i]
@@ -97,18 +144,18 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 			if !slices.Contains(in.Spec.Scope.Namespaces, v1alpha1.Namespace(ns)) {
 				continue
 			}
-			s := &space{connector: cl.Connector, name: ns, partial: map[[2]string]bool{}}
-			for _, kind := range mcp.CoachKinds {
-				b := &batch{cluster: cl, space: s, kind: kind}
-				if cl.NotReady || taken[ns] {
-					b.why = v1alpha1.PeakBlindConnectorNotReady
-				}
-				batches = append(batches, b)
-			}
-			if !taken[ns] {
-				spaces = append(spaces, s)
+			if cl.NotReady || taken[ns] {
+				rv.blind(v1alpha1.PeakBlindConnectorNotReady, cl.Connector+":"+ns, objectChecks)
+				taken[ns] = true
+				continue
 			}
 			taken[ns] = true
+			s := &space{connector: cl.Connector, name: ns, partial: map[[2]string]bool{}}
+			spaces = append(spaces, s)
+			for _, kind := range mcp.CoachKinds {
+				b := &batch{cluster: cl, space: s, kind: kind}
+				batches, lists = append(batches, b), append(lists, &job{batch: b})
+			}
 		}
 	}
 	for _, ns := range in.Spec.Scope.Namespaces {
@@ -116,74 +163,117 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 			rv.blind(v1alpha1.PeakBlindConnectorNotReady, string(ns), objectChecks)
 		}
 	}
-	if err := listAll(ctx, caller, batches); err != nil {
+	r := &reader{caller: caller, left: maxBytes}
+	if err := r.run(ctx, lists); err != nil {
 		return nil, err
 	}
+	for _, j := range lists {
+		j.batch.why, j.batch.names = j.why, j.names
+	}
 	budgetGets(batches, maxGets)
-	if err := getAll(ctx, caller, batches); err != nil {
+	var gets []*job
+	for _, b := range batches {
+		for _, name := range b.names {
+			b.gets = append(b.gets, &job{batch: b, name: name})
+		}
+		gets = append(gets, b.gets...)
+	}
+	if err := r.run(ctx, gets); err != nil {
 		return nil, err
 	}
 	for _, b := range batches {
 		b.settle(rv)
 	}
+	for _, s := range spaces {
+		s.link()
+	}
 	return spaces, nil
 }
 
-func listAll(ctx context.Context, caller Caller, batches []*batch) error {
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(readConcurrency)
-	for _, b := range batches {
-		if b.why != "" {
-			continue
-		}
-		g.Go(func() error {
-			res, why, err := b.call(gctx, caller, toolList, "")
-			if err != nil || why != "" {
-				b.why = why
-				return err
-			}
-			if b.names, err = parseList(res, b.kind, b.space.name); err != nil {
-				b.why = v1alpha1.PeakBlindAnswerUnknown
-			}
-			return nil
-		})
-	}
-	return g.Wait()
-}
-
 // budgetGets cuts each batch whose objects would pass the bound: nothing
-// of it is read, so that a part is never taken for the whole.
+// of it is read, so that a part is never taken for the whole. Namespaces
+// share the bound: each may use an equal part, and what the smaller ones
+// leave goes to the larger ones.
 func budgetGets(batches []*batch, limit int) {
+	needs := map[*space]int{}
+	var spaces []*space
 	for _, b := range batches {
-		if len(b.names) > limit {
-			b.why, b.names = v1alpha1.PeakBlindAnswerCut, nil
+		if _, known := needs[b.space]; !known {
+			spaces = append(spaces, b.space)
 		}
-		limit -= len(b.names)
+		needs[b.space] += len(b.names)
+	}
+	slices.SortStableFunc(spaces, func(a, b *space) int { return needs[a] - needs[b] })
+	for i, s := range spaces {
+		part := limit / (len(spaces) - i)
+		for _, b := range batches {
+			if b.space != s {
+				continue
+			}
+			if len(b.names) > part {
+				b.why, b.names = v1alpha1.PeakBlindAnswerCut, nil
+			}
+			part -= len(b.names)
+			limit -= len(b.names)
+		}
 	}
 }
 
-func getAll(ctx context.Context, caller Caller, batches []*batch) error {
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(readConcurrency)
-	for _, b := range batches {
-		b.objects = make([]any, len(b.names))
-		b.fails = make([]v1alpha1.PeakBlindSpotReason, len(b.names))
-		for i, name := range b.names {
-			g.Go(func() error {
-				res, why, err := b.call(gctx, caller, toolGet, name)
-				if err != nil || why != "" {
-					b.fails[i] = why
-					return err
-				}
-				// Parsed here, so that no answer outlives its call.
-				if b.objects[i], err = parseObject(res.Structured, b.kind, b.space.name, name); err != nil {
-					b.fails[i] = v1alpha1.PeakBlindAnswerUnknown
-				}
-				return nil
-			})
+// reader runs a review's calls. left is how many bytes of answers it may
+// still read.
+type reader struct {
+	caller Caller
+	left   int
+}
+
+// run runs the calls, some at once. Past the byte budget the rest is cut:
+// not called, or dropped when it was.
+func (r *reader) run(ctx context.Context, jobs []*job) error {
+	for wave := range slices.Chunk(jobs, readWave) {
+		g, gctx := errgroup.WithContext(ctx)
+		g.SetLimit(readConcurrency)
+		for _, j := range wave {
+			if r.left < 0 {
+				j.why = v1alpha1.PeakBlindAnswerCut
+				continue
+			}
+			g.Go(func() error { return j.do(gctx, r.caller) })
+		}
+		if err := g.Wait(); err != nil {
+			return err
+		}
+		for _, j := range wave {
+			if r.left -= j.size; r.left < 0 && j.why == "" {
+				j.names, j.object, j.why = nil, nil, v1alpha1.PeakBlindAnswerCut
+			}
 		}
 	}
-	return g.Wait()
+	return nil
+}
+
+// do calls and parses, so that no answer outlives its call.
+func (j *job) do(ctx context.Context, caller Caller) error {
+	b, tool := j.batch, toolList
+	if j.name != "" {
+		tool = toolGet
+	}
+	res, why, err := b.call(ctx, caller, tool, j.name)
+	j.size, j.why = len(res.Text)+len(res.Structured), why
+	if err != nil || why != "" {
+		return err
+	}
+	if tool == toolList {
+		j.names, err = parseList(res, b.kind, b.space.name)
+	} else {
+		j.object, err = parseObject(res.Structured, b.kind, b.space.name, j.name)
+	}
+	switch {
+	case errors.Is(err, errPart):
+		j.why = v1alpha1.PeakBlindAnswerCut
+	case err != nil:
+		j.why = v1alpha1.PeakBlindAnswerUnknown
+	}
+	return nil
 }
 
 // call runs a tool and says why it gave nothing, if so. Neither the call's
@@ -207,11 +297,11 @@ func (b *batch) call(ctx context.Context, caller Caller, tool, name string) (mcp
 		return res, "", nil
 	// The error texts of kubernetes-mcp-server v0.0.67 (testdata).
 	case strings.Contains(res.Text, " is forbidden: "), strings.Contains(res.Text, "no matches for kind"):
-		return mcp.Result{}, cmp.Or(notListed[b.kind], v1alpha1.PeakBlindConnectorNotReady), nil
+		return res, cmp.Or(notListed[b.kind], v1alpha1.PeakBlindConnectorNotReady), nil
 	case tool == toolGet && strings.HasSuffix(strings.TrimSpace(res.Text), " not found"):
-		return mcp.Result{}, reasonGone, nil
+		return res, reasonGone, nil
 	}
-	return mcp.Result{}, v1alpha1.PeakBlindAnswerUnknown, nil
+	return res, v1alpha1.PeakBlindAnswerUnknown, nil
 }
 
 // notListed is why a kind that needs the connector's extraResources, a
@@ -220,34 +310,41 @@ var notListed = map[[2]string]v1alpha1.PeakBlindSpotReason{
 	kindPDB: v1alpha1.PeakBlindPDBNotListed, kindVPA: v1alpha1.PeakBlindVPANotListed,
 }
 
-// settle keeps what the batch read and declares what it did not.
+// settle keeps what the batch read and declares what it did not. A list
+// whose objects are all gone is not one of an empty namespace: something
+// is wrong with the answers.
 func (b *batch) settle(rv *review) {
+	if len(b.gets) > 0 && !slices.ContainsFunc(b.gets, func(j *job) bool { return j.why != reasonGone }) {
+		b.why = v1alpha1.PeakBlindAnswerUnknown
+	}
 	if b.why != "" {
 		b.unread(rv, b.why, "")
 	}
-	for i, name := range b.names {
-		switch b.fails[i] {
+	for _, j := range b.gets {
+		switch j.why {
 		case "":
-			b.space.keep(b.objects[i])
+			b.space.keep(j.object)
 		case reasonGone:
 		default:
-			b.unread(rv, b.fails[i], "/"+name)
+			b.unread(rv, j.why, j.name)
 		}
 	}
 }
 
+// unread declares an object, or the whole kind when it has no name.
 func (b *batch) unread(rv *review, why v1alpha1.PeakBlindSpotReason, name string) {
 	b.space.partial[b.kind] = true
-	ref, checks := b.space.ref(b.kind)+name, blinds[b.kind]
-	if why == notListed[b.kind] {
-		// VPANotListed leaves R-LIM out, so that it leaves the verdict as
-		// it is (spec 19 §6.2).
-		ref, checks = b.space.connector, without(checks, v1alpha1.CheckLimitRange)
+	switch {
+	case why == notListed[b.kind]:
+		rv.blind(why, b.space.connector, blinds[b.kind])
+	case name == "":
+		rv.blind(why, b.space.ref(b.kind[1]), blinds[b.kind])
+	default:
+		rv.blindObject(why, b.space.ref(b.kind[1]), name, blinds[b.kind])
 	}
-	rv.blind(why, ref, checks)
 }
 
 // ref is a kind of the namespace, in a blind spot.
-func (s *space) ref(kind [2]string) string {
-	return s.connector + ":" + s.name + "/" + kind[1]
+func (s *space) ref(kind string) string {
+	return s.connector + ":" + s.name + "/" + kind
 }

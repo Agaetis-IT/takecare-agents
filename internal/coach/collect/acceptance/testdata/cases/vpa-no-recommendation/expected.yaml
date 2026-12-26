@@ -12,6 +12,7 @@ findings:
     severity: Gives
     object: { kind: LimitRange, namespace: shop, name: shop-limits }
     facts:
+      - { name: verticalPodAutoscaler, value: checkout-vpa, from: "spec.targetRef" }
       - { name: minAllowed, value: "2147483648", from: "spec.resourcePolicy.containerPolicies[app].minAllowed.memory" }
       - { name: limitRangeMax, value: "1073741824", from: "spec.limits[Container].max.memory" }
   - id: V-HPA/winter-sales/shop/Deployment/checkout-api

@@ -12,6 +12,7 @@ findings:
     severity: Gives
     object: { kind: LimitRange, namespace: shop, name: pod-limits }
     facts:
+      - { name: verticalPodAutoscaler, value: checkout-api, from: "spec.targetRef" }
       - { name: minAllowed, value: "2", from: "spec.resourcePolicy.containerPolicies[app].minAllowed.cpu" }
       - { name: limitRangeMax, value: "1", from: "spec.limits[Pod].max.cpu" }
 verdicts:

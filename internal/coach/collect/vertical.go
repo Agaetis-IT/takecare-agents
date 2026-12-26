@@ -4,16 +4,24 @@
 package collect
 
 import (
+	"context"
+	"math"
 	"slices"
 	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
 const groupVPA = "autoscaling.k8s.io"
+
+// verticalChecks are the layer's, and alone those of one workload that
+// several VPAs act on: V-MULTI says so, the others are not computed.
+var (
+	verticalChecks = []v1alpha1.PeakCheck{v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA, v1alpha1.CheckVPAMultiple}
+	aloneChecks    = []v1alpha1.PeakCheck{v1alpha1.CheckLimitRange, v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA}
+)
 
 // policy is the container's own policy, else the one for every container,
 // as the VPA picks it (VPA 1.8.1, GetContainerResourcePolicy).
@@ -40,67 +48,56 @@ func (v *vpa) sets(c container, r corev1.ResourceName) bool {
 	return v.moves(c, r) && v.targets[c.name].of(r) != nil
 }
 
-// targeting are the VPAs that act on the workload: one in Off only
-// recommends.
-func (s *space) targeting(w *workload) []*vpa {
-	var out []*vpa
-	for _, v := range s.vpas {
-		if v.target != nil && *v.target == w.ref && v.mode != vpaOff {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
 // vpa is the workload's one VPA; nil with none, or with several, whose
 // effect upstream calls undefined.
-func (s *space) vpa(w *workload) *vpa {
-	if all := s.targeting(w); len(all) == 1 {
-		return all[0]
+func (w *workload) vpa() *vpa {
+	if len(w.vpas) == 1 {
+		return w.vpas[0]
 	}
 	return nil
 }
 
 // vertical runs V-MULTI, V-HPA and R-LIM on every workload of the
 // namespace, and notes a deprecated mode.
-func (s *space) vertical(rv *review) {
-	for _, w := range s.workloads {
-		all := s.targeting(w)
-		if len(all) > 1 {
-			rv.find(v1alpha1.CheckVPAMultiple, w.ref, s.reference(groupVPA, kindVPA, all[0].name), count("verticalPodAutoscalers", len(all), "spec.targetRef"))
+func (s *space) vertical(ctx context.Context, rv *review) error {
+	for _, v := range s.vpas {
+		if v.target == nil {
+			rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, s.ref(kindVPA[1]), v.name, verticalChecks)
 		}
-		if len(all) != 1 {
+	}
+	for _, w := range s.workloads {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if n := len(w.vpas); n > 1 {
+			rv.find(v1alpha1.CheckVPAMultiple, w.ref, s.reference(groupVPA, kindVPA, w.vpas[0].name), count("verticalPodAutoscalers", n, "spec.targetRef"))
+			rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, s.ref(string(w.ref.Kind)), w.ref.Name, aloneChecks)
+		}
+		v := w.vpa()
+		if v == nil {
 			continue
 		}
-		v := all[0]
 		if v.mode == vpaAuto {
 			rv.note(v1alpha1.NoteVPAAutoDeprecated, w.ref)
 		}
-		if shared := s.shared(w, v); len(shared) > 0 {
+		if shared := w.shared(v); len(shared) > 0 {
 			rv.find(v1alpha1.CheckVPAWithHPA, w.ref, s.reference(groupVPA, kindVPA, v.name), shared...)
 		}
-		for _, l := range s.ranges {
-			if above := l.below(w, v); len(above) > 0 {
-				rv.find(v1alpha1.CheckLimitRange, w.ref, s.reference("", kindLimitRange, l.name), above...)
-			}
-		}
+		s.above(rv, w, v)
 	}
+	return nil
 }
 
 // shared counts, per resource, the autoscalers' metrics on a request the
 // VPA moves.
-func (s *space) shared(w *workload, v *vpa) []v1alpha1.PeakFact {
+func (w *workload) shared(v *vpa) []v1alpha1.PeakFact {
 	var facts []v1alpha1.PeakFact
 	for _, r := range resources {
+		moved := slices.DeleteFunc(slices.Clone(w.containers), func(c container) bool { return !v.moves(c, r) })
 		n := 0
-		for _, h := range s.hpas {
-			if h.target == nil || *h.target != w.ref {
-				continue
-			}
+		for _, h := range w.hpas {
 			for _, m := range h.metrics {
-				if m.resource == r && slices.ContainsFunc(w.containers, func(c container) bool {
-					return (m.container == "" || m.container == c.name) && v.moves(c, r)
-				}) {
+				if m.resource == r && slices.ContainsFunc(moved, func(c container) bool { return m.container == "" || m.container == c.name }) {
 					n++
 				}
 			}
@@ -114,33 +111,80 @@ func (s *space) shared(w *workload, v *vpa) []v1alpha1.PeakFact {
 
 var sharedMetrics = map[corev1.ResourceName]string{corev1.ResourceCPU: "sharedCpuMetrics", corev1.ResourceMemory: "sharedMemoryMetrics"}
 
-// below lists where the range's maximum is under what the VPA sets at the
-// least: the VPA's own policy wins over the range, whose admission then
-// refuses the pod (VPA 1.8.1, docs/features.md).
-func (l *limitRange) below(w *workload, v *vpa) []v1alpha1.PeakFact {
-	var facts []v1alpha1.PeakFact
+// above is R-LIM: where a range's maximum is under what the VPA sets at the
+// least, one policy, resource, then range after the other. The VPA's own
+// policy wins over the range, whose admission then refuses the pod (VPA
+// 1.8.1, docs/features.md). The finding names the first range by name; a
+// maximum read from another one says which.
+func (s *space) above(rv *review, w *workload, v *vpa) {
+	type bound struct {
+		policy string
+		r      corev1.ResourceName
+	}
+	least := map[bound]*quantity{}
+	var bounds []bound
 	for _, c := range w.containers {
 		p := v.policy(c.name)
 		for _, r := range resources {
-			least := p.MinAllowed.of(r)
-			if least == nil || !v.moves(c, r) {
-				continue
-			}
-			for _, i := range l.items {
-				if most := i.Max.of(r); most != nil && i.Type != corev1.LimitTypePersistentVolumeClaim && least.Cmp(*most) > 0 {
-					facts = append(facts,
-						v1alpha1.PeakFact{Name: "minAllowed", Value: amount(r, least), From: "spec.resourcePolicy.containerPolicies[" + p.ContainerName + "].minAllowed." + string(r)},
-						v1alpha1.PeakFact{Name: "limitRangeMax", Value: amount(r, most), From: "spec.limits[" + string(i.Type) + "].max." + string(r)})
-				}
+			b := bound{p.ContainerName, r}
+			if q := p.MinAllowed.of(r); q != nil && least[b] == nil && v.moves(c, r) {
+				least[b], bounds = q, append(bounds, b)
 			}
 		}
 	}
-	return facts
+	first := slices.IndexFunc(s.ranges, func(l *limitRange) bool {
+		return slices.ContainsFunc(l.items, func(i limitItem) bool {
+			return slices.ContainsFunc(bounds, func(b bound) bool { return i.under(b.r, least[b]) })
+		})
+	})
+	if first < 0 {
+		return
+	}
+	found := facts{list: []v1alpha1.PeakFact{{Name: "verticalPodAutoscaler", Value: v.name, From: "spec.targetRef"}}}
+	for _, b := range bounds {
+		said := false
+		for n, l := range s.ranges {
+			for _, i := range l.items {
+				if !i.under(b.r, least[b]) {
+					continue
+				}
+				found.add(func() []v1alpha1.PeakFact {
+					from := "spec.limits[" + string(i.Type) + "].max." + string(b.r)
+					if n != first {
+						from = kindLimitRange[1] + "/" + l.name + ": " + from
+					}
+					pair := []v1alpha1.PeakFact{{Name: "limitRangeMax", Value: amount(b.r, i.Max.of(b.r)), From: shorten(from)}}
+					if !said {
+						said = true
+						pair = slices.Insert(pair, 0, v1alpha1.PeakFact{Name: "minAllowed", Value: amount(b.r, least[b]),
+							From: "spec.resourcePolicy.containerPolicies[" + b.policy + "].minAllowed." + string(b.r)})
+					}
+					return pair
+				})
+			}
+		}
+	}
+	list := found.list
+	if found.cut {
+		list = found.counted("limitRangeConflicts", "spec.limits")
+	}
+	rv.find(v1alpha1.CheckLimitRange, w.ref, s.reference("", kindLimitRange, s.ranges[first].name), list...)
 }
 
-// amount writes a quantity in cores or in bytes.
-func amount(r corev1.ResourceName, q *resource.Quantity) string {
-	if r == corev1.ResourceCPU {
+// under says whether the item's maximum for r is below what a container
+// gets at the least.
+func (i limitItem) under(r corev1.ResourceName, least *quantity) bool {
+	most := i.Max.of(r)
+	return most != nil && i.Type != corev1.LimitTypePersistentVolumeClaim && least.Cmp(most.Quantity) > 0
+}
+
+// amount writes a quantity in cores or in bytes; one too large to count
+// in thousandths, as Kubernetes writes it.
+func amount(r corev1.ResourceName, q *quantity) string {
+	switch {
+	case q.CmpInt64(math.MaxInt64/1000) > 0:
+		return q.String()
+	case r == corev1.ResourceCPU:
 		return strconv.FormatFloat(float64(q.MilliValue())/1000, 'f', -1, 64)
 	}
 	return strconv.FormatInt(q.Value(), 10)

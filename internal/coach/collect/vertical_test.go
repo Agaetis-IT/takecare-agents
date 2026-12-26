@@ -6,6 +6,7 @@ package collect_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -17,6 +18,7 @@ const (
 	vpaAPI  = "autoscaling.k8s.io/v1"
 	vpaKind = "VerticalPodAutoscaler"
 	onePDB  = "maxUnavailable: 1"
+	maxCPU  = "spec.limits[Container].max.cpu"
 	// recommended is a recommendation for the container app.
 	recommended = "{containerRecommendations: [{containerName: app, target: {cpu: 300m, memory: 200Mi}}]}"
 	ceiling     = `---
@@ -85,7 +87,7 @@ func TestUpdateModes(t *testing.T) {
 func TestVertical(t *testing.T) {
 	const (
 		vhpa  = "V-HPA/winter-sales/shop/Deployment/api Tight VerticalPodAutoscaler/v: "
-		rlim  = "R-LIM/winter-sales/shop/Deployment/api Gives LimitRange/bounds: "
+		rlim  = "R-LIM/winter-sales/shop/Deployment/api Gives LimitRange/bounds: verticalPodAutoscaler=v "
 		multi = "V-MULTI/winter-sales/shop/Deployment/api Tight VerticalPodAutoscaler/a: verticalPodAutoscalers=2"
 	)
 	app := workload("api", requested) + pdb("api", "api", onePDB)
@@ -111,6 +113,8 @@ func TestVertical(t *testing.T) {
 		{"a policy Off", scaled + vpa("v", "", "{containerName: '*', mode: 'Off'}", recommended), nil, false},
 		{"the container's own policy wins", scaled + vpa("v", "", "{containerName: '*', mode: 'Off'}, {containerName: app, mode: Auto, controlledValues: RequestsOnly}", recommended),
 			[]string{vhpa + "sharedCpuMetrics=1"}, true},
+		{"shared whatever the target type", app + hpa("api", "api", "{type: Resource, resource: {name: cpu, target: {type: AverageValue}}}", healthy) + vpa("v", "", "", recommended),
+			[]string{vhpa + "sharedCpuMetrics=1"}, true},
 		{"an external metric is not shared", app + hpa("api", "api", "{type: External, external: {target: {type: Value}}}", healthy) + vpa("v", "", "", recommended), nil, true},
 		{"a metric on a container it leaves alone", app +
 			hpa("api", "api", "{type: ContainerResource, containerResource: {name: cpu, container: app, target: {type: Utilization}}}", healthy) +
@@ -133,7 +137,11 @@ func TestVertical(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			res := review(t, input(shop), tc.objects)
 			expect(t, "findings", findings(res), tc.findings)
-			expect(t, "blind spots", blind(res), nil)
+			var unseen []string
+			if tc.name == "two" {
+				unseen = []string{"AnswerUnknown kubernetes:shop/Deployment/api: [R-LIM V-MAX V-HPA]"}
+			}
+			expect(t, "blind spots", blind(res), unseen)
 			if got := slices.Contains(notes(res), string(v1alpha1.NoteProjectionByReplicas)); got != tc.byReplicas {
 				t.Errorf("projected by replicas = %t, want %t", got, tc.byReplicas)
 			}
@@ -149,16 +157,95 @@ func TestLimitRangeFacts(t *testing.T) {
 		t.Fatalf("findings = %v", findings(res))
 	}
 	f := res.Findings[0]
-	expect(t, "sources", []string{string(f.Layer), f.Facts[0].From, f.Facts[1].From},
-		[]string{"quota", "spec.resourcePolicy.containerPolicies[*].minAllowed.cpu", "spec.limits[Container].max.cpu"})
+	expect(t, "sources", append([]string{string(f.Layer)}, sources(f)...),
+		[]string{"quota", "spec.targetRef", "spec.resourcePolicy.containerPolicies[*].minAllowed.cpu", maxCPU})
 	if res.Verdicts[0].Verdict != v1alpha1.PeakNotReady {
 		t.Errorf("verdict = %v", res.Verdicts)
 	}
 }
 
+func sources(f v1alpha1.PeakFinding) []string {
+	out := make([]string, 0, len(f.Facts))
+	for _, x := range f.Facts {
+		out = append(out, x.From)
+	}
+	return out
+}
+
+// ranged is a LimitRange with a CPU maximum for a container.
+func ranged(name, most string) string {
+	return fmt.Sprintf(`---
+apiVersion: v1
+kind: LimitRange
+metadata: {name: %s, namespace: shop}
+spec: {limits: [{type: Container, max: {cpu: %s}}]}
+`, name, most)
+}
+
+// Two ranges on one workload are told apart: the finding names the first,
+// and a maximum read from the other says so.
+func TestTwoLimitRanges(t *testing.T) {
+	const own, every = "spec.resourcePolicy.containerPolicies[app].minAllowed.cpu", "spec.resourcePolicy.containerPolicies[*].minAllowed.cpu"
+	app := workload("api", "containers: [{name: app}, {name: proxy}, {name: other}]") + pdb("api", "api", onePDB)
+	res := review(t, input(shop), app+ranged("a", "8")+ranged("c", "500m")+ranged("b", "250m")+
+		vpa("v", "", "{containerName: '*', minAllowed: {cpu: 300m}}, {containerName: app, minAllowed: {cpu: 1}}", "{}"))
+	expect(t, "findings", findings(res), []string{"R-LIM/winter-sales/shop/Deployment/api Gives LimitRange/b: verticalPodAutoscaler=v " +
+		"minAllowed=1 limitRangeMax=0.25 limitRangeMax=0.5 minAllowed=0.3 limitRangeMax=0.25"})
+	expect(t, "sources", sources(res.Findings[0]), []string{"spec.targetRef", own, maxCPU, "LimitRange/c: " + maxCPU, every, maxCPU})
+}
+
+// Past twenty facts the first one counts every pair, and each pair kept is
+// whole. An amount no counter holds is written as Kubernetes does.
+func TestManyLimitRanges(t *testing.T) {
+	var names, policies, ranges strings.Builder
+	for i := range 12 {
+		fmt.Fprintf(&names, "{name: c%d}, ", i)
+		fmt.Fprintf(&policies, "{containerName: c%d, minAllowed: {cpu: '1e%d'}}, ", i, 30+i)
+	}
+	ranges.WriteString(ranged("a", "1") + ranged("b", "2E"))
+	res := review(t, input(shop), workload("api", "containers: ["+names.String()+"]")+pdb("api", "api", onePDB)+ranges.String()+
+		vpa("v", "", strings.TrimSuffix(policies.String(), ", "), "{}"))
+	if len(res.Findings) != 1 {
+		t.Fatalf("findings = %v", findings(res))
+	}
+	facts := res.Findings[0].Facts
+	if len(facts) > 20 || facts[0].Name != "limitRangeConflicts" || facts[0].Value != "24" || facts[1].Value != "v" || facts[2].Value != "1e30" || facts[4].Value != "2E" {
+		t.Errorf("facts = %+v", facts)
+	}
+	if last := facts[len(facts)-1]; last.Name != "limitRangeMax" {
+		t.Errorf("the last fact is %+v, a pair cut in two", last)
+	}
+}
+
+// What a VPA targets is found by its kind alone, as the VPA does; one on
+// another kind is a blind spot of the vertical checks.
+func TestVPATarget(t *testing.T) {
+	const multi = "V-HPA/winter-sales/shop/Deployment/api Tight VerticalPodAutoscaler/v: sharedCpuMetrics=1"
+	app := workload("api", requested) + pdb("api", "api", onePDB) + hpa("api", "api", cpuTarget, healthy)
+	acting := vpa("v", "", "", recommended)
+	const ref = "apiVersion: apps/v1, kind: Deployment, name: api}, "
+	for _, tc := range []struct {
+		name, ref       string
+		findings, blind []string
+	}{
+		{"no apiVersion", "kind: Deployment, name: api}, ", []string{multi}, nil},
+		{"an old one", "apiVersion: extensions/v1beta1, kind: Deployment, name: api}, ", []string{multi}, nil},
+		{"another kind", "apiVersion: apps/v1, kind: DaemonSet, name: api}, ", nil,
+			[]string{"AnswerUnknown kubernetes:shop/VerticalPodAutoscaler/v: [V-MAX V-HPA V-MULTI]"}},
+		{"a kind of another group", "apiVersion: argoproj.io/v1alpha1, kind: Rollout, name: api}, ", nil,
+			[]string{"AnswerUnknown kubernetes:shop/VerticalPodAutoscaler/v: [V-MAX V-HPA V-MULTI]"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := review(t, input(shop), app+strings.Replace(acting, ref, tc.ref, 1))
+			expect(t, "findings", findings(res), tc.findings)
+			expect(t, "blind spots", blind(res), tc.blind)
+		})
+	}
+}
+
 func TestVPAUnread(t *testing.T) {
 	const (
-		listed = "VPANotListed kubernetes: [V-MAX V-HPA V-MULTI]"
+		listed = "VPANotListed kubernetes: [R-LIM V-MAX V-HPA V-MULTI]"
 		all    = ": [R-LIM V-MAX V-HPA V-MULTI]"
 	)
 	app := workload("api", requested) + pdb("api", "api", onePDB)

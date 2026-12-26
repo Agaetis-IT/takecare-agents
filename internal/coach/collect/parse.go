@@ -9,7 +9,6 @@ import (
 	"errors"
 	"regexp"
 	"slices"
-	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -35,19 +34,48 @@ var (
 )
 
 // errShape is every answer the collector does not know: it never holds
-// what the answer said.
-var errShape = errors.New("unrecognized answer")
+// what the answer said. errPart is a list that says it is not whole.
+var (
+	errShape = errors.New("unrecognized answer")
+	errPart  = errors.New("the list goes on")
+)
+
+// maxItems bounds each list kept of an object, since the checks go through
+// them together: containers, metrics, policies, recommendations, limit
+// items, a selector's requirements and their values. Kubernetes sets no
+// bound; a hundred is several times what a pod that runs holds (the floor
+// itself lists 16 containers). An object past it is not read.
+const maxItems = 100
+
+func tooMany(lengths ...int) bool { return slices.Max(lengths) > maxItems }
 
 // resources are the two the checks read, in the facts' order.
 var resources = []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory}
 
-// amounts are the quantities kept of a requests, limits or bounds map.
-type amounts struct {
-	CPU    *resource.Quantity `json:"cpu"`
-	Memory *resource.Quantity `json:"memory"`
+// quantity is an amount as an object writes it. Its text is checked before
+// it is parsed: the work of parsing and comparing one grows with its
+// exponent, which the API's own pattern does not bound.
+type quantity struct{ resource.Quantity }
+
+// maxQuantity is the longest text of a quantity: an int64 has 19 digits.
+const maxQuantity = 32
+
+var quantityText = regexp.MustCompile(`^"?\+?([0-9]+\.?[0-9]*|\.[0-9]+)([KMGTPE]i|[numkMGTPE]|[eE][+-]?[0-9]{1,2})?"?$`)
+
+func (q *quantity) UnmarshalJSON(raw []byte) error {
+	if len(raw) > maxQuantity+len(`""`) || !quantityText.Match(raw) {
+		return errShape
+	}
+	return q.Quantity.UnmarshalJSON(raw)
 }
 
-func (a amounts) of(r corev1.ResourceName) *resource.Quantity {
+// amounts are the quantities kept of a requests, limits or bounds map.
+type amounts struct {
+	CPU    *quantity `json:"cpu"`
+	Memory *quantity `json:"memory"`
+}
+
+func (a amounts) of(r corev1.ResourceName) *quantity {
 	if r == corev1.ResourceCPU {
 		return a.CPU
 	}
@@ -81,6 +109,10 @@ type workload struct {
 	containers []container
 	// pod is the pod-level resources, which replace the containers' sums.
 	pod requirements
+	// hpas scale it, and vpas act on it: one in Off only recommends. Set
+	// by link, by name.
+	hpas []*autoscaler
+	vpas []*vpa
 }
 
 // metric is one metric of an autoscaler; resource is empty for a custom or
@@ -150,28 +182,38 @@ func decode[T any](raw json.RawMessage) (T, error) {
 	return out, nil
 }
 
-// parseList reads the names a resources_list answer holds: the pinned
-// server answers empty when there is no object, a table otherwise.
+// parseList reads the names a resources_list answer holds. The pinned
+// server says there is no object with an empty text and nothing else; any
+// other answer without a name is not understood, never "there is none".
 func parseList(res mcp.Result, kind [2]string, namespace string) ([]string, error) {
 	if len(res.Structured) == 0 {
-		if strings.TrimSpace(res.Text) == "" {
+		if res.Text == "" {
 			return nil, nil
 		}
 		return nil, errShape
 	}
 	table, err := decode[struct {
-		Items *[]struct {
+		Continue string `json:"continue"`
+		Metadata struct {
+			Continue string `json:"continue"`
+		} `json:"metadata"`
+		Items []struct {
 			APIVersion string `json:"apiVersion"`
 			Kind       string `json:"kind"`
 			Name       string `json:"Name"`
 			Namespace  string `json:"Namespace"`
 		} `json:"items"`
 	}](res.Structured)
-	if err != nil || table.Items == nil {
+	switch {
+	case err != nil:
+		return nil, errShape
+	case table.Continue != "" || table.Metadata.Continue != "" || len(table.Items) > maxGets:
+		return nil, errPart
+	case len(table.Items) == 0:
 		return nil, errShape
 	}
-	names := make([]string, 0, len(*table.Items))
-	for _, it := range *table.Items {
+	names := make([]string, 0, len(table.Items))
+	for _, it := range table.Items {
 		if [2]string{it.APIVersion, it.Kind} != kind || it.Namespace != namespace || len(validation.IsDNS1123Subdomain(it.Name)) > 0 {
 			return nil, errShape
 		}
@@ -234,7 +276,7 @@ func parseWorkload(raw json.RawMessage, ref v1alpha1.WorkloadRef) (*workload, er
 		} `json:"spec"`
 	}](raw)
 	pod := o.Spec.Template.Spec
-	if err != nil || len(pod.Containers) == 0 {
+	if err != nil || len(pod.Containers) == 0 || tooMany(len(pod.Containers), len(pod.InitContainers)) {
 		return nil, errShape
 	}
 	w := &workload{ref: ref, replicas: 1, labels: o.Spec.Template.Metadata.Labels, pod: pod.Resources}
@@ -297,10 +339,16 @@ func parseHPA(raw json.RawMessage, namespace, name string) (*autoscaler, error) 
 			} `json:"conditions"`
 		} `json:"status"`
 	}](raw)
-	if err != nil || !o.Spec.ScaleTargetRef.valid() || o.Spec.MaxReplicas < 1 {
+	if err != nil || !o.Spec.ScaleTargetRef.valid() || o.Spec.MaxReplicas < 1 || tooMany(len(o.Spec.Metrics)) {
 		return nil, errShape
 	}
-	h := &autoscaler{name: name, target: o.Spec.ScaleTargetRef.workload(namespace)}
+	h := &autoscaler{name: name}
+	// The HPA controller matches on the group only (horizontal.go,
+	// RESTMappings): a workload named at another version of apps is scaled
+	// too, and is a blind spot here.
+	if o.Spec.ScaleTargetRef.APIVersion == kindDeployment[0] {
+		h.target = o.Spec.ScaleTargetRef.workload(namespace)
+	}
 	for _, m := range o.Spec.Metrics {
 		src := map[string]*rawMetric{metricResource: m.Resource, metricContainerResource: m.ContainerResource,
 			"Pods": m.Pods, "Object": m.Object, "External": m.External}[m.Type]
@@ -347,10 +395,11 @@ func (t targetRef) valid() bool {
 	return t.Kind != "" && len(validation.IsDNS1123Subdomain(t.Name)) == 0
 }
 
-// workload is the Deployment or StatefulSet it names; nil for another kind.
+// workload is the Deployment or StatefulSet it names, by its kind alone, as
+// the VPA finds its own, whatever the apiVersion says (VPA 1.8.1,
+// pkg/target/fetcher.go); nil for another kind.
 func (t targetRef) workload(namespace string) *v1alpha1.WorkloadRef {
-	kind := [2]string{t.APIVersion, t.Kind}
-	if kind != kindDeployment && kind != kindStatefulSet {
+	if t.Kind != kindDeployment[1] && t.Kind != kindStatefulSet[1] {
 		return nil
 	}
 	return &v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(t.Kind), Name: t.Name}
@@ -361,8 +410,8 @@ func (t targetRef) workload(namespace string) *v1alpha1.WorkloadRef {
 func checkQuota(raw json.RawMessage) error {
 	o, err := decode[struct {
 		Status struct {
-			Hard map[string]*resource.Quantity `json:"hard"`
-			Used map[string]*resource.Quantity `json:"used"`
+			Hard map[string]*quantity `json:"hard"`
+			Used map[string]*quantity `json:"used"`
 		} `json:"status"`
 	}](raw)
 	for name, hard := range o.Status.Hard {
@@ -379,7 +428,7 @@ func parseLimitRange(raw json.RawMessage, name string) (*limitRange, error) {
 			Limits []limitItem `json:"limits"`
 		} `json:"spec"`
 	}](raw)
-	if err != nil || o.Spec.Limits == nil {
+	if err != nil || o.Spec.Limits == nil || tooMany(len(o.Spec.Limits)) {
 		return nil, errShape
 	}
 	for _, l := range o.Spec.Limits {
@@ -417,6 +466,10 @@ func parsePDB(raw json.RawMessage, name string) (*budget, error) {
 	}
 	b.value = *v
 	if v.Type == intstr.String && !percentage.MatchString(v.StrVal) || v.IntVal < 0 {
+		return nil, errShape
+	}
+	if s := o.Spec.Selector; s != nil && (tooMany(len(s.MatchLabels), len(s.MatchExpressions)) ||
+		slices.ContainsFunc(s.MatchExpressions, func(e metav1.LabelSelectorRequirement) bool { return tooMany(len(e.Values)) })) {
 		return nil, errShape
 	}
 	// policy/v1: no selector selects no pod, an empty one every pod.
@@ -457,11 +510,12 @@ func parseVPA(raw json.RawMessage, namespace, name string) (*vpa, error) {
 		} `json:"status"`
 	}](raw)
 	mode := cmp.Or(o.Spec.UpdatePolicy.UpdateMode, vpaRecreate)
-	if err != nil || !o.Spec.TargetRef.valid() || !slices.Contains([]string{vpaOff, "Initial", vpaRecreate, vpaAuto, vpaInPlace, "InPlace"}, mode) {
+	if err != nil || !o.Spec.TargetRef.valid() || !slices.Contains([]string{vpaOff, "Initial", vpaRecreate, vpaAuto, vpaInPlace, "InPlace"}, mode) ||
+		tooMany(len(o.Spec.ResourcePolicy.ContainerPolicies), len(o.Status.Recommendation.ContainerRecommendations)) {
 		return nil, errShape
 	}
 	for _, p := range o.Spec.ResourcePolicy.ContainerPolicies {
-		if p.ContainerName != anyContainer && len(validation.IsDNS1123Label(p.ContainerName)) > 0 ||
+		if tooMany(len(p.ControlledResources)) || p.ContainerName != anyContainer && len(validation.IsDNS1123Label(p.ContainerName)) > 0 ||
 			!slices.Contains([]string{"", vpaAuto, vpaOff}, p.Mode) ||
 			!slices.Contains([]string{"", "RequestsAndLimits", "RequestsOnly"}, p.ControlledValues) ||
 			slices.ContainsFunc(p.ControlledResources, func(r corev1.ResourceName) bool { return !slices.Contains(resources, r) }) {

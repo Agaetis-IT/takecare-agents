@@ -214,6 +214,13 @@ func TestAutoscaling(t *testing.T) {
 			findings: []string{hreq + "missingRequests=1 missingCpuRequest=1"}, byReplicas: true},
 		{name: "an average value needs no request", objects: workload("api", requested) +
 			hpa("api", "api", "{type: Resource, resource: {name: cpu, target: {type: AverageValue}}}", healthy), byReplicas: true},
+		{name: "nor on a container that has none", objects: workload("api", bare) +
+			hpa("api", "api", "{type: Resource, resource: {name: cpu, target: {type: AverageValue}}}", healthy), byReplicas: true},
+		{name: "nor does a container's value", objects: workload("api", bare) + hpa("api", "api", container("Value"), healthy), byReplicas: true},
+		{name: "pod-level memory: CPU is the sum of the containers that ask", objects: workload("api", "resources: {requests: {memory: 1Gi}}, containers: [{name: app, resources: {requests: {cpu: 1}}}, {name: proxy}]") +
+			hpa("api", "api", cpuTarget, healthy)},
+		{name: "pod-level memory and no CPU anywhere", objects: workload("api", "resources: {limits: {memory: 1Gi}}, "+bare) + hpa("api", "api", cpuTarget, healthy),
+			findings: []string{hreq + "missingRequests=1 missingCpuRequest=1"}, byReplicas: true},
 		{name: "memory alone", objects: workload("api", requested) + hpa("api", "api", memTarget, healthy), byReplicas: true},
 		{name: "an external metric alone", objects: workload("api", requested) + hpa("api", "api", "{type: External, external: {target: {type: Value}}}", healthy), byReplicas: true},
 		{name: "a container's target beside the pods'", objects: workload("api", requested) + hpa("api", "api", cpuTarget+","+container("AverageValue"), healthy), byReplicas: true},
@@ -231,6 +238,8 @@ func TestAutoscaling(t *testing.T) {
 			findings: []string{hact + "ableToScale=0"}},
 		{name: "another kind of workload", objects: strings.Replace(hpa("roll", "roll", cpuTarget, "[]"), "apiVersion: apps/v1, kind: Deployment", "apiVersion: argoproj.io/v1alpha1, kind: Rollout", 1),
 			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/roll: [H-MAX H-HEAD H-REQ H-ACT H-FIX V-HPA]"}},
+		{name: "another version of the workload's group", objects: strings.Replace(hpa("old", "api", cpuTarget, "[]"), "apiVersion: apps/v1", "apiVersion: apps/v1beta1", 1),
+			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/old: [H-MAX H-HEAD H-REQ H-ACT H-FIX V-HPA]"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := review(t, input(shop), tc.objects+pdb("api", "api", "maxUnavailable: 1"))
@@ -249,12 +258,26 @@ func TestMerged(t *testing.T) {
 	res := review(t, input(shop), workload("api", bare)+pdb("api", "api", "maxUnavailable: 1")+
 		hpa("b", "api", memTarget, healthy)+hpa("a", "api", cpuTarget, healthy))
 	expect(t, "findings", findings(res), []string{
-		"H-REQ/winter-sales/shop/Deployment/api Gives HorizontalPodAutoscaler/a: missingRequests=1 missingCpuRequest=1 missingMemoryRequest=1"})
+		"H-REQ/winter-sales/shop/Deployment/api Gives HorizontalPodAutoscaler/a: missingRequests=2 missingCpuRequest=1 missingMemoryRequest=1"})
+}
+
+// Past twenty facts, the first one still counts them all.
+func TestManyMissing(t *testing.T) {
+	names := make([]string, 30)
+	for i := range names {
+		names[i] = fmt.Sprintf("{name: c%d}", i)
+	}
+	res := review(t, input(shop), workload("api", "containers: ["+strings.Join(names, ", ")+"]")+hpa("api", "api", cpuTarget, healthy)+pdb("api", "api", onePDB))
+	if len(res.Findings) != 1 || len(res.Findings[0].Facts) != 20 || res.Findings[0].Facts[0].Value != "30" {
+		t.Errorf("findings = %v", findings(res))
+	}
 }
 
 func TestDisruption(t *testing.T) {
 	const (
-		zero = "D-ZERO/winter-sales/shop/Deployment/api Tight PodDisruptionBudget/api: "
+		zero  = "D-ZERO/winter-sales/shop/Deployment/api Tight PodDisruptionBudget/api: "
+		over  = "D-OVER/winter-sales/shop/Deployment/api Tight PodDisruptionBudget/"
+		twice = "podDisruptionBudgets=2"
 	)
 	api := workload("api", requested)
 	scaled := func(n string) string { return strings.Replace(api, "replicas: 2", "replicas: "+n, 1) }
@@ -276,6 +299,9 @@ func TestDisruption(t *testing.T) {
 		{"one pod needs no budget", scaled("1"), nil},
 		{"no pod, no finding", scaled("0") + pdb("api", "api", "maxUnavailable: 0") + pdb("b", "api", "maxUnavailable: 0"), nil},
 		{"replicas left out are one", strings.Replace(api, "  replicas: 2\n", "", 1), nil},
+		{"which a budget may hold", strings.Replace(api, "  replicas: 2\n", "", 1) + pdb("api", "api", "minAvailable: 1"), []string{zero + "pods=1 minAvailable=1"}},
+		{"two budgets that hold it", api + pdb("api", "api", "minAvailable: 2") + pdb("b", "api", "maxUnavailable: 0"),
+			[]string{zero + "pods=2 minAvailable=2 maxUnavailable=0", over + "api: " + twice}},
 		{"two budgets", api + pdb("b", "api", "maxUnavailable: 1") + pdb("a", "api", "maxUnavailable: 1"),
 			[]string{"D-OVER/winter-sales/shop/Deployment/api Tight PodDisruptionBudget/a: podDisruptionBudgets=2"}},
 		{"a budget over two workloads counts both", api + strings.ReplaceAll(api, "{name: api", "{name: web") + pdb("api", "api", "minAvailable: 3"), nil},
@@ -307,6 +333,17 @@ func TestAddPDB(t *testing.T) {
 	expect(t, "the findings' order: peak, then workload", findings(res), []string{
 		noPDB, "D-NONE/winter-sales/shop/Deployment/web Watch Deployment/web: pods=2",
 		"D-NONE/april/shop/Deployment/api Watch Deployment/api: pods=2", "D-NONE/april/shop/Deployment/web Watch Deployment/web: pods=2"})
+}
+
+// A Deployment and a StatefulSet of the same name get one budget each.
+func TestAddPDBSameName(t *testing.T) {
+	api := workload("api", requested)
+	res := review(t, input(shop), api+strings.Replace(api, "kind: Deployment", "kind: StatefulSet", 1))
+	got := make([]string, 0, len(res.Changes))
+	for _, c := range res.Changes {
+		got = append(got, fmt.Sprintf("%s %s %v", c.ID, c.Target.Name, c.Closes))
+	}
+	expect(t, "changes", got, []string{"c-1 api [D-NONE/winter-sales/shop/Deployment/api]", "c-2 api-statefulset [D-NONE/winter-sales/shop/StatefulSet/api]"})
 }
 
 func TestPeaks(t *testing.T) {
@@ -370,6 +407,7 @@ func TestUnread(t *testing.T) {
 		rBlinds   = ": [H-REQ R-LIM V-MAX]"
 		forbidden = `failed to list resources: x is forbidden: User "u" cannot list resource "x"`
 		notServed = `failed to list resources: no matches for kind "X" in version "v1"`
+		gone      = `failed to get resource: poddisruptionbudgets.policy "p" not found`
 	)
 	base := workload("api", requested) + hpa("api", "api", cpuTarget, healthy)
 	for _, tc := range []struct {
@@ -392,9 +430,15 @@ func TestUnread(t *testing.T) {
 			[]string{"ConnectorNotReady kubernetes:shop/LimitRange" + rBlinds}, nil},
 		{"another error", base, []collecttest.Answer{says(list, policy, pdbKind, "", failed("etcdserver: request timed out"))},
 			[]string{"AnswerUnknown kubernetes:shop/PodDisruptionBudget" + dBlinds}, nil},
-		{"an object gone since its list", base + pdb("p", "api", "maxUnavailable: 1"),
-			[]collecttest.Answer{says(get, policy, pdbKind, "p", failed(`failed to get resource: poddisruptionbudgets.policy "p" not found`))},
-			nil, []string{noPDB}},
+		{"an object gone since its list", base + pdb("p", "api", "maxUnavailable: 1") + pdb("web", "web", "maxUnavailable: 1"),
+			[]collecttest.Answer{says(get, policy, pdbKind, "p", failed(gone))}, nil, []string{noPDB}},
+		{"every object of a list gone", base + pdb("p", "api", "maxUnavailable: 1"), []collecttest.Answer{says(get, policy, pdbKind, "p", failed(gone))},
+			[]string{"AnswerUnknown kubernetes:shop/PodDisruptionBudget" + dBlinds}, nil},
+		{"a list that is not found", base, []collecttest.Answer{says(list, policy, pdbKind, "", failed(gone))},
+			[]string{"AnswerUnknown kubernetes:shop/PodDisruptionBudget" + dBlinds}, nil},
+		{"a list that goes on", base + pdb("p", "other", "maxUnavailable: 1"), []collecttest.Answer{says(list, policy, pdbKind, "", map[string]any{"structuredContent": map[string]any{
+			"metadata": map[string]any{"continue": "more"}, "items": []any{map[string]any{"apiVersion": policy, "kind": pdbKind, "Namespace": shop, "Name": "p"}}}})},
+			[]string{"AnswerCut kubernetes:shop/PodDisruptionBudget" + dBlinds}, nil},
 		{"workloads not read: only a sure block is said", workload("api", requested) + pdb("a", "api", "minAvailable: 2") + pdb("b", "api", "maxUnavailable: 0"),
 			[]collecttest.Answer{fail(list, apps, "StatefulSet", "", timeout)},
 			[]string{"AnswerCut kubernetes:shop/StatefulSet: " + allObject},
@@ -421,18 +465,11 @@ func TestClusters(t *testing.T) {
 		{Connector: conn, Namespaces: []string{shop, "elsewhere"}, Endpoint: collecttest.Endpoint(conn, []string{shop, "elsewhere"})},
 		{Connector: "second", Namespaces: []string{shop}, Endpoint: collecttest.Endpoint("second", []string{shop})},
 	}
-	res := review(t, in, workload("api", requested))
+	api := workload("api", requested)
+	res := review(t, in, api+strings.Replace(api, "namespace: shop", "namespace: elsewhere", 1))
 	expect(t, "findings", findings(res), []string{noPDB})
-	refs := map[string]int{}
-	for _, b := range blind(res) {
-		ref, _, _ := strings.Cut(strings.TrimPrefix(b, "ConnectorNotReady "), ": ")
-		ns, _, _ := strings.Cut(ref, "/")
-		refs[ns]++
-	}
-	kinds := refs["second:shop"]
-	if diff := cmp.Diff(map[string]int{"down:payments": kinds, "second:shop": kinds, "stock": 1}, refs); diff != "" || kinds < 6 {
-		t.Errorf("blind spots by namespace (-want +got):\n%s", diff)
-	}
+	every := ": [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE D-OVER N-CAP N-HEAD N-AUTO N-ADDR N-FIT U-REQ U-LIM V-MAX V-HPA V-MULTI]"
+	expect(t, "blind spots", blind(res), []string{"ConnectorNotReady down:payments" + every, "ConnectorNotReady second:shop" + every, "ConnectorNotReady stock" + every})
 }
 
 // Collect returns no result once its context ended.

@@ -16,6 +16,7 @@ findings:
 verdicts:
   - { peak: winter-sales, verdict: Unknown }
 blindSpots:
+  - { reason: AnswerUnknown, ref: "kubernetes:shop/Deployment/checkout-api", checks: [R-LIM, V-MAX, V-HPA] }
   - { reason: NoMap }
   - reason: MetricsRouteUnproven
     peak: winter-sales

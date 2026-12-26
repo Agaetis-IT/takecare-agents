@@ -91,10 +91,11 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 			return Result{}, fmt.Errorf("collect the scope's objects: %w", err)
 		}
 		for _, s := range spaces {
-			s.autoscaling(rv)
-			s.projections(rv)
-			s.vertical(rv)
-			s.disruption(rv)
+			for _, check := range []func(context.Context, *review) error{s.autoscaling, s.projections, s.vertical, s.disruption} {
+				if err := check(ctx, rv); err != nil {
+					return Result{}, fmt.Errorf("check the scope's objects: %w", err)
+				}
+			}
 		}
 	}
 	return rv.result(), nil

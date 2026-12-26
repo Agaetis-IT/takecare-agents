@@ -48,8 +48,8 @@ type review struct {
 	future []v1alpha1.PeakName
 	hits   []*hit
 	// notes hold no peak yet: they are the same at every future one.
-	notes      []v1alpha1.PeakNote
-	blindSpots []v1alpha1.PeakBlindSpot
+	notes  []v1alpha1.PeakNote
+	unseen []unseen
 }
 
 // hit is one check that found something on a workload, the same at every
@@ -61,14 +61,39 @@ type hit struct {
 	facts    []v1alpha1.PeakFact
 }
 
+// facts gathers a finding's facts by groups that are kept whole. One place
+// of the API's bound is left for their number: past it, the groups are
+// counted and no longer built.
+type facts struct {
+	list []v1alpha1.PeakFact
+	n    int
+	cut  bool
+}
+
+func (f *facts) add(group func() []v1alpha1.PeakFact) {
+	f.n++
+	if f.cut {
+		return
+	}
+	more := group()
+	if f.cut = len(f.list)+len(more) >= maxFacts; !f.cut {
+		f.list = append(f.list, more...)
+	}
+}
+
+// counted are the facts after how many there are in all.
+func (f *facts) counted(name, from string) []v1alpha1.PeakFact {
+	return append([]v1alpha1.PeakFact{count(name, f.n, from)}, f.list...)
+}
+
 // find records a finding. Several objects that give the same one on the
 // same workload are one finding: the first object by name, as the checks
 // go through them, and every fact.
 func (rv *review) find(check v1alpha1.PeakCheck, w v1alpha1.WorkloadRef, object v1alpha1.ObjectReference, facts ...v1alpha1.PeakFact) {
 	i := slices.IndexFunc(rv.hits, func(h *hit) bool { return h.check == check && h.workload == w })
 	if i < 0 {
-		i = len(rv.hits)
-		rv.hits = append(rv.hits, &hit{check: check, workload: w, object: object})
+		rv.hits = append(rv.hits, &hit{check: check, workload: w, object: object, facts: facts})
+		return
 	}
 	h := rv.hits[i]
 	for _, f := range facts {
@@ -88,7 +113,16 @@ func byWorkload(a, b v1alpha1.WorkloadRef) int {
 
 // result is what the review found: sorted, then bounded.
 func (rv *review) result() Result {
-	out := Result{Peaks: rv.peaks, BlindSpots: rv.blindSpots}
+	out := Result{Peaks: rv.peaks, BlindSpots: rv.spots()}
+	// Before a finding is written once per peak: they share its facts.
+	for _, h := range rv.hits {
+		for _, v := range []any{&h.workload, &h.object, &h.facts} {
+			scrub(reflect.ValueOf(v))
+		}
+	}
+	for _, v := range []any{&out.Peaks, &out.BlindSpots, &rv.future, &rv.notes} {
+		scrub(reflect.ValueOf(v))
+	}
 	slices.SortFunc(rv.hits, func(a, b *hit) int {
 		return cmp.Or(byWorkload(a.workload, b.workload), checkRank(a.check)-checkRank(b.check))
 	})
@@ -110,11 +144,7 @@ func (rv *review) result() Result {
 			out.Notes = append(out.Notes, n)
 		}
 	}
-	slices.SortFunc(out.BlindSpots, func(a, b v1alpha1.PeakBlindSpot) int {
-		return cmp.Or(rv.peakRank(a.Peak)-rv.peakRank(b.Peak), cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.Ref, b.Ref))
-	})
 	out.count()
-	scrub(reflect.ValueOf(&out).Elem())
 	out.bound(v1alpha1.MaxReviewResultBytes)
 	return out
 }
@@ -124,7 +154,7 @@ func (h *hit) at(peak v1alpha1.PeakName) v1alpha1.PeakFinding {
 	return v1alpha1.PeakFinding{
 		ID:    fmt.Sprintf("%s/%s/%s/%s/%s", h.check, peak, h.workload.Namespace, h.workload.Kind, h.workload.Name),
 		Check: h.check, Layer: rules[h.check].layer, Peak: peak, Severity: rules[h.check].severity,
-		Object: &object, Facts: slices.Clone(h.facts),
+		Object: &object, Facts: h.facts,
 	}
 }
 
@@ -159,11 +189,19 @@ func (r *Result) bound(limit int) {
 	all := len(changes(r.Findings))
 	// An id no list key could hold is never written.
 	r.Findings = slices.DeleteFunc(r.Findings, func(f v1alpha1.PeakFinding) bool { return !validID(f.ID) })
-	r.Findings = r.Findings[:min(len(r.Findings), v1alpha1.MaxPeakFindings)]
+	r.Findings = shared(r.Findings, v1alpha1.MaxPeakFindings)
 	r.Changes = changes(r.Findings)
 	r.Changes = r.Changes[:min(len(r.Changes), v1alpha1.MaxPeakChanges)]
 	blind, notes := len(r.BlindSpots), len(r.Notes)
-	r.BlindSpots = r.BlindSpots[:min(blind, v1alpha1.MaxPeakBlindSpots)]
+	// Those of one peak, few and last, are the last to go.
+	first := slices.IndexFunc(r.BlindSpots, func(b v1alpha1.PeakBlindSpot) bool { return b.Peak != "" })
+	if first < 0 {
+		first = blind
+	}
+	spots, own := r.BlindSpots[:first], r.BlindSpots[first:]
+	own = own[:min(len(own), v1alpha1.MaxPeakBlindSpots)]
+	spots = spots[:min(len(spots), v1alpha1.MaxPeakBlindSpots-len(own))]
+	r.BlindSpots = slices.Concat(spots, own)
 	r.Notes = r.Notes[:min(notes, v1alpha1.MaxPeakNotes)]
 
 	// The counts are outside the cap (spec 19 §6.3).
@@ -172,7 +210,8 @@ func (r *Result) bound(limit int) {
 	over := size(lists) - limit
 	r.Notes = cut(r.Notes, &over)
 	r.Changes = cut(r.Changes, &over)
-	r.BlindSpots = cut(r.BlindSpots, &over)
+	spots = cut(spots, &over)
+	r.BlindSpots = slices.Concat(spots, cut(own, &over))
 	r.Findings = cut(r.Findings, &over)
 
 	r.Counts.FindingsOmitted = r.Counts.Findings - int32(len(r.Findings)) //nolint:gosec // see count
@@ -181,18 +220,53 @@ func (r *Result) bound(limit int) {
 	r.Counts.NotesOmitted = int32(notes - len(r.Notes))                   //nolint:gosec // see count
 }
 
-// changes are what would close the findings, one per target, numbered in
-// the findings' order.
+// shared cuts the findings, the worst first, to limit, which the
+// namespaces share: each one's worst finding stays, then the worst of all.
+func shared(findings []v1alpha1.PeakFinding, limit int) []v1alpha1.PeakFinding {
+	if len(findings) <= limit {
+		return findings
+	}
+	stays := make([]bool, len(findings))
+	seen := map[string]bool{}
+	for i, f := range findings {
+		if f.Object != nil && !seen[f.Object.Namespace] && len(seen) < limit {
+			seen[f.Object.Namespace], stays[i] = true, true
+		}
+	}
+	room := limit - len(seen)
+	out := make([]v1alpha1.PeakFinding, 0, limit)
+	for i, f := range findings {
+		if !stays[i] {
+			if room == 0 {
+				continue
+			}
+			room--
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// changes are what would close the findings, one per workload, numbered in
+// the findings' order. Two workloads of the same name but of another kind
+// need a budget each: the second one's is named after its kind too.
 func changes(findings []v1alpha1.PeakFinding) []v1alpha1.PeakChange {
 	var out []v1alpha1.PeakChange
+	at := map[v1alpha1.ObjectReference]int{}
+	named := map[v1alpha1.ObjectReference]bool{}
 	for _, f := range findings {
 		if f.Check != v1alpha1.CheckPDBNone {
 			continue
 		}
-		c := addPDB(f)
-		i := slices.IndexFunc(out, func(o v1alpha1.PeakChange) bool { return *o.Target == *c.Target })
-		if i < 0 {
+		i, known := at[*f.Object]
+		if !known {
+			c := addPDB(f)
+			for named[*c.Target] {
+				c.Target.Name += "-" + strings.ToLower(f.Object.Kind)
+			}
+			named[*c.Target] = true
 			i, c.ID = len(out), "c-"+strconv.Itoa(len(out)+1)
+			at[*f.Object] = i
 			out = append(out, c)
 		}
 		out[i].Closes = append(out[i].Closes, f.ID)

@@ -25,6 +25,37 @@ func none(peak, name string) v1alpha1.PeakFinding {
 	return h.at(v1alpha1.PeakName(peak))
 }
 
+// A finding's facts stop at the API's bound: the groups past it are counted
+// and no longer built, and so do the facts of several objects together.
+func TestFactsBound(t *testing.T) {
+	group := func(n, size int) []v1alpha1.PeakFact {
+		out := make([]v1alpha1.PeakFact, size)
+		for i := range out {
+			out[i] = count(factPods, 100*n+i, fieldReplicas)
+		}
+		return out
+	}
+	var f facts
+	built := 0
+	for n, size := range []int{18, 2, 1, 1} {
+		f.add(func() []v1alpha1.PeakFact {
+			built++
+			return group(n, size)
+		})
+	}
+	if built != 2 || f.n != 4 || !f.cut || len(f.list) != 18 {
+		t.Errorf("%d built, %d counted, %d kept, cut: %t", built, f.n, len(f.list), f.cut)
+	}
+
+	rv := &review{}
+	for n := range 3 {
+		rv.find(v1alpha1.CheckPDBZero, v1alpha1.WorkloadRef{}, v1alpha1.ObjectReference{}, group(n, 9)...)
+	}
+	if len(rv.hits) != 1 || len(rv.hits[0].facts) != maxFacts {
+		t.Errorf("%d findings, the first with %d facts", len(rv.hits), len(rv.hits[0].facts))
+	}
+}
+
 // Ids are <check>/<peak>/<namespace>/<kind>/<name>, printable ASCII, and at
 // most 378 characters at the longest names.
 func TestFindingID(t *testing.T) {
@@ -225,12 +256,63 @@ func TestScrub(t *testing.T) {
 	}
 }
 
-// A ref longer than the API stores is cut, and says so.
+// A ref longer than the API stores is cut, and says so; two objects whose
+// refs differ past the cut stay two.
 func TestLongRef(t *testing.T) {
 	rv := &review{}
-	rv.blind(v1alpha1.PeakBlindAnswerCut, strings.Repeat("r", 300), nil)
-	if ref := rv.blindSpots[0].Ref; len(ref) != 253 || !strings.HasSuffix(ref, "r...") {
-		t.Errorf("ref of %d characters: %s", len(ref), ref)
+	long := strings.Repeat("r", 300)
+	rv.blindObject(v1alpha1.PeakBlindAnswerCut, long, "a", nil)
+	rv.blindObject(v1alpha1.PeakBlindAnswerCut, long, "b", nil)
+	rv.blind(v1alpha1.PeakBlindAnswerCut, strings.Repeat("s", 253), nil)
+	got := rv.spots()
+	if len(got) != 3 || got[0].Ref == got[1].Ref || got[2].Ref != strings.Repeat("s", 253) {
+		t.Fatalf("blind spots = %+v", got)
+	}
+	for _, b := range got[:2] {
+		if len(b.Ref) != 253 || !strings.Contains(b.Ref, "r...") {
+			t.Errorf("ref of %d characters: %s", len(b.Ref), b.Ref)
+		}
+	}
+}
+
+// Past the API's bound, the many objects of one kind are one blind spot
+// with their number, and those of each peak are never the ones cut.
+func TestManyBlindSpots(t *testing.T) {
+	rv := &review{peaks: []v1alpha1.ReviewedPeak{{Name: "p"}, {Name: "q"}}, future: []v1alpha1.PeakName{"p", "q"}}
+	rv.alwaysBlind("prometheus")
+	for i := range maxNamed {
+		rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, "k:shop/LimitRange", fmt.Sprint("few-", i), nil)
+	}
+	for i := range 300 {
+		rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, "k:shop/PodDisruptionBudget", fmt.Sprint("many-", i), []v1alpha1.PeakCheck{v1alpha1.CheckPDBZero})
+	}
+	r := rv.result()
+	refs := map[string]v1alpha1.PeakBlindSpot{}
+	peaks := 0
+	for _, b := range r.BlindSpots {
+		refs[b.Ref] = b
+		if b.Peak != "" {
+			peaks++
+		}
+	}
+	folded := refs["k:shop/PodDisruptionBudget: 300 objects"]
+	if len(r.BlindSpots) != maxNamed+4 || !slices.Equal(folded.Checks, []v1alpha1.PeakCheck{v1alpha1.CheckPDBZero}) || peaks != 2 || r.Counts.BlindSpotsOmitted != 0 {
+		t.Errorf("%d blind spots, %d of a peak, folded %+v, counts %+v", len(r.BlindSpots), peaks, folded, r.Counts)
+	}
+
+	// Nothing to fold: the peaks' still stay.
+	rv = &review{peaks: rv.peaks, future: rv.future}
+	rv.alwaysBlind("prometheus")
+	for i := range 300 {
+		rv.blind(v1alpha1.PeakBlindConnectorNotReady, fmt.Sprintf("k:ns-%03d", i), nil)
+	}
+	r = rv.result()
+	if n := len(r.BlindSpots); n != 200 || r.BlindSpots[198].Peak != "p" || r.BlindSpots[199].Peak != "q" || r.Counts.BlindSpotsOmitted != 103 {
+		t.Errorf("%d blind spots, the last %+v, %d omitted", n, r.BlindSpots[n-1], r.Counts.BlindSpotsOmitted)
+	}
+	r.bound(size(r.Peaks) + 2000)
+	if n := len(r.BlindSpots); n < 2 || n > 50 || r.BlindSpots[n-2].Peak != "p" {
+		t.Errorf("past the byte cap, %d blind spots left: %+v", n, r.BlindSpots)
 	}
 }
 
@@ -241,7 +323,8 @@ func TestBlindJoined(t *testing.T) {
 	rv.blind(v1alpha1.PeakBlindAnswerUnknown, "x", []v1alpha1.PeakCheck{v1alpha1.CheckHPAActive, v1alpha1.CheckVPAWithHPA})
 	rv.blind(v1alpha1.PeakBlindAnswerCut, "x", nil)
 	want := []v1alpha1.PeakCheck{v1alpha1.CheckHPAActive, v1alpha1.CheckVPAWithHPA}
-	if len(rv.blindSpots) != 2 || !slices.Equal(rv.blindSpots[0].Checks, want) {
-		t.Errorf("blind spots = %+v", rv.blindSpots)
+	got := rv.spots()
+	if len(got) != 2 || got[0].Reason != v1alpha1.PeakBlindAnswerCut || !slices.Equal(got[1].Checks, want) {
+		t.Errorf("blind spots = %+v", got)
 	}
 }
