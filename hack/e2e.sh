@@ -43,6 +43,13 @@ EAST_URL=https://takecare-cluster.takecare-east.svc:8443/mcp
 # runbooks corpus add-on again, by URL (spec 18 §7.2).
 UNLISTED=e2e-unlisted
 
+# tools_pinned prints each connector's tool-set digest and ToolsPinned
+# condition: why a wait for a digest failed (spec 18 §3.2).
+tools_pinned() {
+  kubectl -n "$NS" get takecareconnectors \
+    -o jsonpath='{range .items[*]}{.metadata.name}: digest "{.status.toolsDigest}", ToolsPinned={.status.conditions[?(@.type=="ToolsPinned")].status} {.status.conditions[?(@.type=="ToolsPinned")].reason}: {.status.conditions[?(@.type=="ToolsPinned")].message}{"\n"}{end}' | cut -c1-600
+}
+
 # equipment_live writes bin/demo/digests.yaml: the repository's digests
 # file with the add-ons' tool-set digests of this run's cluster, what
 # `make equipment-digests` writes, once every add-on connector has one.
@@ -55,6 +62,7 @@ equipment_live() {
     sleep 5
   done
   cat bin/demo/equipmentdigests.err
+  tools_pinned
   return 1
 }
 
@@ -81,6 +89,8 @@ equipment_list() {
     [[ -n "$east" ]] && break
     sleep 5
   done
+  # On stderr: the list is this function's output.
+  [[ -n "$east" ]] || { echo "the connector east has no tool-set digest:"; tools_pinned; } >&2
   printf 'apiVersion: takecare.agaetis.fr/v1alpha1\nkind: TakeCareEquipmentList\nmetadata:\n  name: main\nspec:\n  enforcement: Enforce\n  mcpServers:\n'
   awk '/^addons:/ {a = 1; next} /^[a-z]/ {a = 0} a && NF == 2 {sub(":", "", $1); printf "    - { name: %s, addon: %s, toolsDigests: [\"%s\"] }\n", $1, $1, $2}' "$1"
   printf '    - { name: east, url: "%s", toolsDigests: ["%s"] }\n' "$EAST_URL" "$east"
