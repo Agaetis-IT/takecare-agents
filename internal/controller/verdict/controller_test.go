@@ -212,6 +212,39 @@ func TestRecordedNoteWithCaptureContent(t *testing.T) {
 	}
 }
 
+// A verdict on a peak review is linked as the other runs' are, once the
+// review has ended (spec 19 §7).
+func TestRecordedOnAPeakReview(t *testing.T) {
+	t.Parallel()
+	f := start(t, false)
+	for name, tc := range map[string]struct {
+		phase  v1alpha1.RunPhase
+		status metav1.ConditionStatus
+		reason string
+	}{
+		"peak-done":   {v1alpha1.RunCompleted, metav1.ConditionTrue, v1alpha1.ReasonRecorded},
+		"peak-queued": {v1alpha1.RunQueued, metav1.ConditionFalse, v1alpha1.ReasonTargetNotEnded},
+	} {
+		rv := &v1alpha1.TakeCarePeakReview{Name: name, Namespace: ns}
+		rv.Spec.CoachRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: "coach"}
+		if err := f.c.Create(context.Background(), rv); err != nil {
+			t.Fatal(err)
+		}
+		rv.Status.Phase, rv.Status.TraceID = tc.phase, traceID
+		if err := f.c.Status().Update(context.Background(), rv); err != nil {
+			t.Fatal(err)
+		}
+		v := f.verdict(t, v1alpha1.VerdictOnPeakReview, name)
+		c := f.waitRecorded(t, v)
+		if c.Status != tc.status || c.Reason != tc.reason {
+			t.Errorf("%s: %+v", name, c)
+		}
+		if linked := v.Status.TargetUID == rv.UID && v.Status.TraceID == traceID; linked != (tc.status == metav1.ConditionTrue) {
+			t.Errorf("%s: status %+v", name, v.Status)
+		}
+	}
+}
+
 // A verdict on a run that does not exist, or has not ended, counts for
 // nothing, says why, and is never looked at again: its target ending
 // later does not make it count.

@@ -100,14 +100,14 @@ _takecare() {
           _arguments \
             '--accessible[line prompts instead of full screens]' \
             '--context=[the kubeconfig context, for this run only]:context: ' \
-            '--item=[a verdict on one action of a review or step of a plan\: <id>=right|partly|wrong (repeatable)]:item: ' \
+            '--item=[a verdict on one action of a review, step of a plan or change of a peak review\: <id>=right|partly|wrong (repeatable)]:item: ' \
             '--kubeconfig=[the kubeconfig file (default\: KUBECONFIG, then ~/.kube/config)]:kubeconfig:_files' \
             '--namespace=[the operator'\''s namespace]:namespace: ' \
             '--no-color[print no color]' \
             '--note=[a note, at most 1,024 characters, never a credential]:note: ' \
             '--output=[output format\: text or json]:output:(text json)' \
             '--value=[right, partly or wrong (or as the argument after the name)]:value:(right partly wrong)' \
-            '1:argument:(investigation maintenance review)'
+            '1:argument:(investigation maintenance peakreview review)'
           ;;
         (pause)
           _arguments \

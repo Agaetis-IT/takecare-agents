@@ -43,10 +43,6 @@ func PlantBeforeReserve(t *testing.T, env Env, objs ...client.Object) {
 		Spec: *b.Spec.DeepCopy(),
 	}
 	rebind := func() error { return client.IgnoreAlreadyExists(admin.Create(ctx, again.DeepCopy())) }
-	if err := admin.Delete(ctx, b); err != nil {
-		t.Fatalf("unbind the engine reserve: %v", err)
-	}
-	t.Cleanup(func() { _ = rebind() })
 	// The probe is an instructions ConfigMap under a role's prefix: only
 	// the reserve refuses it to the administrator.
 	probe := func() error {
@@ -54,6 +50,20 @@ func PlantBeforeReserve(t *testing.T, env Env, objs ...client.Object) {
 		return admin.Create(ctx, cm, client.DryRunAll)
 	}
 	var last error
+	refused := func(context.Context) (bool, error) {
+		last = probe()
+		return last != nil && strings.Contains(last.Error(), EngineReserve), nil
+	}
+	// The reserve first applies: a probe let through because the API server
+	// has not loaded the policy yet would pass for the binding's deletion,
+	// and the objects planted next could then be refused.
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, admissionTimeout, true, refused); err != nil {
+		t.Fatalf("the engine reserve does not apply after %s: last answer %v", admissionTimeout, last)
+	}
+	if err := admin.Delete(ctx, b); err != nil {
+		t.Fatalf("unbind the engine reserve: %v", err)
+	}
+	t.Cleanup(func() { _ = rebind() })
 	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, admissionTimeout, true, func(context.Context) (bool, error) {
 		last = probe()
 		return last == nil, nil
@@ -68,10 +78,7 @@ func PlantBeforeReserve(t *testing.T, env Env, objs ...client.Object) {
 	if err := rebind(); err != nil {
 		t.Fatalf("bind the engine reserve again: %v", err)
 	}
-	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, admissionTimeout, true, func(context.Context) (bool, error) {
-		last = probe()
-		return last != nil && strings.Contains(last.Error(), EngineReserve), nil
-	}); err != nil {
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, admissionTimeout, true, refused); err != nil {
 		t.Fatalf("the engine reserve does not apply again %s after its binding was created: last answer %v", admissionTimeout, last)
 	}
 }

@@ -105,6 +105,9 @@ type config struct {
 	// maintenanceRetention is how long an ended maintenance is kept; its
 	// sweep lands with the Mécano's runner (spec 12 §14, lot M3).
 	maintenanceRetention time.Duration
+	// peakReviewRetention is how long an ended peak review is kept (spec 19
+	// §16).
+	peakReviewRetention time.Duration
 	// verdictRetention is how long a person's verdict is kept (ADR 0023).
 	verdictRetention time.Duration
 	// demo runs the TakeCareDemo controller, with demoAppImage as
@@ -223,6 +226,8 @@ func run(args []string) error {
 		"How long an ended review is kept before it is deleted; each Kiné keeps its newest ended review.")
 	fs.DurationVar(&cfg.maintenanceRetention, "maintenance-retention", mecano.DefaultMaintenanceRetention,
 		"How long an ended maintenance is kept before it is deleted; each Mécano keeps its newest ended and newest published maintenances.")
+	fs.DurationVar(&cfg.peakReviewRetention, "peak-review-retention", coach.DefaultReviewRetention,
+		"How long an ended peak review is kept before it is deleted; each Coach keeps its newest ended review and, per declared peak, the newest review and the one its floor comes from.")
 	fs.DurationVar(&cfg.verdictRetention, "verdict-retention", verdict.DefaultRetention,
 		"How long a person's verdict is kept before it is deleted, whatever its target became.")
 	fs.DurationVar(&cfg.usageScrapeWait, "usage-scrape-wait", 30*time.Second,
@@ -261,6 +266,9 @@ func run(args []string) error {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 	if cfg.maintenanceRetention <= 0 {
 		return errors.New("maintenance-retention must be positive")
+	}
+	if cfg.peakReviewRetention <= 0 {
+		return errors.New("peak-review-retention must be positive")
 	}
 	if cfg.verdictRetention <= 0 {
 		return errors.New("verdict-retention must be positive")
@@ -422,17 +430,30 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 }
 
 // setupCoach sets up the Coach (spec 19): its controller (its conditions,
-// its scope, the validity of its peaks, its routes on the gateway and its
-// agent in the engine). Its reviews come with lot CO1b2.
+// its scope, the validity of its peaks, its routes on the gateway, its
+// agent in the engine, the triggers of its reviews and its floor), the
+// retention of its reviews, and their queuer. No runner takes them yet:
+// they stay Queued, saying so, until lot CO3 brings it.
 func setupCoach(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns) error {
 	if err := (&coach.Reconciler{
-		Client: mgr.GetClient(), Recorder: mgr.GetEventRecorder("takecare-operator"),
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Engine: rr.agents, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
 		Bib:    rr.bib, BibEvents: rr.keys.Subscribe(),
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Coach controller: %w", err)
+	}
+	if err := (&coach.ReviewQueuer{
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(),
+		Recorder: mgr.GetEventRecorder("takecare-operator"), ScrapeWait: cfg.usageScrapeWait,
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the peak review queue: %w", err)
+	}
+	if err := mgr.Add(&coach.Sweeper{
+		Client: mgr.GetClient(), Namespace: cfg.operatorNamespace, Retention: cfg.peakReviewRetention,
+	}); err != nil {
+		return fmt.Errorf("add the peak review retention: %w", err)
 	}
 	return nil
 }

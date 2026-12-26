@@ -36,6 +36,7 @@ const (
 	outputYAML  = "yaml"
 	wordInv     = "investigation"
 	neverIs     = "never is"
+	noTerminal  = "no terminal"
 )
 
 func TestReference(t *testing.T) {
@@ -184,6 +185,52 @@ func TestCheckNote(t *testing.T) {
 
 // What the commands refuse before they load a kubeconfig: the missing
 // kubeconfig would otherwise be the error.
+// Without a value, verdict shows a peak review as a person reads it, its
+// verdict per peak and its changes with the ids --item takes, then asks;
+// no control character of the agent's text reaches the terminal.
+func TestAskVerdictOnAPeakReview(t *testing.T) {
+	coach := &v1alpha1.TakeCareCoach{ObjectMeta: meta("coach", testNS, 0)}
+	coach.Spec.DisplayName = "Marie-Jo"
+	rv := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-1", testNS, 0)}
+	rv.Spec.CoachRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: "coach"}
+	rv.Status.Phase = v1alpha1.RunCompleted
+	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{{Peak: "winter-sales", Verdict: v1alpha1.PeakNotReady, Summary: "the \x1b[31mcheckout gives first"}}
+	rv.Status.Plan = &v1alpha1.PeakPlan{Changes: []v1alpha1.PeakChange{
+		{
+			ID: "c-1", Kind: v1alpha1.ChangeRaiseHPAMax, Field: "spec.maxReplicas", From: "8", To: "17", Text: "it caps at 8",
+			Target: &v1alpha1.ObjectReference{Kind: "HorizontalPodAutoscaler", Namespace: "shop", Name: "checkout-api"},
+		},
+		{ID: "c-2", Kind: v1alpha1.ChangeAddNodeCapacity, To: "6 cores"},
+	}}
+	for word, kind := range map[string]v1alpha1.VerdictTargetKind{"peakreview": v1alpha1.VerdictOnPeakReview, "takecarepeakreview": v1alpha1.VerdictOnPeakReview} {
+		if targetKinds[word] != kind {
+			t.Errorf("%s is %q", word, targetKinds[word])
+		}
+	}
+	var out bytes.Buffer
+	a := &app{stdin: strings.NewReader("p\n"), stdout: &out, terminal: true}
+	value, err := a.askVerdict(t.Context(), reviewReader(t, coach, rv), testNS, v1alpha1.VerdictOnPeakReview, "peak-1")
+	if err != nil || value != "p" {
+		t.Fatalf("value %q, %v", value, err)
+	}
+	for _, want := range []string{
+		"TakeCarePeakReview/peak-1 by Marie-Jo · TakeCareCoach/coach: Completed",
+		"Peak winter-sales: NotReady",
+		"c-1  RaiseHPAMax HorizontalPodAutoscaler shop/checkout-api spec.maxReplicas 8 -> 17  it caps at 8",
+		"c-2  AddNodeCapacity",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "\x1b") {
+		t.Error("a control character reached the terminal")
+	}
+	if _, err := a.askVerdict(t.Context(), reviewReader(t), testNS, v1alpha1.VerdictOnPeakReview, "peak-1"); err == nil {
+		t.Error("a review that does not exist was shown")
+	}
+}
+
 func TestActionRefusalsBeforeTheCluster(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "absent")
 	for _, tc := range []struct {
@@ -200,9 +247,10 @@ func TestActionRefusalsBeforeTheCluster(t *testing.T) {
 		{"unknown role", []string{cmdPause, "survey/s", flagFor, "1h"}, "unknown role"},
 		{"extra argument", []string{cmdResume, docName, docName, "more"}, "unexpected argument"},
 		{"unknown target", []string{cmdVerdict, "survey/s", valRight}, "unknown kind"},
+		{"a peak review, no value, no terminal", []string{cmdVerdict, "TakeCarePeakReview/p-1", flagItem, "c-1=right"}, noTerminal},
 		{"items on an investigation", []string{cmdVerdict, invRef, valRight, flagItem, "a=right"}, "no items"},
 		{"value twice", []string{cmdVerdict, invRef, valRight, "--value", valWrong}, "unexpected argument"},
-		{"no value, no terminal", []string{cmdVerdict, wordInv, invName}, "no terminal"},
+		{"no value, no terminal", []string{cmdVerdict, wordInv, invName}, noTerminal},
 		{"credential note", []string{cmdVerdict, invRef, valWrong, flagNote, "key AKIA" + "ABCDEFGHIJKLMNOP"}, "looks like a credential"},
 		{"bad item", []string{cmdVerdict, "review/k-1", valRight, flagItem, "a1"}, "<id>="},
 		{"bad output", []string{cmdResume, docRef, flagOutput, outputYAML}, "--output"},
