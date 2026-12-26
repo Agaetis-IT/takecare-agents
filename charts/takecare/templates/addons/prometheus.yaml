@@ -50,7 +50,6 @@ spec:
             - --transport=streamable-http
             - --http-addr=:8080
             - --http-endpoint=/mcp
-            - --metrics-addr=:9091
             - --tenancy-mode=none
           env:
             - name: PROMETHEUS_URL
@@ -60,16 +59,19 @@ spec:
               value: {{ .Values.platform.observability.otlp.endpoint | quote }}
             - name: OTEL_SERVICE_NAME
               value: takecare-addon-prometheus
+            # Its spans only: with an endpoint set, the server would also
+            # push its own metrics there.
+            - name: OTEL_METRICS_EXPORTER
+              value: none
             {{- end }}
           ports:
             - name: http
               containerPort: 8080
-            - name: metrics
-              containerPort: 9091
+          # The server serves /readyz on its MCP port.
           readinessProbe:
             httpGet:
               path: /readyz
-              port: metrics
+              port: http
             periodSeconds: 5
           securityContext:
             allowPrivilegeEscalation: false

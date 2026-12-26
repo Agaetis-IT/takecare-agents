@@ -90,7 +90,7 @@ func RuleGroupAllowed(name string) bool {
 // server (https://modelcontextprotocol.io/specification/versioning): the
 // last one with the initialize handshake, which every server TakeCare pins
 // serves (the Map, report and corpus servers and kubernetes-mcp-server
-// v0.0.67 on go-sdk v1.8.0, mcp-prometheus 0.11.11 on mcp-go v1.2.1, and
+// v0.0.67 on go-sdk v1.8.0, mcp-prometheus 0.17.0 on mcp-go v1.10.0, and
 // agentgateway v1.6.0 on the canary's path). Left empty, go-sdk would
 // declare its own latest (2026-07-28 at v1.8.0, the stateless revision)
 // and fall back to a revision of its choice, so that an SDK bump would

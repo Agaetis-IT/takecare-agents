@@ -59,6 +59,11 @@ func TestTokensVerifyAgainstTheJWKS(t *testing.T) {
 			t.Errorf("%s expired at %d", name, exp)
 		}
 	}
+	// Pay's group: the smoke checks that the gateway's log never holds it,
+	// which would prove nothing if the token did not carry it.
+	if groups, _ := verify(t, pub, filepath.Join(dir, "pay.jwt"))["groups"].([]any); len(groups) != 1 || groups[0] != groupPay {
+		t.Errorf("pay: groups = %v, want [%s]", groups, groupPay)
+	}
 	if exp := int64(verify(t, pub, filepath.Join(dir, "expired.jwt"))["exp"].(float64)); exp >= now.Unix() {
 		t.Errorf("the expired token expires at %d, after now", exp)
 	}
