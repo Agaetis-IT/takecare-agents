@@ -6,6 +6,10 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -291,6 +295,60 @@ func TestAskVerdictOnAPeakReview(t *testing.T) {
 	}
 	if _, err := a.askVerdict(t.Context(), reviewReader(t), testNS, v1alpha1.VerdictOnPeakReview, "peak-1"); err == nil {
 		t.Error("a review that does not exist was shown")
+	}
+}
+
+// What verdict and resume print of the cluster's own texts stays on its
+// line.
+func TestActionsKeepEachTextOnItsLine(t *testing.T) {
+	const texts = "first\nsecond"
+	quoted := strings.ReplaceAll(texts, "\n", `\n`)
+	base := "/apis/" + v1alpha1.GroupVersion.String()
+	answers := map[string]string{
+		"/apis": `{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`,
+		"/api":  `{"kind":"APIVersions","versions":["v1"]}`,
+		"/apis/" + v1alpha1.GroupVersion.Group: `{"kind":"APIGroup","apiVersion":"v1","name":"` + v1alpha1.GroupVersion.Group +
+			`","versions":[{"groupVersion":"` + v1alpha1.GroupVersion.String() + `","version":"` + v1alpha1.GroupVersion.Version + `"}]}`,
+		base: `{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"` + v1alpha1.GroupVersion.String() + `","resources":[` +
+			`{"name":"takecaredocs","namespaced":true,"kind":"TakeCareDoc","verbs":["get"]},{"name":"takecareplatforms","namespaced":false,"kind":"TakeCarePlatform","verbs":["list"]}]}`,
+		base + "/takecareplatforms": `{"kind":"TakeCarePlatformList","apiVersion":"` + v1alpha1.GroupVersion.String() + `","items":[]}`,
+		base + "/namespaces/takecare-system/takecaredocs/" + docName: `{"kind":"TakeCareDoc","apiVersion":"` + v1alpha1.GroupVersion.String() +
+			`","metadata":{"name":"doc","namespace":"takecare-system","annotations":{"` + v1alpha1.AnnotationPausedUntil + `":"` + quoted + `"}}}`,
+		"/apis/authentication.k8s.io/v1/selfsubjectreviews": `{"kind":"SelfSubjectReview","apiVersion":"authentication.k8s.io/v1","status":{"userInfo":{"username":"` + quoted + `"}}}`,
+		base + "/namespaces/takecare-system/takecareverdicts": `{"kind":"TakeCareVerdict","apiVersion":"` + v1alpha1.GroupVersion.String() +
+			`","metadata":{"name":"` + quoted + `"},"spec":{"value":"` + quoted + `","actor":"` + quoted + `"}}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body, ok := answers[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			body = `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	path := filepath.Join(t.TempDir(), "config")
+	cfg := "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: '" + srv.URL + "'}}]\ncontexts: [{name: c, context: {cluster: c, user: u}}]\ncurrent-context: c\nusers: [{name: u, user: {}}]\n"
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args  []string
+		lines int
+		texts int
+	}{
+		{[]string{cmdVerdict, invRef, valRight}, 2, 3},
+		{[]string{cmdResume, docRef}, 1, 1},
+	} {
+		var out, errOut bytes.Buffer
+		a := &app{stdout: &out, stderr: &errOut, now: time.Now}
+		if code := a.run(t.Context(), append(tc.args, flagKubecfg, path)); code != ExitOK {
+			t.Fatalf("%v: exit %d, stderr %q", tc.args, code, errOut.String())
+		}
+		if got := out.String(); strings.Count(got, "\n") != tc.lines || strings.Count(got, "first second") != tc.texts {
+			t.Errorf("%v prints %q", tc.args, got)
+		}
 	}
 }
 

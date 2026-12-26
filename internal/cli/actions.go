@@ -282,7 +282,7 @@ func (a *app) verdict(ctx context.Context, args []string) int {
 		return a.printed(a.printJSON(res), cmdVerdict)
 	}
 	_, err = fmt.Fprintf(a.stdout, "Verdict %s created: %s on %s/%s, as %s.\nThe operator records it once the run has ended (condition Recorded).\n",
-		got.Name, got.Spec.Value, kind, name, got.Spec.Actor)
+		kubeview.Line(got.Name), kubeview.Line(string(got.Spec.Value)), kind, kubeview.Line(name), kubeview.Line(got.Spec.Actor))
 	return a.printed(err, cmdVerdict)
 }
 
@@ -542,9 +542,9 @@ func (a *app) pause(ctx context.Context, args []string) int {
 		end, perr := time.Parse(time.RFC3339, current)
 		if perr == nil && end.After(now) && !yes {
 			if !a.terminal {
-				return a.fail("pause: %s is already paused until %s: pass --yes to replace it", who, kubeview.Printable(current))
+				return a.fail("pause: %s is already paused until %s: pass --yes to replace it", who, kubeview.Line(current))
 			}
-			if !a.confirm(ctx, fmt.Sprintf("%s is already paused until %s. Replace it with %s? [y/N] ", who, kubeview.Printable(current), kubeact.FormatUntil(until))) {
+			if !a.confirm(ctx, fmt.Sprintf("%s is already paused until %s. Replace it with %s? [y/N] ", who, kubeview.Line(current), kubeact.FormatUntil(until))) {
 				return a.fail("pause: nothing written")
 			}
 		}
@@ -582,7 +582,7 @@ func (a *app) resume(ctx context.Context, args []string) int {
 	case c.output == outputJSON:
 		err = a.printJSON(res)
 	case ok:
-		_, err = fmt.Fprintf(a.stdout, "%s resumed: its pause until %s is removed.\n", who, kubeview.Printable(current))
+		_, err = fmt.Fprintf(a.stdout, "%s resumed: its pause until %s is removed.\n", who, kubeview.Line(current))
 	default:
 		_, err = fmt.Fprintf(a.stdout, "%s is not paused: nothing written.\n", who)
 	}
