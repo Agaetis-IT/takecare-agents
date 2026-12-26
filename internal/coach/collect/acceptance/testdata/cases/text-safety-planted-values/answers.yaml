@@ -1,0 +1,9 @@
+- tool: resources_list
+  apiVersion: v1
+  kind: ResourceQuota
+  namespace: shop
+  result:
+    isError: true
+    content:
+      - type: text
+        text: "internal server failure: PLANTED-SERVER-ERROR"

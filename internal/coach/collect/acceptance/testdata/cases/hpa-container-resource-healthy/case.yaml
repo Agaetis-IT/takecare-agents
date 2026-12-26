@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §5.2 (H-REQ) and CO2a Q5: a ContainerResource metric looks at its own
+  container only, so another container missing CPU request gives no H-REQ; §5
+  still emits ProjectionByReplicas for a ContainerResource CPU target.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

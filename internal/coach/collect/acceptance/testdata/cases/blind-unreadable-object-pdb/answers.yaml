@@ -1,0 +1,9 @@
+- tool: resources_get
+  apiVersion: policy/v1
+  kind: PodDisruptionBudget
+  namespace: shop
+  name: bad-pdb
+  result:
+    content:
+      - type: text
+        text: "plain text with no structured content"

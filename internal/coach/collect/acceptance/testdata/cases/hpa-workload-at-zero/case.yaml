@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §5.2 (H-ACT) and CO2a Q8: a workload scaled to zero whose HPA reports
+  ScalingActive False (reason ScalingDisabled) still gives H-ACT (Gives), and
+  CO2a Q3 gives no D-* finding at zero replicas.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

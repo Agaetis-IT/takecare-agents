@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §13: a healthy workload with CPU and memory requests, an active CPU
+  utilization HPA, a permissive PDB, a LimitRange, a ResourceQuota, and a VPA
+  on memory gives no finding, no change, and no note.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

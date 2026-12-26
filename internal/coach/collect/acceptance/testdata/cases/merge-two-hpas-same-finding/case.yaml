@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §6.1 and CO2a §2: when several objects produce the same finding (same
+  check, peak, and workload), they merge into one finding whose object is the
+  first by name and whose facts are merged.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

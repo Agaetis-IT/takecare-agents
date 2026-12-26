@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §5.4 (D-NONE) and CO2a Q4: a workload of two replicas or more with no
+  matching PDB gives D-NONE (Watch) and an AddPDB change setting
+  spec.maxUnavailable to 1 with closes naming the finding.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

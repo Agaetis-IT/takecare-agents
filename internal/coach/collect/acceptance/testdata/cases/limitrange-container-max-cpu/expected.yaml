@@ -1,0 +1,25 @@
+peaks:
+  - name: winter-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 300
+    baseline: 2026-12-31T07:00:00Z/2026-12-31T22:00:00Z
+findings:
+  - id: R-LIM/winter-sales/shop/Deployment/checkout-api
+    check: R-LIM
+    layer: quota
+    peak: winter-sales
+    severity: Gives
+    object: { kind: LimitRange, namespace: shop, name: shop-limits }
+    facts:
+      - { name: minAllowed, value: "2", from: "spec.resourcePolicy.containerPolicies[app].minAllowed.cpu" }
+      - { name: limitRangeMax, value: "1", from: "spec.limits[Container].max.cpu" }
+verdicts:
+  - { peak: winter-sales, verdict: NotReady }
+blindSpots:
+  - { reason: NoMap }
+  - reason: MetricsRouteUnproven
+    peak: winter-sales
+    ref: prometheus
+    checks: [H-MAX, H-HEAD, H-FIX, R-QUO, R-HEAD, R-LIM, D-ZERO, D-NONE, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+counts: { verdict: NotReady, findings: 1, gives: 1 }

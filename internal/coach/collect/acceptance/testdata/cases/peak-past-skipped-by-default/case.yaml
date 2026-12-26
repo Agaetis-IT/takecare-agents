@@ -1,0 +1,20 @@
+description: >-
+  Spec 19 §3.3 and api.go: when Input.Peaks is empty, every future peak is
+  reviewed and past peaks (including one whose end equals now) are omitted.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: autumn-sales
+      start: "2026-12-26T01:00:00Z"
+      end: "2026-12-26T09:00:00Z"
+      loadPercent: 200
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

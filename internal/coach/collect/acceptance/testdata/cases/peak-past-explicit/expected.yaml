@@ -1,0 +1,13 @@
+peaks:
+  - name: autumn-sales
+    start: "2026-11-27T07:00:00Z"
+    end: "2026-11-27T22:00:00Z"
+    loadPercent: 280
+    baseline: 2026-11-20T07:00:00Z/2026-11-20T22:00:00Z
+blindSpots:
+  - { reason: NoMap }
+  - reason: MetricsRouteUnproven
+    peak: autumn-sales
+    ref: prometheus
+    checks: [P-HPA, P-QUO, P-PEND, P-THR, P-OOM, P-MEM]
+counts: { findings: 0, gives: 0 }

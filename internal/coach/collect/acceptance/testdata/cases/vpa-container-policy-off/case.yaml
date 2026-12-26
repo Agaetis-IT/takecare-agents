@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §5.8: a VPA whose containerPolicies set mode: Off moves no resource
+  of that container, so beside a CPU HPA it gives no V-HPA and no
+  ProjectionByReplicas note.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

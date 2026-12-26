@@ -1,0 +1,22 @@
+description: >-
+  Spec 19 §6.1 and CO2a §2: findings across multiple namespaces, workload kinds
+  (Deployment and StatefulSet), and future peaks are sorted by severity (Gives,
+  Tight, Watch), peak start and name, namespace, kind, name, and check API
+  order; AddPDB closes its D-NONE findings across peaks.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop, payments]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: march-launch
+      start: "2027-03-15T07:00:00Z"
+      end: "2027-03-15T22:00:00Z"
+      loadPercent: 250
+    - name: january-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §4.1 and CO2a §3: one unreadable PodDisruptionBudget (text without
+  structured content) produces AnswerUnknown for that object and suppresses
+  D-NONE in its namespace.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

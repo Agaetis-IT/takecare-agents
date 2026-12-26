@@ -1,0 +1,16 @@
+description: >-
+  Spec 19 §3.1 and CO2a §2: a peak in progress (start <= now < end) is treated
+  as a future peak, so object-only checks run and it gets a verdict.
+now: "2027-01-07T12:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

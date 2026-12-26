@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: idle-a, namespace: shop }
+spec:
+  replicas: 0
+  selector: { matchLabels: { app: idle-a } }
+  template:
+    metadata: { labels: { app: idle-a } }
+    spec:
+      containers:
+        - name: app
+          resources: { requests: { cpu: 500m, memory: 256Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: idle-b, namespace: shop }
+spec:
+  replicas: 0
+  selector: { matchLabels: { app: idle-b } }
+  template:
+    metadata: { labels: { app: idle-b } }
+    spec:
+      containers:
+        - name: app
+          resources: { requests: { cpu: 500m, memory: 256Mi } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: pdb-a, namespace: shop }
+spec:
+  maxUnavailable: 0
+  selector: { matchLabels: { app: idle-b } }
+status: { disruptionsAllowed: 0, expectedPods: 0, currentHealthy: 0, desiredHealthy: 0 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: pdb-b, namespace: shop }
+spec:
+  maxUnavailable: 0
+  selector: { matchLabels: { app: idle-b } }
+status: { disruptionsAllowed: 0, expectedPods: 0, currentHealthy: 0, desiredHealthy: 0 }
