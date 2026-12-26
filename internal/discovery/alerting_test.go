@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	rulesFixtures         = "testdata/mcp-prometheus-v0.11.11"
+	rulesFixtures         = "testdata/mcp-prometheus-v0.17.0"
 	promConnector         = "prometheus"
 	keyBilling            = "service/billing-api"
 	alertHigh             = "HighErrorRate"
@@ -242,7 +242,7 @@ func TestRemoveBeatsAlertingUpdate(t *testing.T) {
 }
 
 // mcp A1: get_rules' every-rule answer is cut at 50,000 characters
-// (mcp-prometheus 0.11.11, its bulkAdvice; get_rules-truncated.json is a
+// (mcp-prometheus 0.17.0, its bulkAdvice; get_rules-truncated.json is a
 // real answer, cut inside the group corpus-12 of forty). The groups the cut
 // answer names are read again by name, a few per call; the groups after
 // the cut cannot be listed and are said not read.

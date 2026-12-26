@@ -584,8 +584,10 @@ mcp_forbidden_with() {
 }
 
 # mcp_stream_and_close NAMESPACE POD URL: succeeds when a session's
-# standalone stream (GET) is opened and its close (DELETE) accepted, as the
-# operator's MCP client does them: a route-level rule must let both through.
+# standalone stream (GET) reaches the prometheus server, which has none and
+# answers 405 (stateless since v0.17.0), and its close (DELETE) is accepted,
+# as the operator's MCP client does them: a route-level rule must let both
+# through, and would answer 403.
 # The three requests present the AUTH header line, as the operator's client
 # presents its token on each of them (a route with a -bib refuses any
 # request without it).
@@ -600,7 +602,7 @@ mcp_stream_and_close() {
     echo "GET $(curl -s -m 3 -o /dev/null -w "%{http_code}" -H "Accept: text/event-stream" -H "$auth" -H "Mcp-Session-Id: $sid" "$url")"
     echo "DELETE $(curl -s -m 10 -o /dev/null -w "%{http_code}" -X DELETE -H "$auth" -H "Mcp-Session-Id: $sid" "$url")"
   ' "$3" "${AUTH:-X-Smoke: none}")"
-  grep -q '^GET 200$' <<<"$out" && grep -qE '^DELETE 20[02]$' <<<"$out" && return 0
+  grep -q '^GET 405$' <<<"$out" && grep -qE '^DELETE 20[02]$' <<<"$out" && return 0
   echo "      answers: $(tr '\n' ' ' <<<"$out")" >>"${DIAG:-/dev/stderr}"
   return 1
 }

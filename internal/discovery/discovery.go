@@ -13,7 +13,7 @@
 // add-on's default, which the Doc also reads): resources_list's
 // structuredContent and namespaces_list's text table. Its alerting layer
 // reads the metrics add-on's get_rules, as pinned (giantswarm/mcp-prometheus
-// v0.11.11; rules.go). A version bump of either add-on recaptures testdata/
+// v0.17.0; rules.go). A version bump of either add-on recaptures testdata/
 // (the README next to each set says how); a shape the parser does not know
 // is a notSeen line, never a guess.
 //
