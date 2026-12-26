@@ -1,8 +1,7 @@
 description: >-
-  Spec 19 §6.1 and CO2a §2: findings across multiple namespaces, workload kinds
-  (Deployment and StatefulSet), and future peaks are sorted by severity (Gives,
-  Tight, Watch), peak start and name, namespace, kind, name, and check API
-  order; AddPDB closes its D-NONE findings across peaks.
+  Spec 19 §6.1: findings are "sorted by severity, peak and workload", here
+  across namespaces, workload kinds (Deployment and StatefulSet) and future
+  peaks; AddPDB closes its D-NONE findings across peaks.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

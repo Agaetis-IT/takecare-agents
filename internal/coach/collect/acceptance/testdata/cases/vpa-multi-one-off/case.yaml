@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §5.8 (V-MULTI) and CO2a Q7: count only VPAs that are not Off, so one
-  Recreate VPA and one Off VPA targeting the same workload give no V-MULTI.
+  Spec 19 §5.8: "`V-MULTI` counts only the VPAs that are not `Off`": one
+  Recreate VPA and one Off VPA on the same workload give no V-MULTI.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

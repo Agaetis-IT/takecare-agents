@@ -1,7 +1,7 @@
 description: >-
-  Spec 19 §5.2 (H-REQ) and CO2a Q5: only sidecar init containers
-  (restartPolicy: Always) count for H-REQ; a regular init container without a
-  CPU request gives no finding and no ProjectionByReplicas note.
+  Spec 19 §4.1 and §5.2 (H-REQ): the collector reads the "sidecars
+  (`initContainers[]` with `restartPolicy: Always`)"; a regular init container
+  without a CPU request gives no finding and no ProjectionByReplicas note.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

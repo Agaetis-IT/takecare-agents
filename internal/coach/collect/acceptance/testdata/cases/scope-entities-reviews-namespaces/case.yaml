@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §4.3 and CO2a Q11: in CO2a every review declares NoMap, leaves entity
-  empty, and reviews a Coach with scope.entities on its whole namespaces.
+  Spec 19 §4.3: "until then every review says `NoMap`, and a Coach with
+  `scope.entities` is reviewed on its whole namespaces".
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

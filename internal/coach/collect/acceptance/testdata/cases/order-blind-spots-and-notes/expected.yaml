@@ -1,0 +1,39 @@
+peaks:
+  - name: sales-b
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 300
+    baseline: 2026-12-31T07:00:00Z/2026-12-31T22:00:00Z
+  - name: sales-a
+    start: "2027-01-21T07:00:00Z"
+    end: "2027-01-21T22:00:00Z"
+    loadPercent: 200
+    baseline: 2027-01-14T07:00:00Z/2027-01-14T22:00:00Z
+  - name: sales-c
+    start: "2027-01-21T07:00:00Z"
+    end: "2027-01-21T22:00:00Z"
+    loadPercent: 250
+    baseline: 2027-01-14T07:00:00Z/2027-01-14T22:00:00Z
+verdicts:
+  - { peak: sales-b, verdict: Unknown }
+  - { peak: sales-a, verdict: Unknown }
+  - { peak: sales-c, verdict: Unknown }
+blindSpots:
+  - { reason: NoMap }
+  - reason: MetricsRouteUnproven
+    peak: sales-b
+    ref: prometheus
+    checks: [H-MAX, H-HEAD, H-FIX, R-QUO, R-HEAD, R-LIM, D-ZERO, D-NONE, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+  - reason: MetricsRouteUnproven
+    peak: sales-a
+    ref: prometheus
+    checks: [H-MAX, H-HEAD, H-FIX, R-QUO, R-HEAD, R-LIM, D-ZERO, D-NONE, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+  - reason: MetricsRouteUnproven
+    peak: sales-c
+    ref: prometheus
+    checks: [H-MAX, H-HEAD, H-FIX, R-QUO, R-HEAD, R-LIM, D-ZERO, D-NONE, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+notes:
+  - { reason: ProjectionByReplicas, peak: sales-b, workload: { namespace: shop, kind: Deployment, name: checkout-api } }
+  - { reason: ProjectionByReplicas, peak: sales-a, workload: { namespace: shop, kind: Deployment, name: checkout-api } }
+  - { reason: ProjectionByReplicas, peak: sales-c, workload: { namespace: shop, kind: Deployment, name: checkout-api } }
+counts: { verdict: Unknown, findings: 0, gives: 0 }

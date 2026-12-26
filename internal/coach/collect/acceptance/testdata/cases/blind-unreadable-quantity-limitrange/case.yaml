@@ -1,6 +1,8 @@
 description: >-
-  Spec 19 §4.1 and CO2a §3: one unreadable LimitRange (invalid quantity)
-  produces AnswerUnknown for that object and suppresses H-REQ in its namespace.
+  Spec 19 §4.1: "a kept field that is missing where required, of the wrong type
+  or with a value outside its list, is a blind spot, never a guess": one
+  LimitRange with an invalid quantity is AnswerUnknown and no H-REQ is said in
+  its namespace.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

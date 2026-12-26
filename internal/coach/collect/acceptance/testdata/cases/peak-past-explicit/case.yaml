@@ -1,6 +1,7 @@
 description: >-
-  Spec 19 §3.1, §5.1 and CO2a §2: a past peak runs no object-only checks, has no
-  verdict, and its MetricsRouteUnproven blind spot lists the six P-* checks.
+  Spec 19 §6.2 and §5.1: "a past peak has none" (a verdict), today's objects say
+  nothing about it, and its MetricsRouteUnproven blind spot lists the six P-*
+  checks.
 now: "2026-12-26T09:00:00Z"
 peaks: [autumn-sales]
 coach:

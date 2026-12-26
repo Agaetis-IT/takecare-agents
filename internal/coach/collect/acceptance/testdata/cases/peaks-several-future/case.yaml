@@ -1,7 +1,6 @@
 description: >-
-  Spec 19 §3.3, §6.3 and CO2a Q4: reviewing several future peaks orders them
-  nearest first and merges D-NONE across all future peaks into one AddPDB
-  change with sorted closes.
+  Spec 19 §6.3: AddPDB "lasts and so closes the finding at every peak": several
+  future peaks, listed nearest first, give one AddPDB change with sorted closes.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

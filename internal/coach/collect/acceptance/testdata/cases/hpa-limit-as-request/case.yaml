@@ -1,7 +1,6 @@
 description: >-
-  Spec 19 §5.2 (H-REQ) and CO2a Q5: a CPU limit stands for a missing CPU request
-  because Kubernetes copies it onto the pod at creation, so no H-REQ finding or
-  ProjectionByReplicas note is produced.
+  Spec 19 §5.2 (H-REQ): "a limit stands for a missing request", so no H-REQ
+  finding or ProjectionByReplicas note is produced.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

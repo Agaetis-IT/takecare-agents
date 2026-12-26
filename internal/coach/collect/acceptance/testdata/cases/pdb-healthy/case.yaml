@@ -1,7 +1,7 @@
 description: >-
-  Spec 19 §5.4 and CO2a Q10: a single PDB matching a two-replica workload's pod
-  template labels via matchExpressions with minAvailable: 1 allows disruption
-  and gives no D-* finding.
+  Spec 19 §5.4: a single PDB matching a two-replica workload's pod template
+  labels via matchExpressions with minAvailable: 1 allows a disruption and gives
+  no D-* finding.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

@@ -1,7 +1,6 @@
 description: >-
-  Spec 19 §6.1 and CO2a §2: when several objects produce the same finding (same
-  check, peak, and workload), they merge into one finding whose object is the
-  first by name and whose facts are merged.
+  Spec 19 §6.1: "Several objects that give the same finding on a workload are
+  one finding": its object is the first by name, its facts are those of all.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

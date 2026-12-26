@@ -1,7 +1,8 @@
 description: >-
-  Spec 19 §4.1 and CO2a §3-§4: planted object annotations, pod annotations,
-  literal container environment values, condition messages/reasons, and a
-  server's error text never appear anywhere in the collector's Result.
+  Spec 19 §4.1: "They are never kept, logged, put in an error or a status, nor
+  shown to the agent": planted object and pod annotations, literal environment
+  values, condition messages and reasons, and a server's error text never appear
+  in the Result.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

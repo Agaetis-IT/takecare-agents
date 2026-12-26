@@ -1,7 +1,7 @@
 description: >-
-  Spec 19 §6.4 and CO2a §3: a scope namespace that no bound cluster connector
-  reads produces ConnectorNotReady with ref set to the namespace name and all
-  future checks blinded.
+  Spec 19 §6.4: a namespace of the scope that no connector reads is
+  `ConnectorNotReady`, "its `ref` the namespace alone", with every check on
+  objects.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

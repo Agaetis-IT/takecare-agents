@@ -1,6 +1,7 @@
 description: >-
-  Spec 19 §6.4 and CO2a §3: a resources_list call that times out produces
-  AnswerCut for that kind and namespace and suppresses D-NONE in that namespace.
+  Spec 19 §6.4: "`AnswerCut` (an answer cut or timed out, §4.2)": a
+  resources_list call that times out blinds its kind in that namespace, so no
+  D-NONE is said there.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

@@ -1,0 +1,24 @@
+description: >-
+  Spec 19 §6.4: blind spots and notes list "the peaks by their start, then their
+  name", those of every peak first.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: sales-c
+      start: "2027-01-21T07:00:00Z"
+      end: "2027-01-21T22:00:00Z"
+      loadPercent: 250
+    - name: sales-a
+      start: "2027-01-21T07:00:00Z"
+      end: "2027-01-21T22:00:00Z"
+      loadPercent: 200
+    - name: sales-b
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

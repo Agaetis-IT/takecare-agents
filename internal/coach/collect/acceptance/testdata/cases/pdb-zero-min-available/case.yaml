@@ -1,6 +1,7 @@
 description: >-
-  Spec 19 §5.4 (D-ZERO) and CO2a Q3: a PDB with minAvailable at or above the
-  workload's spec.replicas allows no disruption, giving D-ZERO (Tight).
+  Spec 19 §5.4 (D-ZERO): "`minAvailable` at or above that count, or
+  `maxUnavailable: 0`": a PDB with minAvailable at the workload's spec.replicas
+  allows no disruption (Tight).
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

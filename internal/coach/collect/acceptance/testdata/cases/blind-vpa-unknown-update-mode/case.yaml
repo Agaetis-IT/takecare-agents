@@ -1,6 +1,7 @@
 description: >-
-  Spec 19 §4.1 and CO2a §3: a VPA with an unknown updateMode enum value
-  produces AnswerUnknown for that VPA and blinds R-LIM and V-*.
+  Spec 19 §4.1: "an `updateMode` or `controlledValues` value outside the list
+  §5.8 handles is a blind spot `AnswerUnknown` of that workload's vertical
+  facts, never a guess".
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

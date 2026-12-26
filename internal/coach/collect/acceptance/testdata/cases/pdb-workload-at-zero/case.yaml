@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §5.4 and CO2a Q3: no D-* finding (D-NONE, D-ZERO, D-OVER) is emitted
-  for a workload at zero replicas.
+  Spec 19 §5.4: the D-* checks (D-NONE, D-ZERO, D-OVER) "give nothing on a
+  workload at zero replicas".
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

@@ -1,6 +1,6 @@
 description: >-
-  Spec 19 §6.4 and CO2a §3: a call refused by the operator's MCP client
-  (fail: notAllowed) produces ConnectorNotReady for that kind and namespace.
+  Spec 19 §4.1: "a call that fails or is refused" is `ConnectorNotReady` for
+  that kind and namespace.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice

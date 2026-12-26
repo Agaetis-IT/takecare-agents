@@ -1,7 +1,7 @@
 description: >-
-  Spec 19 §5.4 (D-NONE) and CO2a Q4: a workload of two replicas or more with no
-  matching PDB gives D-NONE (Watch) and an AddPDB change setting
-  spec.maxUnavailable to 1 with closes naming the finding.
+  Spec 19 §5.4 (D-NONE): "a workload of two replicas or more in the projection
+  has no PDB" gives Watch; §6.3: its change is "a budget named after the
+  workload with `spec.maxUnavailable: 1`", with closes naming the finding.
 now: "2026-12-26T09:00:00Z"
 coach:
   level: Apprentice
