@@ -16,6 +16,7 @@ package collect
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -70,12 +71,30 @@ type Result struct {
 	Counts     v1alpha1.PeakReviewCounts `json:"counts"`
 }
 
-// ErrUnknownPeak: Input.Peaks names a peak the spec does not declare.
+// ErrUnknownPeak is returned when Input.Peaks names a peak the spec does
+// not declare.
 var ErrUnknownPeak = errors.New("the Coach declares no such peak")
 
 // Collect reads the objects and returns the review's facts. It returns an
 // error only when ctx ends or for ErrUnknownPeak, and then no Result; what
 // it could not read is a blind spot of the Result.
-func Collect(_ context.Context, _ Caller, _ Input) (Result, error) {
-	return Result{}, errors.ErrUnsupported
+func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
+	rv := &review{}
+	if err := rv.readPeaks(in); err != nil {
+		return Result{}, err
+	}
+	rv.alwaysBlind(in.Spec.Connectors.Metrics)
+	// The objects say how things stand now: nothing on a past peak.
+	if len(rv.future) > 0 {
+		spaces, err := read(ctx, caller, in, rv)
+		if err != nil {
+			return Result{}, fmt.Errorf("collect the scope's objects: %w", err)
+		}
+		for _, s := range spaces {
+			s.autoscaling(rv)
+			s.projections(rv)
+			s.disruption(rv)
+		}
+	}
+	return rv.result(), nil
 }

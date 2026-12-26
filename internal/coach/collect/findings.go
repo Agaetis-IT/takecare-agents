@@ -1,0 +1,259 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package collect
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+)
+
+const (
+	// maxFacts and maxID bound a finding's facts and its id, as the API
+	// does.
+	maxFacts = 20
+	maxID    = 512
+)
+
+// rules give each check its layer and severity.
+var rules = map[v1alpha1.PeakCheck]struct {
+	layer    v1alpha1.PeakLayer
+	severity v1alpha1.PeakSeverity
+}{
+	v1alpha1.CheckHPARequest: {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckHPAActive:  {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckPDBZero:    {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
+	v1alpha1.CheckPDBNone:    {v1alpha1.LayerDisruption, v1alpha1.PeakWatch},
+	v1alpha1.CheckPDBOverlap: {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
+}
+
+// severities, the worst first.
+var severities = []v1alpha1.PeakSeverity{v1alpha1.PeakGives, v1alpha1.PeakGave, v1alpha1.PeakTight, v1alpha1.PeakWouldHaveGiven, v1alpha1.PeakWatch}
+
+// review gathers what the checks say.
+type review struct {
+	peaks []v1alpha1.ReviewedPeak
+	// future are the names of the peaks to come, in order.
+	future []v1alpha1.PeakName
+	hits   []*hit
+	// notes hold no peak yet: they are the same at every future one.
+	notes      []v1alpha1.PeakNote
+	blindSpots []v1alpha1.PeakBlindSpot
+}
+
+// hit is one check that found something on a workload, the same at every
+// future peak.
+type hit struct {
+	check    v1alpha1.PeakCheck
+	workload v1alpha1.WorkloadRef
+	object   v1alpha1.ObjectReference
+	facts    []v1alpha1.PeakFact
+}
+
+// find records a finding. Several objects that give the same one on the
+// same workload are one finding: the first object by name, as the checks
+// go through them, and every fact.
+func (rv *review) find(check v1alpha1.PeakCheck, w v1alpha1.WorkloadRef, object v1alpha1.ObjectReference, facts ...v1alpha1.PeakFact) {
+	i := slices.IndexFunc(rv.hits, func(h *hit) bool { return h.check == check && h.workload == w })
+	if i < 0 {
+		i = len(rv.hits)
+		rv.hits = append(rv.hits, &hit{check: check, workload: w, object: object})
+	}
+	h := rv.hits[i]
+	for _, f := range facts {
+		if len(h.facts) < maxFacts && !slices.Contains(h.facts, f) {
+			h.facts = append(h.facts, f)
+		}
+	}
+}
+
+func (rv *review) note(reason v1alpha1.PeakNoteReason, w v1alpha1.WorkloadRef) {
+	rv.notes = append(rv.notes, v1alpha1.PeakNote{Reason: reason, Workload: w})
+}
+
+func byWorkload(a, b v1alpha1.WorkloadRef) int {
+	return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name))
+}
+
+// result is what the review found: sorted, then bounded.
+func (rv *review) result() Result {
+	out := Result{Peaks: rv.peaks, BlindSpots: rv.blindSpots}
+	slices.SortFunc(rv.hits, func(a, b *hit) int {
+		return cmp.Or(byWorkload(a.workload, b.workload), checkRank(a.check)-checkRank(b.check))
+	})
+	for _, peak := range rv.future {
+		for _, h := range rv.hits {
+			out.Findings = append(out.Findings, h.at(peak))
+		}
+	}
+	slices.SortStableFunc(out.Findings, func(a, b v1alpha1.PeakFinding) int {
+		return slices.Index(severities, a.Severity) - slices.Index(severities, b.Severity)
+	})
+	slices.SortFunc(rv.notes, func(a, b v1alpha1.PeakNote) int {
+		return cmp.Or(byWorkload(a.Workload, b.Workload), cmp.Compare(a.Reason, b.Reason))
+	})
+	for _, peak := range rv.future {
+		out.Verdicts = append(out.Verdicts, v1alpha1.PeakVerdictLine{Peak: peak, Verdict: verdict(peak, out.Findings)})
+		for _, n := range rv.notes {
+			n.Peak = peak
+			out.Notes = append(out.Notes, n)
+		}
+	}
+	slices.SortFunc(out.BlindSpots, func(a, b v1alpha1.PeakBlindSpot) int {
+		return cmp.Or(rv.peakRank(a.Peak)-rv.peakRank(b.Peak), cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.Ref, b.Ref))
+	})
+	out.count()
+	scrub(reflect.ValueOf(&out).Elem())
+	out.bound(v1alpha1.MaxReviewResultBytes)
+	return out
+}
+
+func (h *hit) at(peak v1alpha1.PeakName) v1alpha1.PeakFinding {
+	object := h.object
+	return v1alpha1.PeakFinding{
+		ID:    fmt.Sprintf("%s/%s/%s/%s/%s", h.check, peak, h.workload.Namespace, h.workload.Kind, h.workload.Name),
+		Check: h.check, Layer: rules[h.check].layer, Peak: peak, Severity: rules[h.check].severity,
+		Object: &object, Facts: slices.Clone(h.facts),
+	}
+}
+
+// verdict is NotReady when something gives, else Unknown: the checks on
+// usage, which could have given, are always blind here.
+func verdict(peak v1alpha1.PeakName, findings []v1alpha1.PeakFinding) v1alpha1.PeakVerdict {
+	if slices.ContainsFunc(findings, func(f v1alpha1.PeakFinding) bool { return f.Peak == peak && f.Severity == v1alpha1.PeakGives }) {
+		return v1alpha1.PeakNotReady
+	}
+	return v1alpha1.PeakUnknown
+}
+
+// count counts every finding, before any cut.
+func (r *Result) count() {
+	r.Counts.Findings = int32(len(r.Findings)) //nolint:gosec // at most 2,000 objects times 32 peaks
+	for _, f := range r.Findings {
+		if f.Severity == v1alpha1.PeakGives {
+			r.Counts.Gives++
+		}
+	}
+	for _, v := range r.Verdicts {
+		if r.Counts.Verdict == "" || v.Verdict == v1alpha1.PeakNotReady {
+			r.Counts.Verdict = v.Verdict
+		}
+	}
+}
+
+// bound cuts the lists to the API's bounds, then to limit bytes in all.
+// The changes follow the findings kept, so that no change closes a finding
+// the review does not show.
+func (r *Result) bound(limit int) {
+	all := len(changes(r.Findings))
+	// An id no list key could hold is never written.
+	r.Findings = slices.DeleteFunc(r.Findings, func(f v1alpha1.PeakFinding) bool { return !validID(f.ID) })
+	r.Findings = r.Findings[:min(len(r.Findings), v1alpha1.MaxPeakFindings)]
+	r.Changes = changes(r.Findings)
+	r.Changes = r.Changes[:min(len(r.Changes), v1alpha1.MaxPeakChanges)]
+	blind, notes := len(r.BlindSpots), len(r.Notes)
+	r.BlindSpots = r.BlindSpots[:min(blind, v1alpha1.MaxPeakBlindSpots)]
+	r.Notes = r.Notes[:min(notes, v1alpha1.MaxPeakNotes)]
+
+	// The counts are outside the cap (spec 19 §6.3).
+	lists := *r
+	lists.Counts = v1alpha1.PeakReviewCounts{}
+	over := size(lists) - limit
+	r.Notes = cut(r.Notes, &over)
+	r.Changes = cut(r.Changes, &over)
+	r.BlindSpots = cut(r.BlindSpots, &over)
+	r.Findings = cut(r.Findings, &over)
+
+	r.Counts.FindingsOmitted = r.Counts.Findings - int32(len(r.Findings)) //nolint:gosec // see count
+	r.Counts.ChangesOmitted = int32(all - len(r.Changes))                 //nolint:gosec // see count
+	r.Counts.BlindSpotsOmitted = int32(blind - len(r.BlindSpots))         //nolint:gosec // see count
+	r.Counts.NotesOmitted = int32(notes - len(r.Notes))                   //nolint:gosec // see count
+}
+
+// changes are what would close the findings, one per target, numbered in
+// the findings' order.
+func changes(findings []v1alpha1.PeakFinding) []v1alpha1.PeakChange {
+	var out []v1alpha1.PeakChange
+	for _, f := range findings {
+		if f.Check != v1alpha1.CheckPDBNone {
+			continue
+		}
+		c := addPDB(f)
+		i := slices.IndexFunc(out, func(o v1alpha1.PeakChange) bool { return *o.Target == *c.Target })
+		if i < 0 {
+			i, c.ID = len(out), "c-"+strconv.Itoa(len(out)+1)
+			out = append(out, c)
+		}
+		out[i].Closes = append(out[i].Closes, f.ID)
+	}
+	for i := range out {
+		// The list is atomic: the API server refuses no duplicate.
+		slices.Sort(out[i].Closes)
+		out[i].Closes = slices.Compact(out[i].Closes)
+	}
+	return out
+}
+
+// size is how many bytes a value takes in the status.
+func size(v any) int {
+	// Strings, numbers and times only: nothing json.Marshal refuses.
+	raw, _ := json.Marshal(v)
+	return len(raw)
+}
+
+// cut drops a list's last items until over bytes are gone.
+func cut[T any](list []T, over *int) []T {
+	for *over > 0 && len(list) > 0 {
+		last := len(list) - 1
+		*over -= size(list[last]) + 1
+		list = list[:last]
+	}
+	return list
+}
+
+// validID says whether an id is printable ASCII within the API's bound.
+func validID(id string) bool {
+	return id != "" && len(id) <= maxID && !strings.ContainsFunc(id, func(r rune) bool { return r < '!' || r > '~' })
+}
+
+// scrub passes every string of a result through clean.
+func scrub(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			scrub(v.Elem())
+		}
+	case reflect.Slice:
+		for i := range v.Len() {
+			scrub(v.Index(i))
+		}
+	case reflect.Struct:
+		for _, f := range v.Fields() {
+			// A time's own fields cannot be set.
+			if f.CanSet() {
+				scrub(f)
+			}
+		}
+	case reflect.String:
+		v.SetString(clean(v.String()))
+	}
+}
+
+// clean drops what a reader would not see: control and format characters,
+// and bytes that are not UTF-8.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+}

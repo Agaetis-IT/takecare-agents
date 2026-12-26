@@ -254,8 +254,7 @@ func structured(text string, content any) (mcp.Result, error) {
 	return mcp.Result{Text: text, Structured: raw}, nil
 }
 
-// readObjects reads a multi-document file of objects, each with its
-// apiVersion, kind, namespace and name; none when the file is absent.
+// readObjects is Objects on a case's file; none when it is absent.
 func readObjects(path string) ([]*unstructured.Unstructured, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // a test's own case folder
 	if errors.Is(err, fs.ErrNotExist) {
@@ -264,6 +263,16 @@ func readObjects(path string) ([]*unstructured.Unstructured, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read a case's objects: %w", err)
 	}
+	out, err := Objects(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return out, nil
+}
+
+// Objects reads multi-document YAML objects, each with its apiVersion,
+// kind, namespace and name.
+func Objects(raw []byte) ([]*unstructured.Unstructured, error) {
 	var out []*unstructured.Unstructured
 	docs := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(raw)))
 	for {
@@ -272,17 +281,17 @@ func readObjects(path string) ([]*unstructured.Unstructured, error) {
 			return out, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, fmt.Errorf("read the objects: %w", err)
 		}
 		o := &unstructured.Unstructured{}
 		if err := yaml.UnmarshalStrict(doc, &o.Object); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, fmt.Errorf("object %d: %w", len(out), err)
 		}
 		if len(o.Object) == 0 {
 			continue // a document of comments only
 		}
 		if o.GetAPIVersion() == "" || o.GetKind() == "" || o.GetNamespace() == "" || o.GetName() == "" {
-			return nil, fmt.Errorf("%s: object %d lacks an apiVersion, a kind, a namespace or a name", path, len(out))
+			return nil, fmt.Errorf("object %d lacks an apiVersion, a kind, a namespace or a name", len(out))
 		}
 		out = append(out, o)
 	}

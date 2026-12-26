@@ -16,7 +16,12 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
 
-const example = "testdata/cases/hpa-missing-cpu-request"
+const (
+	example      = "testdata/cases/hpa-missing-cpu-request"
+	answersFile  = "answers.yaml"
+	caseFile     = "case.yaml"
+	expectedFile = "expected.yaml"
+)
 
 // caseWith copies the example case, with some files replaced; an empty
 // content removes the file.
@@ -24,8 +29,8 @@ func caseWith(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	all := map[string]string{}
-	for _, name := range []string{"case.yaml", "objects.yaml", "answers.yaml", "expected.yaml"} {
-		raw, err := os.ReadFile(filepath.Join(example, name))
+	for _, name := range []string{caseFile, "objects.yaml", answersFile, expectedFile} {
+		raw, err := os.ReadFile(filepath.Join(example, name)) //nolint:gosec // the example case, by name
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,17 +55,17 @@ func TestLoadRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name, file, content, want string
 	}{
-		{"no case.yaml", "case.yaml", "", "no such file"},
-		{"no expected.yaml", "expected.yaml", "", "no such file"},
-		{"an unknown key in case.yaml", "case.yaml", "description: x\nnew: 1\n", `unknown field "new"`},
-		{"an unknown key in expected.yaml", "expected.yaml", "finding: []\n", `unknown field "finding"`},
-		{"an unknown key in answers.yaml", "answers.yaml", listed + "failure: timeout}\n", `unknown field "failure"`},
-		{"an answer with no outcome", "answers.yaml", strings.TrimSuffix(listed, ", ") + "}\n", "exactly one of"},
-		{"an answer with two outcomes", "answers.yaml", listed + "fail: timeout, result: {}}\n", "exactly one of"},
-		{"an unknown failure", "answers.yaml", listed + "fail: slow}\n", `not "slow"`},
-		{"a call answered twice", "answers.yaml", listed + "fail: timeout}\n" + listed + "fail: timeout}\n", "answered twice"},
-		{"a call the collector never sends", "answers.yaml", "- {tool: pods_list, apiVersion: v1, kind: Pod, namespace: shop, fail: timeout}\n", "not a call"},
-		{"a recording that does not exist", "answers.yaml", listed + "file: nothing.json}\n", "read a recorded answer"},
+		{"no case.yaml", caseFile, "", "no such file"},
+		{"no expected.yaml", expectedFile, "", "no such file"},
+		{"an unknown key in case.yaml", caseFile, "description: x\nnew: 1\n", `unknown field "new"`},
+		{"an unknown key in expected.yaml", expectedFile, "finding: []\n", `unknown field "finding"`},
+		{"an unknown key in answers.yaml", answersFile, listed + "failure: timeout}\n", `unknown field "failure"`},
+		{"an answer with no outcome", answersFile, strings.TrimSuffix(listed, ", ") + "}\n", "exactly one of"},
+		{"an answer with two outcomes", answersFile, listed + "fail: timeout, result: {}}\n", "exactly one of"},
+		{"an unknown failure", answersFile, listed + "fail: slow}\n", `not "slow"`},
+		{"a call answered twice", answersFile, listed + "fail: timeout}\n" + listed + "fail: timeout}\n", "answered twice"},
+		{"a call the collector never sends", answersFile, "- {tool: pods_list, apiVersion: v1, kind: Pod, namespace: shop, fail: timeout}\n", "not a call"},
+		{"a recording that does not exist", answersFile, listed + "file: nothing.json}\n", "read a recorded answer"},
 		{"an object without a namespace", "objects.yaml", "apiVersion: v1\nkind: LimitRange\nmetadata: {name: x}\n", "lacks"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,7 +113,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestReplay(t *testing.T) {
-	c, err := load(caseWith(t, map[string]string{"answers.yaml": `
+	c, err := load(caseWith(t, map[string]string{answersFile: `
 - {tool: resources_list, apiVersion: v1, kind: LimitRange, namespace: shop, fail: timeout}
 - {tool: resources_list, apiVersion: v1, kind: ResourceQuota, namespace: shop, fail: notAllowed}
 `}))

@@ -1,0 +1,403 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package collect
+
+import (
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
+	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/mcp"
+)
+
+// The kinds the collector reads, as apiVersion and kind (mcp.CoachKinds).
+var (
+	kindDeployment  = [2]string{"apps/v1", "Deployment"}
+	kindStatefulSet = [2]string{"apps/v1", "StatefulSet"}
+	kindHPA         = [2]string{"autoscaling/v2", "HorizontalPodAutoscaler"}
+	kindQuota       = [2]string{"v1", "ResourceQuota"}
+	kindLimitRange  = [2]string{"v1", "LimitRange"}
+	kindPDB         = [2]string{"policy/v1", "PodDisruptionBudget"}
+)
+
+// errShape is every answer the collector does not know: it never holds
+// what the answer said.
+var errShape = errors.New("unrecognized answer")
+
+// resources are the two the checks read, in the facts' order.
+var resources = []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory}
+
+// amounts are the quantities kept of a requests, limits or bounds map.
+type amounts struct {
+	CPU    *resource.Quantity `json:"cpu"`
+	Memory *resource.Quantity `json:"memory"`
+}
+
+func (a amounts) of(r corev1.ResourceName) *resource.Quantity {
+	if r == corev1.ResourceCPU {
+		return a.CPU
+	}
+	return a.Memory
+}
+
+type requirements struct {
+	Requests amounts `json:"requests"`
+	Limits   amounts `json:"limits"`
+}
+
+// requested says whether the pod created from the template has a request
+// for r: its own, or its limit, which Kubernetes copies.
+func (q requirements) requested(r corev1.ResourceName) bool {
+	return q.Requests.of(r) != nil || q.Limits.of(r) != nil
+}
+
+// container is a container of a pod template that runs with the pod: a
+// container, or a sidecar (an init container that always restarts).
+type container struct {
+	name, path string
+	resources  requirements
+}
+
+// workload is what is kept of a Deployment or a StatefulSet.
+type workload struct {
+	ref        v1alpha1.WorkloadRef
+	replicas   int
+	labels     labels.Set
+	containers []container
+	// pod is the pod-level resources, which replace the containers' sums.
+	pod requirements
+}
+
+// metric is one metric of an autoscaler; resource is empty for a custom or
+// external one, container for a pod's sum.
+type metric struct {
+	resource              corev1.ResourceName
+	container, targetType string
+}
+
+// autoscaler is what is kept of a HorizontalPodAutoscaler. target is nil
+// when it scales another kind than the Coach's.
+type autoscaler struct {
+	name         string
+	target       *v1alpha1.WorkloadRef
+	metrics      []metric
+	able, active metav1.ConditionStatus
+}
+
+// limitRange is what is kept of a LimitRange.
+type limitRange struct {
+	name  string
+	items []limitItem
+}
+
+type limitItem struct {
+	Type           corev1.LimitType `json:"type"`
+	Max            amounts          `json:"max"`
+	Default        amounts          `json:"default"`
+	DefaultRequest amounts          `json:"defaultRequest"`
+}
+
+// budget is what is kept of a PodDisruptionBudget: field is the one it
+// sets, minAvailable or maxUnavailable.
+type budget struct {
+	name     string
+	selector labels.Selector
+	field    string
+	value    intstr.IntOrString
+}
+
+// decode reads JSON into a type that names the kept fields only, so that
+// everything else, environment values included, is dropped here.
+func decode[T any](raw json.RawMessage) (T, error) {
+	var out T
+	if err := utiljson.Unmarshal(raw, &out); err != nil {
+		return out, errShape
+	}
+	return out, nil
+}
+
+// parseList reads the names a resources_list answer holds: the pinned
+// server answers empty when there is no object, a table otherwise.
+func parseList(res mcp.Result, kind [2]string, namespace string) ([]string, error) {
+	if len(res.Structured) == 0 {
+		if strings.TrimSpace(res.Text) == "" {
+			return nil, nil
+		}
+		return nil, errShape
+	}
+	table, err := decode[struct {
+		Items *[]struct {
+			APIVersion string `json:"apiVersion"`
+			Kind       string `json:"kind"`
+			Name       string `json:"Name"`
+			Namespace  string `json:"Namespace"`
+		} `json:"items"`
+	}](res.Structured)
+	if err != nil || table.Items == nil {
+		return nil, errShape
+	}
+	names := make([]string, 0, len(*table.Items))
+	for _, it := range *table.Items {
+		if [2]string{it.APIVersion, it.Kind} != kind || it.Namespace != namespace || len(validation.IsDNS1123Subdomain(it.Name)) > 0 {
+			return nil, errShape
+		}
+		names = append(names, it.Name)
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
+// parseObject reads a resources_get answer and checks it is the object
+// asked for.
+func parseObject(raw json.RawMessage, kind [2]string, namespace, name string) (any, error) {
+	o, err := decode[struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+		} `json:"metadata"`
+	}](raw)
+	if err != nil || [2]string{o.APIVersion, o.Kind} != kind || o.Metadata.Namespace != namespace || o.Metadata.Name != name {
+		return nil, errShape
+	}
+	switch kind {
+	case kindDeployment, kindStatefulSet:
+		return parseWorkload(raw, v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(kind[1]), Name: name})
+	case kindHPA:
+		return parseHPA(raw, namespace, name)
+	case kindQuota:
+		return nil, checkQuota(raw)
+	case kindLimitRange:
+		return parseLimitRange(raw, name)
+	case kindPDB:
+		return parsePDB(raw, name)
+	}
+	return nil, errShape
+}
+
+func parseWorkload(raw json.RawMessage, ref v1alpha1.WorkloadRef) (*workload, error) {
+	type rawContainer struct {
+		Name          string       `json:"name"`
+		RestartPolicy string       `json:"restartPolicy"`
+		Resources     requirements `json:"resources"`
+	}
+	o, err := decode[struct {
+		Spec struct {
+			Replicas *int32 `json:"replicas"`
+			Template struct {
+				Metadata struct {
+					Labels labels.Set `json:"labels"`
+				} `json:"metadata"`
+				Spec struct {
+					Resources      requirements   `json:"resources"`
+					InitContainers []rawContainer `json:"initContainers"`
+					Containers     []rawContainer `json:"containers"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}](raw)
+	pod := o.Spec.Template.Spec
+	if err != nil || len(pod.Containers) == 0 {
+		return nil, errShape
+	}
+	w := &workload{ref: ref, replicas: 1, labels: o.Spec.Template.Metadata.Labels, pod: pod.Resources}
+	if n := o.Spec.Replicas; n != nil {
+		if *n < 0 {
+			return nil, errShape
+		}
+		w.replicas = int(*n)
+	}
+	add := func(path string, c rawContainer) bool {
+		w.containers = append(w.containers, container{name: c.Name, path: path + "[" + c.Name + "]", resources: c.Resources})
+		return len(validation.IsDNS1123Label(c.Name)) == 0
+	}
+	for _, c := range pod.Containers {
+		if !add("spec.template.spec.containers", c) {
+			return nil, errShape
+		}
+	}
+	for _, c := range pod.InitContainers {
+		if c.RestartPolicy == string(corev1.ContainerRestartPolicyAlways) && !add("spec.template.spec.initContainers", c) {
+			return nil, errShape
+		}
+	}
+	return w, nil
+}
+
+// Metric and target types of autoscaling/v2.
+const (
+	metricResource          = "Resource"
+	metricContainerResource = "ContainerResource"
+	targetUtilization       = "Utilization"
+)
+
+type rawMetric struct {
+	Name      corev1.ResourceName `json:"name"`
+	Container string              `json:"container"`
+	Target    struct {
+		Type string `json:"type"`
+	} `json:"target"`
+}
+
+func parseHPA(raw json.RawMessage, namespace, name string) (*autoscaler, error) {
+	o, err := decode[struct {
+		Spec struct {
+			ScaleTargetRef targetRef `json:"scaleTargetRef"`
+			MaxReplicas    int32     `json:"maxReplicas"`
+			Metrics        []struct {
+				Type              string     `json:"type"`
+				Resource          *rawMetric `json:"resource"`
+				ContainerResource *rawMetric `json:"containerResource"`
+				Pods              *rawMetric `json:"pods"`
+				Object            *rawMetric `json:"object"`
+				External          *rawMetric `json:"external"`
+			} `json:"metrics"`
+		} `json:"spec"`
+		Status struct {
+			Conditions []struct {
+				Type   string                 `json:"type"`
+				Status metav1.ConditionStatus `json:"status"`
+			} `json:"conditions"`
+		} `json:"status"`
+	}](raw)
+	if err != nil || !o.Spec.ScaleTargetRef.valid() || o.Spec.MaxReplicas < 1 {
+		return nil, errShape
+	}
+	h := &autoscaler{name: name, target: o.Spec.ScaleTargetRef.workload(namespace)}
+	for _, m := range o.Spec.Metrics {
+		src := map[string]*rawMetric{metricResource: m.Resource, metricContainerResource: m.ContainerResource,
+			"Pods": m.Pods, "Object": m.Object, "External": m.External}[m.Type]
+		if src == nil || !slices.Contains([]string{targetUtilization, "Value", "AverageValue"}, src.Target.Type) {
+			return nil, errShape
+		}
+		kept := metric{targetType: src.Target.Type}
+		if m.Type == metricResource || m.Type == metricContainerResource {
+			if m.Type == metricContainerResource {
+				kept.container = src.Container
+			}
+			if kept.resource = src.Name; src.Name == "" || (m.Type == metricContainerResource) != (kept.container != "") {
+				return nil, errShape
+			}
+		}
+		h.metrics = append(h.metrics, kept)
+	}
+	if len(h.metrics) == 0 {
+		// The API's default: 80 % of the CPU requests.
+		h.metrics = []metric{{resource: corev1.ResourceCPU, targetType: targetUtilization}}
+	}
+	for _, c := range o.Status.Conditions {
+		if !slices.Contains([]metav1.ConditionStatus{metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionUnknown}, c.Status) {
+			return nil, errShape
+		}
+		switch c.Type {
+		case conditionAble:
+			h.able = c.Status
+		case conditionActive:
+			h.active = c.Status
+		}
+	}
+	return h, nil
+}
+
+// targetRef names what an autoscaler scales.
+type targetRef struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+}
+
+func (t targetRef) valid() bool {
+	return t.Kind != "" && len(validation.IsDNS1123Subdomain(t.Name)) == 0
+}
+
+// workload is the Deployment or StatefulSet it names; nil for another kind.
+func (t targetRef) workload(namespace string) *v1alpha1.WorkloadRef {
+	kind := [2]string{t.APIVersion, t.Kind}
+	if kind != kindDeployment && kind != kindStatefulSet {
+		return nil
+	}
+	return &v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(t.Kind), Name: t.Name}
+}
+
+// checkQuota keeps nothing: no check here reads a quota, but one that
+// cannot be read is a blind spot.
+func checkQuota(raw json.RawMessage) error {
+	o, err := decode[struct {
+		Status struct {
+			Hard map[string]*resource.Quantity `json:"hard"`
+			Used map[string]*resource.Quantity `json:"used"`
+		} `json:"status"`
+	}](raw)
+	for name, hard := range o.Status.Hard {
+		if hard == nil || o.Status.Used[name] == nil {
+			return errShape
+		}
+	}
+	return err
+}
+
+func parseLimitRange(raw json.RawMessage, name string) (*limitRange, error) {
+	o, err := decode[struct {
+		Spec struct {
+			Limits []limitItem `json:"limits"`
+		} `json:"spec"`
+	}](raw)
+	if err != nil || o.Spec.Limits == nil {
+		return nil, errShape
+	}
+	for _, l := range o.Spec.Limits {
+		if !slices.Contains([]corev1.LimitType{corev1.LimitTypeContainer, corev1.LimitTypePod, corev1.LimitTypePersistentVolumeClaim}, l.Type) {
+			return nil, errShape
+		}
+	}
+	return &limitRange{name: name, items: o.Spec.Limits}, nil
+}
+
+// The two fields a budget may set.
+const (
+	fieldMinAvailable   = "minAvailable"
+	fieldMaxUnavailable = "maxUnavailable"
+)
+
+// percentage is a budget's value that is not a count of pods.
+var percentage = regexp.MustCompile(`^(100|[0-9]{1,2})%$`)
+
+func parsePDB(raw json.RawMessage, name string) (*budget, error) {
+	o, err := decode[struct {
+		Spec struct {
+			MinAvailable   *intstr.IntOrString   `json:"minAvailable"`
+			MaxUnavailable *intstr.IntOrString   `json:"maxUnavailable"`
+			Selector       *metav1.LabelSelector `json:"selector"`
+		} `json:"spec"`
+	}](raw)
+	if err != nil || (o.Spec.MinAvailable == nil) == (o.Spec.MaxUnavailable == nil) {
+		return nil, errShape
+	}
+	b := &budget{name: name, field: fieldMinAvailable}
+	v := o.Spec.MinAvailable
+	if v == nil {
+		b.field, v = fieldMaxUnavailable, o.Spec.MaxUnavailable
+	}
+	b.value = *v
+	if v.Type == intstr.String && !percentage.MatchString(v.StrVal) || v.IntVal < 0 {
+		return nil, errShape
+	}
+	// policy/v1: no selector selects no pod, an empty one every pod.
+	if b.selector, err = metav1.LabelSelectorAsSelector(o.Spec.Selector); err != nil {
+		return nil, errShape
+	}
+	return b, nil
+}
