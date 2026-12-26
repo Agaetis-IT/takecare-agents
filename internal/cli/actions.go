@@ -129,6 +129,7 @@ var targetKinds = map[string]v1alpha1.VerdictTargetKind{
 	"investigation": v1alpha1.VerdictOnInvestigation, "takecareinvestigation": v1alpha1.VerdictOnInvestigation,
 	"review": v1alpha1.VerdictOnReview, "takecarereview": v1alpha1.VerdictOnReview,
 	"maintenance": v1alpha1.VerdictOnMaintenance, "takecaremaintenance": v1alpha1.VerdictOnMaintenance,
+	"peakreview": v1alpha1.VerdictOnPeakReview, "takecarepeakreview": v1alpha1.VerdictOnPeakReview,
 }
 
 // roleKinds are the words for a role, the Ranger's and the Pisteur's
@@ -227,7 +228,7 @@ func (a *app) verdict(ctx context.Context, args []string) int {
 	o.register(fs)
 	fs.StringVar(&value, "value", "", "right, partly or wrong (or as the argument after the name)")
 	fs.StringVar(&note, "note", "", "a note, at most 1,024 characters, never a credential")
-	fs.Var(&its, "item", "a verdict on one action of a review or step of a plan: <id>=right|partly|wrong (repeatable)")
+	fs.Var(&its, "item", "a verdict on one action of a review, step of a plan or change of a peak review: <id>=right|partly|wrong (repeatable)")
 	pos, code := a.parseMixed(fs, &c, args)
 	if code >= 0 {
 		return code
@@ -238,7 +239,7 @@ func (a *app) verdict(ctx context.Context, args []string) int {
 	}
 	kind, ok := targetKinds[word]
 	if !ok {
-		return a.fail("verdict: unknown kind %q: investigation, review or maintenance", word)
+		return a.fail("verdict: unknown kind %q: investigation, review, maintenance or peakreview", word)
 	}
 	if len(rest) > 1 || len(rest) == 1 && value != "" {
 		return a.fail("verdict: unexpected argument %q", rest[len(rest)-1])
@@ -286,7 +287,7 @@ func (a *app) verdict(ctx context.Context, args []string) int {
 }
 
 // askVerdict shows the run's result and reads the person's value.
-func (a *app) askVerdict(ctx context.Context, r *kubeview.Reader, ns string, kind v1alpha1.VerdictTargetKind, name string) (string, error) {
+func (a *app) askVerdict(ctx context.Context, r getLister, ns string, kind v1alpha1.VerdictTargetKind, name string) (string, error) {
 	var b strings.Builder
 	key := client.ObjectKey{Namespace: ns, Name: name}
 	switch kind {
@@ -319,9 +320,33 @@ func (a *app) askVerdict(ctx context.Context, r *kubeview.Reader, ns string, kin
 				fmt.Fprintf(&b, "  %s  %s\n", kubeview.Printable(s.ID), kubeview.Printable(s.Text))
 			}
 		}
+	case v1alpha1.VerdictOnPeakReview:
+		var x v1alpha1.TakeCarePeakReview
+		if err := r.Get(ctx, key, &x); err != nil {
+			return "", fmt.Errorf("read %s/%s: %w", kind, name, err)
+		}
+		fmt.Fprintf(&b, "%s/%s by %s: %s\n\n", kind, name, a.roleByline(ctx, r, ns, x.Spec.CoachRef), runText(x.Status.RunStatus))
+		for _, v := range x.Status.Verdicts {
+			fmt.Fprintf(&b, "Peak %s: %s  %s\n", kubeview.Printable(string(v.Peak)), kubeview.Printable(string(v.Verdict)), kubeview.Printable(v.Summary))
+		}
+		b.WriteString("Changes (--item <id>=right|partly|wrong):\n")
+		if x.Status.Plan != nil {
+			for _, ch := range x.Status.Plan.Changes {
+				fmt.Fprintf(&b, "  %s  %s %s %s -> %s  %s\n", kubeview.Printable(ch.ID), ch.Kind, kubeview.Printable(changeOn(ch)),
+					kubeview.Printable(cmp.Or(ch.From, "unset")), kubeview.Printable(ch.To), kubeview.Printable(ch.Text))
+			}
+		}
 	}
 	_, _ = fmt.Fprintln(a.stdout, b.String())
 	return a.askValue(ctx)
+}
+
+// changeOn is the object and field a peak review's change is on.
+func changeOn(ch v1alpha1.PeakChange) string {
+	if ch.Target == nil {
+		return ch.Field
+	}
+	return strings.TrimSpace(ch.Target.Kind + " " + ch.Target.Namespace + "/" + ch.Target.Name + " " + ch.Field)
 }
 
 // askValue reads right, partly or wrong on the terminal; q stops, and so
