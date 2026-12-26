@@ -11,6 +11,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	kevents "k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -31,6 +32,67 @@ type round struct {
 	respec     bool
 	wantReason string
 	wantNext   time.Duration
+}
+
+// reportConnector is a report connector at its first generation.
+func reportConnector(uid types.UID) *v1alpha1.TakeCareConnector {
+	return &v1alpha1.TakeCareConnector{Name: "report", Namespace: operatorNS, UID: uid, Generation: 1, Spec: reportSpec()}
+}
+
+// A connector deleted after a failed round leaves nothing behind: its entry
+// goes at the round that finds it gone, and, when it was created again under
+// its name before any round, the new object's delays start over.
+func TestUnpinnedOfADeletedConnector(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	key := client.ObjectKeyFromObject(reportConnector(""))
+	// setup leaves the first object after one failed round.
+	setup := func(t *testing.T) (client.Client, *Reconciler, *time.Time, func() time.Duration) {
+		t.Helper()
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(reportConnector("first")).WithStatusSubresource(reportConnector("")).Build()
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		r := &Reconciler{Client: c, Recorder: kevents.NewFakeRecorder(16), OperatorNamespace: operatorNS, Now: func() time.Time { return now }}
+		reconcile := func() time.Duration {
+			t.Helper()
+			r.MCP = &sessions{answers: [][]mcp.Tool{tools("Posts a message."), nil}, errs: []error{nil, errors.New("eof")}}
+			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.RequeueAfter
+		}
+		if next := reconcile(); next != requeueNotReady {
+			t.Fatalf("first failed round: read again after %v, want %v", next, requeueNotReady)
+		}
+		if _, found := r.unpinned[key]; !found {
+			t.Fatal("the failed round left no entry")
+		}
+		if err := c.Delete(ctx, reportConnector("first")); err != nil {
+			t.Fatal(err)
+		}
+		return c, r, &now, reconcile
+	}
+
+	t.Run("the round that finds it gone removes its entry", func(t *testing.T) {
+		_, r, _, reconcile := setup(t)
+		reconcile()
+		if u, found := r.unpinned[key]; found {
+			t.Errorf("entry %+v left for a deleted connector", u)
+		}
+	})
+	t.Run("created again with no round between: the delays start over", func(t *testing.T) {
+		c, _, now, reconcile := setup(t)
+		*now = now.Add(9 * time.Minute)
+		if err := c.Create(ctx, reportConnector("second")); err != nil {
+			t.Fatal(err)
+		}
+		if next := reconcile(); next != requeueNotReady {
+			t.Errorf("the new object's first failed round: read again after %v, want %v", next, requeueNotReady)
+		}
+	})
 }
 
 // Spec 18 §3.2: a Ready connector whose tool set was not pinned is read
@@ -128,7 +190,7 @@ func TestUnpinnedIsReadAgain(t *testing.T) {
 			if err := v1alpha1.AddToScheme(scheme); err != nil {
 				t.Fatal(err)
 			}
-			conn := &v1alpha1.TakeCareConnector{Name: "report", Namespace: operatorNS, Generation: 1, Spec: reportSpec()}
+			conn := reportConnector("")
 			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(conn).WithStatusSubresource(conn).Build()
 			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			r := &Reconciler{Client: c, Recorder: kevents.NewFakeRecorder(16), OperatorNamespace: operatorNS, Now: func() time.Time { return now }}

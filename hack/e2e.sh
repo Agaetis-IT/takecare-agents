@@ -90,7 +90,7 @@ equipment_list() {
     sleep 5
   done
   # On stderr: the list is this function's output.
-  [[ -n "$east" ]] || { echo "the connector east has no tool-set digest:"; tools_pinned; } >&2
+  [[ -n "$east" ]] || { echo "the connector east has no tool-set digest:"; tools_pinned || true; } >&2
   printf 'apiVersion: takecare.agaetis.fr/v1alpha1\nkind: TakeCareEquipmentList\nmetadata:\n  name: main\nspec:\n  enforcement: Enforce\n  mcpServers:\n'
   awk '/^addons:/ {a = 1; next} /^[a-z]/ {a = 0} a && NF == 2 {sub(":", "", $1); printf "    - { name: %s, addon: %s, toolsDigests: [\"%s\"] }\n", $1, $1, $2}' "$1"
   printf '    - { name: east, url: "%s", toolsDigests: ["%s"] }\n' "$EAST_URL" "$east"

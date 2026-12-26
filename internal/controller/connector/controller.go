@@ -161,8 +161,11 @@ type Reconciler struct {
 
 // unpinned is when a connector's rounds, at one generation of its spec,
 // first ended with no digest for each reason worth a retry; zero: not since
-// it was last pinned or not Ready.
+// it was last pinned or not Ready. The UID tells a connector deleted and
+// created again under its name with no round between: its generation starts
+// at 1 again.
 type unpinned struct {
+	uid            types.UID
 	generation     int64
 	failed, varied time.Time
 }
@@ -181,7 +184,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	st := &status{generation: c.Generation, conditions: c.Status.Conditions}
+	st := &status{uid: c.UID, generation: c.Generation, conditions: c.Status.Conditions}
 	mapBefore := meta.FindStatusCondition(c.Status.Conditions, ConditionMapCurrent).DeepCopy()
 	// Read before st.set, which updates the conditions in place.
 	wasReady := meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady)
@@ -298,8 +301,8 @@ func (r *Reconciler) nextRound(key types.NamespacedName, st *status, ready bool)
 	}
 	now := r.now()
 	u := r.unpinned[key]
-	if u.generation != st.generation {
-		u = unpinned{generation: st.generation}
+	if u.uid != st.uid || u.generation != st.generation {
+		u = unpinned{uid: st.uid, generation: st.generation}
 	}
 	next := DiscoveryInterval
 	switch reason {
@@ -885,6 +888,7 @@ type status struct {
 	tools      []v1alpha1.ToolStatus
 	overrides  []v1alpha1.ToolClassChange
 	discovered bool
+	uid        types.UID
 	generation int64
 	// mapRevision is the revision a map add-on serves, when it said.
 	mapRevision string
