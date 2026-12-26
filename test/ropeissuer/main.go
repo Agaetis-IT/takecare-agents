@@ -13,7 +13,8 @@
 //   - bib.yaml, the Bib's policy on the smoke's route, rendered with the
 //     operator's own builder (internal/bib) for shop and pay, and
 //     bib-removed.yaml, the same once pay is removed from the list;
-//   - subjects.env, the callers' issuer and subjects, for the smoke's checks.
+//   - subjects.env, the callers' issuer and subjects, and the email and
+//     group pay's token carries, for the smoke's checks.
 //
 // The key never leaves the process: nothing of it is written, and the
 // repository holds no token, key or JWKS (they are made at run time).
@@ -46,6 +47,10 @@ const (
 	subjectPay      = "smoke-pay-assistant"
 	subjectStranger = "smoke-stranger"
 	keyID           = "smoke"
+	// Pay's token also carries an email and a group, as an identity
+	// provider's may: the gateway's log must show neither.
+	emailPay = "smoke-pay@example.test"
+	groupPay = "smoke-pay-group"
 )
 
 func main() {
@@ -96,7 +101,7 @@ func write(o options, key *rsa.PrivateKey, now time.Time) error {
 	valid := now.Add(10 * time.Minute)
 	for name, c := range map[string]claims{
 		"shop":           {Iss: o.issuer, Sub: subjectShop, Aud: o.audience, Exp: valid},
-		"pay":            {Iss: o.issuer, Sub: subjectPay, Aud: o.audience, Exp: valid},
+		"pay":            {Iss: o.issuer, Sub: subjectPay, Aud: o.audience, Exp: valid, Email: emailPay, Group: groupPay},
 		"stranger":       {Iss: o.issuer, Sub: subjectStranger, Aud: o.audience, Exp: valid},
 		"wrong-aud":      {Iss: o.issuer, Sub: subjectShop, Aud: "another-application", Exp: valid},
 		"expired":        {Iss: o.issuer, Sub: subjectShop, Aud: o.audience, Exp: now.Add(-10 * time.Minute)},
@@ -122,7 +127,7 @@ func write(o options, key *rsa.PrivateKey, now time.Time) error {
 		}
 		files[name] = out
 	}
-	files["subjects.env"] = fmt.Appendf(nil, "ROPE_ISSUER=%s\nROPE_SHOP=%s\nROPE_PAY=%s\n", o.issuer, subjectShop, subjectPay)
+	files["subjects.env"] = fmt.Appendf(nil, "ROPE_ISSUER=%s\nROPE_SHOP=%s\nROPE_PAY=%s\nROPE_PAY_EMAIL=%s\nROPE_PAY_GROUP=%s\n", o.issuer, subjectShop, subjectPay, emailPay, groupPay)
 	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(o.out, name), data, 0o600); err != nil {
 			return err
@@ -135,6 +140,7 @@ type claims struct {
 	Iss, Sub, Aud string
 	Iat, Exp      time.Time
 	NoIat         bool
+	Email, Group  string // left out when empty
 }
 
 // sign returns the RS256 token of the claims.
@@ -146,6 +152,12 @@ func sign(key *rsa.PrivateKey, c claims) (string, error) {
 	body := map[string]any{"iss": c.Iss, "sub": c.Sub, "aud": c.Aud, "iat": c.Iat.Unix(), "exp": c.Exp.Unix()}
 	if c.NoIat {
 		delete(body, "iat")
+	}
+	if c.Email != "" {
+		body["email"] = c.Email
+	}
+	if c.Group != "" {
+		body["groups"] = []string{c.Group}
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {

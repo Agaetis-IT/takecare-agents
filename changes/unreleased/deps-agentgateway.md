@@ -1,0 +1,3 @@
+Security
+
+- The gateway runs agentgateway v1.8.1 (was v1.7.0), the Bib sidecar included. v1.8.0 fixes five advisories: GHSA-cmpv-28qp-fqjm (a backend's policies could reach another namespace without a ReferenceGrant), GHSA-8qfj-9cv9-8898 (loopback and link-local restrictions skipped in CONNECT route mode), GHSA-gghm-86rw-mm23 (stateful MCP sessions could keep a backend's credentials across routes), GHSA-jpww-24cc-55hq (unbounded Prometheus labels) and GHSA-865q-jmwq-g7g3 (h2c upgrades could tunnel past a route's policies). v1.8 also writes a caller's email and first group on every log line and span when the token carries them: the chart turns this off on the Rope Gateway, whose log names a caller by its token's issuer and subject only, as before.

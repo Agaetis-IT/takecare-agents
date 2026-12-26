@@ -44,7 +44,7 @@ func TestTokensVerifyAgainstTheJWKS(t *testing.T) {
 	pub := readJWKS(t, dir)
 	for name, want := range map[string]map[string]any{
 		caseShop:         {claimSub: subjectShop, claimAud: "takecare-rope", claimIss: "https://issuer.smoke.test"},
-		"pay":            {claimSub: subjectPay},
+		"pay":            {claimSub: subjectPay, "email": emailPay},
 		"stranger":       {claimSub: subjectStranger},
 		"wrong-aud":      {claimAud: "another-application"},
 		"unknown-issuer": {claimIss: "https://unknown.smoke.test"},

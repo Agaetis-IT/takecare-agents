@@ -1,7 +1,7 @@
 dependencies:
 - name: agentgateway
   repository: oci://cr.agentgateway.dev/charts
-  version: v1.7.0
+  version: v1.8.1
 - name: kagent
   repository: oci://ghcr.io/kagent-dev/kagent/helm
   version: 0.10.7
@@ -14,5 +14,5 @@ dependencies:
 - name: grafana
   repository: https://grafana-community.github.io/helm-charts
   version: 14.6.1
-digest: sha256:f4f394d941ce1a13fd2d19cb27a537982f61a2fc9f69634fdfb3f1d550571a50
-generated: "2026-12-24T11:13:17.984847+01:00"
+digest: sha256:3b7649e2261c7b41a20d4afdaf99d6ae4c3c6e3e4a21a8075ef80158753ad146
+generated: "2026-12-26T12:10:46.292274+01:00"
