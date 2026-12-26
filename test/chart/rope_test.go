@@ -126,6 +126,12 @@ func TestRopeGateway(t *testing.T) {
 			if typ, _, _ := unstructured.NestedString(params.Object, "spec", "service", "spec", "type"); typ != "LoadBalancer" {
 				t.Errorf("Service type %q, want LoadBalancer by default", typ)
 			}
+			// The callers' tokens are the customer's: the gateway's log and
+			// spans name the subject, never the email or a group (spec 16 §11).
+			attrs, _, _ := unstructured.NestedStringMap(params.Object, "spec", "rawConfig", "config", "standardAttributes")
+			if !maps.Equal(attrs, map[string]string{"user": "jwt.sub", "group": "null"}) {
+				t.Errorf("standardAttributes %v, want the subject and no group", attrs)
+			}
 			if !slices.Contains(operatorArgs(t, objs), "--rope-gateway="+ropeName) {
 				t.Errorf("the operator is not told of the Rope Gateway: %v", operatorArgs(t, objs))
 			}
@@ -186,7 +192,7 @@ func TestRopeNetworkPolicies(t *testing.T) {
 		t.Fatalf("%d egress rules, want DNS, control plane, operator", len(egress))
 	}
 	// Nothing outside the cluster: agentgateway's controller fetches the
-	// issuers' keys, never the proxy (v1.7.0, controller/pkg/agentgateway/jwks).
+	// issuers' keys, never the proxy (v1.8.1, controller/pkg/agentgateway/jwks).
 	for _, r := range egress {
 		for _, to := range r.(map[string]any)["to"].([]any) {
 			peer := to.(map[string]any)

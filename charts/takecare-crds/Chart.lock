@@ -1,9 +1,9 @@
 dependencies:
 - name: agentgateway-crds
   repository: oci://cr.agentgateway.dev/charts
-  version: v1.7.0
+  version: v1.8.1
 - name: kagent-crds
   repository: oci://ghcr.io/kagent-dev/kagent/helm
   version: 0.10.6
-digest: sha256:cbacad76fc834b3c5403623c7af527900bf6d0977f324335b51483af54bb977d
-generated: "2026-11-23T23:29:03.794134+01:00"
+digest: sha256:34fd88a2875dde2da449cc96e02a14553fa2f7d312947273c330d8385bb27e1f
+generated: "2026-12-24T11:02:53.332631+01:00"

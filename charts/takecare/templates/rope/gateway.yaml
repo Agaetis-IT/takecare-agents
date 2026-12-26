@@ -41,6 +41,12 @@ spec:
 # LoadBalancer, or ClusterIP behind the customer's ingress in TLS
 # passthrough. A Service exposed outside the cluster publishes every port
 # of its Gateway's listeners: this Gateway has the Rope's only.
+# rawConfig: since v1.8.0 every access log line and span carries
+# agentgateway.user and agentgateway.group, by default the token's email
+# and its first group when it has them. A caller's token comes from the
+# customer's identity provider, so both are set here to what the journal
+# already names: the subject, and no group (spec 16 §11). Set on the
+# Gateway, it holds without a Ranger too.
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayParameters
 metadata:
@@ -50,6 +56,11 @@ metadata:
     {{- include "takecare.labels" . | nindent 4 }}
     app.kubernetes.io/component: rope
 spec:
+  rawConfig:
+    config:
+      standardAttributes:
+        user: jwt.sub
+        group: "null"
   service:
     {{- with .Values.rope.service.annotations }}
     metadata:
