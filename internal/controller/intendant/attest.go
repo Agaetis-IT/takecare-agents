@@ -230,7 +230,7 @@ const (
 
 // hasSidecar says whether an Agent carries the Bib sidecar: a container
 // named bib.SidecarName among spec.declarative.deployment.extraContainers
-// (kagent v0.10.6), with the pinned image.
+// (kagent v0.10.7), with the pinned image.
 func (w *Runner) hasSidecar(o *unstructured.Unstructured) bool {
 	cs, _, _ := unstructured.NestedSlice(o.Object, "spec", "declarative", "deployment", "extraContainers")
 	for _, c := range cs {

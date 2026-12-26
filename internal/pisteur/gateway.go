@@ -19,7 +19,7 @@ import (
 )
 
 // Labels GW-01 recognizes the admitted destinations by: the ones the chart's
-// policies name (lot NP), kagent 0.10.6's controller and agentgateway's
+// policies name (lot NP), kagent 0.10.7's controller and agentgateway's
 // proxy pods.
 const (
 	labelNamespaceName = "kubernetes.io/metadata.name"

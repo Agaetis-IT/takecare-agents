@@ -41,7 +41,7 @@ var Skill = engine.Skill{
 	Tags:        []string{"sre", "lifecycle", "read-only-clusters"},
 }
 
-// description is the engine agent's description. kagent 0.10.6's ADK
+// description is the engine agent's description. kagent 0.10.7's ADK
 // runtime writes it into the system instruction, so it reaches the model
 // and is a part of the instruction set.
 const description = "TakeCare Mécano: takes stock of versions, end of support and drift, read-only on clusters, and proposes upgrade plans as draft pull requests."

@@ -31,7 +31,7 @@ var (
 	remoteMCPServerGVK = kagentGV.WithKind("RemoteMCPServer")
 )
 
-// kagentGV is the engine's API, kagent 0.10.6.
+// kagentGV is the engine's API, kagent 0.10.7.
 var kagentGV = schema.GroupVersion{Group: "kagent.dev", Version: "v1alpha2"}
 
 const (
@@ -211,7 +211,7 @@ func TestAgent(t *testing.T) {
 	f.waitEngineGone(t)
 }
 
-// kagent 0.10.6 takes at most 20 tool servers on an agent (the Agent CRD's
+// kagent 0.10.7 takes at most 20 tool servers on an agent (the Agent CRD's
 // spec.declarative.tools, maxItems 20). A Kiné may bind more connectors
 // than that: past 20, EngineReady says so with the count and the bound,
 // and nothing is written in the engine. One fewer, and the agent runs.
@@ -307,7 +307,7 @@ func pending(k *v1alpha1.TakeCareKine) bool {
 }
 
 // A new rendering of the agent waits while a review of the Kiné is Running
-// (kagent 0.10.6 rolls the agent's pod on any change, and the review's
+// (kagent 0.10.7 rolls the agent's pod on any change, and the review's
 // task goes with it), at most until the review's timeout; it is applied
 // when the review ends. A review past its timeout, or Queued, does not
 // hold it (spec 11 §6, RenderPending). The gateway's layer is never held.

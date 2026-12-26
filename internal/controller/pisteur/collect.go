@@ -28,7 +28,7 @@ import (
 )
 
 // The kagent kinds the collector reads in the engine's namespace, at
-// v1alpha2 (kagent 0.10.6).
+// v1alpha2 (kagent 0.10.7).
 var (
 	AgentGVK        = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "Agent"}
 	SandboxAgentGVK = schema.GroupVersionKind{Group: kagentGroup, Version: kagentVersion, Kind: "SandboxAgent"}
@@ -43,7 +43,7 @@ const (
 // kagentDefaultModelConfig is the ModelConfig an agent naming none uses.
 const kagentDefaultModelConfig = "default-model-config"
 
-// kagent 0.10.6 labels every agent pod with these, the second carrying
+// kagent 0.10.7 labels every agent pod with these, the second carrying
 // the agent's name (translator/agent/manifest_builder.go).
 const (
 	labelKagentApp   = "app"
@@ -52,7 +52,7 @@ const (
 )
 
 // endpointFields are the provider's endpoint field of a ModelConfig, by
-// provider (kagent 0.10.6's modelconfig_types.go); a provider not listed
+// provider (kagent 0.10.7's modelconfig_types.go); a provider not listed
 // has none and is reached at its vendor's own address.
 var endpointFields = map[string][]string{
 	"OpenAI":      {"openAI", "baseUrl"},

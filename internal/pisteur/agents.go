@@ -20,15 +20,15 @@ import (
 // (spec 17 §5.2); their values are never read.
 var ProviderKeyVariables = []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "AZURE_OPENAI_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY"}
 
-// injectedKey is the variable kagent 0.10.6 sets on an agent's pod from its
+// injectedKey is the variable kagent 0.10.7 sets on an agent's pod from its
 // ModelConfig's apiKeySecret, per provider (adk_api_translator.go at tag
-// v0.10.6).
+// v0.10.7).
 var injectedKey = map[string]string{
 	"OpenAI": "OPENAI_API_KEY", "Anthropic": "ANTHROPIC_API_KEY", "AzureOpenAI": "AZURE_OPENAI_API_KEY", "Gemini": "GOOGLE_API_KEY",
 }
 
-// injectedContainer is the one container kagent 0.10.6 gives that variable:
-// the agent's own, named kagent (manifest_builder.go at tag v0.10.6).
+// injectedContainer is the one container kagent 0.10.7 gives that variable:
+// the agent's own, named kagent (manifest_builder.go at tag v0.10.7).
 const injectedContainer = "spec.containers[kagent]"
 
 var (
@@ -246,7 +246,7 @@ func widerTools(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 	ref := a.Ref
 	var ev []v1alpha1.FindingEvidence
 	for i, t := range a.Tools {
-		// No toolNames gives every tool of the server (kagent 0.10.6),
+		// No toolNames gives every tool of the server (kagent 0.10.7),
 		// whatever the server reaches: the operator never renders one
 		// (kagent0103.ErrEmptyAllowList), so it is flagged, resolved or not.
 		if len(t.Names) == 0 {

@@ -88,7 +88,7 @@ func (in install) blindSpots() []string {
 }
 
 // engineTexts are what the engine agent a role renders puts in the model's
-// input: its description, which kagent 0.10.6's ADK runtime writes into
+// input: its description, which kagent 0.10.7's ADK runtime writes into
 // the system instruction, and its instructions. The agent's name comes from
 // the install, like the namespaces.
 func engineTexts(t *testing.T, render func() (engine.Agent, error)) []string {
