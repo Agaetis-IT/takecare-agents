@@ -32,7 +32,7 @@ const (
 	ReasonTooManyToolServers = "TooManyToolServers"
 )
 
-// maxToolServers is the most tool servers kagent 0.10.6 takes on an agent:
+// maxToolServers is the most tool servers kagent 0.10.7 takes on an agent:
 // its Agent CRD bounds spec.declarative.tools with maxItems 20
 // (go/api/config/crd/bases/kagent.dev_agents.yaml, v1alpha2). A Kiné may
 // bind more connectors than that; past the bound the engine would refuse
@@ -138,7 +138,7 @@ func (r *Reconciler) apply(ctx context.Context, k *v1alpha1.TakeCareKine, desire
 
 // hold says how long a new rendering of the agent must wait: the engine
 // holds another rendering and a review of the Kiné is Running before its
-// deadline. kagent 0.10.6 rolls the agent's Deployment on any change of its
+// deadline. kagent 0.10.7 rolls the agent's Deployment on any change of its
 // rendering, and the old pod takes the review's task with it (spec 11 §6).
 // EngineReady stays True with RenderPending naming the review and the
 // deadline; the reconcile looks again at the deadline, and the review's

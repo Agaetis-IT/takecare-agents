@@ -19,7 +19,7 @@ import (
 // rollout says whether kagent's Deployment of the agent runs its current
 // template and nothing else, with every container the Agent adds to the
 // pod (the Bib sidecar). kagent names the Deployment after the Agent, in
-// its namespace (kagent v0.10.6, go/core/internal/controller/translator/
+// its namespace (kagent v0.10.7, go/core/internal/controller/translator/
 // agent/manifest_builder.go, objectMeta), and updates it before it writes
 // the Agent's observedGeneration, so a live read made after that one shows
 // the template of this generation or a later one.

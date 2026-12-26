@@ -1,0 +1,3 @@
+Security
+
+- **kagent 0.10.7**, was 0.10.6: the 0.10.x security patches. The Python agent image, which runs the roles' agents, takes glibc's fix for CVE-2026-84243 (kagent#3738) and the MCP Python SDK 1.30.0, was 1.28.1, whose OAuth client no longer sends credentials to an authorization server the MCP server chose (CVE-2026-115563, kagent#3779). The variant for agents with skills or code execution, which TakeCare's own agents do not use, also takes the fixes of its critical CVEs in npm's and node-gyp's undici. The other agent packages, the CRDs and the API do not change. An upgrade restarts the kagent controller and the agents' pods.
