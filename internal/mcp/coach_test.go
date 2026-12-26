@@ -16,7 +16,7 @@ import (
 func TestCoachAllowed(t *testing.T) {
 	ep := Endpoint{
 		Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster}, Coach: true, Namespaces: []string{scoped},
-		StateTools: map[string]bool{collectorList: true, collectorGet: true, "pods_log": true},
+		StateTools: map[string]bool{collectorList: true, collectorGet: true, toolPodsLog: true},
 	}
 	ask := func(apiVersion, kind string, more map[string]any) map[string]any {
 		out := map[string]any{kAPIVersion: apiVersion, kKind: kind, kNamespace: scoped}
@@ -47,7 +47,7 @@ func TestCoachAllowed(t *testing.T) {
 	}{
 		{"Secrets", ep, collectorList, ask("v1", "Secret", nil)},
 		{"a Secret", ep, collectorGet, ask("v1", "Secret", named)},
-		{"Pods", ep, collectorList, ask("v1", "Pod", nil)},
+		{"every Pod", ep, collectorList, ask("v1", "Pod", nil)},
 		{"a Pod", ep, collectorGet, ask("v1", "Pod", named)},
 		{"ConfigMaps", ep, collectorList, ask("v1", "ConfigMap", nil)},
 		{"a ConfigMap", ep, collectorGet, ask("v1", "ConfigMap", named)},
@@ -59,8 +59,8 @@ func TestCoachAllowed(t *testing.T) {
 		{"an extra key on a get", ep, collectorGet, ask(appsV1, deployment, map[string]any{kName: "x", "output": "yaml"})},
 		{"a name on a list", ep, collectorList, ask(appsV1, deployment, named)},
 		{"a get with no name", ep, collectorGet, ask(appsV1, deployment, nil)},
-		{"a name too long", ep, collectorGet, ask(appsV1, deployment, map[string]any{kName: string(make([]byte, 254))})},
-		{"another tool", ep, "pods_log", ask(appsV1, deployment, named)},
+		{"a name past the bound", ep, collectorGet, ask(appsV1, deployment, map[string]any{kName: string(make([]byte, 254))})},
+		{"another tool", ep, toolPodsLog, ask(appsV1, deployment, named)},
 		{"a tool not classed state", unclassed, collectorList, ask(appsV1, deployment, nil)},
 		{"a connector not of type cluster", logs, collectorList, ask(appsV1, deployment, nil)},
 	} {
