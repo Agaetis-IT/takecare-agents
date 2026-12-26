@@ -33,7 +33,7 @@ const containerKagent = "spec.containers[kagent]"
 
 // Spec 17 §13: the demo profile is a healthy platform. Its rendered
 // NetworkPolicies, platform and Ranger, with the demo's Doc's agent as the
-// operator renders it on kagent 0.10.6 (the dummy key kagent puts in the
+// operator renders it on kagent 0.10.7 (the dummy key kagent puts in the
 // pod as OPENAI_API_KEY, the OTEL_* the controller copies in, the
 // collector's rule of lot NP), give the Pisteur's agent and gateway checks
 // no finding: none at all on the released chart, which carries the digests
@@ -206,7 +206,7 @@ var demoBlindSpots = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
 
 // kagentAgentImage is the image kagent's controller gives its agents, as
 // the rendered kagent chart configures it (its controller's ConfigMap,
-// helm/kagent/templates/controller-configmap.yaml at tag v0.10.6).
+// helm/kagent/templates/controller-configmap.yaml at tag v0.10.7).
 func kagentAgentImage(t *testing.T, objs []*unstructured.Unstructured) string {
 	t.Helper()
 	for _, o := range ofKind(objs, "ConfigMap") {
@@ -220,7 +220,7 @@ func kagentAgentImage(t *testing.T, objs []*unstructured.Unstructured) string {
 	return ""
 }
 
-// kagentRegularAgentImage is the image kagent v0.10.6 gives a regular
+// kagentRegularAgentImage is the image kagent v0.10.7 gives a regular
 // agent, one without skills or code execution, as the Doc's is:
 // IMAGE_REGISTRY/IMAGE_REPOSITORY:IMAGE_TAG, the tag as configured, with
 // its digest when it holds one (resolveRuntimeImage in
@@ -235,7 +235,7 @@ func kagentRegularAgentImage(data map[string]string) string {
 // the regular image: with it, a chart naming kagent's image by tag alone
 // would look pinned, and SUP-01's gap on it would go unseen.
 func TestKagentRegularAgentImage(t *testing.T) {
-	const registry, repository, tag = "registry.example", "kagent-dev/kagent/app", "0.10.6"
+	const registry, repository, tag = "registry.example", "kagent-dev/kagent/app", "0.10.7"
 	slim, full := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
 	for name, tc := range map[string]struct {
 		tag, fullDigest, want string

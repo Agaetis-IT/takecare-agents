@@ -32,7 +32,7 @@ const (
 	ReasonTooManyToolServers = "TooManyToolServers"
 )
 
-// maxToolServers is the most tool servers kagent 0.10.6 takes on an agent:
+// maxToolServers is the most tool servers kagent 0.10.7 takes on an agent:
 // its Agent CRD bounds spec.declarative.tools with maxItems 20
 // (go/api/v1alpha2/agent_types.go).
 const maxToolServers = 20
@@ -145,7 +145,7 @@ func (r *Reconciler) apply(ctx context.Context, m *v1alpha1.TakeCareMecano, desi
 
 // hold says how long a new rendering of the agent must wait: the engine
 // holds another rendering and a maintenance of the Mécano is Running
-// before its deadline. kagent 0.10.6 rolls the agent's Deployment on any
+// before its deadline. kagent 0.10.7 rolls the agent's Deployment on any
 // change of its rendering, and the old pod takes the maintenance's task
 // with it. EngineReady stays True with RenderPending naming the
 // maintenance and the deadline; the reconcile looks again at the

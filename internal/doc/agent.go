@@ -33,7 +33,7 @@ var Skill = engine.Skill{
 	Tags:        []string{"sre", "diagnosis", "read-only"},
 }
 
-// description is the engine agent's description. kagent 0.10.6's ADK
+// description is the engine agent's description. kagent 0.10.7's ADK
 // runtime writes it into the system instruction, so it reaches the model
 // and is a part of the instruction set.
 const description = "TakeCare Doc: diagnoses one firing alert, read-only, and returns a sourced diagnosis."

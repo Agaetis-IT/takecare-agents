@@ -28,7 +28,7 @@ type Rollout struct {
 	Finished bool
 }
 
-// SetRollout writes the agent's Deployment in the state r, as kagent v0.10.6
+// SetRollout writes the agent's Deployment in the state r, as kagent v0.10.7
 // and the Deployment controller would: named after the Agent, in its
 // namespace. envtest runs neither.
 func SetRollout(ctx context.Context, t *testing.T, c client.Client, agent *unstructured.Unstructured, r Rollout) {

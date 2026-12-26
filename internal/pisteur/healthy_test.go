@@ -70,7 +70,7 @@ func healthy() *Inventory {
 			Pods: []Pod{{
 				Name: docAgent + "-7d9f", Namespace: engNS, ServiceAccount: docAgent,
 				Labels: map[string]string{labelApp: engNS, engNS: docAgent},
-				Images: []Image{{Container: containerKagent, Image: pinned("cr.kagent.dev/kagent-dev/kagent/app:0.10.6")}},
+				Images: []Image{{Container: containerKagent, Image: pinned("cr.kagent.dev/kagent-dev/kagent/app:0.10.7")}},
 				Env: []EnvName{
 					{Container: containerKagent, Name: envOpenAIKey, Secret: dummyKey},
 					{Container: containerKagent, Name: "OTEL_EXPORTER_OTLP_ENDPOINT"},

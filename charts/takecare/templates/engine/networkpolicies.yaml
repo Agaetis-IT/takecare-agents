@@ -116,7 +116,7 @@ spec:
 # back (KAGENT_URL, port 8083: sessions, tasks, A2A to other agents); DNS;
 # and the collector, when one is set (the controller copies its OTEL_*
 # into the agent pods). Nothing outside the cluster: an agent that tried
-# to bypass the gateway gets no connection. kagent 0.10.6 labels every
+# to bypass the gateway gets no connection. kagent 0.10.7 labels every
 # agent pod app=kagent (translator/agent/manifest_builder.go).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

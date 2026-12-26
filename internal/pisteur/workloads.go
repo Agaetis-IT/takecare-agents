@@ -10,10 +10,10 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
-// TraceEndpointVariables are the variables by which kagent 0.10.6's
+// TraceEndpointVariables are the variables by which kagent 0.10.7's
 // controller gives an agent its traces' endpoint: its chart sets one of
 // them on the controller only when otel.tracing has an endpoint
-// (helm/kagent/templates/controller-configmap.yaml at tag v0.10.6), and the
+// (helm/kagent/templates/controller-configmap.yaml at tag v0.10.7), and the
 // controller copies its OTEL_* settings into the agent pods. Their names
 // only: OTEL_TRACING_ENABLED is set either way, and its value is never read.
 var TraceEndpointVariables = []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}

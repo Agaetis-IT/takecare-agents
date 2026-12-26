@@ -27,14 +27,14 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/ranger"
 )
 
-// fakeA2A is an A2A JSON-RPC server answering as kagent 0.10.6 does, with
+// fakeA2A is an A2A JSON-RPC server answering as kagent 0.10.7 does, with
 // the wire format observed on a cluster. It plays one way a task ends.
 type fakeA2A struct {
 	t *testing.T
 	// ending is how the task ends: completed, completed-empty,
 	// failed-after-answer, failed, lost, never.
 	ending string
-	// cancel is the answer to CancelTask: unsupported (0.10.6's python
+	// cancel is the answer to CancelTask: unsupported (0.10.7's python
 	// runtime), not-cancelable, done.
 	cancel string
 	// cutReads makes the first reads of the task cut the connection.
@@ -271,7 +271,7 @@ func (f *fakeA2A) list(params json.RawMessage, reply func(any), fail func(int, s
 		}
 		page["tasks"], page["totalSize"] = []any{turn("t-1", p.ContextID+".1"), turn("t-2", second), turn("t-3", p.ContextID+".3")}, 3
 	default:
-		// kagent 0.10.6 on a context it never stored: the session's
+		// kagent 0.10.7 on a context it never stored: the session's
 		// read fails (task_query_store.go).
 		fail(-32603, "get session "+p.ContextID+": failed to get session "+p.ContextID+": record not found")
 		return
@@ -401,7 +401,7 @@ func TestRunsTakeTheirA2ARoutesBib(t *testing.T) {
 
 // A send refused at connect never reached the agent (engine.ErrNotSent):
 // the gateway or the engine's controller not listening, or the controller's
-// proxy refused by the agent's Service with no serving pod, as kagent 0.10.6
+// proxy refused by the agent's Service with no serving pod, as kagent 0.10.7
 // relays it in a JSON-RPC error (the e2e's Kiné review right after its
 // agent's rollout). Any other failure may have reached the agent: not
 // ErrNotSent.
@@ -608,7 +608,7 @@ func TestReadErrorStatus(t *testing.T) {
 	}
 }
 
-// callHistory is a task history as kagent-adk 0.10.6 writes it: the user's
+// callHistory is a task history as kagent-adk 0.10.7 writes it: the user's
 // message, then for each tool call a data part kagent_type function_call
 // and one function_response holding the MCP result (google-adk 1.38.0's
 // McpTool), interleaved with another tool's, and ADK's own {error}.
@@ -673,7 +673,7 @@ func TestPollReturnsTheNamedCalls(t *testing.T) {
 
 // A send carries the context the caller chose, and FindTask finds the
 // task by it: the task when the engine holds exactly one of that context,
-// "" when it holds none, an error whenever it cannot tell, kagent 0.10.6's
+// "" when it holds none, an error whenever it cannot tell, kagent 0.10.7's
 // answer for a context it never stored included.
 func TestFindTaskByTheSendsContext(t *testing.T) {
 	const ctxID = "8d0c1f0e-6a43-4a43-9c55-1b2f8b1c7a10"

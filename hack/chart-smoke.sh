@@ -722,7 +722,7 @@ egress_closed() {
 # outside the cluster (takecare-engine-agents-egress: DNS, the gateway,
 # the kagent controller and the collector only, ADR 0004, 0008), and
 # still reaches the gateway. The probe is a pod with the agents' label
-# (kagent 0.10.6: app=kagent), so the policy selects it while no
+# (kagent 0.10.7: app=kagent), so the policy selects it while no
 # Deployment or Service does. Outside, it must time out (curl exit 28: the
 # policy drops the packet) or be refused (7) once its policy is in place
 # (egress_closed); an answer on every try fails. The
@@ -1258,7 +1258,7 @@ EOF
   kubectl -n kagent wait pod/smoke-a2a --for=condition=Ready --timeout=120s >/dev/null
   local code=(kubectl -n kagent exec smoke-a2a -- curl -s -o /dev/null -m 10 -w '%{http_code}')
   bib_verify "$agent" "$gw"
-  # Below the agent's path the route is a prefix: on kagent 0.10.6 only the
+  # Below the agent's path the route is a prefix: on kagent 0.10.7 only the
   # card and the agent's own A2A endpoint live there (every other sub-path
   # is that endpoint). Pinned, so that a version serving more is noticed.
   # The route admits the operator alone: the call presents its token.

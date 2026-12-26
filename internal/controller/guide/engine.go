@@ -115,7 +115,7 @@ func (r *Reconciler) apply(ctx context.Context, g *v1alpha1.TakeCareGuide, desir
 
 // hold says how long a new rendering of the agent must wait: the engine
 // holds another rendering and a turn of the Guide is Queued or Running
-// before its deadline. kagent 0.10.6 rolls the agent's Deployment on any
+// before its deadline. kagent 0.10.7 rolls the agent's Deployment on any
 // change of its rendering, and the old pod takes the turn's task with it
 // (spec 11 §9, spec 16 §10). EngineReady stays True with RenderPending
 // naming the turn and the deadline; the reconcile looks again at the
