@@ -325,7 +325,7 @@ func (a *app) askVerdict(ctx context.Context, r getLister, ns string, kind v1alp
 		if err := r.Get(ctx, key, &x); err != nil {
 			return "", fmt.Errorf("read %s/%s: %w", kind, name, err)
 		}
-		fmt.Fprintf(&b, "%s/%s by %s: %s\n\n", kind, name, a.roleByline(ctx, r, ns, x.Spec.CoachRef), runText(x.Status.RunStatus))
+		fmt.Fprintf(&b, "%s/%s by %s: %s\n\n", kind, name, a.roleByline(ctx, r, ns, v1alpha1.RoleRef(x.Spec.CoachRef)), runText(x.Status.RunStatus))
 		for _, v := range x.Status.Verdicts {
 			fmt.Fprintf(&b, "Peak %s: %s%s  %s\n", kubeview.Line(string(v.Peak)), kubeview.Line(string(v.Verdict)), blindText(&x.Status, v.Peak), kubeview.Line(v.Summary))
 		}

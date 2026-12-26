@@ -545,7 +545,7 @@ func newReview(c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, name string, d due
 		Labels:          map[string]string{"app.kubernetes.io/part-of": "takecare"},
 		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(c, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareCoach))},
 	}
-	rv.Spec = v1alpha1.TakeCarePeakReviewSpec{CoachRef: v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: c.Name}, Trigger: d.trigger, Level: lvl}
+	rv.Spec = v1alpha1.TakeCarePeakReviewSpec{CoachRef: v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: c.Name}, Trigger: d.trigger, Level: lvl}
 	for _, p := range d.peaks {
 		rv.Spec.Peaks = append(rv.Spec.Peaks, p.Name)
 	}

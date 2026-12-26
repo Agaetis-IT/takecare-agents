@@ -226,7 +226,7 @@ func TestRecordedOnAPeakReview(t *testing.T) {
 		"peak-queued": {v1alpha1.RunQueued, metav1.ConditionFalse, v1alpha1.ReasonTargetNotEnded},
 	} {
 		rv := &v1alpha1.TakeCarePeakReview{Name: name, Namespace: ns}
-		rv.Spec.CoachRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: "coach"}
+		rv.Spec.CoachRef = v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: "coach"}
 		if err := f.c.Create(context.Background(), rv); err != nil {
 			t.Fatal(err)
 		}

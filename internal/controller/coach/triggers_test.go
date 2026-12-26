@@ -209,7 +209,7 @@ func (d *desk) add(name string, change func(*v1alpha1.TakeCarePeakReview)) {
 
 func unitReview(name string, change func(*v1alpha1.TakeCarePeakReview)) *v1alpha1.TakeCarePeakReview {
 	rv := &v1alpha1.TakeCarePeakReview{Name: name, Namespace: ns, UID: types.UID("uid-" + name)}
-	rv.Spec = v1alpha1.TakeCarePeakReviewSpec{CoachRef: v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}, Trigger: demandBy}
+	rv.Spec = v1alpha1.TakeCarePeakReviewSpec{CoachRef: v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}, Trigger: demandBy}
 	rv.Status.Phase = v1alpha1.RunQueued
 	rv.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(unitCoach(), v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareCoach))}
 	if change != nil {

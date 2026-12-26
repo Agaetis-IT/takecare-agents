@@ -79,7 +79,7 @@ func TestReviewsUnderTheOperatorsRoles(t *testing.T) {
 		planted:   {{APIVersion: v1alpha1.GroupVersion.String(), Kind: v1alpha1.KindTakeCareCoach, Name: otherCoach, UID: uidOther, Controller: new(true)}},
 	} {
 		byHand := &v1alpha1.TakeCarePeakReview{Name: n, Namespace: ns, OwnerReferences: owner}
-		byHand.Spec.CoachRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
+		byHand.Spec.CoachRef = v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
 		if err := f.c.Create(context.Background(), byHand); err != nil {
 			t.Fatal(err)
 		}

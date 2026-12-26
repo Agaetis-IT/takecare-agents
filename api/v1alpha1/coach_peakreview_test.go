@@ -270,7 +270,7 @@ func peakReviewFixture() *v1alpha1.TakeCarePeakReview {
 	return &v1alpha1.TakeCarePeakReview{
 		Name: uniqueName("peakreview"), Namespace: testNamespace,
 		Spec: v1alpha1.TakeCarePeakReviewSpec{
-			CoachRef: v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: "coach"},
+			CoachRef: v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: "coach"},
 			Trigger:  v1alpha1.PeakReviewTriggerBefore,
 			Peaks:    []v1alpha1.PeakName{peakWinter},
 			Level:    v1alpha1.LevelApprentice,
@@ -318,7 +318,7 @@ func TestPeakReviewValidation(t *testing.T) {
 		{"a Coach's name ending with a hyphen", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "coach-" }, wantCoachName},
 		{"a Coach's name with an empty label", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "a..b" }, wantCoachName},
 		{"a Coach's name with a line break", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "coach\n" }, wantCoachName},
-		{"a Coach's name past 253", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = strings.Repeat("c", 254) }, "coachRef.name is at most 253 characters"},
+		{"a Coach's name past 253", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = strings.Repeat("c", 254) }, "spec.coachRef.name: Too long"},
 		{"a trigger outside the list", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.Trigger = "Schedule" }, "spec.trigger"},
 		{caseNameAtBound, func(r *v1alpha1.TakeCarePeakReview) { r.Name = padded(r.Name, v1alpha1.MaxPeakReviewName) }, ""},
 		{caseNamePastBound, func(r *v1alpha1.TakeCarePeakReview) { r.Name = padded(r.Name, v1alpha1.MaxPeakReviewName+1) }, v1alpha1.MessagePeakReviewName},

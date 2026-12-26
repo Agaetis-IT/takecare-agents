@@ -195,7 +195,7 @@ func TestAskVerdictKeepsEachTextOnItsLine(t *testing.T) {
 	coach := &v1alpha1.TakeCareCoach{ObjectMeta: meta(coachName, testNS, 0)}
 	coach.Spec.DisplayName = evil
 	rv := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-1", testNS, 0)}
-	rv.Spec.CoachRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
+	rv.Spec.CoachRef = v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
 	rv.Status.Reason = evil
 	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{{Peak: evil, Verdict: evil, Summary: evil}}
 	rv.Status.BlindSpots = []v1alpha1.PeakBlindSpot{{Reason: evil}}
@@ -204,7 +204,7 @@ func TestAskVerdictKeepsEachTextOnItsLine(t *testing.T) {
 		Target: &v1alpha1.ObjectReference{Kind: evil, Namespace: evil, Name: evil},
 	}}}
 	other := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-2", testNS, 0)}
-	other.Spec.CoachRef = v1alpha1.RoleRef{Kind: evil, Name: evil}
+	other.Spec.CoachRef = v1alpha1.CoachRef{Kind: evil, Name: evil}
 	for _, name := range []string{"peak-1", "peak-2"} {
 		var out bytes.Buffer
 		a := &app{stdin: strings.NewReader("r\n"), stdout: &out, terminal: true}
@@ -254,7 +254,7 @@ func TestAskVerdictOnAPeakReview(t *testing.T) {
 	coach := &v1alpha1.TakeCareCoach{ObjectMeta: meta(coachName, testNS, 0)}
 	coach.Spec.DisplayName = "Sky"
 	rv := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-1", testNS, 0)}
-	rv.Spec.CoachRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
+	rv.Spec.CoachRef = v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
 	rv.Status.Phase = v1alpha1.RunCompleted
 	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{
 		{Peak: "winter-sales", Verdict: v1alpha1.PeakNotReady, Summary: "the \x1b[31mcheckout gives first"},

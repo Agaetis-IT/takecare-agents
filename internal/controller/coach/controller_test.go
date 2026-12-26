@@ -98,7 +98,12 @@ type fixture struct {
 // a request its Roles refuse fails the test.
 func start(t *testing.T) *fixture {
 	t.Helper()
-	env := testenv.StartOperator(t)
+	return startOn(t, testenv.StartOperator(t))
+}
+
+// startOn is start on an API server that runs already.
+func startOn(t *testing.T, env testenv.Env) *fixture {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
 		if err := add(scheme); err != nil {
