@@ -157,6 +157,8 @@ func parseResult(raw []byte) (mcp.Result, error) {
 		} `json:"content"`
 		StructuredContent json.RawMessage `json:"structuredContent"`
 		IsError           bool            `json:"isError"`
+		// ResultType is the protocol's own; the client does not return it.
+		ResultType string `json:"resultType"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()

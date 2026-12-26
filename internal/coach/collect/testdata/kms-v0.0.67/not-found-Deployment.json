@@ -1,0 +1,10 @@
+{
+  "content": [
+    {
+      "text": "failed to get resource: deployments.apps \"gone\" not found",
+      "type": "text"
+    }
+  ],
+  "isError": true,
+  "resultType": "complete"
+}

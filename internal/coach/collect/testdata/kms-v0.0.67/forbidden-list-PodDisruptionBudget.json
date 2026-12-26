@@ -1,0 +1,10 @@
+{
+  "content": [
+    {
+      "text": "failed to list resources: poddisruptionbudgets.policy is forbidden: User \"system:serviceaccount:takecare-system:takecare-addon-kubernetes\" cannot list resource \"poddisruptionbudgets\" in API group \"policy\" in the namespace \"demo-apps\"",
+      "type": "text"
+    }
+  ],
+  "isError": true,
+  "resultType": "complete"
+}

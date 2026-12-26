@@ -1,0 +1,42 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: v1\nkind: LimitRange\nmetadata:\n  creationTimestamp: \"2026-12-26T13:02:01Z\"\n  name: bounds\n  namespace: demo-apps\n  resourceVersion: \"222\"\n  uid: f9a5b483-611e-402f-99db-246d0a25a2f4\nspec:\n  limits:\n  - default:\n      memory: 512Mi\n    defaultRequest:\n      memory: 512Mi\n    max:\n      memory: 1Gi\n    type: Container\n  - max:\n      cpu: \"2\"\n    type: Pod\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "apiVersion": "v1",
+    "kind": "LimitRange",
+    "metadata": {
+      "creationTimestamp": "2026-12-26T13:02:01Z",
+      "name": "bounds",
+      "namespace": "demo-apps",
+      "resourceVersion": "222",
+      "uid": "f9a5b483-611e-402f-99db-246d0a25a2f4"
+    },
+    "spec": {
+      "limits": [
+        {
+          "default": {
+            "memory": "512Mi"
+          },
+          "defaultRequest": {
+            "memory": "512Mi"
+          },
+          "max": {
+            "memory": "1Gi"
+          },
+          "type": "Container"
+        },
+        {
+          "max": {
+            "cpu": "2"
+          },
+          "type": "Pod"
+        }
+      ]
+    }
+  }
+}

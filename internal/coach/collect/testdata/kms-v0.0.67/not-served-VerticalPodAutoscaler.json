@@ -1,0 +1,10 @@
+{
+  "content": [
+    {
+      "text": "failed to list resources: no matches for kind \"VerticalPodAutoscaler\" in version \"autoscaling.k8s.io/v1\"",
+      "type": "text"
+    }
+  ],
+  "isError": true,
+  "resultType": "complete"
+}
