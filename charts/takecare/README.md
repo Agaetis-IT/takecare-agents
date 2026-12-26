@@ -211,7 +211,7 @@ Mirroring every image and installing without Internet access is tracked in issue
 | addons.prometheus.egress | object | `{"namespace":"","otlp":null,"podSelector":{},"port":9090}` | Its egress, limited to that Prometheus (every tool accepts a caller's prometheus_url: the limit keeps a model from reaching anything else). |
 | addons.prometheus.egress.otlp | string | `nil` | The collector the server sends its own spans to, when OTLP is set. |
 | addons.prometheus.enabled | bool | `false` | Deploy the prometheus add-on and its connector. |
-| addons.prometheus.image | string | `"gsoci.azurecr.io/giantswarm/mcp-prometheus:0.11.11@sha256:66ad2ff739eefed93ce0b90ed06d9c0fd4ef9ad38a417f57843b683c4c5df18e"` | The server's image, pinned by digest. |
+| addons.prometheus.image | string | `"gsoci.azurecr.io/giantswarm/mcp-prometheus:0.17.0@sha256:dae9719743467fa0a63ee1cf74cc2e502138432a721437356cb872f27ccb576a"` | The server's image, pinned by digest. |
 | addons.prometheus.resources | object | `{"limits":{"memory":"128Mi"},"requests":{"cpu":"10m","memory":"32Mi"}}` | Requests and limits of the server container. |
 | addons.prometheus.tools | list | `[]` | Tool overrides (spec 05), as for the kubernetes add-on. |
 | addons.prometheus.url | string | `""` | The Prometheus the server queries. |

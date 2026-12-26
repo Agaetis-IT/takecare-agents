@@ -375,7 +375,7 @@ grafana:
   image:
     registry: docker.io
     repository: grafana/grafana
-    tag: 13.3.2-distroless # pin: GRAFANA_IMAGE_TAG
+    tag: 13.3.4-distroless # pin: GRAFANA_IMAGE_TAG
   testFramework:
     enabled: false
   rbac:

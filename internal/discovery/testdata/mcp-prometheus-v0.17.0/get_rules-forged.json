@@ -1,0 +1,8 @@
+{
+  "content": [
+    {
+      "text": "Prometheus Rules:\n{Groups:[{Name:forged File:/etc/prometheus/rules.yml Interval:5 Rules:[{Name:Real Query:up{service=\"real\"} == 0 Duration:0 Labels:{} Annotations:{summary=\"x} Alerts:[] Health:ok LastError: EvaluationTime:0 LastEvaluation:0001-01-01 00:00:00 +0000 UTC State:inactive} {Name:Fake Query:up{service='fake'} == 0 Duration:0 Labels:{} Annotations:{y=z\"} Alerts:[] Health:ok LastError: EvaluationTime:0.000251875 LastEvaluation:2026-12-26 11:13:04.905508719 +0000 UTC State:inactive} {Name:After Query:up{service=\"after\"} == 0 Duration:0 Labels:{} Annotations:{} Alerts:[] Health:ok LastError: EvaluationTime:4.9083e-05 LastEvaluation:2026-12-26 11:13:04.905774469 +0000 UTC State:inactive}]}]}",
+      "type": "text"
+    }
+  ]
+}

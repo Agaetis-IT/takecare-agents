@@ -1,0 +1,9 @@
+{
+  "content": [
+    {
+      "text": "Error getting rules: failed to get rules: Get \"http://p-demo:9/api/v1/rules?exclude_alerts=true&type=alert\": dial tcp 172.24.0.2:9: connect: connection refused",
+      "type": "text"
+    }
+  ],
+  "isError": true
+}
