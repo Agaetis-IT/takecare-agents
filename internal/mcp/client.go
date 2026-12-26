@@ -324,6 +324,9 @@ type Result struct {
 	IsError bool
 	// Text is the concatenated text content.
 	Text string
+	// Texts is how many text contents Text holds: an empty text the server
+	// sent is not an answer without one.
+	Texts int
 	// Structured is the call's structuredContent, as the server sent it.
 	// The Intendant's import reads it, and report.Post a failed post's
 	// outcome (retryable or not, Retry-After); map calls ignore it.
@@ -351,7 +354,7 @@ func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[st
 			parts = append(parts, text.Text)
 		}
 	}
-	out.Text = strings.Join(parts, "\n")
+	out.Text, out.Texts = strings.Join(parts, "\n"), len(parts)
 	if res.StructuredContent != nil {
 		if out.Structured, err = json.Marshal(res.StructuredContent); err != nil {
 			return Result{}, fmt.Errorf("tools/call %s on %s: structured content: %w", tool, ep.URL, err)
@@ -366,6 +369,9 @@ func (c *Client) connect(ctx context.Context, ep Endpoint) (*sdk.ClientSession, 
 		httpClient = ep.HTTP
 	}
 	httpClient = noRedirect(httpClient)
+	if ep.Coach {
+		httpClient = withBodyLimit(httpClient, maxCoachBody)
+	}
 	if len(ep.Headers) > 0 {
 		httpClient = withHeaders(httpClient, ep.Headers)
 	}

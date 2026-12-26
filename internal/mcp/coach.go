@@ -4,7 +4,10 @@
 package mcp
 
 import (
+	"net/http"
 	"slices"
+
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
@@ -21,11 +24,35 @@ var CoachKinds = [][2]string{
 	{"autoscaling.k8s.io/v1", "VerticalPodAutoscaler"},
 }
 
+// maxCoachBody bounds the body of one response on a Coach endpoint: an
+// object is at most etcd's 1.5 MiB, and an answer holds it twice, once as
+// escaped text.
+const maxCoachBody = 8 << 20
+
+// withBodyLimit wraps the client so that reading a response past limit
+// bytes fails, and the call with it.
+func withBodyLimit(c *http.Client, limit int64) *http.Client {
+	wrapped := *c
+	base := c.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	wrapped.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		res, err := base.RoundTrip(r)
+		if err == nil {
+			res.Body = http.MaxBytesReader(nil, res.Body, limit)
+		}
+		return res, err
+	})
+	return &wrapped
+}
+
 // coachAllowed is Allowed on a Coach endpoint: resources_list and
 // resources_get on a cluster connector, each classed read and state by
-// discovery, on CoachKinds in a namespace of the endpoint, with no other
-// key. Nothing else, whatever the caller asks: no Pod, no Secret, no
-// ConfigMap, no other kind, no list across namespaces.
+// discovery, on CoachKinds in a namespace of the endpoint, an object by a
+// name Kubernetes admits, with no other key. Nothing else, whatever the
+// caller asks: no Pod, no Secret, no ConfigMap, no other kind, no list
+// across namespaces.
 func (ep Endpoint) coachAllowed(tool string, args map[string]any) bool {
 	if !ep.StateTools[tool] || !slices.Contains(ep.Types, v1alpha1.ConnectorCluster) {
 		return false
@@ -34,7 +61,8 @@ func (ep Endpoint) coachAllowed(tool string, args map[string]any) bool {
 	switch tool {
 	case collectorList:
 	case collectorGet:
-		if !bounded(args["name"]) {
+		name, ok := args["name"].(string)
+		if !ok || len(validation.IsDNS1123Subdomain(name)) > 0 {
 			return false
 		}
 		keys = append(keys, "name")

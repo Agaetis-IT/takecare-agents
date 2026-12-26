@@ -37,7 +37,7 @@ func (c *crowd) Call(_ context.Context, _ mcp.Endpoint, tool string, args map[st
 	ns := args["namespace"].(string)
 	if tool == toolList {
 		if c.kinds[kind] == 0 {
-			return mcp.Result{}, nil
+			return mcp.Result{Texts: 1}, nil
 		}
 		items := make([]map[string]string, 0, c.kinds[kind])
 		for i := range c.kinds[kind] {

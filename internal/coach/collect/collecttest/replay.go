@@ -169,7 +169,7 @@ func parseResult(raw []byte) (mcp.Result, error) {
 	for _, c := range r.Content {
 		texts = append(texts, c.Text)
 	}
-	return mcp.Result{IsError: r.IsError, Text: strings.Join(texts, "\n"), Structured: r.StructuredContent}, nil
+	return mcp.Result{IsError: r.IsError, Text: strings.Join(texts, "\n"), Texts: len(texts), Structured: r.StructuredContent}, nil
 }
 
 // Call answers one call: the raw answer given for it, else the one derived
@@ -224,7 +224,7 @@ func (r *Replay) matching(c call) []*unstructured.Unstructured {
 func (r *Replay) list(c call) (mcp.Result, error) {
 	objects := r.matching(c)
 	if len(objects) == 0 {
-		return mcp.Result{}, nil
+		return mcp.Result{Texts: 1}, nil
 	}
 	var text strings.Builder
 	text.WriteString("NAMESPACE   APIVERSION   KIND   NAME\n")

@@ -6,10 +6,45 @@ package mcp
 import (
 	"errors"
 	"maps"
+	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
 )
+
+// A response past the bound fails the call on a Coach endpoint only; one
+// under it is read, its texts counted.
+func TestCoachBody(t *testing.T) {
+	args := map[string]any{kAPIVersion: "v1", kKind: "LimitRange", kNamespace: scoped}
+	for _, tc := range []struct {
+		name         string
+		size         int
+		coach, fails bool
+	}{
+		{"past the bound", maxCoachBody + 1, true, true},
+		{"past it on another endpoint", maxCoachBody + 1, false, false},
+		{"half of it", maxCoachBody / 2, true, false},
+		{"an empty text", 0, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := mcptest.Start(t, mcptest.ToolSpec{Name: collectorList, ReadOnly: true, Reply: strings.Repeat("x", tc.size)})
+			ep := Endpoint{
+				URL: srv.URL, Coach: tc.coach, Namespaces: []string{scoped}, StateTools: map[string]bool{collectorList: true},
+				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster, v1alpha1.ConnectorReport},
+			}
+			res, err := (&Client{HTTP: &http.Client{Timeout: 30 * time.Second}}).Call(t.Context(), ep, collectorList, args)
+			if tc.fails != (err != nil) {
+				t.Fatalf("Call = %v, want an error: %t", err, tc.fails)
+			}
+			if err == nil && (len(res.Text) != tc.size || res.Texts != 1) {
+				t.Errorf("%d bytes in %d texts, want %d in one", len(res.Text), res.Texts, tc.size)
+			}
+		})
+	}
+}
 
 // TestCoachAllowed is the table of the Coach collector's shapes (spec 19
 // §4.1): each call it sends is admitted, anything around it is not.
@@ -60,6 +95,9 @@ func TestCoachAllowed(t *testing.T) {
 		{"a name on a list", ep, collectorList, ask(appsV1, deployment, named)},
 		{"a get with no name", ep, collectorGet, ask(appsV1, deployment, nil)},
 		{"a name past the bound", ep, collectorGet, ask(appsV1, deployment, map[string]any{kName: string(make([]byte, 254))})},
+		{"a name Kubernetes refuses", ep, collectorGet, ask(appsV1, deployment, map[string]any{kName: "checkout api"})},
+		{"a name that is a path", ep, collectorGet, ask(appsV1, deployment, map[string]any{kName: "../checkout-api"})},
+		{"a name that is no string", ep, collectorGet, ask(appsV1, deployment, map[string]any{kName: 1})},
 		{"another tool", ep, toolPodsLog, ask(appsV1, deployment, named)},
 		{"a tool not classed state", unclassed, collectorList, ask(appsV1, deployment, nil)},
 		{"a connector not of type cluster", logs, collectorList, ask(appsV1, deployment, nil)},

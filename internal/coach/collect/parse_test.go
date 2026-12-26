@@ -234,8 +234,8 @@ func TestParseList(t *testing.T) {
 	if names, err := parseList(table(good), kindLimitRange, testNS); err != nil || !slices.Equal(names, []string{"a", "b"}) {
 		t.Errorf("parseList = %v, %v", names, err)
 	}
-	if names, err := parseList(mcp.Result{}, kindLimitRange, testNS); err != nil || names != nil {
-		t.Errorf("an empty answer = %v, %v", names, err)
+	if names, err := parseList(mcp.Result{Texts: 1}, kindLimitRange, testNS); err != nil || names != nil {
+		t.Errorf("an empty text = %v, %v", names, err)
 	}
 	for name, raw := range map[string]string{
 		"a list with a continue":     `{"metadata":{"continue":"x"},"items":[` + good + `]}`,
@@ -248,6 +248,7 @@ func TestParseList(t *testing.T) {
 	}
 	for name, res := range map[string]mcp.Result{
 		"text without structured content": {Text: "a table"},
+		"no content at all":               {},
 		"blank text":                      {Text: "\n"},
 		"a table of nothing":              table(""),
 		"no items":                        {Structured: json.RawMessage(`{"rows":[]}`)},

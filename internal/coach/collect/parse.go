@@ -187,7 +187,7 @@ func decode[T any](raw json.RawMessage) (T, error) {
 // other answer without a name is not understood, never "there is none".
 func parseList(res mcp.Result, kind [2]string, namespace string) ([]string, error) {
 	if len(res.Structured) == 0 {
-		if res.Text == "" {
+		if res.Text == "" && res.Texts == 1 {
 			return nil, nil
 		}
 		return nil, errShape
