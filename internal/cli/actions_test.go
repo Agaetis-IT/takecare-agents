@@ -183,18 +183,80 @@ func TestCheckNote(t *testing.T) {
 	}
 }
 
-// What the commands refuse before they load a kubeconfig: the missing
-// kubeconfig would otherwise be the error.
+// Every text of a peak review stands on its own line: no line break,
+// control or bidirectional character of it reaches the terminal, whatever
+// field holds it.
+func TestAskVerdictKeepsEachTextOnItsLine(t *testing.T) {
+	const evil = "a\nb\x1b[31m\u202ec\r\u2028d"
+	coach := &v1alpha1.TakeCareCoach{ObjectMeta: meta(coachName, testNS, 0)}
+	coach.Spec.DisplayName = evil
+	rv := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-1", testNS, 0)}
+	rv.Spec.CoachRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
+	rv.Status.Reason = evil
+	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{{Peak: evil, Verdict: evil, Summary: evil}}
+	rv.Status.BlindSpots = []v1alpha1.PeakBlindSpot{{Reason: evil}}
+	rv.Status.Plan = &v1alpha1.PeakPlan{Changes: []v1alpha1.PeakChange{{
+		ID: evil, Kind: evil, Field: evil, From: evil, To: evil, Text: evil,
+		Target: &v1alpha1.ObjectReference{Kind: evil, Namespace: evil, Name: evil},
+	}}}
+	other := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-2", testNS, 0)}
+	other.Spec.CoachRef = v1alpha1.RoleRef{Kind: evil, Name: evil}
+	for _, name := range []string{"peak-1", "peak-2"} {
+		var out bytes.Buffer
+		a := &app{stdin: strings.NewReader("r\n"), stdout: &out, terminal: true}
+		if _, err := a.askVerdict(t.Context(), reviewReader(t, coach, rv, other), testNS, v1alpha1.VerdictOnPeakReview, name); err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsAny(out.String(), "\x1b\r\u202e\u2028") {
+			t.Errorf("%s: a raw character in %q", name, out.String())
+		}
+		for line := range strings.SplitSeq(out.String(), "\n") {
+			if strings.HasPrefix(line, "b[31m") {
+				t.Errorf("%s: a text drew the line %q", name, line)
+			}
+		}
+	}
+}
+
+// A verdict is never shown without what the review did not see for its peak,
+// on the same line (spec 19 §6.2).
+func TestBlindSpotsStandBesideTheVerdict(t *testing.T) {
+	st := v1alpha1.TakeCarePeakReviewStatus{BlindSpots: []v1alpha1.PeakBlindSpot{
+		{Reason: v1alpha1.PeakBlindVPANotListed},
+		{Reason: v1alpha1.PeakBlindNoSeries, Peak: "winter", Workload: &v1alpha1.WorkloadRef{Name: "a"}},
+		{Reason: v1alpha1.PeakBlindNoSeries, Peak: "winter", Workload: &v1alpha1.WorkloadRef{Name: "b"}},
+		{Reason: v1alpha1.PeakBlindPodIPsNotRead, Peak: "spring"},
+	}}
+	if got := blindText(&st, "winter"); got != " (blind spots: VPANotListed, NoSeries)" {
+		t.Errorf("winter%s", got)
+	}
+	if got := blindText(&st, "spring"); got != " (blind spots: VPANotListed, PodIPsNotRead)" {
+		t.Errorf("spring%s", got)
+	}
+	st.BlindSpots, st.Counts = nil, &v1alpha1.PeakReviewCounts{}
+	if got := blindText(&st, "winter"); got != "" {
+		t.Errorf("none%s", got)
+	}
+	st.Counts.BlindSpotsOmitted = 3
+	if got := blindText(&st, "winter"); got != " (blind spots: 3 more not listed)" {
+		t.Errorf("omitted%s", got)
+	}
+}
+
 // Without a value, verdict shows a peak review as a person reads it, its
 // verdict per peak and its changes with the ids --item takes, then asks;
 // no control character of the agent's text reaches the terminal.
 func TestAskVerdictOnAPeakReview(t *testing.T) {
-	coach := &v1alpha1.TakeCareCoach{ObjectMeta: meta("coach", testNS, 0)}
-	coach.Spec.DisplayName = "Marie-Jo"
+	coach := &v1alpha1.TakeCareCoach{ObjectMeta: meta(coachName, testNS, 0)}
+	coach.Spec.DisplayName = "Sky"
 	rv := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-1", testNS, 0)}
-	rv.Spec.CoachRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: "coach"}
+	rv.Spec.CoachRef = v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
 	rv.Status.Phase = v1alpha1.RunCompleted
-	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{{Peak: "winter-sales", Verdict: v1alpha1.PeakNotReady, Summary: "the \x1b[31mcheckout gives first"}}
+	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{
+		{Peak: "winter-sales", Verdict: v1alpha1.PeakNotReady, Summary: "the \x1b[31mcheckout gives first"},
+		{Peak: "spring-sales", Verdict: v1alpha1.PeakReady, Summary: "it holds"},
+	}
+	rv.Status.BlindSpots = []v1alpha1.PeakBlindSpot{{Reason: v1alpha1.PeakBlindVPANotListed, Peak: "spring-sales"}}
 	rv.Status.Plan = &v1alpha1.PeakPlan{Changes: []v1alpha1.PeakChange{
 		{
 			ID: "c-1", Kind: v1alpha1.ChangeRaiseHPAMax, Field: "spec.maxReplicas", From: "8", To: "17", Text: "it caps at 8",
@@ -214,8 +276,9 @@ func TestAskVerdictOnAPeakReview(t *testing.T) {
 		t.Fatalf("value %q, %v", value, err)
 	}
 	for _, want := range []string{
-		"TakeCarePeakReview/peak-1 by Marie-Jo · TakeCareCoach/coach: Completed",
-		"Peak winter-sales: NotReady",
+		"TakeCarePeakReview/peak-1 by Sky · TakeCareCoach/" + coachName + ": Completed",
+		"Peak winter-sales: NotReady  the [31mcheckout",
+		"Peak spring-sales: Ready (blind spots: VPANotListed)  it holds",
 		"c-1  RaiseHPAMax HorizontalPodAutoscaler shop/checkout-api spec.maxReplicas 8 -> 17  it caps at 8",
 		"c-2  AddNodeCapacity",
 	} {
@@ -231,6 +294,8 @@ func TestAskVerdictOnAPeakReview(t *testing.T) {
 	}
 }
 
+// What the commands refuse before they load a kubeconfig: the missing
+// kubeconfig would otherwise be the error.
 func TestActionRefusalsBeforeTheCluster(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "absent")
 	for _, tc := range []struct {

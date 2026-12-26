@@ -297,7 +297,7 @@ func (a *app) askVerdict(ctx context.Context, r getLister, ns string, kind v1alp
 			return "", fmt.Errorf("read %s/%s: %w", kind, name, err)
 		}
 		fmt.Fprintf(&b, "%s/%s by %s, alert %s: %s\n\n%s\n", kind, name, a.roleByline(ctx, r, ns, x.Spec.RoleRef),
-			kubeview.Printable(x.Spec.Alert.Name), runText(x.Status.RunStatus), kubeview.Printable(cmp.Or(x.Status.Diagnosis, "no diagnosis")))
+			kubeview.Line(x.Spec.Alert.Name), runText(x.Status.RunStatus), kubeview.Printable(cmp.Or(x.Status.Diagnosis, "no diagnosis")))
 	case v1alpha1.VerdictOnReview:
 		var x v1alpha1.TakeCareReview
 		if err := r.Get(ctx, key, &x); err != nil {
@@ -306,7 +306,7 @@ func (a *app) askVerdict(ctx context.Context, r getLister, ns string, kind v1alp
 		fmt.Fprintf(&b, "%s/%s by %s: %s\n\nActions (--item <id>=right|partly|wrong):\n", kind, name,
 			a.roleByline(ctx, r, ns, x.Spec.KineRef), runText(x.Status.RunStatus))
 		for _, act := range x.Status.Actions {
-			fmt.Fprintf(&b, "  %s  %s\n", kubeview.Printable(act.ID), kubeview.Printable(act.Text))
+			fmt.Fprintf(&b, "  %s  %s\n", kubeview.Line(act.ID), kubeview.Line(act.Text))
 		}
 	case v1alpha1.VerdictOnMaintenance:
 		var x v1alpha1.TakeCareMaintenance
@@ -317,7 +317,7 @@ func (a *app) askVerdict(ctx context.Context, r getLister, ns string, kind v1alp
 			a.roleByline(ctx, r, ns, x.Spec.MecanoRef), runText(x.Status.RunStatus))
 		if x.Status.Plan != nil {
 			for _, s := range x.Status.Plan.Steps {
-				fmt.Fprintf(&b, "  %s  %s\n", kubeview.Printable(s.ID), kubeview.Printable(s.Text))
+				fmt.Fprintf(&b, "  %s  %s\n", kubeview.Line(s.ID), kubeview.Line(s.Text))
 			}
 		}
 	case v1alpha1.VerdictOnPeakReview:
@@ -327,18 +327,36 @@ func (a *app) askVerdict(ctx context.Context, r getLister, ns string, kind v1alp
 		}
 		fmt.Fprintf(&b, "%s/%s by %s: %s\n\n", kind, name, a.roleByline(ctx, r, ns, x.Spec.CoachRef), runText(x.Status.RunStatus))
 		for _, v := range x.Status.Verdicts {
-			fmt.Fprintf(&b, "Peak %s: %s  %s\n", kubeview.Printable(string(v.Peak)), kubeview.Printable(string(v.Verdict)), kubeview.Printable(v.Summary))
+			fmt.Fprintf(&b, "Peak %s: %s%s  %s\n", kubeview.Line(string(v.Peak)), kubeview.Line(string(v.Verdict)), blindText(&x.Status, v.Peak), kubeview.Line(v.Summary))
 		}
 		b.WriteString("Changes (--item <id>=right|partly|wrong):\n")
 		if x.Status.Plan != nil {
 			for _, ch := range x.Status.Plan.Changes {
-				fmt.Fprintf(&b, "  %s  %s %s %s -> %s  %s\n", kubeview.Printable(ch.ID), ch.Kind, kubeview.Printable(changeOn(ch)),
-					kubeview.Printable(cmp.Or(ch.From, "unset")), kubeview.Printable(ch.To), kubeview.Printable(ch.Text))
+				fmt.Fprintf(&b, "  %s  %s %s %s -> %s  %s\n", kubeview.Line(ch.ID), kubeview.Line(string(ch.Kind)), kubeview.Line(changeOn(ch)),
+					kubeview.Line(cmp.Or(ch.From, "unset")), kubeview.Line(ch.To), kubeview.Line(ch.Text))
 			}
 		}
 	}
 	_, _ = fmt.Fprintln(a.stdout, b.String())
 	return a.askValue(ctx)
+}
+
+// blindText names what a review did not see for a peak, beside its verdict:
+// a Ready one is never shown without it (spec 19 §6.2).
+func blindText(st *v1alpha1.TakeCarePeakReviewStatus, p v1alpha1.PeakName) string {
+	var names []string
+	for _, s := range st.BlindSpots {
+		if name := kubeview.Line(string(s.Reason)); (s.Peak == "" || s.Peak == p) && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if st.Counts != nil && st.Counts.BlindSpotsOmitted > 0 {
+		names = append(names, fmt.Sprintf("%d more not listed", st.Counts.BlindSpotsOmitted))
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return " (blind spots: " + strings.Join(names, ", ") + ")"
 }
 
 // changeOn is the object and field a peak review's change is on.
@@ -411,9 +429,9 @@ func (a *app) readLine(ctx context.Context, in *bufio.Scanner) (string, error) {
 func (a *app) roleByline(ctx context.Context, r getLister, ns string, ref v1alpha1.RoleRef) string {
 	obj, ok := newRole(ref.Kind)
 	if !ok || r.Get(ctx, client.ObjectKey{Namespace: ns, Name: ref.Name}, obj) != nil {
-		return ref.Kind + "/" + ref.Name
+		return kubeview.Line(ref.Kind + "/" + ref.Name)
 	}
-	return nickname(obj).Byline(ref.Kind + "/" + ref.Name)
+	return kubeview.Line(nickname(obj).Byline(ref.Kind + "/" + ref.Name))
 }
 
 func runText(s v1alpha1.RunStatus) string {
@@ -519,7 +537,7 @@ func (a *app) pause(ctx context.Context, args []string) int {
 	}
 	now := a.now()
 	until := now.Add(d)
-	who := nickname(obj).Byline(role.Kind + "/" + role.Name)
+	who := kubeview.Line(nickname(obj).Byline(role.Kind + "/" + role.Name))
 	if current, ok := obj.GetAnnotations()[v1alpha1.AnnotationPausedUntil]; ok {
 		end, perr := time.Parse(time.RFC3339, current)
 		if perr == nil && end.After(now) && !yes {
@@ -549,7 +567,7 @@ func (a *app) resume(ctx context.Context, args []string) int {
 	if code >= 0 {
 		return code
 	}
-	who := nickname(obj).Byline(role.Kind + "/" + role.Name)
+	who := kubeview.Line(nickname(obj).Byline(role.Kind + "/" + role.Name))
 	res := Action{Action: "resume", Namespace: o.namespace, Kind: role.Kind, Name: role.Name}
 	current, ok := obj.GetAnnotations()[v1alpha1.AnnotationPausedUntil]
 	var err error
