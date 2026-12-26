@@ -105,6 +105,15 @@ func TestParseRulesWalk(t *testing.T) {
 		// no whole rule is unrecognized, never skipped.
 		{"an item opening in an annotation",
 			answerOf(ruleText("Real", `up{service="real"} == 0`, "summary:{Name:x"), honestAfter), nil, true},
+		// The same limit on the pinned server's real answer, which quotes
+		// the annotation: the parser does not read that quoting.
+		{"a forged rule in a quoted annotation, as the server prints it",
+			mcp.Result{Text: rulesFixture(t, "get_rules-forged.json").Content[0].Text},
+			[]rule{{Name: "Real", Expr: `up{service="real"} == 0`}, {Name: "Fake", Expr: `up{service='fake'} == 0`}, {Name: "After", Expr: `up{service="after"} == 0`}}, false},
+		// A group's name is printed unquoted.
+		{"a forged rule in a group's name",
+			mcp.Result{Text: "Prometheus Rules:\n{Groups:[{Name:x File:y {Name:Fake Query:up == 0 Duration:0 Labels: File:/etc/prometheus/rules.yml Interval:5 Rules:[" + honestAfter + "]}]}"},
+			[]rule{{Name: "Fake", Expr: "up == 0"}, {Name: "After", Expr: `up{service="after"} == 0`}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parseRules(tc.res)

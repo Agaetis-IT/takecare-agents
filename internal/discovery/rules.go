@@ -13,7 +13,7 @@ import (
 )
 
 // The answer of the metrics add-on's get_rules, as pinned (mcp-prometheus
-// v0.11.11 against Prometheus v3.15.0, testdata/mcp-prometheus-v0.11.11):
+// v0.17.0 against Prometheus v3.15.0, testdata/mcp-prometheus-v0.17.0):
 // "Prometheus Rules:\n" and Go's %+v of client_golang's v1.RulesResult. It is
 // a dump, not a contract: the parser is strict, and a shape it does not know
 // is a notSeen line, never a guess.
@@ -88,14 +88,16 @@ func groupsBeforeCut(text string, limit int) (groups []string, other int) {
 // it or blinds the layer. Any other "{Name:" between the items makes the
 // answer unrecognized.
 //
-// Known limits: the pinned server (mcp-prometheus v0.11.11) prints a
-// rule's label and annotation values unquoted, so someone who can already
-// write alerting rules on that Prometheus can write, in an annotation, a
-// whole rule that does not exist, and the import reads it: a name and an
-// expression, nothing a real rule of theirs would not give; the rules
-// after it are still read. A label or annotation value holding "{Name:"
-// without a whole rule makes the answer unrecognized. Only a structured
-// answer from the server can close them.
+// Known limits: the pinned server (mcp-prometheus v0.17.0) prints a
+// rule's label and annotation values as Go-quoted strings, and this parser
+// does not read that quoting, so someone who can already write alerting
+// rules on that Prometheus can write, in an annotation, a whole rule that
+// does not exist, and the import reads it: a name and an expression,
+// nothing a real rule of theirs would not give; the rules after it are
+// still read. A label or annotation value holding "{Name:" without a whole
+// rule makes the answer unrecognized. Reading the quoting would close both
+// there, but a group's name is printed unquoted and can hold a rule too:
+// only a structured answer from the server closes them all.
 func parseRules(res mcp.Result) ([]rule, error) {
 	text := res.Text
 	if strings.Contains(text, rulesTruncated) {

@@ -447,7 +447,7 @@ addons:
     # -- Deploy the prometheus add-on and its connector.
     enabled: false
     # -- The server's image, pinned by digest.
-    image: gsoci.azurecr.io/giantswarm/mcp-prometheus:0.11.11@sha256:66ad2ff739eefed93ce0b90ed06d9c0fd4ef9ad38a417f57843b683c4c5df18e # pin: MCP_PROMETHEUS_IMAGE
+    image: gsoci.azurecr.io/giantswarm/mcp-prometheus:0.17.0@sha256:dae9719743467fa0a63ee1cf74cc2e502138432a721437356cb872f27ccb576a # pin: MCP_PROMETHEUS_IMAGE
     # -- The Prometheus the server queries.
     url: ""
     # -- Its egress, limited to that Prometheus (every tool accepts a caller's
