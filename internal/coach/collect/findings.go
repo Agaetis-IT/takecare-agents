@@ -5,6 +5,8 @@ package collect
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -189,9 +191,8 @@ func (r *Result) bound(limit int) {
 	all := len(changes(r.Findings))
 	// An id no list key could hold is never written.
 	r.Findings = slices.DeleteFunc(r.Findings, func(f v1alpha1.PeakFinding) bool { return !validID(f.ID) })
-	r.Findings = shared(r.Findings, v1alpha1.MaxPeakFindings)
-	r.Changes = changes(r.Findings)
-	r.Changes = r.Changes[:min(len(r.Changes), v1alpha1.MaxPeakChanges)]
+	r.Findings = share(r.Findings, v1alpha1.MaxPeakFindings, ofFinding, ofClosed)
+	r.Changes = share(changes(r.Findings), v1alpha1.MaxPeakChanges, ofChange)
 	blind, notes := len(r.BlindSpots), len(r.Notes)
 	// Those of one peak, few and last, are the last to go.
 	first := slices.IndexFunc(r.BlindSpots, func(b v1alpha1.PeakBlindSpot) bool { return b.Peak != "" })
@@ -200,7 +201,7 @@ func (r *Result) bound(limit int) {
 	}
 	spots, own := r.BlindSpots[:first], r.BlindSpots[first:]
 	own = own[:min(len(own), v1alpha1.MaxPeakBlindSpots)]
-	spots = spots[:min(len(spots), v1alpha1.MaxPeakBlindSpots-len(own))]
+	spots = share(spots, v1alpha1.MaxPeakBlindSpots-len(own), ofSpot)
 	r.BlindSpots = slices.Concat(spots, own)
 	r.Notes = r.Notes[:min(notes, v1alpha1.MaxPeakNotes)]
 
@@ -209,10 +210,16 @@ func (r *Result) bound(limit int) {
 	lists.Counts = v1alpha1.PeakReviewCounts{}
 	over := size(lists) - limit
 	r.Notes = cut(r.Notes, &over)
+	// Each namespace's own first, whatever the others hold.
+	r.Changes = cut(r.Changes, &over, ofChange)
+	spots = cut(spots, &over, ofSpot)
+	r.Findings = cut(r.Findings, &over, ofFinding, ofClosed)
+	thin(r.Findings, &over)
 	r.Changes = cut(r.Changes, &over)
 	spots = cut(spots, &over)
 	r.BlindSpots = slices.Concat(spots, cut(own, &over))
 	r.Findings = cut(r.Findings, &over)
+	r.Changes = closing(r.Changes, r.Findings)
 
 	r.Counts.FindingsOmitted = r.Counts.Findings - int32(len(r.Findings)) //nolint:gosec // see count
 	r.Counts.ChangesOmitted = int32(all - len(r.Changes))                 //nolint:gosec // see count
@@ -220,29 +227,71 @@ func (r *Result) bound(limit int) {
 	r.Counts.NotesOmitted = int32(notes - len(r.Notes))                   //nolint:gosec // see count
 }
 
-// shared cuts the findings, the worst first, to limit, which the
-// namespaces share: each one's worst finding stays, then the worst of all.
-func shared(findings []v1alpha1.PeakFinding, limit int) []v1alpha1.PeakFinding {
-	if len(findings) <= limit {
-		return findings
+// The shares a list's items belong to: each namespace's, which one with
+// many of them does not take from the others. An empty one is none.
+func ofFinding(f v1alpha1.PeakFinding) string {
+	if f.Object == nil {
+		return ""
 	}
-	stays := make([]bool, len(findings))
-	seen := map[string]bool{}
-	for i, f := range findings {
-		if f.Object != nil && !seen[f.Object.Namespace] && len(seen) < limit {
-			seen[f.Object.Namespace], stays[i] = true, true
+	return f.Object.Namespace
+}
+
+// ofClosed is the namespace of a finding that a change closes.
+func ofClosed(f v1alpha1.PeakFinding) string {
+	if f.Check != v1alpha1.CheckPDBNone {
+		return ""
+	}
+	return ofFinding(f)
+}
+
+func ofChange(c v1alpha1.PeakChange) string { return c.Target.Namespace }
+
+// ofSpot reads the namespace in the ref; what names none is its own share.
+func ofSpot(b v1alpha1.PeakBlindSpot) string {
+	_, in, found := strings.Cut(b.Ref, ":")
+	if !found {
+		return string(b.Reason) + ":" + b.Ref
+	}
+	namespace, _, _ := strings.Cut(in, "/")
+	return namespace
+}
+
+// firsts marks the first item of each share, at most limit in all and those
+// of the first kind of share before the next's, and counts them.
+func firsts[T any](list []T, limit int, of []func(T) string) (stays []bool, n int) {
+	stays = make([]bool, len(list))
+	for _, share := range of {
+		seen := map[string]bool{"": true}
+		for i, item := range list {
+			if s := share(item); !seen[s] {
+				seen[s] = true
+				if !stays[i] && n < limit {
+					stays[i] = true
+					n++
+				}
+			}
 		}
 	}
-	room := limit - len(seen)
-	out := make([]v1alpha1.PeakFinding, 0, limit)
-	for i, f := range findings {
+	return stays, n
+}
+
+// share cuts a list, the worst first, to limit: each share's first stays,
+// then the first of all.
+func share[T any](list []T, limit int, of ...func(T) string) []T {
+	if len(list) <= limit {
+		return list
+	}
+	stays, n := firsts(list, limit, of)
+	room := limit - n
+	out := make([]T, 0, limit)
+	for i, item := range list {
 		if !stays[i] {
 			if room == 0 {
 				continue
 			}
 			room--
 		}
-		out = append(out, f)
+		out = append(out, item)
 	}
 	return out
 }
@@ -261,8 +310,8 @@ func changes(findings []v1alpha1.PeakFinding) []v1alpha1.PeakChange {
 		i, known := at[*f.Object]
 		if !known {
 			c := addPDB(f)
-			for named[*c.Target] {
-				c.Target.Name += "-" + strings.ToLower(f.Object.Kind)
+			for try := 0; named[*c.Target]; try++ {
+				c.Target.Name = budgetName(f.Object, try)
 			}
 			named[*c.Target] = true
 			i, c.ID = len(out), "c-"+strconv.Itoa(len(out)+1)
@@ -279,6 +328,36 @@ func changes(findings []v1alpha1.PeakFinding) []v1alpha1.PeakChange {
 	return out
 }
 
+// budgetName is <name>-<kind>, in lower case. When another budget has that
+// name or an object's cannot be that long, a digest ends it.
+func budgetName(o *v1alpha1.ObjectReference, try int) string {
+	name := o.Name + "-" + strings.ToLower(o.Kind)
+	if try == 0 && len(name) <= maxText {
+		return name
+	}
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s %d", name, try))
+	end := "-" + hex.EncodeToString(sum[:8])
+	// A part of a name ends with a letter or a digit.
+	return strings.TrimRight(name[:min(len(name), maxText-len(end))], "-.") + end
+}
+
+// closing keeps of the changes what closes a finding still shown, numbered
+// again in their order.
+func closing(changes []v1alpha1.PeakChange, findings []v1alpha1.PeakFinding) []v1alpha1.PeakChange {
+	shown := map[string]bool{}
+	for _, f := range findings {
+		shown[f.ID] = true
+	}
+	var out []v1alpha1.PeakChange
+	for _, c := range changes {
+		if c.Closes = slices.DeleteFunc(c.Closes, func(id string) bool { return !shown[id] }); len(c.Closes) > 0 {
+			c.ID = "c-" + strconv.Itoa(len(out)+1)
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // size is how many bytes a value takes in the status.
 func size(v any) int {
 	// Strings, numbers and times only: nothing json.Marshal refuses.
@@ -286,14 +365,35 @@ func size(v any) int {
 	return len(raw)
 }
 
-// cut drops a list's last items until over bytes are gone.
-func cut[T any](list []T, over *int) []T {
-	for *over > 0 && len(list) > 0 {
-		last := len(list) - 1
-		*over -= size(list[last]) + 1
-		list = list[:last]
+// cut drops a list's last items until over bytes are gone, but for each
+// share's first.
+func cut[T any](list []T, over *int, of ...func(T) string) []T {
+	stays, _ := firsts(list, len(list), of)
+	for i := len(list) - 1; i >= 0 && *over > 0; i-- {
+		if !stays[i] {
+			*over -= size(list[i]) + 1
+			list = slices.Delete(list, i, i+1)
+		}
 	}
 	return list
+}
+
+// thin drops the facts of the findings that hold the most, until over
+// bytes are gone: a finding without them still says what gives, and where.
+func thin(findings []v1alpha1.PeakFinding, over *int) {
+	bySize := func(a, b int) int { return size(findings[b].Facts) - size(findings[a].Facts) }
+	order := make([]int, len(findings))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, bySize)
+	for _, i := range order {
+		if *over <= 0 {
+			return
+		}
+		*over -= size(findings[i].Facts)
+		findings[i].Facts = nil
+	}
 }
 
 // validID says whether an id is printable ASCII within the API's bound.

@@ -88,7 +88,7 @@ func many(n int) Result {
 	for i := range n {
 		name := fmt.Sprintf("api-%04d", i)
 		r.Findings = append(r.Findings, none("p", name))
-		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: name})
+		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: "k:shop/Deployment/" + name})
 		r.Notes = append(r.Notes, v1alpha1.PeakNote{Reason: v1alpha1.NoteProjectionByReplicas, Peak: "p", Workload: v1alpha1.WorkloadRef{Name: name}})
 	}
 	r.count()
@@ -129,9 +129,17 @@ func TestBounds(t *testing.T) {
 
 // No change closes a finding the review does not show, whatever is cut.
 func TestClosesNamesNoCutFinding(t *testing.T) {
-	full := capped(func() Result { r := many(120); r.bound(1 << 30); return r }())
+	// Each workload at two peaks, one change for both.
+	twice := func() Result {
+		r := many(60)
+		for i := range 60 {
+			r.Findings = append(r.Findings, none("q", fmt.Sprintf("api-%04d", i)))
+		}
+		return r
+	}
+	full := capped(func() Result { r := twice(); r.bound(1 << 30); return r }())
 	for _, limit := range []int{1 << 30, full - 1, full / 2, full / 4, full / 20} {
-		r := many(120)
+		r := twice()
 		r.bound(limit)
 		shown := map[string]bool{}
 		for _, f := range r.Findings {
@@ -175,12 +183,12 @@ func TestBadID(t *testing.T) {
 }
 
 // Past the byte cap, the notes go first, then the changes, the blind spots
-// and the findings.
+// and the findings, but for the namespace's first of each.
 func TestByteCap(t *testing.T) {
 	whole := many(40)
 	whole.bound(1 << 30)
 	total := capped(whole)
-	want := []sizes{{40, 40, 40, 39}, {40, 39, 40, 0}, {40, 0, 39, 0}, {39, 0, 0, 0}}
+	want := []sizes{{40, 40, 40, 39}, {40, 39, 40, 0}, {40, 1, 35, 0}, {38, 1, 1, 0}}
 	drops := []int{1, 0, 0, 0}
 	for i, n := range []int{size(whole.Notes), size(whole.Changes), size(whole.BlindSpots)} {
 		drops[i+1] = drops[i] + n
@@ -203,7 +211,7 @@ func TestByteCap(t *testing.T) {
 		}
 	}
 	r.bound(v1alpha1.MaxReviewResultBytes)
-	if n := capped(r); n > v1alpha1.MaxReviewResultBytes || len(r.Findings) < 40 || len(r.Changes) > 0 {
+	if n := capped(r); n > v1alpha1.MaxReviewResultBytes || len(r.Findings) < 40 || len(r.Changes) != 1 {
 		t.Errorf("%d bytes, %+v", n, lengths(r))
 	}
 }
@@ -326,5 +334,68 @@ func TestBlindJoined(t *testing.T) {
 	got := rv.spots()
 	if len(got) != 2 || got[0].Reason != v1alpha1.PeakBlindAnswerCut || !slices.Equal(got[1].Checks, want) {
 		t.Errorf("blind spots = %+v", got)
+	}
+}
+
+// The namespaces share the blind spots, and at the API's bound on
+// namespaces each keeps its own of everything: the facts go first.
+func TestNamespacesShare(t *testing.T) {
+	var r Result
+	for i := range 300 {
+		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:loud/Deployment/api-%03d", i)})
+	}
+	for _, ref := range []string{"k:quiet/Deployment/api", "k:still", "unread"} {
+		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindConnectorNotReady, Ref: ref})
+	}
+	r.bound(v1alpha1.MaxReviewResultBytes)
+	if n := len(r.BlindSpots); n != 200 || r.BlindSpots[196].Ref != "k:loud/Deployment/api-196" || r.BlindSpots[197].Ref != "k:quiet/Deployment/api" || r.BlindSpots[199].Ref != "unread" {
+		t.Errorf("%d blind spots, the last %+v", n, r.BlindSpots[n-4:])
+	}
+
+	r = many(70)
+	quiet := none("p", "api")
+	quiet.ID, quiet.Object.Namespace = "quiet"+quiet.ID, "quiet"
+	r.Findings = append(r.Findings, quiet)
+	r.bound(v1alpha1.MaxReviewResultBytes)
+	if n := len(r.Changes); n != 50 || r.Changes[49].Target.Namespace != "quiet" || r.Changes[49].ID != "c-50" {
+		t.Errorf("%d changes, the last %+v", n, r.Changes[n-1])
+	}
+
+	r = Result{}
+	const namespaces = 50 // a change each, the API's bound on changes
+	name := func(i int) string { return fmt.Sprintf("%02d", i) + strings.Repeat("n", 61) }
+	facts := slices.Repeat([]v1alpha1.PeakFact{{Name: "limitRangeMax", Value: strings.Repeat("9", 200), From: strings.Repeat("x", 253)}}, maxFacts)
+	for i := range 2 * namespaces {
+		f := none("p", fmt.Sprintf("%03d", i)+strings.Repeat("w", 250))
+		f.ID, f.Object.Namespace = name(i%namespaces)+f.ID, name(i%namespaces)
+		if i < namespaces {
+			f.Check, f.Severity, f.Facts = v1alpha1.CheckLimitRange, v1alpha1.PeakGives, facts
+		}
+		r.Findings = append(r.Findings, f)
+		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: shorten("k:" + name(i%namespaces) + "/Deployment/" + f.Object.Name), Checks: workloadChecks})
+	}
+	r.count()
+	r.bound(v1alpha1.MaxReviewResultBytes)
+	kept := map[string]int{}
+	thinned := 0
+	for _, f := range r.Findings {
+		kept[ofFinding(f)]++
+		if f.Check == v1alpha1.CheckLimitRange && f.Facts == nil {
+			thinned++
+		}
+	}
+	for _, c := range r.Changes {
+		kept[ofChange(c)]++
+	}
+	for _, b := range r.BlindSpots {
+		kept[ofSpot(b)]++
+	}
+	for i := range namespaces {
+		if kept[name(i)] < 4 {
+			t.Errorf("namespace %d keeps %d of 4", i, kept[name(i)])
+		}
+	}
+	if n := capped(r); n > v1alpha1.MaxReviewResultBytes || thinned == 0 || thinned == namespaces {
+		t.Errorf("%d bytes, %d findings without their facts", n, thinned)
 	}
 }

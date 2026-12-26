@@ -23,15 +23,20 @@ var (
 	aloneChecks    = []v1alpha1.PeakCheck{v1alpha1.CheckLimitRange, v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA}
 )
 
-// policy is the container's own policy, else the one for every container,
-// as the VPA picks it (VPA 1.8.1, GetContainerResourcePolicy).
+// policy is the container's own policy, the first of them, else the one for
+// every container, the last of them, as the VPA picks it (VPA 1.8.1,
+// GetContainerResourcePolicy).
 func (v *vpa) policy(container string) vpaPolicy {
-	for _, name := range []string{container, anyContainer} {
-		if i := slices.IndexFunc(v.policies, func(p vpaPolicy) bool { return p.ContainerName == name }); i >= 0 {
-			return v.policies[i]
+	var every vpaPolicy
+	for _, p := range v.policies {
+		switch p.ContainerName {
+		case container:
+			return p
+		case anyContainer:
+			every = p
 		}
 	}
-	return vpaPolicy{}
+	return every
 }
 
 // moves says whether the VPA sets the container's request for r. It never

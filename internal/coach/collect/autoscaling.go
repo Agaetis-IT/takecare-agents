@@ -79,7 +79,7 @@ func (s *space) active(rv *review, h *autoscaler) {
 // autoscalers is the one named.
 func (s *space) missing(rv *review, w *workload) {
 	var found facts
-	first := len(w.hpas)
+	first, from := len(w.hpas), "spec.template.spec.containers"
 	pooled := map[corev1.ResourceName]bool{}
 	for _, r := range resources {
 		pooled[r] = s.pooled(w, r)
@@ -99,6 +99,9 @@ func (s *space) missing(rv *review, w *workload) {
 				continue
 			}
 			first = min(first, wanting)
+			if c.sidecar {
+				from = "spec.template.spec"
+			}
 			found.add(func() []v1alpha1.PeakFact {
 				return []v1alpha1.PeakFact{count(missingRequest[r], 1, c.path+".resources.requests."+string(r))}
 			})
@@ -106,7 +109,7 @@ func (s *space) missing(rv *review, w *workload) {
 	}
 	if found.n > 0 {
 		rv.find(v1alpha1.CheckHPARequest, w.ref, s.reference("autoscaling", kindHPA, w.hpas[first].name),
-			found.counted("missingRequests", "spec.template.spec.containers")...)
+			found.counted("missingRequests", from)...)
 	}
 }
 

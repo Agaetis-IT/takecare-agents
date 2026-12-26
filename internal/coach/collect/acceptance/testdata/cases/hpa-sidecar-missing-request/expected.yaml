@@ -12,7 +12,7 @@ findings:
     severity: Gives
     object: { group: autoscaling, kind: HorizontalPodAutoscaler, namespace: shop, name: checkout-api }
     facts:
-      - { name: missingRequests, value: "1", from: "spec.template.spec.containers" }
+      - { name: missingRequests, value: "1", from: "spec.template.spec" }
       - { name: missingCpuRequest, value: "1", from: "spec.template.spec.initContainers[mesh].resources.requests.cpu" }
 verdicts:
   - { peak: winter-sales, verdict: NotReady }
