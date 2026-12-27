@@ -410,6 +410,41 @@ func TestPrerequisites(t *testing.T) {
 	}
 }
 
+// Each side of both bounds of k3d and helm (spec 13 §13.2): below the
+// floor, refused; from the floor to the version tested, accepted with a
+// warning naming that version; from there on, accepted with none. The
+// bounds are the test's own, apart whatever the pins are.
+func TestPrerequisitesToolBounds(t *testing.T) {
+	bounds := []toolBounds{{k3d, "v5.9.0", "v5.10.1"}, {helm, "v4.3.3", "v4.5.0"}}
+	const refused, warned, silent = "refused", "warned", "silent"
+	for _, tc := range []struct{ tool, version, want string }{
+		{k3d, "v5.8.9", refused}, {k3d, "v5.9.0", warned}, {k3d, "v5.10.0", warned}, {k3d, "v5.10.1", silent}, {k3d, "v5.11.0", silent},
+		{helm, "v4.3.2", refused}, {helm, "v4.3.3", warned}, {helm, "v4.4.9", warned}, {helm, "v4.5.0", silent}, {helm, "v4.5.1", silent},
+		{helm, "v5.0.0", refused},
+	} {
+		t.Run(tc.tool+" "+tc.version, func(t *testing.T) {
+			r := newRig(t)
+			versions := map[string]string{k3d: "v5.10.1", helm: "v4.5.0"}
+			tested := versions[tc.tool]
+			versions[tc.tool] = tc.version
+			for tool, v := range versions {
+				writeFile(t, filepath.Join(r.fake, tool+"-version"), v)
+			}
+			err := r.tr.prerequisites(t.Context(), bounds)
+			if (err != nil) != (tc.want == refused) || err != nil && (!errors.Is(err, ErrPrerequisites) || !strings.Contains(err.Error(), tc.tool+": "+tc.version)) {
+				t.Errorf("got %v, want %s", err, tc.want)
+			}
+			out := ""
+			if tc.want == warned {
+				out = "warning: " + tc.tool + " " + tc.version + " is older than " + tested + ", the version this release is tested with\n"
+			}
+			if r.out.String() != out {
+				t.Errorf("printed %q, want %q", r.out, out)
+			}
+		})
+	}
+}
+
 // down and reset act only on the cluster takecare recorded, whose nodes
 // carry its token; down names what it deletes and counts its nodes.
 func TestDownAndReset(t *testing.T) {
