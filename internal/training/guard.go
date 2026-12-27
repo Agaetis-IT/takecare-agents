@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -102,6 +103,9 @@ func (t *Trainer) Guard(ctx context.Context) (*Cluster, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := t.checkDir(true); err != nil {
+		return nil, err
+	}
 	rec, err := t.currentRecord()
 	if err != nil {
 		return nil, err
@@ -110,22 +114,41 @@ func (t *Trainer) Guard(ctx context.Context) (*Cluster, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := h.elsewhere(rec, cs, "up"); err != nil {
+		return nil, err
+	}
 	if err := t.owns(rec, cs); err != nil {
 		return nil, err
 	}
-	kubeconfig, err := os.ReadFile(t.Kubeconfig())
+	kubeconfig, err := t.readKubeconfig()
 	if err != nil {
-		return nil, refuse(checkServer, "read the training kubeconfig: %w", err)
+		return nil, err
 	}
 	c, err := t.server(ctx, rec, cs, kubeconfig, 0)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.demo(ctx); err != nil {
+	if err := c.demo(ctx, rec.DemoInstalled); err != nil {
 		return nil, err
 	}
 	t.sweep(ctx)
 	return c, nil
+}
+
+// readKubeconfig reads the state directory's kubeconfig, its owner's only.
+func (t *Trainer) readKubeconfig() ([]byte, error) {
+	fi, err := os.Stat(t.Kubeconfig())
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, refuse(checkServer, "the training cluster %s has no kubeconfig yet (an up stopped before its end): %s finishes it", t.Name, t.command("up"))
+	case err == nil && openToOthers(fi):
+		return nil, refuse(checkServer, "the training kubeconfig is open to others: chmod 600 %s", shellQuote(t.Kubeconfig()))
+	}
+	b, err := os.ReadFile(t.Kubeconfig())
+	if err != nil {
+		return nil, refuse(checkServer, "read the training kubeconfig: %w", err)
+	}
+	return b, nil
 }
 
 // command is a training command to run, with the cluster's name when it is
@@ -148,21 +171,25 @@ func (t *Trainer) currentRecord() (*Record, error) {
 	if err != nil {
 		return nil, refuse(checkRecord, "%w", err)
 	}
-	if rec.CADigest == "" {
-		return nil, refuse(checkRecord, "the training cluster %s has no CA digest in its record (made by an earlier version of takecare, or by an up stopped while it created the cluster): run %s, then %s",
+	if rec.CADigest == "" || rec.Endpoint == "" {
+		return nil, refuse(checkRecord, "the training cluster %s has no CA digest or no Docker endpoint in its record (made by an earlier version of takecare, or by an up stopped while it created the cluster): run %s, then %s",
 			t.Name, t.command("down"), t.command("up"))
 	}
 	return rec, nil
 }
 
-// container is one container k3d made for the cluster.
-type container struct{ name, state, role, owner, ports string }
+// container is one container labeled with the cluster's name. app is its
+// label app, k3d on every container k3d made; networks are its Docker
+// networks, comma separated.
+type container struct{ name, state, role, owner, ports, app, networks string }
 
 // The roles k3d gives its containers (their label k3d.role).
 const (
-	roleServer = "server"
-	roleAgent  = "agent"
-	roleLB     = "loadbalancer"
+	roleServer   = "server"
+	roleAgent    = "agent"
+	roleLB       = "loadbalancer"
+	roleRegistry = "registry"
+	roleNone     = "noRole"
 )
 
 func (c container) node() bool { return c.role == roleServer || c.role == roleAgent }
@@ -171,7 +198,7 @@ func (c container) node() bool { return c.role == roleServer || c.role == roleAg
 // balancer, the tools and the stopped ones included.
 func (h *host) containers(ctx context.Context) ([]container, error) {
 	out, err := h.docker(ctx, "ps", "--all", "--no-trunc", "--filter", "label=k3d.cluster="+h.t.Name,
-		"--format", `{{.Names}}\t{{.State}}\t{{.Label "k3d.role"}}\t{{.Label "`+OwnerLabel+`"}}\t{{.Ports}}`)
+		"--format", `{{.Names}}\t{{.State}}\t{{.Label "k3d.role"}}\t{{.Label "`+OwnerLabel+`"}}\t{{.Ports}}\t{{.Label "app"}}\t{{.Networks}}`)
 	if err != nil {
 		return nil, refuse(checkOwner, "list the containers of the k3d cluster %s: %w", h.t.Name, err)
 	}
@@ -182,10 +209,10 @@ func (h *host) containers(ctx context.Context) ([]container, error) {
 			continue
 		}
 		f := strings.Split(line, "\t")
-		if len(f) != 5 {
-			return nil, refuse(checkOwner, "docker ps gave a line of %d fields, want 5: %q", len(f), line)
+		if len(f) != 7 {
+			return nil, refuse(checkOwner, "docker ps gave a line of %d fields, want 7: %q", len(f), line)
 		}
-		cs = append(cs, container{name: f[0], state: f[1], role: f[2], owner: f[3], ports: f[4]})
+		cs = append(cs, container{name: f[0], state: f[1], role: f[2], owner: f[3], ports: f[4], app: f[5], networks: f[6]})
 	}
 	return cs, nil
 }
@@ -227,8 +254,40 @@ func (t *Trainer) owns(rec *Record, cs []container) error {
 	if foreign := names(cs, func(c container) bool {
 		return isLB(c) && c.owner != rec.Token && (rec.CADigest != "" || c.owner != "")
 	}); len(foreign) > 0 {
-		return refuse(checkOwner, "the k3d cluster %s is not the one takecare created: the %s label of its load balancer %s does not match %s",
-			t.Name, OwnerLabel, foreign[0], t.recordPath())
+		way := ""
+		if cs[slices.IndexFunc(cs, isLB)].owner == "" {
+			way = fmt.Sprintf(". It carries none: if this cluster is yours to delete, remove its containers yourself (docker rm -f -v %s), then run %s",
+				strings.Join(names(cs, func(container) bool { return true }), " "), t.command("down"))
+		}
+		return refuse(checkOwner, "the k3d cluster %s is not the one takecare created: the %s label of its load balancer %s does not match %s%s",
+			t.Name, OwnerLabel, foreign[0], t.recordPath(), way)
+	}
+	return nil
+}
+
+// ownsAll is check 2 before a deletion. k3d cluster delete removes, by
+// name, every container labeled app=k3d and k3d.cluster=<name>, whoever
+// made it (k3d v5.9.0, pkg/client/cluster.go): one that carries no token
+// of the record's is refused, unless it is k3d's own tools container or a
+// registry k3d keeps, being on a network of its own too.
+func (t *Trainer) ownsAll(rec *Record, cs []container) error {
+	if err := t.owns(rec, cs); err != nil {
+		return err
+	}
+	prefix := "k3d-" + t.Name
+	others := names(cs, func(c container) bool {
+		// owns proved the nodes and the load balancer.
+		if c.app != "k3d" || c.node() || isLB(c) || c.owner == rec.Token {
+			return false
+		}
+		kept := c.role == roleRegistry && slices.ContainsFunc(strings.Split(c.networks, ","), func(n string) bool {
+			return !slices.Contains([]string{"", prefix, "bridge", "host"}, n)
+		})
+		return !kept && (c.role != roleNone || c.name != prefix+"-tools")
+	})
+	if len(others) > 0 {
+		return refuse(checkOwner, "k3d would delete with the cluster %s containers takecare did not create: %s: nothing deleted. Keep what you need of them, remove them yourself (docker rm -f -v %s), then run %s",
+			t.Name, strings.Join(others, ", "), strings.Join(others, " "), t.command("down"))
 	}
 	return nil
 }
@@ -397,8 +456,9 @@ func handshake(ctx context.Context, address string, ca *x509.Certificate, wait t
 const demoObject = "/apis/takecare.agaetis.fr/v1alpha1/namespaces/" + Namespace + "/takecaredemos/demo"
 
 // demo is check 4: the cluster's TakeCareDemo exists. This GET is the only
-// request the guard sends, and its transport lets through no other.
-func (c *Cluster) demo(ctx context.Context) error {
+// request the guard sends, and its transport lets through no other. On a
+// cluster whose first up never ended (not installed), up alone finishes it.
+func (c *Cluster) demo(ctx context.Context, installed bool) error {
 	cfg, address, err := c.config()
 	if err != nil {
 		return err
@@ -422,6 +482,9 @@ func (c *Cluster) demo(ctx context.Context) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
+		if !installed {
+			return refuse(checkDemo, "the cluster has no TakeCareDemo %s in %s yet (an up stopped before its end): %s finishes it", demoKey.Name, Namespace, c.t.command("up"))
+		}
 		return refuse(checkDemo, "the cluster has no TakeCareDemo %s in %s: %s, then %s", demoKey.Name, Namespace, c.t.command("down"), c.t.command("up"))
 	}
 	var got struct {

@@ -17,7 +17,7 @@ fi
 # docker gets its endpoint first.
 if [ "${tool} ${1:-}" = "docker --host" ]; then shift 2; fi
 # fail TOOL-SUBCOMMAND: the test makes this call fail.
-[ ! -f "${d}/fail-${tool}-${1:-}" ] || { echo "${tool} failed on purpose" >&2; exit 1; }
+[ ! -f "${d}/fail-${tool}-${1:-}" ] || { printf '%s failed on purpose\ntakecare: a second line\rand a third\n' "${tool}" >&2; exit 1; }
 
 case "${tool} ${1:-} ${2:-}" in
   "docker info "*) cat "${d}/docker-mem" 2>/dev/null || echo 8589934592 ;;
@@ -38,8 +38,15 @@ case "${tool} ${1:-} ${2:-}" in
       fi
       prev="$a"
     done
-    printf 'k3d-%s-server-0\trunning\tserver\t%s\t\nk3d-%s-agent-0\trunning\tagent\t%s\t\nk3d-%s-serverlb\trunning\tloadbalancer\t%s\t80/tcp, 127.0.0.1:%s->6443/tcp\n' \
-      "$3" "$token" "$3" "$token" "$3" "$lb" "$(cat "${d}/port")" >"${d}/nodes"
+    {
+      printf 'k3d-%s-server-0\trunning\tserver\t%s\t\tk3d\tk3d-%s\n' "$3" "$token" "$3"
+      printf 'k3d-%s-agent-0\trunning\tagent\t%s\t\tk3d\tk3d-%s\n' "$3" "$token" "$3"
+      printf 'k3d-%s-serverlb\trunning\tloadbalancer\t%s\t80/tcp, 127.0.0.1:%s->6443/tcp\tk3d\tk3d-%s\n' "$3" "$lb" "$(cat "${d}/port")" "$3"
+      # create-more: containers someone else adds meanwhile.
+      cat "${d}/create-more" 2>/dev/null || true
+    } >"${d}/nodes"
+    # create-nodes: someone else's containers under that name instead.
+    if [ -f "${d}/create-nodes" ]; then cp "${d}/create-nodes" "${d}/nodes"; fi
     ;;
   "k3d cluster start")
     awk -F '\t' -v port="$(cat "${d}/port")" 'BEGIN { OFS = FS } { $2 = "running"; if ($3 == "loadbalancer") $5 = "127.0.0.1:" port "->6443/tcp"; print }' "${d}/nodes" >"${d}/nodes.new"

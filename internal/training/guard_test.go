@@ -50,7 +50,7 @@ func TestGuardRefusesARemoteDocker(t *testing.T) {
 		{name: "a local DOCKER_HOST", host: "unix:///run/user/1000/docker.sock"},
 		{name: "DOCKER_HOST wins over DOCKER_CONTEXT", host: "unix:///run/docker.sock", context: "far", answer: contextNamed("far", "tcp://far:2376")},
 		{name: "tcp DOCKER_HOST", host: "tcp://127.0.0.1:2375", want: `DOCKER_HOST names the Docker endpoint "tcp://127.0.0.1:2375"`},
-		{name: "ssh DOCKER_HOST", host: "ssh://someone:" + "word@far", want: ":xxxxx@far"},
+		{name: "ssh DOCKER_HOST", host: "ssh://someone:" + "word@far", want: `the Docker endpoint "ssh://far…"`},
 		{name: "a remote context by name", context: "far", answer: contextNamed("far", "ssh://far"), want: `the Docker context "far" (DOCKER_CONTEXT)`, calls: []string{inspect}},
 		{name: "a remote current context", answer: contextNamed("far", "tcp://far:2376"), want: `the current Docker context "far"`, calls: []string{inspect}},
 		{name: "a context without an endpoint", answer: contextNamed("k", ""), want: "names no endpoint", calls: []string{inspect}},
@@ -99,6 +99,164 @@ func TestGuardRefusesARemoteDocker(t *testing.T) {
 			t.Errorf("localEndpoint(%q) = %v", endpoint, !ok)
 		}
 	}
+
+	// What a refusal prints of an endpoint: its scheme and its host only.
+	for endpoint, want := range map[string]string{
+		"tcp://far:2376": "tcp://far:2376", "far:2375": "far:2375", "ssh://u:word@far": "ssh://far…", "u:word@far": "far…",
+		"ssh://u@far/x?k=word#word": "ssh://far…", "tcp://far?k=word": "tcp://far…", "ssh://u:wo/word@far": "ssh://…",
+		"tcp://far?k=word@word": "tcp://…", "u:word@far://x": "far:…", "npipe:////far/pipe/x": "npipe://…", "/run/x.sock": "…",
+	} {
+		if got := redact(endpoint); got != want {
+			t.Errorf("redact(%q) = %q, want %q", endpoint, got, want)
+		}
+	}
+}
+
+// The endpoint a record holds: two names of one socket are one, and a link
+// pointed at another Docker since is another one.
+func TestResolvedEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "docker.sock")
+	for _, name := range []string{"a.sock", "b.sock"} {
+		writeFile(t, filepath.Join(dir, name), "")
+		_ = os.Remove(link)
+		if err := os.Symlink(filepath.Join(dir, name), link); err != nil {
+			t.Fatal(err)
+		}
+		want := "unix://" + filepath.Join(real, name)
+		for _, p := range []string{link, filepath.Join(dir, name)} {
+			if got := resolvedEndpoint("unix://" + p); got != want {
+				t.Errorf("resolvedEndpoint(%s) = %s, want %s", p, got, want)
+			}
+		}
+	}
+	if got := resolvedEndpoint("unix:///none/x.sock"); got != "unix:///none/x.sock" {
+		t.Errorf("a missing socket: %s", got)
+	}
+	if a, b := resolvedEndpoint(`npipe://\\.\pipe\Docker_Engine`), resolvedEndpoint("npipe:////./pipe/docker_engine"); a != b {
+		t.Errorf("one pipe has two names: %s, %s", a, b)
+	}
+}
+
+// Every command but up and down: a state directory that is a link, or that
+// others may open, and a kubeconfig others may read or not made yet, stop
+// it with nothing changed; the message says what to run.
+func TestGuardChecksTheStateDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, r *rig)
+		check check
+		want  string
+		ps    bool // docker ps ran first
+	}{
+		{"a link", func(t *testing.T, r *rig) { r.linkState(t) }, checkRecord, "is a link or a file, not a directory", false},
+		{"a file", func(t *testing.T, r *rig) {
+			_ = os.RemoveAll(r.tr.dir())
+			writeFile(t, r.tr.dir(), "")
+		}, checkRecord, "is a link or a file, not a directory", false},
+		{"open to others", func(t *testing.T, r *rig) { chmod(t, r.tr.dir(), 0o750) }, checkRecord, "chmod 700 '", false},
+		{"a kubeconfig open to others", func(t *testing.T, r *rig) { chmod(t, r.tr.Kubeconfig(), 0o604) }, checkServer, "chmod 600 '", true},
+		{"no kubeconfig yet", func(_ *testing.T, r *rig) { _ = os.Remove(r.tr.Kubeconfig()) }, checkServer, "takecare training up finishes it", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if runtime.GOOS == goosWindows && strings.Contains(tc.name, "others") {
+				t.Skip("Windows has access control lists instead of modes")
+			}
+			r := newRig(t)
+			r.install()
+			tc.setup(t, r)
+			before := trainingtest.Files(t, r.tr.StateBase)
+			_, err := r.tr.Guard(t.Context())
+			wantCheck(t, err, tc.check, tc.want)
+			if calls := r.calls(); calls[0] != inspect || (len(calls) == 2) != tc.ps || len(calls) > 2 {
+				t.Errorf("calls %q", calls)
+			}
+			if d := cmp.Diff(before, trainingtest.Files(t, r.tr.StateBase)); d != "" || len(r.api.Requests()) != 0 {
+				t.Errorf("a request was sent, or the state changed:\n%s", d)
+			}
+		})
+	}
+}
+
+func chmod(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// linkState moves the state directory's content to a directory of the
+// person's, open to their group, and leaves a link to it: the returned
+// check fails when that directory changed.
+func (r *rig) linkState(t *testing.T) (unchanged func(t *testing.T)) {
+	t.Helper()
+	target := filepath.Join(t.TempDir(), "documents")
+	if err := os.Rename(r.tr.dir(), target); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(target, "letter"), "the person's")
+	chmod(t, target, 0o750)
+	if err := os.Symlink(target, r.tr.dir()); err != nil {
+		t.Fatal(err)
+	}
+	before := trainingtest.Files(t, target)
+	return func(t *testing.T) {
+		t.Helper()
+		if d := cmp.Diff(before, trainingtest.Files(t, target)); d != "" {
+			t.Errorf("the link's target changed:\n%s", d)
+		}
+		if fi, err := os.Stat(target); err != nil || runtime.GOOS != goosWindows && fi.Mode().Perm() != 0o750 {
+			t.Errorf("the link's target has another mode: %v, %v", fi, err)
+		}
+	}
+}
+
+// Check 2 before a deletion: k3d deletes every container labeled app=k3d
+// with the cluster's name, so down refuses while one of them is not the
+// command's, k3d's tools container and a registry k3d keeps aside.
+func TestDownRefusesOtherContainers(t *testing.T) {
+	const network = "k3d-" + DefaultName
+	for _, tc := range []struct {
+		name, line string
+		refused    bool
+	}{
+		{"a node added without a role", "mine\trunning\t\t\t\tk3d\t" + network, true},
+		{"another container with no role", "mine\trunning\tnoRole\t\t\tk3d\t" + network, true},
+		{"a tools container's name, another role", network + "-tools\trunning\tother\t\t\tk3d\t" + network, true},
+		{"another token", "mine\trunning\tnoRole\tsomeone-else\t\tk3d\t" + network, true},
+		{"a registry of the cluster's network only", "mine\trunning\tregistry\t\t\tk3d\tbridge," + network, true},
+		{"a registry of no network", "mine\texited\tregistry\t\t\tk3d\t", true},
+		{"k3d's tools container", network + "-tools\trunning\tnoRole\t\t\tk3d\t" + network, false},
+		{"a registry k3d keeps", "mine\trunning\tregistry\t\t\tk3d\t" + network + ",other", false},
+		{"a container k3d did not make", "mine\trunning\t\t\t\t\t" + network, false},
+		{"one with the token", "mine\trunning\tnoRole\t" + trainingtest.Token + "\t\tk3d\t" + network, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.install()
+			r.tools.Write("nodes", r.api.Containers(trainingtest.Token, trainingtest.Token)+tc.line+"\n")
+			before := trainingtest.Files(t, r.tr.dir())
+			asked := false
+			err := r.tr.Down(t.Context(), func(string) bool { asked = true; return true })
+			deleted := k3dCalls(r.calls())
+			if !tc.refused {
+				if err != nil || !slices.Equal(deleted, []string{remove}) {
+					t.Errorf("down: %v, %q", err, deleted)
+				}
+				return
+			}
+			name, _, _ := strings.Cut(tc.line, "\t")
+			wantCheck(t, err, checkOwner, "containers takecare did not create: "+name+": nothing deleted")
+			wantCheck(t, err, checkOwner, "docker rm -f -v "+name+"), then run takecare training down")
+			if d := cmp.Diff(before, trainingtest.Files(t, r.tr.dir())); d != "" || len(deleted) != 0 || asked {
+				t.Errorf("asked %v, deleted %q, changed:\n%s", asked, deleted, d)
+			}
+		})
+	}
 }
 
 // Check 1: without a record, or with one an earlier version made, nothing
@@ -138,7 +296,7 @@ func TestGuardRefusesWithoutRecord(t *testing.T) {
 // digest.
 func TestGuardRefusesForeignOwnerToken(t *testing.T) {
 	const tok, other = trainingtest.Token, "someone-else"
-	secondLB := "k3d-y-serverlb\trunning\tloadbalancer\ttok\t\n"
+	secondLB := "k3d-y-serverlb\trunning\tloadbalancer\ttok\t" + trainingtest.Made
 	for _, tc := range []struct {
 		name  string
 		nodes func(a *trainingtest.API) string
@@ -206,7 +364,7 @@ func TestGuardRefusesForeignOwnerToken(t *testing.T) {
 	t.Run("no load balancer, k3d's tools container", func(t *testing.T) {
 		r := newRig(t)
 		r.install()
-		r.tools.Write("nodes", strings.Join(strings.SplitAfter(r.api.Containers(tok, tok), "\n")[:2], "")+"k3d-x-tools\trunning\tnoRole\t\t\n")
+		r.tools.Write("nodes", strings.Join(strings.SplitAfter(r.api.Containers(tok, tok), "\n")[:2], "")+"k3d-x-tools\trunning\tnoRole\t\t"+trainingtest.Made)
 		_, err := r.tr.Guard(t.Context())
 		wantCheck(t, err, checkOwner, "docker rm -f -v k3d-x-server-0 k3d-x-agent-0 k3d-x-tools")
 	})
@@ -260,6 +418,9 @@ func checkServerRows(t *testing.T, rows []serverRow) {
 			wantCheck(t, err, checkServer, tc.want)
 			if got := r.api.Requests(); len(got) != 0 {
 				t.Errorf("the server got %q", got)
+			}
+			if err == nil {
+				return // wantCheck said it
 			}
 			if strings.Contains(err.Error(), "LS0t") || strings.Contains(err.Error(), "PRIVATE KEY") {
 				t.Errorf("the refusal quotes the kubeconfig's key: %v", err)
@@ -596,7 +757,13 @@ func TestGuardFence(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	wantCheck(t, c.demo(ctx), checkDemo, "context canceled")
+	wantCheck(t, c.demo(ctx, true), checkDemo, "context canceled")
+	// On a first up that never ended, up alone finishes it.
+	never := newRigOn(t, trainingtest.NewAPI(t, answering(404, `{"kind":"Status"}`)))
+	never.install()
+	writeFile(t, never.tr.recordPath(), strings.Replace(string(mustRead(t, never.tr.recordPath())), `,"demoInstalled":true`, "", 1))
+	_, err = never.tr.Guard(t.Context())
+	wantCheck(t, err, checkDemo, "takecare training up finishes it")
 	for name, answer := range map[string]string{"another object": strings.ReplaceAll(trainingtest.Demo, `"demo"`, `"x"`), "no JSON": "<html>"} {
 		api := trainingtest.NewAPI(t, answering(200, answer))
 		r := newRigOn(t, api)

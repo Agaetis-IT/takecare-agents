@@ -132,9 +132,23 @@ func (a *API) Kubeconfig() string {
 // Containers are the lines docker ps gives for the running cluster, its
 // nodes labeled with token and its load balancer with lbToken.
 func (a *API) Containers(token, lbToken string) string {
-	return "k3d-x-server-0\trunning\tserver\t" + token + "\t\n" +
-		"k3d-x-agent-0\trunning\tagent\t" + token + "\t\n" +
-		"k3d-x-serverlb\trunning\tloadbalancer\t" + lbToken + "\t80/tcp, 127.0.0.1:" + a.Port + "->6443/tcp\n"
+	return "k3d-x-server-0\trunning\tserver\t" + token + "\t" + Made +
+		"k3d-x-agent-0\trunning\tagent\t" + token + "\t" + Made +
+		"k3d-x-serverlb\trunning\tloadbalancer\t" + lbToken + "\t80/tcp, 127.0.0.1:" + a.Port + "->6443/tcp" + Made
+}
+
+// Made ends the line docker ps gives for a container k3d made: its label
+// app, and the network of the cluster takecare-training.
+const Made = "\tk3d\tk3d-takecare-training\n"
+
+// Endpoint is the Docker endpoint the fake docker context names, as a
+// record holds it: the links of its socket's path resolved.
+func Endpoint() string {
+	const socket = "/var/run/docker.sock"
+	if real, err := filepath.EvalSymlinks(socket); err == nil {
+		return "unix://" + real
+	}
+	return "unix://" + socket
 }
 
 // Tools are the fake binaries, and Dir the directory they answer from.
@@ -192,7 +206,7 @@ func (f *Tools) Install(dir, name string, api *API) {
 		f.t.Fatal(err)
 	}
 	for file, content := range map[string]string{
-		"record.json": `{"name":"` + name + `","token":"` + Token + `","caDigest":"` + api.Digest + `","demoInstalled":true}`,
+		"record.json": `{"name":"` + name + `","token":"` + Token + `","caDigest":"` + api.Digest + `","endpoint":"` + Endpoint() + `","demoInstalled":true}`,
 		"kubeconfig":  api.Kubeconfig(),
 		"guide.lock":  `{"pid":1,"started":"2026-11-30T12:00:00Z"}`,
 	} {
@@ -219,6 +233,10 @@ func Files(t testing.TB, dir string) map[string]string {
 		if d.IsDir() {
 			files[rel+"/"] = ""
 			return nil
+		}
+		if d.Type() == os.ModeSymlink {
+			files[rel], err = os.Readlink(path)
+			return err
 		}
 		b, err := os.ReadFile(path) //nolint:gosec // G304: the test's own files
 		files[rel] = string(b)

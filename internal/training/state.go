@@ -52,6 +52,9 @@ type Record struct {
 	// DER bytes), taken from the kubeconfig k3d gives right after the
 	// cluster's creation. A record made by an earlier version has none.
 	CADigest string `json:"caDigest,omitempty"`
+	// Endpoint is the local Docker endpoint the cluster was created on, its
+	// socket's links resolved. A record made by an earlier version has none.
+	Endpoint string `json:"endpoint,omitempty"`
 	// DemoInstalled: an up reached the end, the demo Ready.
 	DemoInstalled bool `json:"demoInstalled,omitempty"`
 	// Charts are the OCI digests of the charts installed, by chart.
@@ -86,6 +89,31 @@ func StateBase(getenv func(string) string) (string, error) {
 
 // dir is the state directory of one cluster.
 func (t *Trainer) dir() string { return filepath.Join(t.StateBase, t.Name) }
+
+// checkDir refuses a state directory that is there and is not a real
+// directory: through a link, the command would change or delete files that
+// are not its own. It looks at that directory only, not at its parents.
+// When private is set, it refuses one others may open too.
+func (t *Trainer) checkDir(private bool) error {
+	fi, err := os.Lstat(t.dir())
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return refuse(checkRecord, "read the state directory: %w", err)
+	case !fi.IsDir():
+		return refuse(checkRecord, "the state directory %s is a link or a file, not a directory: nothing done; remove or rename it yourself", t.dir())
+	case private && openToOthers(fi):
+		return refuse(checkRecord, "the state directory %s is open to others: chmod 700 %s", t.dir(), shellQuote(t.dir()))
+	}
+	return nil
+}
+
+// openToOthers tells whether the mode lets the file's group or others in.
+// Windows has access control lists instead, which up sets.
+func openToOthers(fi fs.FileInfo) bool {
+	return runtime.GOOS != goosWindows && fi.Mode().Perm()&0o077 != 0
+}
 
 // The state directory's files.
 const (

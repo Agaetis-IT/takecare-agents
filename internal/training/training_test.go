@@ -479,6 +479,54 @@ func TestPrerequisites(t *testing.T) {
 	}
 }
 
+// A state directory where no run directory can be made is named as such,
+// not as a tool whose version cannot be read.
+func TestPrerequisitesWithoutRunDirectory(t *testing.T) {
+	r := newRig(t)
+	h := r.host()
+	if err := os.Mkdir(r.tr.runsLockPath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := h.Prerequisites(t.Context())
+	if !errors.Is(err, errRunDir) || errors.Is(err, ErrPrerequisites) || !strings.Contains(err.Error(), runsLockFile) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// What a tool prints on stderr is quoted line by line under its name.
+func TestToolStderrIsQuoted(t *testing.T) {
+	r := newRig(t)
+	r.tools.Write("fail-docker-ps", "")
+	_, err := r.host().containers(t.Context())
+	if err == nil || !strings.HasSuffix(err.Error(), "exit status 1:\n  docker| docker failed on purpose\n  docker| takecare: a second line\n  docker| and a third") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// changingGround changes a pulled chart while up applies the demo, between
+// the two installs.
+type changingGround struct {
+	*fakeGround
+	file string
+}
+
+func (g changingGround) Apply(ctx context.Context, manifest []byte) error {
+	return errors.Join(os.WriteFile(g.file, []byte("changed"), 0o600), g.fakeGround.Apply(ctx, manifest))
+}
+
+func TestUpRefusesAChangedChart(t *testing.T) {
+	r := newRig(t)
+	r.tr.NewGround = func(*Cluster) (Ground, error) {
+		return changingGround{r.ground, filepath.Join(r.tr.dir(), "charts", "takecare", "values-demo.yaml")}, nil
+	}
+	if err := r.up(); err == nil || !strings.Contains(err.Error(), "the pulled chart takecare changed since helm pulled it: not installed") {
+		t.Errorf("up: %v", err)
+	}
+	if c := callsTo(r.calls(), "helm upgrade"); len(c) != 1 || !strings.Contains(c[0], "takecare-crds") {
+		t.Errorf("installs %q, want the first chart's only", c)
+	}
+}
+
 // Each side of both bounds of k3d and helm (spec 13 §13.2): below the
 // floor, refused; from the floor to the version tested, accepted with a
 // warning naming that version; from there on, accepted with none. The
@@ -649,7 +697,7 @@ func TestRecordWithOrphanContainers(t *testing.T) {
 	if err := r.up(); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(r.fake, "nodes"), "k3d-takecare-training-serverlb\trunning\tloadbalancer\t\t\n")
+	writeFile(t, filepath.Join(r.fake, "nodes"), "k3d-takecare-training-serverlb\trunning\tloadbalancer\t\t"+trainingtest.Made)
 	r.calls()
 	err := r.up()
 	if err == nil || !strings.Contains(err.Error(), "no server or agent node") || !strings.Contains(err.Error(), "k3d-takecare-training-serverlb") {

@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,9 @@ func (t *Trainer) Up(ctx context.Context, modelKey []byte) error {
 	}
 	h, err := t.localHost(ctx)
 	if err != nil {
+		return err
+	}
+	if err := t.checkDir(false); err != nil {
 		return err
 	}
 	lock, err := t.lockSession(true)
@@ -140,6 +144,9 @@ func (t *Trainer) upCluster(ctx context.Context, h *host) (*Record, *Cluster, er
 		}
 		return t.create(ctx, h, &Record{Name: t.Name, Token: token})
 	}
+	if err := h.elsewhere(rec, cs, "up"); err != nil {
+		return nil, nil, err
+	}
 	if len(names(cs, isNode)) == 0 {
 		if left := names(cs, func(container) bool { return true }); len(left) > 0 {
 			return nil, nil, refuse(checkOwner, "the training cluster %s is recorded but has no server or agent node, only the containers %s, which takecare does not delete: remove them yourself (docker rm -f -v %s), then %s",
@@ -175,7 +182,7 @@ func (t *Trainer) upCluster(ctx context.Context, h *host) (*Record, *Cluster, er
 	}
 	// A first up stopped before its end may not have made it yet.
 	if rec.DemoInstalled {
-		if err := c.demo(ctx); err != nil {
+		if err := c.demo(ctx, true); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -197,6 +204,7 @@ func (t *Trainer) create(ctx context.Context, h *host, rec *Record) (*Record, *C
 	}
 	// Recorded before the cluster exists, so that down can remove a
 	// half-made one: its nodes carry the token already.
+	rec.Endpoint = resolvedEndpoint(h.endpoint)
 	if err := t.saveRecord(ctx, rec); err != nil {
 		return nil, nil, err
 	}
@@ -245,7 +253,7 @@ func (t *Trainer) create(ctx context.Context, h *host, rec *Record) (*Record, *C
 		if ctx.Err() != nil {
 			return nil, nil, err
 		}
-		return nil, nil, t.rollBack(ctx, h, err)
+		return nil, nil, t.rollBack(ctx, h, rec, err)
 	}
 	if err := t.writeState(ctx, kubeconfigFile, kubeconfig); err != nil {
 		return nil, nil, err
@@ -253,10 +261,18 @@ func (t *Trainer) create(ctx context.Context, h *host, rec *Record) (*Record, *C
 	return rec, c, nil
 }
 
-// rollBack deletes the cluster create has just made, which check 2 proved
-// the command's own, its record and any kubeconfig of a previous one.
-func (t *Trainer) rollBack(ctx context.Context, h *host, cause error) error {
-	if _, err := h.k3d(ctx, "cluster", "delete", t.Name); err != nil {
+// rollBack deletes the cluster create has just made, once check 2 proved
+// again that all k3d would delete is the command's own, its record and any
+// kubeconfig of a previous one.
+func (t *Trainer) rollBack(ctx context.Context, h *host, rec *Record, cause error) error {
+	cs, err := h.containers(ctx)
+	if err == nil {
+		err = t.ownsAll(rec, cs)
+	}
+	if err == nil {
+		_, err = h.k3d(ctx, "cluster", "delete", t.Name)
+	}
+	if err != nil {
 		return fmt.Errorf("%w\nthe k3d cluster %s just created could not be deleted: %w: run %s", cause, t.Name, err, t.command("down"))
 	}
 	if err := t.forget(); err != nil {
@@ -327,6 +343,9 @@ func (t *Trainer) Down(ctx context.Context, confirm func(what string) bool) erro
 	if err != nil {
 		return err
 	}
+	if err := t.checkDir(false); err != nil {
+		return err
+	}
 	lock, err := t.lockDown()
 	if err != nil {
 		return err
@@ -348,11 +367,14 @@ func (t *Trainer) Down(ctx context.Context, confirm func(what string) bool) erro
 	n := len(names(cs, isNode))
 	what := fmt.Sprintf("the k3d cluster %s (%d node containers) and the state directory %s", t.Name, n, t.dir())
 	if n > 0 {
-		if err := t.owns(rec, cs); err != nil {
+		if err := t.ownsAll(rec, cs); err != nil {
 			return err
 		}
 	} else {
-		what = fmt.Sprintf("the state directory %s (the cluster %s has no node left)", t.dir(), t.Name)
+		if err := h.elsewhere(rec, cs, "down"); err != nil {
+			return err
+		}
+		what = fmt.Sprintf("the state directory %s (the cluster %s has no node left on the Docker endpoint %s)", t.dir(), t.Name, h.endpoint)
 		if left := names(cs, func(container) bool { return true }); len(left) > 0 {
 			// Not nodes takecare can prove it owns: named, never deleted.
 			what += fmt.Sprintf("; the containers %s stay: remove them yourself (docker rm -f -v %s)",
@@ -366,6 +388,10 @@ func (t *Trainer) Down(ctx context.Context, confirm func(what string) bool) erro
 	if !confirm(what) {
 		return errors.New("nothing deleted")
 	}
+	// The question waits without a limit, and k3d deletes by name.
+	if err := t.sameAsShown(ctx, h, rec, cs); err != nil {
+		return err
+	}
 	if n > 0 {
 		if _, err := h.k3d(ctx, "cluster", "delete", t.Name); err != nil {
 			return fmt.Errorf("delete the k3d cluster %s: %w", t.Name, err)
@@ -378,6 +404,37 @@ func (t *Trainer) Down(ctx context.Context, confirm func(what string) bool) erro
 	_, _ = fmt.Fprintf(t.Out, "deleted %s\n", what)
 	if left {
 		_, _ = fmt.Fprintf(t.Out, "the state directory stays: another takecare training up made it again meanwhile\n")
+	}
+	return nil
+}
+
+// sameAsShown lists the containers again once the person agreed, and
+// refuses when they, or the state directory, are not those shown anymore.
+func (t *Trainer) sameAsShown(ctx context.Context, h *host, rec *Record, shown []container) error {
+	if err := t.checkDir(false); err != nil {
+		return err
+	}
+	now, err := h.containers(ctx)
+	if err != nil {
+		return err
+	}
+	if len(names(now, isNode)) > 0 {
+		if err := t.ownsAll(rec, now); err != nil {
+			return err
+		}
+	}
+	// Whether each one runs may change meanwhile, not which ones there are.
+	key := func(c container) string { return c.name + "\t" + c.role + "\t" + c.owner }
+	ids := func(cs []container) []string {
+		out := make([]string, 0, len(cs))
+		for _, c := range cs {
+			out = append(out, key(c))
+		}
+		slices.Sort(out)
+		return out
+	}
+	if !slices.Equal(ids(shown), ids(now)) {
+		return refuse(checkOwner, "the containers of the cluster %s changed while the question waited: nothing deleted, run %s again", t.Name, t.command("down"))
 	}
 	return nil
 }

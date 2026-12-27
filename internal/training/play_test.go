@@ -18,6 +18,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/kubeact"
 	"github.com/agaetis-it/takecare-agents/internal/player"
+	"github.com/agaetis-it/takecare-agents/internal/training/trainingtest"
 )
 
 // fakeView serves the demo, then each call of Investigations the next
@@ -206,7 +207,7 @@ func TestPlayRefusesAClusterNotOurs(t *testing.T) {
 			token := r.record().Token
 			r.tools.Write("nodes", strings.Replace(r.api.Containers(token, token), "agent\t"+token, "agent\t", 1))
 		},
-		"no node": func(r *rig) { r.tools.Write("nodes", "lb\trunning\tloadbalancer\t\t\n") },
+		"no node": func(r *rig) { r.tools.Write("nodes", "lb\trunning\tloadbalancer\t\t"+trainingtest.Made) },
 	}
 	commands := map[string]func(ctx context.Context, r *rig) error{
 		callIncident: func(ctx context.Context, r *rig) error { return r.tr.Incident(ctx, "bad-config-rollout") },

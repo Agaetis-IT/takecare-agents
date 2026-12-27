@@ -47,7 +47,11 @@ const (
 // each state, and what they refuse.
 func TestTrainingUpDownStates(t *testing.T) {
 	const tok, other = trainingtest.Token, "someone-else"
-	leftover := "k3d-x-tools\texited\tnoRole\t\t\n"
+	leftover := "k3d-x-tools\texited\tnoRole\t\t" + trainingtest.Made
+	elsewhere := func(r *rig) {
+		writeFile(r.t, r.tr.recordPath(), strings.Replace(string(mustRead(r.t, r.tr.recordPath())), trainingtest.Endpoint(), "unix:///run/other.sock", 1))
+	}
+	bothEndpoints := "created on the Docker endpoint unix:///run/other.sock and has no node on this one, " + trainingtest.Endpoint()
 	own := func(r *rig) string { return r.api.Containers(tok, tok) }
 	for _, tc := range []struct {
 		name  string
@@ -59,7 +63,7 @@ func TestTrainingUpDownStates(t *testing.T) {
 	}{
 		{name: "up: no record, no cluster", setup: func(r *rig) { _ = os.RemoveAll(r.tr.dir()); r.gone() }, k3d: []string{create, getKube},
 			after: func(r *rig, t *testing.T) {
-				if rec := r.record(); rec.CADigest != r.api.Digest || !rec.DemoInstalled || rec.Token == tok {
+				if rec := r.record(); rec.CADigest != r.api.Digest || !rec.DemoInstalled || rec.Token == tok || rec.Endpoint != trainingtest.Endpoint() {
 					t.Errorf("record %+v", rec)
 				}
 			}},
@@ -75,6 +79,11 @@ func TestTrainingUpDownStates(t *testing.T) {
 			}
 		}},
 		{name: "up: a record, a leftover container", setup: func(r *rig) { r.tools.Write("nodes", leftover) }, check: checkOwner, want: "only the containers k3d-x-tools"},
+		{name: "up: no node, created on another Docker", setup: func(r *rig) { elsewhere(r); r.gone() }, check: checkOwner, want: bothEndpoints},
+		{name: "up: a record without its Docker endpoint", setup: func(r *rig) {
+			writeFile(r.t, r.tr.recordPath(), strings.Replace(string(mustRead(r.t, r.tr.recordPath())), `"endpoint":"`+trainingtest.Endpoint()+`",`, "", 1))
+		}, check: checkRecord, want: "run takecare training down, then takecare training up"},
+		{name: "up: running, its Docker under another name", setup: elsewhere, k3d: []string{getKube}},
 		{name: "up: a stopped cluster", setup: func(r *rig) {
 			r.tools.Write("nodes", strings.NewReplacer("running", "exited", "127.0.0.1:"+r.api.Port+"->6443/tcp", "").Replace(own(r)))
 		}, k3d: []string{start, getKube}},
@@ -117,6 +126,8 @@ func TestTrainingUpDownStates(t *testing.T) {
 				t.Errorf("out %s", r.out)
 			}
 		}},
+		{name: "down: no node, created on another Docker", setup: func(r *rig) { elsewhere(r); r.gone() }, check: checkOwner, want: bothEndpoints},
+		{name: "down: running, its Docker under another name", setup: elsewhere, k3d: []string{remove}, after: (*rig).stateGone},
 		{name: "down: running", setup: func(*rig) {}, k3d: []string{remove}, after: (*rig).stateGone},
 		{name: "down: stopped", setup: func(r *rig) { r.tools.Write("nodes", strings.ReplaceAll(own(r), "running", "exited")) }, k3d: []string{remove}, after: (*rig).stateGone},
 		{name: "down: a node of another", setup: func(r *rig) { r.tools.Write("nodes", r.api.Containers(other, tok)) }, check: checkOwner, want: notOurs},
@@ -137,10 +148,18 @@ func TestTrainingUpDownStates(t *testing.T) {
 			lock := r.lockContent()
 			command := func() error { return r.tr.Down(t.Context(), agreed) }
 			up := strings.HasPrefix(tc.name, "up")
+			killed := filepath.Join(r.tr.dir(), "run-killed")
 			if up {
 				command = r.up
+				// A killed run's directory goes only once the row's checks passed.
+				if err := os.MkdirAll(killed, 0o700); err != nil {
+					t.Fatal(err)
+				}
 			}
 			err := command()
+			if _, statErr := os.Stat(killed); up && os.IsNotExist(statErr) != (tc.want == "") {
+				t.Errorf("a killed run's directory: %v, after %v", statErr, err)
+			}
 			calls := r.calls()
 			if d := cmp.Diff(tc.k3d, k3dCalls(calls)); d != "" {
 				t.Errorf("k3d calls (-want +got):\n%s", d)
@@ -176,6 +195,97 @@ func TestTrainingUpDownStates(t *testing.T) {
 				t.Errorf("a remote endpoint: a binary ran, or the state changed:\n%s", d)
 			}
 		})
+	}
+}
+
+// down lists the containers again once the person agreed: others than those
+// shown, and nothing is deleted.
+func TestDownChecksAgainAfterTheQuestion(t *testing.T) {
+	const tok, changed = trainingtest.Token, "changed while the question waited"
+	for name, tc := range map[string]struct {
+		before string // the containers when down asks, the command's own by default
+		after  func(r *rig, own string)
+		want   string
+	}{
+		"the nodes of another":   {after: func(r *rig, _ string) { r.tools.Write("nodes", r.api.Containers("someone-else", tok)) }, want: notOurs},
+		"a container of another": {after: func(r *rig, own string) { r.tools.Write("nodes", own+"mine\trunning\t\t\t"+trainingtest.Made) }, want: "did not create: mine"},
+		"a node more": {after: func(r *rig, own string) {
+			r.tools.Write("nodes", own+"k3d-x-agent-1\trunning\tagent\ttok\t"+trainingtest.Made)
+		}, want: changed},
+		"no node anymore":          {after: func(r *rig, _ string) { r.gone() }, want: changed},
+		"nodes where none was":     {before: "none", after: func(r *rig, own string) { r.tools.Write("nodes", own) }, want: changed},
+		"docker not answering":     {after: func(r *rig, _ string) { r.tools.Write("fail-docker-ps", "") }, want: "list the containers"},
+		"the same, stopped (none)": {after: func(r *rig, own string) { r.tools.Write("nodes", strings.ReplaceAll(own, "running", "exited")) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.install()
+			if tc.before != "" {
+				r.gone()
+			}
+			err := r.tr.Down(t.Context(), func(string) bool { tc.after(r, r.api.Containers(tok, tok)); return true })
+			calls := k3dCalls(r.calls())
+			if tc.want == "" {
+				if err != nil || !slices.Equal(calls, []string{remove}) {
+					t.Errorf("down: %v, %q", err, calls)
+				}
+				return
+			}
+			wantCheck(t, err, checkOwner, tc.want)
+			if len(calls) != 0 || r.record().Token != tok {
+				t.Errorf("k3d calls %q", calls)
+			}
+		})
+	}
+	// The state directory made a link meanwhile.
+	r := newRig(t)
+	r.install()
+	unchanged := func(*testing.T) {}
+	err := r.tr.Down(t.Context(), func(string) bool { unchanged = r.linkState(t); return true })
+	wantCheck(t, err, checkRecord, "is a link")
+	unchanged(t)
+	if c := k3dCalls(r.calls()); len(c) != 0 {
+		t.Errorf("k3d calls %q", c)
+	}
+}
+
+// up and down on a state directory that is a link: nothing run, and the
+// person's directory it leads to keeps its files and its mode.
+func TestUpDownRefuseALinkedState(t *testing.T) {
+	for _, up := range []bool{true, false} {
+		r := newRig(t)
+		r.install()
+		unchanged := r.linkState(t)
+		err := error(nil)
+		if up {
+			err = r.up()
+		} else {
+			err = r.tr.Down(t.Context(), agreed)
+		}
+		wantCheck(t, err, checkRecord, "is a link or a file, not a directory: nothing done")
+		unchanged(t)
+		if d := cmp.Diff([]string{inspect}, r.calls()); d != "" {
+			t.Errorf("calls (-want +got):\n%s", d)
+		}
+	}
+}
+
+// Check 2 failing on the cluster up has just created: k3d deletes by name,
+// so nothing is deleted, by the rollback of a failed check 3 neither.
+func TestUpDeletesNothingItDoesNotOwn(t *testing.T) {
+	r := newRig(t)
+	r.tools.Write("create-nodes", r.api.Containers("someone-else", trainingtest.Token))
+	wantCheck(t, r.up(), checkOwner, notOurs)
+	if d := cmp.Diff([]string{create, getKube}, k3dCalls(r.calls())); d != "" {
+		t.Errorf("k3d calls (-want +got):\n%s", d)
+	}
+
+	r = newRig(t)
+	r.onPort(closedPort(t))
+	r.tools.Write("create-more", "mine\trunning\t\t\t"+trainingtest.Made)
+	wantCheck(t, r.up(), checkServer, "could not be deleted: check 2 of the training guard failed")
+	if d := cmp.Diff([]string{create, getKube}, k3dCalls(r.calls())); d != "" {
+		t.Errorf("k3d calls (-want +got):\n%s", d)
 	}
 }
 

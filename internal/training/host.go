@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -111,14 +110,55 @@ func localEndpoint(endpoint string) bool {
 	return false
 }
 
-// redact hides the password of an endpoint before it is printed.
-func redact(endpoint string) string {
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		scheme, _, _ := strings.Cut(endpoint, ":")
-		return kubeview.Line(scheme) + ":…"
+// resolvedEndpoint names a local endpoint by its socket once links are
+// followed: two names of one socket are one endpoint, and a link pointed at
+// another Docker since is another one.
+func resolvedEndpoint(endpoint string) string {
+	if p, ok := strings.CutPrefix(endpoint, "unix://"); ok {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return "unix://" + real
+		}
+		return endpoint
 	}
-	return kubeview.Line(u.Redacted())
+	return strings.ToLower(strings.ReplaceAll(endpoint, `\`, "/")) // a named pipe, whatever its case
+}
+
+// elsewhere refuses a cluster without a node when its record names another
+// Docker endpoint than this run's: the cluster may still run there. A node
+// found proves itself by its token, whatever the endpoint is called.
+func (h *host) elsewhere(rec *Record, cs []container, sub string) error {
+	here := resolvedEndpoint(h.endpoint)
+	if rec.Endpoint == "" || rec.Endpoint == here || len(names(cs, isNode)) > 0 {
+		return nil
+	}
+	recorded := kubeview.Line(rec.Endpoint)
+	return refuse(checkOwner, "the training cluster %s was created on the Docker endpoint %s and has no node on this one, %s: nothing done. Select that Docker again (DOCKER_HOST=%s), then run %s. If that Docker is gone for good, or if both are the same one and its cluster is gone, remove the state directory yourself: rm -r %s",
+		h.t.Name, recorded, here, shellQuote(recorded), h.t.command(sub), shellQuote(h.t.dir()))
+}
+
+// redact keeps the scheme and the host of an endpoint before it is printed:
+// never a user, a password, a path or a query, with … where some were left
+// out. It does not parse a URL: a malformed one is redacted too.
+func redact(endpoint string) string {
+	scheme, rest, ok := strings.Cut(endpoint, "://")
+	if scheme += "://"; !ok || strings.ContainsAny(scheme, "@?#") {
+		scheme, rest = "", endpoint
+	}
+	host, more := rest, ""
+	if i := strings.IndexAny(rest, `/?#\`); i >= 0 {
+		host, more = rest[:i], rest[i:]
+	}
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		host, more = host[i+1:], "…"
+	}
+	if more != "" {
+		// An @ after the host: what looks like it may be a user's.
+		if strings.Contains(more, "@") {
+			host = ""
+		}
+		host += "…"
+	}
+	return kubeview.Line(scheme + host)
 }
 
 // docker runs docker on the endpoint check 0 resolved.
@@ -269,7 +309,12 @@ func (t *Trainer) exec(ctx context.Context, env []string, name string, args ...s
 			msg = "…" + msg[len(msg)-2000:]
 		}
 		if msg != "" {
-			return nil, nil, fmt.Errorf("%s: %w: %s", what, err, msg)
+			// Each line under the tool's name, never taken for the command's own.
+			var quoted strings.Builder
+			for line := range strings.SplitSeq(strings.ReplaceAll(msg, "\r", "\n"), "\n") {
+				_, _ = fmt.Fprintf(&quoted, "\n  %s| %s", name, kubeview.Line(line))
+			}
+			return nil, nil, fmt.Errorf("%s: %w:%s", what, err, quoted.String())
 		}
 		return nil, nil, fmt.Errorf("%s: %w", what, err)
 	}

@@ -93,6 +93,17 @@ func upOwnFiles(path string) bool {
 	return path == "guide.lock" || path == "runs.lock" || path == "cache/" || strings.HasPrefix(path, "cache/")
 }
 
+// linkedState leaves a link in place of the state directory.
+func linkedState(t *testing.T, g *guardRun) {
+	target := filepath.Join(t.TempDir(), "documents")
+	if err := os.Rename(g.dir(), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, g.dir()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Spec 13 §13.6.1: every training subcommand stops with exit 2 at each of
 // the guard's checks, in turn: the check named, no client opened, no
 // request but check 4's one read, no binary but the guard's own, and
@@ -136,6 +147,7 @@ func TestTrainingGuardCoversEverySubcommand(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{"a state directory that is a link", "1", nil, linkedState},
 		{"another owner", "2", nil, func(_ *testing.T, g *guardRun) {
 			g.tools.Write("nodes", g.api.Containers("someone-else", trainingtest.Token))
 		}},

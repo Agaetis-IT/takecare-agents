@@ -164,6 +164,8 @@ func (h *host) prerequisites(ctx context.Context, tools []toolBounds) error {
 	for _, tool := range tools {
 		got, err := h.toolVersion(ctx, tool.name)
 		switch {
+		case errors.Is(err, errRunDir):
+			return err // the state directory's fault, not the tool's
 		case err != nil:
 			add(tool.name, err.Error())
 		case !atLeast(got, tool.floor):
@@ -218,6 +220,9 @@ func (t *Trainer) install(ctx context.Context, cluster *Cluster, rec *Record, di
 	if rec.Charts[chart] == s.charts[chart] && status == "deployed" {
 		_, _ = fmt.Fprintf(t.Out, "the chart %s %s is in place\n", chart, tag)
 		return nil
+	}
+	if got, err := treeDigest(filepath.Join(dir, chart)); err != nil || got != s.trees[chart] {
+		return errors.Join(fmt.Errorf("the pulled chart %s changed since helm pulled it: not installed, run %s again", chart, t.command("up")), err)
 	}
 	_, _ = fmt.Fprintf(t.Out, "installing the chart %s %s (%s)\n", chart, tag, s.charts[chart])
 	timeout := "10m"
@@ -314,6 +319,9 @@ func (h *host) toolVersion(ctx context.Context, tool string) (string, error) {
 		out, err = h.t.cosign(ctx, "version")
 	default:
 		out, err = h.k3d(ctx, "version")
+	}
+	if errors.Is(err, errRunDir) {
+		return "", err
 	}
 	if err != nil {
 		if _, ok := errors.AsType[*exec.Error](err); ok {
