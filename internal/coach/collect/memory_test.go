@@ -55,8 +55,8 @@ func environment(objects, entries int) body {
 		spec: `{"replicas":0,"template":{"spec":{"containers":[{"name":"app","env":[` + strings.Repeat(`{"name":"a"},`, entries-1) + `{"name":"a"}]}]}}}`}
 }
 
-// labelled are objects of many labels, which a workload keeps.
-func labelled(objects, labels int) body {
+// labeled are objects of many labels, which a workload keeps.
+func labeled(objects, labels int) body {
 	var text, spec strings.Builder
 	for i := range labels {
 		fmt.Fprintf(&text, `        l%d: \"\"\n`, i)
@@ -196,7 +196,7 @@ func TestMemory(t *testing.T) {
 		{"20 of the largest", map[string]body{deploy: environment(20, mostEntries)}, 20 + 9, map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindAnswerCut: 12}},
 		// Those with many labels are read together, then two alone, the
 		// second past the 64 MiB. One blind spot stands for all the first.
-		{"many labels", map[string]body{deploy: labelled(280, 6500), statefulSetKind: environment(2, mostEntries)}, 280 + 2 + 2,
+		{"many labels", map[string]body{deploy: labeled(280, 6500), statefulSetKind: environment(2, mostEntries)}, 280 + 2 + 2,
 			map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindAnswerUnknown: 1, v1alpha1.PeakBlindAnswerCut: 1}},
 	} {
 		h := &heavy{kinds: tc.kinds}
