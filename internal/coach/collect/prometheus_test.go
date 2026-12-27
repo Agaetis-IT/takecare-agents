@@ -1,0 +1,414 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build guardcorpus
+
+package collect_test
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"maps"
+	"math"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+	"sigs.k8s.io/yaml"
+
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
+	"github.com/agaetis-it/takecare-agents/internal/golden"
+	"github.com/agaetis-it/takecare-agents/internal/mcp"
+)
+
+// tsdb is what a Prometheus scraped once a minute would hold: samples by
+// time, sent by remote write, the one way in that carries staleness markers.
+type tsdb struct{ at map[int64][]sample }
+
+type sample struct {
+	labels map[string]string
+	value  float64
+}
+
+// stale is the value that ends a series the target no longer exposes
+// (Prometheus, model/value.StaleNaN).
+var stale = math.Float64frombits(0x7ff0000000000002)
+
+const scrape = time.Minute
+
+// series is one series scraped from from to to, both included. When it ends
+// it is marked stale, as a scraped one is, unless the exporter writes its
+// own timestamps, as cAdvisor does.
+func (d *tsdb) series(name string, labels map[string]string, from, to time.Time, value func(time.Time) float64) {
+	all := map[string]string{"__name__": name}
+	maps.Copy(all, labels)
+	for t := from; !t.After(to); t = t.Add(scrape) {
+		d.at[t.UnixMilli()] = append(d.at[t.UnixMilli()], sample{all, value(t)})
+	}
+	if end := to.Add(scrape); !strings.HasPrefix(name, "container_") {
+		d.at[end.UnixMilli()] = append(d.at[end.UnixMilli()], sample{all, stale})
+	}
+}
+
+func constant(v float64) func(time.Time) float64 { return func(time.Time) float64 { return v } }
+
+// field writes a protobuf field of bytes.
+func field(b *bytes.Buffer, n int, content []byte) {
+	b.Write(binary.AppendUvarint(nil, uint64(n)<<3|2)) //nolint:gosec // a field number
+	b.Write(binary.AppendUvarint(nil, uint64(len(content))))
+	b.Write(content)
+}
+
+// writeRequest is a remote write 1.0 request in snappy's block format, as
+// literals only.
+func writeRequest(ms int64, samples []sample) []byte {
+	var req bytes.Buffer
+	for _, s := range samples {
+		var series bytes.Buffer
+		names := make([]string, 0, len(s.labels))
+		for k := range s.labels {
+			names = append(names, k)
+		}
+		slices.Sort(names)
+		for _, k := range names {
+			var label bytes.Buffer
+			field(&label, 1, []byte(k))
+			field(&label, 2, []byte(s.labels[k]))
+			field(&series, 1, label.Bytes())
+		}
+		point := binary.LittleEndian.AppendUint64([]byte{1<<3 | 1}, math.Float64bits(s.value))
+		point = binary.AppendUvarint(append(point, 2<<3), uint64(ms)) //nolint:gosec // after 1970
+		field(&series, 2, point)
+		field(&req, 1, series.Bytes())
+	}
+	out := binary.AppendUvarint(nil, uint64(req.Len())) //nolint:gosec // a length
+	for chunk := range slices.Chunk(req.Bytes(), 1<<16) {
+		out = append(out, 61<<2)
+		out = binary.LittleEndian.AppendUint16(out, uint16(len(chunk)-1)) //nolint:gosec // at most 65,535
+		out = append(out, chunk...)
+	}
+	return out
+}
+
+func (d *tsdb) send(t *testing.T, url string) {
+	t.Helper()
+	times := make([]int64, 0, len(d.at))
+	for ms := range d.at {
+		times = append(times, ms)
+	}
+	slices.Sort(times)
+	for _, ms := range times {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url+"/api/v1/write", bytes.NewReader(writeRequest(ms, d.at[ms])))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-protobuf")
+		req.Header.Set("Content-Encoding", "snappy")
+		req.Header.Set("X-Prometheus-Remote-Write-Version", "0.1.0")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode/100 != 2 {
+			t.Fatalf("remote write at %d: %s: %s", ms, res.Status, body)
+		}
+	}
+}
+
+func docker(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("docker", args...).CombinedOutput() //nolint:gosec // the test's own containers
+	if err != nil {
+		t.Fatalf("docker %s: %v: %s", args[0], err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// startContainer runs an image until the test ends and returns where its port
+// answers on this machine, once it does at ready.
+func startContainer(t *testing.T, port, ready string, args ...string) string {
+	t.Helper()
+	id := docker(t, append([]string{"run", "-d", "-p", "127.0.0.1::" + port}, args...)...)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", id).Run() }) //nolint:gosec // as above
+	url := "http://" + docker(t, "port", id, port+"/tcp")
+	for range 100 {
+		res, err := http.Get(url + ready) //nolint:gosec,noctx // the test's own container
+		if err == nil {
+			_ = res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				return url
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("%s never answered on %s: %s", args, ready, docker(t, "logs", id))
+	return ""
+}
+
+// ask sends a query of the catalog as the operator does: its own client,
+// the endpoint of a Coach whose scope is the namespace, the pinned add-on.
+type ask func(t *testing.T, id collect.QueryID, ns string, window time.Duration, at time.Time) mcp.Result
+
+// startMetrics loads the samples in the Prometheus of the pinned chart and
+// puts the pinned add-on in front of it. The chart pins its image by its
+// own version, so versions.env names none: PROMETHEUS_IMAGE does.
+func startMetrics(t *testing.T, d *tsdb) ask {
+	t.Helper()
+	image := os.Getenv("PROMETHEUS_IMAGE")
+	if image == "" {
+		t.Fatal("PROMETHEUS_IMAGE is not set: the image of the chart PROMETHEUS_CHART_VERSION pins")
+	}
+	versions, err := os.ReadFile("../../../hack/versions.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := regexp.MustCompile(`(?m)^MCP_PROMETHEUS_IMAGE=(\S+)$`).FindSubmatch(versions)
+	if addon == nil {
+		t.Fatal("MCP_PROMETHEUS_IMAGE is not in hack/versions.env")
+	}
+	network := docker(t, "network", "create", fmt.Sprintf("coach-queries-%d", time.Now().UnixNano()))
+	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", network).Run() }) //nolint:gosec // as above
+	prometheus := startContainer(t, "9090", "/-/ready", "--network", network, "--network-alias", "prometheus", image,
+		"--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=10y",
+		// One block for all the samples: a head written this fast would be cut
+		// under the next ones.
+		"--storage.tsdb.min-block-duration=30d", "--storage.tsdb.max-block-duration=30d", "--web.enable-remote-write-receiver")
+	d.send(t, prometheus)
+	server := startContainer(t, "8080", "/readyz", "--network", network, "-e", "PROMETHEUS_URL=http://prometheus:9090", string(addon[1]),
+		"serve", "--transport=streamable-http", "--http-addr=:8080", "--http-endpoint=/mcp", "--tenancy-mode=none")
+	client := &mcp.Client{HTTP: &http.Client{Timeout: 60 * time.Second}}
+	return func(t *testing.T, id collect.QueryID, ns string, window time.Duration, at time.Time) mcp.Result {
+		t.Helper()
+		ep := metricsEndpoint(scopeRule(t, cmp.Or(ns, shop)))
+		ep.URL = server + "/mcp"
+		args, err := collect.QueryArgs(id, ns, window, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Call(t.Context(), ep, collect.QueryTool, args)
+		if err != nil {
+			t.Fatalf("%s on %q: %v", id, ns, err)
+		}
+		return res
+	}
+}
+
+// row is one row of an answer, as the add-on writes a vector. An instance of
+// kube-state-metrics is named by its address.
+var row = regexp.MustCompile(`(?m)^(?:Result: )?\{(.*)\} => (\S+) @\[1797768000\]$`)
+
+// rows are an answer's values by their labels, in short: no name of a label,
+// nor what every row of the namespace shares.
+func rows(t *testing.T, text string) map[string]float64 {
+	t.Helper()
+	out := map[string]float64{}
+	for _, m := range row.FindAllStringSubmatch(text, -1) {
+		var key []string
+		for _, l := range regexp.MustCompile(`(\w+)="([^"]*)"`).FindAllStringSubmatch(m[1], -1) {
+			if l[1] != labelNamespace && l[1] != jobName {
+				key = append(key, l[2])
+			}
+		}
+		v, err := strconv.ParseFloat(m[2], 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[strings.Join(key, " ")] = v
+	}
+	if n := strings.Count(text, " => "); n != len(out) {
+		t.Errorf("%d rows of %d read: %.300s", len(out), n, text)
+	}
+	return out
+}
+
+// measured is what each query gives on the samples of dataset, worked out by
+// hand: a query, a row as rows names it, its value; or no row at all.
+var measured = map[string]string{
+	// web's four pods of the rollout, 2 x 0.5 + 2 x 0.8: the row of the pod
+	// itself, at 9 cores, is in none. api's memory is the one before it was
+	// killed. The quotas of zero, used or not, are not numbers.
+	shop: `
+Q-CPU: Deployment web = 2.6
+Q-CPU: Deployment api = 0.5
+Q-CPU: StatefulSet db = 0.6
+Q-CPUC: app Deployment web = 0.8
+Q-CPUC: app Deployment api = 0.4
+Q-CPUC: proxy Deployment api = 0.1
+Q-CPUC: db StatefulSet db = 0.2
+Q-MEM: app Deployment web = 314572800
+Q-MEM: app Deployment api = 419430400
+Q-MEM: proxy Deployment api = 52428800
+Q-MEM: db StatefulSet db = 1073741824
+Q-REP: Deployment web = 4
+Q-REP: Deployment api = 1
+Q-REP: Deployment blank = 1
+Q-REP: StatefulSet db = 3
+Q-THR: app Deployment web = 0
+Q-THR: app Deployment api = 0
+Q-THR: db StatefulSet db = 0.4
+Q-OOM: app Deployment api = 1
+Q-REQ: app Deployment cpu web = 0.75
+Q-REQ: app Deployment memory web = 268435456
+Q-REQ: app Deployment cpu api = 0.25
+Q-REQ: app Deployment memory api = 268435456
+Q-REQ: proxy Deployment cpu api = 0.1
+Q-REQ: proxy Deployment memory api = 268435456
+Q-REQ: app Deployment cpu blank = 0.1
+Q-REQ: app Deployment memory blank = 268435456
+Q-REQ: db StatefulSet cpu db = 1
+Q-REQ: db StatefulSet memory db = 268435456
+Q-LIM: app Deployment cpu web = 1
+Q-LIM: app Deployment memory web = 536870912
+Q-LIM: app Deployment cpu api = 0.5
+Q-LIM: app Deployment memory api = 536870912
+Q-LIM: db StatefulSet cpu db = 2
+Q-LIM: db StatefulSet memory db = 536870912
+Q-HPA: web 10.0.0.1:8080 = 7
+Q-QUO: 10.0.0.1:8080 requests.cpu team = 0.95
+Q-QUO: 10.0.0.1:8080 limits.cpu team = +Inf
+Q-QUO: 10.0.0.1:8080 pods team = NaN
+Q-PEND: StatefulSet db = 7`,
+	// Eight minutes at the maximum, told in two rows; no instance saw the
+	// eighth.
+	nsHeir: `
+Q-HPA: api 10.0.0.6:8080 = 4
+Q-HPA: api 10.0.0.7:8080 = 3
+Q-CPU: Deployment api = 0.5
+Q-PEND: none
+Q-OOM: none`,
+	// A quarter of the window reads as the whole of it.
+	nsLate: `
+Q-CPU: Deployment api = 0.5
+Q-REP: Deployment api = 1
+Q-DATA:  = 62`,
+	nsEmpty: `
+Q-CPU: none
+Q-REP: none
+Q-DATA: none`,
+	// Read at one instant, when one instance is left.
+	nsTwin: `
+Q-REQ: app Deployment cpu api = 0.25
+Q-REQ: app Deployment memory api = 268435456`,
+	// node-c has 4 cores, and two instances that say so. The finished Job's
+	// 3 cores are not on node-a, whose api of nsPair counts twice.
+	"": `
+Q-NALLOC: node-a cpu = 4
+Q-NALLOC: node-a memory = 17179869184
+Q-NALLOC: node-a pods = 110
+Q-NALLOC: node-b cpu = 8
+Q-NALLOC: node-b memory = 17179869184
+Q-NALLOC: node-b pods = 110
+Q-NALLOC: node-c cpu = 8
+Q-NREQ: node-a cpu = 12.2
+Q-NREQ: node-a memory = 284004712448
+Q-NREQ: node-b cpu = 4.5
+Q-NREQ: node-b memory = 1342177280`,
+}
+
+// table reads one of measured's.
+func table(t *testing.T, text string) map[collect.QueryID]map[string]float64 {
+	t.Helper()
+	out := map[collect.QueryID]map[string]float64{}
+	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
+		id, rest, _ := strings.Cut(line, ": ")
+		q := collect.QueryID(id)
+		if out[q] == nil {
+			out[q] = map[string]float64{}
+		}
+		if rest == "none" {
+			continue
+		}
+		key, value, _ := strings.Cut(rest, " = ")
+		v, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[q][key] = v
+	}
+	return out
+}
+
+// TestCoachQueriesOnPrometheus runs the catalog through the pinned add-on on
+// a real Prometheus, checks the numbers, and records the answers (-update)
+// the parser's tests read.
+func TestCoachQueriesOnPrometheus(t *testing.T) {
+	send := startMetrics(t, dataset())
+	near := cmpopts.EquateApprox(0, 1e-9)
+	recorded := map[string]string{}
+	for ns, text := range measured {
+		for id, want := range table(t, text) {
+			res := send(t, id, ns, 2*time.Hour, windowEnd)
+			if diff := gocmp.Diff(want, rows(t, res.Text), near, cmpopts.EquateNaNs()); res.IsError || diff != "" {
+				t.Errorf("%s on %q (-want +got):\n%s", id, ns, diff)
+			}
+		}
+	}
+	for _, ns := range []string{shop, nsHeir, nsEmpty, nsPair, nsTwin} {
+		for _, id := range catalog {
+			if !clusterWide(id) {
+				recorded[ns+" "+string(id)] = sorted(send(t, id, ns, 2*time.Hour, windowEnd).Text)
+			}
+		}
+	}
+
+	// Two instances of kube-state-metrics at one minute of the window are
+	// enough for no answer at all, from every query that joins a pod to its
+	// Deployment.
+	for ns, whole := range map[string][]collect.QueryID{
+		nsTwin: {collect.QueryRequests, collect.QueryLimits, collect.QueryAtMaximum, collect.QueryQuotas, collect.QuerySamples},
+		nsPair: {collect.QueryAtMaximum, collect.QueryQuotas, collect.QuerySamples},
+	} {
+		for _, id := range catalog {
+			if clusterWide(id) {
+				continue
+			}
+			res := send(t, id, ns, 2*time.Hour, windowEnd)
+			if res.IsError == slices.Contains(whole, id) || res.IsError && !strings.Contains(res.Text, "found duplicate series for the match group") {
+				t.Errorf("%s on %s: error %t: %.200s", id, ns, res.IsError, res.Text)
+			}
+		}
+	}
+
+	// Past the limit nothing says that rows are missing; past the add-on's
+	// own bound, a notice does.
+	many := send(t, collect.QueryMemory, nsMany, 2*time.Hour, windowEnd)
+	if n := len(rows(t, many.Text)); n != 500 || many.IsError || strings.Contains(many.Text, "TRUNCATED") || strings.Contains(strings.ToLower(many.Text), "warning") {
+		t.Errorf("600 containers: %d rows, error %t", n, many.IsError)
+	}
+	long := send(t, collect.QueryMemory, nsLong, 2*time.Hour, windowEnd)
+	if !strings.Contains(long.Text, "\n\n⚠️  RESULT TRUNCATED") || long.IsError {
+		t.Errorf("a long answer: %.200s", long.Text[max(0, len(long.Text)-900):])
+	}
+	recorded["long's end"] = long.Text[strings.Index(long.Text, "\n\n⚠️"):]
+
+	raw, err := yaml.Marshal(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden.Assert(t, "mcp-prometheus-0.17.0/answers.yaml", raw)
+}
+
+// sorted puts an answer's rows in order: Prometheus gives them in none.
+func sorted(text string) string {
+	head, body, found := strings.Cut(text, "\nResult: ")
+	if !found {
+		// An error names the two series it found in no order either.
+		return regexp.MustCompile(`instance="[^"]*"`).ReplaceAllString(text, `instance="10.0.0.0:8080"`)
+	}
+	lines := strings.Split(body, "\n")
+	slices.Sort(lines)
+	return head + "\nResult: " + strings.Join(lines, "\n")
+}
