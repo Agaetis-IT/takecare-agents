@@ -239,7 +239,7 @@ func (r *Replay) list(c call) (mcp.Result, error) {
 func (r *Replay) get(c call) (mcp.Result, error) {
 	objects := r.matching(c)
 	if len(objects) == 0 {
-		return mcp.Result{IsError: true, Text: fmt.Sprintf("failed to get resource: %s %q not found", strings.ToLower(c.kind)+"s", c.name)}, nil
+		return mcp.Result{IsError: true, Texts: 1, Text: fmt.Sprintf("failed to get resource: %s %q not found", strings.ToLower(c.kind)+"s", c.name)}, nil
 	}
 	text, err := yaml.Marshal(objects[0].Object)
 	if err != nil {
@@ -253,7 +253,7 @@ func structured(text string, content any) (mcp.Result, error) {
 	if err != nil {
 		return mcp.Result{}, fmt.Errorf("replay: %w", err)
 	}
-	return mcp.Result{Text: text, Structured: raw}, nil
+	return mcp.Result{Text: text, Texts: 1, Structured: raw}, nil
 }
 
 // readObjects is Objects on a case's file; none when it is absent.

@@ -5,9 +5,11 @@ package collect
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -190,7 +192,8 @@ func amount(r corev1.ResourceName, q *quantity) string {
 	case q.CmpInt64(math.MaxInt64/1000) > 0:
 		return q.String()
 	case r == corev1.ResourceCPU:
-		return strconv.FormatFloat(float64(q.MilliValue())/1000, 'f', -1, 64)
+		m := q.MilliValue()
+		return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%d.%03d", m/1000, m%1000), "0"), ".")
 	}
 	return strconv.FormatInt(q.Value(), 10)
 }

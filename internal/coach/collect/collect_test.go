@@ -221,6 +221,20 @@ func TestAutoscaling(t *testing.T) {
 			hpa("api", "api", cpuTarget, healthy)},
 		{name: "pod-level memory and no CPU anywhere", objects: workload("api", "resources: {limits: {memory: 1Gi}}, "+bare) + hpa("api", "api", cpuTarget, healthy),
 			findings: []string{hreq + "missingRequests=1 missingCpuRequest=1"}, byReplicas: true},
+		{name: "a zero request beside another: the sum is not zero", objects: workload("api", "containers: [{name: app, resources: {requests: {cpu: 1}}}, {name: proxy, resources: {requests: {cpu: 0}}}]") +
+			hpa("api", "api", cpuTarget, healthy)},
+		{name: "requests that sum to zero", objects: workload("api", "containers: [{name: app, resources: {requests: {cpu: 0}, limits: {cpu: 1}}}, {name: proxy, resources: {limits: {cpu: 0}}}]") +
+			hpa("api", "api", cpuTarget, healthy), findings: []string{hreq + "missingRequests=2 missingCpuRequest=1 missingCpuRequest=1"}, byReplicas: true},
+		{name: "a zero request no LimitRange fills", objects: workload("api", "containers: [{name: app, resources: {requests: {cpu: 0}}}]") + defaults + hpa("api", "api", cpuTarget, healthy),
+			findings: []string{hreq + "missingRequests=1 missingCpuRequest=1"}, byReplicas: true},
+		{name: "a zero request a VPA replaces", objects: workload("api", "containers: [{name: app, resources: {requests: {cpu: 0}}}]") + vpa("v", "", "", recommended) + hpa("api", "api", cpuTarget, healthy),
+			findings: []string{"V-HPA/winter-sales/shop/Deployment/api Tight VerticalPodAutoscaler/v: sharedCpuMetrics=1"}, byReplicas: true},
+		{name: "a zero request of the target container", objects: workload("api", "containers: [{name: app, resources: {requests: {cpu: 0}}}, {name: proxy, resources: {requests: {cpu: 1}}}]") +
+			hpa("api", "api", container("Utilization"), healthy), findings: []string{hreq + "missingRequests=1 missingCpuRequest=1"}, byReplicas: true},
+		{name: "a pod-level request of zero", objects: workload("api", "resources: {requests: {cpu: 0}}, "+bare) + hpa("api", "api", cpuTarget, healthy),
+			findings: []string{hreq + "missingRequests=1 missingCpuRequest=1"}, byReplicas: true},
+		{name: "pod-level memory and a CPU sum of zero", objects: workload("api", "resources: {requests: {memory: 1Gi}}, containers: [{name: app, resources: {requests: {cpu: 0}}}]") +
+			hpa("api", "api", cpuTarget, healthy), findings: []string{hreq + "missingRequests=1 missingCpuRequest=1"}, byReplicas: true},
 		{name: "memory alone", objects: workload("api", requested) + hpa("api", "api", memTarget, healthy), byReplicas: true},
 		{name: "an external metric alone", objects: workload("api", requested) + hpa("api", "api", "{type: External, external: {target: {type: Value}}}", healthy), byReplicas: true},
 		{name: "a container's target beside the pods'", objects: workload("api", requested) + hpa("api", "api", cpuTarget+","+container("AverageValue"), healthy), byReplicas: true},
