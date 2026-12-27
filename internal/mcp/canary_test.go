@@ -107,9 +107,9 @@ func TestCallRuleCanaryArguments(t *testing.T) {
 	}
 }
 
-// The two canaries of a Coach's metrics route: only two refusals prove its
-// rule, and the worse answer of the two is the verdict, whichever comes
-// first. What the gateway lets through is never a call the client admits.
+// The three canaries of a Coach's metrics route: only three refusals prove
+// its rule, and the worst answer is the verdict, whichever comes first.
+// What the gateway lets through is never a call the client admits.
 func TestQueryCanaries(t *testing.T) {
 	rule, err := collect.CallRule([]string{"shop"})
 	if err != nil {
@@ -128,21 +128,32 @@ func TestQueryCanaries(t *testing.T) {
 		return true
 	}
 	through := func(http.ResponseWriter) bool { return false }
+	// A 403 of the server's own, as text (refuse) and in the protocol.
+	denied := func(w http.ResponseWriter) bool {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"denied"}}`))
+		return true
+	}
 	for _, tc := range []struct {
-		name          string
-		query, extra  func(http.ResponseWriter) bool
-		want          mcp.CanaryVerdict
-		status, calls int
+		name               string
+		tool, query, extra func(http.ResponseWriter) bool
+		want               mcp.CanaryVerdict
+		status, calls      int
 	}{
-		{"both refused", refuse, refuse, mcp.CanaryRefused, http.StatusForbidden, 0},
-		{"the query let through", through, refuse, mcp.CanaryLetThrough, http.StatusOK, 1},
-		{"the extra key let through", refuse, through, mcp.CanaryLetThrough, http.StatusOK, 1},
-		{"the query unanswered", fail, refuse, mcp.CanaryPending, http.StatusBadGateway, 0},
-		{"the extra key unanswered", refuse, fail, mcp.CanaryPending, http.StatusBadGateway, 0},
-		{"the query unlisted", unlisted, refuse, mcp.CanaryClosed, http.StatusBadRequest, 0},
-		{"the extra key unlisted, the query unanswered", fail, unlisted, mcp.CanaryClosed, http.StatusBadRequest, 0},
-		{"the query unlisted, the extra key unanswered", unlisted, fail, mcp.CanaryClosed, http.StatusBadRequest, 0},
-		{"one let through, one unlisted", through, unlisted, mcp.CanaryLetThrough, http.StatusOK, 1},
+		{"all refused", refuse, refuse, refuse, mcp.CanaryRefused, http.StatusForbidden, 0},
+		{"the query let through", refuse, through, refuse, mcp.CanaryLetThrough, http.StatusOK, 1},
+		{"the extra key let through", refuse, refuse, through, mcp.CanaryLetThrough, http.StatusOK, 1},
+		{"the query unanswered", refuse, fail, refuse, mcp.CanaryPending, http.StatusBadGateway, 0},
+		{"the extra key unanswered", refuse, refuse, fail, mcp.CanaryPending, http.StatusBadGateway, 0},
+		{"the tool unanswered", fail, refuse, refuse, mcp.CanaryPending, http.StatusBadGateway, 0},
+		{"the query unlisted", refuse, unlisted, refuse, mcp.CanaryClosed, http.StatusBadRequest, 0},
+		{"the extra key unlisted, the query unanswered", refuse, fail, unlisted, mcp.CanaryClosed, http.StatusBadRequest, 0},
+		{"the query unlisted, the extra key unanswered", refuse, unlisted, fail, mcp.CanaryClosed, http.StatusBadRequest, 0},
+		{"one let through, one unlisted", refuse, through, unlisted, mcp.CanaryLetThrough, http.StatusOK, 1},
+		{"no rule, and a server that answers 403", unlisted, refuse, refuse, mcp.CanaryClosed, http.StatusBadRequest, 0},
+		{"no rule, and a server that answers 403 in the protocol", unlisted, denied, denied, mcp.CanaryClosed, http.StatusBadRequest, 0},
+		{"no rule", unlisted, through, through, mcp.CanaryLetThrough, http.StatusOK, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []map[string]any
@@ -153,14 +164,14 @@ func TestQueryCanaries(t *testing.T) {
 			n := 0
 			call := func(w http.ResponseWriter) bool {
 				n++
-				return []func(http.ResponseWriter) bool{tc.query, tc.extra}[(n-1)%2](w)
+				return []func(http.ResponseWriter) bool{tc.tool, tc.query, tc.extra}[(n-1)%3](w)
 			}
 			ep := mcp.Endpoint{
 				URL: gateway(t, srv.URL, call), Coach: true, CoachQueries: rule,
 				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMetrics}, StateTools: map[string]bool{collect.QueryTool: true},
 			}
 			v, status := (&mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}).QueryCanaries(t.Context(), ep, admitted)
-			if v != tc.want || status != tc.status || n != 2 || len(got) != tc.calls {
+			if v != tc.want || status != tc.status || n != 3 || len(got) != tc.calls {
 				t.Errorf("verdict %s (%d) after %d calls, %d let through; want %s (%d)", v, status, n, len(got), tc.want, tc.status)
 			}
 			for _, args := range got {

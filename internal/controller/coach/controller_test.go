@@ -97,8 +97,9 @@ type fixture struct {
 }
 
 // start runs the Coach's reconciler as the operator, under its own Roles:
-// a request its Roles refuse fails the test.
-func start(t *testing.T) *fixture {
+// a request its Roles refuse fails the test. Each change is made to the
+// reconciler before it runs.
+func start(t *testing.T, changes ...func(*Reconciler)) *fixture {
 	t.Helper()
 	env := testenv.StartOperator(t)
 	scheme := runtime.NewScheme()
@@ -125,6 +126,9 @@ func start(t *testing.T) *fixture {
 		OperatorNamespace: ns, EngineNamespace: engineNS,
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: f.maps},
+	}
+	for _, change := range changes {
+		change(r)
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
@@ -272,9 +276,11 @@ func (f *fixture) waitCondition(t *testing.T, name, condType string, status meta
 	return c
 }
 
-// waitMessage waits for a condition's reason and a phrase of its message.
-func (f *fixture) waitMessage(t *testing.T, name, condType, reason, phrase string) {
+// waitMessage waits for a reason of ConnectorsReady and a phrase of its
+// message.
+func (f *fixture) waitMessage(t *testing.T, name, reason, phrase string) {
 	t.Helper()
+	const condType = v1alpha1.ConditionConnectorsReady
 	eventually(t, name+" "+condType+" "+reason+" saying "+phrase, func() (bool, string) {
 		c := f.getCoach(t, name)
 		x := meta.FindStatusCondition(c.Status.Conditions, condType)
@@ -540,10 +546,10 @@ func TestConnectors(t *testing.T) {
 
 	// The cluster connector: the metrics one is missing.
 	f.connector(t, connK8s, v1alpha1.ConnectorCluster, k8sTools, true)
-	f.waitMessage(t, "coach", v1alpha1.ConditionConnectorsReady, ReasonMetricsMissing, "metrics connector prometheus does not exist: the Coach cannot read what gave at past peaks")
+	f.waitMessage(t, "coach", ReasonMetricsMissing, "metrics connector prometheus does not exist: the Coach cannot read what gave at past peaks")
 	// Bound under another type, it is still missing.
 	f.connector(t, connProm, v1alpha1.ConnectorHistory, tools([]string{queryRange}), true)
-	f.waitMessage(t, "coach", v1alpha1.ConditionConnectorsReady, ReasonMetricsMissing, "connector prometheus is bound as metrics but does not declare that type")
+	f.waitMessage(t, "coach", ReasonMetricsMissing, "connector prometheus is bound as metrics but does not declare that type")
 	f.update(t, "coach", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Metrics = connMetrics })
 	f.connector(t, connMetrics, v1alpha1.ConnectorMetrics, tools([]string{collect.QueryTool}), false)
 
@@ -601,7 +607,7 @@ func TestConnectors(t *testing.T) {
 		c.Spec.Suspend = false
 		c.Spec.Connectors.Report = connDep
 	})
-	f.waitMessage(t, "coach", v1alpha1.ConditionConnectorsReady, ReasonConnectorMissing, "connector deployments is bound as report but does not declare that type")
+	f.waitMessage(t, "coach", ReasonConnectorMissing, "connector deployments is bound as report but does not declare that type")
 
 	// A connector bound as metrics and in a slot of the agent's: its one
 	// route is the collector's.

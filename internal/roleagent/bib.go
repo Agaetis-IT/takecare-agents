@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -71,8 +72,78 @@ type Route struct {
 
 // A2A is the role's A2A route, which admits the operator alone in 1.0
 // (ADR 0030, decision 5): its runs and its agent-card checks.
-func (b *Bib) A2A(role routes.Role) Route {
-	return Route{Name: routes.A2ARouteName(role), Subjects: []string{b.Operator}, OperatorOnly: true}
+func (b *Bib) A2A(role routes.Role) Route { return b.OnlyOperator(routes.A2ARouteName(role)) }
+
+// OnlyOperator is the named route, admitting the operator alone.
+func (b *Bib) OnlyOperator(route string) Route {
+	return Route{Name: route, Subjects: []string{b.Operator}, OperatorOnly: true}
+}
+
+// Close applies the policy that admits the operator alone on the named
+// route, whatever the role's agent is: before the route is written, or
+// opened. A policy that admitted another caller until now is replaced.
+func (b *Bib) Close(ctx context.Context, c client.Client, role routes.Role, route string) error {
+	return routes.ApplyBib(ctx, c, role, b.policy(role.Namespace, b.OnlyOperator(route)))
+}
+
+// OperatorAlone says whether the gateway admits the operator and no other
+// caller on the named route: its policy holds exactly that rule, accepted
+// whole and attached at its generation. Otherwise it says why not. A nil
+// Bib checks no caller.
+func (b *Bib) OperatorAlone(ctx context.Context, c client.Reader, namespace, route string) (string, error) {
+	if b == nil || b.Operator == "" || !b.Keys().Known() {
+		return "the callers of its route are not checked: the cluster's issuer and keys, or the operator's own identity, are not known", nil
+	}
+	want := b.policy(namespace, b.OnlyOperator(route))
+	current, err := read(ctx, c, namespace, want.GetName())
+	if err != nil {
+		return "", err
+	}
+	if current == nil || !equality.Semantic.DeepEqual(callers(want), callers(current)) {
+		return "its route does not admit the operator alone yet", nil
+	}
+	verdict, _ := accepted(current)
+	if verdict == "" && !attached(current) {
+		verdict = fmt.Sprintf("the gateway has not attached the Bib policy %s to its route yet", current.GetName())
+	}
+	return verdict, nil
+}
+
+// attached says whether the gateway enforces the policy, at its
+// generation, on every route it targets.
+func attached(u *unstructured.Unstructured) bool {
+	items, _, _ := unstructured.NestedSlice(u.Object, "status", "ancestors")
+	found := false
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		conds, _, _ := unstructured.NestedSlice(m, "conditions")
+		for _, c := range conds {
+			cond, _ := c.(map[string]any)
+			if cond["type"] != "Attached" || !observed(cond, u.GetGeneration()) {
+				continue
+			}
+			if cond["status"] != "True" {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
+// callers is a Bib policy's rule on who calls, without the keys: they
+// change with the cluster's, which opens the route to nobody else.
+func callers(policy *unstructured.Unstructured) any {
+	rule, _, _ := unstructured.NestedFieldNoCopy(policy.Object, "spec", "traffic", "authorization")
+	return rule
+}
+
+// policy is a route's Bib policy with the current keys.
+func (b *Bib) policy(namespace string, r Route) *unstructured.Unstructured {
+	// An unknown subject (no operator subject in a test) is no subject:
+	// never an empty string in the rule.
+	subjects := slices.DeleteFunc(slices.Clone(r.Subjects), func(s string) bool { return s == "" })
+	return bib.AgentPolicy(namespace, r.Name, b.Keys(), subjects)
 }
 
 // Routes gives each named route the same subjects.
@@ -101,10 +172,7 @@ func (b *Bib) Policies(ctx context.Context, c client.Client, role routes.Role, r
 		routeNames = append(routeNames, r.Name)
 	}
 	for _, r := range rs {
-		// An unknown subject (no operator subject in a test) is no subject:
-		// never an empty string in the rule.
-		subjects := slices.DeleteFunc(slices.Clone(r.Subjects), func(s string) bool { return s == "" })
-		policy := bib.AgentPolicy(role.Namespace, r.Name, keys, subjects)
+		policy := b.policy(role.Namespace, r)
 		current, err := read(ctx, c, role.Namespace, policy.GetName())
 		if err != nil {
 			return BibState{}, err

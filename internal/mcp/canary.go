@@ -82,11 +82,17 @@ func (c *Client) ProposeCanary(ctx context.Context, ep Endpoint) (CanaryVerdict,
 	return c.canary(ctx, ep, ProposeTool, proposeCanaryArgs())
 }
 
-// QueryCanaries sends the two calls the rule on a Coach's metrics route
-// must refuse (callrule.Rule.Canaries), made from one it admits, and says
-// the worst of what the gateway did with them: only two refusals prove the
-// rule. Both skip Allowed, which would refuse them; their answers are
-// dropped unread. The status is that verdict's.
+// noTool is a tool of ours that no server has and no route lists.
+const noTool = "takecare_canary"
+
+// QueryCanaries sends the three calls the rule on a Coach's metrics route
+// must refuse, and says the worst of what the gateway did with them: only
+// three refusals prove the rule. Two are callrule.Rule.Canaries, made from
+// the admitted call. The third is the admitted call to a tool the route
+// never lists, which shows that the 403 is the gateway's: the rule answers
+// it, and without the rule the route's tool list refuses the call
+// (CanaryClosed). All skip Allowed, which would refuse them; their answers
+// are dropped unread. The status is that verdict's.
 func (c *Client) QueryCanaries(ctx context.Context, ep Endpoint, admitted map[string]any) (CanaryVerdict, int) {
 	if ep.CoachQueries == nil {
 		return CanaryPending, 0
@@ -95,9 +101,9 @@ func (c *Client) QueryCanaries(ctx context.Context, ep Endpoint, admitted map[st
 	if err != nil {
 		return CanaryPending, 0
 	}
-	worst, code := CanaryPending, 0
-	for i, args := range calls {
-		if v, status := c.canary(ctx, ep, ep.CoachQueries.Tool(), args); i == 0 || slices.Index(bySeverity, v) > slices.Index(bySeverity, worst) {
+	worst, code := c.canary(ctx, ep, noTool, admitted)
+	for _, args := range calls {
+		if v, status := c.canary(ctx, ep, ep.CoachQueries.Tool(), args); slices.Index(bySeverity, v) > slices.Index(bySeverity, worst) {
 			worst, code = v, status
 		}
 	}

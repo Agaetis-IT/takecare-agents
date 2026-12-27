@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -72,22 +71,9 @@ func TestMetricsRoute(t *testing.T) {
 	}
 	// policy is the rule on the gateway, with its verdict.
 	policy := func(rule, accepted, attached string, observed int64) *unstructured.Unstructured {
-		condition := func(kind, status string) any {
-			o, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&metav1.Condition{Type: kind, Status: metav1.ConditionStatus(status), ObservedGeneration: observed})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return o
-		}
-		conditions := []any{condition(conditionAccepted, accepted), condition("Attached", attached)}
-		p := &unstructured.Unstructured{Object: map[string]any{
-			"spec":      map[string]any{"traffic": map[string]any{"authorization": map[string]any{"policy": map[string]any{"matchExpressions": []any{routes.CallsExpression(rule)}}}}},
-			statusField: map[string]any{"ancestors": []any{map[string]any{"conditions": conditions}}},
-		}}
-		p.SetGroupVersionKind(routes.PolicyGVK)
-		p.SetNamespace(ns)
-		p.SetName(routes.CallsPolicyName(roleOf(c), connProm))
+		p := callsPolicy(c, rule)
 		p.SetGeneration(2)
+		says(p, accepted, "", attached, observed)
 		return p
 	}
 	good := policy(rule.CEL(), "True", "True", 2)
@@ -119,11 +105,11 @@ func TestMetricsRoute(t *testing.T) {
 		{"a query tool classed act", []v1alpha1.ToolStatus{{Name: collect.QueryTool, Class: v1alpha1.ToolAct}}, good, &proven, false, noTool},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := fake.NewClientBuilder().WithScheme(runtime.NewScheme())
+			b := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(operatorAlone(c))
 			if tc.policy != nil {
 				b = b.WithObjects(tc.policy.DeepCopy())
 			}
-			r := &Reconciler{Client: b.Build()}
+			r := &Reconciler{Client: b.Build(), Bib: testBib()}
 			if tc.last != nil {
 				r.MetricsProof = func(_ context.Context, _ *v1alpha1.TakeCareCoach, connector, asked string) (callrule.Record, error) {
 					if connector != connProm || asked != rule.CEL() {

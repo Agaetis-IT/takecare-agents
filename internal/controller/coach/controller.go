@@ -264,16 +264,24 @@ func (r *Reconciler) reconcileCoach(ctx context.Context, c *v1alpha1.TakeCareCoa
 // connector given to its agent with its allow-list (its policy before
 // it), the A2A route to its agent, and its model route once the model is
 // resolved; it prunes the rest, routes before their policies. The metrics
-// route is the collector's, under its argument rule (metricsRoute). A
-// route that fails to apply does not stop the others, the A2A and
-// model routes or the prune: its previous objects are kept as they are,
-// and the failures are returned together, so the Coach is reconciled
-// again.
+// route is the collector's, under its argument rule (metricsRoute): the
+// policy that admits the operator alone on it comes first, whatever the
+// agent's state, so that a connector moved from one of the agent's slots
+// admits the agent no more. A route that fails to apply does not stop the
+// others, the A2A and model routes or the prune: its previous objects are
+// kept as they are, and the failures are returned together, so the Coach
+// is reconciled again.
 func (r *Reconciler) render(ctx context.Context, c *v1alpha1.TakeCareCoach, role routes.Role, gw routes.Gateway, b binding, model string) error {
 	keep := map[string]bool{}
 	var errs []error
 	for _, m := range b.all() {
 		keep[m.Connector] = true
+		if b.metricsRoute != nil && m.Connector == b.metricsRoute.Connector && r.Bib != nil {
+			if err := r.Bib.Close(ctx, r.Client, role, routes.MCPRouteName(role, m.Connector)); err != nil {
+				errs = append(errs, fmt.Errorf("route to connector %s: %w", m.Connector, err))
+				continue
+			}
+		}
 		if err := routes.EnsureMCP(ctx, r.Client, gw, role, m); err != nil {
 			errs = append(errs, fmt.Errorf("route to connector %s: %w", m.Connector, err))
 		}

@@ -28,7 +28,8 @@ var CoachKinds = [][2]string{
 // side Allowed runs too.
 type CallRule interface {
 	// Tool is the one tool it admits, Admits whether a call passes, and
-	// Canaries the calls it must refuse, made from one it admits.
+	// Canaries the calls to that tool it must refuse, made from one it
+	// admits.
 	Tool() string
 	Admits(tool string, args map[string]any) bool
 	Canaries(admitted map[string]any) ([]map[string]any, error)

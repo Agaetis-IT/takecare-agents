@@ -6,11 +6,13 @@
 package collect_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
@@ -19,6 +21,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,6 +54,35 @@ func (s *metricsServer) take() []map[string]any {
 	out := s.calls
 	s.calls = nil
 	return out
+}
+
+// denying is a server in front of another that answers a tools/call with a
+// 403 of its own, once it is told the body to give, and nothing otherwise.
+func denying(t *testing.T, server string) (string, *atomic.Pointer[string]) {
+	t.Helper()
+	target, err := url.Parse(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body atomic.Pointer[string]
+	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(&url.URL{Scheme: target.Scheme, Host: target.Host})
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(sent))
+		if says := body.Load(); says != nil && bytes.Contains(sent, []byte(`"`+toolsCall+`"`)) {
+			if strings.HasPrefix(*says, "{") {
+				w.Header().Set("Content-Type", "application/json")
+			}
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, *says)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + target.Path, &body
 }
 
 // startGateway runs the pinned image with the routes, by path: each has the
@@ -187,6 +219,13 @@ func callBody(tool, args string) string {
 	return `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + tool + `","arguments":` + args + `}}`
 }
 
+// The routes, under the rule and without it, each with the tool listed and
+// with none.
+const (
+	openPath, closedPath         = "/open", "/closed"
+	noRulePath, noRuleClosedPath = "/no-rule", "/no-rule-closed"
+)
+
 // The rendered rule on the pinned gateway's own engine, with no cluster
 // (make guard-corpus; needs Docker): the whole table, what goes around it,
 // and the canaries.
@@ -195,14 +234,15 @@ func TestCoachRouteOnTheGateway(t *testing.T) {
 	rule, admitted, closed := routes.CallsExpression(r.CEL()), routes.Expression([]string{collect.QueryTool}), routes.Expression(nil)
 	upstream := &metricsServer{}
 	tools := []mcptest.ToolSpec{{Name: collect.QueryTool, ReadOnly: true, Handle: upstream.handle}, {Name: rangeTool, ReadOnly: true, Handle: upstream.handle}}
-	at := startGateway(t, mcptest.Start(t, tools...).URL, map[string][2]string{
-		"/open": {rule, admitted}, "/closed": {rule, closed},
-		"/no-rule": {"", admitted}, "/no-rule-closed": {"", closed},
+	server, denies := denying(t, mcptest.Start(t, tools...).URL)
+	at := startGateway(t, server, map[string][2]string{
+		openPath: {rule, admitted}, closedPath: {rule, closed},
+		noRulePath: {"", admitted}, noRuleClosedPath: {"", closed},
 		// A tool list that would admit every tool: the rule holds alone.
 		"/rule-alone": {rule, "true"},
 		"/largest":    {routes.CallsExpression(scopeRule(t, largestScope()...).CEL()), admitted},
 	})
-	open, shut, alone := openSession(t, at+"/open"), openSession(t, at+"/closed"), openSession(t, at+"/rule-alone")
+	open, shut, alone := openSession(t, at+openPath), openSession(t, at+closedPath), openSession(t, at+"/rule-alone")
 	good := queryArgs(t, collect.QueryCPU, shop, time.Hour)
 	text, err := json.Marshal(good)
 	if err != nil {
@@ -264,14 +304,25 @@ func TestCoachRouteOnTheGateway(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for path, want := range map[string]mcp.CanaryVerdict{"/open": mcp.CanaryRefused, "/closed": mcp.CanaryRefused, "/no-rule": mcp.CanaryLetThrough, "/no-rule-closed": mcp.CanaryClosed} {
+		for path, want := range map[string]mcp.CanaryVerdict{openPath: mcp.CanaryRefused, closedPath: mcp.CanaryRefused, noRulePath: mcp.CanaryLetThrough, noRuleClosedPath: mcp.CanaryClosed} {
 			ep.URL = at + path
 			if got, status := c.QueryCanaries(t.Context(), ep, canary); got != want {
 				t.Errorf("the canaries on %s: %s (%d), want %s", path, got, status, want)
 			}
 			upstream.take()
 		}
-		ep.URL = at + "/open"
+		// A server that refuses the calls itself proves nothing of the rule.
+		for _, says := range []string{"denied", `{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"denied"}}`} {
+			denies.Store(&says)
+			for path, want := range map[string]mcp.CanaryVerdict{openPath: mcp.CanaryRefused, closedPath: mcp.CanaryRefused, noRulePath: mcp.CanaryClosed, noRuleClosedPath: mcp.CanaryClosed} {
+				ep.URL = at + path
+				if got, status := c.QueryCanaries(t.Context(), ep, canary); got != want {
+					t.Errorf("the canaries on %s, the server answering 403 %.8q: %s (%d), want %s", path, says, got, status, want)
+				}
+			}
+		}
+		denies.Store(nil)
+		ep.URL = at + openPath
 		res, err := c.Call(t.Context(), ep, collect.QueryTool, good)
 		if err != nil || res.Text != "ok" || len(upstream.take()) != 1 {
 			t.Errorf("the client's own call: %+v, %v", res, err)
