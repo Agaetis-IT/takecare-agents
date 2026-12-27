@@ -34,8 +34,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
+	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -308,14 +310,14 @@ func (r *Reconciler) render(ctx context.Context, in *v1alpha1.TakeCareIntendant,
 		state, metrics := b.rules[m.Connector]
 		var was, found bool
 		if metrics {
-			if was, found, err = admitsRules(ctx, r.Client, role, m.Connector); err != nil {
+			if was, found, err = callrule.Admits(ctx, r.Client, role, m.Connector, mcp.RulesTool); err != nil {
 				return false, err
 			}
 		}
 		if err := routes.EnsureMCP(ctx, r.Client, gw, role, m); err != nil {
 			return false, err
 		}
-		if metrics && found && was != state.open && state.canary {
+		if metrics && found && was != state.Open && state.Canary {
 			r.rulesRouteEvent(in, m.Connector, state)
 		}
 	}

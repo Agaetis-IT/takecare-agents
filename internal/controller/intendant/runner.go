@@ -29,6 +29,7 @@ import (
 
 	mapschema "github.com/agaetis-it/takecare-agents/api/map"
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	"github.com/agaetis-it/takecare-agents/internal/controller/connector"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
@@ -728,13 +729,13 @@ func (w *Runner) survey(ctx context.Context, s *v1alpha1.TakeCareSurvey) (v1alph
 		return out, none, fail(failImport, err)
 	}
 	var metrics *discovery.Metrics
-	blocked, why := "", notEnforced
+	blocked, why := "", callrule.NotEnforced
 	if m, _ := w.endpoint(ctx, &in, c.Metrics, v1alpha1.ConnectorMetrics, []string{mcp.RulesTool}, stateTools, route); m != nil {
 		// Fail closed for that layer only: no get_rules while the gateway
 		// does not enforce its argument rule, as its status says first and
 		// its refusal of the canary proves.
 		// The route admits get_rules only in the state the Reconciler
-		// renders from the same inputs (rulesRouteState): a refused canary
+		// renders from the same inputs (callrule.State): a refused canary
 		// on a closed route proves the rule, and the next survey reads.
 		switch ok, problem, err := routes.CallRuleEnforced(ctx, w.Reader, role, m.name, RulesCallCEL); {
 		case err != nil:
@@ -746,18 +747,18 @@ func (w *Runner) survey(ctx context.Context, s *v1alpha1.TakeCareSurvey) (v1alph
 			if err != nil {
 				return out, none, fail(failImport, err)
 			}
-			state := rulesRouteState(ok, problem, last)
+			state := callrule.State(ok, problem, last)
 			switch v := w.checkCallRule(ctx, &in, m); {
-			case v == mcp.CanaryRefused && state.open:
+			case v == mcp.CanaryRefused && state.Open:
 				metrics = &discovery.Metrics{Connector: m.name, Endpoint: m.ep}
 			case v == mcp.CanaryRefused:
 				blocked, why = m.name, proven
 			case v == mcp.CanaryLetThrough:
-				blocked, why = m.name, letThrough
+				blocked, why = m.name, callrule.LetThrough
 			case v == mcp.CanaryClosed:
-				blocked, why = m.name, canaryClosed
+				blocked, why = m.name, callrule.CanaryClosed
 			default:
-				blocked, why = m.name, notChecked
+				blocked, why = m.name, callrule.NotChecked
 			}
 		}
 	}

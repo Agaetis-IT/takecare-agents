@@ -5,20 +5,18 @@ package intendant
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -45,18 +43,6 @@ const RulesCallCEL = `!has(mcp.tool) || mcp.tool.name != "get_rules" || ` +
 	`mcp.tool.arguments.rule_name[0] == mcp.tool.arguments.rule_name[0] && mcp.tool.arguments.rule_name.all(n, n.matches("^[A-Za-z][A-Za-z0-9_]*$")))) && ` +
 	`(!has(mcp.tool.arguments.rule_group) || (size(mcp.tool.arguments.rule_group) > 0 && size(mcp.tool.arguments.rule_group) <= 8 && ` +
 	`mcp.tool.arguments.rule_group[0] == mcp.tool.arguments.rule_group[0] && mcp.tool.arguments.rule_group.all(g, g.matches("^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")))))`
-
-// notEnforced is the alerting layer's line while the gateway does not
-// enforce the rule: the runner does not call get_rules then.
-const notEnforced = "the gateway does not enforce the argument rule on the metrics route"
-
-// letThrough is the alerting layer's line when the gateway's status said
-// the rule is enforced but the gateway let the canary through.
-const letThrough = "the gateway let through a call its argument rule on the metrics route refuses"
-
-// notChecked is the alerting layer's line when the canary got neither a
-// refusal nor an answer: the rule is unproven, never read as enforced.
-const notChecked = "the gateway's argument rule on the metrics route could not be checked"
 
 // CallRuleCanary sends the call the argument rule must refuse
 // (mcp.Client.CallRuleCanary).
@@ -87,80 +73,40 @@ func (w *Runner) checkCallRule(ctx context.Context, in *v1alpha1.TakeCareIntenda
 	return verdict
 }
 
-// canaryClosed is the alerting layer's line when the canary passed the
-// argument rule and the route's tool list refused it: the rule is not
-// enforced, and the route no longer admits get_rules.
-const canaryClosed = "the gateway's argument rule on the metrics route is not enforced; the route's tool list refused the canary"
-
 // proven is the alerting layer's line in the survey whose canary the rule
 // refused while the route did not admit get_rules: informational, not a
 // problem; the next survey reads the rules.
 const proven = "the gateway's argument rule on the metrics route is proven: the rules are read from the next survey"
 
-// canaryRecord is the last completed survey's canary line on a connector.
-type canaryRecord struct {
-	survey, reason string
-}
-
-// problem says whether the line keeps the route closed.
-func (c canaryRecord) problem() bool {
-	return c.reason == letThrough || c.reason == notChecked || c.reason == canaryClosed
-}
-
-// rulesRoute is whether the metrics route admits get_rules by name, and
-// what ConnectorsReady says about it.
-type rulesRoute struct {
-	open    bool
-	problem string
-	// canary says the state comes from a survey's canary (closed by one,
-	// or reopened by a proof), the transitions a person should see; a
-	// route closed by the status alone, as before the gateway accepts the
-	// rule, is reported by the condition only.
-	canary bool
-}
-
-// rulesRouteState decides the metrics route (spec 10 §8), in one place:
-// closed while the gateway's status refuses the rule, and from a survey
-// whose canary was not refused until a survey's canary is refused again;
-// open otherwise, a new Intendant's included (spec 10 §8: its first survey
+// rulesRouteOf reads the two inputs of the route's state (callrule.State):
+// the gateway's status of the rule, and the last completed survey of the
+// Intendant. A new Intendant's route is open (spec 10 §8: its first survey
 // proves the rule before it reads).
-func rulesRouteState(statusOK bool, statusProblem string, last canaryRecord) rulesRoute {
-	switch {
-	case !statusOK:
-		return rulesRoute{problem: statusProblem}
-	case last.problem():
-		return rulesRoute{problem: fmt.Sprintf("survey %s: %s", last.survey, last.reason), canary: true}
-	}
-	return rulesRoute{open: true, canary: last.reason == proven}
-}
-
-// rulesRouteOf reads the state's two inputs: the gateway's status of the
-// rule, and the last completed survey of the Intendant.
-func rulesRouteOf(ctx context.Context, c client.Reader, in *v1alpha1.TakeCareIntendant, connector string, indexed bool) (rulesRoute, error) {
+func rulesRouteOf(ctx context.Context, c client.Reader, in *v1alpha1.TakeCareIntendant, connector string, indexed bool) (callrule.Route, error) {
 	ok, problem, err := routes.CallRuleEnforced(ctx, c, roleOf(in), connector, RulesCallCEL)
 	if err != nil {
-		return rulesRoute{}, err
+		return callrule.Route{}, err
 	}
 	last, err := lastCanary(ctx, c, in, connector, indexed)
 	if err != nil {
-		return rulesRoute{}, err
+		return callrule.Route{}, err
 	}
-	return rulesRouteState(ok, problem, last), nil
+	return callrule.State(ok, problem, last), nil
 }
 
 // lastCanary is the canary line the latest completed survey of the
 // Intendant left on a connector: let through, unproven, closed or proven;
 // empty when its canary was refused on an open route, it sent none, or no
-// survey has completed. A survey blocked by the status says notEnforced,
-// which the status read already reports. Read from the surveys' status, it
+// survey has completed. A survey blocked by the status says so
+// (callrule.NotEnforced), which the status read already reports. Read from the surveys' status, it
 // survives a restart; each survey proves the rule again, so the last one
 // completed counts (its completedAt, which the runner writes; surveys of
 // one Intendant run one at a time). Surveys completed in the same second
 // all count: a problem in any of them wins, then a proof.
-func lastCanary(ctx context.Context, c client.Reader, in *v1alpha1.TakeCareIntendant, connector string, indexed bool) (canaryRecord, error) {
+func lastCanary(ctx context.Context, c client.Reader, in *v1alpha1.TakeCareIntendant, connector string, indexed bool) (callrule.Record, error) {
 	list, err := surveysOf(ctx, c, in, indexed)
 	if err != nil {
-		return canaryRecord{}, err
+		return callrule.Record{}, err
 	}
 	var latest *metav1.Time
 	done := make([]*v1alpha1.TakeCareSurvey, 0, len(list))
@@ -176,13 +122,14 @@ func lastCanary(ctx context.Context, c client.Reader, in *v1alpha1.TakeCareInten
 	}
 	last := slices.DeleteFunc(done, func(s *v1alpha1.TakeCareSurvey) bool { return !s.Status.CompletedAt.Equal(latest) })
 	slices.SortFunc(last, func(a, b *v1alpha1.TakeCareSurvey) int { return strings.Compare(a.Name, b.Name) })
-	var out canaryRecord
+	var out callrule.Record
 	for _, s := range last {
-		r := canaryRecord{survey: s.Name, reason: canaryLine(s, connector)}
-		if r.problem() {
+		line := canaryLine(s, connector)
+		r := callrule.Record{Run: "survey " + s.Name, Reason: line, Proven: line == proven}
+		if r.Problem() {
 			return r, nil
 		}
-		if r.reason == proven && out.reason == "" {
+		if r.Proven && out.Reason == "" {
 			out = r
 		}
 	}
@@ -199,7 +146,7 @@ func canaryLine(s *v1alpha1.TakeCareSurvey, connector string) string {
 		for _, n := range l.NotSeen {
 			switch {
 			case n.Ref != connector:
-			case n.Reason == letThrough, n.Reason == notChecked, n.Reason == canaryClosed, n.Reason == proven:
+			case n.Reason == callrule.LetThrough, n.Reason == callrule.NotChecked, n.Reason == callrule.CanaryClosed, n.Reason == proven:
 				return n.Reason
 			}
 		}
@@ -207,34 +154,17 @@ func canaryLine(s *v1alpha1.TakeCareSurvey, connector string) string {
 	return ""
 }
 
-// admitsRules says whether a metrics route's MCP authorization admits
-// get_rules as the gateway has it now; found is false before the first
-// rendering.
-func admitsRules(ctx context.Context, c client.Reader, role routes.Role, connector string) (admits, found bool, err error) {
-	policy := &unstructured.Unstructured{}
-	policy.SetGroupVersionKind(routes.PolicyGVK)
-	err = c.Get(ctx, client.ObjectKey{Namespace: role.Namespace, Name: routes.MCPPolicyName(role, connector)}, policy)
-	switch {
-	case apierrors.IsNotFound(err):
-		return false, false, nil
-	case err != nil:
-		return false, false, fmt.Errorf("get the tool list of %s: %w", connector, err)
-	}
-	exprs, _, _ := unstructured.NestedStringSlice(policy.Object, "spec", "backend", "mcp", "authorization", "policy", "matchExpressions")
-	return slices.Equal(exprs, []string{routes.Expression([]string{mcp.RulesTool})}), true, nil
-}
-
 // rulesRouteEvent says a metrics route's change of state, for a person:
 // closed (Warning, with the survey and its line) or reopened (Normal).
-func (r *Reconciler) rulesRouteEvent(in *v1alpha1.TakeCareIntendant, connector string, state rulesRoute) {
+func (r *Reconciler) rulesRouteEvent(in *v1alpha1.TakeCareIntendant, connector string, state callrule.Route) {
 	if r.Recorder == nil {
 		return
 	}
-	if state.open {
+	if state.Open {
 		r.Recorder.Eventf(in, nil, corev1.EventTypeNormal, ReasonMetricsRouteReopened, "Reconcile",
 			"the route to %s admits get_rules again: the gateway's argument rule is proven", connector)
 		return
 	}
 	r.Recorder.Eventf(in, nil, corev1.EventTypeWarning, ReasonMetricsRouteClosed, "Reconcile",
-		"the route to %s no longer admits get_rules: %s", connector, state.problem)
+		"the route to %s no longer admits get_rules: %s", connector, state.Problem)
 }

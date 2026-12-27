@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
@@ -149,7 +150,7 @@ func TestArgumentRuleGate(t *testing.T) {
 	f.surveyed(t, gated, mapServer(t, nil), func(in *v1alpha1.TakeCareIntendant) {
 		in.Spec.Connectors.Metrics = []string{connMetrics}
 	})
-	blocked := []discovery.NotSeen{{Ref: connMetrics, Reason: notEnforced}}
+	blocked := []discovery.NotSeen{{Ref: connMetrics, Reason: callrule.NotEnforced}}
 	for i, step := range []struct {
 		name, accepted, attached, message string
 	}{
@@ -214,9 +215,9 @@ func canarySteps(t *testing.T, f *fixture, calls *atomic.Int32) {
 		verdict mcp.CanaryVerdict
 		reason  string
 	}{
-		{"stale status: the canary let through", mcp.CanaryLetThrough, letThrough},
-		{"the canary unproven", mcp.CanaryPending, notChecked},
-		{"the canary refused by the closed route's tool list", mcp.CanaryClosed, canaryClosed},
+		{"stale status: the canary let through", mcp.CanaryLetThrough, callrule.LetThrough},
+		{"the canary unproven", mcp.CanaryPending, callrule.NotChecked},
+		{"the canary refused by the closed route's tool list", mcp.CanaryClosed, callrule.CanaryClosed},
 	} {
 		f.canary.verdict.Store(step.verdict)
 		f.passClock.jump(time.Minute) // each survey completes after the last
@@ -239,7 +240,7 @@ func canarySteps(t *testing.T, f *fixture, calls *atomic.Int32) {
 			t.Errorf("%s: the route still admits get_rules", step.name)
 		}
 	}
-	if e := f.events(t, ReasonMetricsRouteClosed); len(e) != 1 || !strings.Contains(e[0], "survey gated-let-through: "+letThrough) {
+	if e := f.events(t, ReasonMetricsRouteClosed); len(e) != 1 || !strings.Contains(e[0], "survey gated-let-through: "+callrule.LetThrough) {
 		t.Errorf("MetricsRouteClosed events %v, want one naming the first survey", e)
 	}
 	// Recovery: the rule refuses the canary on the closed route; that survey
@@ -294,7 +295,7 @@ func canarySteps(t *testing.T, f *fixture, calls *atomic.Int32) {
 // get_rules.
 func (f *fixture) admitsRules(t *testing.T) bool {
 	t.Helper()
-	ok, found, err := admitsRules(context.Background(), f.c, roleOf(&v1alpha1.TakeCareIntendant{Name: gated, Namespace: ns}), connMetrics)
+	ok, found, err := callrule.Admits(context.Background(), f.c, roleOf(&v1alpha1.TakeCareIntendant{Name: gated, Namespace: ns}), connMetrics, mcp.RulesTool)
 	if err != nil || !found {
 		t.Fatalf("the metrics route's tool list: found %v, %v", found, err)
 	}

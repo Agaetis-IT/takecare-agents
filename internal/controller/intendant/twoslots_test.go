@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/surveyagent"
@@ -148,7 +149,7 @@ func TestBindingUnion(t *testing.T) {
 		{"metrics then cluster, closed", []func(*binding){metrics(false), cluster}, []string{toolQuery, toolNamespaces}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := binding{rules: map[string]rulesRoute{}}
+			b := binding{rules: map[string]callrule.Route{}}
 			for _, slot := range tc.slots {
 				slot(&b)
 			}
