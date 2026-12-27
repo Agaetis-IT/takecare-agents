@@ -23,6 +23,11 @@ const (
 	// does.
 	maxFacts = 20
 	maxID    = 512
+	// The first facts that count a finding's others, and the one left in
+	// place of those the byte cap takes.
+	factRequests  = "missingRequests"
+	factConflicts = "limitRangeConflicts"
+	factOmitted   = "factsOmitted"
 )
 
 // rules give each check its layer and severity.
@@ -378,8 +383,19 @@ func cut[T any](list []T, over *int, of ...func(T) string) []T {
 	return list
 }
 
-// thin drops the facts of the findings that hold the most, until over
-// bytes are gone: a finding without them still says what gives, and where.
+// thinned is the one fact left of several: the first when it counts the
+// others, else how many there were, at the first one's field.
+func thinned(facts []v1alpha1.PeakFact) []v1alpha1.PeakFact {
+	first := facts[0]
+	if !slices.Contains([]string{factRequests, factBudgets, factConflicts}, first.Name) {
+		first = count(factOmitted, len(facts), first.From)
+	}
+	return []v1alpha1.PeakFact{first}
+}
+
+// thin leaves one fact to the findings that hold the most, until over bytes
+// are gone: such a finding still says what gives, where, and that it lost
+// its facts.
 func thin(findings []v1alpha1.PeakFinding, over *int) {
 	bySize := func(a, b int) int { return size(findings[b].Facts) - size(findings[a].Facts) }
 	order := make([]int, len(findings))
@@ -391,8 +407,12 @@ func thin(findings []v1alpha1.PeakFinding, over *int) {
 		if *over <= 0 {
 			return
 		}
-		*over -= size(findings[i].Facts)
-		findings[i].Facts = nil
+		all := findings[i].Facts
+		if len(all) < 2 {
+			continue
+		}
+		findings[i].Facts = thinned(all)
+		*over -= size(all) - size(findings[i].Facts)
 	}
 }
 

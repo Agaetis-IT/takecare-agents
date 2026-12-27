@@ -337,6 +337,47 @@ func TestBlindJoined(t *testing.T) {
 	}
 }
 
+// Findings lose their facts from the most of them on, no more than needed,
+// and what is left of one says how many it lost, its bytes counted.
+func TestThin(t *testing.T) {
+	pairs := func(n int) []v1alpha1.PeakFact {
+		return slices.Repeat([]v1alpha1.PeakFact{count(factPods, 3, fieldReplicas), count(fieldMinAvailable, 3, "spec.minAvailable")}, n)
+	}
+	requests := facts{list: pairs(4), n: 8}
+	budgets := facts{list: pairs(9), n: 24, cut: true}
+	all := [][]v1alpha1.PeakFact{nil, pairs(1), pairs(6), pairs(1)[:1], requests.counted(factRequests, "spec.template.spec"), budgets.counted(factBudgets, "spec.selector")}
+	lost := []v1alpha1.PeakFact{count(factOmitted, 12, fieldReplicas)}
+	for _, tc := range []struct {
+		name string
+		want [][]v1alpha1.PeakFact
+	}{
+		{"none", all},
+		{"the largest", [][]v1alpha1.PeakFact{all[0], all[1], all[2], all[3], all[4], all[5][:1]}},
+		{"two", [][]v1alpha1.PeakFact{all[0], all[1], lost, all[3], all[4], all[5][:1]}},
+		{"all", [][]v1alpha1.PeakFact{all[0], {count(factOmitted, 2, fieldReplicas)}, lost, all[3], all[4][:1], all[5][:1]}},
+	} {
+		list := func(of [][]v1alpha1.PeakFact) (out []v1alpha1.PeakFinding) {
+			for _, f := range of {
+				out = append(out, v1alpha1.PeakFinding{Facts: f})
+			}
+			return out
+		}
+		got, want := list(all), list(tc.want)
+		// Exactly what these free: one more would be too many.
+		over := size(got) - size(want)
+		thin(got, &over)
+		if diff := cmp.Diff(want, got); diff != "" || over != 0 {
+			t.Errorf("%s: %d bytes over, findings (-want +got):\n%s", tc.name, over, diff)
+		}
+	}
+	// Nothing more to lose: what is over stays over.
+	bare := []v1alpha1.PeakFinding{{}, {Facts: pairs(1)[:1]}}
+	over := 100
+	if thin(bare, &over); over != 100 || len(bare[1].Facts) != 1 {
+		t.Errorf("%d bytes over, findings %+v", over, bare)
+	}
+}
+
 // The namespaces share the blind spots, and at the API's bound on
 // namespaces each keeps its own of everything: the facts go first.
 func TestNamespacesShare(t *testing.T) {
@@ -380,8 +421,11 @@ func TestNamespacesShare(t *testing.T) {
 	thinned := 0
 	for _, f := range r.Findings {
 		kept[ofFinding(f)]++
-		if f.Check == v1alpha1.CheckLimitRange && f.Facts == nil {
+		if f.Check == v1alpha1.CheckLimitRange && len(f.Facts) == 1 {
 			thinned++
+			if f.Facts[0].Name != factOmitted || f.Facts[0].Value != "20" {
+				t.Errorf("%s says %+v of its facts", f.ID, f.Facts[0])
+			}
 		}
 	}
 	for _, c := range r.Changes {

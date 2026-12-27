@@ -109,7 +109,7 @@ func (s *space) missing(rv *review, w *workload) {
 	}
 	if found.n > 0 {
 		rv.find(v1alpha1.CheckHPARequest, w.ref, s.reference("autoscaling", kindHPA, w.hpas[first].name),
-			found.counted("missingRequests", from)...)
+			found.counted(factRequests, from)...)
 	}
 }
 

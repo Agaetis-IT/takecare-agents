@@ -41,8 +41,9 @@ var (
 )
 
 // maxItems bounds each list kept of an object, since the checks go through
-// them together: containers, metrics, policies, recommendations, limit
-// items, a selector's requirements and their values. Kubernetes sets no
+// them together and a review keeps them to its end: containers, a pod's
+// labels, metrics, policies, recommendations, limit items, a selector's
+// requirements and their values. Kubernetes sets no
 // bound; a hundred is several times what a pod that runs holds (the floor
 // itself lists 16 containers). An object past it is not read.
 const maxItems = 100
@@ -276,7 +277,7 @@ func parseWorkload(raw json.RawMessage, ref v1alpha1.WorkloadRef) (*workload, er
 		} `json:"spec"`
 	}](raw)
 	pod := o.Spec.Template.Spec
-	if err != nil || len(pod.Containers) == 0 || tooMany(len(pod.Containers), len(pod.InitContainers)) {
+	if err != nil || len(pod.Containers) == 0 || tooMany(len(pod.Containers), len(pod.InitContainers), len(o.Spec.Template.Metadata.Labels)) {
 		return nil, errShape
 	}
 	w := &workload{ref: ref, replicas: 1, labels: o.Spec.Template.Metadata.Labels, pod: pod.Resources}

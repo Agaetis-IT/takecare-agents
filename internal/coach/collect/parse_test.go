@@ -191,6 +191,9 @@ func TestTooMany(t *testing.T) {
 		"init containers": {kindDeployment, func(n int) string {
 			return "spec: {template: {spec: {containers: [{name: app}], initContainers: [" + times(n, "{name: mesh, restartPolicy: Always}") + "]}}}"
 		}},
+		"pod labels": {kindDeployment, func(n int) string {
+			return "spec: {template: {metadata: {labels: {" + named(n, "l%d: x") + "}}, spec: {containers: [{name: app}]}}}"
+		}},
 		"metrics": {kindHPA, func(n int) string {
 			return "spec: {scaleTargetRef: {kind: Deployment, name: api}, maxReplicas: 2, metrics: [" + times(n, "{type: Pods, pods: {target: {type: AverageValue}}}") + "]}"
 		}},

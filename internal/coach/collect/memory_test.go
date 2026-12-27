@@ -23,24 +23,51 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
 
-// heavy is an MCP server of Deployments that each have many environment
-// entries, the shortest there are: what decodes to the most memory. It
-// keeps one answer, and writes it for each object.
+// body is what every object of a kind is: how many there are, and the two
+// copies an answer holds of one, as escaped text and as its spec.
+type body struct {
+	objects    int
+	text, spec string
+}
+
+// heavy is an MCP server of large workloads, by kind. It keeps one answer
+// for each kind, and writes it for each object.
 type heavy struct {
-	objects int
-	stream  bool
-	// text and env are the two copies of the entries an answer holds.
-	text, env string
-	gets      atomic.Int64
+	kinds  map[string]body
+	stream bool
+	gets   atomic.Int64
 	// resumed counts the streams asked for again where they stopped.
 	resumed atomic.Int64
 }
 
-// entries are as many as an object of etcd's 1.5 MiB holds.
-const entries = 150_000
+const (
+	statefulSetKind = "StatefulSet"
+	// entries are as many as an object of etcd's 1.5 MiB holds.
+	entries = 150_000
+	// mostEntries are as many as the client's 8 MiB let through.
+	mostEntries = 240_000
+)
+
+// environment are objects of many environment entries, the shortest there
+// are: what decodes to the most memory.
+func environment(objects, entries int) body {
+	return body{objects: objects, text: strings.Repeat(`        - name: a\n`, entries),
+		spec: `{"replicas":0,"template":{"spec":{"containers":[{"name":"app","env":[` + strings.Repeat(`{"name":"a"},`, entries-1) + `{"name":"a"}]}]}}}`}
+}
+
+// labelled are objects of many labels, which a workload keeps.
+func labelled(objects, labels int) body {
+	var text, spec strings.Builder
+	for i := range labels {
+		fmt.Fprintf(&text, `        l%d: \"\"\n`, i)
+		fmt.Fprintf(&spec, `"l%d":"",`, i)
+	}
+	return body{objects: objects, text: text.String(),
+		spec: `{"replicas":0,"template":{"metadata":{"labels":{` + strings.TrimSuffix(spec.String(), ",") + `}},"spec":{"containers":[{"name":"app"}]}}}`}
+}
 
 func newHeavy(objects, entries int) *heavy {
-	return &heavy{objects: objects, text: strings.Repeat(`        - name: a\n`, entries), env: strings.Repeat(`{"name":"a"},`, entries-1) + `{"name":"a"}`}
+	return &heavy{kinds: map[string]body{deploy: environment(objects, entries)}}
 }
 
 func (h *heavy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -81,19 +108,21 @@ func (h *heavy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	write(`{"jsonrpc":"2.0","id":`, string(call.ID), `,"result":`)
 	defer write(end)
 	args := call.Params.Arguments
+	kind := args["kind"]
+	b := h.kinds[kind]
 	switch {
 	case call.Method != "tools/call":
 		write(`{"protocolVersion":"`, call.Params.ProtocolVersion, `","capabilities":{"tools":{}},"serverInfo":{"name":"heavy","version":"1"}}`)
 	case args["name"] != "":
 		h.gets.Add(1)
-		write(`{"content":[{"type":"text","text":"`, h.text, `"}],"structuredContent":{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"namespace":"shop","name":"`,
-			args["name"], `"},"spec":{"replicas":0,"template":{"spec":{"containers":[{"name":"app","env":[`, h.env, `]}]}}}}}`)
-	case args["kind"] != deploy:
+		write(`{"content":[{"type":"text","text":"`, b.text, `"}],"structuredContent":{"apiVersion":"apps/v1","kind":"`, kind,
+			`","metadata":{"namespace":"shop","name":"`, args["name"], `"},"spec":`, b.spec, `}}`)
+	case b.objects == 0:
 		write(`{"content":[{"type":"text","text":""}]}`)
 	default:
-		items := make([]string, 0, h.objects)
-		for i := range h.objects {
-			items = append(items, fmt.Sprintf(`{"apiVersion":"apps/v1","kind":"Deployment","Namespace":"shop","Name":"api-%04d"}`, i))
+		items := make([]string, 0, b.objects)
+		for i := range b.objects {
+			items = append(items, fmt.Sprintf(`{"apiVersion":"apps/v1","kind":%q,"Namespace":"shop","Name":"api-%04d"}`, kind, i))
 		}
 		write(`{"content":[{"type":"text","text":"t"}],"structuredContent":{"items":[`, strings.Join(items, ","), `]}}`)
 	}
@@ -146,33 +175,43 @@ func byReason(res collect.Result) map[v1alpha1.PeakBlindSpotReason]int {
 }
 
 // One review keeps to a share of the operator's 512 MiB, whatever the
-// objects hold: large answers are read one at a time, and no more of them
-// once the review has read its 64 MiB.
+// objects hold: large answers are read one at a time, no more of them once
+// the review has read its 64 MiB, and no long list of an object is kept.
 func TestMemory(t *testing.T) {
-	const ceiling = 150 << 20
+	// The highest readings are about 250 MiB, on one processor. With many
+	// labels kept, or large answers read together, they pass 330.
+	const ceiling = 300 << 20
 	for _, tc := range []struct {
-		objects int
-		gets    int64
-		cut     map[v1alpha1.PeakBlindSpotReason]int
+		name  string
+		kinds map[string]body
+		gets  int64
+		blind map[v1alpha1.PeakBlindSpotReason]int
 	}{
 		// Each is asked for twice: beside others, then alone.
-		{8, 16, map[v1alpha1.PeakBlindSpotReason]int{}},
-		// 64 MiB hold 13 answers of 4.7 MiB; the 14th passes them.
-		{40, 40 + 14, map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindAnswerCut: 27}},
+		{"8 large", map[string]body{deploy: environment(8, entries)}, 16, map[v1alpha1.PeakBlindSpotReason]int{}},
+		// 64 MiB hold 13 answers of 4.7 MiB; the 14th passes them. Of the
+		// 100, only the 64 called together were asked for before it.
+		{"100 large", map[string]body{deploy: environment(100, entries)}, 64 + 14, map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindAnswerCut: 87}},
+		// The most one review holds. 64 MiB hold 8 of these answers.
+		{"20 of the largest", map[string]body{deploy: environment(20, mostEntries)}, 20 + 9, map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindAnswerCut: 12}},
+		// Those with many labels are read together, then two alone, the
+		// second past the 64 MiB. One blind spot stands for all the first.
+		{"many labels", map[string]body{deploy: labelled(280, 6500), statefulSetKind: environment(2, mostEntries)}, 280 + 2 + 2,
+			map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindAnswerUnknown: 1, v1alpha1.PeakBlindAnswerCut: 1}},
 	} {
-		h := newHeavy(tc.objects, entries)
+		h := &heavy{kinds: tc.kinds}
 		var res collect.Result
 		top := highest(func() { res = through(t, h) })
-		t.Logf("%d objects: %d MiB", tc.objects, top>>20)
+		t.Logf("%s: %d MiB, %d gets, %v", tc.name, top>>20, h.gets.Load(), byReason(res))
 		if top > ceiling {
-			t.Errorf("%d objects: the heap went up by %d MiB, want at most %d", tc.objects, top>>20, ceiling>>20)
+			t.Errorf("%s: the heap went up by %d MiB, want at most %d", tc.name, top>>20, ceiling>>20)
 		}
 		// The first pass may be ended before the server counts it.
 		if n := h.gets.Load(); n > tc.gets {
-			t.Errorf("%d objects: %d gets, want at most %d", tc.objects, n, tc.gets)
+			t.Errorf("%s: %d gets, want at most %d", tc.name, n, tc.gets)
 		}
-		if diff := cmp.Diff(tc.cut, byReason(res)); diff != "" {
-			t.Errorf("%d objects: blind spots (-want +got):\n%s", tc.objects, diff)
+		if diff := cmp.Diff(tc.blind, byReason(res)); diff != "" {
+			t.Errorf("%s: blind spots (-want +got):\n%s", tc.name, diff)
 		}
 	}
 }
@@ -215,9 +254,12 @@ func (refusing) RoundTrip(*http.Request) (*http.Response, error) {
 func TestEndpointClient(t *testing.T) {
 	in := serve(t, workload("api", requested), nothing, list, get)
 	in.Clusters[0].Endpoint.HTTP = &http.Client{Timeout: 10 * time.Second}
-	got, err := collect.Collect(t.Context(), &mcp.Client{HTTP: &http.Client{Transport: refusing{}}}, in)
-	if err != nil {
-		t.Fatal(err)
+	// The operator's own may be none.
+	for _, own := range []*http.Client{{Transport: refusing{}}, nil} {
+		got, err := collect.Collect(t.Context(), &mcp.Client{HTTP: own}, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect(t, "findings", findings(got), []string{noPDB})
 	}
-	expect(t, "findings", findings(got), []string{noPDB})
 }

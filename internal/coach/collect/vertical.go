@@ -171,7 +171,7 @@ func (s *space) above(rv *review, w *workload, v *vpa) {
 	}
 	list := found.list
 	if found.cut {
-		list = found.counted("limitRangeConflicts", "spec.limits")
+		list = found.counted(factConflicts, "spec.limits")
 	}
 	rv.find(v1alpha1.CheckLimitRange, w.ref, s.reference("", kindLimitRange, s.ranges[first].name), list...)
 }

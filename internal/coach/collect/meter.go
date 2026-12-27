@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -30,9 +31,9 @@ func (m *meter) over() bool { return m.limit > 0 && m.read.Load() > m.limit }
 
 // endpoint is the endpoint with its responses read through the meter.
 func (m *meter) endpoint(c *mcp.Client, ep mcp.Endpoint) mcp.Endpoint {
-	client := *c.HTTP
-	if ep.HTTP != nil {
-		client = *ep.HTTP
+	var client http.Client
+	if own := cmp.Or(ep.HTTP, c.HTTP); own != nil {
+		client = *own
 	}
 	client.Transport = metered{base: client.Transport, meter: m}
 	ep.HTTP = &client
