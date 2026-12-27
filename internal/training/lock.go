@@ -130,19 +130,26 @@ func (t *Trainer) withRunDir(ctx context.Context, fn func(dir string) error) err
 	for range 5 {
 		dir, lock, err := t.makeRunDir(ctx)
 		if err != nil {
-			return fmt.Errorf("make a run directory: %w", err)
+			return fmt.Errorf("%w: %w", errRunDir, err)
 		}
 		if lock == nil {
 			continue // swept before it was locked: another one
 		}
 		err = fn(dir)
-		// Removed before its lock is released, so that no sweep meets it.
+		// Removed before its lock is released, so that no sweep meets it. One
+		// that listed it before may make its lock file again meanwhile, once.
 		rmErr := os.RemoveAll(dir)
+		if rmErr != nil {
+			rmErr = os.RemoveAll(dir)
+		}
 		_ = lock.Close()
 		return errors.Join(err, rmErr)
 	}
-	return fmt.Errorf("make a run directory in %s: each one was removed before it was locked", t.dir())
+	return fmt.Errorf("%w in %s: each one was removed before it was locked", errRunDir, t.dir())
 }
+
+// errRunDir: no run directory could be made, so no binary ran.
+var errRunDir = errors.New("make a run directory")
 
 // makeRunDir makes a run directory and locks its lock file, under
 // runs.lock. It returns no lock when the path no longer names the
@@ -160,10 +167,16 @@ func (t *Trainer) makeRunDir(ctx context.Context) (string, *os.File, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	made, err := os.Lstat(dir)
+	// Held open until the comparison: a directory made again meanwhile could
+	// otherwise get the same inode.
+	made, err := openDir(dir)
 	if err != nil {
-		return "", nil, nil //nolint:nilerr // gone already: the caller makes another one
+		if _, gone := os.Lstat(dir); os.IsNotExist(gone) {
+			return "", nil, nil
+		}
+		return "", nil, err
 	}
+	defer func() { _ = made.Close() }()
 	if err := restrict(dir, true); err != nil {
 		return "", nil, err
 	}
@@ -180,7 +193,7 @@ func (t *Trainer) makeRunDir(ctx context.Context) (string, *os.File, error) {
 		_ = lock.Close()
 		return "", nil, err
 	}
-	if now, err := os.Lstat(dir); !ok || err != nil || !os.SameFile(made, now) {
+	if !ok || !samePath(made, dir) {
 		_ = lock.Close()
 		return "", nil, nil
 	}

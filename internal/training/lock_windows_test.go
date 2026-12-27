@@ -30,6 +30,35 @@ func checkPrivate(t *testing.T, path string, _ bool) {
 	}
 }
 
+// Windows: a directory held open can still be renamed and removed, and its
+// handle then differs from what its path names.
+func TestWindowsOpenDir(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run-1")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := openDir(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if !samePath(f, path) {
+		t.Error("the path names another directory")
+	}
+	if err := os.Rename(path, path+sweptSuffix); err != nil {
+		t.Fatalf("rename while held: %v", err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if samePath(f, path) {
+		t.Error("a directory made again passes for the one held")
+	}
+	if err := os.Remove(path + sweptSuffix); err != nil {
+		t.Errorf("remove while held: %v", err)
+	}
+}
+
 // Windows: the content stays readable while the file is locked, and the
 // file can be deleted by its holder, and while another process holds it.
 func TestWindowsLockFile(t *testing.T) {

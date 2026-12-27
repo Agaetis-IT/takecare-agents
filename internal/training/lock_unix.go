@@ -21,6 +21,11 @@ func openLock(path string, create bool) (*os.File, error) {
 	return os.OpenFile(path, flags, 0o600) //nolint:gosec // G304: a lock file of the training state directory
 }
 
+// openDir opens a directory, to compare it with its path later.
+func openDir(path string) (*os.File, error) {
+	return os.Open(path) //nolint:gosec // G304: a run directory of the training state directory
+}
+
 // tryLock takes an exclusive advisory lock on f without waiting: false
 // when another open file holds it, an error for any other failure. The
 // kernel releases it when f is closed, or its process ends.

@@ -18,17 +18,31 @@ const lockOffset = 1 << 30
 // openLock opens a lock file, creating it when create is set, with
 // FILE_SHARE_DELETE, so that down can delete a file that is still open.
 func openLock(path string, create bool) (*os.File, error) {
-	p, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
-	}
 	disposition := uint32(windows.OPEN_EXISTING)
 	if create {
 		disposition = windows.OPEN_ALWAYS
 	}
-	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE,
+	return openShared(path, windows.GENERIC_READ|windows.GENERIC_WRITE, disposition, windows.FILE_ATTRIBUTE_NORMAL)
+}
+
+// openDir opens a directory, to compare it with its path later. It reads
+// its attributes only, and FILE_SHARE_DELETE lets it be renamed and removed
+// meanwhile. A link is opened itself, not what it leads to.
+func openDir(path string) (*os.File, error) {
+	return openShared(path, windows.FILE_READ_ATTRIBUTES, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT)
+}
+
+// openShared opens path without keeping anyone from reading, writing,
+// renaming or deleting it.
+func openShared(path string, access, disposition, flags uint32) (*os.File, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	h, err := windows.CreateFile(p, access,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, disposition, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		nil, disposition, flags, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
