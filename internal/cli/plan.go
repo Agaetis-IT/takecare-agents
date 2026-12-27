@@ -204,22 +204,23 @@ func severityRank(s v1alpha1.Severity) int {
 }
 
 // text is the maintenance as a person reads it. Every string the model
-// or a tool wrote goes through printable.
+// or a tool wrote goes through kubeview.Line, so that none starts a line
+// of its own.
 func (p *PlanReview) text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Maintenance %s by %s", p.Maintenance, p.Mecano)
+	fmt.Fprintf(&b, "Maintenance %s by %s", kubeview.Line(p.Maintenance), kubeview.Line(p.Mecano))
 	for _, s := range []string{p.Trigger, p.Level} {
 		if s != "" {
-			fmt.Fprintf(&b, ", %s", s)
+			fmt.Fprintf(&b, ", %s", kubeview.Line(s))
 		}
 	}
-	fmt.Fprintf(&b, ": %s%s\n", cmp.Or(p.Phase, "no phase yet"), reasonText(kubeview.Printable(p.Reason)))
+	fmt.Fprintf(&b, ": %s%s\n", kubeview.Line(cmp.Or(p.Phase, "no phase yet")), reasonText(kubeview.Line(p.Reason)))
 	if pub := p.Published; pub != nil {
 		state := "not published"
 		if pub.OK {
-			state = "published to " + kubeview.Printable(cmp.Or(pub.Destination, pub.Connector))
+			state = "published to " + kubeview.Line(cmp.Or(pub.Destination, pub.Connector))
 		}
-		fmt.Fprintf(&b, "%s%s\n", state, suffix(kubeview.Printable(pub.Reason)))
+		fmt.Fprintf(&b, "%s%s\n", state, suffix(kubeview.Line(pub.Reason)))
 	}
 
 	fmt.Fprintf(&b, "\nFindings (%d", len(p.Findings))
@@ -231,7 +232,7 @@ func (p *PlanReview) text() string {
 		b.WriteString("  none\n")
 	}
 	for _, f := range p.Findings {
-		fmt.Fprintf(&b, "  %-5s  %s\n         %s\n", f.Severity, kubeview.Printable(f.ID), kubeview.Printable(f.Text))
+		fmt.Fprintf(&b, "  %-5s  %s\n         %s\n", kubeview.Line(string(f.Severity)), kubeview.Line(f.ID), kubeview.Line(f.Text))
 		writeEvidence(&b, "         ", f.Evidence)
 	}
 
@@ -248,9 +249,9 @@ func (p *PlanReview) text() string {
 			b.WriteString("  no step\n")
 		}
 		for i, s := range p.Plan.Steps {
-			fmt.Fprintf(&b, "  %d. %s  [%s]\n     %s\n", i+1, kubeview.Printable(s.ID), s.Class, kubeview.Printable(s.Text))
+			fmt.Fprintf(&b, "  %d. %s  [%s]\n     %s\n", i+1, kubeview.Line(s.ID), kubeview.Line(string(s.Class)), kubeview.Line(s.Text))
 			if len(s.Findings) > 0 {
-				fmt.Fprintf(&b, "     answers: %s\n", kubeview.Printable(strings.Join(s.Findings, ", ")))
+				fmt.Fprintf(&b, "     answers: %s\n", kubeview.Line(strings.Join(s.Findings, ", ")))
 			}
 		}
 		b.WriteString("\nPull requests:\n")
@@ -258,14 +259,14 @@ func (p *PlanReview) text() string {
 			b.WriteString("  none opened\n")
 		}
 		for _, pr := range p.Plan.PullRequests {
-			fmt.Fprintf(&b, "  %s  %s  (%s)\n", kubeview.Printable(pr.Repository), kubeview.Printable(pr.URL), kubeview.Printable(pr.Branch))
+			fmt.Fprintf(&b, "  %s  %s  (%s)\n", kubeview.Line(pr.Repository), kubeview.Line(pr.URL), kubeview.Line(pr.Branch))
 		}
 	}
 
 	if len(p.BlindSpots) > 0 {
 		b.WriteString("\nBlind spots (not read):\n")
 		for _, s := range p.BlindSpots {
-			fmt.Fprintf(&b, "  %s: %s\n", kubeview.Printable(s.Ref), kubeview.Printable(s.Reason))
+			fmt.Fprintf(&b, "  %s: %s\n", kubeview.Line(s.Ref), kubeview.Line(s.Reason))
 		}
 	}
 	return b.String()
@@ -277,7 +278,7 @@ func writeEvidence(b *strings.Builder, indent string, ev []v1alpha1.Evidence) {
 	}
 	parts := make([]string, 0, len(ev))
 	for _, e := range ev {
-		parts = append(parts, kubeview.Printable(e.Tool)+suffix(kubeview.Printable(e.Record)))
+		parts = append(parts, kubeview.Line(e.Tool)+suffix(kubeview.Line(e.Record)))
 	}
 	fmt.Fprintf(b, "%sevidence: %s\n", indent, strings.Join(parts, "; "))
 }
@@ -308,7 +309,7 @@ func (a *app) askPlan(m *v1alpha1.TakeCareMaintenance) (string, []v1alpha1.Verdi
 	if m.Status.Plan != nil && len(m.Status.Plan.Steps) > 0 {
 		_, _ = fmt.Fprintln(a.stdout, "\nYour verdict on each step: [r] right  [p] partly  [w] wrong  [s] skip  [q] stop, nothing written")
 		for i, s := range m.Status.Plan.Steps {
-			answer, err := read(fmt.Sprintf("  %d. %s: ", i+1, kubeview.Printable(s.ID)), true)
+			answer, err := read(fmt.Sprintf("  %d. %s: ", i+1, kubeview.Line(s.ID)), true)
 			if err != nil {
 				return "", nil, err
 			}

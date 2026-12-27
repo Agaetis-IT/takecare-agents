@@ -25,12 +25,14 @@ import (
 // each to the cluster. A subcommand added to the command table without a
 // row here fails the guard's test.
 var trainingRows = map[string][]string{
-	trainUp:       nil,
-	trainIncident: nil,
-	trainFollow:   nil,
-	trainVerdict:  {flagValue, valRight},
-	trainReset:    nil,
-	trainDown:     {flagYes},
+	trainUp:          nil,
+	trainIncident:    nil,
+	trainFollow:      nil,
+	trainVerdict:     {flagValue, valRight},
+	trainMaintenance: {flagYes, flagValue, valRight},
+	trainSurvey:      {flagNew, flagYes},
+	trainReset:       nil,
+	trainDown:        {flagYes},
 }
 
 // trainingWaivers are the checks a subcommand does not run in the running
@@ -83,6 +85,8 @@ func (g *guardRun) run(t *testing.T, sub string) int {
 			tr.NewGround = func(*training.Cluster) (training.Ground, error) { return nil, open("ground") }
 			tr.NewView = func(*training.Cluster) (training.View, error) { return nil, open("view") }
 			tr.NewWriter = func(*training.Cluster) (training.VerdictWriter, error) { return nil, open("writer") }
+			tr.NewSurveyView = func(*training.Cluster) (training.Reader, error) { return nil, open("survey view") }
+			tr.NewStarter = func(*training.Cluster, training.Run) (training.Starter, error) { return nil, open("starter") }
 		}}
 	return a.run(t.Context(), append([]string{cmdTraining, sub}, trainingRows[sub]...))
 }

@@ -139,11 +139,11 @@ func (a *app) runReview(ctx context.Context, r getLister, o *reviewOpts) int {
 	if s.Status.Phase != v1alpha1.RunCompleted {
 		return a.fail("review: the survey %s is %s, not Completed: %s", s.Name, cmp.Or(string(s.Status.Phase), "not started"), s.Status.Reason)
 	}
-	props, notRead, err := a.readProposals(ctx, r, s)
+	props, notRead, err := a.readProposals(ctx, cmdReview, r, s)
 	if err != nil {
 		return a.fail("review: %v", err)
 	}
-	eqProps, eqNotRead, err := a.readEquipment(ctx, r, s)
+	eqProps, eqNotRead, err := a.readEquipment(ctx, cmdReview, r, s)
 	if err != nil {
 		return a.fail("review: %v", err)
 	}
@@ -480,24 +480,24 @@ func findSurvey(ctx context.Context, r getLister, o *reviewOpts) (*v1alpha1.Take
 // readProposals reads the full set from the survey's ConfigMap, over the
 // proposals its status holds. When the ConfigMap cannot be read, it works
 // on the status's and says how many it did not read; it never guesses the
-// rest. The proposals come sorted by key.
-func (a *app) readProposals(ctx context.Context, r getLister, s *v1alpha1.TakeCareSurvey) ([]*v1alpha1.Proposal, int, error) {
+// rest. The proposals come sorted by key. name is the command's.
+func (a *app) readProposals(ctx context.Context, name string, r getLister, s *v1alpha1.TakeCareSurvey) ([]*v1alpha1.Proposal, int, error) {
 	byID := map[string]*v1alpha1.Proposal{}
 	for i := range s.Status.Proposals {
 		byID[s.Status.Proposals[i].ID] = &s.Status.Proposals[i]
 	}
-	if name := s.Status.ProposalsConfigMap; name != "" {
+	if cmName := s.Status.ProposalsConfigMap; cmName != "" {
 		var cm corev1.ConfigMap
-		if err := r.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: name}, &cm); err != nil {
-			_, _ = fmt.Fprintf(a.stderr, "takecare: review: could not read the ConfigMap %s, working on the proposals the status holds: %v\n", name, err)
+		if err := r.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: cmName}, &cm); err != nil {
+			a.warn(name, "could not read the ConfigMap %s, working on the proposals the status holds: %v", cmName, err)
 		}
 		for _, id := range slices.Sorted(maps.Keys(cm.Data)) {
 			var p v1alpha1.Proposal
 			if err := yaml.Unmarshal([]byte(cm.Data[id]), &p); err != nil {
-				return nil, 0, fmt.Errorf("the ConfigMap %s: proposal %s: %w", name, id, err)
+				return nil, 0, fmt.Errorf("the ConfigMap %s: proposal %s: %w", cmName, id, err)
 			}
 			if p.ID != id {
-				return nil, 0, fmt.Errorf("the ConfigMap %s: the key %s holds the proposal %s", name, id, p.ID)
+				return nil, 0, fmt.Errorf("the ConfigMap %s: the key %s holds the proposal %s", cmName, id, p.ID)
 			}
 			byID[id] = &p
 		}
@@ -505,7 +505,7 @@ func (a *app) readProposals(ctx context.Context, r getLister, s *v1alpha1.TakeCa
 	notRead := 0
 	if c := s.Status.ProposalCounts; c != nil && int(c.Total) > len(byID) {
 		notRead = int(c.Total) - len(byID)
-		_, _ = fmt.Fprintf(a.stderr, "takecare: review: %d of the survey's %d proposals were not read\n", notRead, c.Total)
+		a.warn(name, "%d of the survey's %d proposals were not read", notRead, c.Total)
 	}
 	props := slices.Collect(maps.Values(byID))
 	slices.SortFunc(props, func(x, y *v1alpha1.Proposal) int {

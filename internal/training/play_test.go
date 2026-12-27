@@ -24,6 +24,7 @@ import (
 // fakeView serves the demo, then each call of Investigations the next
 // step of steps (the last one again once they are all served).
 type fakeView struct {
+	*fakeKube
 	demo   v1alpha1.TakeCareDemo
 	steps  [][]v1alpha1.TakeCareInvestigation
 	posts  []Post
@@ -211,7 +212,19 @@ func TestPlayRefusesAClusterNotOurs(t *testing.T) {
 	}
 	commands := map[string]func(ctx context.Context, r *rig) error{
 		callIncident: func(ctx context.Context, r *rig) error { return r.tr.Incident(ctx, "bad-config-rollout") },
-		"follow":     func(ctx context.Context, r *rig) error { return r.tr.Follow(ctx) },
+		"follow":     func(ctx context.Context, r *rig) error { return r.tr.Follow(ctx, true) },
+		"review": func(ctx context.Context, r *rig) error {
+			_, err := r.tr.Review(ctx, nil)
+			return err
+		},
+		"maintenance": func(ctx context.Context, r *rig) error {
+			_, err := r.tr.Maintain(ctx, func(string) bool { return true })
+			return err
+		},
+		"survey": func(ctx context.Context, r *rig) error {
+			_, _, err := r.tr.Survey(ctx, true, func(string) bool { return true })
+			return err
+		},
 		"score": func(ctx context.Context, r *rig) error {
 			_, err := r.tr.Score(ctx)
 			return err
@@ -266,7 +279,7 @@ func TestFollow(t *testing.T) {
 		})},
 	}
 	r.view.posts = []Post{{Destination: testDest, Text: "*Doctor House · Doc*\x1b]8;;evil\x07: the proxy closes idle connections"}}
-	if err := r.tr.Follow(t.Context()); err != nil {
+	if err := r.tr.Follow(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	out := r.out.String()
@@ -312,7 +325,7 @@ func TestFollowEnds(t *testing.T) {
 			now := incidentAt.Add(5 * time.Minute)
 			r.tr.Now = func() time.Time { now = now.Add(30 * time.Second); return now }
 			r.view.steps = [][]v1alpha1.TakeCareInvestigation{{investigation(testInv, at, v1alpha1.PhaseFailed, tc.change)}}
-			if err := r.tr.Follow(t.Context()); err != nil {
+			if err := r.tr.Follow(t.Context(), false); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(r.out.String(), tc.want) || !strings.Contains(r.out.String(), "has ended") || strings.Contains(r.out.String(), "\x1b") {
@@ -323,14 +336,14 @@ func TestFollowEnds(t *testing.T) {
 	// No incident: nothing to follow.
 	r := playRig(t)
 	r.view.demo.Status.IncidentStartedAt = nil
-	if err := r.tr.Follow(t.Context()); err == nil || !strings.Contains(err.Error(), "takecare training incident") {
+	if err := r.tr.Follow(t.Context(), false); err == nil || !strings.Contains(err.Error(), "takecare training incident") {
 		t.Errorf("no incident: %v", err)
 	}
 	// Ctrl-C: the context's end.
 	r = playRig(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := r.tr.Follow(ctx); !errors.Is(err, context.Canceled) {
+	if err := r.tr.Follow(ctx, true); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled: %v", err)
 	}
 }

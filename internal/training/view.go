@@ -32,8 +32,19 @@ const maxLog = 1 << 20
 // kubeView reads the training cluster: its transport lets GET requests
 // to the demo's namespace only through.
 type kubeView struct {
-	c    client.Client
+	kubeReader
 	pods corev1client.PodsGetter
+}
+
+// kubeReader holds the client a view reads with, and gives its reads only.
+type kubeReader struct{ c client.Client }
+
+func (r kubeReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object) error {
+	return r.c.Get(ctx, key, obj)
+}
+
+func (r kubeReader) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	return r.c.List(ctx, list, opts...)
 }
 
 // NewView opens the training cluster the guard proved, to read only: its
@@ -52,7 +63,7 @@ func NewView(cluster *Cluster) (View, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the training cluster: %w", err)
 	}
-	return &kubeView{c: c, pods: pods}, nil
+	return &kubeView{kubeReader: kubeReader{c}, pods: pods}, nil
 }
 
 func (v *kubeView) Demo(ctx context.Context) (*v1alpha1.TakeCareDemo, error) {
@@ -67,18 +78,29 @@ func (v *kubeView) Investigations(ctx context.Context, appNamespace string) ([]v
 	return l.Items, nil
 }
 
-// Byline reads the Doc's nickname; another kind, or a Doc that cannot be
-// read, is named Kind/name.
+// Byline reads the nickname of the Doc, the Kiné or the Mécano; another
+// kind, or a role that cannot be read, is named Kind/name.
 func (v *kubeView) Byline(ctx context.Context, ref v1alpha1.RoleRef) string {
-	name := ref.Kind + "/" + ref.Name
-	if ref.Kind != v1alpha1.KindTakeCareDoc {
-		return name
+	key := client.ObjectKey{Namespace: Namespace, Name: ref.Name}
+	var nickname v1alpha1.DisplayName
+	switch ref.Kind {
+	case v1alpha1.KindTakeCareDoc:
+		var o v1alpha1.TakeCareDoc
+		if v.c.Get(ctx, key, &o) == nil {
+			nickname = o.Spec.DisplayName
+		}
+	case v1alpha1.KindTakeCareKine:
+		var o v1alpha1.TakeCareKine
+		if v.c.Get(ctx, key, &o) == nil {
+			nickname = o.Spec.DisplayName
+		}
+	case v1alpha1.KindTakeCareMecano:
+		var o v1alpha1.TakeCareMecano
+		if v.c.Get(ctx, key, &o) == nil {
+			nickname = o.Spec.DisplayName
+		}
 	}
-	var doc v1alpha1.TakeCareDoc
-	if err := v.c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: ref.Name}, &doc); err != nil {
-		return name
-	}
-	return doc.Spec.DisplayName.Byline(name)
+	return nickname.Byline(ref.Kind + "/" + ref.Name)
 }
 
 // Posts reads the report server's log since a time, and returns the

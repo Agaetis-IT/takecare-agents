@@ -10,7 +10,9 @@
 // through k3d and helm, which it runs with that kubeconfig alone, through
 // Ground, whose transport refuses any other API server, and, for the
 // person's verdict, through internal/kubeact's write client, fenced the
-// same way. follow and verdict read through View, which writes nothing.
+// same way; a maintenance and a survey are created through Starter, fenced
+// to that one record. follow and verdict read through View, survey through
+// a view of its own, which write nothing.
 // It never reads the user's kubeconfig nor changes its current context.
 package training
 
@@ -105,8 +107,12 @@ type Trainer struct {
 	Resolve func(ctx context.Context, repo, tag string) (string, error)
 	// NewGround opens the API of the training cluster the guard proved.
 	NewGround func(*Cluster) (Ground, error)
-	// NewView opens it to read only, for follow and verdict.
+	// NewView opens it to read only, for follow, verdict and maintenance.
 	NewView func(*Cluster) (View, error)
+	// NewSurveyView opens it to read the surveys only.
+	NewSurveyView func(*Cluster) (Reader, error)
+	// NewStarter opens it to create the record of one run.
+	NewStarter func(*Cluster, Run) (Starter, error)
 	// NewWriter opens it to create the person's verdict.
 	NewWriter func(*Cluster) (VerdictWriter, error)
 	Now       func() time.Time

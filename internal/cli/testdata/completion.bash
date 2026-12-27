@@ -22,11 +22,13 @@ _takecare() {
     'verdict') flags='--accessible --context --item --kubeconfig --namespace --no-color --note --output --value'; valued='--context --item --kubeconfig --namespace --note --output --value'; words='investigation maintenance peakreview review'; ;;
     'pause') flags='--accessible --context --for --kubeconfig --namespace --no-color --output --yes'; valued='--context --for --kubeconfig --namespace --output'; words='doc intendant kine mecano coach'; ;;
     'resume') flags='--accessible --context --kubeconfig --namespace --no-color --output'; valued='--context --kubeconfig --namespace --output'; words='doc intendant kine mecano coach'; ;;
-    'training') words='up incident follow verdict reset down'; ;;
+    'training') words='up incident follow verdict maintenance survey reset down'; ;;
     'training up') flags='--accessible --env-file --name --no-color --output'; valued='--env-file --name --output'; ;;
     'training incident') flags='--accessible --env-file --name --no-color --output --scenario'; valued='--env-file --name --output --scenario'; ;;
-    'training follow') flags='--accessible --env-file --name --no-color --output'; valued='--env-file --name --output'; ;;
-    'training verdict') flags='--accessible --env-file --name --no-color --note --output --value'; valued='--env-file --name --note --output --value'; ;;
+    'training follow') flags='--accessible --env-file --name --no-color --no-review --output'; valued='--env-file --name --output'; ;;
+    'training verdict') flags='--accessible --env-file --item --name --no-color --note --output --review --review-note --review-value --value'; valued='--env-file --item --name --note --output --review-note --review-value --value'; ;;
+    'training maintenance') flags='--accessible --env-file --item --name --no-color --note --output --value --yes'; valued='--env-file --item --name --note --output --value'; ;;
+    'training survey') flags='--accessible --env-file --name --new --no-color --output --yes'; valued='--env-file --name --output'; ;;
     'training reset') flags='--accessible --env-file --name --no-color --output'; valued='--env-file --name --output'; ;;
     'training down') flags='--accessible --env-file --name --no-color --output --yes'; valued='--env-file --name --output'; ;;
     'guide') flags='--accessible --ask --ca-file --context --continue --kubeconfig --namespace --no-color --output --url'; valued='--ask --ca-file --context --continue --kubeconfig --namespace --output --url'; ;;
@@ -38,6 +40,7 @@ _takecare() {
   if [[ " $valued " == *" $prev "* ]]; then
     case $prev in
       --output) COMPREPLY=($(compgen -W 'text json' -- "$cur")) ;;
+      --review-value) COMPREPLY=($(compgen -W 'right partly wrong' -- "$cur")) ;;
       --scenario) COMPREPLY=($(compgen -W 'proxy-timeout bad-config-rollout missing-secret-key' -- "$cur")) ;;
       --value) COMPREPLY=($(compgen -W 'right partly wrong' -- "$cur")) ;;
       --verdict) COMPREPLY=($(compgen -W 'right partly wrong' -- "$cur")) ;;

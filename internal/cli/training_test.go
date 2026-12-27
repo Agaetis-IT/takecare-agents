@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/kubeact"
@@ -71,6 +72,24 @@ func TestTrainingRefusals(t *testing.T) {
 		{"verdict without a terminal", trainVersion, []string{trainVerdict}, "no terminal to ask on"},
 		{"verdict value", trainVersion, []string{trainVerdict, flagValue, "maybe"}, "right, partly or wrong"},
 		{"verdict credential", trainVersion, []string{trainVerdict, flagValue, valRight, "--note", "key AKIA" + "ABCDEFGHIJKLMNOP"}, msgNoteRefused},
+		{"review value", trainVersion, []string{trainVerdict, flagValue, valRight, flagReviewValue, "maybe"}, "right, partly or wrong"},
+		{"review credential", trainVersion, []string{trainVerdict, flagValue, valRight, flagReviewValue, valRight, "--review-note", "key AKIA" + "ABCDEFGHIJKLMNOP"}, "--review-note " + msgNoteRefused},
+		{"review item alone", trainVersion, []string{trainVerdict, flagValue, valRight, flagItem, "a=right"}, "--item needs --review-value"},
+		{"review note alone", trainVersion, []string{trainVerdict, flagValue, valRight, "--review-note", "x"}, "--review-note needs --review-value"},
+		{"review alone with a value", trainVersion, []string{trainVerdict, flagReview, flagReviewValue, valRight, flagValue, valRight}, "not --value nor --note"},
+		{"review alone with a note", trainVersion, []string{trainVerdict, flagReview, flagReviewValue, valRight, flagNote, "x"}, "not --value nor --note"},
+		{"review alone without a terminal", trainVersion, []string{trainVerdict, flagReview}, "--review needs --review-value"},
+		{"review alone of nothing", trainVersion, []string{trainVerdict, flagReview, flagReviewValue, valRight}, msgNoTraining},
+		{"maintenance without --yes", trainVersion, []string{trainMaintenance, flagValue, valRight}, "pass --yes"},
+		{"maintenance without --value", trainVersion, []string{trainMaintenance, flagYes}, "and --value right, partly or wrong"},
+		{"maintenance value", trainVersion, []string{trainMaintenance, flagYes, flagValue, "maybe"}, "right, partly or wrong"},
+		{"maintenance item alone", trainVersion, []string{trainMaintenance, flagYes, flagItem, "a=right"}, "--item needs --value"},
+		{"maintenance credential", trainVersion, []string{trainMaintenance, flagYes, flagValue, valRight, flagNote, "key AKIA" + "ABCDEFGHIJKLMNOP"}, msgNoteRefused},
+		{"maintenance json", trainVersion, []string{trainMaintenance, flagYes, flagValue, valRight, outputFlag, outputJSON}, "text only"},
+		{"maintenance of nothing", trainVersion, []string{trainMaintenance, flagYes, flagValue, valRight}, msgNoTraining},
+		{"survey --yes alone", trainVersion, []string{trainSurvey, flagYes}, "--yes goes with --new"},
+		{"survey --new without a terminal", trainVersion, []string{trainSurvey, flagNew}, "pass --yes"},
+		{"survey of nothing", trainVersion, []string{trainSurvey}, msgNoTraining},
 		{"scenario on follow", trainVersion, []string{trainFollow, "--scenario", "proxy-timeout"}, "flag provided but not defined"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,6 +103,11 @@ func TestTrainingRefusals(t *testing.T) {
 					tr.NewGround = func(*training.Cluster) (training.Ground, error) { opened = true; return nil, context.Canceled }
 					tr.NewView = func(*training.Cluster) (training.View, error) { opened = true; return nil, context.Canceled }
 					tr.NewWriter = func(*training.Cluster) (training.VerdictWriter, error) { opened = true; return nil, context.Canceled }
+					tr.NewSurveyView = func(*training.Cluster) (training.Reader, error) { opened = true; return nil, context.Canceled }
+					tr.NewStarter = func(*training.Cluster, training.Run) (training.Starter, error) {
+						opened = true
+						return nil, context.Canceled
+					}
 				}}
 			code := a.run(t.Context(), append([]string{cmdTraining}, tc.args...))
 			if code != ExitError || !strings.Contains(errOut.String(), tc.want) {
@@ -114,8 +138,11 @@ func TestTrainingPrerequisitesAndHelp(t *testing.T) {
 }
 
 // trainView is a view of one incident and its ended, published
-// investigation.
-type trainView struct{ diagnosis string }
+// investigation, and of the objects of its Reader.
+type trainView struct {
+	training.Reader
+	diagnosis string
+}
 
 func (v trainView) Demo(context.Context) (*v1alpha1.TakeCareDemo, error) {
 	at := metav1.NewTime(time.Date(2026, 11, 30, 11, 50, 0, 0, time.UTC))
@@ -139,8 +166,8 @@ func (trainView) Byline(context.Context, v1alpha1.RoleRef) string {
 func (trainView) Posts(context.Context, time.Time) ([]training.Post, error) { return nil, nil }
 
 // recordedTraining is an app whose training cluster is recorded and passes
-// the guard, with view and writer stubbed.
-func recordedTraining(t *testing.T, stdin string, terminal bool, w *fakeWriter) (*app, *bytes.Buffer, *bytes.Buffer) {
+// the guard, with view and writer stubbed; objs are the demo namespace's.
+func recordedTraining(t *testing.T, stdin string, terminal bool, w *fakeWriter, objs ...client.Object) (*app, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	state := t.TempDir()
 	api := trainingtest.NewAPI(t, nil)
@@ -148,12 +175,17 @@ func recordedTraining(t *testing.T, stdin string, terminal bool, w *fakeWriter) 
 	tools.Install(filepath.Join(state, "takecare", "training", training.DefaultName), training.DefaultName, api)
 	var out, errOut bytes.Buffer
 	env := map[string]string{envState: state, envPath: tools.Bin + systemPath}
+	kube := reviewReader(t, objs...)
 	diag := "The proxy idle timeout (600 s) is below the pool's 900 s\x1b]8;;x\x07, see RB-014."
 	a := &app{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, terminal: terminal, now: time.Now, cliVersion: trainVersion,
 		getenv: func(k string) string { return env[k] },
 		trainer: func(tr *training.Trainer) {
 			tr.NewGround = func(*training.Cluster) (training.Ground, error) { return nil, errors.New("the ground was opened") }
-			tr.NewView = func(*training.Cluster) (training.View, error) { return trainView{diagnosis: diag}, nil }
+			tr.NewView = func(*training.Cluster) (training.View, error) { return trainView{kube, diag}, nil }
+			tr.NewSurveyView = func(*training.Cluster) (training.Reader, error) { return kube, nil }
+			tr.NewStarter = func(*training.Cluster, training.Run) (training.Starter, error) {
+				return nil, errors.New("the starter was opened")
+			}
 			tr.NewWriter = func(*training.Cluster) (training.VerdictWriter, error) { w.made = true; return w, nil }
 		}}
 	return a, &out, &errOut

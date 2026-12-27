@@ -260,7 +260,7 @@ YAML
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=103
+CHECKS_EXPECTED=104
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -1133,6 +1133,22 @@ guide_turn() {
 # one checked. On a failure it prints the Kiné's reviews (name, phase,
 # reason) and what the fake model saw (its counts, the last request's tool
 # names, its unknown requests' fingerprints): no message content.
+#
+# review_verdict REVIEW: records the cluster admin's verdict on the review
+# through the takecare command, with an item on its first action, and
+# waits for the operator to say it counts, whose actor and item it reads
+# back.
+review_verdict() {
+  local action v
+  go build -o bin/takecare ./cmd/takecare
+  action="$(kubectl -n "$NS" get takecarereview "$1" -o jsonpath='{.status.actions[0].id}')"
+  [[ -n "$action" ]] || { echo "the review $1 has no action" >&2; return 1; }
+  v="$(bin/takecare verdict review "$1" partly --namespace "$NS" --item "${action}=right" --output json | jq -er .verdict)" || return 1
+  kubectl -n "$NS" wait takecareverdict "$v" --for=condition=Recorded --timeout=60s >/dev/null || return 1
+  kubectl -n "$NS" get takecareverdict "$v" -o json | jq -e --arg r "$1" --arg a "$action" --arg me "$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')" \
+    '.spec | .targetRef == {kind: "TakeCareReview", name: $r} and .value == "Partly" and .items == [{id: $a, value: "Right"}] and .actor == $me' >/dev/null
+}
+
 kine_review() {
   local inv="$1" kine="kubectl -n $NS get takecarekine kine -o jsonpath" n="" phase="" review rv before="$failed"
   # shellcheck disable=SC2016 # $i is jq's variable, not the shell's
@@ -1197,6 +1213,7 @@ kine_review() {
   fake_get fake-slack /messages >bin/demo/slack-review.json
   check "published once to the review destination, matching the golden (spec 11 §8, AC 5)" \
     bash -c "[[ \$($get='{.status.published.ok}') == true ]] && E2E_SLACK_MESSAGES='${PWD}/bin/demo/slack-review.json' E2E_REVIEW_CHANNEL='$TAKECARE_SLACK_REVIEW_CHANNEL' E2E_INVESTIGATION='${inv:-none}' E2E_REVIEW='$review' go test -tags e2e -count=1 ./test/e2e/ -run 'TestSlackReview\$'"
+  check "a person's verdict on the review, with an item per action, is created and recorded (ADR 0023, spec 13 AC 26)" review_verdict "$review"
   check "the operator's log has no forbidden line after the Kiné's reviews" operator_not_forbidden
   [[ "$failed" -eq "$before" ]] && return
   echo "--- the Kiné's reviews"

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,6 +56,67 @@ func checkView(t *testing.T, cfg *rest.Config) {
 	}
 	if posts, err := v.Posts(ctx, time.Now()); err != nil || len(posts) != 0 {
 		t.Errorf("posts without a report server: %v, %v", posts, err)
+	}
+}
+
+// checkStarters creates one maintenance and one survey through their
+// starters, exactly the on-demand records make demo-maintenance creates,
+// and reads them back: the maintenance through the view, the survey and
+// its proposals' ConfigMap through the survey's view, which refuses any
+// other ConfigMap.
+func checkStarters(t *testing.T, cfg *rest.Config, admin client.Client) {
+	t.Helper()
+	ctx := t.Context()
+	started := map[Run]string{}
+	for _, run := range []Run{RunMaintenance, RunSurvey} {
+		s, err := NewStarter(provenCluster(cfg), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, err := s.Start(ctx)
+		if err != nil || !strings.HasPrefix(name, "demo-") {
+			t.Fatalf("start %s: %q, %v", run, name, err)
+		}
+		started[run] = name
+	}
+	v, err := NewView(provenCluster(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ms v1alpha1.TakeCareMaintenanceList
+	if err := v.List(ctx, &ms, client.InNamespace(Namespace)); err != nil || len(ms.Items) != 1 {
+		t.Fatalf("maintenances: %d, %v", len(ms.Items), err)
+	}
+	if d := cmp.Diff(v1alpha1.TakeCareMaintenanceSpec{MecanoRef: v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareMecano, Name: "mecano"},
+		Trigger: v1alpha1.MaintenanceTriggerOnDemand}, ms.Items[0].Spec); d != "" || ms.Items[0].Name != started[RunMaintenance] {
+		t.Errorf("maintenance %s (-want +got):\n%s", ms.Items[0].Name, d)
+	}
+
+	sv, err := NewSurveyView(provenCluster(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s v1alpha1.TakeCareSurvey
+	if err := sv.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: started[RunSurvey]}, &s); err != nil {
+		t.Fatal(err)
+	}
+	if d := cmp.Diff(v1alpha1.TakeCareSurveySpec{IntendantRef: v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareIntendant, Name: "intendant"},
+		Trigger: v1alpha1.TriggerOnDemand}, s.Spec); d != "" {
+		t.Errorf("survey (-want +got):\n%s", d)
+	}
+	for name, allowed := range map[string]bool{"survey-" + s.Name + "-proposals": true, "survey-" + s.Name + "-equipment": true, "takecare-map": false} {
+		cm := &corev1.ConfigMap{Name: name, Namespace: Namespace, Data: map[string]string{"a": "b"}}
+		if err := admin.Create(ctx, cm); err != nil {
+			t.Fatal(err)
+		}
+		var got corev1.ConfigMap
+		err := sv.Get(ctx, client.ObjectKeyFromObject(cm), &got)
+		if allowed && (err != nil || got.Data["a"] != "b") || !allowed && (err == nil || !strings.Contains(err.Error(), "only reads its own cluster's surveys")) {
+			t.Errorf("%s: %v, %v", name, got.Data, err)
+		}
+	}
+	if err := sv.List(ctx, &ms, client.InNamespace(Namespace)); err == nil {
+		t.Error("the survey's view listed the maintenances")
 	}
 }
 
@@ -106,6 +169,7 @@ func TestViewAndVerdictWriter(t *testing.T) {
 	}
 
 	checkView(t, env.Admin)
+	checkStarters(t, env.Admin, admin)
 
 	const alice, bob = "alice@example.com", "bob@example.com"
 	binding := &rbacv1.RoleBinding{Name: "alice-verdict", Namespace: Namespace,
