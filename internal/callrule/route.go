@@ -75,6 +75,19 @@ func State(statusOK bool, statusProblem string, last Record) Route {
 	return Route{Open: true, Canary: last.Proven}
 }
 
+// unproven is why a route that waits for its proof is closed.
+const unproven = "the gateway's argument rule on the metrics route is not proven yet"
+
+// ProvenState is State for a route that opens on a proof only: closed too
+// until a run's canaries have been refused. Such a role records each
+// proof, on an open route too.
+func ProvenState(statusOK bool, statusProblem string, last Record) Route {
+	if statusOK && !last.Problem() && !last.Proven {
+		return Route{Problem: unproven}
+	}
+	return State(statusOK, statusProblem, last)
+}
+
 // Admits says whether a metrics route's MCP authorization admits exactly
 // the tool, as the gateway has it now; found is false before the first
 // rendering.
