@@ -482,9 +482,9 @@ func TestUnread(t *testing.T) {
 // A connector not ready is not called; a namespace is read by the first
 // connector that has it; one no connector has is a blind spot of its own.
 func TestClusters(t *testing.T) {
-	in := input(shop, "payments", "stock")
+	in := input(shop, payments, "stock")
 	in.Clusters = []collect.Cluster{
-		{Connector: "down", Namespaces: []string{"payments"}, NotReady: true},
+		{Connector: "down", Namespaces: []string{payments}, NotReady: true},
 		{Connector: conn, Namespaces: []string{shop, "elsewhere"}, Endpoint: collecttest.Endpoint(conn, []string{shop, "elsewhere"})},
 		{Connector: "second", Namespaces: []string{shop}, Endpoint: collecttest.Endpoint("second", []string{shop})},
 	}

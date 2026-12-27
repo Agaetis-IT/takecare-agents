@@ -17,9 +17,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
-// Catalogue is what a role's collector may call on its metrics route: one
+// Catalog is what a role's collector may call on its metrics route: one
 // tool, a closed set of string arguments, and queries of fixed shapes.
-type Catalogue struct {
+type Catalog struct {
 	Tool string
 	// Query is the argument that holds the query.
 	Query string
@@ -45,8 +45,8 @@ const scopeMatcher = `{namespace="` + Namespace + `"`
 // MaxNamespaces is the most a scope holds (spec 19 §3.1).
 const MaxNamespaces = 64
 
-// Rule is a catalogue on a scope: the gateway's CEL expression, and the
-// same check in the operator's client. Only Catalogue.Rule makes one.
+// Rule is a catalog on a scope: the gateway's CEL expression, and the
+// same check in the operator's client. Only Catalog.Rule makes one.
 type Rule struct {
 	tool, query string
 	// patterns are the arguments' other than the query.
@@ -60,9 +60,9 @@ type Rule struct {
 // sessionMethods are the MCP methods of a session that call nothing: what
 // the operator's client sends beside its tools/call. The gateway's tool
 // list never sees most of them.
-var sessionMethods = []string{"initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list"}
+var sessionMethods = []string{"initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list"} //nolint:misspell // the protocol's own spelling
 
-// Rule compiles the catalogue on the namespaces, whatever their order.
+// Rule compiles the catalog on the namespaces, whatever their order.
 //
 // The namespaces are written once, not in each place a shape names one: 64
 // names of 63 characters in each would pass the bound the gateway's CRD
@@ -71,7 +71,7 @@ var sessionMethods = []string{"initialize", "notifications/initialized", "notifi
 // namespace, and the scope, where every selector names one of its
 // namespaces. Together they admit what the shapes would with the scope
 // written in every place, and nothing more.
-func (c Catalogue) Rule(namespaces []string) (*Rule, error) {
+func (c Catalog) Rule(namespaces []string) (*Rule, error) {
 	namespaces = slices.Compact(slices.Sorted(slices.Values(namespaces)))
 	if len(namespaces) == 0 || len(namespaces) > MaxNamespaces {
 		return nil, fmt.Errorf("a scope of %d namespaces: want 1 to %d", len(namespaces), MaxNamespaces)
@@ -82,7 +82,7 @@ func (c Catalogue) Rule(namespaces []string) (*Rule, error) {
 		}
 	}
 	if len(c.Scoped) == 0 || len(c.ClusterWide) == 0 {
-		return nil, errors.New("a catalogue without a shape of each sort")
+		return nil, errors.New("a catalog without a shape of each sort")
 	}
 	for _, s := range c.Scoped {
 		if n := strings.Count(s, "{"); n == 0 || n != strings.Count(s, scopeMatcher) {
@@ -122,8 +122,9 @@ func (c Catalogue) Rule(namespaces []string) (*Rule, error) {
 
 // pattern is the alternation of the shapes, everything quoted but their
 // holes.
-func (c Catalogue) pattern(shapes []string) string {
-	holes := []string{Namespace, "[a-z0-9-]+"}
+func (c Catalog) pattern(shapes []string) string {
+	holes := make([]string, 0, 2*(len(c.Holes)+1))
+	holes = append(holes, Namespace, "[a-z0-9-]+")
 	for _, h := range slices.Sorted(maps.Keys(c.Holes)) {
 		holes = append(holes, h, "("+c.Holes[h]+")")
 	}
@@ -144,10 +145,9 @@ func (r *Rule) expression() string {
 		return args + "." + key + ".matches(r'" + re.String() + "')"
 	}
 	keys := slices.Sorted(maps.Keys(r.patterns))
-	clauses := []string{
-		fmt.Sprintf("mcp.tool.name == %q", r.tool),
-		args + ".all(k, k in " + list(append([]string{r.query}, keys...)) + ")",
-	}
+	clauses := make([]string, 0, len(keys)+3)
+	clauses = append(clauses, fmt.Sprintf("mcp.tool.name == %q", r.tool),
+		args+".all(k, k in "+list(append([]string{r.query}, keys...))+")")
 	for _, k := range keys {
 		clauses = append(clauses, matches(k, r.patterns[k]))
 	}
@@ -178,12 +178,12 @@ func (r *Rule) Admits(tool string, args map[string]any) bool {
 	return ok && (r.clusterWide.MatchString(q) || r.scope.MatchString(q) && r.shapes.MatchString(q))
 }
 
-// CanaryKey is an argument of ours that no server knows and no catalogue
+// CanaryKey is an argument of ours that no server knows and no catalog
 // holds.
 const CanaryKey = "takecare_canary"
 
 // Canaries are the two calls the rule must refuse, made from one it
-// admits: a query that is in no catalogue, with the admitted arguments,
+// admits: a query that is in no catalog, with the admitted arguments,
 // which proves the clause on the query, and the admitted call with one
 // more argument, which proves the clause on the arguments. One alone would
 // leave the other unproven (spec 19 §11).

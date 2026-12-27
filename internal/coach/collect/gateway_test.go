@@ -74,7 +74,8 @@ func startGateway(t *testing.T, server string, rules map[string][2]string) strin
 	t.Cleanup(func() { _ = proxy.Close() })
 
 	upstream := fmt.Sprintf("http://host.docker.internal:%d/mcp", l.Addr().(*net.TCPAddr).Port)
-	var list []any
+	const kind = "mcp"
+	list := make([]any, 0, len(rules))
 	for path, r := range rules {
 		policies := map[string]any{"mcpAuthorization": map[string]any{"rules": []any{r[1]}}}
 		if r[0] != "" {
@@ -83,7 +84,7 @@ func startGateway(t *testing.T, server string, rules map[string][2]string) strin
 		list = append(list, map[string]any{
 			"matches":  []any{map[string]any{"path": map[string]any{"exact": path}}},
 			"policies": policies,
-			"backends": []any{map[string]any{"mcp": map[string]any{"targets": []any{map[string]any{"name": "metrics", "mcp": map[string]any{"host": upstream}}}}}},
+			"backends": []any{map[string]any{kind: map[string]any{"targets": []any{map[string]any{"name": "metrics", kind: map[string]any{"host": upstream}}}}}},
 		})
 	}
 	raw, err := yaml.Marshal(map[string]any{"binds": []any{map[string]any{"port": 4000, "listeners": []any{map[string]any{"routes": list}}}}})
@@ -193,7 +194,7 @@ func TestCoachRouteOnTheGateway(t *testing.T) {
 	r := scopeRule(t, tableScope...)
 	rule, admitted, closed := routes.CallsExpression(r.CEL()), routes.Expression([]string{collect.QueryTool}), routes.Expression(nil)
 	upstream := &metricsServer{}
-	tools := []mcptest.ToolSpec{{Name: collect.QueryTool, ReadOnly: true, Handle: upstream.handle}, {Name: "execute_range_query", ReadOnly: true, Handle: upstream.handle}}
+	tools := []mcptest.ToolSpec{{Name: collect.QueryTool, ReadOnly: true, Handle: upstream.handle}, {Name: rangeTool, ReadOnly: true, Handle: upstream.handle}}
 	at := startGateway(t, mcptest.Start(t, tools...).URL, map[string][2]string{
 		"/open": {rule, admitted}, "/closed": {rule, closed},
 		"/no-rule": {"", admitted}, "/no-rule-closed": {"", closed},
@@ -240,50 +241,7 @@ func TestCoachRouteOnTheGateway(t *testing.T) {
 		}
 	})
 
-	t.Run("around", func(t *testing.T) {
-		call := callBody(collect.QueryTool, string(text))
-		refused := map[string]string{
-			"another tool":                    callBody("execute_range_query", string(text)),
-			"another tool's name last":        strings.Replace(call, `"arguments"`, `"name":"execute_range_query","arguments"`, 1),
-			"a tool's name in capitals":       callBody("Execute_Query", string(text)),
-			"no tool":                         `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"arguments":` + string(text) + `}}`,
-			"no params":                       `{"jsonrpc":"2.0","id":2,"method":"tools/call"}`,
-			"arguments that are a list":       callBody(collect.QueryTool, "["+string(text)+"]"),
-			"arguments that are text":         callBody(collect.QueryTool, `"x"`),
-			"no arguments":                    `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute_query"}}`,
-			"arguments repeated, a bad last":  strings.Replace(call, `"arguments":`, `"arguments":`+string(text)+`,"arguments":{"query":"up"},"x":`, 1),
-			"a batch":                         "[" + call + "]",
-			"a batch of a good and a bad one": "[" + call + "," + callBody("execute_range_query", string(text)) + "]",
-			"two messages":                    call + "\n" + callBody("execute_range_query", string(text)),
-			"not JSON":                        "query=up",
-			"resources/list":                  `{"jsonrpc":"2.0","id":2,"method":"resources/list"}`,
-			"prompts/list":                    `{"jsonrpc":"2.0","id":2,"method":"prompts/list"}`,
-			"a method that is not one":        `{"jsonrpc":"2.0","id":2,"method":"tools/Call","params":{"name":"execute_query","arguments":{"query":"up"}}}`,
-		}
-		for name, body := range refused {
-			for _, s := range []session{open, alone} {
-				if res, answer := s.post(t, body); res.StatusCode < 400 || len(upstream.take()) != 0 {
-					t.Errorf("%s on %s: %s: %.200s", name, s.url, res.Status, answer)
-				} else {
-					t.Logf("%s: %d", name, res.StatusCode)
-				}
-			}
-		}
-		if res, answer := alone.post(t, call); res.StatusCode != http.StatusOK || len(upstream.take()) != 1 {
-			t.Errorf("an admitted call: %s: %s", res.Status, answer)
-		}
-		// The gateway inspects 2 MiB of a body and refuses a longer one,
-		// sometimes before the whole of it is sent: the write fails then.
-		padded := func(n int) string {
-			return strings.Replace(call, `"params":{`, `"params":{"_meta":{"x":"`+strings.Repeat("a", n)+`"},`, 1)
-		}
-		if res, _, err := alone.try(t, padded(3<<20)); err == nil && res.StatusCode != http.StatusForbidden || len(upstream.take()) != 0 {
-			t.Errorf("a body past the buffer: %v, %v", res, err)
-		}
-		if res, answer := alone.post(t, padded(1<<20)); res.StatusCode != http.StatusOK || len(upstream.take()) != 1 {
-			t.Errorf("a long body within it: %s: %.200s", res.Status, answer)
-		}
-	})
+	t.Run("around", func(t *testing.T) { goAround(t, upstream, open, alone, string(text)) })
 
 	t.Run("the largest scope", func(t *testing.T) {
 		s := openSession(t, at+"/largest")
@@ -322,4 +280,53 @@ func TestCoachRouteOnTheGateway(t *testing.T) {
 			t.Errorf("the open route lists %v, %v", tools, err)
 		}
 	})
+}
+
+// goAround sends what is not one call of the query tool, or not one the
+// gateway reads as such, on the open route and on one whose tool list
+// admits every tool.
+func goAround(t *testing.T, upstream *metricsServer, open, alone session, good string) {
+	t.Helper()
+	call := callBody(collect.QueryTool, good)
+	refused := map[string]string{
+		anotherTool:                       callBody(rangeTool, good),
+		"another tool's name last":        strings.Replace(call, `"arguments"`, `"name":"`+rangeTool+`","arguments"`, 1),
+		"a tool's name in capitals":       callBody("Execute_Query", good),
+		"no tool":                         `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"arguments":` + good + `}}`,
+		"no params":                       `{"jsonrpc":"2.0","id":2,"method":"tools/call"}`,
+		"arguments that are a list":       callBody(collect.QueryTool, "["+good+"]"),
+		"arguments that are text":         callBody(collect.QueryTool, `"x"`),
+		"no arguments":                    `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute_query"}}`,
+		"arguments repeated, a bad last":  strings.Replace(call, `"arguments":`, `"arguments":`+good+`,"arguments":{"query":"up"},"x":`, 1),
+		"a batch":                         "[" + call + "]",
+		"a batch of a good and a bad one": "[" + call + "," + callBody(rangeTool, good) + "]",
+		"two messages":                    call + "\n" + callBody(rangeTool, good),
+		"not JSON":                        "query=up",
+		"resources/list":                  `{"jsonrpc":"2.0","id":2,"method":"resources/list"}`,
+		"prompts/list":                    `{"jsonrpc":"2.0","id":2,"method":"prompts/list"}`,
+		"a method that is not one":        `{"jsonrpc":"2.0","id":2,"method":"tools/Call","params":{"name":"execute_query","arguments":{"query":"up"}}}`,
+	}
+	for name, body := range refused {
+		for _, s := range []session{open, alone} {
+			if res, answer := s.post(t, body); res.StatusCode < 400 || len(upstream.take()) != 0 {
+				t.Errorf("%s on %s: %s: %.200s", name, s.url, res.Status, answer)
+			} else {
+				t.Logf("%s: %d", name, res.StatusCode)
+			}
+		}
+	}
+	if res, answer := alone.post(t, call); res.StatusCode != http.StatusOK || len(upstream.take()) != 1 {
+		t.Errorf("an admitted call: %s: %s", res.Status, answer)
+	}
+	// The gateway inspects 2 MiB of a body and refuses a longer one,
+	// sometimes before the whole of it is sent: the write fails then.
+	padded := func(n int) string {
+		return strings.Replace(call, `"params":{`, `"params":{"_meta":{"x":"`+strings.Repeat("a", n)+`"},`, 1)
+	}
+	if res, _, err := alone.try(t, padded(3<<20)); err == nil && res.StatusCode != http.StatusForbidden || len(upstream.take()) != 0 {
+		t.Errorf("a body past the buffer: %v, %v", res, err)
+	}
+	if res, answer := alone.post(t, padded(1<<20)); res.StatusCode != http.StatusOK || len(upstream.take()) != 1 {
+		t.Errorf("a long body within it: %s: %.200s", res.Status, answer)
+	}
 }

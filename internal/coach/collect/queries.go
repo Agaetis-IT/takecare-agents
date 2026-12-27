@@ -22,10 +22,10 @@ import (
 // Coach's metrics route admits (spec 19 §4.2).
 const QueryTool = "execute_query"
 
-// QueryID names a query of the catalogue.
+// QueryID names a query of the catalog.
 type QueryID string
 
-// The catalogue's queries, in its order.
+// The catalog's queries, in its order.
 const (
 	QueryCPU              QueryID = "Q-CPU"
 	QueryCPUByContainer   QueryID = "Q-CPUC"
@@ -47,7 +47,7 @@ const (
 	queryTimeout                  = "30s"
 )
 
-// query is one entry of the catalogue, its fragments written out and its
+// query is one entry of the catalog, its fragments written out and its
 // white space folded.
 type query struct {
 	ID          QueryID `json:"id"`
@@ -66,7 +66,7 @@ func parseQueries(raw []byte) ([]query, error) {
 		Queries   []query           `json:"queries"`
 	}
 	if err := yaml.UnmarshalStrict(raw, &file); err != nil {
-		return nil, fmt.Errorf("read the query catalogue: %w", err)
+		return nil, fmt.Errorf("read the query catalog: %w", err)
 	}
 	for i, q := range file.Queries {
 		for name, text := range file.Fragments {
@@ -78,7 +78,7 @@ func parseQueries(raw []byte) ([]query, error) {
 }
 
 // CallRule is the rule on the Coach's metrics route for its scope: the
-// catalogue's queries on its namespaces, evaluated at one instant, with
+// catalog's queries on its namespaces, evaluated at one instant, with
 // bounded answers (spec 19 §11). The gateway enforces it, and the
 // operator's client checks the same.
 func CallRule(namespaces []string) (*callrule.Rule, error) {
@@ -86,7 +86,7 @@ func CallRule(namespaces []string) (*callrule.Rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := callrule.Catalogue{
+	c := callrule.Catalog{
 		Tool: QueryTool, Query: "query",
 		Values: map[string]string{
 			"time":    `[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z|[0-9]{1,10}`,
@@ -105,7 +105,7 @@ func CallRule(namespaces []string) (*callrule.Rule, error) {
 	return c.Rule(namespaces)
 }
 
-// QueryArgs are the arguments of one query of the catalogue: on a
+// QueryArgs are the arguments of one query of the catalog: on a
 // namespace over the window that ends at the instant. A cluster-wide query
 // takes no namespace, and one that reads an instant ignores the window.
 func QueryArgs(id QueryID, namespace string, window time.Duration, at time.Time) (map[string]any, error) {
@@ -116,7 +116,7 @@ func QueryArgs(id QueryID, namespace string, window time.Duration, at time.Time)
 	i := slices.IndexFunc(all, func(q query) bool { return q.ID == id })
 	switch {
 	case i < 0:
-		return nil, fmt.Errorf("no query %q in the catalogue", id)
+		return nil, fmt.Errorf("no query %q in the catalog", id)
 	case all[i].ClusterWide != (namespace == ""), namespace != "" && len(validation.IsDNS1123Label(namespace)) > 0:
 		return nil, fmt.Errorf("query %s: not on namespace %q", id, namespace)
 	case window < time.Minute || window > maxWindow || window%time.Minute != 0:

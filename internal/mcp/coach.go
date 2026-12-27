@@ -24,6 +24,16 @@ var CoachKinds = [][2]string{
 	{"autoscaling.k8s.io/v1", "VerticalPodAutoscaler"},
 }
 
+// CallRule is the rule a route carries (a *callrule.Rule), whose client
+// side Allowed runs too.
+type CallRule interface {
+	// Tool is the one tool it admits, Admits whether a call passes, and
+	// Canaries the calls it must refuse, made from one it admits.
+	Tool() string
+	Admits(tool string, args map[string]any) bool
+	Canaries(admitted map[string]any) ([]map[string]any, error)
+}
+
 // maxCoachBody bounds the body of one response on a Coach endpoint: an
 // object is at most etcd's 1.5 MiB, and an answer holds it twice, once as
 // escaped text.

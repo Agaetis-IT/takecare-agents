@@ -26,7 +26,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
-var catalogue = []collect.QueryID{
+var catalog = []collect.QueryID{
 	collect.QueryCPU, collect.QueryCPUByContainer, collect.QueryMemory, collect.QueryReplicas, collect.QueryThrottled, collect.QueryOOMKilled,
 	collect.QueryRequests, collect.QueryLimits, collect.QueryAtMaximum, collect.QueryQuotas, collect.QueryPending, collect.QuerySamples,
 	collect.QueryNodeAllocatable, collect.QueryNodeRequested,
@@ -62,7 +62,7 @@ func scopeRule(t *testing.T, namespaces ...string) *callrule.Rule {
 // The exact text of every query, on a window of 15 hours.
 func TestQueriesGolden(t *testing.T) {
 	var out strings.Builder
-	for _, id := range catalogue {
+	for _, id := range catalog {
 		fmt.Fprintf(&out, "# %s\n%s\n", id, queryArgs(t, id, shop, 15*time.Hour)["query"])
 	}
 	golden.Assert(t, "queries.promql", []byte(out.String()))
@@ -72,7 +72,7 @@ func TestQueriesGolden(t *testing.T) {
 // every namespace, which the rule cannot see.
 func TestQueriesAreScoped(t *testing.T) {
 	name := regexp.MustCompile(`\b(kube|container)_[a-z_]+(.)`)
-	for _, id := range catalogue {
+	for _, id := range catalog {
 		q := queryArgs(t, id, shop, time.Hour)["query"].(string)
 		found := name.FindAllStringSubmatch(q, -1)
 		if len(found) == 0 {
@@ -127,11 +127,21 @@ type queryCase struct {
 	Want bool   `json:"want"`
 }
 
-var tableScope = []string{shop, "payments"}
+const (
+	payments    = "payments"
+	rangeTool   = "execute_range_query"
+	anotherTool = "another tool"
+	toolsCall   = "tools/call"
+	methodName  = "methodName"
+	// cancelledNote is spelled as the protocol does.
+	cancelledNote = "notifications/cancelled" //nolint:misspell // as above
+)
+
+var tableScope = []string{shop, payments}
 
 var tablePath = filepath.Join("..", "..", "mcp", "testdata", "query-args.json")
 
-// buildTable writes the table: every query of the catalogue, then one
+// buildTable writes the table: every query of the catalog, then one
 // admitted call changed in one place each time.
 func buildTable(t *testing.T) []byte {
 	t.Helper()
@@ -146,7 +156,7 @@ func buildTable(t *testing.T) []byte {
 		return strings.TrimSpace(b.String())
 	}
 	raw := func(want bool, name, args string) { cases = append(cases, queryCase{name, args, want}) }
-	for _, id := range catalogue {
+	for _, id := range catalog {
 		for _, ns := range tableScope {
 			if clusterWide(id) && ns != shop {
 				continue
@@ -272,7 +282,7 @@ func buildTable(t *testing.T) []byte {
 
 func readTable(t *testing.T) []queryCase {
 	t.Helper()
-	b, err := os.ReadFile(tablePath)
+	b, err := os.ReadFile(tablePath) //nolint:gosec // the test's own table
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +302,7 @@ func readTable(t *testing.T) []queryCase {
 	return cases
 }
 
-// The table on disk, which the chart smoke reads, is what the catalogue
+// The table on disk, which the chart smoke reads, is what the catalog
 // gives (-update writes it).
 func TestQueryTable(t *testing.T) {
 	golden.Assert(t, filepath.Join("..", tablePath), buildTable(t))
@@ -331,13 +341,13 @@ func compiled(t *testing.T, expression string) func(method string, request map[s
 }
 
 func toolCall(tool string, args any) map[string]any {
-	return map[string]any{"methodName": "tools/call", "tool": map[string]any{"name": tool, "arguments": args}}
+	return map[string]any{methodName: toolsCall, "tool": map[string]any{"name": tool, "arguments": args}}
 }
 
 func metricsEndpoint(r *callrule.Rule) mcp.Endpoint {
 	return mcp.Endpoint{
 		Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMetrics}, Coach: true, CoachQueries: r,
-		StateTools: map[string]bool{collect.QueryTool: true, "execute_range_query": true, mcp.RulesTool: true},
+		StateTools: map[string]bool{collect.QueryTool: true, rangeTool: true, mcp.RulesTool: true},
 	}
 }
 
@@ -366,9 +376,9 @@ func TestEveryClauseBites(t *testing.T) {
 	whole := routes.CallsExpression(r.CEL())
 	good := queryArgs(t, collect.QueryCPU, shop, time.Hour)
 	requests := map[string]map[string]any{
-		"another tool":       toolCall("execute_range_query", good),
-		"an unread call":     {"methodName": "tools/call"},
-		"an unknown method":  {"methodName": "resources/read"},
+		anotherTool:          toolCall(rangeTool, good),
+		"an unread call":     {methodName: toolsCall},
+		"an unknown method":  {methodName: "resources/read"},
 		"an unreadable body": {},
 	}
 	for _, tc := range readTable(t) {
@@ -387,16 +397,16 @@ func TestEveryClauseBites(t *testing.T) {
 	}
 	const args = "mcp.tool.arguments"
 	for clause, passes := range map[string]string{
-		`(request.method in ["GET", "DELETE"] || has(mcp.methodName))`:                                                   "an unreadable body",
-		`mcp.tool.name == "execute_query"`:                                                                               "another tool",
-		args + `.all(k, k in ["query", "limit", "time", "timeout"])`:                                                     "the canary on the arguments",
-		`mcp.methodName in ["initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list"]`: "an unread call",
-		matcher(t, whole, "limit", 0):                                                                                    `limit "2001"`,
-		matcher(t, whole, "time", 0):                                                                                     `time "now"`,
-		matcher(t, whole, "timeout", 0):                                                                                  `timeout "31s"`,
-		matcher(t, whole, "query", 0):                                                                                    "the canary on the query",
-		matcher(t, whole, "query", 1):                                                                                    "Q-CPU on another namespace",
-		matcher(t, whole, "query", 2):                                                                                    "a free query on the scope",
+		`(request.method in ["GET", "DELETE"] || has(mcp.methodName))`:                                                 "an unreadable body",
+		`mcp.tool.name == "execute_query"`:                                                                             anotherTool,
+		args + `.all(k, k in ["query", "limit", "time", "timeout"])`:                                                   "the canary on the arguments",
+		`mcp.methodName in ["initialize", "notifications/initialized", "` + cancelledNote + `", "ping", "tools/list"]`: "an unread call",
+		matcher(t, whole, "limit", 0):                                                                                  `limit "2001"`,
+		matcher(t, whole, "time", 0):                                                                                   `time "now"`,
+		matcher(t, whole, "timeout", 0):                                                                                `timeout "31s"`,
+		matcher(t, whole, "query", 0):                                                                                  "the canary on the query",
+		matcher(t, whole, "query", 1):                                                                                  "Q-CPU on another namespace",
+		matcher(t, whole, "query", 2):                                                                                  "a free query on the scope",
 	} {
 		if strings.Count(whole, clause) != 1 {
 			t.Fatalf("the rule holds %.80q %d times", clause, strings.Count(whole, clause))
@@ -427,14 +437,14 @@ func TestQueryRouteOnly(t *testing.T) {
 	r := scopeRule(t, tableScope...)
 	good := queryArgs(t, collect.QueryCPU, shop, time.Hour)
 	admits := gate(t, r)
-	for _, tool := range []string{"execute_range_query", mcp.RulesTool, "EXECUTE_QUERY", "execute_query ", ""} {
+	for _, tool := range []string{rangeTool, mcp.RulesTool, "EXECUTE_QUERY", "execute_query ", ""} {
 		if admits("POST", toolCall(tool, good)) || metricsEndpoint(r).Allowed(tool, good) {
 			t.Errorf("the tool %q is admitted", tool)
 		}
 	}
-	for method, want := range map[string]bool{"initialize": true, "notifications/initialized": true, "notifications/cancelled": true, "ping": true, "tools/list": true,
-		"tools/call": false, "resources/list": false, "resources/read": false, "prompts/get": false, "completion/complete": false, "logging/setLevel": false, "": false} {
-		if got := admits("POST", map[string]any{"methodName": method}); got != want {
+	for method, want := range map[string]bool{"initialize": true, "notifications/initialized": true, cancelledNote: true, "ping": true, "tools/list": true,
+		toolsCall: false, "resources/list": false, "resources/read": false, "prompts/get": false, "completion/complete": false, "logging/setLevel": false, "": false} {
+		if got := admits("POST", map[string]any{methodName: method}); got != want {
 			t.Errorf("the method %q with no tool: %t", method, got)
 		}
 	}
@@ -451,7 +461,7 @@ func TestQueryRouteOnly(t *testing.T) {
 	unclassed.StateTools = nil
 	unmarked := metricsEndpoint(r)
 	unmarked.Coach = false
-	narrow := metricsEndpoint(scopeRule(t, "payments"))
+	narrow := metricsEndpoint(scopeRule(t, payments))
 	noRule := metricsEndpoint(nil)
 	for name, ep := range map[string]mcp.Endpoint{"another role's": other, "a cluster connector's": cluster, "a tool not classed state": unclassed,
 		"not the Coach's": unmarked, "another scope": narrow, "no rule": noRule, "the collector's": {Collector: true, Types: other.Types, StateTools: other.StateTools}} {
@@ -471,8 +481,8 @@ func TestQueryRouteOnly(t *testing.T) {
 // would: the literal rule is kept here as the reference.
 func TestScopeWrittenOnce(t *testing.T) {
 	r := scopeRule(t, tableScope...)
-	var literal []string
-	for _, id := range catalogue {
+	literal := make([]string, 0, len(catalog))
+	for _, id := range catalog {
 		q := queryArgs(t, id, shop, 15*time.Hour)["query"].(string)
 		p := strings.ReplaceAll(regexp.QuoteMeta(q), "shop", "(shop|payments)")
 		p = strings.ReplaceAll(p, "900m", "([1-9][0-9]{0,3}|100[0-7][0-9]|10080)m")
@@ -480,11 +490,11 @@ func TestScopeWrittenOnce(t *testing.T) {
 	}
 	reference := regexp.MustCompile("^(" + strings.Join(literal, "|") + ")$")
 	n, yes := 0, 0
-	for _, id := range catalogue {
+	for _, id := range catalog {
 		q := queryArgs(t, id, shop, 15*time.Hour)["query"].(string)
 		parts := strings.Split(q, `"shop"`)
 		// Each place in turn, and all of them, with each value.
-		for _, ns := range []string{shop, "payments", "billing", "shop-x", "", "s", `shop"`, "shop|payments", "{", `a{namespace="shop`} {
+		for _, ns := range []string{shop, payments, "billing", "shop-x", "", "s", `shop"`, "shop|payments", "{", `a{namespace="shop`} {
 			for at := -1; at < len(parts)-1; at++ {
 				var b strings.Builder
 				for i, p := range parts {

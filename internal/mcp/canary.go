@@ -88,6 +88,9 @@ func (c *Client) ProposeCanary(ctx context.Context, ep Endpoint) (CanaryVerdict,
 // rule. Both skip Allowed, which would refuse them; their answers are
 // dropped unread. The status is that verdict's.
 func (c *Client) QueryCanaries(ctx context.Context, ep Endpoint, admitted map[string]any) (CanaryVerdict, int) {
+	if ep.CoachQueries == nil {
+		return CanaryPending, 0
+	}
 	calls, err := ep.CoachQueries.Canaries(admitted)
 	if err != nil {
 		return CanaryPending, 0
