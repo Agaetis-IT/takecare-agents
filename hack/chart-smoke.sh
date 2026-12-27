@@ -825,13 +825,14 @@ bib_expired_check() {
 }
 
 # runs_digest DIGEST CONTAINER SELECTOR: in the engine namespace, every
-# container of that name in the pods SELECTOR picks runs the image of that
-# digest; no such container, or an empty DIGEST, is a failure.
+# container of that name in the running pods SELECTOR picks runs the image
+# of that digest. A pod being deleted, which an upgrade leaves for a moment,
+# is not compared; no pod left to compare, or an empty DIGEST, is a failure.
 runs_digest() {
   local ids
-  ids="$(kubectl -n kagent get pods -l "$3" -o jsonpath="{range .items[*].status.containerStatuses[?(@.name==\"$2\")]}{.imageID}{\"\\n\"}{end}")" || return 1
+  ids="$(kubectl -n kagent get pods -l "$3" -o go-template="{{range .items}}{{if and (not .metadata.deletionTimestamp) (eq .status.phase \"Running\")}}{{range .status.containerStatuses}}{{if eq .name \"$2\"}}{{.imageID}}{{\"\\n\"}}{{end}}{{end}}{{end}}{{end}}")" || return 1
   [[ "$1" == sha256:* && -n "$ids" ]] && ! grep -qvF "$1" <<<"$ids" && return 0
-  echo "      running: ${ids:-no such container}" >>"${DIAG:-/dev/stderr}"
+  echo "      running: ${ids:-no such container in a running pod}" >>"${DIAG:-/dev/stderr}"
   return 1
 }
 
