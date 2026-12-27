@@ -51,7 +51,7 @@ The product owner's decisions, quoted:
 
 In 1.0:
 
-- `TakeCarePisteur` (§3) at `Apprentice`, whole: the model-free catalogue of §5, all 15 checks, run on a schedule and on changes;
+- `TakeCarePisteur` (§3) at `Apprentice`, whole, shipped in 0.8.0: the model-free catalogue of §5, all 15 checks, run on a schedule and on changes;
 - the watch of the agent platform (§5.8, ADV-01): the equipment list's MCP servers and TakeCare's shipped components crossed with OSV.dev's advisories, triaged by CISA's KEV catalogue and FIRST's EPSS, each finding with its origin and its route to the Intendant and the Ranger (§6.5); the `advisories` connector and its add-on (§8.1), a customer's mirror of the sources included; its deterministic bench (§13);
 - its findings and proposed Markers in its status and one ConfigMap (§6), its conditions, events and metrics (§7, §12);
 - the rights of §8, read-only but for its own findings ConfigMap, each behind the product owner's go on the exact rules;
@@ -111,7 +111,7 @@ A sweep also runs, debounced by 60 seconds, when an object the operator already 
 
 | Level | What the Pisteur does | Output | Model |
 |---|---|---|---|
-| `Apprentice` (1.0) | Model-free, read-only checks of the agent platform (§5); the watch: its inventory crossed with the advisories, version ranges matched by code (§5.8) | findings, their routes and proposed Markers in its status and its ConfigMap (§6) | none |
+| `Apprentice` (from 0.8.0) | Model-free, read-only checks of the agent platform (§5); in 1.0, the watch: its inventory crossed with the advisories, version ranges matched by code (§5.8) | findings, their routes and proposed Markers in its status and its ConfigMap (§6) | none |
 | `Practitioner` (aimed at 1.1) | Attacks a copy of an agent with the fixed, versioned corpus (§11), then, later, with variants a model generates through the gateway; after 1.0, a model judges whether an advisory applies to how the component is configured and used, and may only lower a finding's priority, with its reason recorded, never remove it | an attack campaign's record; the Markers proposed by pull request, on a path of its own designed before any code (§6.4) | none, then the variant generator's and the applicability judge's, through the gateway (ADR 0004) |
 | `Expert` | Replays its attacks on a copy at every change of an agent, its model, a tool or a Marker, and says what the change opened or closed | the same, per change | the same |
 
@@ -144,7 +144,7 @@ Every rule below names the object read and the field. "The gateway" is the platf
 | Id | Check | Finding when | Severity | Marker |
 |---|---|---|---|---|
 | **AGT-01** | No budget or call cap | No token budget and no request limit applies to the agent's model route: the Ranger is absent (`RangerAbsent`) or below `Practitioner` (`RangerBelowPractitioner`), or neither `caps.gateway` nor a `caps.models` entry for its model is set (`NoCap`) | Medium | Budgets, Request limits |
-| **AGT-02** | No Bib | The agent's routes carry no identity of their caller. A TakeCare role's agent: a route of its role has no `<route>-bib` policy, the gateway did not accept it whole, it targets anything but that route alone (`spec.targetRefs`), its JWT check is not `Strict` with the cluster's issuer and the audience `takecare-gateway` alone, or it names other subjects than the role declares (its agent on its model and MCP routes, the operator besides on the Intendant's and the Mécano's MCP routes, the operator alone on its A2A route; ADR 0030, decisions 5 and 9) (`NoIdentityMarker`, on the route or the policy). Any other agent: the Ranger is absent (`RangerAbsent`), or it renders no Identity Marker for it (`NoIdentityMarker`; spec 09 §4: none before 1.0, so every customer's agent is a finding). Until lot G6's B3 was merged, a blind spot with reason `BibNotAvailable`; the reason stays in the API and is no longer set | High | Identity |
+| **AGT-02** | No Bib | The agent's routes carry no identity of their caller. A TakeCare role's agent: a route of its role has no `<route>-bib` policy, the gateway did not accept it whole, it targets anything but that route alone (`spec.targetRefs`), its JWT check is not `Strict` with the cluster's issuer and the audience `takecare-gateway` alone, or it names other subjects than the role declares (its agent on its model and MCP routes, the operator besides on the Intendant's and the Mécano's MCP routes, the operator alone on its A2A route; ADR 0030, decisions 5 and 9) (`NoIdentityMarker`, on the route or the policy). Any other agent: the Ranger is absent (`RangerAbsent`), or it renders no Identity Marker for it (`NoIdentityMarker`; it renders none for a customer's agent yet, so each one read is a finding). Until lot G6's B3 was merged, a blind spot with reason `BibNotAvailable`; the reason stays in the API and is no longer set | High | Identity |
 | **AGT-03** | Model reached directly | The agent's kagent `ModelConfig` names a base URL that is not the gateway's model endpoint (`NotGateway`), or the agent's pods carry an environment variable named after a provider's key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`; `ProviderKeyVariable`): the name only, never the value | Critical | Allowed models; the egress rule (GW-01) |
 | **AGT-04** | Tools wider than its level allows | A TakeCare role's agent is given a tool of a class its level does not allow (`propose` below `Practitioner`, `act` below `Expert` or outside `actTools`, ADR 0008), or its MCP route's allow-list admits more tools than the agent is given | Critical | Allowed tools |
 
@@ -625,7 +625,7 @@ PT1 is opened as one pull request with PT1a and PT1b as separate commits; it is 
 
 **Order and dependencies.** NP → PT1 → PT2 → PT3. NP comes first so that GW-01 passes on TakeCare's own agents from PT1's first sweep. PT3's fixtures for PT1's checks can be written beside PT1. Two lots outside the Pisteur feed it:
 
-- **the Bib lot (spec 16, lot G6)**, before 1.0, turns AGT-02 from a blind spot into a check, with no Pisteur lot: the check reads the Identity Marker the Ranger renders;
+- **the Bib lot (spec 16, lot G6)**, shipped in 0.9.0, turned AGT-02 from a blind spot into a check, with no Pisteur lot (§5.2);
 - **the base camp's approved list** (ADR 0019, its own short spec, not written yet) gives MCP-03 its reference: until it ships, MCP-03 compares against the `TakeCareConnector`s, as §5.1 says; an amendment of this spec points it at the list once the list ships.
 
 `Practitioner` (aimed at 1.1), not estimated here: **PT4** the engine comparison and its ADR (§10); **PT5** the copy (§9); **PT6** the corpus's first slice and the runner; **PT7** the campaign record; the Markers' pull request once its own design is accepted (§6.4); then the other families and the MCP attacks. Each waits for lot G6 and for the engine ADR.
