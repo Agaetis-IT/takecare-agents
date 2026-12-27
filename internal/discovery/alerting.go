@@ -45,6 +45,9 @@ const (
 	// (mcp.AlertNameAllowed). Counted, never named: Prometheus takes any
 	// text as an alert's name.
 	reasonAlertNames = "%d alert names the Map does not admit (an ASCII letter, then letters, digits and underscores): their alerting rules were not proposed"
+	// reasonNameEnd: rules parseRules gives without a name. Counted, never
+	// named.
+	reasonNameEnd = "%d alerting rules hold \" Query:\" in their name or their expression: where the name ends is not sure, and they were not read"
 )
 
 // alerting reads the alerting rules Prometheus has loaded, through the
@@ -139,6 +142,9 @@ func (r *run) alerting(ctx context.Context, caller Caller, m *Metrics) error {
 			r.change(l, key, evidence, addAlert(name, expr))
 		}
 	}
+	if n := len(r.unnamed); n > 0 {
+		r.notSeen(LayerAlerting, m.Connector, fmt.Sprintf(reasonNameEnd, n))
+	}
 	if outside > 0 {
 		r.notSeen(LayerAlerting, m.Connector, fmt.Sprintf(reasonAlertNames, outside))
 	}
@@ -154,7 +160,8 @@ type cutAnswer struct {
 
 // rules calls get_rules for the alerting rules, with the extra arguments
 // (rule_name, rule_group). A truncated answer gives no rule, and what it
-// printed before the cut.
+// printed before the cut. The rules whose name's end is not sure go to
+// r.unnamed, never to the caller.
 func (r *run) rules(ctx context.Context, caller Caller, m *Metrics, extra map[string]any) ([]rule, string, *cutAnswer, error) {
 	args := map[string]any{"type": "alert", "exclude_alerts": true}
 	maps.Copy(args, extra)
@@ -170,7 +177,15 @@ func (r *run) rules(ctx context.Context, caller Caller, m *Metrics, extra map[st
 	case err != nil:
 		return nil, fmt.Sprintf(reasonUnrecognized, mcp.RulesTool), nil, nil
 	}
-	return rules, "", nil, nil
+	named := rules[:0]
+	for _, ru := range rules {
+		if ru.Name == "" {
+			r.unnamed[ru.Expr] = true
+			continue
+		}
+		named = append(named, ru)
+	}
+	return named, "", nil, nil
 }
 
 // rulesByGroup reads the named groups' alerting rules, mcp.MaxRuleGroups

@@ -203,7 +203,7 @@ func TestParseRulesWalk(t *testing.T) {
 // answer is never read as a shorter list.
 func TestParseRulesQuotedValues(t *testing.T) {
 	const expr = `up{service="real"} == 0`
-	want := []rule{{Name: "Real", Expr: expr}, {Name: "After", Expr: "up == 1"}}
+	want := []rule{{Name: "Real", Expr: expr}, {Name: "After", Expr: exprAfter}}
 	whole := ruleText("Fake", "up == 0")
 	lastField := regexp.MustCompile(` UTC State:[a-z]*$`)
 	values := map[string]string{
@@ -229,7 +229,7 @@ func TestParseRulesQuotedValues(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			set := labelSetText([]labelPair{{"a", value}, {"b", value}})
 			full := strings.NewReplacer("Labels:{}", "Labels:"+set, "Annotations:{}", "Annotations:"+set).Replace(ruleText("Real", expr))
-			res := answerOf(full, ruleText("After", "up == 1", labelPair{"summary", value}))
+			res := answerOf(full, ruleText("After", exprAfter, labelPair{"summary", value}))
 			if got, err := parseRules(res); err != nil || !slices.Equal(got, want) {
 				t.Fatalf("got %v, %v; want %v", got, err, want)
 			}

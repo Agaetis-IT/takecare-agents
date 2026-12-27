@@ -27,11 +27,16 @@ const (
 	rulesTruncated = "\n\n⚠️  RESULT TRUNCATED:"
 	// Every item's opening, a rule's or a group's.
 	itemOpen = "{Name:"
+	// The field between a rule's name and its expression.
+	queryOpen = " Query:"
+	// The field after a group's name.
+	fileOpen = " File:"
 )
 
 // rule is what the import keeps of an alerting rule: its name, any text
 // (Prometheus checks none), and its expression. Labels, annotations, health
-// and errors are not kept.
+// and errors are not kept. Without a name, it is a rule whose name's end is
+// not sure (parseRules), and Expr the text of both.
 type rule struct {
 	Name, Expr string
 }
@@ -59,41 +64,22 @@ var (
 // groupsBeforeCut reads a truncated get_rules answer: the rule groups it
 // printed before the cut, in order, at most limit of them, the last one
 // possibly partial; and how many other groups it opened, one whose name
-// the import may not ask for (a space, a slash: Prometheus allows them) or
-// one past the limit. Those are counted, never named: a name outside the
-// shape may be any text. An item is a group when " File:" comes before
-// " Query:" and before the next item, a rule when " Query:" comes first;
-// an item cut before either is past the last group named, which the
-// layer's line on the cut covers. A rule is read whole (readRule), so a
-// group's opening in a quoted value names no group; the reading stops at
-// the rule the cut is in, or at one of a shape it does not know.
+// the import may not ask for (a space, a slash: Prometheus allows them),
+// one whose name's end is not sure (" File:" stands twice in its fields)
+// or one past the limit. Those are counted, never named: a name outside the
+// shape may be any text. It reads as parseRules does (walkRules), up to the
+// rule the cut is in or a shape it does not know; a group cut before its
+// first rule is past the last group named, which the layer's line on the
+// cut covers.
 func groupsBeforeCut(text string, limit int) (groups []string, other int) {
-	for {
-		open := strings.Index(text, itemOpen)
-		if open < 0 {
-			return groups, other
-		}
-		text = text[open:]
-		item := text
-		if next := strings.Index(text[len(itemOpen):], itemOpen); next >= 0 {
-			item = text[:len(itemOpen)+next]
-		}
-		file, query := strings.Index(item, " File:"), strings.Index(item, " Query:")
-		if query >= 0 && (file < 0 || query < file) {
-			_, rest, ok := readRule(text[query+len(" Query:"):])
-			if !ok {
-				return groups, other
-			}
-			text = rest
-			continue
-		}
-		text = text[len(item):]
-		if file < 0 {
-			continue
-		}
-		m := groupOpen.FindStringSubmatch(item)
+	text, ok := strings.CutPrefix(text, rulesPrefix)
+	if !ok {
+		return nil, 0
+	}
+	walkRules(text, func(head string) {
+		m := groupOpen.FindStringSubmatch(head)
 		switch {
-		case m == nil:
+		case m == nil || strings.Count(head, fileOpen) > 1:
 			other++
 		case slices.Contains(groups, m[1]):
 		case len(groups) == limit:
@@ -101,15 +87,16 @@ func groupsBeforeCut(text string, limit int) (groups []string, other int) {
 		default:
 			groups = append(groups, m[1])
 		}
-	}
+	}, func(rule) {})
+	return groups, other
 }
 
-// parseRules reads get_rules' answer, item by item, in the order the server
-// prints them: a group's fields, then its rules, each read whole
-// (readRule), of which it keeps the name and the expression. What is due
-// next, a group or a rule, comes from where the item stands, never from
-// its text: a rule named "x File:y" is a rule. A rule's name runs to the
-// first " Query:". The text of a quoted value (a label's, an annotation's,
+// parseRules reads get_rules' answer, item by item (walkRules). A rule's name
+// runs to its " Query:". When that text stands again before the rule's
+// Duration field, in a name such as "Slow Query: db", where the name ends is
+// not sure: the rule is given without a name, for the layer to count, if its
+// end is the same whichever is the field (ruleExpr), and the answer is
+// unrecognized if not. The text of a quoted value (a label's, an annotation's,
 // a PromQL string literal's) is never read as an item; any other "{Name:"
 // makes the answer unrecognized.
 //
@@ -132,36 +119,56 @@ func parseRules(res mcp.Result) ([]rule, error) {
 		return nil, errUnrecognized
 	}
 	var rules []rule
-	text, ok := skipGroupHead(text[len(rulesPrefix):])
+	if !walkRules(text[len(rulesPrefix):], func(string) {}, func(r rule) { rules = append(rules, r) }) {
+		return nil, errUnrecognized
+	}
+	return rules, nil
+}
+
+// walkRules reads the items of an answer in the order the server prints
+// them, a group's fields, given to group, then its rules, each read whole
+// (readRule), given to each. What is due next, a group or a rule, comes from
+// where the item stands, never from its text: a rule named "x File:y" is a
+// rule. It tells whether it read the answer to its end.
+func walkRules(text string, group func(head string), each func(rule)) bool {
+	text, ok := skipGroupHead(text, group)
 	for ok {
 		// The text stands at a rule's opening.
-		name, body, found := strings.Cut(text[len(itemOpen):], " Query:")
-		if !found || name == "" || strings.Contains(name, itemOpen) {
-			return nil, errUnrecognized
+		name, body, found := strings.Cut(text[len(itemOpen):], queryOpen)
+		if !found || strings.Contains(name, itemOpen) {
+			return false
 		}
 		expr, rest, read := readRule(body)
 		if !read || strings.TrimSpace(expr) == "" {
-			return nil, errUnrecognized
+			return false
 		}
-		rules = append(rules, rule{Name: name, Expr: strings.TrimSpace(expr)})
+		switch {
+		case strings.Contains(expr, queryOpen):
+			each(rule{Expr: name + queryOpen + expr})
+		case name == "":
+			return false
+		default:
+			each(rule{Name: name, Expr: strings.TrimSpace(expr)})
+		}
 		// ruleEnd leaves one of three texts: the answer's end, the next
 		// group or the group's next rule.
 		if rest == rulesSuffix[1:] {
-			return rules, nil
+			return true
 		}
-		if next, group := strings.CutPrefix(rest, "]} "); group {
-			text, ok = skipGroupHead(next)
+		if next, due := strings.CutPrefix(rest, "]} "); due {
+			text, ok = skipGroupHead(next, group)
 		} else {
 			text, ok = strings.CutPrefix(rest, " ")
 		}
 	}
-	return nil, errUnrecognized
+	return false
 }
 
 // skipGroupHead skips a group's fields, and any group before it that holds
-// no rule, and returns the text from the group's first rule; ok is false
-// when no rule follows, or for fields of a shape it does not know.
-func skipGroupHead(s string) (rest string, ok bool) {
+// no rule, gives each one's fields to group, and returns the text from the
+// group's first rule; ok is false when no rule follows, or for fields of a
+// shape it does not know.
+func skipGroupHead(s string, group func(head string)) (rest string, ok bool) {
 	for strings.HasPrefix(s, itemOpen) {
 		next := strings.Index(s[len(itemOpen):], itemOpen)
 		if next < 0 {
@@ -171,6 +178,7 @@ func skipGroupHead(s string) (rest string, ok bool) {
 		if head == nil {
 			return "", false
 		}
+		group(s[:len(itemOpen)+next])
 		s = s[len(itemOpen)+next:]
 		if head[2] < 0 {
 			return s, true
@@ -201,9 +209,10 @@ func readRule(s string) (expr, rest string, ok bool) {
 	}
 	s = s[len(health):]
 	// The first end, quoted or not: an error that leaves a quote open there
-	// is refused, its quote never paired with one of the next rule.
+	// is refused, its quote never paired with one of the next rule. So is one
+	// holding " Query:": the alert's name may run up to there.
 	end := ruleEnd.FindStringSubmatchIndex(s)
-	if end == nil || !closedError(s[:end[0]]) {
+	if end == nil || !closedError(s[:end[0]]) || strings.Contains(s[:end[0]], queryOpen) {
 		return "", "", false
 	}
 	return expr, s[end[3]:], true
@@ -260,9 +269,13 @@ func closedError(s string) bool {
 // ruleExpr reads a rule's expression from the start of s up to the first
 // " Duration:<n> Labels:" outside a PromQL string literal, and returns it
 // and what follows that field; ok is false when no such field ends it or
-// a literal is left open, or a "{Name:" stands outside a literal.
+// a literal is left open, or a "{Name:" stands outside a literal. A
+// " Query:" before that field may be the one the expression starts after.
+// Outside a literal, reading from there ends at the same field; inside one,
+// it may not, and ok is false.
 func ruleExpr(s string) (expr, rest string, ok bool) {
 	var quote byte
+	outside := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
@@ -278,8 +291,13 @@ func ruleExpr(s string) (expr, rest string, ok bool) {
 			// Not PromQL outside a literal (a selector's matchers take =):
 			// the dump would print it only in another item.
 			return "", "", false
+		case strings.HasPrefix(s[i:], queryOpen):
+			outside++
 		default:
 			if m := ruleQueryEnd.FindStringIndex(s[i:]); m != nil {
+				if strings.Count(s[:i], queryOpen) != outside {
+					return "", "", false
+				}
 				return s[:i], s[i+m[1]:], true
 			}
 		}

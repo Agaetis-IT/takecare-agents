@@ -5,6 +5,7 @@ package discovery
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 const (
 	exprUp    = "up == 0"
 	nameAfter = "After"
+	exprAfter = "up == 1"
 )
 
 // apiRule is an alerting rule as Prometheus' /api/v1/rules answers it.
@@ -69,16 +71,17 @@ func printed(t *testing.T, group string, rules ...apiRule) string {
 // rule: Prometheus takes any text as an alert's or a group's name, and %+v
 // prints a duration of a million seconds with an exponent.
 func TestParseRulesNamesAndDurations(t *testing.T) {
-	after := loadedRule(nameAfter, "up == 1", 0)
-	for _, name := range []string{"High-Error", "High Error", "job:errors:high", "Été 高", "5xx", `say "hi`, "{{ x }}", "a File:b", "a\nb", "%s", " "} {
+	after := loadedRule(nameAfter, exprAfter, 0)
+	for _, name := range []string{"High-Error", "High Error", "job:errors:high", "Été 高", "5xx", `say "hi`, "{{ x }}", "a File:b", "a\nb", "%s", " ",
+		"a Interval:5 Rules:[", "a Duration:0 Labels:{}", "a Labels:{} Annotations:{}", "Query: db", "Slow Query"} {
 		t.Run("alert "+name, func(t *testing.T) {
 			got, err := parseRules(mcp.Result{Text: printed(t, "g", loadedRule(name, exprUp, 60), after)})
-			if want := []rule{{name, exprUp}, {nameAfter, "up == 1"}}; err != nil || !slices.Equal(got, want) {
+			if want := []rule{{name, exprUp}, {nameAfter, exprAfter}}; err != nil || !slices.Equal(got, want) {
 				t.Errorf("got %q, %v; want %q", got, err, want)
 			}
 		})
 	}
-	for _, group := range []string{"my group", "a/b", "x{y}", "a File:b", "Été"} {
+	for _, group := range []string{"my group", "a/b", "x{y}", "a File:b", "a Query:b", "Été"} {
 		t.Run("group "+group, func(t *testing.T) {
 			if got, err := parseRules(mcp.Result{Text: printed(t, group, after, after)}); err != nil || len(got) != 2 {
 				t.Errorf("got %q, %v; want the two rules", got, err)
@@ -98,6 +101,60 @@ func TestParseRulesNamesAndDurations(t *testing.T) {
 	}
 }
 
+// A name holding " Query:" hides where it ends: whatever it holds, the rule
+// is given without a name, and the one after it is read.
+func TestParseRulesNameEndNotSure(t *testing.T) {
+	const down = `up{service="billing-api"} == 0`
+	after := rule{nameAfter, exprAfter}
+	for _, name := range []string{"Slow Query: db", " Query:x", "Slow Query:", "Slow Query: a Query: b", `Slow Query: "db"`, "Slow Query: for Duration: x", "Slow Query:x File:y Interval:5 Rules:["} {
+		t.Run(name, func(t *testing.T) {
+			got, err := parseRules(mcp.Result{Text: printed(t, "g", loadedRule(name, down, 60), loadedRule(nameAfter, exprAfter, 0))})
+			if want := []rule{{Expr: name + " Query:" + down}, after}; err != nil || !slices.Equal(got, want) {
+				t.Errorf("got %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+	// Where the rule ends is not sure either: the two readings are not in
+	// the same literal, or another field of the rule holds " Query:".
+	for name, r := range map[string]apiRule{
+		"a lone quote in the name":           loadedRule("Slow Query: can't", down, 0),
+		"a name opening a literal":           loadedRule(`x Query:"`, `up{a=" Duration:0 Labels:{} Annotations:{} Alerts:[] Health:ok LastError: EvaluationTime:1 LastEvaluation:x State:y} {Name:Fake Query:up == \""} == 0`, 0),
+		"a backslash before the second one":  loadedRule(`x Query:"\`, `up{a="\""} == 0`, 0),
+		"a matcher value":                    loadedRule("Odd", `up{note=" Query:"} == 0`, 0),
+		"a name holding a rule up to Labels": loadedRule("Slow Query:up Duration:5 Labels:{}", down, 0),
+		"a name holding a rule up to its error": loadedRule("Slow Query:up Duration:5 Labels:{} Annotations:{} Alerts:[] Health:ok LastError:",
+			"up == 0", 0),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := parseRules(mcp.Result{Text: printed(t, "g", r, loadedRule(nameAfter, exprAfter, 0))}); !errors.Is(err, errUnrecognized) {
+				t.Errorf("got %q, %v; want unrecognized", got, err)
+			}
+		})
+	}
+}
+
+// Through the whole survey: a rule whose name's end is not sure gives no
+// proposal and one notSeen line, by count; it neither touches the declared
+// alert its first words name nor hides its neighbour.
+func TestAlertingNameEndNotSure(t *testing.T) {
+	const down = `up{service="billing-api"} == 0`
+	all := text(printed(t, "g", loadedRule("Slow Query: db", down, 0), loadedRule(alertHigh+" Query: db", down, 0), loadedRule("BillingDown", down, 0)))
+	res := surveyWithRules(t, fakeRules(t, rulesFixture(t, "get_rules-byname.json"), all), demoIndex(t))
+	p, ok := proposal(res, keyBilling)
+	if !ok || !strings.Contains(p.Entry, "name: BillingDown") || !strings.Contains(p.Entry, "expr: sum by (service, namespace)") {
+		t.Errorf("service/billing-api: %+v", p)
+	}
+	for _, q := range res.Proposals {
+		if strings.Contains(q.Entry, "Slow") || strings.Contains(q.Entry, "Query:") {
+			t.Errorf("a rule whose name's end is not sure is proposed: %+v", q)
+		}
+	}
+	want := []NotSeen{{Ref: promConnector, Reason: fmt.Sprintf(reasonNameEnd, 2)}}
+	if l := alertingLayer(res); !slices.Equal(l.NotSeen, want) || l.Seen != 2 {
+		t.Errorf("alerting layer %+v, want notSeen %v and 2 rules seen", l, want)
+	}
+}
+
 // A rule under a name the Map does not admit is said, by count, and keeps
 // neither the other rules nor the entry's other changes from being
 // proposed; a generic one is not said. The name itself reaches no line.
@@ -106,8 +163,8 @@ func TestAlertingNamesOutsideTheMap(t *testing.T) {
 	long := strings.Repeat("L", 300)
 	all := text(printed(t, "my group",
 		loadedRule("Billing down", down, 0.5), loadedRule("BillingDown", down, 1e6), loadedRule("Generic-one", "up == 0", 0),
-		loadedRule("Twice-loaded", "up == 0", 0), loadedRule("Twice-loaded", "up == 1", 0),
-		loadedRule(long, "up == 0", 0), loadedRule(long, "up == 1", 0)))
+		loadedRule("Twice-loaded", "up == 0", 0), loadedRule("Twice-loaded", exprAfter, 0),
+		loadedRule(long, "up == 0", 0), loadedRule(long, exprAfter, 0)))
 	res := surveyWithRules(t, fakeRules(t, rulesFixture(t, "get_rules-byname.json"), all), demoIndex(t))
 	p, ok := proposal(res, keyBilling)
 	if !ok || !strings.Contains(p.Entry, "name: BillingDown") || !strings.Contains(p.Entry, "expr: sum by (service, namespace)") || strings.Contains(p.Entry, "Billing down") {
