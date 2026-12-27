@@ -367,6 +367,8 @@ Where a `VerticalPodAutoscaler` moves a request (§5.8), "what the projected pod
 
 A `D-ZERO` on a workload whose `VerticalPodAutoscaler` is in `Recreate`, `Auto` or `InPlaceOrRecreate` also names the VPA in its facts: the VPA's updater evicts through the eviction API, which the PDB blocks (under `InPlaceOrRecreate`, when it falls back from an in-place resize to eviction, §5.8), so the running pods may not get a higher request before or during the peak.
 
+`D-ZERO`'s facts name the field alone, whichever budget holds it, so that a fact several budgets share is written once.
+
 Until the projection is computed (lot CO2b), `D-ZERO` and `D-NONE` count today's `spec.replicas`, all the workloads a budget selects together, give nothing on a workload at zero replicas, and stay in the usage checks' blind spot.
 
 ### 5.5 Node capacity, pods per node and node autoscaling
