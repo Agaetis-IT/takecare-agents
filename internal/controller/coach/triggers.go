@@ -15,6 +15,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -126,7 +127,7 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 	}
 	out := &planned{floor: fill(c, h, st.now)}
 	// A new on-demand one is not the Coach's yet: it may be refused.
-	if i := slices.IndexFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool { return controls(c.UID, rv) }); i >= 0 {
+	if i := slices.IndexFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool { return controls(c, rv) }); i >= 0 {
 		out.last = h[i]
 	}
 	for _, p := range futurePeaks(c, st.now) {
@@ -519,7 +520,7 @@ func (r *Reconciler) create(ctx context.Context, c *v1alpha1.TakeCareCoach, h re
 		}
 		switch {
 		case sameReview(&got, rv) && h.has(got.UID):
-		case !sameReview(&got, rv) || !madeSince(&got, d.at):
+		case !sameReview(&got, rv) || !d.madeBy(&got):
 			taken = append(taken, rv.Name)
 		default:
 			return &got, nil
@@ -529,11 +530,11 @@ func (r *Reconciler) create(ctx context.Context, c *v1alpha1.TakeCareCoach, h re
 	return nil, errNamesTaken
 }
 
-// sameReview says whether got is the review want: the same Coach, its UID
-// included, the same trigger, peaks, level and silence.
+// sameReview says whether got is the review want: the same Coach, its
+// controller reference included, the same trigger, peaks, level and
+// silence.
 func sameReview(got, want *v1alpha1.TakeCarePeakReview) bool {
-	owner := metav1.GetControllerOf(want)
-	return owner != nil && controls(owner.UID, got) && got.Spec.CoachRef == want.Spec.CoachRef &&
+	return equality.Semantic.DeepEqual(metav1.GetControllerOf(got), metav1.GetControllerOf(want)) && got.Spec.CoachRef == want.Spec.CoachRef &&
 		got.Spec.Trigger == want.Spec.Trigger && got.Spec.Level == want.Spec.Level &&
 		got.Spec.Silent == want.Spec.Silent && slices.Equal(got.Spec.Peaks, want.Spec.Peaks)
 }
@@ -543,7 +544,7 @@ func newReview(c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, name string, d due
 	rv := &v1alpha1.TakeCarePeakReview{
 		Name: name, Namespace: c.Namespace,
 		Labels:          map[string]string{"app.kubernetes.io/part-of": "takecare"},
-		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(c, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareCoach))},
+		OwnerReferences: []metav1.OwnerReference{*ownerRef(c)},
 	}
 	rv.Spec = v1alpha1.TakeCarePeakReviewSpec{CoachRef: v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: c.Name}, Trigger: d.trigger, Level: lvl}
 	for _, p := range d.peaks {

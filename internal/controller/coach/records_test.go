@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
 // reconcile is one whole reconcile of the Coach on the fake API, with no
@@ -84,6 +85,29 @@ func TestOnlyTheCoachsReviewsCount(t *testing.T) {
 	}
 }
 
+// A review is the Coach's only with the controller reference the operator
+// writes, every field of it.
+func TestControls(t *testing.T) {
+	for name, change := range map[string]func(*metav1.OwnerReference){
+		"the operator's":        nil,
+		"another API":           func(o *metav1.OwnerReference) { o.APIVersion = "v1" },
+		"another kind":          func(o *metav1.OwnerReference) { o.Kind = v1alpha1.KindTakeCareDoc },
+		"another name":          func(o *metav1.OwnerReference) { o.Name = otherCoach },
+		"another UID":           func(o *metav1.OwnerReference) { o.UID = uidOther },
+		"not the controller":    func(o *metav1.OwnerReference) { o.Controller = nil },
+		"no blockOwnerDeletion": func(o *metav1.OwnerReference) { o.BlockOwnerDeletion = nil },
+	} {
+		rv := unitReview(planted, func(rv *v1alpha1.TakeCarePeakReview) {
+			if change != nil {
+				change(&rv.OwnerReferences[0])
+			}
+		})
+		if got := controls(unitCoach(), rv); got != (change == nil) {
+			t.Errorf("%s: %t", name, got)
+		}
+	}
+}
+
 // The review a planned trigger gives is recognized whole, never by its name
 // and trigger alone: any other object of that name is left, with a Warning,
 // and the trigger gets its review under the next name.
@@ -95,9 +119,12 @@ func TestAPlannedReviewIsRecognizedWhole(t *testing.T) {
 			"no owner":      func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = nil },
 			"another owner": func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences[0].UID = uidOther },
 			"an owner reference that is not the operator's": func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences[0].BlockOwnerDeletion = nil },
-			"another level": func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Level = v1alpha1.LevelExpert },
+			"an owner of another kind":                      func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences[0].Kind = v1alpha1.KindTakeCareDoc },
+			"an owner of another API":                       func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences[0].APIVersion = "v1" },
+			"an owner of another name":                      func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences[0].Name = otherCoach },
+			"another level":                                 func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Level = v1alpha1.LevelExpert },
 			beforeItsTime: func(rv *v1alpha1.TakeCarePeakReview) {
-				rv.CreationTimestamp = metav1.NewTime(clock0.Add(at - time.Second))
+				rv.CreationTimestamp = metav1.NewTime(clock0.Add(at - pause.Tolerance - time.Second))
 			},
 			neverStarted: func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.StartedAt = nil },
 			"itself":     nil,
@@ -144,6 +171,121 @@ const (
 	beforeItsTime = "created before its time"
 	neverStarted  = "failed without starting"
 )
+
+// A planned review is made once when the API server's clock is behind the
+// operator's, once the reviews end.
+func TestAnAPIServerBehindMakesNoReviewTwice(t *testing.T) {
+	const behind = 50 * time.Millisecond
+	declaredAt := func(t *testing.T, peaks ...v1alpha1.Peak) *desk {
+		t.Helper()
+		d := newDesk(t, peaks...)
+		d.behind = behind
+		d.at(0)
+		d.at(coalesceLast)
+		d.end(v1alpha1.RunCompleted)
+		return d
+	}
+	// again looks three more times, each review ended before.
+	again := func(d *desk, from time.Duration) {
+		for i := range 3 {
+			d.end(v1alpha1.RunCompleted)
+			d.at(from + time.Duration(i+1)*10*time.Minute)
+		}
+	}
+	t.Run("two peaks due together", func(t *testing.T) {
+		d := declaredAt(t, ahead(winter, 10), ahead(spring, 10))
+		d.at(3 * day)
+		again(d, 3*day)
+		d.want("once both are made", "PeakDeclared [spring winter], BeforePeak [spring], BeforePeak [winter]")
+	})
+	t.Run("a status write that failed after the create", func(t *testing.T) {
+		d := declaredAt(t, ahead(winter, 10))
+		d.at(time.Hour)
+		d.now, d.refuse = clock0.Add(3*day), errors.New("no answer")
+		if _, err := d.tryTick(); !errors.Is(err, d.refuse) {
+			t.Fatalf("err %v", err)
+		}
+		d.refuse = nil
+		again(d, 3*day)
+		d.want("once the status is written", "PeakDeclared [winter], BeforePeak [winter]")
+	})
+	t.Run("an offset the immediate review gives", func(t *testing.T) {
+		// The offset of a day falls due with the immediate review.
+		start := clock0.Add(day + coalesceLast)
+		d := declaredAt(t, peakAt(winter, start, start.Add(8*time.Hour)))
+		again(d, coalesceLast)
+		d.want("once it completed", "PeakDeclared [winter]")
+	})
+	t.Run("a review the cache does not show", func(t *testing.T) {
+		d := newDesk(t, ahead(winter, 10))
+		want := offsets(d.coach(), clock0)[0]
+		for _, tc := range []struct {
+			before time.Duration
+			name   int
+		}{{pause.Tolerance, 0}, {pause.Tolerance + time.Second, 1}} {
+			d.add(want.name(uidCoach, 0), func(rv *v1alpha1.TakeCarePeakReview) {
+				*rv = *newReview(unitCoach(), v1alpha1.LevelApprentice, rv.Name, want)
+				rv.UID, rv.CreationTimestamp = "uid-made", metav1.NewTime(want.at.Add(-tc.before))
+				complete(rv, v1alpha1.RunCompleted, want.at, d.coach().Spec.Peaks, 1)
+			})
+			got, err := d.r.create(context.Background(), d.coach(), nil, v1alpha1.LevelApprentice, want)
+			if err != nil || got.Name != want.name(uidCoach, tc.name) {
+				t.Errorf("made %v before: got %v (%v)", tc.before, got, err)
+			}
+			if err := d.c.Delete(context.Background(), unitReview(want.name(uidCoach, 0), nil)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+// The times are compared to the second, as the API server writes them: a
+// time due within a second is met by a review stamped at its start.
+func TestTimesAreComparedToTheSecond(t *testing.T) {
+	c := unitCoach(ahead(winter, 10))
+	c.Spec.Reviews.Before, c.Spec.Reviews.After = nil, "1500ms"
+	replay := offsets(c, clock0)[0]
+	if replay.trigger != afterBy || replay.at.Equal(replay.at.Truncate(time.Second)) {
+		t.Fatalf("due at %v", replay.at)
+	}
+	made := newReview(c, v1alpha1.LevelApprentice, replay.name(uidCoach, 0), replay)
+	second := replay.at.Truncate(time.Second)
+	for _, tc := range []struct {
+		created time.Time
+		// since is for madeSince at the due time itself, done for the
+		// records, which leave the clocks their tolerance.
+		since, done bool
+	}{
+		{second, true, true},
+		{second.Add(-time.Second), false, true},
+		{second.Add(-pause.Tolerance), false, true},
+		{second.Add(-pause.Tolerance - time.Second), false, false},
+	} {
+		made.CreationTimestamp = metav1.NewTime(tc.created)
+		if got := madeSince(made, replay.at); got != tc.since {
+			t.Errorf("created at %v: made since %t", tc.created, got)
+		}
+		if got := (records{made}).done(c, v1alpha1.LevelApprentice, replay); got != tc.done {
+			t.Errorf("created at %v: done %t", tc.created, got)
+		}
+	}
+}
+
+// Two offsets closer than the clocks' tolerance keep a review each: the
+// first one's does not give the second.
+func TestCloseOffsetsAreEachReviewed(t *testing.T) {
+	d := newDesk(t, ahead(winter, 10))
+	d.edit(func(c *v1alpha1.TakeCareCoach) {
+		c.Spec.Reviews.Before = []metav1.Duration{{Duration: day}, {Duration: day - 2*time.Minute}}
+	})
+	d.at(0)
+	d.at(coalesceLast)
+	d.end(v1alpha1.RunCompleted)
+	d.at(9 * day)
+	d.end(v1alpha1.RunCompleted)
+	d.at(9*day + 2*time.Minute)
+	d.want("at the second offset", "PeakDeclared [winter], BeforePeak [winter], BeforePeak [winter]")
+}
 
 // The immediate review of a changed peak is recognized the same way: one
 // created before the change, at another level, or that failed without
@@ -399,7 +541,14 @@ func TestCoveredSince(t *testing.T) {
 		want  bool
 	}{
 		{"completed", day, w, nil, true},
-		{"created before", day + time.Second, w, nil, false},
+		{"created before, within the clocks' tolerance", day + pause.Tolerance + time.Second/2, w, nil, true},
+		{"created before", day + pause.Tolerance + time.Second, w, nil, false},
+		{"another offset's", day, w, func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Spec.Trigger, rv.Spec.Peaks = beforeBy, []v1alpha1.PeakName{winter}
+		}, true},
+		{"another offset's, created before", day + time.Second, w, func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Spec.Trigger, rv.Spec.Peaks = beforeBy, []v1alpha1.PeakName{winter}
+		}, false},
 		{"running", day, w, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunRunning }, false},
 		{"no Plan", day, w, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Plan = nil }, false},
 		{"the peak changed", day, moved, nil, false},

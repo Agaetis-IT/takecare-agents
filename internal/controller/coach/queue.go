@@ -145,7 +145,7 @@ func (q *ReviewQueuer) adopt(ctx context.Context, rv *v1alpha1.TakeCarePeakRevie
 		case owner != nil && owner.UID != c.UID:
 			// Any text can stand there: quoted and cut.
 			reason = fmt.Sprintf("the review belongs to another object, %.63q %.63q, and names the Coach %s", owner.Kind, owner.Name, name)
-		case owner != nil && !controls(c.UID, rv):
+		case owner != nil && !controls(&c, rv):
 			reason = reasonNotOurs
 		case owner == nil && !fresh(rv):
 			reason = reasonNoOwner
@@ -160,7 +160,7 @@ func (q *ReviewQueuer) adopt(ctx context.Context, rv *v1alpha1.TakeCarePeakRevie
 		before := rv.DeepCopy()
 		// A plain reference to the Coach becomes its controller reference.
 		rv.OwnerReferences = append(slices.DeleteFunc(rv.OwnerReferences, func(o metav1.OwnerReference) bool { return o.UID == c.UID }),
-			*metav1.NewControllerRef(&c, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareCoach)))
+			*ownerRef(&c))
 		if err := q.Patch(ctx, rv, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			return nil, fmt.Errorf("set the owner of peak review %s: %w", rv.Name, err)
 		}

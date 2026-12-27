@@ -60,6 +60,8 @@ type desk struct {
 	paused bool
 	// refuse is the error of a status write that holds floor lines.
 	refuse error
+	// behind is how late the API server's clock is.
+	behind time.Duration
 	n      int
 }
 
@@ -83,14 +85,15 @@ func newDesk(t *testing.T, peaks ...v1alpha1.Peak) *desk {
 	d.c = fake.NewClientBuilder().WithScheme(scheme).WithObjects(unitCoach(peaks...)).
 		WithStatusSubresource(&v1alpha1.TakeCareCoach{}, &v1alpha1.TakeCarePeakReview{}).
 		WithInterceptorFuncs(interceptor.Funcs{
-			// The API server's part: a UID and a creation time.
+			// The API server's part: a UID and a creation time, cut to the
+			// second.
 			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 				d.n++
 				if obj.GetUID() == "" {
 					obj.SetUID(types.UID(fmt.Sprintf("uid-%d", d.n)))
 				}
 				if at := obj.GetCreationTimestamp(); at.IsZero() {
-					obj.SetCreationTimestamp(metav1.NewTime(d.now))
+					obj.SetCreationTimestamp(metav1.NewTime(d.now.Add(-d.behind).Truncate(time.Second)))
 				}
 				return c.Create(ctx, obj, opts...)
 			},

@@ -135,7 +135,7 @@ func TestReviewsUnderTheAdmissionPolicy(t *testing.T) {
 	f.clock.Store(int64(coalesceLast + time.Minute))
 	f.update(t, coachName, func(c *v1alpha1.TakeCareCoach) { c.Labels = map[string]string{"touched": "yes"} })
 	held := func(rv *v1alpha1.TakeCarePeakReview) bool {
-		return rv.Status.Phase == v1alpha1.RunQueued && controls(c.UID, rv)
+		return rv.Status.Phase == v1alpha1.RunQueued && controls(c, rv)
 	}
 	f.waitReview(t, declared([]v1alpha1.Peak{peak}, time.Time{}).name(c.UID, 0), "created by the operator", held)
 	hand := []string{"by-hand-1", "by-hand-2"}

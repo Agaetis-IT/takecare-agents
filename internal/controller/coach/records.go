@@ -14,11 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
 // records are a Coach's own reviews, newest first.
@@ -54,22 +56,30 @@ func ofCoach(rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) bool {
 	if rv.Spec.CoachRef.Kind != v1alpha1.KindTakeCareCoach || rv.Spec.CoachRef.Name != c.Name {
 		return false
 	}
-	return controls(c.UID, rv) || metav1.GetControllerOf(rv) == nil && fresh(rv)
+	return controls(c, rv) || metav1.GetControllerOf(rv) == nil && fresh(rv)
+}
+
+// ownerRef is the controller reference the operator writes for the Coach.
+func ownerRef(c *v1alpha1.TakeCareCoach) *metav1.OwnerReference {
+	return metav1.NewControllerRef(c, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareCoach))
 }
 
 // controls says whether the review has the controller reference the
-// operator writes for the Coach of that UID, blockOwnerDeletion set.
-func controls(coach types.UID, rv *v1alpha1.TakeCarePeakReview) bool {
-	owner := metav1.GetControllerOf(rv)
-	return owner != nil && owner.UID == coach && owner.BlockOwnerDeletion != nil && *owner.BlockOwnerDeletion
+// operator writes for the Coach, every field of it.
+func controls(c *v1alpha1.TakeCareCoach, rv *v1alpha1.TakeCarePeakReview) bool {
+	return equality.Semantic.DeepEqual(metav1.GetControllerOf(rv), ownerRef(c))
 }
 
-// madeSince says whether a review can be the one due at t: created at t or
-// after, both to the second as the API server writes it, and not refused
-// before it started.
+// createdSince says whether a review was created at t or after, both to
+// the second as the API server writes it.
+func createdSince(rv *v1alpha1.TakeCarePeakReview, t time.Time) bool {
+	return !rv.CreationTimestamp.Time.Before(t.Truncate(time.Second))
+}
+
+// madeSince says whether a review can be the one made since t: created
+// since, and not refused before it started.
 func madeSince(rv *v1alpha1.TakeCarePeakReview, t time.Time) bool {
-	return !rv.CreationTimestamp.Time.Before(t.Truncate(time.Second)) &&
-		(rv.Status.Phase != v1alpha1.RunFailed || rv.Status.StartedAt != nil)
+	return createdSince(rv, t) && (rv.Status.Phase != v1alpha1.RunFailed || rv.Status.StartedAt != nil)
 }
 
 // fresh says whether a review is one a person asks for that the queuer has
@@ -114,10 +124,18 @@ func (h records) covering(p v1alpha1.Peak) (rv *v1alpha1.TakeCarePeakReview, cha
 // coveredSince says whether the peak's floor comes from a review created
 // at t or after: the peak's reviews due before it are given by it (spec 19
 // §7). One that has not ended gives nothing yet; it holds the triggers
-// back while it runs.
+// back while it runs. The API server's clock may be behind by the
+// tolerance, but not for another offset's review: two offsets closer than
+// that have a review each.
 func (h records) coveredSince(p v1alpha1.Peak, t time.Time) bool {
 	rv, _ := h.covering(p)
-	return rv != nil && !rv.CreationTimestamp.Time.Before(t)
+	if rv == nil {
+		return false
+	}
+	if rv.Spec.Trigger != v1alpha1.PeakReviewTriggerBefore {
+		t = t.Add(-pause.Tolerance)
+	}
+	return createdSince(rv, t)
 }
 
 // tried says whether the peak's newest immediate review was made for the
@@ -149,8 +167,15 @@ func (h records) tried(c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, p v1alpha1
 func (h records) done(c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, d due) bool {
 	want := newReview(c, lvl, "", d)
 	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool {
-		return sameReview(rv, want) && d.names(c.UID, rv.Name) && madeSince(rv, d.at)
+		return sameReview(rv, want) && d.names(c.UID, rv.Name) && d.madeBy(rv)
 	})
+}
+
+// madeBy says whether a review of the due one's name was made once it was
+// due, the API server's clock behind the operator's by the tolerance at
+// most.
+func (d due) madeBy(rv *v1alpha1.TakeCarePeakReview) bool {
+	return madeSince(rv, d.at.Add(-pause.Tolerance))
 }
 
 // covers says whether a review gives a floor for a coming peak: an
