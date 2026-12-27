@@ -32,8 +32,11 @@ on a terminal and without --value, it is asked ([r] [p] [w], q stops with
 nothing written). down names what it deletes and asks [y/N] on a terminal;
 without one, --yes. Ctrl-C at a prompt ends it, nothing written or deleted.
 
-It writes only into the k3d cluster it created, with that cluster's own
-kubeconfig: --kubeconfig and --context are refused. The model key is
+It writes only into the k3d cluster it created, on this machine's Docker,
+with that cluster's own kubeconfig: --kubeconfig and --context are refused,
+and so is a Docker endpoint that is not a local socket. Every command first
+checks that the cluster is that one. A cluster made by an earlier version
+is refused by every command but down: down, then up. The model key is
 ` + training.ModelKeyEnv + `: from the environment, else from the file --env-file
 or TAKECARE_ENV_FILE names, else from the user's file
 $XDG_CONFIG_HOME/takecare/env, which must then have mode 0600 or narrower
@@ -218,7 +221,13 @@ func (a *app) env(key string) string {
 // environ is the environment handed to the training's binaries.
 func (a *app) environ() []string {
 	if a.getenv != nil {
-		return []string{"PATH=" + a.getenv("PATH")}
+		env := []string{"PATH=" + a.getenv("PATH")}
+		for _, k := range []string{"HOME", "DOCKER_HOST", "DOCKER_CONTEXT"} {
+			if v := a.getenv(k); v != "" {
+				env = append(env, k+"="+v)
+			}
+		}
+		return env
 	}
 	return os.Environ()
 }
