@@ -447,6 +447,53 @@ mcp_forbidden() {
   return 1
 }
 
+# mcp_table NAMESPACE POD URL TOOL: calls TOOL once per line of the
+# standard input, each the JSON object of a call's arguments as written, in
+# one session and one exec (the arguments travel on its input: the largest
+# would not fit a command line). Prints one line per call, in order: "rule"
+# for the 403 of the route's rule, "list" for the refusal of the tool list
+# (HTTP 400, JSON-RPC -32602, "unknown resource"), "result", or "other"
+# with the status.
+mcp_table() {
+  # shellcheck disable=SC2016 # the script expands in the pod, not here
+  kubectl -n "$1" exec -i "$2" -- sh -c '
+    url=$0 tool=$1 auth=$2 accept="Accept: application/json, text/event-stream" json="Content-Type: application/json"
+    sid=$(curl -s -m 10 -D - -o /dev/null -X POST -H "$json" -H "$accept" -H "$auth" \
+      -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"0\"}}}" "$url" </dev/null |
+      tr -d "\r" | sed -n "s/^[Mm]cp-[Ss]ession-[Ii]d: //p")
+    while IFS= read -r args; do
+      out=$(printf "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"%s\",\"arguments\":%s}}" "$tool" "$args" |
+        curl -s -m 20 -X POST -H "$json" -H "$accept" -H "$auth" -H "Mcp-Session-Id: $sid" --data-binary @- -w "\nHTTP %{http_code}" "$url")
+      code=${out##*HTTP }
+      case "$out" in
+        *"\"result\""*) echo result ;;
+        *"\"code\":-32602"*"\"message\":\"unknown resource\""* | *"\"message\":\"unknown resource\""*"\"code\":-32602"*) [ "$code" = 400 ] && echo list || echo "other $code" ;;
+        *) [ "$code" = 403 ] && echo rule || echo "other $code" ;;
+      esac
+    done
+  ' "$3" "$4" "${AUTH:-X-Smoke: none}"
+}
+
+# mcp_table_as FILE NAMESPACE POD URL TOOL: succeeds when each case of the
+# table FILE ({name, args, want}) gets the answer of a closed route: the
+# tool list's refusal where the rule lets the call through (want true), the
+# rule's 403 elsewhere. Every case must have its answer, and both kinds
+# must be there. Names the cases that got another.
+mcp_table_as() {
+  local file="$1" got want bad
+  shift
+  want="$(jq -r '.[] | (if .want then "list" else "rule" end) + "\t" + .name' "$file")"
+  got="$(jq -r '.[].args' "$file" | mcp_table "$@")" || return 1
+  if [[ "$(wc -l <<<"$got")" -ne "$(jq length "$file")" ]] || ! grep -q '^list' <<<"$want" || ! grep -q '^rule' <<<"$want"; then
+    echo "      $(wc -l <<<"$got" | tr -d ' ') answers for $(jq length "$file") cases" >>"${DIAG:-/dev/stderr}"
+    return 1
+  fi
+  bad="$(paste <(printf '%s\n' "$got") <(printf '%s\n' "$want") | awk -F'\t' '$1 != $2 {print "      " $3 ": want " $2 ", got " $1}')"
+  [[ -z "$bad" ]] && return 0
+  head -20 <<<"$bad" >>"${DIAG:-/dev/stderr}"
+  return 1
+}
+
 # mcp_protection_unknown NAMESPACE POD URL TOOL [ARGS]: succeeds when the
 # call reaches the propose server, which answers ProtectionUnknown (it
 # could not read the default branch's protection), within 20 s.
@@ -1636,6 +1683,44 @@ EOF
     test "$(kubectl -n "$NS" get takecaresurvey smoke-bib-foreign -o jsonpath="{.status.inventory.items[?(@.name==\"${iagent}\")].bib}")" = Missing
   kubectl -n "$NS" delete agentgatewaypolicy smoke-foreign-jwt --ignore-not-found >/dev/null
   log "the Intendant's agent pod: $(kubectl -n kagent top pod --no-headers 2>/dev/null | awk -v a="$iagent" 'index($1, a) == 1 {print $1" "$2" "$3}' | head -1)"
+  # The Coach's metrics route (spec 19 §11): the collector's alone, under
+  # the argument rule of the Coach's scope, closed until a review proves
+  # the rule. The gateway checks the rule before the tool list, so on the
+  # closed route a call the rule lets through is refused by the list, and
+  # any other by the rule's 403. The scope is the table's, whose namespaces
+  # need not exist. The Coach is deleted before the next section.
+  log "the Coach's metrics route (spec 19 §11)"
+  kubectl -n "$NS" apply -f - >/dev/null <<EOF
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareCoach
+metadata: { name: smoke-coach, namespace: ${NS} }
+spec:
+  scope: { namespaces: [shop, payments] }
+  connectors: { cluster: [kubernetes], metrics: prometheus }
+EOF
+  local cagent=takecare-coach-smoke-coach ctoken croute="${gw}/mcp/${NS}/coach.smoke-coach/prometheus"
+  role_bib_state coach smoke-coach "$cagent"
+  check "the argument rule on the Coach's metrics route is Accepted and Attached" \
+    bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy role-coach-11-smoke-coach-mcp-10-prometheus-calls -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
+  check "ConnectorsReady says that the Coach's metrics route is not proven yet" \
+    bash -c "for _ in \$(seq 30); do m=\$(kubectl -n ${NS} get takecarecoach smoke-coach -o jsonpath='{.status.conditions[?(@.type==\"ConnectorsReady\")].message}'); [[ \$m == *'metrics connector prometheus is not queried: '*'is not proven yet'* ]] && exit 0; sleep 2; done; exit 1"
+  check "the Coach's agent is given its cluster connector and no metrics tool" \
+    bash -c "t=\$(kubectl -n kagent get agent ${cagent} -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}={.mcpServer.toolNames}{\"\\n\"}{end}') && [[ \$t == *resources_list* && \$t != *prometheus* && \$t != *execute_query* ]]"
+  ctoken="$(role_token "$cagent")"
+  check "the operator's own token is let through the Coach's metrics route (200)" \
+    bib_wait_code 200 "$optoken" "$croute"
+  check "the Coach's own agent is refused on it (403)" \
+    bib_wait_code 403 "$ctoken" "$croute"
+  AUTH="Authorization: Bearer ${optoken}"
+  check "every case of internal/mcp/testdata/query-args.json gets the rule's answer on the closed route" \
+    mcp_table_as internal/mcp/testdata/query-args.json kagent smoke-a2a "$croute" execute_query
+  check "get_rules, another tool, is refused by the Coach's rule (403)" \
+    mcp_forbidden kagent smoke-a2a "$croute" get_rules '{"type":"alert","exclude_alerts":true}'
+  check "the Coach's rule lets a session's stream (GET) and close (DELETE) through" \
+    mcp_stream_and_close kagent smoke-a2a "$croute"
+  kubectl -n "$NS" delete takecarecoach smoke-coach --wait=true --timeout=60s >/dev/null
+  check "deleting the Coach removed its routes, its policies and its agent" \
+    bash -c "for _ in \$(seq 30); do o=\$(kubectl -n ${NS} get httproutes,agentgatewaypolicies -l takecare.agaetis.fr/role-instance=coach.smoke-coach -o name) && a=\$(kubectl -n kagent get agents -o name) && [[ -z \$o && -n \$a && \$a != *${cagent}* ]] && exit 0; sleep 2; done; exit 1"
   # Two roles of different kinds and one name (spec 05): an MCP path holds
   # the role's kind, so a Doc named like the Intendant, on the same metrics
   # connector, has a route of its own, and each sees only its own
@@ -3224,7 +3309,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=352 CHECKS_UPGRADE=352 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
+CHECKS_INSTALL=364 CHECKS_UPGRADE=364 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
