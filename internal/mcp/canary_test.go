@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
 )
@@ -103,6 +104,74 @@ func TestCallRuleCanaryArguments(t *testing.T) {
 	}
 	if (mcp.Endpoint{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMetrics}}).Allowed(mcp.RulesTool, got) {
 		t.Error("the operator's client admits the canary's arguments")
+	}
+}
+
+// The two canaries of a Coach's metrics route: only two refusals prove its
+// rule, and the worse answer of the two is the verdict, whichever comes
+// first. What the gateway lets through is never a call the client admits.
+func TestQueryCanaries(t *testing.T) {
+	rule, err := collect.CallRule([]string{"shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admitted, err := collect.CanaryArgs("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(w http.ResponseWriter) bool { http.Error(w, "denied", http.StatusForbidden); return true }
+	fail := func(w http.ResponseWriter) bool { http.Error(w, "x", http.StatusBadGateway); return true }
+	unlisted := func(w http.ResponseWriter) bool {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"unknown resource"}}`))
+		return true
+	}
+	through := func(http.ResponseWriter) bool { return false }
+	for _, tc := range []struct {
+		name          string
+		query, extra  func(http.ResponseWriter) bool
+		want          mcp.CanaryVerdict
+		status, calls int
+	}{
+		{"both refused", refuse, refuse, mcp.CanaryRefused, http.StatusForbidden, 0},
+		{"the query let through", through, refuse, mcp.CanaryLetThrough, http.StatusOK, 1},
+		{"the extra key let through", refuse, through, mcp.CanaryLetThrough, http.StatusOK, 1},
+		{"the query unanswered", fail, refuse, mcp.CanaryPending, http.StatusBadGateway, 0},
+		{"the extra key unanswered", refuse, fail, mcp.CanaryPending, http.StatusBadGateway, 0},
+		{"the query unlisted", unlisted, refuse, mcp.CanaryClosed, http.StatusBadRequest, 0},
+		{"the extra key unlisted, the query unanswered", fail, unlisted, mcp.CanaryClosed, http.StatusBadRequest, 0},
+		{"the query unlisted, the extra key unanswered", unlisted, fail, mcp.CanaryClosed, http.StatusBadRequest, 0},
+		{"one let through, one unlisted", through, unlisted, mcp.CanaryLetThrough, http.StatusOK, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []map[string]any
+			srv := mcptest.Start(t, mcptest.ToolSpec{Name: collect.QueryTool, ReadOnly: true, Handle: func(args map[string]any) (string, any, bool) {
+				got = append(got, args)
+				return "", nil, false
+			}})
+			n := 0
+			call := func(w http.ResponseWriter) bool {
+				n++
+				return []func(http.ResponseWriter) bool{tc.query, tc.extra}[(n-1)%2](w)
+			}
+			ep := mcp.Endpoint{
+				URL: gateway(t, srv.URL, call), Coach: true, CoachQueries: rule,
+				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMetrics}, StateTools: map[string]bool{collect.QueryTool: true},
+			}
+			v, status := (&mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}).QueryCanaries(t.Context(), ep, admitted)
+			if v != tc.want || status != tc.status || n != 2 || len(got) != tc.calls {
+				t.Errorf("verdict %s (%d) after %d calls, %d let through; want %s (%d)", v, status, n, len(got), tc.want, tc.status)
+			}
+			for _, args := range got {
+				if ep.Allowed(collect.QueryTool, args) || args["time"] != "1970-01-01T00:00:00Z" {
+					t.Errorf("the canary %v is admitted, or reads a time that has samples", args)
+				}
+			}
+		})
+	}
+	if v, _ := (&mcp.Client{HTTP: http.DefaultClient}).QueryCanaries(t.Context(), mcp.Endpoint{Coach: true}, admitted); v != mcp.CanaryPending {
+		t.Errorf("with no rule: %s", v)
 	}
 }
 

@@ -28,6 +28,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 )
 
 // ErrCallForbidden is returned by Call for a tool the operator must never run.
@@ -141,6 +142,10 @@ type Endpoint struct {
 	// (spec 19 §4.1), set only by its runner: Allowed then admits its
 	// shapes and nothing else (coachAllowed), in Namespaces.
 	Coach bool
+	// CoachQueries makes a Coach endpoint its metrics route's: Allowed then
+	// admits the calls of that rule, the route's own, and nothing else. No
+	// other endpoint admits the query tool.
+	CoachQueries *callrule.Rule
 	// Bib marks an endpoint on one of the Intendant's or the Mécano's MCP
 	// routes whose Bib policy is in force (ADR 0030, decision 5): every
 	// request to it carries the operator's own token (Client.Bib), read at

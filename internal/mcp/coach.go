@@ -53,7 +53,15 @@ func withBodyLimit(c *http.Client, limit int64) *http.Client {
 // name Kubernetes admits, with no other key. Nothing else, whatever the
 // caller asks: no Pod, no Secret, no ConfigMap, no other kind, no list
 // across namespaces.
+//
+// With CoachQueries, the instant query tool on a metrics connector
+// instead, classed the same, with the arguments the rule of the Coach's
+// metrics route admits (spec 19 §11): no range query, no query of the
+// caller's own, no namespace outside the scope.
 func (ep Endpoint) coachAllowed(tool string, args map[string]any) bool {
+	if ep.CoachQueries != nil {
+		return ep.StateTools[tool] && slices.Contains(ep.Types, v1alpha1.ConnectorMetrics) && ep.CoachQueries.Admits(tool, args)
+	}
 	if !ep.StateTools[tool] || !slices.Contains(ep.Types, v1alpha1.ConnectorCluster) {
 		return false
 	}
