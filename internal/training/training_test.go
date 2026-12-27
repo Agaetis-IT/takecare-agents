@@ -424,7 +424,10 @@ func TestPrerequisitesToolBounds(t *testing.T) {
 	} {
 		t.Run(tc.tool+" "+tc.version, func(t *testing.T) {
 			r := newRig(t)
-			versions := map[string]string{k3d: "v5.10.1", helm: "v4.5.0"}
+			versions := map[string]string{}
+			for _, b := range bounds {
+				versions[b.name] = b.tested
+			}
 			tested := versions[tc.tool]
 			versions[tc.tool] = tc.version
 			for tool, v := range versions {
