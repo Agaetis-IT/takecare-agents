@@ -27,7 +27,10 @@ import (
 // kernel releases it when its process ends, a crash included, so no slot
 // leaks.
 //
-//   - N is TESTENV_PARALLEL, by default the number of CPUs.
+//   - N is TESTENV_PARALLEL; by default the number of CPUs in CI (CI is
+//     set, as GitHub Actions does), and half of it elsewhere: a developer's
+//     machine runs other things, and one API server per CPU saturates it
+//     until tests fail on their waits.
 //   - The directory is TESTENV_SLOTS_DIR, by default
 //     takecare-testenv-slots-<uid> under os.TempDir(). That fixed per-user
 //     name is shared by every package's process of a run and by any other
@@ -44,11 +47,19 @@ const (
 	slotPoll = 100 * time.Millisecond
 )
 
+// defaultSlots is the number of slots when TESTENV_PARALLEL is not set.
+func defaultSlots(cpus int, ci bool) int {
+	if ci {
+		return cpus
+	}
+	return max(1, cpus/2)
+}
+
 // acquireSlot blocks until one of the run's slots is free, takes it, and
 // returns its release. The test's own timeout bounds the wait.
 func acquireSlot(t *testing.T) func() {
 	t.Helper()
-	n := runtime.NumCPU()
+	n := defaultSlots(runtime.NumCPU(), os.Getenv("CI") != "")
 	if v := os.Getenv(envParallel); v != "" {
 		p, err := strconv.Atoi(v)
 		if err != nil || p < 1 {
