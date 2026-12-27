@@ -218,7 +218,8 @@ The shapes, which fix the form of every query (the exact text is the catalogue's
   label_replace(max by (namespace, pod, workload) (
       label_replace(kube_pod_owner{namespace="<ns>", owner_kind="ReplicaSet"}, "replicaset", "$1", "owner_name", "(.+)")
     * on (namespace, replicaset) group_left (workload)
-      label_replace(kube_replicaset_owner{namespace="<ns>", owner_kind="Deployment"}, "workload", "$1", "owner_name", "(.+)")
+      max by (namespace, replicaset, workload) (
+        label_replace(kube_replicaset_owner{namespace="<ns>", owner_kind="Deployment"}, "workload", "$1", "owner_name", "(.+)"))
   ), "kind", "Deployment", "", "")
 or
   label_replace(max by (namespace, pod, workload) (
@@ -227,7 +228,7 @@ or
 
 # Q-CPU
 max_over_time((sum by (namespace, kind, workload) (
-  rate(container_cpu_usage_seconds_total{namespace="<ns>", container!="", image!=""}[5m])
+  max by (namespace, pod, container, id) (rate(container_cpu_usage_seconds_total{namespace="<ns>", container!="", image!=""}[5m]))
   * on (namespace, pod) group_left (kind, workload) $J))[<w>:<r>])
 
 # Q-CPUC, Q-MEM: the same with max by (namespace, kind, workload, container),
@@ -241,26 +242,35 @@ max_over_time((max by (namespace, kind, workload, container) (
 
 # Q-OOM
 max by (namespace, kind, workload, container) (
-  (max_over_time(kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"}[<w>])
-   and on (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace="<ns>"}[<w>]) > 0))
+  max_over_time((
+    max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"} == 1)
+    and on (namespace, pod, container) (
+      max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace="<ns>"})
+      > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace="<ns>"}[5m] offset <r>))
+    ))[<w>:<r>])
   * on (namespace, pod) group_left (kind, workload) $JW)
 
 # Q-HPA
-sum_over_time((kube_horizontalpodautoscaler_status_current_replicas{namespace="<ns>"}
-  >= bool kube_horizontalpodautoscaler_spec_max_replicas{namespace="<ns>"})[<w>:<r>])
+sum_over_time((max by (namespace, horizontalpodautoscaler) (
+  kube_horizontalpodautoscaler_status_current_replicas{namespace="<ns>"}
+  >= bool kube_horizontalpodautoscaler_spec_max_replicas{namespace="<ns>"}))[<w>:<r>])
 
 # Q-QUO
-max_over_time((kube_resourcequota{namespace="<ns>", type="used"}
-  / ignoring (type) kube_resourcequota{namespace="<ns>", type="hard"})[<w>:<r>])
+max_over_time((max by (namespace, resourcequota, resource) (
+  kube_resourcequota{namespace="<ns>", type="used"}
+  / ignoring (type) kube_resourcequota{namespace="<ns>", type="hard"}))[<w>:<r>])
 
 # Q-PEND
 max by (namespace, kind, workload) (sum_over_time(
-  ((kube_pod_status_phase{namespace="<ns>", phase="Pending"} == 1)
+  (max by (namespace, pod) (kube_pod_status_phase{namespace="<ns>", phase="Pending"} == 1)
    * on (namespace, pod) group_left (kind, workload) $J)[<w>:<r>]))
+
+# Q-NALLOC
+max by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory|pods"})
 
 # Q-NREQ
 sum by (node, resource) (
-  kube_pod_container_resource_requests{node!="", resource=~"cpu|memory"}
+  max by (namespace, pod, container, node, resource) (kube_pod_container_resource_requests{node!="", resource=~"cpu|memory"})
   * on (namespace, pod) group_left ()
   max by (namespace, pod) (kube_pod_status_phase{phase=~"Running|Pending"}))
 
@@ -279,8 +289,11 @@ max by (node, pod_cidr) (kube_node_info)
 {__name__=~"cluster_autoscaler_(cpu_limits_cores|cluster_cpu_current_cores|memory_limits_bytes|cluster_memory_current_bytes|max_nodes_count|nodes_count|node_group_max_count|node_group_target_count)"}
 ```
 
-`Q-REP` counts `$J` pods `and on (namespace, pod)` the `Running` phase, under `max_over_time`; `Q-REQ` and `Q-LIM` read `kube_pod_container_resource_requests` and `_limits` (`resource=~"cpu|memory"`) through `$J`; `Q-NALLOC` sums `kube_node_status_allocatable` (`resource=~"cpu|memory|pods"`) by node and resource. Step counts (`Q-HPA`, `Q-PEND`) are turned into minutes by the collector, times the resolution.
+`Q-REP` counts `$J` pods `and on (namespace, pod)` the `Running` phase, under `max_over_time`; `Q-REQ` and `Q-LIM` read `kube_pod_container_resource_requests` and `_limits` (`resource=~"cpu|memory"`) through `$J`. Step counts (`Q-HPA`, `Q-PEND`) are turned into minutes by the collector, times the resolution.
 
+- **One value per object, before anything else.** A series may exist twice: two kube-state-metrics, for a few minutes of its own rollout or for good, or two scrapes of one kubelet. The scrape's labels tell them apart, so a join on the "one" side would fail, a sum would double and a count of steps would be split. Each query that joins, sums or counts steps first keeps one value per object, by the object's own labels. `Q-CPU` keeps the cgroup's `id` too: a restarted container is another cgroup, whose rate adds to that of the one before it. `Q-DATA` counts the samples of both, and is only compared with zero.
+- **`Q-OOM` reads the reason and the restart together**: at one step at least, the container has more restarts than one step before and `OOMKilled` as its last end. An `OOMKilled` older than the window, followed in it by a restart for another reason, is so not reported. The count before is the last one within 5 minutes, which reaches over a gap between two kube-state-metrics, and is compared by pod `uid`, since a StatefulSet's next pod keeps the name. A restart in the first or the last minute of a window is in it, provided the window ends on a multiple of its resolution; otherwise each edge moves by less than one step. What it cannot see: an end `OOMKilled` followed within the same step by an end for another reason, since only the last one is exposed.
+- **Run on a real Prometheus.** `make guard-corpus` runs every query of the catalogue, through the pinned add-on, on the Prometheus of the pinned chart with synthetic samples whose answers are worked out by hand: one, two and successive kube-state-metrics, a rollout, a restarted pod, a Pending one, a kubelet scraped twice, and containers killed for their memory before the window, in it and at its edges.
 - **Terminated pods do not count.** `kube_pod_container_resource_requests` is emitted for pods in every phase; `Q-NREQ` keeps only the pods placed on a node (`node!=""`) whose phase is `Running` or `Pending`, so completed Job pods do not inflate `N-CAP`.
 - **Q-NREQ reads requests outside the scope**, summed by node only: no namespace, workload or pod name outside the scope is kept. Node capacity cannot be judged on the scope's requests alone (open question 5).
 - **cAdvisor's pod-level rows** (`container=""`) and its pause containers (`image=""`) are filtered out in every query.
@@ -649,7 +662,7 @@ The level and destination rule is the Kiné's (spec 11 §8): at `Apprentice`, `s
 - **Proof before use**, as for the Intendant: until the gateway has `Accepted` and `Attached` the rule at its current generation **and** the review has seen it refuse **two canaries**, the metrics connector is unproven for that review: every check that needs it is a blind spot `MetricsRouteUnproven`, and `ConnectorsReady` names it (reason `ConnectorsDegraded`) while the Coach stays `Ready`. The canaries are one call each, sent at the review's start before any query: an off-catalogue query (`up`) with closed keys, which proves the query-shape clause, and a catalogue query with one extra key, `takecare_canary`, which proves the closed-key clause. One canary alone would leave the other clause unproven: a dropped or mis-compiled query-shape clause would still refuse the extra key and declare free PromQL proven. Each must get **the rule's 403**: a refusal by the route's tool list (HTTP 400 with JSON-RPC `-32602`) does not prove the rule, a call let through disproves it, and a timeout or a server error leaves it unproven. Their answers are dropped unread; they are not review calls, and count neither in the facts nor in the usage.
 - **Fail-closed**, as spec 10 §8: the route's MCP authorization admits `execute_query` by name only once a review's canaries have proven the rule the route carries, so a new Coach's route, or one whose scope changed, is closed until then; it stops admitting it while the gateway's status refuses the rule, and from a review whose canary was let through until a later review's canaries are both refused again with the rule's 403. The gateway checks the route rule before the tool list, so the canaries still prove the rule on a closed route; the review that proves it on a closed route reads no series (its usage checks are `MetricsRouteUnproven`), and the route admits the tool again for the next review. The Coach gets a `MetricsRouteClosed` Warning event when a review's canary closes the route, and a `MetricsRouteReopened` event when a proof reopens it.
 - **One table of cases**, covering both roles' routes. The client's check, a cel-go unit test of each rendered rule and the chart smoke run the same cases, as spec 10 §8 does with `internal/mcp/testdata/rules-args.json`, for the Coach's and the Nutri's routes alike; the Coach's is `internal/mcp/testdata/query-args.json`, whose arguments are kept as the text sent (a repeated key, an escape): every catalogue shape admitted on a scope namespace; the same shape refused on a namespace outside the scope; `up`, an extra key (`takecare_canary`), each refused key, each key of the other role's catalogue that is not its own, `limit: 2001`, `timeout: 31s` and a value breaking out of its quotes refused.
-- **On the pinned gateway.** agentgateway v1.7.0's route-level `traffic.authorization` sees `mcp.tool.arguments` on `tools/call`, and CEL's `matches` is RE2, which spec 10 §8 already ships. A dozen anchored shapes with literal alternations make a long expression. Its bound is the scope's: at most 64 namespaces (§3.1), the bound the Nutri measures too (spec 20 §5.6). Lot CO2 renders the rule at 64 namespaces times every shape, runs it on the chart smoke at agentgateway 1.7.0, writes the measured size in the lot, and reads the 1.7.x CEL page for any limit on an expression's size or cost, recorded under "Upstream docs read"; if a limit binds, the rule is restructured within the documented limits (one alternation per shape rather than one pattern per pair) and approved again with its text, never loosened. Measured on agentgateway v1.8.1, whose CRD bounds an expression at 16,384 characters: with every shape but those of `Q-NPODS`, `Q-NCIDR` and `Q-CAS`, 14,042 characters for 64 namespaces of 63 characters, 9,951 for one of 4; one alternation per shape would not fit.
+- **On the pinned gateway.** agentgateway v1.7.0's route-level `traffic.authorization` sees `mcp.tool.arguments` on `tools/call`, and CEL's `matches` is RE2, which spec 10 §8 already ships. A dozen anchored shapes with literal alternations make a long expression. Its bound is the scope's: at most 64 namespaces (§3.1), the bound the Nutri measures too (spec 20 §5.6). Lot CO2 renders the rule at 64 namespaces times every shape, runs it on the chart smoke at agentgateway 1.7.0, writes the measured size in the lot, and reads the 1.7.x CEL page for any limit on an expression's size or cost, recorded under "Upstream docs read"; if a limit binds, the rule is restructured within the documented limits (one alternation per shape rather than one pattern per pair) and approved again with its text, never loosened. Measured on agentgateway v1.8.1, whose CRD bounds an expression at 16,384 characters: with every shape but those of `Q-NPODS`, `Q-NCIDR` and `Q-CAS`, 14,890 characters for 64 namespaces of 63 characters, 10,799 for one of 4; one alternation per shape would not fit.
 - **The operator's MCP client** gains the query tool on a Coach's metrics route only, with the same closed arguments and the same scope, checked in the client too (two layers, ADR 0008). It still refuses it everywhere else.
 - **The Ranger** (spec 09 §4): the role-kind enums gain `TakeCareCoach`; the per-model cap and the allowed-models deny extend to the Coach's model route. Masking and filtering are gateway-wide and cover every tool output, the collector's included.
 - The add-on's exact argument names (`query`, `time`, `limit`, `timeout`) are read from v0.17.0's tool schema at lot CO2, before the rule is written.

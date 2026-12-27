@@ -24,5 +24,9 @@ func InstructionSet() []equipment.Part {
 }
 
 // InstructionExclusions are the files the package embeds that are not
-// text for the model: none.
-func InstructionExclusions() []equipment.Exclusion { return nil }
+// text for the model.
+func InstructionExclusions() []equipment.Exclusion {
+	return []equipment.Exclusion{
+		{Name: "internal/coach/collect/queries.yaml", Reason: "the queries the operator's collector sends to the metrics connector and the gateway's rule is compiled from (spec 19 §4.2, §11): it never reaches the model"},
+	}
+}
