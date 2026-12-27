@@ -128,7 +128,7 @@ func TestAlertingExpression(t *testing.T) {
 		name, expr string
 		update     bool
 	}{
-		{"another expression", "up == 0", true},
+		{"another expression", exprUp, true},
 		{"the same expression", highExpr, false},
 		{"the same expression, with other line breaks and indentation", "sum by (service, namespace) (rate(http_requests_total{status=\"504\"}[1m]))\n  /\n  sum by (service, namespace) (rate(http_requests_total[1m])) > 0.02\n", false},
 	} {

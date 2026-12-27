@@ -96,8 +96,8 @@ func ruleText(name, expr string, annotations ...labelPair) string {
 func TestParseRulesWalk(t *testing.T) {
 	const odd, realExpr, afterExpr = "Odd", `up{service="real"} == 0`, `up{service="after"} == 0`
 	honestAfter := ruleText("After", afterExpr)
-	realRule, after := rule{Name: "Real", Expr: realExpr}, rule{Name: "After", Expr: afterExpr}
-	fake := rule{Name: "Fake", Expr: "up == 0"}
+	realRule, after := rule{Name: "Real", Expr: realExpr}, rule{Name: nameAfter, Expr: afterExpr}
+	fake := rule{Name: "Fake", Expr: exprUp}
 	// The real rule, its last evaluation failed with this error.
 	failedRule := func(lastError string) string {
 		return strings.Replace(ruleText("Real", realExpr), "Health:ok LastError:", "Health:err LastError:"+lastError, 1)
@@ -142,6 +142,21 @@ func TestParseRulesWalk(t *testing.T) {
 		{"an item opening in an error", answerOf(failedRule("bad {Name:x"), honestAfter), nil, true},
 		{"an item opening in an error, before a quoted value", answerOf(failedRule(`bad {Name:x "y"`), honestAfter), nil, true},
 		{"an annotation without its equals sign", answerOf(strings.Replace(ruleText("Real", realExpr), "Annotations:{}", `Annotations:{summary "x"}`, 1), honestAfter), nil, true},
+		{"a label whose name spells a pair", answerOf(ruleText("Real", realExpr, labelPair{`a="b", c`, "x"}), honestAfter), []rule{realRule, after}, false},
+		{"an alert's name holding a group's field", answerOf(ruleText("Real File:x", realExpr), honestAfter),
+			[]rule{{Name: "Real File:x", Expr: realExpr}, after}, false},
+		{"an alert without a name", answerOf(ruleText("", realExpr), honestAfter), nil, true},
+		{"an item opening in an alert's name", answerOf(ruleText("a {Name:b", realExpr), honestAfter), nil, true},
+		{"a rule where a group is due", mcp.Result{Text: rulesPrefix + ruleText("Real", realExpr) + "]}]}"}, nil, true},
+		{"a group where a rule is due", answerOf("{Name:h File:f Interval:5 Rules:[" + honestAfter), nil, true},
+		{"a duration that is no number", answerOf(strings.Replace(ruleText("Real", realExpr), "Duration:0", "Duration:1.", 1)), nil, true},
+		// The first rule's end is of a shape the parser does not know: its
+		// error's lone quote would pair with the next rule's, and the first
+		// end read would be that rule's.
+		{"an error's quote closed in the next rule",
+			answerOf(strings.Replace(failedRule(`bad "x`), "EvaluationTime:4.9083e-05", "EvaluationTime:{}", 1),
+				strings.Replace(ruleText("After", afterExpr), "Health:ok LastError:", `Health:err LastError:y"`, 1)), nil, true},
+		{"an evaluation time holding a quote", answerOf(strings.Replace(ruleText("Real", realExpr), "4.9083e-05", `4"9`, 1)), nil, true},
 		{"two labels without their separator", answerOf(strings.Replace(ruleText("Real", realExpr), "Labels:{}", `Labels:{a="x"b="y"}`, 1), honestAfter), nil, true},
 		{"text between the annotations and the alerts", answerOf(strings.Replace(ruleText("Real", realExpr), " Alerts:", "junk Alerts:", 1), honestAfter), nil, true},
 		{"an error spelling out a rule's end, no item after it", answerOf(failedRule("x" + ruleTail + " y")), []rule{realRule}, false},
@@ -260,11 +275,19 @@ func TestParseRulesHostileAnswerIsLinear(t *testing.T) {
 		"rules left open":          fill(open + `a="`),
 		"quotes in an error":       open + "} Alerts:[] Health:err LastError:" + fill(`"" `) + ruleTail,
 		"EvaluationTime in errors": open + "} Alerts:[] Health:err LastError:" + fill(" EvaluationTime:1 LastEvaluation:"),
+		"groups without a rule":    fill("{Name:g File:f Interval:5 Rules:[]} "),
+		"group fields":             "{Name:" + fill(" File: Interval:1 Rules:["),
+		"groups of one rule":       fill("{Name:g File:f Interval:5 Rules:[" + ruleText("Real", "up") + "]} "),
+		"names":                    "{Name:" + fill(" Query"),
+		"ends in a quoted error":   open + `} Alerts:[] Health:err LastError:"` + fill("} {Name:") + `"` + ruleTail,
 	} {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
-			_, _ = parseRules(mcp.Result{Text: rulesPrefix + body + rulesSuffix})
-			_, _ = groupsBeforeCut(rulesPrefix+body, 8)
+			// Where a group is due, then where a rule is.
+			for _, before := range []string{"", "{Name:g File:f Interval:5 Rules:["} {
+				_, _ = parseRules(mcp.Result{Text: rulesPrefix + before + body + rulesSuffix})
+				_, _ = groupsBeforeCut(rulesPrefix+before+body, 8)
+			}
 			if took := time.Since(start); took > 10*time.Second {
 				t.Errorf("read in %s", took)
 			}

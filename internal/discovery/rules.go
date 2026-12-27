@@ -29,23 +29,25 @@ const (
 	itemOpen = "{Name:"
 )
 
-// rule is what the import keeps of an alerting rule: its name and its
-// expression. Labels, annotations, health and errors are not kept.
+// rule is what the import keeps of an alerting rule: its name, any text
+// (Prometheus checks none), and its expression. Labels, annotations, health
+// and errors are not kept.
 type rule struct {
 	Name, Expr string
 }
 
 var (
-	// A rule item's opening and name; its expression follows Query:.
-	ruleOpen = regexp.MustCompile(`^\{Name:([A-Za-z][A-Za-z0-9_]*) Query:`)
-	// The field %+v prints after a rule's Query.
-	ruleQueryEnd = regexp.MustCompile(`^ Duration:[0-9]+ Labels:`)
+	// The field %+v prints after a rule's Query: a float64 in seconds, 30,
+	// 0.5, 1e+06.
+	ruleQueryEnd = regexp.MustCompile(`^ Duration:[0-9]+(?:\.[0-9]+)?(?:e\+[0-9]+)? Labels:`)
 	// The fields after a rule's annotations, up to its error's text.
 	ruleHealth = regexp.MustCompile(`^ Alerts:\[\] Health:[a-z]* LastError:`)
 	// The fields after a rule's error, and what may follow the rule: the
 	// next rule, the next group or the answer's end.
-	ruleEnd   = regexp.MustCompile(` EvaluationTime:[^ ]+ LastEvaluation:[^{}"]* State:[a-z]*(\})(?: \{Name:|\]\} \{Name:|\]\}\]\}$)`)
-	groupItem = regexp.MustCompile(`^\{Name:[^ ]* File:`)
+	ruleEnd = regexp.MustCompile(` EvaluationTime:[^ {}"]+ LastEvaluation:[^{}"]* State:[a-z]*(\})(?: \{Name:|\]\} \{Name:|\]\}\]\}$)`)
+	// A group's fields up to its first rule, or to the next group when it
+	// holds none. Its name and its file are any text.
+	groupHead = regexp.MustCompile(`(?s)^\{Name:.* File:.* Interval:[^ ]+ Rules:\[(\]\} )?$`)
 
 	errTruncated = errors.New("truncated")
 
@@ -102,11 +104,14 @@ func groupsBeforeCut(text string, limit int) (groups []string, other int) {
 	}
 }
 
-// parseRules reads get_rules' answer, item by item: a group's opening, or
-// a whole rule (readRule), of which it keeps the name and the expression.
-// The text of a quoted value (a label's, an annotation's, a PromQL string
-// literal's) is never read as an item; any other "{Name:" makes the answer
-// unrecognized.
+// parseRules reads get_rules' answer, item by item, in the order the server
+// prints them: a group's fields, then its rules, each read whole
+// (readRule), of which it keeps the name and the expression. What is due
+// next, a group or a rule, comes from where the item stands, never from
+// its text: a rule named "x File:y" is a rule. A rule's name runs to the
+// first " Query:". The text of a quoted value (a label's, an annotation's,
+// a PromQL string literal's) is never read as an item; any other "{Name:"
+// makes the answer unrecognized.
 //
 // Known limit: the pinned server (mcp-prometheus v0.17.0) quotes values
 // only. A group's name, an alert's name, a label's or annotation's name
@@ -127,31 +132,51 @@ func parseRules(res mcp.Result) ([]rule, error) {
 		return nil, errUnrecognized
 	}
 	var rules []rule
-	for {
-		open := strings.Index(text, itemOpen)
-		if open < 0 {
-			// Only the last rule's end is followed by the answer's.
-			if text != rulesSuffix[1:] {
-				return nil, errUnrecognized
-			}
+	text, ok := skipGroupHead(text[len(rulesPrefix):])
+	for ok {
+		// The text stands at a rule's opening.
+		name, body, found := strings.Cut(text[len(itemOpen):], " Query:")
+		if !found || name == "" || strings.Contains(name, itemOpen) {
+			return nil, errUnrecognized
+		}
+		expr, rest, read := readRule(body)
+		if !read || strings.TrimSpace(expr) == "" {
+			return nil, errUnrecognized
+		}
+		rules = append(rules, rule{Name: name, Expr: strings.TrimSpace(expr)})
+		// ruleEnd leaves one of three texts: the answer's end, the next
+		// group or the group's next rule.
+		if rest == rulesSuffix[1:] {
 			return rules, nil
 		}
-		text = text[open:]
-		if group := groupItem.FindString(text); group != "" {
-			text = text[len(group):]
-			continue
+		if next, group := strings.CutPrefix(rest, "]} "); group {
+			text, ok = skipGroupHead(next)
+		} else {
+			text, ok = strings.CutPrefix(rest, " ")
 		}
-		m := ruleOpen.FindStringSubmatch(text)
-		if m == nil {
-			return nil, errUnrecognized
-		}
-		expr, rest, ok := readRule(text[len(m[0]):])
-		if !ok || strings.TrimSpace(expr) == "" {
-			return nil, errUnrecognized
-		}
-		rules = append(rules, rule{Name: m[1], Expr: strings.TrimSpace(expr)})
-		text = rest
 	}
+	return nil, errUnrecognized
+}
+
+// skipGroupHead skips a group's fields, and any group before it that holds
+// no rule, and returns the text from the group's first rule; ok is false
+// when no rule follows, or for fields of a shape it does not know.
+func skipGroupHead(s string) (rest string, ok bool) {
+	for strings.HasPrefix(s, itemOpen) {
+		next := strings.Index(s[len(itemOpen):], itemOpen)
+		if next < 0 {
+			return "", false
+		}
+		head := groupHead.FindStringSubmatchIndex(s[:len(itemOpen)+next])
+		if head == nil {
+			return "", false
+		}
+		s = s[len(itemOpen)+next:]
+		if head[2] < 0 {
+			return s, true
+		}
+	}
+	return "", false
 }
 
 // readRule reads a rule from the start of its expression to its end, and
@@ -216,7 +241,8 @@ func skipLabelSet(s string) (rest string, ok bool) {
 
 // closedError tells whether a rule's error, printed as it is, closes every
 // quote it opens (Prometheus quotes the label values it names in one) and
-// holds no item's opening outside them.
+// holds no item's opening outside them, nor, inside them, one that follows
+// an item's end: that span would run from this rule into the next.
 func closedError(s string) bool {
 	for {
 		at := strings.IndexByte(s, '"')
@@ -224,7 +250,7 @@ func closedError(s string) bool {
 			return !strings.Contains(s, itemOpen)
 		}
 		value, err := strconv.QuotedPrefix(s[at:])
-		if err != nil || strings.Contains(s[:at], itemOpen) {
+		if err != nil || strings.Contains(s[:at], itemOpen) || strings.Contains(value, "} "+itemOpen) {
 			return false
 		}
 		s = s[at+len(value):]

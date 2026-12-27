@@ -40,6 +40,11 @@ const (
 	// said, never read again.
 	reasonGroupCut  = "get_rules was cut at 50,000 characters for the groups %s: their alerting rules were not read"
 	reasonAmbiguous = "ambiguous rule name"
+	// reasonAlertNames: rules that name an entry of the Map, or are loaded
+	// twice with two expressions, under a name its schema does not admit
+	// (mcp.AlertNameAllowed). Counted, never named: Prometheus takes any
+	// text as an alert's name.
+	reasonAlertNames = "%d alert names the Map does not admit (an ASCII letter, then letters, digits and underscores): their alerting rules were not proposed"
 )
 
 // alerting reads the alerting rules Prometheus has loaded, through the
@@ -105,9 +110,14 @@ func (r *run) alerting(ctx context.Context, caller Caller, m *Metrics) error {
 	default:
 		keep(dedupe(all, ambiguous))
 	}
+	outside := 0
 	for _, name := range slices.Sorted(maps.Keys(ambiguous)) {
 		delete(loaded, name)
-		r.notSeen(LayerAlerting, name, reasonAmbiguous)
+		if !mcp.AlertNameAllowed(name) {
+			outside++
+			continue
+		}
+		r.notSeen(LayerAlerting, name[:min(len(name), maxNotSeenRef)], reasonAmbiguous)
 	}
 	for _, name := range slices.Sorted(maps.Keys(loaded)) {
 		l.Seen++
@@ -119,9 +129,18 @@ func (r *run) alerting(ctx context.Context, caller Caller, m *Metrics) error {
 			}
 			continue
 		}
-		if key := r.alertTarget(expr); key != "" {
+		switch key := r.alertTarget(expr); {
+		case key == "":
+		case !mcp.AlertNameAllowed(name):
+			// One such name would have the entry's whole update refused by
+			// the Map's schema (propose).
+			outside++
+		default:
 			r.change(l, key, evidence, addAlert(name, expr))
 		}
+	}
+	if outside > 0 {
+		r.notSeen(LayerAlerting, m.Connector, fmt.Sprintf(reasonAlertNames, outside))
 	}
 	return nil
 }
@@ -178,9 +197,12 @@ func (r *run) rulesByGroup(ctx context.Context, caller Caller, m *Metrics, group
 	return nil
 }
 
-// maxNotSeenReason is the API's bound on a notSeen line's reason
-// (v1alpha1.NotSeen.Reason).
-const maxNotSeenReason = 1024
+// The API's bounds on a notSeen line (v1alpha1.NotSeen): its reference, an
+// alert's name here, which has no length limit, and its reason.
+const (
+	maxNotSeenRef    = 253
+	maxNotSeenReason = 1024
+)
 
 // withGroups is a reason naming groups between before and after, as many
 // whole names as fit in maxNotSeenReason and "and N more" for the rest:
