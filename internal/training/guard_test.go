@@ -1,0 +1,616 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package training
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/agaetis-it/takecare-agents/internal/training/trainingtest"
+)
+
+// wantCheck fails unless err is the failure of check c, saying want.
+func wantCheck(t *testing.T, err error, c check, want string) {
+	t.Helper()
+	var g *GuardError
+	if !errors.As(err, &g) || g.check != c || !strings.Contains(err.Error(), want) {
+		t.Errorf("got %v, want check %d saying %q", err, int(c), want)
+	}
+}
+
+// contextNamed is docker context inspect's answer for one context.
+func contextNamed(name, endpoint string) string {
+	return `[{"Name":"` + name + `","Endpoints":{"docker":{"Host":"` + endpoint + `"}}}]`
+}
+
+// Check 0 resolves the endpoint as the Docker CLI does and accepts only a
+// socket or a pipe of this machine, before any other call.
+func TestGuardRefusesARemoteDocker(t *testing.T) {
+	for _, tc := range []struct {
+		name, host, context, answer string
+		want                        string // "" accepts
+		calls                       []string
+	}{
+		{name: "the default context", calls: []string{inspect}},
+		{name: "a local DOCKER_HOST", host: "unix:///run/user/1000/docker.sock"},
+		{name: "DOCKER_HOST wins over DOCKER_CONTEXT", host: "unix:///run/docker.sock", context: "far", answer: contextNamed("far", "tcp://far:2376")},
+		{name: "tcp DOCKER_HOST", host: "tcp://127.0.0.1:2375", want: `DOCKER_HOST names the Docker endpoint "tcp://127.0.0.1:2375"`},
+		{name: "ssh DOCKER_HOST", host: "ssh://someone:" + "word@far", want: ":xxxxx@far"},
+		{name: "a remote context by name", context: "far", answer: contextNamed("far", "ssh://far"), want: `the Docker context "far" (DOCKER_CONTEXT)`, calls: []string{inspect}},
+		{name: "a remote current context", answer: contextNamed("far", "tcp://far:2376"), want: `the current Docker context "far"`, calls: []string{inspect}},
+		{name: "a context without an endpoint", answer: contextNamed("k", ""), want: "names no endpoint", calls: []string{inspect}},
+		{name: "an answer that is not JSON", answer: "none", want: "cannot be resolved", calls: []string{inspect}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.install()
+			if tc.answer != "" {
+				r.tools.Write("context", tc.answer)
+			}
+			for k, v := range map[string]string{dockerHostEnv: tc.host, dockerContextEnv: tc.context} {
+				if v != "" {
+					r.tr.Environ = append(r.tr.Environ, k+"="+v)
+				}
+			}
+			h, err := r.tr.localHost(t.Context())
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.host != "" && h.endpoint != tc.host {
+					t.Errorf("endpoint %q", h.endpoint)
+				}
+			} else {
+				wantCheck(t, err, checkDocker, tc.want)
+			}
+			if d := cmp.Diff(tc.calls, r.calls()); d != "" {
+				t.Errorf("calls (-want +got):\n%s", d)
+			}
+		})
+	}
+	r := newRig(t)
+	r.tr.Environ = []string{"PATH=" + t.TempDir()}
+	_, err := r.tr.localHost(t.Context())
+	wantCheck(t, err, checkDocker, installPages[docker])
+
+	for endpoint, ok := range map[string]bool{
+		localSocket: true, "npipe:////./pipe/docker_engine": true, `npipe://\\.\pipe\docker_engine`: true,
+		"unix://": false, "unix:///": false, "unix://docker.sock": false, "unix:///run/../x.sock": false,
+		"npipe:////far/pipe/docker_engine": false, "npipe:////./pipe/": false, "npipe:////./pipe/../UNC/far/pipe/docker": false,
+		`npipe:////./pipe/..\UNC\far\pipe\docker`: false, "tcp://127.0.0.1:2375": false, "ssh://far": false, "http://127.0.0.1": false,
+		"fd://": false, "/var/run/docker.sock": false, "": false,
+	} {
+		if localEndpoint(endpoint) != ok {
+			t.Errorf("localEndpoint(%q) = %v", endpoint, !ok)
+		}
+	}
+}
+
+// Check 1: without a record, or with one an earlier version made, nothing
+// but docker context inspect ran, and the message says what to run.
+func TestGuardRefusesWithoutRecord(t *testing.T) {
+	old := `{"name":"` + DefaultName + `","token":"tok","charts":{"takecare":"sha256:x"}}`
+	for _, tc := range []struct {
+		name, record, cluster, want string
+	}{
+		{"no record", "", DefaultName, "no training cluster takecare-training was created by takecare"},
+		{"an earlier version's record", old, DefaultName, "made by an earlier version of takecare, or by an up stopped while it created the cluster): run takecare training down, then takecare training up"},
+		{"another name", strings.ReplaceAll(old, DefaultName, "lab"), "lab", "run takecare training down --name lab, then takecare training up --name lab"},
+		{"another cluster's record", strings.ReplaceAll(old, DefaultName, "lab"), DefaultName, "does not record the cluster"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.tr.Name = tc.cluster
+			r.install()
+			if tc.record == "" {
+				_ = os.Remove(r.tr.recordPath())
+			} else {
+				writeFile(t, r.tr.recordPath(), tc.record)
+			}
+			_, err := r.tr.Guard(t.Context())
+			wantCheck(t, err, checkRecord, tc.want)
+			if d := cmp.Diff([]string{inspect}, r.calls()); d != "" {
+				t.Errorf("calls (-want +got):\n%s", d)
+			}
+			if got := r.api.Requests(); len(got) != 0 {
+				t.Errorf("requests %q", got)
+			}
+		})
+	}
+}
+
+// Check 2, for the guard and for down, on a record with and without a CA
+// digest.
+func TestGuardRefusesForeignOwnerToken(t *testing.T) {
+	const tok, other = trainingtest.Token, "someone-else"
+	secondLB := "k3d-y-serverlb\trunning\tloadbalancer\ttok\t\n"
+	for _, tc := range []struct {
+		name  string
+		nodes func(a *trainingtest.API) string
+		old   bool   // a record without a CA digest
+		want  string // "" passes check 2
+	}{
+		{"the command's own", func(a *trainingtest.API) string { return a.Containers(tok, tok) }, false, ""},
+		{"another token", func(a *trainingtest.API) string { return a.Containers(other, tok) }, false, "k3d-x-server-0, k3d-x-agent-0"},
+		{"a node without a token", func(a *trainingtest.API) string {
+			return strings.Replace(a.Containers(tok, tok), "agent\ttok", "agent\t", 1)
+		}, false, "label of k3d-x-agent-0"},
+		{noLB, func(a *trainingtest.API) string {
+			return strings.Join(strings.SplitAfter(a.Containers(tok, tok), "\n")[:2], "")
+		}, false, noLB},
+		{"two load balancers", func(a *trainingtest.API) string { return a.Containers(tok, tok) + secondLB }, false, "2 load balancers, want one: k3d-x-serverlb, k3d-y-serverlb"},
+		{"a load balancer without a token", func(a *trainingtest.API) string { return a.Containers(tok, "") }, false, lbNamed},
+		{"a load balancer of another", func(a *trainingtest.API) string { return a.Containers(tok, other) }, false, lbNamed},
+		{"an earlier version's, no token on the load balancer", func(a *trainingtest.API) string { return a.Containers(tok, "") }, true, ""},
+		{"an earlier version's, a load balancer of another", func(a *trainingtest.API) string { return a.Containers(tok, other) }, true, lbNamed},
+		{"an earlier version's, two load balancers", func(a *trainingtest.API) string { return a.Containers(tok, "") + secondLB }, true, "2 load balancers"},
+		{"an earlier version's, no load balancer", func(a *trainingtest.API) string {
+			return strings.Join(strings.SplitAfter(a.Containers(tok, tok), "\n")[:2], "")
+		}, true, noLB},
+		{"an earlier version's, another token", func(a *trainingtest.API) string { return a.Containers(other, "") }, true, "k3d-x-server-0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.install()
+			if tc.old {
+				r.oldRecord()
+			}
+			r.tools.Write("nodes", tc.nodes(r.api))
+			_, err := r.tr.Guard(t.Context())
+			switch {
+			case tc.old:
+				wantCheck(t, err, checkRecord, "earlier version")
+			case tc.want == "":
+				if err != nil {
+					t.Error(err)
+				}
+			default:
+				wantCheck(t, err, checkOwner, tc.want)
+			}
+			if tc.want != "" && len(r.api.Requests()) != 0 {
+				t.Errorf("requests %q", r.api.Requests())
+			}
+			r.calls()
+			before := trainingtest.Files(t, r.tr.dir())
+			err = r.tr.Down(t.Context(), func(string) bool { return true })
+			deleted := callsTo(r.calls(), "k3d ")
+			if tc.want == "" {
+				if err != nil || !slices.Equal(deleted, []string{"k3d cluster delete " + DefaultName}) {
+					t.Errorf("down: %v, %q", err, deleted)
+				}
+				return
+			}
+			wantCheck(t, err, checkOwner, tc.want)
+			if d := cmp.Diff(before, trainingtest.Files(t, r.tr.dir())); d != "" || len(deleted) != 0 {
+				t.Errorf("a refused down called %q and changed (-before +after):\n%s", deleted, d)
+			}
+		})
+	}
+	// The containers to remove by hand include k3d's tools container, which
+	// would stop the next up.
+	t.Run("no load balancer, k3d's tools container", func(t *testing.T) {
+		r := newRig(t)
+		r.install()
+		r.tools.Write("nodes", strings.Join(strings.SplitAfter(r.api.Containers(tok, tok), "\n")[:2], "")+"k3d-x-tools\trunning\tnoRole\t\t\n")
+		_, err := r.tr.Guard(t.Context())
+		wantCheck(t, err, checkOwner, "docker rm -f -v k3d-x-server-0 k3d-x-agent-0 k3d-x-tools")
+	})
+	// A load balancer of the command's own, alone: down's case is a row of
+	// TestTrainingUpDownStates.
+	t.Run("no node", func(t *testing.T) {
+		r := newRig(t)
+		r.install()
+		r.tools.Write("nodes", strings.SplitAfter(r.api.Containers(tok, tok), "\n")[2])
+		_, err := r.tr.Guard(t.Context())
+		wantCheck(t, err, checkOwner, "has no server or agent node")
+	})
+}
+
+// oldRecord makes the record one of an earlier version, which had neither
+// a CA digest nor a lock file beside it.
+func (r *rig) oldRecord() {
+	r.t.Helper()
+	writeFile(r.t, r.tr.recordPath(), `{"name":"`+r.tr.Name+`","token":"`+trainingtest.Token+`"}`)
+}
+
+// serverRow changes what check 3 reads: the kubeconfig, or docker ps's.
+type serverRow struct {
+	name       string
+	kubeconfig func(kc string) string
+	nodes      func(ps string) string
+	want       string
+}
+
+func checkServerRows(t *testing.T, rows []serverRow) {
+	t.Helper()
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.install()
+			if tc.kubeconfig != nil {
+				kc := tc.kubeconfig(r.api.Kubeconfig())
+				if kc == r.api.Kubeconfig() {
+					t.Fatal("the row changes nothing")
+				}
+				writeFile(t, r.tr.Kubeconfig(), kc)
+			}
+			if tc.nodes != nil {
+				ps := r.api.Containers(trainingtest.Token, trainingtest.Token)
+				if tc.nodes(ps) == ps {
+					t.Fatal("the row changes nothing")
+				}
+				r.tools.Write("nodes", tc.nodes(ps))
+			}
+			_, err := r.tr.Guard(t.Context())
+			wantCheck(t, err, checkServer, tc.want)
+			if got := r.api.Requests(); len(got) != 0 {
+				t.Errorf("the server got %q", got)
+			}
+			if strings.Contains(err.Error(), "LS0t") || strings.Contains(err.Error(), "PRIVATE KEY") {
+				t.Errorf("the refusal quotes the kubeconfig's key: %v", err)
+			}
+		})
+	}
+}
+
+func swap(from, to string) func(string) string {
+	return func(s string) string { return strings.Replace(s, from, to, 1) }
+}
+
+// Check 3: a kubeconfig naming another machine, or another address of this
+// one than 127.0.0.1.
+func TestGuardRefusesForeignAPIServer(t *testing.T) {
+	hosts := []string{"k8s.example.com", "10.0.0.1", "0.0.0.0", "127.0.0.2", "[::1]", "[::]", "localhost", "host.docker.internal", "someone:word@127.0.0.1"}
+	rows := make([]serverRow, 0, len(hosts))
+	for _, host := range hosts {
+		rows = append(rows, serverRow{name: host, kubeconfig: swap("https://127.0.0.1", "https://"+host), want: "the training kubeconfig names the API server"})
+	}
+	checkServerRows(t, rows)
+}
+
+// Check 3: a loopback API server on another port than the one Docker
+// publishes for this cluster, a cluster published elsewhere than on
+// 127.0.0.1, and a stopped one.
+func TestGuardRefusesAPIServerOnAnotherPort(t *testing.T) {
+	const names, publishes = "the training kubeconfig names the API server", "publishes the API server on"
+	checkServerRows(t, []serverRow{
+		{name: "another port in the kubeconfig", kubeconfig: swap("https://127.0.0.1:", "https://127.0.0.1:1"), want: names},
+		{name: "another port published", nodes: swap("127.0.0.1:", "127.0.0.1:0"), want: names},
+		{name: "every interface", nodes: swap("127.0.0.1:", "0.0.0.0:"), want: publishes},
+		{name: "every IPv6 interface", nodes: swap("127.0.0.1:", "[::]:"), want: publishes},
+		{name: "another loopback address", nodes: swap("127.0.0.1:", "127.0.0.2:"), want: publishes},
+		{name: "two bindings", nodes: swap("80/tcp", "0.0.0.0:6550->6443/tcp"), want: "publishes 6443/tcp 2 times"},
+		{name: "no binding", nodes: swap("->6443/tcp", "->443/tcp"), want: "publishes 6443/tcp 0 times"},
+		{name: "a stopped load balancer", nodes: swap("k3d-x-serverlb\trunning", "k3d-x-serverlb\texited"), want: "is stopped (k3d-x-serverlb): takecare training up starts it"},
+		{name: "a stopped cluster", nodes: func(s string) string { return strings.ReplaceAll(s, "running", "exited") },
+			want: "is stopped (k3d-x-server-0, k3d-x-agent-0, k3d-x-serverlb)"},
+	})
+}
+
+// Check 3: the right address and port, but not the recorded cluster, or a
+// kubeconfig that weakens, redirects or runs something.
+func TestGuardRefusesAnotherClusterOnTheSamePort(t *testing.T) {
+	another := trainingtest.NewAPI(t, nil)
+	ca64 := func(pem []byte) string { return base64.StdEncoding.EncodeToString(pem) }
+	inCluster := func(line string) func(string) string {
+		return swap("    certificate-authority-data:", "    "+line+"\n    certificate-authority-data:")
+	}
+	inUser := func(line string) func(string) string {
+		return swap("    client-certificate-data:", "    "+line+"\n    client-certificate-data:")
+	}
+	caLine := func(kc string) string {
+		_, after, _ := strings.Cut(kc, "certificate-authority-data: ")
+		ca, _, _ := strings.Cut(after, "\n")
+		return ca
+	}
+	path := func(suffix string) func(string) string {
+		return func(kc string) string {
+			return strings.Replace(kc, "\n    certificate-authority-data", suffix+"\n    certificate-authority-data", 1)
+		}
+	}
+	const never, one, server = "which takecare never writes", "want one of each", "names the API server"
+	checkServerRows(t, []serverRow{
+		{name: "another CA", kubeconfig: func(kc string) string { return strings.Replace(kc, caLine(kc), ca64(another.CA), 1) }, want: "not the cluster takecare created"},
+		{name: "two certificates", kubeconfig: func(kc string) string {
+			own, _ := base64.StdEncoding.DecodeString(caLine(kc))
+			return strings.Replace(kc, caLine(kc), ca64(append(own, another.CA...)), 1)
+		}, want: "not exactly one certificate"},
+		{name: "no certificate", kubeconfig: func(kc string) string { return strings.Replace(kc, caLine(kc), `""`, 1) }, want: "not exactly one certificate"},
+		{name: "http", kubeconfig: swap("https://", "http://"), want: server},
+		{name: "user information", kubeconfig: swap("https://", "https://u:p@"), want: server},
+		{name: "a path", kubeconfig: path("/x"), want: server},
+		{name: "a slash", kubeconfig: path("/"), want: server},
+		{name: "a query", kubeconfig: path("?x"), want: server},
+		{name: "a fragment", kubeconfig: path("#x"), want: server},
+		{name: "insecure", kubeconfig: inCluster("insecure-skip-tls-verify: true"), want: "insecure-skip-tls-verify, " + never},
+		{name: "a proxy", kubeconfig: inCluster("proxy-url: http://127.0.0.1:1"), want: "proxy-url, " + never},
+		{name: "a TLS server name", kubeconfig: inCluster("tls-server-name: x"), want: "tls-server-name, " + never},
+		{name: "another cluster setting", kubeconfig: inCluster("disable-compression: true"), want: moreOrLess},
+		{name: "a CA path", kubeconfig: inCluster("certificate-authority: /x"), want: "certificate-authority path, " + never},
+		{name: "exec", kubeconfig: inUser("exec: {apiVersion: client.authentication.k8s.io/v1, command: /bin/true, interactiveMode: Never}"), want: "exec, " + never},
+		{name: "auth-provider", kubeconfig: inUser("auth-provider: {name: oidc}"), want: "auth-provider, " + never},
+		{name: "a token", kubeconfig: inUser("token: t"), want: moreOrLess},
+		{name: "an impersonation", kubeconfig: inUser("as: someone"), want: moreOrLess},
+		{name: "no client key", kubeconfig: func(kc string) string { before, _, _ := strings.Cut(kc, "    client-key-data"); return before }, want: moreOrLess},
+		{name: "an unknown field", kubeconfig: inCluster("other: x"), want: "cannot be read"},
+		{name: "no cluster", kubeconfig: func(kc string) string {
+			_, after, _ := strings.Cut(kc, "contexts:\n")
+			return "clusters: []\ncontexts:\n" + after
+		}, want: one},
+		{name: "two clusters", kubeconfig: swap("clusters:\n", "clusters:\n- name: k3d-x\n  cluster: {server: https://127.0.0.1:1}\n"), want: one},
+		{name: "no context", kubeconfig: swap("contexts:\n- name: k3d-x\n  context:\n    cluster: k3d-x\n    user: admin@k3d-x\n", "contexts: []\n"), want: one},
+		{name: "two contexts", kubeconfig: swap("contexts:\n", "contexts:\n- name: y\n  context: {cluster: k3d-x, user: admin@k3d-x}\n"), want: one},
+		{name: "no user", kubeconfig: func(kc string) string { before, _, _ := strings.Cut(kc, "users:\n"); return before }, want: one},
+		{name: "two users", kubeconfig: swap("users:\n", "users:\n- name: y\n  user: {token: t}\n"), want: one},
+		{name: "no current context", kubeconfig: swap("current-context: k3d-x", `current-context: ""`), want: "current context"},
+		{name: "another current context", kubeconfig: swap("current-context: k3d-x", "current-context: y"), want: "current context"},
+		{name: "a context of another cluster", kubeconfig: swap("    cluster: k3d-x\n", "    cluster: y\n"), want: "does not name its cluster"},
+		{name: "a context of another user", kubeconfig: swap("    user: admin@k3d-x\n", "    user: y\n"), want: "does not name its cluster"},
+	})
+
+	// The recorded CA and the published port, but another server, or none,
+	// on it: check 3's own handshake refuses, before any client is opened.
+	for name, port := range map[string]string{"a server of another CA": another.Port, "nothing listening": closedPort(t)} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.install()
+			writeFile(t, r.tr.Kubeconfig(), strings.Replace(r.api.Kubeconfig(), r.api.Port, port, 1))
+			r.tools.Write("nodes", strings.Replace(r.api.Containers(trainingtest.Token, trainingtest.Token), r.api.Port, port, 1))
+			_, err := r.tr.Guard(t.Context())
+			wantCheck(t, err, checkServer, "does not present the training cluster's certificate")
+			if n := len(r.api.Requests()) + len(another.Requests()); n != 0 {
+				t.Errorf("%d requests", n)
+			}
+		})
+	}
+}
+
+func closedPort(t *testing.T) string {
+	t.Helper()
+	port, err := freePort(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", net.JoinHostPort(apiHost, port)); err == nil {
+		_ = c.Close()
+		t.Fatalf("something listens on %s", port)
+	}
+	return port
+}
+
+// The clients and the helm runner open only from what the guard returns:
+// none opens on a Cluster nobody proved, and the package makes one, runs a
+// binary, and runs helm, in one place each.
+func TestTrainingClientsNeedTheGuard(t *testing.T) {
+	for _, c := range []*Cluster{nil, {}} {
+		_, ground := NewGround(c)
+		_, view := NewView(c)
+		_, writer := NewVerdictWriter(c)
+		for name, err := range map[string]error{openGround: ground, openView: view, "writer": writer} {
+			if err == nil || !strings.Contains(err.Error(), "not checked by the guard") {
+				t.Errorf("%s opened: %v", name, err)
+			}
+		}
+	}
+	// Who may call or build each of these, by function.
+	allowed := map[string][]string{
+		"Cluster{}":      {roleServer},
+		"host{}":         {"localHost"},
+		"CommandContext": {"exec"},
+		"runHelm":        {"helm", "toolVersion"},
+		roleServer:       {"Guard", "create", "upCluster"},
+		"k3dIn":          {"k3d", "k3dKubeconfig"},
+		"LoadFromFile":   nil, "BuildConfigFromFlags": nil, "RESTConfigFromKubeConfig": nil, "NewDefaultClientConfigLoadingRules": nil,
+	}
+	seen := map[string][]string{}
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				what := ""
+				switch n := n.(type) {
+				case *ast.CallExpr:
+					if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
+						what = sel.Sel.Name
+					}
+				case *ast.CompositeLit:
+					if id, ok := n.Type.(*ast.Ident); ok {
+						what = id.Name + "{}"
+					}
+				}
+				if _, ok := allowed[what]; ok && !slices.Contains(seen[what], fn.Name.Name) {
+					seen[what] = append(seen[what], fn.Name.Name)
+				}
+				return true
+			})
+		}
+	}
+	for what, want := range allowed {
+		slices.Sort(seen[what])
+		if !slices.Equal(want, seen[what]) {
+			t.Errorf("%s in %q, want %q", what, seen[what], want)
+		}
+	}
+}
+
+// The person's settings none of which may reach a binary, with a word a
+// test finds.
+func personEnv(home string) []string {
+	unwanted := []string{kubeconfigEnv, "HELM_KUBECONTEXT", "HELM_KUBEAPISERVER", "HELM_KUBETOKEN", "HELM_NAMESPACE", "HELM_DRIVER", "HELM_DRIVER_SQL_CONNECTION_STRING",
+		helmCacheEnv, helmConfigEnv, helmDataEnv, "HELM_PLUGINS", "HELM_REGISTRY_CONFIG", "HELM_REPOSITORY_CACHE", "HELM_REPOSITORY_CONFIG",
+		dockerContextEnv, dockerConfigEnv, "DOCKER_CERT_PATH", "XDG_CONFIG_HOME", tufRootEnv, "SIGSTORE_ROOT_FILE", "COSIGN_PASSWORD", "K3D_CONFIG", "AWS_PROFILE"}
+	env := make([]string, 0, 5+len(unwanted))
+	env = append(env, "HOME="+home, "LANG=C", "LC_ALL=C", "https_proxy=http://127.0.0.1:1", ModelKeyEnv+"="+testModelKey)
+	for _, k := range unwanted {
+		env = append(env, k+"=person-"+strings.ToLower(k))
+	}
+	return env
+}
+
+// The environment of each binary is the allow-list and the values §13.6.1
+// adds for it, every path in the state directory; docker context inspect
+// alone sees the person's Docker settings.
+func TestRunnersEnvironment(t *testing.T) {
+	r := newRig(t)
+	home := t.TempDir()
+	r.tr.Environ = append([]string{"PATH=" + r.tools.Bin + ":/usr/bin:/bin"}, personEnv(home)...)
+	if err := r.up(); err != nil {
+		t.Fatalf("up: %v\n%s", err, r.out)
+	}
+	state := r.tr.dir() + string(filepath.Separator)
+	base := []string{"HOME", "LANG", "LC_ALL", "PATH", "https_proxy"}
+	added := map[string][]string{
+		docker: nil,
+		k3d:    {dockerHostEnv, kubeconfigEnv, "XDG_CONFIG_HOME"},
+		helm:   {helmCacheEnv, helmConfigEnv, helmDataEnv, kubeconfigEnv},
+		cosign: {tufRootEnv},
+	}
+	b, err := os.ReadFile(filepath.Join(r.fake, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for block := range strings.SplitSeq(strings.TrimPrefix(string(b), "== "), "\n== ") {
+		lines := strings.Split(strings.TrimSpace(block), "\n")
+		tool, _, _ := strings.Cut(lines[0], " ")
+		seen[tool]++
+		var got []string
+		for _, line := range lines[1:] {
+			k, v, _ := strings.Cut(line, "=")
+			// The shell's own, set by the fake itself.
+			if slices.Contains([]string{"PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"}, k) {
+				continue
+			}
+			got = append(got, k)
+			if slices.Contains(added[tool], k) && k != dockerHostEnv && !strings.HasPrefix(v, state) {
+				t.Errorf("%s got %s outside the state directory", lines[0], line)
+			}
+			if k == dockerHostEnv && v != localSocket {
+				t.Errorf("%s got %s", lines[0], line)
+			}
+		}
+		want := slices.Concat(base, added[tool])
+		if lines[0] == inspect {
+			want = append(want, dockerContextEnv, dockerConfigEnv)
+		} else if tool == docker && !strings.HasPrefix(lines[0], "docker --host unix:///var/run/docker.sock ") {
+			t.Errorf("%s: not on the endpoint check 0 resolved", lines[0])
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if d := cmp.Diff(want, got); d != "" {
+			t.Errorf("%s: environment (-want +got):\n%s", lines[0], d)
+		}
+	}
+	for tool := range added {
+		if seen[tool] == 0 {
+			t.Errorf("%s never ran", tool)
+		}
+	}
+
+	// Each call's kubeconfig: a private copy of the checked one for helm on
+	// the cluster, an empty scratch file for k3d and helm version, in a
+	// run directory of mode 0700, all gone at the end.
+	b, err = os.ReadFile(filepath.Join(r.fake, "kubeconfigs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := 0
+	for block := range strings.SplitSeq(strings.TrimPrefix(string(b), "== "), "\n== ") {
+		call, rest, _ := strings.Cut(block, "\n")
+		if runtime.GOOS != goosWindows && (!strings.HasPrefix(rest, "drwx------") || !strings.Contains(rest, "\n-rw-------")) {
+			t.Errorf("%s: a run directory or kubeconfig others can read", call)
+		}
+		onCluster := strings.HasPrefix(call, "helm ") && !strings.HasPrefix(call, "helm version")
+		if strings.Contains(rest+"\n", r.api.Kubeconfig()) != onCluster || strings.Contains(rest, "apiVersion") != onCluster {
+			t.Errorf("%s: not the kubeconfig it should get", call)
+		}
+		if onCluster {
+			copies++
+		}
+	}
+	if copies < 4 || len(r.tr.runDirs()) != 0 {
+		t.Errorf("%d helm calls on the cluster, run directories left: %q", copies, r.tr.runDirs())
+	}
+	if d := cmp.Diff(map[string]string{"./": ""}, trainingtest.Files(t, home)); d != "" {
+		t.Errorf("the person's home changed:\n%s", d)
+	}
+}
+
+// What the guard returned holds the checked kubeconfig: the state
+// directory's file changed after the check changes nothing helm reads.
+func TestHelmReadsTheCheckedKubeconfig(t *testing.T) {
+	r := newRig(t)
+	r.install()
+	c, err := r.tr.Guard(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := cmp.Diff([]string{"GET " + trainingtest.DemoPath}, r.api.Requests()); d != "" {
+		t.Errorf("the guard's requests (-want +got):\n%s", d)
+	}
+	writeFile(t, r.tr.Kubeconfig(), "changed")
+	c.releaseStatus(t.Context(), "takecare")
+	b, err := os.ReadFile(filepath.Join(r.fake, "kubeconfigs"))
+	if err != nil || !strings.Contains(string(b), r.api.Kubeconfig()) || strings.Contains(string(b), "changed") {
+		t.Errorf("helm read another kubeconfig than the checked one: %v", err)
+	}
+}
+
+// Check 4's client lets through the one read of the TakeCareDemo.
+func TestGuardFence(t *testing.T) {
+	r := newRig(t)
+	r.install()
+	c, err := r.tr.Guard(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	wantCheck(t, c.demo(ctx), checkDemo, "context canceled")
+	for name, answer := range map[string]string{"another object": strings.ReplaceAll(trainingtest.Demo, `"demo"`, `"x"`), "no JSON": "<html>"} {
+		api := trainingtest.NewAPI(t, answering(200, answer))
+		r := newRigOn(t, api)
+		r.install()
+		_, err := r.tr.Guard(t.Context())
+		wantCheck(t, err, checkDemo, "answered 200")
+		if len(api.Requests()) != 1 {
+			t.Errorf("%s: requests %q", name, api.Requests())
+		}
+	}
+	for code, answer := range map[int]string{403: `{"kind":"Status"}`, 500: trainingtest.Demo} {
+		r := newRigOn(t, trainingtest.NewAPI(t, answering(code, answer)))
+		r.install()
+		_, err := r.tr.Guard(t.Context())
+		wantCheck(t, err, checkDemo, fmt.Sprintf("answered %d", code))
+	}
+}

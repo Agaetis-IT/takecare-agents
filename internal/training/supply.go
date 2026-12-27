@@ -120,7 +120,7 @@ func (t *Trainer) verifySupply(ctx context.Context) (*supply, error) {
 // payloads on stdout as a JSON array: an empty one, or one naming another
 // digest, is a check that verified nothing.
 func (t *Trainer) cosignVerify(ctx context.Context, ref, digest string) error {
-	out, err := t.run(ctx, cosign, "verify",
+	out, err := t.cosign(ctx, "verify",
 		"--certificate-identity", Identity(t.Version), "--certificate-oidc-issuer", Issuer, ref)
 	if err != nil {
 		return fmt.Errorf("the signature of %s does not verify against %s: %w", ref, Identity(t.Version), err)
@@ -147,7 +147,7 @@ func (t *Trainer) cosignVerify(ctx context.Context, ref, digest string) error {
 
 // pullCharts pulls each verified chart into the state directory, fresh,
 // and checks that Helm pulled the very digest that verified.
-func (t *Trainer) pullCharts(ctx context.Context, s *supply) (string, error) {
+func (t *Trainer) pullCharts(ctx context.Context, cluster *Cluster, s *supply) (string, error) {
 	dir := filepath.Join(t.dir(), "charts")
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
@@ -157,7 +157,7 @@ func (t *Trainer) pullCharts(ctx context.Context, s *supply) (string, error) {
 	}
 	tag := strings.TrimPrefix(t.Version, "v")
 	for _, c := range charts {
-		stdout, stderr, err := t.exec(ctx, helm, "pull", "oci://"+chartRepo(c), "--version", tag, "--untar", "--untardir", dir)
+		stdout, stderr, err := cluster.helm(ctx, "pull", "oci://"+chartRepo(c), "--version", tag, "--untar", "--untardir", dir)
 		if err != nil {
 			return "", fmt.Errorf("pull the chart %s %s: %w", c, tag, err)
 		}

@@ -86,8 +86,8 @@ func newForge(now time.Time) (*forge, error) {
 		return nil, err
 	}
 	f := &forge{
-		caCert: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}),
-		cert:   pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}),
+		caCert: pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: caDER}),
+		cert:   pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: leafDER}),
 		key:    pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
 		tokens: map[string][]byte{},
 	}
