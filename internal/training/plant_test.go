@@ -198,10 +198,10 @@ func TestPlantFences(t *testing.T) {
 	// client-go's own timeout, in the query of every request it sends, and
 	// no other one.
 	const timeout = "timeout=30s"
-	deletes, gets = append(deletes, deletes[0]+"&"+timeout), append(gets, gets[0]+"&"+timeout)
-	never = append(never, "DELETE "+appCore+"/pods?"+timeout, gets[0]+"&timeout=1s", gets[0]+"&"+timeout+"&"+timeout, deletes[0]+"&"+timeout+"&dryRun=All")
+	deletes, gets = slices.Concat(deletes, []string{deletes[0] + "&" + timeout}), slices.Concat(gets, []string{gets[0] + "&" + timeout})
+	never = slices.Concat(never, []string{"DELETE " + appCore + "/pods?" + timeout, gets[0] + "&timeout=1s", gets[0] + "&" + timeout + "&" + timeout, deletes[0] + "&" + timeout + "&dryRun=All"})
 	for check, allowed := range posts {
-		allowed = append(allowed, allowed[0]+"?"+timeout)
+		allowed = slices.Concat(allowed, []string{allowed[0] + "?" + timeout})
 		p, err := plantOf(check)
 		if err != nil {
 			t.Fatal(err)
