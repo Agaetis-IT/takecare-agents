@@ -381,7 +381,14 @@ func fence(host, rule string, allows func(*http.Request) bool) func(http.RoundTr
 			if req.URL.Host != host || !allows(req) {
 				return nil, fmt.Errorf("%s: %s %s%s refused", rule, req.Method, req.URL.Host, req.URL.Path)
 			}
-			return next.RoundTrip(req)
+			resp, err := next.RoundTrip(req)
+			// The API server redirects none of these requests: one that does
+			// would send the next elsewhere.
+			if err == nil && resp.StatusCode/100 == 3 {
+				_ = resp.Body.Close()
+				return nil, fmt.Errorf("%s: %s %s%s answered with a redirect, refused", rule, req.Method, req.URL.Host, req.URL.Path)
+			}
+			return resp, err
 		})
 	}
 }

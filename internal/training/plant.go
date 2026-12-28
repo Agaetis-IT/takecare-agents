@@ -275,7 +275,7 @@ func (k *kubePlanter) Plant(ctx context.Context) (time.Time, error) {
 		if err != nil {
 			return last, err
 		}
-		raw, err := k.rc.Post().AbsPath(plantPath(k.namespace, o.kind)).Body(body).Do(ctx).Raw()
+		raw, err := k.rc.Post().AbsPath(plantPath(k.namespace, o.kind)).SetHeader(contentType, runtime.ContentTypeJSON).Body(body).Do(ctx).Raw()
 		if err != nil {
 			return last, fmt.Errorf("plant one of the %s: %w", o.kind, err)
 		}
@@ -357,7 +357,8 @@ func planterOnly(namespace string, p plant) func(host string) func(http.RoundTri
 	}
 	return func(host string) func(http.RoundTripper) http.RoundTripper {
 		return fence(host, "takecare training only plants the flaw of "+string(p.check)+" here, in its own cluster's "+namespace+" namespace", func(req *http.Request) bool {
-			return req.Method == http.MethodPost && req.URL.RawQuery == "" && inPlant(req.URL.Path, namespace, kinds)
+			return req.Method == http.MethodPost && req.URL.RawQuery == "" && inPlant(req.URL.Path, namespace, kinds) &&
+				req.Header.Get(contentType) == runtime.ContentTypeJSON
 		})
 	}
 }

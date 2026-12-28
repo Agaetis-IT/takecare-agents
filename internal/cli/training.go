@@ -279,8 +279,8 @@ func (a *app) trainingVerdict(ctx context.Context, t *training.Trainer, j judged
 		return a.fail("training verdict: %v", err)
 	}
 	inv := sc.Investigation
-	_, err = fmt.Fprintf(a.stdout, "investigation %s by %s, alert %s: %s\n\n%s\n\n%s\n", inv.Name, kubeview.Printable(sc.Byline),
-		kubeview.Printable(inv.Spec.Alert.Name), runText(inv.Status.RunStatus), kubeview.Printable(cmp.Or(inv.Status.Diagnosis, "no diagnosis")),
+	_, err = fmt.Fprintf(a.stdout, "investigation %s by %s, alert %s: %s\n\n%s\n\n%s\n", inv.Name, kubeview.Line(sc.Byline),
+		kubeview.Line(inv.Spec.Alert.Name), runText(inv.Status.RunStatus), kubeview.Printable(cmp.Or(inv.Status.Diagnosis, "no diagnosis")),
 		player.Text(sc.Result))
 	if err != nil {
 		return a.fail("training verdict: %v", err)

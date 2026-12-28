@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -131,21 +133,19 @@ func (r *Reviewed) Text() string {
 		// The demo's Kiné is one (spec 11 §7).
 		only = " (earlier ones only: an Apprentice proposes none of its own)"
 	}
+	line := kubeview.Line
 	lines := append(make([]string, 0, 3+len(st.Actions)),
-		fmt.Sprintf("review %s by %s: %s", r.Review.Name, r.Byline, phaseText(st.RunStatus)),
-		"problem: "+problem,
+		line(fmt.Sprintf("review %s by %s: %s", r.Review.Name, r.Byline, phaseText(st.RunStatus))),
+		line("problem: "+problem),
 		fmt.Sprintf("actions: %d in all, %d to do%s", total, open, only))
 	for _, a := range st.Actions {
-		lines = append(lines, fmt.Sprintf("  %s  [%s, %s]  %s", a.ID, a.Kind, a.State, a.Text))
-	}
-	for i := range lines {
-		lines[i] = kubeview.Line(lines[i])
+		lines = append(lines, fmt.Sprintf("  %s  [%s, %s]  %s", line(a.ID), line(string(a.Kind)), line(string(a.State)), line(a.Text)))
 	}
 	return strings.Join(lines, "\n")
 }
 
 func phaseText(s v1alpha1.RunStatus) string {
-	return cmp.Or(string(s.Phase), "not started") + reasonText(s.Reason)
+	return cmp.Or(kubeview.Line(string(s.Phase)), "not started") + reasonText(s.Reason)
 }
 
 // reviewOf reads the newest review naming the investigation, or why none
@@ -266,6 +266,9 @@ type Maintained struct {
 	Result      *player.Result
 }
 
+// Ended says the maintenance is over.
+func (m *Maintained) Ended() bool { return ended(m.Maintenance.Status.Phase) }
+
 // Maintain asks the demo Mécano for a maintenance once approve accepts
 // what it spends, or follows the one in flight, which it does not ask
 // for, then scores it, as make demo-maintenance does. It returns the
@@ -366,7 +369,8 @@ func (t *Trainer) look(ctx context.Context, v Reader, key client.ObjectKey, obj 
 
 // launch returns the run in flight, or the one it creates once approve
 // accepted what it spends. It looks again after the answer, which may
-// have taken a while: a second run is never created beside one.
+// have taken a while, and creates under one lock (runs.lock): neither a
+// second run beside one, nor two by two terminals.
 func (t *Trainer) launch(ctx context.Context, c *Cluster, run Run, inFlight func() (string, error), approve func() bool) (string, error) {
 	name, err := inFlight()
 	if err != nil {
@@ -376,6 +380,11 @@ func (t *Trainer) launch(ctx context.Context, c *Cluster, run Run, inFlight func
 		if !approve() {
 			return "", errors.New("not confirmed: nothing created")
 		}
+		lock, err := t.lockRuns(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = lock.Close() }()
 		if name, err = inFlight(); err != nil {
 			return "", err
 		}
@@ -408,6 +417,7 @@ func (t *Trainer) Survey(ctx context.Context, start bool, approve func(question 
 		return nil, nil, err
 	}
 	v, err := t.NewSurveyView(c)
+	own := func(s *v1alpha1.TakeCareSurvey) Reader { return ownReader{v, s} }
 	if err != nil {
 		return nil, nil, err
 	}
@@ -425,7 +435,7 @@ func (t *Trainer) Survey(ctx context.Context, start bool, approve func(question 
 		if err == nil && s == nil {
 			err = fmt.Errorf("no survey of the demo's Intendant yet: %s asks for one", t.command("survey --new"))
 		}
-		return s, v, err
+		return s, own(s), err
 	}
 	name, err := t.launch(ctx, c, RunSurvey, func() (string, error) {
 		s, err := find(func(s *v1alpha1.TakeCareSurvey) bool { return !ended(s.Status.Phase) })
@@ -444,5 +454,28 @@ func (t *Trainer) Survey(ctx context.Context, start bool, approve func(question 
 	if err != nil {
 		return nil, nil, fmt.Errorf("no ended survey, %s goes on and %s shows it: %w", name, t.command("survey"), err)
 	}
-	return s, v, nil
+	return s, own(s), nil
+}
+
+// ownReader reads for one survey: a ConfigMap that is not that survey's
+// own, whatever its status names, is an error.
+type ownReader struct {
+	Reader
+	survey *v1alpha1.TakeCareSurvey
+}
+
+func (r ownReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object) error {
+	cm, ok := obj.(*corev1.ConfigMap)
+	if !ok {
+		return r.Reader.Get(ctx, key, obj)
+	}
+	var got corev1.ConfigMap
+	if err := r.Reader.Get(ctx, key, &got); err != nil {
+		return err
+	}
+	if !metav1.IsControlledBy(&got, r.survey) {
+		return fmt.Errorf("it does not belong to the survey %s, so it is not shown", r.survey.Name)
+	}
+	got.DeepCopyInto(cm)
+	return nil
 }

@@ -48,6 +48,7 @@ func fenceCase(t *testing.T, fence func(string) func(http.RoundTripper) http.Rou
 	do := func(host, line string) error {
 		method, path, _ := strings.Cut(line, " ")
 		req, _ := http.NewRequestWithContext(t.Context(), method, "http://"+host+path, nil)
+		req.Header.Set(contentType, "application/json")
 		resp, err := rt.RoundTrip(req)
 		if err == nil {
 			_ = resp.Body.Close()
@@ -125,6 +126,70 @@ func TestStarterFence(t *testing.T) {
 			}
 			fenceCase(t, startOnly(run), []string{"POST " + path}, refused, "only creates one of the "+string(run))
 		})
+	}
+}
+
+// What creates sends JSON and nothing else, and no client follows a
+// redirect, wherever it leads: the request that got one is refused.
+func TestFencesOnTypeAndRedirect(t *testing.T) {
+	reached := 0
+	var redirect string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached++
+		if redirect != "" {
+			http.Redirect(w, r, redirect, http.StatusTemporaryRedirect)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	plant, err := plantOf(checkMCP03)
+	if err != nil {
+		t.Fatal(err)
+	}
+	survey := RunSurvey.path()
+	for name, tc := range map[string]struct {
+		fence func(string) func(http.RoundTripper) http.RoundTripper
+		path  string
+	}{
+		"starter": {startOnly(RunSurvey), survey},
+		"planter": {planterOnly(testAppNS, plant), appCore + "/services"},
+	} {
+		c := &http.Client{Transport: tc.fence(u.Host)(http.DefaultTransport)}
+		post := func(kind string) error {
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+tc.path, strings.NewReader("{}"))
+			if kind != "" {
+				req.Header.Set(contentType, kind)
+			}
+			resp, err := c.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+			return err
+		}
+		reached, redirect = 0, ""
+		for _, kind := range []string{"", "application/yaml", "application/vnd.kubernetes.protobuf", "text/plain"} {
+			if err := post(kind); err == nil || reached != 0 {
+				t.Errorf("%s: a body of type %q reached the server: %v", name, kind, err)
+			}
+		}
+		if err := post("application/json"); err != nil || reached != 1 {
+			t.Errorf("%s: JSON: %v, reached %d", name, err, reached)
+		}
+		// Even to the path the fence lets through, on the same server.
+		reached, redirect = 0, tc.path
+		if err := post("application/json"); err == nil || !strings.Contains(err.Error(), "answered with a redirect, refused") || reached != 1 {
+			t.Errorf("%s: a redirect: %v, reached %d", name, err, reached)
+		}
+	}
+	reached, redirect = 0, survey+"/x"
+	c := &http.Client{Transport: surveyOnly(u.Host)(http.DefaultTransport)}
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+survey, nil)
+	resp, err := c.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil || reached != 1 {
+		t.Errorf("a view followed a redirect: %v, reached %d", err, reached)
 	}
 }
 

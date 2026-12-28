@@ -3,7 +3,10 @@
 
 package kubeview
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The screens print what the cluster holds without its control and
 // format characters.
@@ -27,7 +30,8 @@ func TestPrintable(t *testing.T) {
 // A one-line field keeps one line: a value cannot forge a row or a cell.
 func TestLine(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{
-		{"line breaks and tabs become spaces", "a\nb\r\nc\td\u2028e\u0085f", "a b  c d e f"},
+		{"line breaks and tabs become spaces", "a\nb\r\nc\td\u2028e\u0085f\u2029g", "a b c d e f g"},
+		{"a run of spaces is one, whatever hides in it", "a" + strings.Repeat(" ", 200) + "\x1b \u200b\u00a0\u3000Verdict forged", "a Verdict forged"},
 		{"color, hyperlink and clipboard sequences", "\x1b[31mred\x1b[0m \x1b]8;;https://x.example\x1b\\link\x1b]8;;\x1b\\ \x1b]52;c;aGk=\x07", "[31mred[0m ]8;;https://x.example\\link]8;;\\ ]52;c;aGk="},
 		{"C1 introducer and bidi override", "a\u009b2Jb \u202Eevil", "a2Jb evil"},
 		{"plain text untouched", "Ready True (Available): é → ü", "Ready True (Available): é → ü"},

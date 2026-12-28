@@ -43,10 +43,12 @@ type trainingRun struct {
 	args []string
 }
 
-// trainingRuns are trainingRows', and pisteur's other two forms.
+// trainingRuns are trainingRows', and the other forms of verdict, survey
+// and pisteur.
 func trainingRuns() []trainingRun {
-	runs := make([]trainingRun, 0, 2+len(trainCommands))
-	runs = append(runs, trainingRun{trainPisteur, nil}, trainingRun{trainPisteur, []string{flagHeal}})
+	runs := make([]trainingRun, 0, 4+len(trainCommands))
+	runs = append(runs, trainingRun{trainPisteur, nil}, trainingRun{trainPisteur, []string{flagHeal}},
+		trainingRun{trainSurvey, nil}, trainingRun{trainVerdict, []string{flagReview, flagReviewValue, valRight}})
 	for _, sub := range trainCommands {
 		runs = append(runs, trainingRun{sub, trainingRows[sub]})
 	}

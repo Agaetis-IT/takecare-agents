@@ -11,6 +11,7 @@ import (
 	"regexp"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -81,7 +82,7 @@ func (s *kubeStarter) Start(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	raw, err := s.rc.Post().AbsPath(s.run.path()).Body(body).Do(ctx).Raw()
+	raw, err := s.rc.Post().AbsPath(s.run.path()).SetHeader(contentType, runtime.ContentTypeJSON).Body(body).Do(ctx).Raw()
 	if err != nil {
 		return "", fmt.Errorf("create one of the %s: %w", s.run, err)
 	}
@@ -98,10 +99,12 @@ func (s *kubeStarter) Start(ctx context.Context) (string, error) {
 func startOnly(run Run) func(host string) func(http.RoundTripper) http.RoundTripper {
 	return func(host string) func(http.RoundTripper) http.RoundTripper {
 		return fence(host, "takecare training only creates one of the "+string(run)+" here, in its own cluster's "+Namespace+" namespace", func(req *http.Request) bool {
-			return req.Method == http.MethodPost && req.URL.Path == run.path()
+			return req.Method == http.MethodPost && req.URL.Path == run.path() && req.Header.Get(contentType) == runtime.ContentTypeJSON
 		})
 	}
 }
+
+const contentType = "Content-Type"
 
 // surveyPath is what the survey's view may read: discovery, the surveys
 // of the demo's namespace, and the ConfigMaps of proposals the operator
