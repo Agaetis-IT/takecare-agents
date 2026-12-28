@@ -25,10 +25,8 @@ import (
 
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
-	"sigs.k8s.io/yaml"
 
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
-	"github.com/agaetis-it/takecare-agents/internal/golden"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
 
@@ -51,6 +49,9 @@ const scrape = time.Minute
 // it is marked stale, as a scraped one is, unless the exporter writes its
 // own timestamps, as cAdvisor does.
 func (d *tsdb) series(name string, labels map[string]string, from, to time.Time, value func(time.Time) float64) {
+	if from.After(to) {
+		return
+	}
 	all := map[string]string{"__name__": name}
 	maps.Copy(all, labels)
 	for t := from; !t.After(to); t = t.Add(scrape) {
@@ -206,9 +207,8 @@ func startMetrics(t *testing.T, d *tsdb) ask {
 	}
 }
 
-// row is one row of an answer, as the add-on writes a vector. An instance of
-// kube-state-metrics is named by its address.
-var row = regexp.MustCompile(`(?m)^(?:Result: )?\{(.*)\} => (\S+) @\[1797768000\]$`)
+// row is one row of an answer, as the add-on writes a vector.
+var row = regexp.MustCompile(`(?m)^(?:Result: )?\{(.*)\} => (\S+) @\[\d+\]$`)
 
 // rows are an answer's values by their labels, in short: no name of a label,
 // nor what every row of the namespace shares.
@@ -233,6 +233,22 @@ func rows(t *testing.T, text string) map[string]float64 {
 	}
 	return out
 }
+
+// shown is what the queries give on the objects one, two, or one and then
+// another kube-state-metrics show: the same.
+const shown = `
+Q-CPU: Deployment api = 0.5
+Q-CPUC: app Deployment api = 0.5
+Q-MEM: app Deployment api = 104857600
+Q-REP: Deployment api = 1
+Q-REP: StatefulSet db = 1
+Q-THR: app Deployment api = 0
+Q-OOM: app Deployment api = 1
+Q-REQ: app Deployment cpu api = 0.25
+Q-REQ: app Deployment memory api = 268435456
+Q-LIM: app Deployment cpu api = 1
+Q-LIM: app Deployment memory api = 536870912
+Q-QUO: pods team = 0.9`
 
 // measured is what each query gives on the samples of dataset, worked out by
 // hand: a query, a row as rows names it, its value; or no row at all.
@@ -276,19 +292,33 @@ Q-LIM: app Deployment cpu api = 0.5
 Q-LIM: app Deployment memory api = 536870912
 Q-LIM: db StatefulSet cpu db = 2
 Q-LIM: db StatefulSet memory db = 536870912
-Q-HPA: web 10.0.0.1:8080 = 7
-Q-QUO: 10.0.0.1:8080 requests.cpu team = 0.95
-Q-QUO: 10.0.0.1:8080 limits.cpu team = +Inf
-Q-QUO: 10.0.0.1:8080 pods team = NaN
+Q-HPA: web = 7
+Q-QUO: requests.cpu team = 0.95
+Q-QUO: limits.cpu team = +Inf
+Q-QUO: pods team = NaN
 Q-PEND: StatefulSet db = 7`,
-	// Eight minutes at the maximum, told in two rows; no instance saw the
-	// eighth.
-	nsHeir: `
-Q-HPA: api 10.0.0.6:8080 = 4
-Q-HPA: api 10.0.0.7:8080 = 3
+	nsTwin: shown + `
+Q-HPA: api = 8
+Q-PEND: StatefulSet db = 8`,
+	nsPair: shown + `
+Q-HPA: api = 8
+Q-PEND: StatefulSet db = 8`,
+	// No instance saw the fifth of the eight minutes, nor the restart in it.
+	nsHeir: shown + `
+Q-HPA: api = 7
+Q-PEND: StatefulSet db = 7`,
+	nsTwice: `
 Q-CPU: Deployment api = 0.5
-Q-PEND: none
-Q-OOM: none`,
+Q-CPUC: app Deployment api = 0.5
+Q-MEM: app Deployment api = 104857600
+Q-THR: app Deployment api = 0.2`,
+	// Not older, before, start nor wrong.
+	nsKills: `
+Q-OOM: app Deployment first = 1
+Q-OOM: app Deployment last = 1
+Q-OOM: app Deployment again = 1
+Q-OOM: app Deployment mixed = 1
+Q-OOM: db StatefulSet db = 1`,
 	// A quarter of the window reads as the whole of it.
 	nsLate: `
 Q-CPU: Deployment api = 0.5
@@ -298,12 +328,8 @@ Q-DATA:  = 62`,
 Q-CPU: none
 Q-REP: none
 Q-DATA: none`,
-	// Read at one instant, when one instance is left.
-	nsTwin: `
-Q-REQ: app Deployment cpu api = 0.25
-Q-REQ: app Deployment memory api = 268435456`,
-	// node-c has 4 cores, and two instances that say so. The finished Job's
-	// 3 cores are not on node-a, whose api of nsPair counts twice.
+	// Two instances show node-c and the api of nsPair, on node-a. The
+	// finished Job's 3 cores are not on node-a.
 	"": `
 Q-NALLOC: node-a cpu = 4
 Q-NALLOC: node-a memory = 17179869184
@@ -311,9 +337,9 @@ Q-NALLOC: node-a pods = 110
 Q-NALLOC: node-b cpu = 8
 Q-NALLOC: node-b memory = 17179869184
 Q-NALLOC: node-b pods = 110
-Q-NALLOC: node-c cpu = 8
-Q-NREQ: node-a cpu = 12.2
-Q-NREQ: node-a memory = 284004712448
+Q-NALLOC: node-c cpu = 4
+Q-NREQ: node-a cpu = 11.95
+Q-NREQ: node-a memory = 283736276992
 Q-NREQ: node-b cpu = 4.5
 Q-NREQ: node-b memory = 1342177280`,
 }
@@ -342,12 +368,11 @@ func table(t *testing.T, text string) map[collect.QueryID]map[string]float64 {
 }
 
 // TestCoachQueriesOnPrometheus runs the catalog through the pinned add-on on
-// a real Prometheus, checks the numbers, and records the answers (-update)
-// the parser's tests read.
+// a real Prometheus and checks the numbers (make guard-corpus; needs
+// Docker).
 func TestCoachQueriesOnPrometheus(t *testing.T) {
 	send := startMetrics(t, dataset())
 	near := cmpopts.EquateApprox(0, 1e-9)
-	recorded := map[string]string{}
 	for ns, text := range measured {
 		for id, want := range table(t, text) {
 			res := send(t, id, ns, 2*time.Hour, windowEnd)
@@ -356,28 +381,25 @@ func TestCoachQueriesOnPrometheus(t *testing.T) {
 			}
 		}
 	}
-	for _, ns := range []string{shop, nsHeir, nsEmpty, nsPair, nsTwin} {
-		for _, id := range catalog {
-			if !clusterWide(id) {
-				recorded[ns+" "+string(id)] = sorted(send(t, id, ns, 2*time.Hour, windowEnd).Text)
-			}
-		}
-	}
 
-	// Two instances of kube-state-metrics at one minute of the window are
-	// enough for no answer at all, from every query that joins a pod to its
-	// Deployment.
-	for ns, whole := range map[string][]collect.QueryID{
-		nsTwin: {collect.QueryRequests, collect.QueryLimits, collect.QueryAtMaximum, collect.QueryQuotas, collect.QuerySamples},
-		nsPair: {collect.QueryAtMaximum, collect.QueryQuotas, collect.QuerySamples},
+	// Other windows: the hour before, which holds what ended as the first one
+	// opens; seven days, at the other resolution; and one minute, two after a
+	// restart, where the rate is that of both containers: 2 minutes of 5 of
+	// the ended one, and half a scrape more, and 2 of the next.
+	before := "Q-OOM: app Deployment older = 1\nQ-OOM: app Deployment before = 1\nQ-OOM: app Deployment start = 1\nQ-OOM: app Deployment again = 1"
+	for _, tc := range []struct {
+		ns, want string
+		window   time.Duration
+		at       time.Time
+	}{
+		{nsKills, before, time.Hour, windowStart},
+		{nsKills, strings.TrimSpace(before + measured[nsKills]), 7 * 24 * time.Hour, windowEnd},
+		{nsPair, "Q-CPU: Deployment api = 0.45", time.Minute, minute(62)},
 	} {
-		for _, id := range catalog {
-			if clusterWide(id) {
-				continue
-			}
-			res := send(t, id, ns, 2*time.Hour, windowEnd)
-			if res.IsError == slices.Contains(whole, id) || res.IsError && !strings.Contains(res.Text, "found duplicate series for the match group") {
-				t.Errorf("%s on %s: error %t: %.200s", id, ns, res.IsError, res.Text)
+		for id, want := range table(t, tc.want) {
+			res := send(t, id, tc.ns, tc.window, tc.at)
+			if diff := gocmp.Diff(want, rows(t, res.Text), near); diff != "" {
+				t.Errorf("%s on %s over %s (-want +got):\n%s", id, tc.ns, tc.window, diff)
 			}
 		}
 	}
@@ -392,23 +414,4 @@ func TestCoachQueriesOnPrometheus(t *testing.T) {
 	if !strings.Contains(long.Text, "\n\n⚠️  RESULT TRUNCATED") || long.IsError {
 		t.Errorf("a long answer: %.200s", long.Text[max(0, len(long.Text)-900):])
 	}
-	recorded["long's end"] = long.Text[strings.Index(long.Text, "\n\n⚠️"):]
-
-	raw, err := yaml.Marshal(recorded)
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "mcp-prometheus-0.17.0/answers.yaml", raw)
-}
-
-// sorted puts an answer's rows in order: Prometheus gives them in none.
-func sorted(text string) string {
-	head, body, found := strings.Cut(text, "\nResult: ")
-	if !found {
-		// An error names the two series it found in no order either.
-		return regexp.MustCompile(`instance="[^"]*"`).ReplaceAllString(text, `instance="10.0.0.0:8080"`)
-	}
-	lines := strings.Split(body, "\n")
-	slices.Sort(lines)
-	return head + "\nResult: " + strings.Join(lines, "\n")
 }

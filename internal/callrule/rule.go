@@ -186,7 +186,8 @@ const CanaryKey = "takecare_canary"
 // admits: a query that is in no catalog, with the admitted arguments,
 // which proves the clause on the query, and the admitted call with one
 // more argument, which proves the clause on the arguments. One alone would
-// leave the other unproven (spec 19 §11).
+// leave the other unproven. The operator's client adds a third, to another
+// tool (mcp.Client.QueryCanaries, spec 19 §11).
 func (r *Rule) Canaries(admitted map[string]any) ([]map[string]any, error) {
 	if r == nil || !r.Admits(r.tool, admitted) {
 		return nil, errors.New("the call the canaries are made from is not admitted")

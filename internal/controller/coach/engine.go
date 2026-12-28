@@ -113,7 +113,7 @@ func (r *Reconciler) renderAgent(ctx context.Context, c *v1alpha1.TakeCareCoach,
 func bibRoutesOf(b *roleagent.Bib, role routes.Role, names []string, agent string, metrics *routes.MCP) []roleagent.Route {
 	out := append(roleagent.Routes(names, agent), b.A2A(role))
 	if metrics != nil {
-		out = append(out, roleagent.Route{Name: routes.MCPRouteName(role, metrics.Connector), Subjects: []string{b.Operator}, OperatorOnly: true})
+		out = append(out, b.OnlyOperator(routes.MCPRouteName(role, metrics.Connector)))
 	}
 	return out
 }

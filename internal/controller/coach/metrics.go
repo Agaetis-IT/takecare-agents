@@ -22,9 +22,10 @@ type MetricsProof func(ctx context.Context, c *v1alpha1.TakeCareCoach, connector
 // metricsRoute is the Coach's route to its metrics connector (spec 19
 // §11): the collector's alone, never the agent's. It always carries the
 // argument rule of the Coach's scope, and admits the one query tool only
-// while the gateway enforces that rule and a review's canaries have proven
-// it. It returns no route, and why, when the connector's tools give none.
-// The problem says why the collector cannot query, empty when it can.
+// while the gateway enforces that rule, a review's canaries have proven
+// it, and the gateway admits the operator alone on the route. It returns
+// no route, and why, when the connector's tools give none. The problem
+// says why the collector cannot query, empty when it can.
 func (r *Reconciler) metricsRoute(ctx context.Context, c *v1alpha1.TakeCareCoach, conn *v1alpha1.TakeCareConnector) (*routes.MCP, string, error) {
 	switch {
 	case len(conn.Status.Tools) == 0:
@@ -54,9 +55,16 @@ func (r *Reconciler) metricsRoute(ctx context.Context, c *v1alpha1.TakeCareCoach
 	}
 	state := callrule.ProvenState(ok, problem, last)
 	m := &routes.MCP{Connector: conn.Name, Backend: "mcp-" + conn.Name, CallRule: rule.CEL()}
-	if state.Open {
-		m.Tools = []string{collect.QueryTool}
-		return m, "", nil
+	if !state.Open {
+		return m, "is not queried: " + state.Problem, nil
 	}
-	return m, "is not queried: " + state.Problem, nil
+	callers, err := r.Bib.OperatorAlone(ctx, r.Client, c.Namespace, routes.MCPRouteName(roleOf(c), conn.Name))
+	if err != nil {
+		return nil, "", err
+	}
+	if callers != "" {
+		return m, "is not queried: " + callers, nil
+	}
+	m.Tools = []string{collect.QueryTool}
+	return m, "", nil
 }

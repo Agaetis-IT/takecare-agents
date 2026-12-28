@@ -10,6 +10,11 @@
 # namespace="<ns>", except in a query marked clusterWide, which reads the
 # nodes' series and keeps no namespace, workload or pod name.
 #
+# A series may exist twice: two kube-state-metrics, for a few minutes of its
+# own rollout or for good, or two scrapes of one kubelet. So a query first
+# keeps one value per object (max by its own labels, never the scrape's),
+# before it joins, sums or counts steps.
+#
 # White space is folded to one space, so no string may hold any.
 
 fragments:
@@ -19,18 +24,19 @@ fragments:
     (label_replace(max by (namespace, pod, workload) (
       label_replace(kube_pod_owner{namespace="<ns>", owner_kind="ReplicaSet"}, "replicaset", "$1", "owner_name", "(.+)")
       * on (namespace, replicaset) group_left (workload)
-      label_replace(kube_replicaset_owner{namespace="<ns>", owner_kind="Deployment"}, "workload", "$1", "owner_name", "(.+)")
+      max by (namespace, replicaset, workload) (label_replace(kube_replicaset_owner{namespace="<ns>", owner_kind="Deployment"}, "workload", "$1", "owner_name", "(.+)"))
     ), "kind", "Deployment", "", "")
     or label_replace(max by (namespace, pod, workload) (
       label_replace(kube_pod_owner{namespace="<ns>", owner_kind="StatefulSet"}, "workload", "$1", "owner_name", "(.+)")
     ), "kind", "StatefulSet", "", ""))
 
 queries:
-  # The highest 5-minute CPU rate of a workload's pods, summed.
+  # The highest 5-minute CPU rate of a workload's pods, summed. A restarted
+  # container is another cgroup (id), whose rate adds to the last one's.
   - id: Q-CPU
     query: |
       max_over_time((sum by (namespace, kind, workload) (
-        rate(container_cpu_usage_seconds_total{namespace="<ns>", container!="", image!=""}[5m])
+        max by (namespace, pod, container, id) (rate(container_cpu_usage_seconds_total{namespace="<ns>", container!="", image!=""}[5m]))
         * on (namespace, pod) group_left (kind, workload) $J))[<w>:<r>])
 
   # The highest 5-minute CPU rate of one container.
@@ -61,13 +67,20 @@ queries:
         / rate(container_cpu_cfs_periods_total{namespace="<ns>", container!=""}[5m]))
         * on (namespace, pod) group_left (kind, workload) $J))[<w>:<r>])
 
-  # The containers ended OOMKilled that restarted, on every pod that existed
-  # in the window.
+  # The containers that restarted in the window after an end OOMKilled, on
+  # every pod that existed in it: at one step at least, more restarts than a
+  # step before, and OOMKilled as the last end. Read apart, an older
+  # OOMKilled and a restart for another reason would make one. The 5 minutes
+  # reach over a gap between two kube-state-metrics.
   - id: Q-OOM
     query: |
       max by (namespace, kind, workload, container) (
-        (max_over_time(kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"}[<w>])
-        and on (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace="<ns>"}[<w>]) > 0))
+        max_over_time((
+          max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"} == 1)
+          and on (namespace, pod, container) (
+            max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace="<ns>"})
+            > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace="<ns>"}[5m] offset <r>))
+          ))[<w>:<r>])
         * on (namespace, pod) group_left (kind, workload) max_over_time($J[<w>:<r>]))
 
   - id: Q-REQ
@@ -85,20 +98,20 @@ queries:
   # The steps at which an autoscaler was at its maximum.
   - id: Q-HPA
     query: |
-      sum_over_time((kube_horizontalpodautoscaler_status_current_replicas{namespace="<ns>"}
-        >= bool kube_horizontalpodautoscaler_spec_max_replicas{namespace="<ns>"})[<w>:<r>])
+      sum_over_time((max by (namespace, horizontalpodautoscaler) (kube_horizontalpodautoscaler_status_current_replicas{namespace="<ns>"}
+        >= bool kube_horizontalpodautoscaler_spec_max_replicas{namespace="<ns>"}))[<w>:<r>])
 
   # The highest used / hard of a quota's resource.
   - id: Q-QUO
     query: |
-      max_over_time((kube_resourcequota{namespace="<ns>", type="used"}
-        / ignoring (type) kube_resourcequota{namespace="<ns>", type="hard"})[<w>:<r>])
+      max_over_time((max by (namespace, resourcequota, resource) (kube_resourcequota{namespace="<ns>", type="used"}
+        / ignoring (type) kube_resourcequota{namespace="<ns>", type="hard"}))[<w>:<r>])
 
   # The steps the longest Pending pod of a workload stayed so.
   - id: Q-PEND
     query: |
       max by (namespace, kind, workload) (sum_over_time(
-        ((kube_pod_status_phase{namespace="<ns>", phase="Pending"} == 1)
+        (max by (namespace, pod) (kube_pod_status_phase{namespace="<ns>", phase="Pending"} == 1)
         * on (namespace, pod) group_left (kind, workload) $J)[<w>:<r>]))
 
   # The samples of the scope in the window.
@@ -109,13 +122,13 @@ queries:
   - id: Q-NALLOC
     clusterWide: true
     query: |
-      sum by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory|pods"})
+      max by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory|pods"})
 
   # What the pods placed on a node request, every namespace's.
   - id: Q-NREQ
     clusterWide: true
     query: |
       sum by (node, resource) (
-        kube_pod_container_resource_requests{node!="", resource=~"cpu|memory"}
+        max by (namespace, pod, container, node, resource) (kube_pod_container_resource_requests{node!="", resource=~"cpu|memory"})
         * on (namespace, pod) group_left ()
         max by (namespace, pod) (kube_pod_status_phase{phase=~"Running|Pending"}))

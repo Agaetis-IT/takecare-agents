@@ -6,9 +6,11 @@
 package collect_test
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -83,6 +85,10 @@ type pod struct {
 	// after is its phase once running; Running when empty.
 	after string
 	node  string
+	// uid tells two pods of one name apart; the name when empty.
+	uid string
+	// kubelets are the jobs that scrape its kubelet, when more than one do.
+	kubelets []string
 }
 
 // box is a container: its rate in cores, its working set, its share of
@@ -92,14 +98,32 @@ type box struct {
 	cores, memory func(time.Time) float64
 	throttled     func(time.Time) float64
 	cpu, limit    float64
-	// restart is when it was killed for its memory and started again.
-	restart time.Time
+	// ends are when and why it ended, and started again at once.
+	ends []end
 	// noUse: cAdvisor shows nothing of it.
 	noUse bool
 }
 
+type end struct {
+	at     time.Time
+	reason string
+}
+
+// oom and crash are the ends at each minute of the window.
+func oom(minutes ...int) []end   { return ends("OOMKilled", minutes) }
+func crash(minutes ...int) []end { return ends("Error", minutes) }
+
+func ends(reason string, minutes []int) []end {
+	out := make([]end, 0, len(minutes))
+	for _, m := range minutes {
+		out = append(out, end{minute(m), reason})
+	}
+	return out
+}
+
 func (p pod) write(d *tsdb, states ...ksm) {
 	id := map[string]string{labelNamespace: p.ns, "pod": p.name}
+	uid := cmp.Or(p.uid, p.name)
 	with := func(more ...string) map[string]string {
 		all := maps.Clone(id)
 		for i := 0; i < len(more); i += 2 {
@@ -113,7 +137,7 @@ func (p pod) write(d *tsdb, states ...ksm) {
 		running = "Running"
 	}
 	for _, k := range states {
-		k.series("kube_pod_owner", with("owner_kind", p.ownerKind, "owner_name", p.owner, "owner_is_controller", "true", "uid", p.name), p.from, p.to, constant(1))
+		k.series("kube_pod_owner", with("owner_kind", p.ownerKind, "owner_name", p.owner, "owner_is_controller", "true", "uid", uid), p.from, p.to, constant(1))
 		for _, phase := range []string{"Pending", "Running", "Succeeded", "Failed", "Unknown"} {
 			before, after := 0.0, 0.0
 			if phase == "Pending" {
@@ -122,11 +146,11 @@ func (p pod) write(d *tsdb, states ...ksm) {
 			if phase == running {
 				after = 1
 			}
-			k.series("kube_pod_status_phase", with("phase", phase, "uid", p.name), p.from, p.to, step(started, before, after))
+			k.series("kube_pod_status_phase", with("phase", phase, "uid", uid), p.from, p.to, step(started, before, after))
 		}
 		for _, c := range p.containers {
 			of := func(more ...string) map[string]string {
-				return with(append(more, "container", c.name, "uid", p.name)...)
+				return with(append(more, "container", c.name, "uid", uid)...)
 			}
 			node := p.node
 			if c.cpu > 0 {
@@ -137,42 +161,57 @@ func (p pod) write(d *tsdb, states ...ksm) {
 				k.series("kube_pod_container_resource_limits", of(labelResource, "cpu", "unit", "core", "node", node), p.from, p.to, constant(c.limit))
 				k.series("kube_pod_container_resource_limits", of(labelResource, "memory", "unit", "byte", "node", node), p.from, p.to, constant(512<<20))
 			}
-			restarts := constant(0)
-			if !c.restart.IsZero() {
-				restarts = step(c.restart, 0, 1)
-				k.series("kube_pod_container_status_last_terminated_reason", of("reason", "OOMKilled"), c.restart, p.to, constant(1))
+			// The last end's reason alone is shown, one series for as long as
+			// it stays the same.
+			for i := 0; i < len(c.ends); {
+				next, until := i+1, p.to
+				for next < len(c.ends) && c.ends[next].reason == c.ends[i].reason {
+					next++
+				}
+				if next < len(c.ends) {
+					until = c.ends[next].at.Add(-scrape)
+				}
+				k.series("kube_pod_container_status_last_terminated_reason", of("reason", c.ends[i].reason), c.ends[i].at, until, constant(1))
+				i = next
 			}
-			k.series("kube_pod_container_status_restarts_total", of(), p.from, p.to, restarts)
+			k.series("kube_pod_container_status_restarts_total", of(), p.from, p.to, func(t time.Time) float64 {
+				return float64(len(slices.DeleteFunc(slices.Clone(c.ends), func(e end) bool { return e.at.After(t) })))
+			})
 		}
 	}
-	for _, c := range p.containers {
-		if !c.noUse {
-			c.write(d, with, started, p.to)
-		}
+	kubelets := p.kubelets
+	if len(kubelets) == 0 {
+		kubelets = []string{"kubelet"}
 	}
-	// What cAdvisor shows of the pod itself and of its pause container.
-	d.series("container_cpu_usage_seconds_total", with("container", "", "id", "/pod/"+p.name, "image", ""), started, p.to, counter(started, constant(9)))
-	d.series("container_memory_working_set_bytes", with("container", "", "id", "/pod/"+p.name, "image", ""), started, p.to, constant(9<<30))
+	for _, kubelet := range kubelets {
+		shown := func(more ...string) map[string]string { return with(append(more, jobName, kubelet)...) }
+		for _, c := range p.containers {
+			if !c.noUse {
+				c.write(d, "/"+uid, shown, started, p.to)
+			}
+		}
+		// What cAdvisor shows of the pod itself and of its pause container.
+		d.series("container_cpu_usage_seconds_total", shown("container", "", "id", "/"+uid, "image", ""), started, p.to, counter(started, constant(9)))
+		d.series("container_memory_working_set_bytes", shown("container", "", "id", "/"+uid, "image", ""), started, p.to, constant(9<<30))
+	}
 }
 
-func (c box) write(d *tsdb, with func(...string) map[string]string, from, to time.Time) {
+func (c box) write(d *tsdb, cgroup string, with func(...string) map[string]string, from, to time.Time) {
 	// A restarted container is another cgroup: other series, from zero.
-	lives := []time.Time{from, to}
-	if !c.restart.IsZero() {
-		lives = []time.Time{from, c.restart, to}
-	}
-	for i, start := range lives[:len(lives)-1] {
-		end := lives[i+1]
-		if end != to {
-			end = end.Add(-scrape)
+	start := from
+	for i := range len(c.ends) + 1 {
+		until := to
+		if i < len(c.ends) {
+			until = c.ends[i].at.Add(-scrape)
 		}
-		labels := with("container", c.name, "id", fmt.Sprintf("/%s/%d", c.name, i), "image", "registry/app:1", "name", fmt.Sprintf("%s-%d", c.name, i))
-		d.series("container_cpu_usage_seconds_total", labels, start, end, counter(start, c.cores))
-		d.series("container_memory_working_set_bytes", labels, start, end, c.memory)
+		labels := with("container", c.name, "id", fmt.Sprintf("%s/%s/%d", cgroup, c.name, i), "image", "registry/app:1", "name", fmt.Sprintf("%s-%d", c.name, i))
+		d.series("container_cpu_usage_seconds_total", labels, start, until, counter(start, c.cores))
+		d.series("container_memory_working_set_bytes", labels, start, until, c.memory)
 		if c.throttled != nil {
-			d.series("container_cpu_cfs_periods_total", labels, start, end, counter(start, constant(10)))
-			d.series("container_cpu_cfs_throttled_periods_total", labels, start, end, counter(start, func(t time.Time) float64 { return 10 * c.throttled(t) }))
+			d.series("container_cpu_cfs_periods_total", labels, start, until, counter(start, constant(10)))
+			d.series("container_cpu_cfs_throttled_periods_total", labels, start, until, counter(start, func(t time.Time) float64 { return 10 * c.throttled(t) }))
 		}
+		start = until.Add(scrape)
 	}
 }
 
@@ -206,12 +245,12 @@ func (k ksm) quota(ns, resource string, hard float64, used func(time.Time) float
 }
 
 // oneDeployment is a Deployment api of one pod in ns, for all the data.
-func oneDeployment(d *tsdb, ns string, states ...ksm) {
+func oneDeployment(d *tsdb, ns string, ends []end, states ...ksm) {
 	for _, k := range states {
 		k.replicaSet(ns, apiSet, "api", dataStart, windowEnd)
 	}
 	pod{ns: ns, name: "api-1-x", ownerKind: replicaSetKind, owner: apiSet, from: dataStart, to: windowEnd, node: nodeA,
-		containers: []box{{name: appBox, cores: constant(0.5), memory: constant(100 << 20), cpu: 0.25, limit: 1, throttled: constant(0)}}}.write(d, states...)
+		containers: []box{{name: appBox, cores: constant(0.5), memory: constant(100 << 20), cpu: 0.25, limit: 1, throttled: constant(0), ends: ends}}}.write(d, states...)
 }
 
 // The namespaces of the cases: shop holds the workloads, the others one
@@ -219,9 +258,11 @@ func oneDeployment(d *tsdb, ns string, states ...ksm) {
 const (
 	nsTwin  = "twin"  // two kube-state-metrics for three minutes, as in its own rollout
 	nsPair  = "pair"  // two for the whole window
-	nsHeir  = "heir"  // one after the other
+	nsHeir  = "heir"  // one after the other, and a minute with none
 	nsMany  = "many"  // more series than the limit
 	nsLong  = "long"  // more text than the add-on gives
+	nsKills = "kills" // containers that ended, and why
+	nsTwice = "twice" // a kubelet two jobs scrape
 	nsEmpty = "empty" // nothing
 	nsLate  = "late"  // samples in the last half hour only
 )
@@ -242,7 +283,7 @@ func dataset() *tsdb {
 	// api: one pod of two containers; app is killed for its memory at 30.
 	one.replicaSet(shop, apiSet, "api", dataStart, windowEnd)
 	pod{ns: shop, name: "api-1-0", ownerKind: replicaSetKind, owner: apiSet, from: dataStart, to: windowEnd, node: nodeA, containers: []box{
-		{name: appBox, cores: constant(0.4), memory: step(minute(30), 400<<20, 100<<20), cpu: 0.25, limit: 0.5, throttled: constant(0), restart: minute(30)},
+		{name: appBox, cores: constant(0.4), memory: step(minute(30), 400<<20, 100<<20), cpu: 0.25, limit: 0.5, throttled: constant(0), ends: oom(30)},
 		{name: "proxy", cores: constant(0.1), memory: constant(50 << 20), cpu: 0.1},
 	}}.write(d, one)
 	// db: throttled on 40 % of its periods for ten minutes. Its second pod
@@ -252,7 +293,7 @@ func dataset() *tsdb {
 		if waits > 0 {
 			from = minute(80)
 		}
-		pod{ns: shop, name: fmt.Sprintf("db-%d", i), ownerKind: "StatefulSet", owner: "db", from: from, to: windowEnd, pending: waits, node: nodeB, containers: []box{
+		pod{ns: shop, name: fmt.Sprintf("db-%d", i), ownerKind: statefulSetKind, owner: "db", from: from, to: windowEnd, pending: waits, node: nodeB, containers: []box{
 			{name: "db", cores: constant(0.2), memory: constant(1 << 30), cpu: 1, limit: 2, throttled: between(minute(40), minute(50), 0.4, 0.05)},
 		}}.write(d, one)
 	}
@@ -268,15 +309,48 @@ func dataset() *tsdb {
 	one.quota(shop, "limits.cpu", 0, constant(1))
 
 	first, second := ksm{d, "10.0.0.2:8080", dataStart, minute(62)}, ksm{d, "10.0.0.3:8080", minute(60), windowEnd}
-	oneDeployment(d, nsTwin, first, second)
-	oneDeployment(d, nsPair, ksm{d, "10.0.0.4:8080", dataStart, windowEnd}, ksm{d, "10.0.0.5:8080", dataStart, windowEnd})
 	before, after := ksm{d, "10.0.0.6:8080", dataStart, minute(59)}, ksm{d, "10.0.0.7:8080", minute(61), windowEnd}
-	oneDeployment(d, nsHeir, before, after)
-	for _, k := range []ksm{before, after} {
-		k.autoscaler(nsHeir, "api", 3, between(minute(56), minute(64), 3, 1))
+	// The same objects, whatever shows them: api, killed for its memory at
+	// minute 60, and at the maximum of its autoscaler and near its quota from
+	// 56 to 63, while a pod of db waits.
+	for ns, states := range map[string][]ksm{
+		nsTwin: {first, second},
+		nsPair: {{d, "10.0.0.4:8080", dataStart, windowEnd}, {d, "10.0.0.5:8080", dataStart, windowEnd}},
+		nsHeir: {before, after},
+	} {
+		oneDeployment(d, ns, oom(60), states...)
+		pod{ns: ns, name: "db-0", ownerKind: statefulSetKind, owner: "db", from: minute(56), to: windowEnd, pending: 8 * time.Minute}.write(d, states...)
+		for _, k := range states {
+			k.autoscaler(ns, "api", 3, between(minute(56), minute(64), 3, 1))
+			k.quota(ns, "pods", 10, between(minute(56), minute(64), 9, 2))
+		}
 	}
+
+	// Each Deployment ends its one container otherwise.
+	for name, ends := range map[string][]end{
+		"older":  append(oom(-30), crash(40)...), // for its memory before the window, for another reason in it
+		"before": oom(-30),                       // before the window only
+		"start":  oom(0),                         // as the window opens: the window before it holds this one
+		"first":  oom(1),                         // at the first minute
+		"last":   oom(120),                       // at the last one
+		"again":  oom(-30, 40),                   // before and in it
+		"mixed":  append(oom(40), crash(41)...),  // then for another reason, a step later
+		"wrong":  crash(40, 50),                  // for another reason only
+	} {
+		one.replicaSet(nsKills, name+"-1", name, dataStart, windowEnd)
+		pod{ns: nsKills, name: name + "-1-x", ownerKind: replicaSetKind, owner: name + "-1", from: dataStart, to: windowEnd, containers: []box{{name: appBox, ends: ends, noUse: true}}}.write(d, one)
+	}
+	// A pod of a StatefulSet that failed often, then the next of its name.
+	db := pod{ns: nsKills, name: "db-0", uid: "old", ownerKind: statefulSetKind, owner: "db", from: dataStart, to: minute(49), containers: []box{{name: "db", ends: crash(10, 20, 30), noUse: true}}}
+	db.write(d, one)
+	db.uid, db.from, db.to, db.containers = "new", minute(50), windowEnd, []box{{name: "db", ends: oom(52), noUse: true}}
+	db.write(d, one)
+
+	one.replicaSet(nsTwice, apiSet, "api", dataStart, windowEnd)
+	pod{ns: nsTwice, name: "api-1-x", ownerKind: replicaSetKind, owner: apiSet, from: dataStart, to: windowEnd, kubelets: []string{"kubelet", "cadvisor"},
+		containers: []box{{name: appBox, cores: constant(0.5), memory: constant(100 << 20), throttled: constant(0.2)}}}.write(d, one)
 	late := ksm{d, "10.0.0.8:8080", minute(90), windowEnd}
-	oneDeployment(d, nsLate, late)
+	oneDeployment(d, nsLate, nil, late)
 
 	for ns, n := range map[string]int{nsMany: 600, nsLong: 450} {
 		name := "c%03d"
