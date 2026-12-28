@@ -47,12 +47,12 @@ func (r Run) record() (any, error) {
 	switch r {
 	case RunMaintenance:
 		return &v1alpha1.TakeCareMaintenance{
-			TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "TakeCareMaintenance"}, ObjectMeta: meta,
+			APIVersion: v1alpha1.GroupVersion.String(), Kind: "TakeCareMaintenance", ObjectMeta: meta,
 			Spec: v1alpha1.TakeCareMaintenanceSpec{MecanoRef: v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareMecano, Name: demoMecano},
 				Trigger: v1alpha1.MaintenanceTriggerOnDemand}}, nil
 	case RunSurvey:
 		return &v1alpha1.TakeCareSurvey{
-			TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "TakeCareSurvey"}, ObjectMeta: meta,
+			APIVersion: v1alpha1.GroupVersion.String(), Kind: "TakeCareSurvey", ObjectMeta: meta,
 			Spec: v1alpha1.TakeCareSurveySpec{IntendantRef: v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareIntendant, Name: demoIntendant},
 				Trigger: v1alpha1.TriggerOnDemand}}, nil
 	}

@@ -1116,6 +1116,21 @@ guide_turn() {
   kubectl -n "$NS" logs -l gateway.networking.k8s.io/gateway-name=takecare-rope --tail=10 2>/dev/null | cut -c1-600 || true
 }
 
+# review_verdict REVIEW: records the cluster admin's verdict on the review
+# through the takecare command, with an item on its first action, and
+# waits for the operator to say it counts, whose actor and item it reads
+# back.
+review_verdict() {
+  local action v
+  go build -o bin/takecare ./cmd/takecare || return 1
+  action="$(kubectl -n "$NS" get takecarereview "$1" -o jsonpath='{.status.actions[0].id}')"
+  [[ -n "$action" ]] || { echo "the review $1 has no action" >&2; return 1; }
+  v="$(bin/takecare verdict review "$1" partly --namespace "$NS" --item "${action}=right" --output json | jq -er .verdict)" || return 1
+  kubectl -n "$NS" wait takecareverdict "$v" --for=condition=Recorded --timeout=60s >/dev/null || return 1
+  kubectl -n "$NS" get takecareverdict "$v" -o json | jq -e --arg r "$1" --arg a "$action" --arg me "$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')" \
+    '.spec | .targetRef == {kind: "TakeCareReview", name: $r} and .value == "Partly" and .items == [{id: $a, value: "Right"}] and .actor == $me' >/dev/null
+}
+
 # kine_review INV first brings the demo back: the Intendant's removal
 # check deleted the TakeCareDemo, and its corpus ConfigMaps with it, so the
 # corpus servers the Kiné reads (its knowledge, tickets and changes
@@ -1133,22 +1148,6 @@ guide_turn() {
 # one checked. On a failure it prints the Kiné's reviews (name, phase,
 # reason) and what the fake model saw (its counts, the last request's tool
 # names, its unknown requests' fingerprints): no message content.
-#
-# review_verdict REVIEW: records the cluster admin's verdict on the review
-# through the takecare command, with an item on its first action, and
-# waits for the operator to say it counts, whose actor and item it reads
-# back.
-review_verdict() {
-  local action v
-  go build -o bin/takecare ./cmd/takecare
-  action="$(kubectl -n "$NS" get takecarereview "$1" -o jsonpath='{.status.actions[0].id}')"
-  [[ -n "$action" ]] || { echo "the review $1 has no action" >&2; return 1; }
-  v="$(bin/takecare verdict review "$1" partly --namespace "$NS" --item "${action}=right" --output json | jq -er .verdict)" || return 1
-  kubectl -n "$NS" wait takecareverdict "$v" --for=condition=Recorded --timeout=60s >/dev/null || return 1
-  kubectl -n "$NS" get takecareverdict "$v" -o json | jq -e --arg r "$1" --arg a "$action" --arg me "$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')" \
-    '.spec | .targetRef == {kind: "TakeCareReview", name: $r} and .value == "Partly" and .items == [{id: $a, value: "Right"}] and .actor == $me' >/dev/null
-}
-
 kine_review() {
   local inv="$1" kine="kubectl -n $NS get takecarekine kine -o jsonpath" n="" phase="" review rv before="$failed"
   # shellcheck disable=SC2016 # $i is jq's variable, not the shell's

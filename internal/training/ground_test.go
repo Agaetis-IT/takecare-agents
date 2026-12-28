@@ -63,7 +63,7 @@ func TestGroundFence(t *testing.T) {
 	// A line is "METHOD path", "PATCH path apply" (a server-side apply) or
 	// "PATCH path merge" (a merge patch), json or strategic for the others.
 	allowed := []string{
-		"GET /api", "GET /apis", "GET /api/v1", "GET /apis/takecare.agaetis.fr/v1alpha1",
+		getAPI, getAPIs, "GET /api/v1", getTakeCare,
 		"PATCH " + ns + " apply", "PATCH " + ns + "/secrets/takecare-model apply", "PATCH " + ns + "/secrets/" + ForgeTLS + " apply",
 		"PATCH " + ns + "/secrets/" + ForgeTokens + " apply", "GET " + ns + "/secrets/" + ForgeTLS, "GET " + ns + "/secrets/" + ForgeTokens, "GET " + ns + "/configmaps/" + DemoCA,
 		"PATCH " + ns + "/configmaps/" + DemoCA + " apply", "PATCH " + tc + "/takecaredemos/demo apply",
@@ -122,7 +122,7 @@ func TestGroundFence(t *testing.T) {
 		}
 	}
 	// Another server, the same path: refused.
-	if err := do("127.0.0.1:1", "GET /api"); err == nil || !strings.Contains(err.Error(), "own cluster") {
+	if err := do("127.0.0.1:1", getAPI); err == nil || !strings.Contains(err.Error(), "own cluster") {
 		t.Errorf("another server: %v", err)
 	}
 	if len(reached) != len(allowed) {

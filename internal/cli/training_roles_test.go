@@ -26,6 +26,12 @@ const (
 	flagNew         = "--new"
 	flagReview      = "--review"
 	flagReviewValue = "--review-value"
+	flagReviewNote  = "--review-note"
+	badVerdict      = "maybe"
+	itemRight       = "a=right"
+	msgVerdicts     = "right, partly or wrong"
+	msgTextOnly     = "text only"
+	msgPassYes      = "pass --yes"
 	trainReviewName = "kine-1"
 	actionCheck     = "check/pool-timeout"
 	actionRunbook   = "runbook/RB-014"
@@ -84,6 +90,14 @@ func TestTrainingVerdictOnReview(t *testing.T) {
 		return verdictOn(v1alpha1.VerdictOnReview, trainReviewName, v, note, its...)
 	}
 	ended, running := trainReviewed(v1alpha1.RunCompleted), trainReviewed(v1alpha1.RunRunning)
+	// The demo's Kiné is an Apprentice: the actions of earlier incidents
+	// still undone, none of its own; often none at all.
+	apprentice := trainReviewed(v1alpha1.RunCompleted)
+	apprentice.Spec.Level = v1alpha1.LevelApprentice
+	apprentice.Status.Actions = []v1alpha1.CorrectiveAction{{ID: actionRunbook, Kind: v1alpha1.ActionRunbook, Origin: v1alpha1.ActionEarlier, State: v1alpha1.ActionOpen, Text: "name the proxy"}}
+	bare := apprentice.DeepCopy()
+	bare.Status.Actions = nil
+	const only = " to do (earlier ones only: an Apprentice proposes none of its own)\n"
 	const terminal = true
 	for _, tc := range []struct {
 		name     string
@@ -95,13 +109,18 @@ func TestTrainingVerdictOnReview(t *testing.T) {
 		want     []kubeact.Verdict
 		out, err string
 	}{
-		{"asked", ended, "r\nx\np\nw\ns\n", terminal, nil, ExitOK,
+		{"asked on the terminal", ended, "r\nx\np\nw\ns\n", terminal, nil, ExitOK,
 			[]kubeact.Verdict{onInv, onReview(v1alpha1.VerdictPartly, "", item(actionCheck, v1alpha1.VerdictWrong))},
 			"action 2 of 2, runbook/RB-014: name the proxy\n  [r] right  [p] partly  [w] wrong  [s] skip", ""},
+		{"an Apprentice's", apprentice, "r\np\nr\n", terminal, nil, ExitOK,
+			[]kubeact.Verdict{onInv, onReview(v1alpha1.VerdictPartly, "", item(actionRunbook, v1alpha1.VerdictRight))},
+			"actions: 1 in all, 1" + only + "  runbook/RB-014  [Runbook, Open]  name the proxy\n", ""},
+		{"an Apprentice's, no action", bare, "r\np\n", terminal, nil, ExitOK, []kubeact.Verdict{onInv, onReview(v1alpha1.VerdictPartly, "")},
+			"actions: 0 in all, 0" + only, ""},
 		{"stopped at the review", ended, "r\nq\n", terminal, nil, ExitError, []kubeact.Verdict{onInv}, "",
 			"your verdict on the diagnosis is recorded; on the review: stopped: no verdict recorded on it"},
 		{"stopped at an action", ended, "r\np\nq\n", terminal, nil, ExitError, []kubeact.Verdict{onInv}, "", "no verdict recorded on it"},
-		{"flags", ended, "", false, []string{flagValue, valRight, flagReviewValue, valWrong, flagItem, actionRunbook + "=right", "--review-note", "too long"}, ExitOK,
+		{"flags", ended, "", false, []string{flagValue, valRight, flagReviewValue, valWrong, flagItem, actionRunbook + "=right", flagReviewNote, "too long"}, ExitOK,
 			[]kubeact.Verdict{onInv, onReview(v1alpha1.VerdictWrong, "too long", item(actionRunbook, v1alpha1.VerdictRight))},
 			"in the training cluster: Wrong on review/kine-1, 1 item(s) judged, as " + person, ""},
 		{"no --review-value", ended, "", false, []string{flagValue, valRight}, ExitOK, []kubeact.Verdict{onInv},
@@ -206,8 +225,11 @@ func TestTrainingMaintenance(t *testing.T) {
 		return []kubeact.Verdict{verdictOn(v1alpha1.VerdictOnMaintenance, "demo-m1", v, note, its...)}
 	}
 	failed := func(m *v1alpha1.TakeCareMaintenance) {
-		m.Status = v1alpha1.TakeCareMaintenanceStatus{RunStatus: v1alpha1.RunStatus{Phase: v1alpha1.RunFailed, Reason: "the model " + forgedText}}
+		m.Status = v1alpha1.TakeCareMaintenanceStatus{Phase: v1alpha1.RunFailed, Reason: "the model " + forgedText}
 	}
+	// The demo's Mécano is an Apprentice: findings, and no plan.
+	apprentice := func(m *v1alpha1.TakeCareMaintenance) { m.Spec.Level, m.Status.Plan = v1alpha1.LevelApprentice, nil }
+	const noPlan = "\nNo plan: a plan comes at Practitioner only; this maintenance holds the inventory and the findings.\n"
 	auto := []string{flagYes, flagValue, valRight}
 	const terminal, later = true, "' --maintenance demo-m1"
 	for _, tc := range []struct {
@@ -221,7 +243,10 @@ func TestTrainingMaintenance(t *testing.T) {
 		want     []kubeact.Verdict
 		out, err string
 	}{
-		{"asked", nil, "y\np\nr\ns\n", terminal, []string{flagNote, "too much"}, ExitOK, 1, onPlan(v1alpha1.VerdictPartly, "too much", item(stepPostgres, v1alpha1.VerdictRight)),
+		{"an Apprentice's, asked", apprentice, "y\np\n", terminal, nil, ExitOK, 1, onPlan(v1alpha1.VerdictPartly, ""), noPlan, ""},
+		{"an Apprentice's, flags", apprentice, "", false, append(slices.Clone(auto), flagItem, stepIngress+"=wrong"), ExitOK, 1, onPlan(v1alpha1.VerdictRight, ""),
+			noPlan, `the plan has no step "` + stepIngress + `", not judged`},
+		{"asked, step by step", nil, "y\np\nr\ns\n", terminal, []string{flagNote, "too much"}, ExitOK, 1, onPlan(v1alpha1.VerdictPartly, "too much", item(stepPostgres, v1alpha1.VerdictRight)),
 			"Start it? [y/N] ", ""},
 		{"not confirmed", nil, "n\n", terminal, nil, ExitError, 0, nil, "", "not confirmed: nothing created"},
 		{"stopped", nil, "y\nq\n", terminal, nil, ExitError, 1, nil, "", later},

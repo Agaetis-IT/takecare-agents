@@ -17,7 +17,7 @@ fi
 # docker gets its endpoint first.
 if [ "${tool} ${1:-}" = "docker --host" ]; then shift 2; fi
 # fail TOOL-SUBCOMMAND: the test makes this call fail.
-[ ! -f "${d}/fail-${tool}-${1:-}" ] || { printf '%s failed on purpose\ntakecare: a second line\rand a third\n' "${tool}" >&2; exit 1; }
+[ ! -f "${d}/fail-${tool}-${1:-}" ] || { printf '%s failed on purpose\ntakecare: a \033[2Jsecond line\rand a third\n' "${tool}" >&2; exit 1; }
 
 case "${tool} ${1:-} ${2:-}" in
   "docker info "*) cat "${d}/docker-mem" 2>/dev/null || echo 8589934592 ;;

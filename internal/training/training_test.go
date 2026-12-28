@@ -503,12 +503,13 @@ func TestPrerequisitesWithoutRunDirectory(t *testing.T) {
 	}
 }
 
-// What a tool prints on stderr is quoted line by line under its name.
+// What a tool prints on stderr is quoted line by line under its name,
+// without its control characters.
 func TestToolStderrIsQuoted(t *testing.T) {
 	r := newRig(t)
 	r.tools.Write("fail-docker-ps", "")
 	_, err := r.host().containers(t.Context())
-	if err == nil || !strings.HasSuffix(err.Error(), "exit status 1:\n  docker| docker failed on purpose\n  docker| takecare: a second line\n  docker| and a third") {
+	if err == nil || !strings.HasSuffix(err.Error(), "exit status 1:\n  docker| docker failed on purpose\n  docker| takecare: a [2Jsecond line\n  docker| and a third") {
 		t.Errorf("got %v", err)
 	}
 }

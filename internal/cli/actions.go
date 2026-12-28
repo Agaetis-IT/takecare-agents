@@ -205,15 +205,16 @@ func (it *items) Set(s string) error {
 // a credential (spec 13 §4.2). Its errors never hold the note.
 func checkNote(note string) error { return checkNoteFlag("--note", note) }
 
-func checkNoteFlag(flag, note string) error {
+// checkNoteFlag is checkNote for the note the flag name gives.
+func checkNoteFlag(name, note string) error {
 	if utf8.RuneCountInString(note) > v1alpha1.MaxVerdictNote {
-		return fmt.Errorf("%s is at most %d characters", flag, v1alpha1.MaxVerdictNote)
+		return fmt.Errorf("%s is at most %d characters", name, v1alpha1.MaxVerdictNote)
 	}
 	if strings.ContainsFunc(note, func(r rune) bool { return unicode.IsControl(r) || r == utf8.RuneError }) {
-		return fmt.Errorf("%s holds a control character or invalid text", flag)
+		return fmt.Errorf("%s holds a control character or invalid text", name)
 	}
 	if err := questionnaire.CheckCredential(note); err != nil {
-		return fmt.Errorf("%s looks like a credential and is refused (it is not shown): a verdict's note is kept a year in the cluster", flag)
+		return fmt.Errorf("%s looks like a credential and is refused (it is not shown): a verdict's note is kept a year in the cluster", name)
 	}
 	return nil
 }

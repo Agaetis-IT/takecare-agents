@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -125,11 +126,15 @@ func (r *Reviewed) Text() string {
 	if c := st.ActionCounts; c != nil {
 		total, open = int(c.Total), int(c.Open)
 	}
-	lines := []string{
-		fmt.Sprintf("review %s by %s: %s", r.Review.Name, r.Byline, phaseText(st.RunStatus)),
-		"problem: " + problem,
-		fmt.Sprintf("actions: %d in all, %d to do", total, open),
+	only := ""
+	if r.Review.Spec.Level == v1alpha1.LevelApprentice {
+		// The demo's Kiné is one (spec 11 §7).
+		only = " (earlier ones only: an Apprentice proposes none of its own)"
 	}
+	lines := append(make([]string, 0, 3+len(st.Actions)),
+		fmt.Sprintf("review %s by %s: %s", r.Review.Name, r.Byline, phaseText(st.RunStatus)),
+		"problem: "+problem,
+		fmt.Sprintf("actions: %d in all, %d to do%s", total, open, only))
 	for _, a := range st.Actions {
 		lines = append(lines, fmt.Sprintf("  %s  [%s, %s]  %s", a.ID, a.Kind, a.State, a.Text))
 	}
@@ -152,12 +157,7 @@ func reviewOf(ctx context.Context, v View, inv *v1alpha1.TakeCareInvestigation) 
 		return nil, fmt.Errorf("list the reviews: %w", err)
 	}
 	r := &Reviewed{Review: newest(l.Items, func(rv *v1alpha1.TakeCareReview) bool {
-		for _, name := range rv.Spec.Investigations {
-			if name == inv.Name {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(rv.Spec.Investigations, inv.Name)
 	})}
 	if r.Review != nil {
 		// An ended or a running review is shown whatever the Kiné is now.

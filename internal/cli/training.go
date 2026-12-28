@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"slices"
@@ -106,41 +107,17 @@ func (a *app) training(ctx context.Context, args []string) int {
 		}
 	}
 	var c common
-	var name, scenario, envFile string
-	var yes, noReview, start bool
-	var j judged
-	var review trainReviewOpts
+	var o trainOpts
 	fs := a.newFlags("training " + sub)
 	c.register(fs)
-	fs.StringVar(&name, "name", training.DefaultName, "the training cluster's name")
-	registerEnvFile(fs, &envFile)
-	switch sub {
-	case trainDown:
-		fs.BoolVar(&yes, "yes", false, "delete without asking (required without a terminal)")
-	case trainIncident:
-		fs.StringVar(&scenario, "scenario", "", "switch the demo to this scenario first: "+strings.Join(training.Scenarios(), ", "))
-	case trainVerdict:
-		fs.StringVar(&j.value, "value", "", "your verdict on the diagnosis: right, partly or wrong (asked on a terminal without it)")
-		fs.StringVar(&j.note, "note", "", "a note, at most 1,024 characters, never a credential")
-		review.flags(fs)
-	case trainFollow:
-		fs.BoolVar(&noReview, "no-review", false, "stop at the publication, without the Kiné's review")
-	case trainMaintenance:
-		fs.StringVar(&j.value, "value", "", "your verdict on the plan: right, partly or wrong (asked on a terminal without it)")
-		fs.Var(&j.items, "item", "with --value: your verdict on one step of the plan, <id>=right|partly|wrong (repeatable)")
-		fs.StringVar(&j.note, "note", "", "a note, at most 1,024 characters, never a credential")
-		fs.BoolVar(&yes, "yes", false, "start without asking: it spends your model key (required without a terminal)")
-	case trainSurvey:
-		fs.BoolVar(&start, "new", false, "ask for a new survey first: it spends your model key")
-		fs.BoolVar(&yes, "yes", false, "with --new: start without asking (required without a terminal)")
-	}
+	o.register(fs, sub)
 	if code := a.parse(fs, &c, args[1:]); code >= 0 {
 		return code
 	}
 	if c.output != outputText {
 		return a.fail("training %s: prints text only", sub)
 	}
-	if err := a.trainingSettings(name, envFile); err != nil {
+	if err := a.trainingSettings(o.name, o.envFile); err != nil {
 		return a.fail("training %s: %v", sub, err)
 	}
 	base, err := training.StateBase(a.env)
@@ -148,40 +125,81 @@ func (a *app) training(ctx context.Context, args []string) int {
 		return a.fail("training %s: the state directory: %v", sub, err)
 	}
 	t := &training.Trainer{
-		Version: a.cliVersion, Name: name, StateBase: base, Out: a.stdout, Environ: a.environ(),
+		Version: a.cliVersion, Name: o.name, StateBase: base, Out: a.stdout, Environ: a.environ(),
 		Resolve: training.NewResolver().Digest, NewGround: training.NewGround, NewView: training.NewView,
 		NewWriter: training.NewVerdictWriter, NewSurveyView: training.NewSurveyView, NewStarter: training.NewStarter, Now: a.now,
 	}
 	if a.trainer != nil {
 		a.trainer(t)
 	}
+	return a.runTraining(ctx, t, sub, &o)
+}
+
+// trainOpts are the training commands' options, each for the commands
+// that take it.
+type trainOpts struct {
+	name, scenario, envFile string
+	yes, noReview, start    bool
+	judged                  judged
+	review                  trainReviewOpts
+}
+
+// register declares the flags of sub.
+func (o *trainOpts) register(fs *flag.FlagSet, sub string) {
+	fs.StringVar(&o.name, "name", training.DefaultName, "the training cluster's name")
+	registerEnvFile(fs, &o.envFile)
+	switch sub {
+	case trainDown:
+		fs.BoolVar(&o.yes, "yes", false, "delete without asking (required without a terminal)")
+	case trainIncident:
+		fs.StringVar(&o.scenario, "scenario", "", "switch the demo to this scenario first: "+strings.Join(training.Scenarios(), ", "))
+	case trainVerdict:
+		fs.StringVar(&o.judged.value, "value", "", "your verdict on the diagnosis: right, partly or wrong (asked on a terminal without it)")
+		fs.StringVar(&o.judged.note, "note", "", "a note, at most 1,024 characters, never a credential")
+		o.review.flags(fs)
+	case trainFollow:
+		fs.BoolVar(&o.noReview, "no-review", false, "stop at the publication, without the Kiné's review")
+	case trainMaintenance:
+		fs.StringVar(&o.judged.value, "value", "", "your verdict on the plan: right, partly or wrong (asked on a terminal without it)")
+		fs.Var(&o.judged.items, "item", "with --value: your verdict on one step of the plan, <id>=right|partly|wrong (repeatable)")
+		fs.StringVar(&o.judged.note, "note", "", "a note, at most 1,024 characters, never a credential")
+		fs.BoolVar(&o.yes, "yes", false, "start without asking: it spends your model key (required without a terminal)")
+	case trainSurvey:
+		fs.BoolVar(&o.start, "new", false, "ask for a new survey first: it spends your model key")
+		fs.BoolVar(&o.yes, "yes", false, "with --new: start without asking (required without a terminal)")
+	}
+}
+
+// runTraining runs sub, its options read and its trainer made.
+func (a *app) runTraining(ctx context.Context, t *training.Trainer, sub string, o *trainOpts) int {
+	var err error
 	switch sub {
 	case trainUp:
 		err = t.Up(ctx, []byte(a.setting(training.ModelKeyEnv)))
 	case trainIncident:
-		err = t.Incident(ctx, scenario)
+		err = t.Incident(ctx, o.scenario)
 	case trainFollow:
-		return a.trainingFollow(ctx, t, !noReview)
+		return a.trainingFollow(ctx, t, !o.noReview)
 	case trainVerdict:
-		if err := review.checkAll(j, a.terminal); err != nil {
+		if err := o.review.checkAll(o.judged, a.terminal); err != nil {
 			return a.fail("training verdict: %v", err)
 		}
-		if review.alone {
-			return a.trainingReview(ctx, t, &review)
+		if o.review.alone {
+			return a.trainingReview(ctx, t, &o.review)
 		}
-		return a.trainingVerdict(ctx, t, j, &review)
+		return a.trainingVerdict(ctx, t, o.judged, &o.review)
 	case trainMaintenance:
-		return a.trainingMaintenance(ctx, t, j, yes)
+		return a.trainingMaintenance(ctx, t, o.judged, o.yes)
 	case trainSurvey:
-		return a.trainingSurvey(ctx, t, start, yes)
+		return a.trainingSurvey(ctx, t, o.start, o.yes)
 	case trainReset:
 		err = t.Reset(ctx)
 	case trainDown:
-		if !yes && !a.terminal {
+		if !o.yes && !a.terminal {
 			return a.fail("training down: no terminal to confirm: pass --yes")
 		}
 		err = t.Down(ctx, func(what string) bool {
-			return yes || a.confirm(ctx, "delete "+what+"? [y/N] ")
+			return o.yes || a.confirm(ctx, "delete "+what+"? [y/N] ")
 		})
 	}
 	if err != nil {

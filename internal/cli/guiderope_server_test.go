@@ -118,7 +118,7 @@ func TestRopeTurnTasksReadByTheCommand(t *testing.T) {
 		want turnResult
 	}{
 		"turn 1":         {ropesrv.TurnTask(c, g, 1), turnResult{Conversation: ropeRecord, Turn: 1, Outcome: outcomeAnswered, Text: stepFour, Sources: []ropeSource{{Kind: kindRunbook, Ref: rb014}}}},
-		"asked":          {ropesrv.TurnTask(c, g, 2), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeAsked, Text: "Which namespace, shop or payments?", Sources: []ropeSource{}}},
+		"asks back":      {ropesrv.TurnTask(c, g, 2), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeAsked, Text: "Which namespace, shop or payments?", Sources: []ropeSource{}}},
 		"after its end":  {ropesrv.EndedTask(c, ""), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded}},
 		"at max turns":   {ropesrv.EndedTask(c, ropesrv.EndReason(ropesrv.EndMaxTurns)), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: v1alpha1.ReasonEndMaxTurns}},
 		"at stored size": {ropesrv.EndedTask(c, ropesrv.EndReason(ropesrv.EndStoredSize)), turnResult{Conversation: ropeRecord, Turn: 2, Outcome: outcomeEnded, Text: ropesrv.PhraseEnded, EndCause: v1alpha1.ReasonEndStoredSize}},

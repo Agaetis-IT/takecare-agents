@@ -140,6 +140,7 @@ func (t *Trainer) withRunDir(ctx context.Context, fn func(dir string) error) err
 		// that listed it before may make its lock file again meanwhile, once.
 		rmErr := os.RemoveAll(dir)
 		if rmErr != nil {
+			t.reached(atRunDirLeft)
 			rmErr = os.RemoveAll(dir)
 		}
 		_ = lock.Close()
@@ -300,6 +301,7 @@ const (
 	atSessionOpened   = "session lock opened"
 	atSessionUnlinked = "session lock unlinked"
 	atRunDirMade      = "run directory made"
+	atRunDirLeft      = "run directory not removed yet"
 )
 
 func (t *Trainer) reached(point string) {

@@ -138,7 +138,7 @@ func reviewedRig(t *testing.T, change func(*v1alpha1.TakeCareInvestigation)) (*r
 	r.view.steps = [][]v1alpha1.TakeCareInvestigation{{investigation(testInv, incidentAt.Add(2*time.Minute), v1alpha1.PhaseCompleted, func(i *v1alpha1.TakeCareInvestigation) {
 		i.Status.Diagnosis = "the proxy"
 		i.Status.CompletedAt = &metav1.Time{Time: end}
-		i.Status.Published = &v1alpha1.Publication{Connector: "report", Destination: testDest, OK: true}
+		i.Status.Published = &v1alpha1.Publication{Connector: testConnector, Destination: testDest, OK: true}
 		if change != nil {
 			change(i)
 		}
@@ -284,15 +284,17 @@ func maintenance(name, mecano string, phase v1alpha1.RunPhase) *v1alpha1.TakeCar
 	if phase == v1alpha1.RunCompleted {
 		m.Status.Findings = []v1alpha1.MaintenanceFinding{{ID: "RemovedAPI/autoscaling/v2beta2/HorizontalPodAutoscaler", Kind: v1alpha1.FindingRemovedAPI,
 			Severity: v1alpha1.SeverityNow, Component: "billing-api", Text: "billing-api declares autoscaling/v2beta2, move it to autoscaling/v2"}}
-		m.Status.Published = &v1alpha1.Publication{Connector: "report", Destination: testDest, OK: true}
+		m.Status.Published = &v1alpha1.Publication{Connector: testConnector, Destination: testDest, OK: true}
 	}
 	return m
 }
 
+// roleRig is a playRig with the demo's Mécano, an Apprentice as the chart
+// makes it: its maintenances hold findings and no plan.
 func roleRig(t *testing.T) *rig {
 	t.Helper()
 	r := playRig(t)
-	r.view.put(&v1alpha1.TakeCareMecano{ObjectMeta: objMeta(demoMecano, incidentAt), Spec: v1alpha1.TakeCareMecanoSpec{Level: v1alpha1.LevelPractitioner}},
+	r.view.put(&v1alpha1.TakeCareMecano{ObjectMeta: objMeta(demoMecano, incidentAt), Spec: v1alpha1.TakeCareMecanoSpec{Level: v1alpha1.LevelApprentice}},
 		maintenance("demo-ended", demoMecano, v1alpha1.RunCompleted), maintenance("other-1", "other", v1alpha1.RunRunning))
 	return r
 }
@@ -337,7 +339,7 @@ func TestMaintain(t *testing.T) {
 			}
 			got, err := r.tr.Maintain(t.Context(), func(q string) bool {
 				asked++
-				if !strings.Contains(q, "spends your model key") || !strings.Contains(q, "Practitioner") {
+				if !strings.Contains(q, "spends your model key") || !strings.Contains(q, "at its level, Apprentice,") {
 					t.Errorf("asked %q", q)
 				}
 				if r.starter.n != 0 {

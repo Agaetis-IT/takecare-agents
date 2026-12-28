@@ -32,8 +32,8 @@ type judged struct {
 	items       items
 }
 
-// trainReviewOpts are training verdict's options on the review: the verdict on the Kiné's review, and
-// alone, without the diagnosis.
+// trainReviewOpts are training verdict's options on the Kiné's review: the
+// verdict on it, and alone, which leaves the diagnosis out.
 type trainReviewOpts struct {
 	judged
 	alone bool
@@ -85,7 +85,7 @@ func (o *trainReviewOpts) checkAll(diagnosis judged, terminal bool) error {
 type part struct{ id, text string }
 
 func actionsOf(rv *v1alpha1.TakeCareReview) []part {
-	var out []part
+	out := make([]part, 0, len(rv.Status.Actions))
 	for _, x := range rv.Status.Actions {
 		out = append(out, part{x.ID, x.Text})
 	}
@@ -96,7 +96,7 @@ func stepsOf(m *v1alpha1.TakeCareMaintenance) []part {
 	if m.Status.Plan == nil {
 		return nil
 	}
-	var out []part
+	out := make([]part, 0, len(m.Status.Plan.Steps))
 	for _, x := range m.Status.Plan.Steps {
 		out = append(out, part{x.ID, x.Text})
 	}

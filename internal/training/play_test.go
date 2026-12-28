@@ -70,6 +70,10 @@ const (
 	testAppNS     = "demo-apps"
 	testInv       = "doc-1"
 	testDest      = "on-call"
+	testConnector = "report"
+	getAPI        = "GET /api"
+	getAPIs       = "GET /apis"
+	getTakeCare   = getAPIs + "/takecare.agaetis.fr/v1alpha1"
 	callReset     = "reset"
 	demoName      = "demo"
 	callIncident  = "incident"
@@ -275,7 +279,7 @@ func TestFollow(t *testing.T) {
 		})},
 		{investigation(testInv, at, v1alpha1.PhaseCompleted, func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Diagnosis, i.Status.Confidence = diag, v1alpha1.ConfidenceHigh
-			i.Status.Published = &v1alpha1.Publication{Connector: "report", Destination: testDest, OK: true}
+			i.Status.Published = &v1alpha1.Publication{Connector: testConnector, Destination: testDest, OK: true}
 		})},
 	}
 	r.view.posts = []Post{{Destination: testDest, Text: "*Doctor House · Doc*\x1b]8;;evil\x07: the proxy closes idle connections"}}
@@ -316,7 +320,7 @@ func TestFollowEnds(t *testing.T) {
 	}{
 		"never published": {nil, "not published 2m0s after its end"},
 		"not published": {func(i *v1alpha1.TakeCareInvestigation) {
-			i.Status.Published = &v1alpha1.Publication{Connector: "report", Destination: testDest, Reason: "channel_not_found\x1b[31m"}
+			i.Status.Published = &v1alpha1.Publication{Connector: testConnector, Destination: testDest, Reason: "channel_not_found\x1b[31m"}
 		}, "not published (report on-call): channel_not_found[31m"},
 		"silent": {func(i *v1alpha1.TakeCareInvestigation) { i.Spec.Silent = true }, "silent: never published"},
 	} {

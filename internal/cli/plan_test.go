@@ -206,7 +206,7 @@ func TestPlanRefusals(t *testing.T) {
 		{"running", v1alpha1.RunRunning, []string{flagVerdict, valRight}, nil, "is Running, not ended"},
 		{"not started", "", []string{flagVerdict, valRight}, nil, "is not started, not ended"},
 		{"credential note", v1alpha1.RunCompleted, []string{flagVerdict, valRight, flagNote, "key AKIA" + "ABCDEFGHIJKLMNOP"}, nil, "looks like a credential"},
-		{"bad value", v1alpha1.RunCompleted, []string{flagVerdict, "maybe"}, nil, "right, partly or wrong"},
+		{"bad value", v1alpha1.RunCompleted, []string{flagVerdict, badVerdict}, nil, msgVerdicts},
 		{"API refusal", v1alpha1.RunCompleted, []string{flagVerdict, valRight}, errors.New("forbidden by the API"), "forbidden by the API"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

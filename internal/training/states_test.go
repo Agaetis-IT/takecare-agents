@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -636,6 +637,47 @@ func TestRunDirectorySweep(t *testing.T) {
 	}
 	if err := r.tr.withRunDir(ctx, func(string) error { return nil }); err != nil || made != 2 {
 		t.Errorf("made %d directories: %v", made, err)
+	}
+}
+
+// A run directory whose removal fails is removed again, once: what made the
+// first one fail, a sweep's lock file made meanwhile, happens once. One
+// that still fails is an error, never silent.
+func TestRunDirectoryRemovedAgain(t *testing.T) {
+	if runtime.GOOS == goosWindows || os.Geteuid() == 0 {
+		t.Skip("a directory's mode does not stop its removal here")
+	}
+	for name, heals := range map[string]bool{"once": true, "twice": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.install()
+			var stuck string
+			retries := 0
+			r.tr.at = func(point string) {
+				if point != atRunDirLeft {
+					return
+				}
+				retries++
+				if heals {
+					chmod(t, stuck, 0o700)
+				}
+			}
+			err := r.tr.withRunDir(t.Context(), func(dir string) error {
+				stuck = filepath.Join(dir, "stuck")
+				if err := os.Mkdir(stuck, 0o700); err != nil {
+					return err
+				}
+				writeFile(t, filepath.Join(stuck, "f"), "")
+				chmod(t, stuck, 0o500)
+				return nil
+			})
+			if (err == nil) != heals || retries != 1 || len(r.tr.runDirs()) != map[bool]int{true: 0, false: 1}[heals] {
+				t.Errorf("%v after %d retries, left %q", err, retries, r.tr.runDirs())
+			}
+			if !heals {
+				chmod(t, stuck, 0o700) // for the test's own cleanup
+			}
+		})
 	}
 }
 

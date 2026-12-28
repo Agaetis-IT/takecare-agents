@@ -78,7 +78,7 @@ func fenceCase(t *testing.T, fence func(string) func(http.RoundTripper) http.Rou
 func TestViewFence(t *testing.T) {
 	ns := "/api/v1/namespaces/" + Namespace
 	tc := "/apis/takecare.agaetis.fr/v1alpha1/namespaces/" + Namespace
-	allowed := []string{"GET /api", "GET /apis", "GET /apis/takecare.agaetis.fr/v1alpha1",
+	allowed := []string{getAPI, getAPIs, getTakeCare,
 		"GET " + tc + "/takecaredemos/demo", "GET " + tc + "/takecareinvestigations", "GET " + tc + "/takecaredocs/doc",
 		"GET " + ns + "/pods", "GET " + ns + "/pods/takecare-addon-report-log-1/log"}
 	refused := []string{
@@ -94,11 +94,10 @@ func TestViewFence(t *testing.T) {
 
 // A starter creates, and the survey's view reads: no other method.
 func TestStarterAndSurveyViewMethodSets(t *testing.T) {
+	starts, reads := []string{"Start"}, []string{"Get", "List"}
 	for typ, want := range map[reflect.Type][]string{
-		reflect.TypeFor[*kubeStarter](): {"Start"},
-		reflect.TypeFor[Starter]():      {"Start"},
-		reflect.TypeFor[kubeReader]():   {"Get", "List"},
-		reflect.TypeFor[Reader]():       {"Get", "List"},
+		reflect.TypeFor[*kubeStarter](): starts, reflect.TypeFor[Starter](): starts,
+		reflect.TypeFor[kubeReader](): reads, reflect.TypeFor[Reader](): reads,
 	} {
 		got := []string{}
 		for m := range typ.Methods() {
@@ -122,7 +121,7 @@ func TestStarterFence(t *testing.T) {
 				"POST " + tc + Namespace + "/" + string(other), "POST " + tc + "default/" + string(run), "POST " + tc + "demo-apps/" + string(run),
 				"GET " + path, "PUT " + path + "/x", "PATCH " + path + "/x", "DELETE " + path, "DELETE " + path + "/x",
 				"POST " + path + "/x", "POST " + path + "/", "PUT " + path + "/x/status", "POST " + tc + Namespace + "/takecareverdicts",
-				"POST /api/v1/namespaces/" + Namespace + "/secrets", "GET /apis",
+				"POST /api/v1/namespaces/" + Namespace + "/secrets", getAPIs,
 			}
 			fenceCase(t, startOnly(run), []string{"POST " + path}, refused, "only creates one of the "+string(run))
 		})
@@ -134,7 +133,7 @@ func TestStarterFence(t *testing.T) {
 func TestSurveyViewFence(t *testing.T) {
 	ns := "/api/v1/namespaces/" + Namespace
 	tc := "/apis/takecare.agaetis.fr/v1alpha1/namespaces/" + Namespace
-	allowed := []string{"GET /api", "GET /apis", "GET /api/v1", "GET /apis/takecare.agaetis.fr/v1alpha1",
+	allowed := []string{getAPI, getAPIs, "GET /api/v1", getTakeCare,
 		"GET " + tc + "/takecaresurveys", "GET " + tc + "/takecaresurveys/intendant-x1",
 		"GET " + ns + "/configmaps/survey-intendant-x1-proposals", "GET " + ns + "/configmaps/survey-demo-abc12-equipment"}
 	refused := []string{

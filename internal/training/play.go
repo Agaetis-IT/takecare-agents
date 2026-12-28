@@ -25,8 +25,8 @@ import (
 // and creates the person's TakeCareVerdict through VerdictWriter. Each
 // opens the cluster the guard proved to be the one the command created.
 
-// View is what follow, verdict and maintenance read in the training cluster. kubeView
-// is the real one: its transport lets reads only through.
+// View is what follow, verdict and maintenance read in the training
+// cluster. kubeView is the real one: its transport lets reads only through.
 type View interface {
 	// Get and List read the demo namespace's TakeCare objects.
 	Reader
