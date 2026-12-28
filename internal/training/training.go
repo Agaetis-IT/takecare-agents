@@ -39,11 +39,24 @@ import (
 const (
 	// K3sImage is the training cluster's node image.
 	K3sImage = "rancher/k3s:v1.36.8-k3s1"
-	// MinK3D and MinHelm are the lowest versions accepted.
-	MinK3D  = "v5.9.0"
-	MinHelm = "v4.3.3"
+	// TestedK3D and TestedHelm are the versions this release is tested
+	// with: an older one, down to its floor below, runs with a warning.
+	TestedK3D  = "v5.9.0"
+	TestedHelm = "v4.3.3"
 	// CosignMajor is the cosign line the signatures need.
 	CosignMajor = 3
+)
+
+// The security floors: an older version is refused. They do not follow the
+// pins: one is raised only when an advisory touches what the command does
+// itself (the charts' pull, the signature check, the cluster's creation).
+const (
+	// MinK3D has no advisory behind it: k3d has published none.
+	MinK3D = "v5.9.0"
+	// MinHelm fixes GHSA-7jrj-346p-74mh, a chart served from Helm's
+	// content cache under another chart's digest, and GHSA-57p9-mwjh-ccg7
+	// and GHSA-h9jf-x595-f46h, memory exhaustion as a chart is loaded.
+	MinHelm = "v4.3.3"
 )
 
 // MinDockerMemory is the Docker memory the training needs: the demo needs about 4 GiB idle and 4.89 GiB at its
@@ -125,10 +138,19 @@ const (
 // setFlag is Helm's flag for one value.
 const setFlag = "--set"
 
+// toolBounds are a tool's security floor and the version this release is
+// tested with.
+type toolBounds struct{ name, floor, tested string }
+
 // Prerequisites checks Docker (running, with enough memory), k3d, helm and
-// cosign, and returns every missing one at once.
+// cosign, and returns every missing one at once. A k3d or a helm between
+// its floor and the version tested passes with a warning.
 func (t *Trainer) Prerequisites(ctx context.Context) error {
-	var missing []string
+	return t.prerequisites(ctx, []toolBounds{{k3d, MinK3D, TestedK3D}, {helm, MinHelm, TestedHelm}})
+}
+
+func (t *Trainer) prerequisites(ctx context.Context, tools []toolBounds) error {
+	var missing, warnings []string
 	add := func(tool, why string) {
 		missing = append(missing, fmt.Sprintf("  %s: %s (%s)", tool, why, installPages[tool]))
 	}
@@ -139,7 +161,6 @@ func (t *Trainer) Prerequisites(ctx context.Context) error {
 	} else if mem < MinDockerMemory {
 		add(docker, fmt.Sprintf("%d MiB of memory, the training ground needs at least 6 GiB", mem>>20))
 	}
-	tools := []struct{ name, min string }{{k3d, MinK3D}, {helm, MinHelm}}
 	for _, tool := range tools {
 		args := []string{"version"}
 		if tool.name == helm {
@@ -149,16 +170,21 @@ func (t *Trainer) Prerequisites(ctx context.Context) error {
 		switch {
 		case err != nil:
 			add(tool.name, err.Error())
-		case !atLeast(got, tool.min):
-			add(tool.name, fmt.Sprintf("%s is older than %s", got, tool.min))
-		case tool.name == helm && major(got) != major(tool.min):
-			add(tool.name, fmt.Sprintf("%s, the charts are tested with Helm %d", got, major(tool.min)))
+		case !atLeast(got, tool.floor):
+			add(tool.name, fmt.Sprintf("%s is older than %s, the oldest version accepted", got, tool.floor))
+		case tool.name == helm && major(got) != major(tool.tested):
+			add(tool.name, fmt.Sprintf("%s, the charts are tested with Helm %d", got, major(tool.tested)))
+		case !atLeast(got, tool.tested):
+			warnings = append(warnings, fmt.Sprintf("warning: %s %s is older than %s, the version this release is tested with", tool.name, got, tool.tested))
 		}
 	}
 	if got, err := t.toolVersion(ctx, cosign, "version"); err != nil {
 		add(cosign, err.Error())
 	} else if major(got) != CosignMajor {
 		add(cosign, fmt.Sprintf("%s, the signatures need cosign v%d", got, CosignMajor))
+	}
+	for _, w := range warnings {
+		_, _ = fmt.Fprintln(t.Out, w)
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("%w:\n%s", ErrPrerequisites, strings.Join(missing, "\n"))

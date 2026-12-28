@@ -428,6 +428,55 @@ func TestFullEndsAtStoredSize(t *testing.T) {
 	}
 }
 
+// lateReader serves a conversation as a cache running late does: with its
+// first turns only.
+type lateReader struct {
+	client.Reader
+	turns int
+}
+
+func (r lateReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := r.Reader.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	if c, ok := obj.(*v1alpha1.TakeCareConversation); ok {
+		c.Status.Turns = c.Status.Turns[:min(r.turns, len(c.Status.Turns))]
+	}
+	return nil
+}
+
+// The stored size is checked again on the fresh read under the append's
+// lock: a message the first check let through, on a record read late and
+// still under the bound, adds no turn to one that reached it meanwhile.
+func TestFullChecksStoredSizeUnderTheLock(t *testing.T) {
+	conv := &v1alpha1.TakeCareConversation{Name: "guide-platform-55555555", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
+	conv.Status.Phase, conv.Status.LastTurnTime, conv.Status.Turns = v1alpha1.RunCompleted, new(metav1.Now()), bigTurns(30)
+	late := conv.DeepCopy()
+	late.Status.Turns = late.Status.Turns[:27]
+	if StoredBytes(late) >= MaxStoredBytes || StoredBytes(conv) < MaxStoredBytes {
+		t.Fatalf("%d bytes read late, %d stored: the bound %d is not between them", StoredBytes(late), StoredBytes(conv), MaxStoredBytes)
+	}
+	f := newFixtureReading(t, func(c client.Client) client.Reader { return lateReader{Reader: c, turns: 27} }, conv)
+	var g v1alpha1.TakeCareGuide
+	if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: guideName}, &g); err != nil {
+		t.Fatal(err)
+	}
+	g.Spec.Rope.Conversation.MaxTurns = v1alpha1.MaxTurns
+	if err := f.c.Update(context.Background(), &g); err != nil {
+		t.Fatal(err)
+	}
+	_, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("one more", "m-late", conv.Name, ""))
+	ended := r.task(t)
+	if ended.Status.State != a2a.TaskStateRejected || ended.Status.Message.Parts[0].Text() != PhraseEnded || len(ended.Artifacts) != 1 {
+		t.Fatalf("a conversation past its stored size under the lock: %+v", ended.Status)
+	}
+	data, _ := json.Marshal(ended.Artifacts[0].Parts[0].Data())
+	if n := len(f.record(conv.Name).Status.Turns); n != 30 || !strings.Contains(string(data), `"endCause":"StoredSize"`) || refusals(f, RefusedEnded) != 1 {
+		t.Errorf("the ended answer %s, %d turns", data, n)
+	}
+}
+
 // A message into a conversation the operator ended is answered with the
 // cause its record keeps, the Ended condition's reason; a record that
 // keeps none (ended before it was kept) is answered with no cause.

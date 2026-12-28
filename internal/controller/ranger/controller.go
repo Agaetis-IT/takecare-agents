@@ -133,6 +133,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		// The Markers already rendered stay: a guard is not lifted because
 		// the platform is being changed.
 		st.set(v1alpha1.ConditionReady, false, reason, msg)
+		st.keepSkipped(&rg, lvl)
 		st.markers = rg.Status.Markers
 		return statusWritten(r.writeStatus(ctx, before, &rg, st))
 	}
@@ -522,6 +523,16 @@ type status struct {
 	conditions []metav1.Condition
 	markers    []v1alpha1.Marker
 	generation int64
+}
+
+// keepSkipped keeps Enforcing's A2AExclusionSkipped while nothing is
+// rendered for want of a Gateway: ranger-caps stays in the fallback form it
+// had, and the Gateway's return is no new transition.
+func (s *status) keepSkipped(rg *v1alpha1.TakeCareRanger, lvl v1alpha1.Level) {
+	was := meta.FindStatusCondition(rg.Status.Conditions, ConditionEnforcing)
+	if was != nil && was.Reason == ReasonA2AExclusionSkipped && lvl != v1alpha1.LevelApprentice {
+		s.set(ConditionEnforcing, true, was.Reason, was.Message)
+	}
 }
 
 func (s *status) set(condType string, ok bool, reason, message string) {
