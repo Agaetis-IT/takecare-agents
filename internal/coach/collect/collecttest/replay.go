@@ -189,7 +189,7 @@ func (r *Replay) Call(ctx context.Context, ep mcp.Endpoint, tool string, args ma
 		return r.query(ctx, ep, args)
 	}
 	text := func(k string) string { s, _ := args[k].(string); return s }
-	c := call{strings.TrimPrefix(ep.URL, replayScheme), tool, text("apiVersion"), text("kind"), text("namespace"), text("name")}
+	c := call{strings.TrimPrefix(ep.URL, replayScheme), tool, text("apiVersion"), text(labelKind), text("namespace"), text("name")}
 	if !ep.Allowed(tool, args) {
 		return mcp.Result{}, fmt.Errorf("replay: %w: %s", mcp.ErrCallForbidden, c)
 	}
@@ -246,7 +246,7 @@ func (r *Replay) list(c call) (mcp.Result, error) {
 	items := make([]map[string]any, 0, len(objects))
 	for _, o := range objects {
 		fmt.Fprintf(&text, "%s   %s   %s   %s\n", o.GetNamespace(), c.apiVersion, c.kind, o.GetName())
-		items = append(items, map[string]any{"apiVersion": c.apiVersion, "kind": c.kind, "Name": o.GetName(), "Namespace": o.GetNamespace()})
+		items = append(items, map[string]any{"apiVersion": c.apiVersion, labelKind: c.kind, "Name": o.GetName(), "Namespace": o.GetNamespace()})
 	}
 	return structured(text.String(), map[string]any{"items": items})
 }

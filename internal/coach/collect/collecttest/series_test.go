@@ -86,19 +86,21 @@ func TestSeriesRefused(t *testing.T) {
 	}
 }
 
+const store = "store"
+
 // A query is answered by the first series that fits it. One no series fits,
-// or that the catalogue did not render, is an error, never an empty answer.
+// or that the catalog did not render, is an error, never an empty answer.
 func TestSeriesReplay(t *testing.T) {
-	ep, err := MetricsEndpoint([]string{"shop"})
+	ep, err := MetricsEndpoint([]string{store})
 	if err != nil {
 		t.Fatal(err)
 	}
 	end := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	r, err := (&Replay{}).With([]Series{
-		{Query: collect.QueryCPU, Namespace: "shop", From: end.Add(-time.Hour), To: end, Rows: []string{"Deployment/api 1"}},
-		{Query: collect.QueryCPU, Namespace: "shop", Rows: []string{"Deployment/api 2"}},
-		{Query: collect.QueryReplicas, Namespace: "shop", Fail: failTimeout},
-		{Query: collect.QueryPending, Namespace: "shop"},
+		{Query: collect.QueryCPU, Namespace: store, From: end.Add(-time.Hour), To: end, Rows: []string{"Deployment/api 1"}},
+		{Query: collect.QueryCPU, Namespace: store, Rows: []string{"Deployment/api 2"}},
+		{Query: collect.QueryReplicas, Namespace: store, Fail: failTimeout},
+		{Query: collect.QueryPending, Namespace: store},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -111,28 +113,28 @@ func TestSeriesReplay(t *testing.T) {
 		return r.Call(t.Context(), ep, collect.QueryTool, args)
 	}
 	for window, want := range map[time.Duration]string{time.Hour: "=> 1 @", time.Hour + time.Minute: "=> 2 @"} {
-		if res, err := ask(collect.QueryCPU, "shop", window); err != nil || !strings.Contains(res.Text, want) {
+		if res, err := ask(collect.QueryCPU, store, window); err != nil || !strings.Contains(res.Text, want) {
 			t.Errorf("over %s: %q, %v", window, res.Text, err)
 		}
 	}
-	if _, err := ask(collect.QueryReplicas, "shop", time.Hour); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := ask(collect.QueryReplicas, store, time.Hour); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a timeout gives %v", err)
 	}
-	if _, err := ask(collect.QueryMemory, "shop", time.Hour); err == nil || !strings.Contains(err.Error(), "no series") {
+	if _, err := ask(collect.QueryMemory, store, time.Hour); err == nil || !strings.Contains(err.Error(), "no series") {
 		t.Errorf("a query without a series gives %v", err)
 	}
 	if _, err := ask(collect.QueryCPU, "other", time.Hour); !errors.Is(err, mcp.ErrCallForbidden) {
 		t.Errorf("a namespace out of the scope gives %v", err)
 	}
-	args, err := collect.QueryArgs(collect.QueryCPU, "shop", time.Hour, end)
+	args, err := collect.QueryArgs(collect.QueryCPU, store, time.Hour, end)
 	if err != nil {
 		t.Fatal(err)
 	}
 	args["query"] = args["query"].(string) + " or vector(0)"
-	if _, err := r.Call(t.Context(), ep, collect.QueryTool, args); err == nil || !strings.Contains(err.Error(), "not a query of the catalogue") {
+	if _, err := r.Call(t.Context(), ep, collect.QueryTool, args); err == nil || !strings.Contains(err.Error(), "not a query of the catalog") {
 		t.Errorf("another query gives %v", err)
 	}
-	if left := r.Unused(); !slices.Equal(left, []string{"Q-PEND shop, series 3"}) {
+	if left := r.Unused(); !slices.Equal(left, []string{"Q-PEND store, series 3"}) {
 		t.Errorf("unused = %v", left)
 	}
 }

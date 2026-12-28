@@ -38,19 +38,19 @@ func full(id collect.QueryID, row string) collecttest.Series {
 func TestQueryFailures(t *testing.T) {
 	const box = "[P-THR P-MEM]"
 	kinds := []struct {
-		why string
+		why v1alpha1.PeakBlindSpotReason
 		how collecttest.Series
 	}{
-		{"AnswerCut", collecttest.Series{Fail: "timeout"}},
-		{"ConnectorNotReady", collecttest.Series{Fail: "unreachable"}},
-		{"ConnectorNotReady", collecttest.Series{Fail: "notAllowed"}},
-		{"AnswerCut", collecttest.Series{Error: "query timed out in expression evaluation"}},
-		{"AnswerCut", collecttest.Series{Error: "context deadline exceeded"}},
-		{"AnswerCut", collecttest.Series{Error: "query processing would load too many samples into memory in query execution"}},
-		{"AnswerUnknown", collecttest.Series{Error: "found duplicate series for the match group"}},
-		{"AnswerCut", collecttest.Series{Text: collecttest.AnswerHead + "\n\nRESULT TRUNCATED: the result was too large"}},
-		{"AnswerUnknown", collecttest.Series{Text: "Query executed successfully.\nResult Type: matrix\nResult: "}},
-		{"AnswerUnknown", collecttest.Series{Text: "no answer at all"}},
+		{v1alpha1.PeakBlindAnswerCut, collecttest.Series{Fail: timeout}},
+		{v1alpha1.PeakBlindConnectorNotReady, collecttest.Series{Fail: "unreachable"}},
+		{v1alpha1.PeakBlindConnectorNotReady, collecttest.Series{Fail: "notAllowed"}},
+		{v1alpha1.PeakBlindAnswerCut, collecttest.Series{Error: "query timed out in expression evaluation"}},
+		{v1alpha1.PeakBlindAnswerCut, collecttest.Series{Error: "context deadline exceeded"}},
+		{v1alpha1.PeakBlindAnswerCut, collecttest.Series{Error: "query processing would load too many samples into memory in query execution"}},
+		{v1alpha1.PeakBlindAnswerUnknown, collecttest.Series{Error: "found duplicate series for the match group"}},
+		{v1alpha1.PeakBlindAnswerCut, collecttest.Series{Text: collecttest.AnswerHead + "\n\nRESULT TRUNCATED: the result was too large"}},
+		{v1alpha1.PeakBlindAnswerUnknown, collecttest.Series{Text: "Query executed successfully.\nResult Type: matrix\nResult: "}},
+		{v1alpha1.PeakBlindAnswerUnknown, collecttest.Series{Text: "no answer at all"}},
 	}
 	for _, reading := range []struct {
 		peak   v1alpha1.PeakName
@@ -96,13 +96,13 @@ func TestQueryFailures(t *testing.T) {
 		expect(t, "findings", findings(res), nil)
 	})
 	t.Run("the samples of one part of six are not known", func(t *testing.T) {
-		late := during(collecttest.Series{Query: collect.QuerySamples, Namespace: shop, Fail: "timeout"}, "2026-12-24T19:30:00Z", "2026-12-24T22:00:00Z")
+		late := during(collecttest.Series{Query: collect.QuerySamples, Namespace: shop, Fail: timeout}, "2026-12-24T19:30:00Z", "2026-12-24T22:00:00Z")
 		// Nothing more is asked for: any other query would have no answer.
 		res := reviewed(t, loaded(t, 300), workload("api", limitless)+pdb("api", "api", fine)+hpa("api", "api", cpuTarget, healthy), []collecttest.Series{late, is(collect.QuerySamples, "900")})
 		expect(t, "blind spots", unmeasured(t, res), []string{"AnswerCut prometheus:shop/Q-DATA: " + projected})
 	})
 	t.Run("one part of six fails", func(t *testing.T) {
-		late := during(collecttest.Series{Query: collect.QueryCPU, Namespace: shop, Fail: "timeout"}, "2026-12-24T19:30:00Z", "2026-12-24T22:00:00Z")
+		late := during(collecttest.Series{Query: collect.QueryCPU, Namespace: shop, Fail: timeout}, "2026-12-24T19:30:00Z", "2026-12-24T22:00:00Z")
 		res := reviewed(t, loaded(t, 300), workload("api", limitless)+pdb("api", "api", fine)+hpa("api", "api", cpuTarget, healthy), answers(late, is(collect.QueryCPU, apiRow+" 9")))
 		expect(t, "blind spots", unmeasured(t, res), []string{"AnswerCut prometheus:shop/Q-CPU: " + projected})
 		expect(t, "findings", findings(res), nil)
@@ -135,8 +135,10 @@ func (s *shuffled) Call(ctx context.Context, ep mcp.Endpoint, tool string, args 
 // order of the rows and of the answers.
 func TestAnyOrder(t *testing.T) {
 	var objects strings.Builder
-	var cpu, pending, throttled, memory, limits []string
-	for i := range 12 {
+	const n = 12
+	cpu, pending := make([]string, 0, n), make([]string, 0, n)
+	throttled, memory, limits := make([]string, 0, 2*n), make([]string, 0, 2*n), make([]string, 0, 3*n)
+	for i := range n {
 		name := fmt.Sprintf("w%02d", i)
 		objects.WriteString(workload(name, limited) + hpa(name, name, cpuTarget, healthy))
 		on := "Deployment/" + name

@@ -19,7 +19,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
 
-// Series is what the metrics add-on answers to one query of the catalogue
+// Series is what the metrics add-on answers to one query of the catalog
 // on a namespace: rows, or another outcome.
 type Series struct {
 	Query     collect.QueryID `json:"query"`
@@ -40,18 +40,25 @@ type Series struct {
 	Fail  string `json:"fail,omitempty"`
 }
 
+const (
+	labelKind      = "kind"
+	labelWorkload  = "workload"
+	labelContainer = "container"
+	labelResource  = "resource"
+)
+
 // rowLabels are the names of a row's labels, as the queries group by them.
 var rowLabels = map[collect.QueryID][]string{
-	collect.QueryCPU:       {"kind", "workload"},
-	collect.QueryMemory:    {"kind", "workload", "container"},
-	collect.QueryReplicas:  {"kind", "workload"},
-	collect.QueryThrottled: {"kind", "workload", "container"},
-	collect.QueryOOMKilled: {"kind", "workload", "container"},
-	collect.QueryRequests:  {"kind", "workload", "container", "resource"},
-	collect.QueryLimits:    {"kind", "workload", "container", "resource"},
+	collect.QueryCPU:       {labelKind, labelWorkload},
+	collect.QueryMemory:    {labelKind, labelWorkload, labelContainer},
+	collect.QueryReplicas:  {labelKind, labelWorkload},
+	collect.QueryThrottled: {labelKind, labelWorkload, labelContainer},
+	collect.QueryOOMKilled: {labelKind, labelWorkload, labelContainer},
+	collect.QueryRequests:  {labelKind, labelWorkload, labelContainer, labelResource},
+	collect.QueryLimits:    {labelKind, labelWorkload, labelContainer, labelResource},
 	collect.QueryAtMaximum: {"horizontalpodautoscaler"},
-	collect.QueryQuotas:    {"resourcequota", "resource"},
-	collect.QueryPending:   {"kind", "workload"},
+	collect.QueryQuotas:    {"resourcequota", labelResource},
+	collect.QueryPending:   {labelKind, labelWorkload},
 	collect.QuerySamples:   {},
 }
 
@@ -89,7 +96,7 @@ func Vector(id collect.QueryID, namespace string, at time.Time, rows []string) (
 }
 
 // MetricsEndpoint is a metrics connector's endpoint as the Coach's runner
-// gives it: the catalogue's queries on the namespaces, nothing else.
+// gives it: the catalog's queries on the namespaces, nothing else.
 func MetricsEndpoint(namespaces []string) (mcp.Endpoint, error) {
 	rule, err := collect.CallRule(namespaces)
 	if err != nil {
@@ -143,7 +150,7 @@ var (
 )
 
 // Asked reads back which query a call sends, on what and over what. A call
-// that is not exactly one the catalogue renders is none.
+// that is not exactly one the catalog renders is none.
 func Asked(args map[string]any) (id collect.QueryID, namespace string, from, to time.Time, err error) {
 	query, _ := args["query"].(string)
 	instant, _ := args["time"].(string)
@@ -163,7 +170,7 @@ func Asked(args map[string]any) (id collect.QueryID, namespace string, from, to 
 			return id, namespace, to.Add(-window), to, err
 		}
 	}
-	return "", "", from, to, errors.New("replay: not a query of the catalogue")
+	return "", "", from, to, errors.New("replay: not a query of the catalog")
 }
 
 func (r *Replay) query(ctx context.Context, ep mcp.Endpoint, args map[string]any) (mcp.Result, error) {

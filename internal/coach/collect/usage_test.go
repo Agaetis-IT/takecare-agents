@@ -222,7 +222,7 @@ func TestDefaultHeadroom(t *testing.T) {
 func TestDisruptionPerPeak(t *testing.T) {
 	in := loaded(t, 200)
 	april := in.Spec.Peaks[0]
-	april.Name, april.Start, april.End, april.LoadPercent = "april", at("2027-04-01T07:00:00Z"), at("2027-04-01T22:00:00Z"), 400
+	april.Name, april.Start, april.End, april.LoadPercent = "spring-sales", at("2027-04-01T07:00:00Z"), at("2027-04-01T22:00:00Z"), 400
 	in.Spec.Peaks = append(in.Spec.Peaks, april)
 	web := strings.ReplaceAll(workload("api", limitless), "{name: api", "{name: web")
 	res := reviewed(t, in, workload("api", limitless)+web+hpa("api", "api", cpuTarget, healthy)+pdb("both", "api", "minAvailable: 6"),
@@ -230,7 +230,7 @@ func TestDisruptionPerPeak(t *testing.T) {
 	expect(t, "findings", findings(res), []string{
 		"D-ZERO/winter-sales/shop/Deployment/api Tight PodDisruptionBudget/both: pods=6 minAvailable=6",
 		"D-ZERO/winter-sales/shop/Deployment/web Tight PodDisruptionBudget/both: pods=6 minAvailable=6",
-		"H-HEAD/april/shop/Deployment/api Tight HorizontalPodAutoscaler/api: projectedPods=8 podsWithMargin=10 maxReplicas=8",
+		"H-HEAD/spring-sales/shop/Deployment/api Tight HorizontalPodAutoscaler/api: projectedPods=8 podsWithMargin=10 maxReplicas=8",
 	})
 }
 
@@ -253,9 +253,9 @@ func TestBaseline(t *testing.T) {
 		blind, notes  []string
 	}{
 		{"at the maximum for 5 minutes", scaled, answers(is(collect.QueryAtMaximum, "api 5")), nil, []string{held}},
-		{"for 4", scaled, answers(is(collect.QueryAtMaximum, "api 4")), nil, nil},
+		{"at the maximum for 4 minutes", scaled, answers(is(collect.QueryAtMaximum, "api 4")), nil, nil},
 		{"Pending for 5 minutes", free, answers(is(collect.QueryPending, apiRow+" 5")), nil, []string{held}},
-		{"for 4", free, answers(is(collect.QueryPending, apiRow+" 4")), nil, nil},
+		{"Pending for 4 minutes", free, answers(is(collect.QueryPending, apiRow+" 4")), nil, nil},
 		{"another workload Pending", free, answers(is(collect.QueryPending, "StatefulSet/api 50, Deployment/web 50")), nil, nil},
 		{"throttled past a quarter", capped, answers(is(collect.QueryThrottled, appRow+" 0.26")), nil, []string{held}},
 		{"at a quarter, which a float may write a little under", capped, answers(is(collect.QueryThrottled, appRow+" 0.24999999999999997")), nil, []string{held}},
@@ -441,7 +441,7 @@ func TestPastPeaks(t *testing.T) {
 		{name: "nothing gave", series: is(collect.QueryAtMaximum, "api 0")},
 		{name: "at the maximum for 5 minutes", series: is(collect.QueryAtMaximum, "api 5"),
 			findings: []string{"P-HPA" + id + scaler + " Gave " + scaler + ": secondsAtMaximum=300"}},
-		{name: "for 4", series: is(collect.QueryAtMaximum, "api 4")},
+		{name: "at the maximum for 4 minutes", series: is(collect.QueryAtMaximum, "api 4")},
 		{name: "a quota reached", series: is(collect.QueryQuotas, "team/pods 1"), findings: []string{"P-QUO" + id + "ResourceQuota/team Gave ResourceQuota/team: usedPercent=100"}},
 		{name: "one a float writes a little under", series: is(collect.QueryQuotas, "team/pods 0.9999999999999999"),
 			findings: []string{"P-QUO" + id + "ResourceQuota/team Gave ResourceQuota/team: usedPercent=100"}},
@@ -458,7 +458,7 @@ func TestPastPeaks(t *testing.T) {
 		{name: "a quota of zero in use", series: is(collect.QueryQuotas, "team/pods +Inf"), findings: []string{"P-QUO" + id + "ResourceQuota/team Gave ResourceQuota/team: quotaOfZeroUsed=1"}},
 		{name: "a quota of zero, unused", series: is(collect.QueryQuotas, "team/pods NaN"), blind: []string{"NoSeries prometheus:shop/ResourceQuota/team: [P-QUO]"}},
 		{name: "Pending for 5 minutes", series: is(collect.QueryPending, api+" 5"), findings: []string{"P-PEND" + id + api + " Gave " + api + ": secondsPending=300"}},
-		{name: "for 4", series: is(collect.QueryPending, api+" 4")},
+		{name: "Pending for 4 minutes", series: is(collect.QueryPending, api+" 4")},
 		{name: "throttled past a quarter", series: is(collect.QueryThrottled, api+"/app 0.251"), findings: []string{"P-THR" + id + api + " Gave " + api + ": throttledPercent=26"}},
 		{name: "at a quarter, which a float may write a little under", series: is(collect.QueryThrottled, api+"/app 0.24999999999999997"),
 			findings: []string{"P-THR" + id + api + " Gave " + api + ": throttledPercent=25"}},
