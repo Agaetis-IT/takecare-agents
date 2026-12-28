@@ -187,15 +187,6 @@ func openSession(t *testing.T, at string) session {
 
 func (s session) post(t *testing.T, body string) (*http.Response, string) {
 	t.Helper()
-	res, answer, err := s.try(t, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return res, answer
-}
-
-func (s session) try(t *testing.T, body string) (*http.Response, string, error) {
-	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.url, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -208,11 +199,14 @@ func (s session) try(t *testing.T, body string) (*http.Response, string, error) 
 	}
 	res, err := http.DefaultClient.Do(req) //nolint:gosec // the test's own gateway
 	if err != nil {
-		return nil, "", err
+		t.Fatal(err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	answer, err := io.ReadAll(res.Body)
-	return res, string(answer), err
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res, string(answer)
 }
 
 func callBody(tool, args string) string {
@@ -369,15 +363,21 @@ func goAround(t *testing.T, upstream *metricsServer, open, alone session, good s
 	if res, answer := alone.post(t, call); res.StatusCode != http.StatusOK || len(upstream.take()) != 1 {
 		t.Errorf("an admitted call: %s: %s", res.Status, answer)
 	}
-	// The gateway inspects 2 MiB of a body and refuses a longer one,
-	// sometimes before the whole of it is sent: the write fails then.
-	padded := func(n int) string {
-		return strings.Replace(call, `"params":{`, `"params":{"_meta":{"x":"`+strings.Repeat("a", n)+`"},`, 1)
+	// The gateway inspects 2 MiB of a body and refuses a longer one. Both
+	// are at the bound: the answer to a body much longer may come, and the
+	// connection close, while it is still being sent, and a write that fails
+	// then, or on that connection's next call, says nothing of a refusal.
+	padded := func(size int) string {
+		with := func(x string) string {
+			return strings.Replace(call, `"params":{`, `"params":{"_meta":{"x":"`+x+`"},`, 1)
+		}
+		return with(strings.Repeat("a", size-len(with(""))))
 	}
-	if res, _, err := alone.try(t, padded(3<<20)); err == nil && res.StatusCode != http.StatusForbidden || len(upstream.take()) != 0 {
-		t.Errorf("a body past the buffer: %v, %v", res, err)
+	const inspected = 2 << 20
+	if res, answer := alone.post(t, padded(inspected+1)); res.StatusCode != http.StatusForbidden || len(upstream.take()) != 0 {
+		t.Errorf("a body past what is inspected: %s: %.200s", res.Status, answer)
 	}
-	if res, answer := alone.post(t, padded(1<<20)); res.StatusCode != http.StatusOK || len(upstream.take()) != 1 {
-		t.Errorf("a long body within it: %s: %.200s", res.Status, answer)
+	if res, answer := alone.post(t, padded(inspected)); res.StatusCode != http.StatusOK || len(upstream.take()) != 1 {
+		t.Errorf("one inspected whole: %s: %.200s", res.Status, answer)
 	}
 }
