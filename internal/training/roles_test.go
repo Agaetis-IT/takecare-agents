@@ -430,6 +430,9 @@ func TestRunWaits(t *testing.T) {
 				k := newFakeKube(t)
 				m := maintenance(testMaintenance, demoMecano, tc.phase)
 				m.Spec.Silent, m.Status.Published = tc.silent, nil
+				if tc.phase == v1alpha1.RunFailed {
+					m.Status.Reason = "the model " + hostile
+				}
 				k.put(m)
 				var out bytes.Buffer
 				tr := &Trainer{Out: &out, Now: time.Now}
@@ -439,6 +442,9 @@ func TestRunWaits(t *testing.T) {
 				err := tr.awaitMaintenance(t.Context(), &fakeView{fakeKube: k}, got)
 				if waited := time.Since(start); waited != tc.wait || (err != nil) != tc.failed || !strings.Contains(out.String(), tc.out) {
 					t.Errorf("waited %s, %v, %s", waited, err, &out)
+				}
+				if tc.phase == v1alpha1.RunFailed {
+					checkFiltered(t, out.String())
 				}
 			})
 		})
