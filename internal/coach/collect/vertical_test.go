@@ -143,7 +143,7 @@ func TestVertical(t *testing.T) {
 			expect(t, "findings", findings(res), tc.findings)
 			var unseen []string
 			if tc.name == "two" {
-				unseen = []string{"AnswerUnknown kubernetes:shop/Deployment/api: [H-MAX H-HEAD H-FIX R-LIM D-ZERO D-NONE V-MAX V-HPA]"}
+				unseen = []string{"AnswerUnknown kubernetes:shop/Deployment/api: [H-MAX H-HEAD H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX V-HPA]"}
 			}
 			expect(t, "blind spots", blind(res), unseen)
 			if got := slices.Contains(notes(res), string(v1alpha1.NoteProjectionByReplicas)); got != tc.byReplicas {
@@ -248,10 +248,7 @@ func TestVPATarget(t *testing.T) {
 }
 
 func TestVPAUnread(t *testing.T) {
-	const (
-		listed = "VPANotListed kubernetes: [R-LIM V-MAX V-HPA V-MULTI]"
-		all    = ": [H-MAX H-HEAD H-FIX R-LIM D-ZERO D-NONE V-MAX V-HPA V-MULTI]"
-	)
+	const listed = "VPANotListed kubernetes: [R-LIM V-MAX V-HPA V-MULTI]"
 	app := workload("api", requested) + pdb("api", "api", onePDB)
 	odd := vpa("v", "Sometimes", "", "{}")
 	for _, tc := range []struct {
@@ -261,8 +258,8 @@ func TestVPAUnread(t *testing.T) {
 	}{
 		{"forbidden", app, []collecttest.Answer{says(list, vpaAPI, vpaKind, "", failed(`failed to list resources: x is forbidden: User "u"`))}, listed},
 		{"not served", app, []collecttest.Answer{says(list, vpaAPI, vpaKind, "", failed(`failed to list resources: no matches for kind "X"`))}, listed},
-		{"cut", app, []collecttest.Answer{fail(list, vpaAPI, vpaKind, "", timeout)}, "AnswerCut kubernetes:shop/VerticalPodAutoscaler" + all},
-		{"an unknown mode", app + odd, nil, "AnswerUnknown kubernetes:shop/VerticalPodAutoscaler/v" + all},
+		{"cut", app, []collecttest.Answer{fail(list, vpaAPI, vpaKind, "", timeout)}, "AnswerCut kubernetes:shop/VerticalPodAutoscaler" + vpaBlinds},
+		{"an unknown mode", app + odd, nil, "AnswerUnknown kubernetes:shop/VerticalPodAutoscaler/v" + vpaBlinds},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := review(t, input(shop), tc.objects, tc.answers...)

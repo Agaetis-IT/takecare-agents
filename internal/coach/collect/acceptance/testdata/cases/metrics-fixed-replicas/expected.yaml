@@ -16,10 +16,29 @@ findings:
       - { name: replicas, value: "3", from: "spec.replicas" }
 verdicts:
   - { peak: winter-sales, verdict: Unknown }
+changes:
+  - id: c-1
+    kind: RaiseReplicas
+    closes: [H-FIX/winter-sales/shop/Deployment/checkout-api]
+    target: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    field: spec.replicas
+    from: "3"
+    to: "5"
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+floor:
+  - peak: winter-sales
+    workload: { namespace: shop, kind: Deployment, name: checkout-api }
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    minPods: 4
+    cpuRequests: "1800m"
+    cpuRequestPerPodMin: 450m
+    containers:
+      - { name: app, memory: 400Mi }
 blindSpots:
   - { reason: NoMap }
   - reason: NoSeries
     peak: winter-sales
     ref: prometheus
-    checks: [R-QUO, R-HEAD, R-LIM, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+    checks: [N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT]
 counts: { verdict: Unknown, findings: 1, gives: 0 }

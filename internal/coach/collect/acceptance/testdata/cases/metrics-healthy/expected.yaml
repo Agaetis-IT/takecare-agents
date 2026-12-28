@@ -6,10 +6,18 @@ peaks:
     baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
 verdicts:
   - { peak: winter-sales, verdict: Unknown }
+floor:
+  - peak: winter-sales
+    workload: { namespace: shop, kind: Deployment, name: checkout-api }
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    cpuRequests: "3"
+    cpuRequestPerPodMin: 375m
+    containers:
+      - { name: app, memory: 200Mi }
 blindSpots:
   - { reason: NoMap }
   - reason: NoSeries
     peak: winter-sales
     ref: prometheus
-    checks: [R-QUO, R-HEAD, R-LIM, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+    checks: [N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT]
 counts: { verdict: Unknown, findings: 0, gives: 0 }

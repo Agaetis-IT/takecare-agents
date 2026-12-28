@@ -20,8 +20,12 @@ const (
 	appRow = "Deployment/api/app"
 	// projected are the checks a projection feeds, and unbuiltChecks those
 	// on usage that this version does not run.
-	projected     = "[H-MAX H-HEAD H-FIX D-ZERO D-NONE]"
-	unbuiltChecks = "[R-QUO R-HEAD R-LIM N-CAP N-HEAD N-AUTO N-ADDR N-FIT U-REQ U-LIM V-MAX]"
+	projected     = "[H-MAX H-HEAD H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX]"
+	unbuiltChecks = "[N-CAP N-HEAD N-AUTO N-ADDR N-FIT]"
+	// boxed are those that need each container's use, and held those that
+	// need its memory.
+	boxed = "[R-QUO R-HEAD R-LIM U-REQ U-LIM V-MAX]"
+	held  = "[R-QUO R-HEAD R-LIM U-LIM V-MAX]"
 	// limitless is a workload no CFS series is expected of.
 	limitless = requested
 	limited   = "containers: [{name: app, resources: {requests: {cpu: 500m}, limits: {cpu: 1, memory: 512Mi}}}]"
@@ -40,7 +44,8 @@ func proven(t *testing.T, namespaces ...string) collect.Input {
 }
 
 // answers are the add-on's in shop: those given, then for the queries left
-// out the ones of a quiet api: 0.7 cores on two pods, nothing held back.
+// out the ones of a quiet api: 0.7 cores on two pods, whose containers use
+// little of their own, nothing held back.
 func answers(given ...collecttest.Series) []collecttest.Series {
 	out := slices.Clone(given)
 	for _, s := range []struct {
@@ -49,7 +54,7 @@ func answers(given ...collecttest.Series) []collecttest.Series {
 	}{
 		{collect.QuerySamples, "900"}, {collect.QueryCPU, apiRow + " 0.7"}, {collect.QueryReplicas, apiRow + " 2"}, {collect.QueryThrottled, appRow + " 0"},
 		{collect.QueryAtMaximum, "api 0"}, {collect.QueryPending, ""}, {collect.QueryQuotas, "team/pods 0.5"}, {collect.QueryOOMKilled, ""},
-		{collect.QueryMemory, appRow + " 104857600"}, {collect.QueryRequests, appRow + "/cpu 0.5"}, {collect.QueryLimits, appRow + "/memory 536870912, " + appRow + "/cpu 1"},
+		{collect.QueryCPUByContainer, appRow + " 0.01"}, {collect.QueryMemory, appRow + " 104857600"}, {collect.QueryRequests, appRow + "/cpu 0.5"}, {collect.QueryLimits, appRow + "/memory 536870912, " + appRow + "/cpu 1"},
 	} {
 		if !slices.ContainsFunc(given, func(g collecttest.Series) bool { return g.Query == s.id && g.From.IsZero() }) {
 			out = append(out, is(s.id, s.rows))
@@ -137,6 +142,7 @@ func TestProjection(t *testing.T) {
 		hfix  = "H-FIX/winter-sales/shop/Deployment/api Tight Deployment/api: "
 		dnone = "D-NONE/winter-sales/shop/Deployment/api Watch Deployment/api: "
 		dzero = "D-ZERO/winter-sales/shop/Deployment/api Tight PodDisruptionBudget/api: "
+		ureq  = "U-REQ/winter-sales/shop/Deployment/api Tight Deployment/api: "
 		by    = "ProjectionByReplicas"
 	)
 	cpu := func(v string) []collecttest.Series { return answers(is(collect.QueryCPU, apiRow+" "+v)) }
@@ -183,19 +189,25 @@ func TestProjection(t *testing.T) {
 
 		{"fixed: each pod at its request", fixed, 200, 20, cpu("0.5"), nil, nil},
 		{"and past it", fixed, 200, 20, cpu("0.500001"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
-		{"a limit stands for the request", strings.Replace(fixed, "requests:", "limits:", 1), 200, 20, cpu("0.6"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
+		{"a limit stands for the request", strings.Replace(fixed, "requests:", "limits:", 1), 200, 20, cpu("0.6"),
+			[]string{"U-LIM/winter-sales/shop/Deployment/api Gives Deployment/api: projectedCpu=0.6 cpuLimit=0.5", hfix + "projectedPods=3 replicas=2"}, nil},
 		{"a request in thousandths, rounded up as Kubernetes does", strings.Replace(fixed, "cpu: 500m", "cpu: 499500u", 1), 200, 20, cpu("0.5"), nil, nil},
 		{"two containers and a sidecar: their sum", workload("api", "initContainers: [{name: mesh, restartPolicy: Always, resources: {requests: {cpu: 200m}}}], "+
-			"containers: [{name: app, resources: {requests: {cpu: 200m}}}, {name: proxy, resources: {requests: {cpu: 100m}}}]") + pdb("api", "api", fine), 200, 20, cpu("0.5"), nil, nil},
+			"containers: [{name: app, resources: {requests: {cpu: 200m}}}, {name: proxy, resources: {requests: {cpu: 100m}}}]") + pdb("api", "api", fine), 200, 20,
+			answers(is(collect.QueryCPU, apiRow+" 0.5"), is(collect.QueryCPUByContainer, apiRow+"/app 0.02, "+apiRow+"/proxy 0.01, "+apiRow+"/mesh 0.02"),
+				is(collect.QueryMemory, apiRow+"/app 1, "+apiRow+"/proxy 1, "+apiRow+"/mesh 1")), nil, nil},
 		{"the pod's own request instead of the sum", workload("api", "resources: {requests: {cpu: 250m}}, "+limitless) + pdb("api", "api", fine), 200, 20, cpu("0.5"),
-			[]string{hfix + "projectedPods=4 replicas=2"}, nil},
+			[]string{hfix + "projectedPods=4 replicas=2", ureq + "projectedCpu=0.5 cpuRequest=0.25"}, nil},
 		{"a LimitRange's default request", workload("api", bare) + defaults + pdb("api", "api", fine), 200, 20, cpu("0.1"), nil, nil},
 		{"and past it", workload("api", bare) + defaults + pdb("api", "api", fine), 200, 20, cpu("0.11"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
 		{"the smallest of three LimitRanges' maximums", workload("api", bare) + ranged("a", "200m") + ranged("b", "100m") + ranged("c", "300m") + pdb("api", "api", fine), 200, 20, cpu("0.11"),
-			[]string{hfix + "projectedPods=3 replicas=2"}, nil},
-		{"no request at all: by replicas", workload("api", bare) + pdb("api", "api", fine), 200, 20, running("2"), []string{hfix + "projectedPods=4 replicas=2"}, []string{by}},
+			// The maximum is the limit of a container without one, too.
+			[]string{"R-LIM/winter-sales/shop/Deployment/api Gives LimitRange/b: raisedLimit=0.132 limitRangeMax=0.1",
+				"U-LIM/winter-sales/shop/Deployment/api Gives Deployment/api: projectedCpu=0.11 cpuLimit=0.1", hfix + "projectedPods=3 replicas=2"}, nil},
+		{"no request at all: by replicas", workload("api", bare) + pdb("api", "api", fine), 200, 20, running("2"), []string{hfix + "projectedPods=4 replicas=2", ureq + "projectedCpu=0.7 cpuRequest=0"}, []string{by}},
 		{"a VPA grows the pods, not their count", fixed + vpa("v", "", "", recommended), 2000, 20, cpu("5"), nil, nil},
-		{"one container's alone, the other without a request: by replicas", workload("api", "containers: [{name: app, resources: {requests: {cpu: 500m}}}, {name: proxy}]") + pdb("api", "api", fine) + vpa("v", "", "", recommended), 200, 20, running("2"),
+		{"one container's alone, the other without a request: by replicas", workload("api", "containers: [{name: app, resources: {requests: {cpu: 500m}}}, {name: proxy}]") + pdb("api", "api", fine) + vpa("v", "", "", recommended), 200, 20,
+			answers(is(collect.QueryCPUByContainer, appRow+" 0.01, "+apiRow+"/proxy 0"), is(collect.QueryMemory, appRow+" 1, "+apiRow+"/proxy 1")),
 			[]string{hfix + "projectedPods=4 replicas=2"}, []string{by}},
 		{"one in Initial leaves the running ones", fixed + vpa("v", "Initial", "", recommended), 200, 20, cpu("0.6"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
 		{"a request only a VPA gives", workload("api", bare) + vpa("v", "Initial", "", recommended) + pdb("api", "api", fine), 200, 20, cpu("0.31"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
@@ -212,7 +224,7 @@ func TestProjection(t *testing.T) {
 			[]string{dzero + "pods=4 minAvailable=4"}, nil},
 		{"one that holds today's only", workload("api", limitless) + hpa("api", "api", cpuTarget, healthy) + pdb("api", "api", "minAvailable: 2"), 200, 20, cpu("0.7"), nil, nil},
 		{"a fixed workload runs its replicas, whatever it needs", workload("api", limitless) + pdb("api", "api", "minAvailable: 2"), 200, 20, cpu("1"),
-			[]string{hfix + "projectedPods=4 replicas=2", dzero + "pods=2 minAvailable=2"}, nil},
+			[]string{hfix + "projectedPods=4 replicas=2", dzero + "pods=2 minAvailable=2", ureq + "projectedCpu=1 cpuRequest=0.5"}, nil},
 		{"an autoscaled one its maximum", workload("api", limitless) + hpa("api", "api", cpuTarget, healthy) + pdb("api", "api", "minAvailable: 8"), 200, 20, cpu("1.5"),
 			[]string{hmax + "projectedPods=9 maxReplicas=8", dzero + "pods=8 minAvailable=8"}, nil},
 		{"one pod of them may go", workload("api", limitless) + hpa("api", "api", cpuTarget, healthy) + pdb("api", "api", "minAvailable: 7"), 200, 20, cpu("1.5"),
@@ -356,7 +368,7 @@ func TestHighestPart(t *testing.T) {
 func TestProjectionUnread(t *testing.T) {
 	const (
 		half   = "containers: [{name: app, resources: {requests: {cpu: 500m}}}, {name: proxy}]"
-		ranges = "AnswerCut kubernetes:shop/LimitRange: [H-REQ R-LIM V-MAX]"
+		ranges = "AnswerCut kubernetes:shop/LimitRange" + rangeBlinds
 	)
 	for _, tc := range []struct {
 		name, kind, version string
@@ -369,8 +381,8 @@ func TestProjectionUnread(t *testing.T) {
 		{"limit ranges, one container of two with a request", rangeK, "v1", half, []string{ranges, "AnswerUnknown Deployment/api: " + projected}, true},
 		// The answers show the throttling of app, not of web.
 		{"limit ranges, which may give a CPU limit", rangeK, "v1", strings.Replace(limitless, "name: app", "name: web", 1),
-			[]string{ranges, "NoSeries Deployment/api: " + projected}, true},
-		{"VPAs", vpaKind, vpaAPI, bare, []string{"AnswerCut kubernetes:shop/VerticalPodAutoscaler: [H-MAX H-HEAD H-FIX R-LIM D-ZERO D-NONE V-MAX V-HPA V-MULTI]"}, true},
+			[]string{ranges, "NoBaselineData Deployment/api: [R-QUO R-HEAD R-LIM U-REQ U-LIM V-MAX]", "NoSeries Deployment/api: " + projected}, true},
+		{"VPAs", vpaKind, vpaAPI, limitless, []string{"AnswerCut kubernetes:shop/VerticalPodAutoscaler" + vpaBlinds}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parsed, err := collecttest.Objects([]byte(workload("api", tc.containers) + pdb("api", "api", fine)))
@@ -405,14 +417,15 @@ func TestProjectionUnread(t *testing.T) {
 func TestOneAutoscalerUnread(t *testing.T) {
 	const (
 		hmax   = "H-MAX/winter-sales/shop/Deployment/api Gives HorizontalPodAutoscaler/api: projectedPods=9 maxReplicas=8"
-		hfix   = "H-FIX/winter-sales/shop/Deployment/web Tight Deployment/web: projectedPods=4 replicas=2"
-		dnone  = "D-NONE/winter-sales/shop/Deployment/web Watch Deployment/web: pods=4"
+		hfix   = "H-FIX/winter-sales/shop/Deployment/web Tight Deployment/web: projectedPods=3 replicas=2"
+		dnone  = "D-NONE/winter-sales/shop/Deployment/web Watch Deployment/web: pods=3"
 		others = "[H-MAX H-HEAD H-REQ H-ACT H-FIX V-HPA]"
 	)
 	bare := workload("api", limitless) + pdb("api", "api", fine) + hpa("api", "api", cpuTarget, healthy) + workload("web", limitless)
 	objects, evil := bare+pdb("web", "web", fine), hpa("evil", "web", cpuTarget, healthy)
 	used := func() []collecttest.Series {
-		return answers(is(collect.QueryCPU, apiRow+" 1.5, Deployment/web 1"), is(collect.QueryReplicas, apiRow+" 2, Deployment/web 2"))
+		return answers(is(collect.QueryCPU, apiRow+" 1.5, Deployment/web 0.7"), is(collect.QueryReplicas, apiRow+" 2, Deployment/web 2"),
+			is(collect.QueryCPUByContainer, appRow+" 0.35, Deployment/web/app 0.35"), is(collect.QueryMemory, appRow+" 104857600, Deployment/web/app 104857600"))
 	}
 	for _, tc := range []struct {
 		name, objects   string
@@ -427,7 +440,7 @@ func TestOneAutoscalerUnread(t *testing.T) {
 		{"one of a name no workload has", objects + hpa("odd", "Not_a_name", cpuTarget, healthy), nil, []string{hmax, hfix},
 			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/odd: " + others}},
 		{"one that names its workload at another version", objects + strings.Replace(hpa("odd", "web", cpuTarget, healthy), "apps/v1", "apps/v1beta2", 1), nil, []string{hmax},
-			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/odd: [H-MAX H-HEAD H-REQ H-ACT H-FIX D-ZERO D-NONE V-HPA]", "AnswerUnknown Deployment/web: " + projected}},
+			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/odd: [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX V-HPA]", "AnswerUnknown Deployment/web: " + projected}},
 		{"one of another group: it scales nothing here", bare + strings.Replace(evil, "apps/v1", "example.com/v1", 1), nil, []string{hmax, hfix, dnone},
 			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/evil: " + others}},
 		{"of the core group", bare + strings.Replace(evil, "apps/v1", "v1", 1), nil, []string{hmax, hfix, dnone},

@@ -119,7 +119,7 @@ func (s *space) disruption(ctx context.Context, rv *review, peak v1alpha1.PeakNa
 			find(v1alpha1.CheckPDBOverlap, w, s.reference(groupPolicy, kindPDB, s.budgets[w.budgets[0]].name),
 				count(factBudgets, len(w.budgets), "spec.selector"))
 		case len(w.budgets) == 0 && own.n >= 2 && !s.partial[kindPDB]:
-			find(v1alpha1.CheckPDBNone, w, v1alpha1.ObjectReference{Group: "apps", Kind: string(w.ref.Kind), Namespace: s.name, Name: w.ref.Name},
+			find(v1alpha1.CheckPDBNone, w, w.object(),
 				count(factPods, own.n, own.from))
 		}
 	}

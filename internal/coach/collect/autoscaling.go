@@ -38,7 +38,7 @@ func (s *space) autoscaling(ctx context.Context, rv *review) error {
 			checks := append(slices.Clone(hpaChecks), v1alpha1.CheckVPAWithHPA)
 			if h.named != nil {
 				// It scales a workload of the scope all the same.
-				checks = append(checks, projectionChecks...)
+				checks = append(checks, needChecks...)
 			}
 			rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, s.ref(kindHPA[1]), h.name, checks)
 			continue
@@ -85,6 +85,32 @@ func (s *space) active(rv *review, h *autoscaler) {
 func (s *space) missing(rv *review, w *workload) {
 	var found facts
 	first, from := len(w.hpas), "spec.template.spec.containers"
+	for _, m := range s.wanting(w) {
+		first = min(first, m.hpa)
+		if m.c.sidecar {
+			from = "spec.template.spec"
+		}
+		found.add(func() []v1alpha1.PeakFact {
+			return []v1alpha1.PeakFact{count(missingRequest[m.r], 1, m.c.path+".resources.requests."+string(m.r))}
+		})
+	}
+	if found.n > 0 {
+		rv.find(v1alpha1.CheckHPARequest, w.ref, s.reference("autoscaling", kindHPA, w.hpas[first].name),
+			found.counted(factRequests, from)...)
+	}
+}
+
+// want is a request a workload's autoscaler, the first of them, needs and
+// does not have.
+type want struct {
+	c   container
+	r   corev1.ResourceName
+	hpa int
+}
+
+// wanting are H-REQ's missing requests.
+func (s *space) wanting(w *workload) []want {
+	var out []want
 	lacks := map[corev1.ResourceName]func(container) bool{}
 	for _, r := range resources {
 		lacks[r] = s.lacking(w, r)
@@ -95,28 +121,18 @@ func (s *space) missing(rv *review, w *workload) {
 				continue
 			}
 			lack := lacks[r](c)
-			wanting := slices.IndexFunc(w.hpas, func(h *autoscaler) bool {
+			first := slices.IndexFunc(w.hpas, func(h *autoscaler) bool {
 				return slices.ContainsFunc(h.metrics, func(m metric) bool {
 					return m.targetType == targetUtilization && m.resource == r &&
 						(m.container == c.name || m.container == "" && lack)
 				})
 			})
-			if wanting < 0 {
-				continue
+			if first >= 0 {
+				out = append(out, want{c, r, first})
 			}
-			first = min(first, wanting)
-			if c.sidecar {
-				from = "spec.template.spec"
-			}
-			found.add(func() []v1alpha1.PeakFact {
-				return []v1alpha1.PeakFact{count(missingRequest[r], 1, c.path+".resources.requests."+string(r))}
-			})
 		}
 	}
-	if found.n > 0 {
-		rv.find(v1alpha1.CheckHPARequest, w.ref, s.reference("autoscaling", kindHPA, w.hpas[first].name),
-			found.counted(factRequests, from)...)
-	}
+	return out
 }
 
 // request says whether the pods' container has a request for r, as the

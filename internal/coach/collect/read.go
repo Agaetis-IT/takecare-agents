@@ -51,6 +51,7 @@ type space struct {
 	name      string
 	workloads []*workload
 	hpas      []*autoscaler
+	quotas    []*quota
 	ranges    []*limitRange
 	budgets   []*budget
 	vpas      []*vpa
@@ -65,6 +66,14 @@ type space struct {
 	// CPU limit. Set by link.
 	filled  map[corev1.ResourceName]*quantity
 	limited bool
+	// bounded are the limits a LimitRange gives a container without one, and
+	// tops the lowest maximum of a container, with its range. Set by link.
+	bounded map[corev1.ResourceName]*quantity
+	tops    map[corev1.ResourceName]top
+	// unread are the workloads named by their list and not read.
+	// vpasUnread says that a VPA may act on the namespace and was not read.
+	unread     []v1alpha1.WorkloadRef
+	vpasUnread bool
 	// selected says that disruption matched each workload with the budgets,
 	// and needs are the projected pods it counts at each peak.
 	selected bool
@@ -93,7 +102,7 @@ func (s *space) link() {
 			w.vpas = append(w.vpas, v)
 		}
 	}
-	s.filled = map[corev1.ResourceName]*quantity{}
+	s.filled, s.bounded, s.tops = map[corev1.ResourceName]*quantity{}, map[corev1.ResourceName]*quantity{}, map[corev1.ResourceName]top{}
 	for _, l := range s.ranges {
 		for _, i := range l.items {
 			if i.Type != corev1.LimitTypeContainer {
@@ -106,10 +115,22 @@ func (s *space) link() {
 				if q != nil && (s.filled[r] == nil || q.Cmp(s.filled[r].Quantity) < 0) {
 					s.filled[r] = q
 				}
+				if q = cmp.Or(i.Default.of(r), i.Max.of(r)); q != nil && (s.bounded[r] == nil || q.Cmp(s.bounded[r].Quantity) < 0) {
+					s.bounded[r] = q
+				}
+				if q = i.Max.of(r); q != nil && !q.IsZero() && (s.tops[r].most == nil || q.Cmp(s.tops[r].most.Quantity) < 0) {
+					s.tops[r] = top{q, l.name}
+				}
 			}
 			s.limited = s.limited || i.Default.CPU != nil || i.Max.CPU != nil
 		}
 	}
+}
+
+// top is a LimitRange's maximum for a container.
+type top struct {
+	most *quantity
+	in   string
 }
 
 func (s *space) keep(o any) {
@@ -118,6 +139,8 @@ func (s *space) keep(o any) {
 		s.workloads = append(s.workloads, o)
 	case *autoscaler:
 		s.hpas = append(s.hpas, o)
+	case *quota:
+		s.quotas = append(s.quotas, o)
 	case *limitRange:
 		s.ranges = append(s.ranges, o)
 	case *budget:
@@ -176,6 +199,7 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 				taken[ns] = cl
 			}
 			if cl.NotReady || by != nil {
+				rv.unlisted = true
 				rv.blind(v1alpha1.PeakBlindConnectorNotReady, cl.Connector+":"+ns, objectChecks)
 				continue
 			}
@@ -189,6 +213,7 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 	}
 	for _, ns := range in.Spec.Scope.Namespaces {
 		if taken[string(ns)] == nil {
+			rv.unlisted = true
 			rv.blind(v1alpha1.PeakBlindConnectorNotReady, string(ns), objectChecks)
 		}
 	}
@@ -385,9 +410,16 @@ func (b *batch) unread(rv *review, why v1alpha1.PeakBlindSpotReason, name string
 	b.space.partial[b.kind] = true
 	b.space.hpaUnread = b.space.hpaUnread || b.kind == kindHPA && name != ""
 	checks := blinds[b.kind]
-	if b.kind == kindVPA && why != notListed[kindVPA] {
+	switch {
+	case b.kind == kindVPA && why != notListed[kindVPA]:
 		// One is there that may move the request the projection divides by.
-		checks = append(slices.Clone(checks), projectionChecks...)
+		b.space.vpasUnread = true
+		checks = append(slices.Clone(checks), needChecks...)
+	case b.kind != kindDeployment && b.kind != kindStatefulSet:
+	case name == "":
+		rv.unlisted = true
+	default:
+		b.space.unread = append(b.space.unread, v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(b.space.name), Kind: v1alpha1.PeakWorkloadKind(b.kind[1]), Name: name})
 	}
 	switch {
 	case why == notListed[b.kind]:

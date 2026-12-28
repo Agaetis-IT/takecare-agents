@@ -1,0 +1,113 @@
+peaks:
+  - name: winter-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 200
+    baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
+findings:
+  - id: R-LIM/winter-sales/shop/Deployment/checkout-api
+    check: R-LIM
+    layer: quota
+    peak: winter-sales
+    severity: Gives
+    object: { kind: LimitRange, namespace: shop, name: bounds }
+    facts:
+      - { name: raisedLimit, value: "1.2", from: "spec.template.spec.containers[app].resources.limits.cpu" }
+      - { name: limitRangeMax, value: "1.1", from: "spec.limits[Container].max.cpu" }
+  - id: U-LIM/winter-sales/shop/Deployment/checkout-api
+    check: U-LIM
+    layer: requests
+    peak: winter-sales
+    severity: Gives
+    object: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    facts:
+      - { name: projectedCpu, value: "1", from: "Q-CPUC[app]" }
+      - { name: cpuLimit, value: "1", from: "spec.template.spec.containers[app].resources.limits.cpu" }
+      - { name: projectedMemory, value: "121634816", from: "Q-MEM[proxy]" }
+      - { name: memoryLimit, value: "134217728", from: "spec.template.spec.containers[proxy].resources.limits.memory" }
+  - id: H-FIX/winter-sales/shop/Deployment/checkout-api
+    check: H-FIX
+    layer: autoscaling
+    peak: winter-sales
+    severity: Tight
+    object: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    facts:
+      - { name: projectedPods, value: "4", from: "Q-CPU" }
+      - { name: replicas, value: "2", from: "spec.replicas" }
+  - id: U-REQ/winter-sales/shop/Deployment/checkout-api
+    check: U-REQ
+    layer: requests
+    peak: winter-sales
+    severity: Tight
+    object: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    facts:
+      - { name: projectedCpu, value: "1", from: "Q-CPUC[app]" }
+      - { name: cpuRequest, value: "0.5", from: "spec.template.spec.containers[app].resources.requests.cpu" }
+      - { name: projectedCpu, value: "0.2", from: "Q-CPUC[proxy]" }
+      - { name: cpuRequest, value: "0.1", from: "spec.template.spec.containers[proxy].resources.requests.cpu" }
+verdicts:
+  - { peak: winter-sales, verdict: NotReady }
+changes:
+  - id: c-1
+    kind: RaiseLimit
+    closes: [U-LIM/winter-sales/shop/Deployment/checkout-api]
+    target: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    field: "spec.template.spec.containers[app].resources.limits.cpu"
+    from: "1"
+    to: 1200m
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+  # 116Mi with the margin is 139.2Mi, rounded up to the mebibyte.
+  - id: c-2
+    kind: RaiseLimit
+    closes: [U-LIM/winter-sales/shop/Deployment/checkout-api]
+    target: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    field: "spec.template.spec.containers[proxy].resources.limits.memory"
+    from: 128Mi
+    to: 140Mi
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+  - id: c-3
+    kind: RaiseReplicas
+    closes: [H-FIX/winter-sales/shop/Deployment/checkout-api]
+    target: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    field: spec.replicas
+    from: "2"
+    to: "5"
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+  - id: c-4
+    kind: RaiseRequest
+    closes: [U-REQ/winter-sales/shop/Deployment/checkout-api]
+    target: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    field: "spec.template.spec.containers[app].resources.requests.cpu"
+    from: 500m
+    to: 1200m
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+  - id: c-5
+    kind: RaiseRequest
+    closes: [U-REQ/winter-sales/shop/Deployment/checkout-api]
+    target: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    field: "spec.template.spec.containers[proxy].resources.requests.cpu"
+    from: 100m
+    to: 240m
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+floor:
+  - peak: winter-sales
+    workload: { namespace: shop, kind: Deployment, name: checkout-api }
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    minPods: 4
+    cpuRequests: 2400m
+    cpuRequestPerPodMin: 600m
+    containers:
+      - { name: app, memory: 400Mi }
+      - { name: proxy, memory: 116Mi }
+blindSpots:
+  - { reason: NoMap }
+  - reason: NoSeries
+    peak: winter-sales
+    ref: prometheus
+    checks: [N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT]
+counts: { verdict: NotReady, findings: 4, gives: 2 }

@@ -1,0 +1,20 @@
+description: >-
+  Spec 19 §5.2 and §5.8, a VPA in Initial on a fixed workload: 0.6 cores times
+  200 % over today's request of 500m are 3 pods, and 2 run (H-FIX). The third
+  is created at its peak request, 0.6 plus VPA's 15 % margin, 0.69: with the 1
+  core used, past the quota's 1.6 (R-QUO), where today's 500m would fit. With
+  the review's margin, two pods more (4) of 0.72 plus 15 %, 0.828 each.
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 200

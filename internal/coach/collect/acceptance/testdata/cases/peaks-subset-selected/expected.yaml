@@ -12,6 +12,9 @@ peaks:
 verdicts:
   - { peak: alpha-peak, verdict: Unknown }
   - { peak: gamma-peak, verdict: Unknown }
+floorIncomplete:
+  - { peak: alpha-peak, window: { from: "2027-01-10T06:00:00Z", to: "2027-01-10T22:00:00Z" }, reason: ProjectionBlind }
+  - { peak: gamma-peak, window: { from: "2027-01-24T06:00:00Z", to: "2027-01-24T22:00:00Z" }, reason: ProjectionBlind }
 blindSpots:
   - { reason: NoMap }
   - reason: MetricsRouteUnproven

@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: checkout-api, namespace: shop }
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: checkout-api } }
+  template:
+    metadata: { labels: { app: checkout-api } }
+    spec:
+      containers:
+        - name: app
+          resources:
+            requests: { cpu: 500m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: checkout-api, namespace: shop }
+spec:
+  maxUnavailable: 1
+  selector: { matchLabels: { app: checkout-api } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: checkout-api, namespace: shop }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: checkout-api }
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+status:
+  currentReplicas: 3
+  desiredReplicas: 3
+  conditions:
+    - { type: AbleToScale, status: "True" }
+    - { type: ScalingActive, status: "True" }
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: { name: shop-quota, namespace: shop }
+spec:
+  hard: { requests.cpu: "4", requests.memory: 2Gi, limits.cpu: "10", pods: "10" }
+status:
+  hard: { requests.cpu: "4", requests.memory: 2Gi, limits.cpu: "10", pods: "10" }
+  used: { requests.cpu: 2500m, requests.memory: 1Gi, limits.cpu: "4", pods: "5" }

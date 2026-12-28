@@ -50,7 +50,7 @@ func admitted(t *testing.T, res collect.Result) {
 		t.Fatal(err)
 	}
 	r := v1alpha1.TakeCarePeakReview{Status: v1alpha1.TakeCarePeakReviewStatus{Peaks: res.Peaks, Findings: res.Findings, Verdicts: res.Verdicts,
-		Plan: &v1alpha1.PeakPlan{Changes: res.Changes}, BlindSpots: res.BlindSpots, Notes: res.Notes, Counts: &res.Counts}}
+		Plan: &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}, BlindSpots: res.BlindSpots, Notes: res.Notes, Counts: &res.Counts}}
 	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&r)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,11 @@ func admitted(t *testing.T, res collect.Result) {
 			}
 		}
 	}
-	res.Counts = v1alpha1.PeakReviewCounts{}
+	// The floor has a bound of its own.
+	if raw, err := json.Marshal([]any{res.Floor, res.FloorIncomplete}); err != nil || len(raw) > v1alpha1.MaxReviewFloorBytes {
+		t.Errorf("a floor of %d bytes, %v", len(raw), err)
+	}
+	res.Counts, res.Floor, res.FloorIncomplete = v1alpha1.PeakReviewCounts{}, nil, nil
 	if raw, err := json.Marshal(res); err != nil || len(raw) > v1alpha1.MaxReviewResultBytes {
 		t.Errorf("%d bytes, %v", len(raw), err)
 	}

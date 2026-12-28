@@ -59,7 +59,7 @@ func TestQueryFailures(t *testing.T) {
 	}{
 		{nextPeak, "2026-12-24", map[collect.QueryID]string{
 			collect.QuerySamples: projected, collect.QueryCPU: projected, collect.QueryReplicas: projected, collect.QueryThrottled: projected,
-			collect.QueryAtMaximum: projected, collect.QueryPending: projected,
+			collect.QueryAtMaximum: projected, collect.QueryPending: projected, collect.QueryCPUByContainer: boxed, collect.QueryMemory: held,
 		}},
 		{pastPeak, "2026-11-27", map[collect.QueryID]string{
 			collect.QuerySamples: pastAll, collect.QueryAtMaximum: "[P-HPA]", collect.QueryQuotas: "[P-QUO]", collect.QueryReplicas: "[P-PEND]",

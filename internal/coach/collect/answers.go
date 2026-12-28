@@ -58,17 +58,19 @@ func (a answer) has(s series) bool {
 
 // answerLabels are the labels of each query's rows, beside the namespace.
 var answerLabels = map[QueryID][]string{
-	QueryCPU:       {labelKind, labelOwner},
-	QueryMemory:    {labelKind, labelOwner, labelBox},
-	QueryReplicas:  {labelKind, labelOwner},
-	QueryThrottled: {labelKind, labelOwner, labelBox},
-	QueryOOMKilled: {labelKind, labelOwner, labelBox},
-	QueryRequests:  {labelKind, labelOwner, labelBox, labelRes},
-	QueryLimits:    {labelKind, labelOwner, labelBox, labelRes},
-	QueryAtMaximum: {labelHPA},
-	QueryQuotas:    {labelQuota, labelRes},
-	QueryPending:   {labelKind, labelOwner},
-	QuerySamples:   {},
+	QueryCPU:    {labelKind, labelOwner},
+	QueryMemory: {labelKind, labelOwner, labelBox},
+
+	QueryCPUByContainer: {labelKind, labelOwner, labelBox},
+	QueryReplicas:       {labelKind, labelOwner},
+	QueryThrottled:      {labelKind, labelOwner, labelBox},
+	QueryOOMKilled:      {labelKind, labelOwner, labelBox},
+	QueryRequests:       {labelKind, labelOwner, labelBox, labelRes},
+	QueryLimits:         {labelKind, labelOwner, labelBox, labelRes},
+	QueryAtMaximum:      {labelHPA},
+	QueryQuotas:         {labelQuota, labelRes},
+	QueryPending:        {labelKind, labelOwner},
+	QuerySamples:        {},
 }
 
 // parseAnswer reads the answer to a query on a namespace at an instant.
@@ -163,7 +165,7 @@ func measurable(id QueryID, v float64) bool {
 		return id == QueryThrottled || id == QueryQuotas
 	case math.IsInf(v, 1):
 		return id == QueryQuotas
-	case id == QueryCPU:
+	case id == QueryCPU, id == QueryCPUByContainer:
 		return v >= 0 && v <= maxCores
 	}
 	return v >= 0 && v <= maxMeasured

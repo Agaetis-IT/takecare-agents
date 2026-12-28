@@ -245,7 +245,7 @@ func TestFindingsShared(t *testing.T) {
 	all = append(all, in("quiet", 0, v1alpha1.PeakWatch), in("quiet", 1, v1alpha1.PeakWatch), in("still", 0, v1alpha1.PeakWatch))
 	r := Result{Findings: slices.Clone(all)}
 	r.count()
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	want := append(slices.Clone(all[:98]), all[150], all[152])
 	if diff := cmp.Diff(want, r.Findings); diff != "" || r.Counts.FindingsOmitted != 53 {
 		t.Errorf("%d omitted, findings (-want +got):\n%s", r.Counts.FindingsOmitted, diff)

@@ -24,6 +24,8 @@ changes:
     field: spec.maxUnavailable
     to: "1"
     class: reversible
+floorIncomplete:
+  - { peak: winter-sales, window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }, reason: ProjectionBlind }
 blindSpots:
   - { reason: NoMap }
   - reason: MetricsRouteUnproven

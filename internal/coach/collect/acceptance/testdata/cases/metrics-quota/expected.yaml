@@ -1,0 +1,94 @@
+peaks:
+  - name: winter-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 300
+    baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
+findings:
+  - id: R-QUO/winter-sales/shop/ResourceQuota/shop-quota
+    check: R-QUO
+    layer: quota
+    peak: winter-sales
+    severity: Gives
+    object: { kind: ResourceQuota, namespace: shop, name: shop-quota }
+    facts:
+      - { name: quotaHard, value: "4", from: "status.hard[requests.cpu]" }
+      - { name: quotaUsed, value: "2.5", from: "status.used[requests.cpu]" }
+      - { name: projectedAdded, value: "2", from: "Q-CPU" }
+  - id: H-HEAD/winter-sales/shop/Deployment/checkout-api
+    check: H-HEAD
+    layer: autoscaling
+    peak: winter-sales
+    severity: Tight
+    object: { group: autoscaling, kind: HorizontalPodAutoscaler, namespace: shop, name: checkout-api }
+    facts:
+      - { name: projectedPods, value: "7", from: "Q-CPU" }
+      - { name: podsWithMargin, value: "9", from: "Q-CPU" }
+      - { name: maxReplicas, value: "8", from: "spec.maxReplicas" }
+  - id: R-HEAD/winter-sales/shop/ResourceQuota/shop-quota
+    check: R-HEAD
+    layer: quota
+    peak: winter-sales
+    severity: Tight
+    object: { kind: ResourceQuota, namespace: shop, name: shop-quota }
+    facts:
+      - { name: quotaHard, value: "2147483648", from: "status.hard[requests.memory]" }
+      - { name: quotaUsed, value: "1073741824", from: "status.used[requests.memory]" }
+      - { name: addedWithMargin, value: "1610612736", from: "Q-CPU" }
+      - { name: quotaHard, value: "10", from: "status.hard[pods]" }
+      - { name: quotaUsed, value: "5", from: "status.used[pods]" }
+      - { name: addedWithMargin, value: "6", from: "Q-CPU" }
+verdicts:
+  - { peak: winter-sales, verdict: NotReady }
+changes:
+  - id: c-1
+    kind: RaiseQuota
+    closes: [R-QUO/winter-sales/shop/ResourceQuota/shop-quota]
+    target: { kind: ResourceQuota, namespace: shop, name: shop-quota }
+    field: "spec.hard[requests.cpu]"
+    from: "4"
+    to: 5500m
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+  - id: c-2
+    kind: RaiseHPAMax
+    closes: [H-HEAD/winter-sales/shop/Deployment/checkout-api]
+    target: { group: autoscaling, kind: HorizontalPodAutoscaler, namespace: shop, name: checkout-api }
+    field: spec.maxReplicas
+    from: "8"
+    to: "9"
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+  - id: c-3
+    kind: RaiseQuota
+    closes: [R-HEAD/winter-sales/shop/ResourceQuota/shop-quota]
+    target: { kind: ResourceQuota, namespace: shop, name: shop-quota }
+    field: "spec.hard[requests.memory]"
+    from: 2Gi
+    to: 2560Mi
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+  - id: c-4
+    kind: RaiseQuota
+    closes: [R-HEAD/winter-sales/shop/ResourceQuota/shop-quota]
+    target: { kind: ResourceQuota, namespace: shop, name: shop-quota }
+    field: "spec.hard[pods]"
+    from: "10"
+    to: "11"
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+floor:
+  - peak: winter-sales
+    workload: { namespace: shop, kind: Deployment, name: checkout-api }
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    cpuRequests: 3429m
+    cpuRequestPerPodMin: 429m
+    containers:
+      - { name: app, memory: 200Mi }
+blindSpots:
+  - { reason: NoMap }
+  - reason: NoSeries
+    peak: winter-sales
+    ref: prometheus
+    checks: [N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT]
+counts: { verdict: NotReady, findings: 3, gives: 1 }

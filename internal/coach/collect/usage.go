@@ -42,8 +42,9 @@ const (
 	// many of them one namespace counts for before it is asked no more.
 	maxFailures     = 32
 	maxFailuresEach = 8
-	// maxKept is how many findings, blind spots and notes a review may hold
-	// when it asks for one more namespace: about 50 MiB of the operator's.
+	// maxKept is how many findings, changes, blind spots and notes a review
+	// may hold when it asks for one more namespace: about 50 MiB of the
+	// operator's.
 	maxKept = 50_000
 )
 
@@ -262,7 +263,7 @@ func (m *meters) usage(ctx context.Context, rv *review, r reading, namespace str
 		}
 	}
 	parts := in.slices()
-	if why := m.spent(namespace, 2*len(parts)+len(r.feeds)-1, len(rv.hits)+len(rv.unseen)+len(rv.notes)); why != "" {
+	if why := m.spent(namespace, 2*len(parts)+len(r.feeds)-1, len(rv.hits)+len(rv.unseen)+len(rv.notes)+rv.raised); why != "" {
 		blind(why, in.String(), r.all())
 		return nil, nil
 	}

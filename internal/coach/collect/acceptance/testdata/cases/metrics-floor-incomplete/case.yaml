@@ -1,0 +1,20 @@
+description: >-
+  Spec 19 §6.3: a workload whose autoscaler scales on memory is projected by
+  replicas and has no floor line, one without a baseline is ProjectionBlind,
+  and both "must be treated as untouchable": each is listed beside the line of
+  the workload that has one. 0.5 cores times 200 % over 2 fixed pods of 500m.
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  readiness: { warmup: 30m }
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 200

@@ -1,0 +1,64 @@
+peaks:
+  - name: winter-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 200
+    baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
+findings:
+  - id: R-QUO/winter-sales/shop/ResourceQuota/shop-quota
+    check: R-QUO
+    layer: quota
+    peak: winter-sales
+    severity: Gives
+    object: { kind: ResourceQuota, namespace: shop, name: shop-quota }
+    facts:
+      - { name: quotaHard, value: "1.6", from: "status.hard[requests.cpu]" }
+      - { name: quotaUsed, value: "1", from: "status.used[requests.cpu]" }
+      - { name: projectedAdded, value: "0.69", from: "Q-CPU" }
+  - id: H-FIX/winter-sales/shop/Deployment/checkout-api
+    check: H-FIX
+    layer: autoscaling
+    peak: winter-sales
+    severity: Tight
+    object: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    facts:
+      - { name: projectedPods, value: "3", from: "Q-CPU" }
+      - { name: replicas, value: "2", from: "spec.replicas" }
+verdicts:
+  - { peak: winter-sales, verdict: NotReady }
+changes:
+  # 1 + 2 x 0.828.
+  - id: c-1
+    kind: RaiseQuota
+    closes: [R-QUO/winter-sales/shop/ResourceQuota/shop-quota]
+    target: { kind: ResourceQuota, namespace: shop, name: shop-quota }
+    field: "spec.hard[requests.cpu]"
+    from: 1600m
+    to: 2656m
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+  - id: c-2
+    kind: RaiseReplicas
+    closes: [H-FIX/winter-sales/shop/Deployment/checkout-api]
+    target: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    field: spec.replicas
+    from: "2"
+    to: "4"
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+floor:
+  - peak: winter-sales
+    workload: { namespace: shop, kind: Deployment, name: checkout-api }
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    minPods: 3
+    cpuRequests: 1200m
+    cpuRequestPerPodMin: 400m
+    containers:
+      - { name: app, memory: 200Mi }
+blindSpots:
+  - { reason: NoMap }
+  - reason: NoSeries
+    peak: winter-sales
+    ref: prometheus
+    checks: [N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT]
+counts: { verdict: NotReady, findings: 2, gives: 1 }

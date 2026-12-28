@@ -49,17 +49,18 @@ const (
 
 // rowLabels are the names of a row's labels, as the queries group by them.
 var rowLabels = map[collect.QueryID][]string{
-	collect.QueryCPU:       {labelKind, labelWorkload},
-	collect.QueryMemory:    {labelKind, labelWorkload, labelContainer},
-	collect.QueryReplicas:  {labelKind, labelWorkload},
-	collect.QueryThrottled: {labelKind, labelWorkload, labelContainer},
-	collect.QueryOOMKilled: {labelKind, labelWorkload, labelContainer},
-	collect.QueryRequests:  {labelKind, labelWorkload, labelContainer, labelResource},
-	collect.QueryLimits:    {labelKind, labelWorkload, labelContainer, labelResource},
-	collect.QueryAtMaximum: {"horizontalpodautoscaler"},
-	collect.QueryQuotas:    {"resourcequota", labelResource},
-	collect.QueryPending:   {labelKind, labelWorkload},
-	collect.QuerySamples:   {},
+	collect.QueryCPU:            {labelKind, labelWorkload},
+	collect.QueryMemory:         {labelKind, labelWorkload, labelContainer},
+	collect.QueryCPUByContainer: {labelKind, labelWorkload, labelContainer},
+	collect.QueryReplicas:       {labelKind, labelWorkload},
+	collect.QueryThrottled:      {labelKind, labelWorkload, labelContainer},
+	collect.QueryOOMKilled:      {labelKind, labelWorkload, labelContainer},
+	collect.QueryRequests:       {labelKind, labelWorkload, labelContainer, labelResource},
+	collect.QueryLimits:         {labelKind, labelWorkload, labelContainer, labelResource},
+	collect.QueryAtMaximum:      {"horizontalpodautoscaler"},
+	collect.QueryQuotas:         {"resourcequota", labelResource},
+	collect.QueryPending:        {labelKind, labelWorkload},
+	collect.QuerySamples:        {},
 }
 
 // AnswerHead starts every vector mcp-prometheus v0.17.0 answers.

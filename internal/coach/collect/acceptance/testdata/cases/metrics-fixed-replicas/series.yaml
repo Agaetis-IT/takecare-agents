@@ -4,3 +4,5 @@
 - { query: Q-THR, namespace: shop, rows: [Deployment/checkout-api/app 0.02] }
 - { query: Q-HPA, namespace: shop }
 - { query: Q-PEND, namespace: shop }
+- { query: Q-CPUC, namespace: shop, rows: [Deployment/checkout-api/app 0.3] }
+- { query: Q-MEM, namespace: shop, rows: [Deployment/checkout-api/app 209715200] }

@@ -76,7 +76,7 @@ func TestFindingID(t *testing.T) {
 
 // closes is sorted and holds each id once.
 func TestCloses(t *testing.T) {
-	got := changes([]v1alpha1.PeakFinding{none("z", "api"), none("a", "api"), none("z", "api")})
+	got := changes([]v1alpha1.PeakFinding{none("z", "api"), none("a", "api"), none("z", "api")}, nil)
 	if len(got) != 1 || !slices.Equal(got[0].Closes, []string{"D-NONE/a/shop/Deployment/api", "D-NONE/z/shop/Deployment/api"}) {
 		t.Errorf("changes = %+v", got)
 	}
@@ -115,7 +115,7 @@ func omitted(r Result) sizes {
 // Each list is cut to the API's bound, and what is cut is counted.
 func TestBounds(t *testing.T) {
 	r := many(250)
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	if diff := cmp.Diff(sizes{100, 50, 200, 100}, lengths(r)); diff != "" {
 		t.Errorf("lists (-want +got):\n%s", diff)
 	}
@@ -137,10 +137,10 @@ func TestClosesNamesNoCutFinding(t *testing.T) {
 		}
 		return r
 	}
-	full := capped(func() Result { r := twice(); r.bound(1 << 30); return r }())
+	full := capped(func() Result { r := twice(); r.bound(1<<30, nil); return r }())
 	for _, limit := range []int{1 << 30, full - 1, full / 2, full / 4, full / 20} {
 		r := twice()
-		r.bound(limit)
+		r.bound(limit, nil)
 		shown := map[string]bool{}
 		for _, f := range r.Findings {
 			shown[f.ID] = true
@@ -161,7 +161,7 @@ func TestClosesAcrossPeaks(t *testing.T) {
 	for i := range v1alpha1.MaxPeakFindings + 20 {
 		r.Findings = append(r.Findings, none(fmt.Sprintf("p-%03d", i), "api"))
 	}
-	r.bound(1 << 30)
+	r.bound(1<<30, nil)
 	if len(r.Changes) != 1 || len(r.Changes[0].Closes) != v1alpha1.MaxPeakFindings {
 		t.Fatalf("changes = %+v", r.Changes)
 	}
@@ -176,7 +176,7 @@ func TestClosesAcrossPeaks(t *testing.T) {
 func TestBadID(t *testing.T) {
 	r := Result{Findings: []v1alpha1.PeakFinding{none("p", "a\u202eb"), none("p", "api")}}
 	r.count()
-	r.bound(1 << 30)
+	r.bound(1<<30, nil)
 	if len(r.Findings) != 1 || len(r.Changes) != 1 || r.Changes[0].Closes[0] != none("p", "api").ID || r.Counts.FindingsOmitted != 1 || r.Counts.ChangesOmitted != 1 {
 		t.Errorf("result = %+v", r)
 	}
@@ -186,7 +186,7 @@ func TestBadID(t *testing.T) {
 // and the findings, but for the namespace's first of each.
 func TestByteCap(t *testing.T) {
 	whole := many(40)
-	whole.bound(1 << 30)
+	whole.bound(1<<30, nil)
 	total := capped(whole)
 	want := []sizes{{40, 40, 40, 39}, {40, 39, 40, 0}, {40, 1, 35, 0}, {38, 1, 1, 0}}
 	drops := []int{1, 0, 0, 0}
@@ -195,7 +195,7 @@ func TestByteCap(t *testing.T) {
 	}
 	for i, over := range drops {
 		r := many(40)
-		r.bound(total - over)
+		r.bound(total-over, nil)
 		if diff := cmp.Diff(want[i], lengths(r)); diff != "" {
 			t.Errorf("%d bytes over (-want +got):\n%s", over, diff)
 		}
@@ -210,7 +210,7 @@ func TestByteCap(t *testing.T) {
 			r.Findings[i].Facts = append(r.Findings[i].Facts, v1alpha1.PeakFact{Name: fmt.Sprint("f", n), Value: strings.Repeat("9", 253), From: strings.Repeat("x", 253)})
 		}
 	}
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	if n := capped(r); n > v1alpha1.MaxReviewResultBytes || len(r.Findings) < 40 || len(r.Changes) != 1 {
 		t.Errorf("%d bytes, %+v", n, lengths(r))
 	}
@@ -318,7 +318,7 @@ func TestManyBlindSpots(t *testing.T) {
 	if n := len(r.BlindSpots); n != 200 || r.BlindSpots[198].Peak != "p" || r.BlindSpots[199].Peak != "q" || r.Counts.BlindSpotsOmitted != 103 {
 		t.Errorf("%d blind spots, the last %+v, %d omitted", n, r.BlindSpots[n-1], r.Counts.BlindSpotsOmitted)
 	}
-	r.bound(size(r.Peaks) + 2000)
+	r.bound(size(r.Peaks)+2000, nil)
 	if n := len(r.BlindSpots); n < 2 || n > 50 || r.BlindSpots[n-2].Peak != "p" {
 		t.Errorf("past the byte cap, %d blind spots left: %+v", n, r.BlindSpots)
 	}
@@ -435,7 +435,7 @@ func TestHeldBackSaid(t *testing.T) {
 		var blind []string
 		for _, b := range r.BlindSpots {
 			blind = append(blind, fmt.Sprintf("%s %s %s", b.Peak, b.Reason, b.Ref))
-			if !slices.Equal(b.Checks, projectionChecks) {
+			if !slices.Equal(b.Checks, needChecks) {
 				t.Errorf("%s: %s blinds %v", tc.name, b.Ref, b.Checks)
 			}
 		}
@@ -446,7 +446,7 @@ func TestHeldBackSaid(t *testing.T) {
 
 	// The byte cap takes the others only.
 	r := reviewed(30, 0)
-	r.bound(capped(r) - 5000)
+	r.bound(capped(r)-5000, nil)
 	if diff := cmp.Diff([3]int{30, 1, 0}, held(r)); diff != "" || len(r.Notes) >= v1alpha1.MaxPeakNotes {
 		t.Errorf("%d notes past the byte cap, held back (-want +got):\n%s", len(r.Notes), diff)
 	}
@@ -465,7 +465,7 @@ func TestNamespacesShare(t *testing.T) {
 		}
 		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoBaselineData, Ref: heldBack})
 	}
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	said := 0
 	for _, b := range r.BlindSpots {
 		if b.Ref == heldBack {
@@ -483,7 +483,7 @@ func TestNamespacesShare(t *testing.T) {
 	for _, ref := range []string{"k:quiet/Deployment/api", "k:still", "unread"} {
 		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindConnectorNotReady, Ref: ref})
 	}
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	if n := len(r.BlindSpots); n != 200 || r.BlindSpots[196].Ref != "k:loud/Deployment/api-196" || r.BlindSpots[197].Ref != "k:quiet/Deployment/api" || r.BlindSpots[199].Ref != "unread" {
 		t.Errorf("%d blind spots, the last %+v", n, r.BlindSpots[n-4:])
 	}
@@ -492,7 +492,7 @@ func TestNamespacesShare(t *testing.T) {
 	quiet := none("p", "api")
 	quiet.ID, quiet.Object.Namespace = "quiet"+quiet.ID, "quiet"
 	r.Findings = append(r.Findings, quiet)
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	if n := len(r.Changes); n != 50 || r.Changes[49].Target.Namespace != "quiet" || r.Changes[49].ID != "c-50" {
 		t.Errorf("%d changes, the last %+v", n, r.Changes[n-1])
 	}
@@ -511,7 +511,7 @@ func TestNamespacesShare(t *testing.T) {
 		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: shorten("k:" + name(i%namespaces) + "/Deployment/" + f.Object.Name), Checks: workloadChecks})
 	}
 	r.count()
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	kept := map[string]int{}
 	thinned := 0
 	for _, f := range r.Findings {

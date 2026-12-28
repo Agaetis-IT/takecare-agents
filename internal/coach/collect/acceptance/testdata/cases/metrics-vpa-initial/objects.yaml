@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: checkout-api, namespace: shop }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: checkout-api } }
+  template:
+    metadata: { labels: { app: checkout-api } }
+    spec:
+      containers:
+        - name: app
+          resources:
+            requests: { cpu: 500m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: checkout-api, namespace: shop }
+spec:
+  maxUnavailable: 1
+  selector: { matchLabels: { app: checkout-api } }
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata: { name: checkout-vpa, namespace: shop }
+spec:
+  targetRef: { apiVersion: apps/v1, kind: Deployment, name: checkout-api }
+  updatePolicy: { updateMode: Initial }
+status:
+  recommendation:
+    containerRecommendations:
+      - { containerName: app, target: { cpu: 600m, memory: 300Mi } }
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: { name: shop-quota, namespace: shop }
+spec:
+  hard: { requests.cpu: 1600m }
+status:
+  hard: { requests.cpu: 1600m }
+  used: { requests.cpu: "1" }

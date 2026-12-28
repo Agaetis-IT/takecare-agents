@@ -6,6 +6,8 @@ peaks:
     baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
 verdicts:
   - { peak: winter-sales, verdict: Unknown }
+floorIncomplete:
+  - { peak: winter-sales, window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }, reason: ProjectionBlind }
 blindSpots:
   - { reason: NoMap }
   - { reason: PDBNotListed, ref: kubernetes, checks: [D-ZERO, D-NONE, D-OVER] }

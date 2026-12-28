@@ -41,11 +41,13 @@ var (
 		v1alpha1.CheckVPAWithHPA, v1alpha1.CheckVPAMultiple)
 	hpaChecks      = objectChecks[:5]
 	workloadChecks = without(objectChecks, v1alpha1.CheckHPAActive)
-	// projectionChecks compare the projected pods with a bound.
-	projectionChecks = []v1alpha1.PeakCheck{v1alpha1.CheckHPAMax, v1alpha1.CheckHPAHeadroom, v1alpha1.CheckFixedReplicas, v1alpha1.CheckPDBZero, v1alpha1.CheckPDBNone}
-	// unbuilt are the checks on usage this version does not run: always
-	// blind, so that no peak is Ready without them.
-	unbuilt = without(usageChecks, projectionChecks...)
+	// unbuilt are the checks on usage this version does not run, the
+	// nodes': always blind, so that no peak is Ready without them.
+	unbuilt = []v1alpha1.PeakCheck{v1alpha1.CheckNodeCapacity, v1alpha1.CheckNodeHeadroom, v1alpha1.CheckNodeAutoscaling, v1alpha1.CheckPodAddresses, v1alpha1.CheckNodeFit}
+	// needChecks compare the projected need with a bound, and boxChecks are
+	// those that need each container's.
+	needChecks = without(usageChecks, unbuilt...)
+	boxChecks  = []v1alpha1.PeakCheck{v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom, v1alpha1.CheckLimitRange, v1alpha1.CheckRequestUse, v1alpha1.CheckLimitUse, v1alpha1.CheckVPAMax}
 )
 
 // blinds are the checks each kind feeds: what is blind when it is not
@@ -53,12 +55,12 @@ var (
 var blinds = map[[2]string][]v1alpha1.PeakCheck{
 	kindDeployment:  workloadChecks,
 	kindStatefulSet: workloadChecks,
-	kindHPA: append(slices.Clone(hpaChecks), v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom,
+	kindHPA: append(slices.Clone(hpaChecks), v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom, v1alpha1.CheckLimitRange,
 		v1alpha1.CheckNodeCapacity, v1alpha1.CheckNodeHeadroom, v1alpha1.CheckNodeAutoscaling, v1alpha1.CheckPodAddresses,
 		v1alpha1.CheckRequestUse, v1alpha1.CheckLimitUse, v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA,
 		v1alpha1.CheckPDBZero, v1alpha1.CheckPDBNone),
 	kindQuota:      {v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom},
-	kindLimitRange: {v1alpha1.CheckHPARequest, v1alpha1.CheckLimitRange, v1alpha1.CheckVPAMax},
+	kindLimitRange: append([]v1alpha1.PeakCheck{v1alpha1.CheckHPARequest}, boxChecks...),
 	kindPDB:        {v1alpha1.CheckPDBZero, v1alpha1.CheckPDBNone, v1alpha1.CheckPDBOverlap},
 	kindVPA:        {v1alpha1.CheckLimitRange, v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA, v1alpha1.CheckVPAMultiple},
 }
