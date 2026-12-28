@@ -9,10 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -41,18 +37,16 @@ const fieldOwner = "takecare-training"
 // pollEvery is how often the waits read the cluster; tests shorten it.
 var pollEvery = 5 * time.Second
 
-// kubeGround is the training cluster's API, opened from its own
-// kubeconfig. Its transport refuses any other API server and anything
+// kubeGround is the training cluster's API, opened from what the guard
+// proved. Its transport refuses any other API server and anything
 // outside the demo's namespace.
 type kubeGround struct {
 	c client.Client
 }
 
-// NewGround opens the cluster of kubeconfig, the training state's file:
-// its API server must be on this machine (k3d publishes it on the
-// loopback), or nothing is opened.
-func NewGround(kubeconfig string) (Ground, error) {
-	cfg, host, err := restConfig(kubeconfig)
+// NewGround opens the training cluster the guard proved.
+func NewGround(cluster *Cluster) (Ground, error) {
+	cfg, host, err := cluster.config()
 	if err != nil {
 		return nil, err
 	}
@@ -62,26 +56,6 @@ func NewGround(kubeconfig string) (Ground, error) {
 		return nil, err
 	}
 	return &kubeGround{c: c}, nil
-}
-
-// restConfig reads the training state's kubeconfig, and refuses it unless
-// its API server is on this machine. It returns the server's host:port,
-// which every fence below holds the requests to.
-func restConfig(kubeconfig string) (*rest.Config, string, error) {
-	b, err := os.ReadFile(kubeconfig) //nolint:gosec // G304: the training state's own kubeconfig
-	if err != nil {
-		return nil, "", fmt.Errorf("read the training kubeconfig: %w", err)
-	}
-	cfg, err := clientcmd.RESTConfigFromKubeConfig(b)
-	if err != nil {
-		return nil, "", fmt.Errorf("read the training kubeconfig: %w", err)
-	}
-	server, err := url.Parse(cfg.Host)
-	if err != nil || !local(server.Hostname()) {
-		return nil, "", fmt.Errorf("the training kubeconfig points at %q, not at a cluster on this machine: nothing done", cfg.Host)
-	}
-	cfg.Timeout = 30 * time.Second
-	return cfg, server.Host, nil
 }
 
 func newClient(cfg *rest.Config) (client.Client, error) {
@@ -97,15 +71,6 @@ func newClient(cfg *rest.Config) (client.Client, error) {
 		return nil, fmt.Errorf("open the training cluster: %w", err)
 	}
 	return c, nil
-}
-
-// local is a host name of this machine, as k3d writes it.
-func local(host string) bool {
-	if host == "localhost" || host == "host.docker.internal" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
 func (g *kubeGround) apply(ctx context.Context, obj runtime.ApplyConfiguration) error {
@@ -349,22 +314,26 @@ func kindOf(obj client.Object) string {
 	return strings.TrimPrefix(fmt.Sprintf("%T", obj), "*v1alpha1.")
 }
 
-// groundPath is what the training client may reach: discovery, the
-// demo's namespace, and the objects in it.
-var groundPath = regexp.MustCompile(`^/(api|apis)(/[a-z0-9.-]+(/v[a-z0-9]+)?)?$|` +
-	`^/api/v1/namespaces/` + Namespace + `(/(secrets|configmaps)(/[a-z0-9.-]+)?)?$|` +
-	`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/` + Namespace + `/takecare[a-z]+(/[a-z0-9.-]+)?$`)
+// inGround starts the path of the demo namespace's TakeCare objects.
+const inGround = `^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/` + Namespace
 
-// applyPath is what a server-side apply may reach: the demo's namespace,
-// the Secrets and ConfigMap up writes, and the four kinds of the demo's
-// manifests (demo/manifests).
-var applyPath = regexp.MustCompile(`^/api/v1/namespaces/` + Namespace + `(/(secrets|configmaps)/[a-z0-9.-]+)?$|` +
-	`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/` + Namespace + `/takecare(demos|docs|intendants|kines)/[a-z0-9.-]+$`)
+// discoveryPath is what a client reads to know the API's kinds.
+const discoveryPath = `^/(api|apis)(/[a-z0-9.-]+(/v[a-z0-9]+)?)?$`
 
-// demoPath is the one object a merge patch may reach: the TakeCareDemo,
-// whose scenario, reset and incident annotations the commands set with a
-// merge patch.
-var demoPath = regexp.MustCompile(`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/` + Namespace + `/takecaredemos/[a-z0-9.-]+$`)
+// groundRead is what the training client may read: discovery, the fake
+// forge's material, the platform, which has no namespace, and the demo
+// namespace's TakeCare objects.
+var groundRead = regexp.MustCompile(discoveryPath + `|` +
+	`^/api/v1/namespaces/` + Namespace + `/(secrets/(` + ForgeTLS + `|` + ForgeTokens + `)|configmaps/` + DemoCA + `)$|` +
+	`^/apis/takecare\.agaetis\.fr/v1alpha1/takecareplatforms/main$|` +
+	inGround + `/takecare[a-z]+(/[a-z0-9.-]+)?$`)
+
+// groundApply is what a server-side apply may reach: the demo's
+// namespace, the Secrets and the ConfigMap up writes, and the objects of
+// the demo's manifests (demo/manifests), each by its name.
+var groundApply = regexp.MustCompile(`^/api/v1/namespaces/` + Namespace +
+	`(/secrets/(` + ModelSecret + `|` + ForgeTLS + `|` + ForgeTokens + `)|/configmaps/` + DemoCA + `)?$|` +
+	inGround + `/(takecaredemos/demo|takecaredocs/doc|takecareintendants/intendant|takecarekines/kine)$`)
 
 // patchType is a request's content type, without its parameters.
 func patchType(req *http.Request) string {
@@ -378,33 +347,35 @@ func applyPatch(req *http.Request) bool {
 	return ct == string(types.ApplyYAMLPatchType) || ct == string(types.ApplyCBORPatchType)
 }
 
-// groundAllows: a read in groundPath, a server-side apply in applyPath,
-// and a merge patch of the TakeCareDemo alone.
+// groundAllows: a read in groundRead, a server-side apply in groundApply,
+// and a merge patch of the demo's TakeCareDemo alone, whose scenario, reset
+// and incident annotations the commands set so.
 func groundAllows(req *http.Request) bool {
 	switch {
-	case !groundPath.MatchString(req.URL.Path):
-		return false
 	case req.Method == http.MethodGet:
-		return true
+		return groundRead.MatchString(req.URL.Path)
 	case req.Method != http.MethodPatch:
 		return false
 	case applyPatch(req):
-		return applyPath.MatchString(req.URL.Path)
+		return groundApply.MatchString(req.URL.Path)
 	default:
-		return patchType(req) == string(types.MergePatchType) && demoPath.MatchString(req.URL.Path)
+		return patchType(req) == string(types.MergePatchType) && req.URL.Path == demoObject
 	}
 }
 
-// groundOnly refuses, before it leaves the process, a request to another
-// host than the training cluster's API server, or one groundAllows does
-// not: a read outside groundPath, an apply outside applyPath, a patch of
-// another object than the TakeCareDemo, any other method.
+// groundOnly is the fence of the training client (groundAllows).
 func groundOnly(host string) func(http.RoundTripper) http.RoundTripper {
+	return fence(host, "takecare training writes only into its own cluster's "+Namespace+" namespace", groundAllows)
+}
+
+// fence refuses, before it leaves the process, a request to another host
+// than the training cluster's API server, or one allows does not let
+// through; rule says what is, in the refusal.
+func fence(host, rule string, allows func(*http.Request) bool) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		return roundTripper(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host != host || !groundAllows(req) {
-				return nil, fmt.Errorf("takecare training writes only into its own cluster's %s namespace: %s %s%s refused",
-					Namespace, req.Method, req.URL.Host, req.URL.Path)
+			if req.URL.Host != host || !allows(req) {
+				return nil, fmt.Errorf("%s: %s %s%s refused", rule, req.Method, req.URL.Host, req.URL.Path)
 			}
 			return next.RoundTrip(req)
 		})

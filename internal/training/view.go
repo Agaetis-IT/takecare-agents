@@ -36,11 +36,10 @@ type kubeView struct {
 	pods corev1client.PodsGetter
 }
 
-// NewView opens the cluster of kubeconfig, the training state's file, to
-// read only: its API server must be on this machine, and its transport
-// refuses every request but a read of the demo's namespace.
-func NewView(kubeconfig string) (View, error) {
-	cfg, host, err := restConfig(kubeconfig)
+// NewView opens the training cluster the guard proved, to read only: its
+// transport refuses every request but a read of the demo's namespace.
+func NewView(cluster *Cluster) (View, error) {
+	cfg, host, err := cluster.config()
 	if err != nil {
 		return nil, err
 	}
@@ -125,31 +124,25 @@ func logPosts(raw []byte) []Post {
 
 // viewPath is what the read-only client may reach: discovery, the
 // TakeCare objects of the demo's namespace, its pods and their logs.
-var viewPath = regexp.MustCompile(`^/(api|apis)(/[a-z0-9.-]+(/v[a-z0-9]+)?)?$|` +
+var viewPath = regexp.MustCompile(discoveryPath + `|` +
 	`^/api/v1/namespaces/` + Namespace + `/pods(/[a-z0-9.-]+/log)?$|` +
-	`^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/` + Namespace + `/takecare[a-z]+(/[a-z0-9.-]+)?$`)
+	inGround + `/takecare[a-z]+(/[a-z0-9.-]+)?$`)
 
 // viewOnly refuses, before it leaves the process, any request but a GET
 // within viewPath on the training cluster's API server.
 func viewOnly(host string) func(http.RoundTripper) http.RoundTripper {
-	return func(next http.RoundTripper) http.RoundTripper {
-		return roundTripper(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host != host || req.Method != http.MethodGet || !viewPath.MatchString(req.URL.Path) {
-				return nil, fmt.Errorf("takecare training only reads its own cluster's %s namespace here: %s %s%s refused",
-					Namespace, req.Method, req.URL.Host, req.URL.Path)
-			}
-			return next.RoundTrip(req)
-		})
-	}
+	return fence(host, "takecare training only reads its own cluster's "+Namespace+" namespace here", func(req *http.Request) bool {
+		return req.Method == http.MethodGet && viewPath.MatchString(req.URL.Path)
+	})
 }
 
-// NewVerdictWriter opens the cluster of kubeconfig, the training state's
-// file, with the write client of internal/kubeact: the person's verdict,
-// with the kubeconfig's identity, and nothing else. Its transport holds
+// NewVerdictWriter opens the training cluster the guard proved, with the
+// write client of internal/kubeact: the person's verdict, with the
+// kubeconfig's identity, and nothing else. Its transport holds
 // the requests to the training cluster's API server, and the verdicts to
 // the demo's namespace.
-func NewVerdictWriter(kubeconfig string) (VerdictWriter, error) {
-	cfg, host, err := restConfig(kubeconfig)
+func NewVerdictWriter(cluster *Cluster) (VerdictWriter, error) {
+	cfg, host, err := cluster.config()
 	if err != nil {
 		return nil, err
 	}
@@ -168,13 +161,7 @@ const (
 // POST of a SelfSubjectReview or of a verdict in the demo's namespace, on
 // the training cluster's API server.
 func verdictOnly(host string) func(http.RoundTripper) http.RoundTripper {
-	return func(next http.RoundTripper) http.RoundTripper {
-		return roundTripper(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host != host || req.Method != http.MethodPost || (req.URL.Path != ssrPath && req.URL.Path != verdictsInGround) {
-				return nil, fmt.Errorf("takecare training writes only your verdict into its own cluster's %s namespace: %s %s%s refused",
-					Namespace, req.Method, req.URL.Host, req.URL.Path)
-			}
-			return next.RoundTrip(req)
-		})
-	}
+	return fence(host, "takecare training writes only your verdict into its own cluster's "+Namespace+" namespace", func(req *http.Request) bool {
+		return req.Method == http.MethodPost && (req.URL.Path == ssrPath || req.URL.Path == verdictsInGround)
+	})
 }

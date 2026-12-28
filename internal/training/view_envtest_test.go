@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build !windows
+
 package training
 
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +19,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -27,21 +26,11 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
-// personKubeconfig is a kubeconfig on the API server whose user acts as
-// person, as a training kubeconfig names its own user.
-func personKubeconfig(t *testing.T, cfg *rest.Config, person string) string {
-	t.Helper()
-	kc := clientcmdapi.NewConfig()
-	kc.Clusters[envtestName] = &clientcmdapi.Cluster{Server: cfg.Host, CertificateAuthorityData: cfg.CAData}
-	kc.AuthInfos["person"] = &clientcmdapi.AuthInfo{ClientCertificateData: cfg.CertData, ClientKeyData: cfg.KeyData,
-		Impersonate: person, ImpersonateGroups: []string{"system:authenticated"}}
-	kc.Contexts[envtestName] = &clientcmdapi.Context{Cluster: envtestName, AuthInfo: "person"}
-	kc.CurrentContext = envtestName
-	path := filepath.Join(t.TempDir(), "kubeconfig")
-	if err := clientcmd.WriteToFile(*kc, path); err != nil {
-		t.Fatal(err)
-	}
-	return path
+// personCluster is a proven cluster whose kubeconfig's user is person.
+func personCluster(cfg *rest.Config, person string) *Cluster {
+	c := provenCluster(cfg)
+	c.rest.Impersonate = rest.ImpersonationConfig{UserName: person, Groups: []string{"system:authenticated"}}
+	return c
 }
 
 // checkView reads, through the view's fence, the demo, the incident's
@@ -49,7 +38,7 @@ func personKubeconfig(t *testing.T, cfg *rest.Config, person string) string {
 func checkView(t *testing.T, cfg *rest.Config) {
 	t.Helper()
 	ctx := t.Context()
-	v, err := NewView(writeKubeconfig(t, cfg))
+	v, err := NewView(provenCluster(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +76,7 @@ func TestViewAndVerdictWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := NewGround(writeKubeconfig(t, env.Admin))
+	g, err := NewGround(provenCluster(env.Admin))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +114,7 @@ func TestViewAndVerdictWriter(t *testing.T) {
 	if err := admin.Create(ctx, binding); err != nil {
 		t.Fatal(err)
 	}
-	w, err := NewVerdictWriter(personKubeconfig(t, env.Admin, alice))
+	w, err := NewVerdictWriter(personCluster(env.Admin, alice))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +139,7 @@ func TestViewAndVerdictWriter(t *testing.T) {
 		t.Errorf("a verdict in another namespace: %v", err)
 	}
 	// A person without the ClusterRole: the API's refusal, with the hint.
-	wb, err := NewVerdictWriter(personKubeconfig(t, env.Admin, bob))
+	wb, err := NewVerdictWriter(personCluster(env.Admin, bob))
 	if err != nil {
 		t.Fatal(err)
 	}

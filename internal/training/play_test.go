@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +18,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/kubeact"
 	"github.com/agaetis-it/takecare-agents/internal/player"
+	"github.com/agaetis-it/takecare-agents/internal/training/trainingtest"
 )
 
 // fakeView serves the demo, then each call of Investigations the next
@@ -70,7 +70,6 @@ const (
 	testInv       = "doc-1"
 	testDest      = "on-call"
 	callReset     = "reset"
-	envtestName   = "envtest"
 	demoName      = "demo"
 	callIncident  = "incident"
 	scenarioProxy = "proxy-timeout"
@@ -100,12 +99,7 @@ func playRig(t *testing.T) *rig {
 	pollEvery = time.Millisecond
 	t.Cleanup(func() { pollEvery = 5 * time.Second })
 	r := newRig(t)
-	if err := r.up(); err != nil {
-		t.Fatal(err)
-	}
-	r.calls()
-	r.out.Reset()
-	r.ground.calls, r.opened = nil, nil
+	r.install()
 	r.view.demo = v1alpha1.TakeCareDemo{Spec: v1alpha1.TakeCareDemoSpec{Scenario: scenarioProxy, AppNamespace: testAppNS},
 		Status: v1alpha1.TakeCareDemoStatus{IncidentStartedAt: &metav1.Time{Time: incidentAt},
 			ExpectedAlertWindow: &v1alpha1.TimeWindow{From: metav1.NewTime(incidentAt.Add(2 * time.Minute)), To: metav1.NewTime(incidentAt.Add(210 * time.Second))}}}
@@ -137,7 +131,7 @@ func TestIncident(t *testing.T) {
 			if !strings.Contains(r.out.String(), tc.out) || !strings.Contains(r.out.String(), "takecare training follow") {
 				t.Errorf("out = %s", r.out)
 			}
-			if d := cmp.Diff([]string{r.tr.Kubeconfig()}, r.opened); d != "" {
+			if d := cmp.Diff([]string{openGround}, r.opened); d != "" {
 				t.Errorf("opened (-want +got):\n%s", d)
 			}
 			if c := r.calls(); slices.ContainsFunc(c, func(s string) bool { return strings.HasPrefix(s, "k3d cluster") || strings.HasPrefix(s, "helm") }) {
@@ -207,13 +201,13 @@ func TestPlayRefusesAClusterNotOurs(t *testing.T) {
 	setups := map[string]func(r *rig){
 		"no record": func(r *rig) { _ = os.Remove(r.tr.recordPath()) },
 		"another owner": func(r *rig) {
-			writeFile(r.t, filepath.Join(r.fake, "nodes"), "s\tserver\tsomeone-else\na\tagent\tsomeone-else\n")
+			r.tools.Write("nodes", r.api.Containers("someone-else", "someone-else"))
 		},
 		"a node without the label": func(r *rig) {
-			rec, _ := r.tr.loadRecord()
-			writeFile(r.t, filepath.Join(r.fake, "nodes"), "s\tserver\t"+rec.Token+"\na\tagent\t\n")
+			token := r.record().Token
+			r.tools.Write("nodes", strings.Replace(r.api.Containers(token, token), "agent\t"+token, "agent\t", 1))
 		},
-		"no node": func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "nodes"), "lb\tloadbalancer\t\n") },
+		"no node": func(r *rig) { r.tools.Write("nodes", "lb\trunning\tloadbalancer\t\t"+trainingtest.Made) },
 	}
 	commands := map[string]func(ctx context.Context, r *rig) error{
 		callIncident: func(ctx context.Context, r *rig) error { return r.tr.Incident(ctx, "bad-config-rollout") },
@@ -291,7 +285,7 @@ func TestFollow(t *testing.T) {
 	if strings.ContainsAny(out, "\x1b\x07") || strings.Count(out, "phase: Running") != 1 || strings.Contains(out, "doc-old") {
 		t.Errorf("follow printed:\n%q", out)
 	}
-	if d := cmp.Diff([]string{"view " + r.tr.Kubeconfig()}, r.opened); d != "" {
+	if d := cmp.Diff([]string{openView}, r.opened); d != "" {
 		t.Errorf("opened (-want +got):\n%s", d)
 	}
 	if r.view.ns[0] != testAppNS {
@@ -387,7 +381,7 @@ func TestScoreAndRecord(t *testing.T) {
 	if got.Spec.Actor != "k3d-admin" {
 		t.Errorf("actor %q", got.Spec.Actor)
 	}
-	if d := cmp.Diff([]string{"view " + r.tr.Kubeconfig(), "writer " + r.tr.Kubeconfig()}, r.opened); d != "" {
+	if d := cmp.Diff([]string{openView, "writer"}, r.opened); d != "" {
 		t.Errorf("opened (-want +got):\n%s", d)
 	}
 	if len(r.ground.calls) != 0 {
