@@ -45,6 +45,14 @@ Every commit must be signed off: `git commit -s` adds a `Signed-off-by` line, by
 
 A pull request is squash-merged with its title, at the commit the approving review read, once every check is green. `hack/merge-pr.sh <PR> <full head sha>` does it in one command: it refuses unless the pull request's head is that commit and every check passed or was skipped (no check at all is a refusal), marks a draft ready, runs `gh pr merge <PR> --squash --admin --subject "<title> (#<PR>)" --match-head-commit <sha>`, and prints the squash commit. `-R OWNER/REPO` names the repository (gh's by default), `--body-file FILE` sets the squash commit's body, for example its `Closes #N` lines, and `--dry-run` runs every check and prints the commands instead. `--admin` bypasses the review requirement only: use the script only after an approving review.
 
+The script also refuses a pull request whose description does not name its issues, Dependabot's own excepted. The description holds at least one of:
+
+- `Closes #N`, one keyword per issue, when the pull request finishes the issue;
+- `Refs #N` with a line `Remaining on #N: <what is left>`, when it delivers a part of it; when nothing is left, write `Closes #N`;
+- `No issue: <reason>`.
+
+After the merge, it moves a referred issue from Todo to In Progress on the roadmap board, and waits about a minute at most for a closed one to be Done there. If that part fails, the pull request is merged all the same: the script has printed the squash commit, warns, and exits 3. `hack/check-roadmap.sh` lists what the issues, the milestones and the board disagree on; it only reads.
+
 ## Your first contribution
 
 Issues labelled [`good first issue`](https://github.com/Agaetis-IT/takecare-agents/labels/good%20first%20issue) are scoped for a first pull request: each says what exists already, where, and when it is done. Issues labelled [`help wanted`](https://github.com/Agaetis-IT/takecare-agents/labels/help%20wanted) are larger. Comment on an issue before you start, so that two people do not do the same work; a maintainer answers and assigns it to you.
