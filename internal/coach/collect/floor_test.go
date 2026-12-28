@@ -49,6 +49,7 @@ func fill(rv *review, peak v1alpha1.PeakName, n, long int, why v1alpha1.FloorInc
 // the nearest peak first; one that would pass it has a scope-wide entry, and
 // a smaller one after it still has its lines (spec 19 §6.3).
 func TestFloorLines(t *testing.T) {
+	const farBlind, farthest, large = "b ProjectionBlind", "c ProjectionBlind", "a FloorTooLarge"
 	type counts struct {
 		Lines, Entries int
 		Whole          []string
@@ -74,9 +75,9 @@ func TestFloorLines(t *testing.T) {
 		fill func(*review)
 		want counts
 	}{
-		{"a thousand on one peak", func(rv *review) { fill(rv, "a", 1000, 0, "") }, counts{1000, 0, []string{"b ProjectionBlind", "c ProjectionBlind"}}},
-		{"one more", func(rv *review) { fill(rv, "a", 1001, 0, "") }, counts{0, 0, []string{"a FloorTooLarge", "b ProjectionBlind", "c ProjectionBlind"}}},
-		{"entries count like lines", func(rv *review) { fill(rv, "a", 1001, 0, v1alpha1.FloorProjectionByReplicas) }, counts{0, 0, []string{"a FloorTooLarge", "b ProjectionBlind", "c ProjectionBlind"}}},
+		{"a thousand on one peak", func(rv *review) { fill(rv, "a", 1000, 0, "") }, counts{1000, 0, []string{farBlind, farthest}}},
+		{"one more", func(rv *review) { fill(rv, "a", 1001, 0, "") }, counts{0, 0, []string{large, farBlind, farthest}}},
+		{"entries count like lines", func(rv *review) { fill(rv, "a", 1001, 0, v1alpha1.FloorProjectionByReplicas) }, counts{0, 0, []string{large, farBlind, farthest}}},
 		{"a thousand on three", func(rv *review) {
 			fill(rv, "a", 400, 0, "")
 			fill(rv, "b", 400, 0, v1alpha1.FloorProjectionBlind)
@@ -95,7 +96,7 @@ func TestFloorLines(t *testing.T) {
 		{"a workload the scope does not name", func(rv *review) {
 			fill(rv, "a", 2, 0, "")
 			rv.unlisted = true
-		}, counts{0, 0, []string{"a ProjectionBlind", "b ProjectionBlind", "c ProjectionBlind"}}},
+		}, counts{0, 0, []string{"a ProjectionBlind", farBlind, farthest}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rv := ahead("a", "b", "c")
@@ -117,8 +118,8 @@ func TestFloorLines(t *testing.T) {
 		t.Fatalf("%d lines fit: the count binds first", fits)
 	}
 	for n, want := range map[int]counts{
-		fits:     {fits, 0, []string{"b ProjectionBlind", "c ProjectionBlind"}},
-		fits + 1: {0, 0, []string{"a FloorTooLarge", "b ProjectionBlind", "c ProjectionBlind"}},
+		fits:     {fits, 0, []string{farBlind, farthest}},
+		fits + 1: {0, 0, []string{large, farBlind, farthest}},
 	} {
 		rv := ahead("a", "b", "c")
 		fill(rv, "a", n, 253, "")
@@ -181,7 +182,7 @@ func TestExtremes(t *testing.T) {
 	// What a namespace adds, of the largest pods there are.
 	s := &space{filled: map[corev1.ResourceName]*quantity{}}
 	w := &workload{hpas: []*autoscaler{{least: math.MaxInt32}}}
-	figures := []figure{{container: container{name: "app"}, r: corev1.ResourceCPU, known: true, asked: &quantity{resource.MustParse("9E99")}, peak: largest, marginal: largest}}
+	figures := []figure{{r: corev1.ResourceCPU, known: true, asked: &quantity{resource.MustParse("9E99")}, peak: largest, marginal: largest}}
 	total := &toll{}
 	for range 3 {
 		s.charge(total, w, figures, maxPods, "Q-CPU", 100)

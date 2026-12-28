@@ -200,7 +200,7 @@ func waiting(v *vpa, f *figure) []v1alpha1.PeakFact {
 	if v == nil || f.moved || f.name == "" || !v.moves(f.container, f.r) {
 		return nil
 	}
-	return []v1alpha1.PeakFact{{Name: "verticalPodAutoscaler", Value: v.name, From: "status.recommendation"}}
+	return []v1alpha1.PeakFact{v.fact("status.recommendation")}
 }
 
 // raisable says whether a value of the figure may be proposed: in a pod that
@@ -223,7 +223,7 @@ func (s *space) requestUse(rv *review, peak v1alpha1.PeakName, w *workload, v *v
 		{Name: "cpuRequest", Value: written(f.r, asked), From: f.path + ".resources.requests.cpu"}}, waiting(v, f)...)
 	if f.given {
 		group[1].From = "status.recommendation"
-		group = append(group, v1alpha1.PeakFact{Name: "verticalPodAutoscaler", Value: v.name, From: "spec.targetRef"})
+		group = append(group, v.fact("spec.targetRef"))
 	}
 	found.add(change, group...)
 }
@@ -250,7 +250,7 @@ func (s *space) limitUse(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa
 		if created && (f.cap == 0 || f.enough(rv.headroom) <= f.cap) {
 			change = s.raiseVPA(rv, peak, v, f)
 		}
-		found.add(change, append(group, v1alpha1.PeakFact{Name: "verticalPodAutoscaler", Value: v.name, From: "spec.resourcePolicy"})...)
+		found.add(change, append(group, v.fact("spec.resourcePolicy"))...)
 		return nil
 	}
 	if !w.raisable(f) {

@@ -95,7 +95,7 @@ func (f forecast) pods(i int, load int32) pods {
 func (s *space) project(ctx context.Context, rv *review, u *usage) error {
 	tolls := map[v1alpha1.PeakName]*toll{}
 	for _, p := range u.peaks {
-		tolls[p] = &toll{uncounted: len(s.unread) > 0 || s.partial[kindDeployment] || s.partial[kindStatefulSet]}
+		tolls[p] = &toll{uncounted: len(s.unread) > 0 || s.hpaUnread || s.partial[kindDeployment] || s.partial[kindStatefulSet]}
 	}
 	defer func() { rv.partly = false }()
 	for _, w := range s.workloads {
@@ -115,24 +115,15 @@ func (s *space) project(ctx context.Context, rv *review, u *usage) error {
 		row := series{kind: string(w.ref.Kind), name: w.ref.Name}
 		idle := w.replicas == 0 && why == v1alpha1.PeakBlindNoBaselineData && !u.answers[QueryCPU].has(row) && !u.answers[QueryReplicas].has(row)
 		partly := u.partly[row] || !u.answers[QueryCPU].has(row)
-		// Under several VPAs the request that runs is not the template's.
-		rv.partly = partly || !held && !known || len(w.vpas) > 1
+		// Under several VPAs, or one not read, the request that runs may not
+		// be the template's.
+		rv.partly = partly || !held && !known || len(w.vpas) > 1 || s.vpasUnread
 		for _, p := range u.peaks {
-			switch {
-			case idle:
+			if idle {
 				// Nothing ran then, nothing is asked for now.
 				continue
-			case why == reasonUnread:
-			case why != "":
-				rv.blindWorkload(p, why, w.ref, needChecks)
-			case partly && u.read(QueryCPU):
-				rv.blindWorkload(p, v1alpha1.PeakBlindNoBaselineData, w.ref, needChecks)
 			}
-			if held {
-				rv.note(p, v1alpha1.NoteBaselineSaturated, w.ref)
-			} else if !known && why == "" {
-				rv.blindWorkload(p, v1alpha1.PeakBlindNoSeries, w.ref, needChecks)
-			}
+			rv.unsure(p, w, why, partly && u.read(QueryCPU), held, known)
 			if why != "" {
 				tolls[p].uncounted = true
 				continue
@@ -148,6 +139,24 @@ func (s *space) project(ctx context.Context, rv *review, u *usage) error {
 		s.quota(rv, p, tolls[p])
 	}
 	return nil
+}
+
+// unsure says what a workload's projection at a peak does not know: why it
+// has none, a part of its baseline that is missing, and whether the CPU was
+// held back then.
+func (rv *review) unsure(peak v1alpha1.PeakName, w *workload, why v1alpha1.PeakBlindSpotReason, partly, held, known bool) {
+	switch {
+	case why == reasonUnread:
+	case why != "":
+		rv.blindWorkload(peak, why, w.ref, needChecks)
+	case partly:
+		rv.blindWorkload(peak, v1alpha1.PeakBlindNoBaselineData, w.ref, needChecks)
+	}
+	if held {
+		rv.note(peak, v1alpha1.NoteBaselineSaturated, w.ref)
+	} else if !known && why == "" {
+		rv.blindWorkload(peak, v1alpha1.PeakBlindNoSeries, w.ref, needChecks)
+	}
 }
 
 // compare holds a workload's projected pods at a peak, which it returns,

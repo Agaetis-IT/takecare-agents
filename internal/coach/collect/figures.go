@@ -254,7 +254,8 @@ func (w *workload) leveled() bool {
 // whole is the figure of the pod's own request and limit for r, against
 // what its containers need together.
 func (w *workload) whole(figures []figure, r corev1.ResourceName) figure {
-	f := figure{container: container{path: "spec.template.spec", resources: w.pod}, r: r, known: true, asked: w.pod.request(r), limit: w.pod.Limits.of(r)}
+	f := figure{r: r, known: true, asked: w.pod.request(r), limit: w.pod.Limits.of(r)}
+	f.path, f.resources = "spec.template.spec", w.pod
 	if f.limit != nil && f.limit.IsZero() {
 		f.limit = nil
 	}

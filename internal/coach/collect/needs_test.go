@@ -58,6 +58,13 @@ const (
 	vpaBound   = "RaiseVPAMax VerticalPodAutoscaler/v spec.resourcePolicy.containerPolicies[app].maxAllowed."
 	podValue   = "Deployment/api spec.template.spec.resources."
 	quotaValue = "RaiseQuota ResourceQuota/team spec.hard"
+
+	pastRequest = "Deployment/api: projectedCpu=0.751 cpuRequest=0.5"
+	atLimit     = "Deployment/api: projectedCpu=1 cpuLimit=1"
+	nearLimit   = "Deployment/api: projectedMemory=483183821 memoryLimit=536870912"
+	noRequest   = "HorizontalPodAutoscaler/api: missingRequests=1 missingCpuRequest=1"
+	scaledLine  = "winter-sales Deployment/api - 3 375m app=100Mi"
+	noLine      = "winter-sales Deployment/api ProjectionBlind"
 )
 
 // Each check on a container's need, at its bound: the case that gives beside
@@ -83,9 +90,9 @@ func TestNeeds(t *testing.T) {
 		want                     []string
 	}{
 		{"half as much again as the request", appWith(half), "", ureq, 200, 20, cpu("0.75"), nil},
-		{"a millionth more", appWith(half), "", ureq, 200, 20, cpu("0.750001"), []string{"Deployment/api: projectedCpu=0.751 cpuRequest=0.5", ownRequest + "500m -> 902m"}},
-		{"its value stops at the limit", appWith(half + ", limits: {cpu: 800m}"), "", ureq, 200, 20, cpu("0.750001"), []string{"Deployment/api: projectedCpu=0.751 cpuRequest=0.5", ownRequest + "500m -> 800m"}},
-		{"unless U-LIM raises that one", appWith(half + ", limits: {cpu: 751m}"), "", ureq, 200, 20, cpu("0.750001"), []string{"Deployment/api: projectedCpu=0.751 cpuRequest=0.5", ownRequest + "500m -> 902m"}},
+		{"a millionth more", appWith(half), "", ureq, 200, 20, cpu("0.750001"), []string{pastRequest, ownRequest + "500m -> 902m"}},
+		{"its value stops at the limit", appWith(half + ", limits: {cpu: 800m}"), "", ureq, 200, 20, cpu("0.750001"), []string{pastRequest, ownRequest + "500m -> 800m"}},
+		{"unless U-LIM raises that one", appWith(half + ", limits: {cpu: 751m}"), "", ureq, 200, 20, cpu("0.750001"), []string{pastRequest, ownRequest + "500m -> 902m"}},
 		{"a container's own highest use, times the load", appWith(half), "", ureq, 200, 20, answers(is(collect.QueryCPUByContainer, appRow+" 0.4")),
 			[]string{"Deployment/api: projectedCpu=0.8 cpuRequest=0.5", ownRequest + "500m -> 960m"}},
 		{"which stays as measured when pods are added", appWith(half), hpa("api", "api", cpuTarget, healthy), ureq, 300, 20, answers(is(collect.QueryCPUByContainer, appRow+" 0.9")),
@@ -104,27 +111,29 @@ func TestNeeds(t *testing.T) {
 			[]string{"Deployment/api: projectedCpu=0.8 cpuRequest=0.5 verticalPodAutoscaler=v", ownRequest + "500m -> 960m"}},
 
 		{"under the CPU limit", appWith(capped), "", ulim, 200, 20, cpu("0.999"), nil},
-		{"at the CPU limit", appWith(capped), "", ulim, 200, 20, cpu("1"), []string{"Deployment/api: projectedCpu=1 cpuLimit=1", ownLimit + "cpu: 1 -> 1200m"}},
-		{"without a margin, past it still", appWith(capped), "", ulim, 200, 0, cpu("1"), []string{"Deployment/api: projectedCpu=1 cpuLimit=1", ownLimit + "cpu: 1 -> 1001m"}},
+		{"at the CPU limit", appWith(capped), "", ulim, 200, 20, cpu("1"), []string{atLimit, ownLimit + "cpu: 1 -> 1200m"}},
+		{"without a margin, past it still", appWith(capped), "", ulim, 200, 0, cpu("1"), []string{atLimit, ownLimit + "cpu: 1 -> 1001m"}},
 		{"a byte under nine tenths of the memory limit", appWith(held), "", ulim, 100, 20, mem("483183820"), nil},
-		{"at nine tenths", appWith(held), "", ulim, 100, 20, mem("483183821"), []string{"Deployment/api: projectedMemory=483183821 memoryLimit=536870912", ownLimit + "memory: 512Mi -> 553Mi"}},
-		{"without a margin, under them again", appWith(held), "", ulim, 100, 0, mem("483183821"), []string{"Deployment/api: projectedMemory=483183821 memoryLimit=536870912", ownLimit + "memory: 512Mi -> 513Mi"}},
+		{"at nine tenths", appWith(held), "", ulim, 100, 20, mem("483183821"), []string{nearLimit, ownLimit + "memory: 512Mi -> 553Mi"}},
+		{"a byte under those of 1000Mi", appWith("limits: {memory: 1000Mi}"), "", ulim, 100, 20, mem("943718399"), nil},
+		{"exactly at them", appWith("limits: {memory: 1000Mi}"), "", ulim, 100, 20, mem("943718400"), []string{"Deployment/api: projectedMemory=943718400 memoryLimit=1048576000", ownLimit + "memory: 1000Mi -> 1080Mi"}},
+		{"without a margin, under them again", appWith(held), "", ulim, 100, 0, mem("483183821"), []string{nearLimit, ownLimit + "memory: 512Mi -> 513Mi"}},
 		{"a fixed workload's memory follows the load", appWith(held), "", ulim, 200, 20, mem("241591911"), []string{"Deployment/api: projectedMemory=483183822 memoryLimit=536870912", ownLimit + "memory: 512Mi -> 553Mi"}},
 		{"an autoscaled one's does not", appWith(held), hpa("api", "api", cpuTarget, healthy), ulim, 200, 20, mem("241591911"), nil},
 		{"a LimitRange's default limit", appWith("requests: {cpu: 1}"), limits("{type: Container, default: {memory: 512Mi}}"), ulim, 100, 20, mem("483183821"),
-			[]string{"Deployment/api: projectedMemory=483183821 memoryLimit=536870912", ownLimit + "memory:  -> 553Mi"}},
+			[]string{nearLimit, ownLimit + "memory:  -> 553Mi"}},
 		{"a limit of zero is none", appWith("requests: {cpu: 1}, limits: {memory: 0}"), "", ulim, 100, 20, mem("483183821"), nil},
 		{"the limit a VPA raises in proportion", appWith(capped), vpa("v", "", "", recommended), ulim, 200, 20, cpu("1"), nil},
 		{"up to its own maximum", appWith(capped), vpa("v", "", bounded("maxAllowed: {cpu: 400m}"), recommended), ulim, 200, 20, cpu("1"),
 			[]string{"Deployment/api: projectedCpu=1 cpuLimit=0.8 verticalPodAutoscaler=v", vpaBound + "cpu: 400m -> 1200m"}},
 		{"the one it leaves in place", appWith(capped), vpa("v", "", bounded("controlledValues: RequestsOnly"), recommended), ulim, 200, 20, cpu("1"),
-			[]string{"Deployment/api: projectedCpu=1 cpuLimit=1", ownLimit + "cpu: 1 -> 1200m"}},
+			[]string{atLimit, ownLimit + "cpu: 1 -> 1200m"}},
 		{"under Initial, today's pods at their limit", appWith(capped), vpa("v", "Initial", "", recommended), ulim, 200, 20, cpu("1"), []string{"Deployment/api: projectedCpu=1 cpuLimit=1 verticalPodAutoscaler=v"}},
 		{"and the third pod at its own", appWith(capped), vpa("v", "Initial", bounded("maxAllowed: {cpu: 300m}"), recommended), ulim, 200, 20, cpu("0.7"),
 			[]string{"Deployment/api: projectedCpu=0.7 cpuLimit=0.6 verticalPodAutoscaler=v", vpaBound + "cpu: 300m -> 840m"}},
 		{"with no third pod, nothing", appWith(capped), vpa("v", "Initial", bounded("maxAllowed: {cpu: 200m}"), recommended), ulim, 200, 20, cpu("0.5"), nil},
-		{"the pod's own limit", "resources: {limits: {cpu: 1}}, " + appWith(half), "", ulim, 200, 20, cpu("1"), []string{"Deployment/api: projectedCpu=1 cpuLimit=1", "RaiseLimit " + podValue + "limits.cpu: 1 -> 1200m"}},
-		{"a container's, in a pod with its own request", "resources: {requests: {cpu: 2}}, " + appWith(capped), "", ulim, 200, 20, cpu("1"), []string{"Deployment/api: projectedCpu=1 cpuLimit=1"}},
+		{"the pod's own limit", "resources: {limits: {cpu: 1}}, " + appWith(half), "", ulim, 200, 20, cpu("1"), []string{atLimit, "RaiseLimit " + podValue + "limits.cpu: 1 -> 1200m"}},
+		{"a container's, in a pod with its own request", "resources: {requests: {cpu: 2}}, " + appWith(capped), "", ulim, 200, 20, cpu("1"), []string{atLimit}},
 
 		{"at the VPA's maximum", appWith(half), vpa("v", "", bounded("maxAllowed: {cpu: 700m}"), recommended), vmax, 200, 20, cpu("0.7"), nil},
 		{"past it", appWith(half), vpa("v", "", bounded("maxAllowed: {cpu: 700m}"), recommended), vmax, 200, 20, cpu("0.700001"),
@@ -162,11 +171,15 @@ func TestNeeds(t *testing.T) {
 
 		// Two pods became four by replicas: 1.4 cores over them.
 		{"the request an autoscaler misses", appWith("requests: {memory: 256Mi}"), hpa("api", "api", cpuTarget, healthy), hreq, 200, 20, cpu("0.7"),
-			[]string{"HorizontalPodAutoscaler/api: missingRequests=1 missingCpuRequest=1", ownRequest + " -> 420m"}},
+			[]string{noRequest, ownRequest + " -> 420m"}},
+		{"over its minimum, when that is more", appWith("requests: {memory: 256Mi}"), strings.Replace(hpa("api", "api", cpuTarget, healthy), "maxReplicas: 8", "minReplicas: 4, maxReplicas: 8", 1), hreq, 100, 20, cpu("0.7"),
+			[]string{noRequest, ownRequest + " -> 210m"}},
 		{"at least one unit", appWith("requests: {memory: 256Mi}"), hpa("api", "api", cpuTarget, healthy), hreq, 200, 20, answers(is(collect.QueryCPU, apiRow+" 0"), is(collect.QueryCPUByContainer, appRow+" 0")),
-			[]string{"HorizontalPodAutoscaler/api: missingRequests=1 missingCpuRequest=1", ownRequest + " -> 1m"}},
+			[]string{noRequest, ownRequest + " -> 1m"}},
 		{"its use not known, no value", appWith("requests: {memory: 256Mi}"), hpa("api", "api", cpuTarget, healthy), hreq, 200, 20, answers(is(collect.QueryCPUByContainer, "")),
-			[]string{"HorizontalPodAutoscaler/api: missingRequests=1 missingCpuRequest=1"}},
+			[]string{noRequest}},
+		{"nor of the other one", appWith(""), hpa("api", "api", cpuTarget+","+memTarget, healthy), hreq, 200, 20, answers(is(collect.QueryMemory, "")),
+			[]string{"HorizontalPodAutoscaler/api: missingRequests=2 missingCpuRequest=1 missingMemoryRequest=1"}},
 	} {
 		t.Run(string(tc.check)+" "+tc.name, func(t *testing.T) {
 			in := loaded(t, tc.load)
@@ -211,14 +224,47 @@ func TestQuotas(t *testing.T) {
 			[]string{"ResourceQuota/team: quotaHard=4 quotaUsed=2 projectedAdded=3", value("pods", "4", "6")}, nil, nil},
 		{"pods that do not say their limits are refused", scaled + quota("", "limits.cpu: 100", "limits.cpu: 0"), 300, answers(),
 			[]string{"ResourceQuota/team: quotaHard=100 quotaUsed=0 refusedPods=4"}, nil, nil},
+		// 1.05 cores at 350m a pod are three, one more, and four with the
+		// margin; 0.7 are the two that run, and three with it.
+		{"one of them", scaled + quota("", "limits.cpu: 100", "limits.cpu: 0"), 150, answers(),
+			[]string{"ResourceQuota/team: quotaHard=100 quotaUsed=0 refusedPods=1"}, nil, nil},
+		{"one the margin alone adds", scaled + quota("", "limits.cpu: 100", "limits.cpu: 0"), 100, answers(),
+			nil, []string{"ResourceQuota/team: quotaHard=100 quotaUsed=0 refusedPods=1"}, nil},
 		{"an init container larger than the rest", workload("api", "initContainers: [{name: setup, resources: {requests: {cpu: 2}}}], "+limitless) + pdb("api", "api", fine) + hpa("api", "api", cpuTarget, healthy) +
 			quota("", "requests.cpu: 9", "requests.cpu: 2"), 300, answers(),
 			[]string{"ResourceQuota/team: quotaHard=9 quotaUsed=2 projectedAdded=8", value("requests.cpu", "9", "14")}, nil, nil},
+		// 2.1 cores at 70 % of 800m are four pods, two more, and five with
+		// the margin; each takes the 2 cores beside the sidecar's 300m.
+		{"beside the sidecar before it", workload("api", "initContainers: [{name: mesh, restartPolicy: Always, resources: {requests: {cpu: 300m, memory: 1Mi}}}, {name: setup, resources: {requests: {cpu: 2}}}], "+limitless) +
+			pdb("api", "api", fine) + hpa("api", "api", cpuTarget, healthy) + quota("", "requests.cpu: 6", "requests.cpu: 2"), 300,
+			answers(is(collect.QueryCPUByContainer, appRow+" 0.01, "+apiRow+"/mesh 0.01"), is(collect.QueryMemory, appRow+" 1, "+apiRow+"/mesh 1")),
+			[]string{"ResourceQuota/team: quotaHard=6 quotaUsed=2 projectedAdded=4.6", value("requests.cpu", "6", "8900m")}, nil, nil},
 
 		// The VPA takes each pod from its 300m to 0.7 plus 15 %, 805m, and
 		// with the margin to 0.84 plus 15 %, 966m.
 		{"running pods a VPA grows", fixed + vpa("v", "", "", recommended) + quota("", "requests.cpu: 2", "requests.cpu: 1"), 200, answers(),
 			[]string{"ResourceQuota/team: quotaHard=2 quotaUsed=1 projectedAdded=1.01", value("requests.cpu", "2", "2332m")}, nil, nil},
+		// Today's target holds when it is above the need: 800m, from 500m.
+		{"to a target above the need", fixed + vpa("v", "", "", "{containerRecommendations: [{containerName: app, target: {cpu: 800m}}]}") + quota("", "requests.cpu: 1500m", "requests.cpu: 1"), 200,
+			answers(is(collect.QueryCPU, apiRow+" 0.1")),
+			[]string{"ResourceQuota/team: quotaHard=1.5 quotaUsed=1 projectedAdded=0.6", value("requests.cpu", "1500m", "1600m")}, nil, nil},
+		// The others start from the target's 300m.
+		{"to its minimum", fixed + vpa("v", "", "{containerName: app, minAllowed: {cpu: 900m}}", recommended) + quota("", "requests.cpu: 2", "requests.cpu: 1"), 200,
+			answers(is(collect.QueryCPU, apiRow+" 0.1")),
+			[]string{"ResourceQuota/team: quotaHard=2 quotaUsed=1 projectedAdded=1.2", value("requests.cpu", "2", "2200m")}, nil, nil},
+		// The range's maximum is the limit too, so the request stops where the
+		// limit in proportion, 700 to 500, reaches it: at 500m.
+		{"to where a range stops it", fixed + vpa("v", "", "", recommended) + ranged("bounds", "700m") + quota("", "requests.cpu: 1399m", "requests.cpu: 1"), 200, answers(),
+			[]string{"ResourceQuota/team: quotaHard=1.399 quotaUsed=1 projectedAdded=0.4", value("requests.cpu", "1399m", "1400m")}, nil, nil},
+		{"to a limit it leaves in place", workload("api", appWith("requests: {cpu: 500m}, limits: {cpu: 600m}")) + pdb("api", "api", fine) + vpa("v", "", "{containerName: app, controlledValues: RequestsOnly}", recommended) +
+			quota("", "requests.cpu: 1599m", "requests.cpu: 1"), 200, answers(),
+			[]string{"ResourceQuota/team: quotaHard=1.599 quotaUsed=1 projectedAdded=0.6", value("requests.cpu", "1599m", "1600m")}, nil, nil},
+		// With an autoscaler the margin is on the pods alone: six more, and
+		// not four, of 250Mi plus 15 % each, 287.5Mi; the two that run grow
+		// to it from the target's 200Mi. 1900Mi in all.
+		{"an autoscaled one's memory, by the pods", scaled + vpa("v", "", "{containerName: app, controlledResources: [memory]}", recommended) + quota("", "requests.memory: 2411Mi", "requests.memory: 512Mi"), 300,
+			answers(is(collect.QueryMemory, appRow+" 262144000")),
+			nil, []string{"ResourceQuota/team: quotaHard=2528116736 quotaUsed=536870912 addedWithMargin=1992294400", value("requests.memory", "2411Mi", "2412Mi")}, nil},
 		// 0.8 cores are two pods, and three with the margin: the third one is
 		// made at 0.48 plus 15 %.
 		{"not under Initial", fixed + vpa("v", "Initial", "", recommended) + quota("", "requests.cpu: 1", "requests.cpu: 1"), 200, answers(is(collect.QueryCPU, apiRow+" 0.4")),
@@ -243,6 +289,18 @@ func TestQuotas(t *testing.T) {
 	}
 }
 
+// A larger quota does not admit a pod that does not state what it counts:
+// web's two more pods pass the quota, and the one api's margin adds, which
+// states no limit, would be refused under any value.
+func TestNoQuotaForUnstated(t *testing.T) {
+	objects := workload("api", limitless) + pdb("api", "api", fine) + hpa("api", "api", cpuTarget, healthy) +
+		workload("web", limited) + pdb("web", "web", fine) + hpa("web", "web", cpuTarget, healthy) + quota("", "limits.cpu: 3", "limits.cpu: 2")
+	res := reviewed(t, loaded(t, 100), objects, answers(is(collect.QueryCPU, apiRow+" 0.7, Deployment/web 1.4"), is(collect.QueryReplicas, apiRow+" 2, Deployment/web 2"),
+		is(collect.QueryThrottled, appRow+" 0, Deployment/web/app 0"), is(collect.QueryAtMaximum, "api 0, web 0"),
+		is(collect.QueryCPUByContainer, appRow+" 0.01, Deployment/web/app 0.01"), is(collect.QueryMemory, appRow+" 1, Deployment/web/app 1")))
+	expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), []string{"ResourceQuota/team: quotaHard=3 quotaUsed=2 projectedAdded=2"})
+}
+
 // What the checks on a container cannot tell is a blind spot that names
 // them, never a silence.
 func TestNeedsBlind(t *testing.T) {
@@ -263,6 +321,7 @@ func TestNeedsBlind(t *testing.T) {
 		{"a pod's maximum that lowers a VPA's requests", workload("api", limited) + pdb("api", "api", fine) + vpa("v", "", "", recommended) + limits("{type: Pod, max: {cpu: 1609m}}"), answers(),
 			[]string{"AnswerUnknown Deployment/api: " + boxed}},
 		{"and one that does not", workload("api", limited) + pdb("api", "api", fine) + vpa("v", "", "", recommended) + limits("{type: Pod, max: {cpu: 1610m}}"), answers(), nil},
+		{"nor one with no VPA to lower", workload("api", limited) + pdb("api", "api", fine) + limits("{type: Pod, max: {cpu: 900m}}"), answers(), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := reviewed(t, loaded(t, 200), tc.objects, tc.series)
@@ -284,7 +343,7 @@ func TestNoValueFromAPart(t *testing.T) {
 	objects := workload("api", limitless) + pdb("api", "api", fine) + hpa("api", "api", cpuTarget, healthy)
 	res := reviewed(t, loaded(t, 300), objects, answers(gone, is(collect.QueryCPU, apiRow+" 1")))
 	expect(t, "H-MAX", only(res, v1alpha1.CheckHPAMax), []string{"HorizontalPodAutoscaler/api: projectedPods=9 maxReplicas=8"})
-	expect(t, "floor", floor(res), []string{"winter-sales Deployment/api ProjectionBlind"})
+	expect(t, "floor", floor(res), []string{noLine})
 
 	res = reviewed(t, loaded(t, 300), objects, answers(is(collect.QueryCPU, apiRow+" 1")))
 	expect(t, "H-MAX", only(res, v1alpha1.CheckHPAMax), []string{"HorizontalPodAutoscaler/api: projectedPods=9 maxReplicas=8", "RaiseHPAMax HorizontalPodAutoscaler/api spec.maxReplicas: 8 -> 11"})
@@ -305,11 +364,46 @@ func TestOneFieldRaisedOnce(t *testing.T) {
 	}
 }
 
+// A finding with one bound that has no value has no change: the other's
+// would not close it. The VPA in Initial sizes app, and leaves proxy alone.
+func TestNoChangeOfAPart(t *testing.T) {
+	objects := workload("api", "containers: [{name: app, resources: {requests: {cpu: 100m}}}, {name: proxy, resources: {requests: {cpu: 100m}}}]") + pdb("api", "api", fine) +
+		vpa("v", "Initial", "{containerName: proxy, mode: 'Off'}", recommended)
+	res := reviewed(t, loaded(t, 200), objects, answers(is(collect.QueryCPU, apiRow+" 0.9"),
+		is(collect.QueryCPUByContainer, appRow+" 0.01, "+apiRow+"/proxy 0.02"), is(collect.QueryMemory, appRow+" 1, "+apiRow+"/proxy 1")))
+	expect(t, "U-REQ", only(res, v1alpha1.CheckRequestUse), []string{"Deployment/api: projectedCpu=0.3 cpuRequest=0.1 projectedCpu=0.6 cpuRequest=0.1"})
+}
+
+// What was not read leaves no floor line and no quota's value: each could be
+// under the need.
+func TestNoLineUnread(t *testing.T) {
+	const vpaKind, vpas = "VerticalPodAutoscaler", "autoscaling.k8s.io/v1"
+	objects := workload("api", limitless) + pdb("api", "api", fine) + hpa("api", "api", cpuTarget, healthy) + quota("", "requests.cpu: 1", "requests.cpu: 1")
+	over := []string{"ResourceQuota/team: quotaHard=1 quotaUsed=1 projectedAdded=2", quotaValue + "[requests.cpu]: 1 -> 4"}
+	for _, tc := range []struct {
+		name, others string
+		failing      []collecttest.Answer
+		floor, gives []string
+	}{
+		{"every kind read", "", nil, []string{scaledLine}, over},
+		{"the VPAs", "", []collecttest.Answer{fail(list, vpas, vpaKind, "", timeout)}, []string{noLine}, over[:1]},
+		{"one autoscaler, of some other workload", hpa("odd", "api", cpuTarget, healthy), []collecttest.Answer{fail(get, scaling, hpaKind, "odd", timeout)}, []string{noLine}, over[:1]},
+		{"the limit ranges", "", []collecttest.Answer{fail(list, "v1", rangeK, "", timeout)}, []string{scaledLine}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := reviewed(t, loaded(t, 300), objects+tc.others, answers(), tc.failing...)
+			expect(t, "floor", floor(res), tc.floor)
+			expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), tc.gives)
+		})
+	}
+}
+
 // Past twenty facts a finding counts the bounds it passes, and its changes
 // raise them all.
 func TestManyBounds(t *testing.T) {
-	var boxes, cpus, mems []string
-	for i := range 11 {
+	const many = 11
+	boxes, cpus, mems := make([]string, 0, many), make([]string, 0, many), make([]string, 0, many)
+	for i := range many {
 		boxes = append(boxes, fmt.Sprintf("{name: c%02d, resources: {requests: {cpu: 10m}}}", i))
 		cpus = append(cpus, fmt.Sprintf("%s/c%02d 0.01", apiRow, i))
 		mems = append(mems, fmt.Sprintf("%s/c%02d 1", apiRow, i))
@@ -330,13 +424,13 @@ func TestOtherVersionProjects(t *testing.T) {
 	expect(t, "findings, at today's pods", findings(res), []string{noPDB})
 	expect(t, "blind spots", unmeasured(t, res), []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/api: [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX V-HPA]",
 		"AnswerUnknown Deployment/api: " + projected})
-	expect(t, "floor", floor(res), []string{"winter-sales Deployment/api ProjectionBlind"})
+	expect(t, "floor", floor(res), []string{noLine})
 }
 
 // floor writes each line as "peak workload pods total per-pod
 // container=memory…", then each gap as "peak workload reason".
 func floor(res collect.Result) []string {
-	var out []string
+	out := make([]string, 0, len(res.Floor)+len(res.FloorIncomplete))
 	name := func(w v1alpha1.WorkloadRef) string { return string(w.Kind) + "/" + w.Name }
 	for _, l := range res.Floor {
 		pods := "-"
@@ -367,7 +461,7 @@ func TestFloor(t *testing.T) {
 		return "{type: Resource, resource: {name: cpu, target: {type: " + typ + "}}}"
 	}
 	boxes := func(n int) (string, []collecttest.Series) {
-		var list, cpus, mems []string
+		list, cpus, mems := make([]string, 0, n), make([]string, 0, n), make([]string, 0, n)
 		for i := range n {
 			list = append(list, fmt.Sprintf("{name: c%02d, resources: {requests: {cpu: 1}}}", i))
 			cpus, mems = append(cpus, fmt.Sprintf("%s/c%02d 0.01", apiRow, i)), append(mems, fmt.Sprintf("%s/c%02d 1", apiRow, i))
@@ -376,7 +470,7 @@ func TestFloor(t *testing.T) {
 	}
 	sixteen, of16 := boxes(16)
 	seventeen, of17 := boxes(17)
-	const by, blind = "winter-sales Deployment/api ProjectionByReplicas", "winter-sales Deployment/api ProjectionBlind"
+	const by = "winter-sales Deployment/api ProjectionByReplicas"
 	for _, tc := range []struct {
 		name, objects string
 		series        []collecttest.Series
@@ -385,19 +479,21 @@ func TestFloor(t *testing.T) {
 		// 2.1 cores over 500m are 5 pods; 100Mi times the load.
 		{"fixed", fixed, answers(), []string{"winter-sales Deployment/api 5 2100m 420m app=300Mi"}},
 		// 2.1 cores at 70 % are 3, over 8 pods 375m; memory as measured.
-		{"autoscaled", fixed + hpa("api", "api", cpuTarget, healthy), answers(), []string{"winter-sales Deployment/api - 3 375m app=100Mi"}},
-		{"beside a memory target", fixed + hpa("api", "api", cpuTarget+","+memTarget, healthy), answers(), []string{"winter-sales Deployment/api - 3 375m app=100Mi"}},
+		{"autoscaled", fixed + hpa("api", "api", cpuTarget, healthy), answers(), []string{scaledLine}},
+		{"beside a memory target", fixed + hpa("api", "api", cpuTarget+","+memTarget, healthy), answers(), []string{scaledLine}},
 		{"two autoscalers: the larger need of each", fixed + hpa("api", "api", cpuTarget, healthy) + hpa("low", "api", strings.Replace(cpuTarget, "70", "35", 1), healthy),
 			answers(is(collect.QueryAtMaximum, "api 0, low 0")), []string{"winter-sales Deployment/api - 6 750m app=100Mi"}},
 		{"fixed, its CPU moved by a VPA", fixed + vpa("v", "", "", recommended), answers(), []string{"winter-sales Deployment/api 2 2100m 1050m app=300Mi"}},
 		{"a VPA on memory beside the autoscaler", fixed + hpa("api", "api", cpuTarget, healthy) + vpa("v", "", "{containerName: app, controlledResources: [memory]}", recommended), answers(),
-			[]string{"winter-sales Deployment/api - 3 375m app=100Mi"}},
+			[]string{scaledLine}},
 		{"a VPA on the autoscaler's CPU", fixed + hpa("api", "api", cpuTarget, healthy) + vpa("v", "", "", recommended), answers(), []string{by}},
 		{"an average value", fixed + hpa("api", "api", target("AverageValue"), healthy), answers(), []string{by}},
 		{"memory alone", fixed + hpa("api", "api", memTarget, healthy), answers(), []string{by}},
 		{"no CPU request", workload("api", bare) + pdb("api", "api", fine), answers(), []string{by}},
-		{"no baseline", fixed, answers(is(collect.QueryCPU, "")), []string{blind}},
-		{"no memory", fixed, answers(is(collect.QueryMemory, "")), []string{blind}},
+		{"a baseline that used nothing: one pod", fixed, answers(is(collect.QueryCPU, apiRow+" 0"), is(collect.QueryCPUByContainer, appRow+" 0")), []string{"winter-sales Deployment/api 1 0 0 app=300Mi"}},
+		{"two VPAs", fixed + vpa("a", "", "", recommended) + vpa("b", "", "", recommended), answers(), []string{noLine}},
+		{"no baseline", fixed, answers(is(collect.QueryCPU, "")), []string{noLine}},
+		{"no memory", fixed, answers(is(collect.QueryMemory, "")), []string{noLine}},
 		{"a container's CPU does not count", fixed, answers(is(collect.QueryCPUByContainer, "")), []string{"winter-sales Deployment/api 5 2100m 420m app=300Mi"}},
 		// A pod of theirs asks for 16 cores: one carries the 2.1.
 		{"sixteen containers", sixteen, of16, []string{"winter-sales Deployment/api 1 2100m 2100m" + func() (s string) {

@@ -32,8 +32,9 @@ var counted = []struct {
 }
 
 // charged is one amount: what the projection adds, the same with the margin,
-// and the new pods that do not say theirs, which a quota on it refuses.
-type charged struct{ added, marginal, refused int64 }
+// and the new pods that do not say theirs, which a quota on it refuses,
+// without and with the margin.
+type charged struct{ added, marginal, refused, spare int64 }
 
 // toll is what a namespace's workloads add to its quotas at a peak.
 type toll struct {
@@ -95,7 +96,7 @@ func (s *space) charge(t *toll, w *workload, figures []figure, pods int, from st
 				}
 			}
 			if !said {
-				c.refused = plus(c.refused, added)
+				c.refused, c.spare = plus(c.refused, added), plus(c.spare, more)
 			}
 		}
 	}
@@ -182,7 +183,7 @@ func (s *space) quota(rv *review, peak v1alpha1.PeakName, t *toll) {
 				{Name: "quotaUsed", Value: written(a.r, now), From: "status.used[" + string(a.name) + "]"},
 			}
 			var change *v1alpha1.PeakChange
-			if to := plus(now, c.marginal); !t.uncounted && c.refused == 0 && to < largest {
+			if to := plus(now, c.marginal); !t.uncounted && c.spare == 0 && to < largest {
 				if a.r == corev1.ResourceMemory {
 					to = whole(to)
 				}
@@ -194,6 +195,8 @@ func (s *space) quota(rv *review, peak v1alpha1.PeakName, t *toll) {
 				gives.add(nil, append(group, v1alpha1.PeakFact{Name: "refusedPods", Value: written("", c.refused), From: from})...)
 			case plus(now, c.added) > most:
 				gives.add(change, append(group, v1alpha1.PeakFact{Name: "projectedAdded", Value: written(a.r, c.added), From: from})...)
+			case c.spare > 0:
+				tight.add(nil, append(group, v1alpha1.PeakFact{Name: "refusedPods", Value: written("", c.spare), From: from})...)
 			case plus(now, c.marginal) > most:
 				tight.add(change, append(group, v1alpha1.PeakFact{Name: "addedWithMargin", Value: written(a.r, c.marginal), From: from})...)
 			}

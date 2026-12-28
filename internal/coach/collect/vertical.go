@@ -160,6 +160,11 @@ func (w *workload) lower(v *vpa) []bound {
 	return out
 }
 
+// fact names the VPA beside what it does to the finding, read at a field.
+func (v *vpa) fact(from string) v1alpha1.PeakFact {
+	return v1alpha1.PeakFact{Name: "verticalPodAutoscaler", Value: v.name, From: from}
+}
+
 // above is R-LIM: where a range's maximum is under what the VPA sets at the
 // least, or under one of the needs given, one bound then range after the
 // other. The VPA's own policy wins over the range, whose admission then
@@ -179,7 +184,7 @@ func (s *space) above(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa, n
 	}
 	var found facts
 	if slices.ContainsFunc(s.ranges, conflicts(set)) {
-		found.list = []v1alpha1.PeakFact{{Name: "verticalPodAutoscaler", Value: v.name, From: "spec.targetRef"}}
+		found.list = []v1alpha1.PeakFact{v.fact("spec.targetRef")}
 	}
 	for _, b := range bounds {
 		said := false
