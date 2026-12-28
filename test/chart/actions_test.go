@@ -107,7 +107,7 @@ func TestPersonActionRoles(t *testing.T) {
 			if got["takecare-pause"] != nil && !policies["takecare-pause-only"] {
 				t.Error("takecare-pause is rendered without takecare-pause-only: its patch would reach the whole spec")
 			}
-			for _, p := range []string{"takecare-verdict-actor", "takecare-ranger-never-paused", "takecare-pisteur-never-paused"} {
+			for _, p := range []string{"takecare-verdict-actor", "takecare-ranger-never-paused", "takecare-pisteur-never-paused", peakReviewPolicy} {
 				if !policies[p] {
 					t.Errorf("policy %s is not rendered", p)
 				}
@@ -193,6 +193,65 @@ func TestGuardrailsNeverPaused(t *testing.T) {
 			if len(expressions) == 2 && expressions[0] != expressions[1] {
 				t.Errorf("the two guardrails' expressions differ:\n%s\n%s", expressions[0], expressions[1])
 			}
+		})
+	}
+}
+
+// peakReviewPolicy bounds the peak reviews a person creates (spec 19 §7).
+const peakReviewPolicy = "takecare-peak-review-on-demand"
+
+// The policy on people's peak reviews, in both profiles: it matches every
+// creation and update of the kind, but the requests of the operator's own
+// ServiceAccount in the release's namespace, fails closed and denies.
+func TestPeakReviewPolicy(t *testing.T) {
+	for _, profile := range profiles {
+		t.Run(profile, func(t *testing.T) {
+			args := profileArgs(profile)
+			if profile == profileProd {
+				args = append(args, prodSets...)
+			}
+			objs := render(t, releaseName, args...)
+			var spec map[string]any
+			for _, o := range ofKind(objs, kindVAP) {
+				if o.GetName() == peakReviewPolicy {
+					spec, _, _ = unstructured.NestedMap(o.Object, "spec")
+				}
+			}
+			if spec == nil {
+				t.Fatalf("policy %s is not rendered", peakReviewPolicy)
+			}
+			if spec["failurePolicy"] != "Fail" {
+				t.Errorf("failurePolicy %v, want Fail", spec["failurePolicy"])
+			}
+			want := map[string]any{"resourceRules": []any{map[string]any{
+				"apiGroups": []any{takecareGroup}, "apiVersions": []any{"*"},
+				"operations": []any{"CREATE", "UPDATE"}, "resources": []any{"takecarepeakreviews"},
+			}}}
+			if diff := cmp.Diff(want, spec["matchConstraints"]); diff != "" {
+				t.Errorf("matchConstraints (-want +got):\n%s", diff)
+			}
+			account := ""
+			for _, o := range ofKind(objs, "Deployment") {
+				if o.GetName() == operatorName {
+					account, _, _ = unstructured.NestedString(o.Object, "spec", "template", "spec", "serviceAccountName")
+				}
+			}
+			conditions, _ := spec["matchConditions"].([]any)
+			wantCondition := "request.userInfo.username != 'system:serviceaccount:" + releaseNamespace + ":" + account + "'"
+			if len(conditions) != 1 || account == "" || conditions[0].(map[string]any)["expression"] != wantCondition {
+				t.Errorf("matchConditions %v, want only %s", conditions, wantCondition)
+			}
+			for _, o := range ofKind(objs, "ValidatingAdmissionPolicyBinding") {
+				if o.GetName() != peakReviewPolicy {
+					continue
+				}
+				got, _, _ := unstructured.NestedMap(o.Object, "spec")
+				if diff := cmp.Diff(map[string]any{"policyName": peakReviewPolicy, "validationActions": []any{validationDenying}}, got); diff != "" {
+					t.Errorf("binding (-want +got):\n%s", diff)
+				}
+				return
+			}
+			t.Error("the policy has no binding")
 		})
 	}
 }

@@ -6,6 +6,10 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -36,6 +40,7 @@ const (
 	outputYAML  = "yaml"
 	wordInv     = "investigation"
 	neverIs     = "never is"
+	noTerminal  = "no terminal"
 )
 
 func TestReference(t *testing.T) {
@@ -196,6 +201,171 @@ func TestCheckNote(t *testing.T) {
 	}
 }
 
+// Every text of a peak review stands on its own line: no line break,
+// control or bidirectional character of it reaches the terminal, whatever
+// field holds it.
+func TestAskVerdictKeepsEachTextOnItsLine(t *testing.T) {
+	const evil = "a\nb\x1b[31m\u202ec\r\u2028d"
+	coach := &v1alpha1.TakeCareCoach{ObjectMeta: meta(coachName, testNS, 0)}
+	coach.Spec.DisplayName = evil
+	rv := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-1", testNS, 0)}
+	rv.Spec.CoachRef = v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
+	rv.Status.Reason = evil
+	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{{Peak: evil, Verdict: evil, Summary: evil}}
+	rv.Status.BlindSpots = []v1alpha1.PeakBlindSpot{{Reason: evil}}
+	rv.Status.Plan = &v1alpha1.PeakPlan{Changes: []v1alpha1.PeakChange{{
+		ID: evil, Kind: evil, Field: evil, From: evil, To: evil, Text: evil,
+		Target: &v1alpha1.ObjectReference{Kind: evil, Namespace: evil, Name: evil},
+	}}}
+	other := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-2", testNS, 0)}
+	other.Spec.CoachRef = v1alpha1.CoachRef{Kind: evil, Name: evil}
+	for _, name := range []string{"peak-1", "peak-2"} {
+		var out bytes.Buffer
+		a := &app{stdin: strings.NewReader("r\n"), stdout: &out, terminal: true}
+		if _, err := a.askVerdict(t.Context(), reviewReader(t, coach, rv, other), testNS, v1alpha1.VerdictOnPeakReview, name); err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsAny(out.String(), "\x1b\r\u202e\u2028") {
+			t.Errorf("%s: a raw character in %q", name, out.String())
+		}
+		for line := range strings.SplitSeq(out.String(), "\n") {
+			if strings.HasPrefix(line, "b[31m") {
+				t.Errorf("%s: a text drew the line %q", name, line)
+			}
+		}
+	}
+}
+
+// A verdict is never shown without what the review did not see for its peak,
+// on the same line (spec 19 §6.2).
+func TestBlindSpotsStandBesideTheVerdict(t *testing.T) {
+	st := v1alpha1.TakeCarePeakReviewStatus{BlindSpots: []v1alpha1.PeakBlindSpot{
+		{Reason: v1alpha1.PeakBlindVPANotListed},
+		{Reason: v1alpha1.PeakBlindNoSeries, Peak: "winter", Workload: &v1alpha1.WorkloadRef{Name: "a"}},
+		{Reason: v1alpha1.PeakBlindNoSeries, Peak: "winter", Workload: &v1alpha1.WorkloadRef{Name: "b"}},
+		{Reason: v1alpha1.PeakBlindPodIPsNotRead, Peak: "spring"},
+	}}
+	if got := blindText(&st, "winter"); got != " (blind spots: VPANotListed, NoSeries)" {
+		t.Errorf("winter%s", got)
+	}
+	if got := blindText(&st, "spring"); got != " (blind spots: VPANotListed, PodIPsNotRead)" {
+		t.Errorf("spring%s", got)
+	}
+	st.BlindSpots, st.Counts = nil, &v1alpha1.PeakReviewCounts{}
+	if got := blindText(&st, "winter"); got != "" {
+		t.Errorf("none%s", got)
+	}
+	st.Counts.BlindSpotsOmitted = 3
+	if got := blindText(&st, "winter"); got != " (blind spots: 3 more not listed)" {
+		t.Errorf("omitted%s", got)
+	}
+}
+
+// Without a value, verdict shows a peak review as a person reads it, its
+// verdict per peak and its changes with the ids --item takes, then asks;
+// no control character of the agent's text reaches the terminal.
+func TestAskVerdictOnAPeakReview(t *testing.T) {
+	coach := &v1alpha1.TakeCareCoach{ObjectMeta: meta(coachName, testNS, 0)}
+	coach.Spec.DisplayName = "Sky"
+	rv := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-1", testNS, 0)}
+	rv.Spec.CoachRef = v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
+	rv.Status.Phase = v1alpha1.RunCompleted
+	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{
+		{Peak: "winter-sales", Verdict: v1alpha1.PeakNotReady, Summary: "the \x1b[31mcheckout gives first"},
+		{Peak: "spring-sales", Verdict: v1alpha1.PeakReady, Summary: "it holds"},
+	}
+	rv.Status.BlindSpots = []v1alpha1.PeakBlindSpot{{Reason: v1alpha1.PeakBlindVPANotListed, Peak: "spring-sales"}}
+	rv.Status.Plan = &v1alpha1.PeakPlan{Changes: []v1alpha1.PeakChange{
+		{
+			ID: "c-1", Kind: v1alpha1.ChangeRaiseHPAMax, Field: "spec.maxReplicas", From: "8", To: "17", Text: "it caps at 8",
+			Target: &v1alpha1.ObjectReference{Kind: "HorizontalPodAutoscaler", Namespace: "shop", Name: "checkout-api"},
+		},
+		{ID: "c-2", Kind: v1alpha1.ChangeAddNodeCapacity, To: "6 cores"},
+	}}
+	for word, kind := range map[string]v1alpha1.VerdictTargetKind{"peakreview": v1alpha1.VerdictOnPeakReview, "takecarepeakreview": v1alpha1.VerdictOnPeakReview} {
+		if targetKinds[word] != kind {
+			t.Errorf("%s is %q", word, targetKinds[word])
+		}
+	}
+	var out bytes.Buffer
+	a := &app{stdin: strings.NewReader("p\n"), stdout: &out, terminal: true}
+	value, err := a.askVerdict(t.Context(), reviewReader(t, coach, rv), testNS, v1alpha1.VerdictOnPeakReview, "peak-1")
+	if err != nil || value != "p" {
+		t.Fatalf("value %q, %v", value, err)
+	}
+	for _, want := range []string{
+		"TakeCarePeakReview/peak-1 by Sky · TakeCareCoach/" + coachName + ": Completed",
+		"Peak winter-sales: NotReady  the [31mcheckout",
+		"Peak spring-sales: Ready (blind spots: VPANotListed)  it holds",
+		"c-1  RaiseHPAMax HorizontalPodAutoscaler shop/checkout-api spec.maxReplicas 8 -> 17  it caps at 8",
+		"c-2  AddNodeCapacity",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "\x1b") {
+		t.Error("a control character reached the terminal")
+	}
+	if _, err := a.askVerdict(t.Context(), reviewReader(t), testNS, v1alpha1.VerdictOnPeakReview, "peak-1"); err == nil {
+		t.Error("a review that does not exist was shown")
+	}
+}
+
+// What verdict and resume print of the cluster's own texts stays on its
+// line.
+func TestActionsKeepEachTextOnItsLine(t *testing.T) {
+	const texts = "first\nsecond"
+	quoted := strings.ReplaceAll(texts, "\n", `\n`)
+	base := "/apis/" + v1alpha1.GroupVersion.String()
+	answers := map[string]string{
+		"/apis": `{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`,
+		"/api":  `{"kind":"APIVersions","versions":["v1"]}`,
+		"/apis/" + v1alpha1.GroupVersion.Group: `{"kind":"APIGroup","apiVersion":"v1","name":"` + v1alpha1.GroupVersion.Group +
+			`","versions":[{"groupVersion":"` + v1alpha1.GroupVersion.String() + `","version":"` + v1alpha1.GroupVersion.Version + `"}]}`,
+		base: `{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"` + v1alpha1.GroupVersion.String() + `","resources":[` +
+			`{"name":"takecaredocs","namespaced":true,"kind":"TakeCareDoc","verbs":["get"]},{"name":"takecareplatforms","namespaced":false,"kind":"TakeCarePlatform","verbs":["list"]}]}`,
+		base + "/takecareplatforms": `{"kind":"TakeCarePlatformList","apiVersion":"` + v1alpha1.GroupVersion.String() + `","items":[]}`,
+		base + "/namespaces/takecare-system/takecaredocs/" + docName: `{"kind":"TakeCareDoc","apiVersion":"` + v1alpha1.GroupVersion.String() +
+			`","metadata":{"name":"doc","namespace":"takecare-system","annotations":{"` + v1alpha1.AnnotationPausedUntil + `":"` + quoted + `"}}}`,
+		"/apis/authentication.k8s.io/v1/selfsubjectreviews": `{"kind":"SelfSubjectReview","apiVersion":"authentication.k8s.io/v1","status":{"userInfo":{"username":"` + quoted + `"}}}`,
+		base + "/namespaces/takecare-system/takecareverdicts": `{"kind":"TakeCareVerdict","apiVersion":"` + v1alpha1.GroupVersion.String() +
+			`","metadata":{"name":"` + quoted + `"},"spec":{"value":"` + quoted + `","actor":"` + quoted + `"}}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body, ok := answers[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			body = `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	path := filepath.Join(t.TempDir(), "config")
+	cfg := "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: '" + srv.URL + "'}}]\ncontexts: [{name: c, context: {cluster: c, user: u}}]\ncurrent-context: c\nusers: [{name: u, user: {}}]\n"
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args  []string
+		lines int
+		texts int
+	}{
+		{[]string{cmdVerdict, invRef, valRight}, 2, 3},
+		{[]string{cmdResume, docRef}, 1, 1},
+	} {
+		var out, errOut bytes.Buffer
+		a := &app{stdout: &out, stderr: &errOut, now: time.Now}
+		if code := a.run(t.Context(), append(tc.args, flagKubecfg, path)); code != ExitOK {
+			t.Fatalf("%v: exit %d, stderr %q", tc.args, code, errOut.String())
+		}
+		if got := out.String(); strings.Count(got, "\n") != tc.lines || strings.Count(got, "first second") != tc.texts {
+			t.Errorf("%v prints %q", tc.args, got)
+		}
+	}
+}
+
 // What the commands refuse before they load a kubeconfig: the missing
 // kubeconfig would otherwise be the error.
 func TestActionRefusalsBeforeTheCluster(t *testing.T) {
@@ -214,9 +384,10 @@ func TestActionRefusalsBeforeTheCluster(t *testing.T) {
 		{"unknown role", []string{cmdPause, "survey/s", flagFor, "1h"}, "unknown role"},
 		{"extra argument", []string{cmdResume, docName, docName, "more"}, "unexpected argument"},
 		{"unknown target", []string{cmdVerdict, "survey/s", valRight}, "unknown kind"},
+		{"a peak review, no value, no terminal", []string{cmdVerdict, "TakeCarePeakReview/p-1", flagItem, "c-1=right"}, noTerminal},
 		{"items on an investigation", []string{cmdVerdict, invRef, valRight, flagItem, "a=right"}, "no items"},
 		{"value twice", []string{cmdVerdict, invRef, valRight, "--value", valWrong}, "unexpected argument"},
-		{"no value, no terminal", []string{cmdVerdict, wordInv, invName}, "no terminal"},
+		{"no value, no terminal", []string{cmdVerdict, wordInv, invName}, noTerminal},
 		{"credential note", []string{cmdVerdict, invRef, valWrong, flagNote, "key AKIA" + "ABCDEFGHIJKLMNOP"}, "looks like a credential"},
 		{"bad item", []string{cmdVerdict, "review/k-1", valRight, flagItem, "a1"}, "<id>="},
 		{"bad output", []string{cmdResume, docRef, flagOutput, outputYAML}, "--output"},

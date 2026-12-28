@@ -199,7 +199,7 @@ func TestBashCompletes(t *testing.T) {
 		{"takecare training verdict --va", flagValue},
 		{"takecare status --output ", "text json"},
 		{"takecare review --verdict p", "partly"},
-		{"takecare verdict ", "investigation maintenance review"},
+		{"takecare verdict ", "investigation maintenance peakreview review"},
 		{"takecare pause doc x --f", "--for"},
 		{"takecare completion ", "zsh bash fish"},
 		{"takecare config ", "view"},

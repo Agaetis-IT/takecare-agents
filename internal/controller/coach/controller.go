@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -60,18 +62,30 @@ const (
 	ReasonNotRendered = "NotRendered"
 )
 
-const requeueNotReady = 30 * time.Second
+const (
+	requeueNotReady = 30 * time.Second
+	// conflictRetry: a status write that met a newer Coach is made again
+	// on a new read.
+	conflictRetry = time.Second
+	// maxWake bounds every requeue: what is further ahead is planned again
+	// by then.
+	maxWake = 24 * time.Hour
+)
 
 // Reconciler reconciles TakeCareCoaches: their conditions, their scope
 // against the other Coaches', the validity of their peaks, their routes on
-// the gateway and their agent in the engine (spec 19 §3.1, §9, §11). Lot
-// CO1b2 adds the reviews' triggers and the floor; until then the status's
-// observedGeneration is never written, so that a reader of the floor (the
-// Nutri, spec 20 §8) knows it is not known.
+// the gateway and their agent in the engine (spec 19 §3.1, §9, §11), the
+// triggers of their reviews (§7) and the floor of their future peaks (§8).
+// The status's observedGeneration is written with the floor of that
+// generation, never before it, so that a reader of the floor (the Nutri,
+// spec 20 §8) knows when it is not known.
 type Reconciler struct {
 	// equipped says the Equipped transitions, each once (spec 18 §5.5).
 	equipped equipment.Speaker
 	client.Client
+	// Reader reads the reviews outside the cache before one is created;
+	// Client when nil.
+	Reader            client.Reader
 	Recorder          recorder.EventRecorder
 	OperatorNamespace string
 	EngineNamespace   string
@@ -99,6 +113,9 @@ type Reconciler struct {
 	// reconcile that reads a copy of the Coach the cache has not refreshed
 	// yet does not say it twice.
 	said map[string]string
+	// peaks holds, per Coach, when each of its peaks was first seen as it
+	// is declared (seen).
+	peaks map[types.UID]sights
 }
 
 // say reports whether message is new for the Coach and the reason, and
@@ -117,14 +134,29 @@ func (r *Reconciler) say(c *v1alpha1.TakeCareCoach, reason, message string) bool
 	return true
 }
 
-// unsay forgets what was said for the Coach and the reasons: said again
+// unsay forgets what was said for the Coach and the reason: said again
 // later, it is an event again.
-func (r *Reconciler) unsay(c *v1alpha1.TakeCareCoach, reasons ...string) {
+func (r *Reconciler) unsay(c *v1alpha1.TakeCareCoach, reason string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, reason := range reasons {
-		delete(r.said, string(c.UID)+"/"+reason)
-	}
+	delete(r.said, string(c.UID)+"/"+reason)
+}
+
+// unsayTaken forgets what was said of the names of the Coach's reviews.
+func (r *Reconciler) unsayTaken(c *v1alpha1.TakeCareCoach) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	maps.DeleteFunc(r.said, func(key, _ string) bool {
+		return strings.HasPrefix(key, string(c.UID)+"/"+ReasonReviewNameTaken+"/")
+	})
+}
+
+// forget drops everything held for a Coach that goes.
+func (r *Reconciler) forget(c *v1alpha1.TakeCareCoach) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.peaks, c.UID)
+	maps.DeleteFunc(r.said, func(key, _ string) bool { return strings.HasPrefix(key, string(c.UID)+"/") })
 }
 
 func (r *Reconciler) now() time.Time {
@@ -171,15 +203,37 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	st.pause = pause.Read(c.Annotations, c.Status.Pause, now)
 	meta.SetStatusCondition(&st.conditions, st.pause.Condition(c.Generation, now))
 	peaksWake := peaksValid(c.Spec.Peaks, now, st)
-	requeue, err := r.reconcileCoach(ctx, &c, st)
-	if err != nil {
-		return ctrl.Result{}, err
+	// Neither an error here nor a review that could not be created keeps the
+	// floor from being written: the error comes after. With one here the
+	// Coach is not Ready, so no review is created and the due ones wait.
+	requeue, failed := r.reconcileCoach(ctx, &c, st)
+	var err error
+	st.plan, err = r.plan(ctx, &c, st)
+	if failed = errors.Join(failed, err); st.plan == nil {
+		return ctrl.Result{}, failed
 	}
 	if err := r.writeStatus(ctx, &c, st); err != nil {
-		return ctrl.Result{}, err
+		if apierrors.IsConflict(err) && failed == nil {
+			// The Coach changed since it was read: nothing was written.
+			return ctrl.Result{RequeueAfter: conflictRetry}, nil
+		}
+		return ctrl.Result{}, errors.Join(failed, err)
+	}
+	if failed != nil {
+		return ctrl.Result{}, failed
 	}
 	log.FromContext(ctx).V(1).Info("reconciled", "level", st.level, "ready", st.isTrue(v1alpha1.ConditionReady))
-	return ctrl.Result{RequeueAfter: pause.Earliest(pause.Earliest(requeue, st.pause.Wake(now)), peaksWake)}, nil
+	return ctrl.Result{RequeueAfter: soonest(requeue, st.pause.Wake(now), peaksWake, st.plan.wake)}, nil
+}
+
+// soonest is the shortest of the waits above zero, at most maxWake, zero
+// for none.
+func soonest(waits ...time.Duration) time.Duration {
+	out := time.Duration(0)
+	for _, w := range waits {
+		out = pause.Earliest(out, w)
+	}
+	return min(out, maxWake)
 }
 
 // level is the level the Coach works at: Apprentice only in 1.0 (spec 19
@@ -309,7 +363,7 @@ func (r *Reconciler) remove(ctx context.Context, c *v1alpha1.TakeCareCoach) erro
 	if err := r.removeAll(ctx, c, roleOf(c)); err != nil {
 		return err
 	}
-	r.unsay(c, ReasonLevelChanged, v1alpha1.ReasonScopeOverlap, ReasonContentToolUnknown)
+	r.forget(c)
 	controllerutil.RemoveFinalizer(c, Finalizer)
 	if err := r.Update(ctx, c); err != nil {
 		return fmt.Errorf("remove the finalizer of %s: %w", c.Name, err)
@@ -350,9 +404,13 @@ func platformOf(ctx context.Context, c client.Reader) (*v1alpha1.TakeCarePlatfor
 }
 
 // writeStatus writes the status and the events a human should see: a
-// level change, a scope overlap that starts. It never writes
-// observedGeneration (see Reconciler), the floor, nor RoleStatus's blind
-// spots: a Coach's blind spots are its reviews' (spec 19 §6.4).
+// level change, a scope overlap that starts, a floor too large. The floor
+// and observedGeneration go in one write, on the version of the Coach they
+// were computed from: another one is a conflict, so that no
+// observedGeneration stands beside an older floor. A write refused as too
+// large is made again without the floor's lines, each of their peaks
+// FloorTooLarge: the stale floor never stays. RoleStatus's blind spots are
+// never written: a Coach's blind spots are its reviews' (spec 19 §6.4).
 func (r *Reconciler) writeStatus(ctx context.Context, c *v1alpha1.TakeCareCoach, st *status) error {
 	before := c.DeepCopy()
 	c.Status.Level = st.level
@@ -363,8 +421,21 @@ func (r *Reconciler) writeStatus(ctx context.Context, c *v1alpha1.TakeCareCoach,
 	for _, cond := range st.conditions {
 		meta.SetStatusCondition(&c.Status.Conditions, cond)
 	}
-	if err := r.Status().Patch(ctx, c, client.MergeFrom(before)); err != nil {
+	st.plan.write(c)
+	patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
+	err := r.Status().Patch(ctx, c, patch)
+	if tooLarge(err) && st.plan != nil {
+		if less, ok := st.plan.floor.refused(); ok {
+			st.plan.floor = less
+			st.plan.write(c)
+			err = r.Status().Patch(ctx, c, patch)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("update status of %s: %w", c.Name, err)
+	}
+	if st.plan != nil {
+		r.sayFloor(c, before.Status.FloorIncomplete, st.plan.floor)
 	}
 	pause.Say(ctx, r.Recorder, c, v1alpha1.KindTakeCareCoach, st.pause, prevPause)
 	r.equipped.Say(r.Recorder, c, before.Status.Conditions, c.Status.Conditions)
@@ -384,7 +455,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, c *v1alpha1.TakeCareCoach,
 
 // SetupWithManager watches the Coach, the other Coaches (their scopes
 // decide ScopeOverlap), what its routes and agent are made of (connectors,
-// the platform, the equipment list), and what it renders.
+// the platform, the equipment list), what it renders, and its reviews.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	all := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, _ client.Object) []reconcile.Request {
 		return r.coaches(ctx)
@@ -395,7 +466,9 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.TakeCareCoach{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&v1alpha1.TakeCareConnector{}, all, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
 		Watches(&v1alpha1.TakeCarePlatform{}, all, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, statusChanged{}))).
-		Watches(&v1alpha1.TakeCareEquipmentList{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{}))
+		Watches(&v1alpha1.TakeCareEquipmentList{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		// Not Owns: a review made by hand has no owner until it is adopted.
+		Watches(&v1alpha1.TakeCarePeakReview{}, handler.EnqueueRequestsFromMapFunc(coachOf))
 	for _, gvk := range routes.Kinds() {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(gvk)
@@ -421,6 +494,15 @@ func (r *Reconciler) owner(_ context.Context, o client.Object) []reconcile.Reque
 		return nil
 	}
 	return []reconcile.Request{{Namespace: r.OperatorNamespace, Name: l["takecare.agaetis.fr/owner"]}}
+}
+
+// coachOf is the Coach a review names.
+func coachOf(_ context.Context, o client.Object) []reconcile.Request {
+	rv, ok := o.(*v1alpha1.TakeCarePeakReview)
+	if !ok {
+		return nil
+	}
+	return []reconcile.Request{{Namespace: rv.Namespace, Name: rv.Spec.CoachRef.Name}}
 }
 
 func (r *Reconciler) coaches(ctx context.Context) []reconcile.Request {
@@ -460,6 +542,9 @@ type status struct {
 	now        time.Time
 	// pause is the person's pause as read in this reconcile (ADR 0023).
 	pause pause.State
+	// plan is the reviews to come and the floor; nil for a Coach whose
+	// name is too long, which has neither.
+	plan *planned
 }
 
 // MaxMessage bounds each condition's message the Coach writes, as the
@@ -474,11 +559,18 @@ func clip(message string) string {
 		return message
 	}
 	const more = " (cut)"
-	cut := message[:MaxMessage-len(more)]
-	for !utf8.ValidString(cut) {
-		cut = cut[:len(cut)-1]
+	return cut(message, MaxMessage-len(more)) + more
+}
+
+// cut is the start of s, at most n bytes, on a character boundary.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return cut + more
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func (s *status) set(condType string, ok bool, reason, message string) {

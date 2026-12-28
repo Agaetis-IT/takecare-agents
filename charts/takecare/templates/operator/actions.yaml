@@ -215,3 +215,58 @@ metadata:
 spec:
   policyName: takecare-pisteur-never-paused
   validationActions: ["Deny"]
+---
+# A peak review a person creates is an on-demand one, and the operator makes
+# the others: on this kind, only the operator's ServiceAccount writes an
+# owner reference, a planned trigger or a planned review's name. An update
+# leaves the owner references as they are, but for the control plane's own
+# identities: its garbage collector takes them off when a Coach is deleted
+# without its reviews. The status is a subresource and a deletion is not
+# matched: neither is constrained here.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: takecare-peak-review-on-demand
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["takecare.agaetis.fr"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["takecarepeakreviews"]
+  matchConditions:
+    - name: not-the-operator
+      expression: "request.userInfo.username != 'system:serviceaccount:{{ .Release.Namespace }}:takecare-operator'"
+  variables:
+    - name: owners
+      expression: "has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []"
+    - name: names
+      expression: "[has(object.metadata.name) ? object.metadata.name : '', has(object.metadata.generateName) ? object.metadata.generateName : '']"
+  validations:
+    - expression: "request.operation != 'CREATE' || size(variables.owners) == 0"
+      message: "a peak review is created with no owner reference: the operator adds its Coach's"
+      reason: Forbidden
+    - expression: "request.operation != 'CREATE' || !has(object.spec.trigger) || object.spec.trigger == 'OnDemand'"
+      message: "a peak review created by hand has the trigger OnDemand, or none: the operator creates the planned ones"
+      reason: Forbidden
+    - expression: "request.operation != 'CREATE' || variables.names.all(n, !n.startsWith('peak-') && !n.startsWith('peakdecl-'))"
+      message: "a peak review's name starts with neither peak- nor peakdecl-: the operator gives these to the planned ones; use another, for example review-winter"
+      reason: Forbidden
+    - expression: >-
+        request.operation != 'UPDATE' || variables.owners == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) ||
+        request.userInfo.username in ['system:kube-controller-manager', 'system:serviceaccount:kube-system:generic-garbage-collector']
+      message: "a peak review's owner references are the operator's: they do not change"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: takecare-peak-review-on-demand
+  labels:
+    {{- include "takecare.labels" . | nindent 4 }}
+spec:
+  policyName: takecare-peak-review-on-demand
+  validationActions: ["Deny"]
