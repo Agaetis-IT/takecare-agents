@@ -1,0 +1,23 @@
+{
+  "content": [
+    {
+      "text": "NAMESPACE   APIVERSION   KIND            NAME   REQUEST                                                                                      LIMIT   AGE   LABELS\ndemo-apps   v1           ResourceQuota   team   count/deployments.apps: 2/10, pods: 5/6, requests.cpu: 1600m/4, requests.memory: 960Mi/4Gi           4s    <none>\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "items": [
+      {
+        "Age": "4s",
+        "Labels": "<none>",
+        "Limit": "",
+        "Name": "team",
+        "Namespace": "demo-apps",
+        "Request": "count/deployments.apps: 2/10, pods: 5/6, requests.cpu: 1600m/4, requests.memory: 960Mi/4Gi",
+        "apiVersion": "v1",
+        "kind": "ResourceQuota"
+      }
+    ]
+  }
+}

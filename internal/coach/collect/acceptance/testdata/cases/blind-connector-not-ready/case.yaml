@@ -1,0 +1,21 @@
+description: >-
+  Spec 19 §6.4: "A connector that is not ready, or the second on a namespace, is
+  one `ConnectorNotReady` per namespace, its `ref` `<connector>:<namespace>`,
+  with every check on objects".
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop, payments]
+  connectors:
+    cluster: [kubernetes, edge, second]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300
+clusters:
+  - { connector: kubernetes, namespaces: [shop] }
+  - { connector: edge, namespaces: [payments], notReady: true }
+  - { connector: second, namespaces: [shop] }

@@ -1,0 +1,26 @@
+{
+  "content": [
+    {
+      "text": "NAMESPACE   APIVERSION       KIND                      NAME           REFERENCE                 TARGETS        MINPODS   MAXPODS   REPLICAS   AGE   LABELS\ndemo-apps   autoscaling/v2   HorizontalPodAutoscaler   checkout-api   Deployment/checkout-api   cpu: 35%/70%   2         3         2          4s    <none>\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "items": [
+      {
+        "Age": "4s",
+        "Labels": "<none>",
+        "MaxPods": 3,
+        "MinPods": "2",
+        "Name": "checkout-api",
+        "Namespace": "demo-apps",
+        "Reference": "Deployment/checkout-api",
+        "Replicas": 2,
+        "Targets": "cpu: 35%/70%",
+        "apiVersion": "autoscaling/v2",
+        "kind": "HorizontalPodAutoscaler"
+      }
+    ]
+  }
+}

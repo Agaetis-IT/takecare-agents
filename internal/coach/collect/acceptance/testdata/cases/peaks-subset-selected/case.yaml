@@ -1,0 +1,25 @@
+description: >-
+  After spec 19 §3.3 and api.go: when Input.Peaks names a subset of the Coach's
+  peaks, only those peaks are reviewed, ordered nearest first.
+now: "2026-12-26T09:00:00Z"
+peaks: [gamma-peak, alpha-peak]
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: alpha-peak
+      start: "2027-01-10T07:00:00Z"
+      end: "2027-01-10T22:00:00Z"
+      loadPercent: 200
+    - name: beta-peak
+      start: "2027-01-17T07:00:00Z"
+      end: "2027-01-17T22:00:00Z"
+      loadPercent: 250
+    - name: gamma-peak
+      start: "2027-01-24T07:00:00Z"
+      end: "2027-01-24T22:00:00Z"
+      loadPercent: 300

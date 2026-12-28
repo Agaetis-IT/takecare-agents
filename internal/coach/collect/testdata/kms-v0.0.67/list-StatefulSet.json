@@ -1,0 +1,24 @@
+{
+  "content": [
+    {
+      "text": "NAMESPACE   APIVERSION   KIND          NAME         READY   AGE   CONTAINERS   IMAGES                                   LABELS\ndemo-apps   apps/v1      StatefulSet   orders-api   0/2     4s    app          registry.example.test/orders-api:1.0.0   <none>\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "items": [
+      {
+        "Age": "4s",
+        "Containers": "app",
+        "Images": "registry.example.test/orders-api:1.0.0",
+        "Labels": "<none>",
+        "Name": "orders-api",
+        "Namespace": "demo-apps",
+        "Ready": "0/2",
+        "apiVersion": "apps/v1",
+        "kind": "StatefulSet"
+      }
+    ]
+  }
+}

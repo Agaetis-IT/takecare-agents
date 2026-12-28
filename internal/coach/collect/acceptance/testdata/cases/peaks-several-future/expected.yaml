@@ -1,0 +1,52 @@
+peaks:
+  - name: january-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 300
+    baseline: 2026-12-31T07:00:00Z/2026-12-31T22:00:00Z
+  - name: march-launch
+    start: "2027-03-15T07:00:00Z"
+    end: "2027-03-15T22:00:00Z"
+    loadPercent: 250
+    baseline: 2027-03-08T07:00:00Z/2027-03-08T22:00:00Z
+findings:
+  - id: D-NONE/january-sales/shop/Deployment/checkout-api
+    check: D-NONE
+    layer: disruption
+    peak: january-sales
+    severity: Watch
+    object: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    facts:
+      - { name: pods, value: "2", from: "spec.replicas" }
+  - id: D-NONE/march-launch/shop/Deployment/checkout-api
+    check: D-NONE
+    layer: disruption
+    peak: march-launch
+    severity: Watch
+    object: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    facts:
+      - { name: pods, value: "2", from: "spec.replicas" }
+verdicts:
+  - { peak: january-sales, verdict: Unknown }
+  - { peak: march-launch, verdict: Unknown }
+changes:
+  - id: c-1
+    kind: AddPDB
+    closes:
+      - D-NONE/january-sales/shop/Deployment/checkout-api
+      - D-NONE/march-launch/shop/Deployment/checkout-api
+    target: { group: policy, kind: PodDisruptionBudget, namespace: shop, name: checkout-api }
+    field: spec.maxUnavailable
+    to: "1"
+    class: reversible
+blindSpots:
+  - { reason: NoMap }
+  - reason: MetricsRouteUnproven
+    peak: january-sales
+    ref: prometheus
+    checks: [H-MAX, H-HEAD, H-FIX, R-QUO, R-HEAD, R-LIM, D-ZERO, D-NONE, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+  - reason: MetricsRouteUnproven
+    peak: march-launch
+    ref: prometheus
+    checks: [H-MAX, H-HEAD, H-FIX, R-QUO, R-HEAD, R-LIM, D-ZERO, D-NONE, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+counts: { verdict: Unknown, findings: 2, gives: 0 }

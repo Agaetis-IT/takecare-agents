@@ -1,0 +1,21 @@
+description: >-
+  Spec 19 §6.4: "the peaks by their start, then their name", a past and a future
+  peak reviewed together included; §6.2: "a past peak has none" (a verdict).
+now: "2026-12-26T09:00:00Z"
+peaks: [a-winter, z-autumn]
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: a-winter
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300
+    - name: z-autumn
+      start: "2026-11-27T07:00:00Z"
+      end: "2026-11-27T22:00:00Z"
+      loadPercent: 280

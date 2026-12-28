@@ -1,0 +1,87 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: autoscaling.k8s.io/v1\nkind: VerticalPodAutoscaler\nmetadata:\n  creationTimestamp: \"2026-12-26T13:02:05Z\"\n  generation: 1\n  name: checkout-api\n  namespace: demo-apps\n  resourceVersion: \"235\"\n  uid: b3ab67f8-60fd-4d86-85db-ff7c049410d8\nspec:\n  resourcePolicy:\n    containerPolicies:\n    - containerName: app\n      controlledResources:\n      - cpu\n      - memory\n      controlledValues: RequestsAndLimits\n      maxAllowed:\n        cpu: \"2\"\n        memory: 4Gi\n      minAllowed:\n        cpu: 100m\n        memory: 2Gi\n    - containerName: '*'\n      mode: \"Off\"\n  targetRef:\n    apiVersion: apps/v1\n    kind: Deployment\n    name: checkout-api\n  updatePolicy:\n    updateMode: InPlaceOrRecreate\nstatus:\n  conditions:\n  - lastTransitionTime: \"2026-12-26T08:00:00Z\"\n    status: \"True\"\n    type: RecommendationProvided\n  recommendation:\n    containerRecommendations:\n    - containerName: app\n      lowerBound:\n        cpu: 100m\n        memory: \"2147483648\"\n      target:\n        cpu: 587m\n        memory: \"2147483648\"\n      uncappedTarget:\n        cpu: 587m\n        memory: 262144k\n      upperBound:\n        cpu: \"2\"\n        memory: \"4294967296\"\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "apiVersion": "autoscaling.k8s.io/v1",
+    "kind": "VerticalPodAutoscaler",
+    "metadata": {
+      "creationTimestamp": "2026-12-26T13:02:05Z",
+      "generation": 1,
+      "name": "checkout-api",
+      "namespace": "demo-apps",
+      "resourceVersion": "235",
+      "uid": "b3ab67f8-60fd-4d86-85db-ff7c049410d8"
+    },
+    "spec": {
+      "resourcePolicy": {
+        "containerPolicies": [
+          {
+            "containerName": "app",
+            "controlledResources": [
+              "cpu",
+              "memory"
+            ],
+            "controlledValues": "RequestsAndLimits",
+            "maxAllowed": {
+              "cpu": "2",
+              "memory": "4Gi"
+            },
+            "minAllowed": {
+              "cpu": "100m",
+              "memory": "2Gi"
+            }
+          },
+          {
+            "containerName": "*",
+            "mode": "Off"
+          }
+        ]
+      },
+      "targetRef": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "checkout-api"
+      },
+      "updatePolicy": {
+        "updateMode": "InPlaceOrRecreate"
+      }
+    },
+    "status": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-26T08:00:00Z",
+          "status": "True",
+          "type": "RecommendationProvided"
+        }
+      ],
+      "recommendation": {
+        "containerRecommendations": [
+          {
+            "containerName": "app",
+            "lowerBound": {
+              "cpu": "100m",
+              "memory": "2147483648"
+            },
+            "target": {
+              "cpu": "587m",
+              "memory": "2147483648"
+            },
+            "uncappedTarget": {
+              "cpu": "587m",
+              "memory": "262144k"
+            },
+            "upperBound": {
+              "cpu": "2",
+              "memory": "4294967296"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

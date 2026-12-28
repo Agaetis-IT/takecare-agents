@@ -1,0 +1,17 @@
+peaks:
+  - name: winter-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 300
+    baseline: 2026-12-31T07:00:00Z/2026-12-31T22:00:00Z
+verdicts:
+  - { peak: winter-sales, verdict: Unknown }
+blindSpots:
+  - { reason: NoMap }
+  - reason: MetricsRouteUnproven
+    peak: winter-sales
+    ref: prometheus
+    checks: [H-MAX, H-HEAD, H-FIX, R-QUO, R-HEAD, R-LIM, D-ZERO, D-NONE, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+notes:
+  - { reason: ProjectionByReplicas, peak: winter-sales, workload: { namespace: shop, kind: Deployment, name: checkout-api } }
+counts: { verdict: Unknown, findings: 0, gives: 0 }

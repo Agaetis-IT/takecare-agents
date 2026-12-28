@@ -1,0 +1,36 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  creationTimestamp: \"2026-12-26T13:02:01Z\"\n  generation: 1\n  name: orders-api\n  namespace: demo-apps\n  resourceVersion: \"224\"\n  uid: 553e5a0c-1a25-43b4-a1e5-5b53cad7956f\nspec:\n  minAvailable: 2\n  selector:\n    matchLabels:\n      app: orders-api\nstatus:\n  currentHealthy: 2\n  desiredHealthy: 2\n  disruptionsAllowed: 0\n  expectedPods: 2\n  observedGeneration: 1\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "apiVersion": "policy/v1",
+    "kind": "PodDisruptionBudget",
+    "metadata": {
+      "creationTimestamp": "2026-12-26T13:02:01Z",
+      "generation": 1,
+      "name": "orders-api",
+      "namespace": "demo-apps",
+      "resourceVersion": "224",
+      "uid": "553e5a0c-1a25-43b4-a1e5-5b53cad7956f"
+    },
+    "spec": {
+      "minAvailable": 2,
+      "selector": {
+        "matchLabels": {
+          "app": "orders-api"
+        }
+      }
+    },
+    "status": {
+      "currentHealthy": 2,
+      "desiredHealthy": 2,
+      "disruptionsAllowed": 0,
+      "expectedPods": 2,
+      "observedGeneration": 1
+    }
+  }
+}

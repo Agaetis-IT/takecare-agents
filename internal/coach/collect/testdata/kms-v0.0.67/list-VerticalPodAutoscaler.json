@@ -1,0 +1,41 @@
+{
+  "content": [
+    {
+      "text": "NAMESPACE   APIVERSION              KIND                    NAME           MODE                CPU    MEM          PROVIDED   AGE   MINREPLICAS   OOMSECONDS   LABELS\ndemo-apps   autoscaling.k8s.io/v1   VerticalPodAutoscaler   checkout-api   InPlaceOrRecreate   587m   2147483648   True       0s                               <none>\ndemo-apps   autoscaling.k8s.io/v1   VerticalPodAutoscaler   orders-api                                                        0s                               <none>\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "items": [
+      {
+        "Age": "0s",
+        "CPU": "587m",
+        "Labels": "<none>",
+        "Mem": "2147483648",
+        "MinReplicas": null,
+        "Mode": "InPlaceOrRecreate",
+        "Name": "checkout-api",
+        "Namespace": "demo-apps",
+        "OOMSeconds": null,
+        "Provided": "True",
+        "apiVersion": "autoscaling.k8s.io/v1",
+        "kind": "VerticalPodAutoscaler"
+      },
+      {
+        "Age": "0s",
+        "CPU": null,
+        "Labels": "<none>",
+        "Mem": null,
+        "MinReplicas": null,
+        "Mode": null,
+        "Name": "orders-api",
+        "Namespace": "demo-apps",
+        "OOMSeconds": null,
+        "Provided": null,
+        "apiVersion": "autoscaling.k8s.io/v1",
+        "kind": "VerticalPodAutoscaler"
+      }
+    ]
+  }
+}

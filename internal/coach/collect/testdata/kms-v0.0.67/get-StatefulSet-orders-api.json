@@ -1,0 +1,76 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  creationTimestamp: \"2026-12-26T13:02:01Z\"\n  generation: 1\n  name: orders-api\n  namespace: demo-apps\n  resourceVersion: \"217\"\n  uid: 23a820f2-3a9f-4588-bff1-6ae6cb1903d3\nspec:\n  persistentVolumeClaimRetentionPolicy:\n    whenDeleted: Retain\n    whenScaled: Retain\n  podManagementPolicy: OrderedReady\n  replicas: 2\n  revisionHistoryLimit: 10\n  selector:\n    matchLabels:\n      app: orders-api\n  serviceName: orders-api\n  template:\n    metadata:\n      labels:\n        app: orders-api\n    spec:\n      containers:\n      - image: registry.example.test/orders-api:1.0.0\n        imagePullPolicy: IfNotPresent\n        name: app\n        resources:\n          requests:\n            cpu: 200m\n            memory: 128Mi\n        terminationMessagePath: /dev/termination-log\n        terminationMessagePolicy: File\n      dnsPolicy: ClusterFirst\n      restartPolicy: Always\n      schedulerName: default-scheduler\n      securityContext: {}\n      terminationGracePeriodSeconds: 30\n  updateStrategy:\n    rollingUpdate:\n      maxUnavailable: 1\n      partition: 0\n    type: RollingUpdate\nstatus:\n  availableReplicas: 0\n  replicas: 0\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "apiVersion": "apps/v1",
+    "kind": "StatefulSet",
+    "metadata": {
+      "creationTimestamp": "2026-12-26T13:02:01Z",
+      "generation": 1,
+      "name": "orders-api",
+      "namespace": "demo-apps",
+      "resourceVersion": "217",
+      "uid": "23a820f2-3a9f-4588-bff1-6ae6cb1903d3"
+    },
+    "spec": {
+      "persistentVolumeClaimRetentionPolicy": {
+        "whenDeleted": "Retain",
+        "whenScaled": "Retain"
+      },
+      "podManagementPolicy": "OrderedReady",
+      "replicas": 2,
+      "revisionHistoryLimit": 10,
+      "selector": {
+        "matchLabels": {
+          "app": "orders-api"
+        }
+      },
+      "serviceName": "orders-api",
+      "template": {
+        "metadata": {
+          "labels": {
+            "app": "orders-api"
+          }
+        },
+        "spec": {
+          "containers": [
+            {
+              "image": "registry.example.test/orders-api:1.0.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "app",
+              "resources": {
+                "requests": {
+                  "cpu": "200m",
+                  "memory": "128Mi"
+                }
+              },
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File"
+            }
+          ],
+          "dnsPolicy": "ClusterFirst",
+          "restartPolicy": "Always",
+          "schedulerName": "default-scheduler",
+          "securityContext": {},
+          "terminationGracePeriodSeconds": 30
+        }
+      },
+      "updateStrategy": {
+        "rollingUpdate": {
+          "maxUnavailable": 1,
+          "partition": 0
+        },
+        "type": "RollingUpdate"
+      }
+    },
+    "status": {
+      "availableReplicas": 0,
+      "replicas": 0
+    }
+  }
+}

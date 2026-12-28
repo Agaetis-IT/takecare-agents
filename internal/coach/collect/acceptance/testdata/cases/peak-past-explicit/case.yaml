@@ -1,0 +1,18 @@
+description: >-
+  Spec 19 §6.2 and §5.1: "a past peak has none" (a verdict), today's objects say
+  nothing about it, and its MetricsRouteUnproven blind spot lists the six P-*
+  checks.
+now: "2026-12-26T09:00:00Z"
+peaks: [autumn-sales]
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: autumn-sales
+      start: "2026-11-27T07:00:00Z"
+      end: "2026-11-27T22:00:00Z"
+      loadPercent: 280

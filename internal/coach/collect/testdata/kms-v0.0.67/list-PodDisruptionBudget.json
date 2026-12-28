@@ -1,0 +1,24 @@
+{
+  "content": [
+    {
+      "text": "NAMESPACE   APIVERSION   KIND                  NAME         MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE   LABELS\ndemo-apps   policy/v1    PodDisruptionBudget   orders-api   2               N/A               0                     4s    <none>\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "items": [
+      {
+        "Age": "4s",
+        "Allowed Disruptions": 0,
+        "Labels": "<none>",
+        "Max Unavailable": "N/A",
+        "Min Available": "2",
+        "Name": "orders-api",
+        "Namespace": "demo-apps",
+        "apiVersion": "policy/v1",
+        "kind": "PodDisruptionBudget"
+      }
+    ]
+  }
+}

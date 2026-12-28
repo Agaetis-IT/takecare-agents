@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout-api, namespace: demo-apps, labels: {app.kubernetes.io/part-of: takecare-demo}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: checkout-api}}
+  template:
+    metadata: {labels: {app: checkout-api}}
+    spec:
+      initContainers:
+        - {name: setup, image: "registry.example.test/setup:1.0.0"}
+        - {name: mesh, image: "registry.example.test/mesh:1.0.0", restartPolicy: Always, resources: {requests: {cpu: 50m, memory: 32Mi}}}
+      containers:
+        - name: app
+          image: registry.example.test/checkout-api:1.0.0
+          env: [{name: LOG_LEVEL, value: info}]
+          resources: {requests: {cpu: 500m, memory: 256Mi}, limits: {cpu: "1", memory: 512Mi}}
+        - name: proxy
+          image: registry.example.test/proxy:1.0.0
+          resources: {requests: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: demo-apps}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec: {containers: [{name: app, image: "registry.example.test/web:1.0.0", resources: {limits: {cpu: 500m}}}]}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: orders-api, namespace: demo-apps}
+spec:
+  replicas: 2
+  serviceName: orders-api
+  selector: {matchLabels: {app: orders-api}}
+  template:
+    metadata: {labels: {app: orders-api}}
+    spec: {containers: [{name: app, image: "registry.example.test/orders-api:1.0.0", resources: {requests: {cpu: 200m, memory: 128Mi}}}]}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: checkout-api, namespace: demo-apps}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: checkout-api}
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - {type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}}
+status:
+  currentReplicas: 2
+  desiredReplicas: 2
+  currentMetrics:
+    - {type: Resource, resource: {name: cpu, current: {averageUtilization: 35, averageValue: 175m}}}
+  conditions:
+    - {type: AbleToScale, status: "True", reason: ReadyForNewScale, message: recommended size matches current size, lastTransitionTime: "2026-12-26T08:00:00Z"}
+    - {type: ScalingActive, status: "False", reason: FailedGetResourceMetric, message: the metric is not there, lastTransitionTime: "2026-12-26T08:00:00Z"}
+    - {type: ScalingLimited, status: "False", reason: DesiredWithinRange, message: the desired count is within the acceptable range, lastTransitionTime: "2026-12-26T08:00:00Z"}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: team, namespace: demo-apps}
+spec: {hard: {pods: "6", requests.cpu: "4", requests.memory: 4Gi, count/deployments.apps: "10"}}
+status:
+  hard: {pods: "6", requests.cpu: "4", requests.memory: 4Gi, count/deployments.apps: "10"}
+  used: {pods: "5", requests.cpu: 1600m, requests.memory: 960Mi, count/deployments.apps: "2"}
+---
+apiVersion: v1
+kind: LimitRange
+metadata: {name: bounds, namespace: demo-apps}
+spec: {limits: [{type: Container, max: {memory: 1Gi}, default: {memory: 512Mi}}, {type: Pod, max: {cpu: "2"}}]}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: orders-api, namespace: demo-apps}
+spec: {minAvailable: 2, selector: {matchLabels: {app: orders-api}}}
+status: {disruptionsAllowed: 0, expectedPods: 2, currentHealthy: 2, desiredHealthy: 2, observedGeneration: 1}
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata: {name: checkout-api, namespace: demo-apps}
+spec:
+  targetRef: {apiVersion: apps/v1, kind: Deployment, name: checkout-api}
+  updatePolicy: {updateMode: InPlaceOrRecreate}
+  resourcePolicy:
+    containerPolicies:
+      - {containerName: app, controlledResources: [cpu, memory], controlledValues: RequestsAndLimits, minAllowed: {cpu: 100m, memory: 2Gi}, maxAllowed: {cpu: "2", memory: 4Gi}}
+      - {containerName: "*", mode: "Off"}
+status:
+  recommendation:
+    containerRecommendations:
+      - {containerName: app, target: {cpu: 587m, memory: "2147483648"}, lowerBound: {cpu: 100m, memory: "2147483648"}, upperBound: {cpu: "2", memory: "4294967296"}, uncappedTarget: {cpu: 587m, memory: "262144k"}}
+  conditions:
+    - {type: RecommendationProvided, status: "True", lastTransitionTime: "2026-12-26T08:00:00Z"}
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata: {name: orders-api, namespace: demo-apps}
+spec: {targetRef: {apiVersion: apps/v1, kind: StatefulSet, name: orders-api}}
