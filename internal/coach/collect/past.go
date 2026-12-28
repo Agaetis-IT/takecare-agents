@@ -122,10 +122,19 @@ func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName)
 	workload := func(s series) v1alpha1.WorkloadRef {
 		return v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(s.kind), Name: s.name}
 	}
-	for _, f := range replayed.feeds[:3] {
-		if u.read(f.id) && len(u.answers[f.id]) == 0 {
-			// No autoscaler, quota or Running pod, or none that is scraped.
+	for _, f := range replayed.feeds {
+		if slices.Contains([]QueryID{QueryAtMaximum, QueryQuotas, QueryReplicas, QueryLimits}, f.id) && u.read(f.id) && len(u.answers[f.id]) == 0 {
+			// No autoscaler, quota, Running pod or limit, or none that is
+			// scraped.
 			rv.blindSeries(peak, v1alpha1.PeakBlindNoSeries, namespace, string(f.id), f.checks)
+		}
+	}
+	if u.read(QueryCPU) {
+		for s, pods := range u.answers[QueryReplicas] {
+			if pods > 0 && !u.answers[QueryCPU].has(s) {
+				// It ran, and nothing shows what its containers used.
+				rv.blindWorkload(peak, v1alpha1.PeakBlindNoDataInWindow, workload(s), containerChecks)
+			}
 		}
 	}
 	for s, part := range u.partly {

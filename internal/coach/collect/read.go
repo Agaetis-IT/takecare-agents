@@ -57,6 +57,9 @@ type space struct {
 	// partial are the kinds not fully read: "there is none" cannot be said
 	// of them.
 	partial map[[2]string]bool
+	// hpaUnread says that an autoscaler of the list was not read, and not
+	// the whole kind: a workload without one may be the one it scales.
+	hpaUnread bool
 	// filled are the requests a LimitRange gives a container without one:
 	// the smallest of several. limited says that one gives a container a
 	// CPU limit. Set by link.
@@ -79,6 +82,9 @@ func (s *space) link() {
 		if h.target != nil && byRef[*h.target] != nil {
 			w := byRef[*h.target]
 			w.hpas = append(w.hpas, h)
+		}
+		if h.named != nil && byRef[*h.named] != nil {
+			byRef[*h.named].unsure = true
 		}
 	}
 	for _, v := range s.vpas {
@@ -377,6 +383,7 @@ func (b *batch) settle(rv *review) {
 // unread declares an object, or the whole kind when it has no name.
 func (b *batch) unread(rv *review, why v1alpha1.PeakBlindSpotReason, name string) {
 	b.space.partial[b.kind] = true
+	b.space.hpaUnread = b.space.hpaUnread || b.kind == kindHPA && name != ""
 	checks := blinds[b.kind]
 	if b.kind == kindVPA && why != notListed[kindVPA] {
 		// One is there that may move the request the projection divides by.

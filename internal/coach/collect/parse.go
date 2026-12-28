@@ -118,6 +118,9 @@ type workload struct {
 	// by link, by name.
 	hpas []*autoscaler
 	vpas []*vpa
+	// unsure says that an autoscaler names it at a version the Coach does
+	// not read: how it scales is not known. Set by link.
+	unsure bool
 	// budgets are the indices of those that select its pods. Set by
 	// disruption.
 	budgets []int
@@ -133,10 +136,12 @@ type metric struct {
 }
 
 // autoscaler is what is kept of a HorizontalPodAutoscaler. target is nil
-// when it scales another kind than the Coach's.
+// when it scales another kind than the Coach's; named is then the workload
+// it names at another version than apps/v1.
 type autoscaler struct {
 	name         string
 	target       *v1alpha1.WorkloadRef
+	named        *v1alpha1.WorkloadRef
 	most         int
 	metrics      []metric
 	able, active metav1.ConditionStatus
@@ -351,15 +356,20 @@ func parseHPA(raw json.RawMessage, namespace, name string) (*autoscaler, error) 
 			} `json:"conditions"`
 		} `json:"status"`
 	}](raw)
-	if err != nil || !o.Spec.ScaleTargetRef.valid() || o.Spec.MaxReplicas < 1 || tooMany(len(o.Spec.Metrics)) {
+	to := o.Spec.ScaleTargetRef
+	if err != nil || to.Kind == "" || to.Name == "" || o.Spec.MaxReplicas < 1 || tooMany(len(o.Spec.Metrics)) {
 		return nil, errShape
 	}
 	h := &autoscaler{name: name, most: int(o.Spec.MaxReplicas)}
 	// The HPA controller matches on the group only (horizontal.go,
 	// RESTMappings): a workload named at another version of apps is scaled
-	// too, and is a blind spot here.
-	if o.Spec.ScaleTargetRef.APIVersion == kindDeployment[0] {
-		h.target = o.Spec.ScaleTargetRef.workload(namespace)
+	// too, and is a blind spot here. A name no workload can have is another
+	// kind's.
+	if to.valid() {
+		h.named = to.workload(namespace)
+	}
+	if to.APIVersion == kindDeployment[0] {
+		h.target, h.named = h.named, nil
 	}
 	for _, m := range o.Spec.Metrics {
 		src := map[string]*rawMetric{metricResource: m.Resource, metricContainerResource: m.ContainerResource,

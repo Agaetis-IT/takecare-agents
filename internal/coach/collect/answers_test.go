@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -227,6 +228,43 @@ func TestAligned(t *testing.T) {
 	}
 }
 
+// refusing answers every query with an error of the server's own.
+type refusing struct{}
+
+func (refusing) Call(context.Context, mcp.Endpoint, string, map[string]any) (mcp.Result, error) {
+	return mcp.Result{IsError: true, Text: "found duplicate series", Texts: 1}, nil
+}
+
+// What a review asked and what it kept, its notes among it, count against
+// its bounds from one namespace to the next.
+func TestSpentAcross(t *testing.T) {
+	at := span{in: window{recordedAt.Add(-time.Hour), recordedAt}, peaks: []v1alpha1.PeakName{"p"}}
+	// A past peak takes 21 queries a namespace, of which the six of Q-DATA
+	// alone are asked when they are refused.
+	for _, tc := range []struct {
+		name        string
+		asked, kept int
+		want        []v1alpha1.PeakBlindSpotReason
+	}{
+		{"room for both", maxQueries - 27, 0, []v1alpha1.PeakBlindSpotReason{v1alpha1.PeakBlindAnswerUnknown, v1alpha1.PeakBlindAnswerUnknown}},
+		{"for the first only", maxQueries - 26, 0, []v1alpha1.PeakBlindSpotReason{v1alpha1.PeakBlindAnswerUnknown, v1alpha1.PeakBlindAnswerCut}},
+		{"notes up to the bound", 0, maxKept - 1, []v1alpha1.PeakBlindSpotReason{v1alpha1.PeakBlindAnswerUnknown, v1alpha1.PeakBlindAnswerCut}},
+		{"and at it", 0, maxKept, []v1alpha1.PeakBlindSpotReason{v1alpha1.PeakBlindAnswerCut, v1alpha1.PeakBlindAnswerCut}},
+	} {
+		m, rv := &meters{caller: refusing{}, asked: tc.asked}, &review{notes: make([]v1alpha1.PeakNote, tc.kept)}
+		var got []v1alpha1.PeakBlindSpotReason
+		for _, namespace := range []string{"shop", "pay"} {
+			if _, err := m.usage(t.Context(), rv, replayed, namespace, at); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, rv.unseen[len(rv.unseen)-1].Reason)
+		}
+		if diff := cmp.Diff(tc.want, got); diff != "" {
+			t.Errorf("%s: why each namespace is blind (-want +got):\n%s", tc.name, diff)
+		}
+	}
+}
+
 // The bounds of a review, each at its edge: a server that stays silent, the
 // queries, and what is kept.
 func TestSpent(t *testing.T) {
@@ -244,8 +282,15 @@ func TestSpent(t *testing.T) {
 		{"no more", 0, 0, 21, maxKept, v1alpha1.PeakBlindAnswerCut},
 	} {
 		m := &meters{asked: tc.asked, silent: tc.silent, last: v1alpha1.PeakBlindConnectorNotReady}
-		if got := m.spent(tc.n, tc.kept); got != tc.want {
+		if got := m.spent("shop", tc.n, tc.kept); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	// A namespace's own: 8 failures and it is asked no more, the others are.
+	m := &meters{mute: map[string]failures{"shop": {8, v1alpha1.PeakBlindAnswerCut}, "pay": {7, v1alpha1.PeakBlindAnswerCut}}, silent: 15}
+	for namespace, want := range map[string]v1alpha1.PeakBlindSpotReason{"shop": v1alpha1.PeakBlindAnswerCut, "pay": "", "web": ""} {
+		if got := m.spent(namespace, 21, 0); got != want {
+			t.Errorf("%s: %q, want %q", namespace, got, want)
 		}
 	}
 	// The widest review: four peaks, 64 namespaces, each taking the most

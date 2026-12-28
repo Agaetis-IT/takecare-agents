@@ -6,6 +6,7 @@ package collect
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,10 +38,12 @@ const (
 	// namespaces, at the most one namespace takes over a window.
 	maxQueries = 4 * 64 * (2*maxSlices + 9)
 	// maxFailures is how many calls may give no answer, each up to
-	// callTimeout, before the review stops asking.
-	maxFailures = 32
-	// maxKept is how many findings and blind spots a review may hold when
-	// it asks for one more namespace: about 50 MiB of the operator's.
+	// callTimeout, before the review stops asking, and maxFailuresEach how
+	// many of them one namespace counts for before it is asked no more.
+	maxFailures     = 32
+	maxFailuresEach = 8
+	// maxKept is how many findings, blind spots and notes a review may hold
+	// when it asks for one more namespace: about 50 MiB of the operator's.
 	maxKept = 50_000
 )
 
@@ -113,15 +116,27 @@ type meters struct {
 	// answer; last is why the last of these had none.
 	asked, silent int
 	last          v1alpha1.PeakBlindSpotReason
+	// mute are the namespaces', each counted up to maxFailuresEach.
+	mute map[string]failures
 }
 
-// spent says why n more queries would pass the review's bounds, if so, when
-// it has kept so many findings and blind spots. It looks at counts, never at
-// the clock: the same answers give the same result.
-func (m *meters) spent(n, kept int) v1alpha1.PeakBlindSpotReason {
+// failures are the queries of a namespace without an answer, and why the
+// last of them had none.
+type failures struct {
+	n    int
+	last v1alpha1.PeakBlindSpotReason
+}
+
+// spent says why n more queries on a namespace would pass the review's
+// bounds, if so, when it has kept so many findings, blind spots and notes.
+// It looks at counts, never at the clock: the same answers give the same
+// result.
+func (m *meters) spent(namespace string, n, kept int) v1alpha1.PeakBlindSpotReason {
 	switch {
 	case m.silent >= maxFailures:
 		return m.last
+	case m.mute[namespace].n >= maxFailuresEach:
+		return m.mute[namespace].last
 	case m.asked+n > maxQueries, kept >= maxKept:
 		return v1alpha1.PeakBlindAnswerCut
 	}
@@ -141,10 +156,18 @@ func (m *meters) run(ctx context.Context, namespace string, questions []*questio
 	}
 	m.asked += len(questions)
 	for _, q := range questions {
-		if q.silent {
-			m.silent++
-			m.last = q.why
+		if !q.silent {
+			continue
 		}
+		own := m.mute[namespace]
+		if m.last, own.last = q.why, q.why; own.n < maxFailuresEach {
+			own.n++
+			m.silent++
+		}
+		if m.mute == nil {
+			m.mute = map[string]failures{}
+		}
+		m.mute[namespace] = own
 	}
 	return nil
 }
@@ -185,6 +208,9 @@ func (m *meters) ask(ctx context.Context, namespace string, q *question) error {
 			q.why = v1alpha1.PeakBlindAnswerCut
 		case err != nil:
 			q.why = v1alpha1.PeakBlindAnswerUnknown
+		case q.id == QuerySamples, q.id == QueryOOMKilled:
+			// No sample, and no kill.
+			maps.DeleteFunc(q.values, func(_ series, n float64) bool { return n <= 0 })
 		}
 	}
 	return nil
@@ -236,7 +262,7 @@ func (m *meters) usage(ctx context.Context, rv *review, r reading, namespace str
 		}
 	}
 	parts := in.slices()
-	if why := m.spent(2*len(parts)+len(r.feeds)-1, len(rv.hits)+len(rv.unseen)); why != "" {
+	if why := m.spent(namespace, 2*len(parts)+len(r.feeds)-1, len(rv.hits)+len(rv.unseen)+len(rv.notes)); why != "" {
 		blind(why, in.String(), r.all())
 		return nil, nil
 	}

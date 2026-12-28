@@ -143,7 +143,7 @@ func TestVertical(t *testing.T) {
 			expect(t, "findings", findings(res), tc.findings)
 			var unseen []string
 			if tc.name == "two" {
-				unseen = []string{"AnswerUnknown kubernetes:shop/Deployment/api: [R-LIM V-MAX V-HPA]"}
+				unseen = []string{"AnswerUnknown kubernetes:shop/Deployment/api: [H-MAX H-HEAD H-FIX R-LIM D-ZERO D-NONE V-MAX V-HPA]"}
 			}
 			expect(t, "blind spots", blind(res), unseen)
 			if got := slices.Contains(notes(res), string(v1alpha1.NoteProjectionByReplicas)); got != tc.byReplicas {

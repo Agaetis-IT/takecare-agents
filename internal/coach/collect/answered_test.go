@@ -188,8 +188,12 @@ func TestAnyOrder(t *testing.T) {
 type fleet struct {
 	n int
 	// all makes every container give in every way there is.
-	all  bool
+	all bool
+	// fail is every call's error, said its failure, or those of the first
+	// mute namespaces only.
 	fail error
+	said string
+	mute int
 	// stop ends the review at that query.
 	stop  int64
 	end   context.CancelFunc
@@ -204,12 +208,17 @@ func (f *fleet) Call(ctx context.Context, _ mcp.Endpoint, tool string, args map[
 		f.end()
 		return mcp.Result{}, ctx.Err()
 	}
-	if f.fail != nil {
-		return mcp.Result{}, f.fail
-	}
 	id, ns, _, at, err := collecttest.Asked(args)
 	if err != nil {
 		return mcp.Result{}, err
+	}
+	if f.mute == 0 || ns < fmt.Sprintf("ns-%02d", f.mute) {
+		switch {
+		case f.fail != nil:
+			return mcp.Result{}, f.fail
+		case f.said != "":
+			return mcp.Result{Text: f.said, Texts: 1, IsError: true}, nil
+		}
 	}
 	rows := make([]string, 0, f.n)
 	for i := range f.n {
@@ -313,13 +322,15 @@ func TestWidestReview(t *testing.T) {
 func TestSilentServer(t *testing.T) {
 	for name, tc := range map[string]struct {
 		fail error
+		said string
 		why  v1alpha1.PeakBlindSpotReason
 	}{
-		"no answer in time": {context.DeadlineExceeded, v1alpha1.PeakBlindAnswerCut},
-		"no server":         {errors.New("connection refused"), v1alpha1.PeakBlindConnectorNotReady},
+		"no answer in time":          {context.DeadlineExceeded, "", v1alpha1.PeakBlindAnswerCut},
+		"no server":                  {errors.New("connection refused"), "", v1alpha1.PeakBlindConnectorNotReady},
+		"the server's own time over": {nil, "query timed out in expression evaluation", v1alpha1.PeakBlindAnswerCut},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, in := &fleet{n: 1, fail: tc.fail}, widest(t)
+			f, in := &fleet{n: 1, fail: tc.fail, said: tc.said}, widest(t)
 			in.Peaks = in.Peaks[:1]
 			res, err := collect.Collect(t.Context(), f, in)
 			if err != nil {
@@ -343,6 +354,32 @@ func TestSilentServer(t *testing.T) {
 				t.Errorf("%d namespaces blind, want 64", seen)
 			}
 		})
+	}
+}
+
+// Three namespaces that never answer do not end the reading of the others.
+func TestSilentNamespaces(t *testing.T) {
+	f := &fleet{n: 1, fail: context.DeadlineExceeded, mute: 3}
+	res, err := collect.Collect(t.Context(), f, widest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Six queries of each at a peak, the ninth failure in the second one;
+	// 21 of each of the others, at the four.
+	if n, want := int(f.calls.Load()), 3*12+61*4*21; n != want {
+		t.Errorf("%d queries, want %d", n, want)
+	}
+	seen := 0
+	for _, b := range res.BlindSpots {
+		if b.Reason == v1alpha1.PeakBlindAnswerCut {
+			seen++
+			if !strings.Contains(b.Ref, ":ns-00/") && !strings.Contains(b.Ref, ":ns-01/") && !strings.Contains(b.Ref, ":ns-02/") {
+				t.Errorf("%s is blind", b.Ref)
+			}
+		}
+	}
+	if seen != 3*4 {
+		t.Errorf("%d windows blind, want 12", seen)
 	}
 }
 

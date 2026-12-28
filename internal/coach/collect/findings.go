@@ -160,7 +160,9 @@ func byWorkload(a, b v1alpha1.WorkloadRef) int {
 
 // result is what the review found: sorted, then bounded.
 func (rv *review) result() Result {
-	out := Result{Peaks: rv.peaks, BlindSpots: rv.spots()}
+	out := Result{Peaks: rv.peaks, Notes: rv.listed()}
+	rv.unsaid(out.Notes)
+	out.BlindSpots = rv.spots()
 	// Before a finding is written once per peak: they share its facts.
 	for _, h := range rv.hits {
 		if h.n > maxFacts {
@@ -172,7 +174,7 @@ func (rv *review) result() Result {
 			scrub(reflect.ValueOf(v))
 		}
 	}
-	for _, v := range []any{&out.Peaks, &out.BlindSpots, &rv.future, &rv.notes} {
+	for _, v := range []any{&out.Peaks, &out.BlindSpots, &out.Notes, &rv.future} {
 		scrub(reflect.ValueOf(v))
 	}
 	slices.SortFunc(rv.hits, func(a, b *hit) int {
@@ -189,21 +191,75 @@ func (rv *review) result() Result {
 	slices.SortStableFunc(out.Findings, func(a, b v1alpha1.PeakFinding) int {
 		return slices.Index(severities, a.Severity) - slices.Index(severities, b.Severity)
 	})
-	slices.SortFunc(rv.notes, func(a, b v1alpha1.PeakNote) int {
-		return cmp.Or(byWorkload(a.Workload, b.Workload), cmp.Compare(a.Reason, b.Reason))
-	})
 	for _, peak := range rv.future {
 		out.Verdicts = append(out.Verdicts, v1alpha1.PeakVerdictLine{Peak: peak, Verdict: verdict(peak, out.Findings)})
-		for _, n := range rv.notes {
-			if n.Peak == "" || n.Peak == peak {
-				n.Peak = peak
-				out.Notes = append(out.Notes, n)
-			}
-		}
 	}
 	out.count()
 	out.bound(v1alpha1.MaxReviewResultBytes)
 	return out
+}
+
+// listed are the notes, in the order of the peaks they are written at.
+func (rv *review) listed() []v1alpha1.PeakNote {
+	slices.SortFunc(rv.notes, func(a, b v1alpha1.PeakNote) int {
+		return cmp.Or(byWorkload(a.Workload, b.Workload), cmp.Compare(a.Reason, b.Reason))
+	})
+	var out []v1alpha1.PeakNote
+	for _, peak := range rv.future {
+		for _, n := range rv.notes {
+			if n.Peak == "" || n.Peak == peak {
+				n.Peak = peak
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// unsaid declares, by peak, the baselines held back whose note the API's
+// bound cuts: no finding says it, and a projection from one is too low.
+func (rv *review) unsaid(notes []v1alpha1.PeakNote) {
+	lost := map[v1alpha1.PeakName]int{}
+	for _, n := range notes {
+		if ofHeld(n) != "" {
+			lost[n.Peak]++
+		}
+	}
+	for _, n := range shareNotes(notes) {
+		if ofHeld(n) != "" {
+			lost[n.Peak]--
+		}
+	}
+	for _, peak := range rv.future {
+		if n := lost[peak]; n > 0 {
+			rv.blindAt(peak, v1alpha1.PeakBlindNoBaselineData, fmt.Sprintf("%s: %d baselines held back", rv.metrics, n), projectionChecks)
+		}
+	}
+}
+
+// shareNotes keeps the notes to the API's bound, in their order: those of
+// a baseline held back have the room first. Each peak has its share of it,
+// then each namespace.
+func shareNotes(notes []v1alpha1.PeakNote) []v1alpha1.PeakNote {
+	if len(notes) <= v1alpha1.MaxPeakNotes {
+		return notes
+	}
+	var held, others []v1alpha1.PeakNote
+	for _, n := range notes {
+		if ofHeld(n) != "" {
+			held = append(held, n)
+		} else {
+			others = append(others, n)
+		}
+	}
+	peak := func(n v1alpha1.PeakNote) string { return string(n.Peak) }
+	namespace := func(n v1alpha1.PeakNote) string { return string(n.Workload.Namespace) }
+	held = share(held, v1alpha1.MaxPeakNotes, peak, namespace)
+	stays := map[v1alpha1.PeakNote]bool{}
+	for _, n := range slices.Concat(held, share(others, v1alpha1.MaxPeakNotes-len(held), peak, namespace)) {
+		stays[n] = true
+	}
+	return slices.DeleteFunc(slices.Clone(notes), func(n v1alpha1.PeakNote) bool { return !stays[n] })
 }
 
 func (h *hit) at(peak v1alpha1.PeakName) v1alpha1.PeakFinding {
@@ -259,13 +315,15 @@ func (r *Result) bound(limit int) {
 	own = share(own, v1alpha1.MaxPeakBlindSpots-min(len(spots), v1alpha1.MaxPeakBlindSpots/2), ofPeak, ofSpot)
 	spots = share(spots, v1alpha1.MaxPeakBlindSpots-len(own), ofSpot)
 	r.BlindSpots = slices.Concat(spots, own)
-	r.Notes = r.Notes[:min(notes, v1alpha1.MaxPeakNotes)]
+	r.Notes = shareNotes(r.Notes)
 
 	// The counts are outside the cap (spec 19 §6.3).
 	lists := *r
 	lists.Counts = v1alpha1.PeakReviewCounts{}
 	over := size(lists) - limit
-	r.Notes = cut(r.Notes, &over)
+	// A baseline held back stays said: a hundred such notes are a small part
+	// of the cap.
+	r.Notes = cut(r.Notes, &over, ofHeld)
 	// Each namespace's own first, whatever the others hold.
 	r.Changes = cut(r.Changes, &over, ofChange)
 	spots = cut(spots, &over, ofSpot)
@@ -304,6 +362,14 @@ func ofClosed(f v1alpha1.PeakFinding) string {
 func ofChange(c v1alpha1.PeakChange) string { return c.Target.Namespace }
 
 func ofPeak(b v1alpha1.PeakBlindSpot) string { return string(b.Peak) }
+
+// ofHeld makes each note of a baseline held back its own share.
+func ofHeld(n v1alpha1.PeakNote) string {
+	if n.Reason != v1alpha1.NoteBaselineSaturated {
+		return ""
+	}
+	return fmt.Sprintf("%s/%s/%s/%s", n.Peak, n.Workload.Namespace, n.Workload.Kind, n.Workload.Name)
+}
 
 // ofSpot is the workload's namespace, or the one in the ref; what names
 // none is its own share.

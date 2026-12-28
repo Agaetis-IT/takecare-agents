@@ -19,7 +19,9 @@ import (
 const groupVPA = "autoscaling.k8s.io"
 
 // verticalChecks are the layer's, and alone those of one workload that
-// several VPAs act on: V-MULTI says so, the others are not computed.
+// several VPAs act on: V-MULTI says so, the others are not computed. Its
+// projection is, on the template's request, which is not what runs: blind
+// too.
 var (
 	verticalChecks = []v1alpha1.PeakCheck{v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA, v1alpha1.CheckVPAMultiple}
 	aloneChecks    = []v1alpha1.PeakCheck{v1alpha1.CheckLimitRange, v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA}
@@ -78,7 +80,7 @@ func (s *space) vertical(ctx context.Context, rv *review) error {
 		}
 		if n := len(w.vpas); n > 1 {
 			rv.find(v1alpha1.CheckVPAMultiple, w.ref, s.reference(groupVPA, kindVPA, w.vpas[0].name), count("verticalPodAutoscalers", n, "spec.targetRef"))
-			rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, s.ref(string(w.ref.Kind)), w.ref.Name, aloneChecks)
+			rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, s.ref(string(w.ref.Kind)), w.ref.Name, slices.Concat(aloneChecks, projectionChecks))
 		}
 		v := w.vpa()
 		if v == nil {

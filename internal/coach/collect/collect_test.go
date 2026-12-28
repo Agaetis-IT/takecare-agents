@@ -253,7 +253,7 @@ func TestAutoscaling(t *testing.T) {
 		{name: "another kind of workload", objects: strings.Replace(hpa("roll", "roll", cpuTarget, "[]"), "apiVersion: apps/v1, kind: Deployment", "apiVersion: argoproj.io/v1alpha1, kind: Rollout", 1),
 			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/roll: [H-MAX H-HEAD H-REQ H-ACT H-FIX V-HPA]"}},
 		{name: "another version of the workload's group", objects: strings.Replace(hpa("old", "api", cpuTarget, "[]"), "apiVersion: apps/v1", "apiVersion: apps/v1beta1", 1),
-			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/old: [H-MAX H-HEAD H-REQ H-ACT H-FIX V-HPA]"}},
+			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/old: [H-MAX H-HEAD H-REQ H-ACT H-FIX D-ZERO D-NONE V-HPA]"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := review(t, input(shop), tc.objects+pdb("api", "api", "maxUnavailable: 1"))

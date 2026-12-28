@@ -37,38 +37,52 @@ var baselines = reading{empty: v1alpha1.PeakBlindNoBaselineData, feeds: []feed{
 	{QueryPending, projectionChecks},
 }}
 
-// need is how many pods a workload runs at a peak, and what says so.
-type need struct {
-	pods int
+// pods is a count of them, and what says so.
+type pods struct {
+	n    int
 	from string
 }
+
+// most is the larger of two counts, the first of equal ones.
+func most(a, b pods) pods {
+	if b.n > a.n {
+		return b
+	}
+	return a
+}
+
+// need is how many pods a workload needs at a peak, and how many can run:
+// an autoscaler stops at its maximum, and nothing adds a fixed one's.
+type need struct{ needed, able pods }
 
 // need is the larger of the workload's replicas today and its projected
 // pods at the peak, when they are known.
 func (s *space) need(peak v1alpha1.PeakName, w *workload) need {
-	n := need{w.replicas, fieldReplicas}
-	if p, ok := s.needs[peak][w]; ok && p.pods > n.pods {
-		return p
-	}
-	return n
+	today, n := pods{w.replicas, fieldReplicas}, s.needs[peak][w]
+	return need{most(today, n.needed), most(today, n.able)}
 }
 
-// forecast projects a workload: use grows with the load, and each pod, or
-// each autoscaler's pod, takes per of it. fixed is a count no load moves.
+// forecast projects a workload. fixed is a count no load moves; without it
+// there is one part per autoscaler, or one for a workload without any.
 type forecast struct {
-	from  QueryID
-	use   int64
-	per   []int64
 	fixed bool
+	parts []part
 }
 
-// pods are those the i-th divisor gives at a load in percent.
-func (f forecast) pods(i int, load int32) int {
+// part is a use that grows with the load, of which each pod takes per.
+type part struct {
+	from     QueryID
+	use, per int64
+}
+
+// pods are those the i-th part gives at a load in percent.
+func (f forecast) pods(i int, load int32) pods {
+	p := f.parts[i]
 	if f.fixed {
-		return int(f.use)
+		return pods{int(p.use), string(p.from)}
 	}
-	n := f.use * int64(load)
-	return int(min((n+f.per[i]-1)/f.per[i], maxPods))
+	n := p.use * int64(load)
+	return pods{int(min((n+p.per-1)/p.per, maxPods)), string(p.from)}
 }
 
 // project computes what the usage makes of each workload at its peaks, and
@@ -77,6 +91,16 @@ func (s *space) project(ctx context.Context, rv *review, u *usage, headroom int)
 	for _, w := range s.workloads {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if len(w.hpas) == 0 && (w.unsure || s.hpaUnread) {
+			// How it scales is not known. An autoscaler at another version
+			// has said so already.
+			for _, p := range u.peaks {
+				if !w.unsure {
+					rv.blindWorkload(p, v1alpha1.PeakBlindAnswerUnknown, w.ref, projectionChecks)
+				}
+			}
+			continue
 		}
 		f, why := s.forecast(w, u)
 		held, known := s.heldBack(w, u)
@@ -109,9 +133,16 @@ func (s *space) project(ctx context.Context, rv *review, u *usage, headroom int)
 // compare holds a workload's projected pods at a peak against its bounds.
 func (s *space) compare(rv *review, peak v1alpha1.PeakName, w *workload, f forecast, headroom int) {
 	load := rv.peaks[rv.peakRank(peak)].LoadPercent
-	most := 0
-	for i := range max(len(f.per), 1) {
-		most = max(most, f.pods(i, load))
+	var n need
+	for i := range f.parts {
+		p := f.pods(i, load)
+		n.needed = most(n.needed, p)
+		if i < len(w.hpas) {
+			if h := w.hpas[i]; p.n > h.most {
+				p = pods{h.most, shorten(kindHPA[1] + "/" + h.name + ": " + fieldMaxReplicas)}
+			}
+			n.able = most(n.able, p)
+		}
 	}
 	if s.needs == nil {
 		s.needs = map[v1alpha1.PeakName]map[*workload]need{}
@@ -119,26 +150,25 @@ func (s *space) compare(rv *review, peak v1alpha1.PeakName, w *workload, f forec
 	if s.needs[peak] == nil {
 		s.needs[peak] = map[*workload]need{}
 	}
-	from := string(f.from)
-	s.needs[peak][w] = need{most, from}
+	s.needs[peak][w] = n
 	if f.fixed {
 		return
 	}
-	if len(w.hpas) == 0 && most > w.replicas {
+	if len(w.hpas) == 0 && n.needed.n > w.replicas {
 		rv.findAt(peak, v1alpha1.CheckFixedReplicas, v1alpha1.PeakTight, w.ref,
 			v1alpha1.ObjectReference{Group: "apps", Kind: string(w.ref.Kind), Namespace: s.name, Name: w.ref.Name},
-			count(factProjected, most, from), count("replicas", w.replicas, fieldReplicas))
+			count(factProjected, n.needed.n, n.needed.from), count("replicas", w.replicas, fieldReplicas))
 	}
 	for i, h := range w.hpas {
-		pods := f.pods(min(i, len(f.per)-1), load)
-		bound := count("maxReplicas", h.most, "spec.maxReplicas")
+		p := f.pods(i, load)
+		bound := count("maxReplicas", h.most, fieldMaxReplicas)
 		object := s.reference("autoscaling", kindHPA, h.name)
 		switch {
-		case pods > h.most:
-			rv.findAt(peak, v1alpha1.CheckHPAMax, v1alpha1.PeakGives, w.ref, object, count(factProjected, pods, from), bound)
-		case pods*(100+headroom) > h.most*100:
-			rv.findAt(peak, v1alpha1.CheckHPAHeadroom, v1alpha1.PeakTight, w.ref, object, count(factProjected, pods, from),
-				count("podsWithMargin", (pods*(100+headroom)+99)/100, from), bound)
+		case p.n > h.most:
+			rv.findAt(peak, v1alpha1.CheckHPAMax, v1alpha1.PeakGives, w.ref, object, count(factProjected, p.n, p.from), bound)
+		case p.n*(100+headroom) > h.most*100:
+			rv.findAt(peak, v1alpha1.CheckHPAHeadroom, v1alpha1.PeakTight, w.ref, object, count(factProjected, p.n, p.from),
+				count("podsWithMargin", (p.n*(100+headroom)+99)/100, p.from), bound)
 		}
 	}
 }
@@ -165,31 +195,46 @@ func (s *space) forecast(w *workload, u *usage) (forecast, v1alpha1.PeakBlindSpo
 	case s.partial[kindLimitRange] && w.pod.request(corev1.ResourceCPU) == nil && slices.ContainsFunc(w.containers, bare):
 		// A LimitRange not read may give the request that is missing.
 		return forecast{}, v1alpha1.PeakBlindAnswerUnknown
-	case s.byReplicas(w):
-		return forecast{from: QueryReplicas, use: int64(math.Ceil(u.answers[QueryReplicas][row])), per: []int64{100}}, measured(QueryReplicas)
-	case len(w.hpas) == 0 && w.movedCPU() && v.mode != vpaInitial:
+	case !s.undivided(w) && len(w.hpas) == 0 && w.movedCPU() && v.mode != vpaInitial:
 		// The VPA grows each pod, not their count.
-		return forecast{from: QueryCPU, use: int64(w.replicas), fixed: true}, measured(QueryCPU)
+		return forecast{fixed: true, parts: []part{{from: QueryCPU, use: int64(w.replicas)}}}, measured(QueryCPU)
 	}
-	request := s.podRequest(w)
-	if request <= 0 {
-		return forecast{}, v1alpha1.PeakBlindAnswerUnknown
+	replicas := part{QueryReplicas, int64(math.Ceil(u.answers[QueryReplicas][row])), 100}
+	cpu := part{QueryCPU, int64(math.Ceil(u.answers[QueryCPU][row]*microCores - noise*microCores)), s.podRequest(w) * 100}
+	if s.undivided(w) {
+		cpu = replicas
 	}
-	f := forecast{from: QueryCPU, use: int64(math.Ceil(u.answers[QueryCPU][row]*microCores - noise*microCores))}
-	for _, h := range w.hpas {
-		// Of several CPU targets the lowest asks for the most pods.
-		target := int32(1e6)
-		for _, m := range h.metrics {
-			if m.resource == corev1.ResourceCPU {
-				target = min(target, m.utilization)
-			}
-		}
-		f.per = append(f.per, request*int64(target))
-	}
+	var f forecast
 	if len(w.hpas) == 0 {
-		f.per = []int64{request * 100}
+		f.parts = []part{cpu}
 	}
-	return f, measured(QueryCPU)
+	for _, h := range w.hpas {
+		// Each autoscaler counts its own way.
+		p := cpu
+		switch {
+		case h.byReplicas():
+			p = replicas
+		case p.from == QueryCPU:
+			// Of several CPU targets the lowest asks for the most pods.
+			target := int32(1e6)
+			for _, m := range h.metrics {
+				if m.resource == corev1.ResourceCPU {
+					target = min(target, m.utilization)
+				}
+			}
+			p.per = p.per / 100 * int64(target)
+		}
+		f.parts = append(f.parts, p)
+	}
+	for _, p := range f.parts {
+		if p.per <= 0 {
+			return forecast{}, v1alpha1.PeakBlindAnswerUnknown
+		}
+		if why := measured(p.from); why != "" {
+			return f, why
+		}
+	}
+	return f, ""
 }
 
 // podRequest is a pod's CPU request in millionths of a core: its own, else
@@ -263,9 +308,9 @@ func (s *space) heldBack(w *workload, u *usage) (held, known bool) {
 func (m *meters) future(ctx context.Context, rv *review, spaces []*space, now time.Time, headroom int) error {
 	for _, sp := range rv.spans(baselines, now, true) {
 		for _, s := range spaces {
-			if len(s.workloads) == 0 || s.partial[kindHPA] {
-				// Without its autoscalers no workload can be projected: a
-				// blind spot already, from the objects.
+			if len(s.workloads) == 0 || s.partial[kindHPA] && !s.hpaUnread {
+				// Without the list of autoscalers no workload can be
+				// projected: a blind spot already, from the objects.
 				continue
 			}
 			u, err := m.usage(ctx, rv, baselines, s.name, sp)

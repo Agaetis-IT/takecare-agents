@@ -378,6 +378,74 @@ func TestThin(t *testing.T) {
 	}
 }
 
+// A baseline held back is said, in a note or in a blind spot of its peak.
+func TestHeldBackSaid(t *testing.T) {
+	on := func(namespace string, i int) v1alpha1.WorkloadRef {
+		return v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.WorkloadDeployment, Name: fmt.Sprintf("w%03d", i)}
+	}
+	reviewed := func(p1, p2 int) Result {
+		rv := &review{future: []v1alpha1.PeakName{"p1", "p2"}, metrics: "prometheus", peaks: []v1alpha1.ReviewedPeak{{Name: "p1"}, {Name: "p2"}}}
+		for i := range 200 {
+			rv.note("", v1alpha1.NoteProjectionByReplicas, on("a", i))
+		}
+		for i := range p1 {
+			rv.note("p1", v1alpha1.NoteBaselineSaturated, on("loud", i))
+		}
+		rv.note("p1", v1alpha1.NoteBaselineSaturated, on("quiet", 0))
+		for i := range p2 {
+			rv.note("p2", v1alpha1.NoteBaselineSaturated, on("loud", i))
+		}
+		return rv.result()
+	}
+	held := func(r Result) map[string]int {
+		n := map[string]int{}
+		for _, note := range r.Notes {
+			if note.Reason == v1alpha1.NoteBaselineSaturated {
+				n[string(note.Peak)+" "+string(note.Workload.Namespace)]++
+			}
+		}
+		return n
+	}
+	// The others are 200 at each peak, before those of loud and quiet.
+	for _, tc := range []struct {
+		name    string
+		p1, p2  int
+		held    map[string]int
+		omitted int32
+		blind   []string
+	}{
+		{"all of them fit", 89, 10, map[string]int{"p1 loud": 89, "p1 quiet": 1, "p2 loud": 10}, 400, nil},
+		{"one too many", 90, 10, map[string]int{"p1 loud": 90, "p1 quiet": 1, "p2 loud": 9}, 401, []string{"p2 NoBaselineData prometheus: 1 baselines held back"}},
+		{"a peak that takes the room", 150, 10, map[string]int{"p1 loud": 98, "p1 quiet": 1, "p2 loud": 1}, 461,
+			[]string{"p1 NoBaselineData prometheus: 52 baselines held back", "p2 NoBaselineData prometheus: 9 baselines held back"}},
+	} {
+		r := reviewed(tc.p1, tc.p2)
+		if diff := cmp.Diff(tc.held, held(r)); diff != "" {
+			t.Errorf("%s: notes (-want +got):\n%s", tc.name, diff)
+		}
+		if len(r.Notes) != v1alpha1.MaxPeakNotes || r.Counts.NotesOmitted != tc.omitted {
+			t.Errorf("%s: %d notes, %d omitted, want %d", tc.name, len(r.Notes), r.Counts.NotesOmitted, tc.omitted)
+		}
+		var blind []string
+		for _, b := range r.BlindSpots {
+			blind = append(blind, fmt.Sprintf("%s %s %s", b.Peak, b.Reason, b.Ref))
+			if !slices.Equal(b.Checks, projectionChecks) {
+				t.Errorf("%s: %s blinds %v", tc.name, b.Ref, b.Checks)
+			}
+		}
+		if diff := cmp.Diff(tc.blind, blind); diff != "" {
+			t.Errorf("%s: blind spots (-want +got):\n%s", tc.name, diff)
+		}
+	}
+
+	// The byte cap takes the others only.
+	r := reviewed(30, 0)
+	r.bound(capped(r) - 5000)
+	if diff := cmp.Diff(map[string]int{"p1 loud": 30, "p1 quiet": 1}, held(r)); diff != "" || len(r.Notes) >= v1alpha1.MaxPeakNotes {
+		t.Errorf("%d notes past the byte cap, held back (-want +got):\n%s", len(r.Notes), diff)
+	}
+}
+
 // The namespaces share the blind spots, and at the API's bound on
 // namespaces each keeps its own of everything: the facts go first.
 func TestNamespacesShare(t *testing.T) {
