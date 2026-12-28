@@ -1,0 +1,41 @@
+{
+  "content": [
+    {
+      "text": "NAMESPACE   APIVERSION   KIND         NAME           READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES                                                                       SELECTOR           LABELS\ndemo-apps   apps/v1      Deployment   checkout-api   0/2     0            0           4s    app,proxy    registry.example.test/checkout-api:1.0.0,registry.example.test/proxy:1.0.0   app=checkout-api   app.kubernetes.io/part-of=takecare-demo\ndemo-apps   apps/v1      Deployment   web            0/1     0            0           4s    app          registry.example.test/web:1.0.0                                              app=web            <none>\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "items": [
+      {
+        "Age": "4s",
+        "Available": 0,
+        "Containers": "app,proxy",
+        "Images": "registry.example.test/checkout-api:1.0.0,registry.example.test/proxy:1.0.0",
+        "Labels": "app.kubernetes.io/part-of=takecare-demo",
+        "Name": "checkout-api",
+        "Namespace": "demo-apps",
+        "Ready": "0/2",
+        "Selector": "app=checkout-api",
+        "Up-to-date": 0,
+        "apiVersion": "apps/v1",
+        "kind": "Deployment"
+      },
+      {
+        "Age": "4s",
+        "Available": 0,
+        "Containers": "app",
+        "Images": "registry.example.test/web:1.0.0",
+        "Labels": "<none>",
+        "Name": "web",
+        "Namespace": "demo-apps",
+        "Ready": "0/1",
+        "Selector": "app=web",
+        "Up-to-date": 0,
+        "apiVersion": "apps/v1",
+        "kind": "Deployment"
+      }
+    ]
+  }
+}

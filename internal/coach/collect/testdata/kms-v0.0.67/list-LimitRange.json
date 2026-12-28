@@ -1,0 +1,21 @@
+{
+  "content": [
+    {
+      "text": "NAMESPACE   APIVERSION   KIND         NAME     CREATED AT             LABELS\ndemo-apps   v1           LimitRange   bounds   2026-12-26T13:02:01Z   <none>\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "items": [
+      {
+        "Created At": "2026-12-26T13:02:01Z",
+        "Labels": "<none>",
+        "Name": "bounds",
+        "Namespace": "demo-apps",
+        "apiVersion": "v1",
+        "kind": "LimitRange"
+      }
+    ]
+  }
+}

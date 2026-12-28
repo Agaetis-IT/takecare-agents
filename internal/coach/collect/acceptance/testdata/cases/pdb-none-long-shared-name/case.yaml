@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §6.3: when a Deployment and a StatefulSet share a name, "the second
+  one's budget is named `<name>-<kind>`, in lower case, shortened and ended with
+  a digest when that name is taken or passes 253 characters".
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

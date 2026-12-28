@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §5.8: a container's policy is "the first whose `containerName` is its
+  own, else the last one for `*`": the last one's minAllowed is above the
+  LimitRange max, although the first one is Off.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

@@ -1,0 +1,382 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package collect
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/mcp"
+)
+
+const (
+	toolList = "resources_list"
+	toolGet  = "resources_get"
+	// callTimeout bounds one call: past it, its answer counts as cut.
+	callTimeout = 30 * time.Second
+	// maxGets bounds the objects one review gets one by one, all
+	// connectors together.
+	maxGets = 2000
+	// maxBytes bounds the answers one review reads, and so what it keeps
+	// of them: 32 KiB for each of maxGets objects, several times a usual
+	// workload's, in an operator limited to 512 MiB by default. What one
+	// answer may weigh is the client's to bound.
+	maxBytes = 64 << 20
+	// readConcurrency is how many calls run at once.
+	readConcurrency = 8
+	// readWave is how many calls are charged to maxBytes together, in
+	// their own order: the same answers are cut at the same place.
+	readWave = 8 * readConcurrency
+	// maxTogether is the most one of the calls that run at once may read,
+	// 2 MiB for them all. A larger answer is asked for again, alone.
+	maxTogether = 256 << 10
+)
+
+// reasonGone is an object deleted between its list and its get: it no
+// longer exists, which is no blind spot. Never in a result.
+const reasonGone v1alpha1.PeakBlindSpotReason = "gone"
+
+// space is what was read of one namespace, each list sorted by name.
+type space struct {
+	connector string
+	name      string
+	workloads []*workload
+	hpas      []*autoscaler
+	ranges    []*limitRange
+	budgets   []*budget
+	vpas      []*vpa
+	// partial are the kinds not fully read: "there is none" cannot be said
+	// of them.
+	partial map[[2]string]bool
+	// filled are the resources for which a LimitRange gives a container
+	// without a request one. Set by link.
+	filled map[corev1.ResourceName]bool
+}
+
+// link gives each workload what scales it and what acts on it, so that no
+// check goes through the whole namespace for each workload.
+func (s *space) link() {
+	byRef := make(map[v1alpha1.WorkloadRef]*workload, len(s.workloads))
+	for _, w := range s.workloads {
+		byRef[w.ref] = w
+	}
+	for _, h := range s.hpas {
+		if h.target != nil && byRef[*h.target] != nil {
+			w := byRef[*h.target]
+			w.hpas = append(w.hpas, h)
+		}
+	}
+	for _, v := range s.vpas {
+		if v.target != nil && v.mode != vpaOff && byRef[*v.target] != nil {
+			w := byRef[*v.target]
+			w.vpas = append(w.vpas, v)
+		}
+	}
+	s.filled = map[corev1.ResourceName]bool{}
+	for _, l := range s.ranges {
+		for _, i := range l.items {
+			for _, r := range resources {
+				// The API server derives a default request from the default
+				// limit, and that one from the maximum.
+				if i.Type == corev1.LimitTypeContainer && (i.DefaultRequest.of(r) != nil || i.Default.of(r) != nil || i.Max.of(r) != nil) {
+					s.filled[r] = true
+				}
+			}
+		}
+	}
+}
+
+func (s *space) keep(o any) {
+	switch o := o.(type) {
+	case *workload:
+		s.workloads = append(s.workloads, o)
+	case *autoscaler:
+		s.hpas = append(s.hpas, o)
+	case *limitRange:
+		s.ranges = append(s.ranges, o)
+	case *budget:
+		s.budgets = append(s.budgets, o)
+	case *vpa:
+		s.vpas = append(s.vpas, o)
+	}
+}
+
+// batch is one kind of one namespace: its list, then a get per name. why
+// is how the list failed, empty when it was read.
+type batch struct {
+	cluster *Cluster
+	space   *space
+	kind    [2]string
+	why     v1alpha1.PeakBlindSpotReason
+	names   []string
+	gets    []*job
+}
+
+// job is one call of a batch: its list when it has no name, else the get
+// of that object. why is how it failed, empty when it was read.
+type job struct {
+	batch  *batch
+	name   string
+	size   int
+	why    v1alpha1.PeakBlindSpotReason
+	names  []string
+	object any
+	// alone is a call that must not run beside another: its answer is
+	// large, or nothing says how large it is.
+	alone bool
+}
+
+// read reads the scope through its clusters, and declares in rv what it
+// could not. A namespace is read by the first connector that has it: a
+// workload's reference names no cluster, so the same namespace on another
+// one is ConnectorNotReady there. An error only when ctx ended.
+func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, error) {
+	var spaces []*space
+	var batches []*batch
+	var lists []*job
+	// The cluster each namespace is left to.
+	taken := map[string]*Cluster{}
+	for i := range in.Clusters {
+		cl := &in.Clusters[i]
+		for _, ns := range cl.Namespaces {
+			if !slices.Contains(in.Spec.Scope.Namespaces, v1alpha1.Namespace(ns)) {
+				continue
+			}
+			by := taken[ns]
+			if by == cl {
+				continue
+			}
+			if by == nil {
+				taken[ns] = cl
+			}
+			if cl.NotReady || by != nil {
+				rv.blind(v1alpha1.PeakBlindConnectorNotReady, cl.Connector+":"+ns, objectChecks)
+				continue
+			}
+			s := &space{connector: cl.Connector, name: ns, partial: map[[2]string]bool{}}
+			spaces = append(spaces, s)
+			for _, kind := range mcp.CoachKinds {
+				b := &batch{cluster: cl, space: s, kind: kind}
+				batches, lists = append(batches, b), append(lists, &job{batch: b})
+			}
+		}
+	}
+	for _, ns := range in.Spec.Scope.Namespaces {
+		if taken[string(ns)] == nil {
+			rv.blind(v1alpha1.PeakBlindConnectorNotReady, string(ns), objectChecks)
+		}
+	}
+	r := &reader{caller: caller, left: maxBytes}
+	if err := r.run(ctx, lists); err != nil {
+		return nil, err
+	}
+	for _, j := range lists {
+		j.batch.why, j.batch.names = j.why, j.names
+	}
+	budgetGets(batches, maxGets)
+	var gets []*job
+	for _, b := range batches {
+		for _, name := range b.names {
+			b.gets = append(b.gets, &job{batch: b, name: name})
+		}
+		gets = append(gets, b.gets...)
+	}
+	if err := r.run(ctx, gets); err != nil {
+		return nil, err
+	}
+	for _, b := range batches {
+		b.settle(rv)
+	}
+	for _, s := range spaces {
+		s.link()
+	}
+	return spaces, nil
+}
+
+// budgetGets cuts each batch whose objects would pass the bound: nothing
+// of it is read, so that a part is never taken for the whole. Namespaces
+// share the bound: each may use an equal part, and what the smaller ones
+// leave goes to the larger ones.
+func budgetGets(batches []*batch, limit int) {
+	needs := map[*space]int{}
+	var spaces []*space
+	for _, b := range batches {
+		if _, known := needs[b.space]; !known {
+			spaces = append(spaces, b.space)
+		}
+		needs[b.space] += len(b.names)
+	}
+	slices.SortStableFunc(spaces, func(a, b *space) int { return needs[a] - needs[b] })
+	for i, s := range spaces {
+		part := limit / (len(spaces) - i)
+		for _, b := range batches {
+			if b.space != s {
+				continue
+			}
+			if len(b.names) > part {
+				b.why, b.names = v1alpha1.PeakBlindAnswerCut, nil
+			}
+			part -= len(b.names)
+			limit -= len(b.names)
+		}
+	}
+}
+
+// reader runs a review's calls. left is how many bytes of answers it may
+// still read.
+type reader struct {
+	caller Caller
+	left   int
+}
+
+// run runs the calls, some at once, and those with a large answer one at a
+// time, each charged before the next. Past the byte budget the rest is cut:
+// not called, or dropped when it was. Only the operator's own client says
+// how much a call reads: through any other caller, each is alone.
+func (r *reader) run(ctx context.Context, jobs []*job) error {
+	_, measured := r.caller.(*mcp.Client)
+	for wave := range slices.Chunk(jobs, readWave) {
+		g, gctx := errgroup.WithContext(ctx)
+		g.SetLimit(readConcurrency)
+		for _, j := range wave {
+			if j.alone = !measured; measured && r.left >= 0 {
+				g.Go(func() error { return j.do(gctx, r.caller, maxTogether) })
+			}
+		}
+		if err := g.Wait(); err != nil {
+			return err
+		}
+		for _, j := range wave {
+			if j.alone && r.left >= 0 {
+				if err := j.do(ctx, r.caller, 0); err != nil {
+					return err
+				}
+			}
+			if r.left -= j.size; r.left < 0 && j.why == "" {
+				j.names, j.object, j.why = nil, nil, v1alpha1.PeakBlindAnswerCut
+			}
+		}
+	}
+	return nil
+}
+
+// do calls and parses, so that no answer outlives its call. Past limit,
+// when there is one, the job is left to run alone.
+func (j *job) do(ctx context.Context, caller Caller, limit int64) error {
+	b, tool := j.batch, toolList
+	if j.name != "" {
+		tool = toolGet
+	}
+	m := &meter{limit: limit}
+	res, why, err := b.call(ctx, caller, m, tool, j.name)
+	if j.alone = why != "" && m.over(); j.alone {
+		return err
+	}
+	j.size, j.why = len(res.Text)+len(res.Structured), why
+	if limit == 0 {
+		// A refused answer was read too.
+		j.size = max(j.size, int(m.read.Load()))
+	}
+	if err != nil || why != "" {
+		return err
+	}
+	if tool == toolList {
+		j.names, err = parseList(res, b.kind, b.space.name)
+	} else {
+		j.object, err = parseObject(res.Structured, b.kind, b.space.name, j.name)
+	}
+	switch {
+	case errors.Is(err, errPart):
+		j.why = v1alpha1.PeakBlindAnswerCut
+	case err != nil:
+		j.why = v1alpha1.PeakBlindAnswerUnknown
+	}
+	return nil
+}
+
+// call runs a tool and says why it gave nothing, if so. Neither the call's
+// error nor the server's text goes further. An error only when ctx ended.
+func (b *batch) call(ctx context.Context, caller Caller, m *meter, tool, name string) (mcp.Result, v1alpha1.PeakBlindSpotReason, error) {
+	args := map[string]any{"apiVersion": b.kind[0], "kind": b.kind[1], "namespace": b.space.name}
+	if name != "" {
+		args["name"] = name
+	}
+	cctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	ep := b.cluster.Endpoint
+	if c, ok := caller.(*mcp.Client); ok {
+		m.end = cancel
+		ep = m.endpoint(c, ep)
+	}
+	res, err := caller.Call(cctx, ep, tool, args)
+	switch {
+	case ctx.Err() != nil:
+		return mcp.Result{}, "", ctx.Err()
+	case err != nil && (cctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)):
+		return mcp.Result{}, v1alpha1.PeakBlindAnswerCut, nil
+	case err != nil:
+		return mcp.Result{}, v1alpha1.PeakBlindConnectorNotReady, nil
+	case !res.IsError:
+		return res, "", nil
+	// The error texts of kubernetes-mcp-server v0.0.67 (testdata).
+	case strings.Contains(res.Text, " is forbidden: "), strings.Contains(res.Text, "no matches for kind"):
+		return res, cmp.Or(notListed[b.kind], v1alpha1.PeakBlindConnectorNotReady), nil
+	case tool == toolGet && strings.HasSuffix(strings.TrimSpace(res.Text), " not found"):
+		return res, reasonGone, nil
+	}
+	return res, v1alpha1.PeakBlindAnswerUnknown, nil
+}
+
+// notListed is why a kind that needs the connector's extraResources, a
+// values choice, is not read without them: one blind spot per connector.
+var notListed = map[[2]string]v1alpha1.PeakBlindSpotReason{
+	kindPDB: v1alpha1.PeakBlindPDBNotListed, kindVPA: v1alpha1.PeakBlindVPANotListed,
+}
+
+// settle keeps what the batch read and declares what it did not. A list
+// whose objects are all gone is not one of an empty namespace: something
+// is wrong with the answers.
+func (b *batch) settle(rv *review) {
+	if len(b.gets) > 0 && !slices.ContainsFunc(b.gets, func(j *job) bool { return j.why != reasonGone }) {
+		b.why = v1alpha1.PeakBlindAnswerUnknown
+	}
+	if b.why != "" {
+		b.unread(rv, b.why, "")
+	}
+	for _, j := range b.gets {
+		switch j.why {
+		case "":
+			b.space.keep(j.object)
+		case reasonGone:
+		default:
+			b.unread(rv, j.why, j.name)
+		}
+	}
+}
+
+// unread declares an object, or the whole kind when it has no name.
+func (b *batch) unread(rv *review, why v1alpha1.PeakBlindSpotReason, name string) {
+	b.space.partial[b.kind] = true
+	switch {
+	case why == notListed[b.kind]:
+		rv.blind(why, b.space.connector, blinds[b.kind])
+	case name == "":
+		rv.blind(why, b.space.ref(b.kind[1]), blinds[b.kind])
+	default:
+		rv.blindObject(why, b.space.ref(b.kind[1]), name, blinds[b.kind])
+	}
+}
+
+// ref is a kind of the namespace, in a blind spot.
+func (s *space) ref(kind string) string {
+	return s.connector + ":" + s.name + "/" + kind
+}
