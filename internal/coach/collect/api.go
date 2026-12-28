@@ -49,6 +49,9 @@ type Input struct {
 	Peaks []v1alpha1.PeakName
 	// Clusters are the bound cluster connectors, in the spec's order.
 	Clusters []Cluster
+	// Metrics is the bound metrics connector; nil when this review has not
+	// proven its route, and nothing is then asked of it.
+	Metrics *Metrics
 	// Now is the review's start, the only clock the collector reads. A
 	// peak is past when its end is not after Now.
 	Now time.Time
@@ -75,27 +78,51 @@ type Result struct {
 // not declare.
 var ErrUnknownPeak = errors.New("the Coach declares no such peak")
 
-// Collect reads the objects and returns the review's facts. It returns an
-// error only when ctx ends or for ErrUnknownPeak, and then no Result; what
-// it could not read is a blind spot of the Result.
+// Collect reads the objects and the series and returns the review's facts.
+// It returns an error only when ctx ends or for ErrUnknownPeak, and then no
+// Result; what it could not read is a blind spot of the Result.
 func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
-	rv := &review{}
+	rv := &review{metrics: in.Spec.Connectors.Metrics}
 	if err := rv.readPeaks(in); err != nil {
 		return Result{}, err
 	}
-	rv.alwaysBlind(in.Spec.Connectors.Metrics)
+	rv.alwaysBlind(in.Metrics)
+	var m *meters
+	if in.Metrics != nil && !in.Metrics.NotReady {
+		m = &meters{caller: caller, endpoint: in.Metrics.Endpoint}
+	}
 	// The objects say how things stand now: nothing on a past peak.
 	if len(rv.future) > 0 {
 		spaces, err := read(ctx, caller, in, rv)
 		if err != nil {
 			return Result{}, fmt.Errorf("collect the scope's objects: %w", err)
 		}
+		peaks := []v1alpha1.PeakName{""}
+		if m != nil {
+			peaks = rv.future
+			headroom := defaultHeadroom
+			if own := in.Spec.Readiness.HeadroomPercent; own != nil {
+				headroom = int(*own)
+			}
+			if err := m.future(ctx, rv, spaces, in.Now, headroom); err != nil {
+				return Result{}, fmt.Errorf("read the peaks' baselines: %w", err)
+			}
+		}
 		for _, s := range spaces {
-			for _, check := range []func(context.Context, *review) error{s.autoscaling, s.projections, s.vertical, s.disruption} {
+			checks := []func(context.Context, *review) error{s.autoscaling, s.projections, s.vertical}
+			for _, p := range peaks {
+				checks = append(checks, func(ctx context.Context, rv *review) error { return s.disruption(ctx, rv, p) })
+			}
+			for _, check := range checks {
 				if err := check(ctx, rv); err != nil {
 					return Result{}, fmt.Errorf("check the scope's objects: %w", err)
 				}
 			}
+		}
+	}
+	if m != nil {
+		if err := m.past(ctx, rv, in.Spec.Scope.Namespaces, in.Now); err != nil {
+			return Result{}, fmt.Errorf("read the past peaks: %w", err)
 		}
 	}
 	return rv.result(), nil

@@ -118,6 +118,9 @@ type workload struct {
 	// by link, by name.
 	hpas []*autoscaler
 	vpas []*vpa
+	// budgets are the indices of those that select its pods. Set by
+	// disruption.
+	budgets []int
 }
 
 // metric is one metric of an autoscaler; resource is empty for a custom or
@@ -125,6 +128,8 @@ type workload struct {
 type metric struct {
 	resource              corev1.ResourceName
 	container, targetType string
+	// utilization is the target of that type, in percent.
+	utilization int32
 }
 
 // autoscaler is what is kept of a HorizontalPodAutoscaler. target is nil
@@ -132,6 +137,7 @@ type metric struct {
 type autoscaler struct {
 	name         string
 	target       *v1alpha1.WorkloadRef
+	most         int
 	metrics      []metric
 	able, active metav1.ConditionStatus
 }
@@ -319,7 +325,8 @@ type rawMetric struct {
 	Name      corev1.ResourceName `json:"name"`
 	Container string              `json:"container"`
 	Target    struct {
-		Type string `json:"type"`
+		Type               string `json:"type"`
+		AverageUtilization int32  `json:"averageUtilization"`
 	} `json:"target"`
 }
 
@@ -347,7 +354,7 @@ func parseHPA(raw json.RawMessage, namespace, name string) (*autoscaler, error) 
 	if err != nil || !o.Spec.ScaleTargetRef.valid() || o.Spec.MaxReplicas < 1 || tooMany(len(o.Spec.Metrics)) {
 		return nil, errShape
 	}
-	h := &autoscaler{name: name}
+	h := &autoscaler{name: name, most: int(o.Spec.MaxReplicas)}
 	// The HPA controller matches on the group only (horizontal.go,
 	// RESTMappings): a workload named at another version of apps is scaled
 	// too, and is a blind spot here.
@@ -357,10 +364,11 @@ func parseHPA(raw json.RawMessage, namespace, name string) (*autoscaler, error) 
 	for _, m := range o.Spec.Metrics {
 		src := map[string]*rawMetric{metricResource: m.Resource, metricContainerResource: m.ContainerResource,
 			"Pods": m.Pods, "Object": m.Object, "External": m.External}[m.Type]
-		if src == nil || !slices.Contains([]string{targetUtilization, "Value", "AverageValue"}, src.Target.Type) {
+		if src == nil || !slices.Contains([]string{targetUtilization, "Value", "AverageValue"}, src.Target.Type) ||
+			src.Target.Type == targetUtilization && src.Target.AverageUtilization < 1 {
 			return nil, errShape
 		}
-		kept := metric{targetType: src.Target.Type}
+		kept := metric{targetType: src.Target.Type, utilization: src.Target.AverageUtilization}
 		if m.Type == metricResource || m.Type == metricContainerResource {
 			if m.Type == metricContainerResource {
 				kept.container = src.Container
@@ -373,7 +381,7 @@ func parseHPA(raw json.RawMessage, namespace, name string) (*autoscaler, error) 
 	}
 	if len(h.metrics) == 0 {
 		// The API's default: 80 % of the CPU requests.
-		h.metrics = []metric{{resource: corev1.ResourceCPU, targetType: targetUtilization}}
+		h.metrics = []metric{{resource: corev1.ResourceCPU, targetType: targetUtilization, utilization: 80}}
 	}
 	for _, c := range o.Status.Conditions {
 		if !slices.Contains([]metav1.ConditionStatus{metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionUnknown}, c.Status) {
@@ -495,6 +503,7 @@ const (
 	// vpaOff and vpaAuto are update modes, and a container policy's two.
 	vpaOff      = "Off"
 	vpaAuto     = "Auto"
+	vpaInitial  = "Initial"
 	vpaRecreate = "Recreate"
 	vpaInPlace  = "InPlaceOrRecreate"
 )
@@ -520,7 +529,7 @@ func parseVPA(raw json.RawMessage, namespace, name string) (*vpa, error) {
 		} `json:"status"`
 	}](raw)
 	mode := cmp.Or(o.Spec.UpdatePolicy.UpdateMode, vpaRecreate)
-	if err != nil || !o.Spec.TargetRef.valid() || !slices.Contains([]string{vpaOff, "Initial", vpaRecreate, vpaAuto, vpaInPlace, "InPlace"}, mode) ||
+	if err != nil || !o.Spec.TargetRef.valid() || !slices.Contains([]string{vpaOff, vpaInitial, vpaRecreate, vpaAuto, vpaInPlace, "InPlace"}, mode) ||
 		tooMany(len(o.Spec.ResourcePolicy.ContainerPolicies), len(o.Status.Recommendation.ContainerRecommendations)) {
 		return nil, errShape
 	}

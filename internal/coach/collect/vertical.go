@@ -85,7 +85,7 @@ func (s *space) vertical(ctx context.Context, rv *review) error {
 			continue
 		}
 		if v.mode == vpaAuto {
-			rv.note(v1alpha1.NoteVPAAutoDeprecated, w.ref)
+			rv.note("", v1alpha1.NoteVPAAutoDeprecated, w.ref)
 		}
 		if shared := w.shared(v); len(shared) > 0 {
 			rv.find(v1alpha1.CheckVPAWithHPA, w.ref, s.reference(groupVPA, kindVPA, v.name), shared...)

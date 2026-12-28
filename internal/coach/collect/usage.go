@@ -33,9 +33,9 @@ const (
 	// shortest part, several scrapes long.
 	maxSlices  = 6
 	leastSlice = 10 * time.Minute
-	// maxQueries bounds the queries of one review: four peaks to come over
-	// 64 namespaces.
-	maxQueries = 4 * 64 * (2*maxSlices + 4)
+	// maxQueries bounds the queries of one review: four peaks over 64
+	// namespaces, at the most one namespace takes over a window.
+	maxQueries = 4 * 64 * (2*maxSlices + 8)
 	// maxFailures is how many calls may give no answer, each up to
 	// callTimeout, before the review stops asking.
 	maxFailures = 32
@@ -83,13 +83,14 @@ func (w window) slices() []window {
 	return out
 }
 
-// steps are how many steps of a count last d or more. A count of n steps
-// may last up to a step more than n-1: it is taken as n, the longer side.
+// lasted is how long a count of steps lasted. What n steps saw lasted from
+// n-1 to n+1 of them: it is taken as n.
 func (w window) lasted(steps float64) time.Duration {
-	return time.Duration(steps) * resolution(w.length())
+	step := resolution(w.length())
+	return time.Duration(min(steps, float64(maxWindow/step))) * step
 }
 
-// query is one query of a review and what it gave: why is empty when it
+// question is one query of a review and what it gave: why is empty when it
 // was read.
 type question struct {
 	id     QueryID
@@ -103,18 +104,26 @@ type question struct {
 
 // meters asks the review's queries.
 type meters struct {
-	caller    Caller
-	connector string
-	endpoint  mcp.Endpoint
+	caller   Caller
+	endpoint mcp.Endpoint
 	// asked and silent count the queries so far, and those without an
-	// answer.
+	// answer; last is why the last of these had none.
 	asked, silent int
+	last          v1alpha1.PeakBlindSpotReason
 }
 
-// spent says whether n more queries would pass the review's bounds. It
+// spent says why n more queries would pass the review's bounds, if so. It
 // looks at counts, never at the clock: the same answers give the same
 // result.
-func (m *meters) spent(n int) bool { return m.asked+n > maxQueries || m.silent >= maxFailures }
+func (m *meters) spent(n int) v1alpha1.PeakBlindSpotReason {
+	switch {
+	case m.silent >= maxFailures:
+		return m.last
+	case m.asked+n > maxQueries:
+		return v1alpha1.PeakBlindAnswerCut
+	}
+	return ""
+}
 
 // run asks the questions on a namespace, some at once. An error only when
 // ctx ended.
@@ -131,6 +140,7 @@ func (m *meters) run(ctx context.Context, namespace string, questions []*questio
 	for _, q := range questions {
 		if q.silent {
 			m.silent++
+			m.last = q.why
 		}
 	}
 	return nil
@@ -179,16 +189,12 @@ func (m *meters) ask(ctx context.Context, namespace string, q *question) error {
 
 // usage is what one namespace used over one window.
 type usage struct {
-	in window
-	// peaks are those the window tells of.
-	peaks []v1alpha1.PeakName
+	span
 	// answers are those read; a query without one here is a blind spot.
 	answers map[QueryID]answer
 	// partly are the workloads that show no use in a part of the window
 	// that has samples: started since, scaled to zero, or not scraped.
 	partly map[series]bool
-	// whole: every part of the window has samples.
-	whole bool
 }
 
 func (u *usage) read(id QueryID) bool { return u.answers[id] != nil }
@@ -219,16 +225,16 @@ func (r reading) all() []v1alpha1.PeakCheck {
 // each part, then the workloads' use by part, which also shows a part
 // cAdvisor misses, and the rest over the whole. Nil when nothing of it can
 // be used. Whatever is not read is declared at each of the peaks.
-func (m *meters) usage(ctx context.Context, rv *review, r reading, namespace string, in window, peaks []v1alpha1.PeakName) (*usage, error) {
-	ref := m.connector + ":" + namespace + "/"
+func (m *meters) usage(ctx context.Context, rv *review, r reading, namespace string, s span) (*usage, error) {
+	in := s.in
 	blind := func(why v1alpha1.PeakBlindSpotReason, what string, checks []v1alpha1.PeakCheck) {
-		for _, p := range peaks {
-			rv.unseen = append(rv.unseen, unseen{Peak: p, Reason: why, Ref: ref + what, Checks: checks, kind: m.connector})
+		for _, p := range s.peaks {
+			rv.blindSeries(p, why, namespace, what, checks)
 		}
 	}
 	parts := in.slices()
-	if m.spent(2*len(parts) + len(r.feeds) - 1) {
-		blind(v1alpha1.PeakBlindAnswerCut, in.String(), r.all())
+	if why := m.spent(2*len(parts) + len(r.feeds) - 1); why != "" {
+		blind(why, in.String(), r.all())
 		return nil, nil
 	}
 	samples := make([]*question, len(parts))
@@ -248,8 +254,8 @@ func (m *meters) usage(ctx context.Context, rv *review, r reading, namespace str
 			held++
 		}
 	}
-	u := &usage{in: in, peaks: peaks, answers: map[QueryID]answer{}, partly: map[series]bool{}, whole: held == len(parts)}
-	if !failed && !u.whole {
+	u := &usage{span: s, answers: map[QueryID]answer{}, partly: map[series]bool{}}
+	if !failed && held < len(parts) {
 		blind(r.empty, in.String(), r.all())
 	}
 	if failed || held == 0 {
@@ -308,16 +314,20 @@ type span struct {
 	peaks []v1alpha1.PeakName
 }
 
-// spans are the windows to read, each once: two weekly peaks may have one
-// baseline. A window that ends less than settle before the review, or
-// after it, is not read: its last samples are not there.
-func (rv *review) spans(r reading, now time.Time, connector string, peaks []v1alpha1.ReviewedPeak, of func(v1alpha1.ReviewedPeak) (from, to time.Time)) []span {
+// spans are the windows to read of the peaks to come, or of the past ones,
+// each once: two peaks may have one baseline. A window that ends less than
+// settle before the review, or after it, is not read: its last samples are
+// not there. Nor is one longer than a query reads.
+func (rv *review) spans(r reading, now time.Time, future bool) []span {
 	var out []span
-	for _, p := range peaks {
-		from, to := of(p)
+	for _, p := range rv.peaks {
+		if slices.Contains(rv.future, p.Name) != future {
+			continue
+		}
+		from, to := rv.windows[p.Name][0], rv.windows[p.Name][1]
 		in := aligned(from, to)
-		if to.Add(settle).After(now) {
-			rv.blindAt(p.Name, r.empty, connector+":"+in.String(), r.all())
+		if to.Add(settle).After(now) || to.Sub(from) > maxWindow {
+			rv.blindAt(p.Name, r.empty, rv.metrics+":"+in.String(), r.all())
 			continue
 		}
 		i := slices.IndexFunc(out, func(s span) bool { return s.in == in })

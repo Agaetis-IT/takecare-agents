@@ -38,17 +38,46 @@ func (b *budget) blocks(pods int, counted bool) bool {
 	return b.limit(pods) >= pods && (counted || b.value.String() == "100%")
 }
 
-// disruption runs D-ZERO, D-NONE and D-OVER on every workload of the
-// namespace, at the replicas it asks for today.
-func (s *space) disruption(ctx context.Context, rv *review) error {
-	pods := make([]int, len(s.budgets))
+// choose matches every workload with the budgets that select its pods,
+// once for all the peaks.
+func (s *space) choose(ctx context.Context) error {
+	if s.selected {
+		return nil
+	}
 	for _, w := range s.workloads {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		w.budgets = nil
 		for i, b := range s.budgets {
 			if b.selector.Matches(w.labels) {
-				pods[i] += w.replicas
+				w.budgets = append(w.budgets, i)
+			}
+		}
+	}
+	s.selected = true
+	return nil
+}
+
+// disruption runs D-ZERO, D-NONE and D-OVER on every workload of the
+// namespace, at the pods it needs at the peak; without one, at the replicas
+// it asks for today, the same at every peak.
+func (s *space) disruption(ctx context.Context, rv *review, peak v1alpha1.PeakName) error {
+	if err := s.choose(ctx); err != nil {
+		return err
+	}
+	find := func(check v1alpha1.PeakCheck, w *workload, object v1alpha1.ObjectReference, facts ...v1alpha1.PeakFact) {
+		rv.findAt(peak, check, rules[check].severity, w.ref, object, facts...)
+	}
+	// What each budget selects: a projected count, when there is one, says
+	// where the sum comes from.
+	pods := make([]need, len(s.budgets))
+	for _, w := range s.workloads {
+		n := s.need(peak, w)
+		for _, i := range w.budgets {
+			pods[i].pods += n.pods
+			if pods[i].from == "" || n.from != fieldReplicas {
+				pods[i].from = n.from
 			}
 		}
 	}
@@ -57,18 +86,14 @@ func (s *space) disruption(ctx context.Context, rv *review) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if w.replicas == 0 {
+		own := s.need(peak, w)
+		if own.pods == 0 {
 			continue
 		}
-		var selecting []string
 		var blocking string
 		var zero facts
-		for i, b := range s.budgets {
-			if !b.selector.Matches(w.labels) {
-				continue
-			}
-			selecting = append(selecting, b.name)
-			if b.blocks(pods[i], counted) {
+		for _, i := range w.budgets {
+			if b := s.budgets[i]; b.blocks(pods[i].pods, counted) {
 				blocking = cmp.Or(blocking, b.name)
 				zero.add(func() []v1alpha1.PeakFact { return zeroFacts(w, b, pods[i], zero.list) })
 			}
@@ -78,15 +103,15 @@ func (s *space) disruption(ctx context.Context, rv *review) error {
 			if zero.cut {
 				list = zero.counted(factBudgets, "spec.selector")
 			}
-			rv.find(v1alpha1.CheckPDBZero, w.ref, s.reference(groupPolicy, kindPDB, blocking), list...)
+			find(v1alpha1.CheckPDBZero, w, s.reference(groupPolicy, kindPDB, blocking), list...)
 		}
 		switch {
-		case len(selecting) > 1:
-			rv.find(v1alpha1.CheckPDBOverlap, w.ref, s.reference(groupPolicy, kindPDB, selecting[0]),
-				count(factBudgets, len(selecting), "spec.selector"))
-		case len(selecting) == 0 && w.replicas >= 2 && !s.partial[kindPDB]:
-			rv.find(v1alpha1.CheckPDBNone, w.ref, v1alpha1.ObjectReference{Group: "apps", Kind: string(w.ref.Kind), Namespace: s.name, Name: w.ref.Name},
-				count(factPods, w.replicas, fieldReplicas))
+		case len(w.budgets) > 1:
+			find(v1alpha1.CheckPDBOverlap, w, s.reference(groupPolicy, kindPDB, s.budgets[w.budgets[0]].name),
+				count(factBudgets, len(w.budgets), "spec.selector"))
+		case len(w.budgets) == 0 && own.pods >= 2 && !s.partial[kindPDB]:
+			find(v1alpha1.CheckPDBNone, w, v1alpha1.ObjectReference{Group: "apps", Kind: string(w.ref.Kind), Namespace: s.name, Name: w.ref.Name},
+				count(factPods, own.pods, own.from))
 		}
 	}
 	return nil
@@ -94,8 +119,8 @@ func (s *space) disruption(ctx context.Context, rv *review) error {
 
 // zeroFacts are a budget's that said does not hold yet. They name the VPA
 // whose evictions the budget blocks too.
-func zeroFacts(w *workload, b *budget, pods int, said []v1alpha1.PeakFact) []v1alpha1.PeakFact {
-	list := []v1alpha1.PeakFact{count(factPods, pods, fieldReplicas), count(b.field, b.limit(pods), "spec."+b.field)}
+func zeroFacts(w *workload, b *budget, pods need, said []v1alpha1.PeakFact) []v1alpha1.PeakFact {
+	list := []v1alpha1.PeakFact{count(factPods, pods.pods, pods.from), count(b.field, b.limit(pods.pods), "spec."+b.field)}
 	if v := w.vpa(); v != nil && slices.Contains([]string{vpaRecreate, vpaAuto, vpaInPlace}, v.mode) {
 		list = append(list, v1alpha1.PeakFact{Name: "verticalPodAutoscaler", Value: v.name, From: "spec.updatePolicy.updateMode"})
 	}

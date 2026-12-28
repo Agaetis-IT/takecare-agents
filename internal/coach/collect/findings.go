@@ -145,8 +145,8 @@ func (rv *review) findAt(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, sever
 	}
 }
 
-func (rv *review) note(reason v1alpha1.PeakNoteReason, w v1alpha1.WorkloadRef) {
-	rv.notes = append(rv.notes, v1alpha1.PeakNote{Reason: reason, Workload: w})
+func (rv *review) note(peak v1alpha1.PeakName, reason v1alpha1.PeakNoteReason, w v1alpha1.WorkloadRef) {
+	rv.notes = append(rv.notes, v1alpha1.PeakNote{Reason: reason, Peak: peak, Workload: w})
 }
 
 func byWorkload(a, b v1alpha1.WorkloadRef) int {

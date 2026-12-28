@@ -155,6 +155,10 @@ func TestChecksEnd(t *testing.T) {
 		s.vpas = append(s.vpas, &vpa{name: ref.Name, target: &ref, mode: vpaRecreate, targets: map[string]amounts{}})
 	}
 	s.link()
+	disruption := func(ctx context.Context, rv *review) error {
+		s.selected = false
+		return s.disruption(ctx, rv, "")
+	}
 	for name, tc := range map[string]struct {
 		check func(context.Context, *review) error
 		calls int
@@ -162,16 +166,16 @@ func TestChecksEnd(t *testing.T) {
 		"autoscaling": {s.autoscaling, before},
 		"projections": {s.projections, before},
 		"vertical":    {s.vertical, before},
-		// It goes through the workloads twice: once to count pods.
-		"disruption": {s.disruption, many + before},
+		// It goes through the workloads twice: once to match the budgets.
+		"disruption": {disruption, many + before},
 	} {
 		rv := &review{}
 		if err := tc.check(&endingAfter{Context: t.Context(), left: tc.calls}, rv); !errors.Is(err, context.DeadlineExceeded) || len(rv.hits)+len(rv.notes) != before {
 			t.Errorf("%s: %v, after %d workloads, want %d", name, err, len(rv.hits)+len(rv.notes), before)
 		}
 	}
-	if err := s.disruption(&endingAfter{Context: t.Context(), left: before}, &review{}); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("counting the budgets' pods: %v", err)
+	if err := disruption(&endingAfter{Context: t.Context(), left: before}, &review{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("matching the budgets: %v", err)
 	}
 }
 
@@ -201,7 +205,8 @@ func TestShortDeadline(t *testing.T) {
 	}
 	s.workloads = slices.Repeat([]*workload{w}, 200)
 	for name, check := range map[string]func(context.Context, *review) error{
-		"autoscaling": s.autoscaling, "projections": s.projections, "vertical": s.vertical, "disruption": s.disruption,
+		"autoscaling": s.autoscaling, "projections": s.projections, "vertical": s.vertical,
+		"disruption": func(ctx context.Context, rv *review) error { return s.disruption(ctx, rv, "") },
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		done := make(chan error, 1)

@@ -12,9 +12,19 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
-// baselineShift is how much earlier the default baseline is: a week, so
-// that the hours of the day and the day of the week match (spec 19 §3.2).
-const baselineShift = -7 * 24 * time.Hour
+// week is what the default baseline is earlier by, once or more: the hours
+// of the day and the day of the week match, in UTC (spec 19 §3.2).
+const week = 7 * 24 * time.Hour
+
+// weeksEarlier is the window the fewest whole weeks before the peak's that
+// ended when the review starts, its last samples in.
+func weeksEarlier(p v1alpha1.Peak, now time.Time) (from, to time.Time) {
+	from, to = p.Start.Add(-week), p.End.Add(-week)
+	for to.Add(settle).After(now) {
+		from, to = from.Add(-week), to.Add(-week)
+	}
+	return from, to
+}
 
 // readPeaks gives the review its peaks: those it names, or every future
 // one, the nearest first, each with its baseline resolved.
@@ -24,13 +34,18 @@ func (rv *review) readPeaks(in Input) error {
 			return fmt.Errorf("%w: %q", ErrUnknownPeak, name)
 		}
 	}
+	rv.windows = map[v1alpha1.PeakName][2]time.Time{}
 	for _, p := range in.Spec.Peaks {
 		if len(in.Peaks) > 0 && !slices.Contains(in.Peaks, p.Name) || len(in.Peaks) == 0 && !p.End.After(in.Now) {
 			continue
 		}
-		from, to := p.Start.Add(baselineShift), p.End.Add(baselineShift)
+		from, to := weeksEarlier(p, in.Now)
 		if b := p.Baseline; b.From != nil && b.To != nil {
 			from, to = b.From.Time, b.To.Time
+		}
+		rv.windows[p.Name] = [2]time.Time{from, to}
+		if !p.End.After(in.Now) {
+			rv.windows[p.Name] = [2]time.Time{p.Start.Time, p.End.Time}
 		}
 		rv.peaks = append(rv.peaks, v1alpha1.ReviewedPeak{
 			Name: p.Name, Start: p.Start, End: p.End, LoadPercent: p.LoadPercent,

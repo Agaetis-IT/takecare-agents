@@ -20,7 +20,7 @@ import (
 func none(peak, name string) v1alpha1.PeakFinding {
 	h := &hit{
 		check: v1alpha1.CheckPDBNone, workload: v1alpha1.WorkloadRef{Namespace: testNS, Kind: v1alpha1.WorkloadDeployment, Name: name},
-		object: v1alpha1.ObjectReference{Group: "apps", Kind: "Deployment", Namespace: testNS, Name: name},
+		severity: v1alpha1.PeakWatch, object: v1alpha1.ObjectReference{Group: "apps", Kind: "Deployment", Namespace: testNS, Name: name},
 	}
 	return h.at(v1alpha1.PeakName(peak))
 }
@@ -242,7 +242,7 @@ func TestScrub(t *testing.T) {
 	}
 	w := v1alpha1.WorkloadRef{Namespace: testNS, Kind: v1alpha1.WorkloadDeployment, Name: dirty}
 	rv.find(v1alpha1.CheckPDBNone, w, v1alpha1.ObjectReference{Name: dirty}, v1alpha1.PeakFact{Name: "pods", Value: dirty, From: dirty})
-	rv.note(v1alpha1.NoteProjectionByReplicas, w)
+	rv.note("", v1alpha1.NoteProjectionByReplicas, w)
 	rv.blind(v1alpha1.PeakBlindAnswerCut, dirty, nil)
 	r := rv.result()
 	for what, got := range map[string]string{
@@ -287,7 +287,7 @@ func TestLongRef(t *testing.T) {
 // with their number, and those of each peak are never the ones cut.
 func TestManyBlindSpots(t *testing.T) {
 	rv := &review{peaks: []v1alpha1.ReviewedPeak{{Name: "p"}, {Name: "q"}}, future: []v1alpha1.PeakName{"p", "q"}}
-	rv.alwaysBlind("prometheus")
+	rv.alwaysBlind(nil)
 	for i := range maxNamed {
 		rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, "k:shop/LimitRange", fmt.Sprint("few-", i), nil)
 	}
@@ -310,7 +310,7 @@ func TestManyBlindSpots(t *testing.T) {
 
 	// Nothing to fold: the peaks' still stay.
 	rv = &review{peaks: rv.peaks, future: rv.future}
-	rv.alwaysBlind("prometheus")
+	rv.alwaysBlind(nil)
 	for i := range 300 {
 		rv.blind(v1alpha1.PeakBlindConnectorNotReady, fmt.Sprintf("k:ns-%03d", i), nil)
 	}

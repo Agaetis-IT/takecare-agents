@@ -21,7 +21,7 @@ const (
 	// throttledShare is the share of CFS periods above which a container
 	// was throttled.
 	throttledShare = 0.25
-	// nearShare is how much of a quota or a memory limit is near it.
+	// nearShare is how much of a quota is near it.
 	nearShare = 0.9
 	// noise is what the rounding of a float may take from a share: it is
 	// given back, so that a share just at a threshold is taken as at it.
@@ -52,8 +52,7 @@ var quotaResources = []corev1.ResourceName{corev1.ResourceRequestsCPU, corev1.Re
 // replay runs the P-* checks on what a namespace did over a past peak. The
 // objects are today's: none is read, so a finding names what the series
 // name.
-func (rv *review) replay(namespace string, u *usage) {
-	peak := u.peaks[0]
+func (rv *review) replay(namespace string, u *usage, peak v1alpha1.PeakName) {
 	gave := func(check v1alpha1.PeakCheck, severity v1alpha1.PeakSeverity, group, kind, name string, facts ...v1alpha1.PeakFact) {
 		rv.findAt(peak, check, severity, v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(kind), Name: name},
 			v1alpha1.ObjectReference{Group: group, Kind: kind, Namespace: namespace, Name: name}, facts...)
@@ -90,7 +89,7 @@ func (rv *review) replay(namespace string, u *usage) {
 		case math.IsNaN(share):
 			// A quota of zero with nothing used: nothing says whether a pod
 			// was refused.
-			rv.blindObjectAt(peak, v1alpha1.PeakBlindNoSeries, namespace+"/"+kindQuota[1], s.name, []v1alpha1.PeakCheck{v1alpha1.CheckPastQuota})
+			rv.blindSeries(peak, v1alpha1.PeakBlindNoSeries, namespace+"/"+kindQuota[1], s.name, []v1alpha1.PeakCheck{v1alpha1.CheckPastQuota})
 		case math.IsInf(share, 1):
 			gave(v1alpha1.CheckPastQuota, v1alpha1.PeakGave, "", kindQuota[1], s.name, count("quotaOfZeroUsed", 1, of(QueryQuotas, s)))
 		case share >= 1:
@@ -106,7 +105,7 @@ func (rv *review) replay(namespace string, u *usage) {
 	}
 	for _, s := range u.answers[QueryMemory].sorted() {
 		used, limit := u.answers[QueryMemory][s], s.ofResource(corev1.ResourceMemory)
-		if most := u.answers[QueryLimits]; most.has(limit) && used+noise >= nearShare*most[limit] {
+		if most := u.answers[QueryLimits]; most[limit] > 0 && 10*used >= 9*most[limit] {
 			gave(v1alpha1.CheckPastMemory, v1alpha1.PeakWouldHaveGiven, "apps", s.kind, s.name,
 				v1alpha1.PeakFact{Name: "workingSet", Value: strconv.FormatInt(int64(math.Ceil(used)), 10), From: of(QueryMemory, s)},
 				v1alpha1.PeakFact{Name: "memoryLimit", Value: strconv.FormatInt(int64(most[limit]), 10), From: of(QueryLimits, s)})
@@ -119,32 +118,37 @@ func (rv *review) replay(namespace string, u *usage) {
 // wrong: a query without a row, and a container whose limit or whose use no
 // series shows.
 func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName) {
+	workload := func(s series) v1alpha1.WorkloadRef {
+		return v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(s.kind), Name: s.name}
+	}
 	for _, f := range replayed.feeds[:2] {
 		if u.read(f.id) && len(u.answers[f.id]) == 0 {
 			// No autoscaler or quota, or none that is scraped.
-			rv.blindObjectAt(peak, v1alpha1.PeakBlindNoSeries, namespace, string(f.id), f.checks)
+			rv.blindSeries(peak, v1alpha1.PeakBlindNoSeries, namespace, string(f.id), f.checks)
+		}
+	}
+	for s, part := range u.partly {
+		if part {
+			rv.blindWorkload(peak, v1alpha1.PeakBlindNoDataInWindow, workload(s), containerChecks)
 		}
 	}
 	limits, requests, memory := u.answers[QueryLimits], u.answers[QueryRequests], u.answers[QueryMemory]
 	if !u.read(QueryLimits) || !u.read(QueryRequests) {
 		return
 	}
-	// The containers there when the window ended show a request or a limit.
-	there := map[series]bool{}
+	// The containers there when the window ended show a request or a limit;
+	// of the others, no series says whether they had a limit.
+	there, all := map[series]bool{}, map[series]bool{}
 	for _, a := range []answer{limits, requests} {
 		for s := range a {
 			s.resource = ""
-			there[s] = true
+			there[s], all[s] = true, true
 		}
 	}
-	all := answer{}
-	for s := range there {
-		all[s] = 1
-	}
 	for s := range memory {
-		all[s] = 1
+		all[s] = true
 	}
-	for _, s := range all.sorted() {
+	for s := range all {
 		var checks []v1alpha1.PeakCheck
 		limited := !there[s] || limits.has(s.ofResource(corev1.ResourceCPU))
 		if u.read(QueryThrottled) && limited && !u.answers[QueryThrottled].has(s) {
@@ -153,12 +157,8 @@ func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName)
 		if u.read(QueryMemory) && (!there[s] || limits.has(s.ofResource(corev1.ResourceMemory)) && !memory.has(s)) {
 			checks = append(checks, v1alpha1.CheckPastMemory)
 		}
-		w := v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(s.kind), Name: s.name}
 		if len(checks) > 0 {
-			rv.blindWorkload(peak, v1alpha1.PeakBlindNoSeries, w, checks)
-		}
-		if u.partly[series{kind: s.kind, name: s.name}] {
-			rv.blindWorkload(peak, v1alpha1.PeakBlindNoDataInWindow, w, containerChecks)
+			rv.blindWorkload(peak, v1alpha1.PeakBlindNoSeries, workload(s), checks)
 		}
 	}
 }

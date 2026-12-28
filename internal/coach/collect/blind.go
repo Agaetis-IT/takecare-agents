@@ -41,6 +41,11 @@ var (
 		v1alpha1.CheckVPAWithHPA, v1alpha1.CheckVPAMultiple)
 	hpaChecks      = objectChecks[:5]
 	workloadChecks = without(objectChecks, v1alpha1.CheckHPAActive)
+	// projectionChecks compare the projected pods with a bound.
+	projectionChecks = []v1alpha1.PeakCheck{v1alpha1.CheckHPAMax, v1alpha1.CheckHPAHeadroom, v1alpha1.CheckFixedReplicas, v1alpha1.CheckPDBZero, v1alpha1.CheckPDBNone}
+	// unbuilt are the checks on usage this version does not run: always
+	// blind, so that no peak is Ready without them.
+	unbuilt = without(usageChecks, projectionChecks...)
 )
 
 // blinds are the checks each kind feeds: what is blind when it is not
@@ -50,7 +55,8 @@ var blinds = map[[2]string][]v1alpha1.PeakCheck{
 	kindStatefulSet: workloadChecks,
 	kindHPA: append(slices.Clone(hpaChecks), v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom,
 		v1alpha1.CheckNodeCapacity, v1alpha1.CheckNodeHeadroom, v1alpha1.CheckNodeAutoscaling, v1alpha1.CheckPodAddresses,
-		v1alpha1.CheckRequestUse, v1alpha1.CheckLimitUse, v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA),
+		v1alpha1.CheckRequestUse, v1alpha1.CheckLimitUse, v1alpha1.CheckVPAMax, v1alpha1.CheckVPAWithHPA,
+		v1alpha1.CheckPDBZero, v1alpha1.CheckPDBNone),
 	kindQuota:      {v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom},
 	kindLimitRange: {v1alpha1.CheckHPARequest, v1alpha1.CheckLimitRange, v1alpha1.CheckVPAMax},
 	kindPDB:        {v1alpha1.CheckPDBZero, v1alpha1.CheckPDBNone, v1alpha1.CheckPDBOverlap},
@@ -98,6 +104,19 @@ func (rv *review) blindObject(why v1alpha1.PeakBlindSpotReason, kind, name strin
 	rv.unseen = append(rv.unseen, unseen{Reason: why, Ref: kind + "/" + name, Checks: checks, kind: kind})
 }
 
+// blindSeries declares what of a namespace's series a peak has not: a
+// query, a window, or an object they name.
+func (rv *review) blindSeries(peak v1alpha1.PeakName, why v1alpha1.PeakBlindSpotReason, path, name string, checks []v1alpha1.PeakCheck) {
+	kind := rv.metrics + ":" + path
+	rv.unseen = append(rv.unseen, unseen{Peak: peak, Reason: why, Ref: kind + "/" + name, Checks: checks, kind: kind})
+}
+
+// blindWorkload declares a workload whose series do not say enough.
+func (rv *review) blindWorkload(peak v1alpha1.PeakName, why v1alpha1.PeakBlindSpotReason, w v1alpha1.WorkloadRef, checks []v1alpha1.PeakCheck) {
+	rv.unseen = append(rv.unseen, unseen{Peak: peak, Reason: why, Workload: &w, Checks: checks,
+		kind: rv.metrics + ":" + string(w.Namespace) + "/" + string(w.Kind)})
+}
+
 // spots are the review's blind spots, those of every peak first. The same
 // thing unseen for the same reason is one, its checks joined. When they
 // pass the API's bound, the many objects of one kind are one too, with
@@ -106,21 +125,22 @@ func (rv *review) spots() []v1alpha1.PeakBlindSpot {
 	out := join(rv.unseen)
 	if len(out) > v1alpha1.MaxPeakBlindSpots {
 		type group struct {
+			peak v1alpha1.PeakName
 			why  v1alpha1.PeakBlindSpotReason
 			kind string
 		}
-		objects := map[group]map[string]bool{}
+		objects := map[group]map[spotKey]bool{}
 		for _, u := range rv.unseen {
-			g := group{u.Reason, u.kind}
+			g := group{u.Peak, u.Reason, u.kind}
 			if objects[g] == nil {
-				objects[g] = map[string]bool{}
+				objects[g] = map[spotKey]bool{}
 			}
-			objects[g][u.Ref] = true
+			objects[g][u.key()] = true
 		}
 		folded := slices.Clone(rv.unseen)
 		for i, u := range folded {
-			if n := len(objects[group{u.Reason, u.kind}]); u.kind != "" && n > maxNamed {
-				folded[i].Ref = fmt.Sprintf("%s: %d objects", u.kind, n)
+			if n := len(objects[group{u.Peak, u.Reason, u.kind}]); u.kind != "" && n > maxNamed {
+				folded[i].Ref, folded[i].Workload = fmt.Sprintf("%s: %d objects", u.kind, n), nil
 			}
 		}
 		out = join(folded)
@@ -129,25 +149,40 @@ func (rv *review) spots() []v1alpha1.PeakBlindSpot {
 		out[i].Ref = shorten(out[i].Ref)
 	}
 	slices.SortFunc(out, func(a, b v1alpha1.PeakBlindSpot) int {
-		return cmp.Or(rv.peakRank(a.Peak)-rv.peakRank(b.Peak), cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.Ref, b.Ref))
+		return cmp.Or(rv.peakRank(a.Peak)-rv.peakRank(b.Peak), cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.Ref, b.Ref),
+			byWorkload(workloadOf(a), workloadOf(b)))
 	})
 	return out
 }
 
-func join(all []unseen) []v1alpha1.PeakBlindSpot {
-	type key struct {
-		peak v1alpha1.PeakName
-		why  v1alpha1.PeakBlindSpotReason
-		ref  string
+// spotKey is what makes two blind spots the same.
+type spotKey struct {
+	peak     v1alpha1.PeakName
+	why      v1alpha1.PeakBlindSpotReason
+	ref      string
+	workload v1alpha1.WorkloadRef
+}
+
+func (u unseen) key() spotKey {
+	return spotKey{u.Peak, u.Reason, u.Ref, workloadOf(u.PeakBlindSpot)}
+}
+
+func workloadOf(b v1alpha1.PeakBlindSpot) v1alpha1.WorkloadRef {
+	if b.Workload == nil {
+		return v1alpha1.WorkloadRef{}
 	}
-	at := map[key]int{}
+	return *b.Workload
+}
+
+func join(all []unseen) []v1alpha1.PeakBlindSpot {
+	at := map[spotKey]int{}
 	var out []v1alpha1.PeakBlindSpot
 	for _, u := range all {
-		k := key{u.Peak, u.Reason, u.Ref}
+		k := u.key()
 		i, known := at[k]
 		if !known {
 			i, at[k] = len(out), len(out)
-			out = append(out, v1alpha1.PeakBlindSpot{Peak: u.Peak, Reason: u.Reason, Ref: u.Ref})
+			out = append(out, v1alpha1.PeakBlindSpot{Peak: u.Peak, Reason: u.Reason, Workload: u.Workload, Ref: u.Ref})
 		}
 		for _, c := range u.Checks {
 			if !slices.Contains(out[i].Checks, c) {
@@ -163,15 +198,26 @@ func join(all []unseen) []v1alpha1.PeakBlindSpot {
 
 func checkRank(c v1alpha1.PeakCheck) int { return slices.Index(checkOrder, c) }
 
-// alwaysBlind declares what no review of this version reads: the Map, and
-// every series.
-func (rv *review) alwaysBlind(metrics string) {
+// alwaysBlind declares what no review of this version reads, the Map and
+// the series of the checks not built yet, and every series when the
+// metrics connector cannot be asked.
+func (rv *review) alwaysBlind(m *Metrics) {
 	rv.blind(v1alpha1.PeakBlindNoMap, "", nil)
 	for _, p := range rv.peaks {
-		checks := pastChecks
-		if slices.Contains(rv.future, p.Name) {
+		why, checks := v1alpha1.PeakBlindMetricsRouteUnproven, pastChecks
+		future := slices.Contains(rv.future, p.Name)
+		if future {
 			checks = usageChecks
 		}
-		rv.blindAt(p.Name, v1alpha1.PeakBlindMetricsRouteUnproven, metrics, checks)
+		switch {
+		case m == nil:
+		case m.NotReady:
+			why = v1alpha1.PeakBlindConnectorNotReady
+		case !future:
+			continue
+		default:
+			why, checks = v1alpha1.PeakBlindNoSeries, unbuilt
+		}
+		rv.blindAt(p.Name, why, rv.metrics, checks)
 	}
 }
