@@ -404,6 +404,9 @@ func (t *Trainer) Survey(ctx context.Context, start bool, approve func(question 
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := t.warnSurvey(ctx, c); err != nil {
+		return nil, nil, err
+	}
 	v, err := t.NewSurveyView(c)
 	if err != nil {
 		return nil, nil, err

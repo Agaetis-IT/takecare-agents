@@ -1,0 +1,319 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package training
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"k8s.io/apimachinery/pkg/util/duration"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/kubeview"
+)
+
+// The demo's Pisteur on the training cluster, and the life of the flaw
+// planted for it (spec 13 §13.6.5).
+
+// demoPisteur is the demo's Pisteur, the one there is.
+const demoPisteur = "main"
+
+// pisteurPath is its path: it has no namespace.
+const pisteurPath = `^/apis/takecare\.agaetis\.fr/v1alpha1/takecarepisteurs/` + demoPisteur + `$`
+
+const (
+	// sweepWait is how long a plant and its healing wait for the next
+	// sweep: the demo's Pisteur sweeps every five minutes.
+	sweepWait = 10 * time.Minute
+	// goneWait is how long the deleted objects may take to go: the Pods run
+	// nowhere, so nothing delays them.
+	goneWait = time.Minute
+	// remindWait bounds the reminder's read, after the command itself.
+	remindWait = 10 * time.Second
+)
+
+var pisteurView = regexp.MustCompile(discoveryPath + `|` + pisteurPath)
+
+// NewPisteurView opens the training cluster the guard proved, to read the
+// Pisteur only.
+func NewPisteurView(cluster *Cluster) (Reader, error) {
+	cfg, host, err := cluster.config()
+	if err != nil {
+		return nil, err
+	}
+	cfg.Wrap(pisteurOnly(host))
+	c, err := newClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return kubeReader{c}, nil
+}
+
+// pisteurOnly refuses, before it leaves the process, any request but a GET
+// within pisteurView on the training cluster's API server.
+func pisteurOnly(host string) func(http.RoundTripper) http.RoundTripper {
+	return fence(host, "takecare training only reads its own cluster's Pisteur here", func(req *http.Request) bool {
+		return req.Method == http.MethodGet && pisteurView.MatchString(req.URL.Path)
+	})
+}
+
+// Pisteur reads the demo's Pisteur. It only reads.
+func (t *Trainer) Pisteur(ctx context.Context) (*v1alpha1.TakeCarePisteur, error) {
+	c, err := t.Guard(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v, err := t.NewPisteurView(c)
+	if err != nil {
+		return nil, err
+	}
+	return readPisteur(ctx, v)
+}
+
+func readPisteur(ctx context.Context, v Reader) (*v1alpha1.TakeCarePisteur, error) {
+	var p v1alpha1.TakeCarePisteur
+	if err := v.Get(ctx, client.ObjectKey{Name: demoPisteur}, &p); err != nil {
+		return nil, fmt.Errorf("read the demo's Pisteur: %w", err)
+	}
+	return &p, nil
+}
+
+// Swept is what a sweep gave on a planted flaw.
+type Swept struct {
+	Check, Namespace string
+	// Expected are the checks its objects fail; Findings those the sweep
+	// gave on them.
+	Expected []v1alpha1.PisteurCheck
+	Findings []v1alpha1.PisteurFinding
+	At       time.Time
+}
+
+// Missing are the expected checks the sweep gave no finding of.
+func (s *Swept) Missing() []string {
+	var out []string
+	for _, c := range s.Expected {
+		if !slices.ContainsFunc(s.Findings, func(f v1alpha1.PisteurFinding) bool { return f.Check == c }) {
+			out = append(out, string(c))
+		}
+	}
+	return out
+}
+
+// Plant puts the flaw of check in the demo's app namespace, in place of
+// the one there, then waits for the next completed sweep and returns what
+// it gave on it. There is a flaw to heal as soon as made is true, an error
+// or not.
+func (t *Trainer) Plant(ctx context.Context, check string) (swept *Swept, made bool, err error) {
+	p, err := plantOf(check)
+	if err != nil {
+		return nil, false, err
+	}
+	c, err := t.Guard(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	v, err := t.NewPisteurView(c)
+	if err != nil {
+		return nil, false, err
+	}
+	pisteur, err := readPisteur(ctx, v)
+	if err != nil {
+		return nil, false, err
+	}
+	ns, err := c.plantNamespace()
+	if err != nil {
+		return nil, false, err
+	}
+	// A flaw no sweep would find is not planted.
+	switch {
+	case pisteur.Spec.Suspend:
+		return nil, false, errors.New("the demo's Pisteur is suspended: nothing planted")
+	case !slices.Contains(pisteur.Spec.Scope.Namespaces, v1alpha1.Namespace(ns)):
+		return nil, false, fmt.Errorf("the demo's Pisteur does not check %s: nothing planted", ns)
+	}
+	if err := t.healPlanted(ctx, c); err != nil {
+		return nil, false, err
+	}
+	pl, err := t.NewPlanter(c, check)
+	if err != nil {
+		return nil, false, err
+	}
+	created, err := pl.Plant(ctx)
+	if err != nil {
+		return nil, true, err
+	}
+	t.linef("planted a flaw for %s in %s: it grants nothing and runs nothing", check, ns)
+	t.linef("waiting for the Pisteur's next sweep, at most %s (Ctrl-C to stop, the flaw stays)", duration.HumanDuration(sweepWait))
+	swept = &Swept{Check: check, Namespace: ns, Expected: p.expected}
+	err = poll(ctx, sweepWait, func() (bool, string, error) {
+		pisteur, err := readPisteur(ctx, v)
+		if err != nil {
+			return false, "", err
+		}
+		s := pisteur.Status.LastSweep
+		// Both times are the cluster's, to the second: a sweep started in
+		// the very second of the creation may have read before it.
+		if s == nil || s.Outcome != v1alpha1.SweepCompleted || s.CompletedAt == nil || !s.StartedAt.After(created) {
+			return false, "no sweep completed since the flaw was planted" + sweepText(s), nil
+		}
+		swept.At = s.CompletedAt.Time
+		swept.Findings = findingsOn(pisteur, ns, []string{p.name()})
+		return true, "", nil
+	})
+	if err != nil {
+		return nil, true, fmt.Errorf("wait for the sweep: %w", err)
+	}
+	return swept, true, nil
+}
+
+func sweepText(s *v1alpha1.PisteurSweep) string {
+	if s == nil {
+		return ""
+	}
+	return fmt.Sprintf(": the last one started at %s, %s", s.StartedAt.UTC().Format(time.TimeOnly), kubeview.Line(string(s.Outcome)))
+}
+
+// findingsOn are the open findings on the named Services of namespace.
+func findingsOn(p *v1alpha1.TakeCarePisteur, namespace string, services []string) []v1alpha1.PisteurFinding {
+	var out []v1alpha1.PisteurFinding
+	for _, f := range p.Status.Findings {
+		if f.Object.Group == "" && f.Object.Kind == "Service" && f.Object.Namespace == namespace && slices.Contains(services, f.Object.Name) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// Heal deletes the planted flaw, then waits for the sweep that resolves
+// its findings.
+func (t *Trainer) Heal(ctx context.Context) error {
+	c, err := t.Guard(ctx)
+	if err != nil {
+		return err
+	}
+	r, err := t.NewPlants(c)
+	if err != nil {
+		return err
+	}
+	pl, err := r.Planted(ctx)
+	if err != nil {
+		return err
+	}
+	if pl == nil {
+		t.linef("no planted flaw: nothing deleted")
+		return nil
+	}
+	if err := t.healPlanted(ctx, c); err != nil {
+		return err
+	}
+	v, err := t.NewPisteurView(c)
+	if err != nil {
+		return err
+	}
+	waiting := false
+	err = poll(ctx, sweepWait, func() (bool, string, error) {
+		p, err := readPisteur(ctx, v)
+		if err != nil {
+			return false, "", err
+		}
+		// A finding on a planted object goes only with a sweep that no
+		// longer read it.
+		open := len(findingsOn(p, pl.Namespace, pl.services))
+		if open > 0 && !waiting {
+			waiting = true
+			t.linef("waiting for the sweep that resolves its findings, at most %s (Ctrl-C to stop)", duration.HumanDuration(sweepWait))
+		}
+		return open == 0, fmt.Sprintf("%d finding(s) on it still open", open), nil
+	})
+	if err != nil {
+		return fmt.Errorf("the flaw is deleted; wait for its findings to be resolved: %w", err)
+	}
+	t.linef("no finding on it is open")
+	return nil
+}
+
+// healPlanted deletes what is planted, if anything, and waits for it to be
+// gone. It opens the client that deletes only when there is something to.
+func (t *Trainer) healPlanted(ctx context.Context, c *Cluster) error {
+	r, err := t.NewPlants(c)
+	if errors.Is(err, errNoPlantNamespace) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	pl, err := r.Planted(ctx)
+	if err != nil || pl == nil {
+		return err
+	}
+	h, err := t.NewHealer(c)
+	if err != nil {
+		return err
+	}
+	if err := h.Heal(ctx); err != nil {
+		return err
+	}
+	err = poll(ctx, goneWait, func() (bool, string, error) {
+		left, err := r.Planted(ctx)
+		return left == nil, "its objects are still there", err
+	})
+	if err != nil {
+		return fmt.Errorf("delete the flaw planted for %s: %w", kubeview.Line(pl.Check), err)
+	}
+	t.linef("deleted the flaw planted for %s in %s", pl.Check, pl.Namespace)
+	return nil
+}
+
+// RemindPlanted ends a command with the flaw still planted, if one is, and
+// how to heal it. It reads only a cluster whose checks passed in this
+// command, and says so when it cannot; the command's own context may be
+// over (Ctrl-C).
+func (t *Trainer) RemindPlanted(ctx context.Context) {
+	if t.proven == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remindWait)
+	defer cancel()
+	pl, err := t.planted(ctx, t.proven)
+	switch {
+	case err != nil:
+		t.linef("reminder: whether a flaw is planted cannot be read: %v", err)
+	case pl != nil:
+		t.linef("reminder: a flaw for %s is planted in %s, %s old: %s deletes it", pl.Check, pl.Namespace,
+			duration.HumanDuration(t.Now().Sub(pl.Since)), t.HealCommand())
+	}
+}
+
+// HealCommand is the command that deletes the planted flaw.
+func (t *Trainer) HealCommand() string { return t.command("pisteur --heal") }
+
+// planted is what is planted on c, nil when nothing is.
+func (t *Trainer) planted(ctx context.Context, c *Cluster) (*Planted, error) {
+	r, err := t.NewPlants(c)
+	if errors.Is(err, errNoPlantNamespace) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.Planted(ctx)
+}
+
+// warnSurvey warns, before a survey is shown, that it may have read the
+// planted flaw.
+func (t *Trainer) warnSurvey(ctx context.Context, c *Cluster) error {
+	pl, err := t.planted(ctx, c)
+	if err == nil && pl != nil {
+		t.linef("warning: a flaw is planted for %s in %s: the survey may read its objects (%s), and a proposal that names one comes from the exercise, not from the demo",
+			pl.Check, pl.Namespace, strings.Join(pl.services, ", "))
+	}
+	return err
+}

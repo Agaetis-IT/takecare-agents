@@ -40,7 +40,7 @@ func fenceCase(t *testing.T, fence func(string) func(http.RoundTripper) http.Rou
 	t.Helper()
 	var reached []string
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		reached = append(reached, r.Method+" "+r.URL.Path)
+		reached = append(reached, r.Method+" "+r.URL.RequestURI())
 	}))
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)

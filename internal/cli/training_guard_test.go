@@ -31,8 +31,26 @@ var trainingRows = map[string][]string{
 	trainVerdict:     {flagValue, valRight},
 	trainMaintenance: {flagYes, flagValue, valRight},
 	trainSurvey:      {flagNew, flagYes},
+	trainRanger:      nil,
+	trainPisteur:     {flagPlant, plantMCP03, flagYes},
 	trainReset:       nil,
 	trainDown:        {flagYes},
+}
+
+// trainingRun is a subcommand and its arguments.
+type trainingRun struct {
+	sub  string
+	args []string
+}
+
+// trainingRuns are trainingRows', and pisteur's other two forms.
+func trainingRuns() []trainingRun {
+	runs := make([]trainingRun, 0, 2+len(trainCommands))
+	runs = append(runs, trainingRun{trainPisteur, nil}, trainingRun{trainPisteur, []string{flagHeal}})
+	for _, sub := range trainCommands {
+		runs = append(runs, trainingRun{sub, trainingRows[sub]})
+	}
+	return runs
 }
 
 // trainingWaivers are the checks a subcommand does not run in the running
@@ -75,7 +93,7 @@ func (g *guardRun) dir() string {
 	return filepath.Join(g.state, "takecare", "training", training.DefaultName)
 }
 
-func (g *guardRun) run(t *testing.T, sub string) int {
+func (g *guardRun) run(t *testing.T, r trainingRun) int {
 	t.Helper()
 	open := func(client string) error { g.opened = append(g.opened, client); return context.Canceled }
 	a := &app{stdout: &g.stdout, stderr: &g.stderr, now: time.Now, cliVersion: trainVersion,
@@ -87,8 +105,13 @@ func (g *guardRun) run(t *testing.T, sub string) int {
 			tr.NewWriter = func(*training.Cluster) (training.VerdictWriter, error) { return nil, open("writer") }
 			tr.NewSurveyView = func(*training.Cluster) (training.Reader, error) { return nil, open("survey view") }
 			tr.NewStarter = func(*training.Cluster, training.Run) (training.Starter, error) { return nil, open("starter") }
+			tr.NewRangerView = func(*training.Cluster) (training.RangerView, error) { return nil, open("ranger view") }
+			tr.NewPisteurView = func(*training.Cluster) (training.Reader, error) { return nil, open("pisteur view") }
+			tr.NewPlants = func(*training.Cluster) (training.Plants, error) { return nil, open(openedPlants) }
+			tr.NewPlanter = func(*training.Cluster, string) (training.Planter, error) { return nil, open("planter") }
+			tr.NewHealer = func(*training.Cluster) (training.Healer, error) { return nil, open("healer") }
 		}}
-	return a.run(t.Context(), append([]string{cmdTraining, sub}, trainingRows[sub]...))
+	return a.run(t.Context(), append([]string{cmdTraining, r.sub}, r.args...))
 }
 
 // upOwnFiles are what a refused up may leave in the state directory (spec
@@ -183,12 +206,16 @@ func TestTrainingGuardCoversEverySubcommand(t *testing.T) {
 		}},
 		{"no demo", "4", noDemo, func(*testing.T, *guardRun) {}},
 	} {
-		for _, sub := range trainCommands {
-			t.Run(tc.name+"/"+sub, func(t *testing.T) {
+		for _, run := range trainingRuns() {
+			sub := run.sub
+			t.Run(strings.Join(append([]string{tc.name + "/" + sub}, run.args...), " "), func(t *testing.T) {
 				g := newGuardRun(t, tc.handler)
 				tc.fail(t, g)
 				before, home := trainingtest.Files(t, g.dir()), trainingtest.Files(t, g.home)
-				code := g.run(t, sub)
+				code := g.run(t, run)
+				if strings.Contains(g.stdout.String()+g.stderr.String(), "reminder") {
+					t.Errorf("a reminder after a failed guard: %s", &g.stdout)
+				}
 				calls, requests := g.tools.Calls(), g.api.Requests()
 				if d := cmp.Diff(home, trainingtest.Files(t, g.home)); d != "" {
 					t.Errorf("the person's home changed:\n%s", d)
@@ -227,12 +254,25 @@ func TestTrainingGuardCoversEverySubcommand(t *testing.T) {
 			})
 		}
 	}
-	// The known positive: with every check passing, each subcommand opens
-	// its client, down excepted, which deletes the cluster.
-	for _, sub := range trainCommands {
+}
+
+// The known positive of the guard's table: with every check passing, each
+// subcommand opens its client, then the reminder's (spec 13 criterion 41),
+// which what plants or heals does without; down opens none, and deletes
+// the cluster.
+func TestTrainingSubcommandsPastTheGuard(t *testing.T) {
+	for _, run := range trainingRuns() {
 		g := newGuardRun(t, nil)
-		if code := g.run(t, sub); sub != trainDown && len(g.opened) != 1 || sub == trainDown && code != ExitOK {
-			t.Errorf("%s on a cluster the guard proves: exit %d, opened %q, stderr %s", sub, code, g.opened, &g.stderr)
+		code := g.run(t, run)
+		want := 2
+		switch {
+		case run.sub == trainDown:
+			want = 0
+		case run.sub == trainPisteur && len(run.args) > 0:
+			want = 1
+		}
+		if len(g.opened) != want || want == 2 && g.opened[1] != openedPlants || run.sub == trainDown && code != ExitOK {
+			t.Errorf("%s %q on a cluster the guard proves: exit %d, opened %q, stderr %s", run.sub, run.args, code, g.opened, &g.stderr)
 		}
 	}
 }

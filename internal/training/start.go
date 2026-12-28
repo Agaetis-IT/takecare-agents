@@ -11,8 +11,6 @@ import (
 	"regexp"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/client-go/rest"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -67,21 +65,9 @@ type kubeStarter struct {
 // NewStarter opens the training cluster the guard proved, to create the
 // record of run and nothing else: its transport refuses any other request.
 func NewStarter(cluster *Cluster, run Run) (Starter, error) {
-	cfg, host, err := cluster.config()
+	rc, err := cluster.restClient(startOnly(run))
 	if err != nil {
 		return nil, err
-	}
-	scheme := runtime.NewScheme()
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
-		return nil, err
-	}
-	cfg.ContentType = runtime.ContentTypeJSON
-	cfg.AcceptContentTypes = runtime.ContentTypeJSON
-	cfg.NegotiatedSerializer = serializer.NewCodecFactory(scheme).WithoutConversion()
-	cfg.Wrap(startOnly(run)(host))
-	rc, err := rest.UnversionedRESTClientFor(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("open the training cluster: %w", err)
 	}
 	return &kubeStarter{rc: rc, run: run}, nil
 }

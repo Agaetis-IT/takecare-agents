@@ -5,6 +5,7 @@ package training
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -78,13 +79,18 @@ type Cluster struct {
 	t          *Trainer
 	kubeconfig []byte
 	rest       *rest.Config
+	// appNamespace is the demo's, as its TakeCareDemo names it (check 4).
+	appNamespace string
 }
+
+// errNotProven refuses to open anything without the guard's result.
+var errNotProven = errors.New("the training cluster was not checked by the guard: nothing done")
 
 // config is a client's configuration on the cluster, and its host:port,
 // which the client's fence holds the requests to.
 func (c *Cluster) config() (*rest.Config, string, error) {
 	if c == nil || c.rest == nil {
-		return nil, "", errors.New("the training cluster was not checked by the guard: nothing done")
+		return nil, "", errNotProven
 	}
 	cfg := rest.CopyConfig(c.rest)
 	return cfg, strings.TrimPrefix(cfg.Host, "https://"), nil
@@ -132,6 +138,7 @@ func (t *Trainer) Guard(ctx context.Context) (*Cluster, error) {
 		return nil, err
 	}
 	t.sweep(ctx)
+	t.proven = c
 	return c, nil
 }
 
@@ -487,10 +494,15 @@ func (c *Cluster) demo(ctx context.Context, installed bool) error {
 		Metadata struct {
 			Name string `json:"name"`
 		} `json:"metadata"`
+		Spec struct {
+			AppNamespace string `json:"appNamespace"`
+		} `json:"spec"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&got); resp.StatusCode != http.StatusOK || err != nil ||
 		got.Kind != "TakeCareDemo" || got.Metadata.Name != demoKey.Name {
 		return refuse(checkDemo, "read the TakeCareDemo %s: the API server answered %s", demoKey.Name, resp.Status)
 	}
+	// The API's default, when the answer names none.
+	c.appNamespace = cmp.Or(got.Spec.AppNamespace, "demo-apps")
 	return nil
 }

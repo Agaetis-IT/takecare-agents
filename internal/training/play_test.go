@@ -89,7 +89,7 @@ var (
 func investigation(name string, at time.Time, phase v1alpha1.RunPhase, change func(*v1alpha1.TakeCareInvestigation)) v1alpha1.TakeCareInvestigation {
 	inv := v1alpha1.TakeCareInvestigation{Name: name, Namespace: Namespace, CreationTimestamp: metav1.Time{Time: at},
 		Spec: v1alpha1.TakeCareInvestigationSpec{RoleRef: docRef,
-			Alert: v1alpha1.AlertRecord{Name: "HighErrorRate", Service: "billing-api", FiredAt: metav1.Time{Time: at}}}}
+			Alert: v1alpha1.AlertRecord{Name: "HighErrorRate", Service: demoService, FiredAt: metav1.Time{Time: at}}}}
 	inv.Status.Phase = phase
 	if change != nil {
 		change(&inv)

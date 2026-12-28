@@ -383,7 +383,7 @@ func TestRunsRefusedAndInterrupted(t *testing.T) {
 	if _, _, err := r.tr.Survey(t.Context(), true, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "nothing created") {
 		t.Errorf("survey refused: %v", err)
 	}
-	if d := cmp.Diff([]string{openView, "survey view"}, r.opened); d != "" {
+	if d := cmp.Diff([]string{openView, openPlants, "survey view"}, r.opened); d != "" {
 		t.Errorf("opened (-want +got):\n%s", d)
 	}
 

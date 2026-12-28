@@ -168,7 +168,7 @@ _takecare() {
 _takecare_training() {
   local curcontext="$curcontext" state line
   typeset -A opt_args
-  _arguments -C '1:command:(up incident follow verdict maintenance survey reset down)' '*::argument:->argument'
+  _arguments -C '1:command:(up incident follow verdict maintenance survey ranger pisteur reset down)' '*::argument:->argument'
   case $state in
     argument)
       case $line[1] in
@@ -233,6 +233,26 @@ _takecare_training() {
             '--no-color[print no color]' \
             '--output=[output format\: text or json]:output:(text json)' \
             '--yes[with --new\: start without asking (required without a terminal)]'
+          ;;
+        (ranger)
+          _arguments \
+            '--accessible[line prompts instead of full screens]' \
+            '--env-file=[a settings file, read before the user'\''s file (also TAKECARE_ENV_FILE)]:env-file:_files' \
+            '--name=[the training cluster'\''s name]:name: ' \
+            '--no-color[print no color]' \
+            '--output=[output format\: text or json]:output:(text json)'
+          ;;
+        (pisteur)
+          _arguments \
+            '--accessible[line prompts instead of full screens]' \
+            '--env-file=[a settings file, read before the user'\''s file (also TAKECARE_ENV_FILE)]:env-file:_files' \
+            '--heal[delete the planted flaw]' \
+            '--keep[with --plant\: leave the flaw planted]' \
+            '--name=[the training cluster'\''s name]:name: ' \
+            '--no-color[print no color]' \
+            '--output=[output format\: text or json]:output:(text json)' \
+            '--plant=[plant a flaw for this check, and show what the next sweep finds\: MCP-01, MCP-03, SUP-01]:plant:(MCP-01 MCP-03 SUP-01)' \
+            '--yes[with --plant\: heal it without asking]'
           ;;
         (reset)
           _arguments \

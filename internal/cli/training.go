@@ -37,6 +37,13 @@ Usage:
                                 its plan and its steps
   takecare training survey      [--new] [--yes]
                                 show the Intendant's newest survey and its proposals; --new asks for one
+  takecare training ranger      show the Ranger's Markers and caps, and what it masked, refused or
+                                limited since the incident
+  takecare training pisteur     show the Pisteur's last sweep, its findings and its blind spots
+  takecare training pisteur     --plant CHECK [--keep | --yes]
+                                plant a flaw, show what the next sweep finds, then delete it
+  takecare training pisteur     --heal
+                                delete the planted flaw
   takecare training reset       bring the demo back to its healthy state
   takecare training down        [--yes]
                                 delete the cluster and its state directory
@@ -50,6 +57,11 @@ down names what it deletes and asks [y/N] on a terminal; without one, --yes.
 maintenance and survey --new spend your model key: they ask first, too, and
 without a terminal need --yes. They follow a run in flight rather than start
 a second one, and Ctrl-C stops following: the run goes on.
+CHECK is one of ` + strings.Join(training.Plantable(), ", ") + `. A planted flaw grants nothing and runs nothing.
+pisteur --plant waits for a sweep, at most 10 minutes, then asks whether to
+delete it: yes by default, and without a terminal. --yes does not ask and
+--keep leaves it: the other commands then remind you of it, until --heal,
+reset or down.
 Ctrl-C at a prompt ends it, nothing more written or deleted.
 
 It writes only into the k3d cluster it created, on this machine's Docker,
@@ -78,10 +90,12 @@ const (
 	trainVerdict     = "verdict"
 	trainMaintenance = "maintenance"
 	trainSurvey      = "survey"
+	trainRanger      = "ranger"
+	trainPisteur     = "pisteur"
 )
 
 // trainCommands are the training commands, in the usage's order.
-var trainCommands = []string{trainUp, trainIncident, trainFollow, trainVerdict, trainMaintenance, trainSurvey, trainReset, trainDown}
+var trainCommands = []string{trainUp, trainIncident, trainFollow, trainVerdict, trainMaintenance, trainSurvey, trainRanger, trainPisteur, trainReset, trainDown}
 
 // training runs takecare training and one of trainCommands.
 func (a *app) training(ctx context.Context, args []string) int {
@@ -128,11 +142,18 @@ func (a *app) training(ctx context.Context, args []string) int {
 		Version: a.cliVersion, Name: o.name, Command: sub, StateBase: base, Out: a.stdout, Environ: a.environ(),
 		Resolve: training.NewResolver().Digest, NewGround: training.NewGround, NewView: training.NewView,
 		NewWriter: training.NewVerdictWriter, NewSurveyView: training.NewSurveyView, NewStarter: training.NewStarter, Now: a.now,
+		NewRangerView: training.NewRangerView, NewPisteurView: training.NewPisteurView,
+		NewPlants: training.NewPlants, NewPlanter: training.NewPlanter, NewHealer: training.NewHealer,
 	}
 	if a.trainer != nil {
 		a.trainer(t)
 	}
-	return a.runTraining(ctx, t, sub, &o)
+	code := a.runTraining(ctx, t, sub, &o)
+	// down deletes the cluster, and what plants or heals says what it left.
+	if sub != trainDown && o.plant.check == "" && !o.plant.heal {
+		t.RemindPlanted(ctx)
+	}
+	return code
 }
 
 // trainOpts are the training commands' options, each for the commands
@@ -142,6 +163,7 @@ type trainOpts struct {
 	yes, noReview, start    bool
 	judged                  judged
 	review                  trainReviewOpts
+	plant                   plantOpts
 }
 
 // register declares the flags of sub.
@@ -167,6 +189,8 @@ func (o *trainOpts) register(fs *flag.FlagSet, sub string) {
 	case trainSurvey:
 		fs.BoolVar(&o.start, "new", false, "ask for a new survey first: it spends your model key")
 		fs.BoolVar(&o.yes, "yes", false, "with --new: start without asking (required without a terminal)")
+	case trainPisteur:
+		o.plant.flags(fs)
 	}
 }
 
@@ -192,6 +216,10 @@ func (a *app) runTraining(ctx context.Context, t *training.Trainer, sub string, 
 		return a.trainingMaintenance(ctx, t, o.judged, o.yes)
 	case trainSurvey:
 		return a.trainingSurvey(ctx, t, o.start, o.yes)
+	case trainRanger:
+		return a.trainingRanger(ctx, t)
+	case trainPisteur:
+		return a.trainingPisteur(ctx, t, &o.plant)
 	case trainReset:
 		err = t.Reset(ctx)
 	case trainDown:
