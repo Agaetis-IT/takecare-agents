@@ -187,8 +187,8 @@ spec:
                     baseline:
                       default: {}
                       description: |-
-                        What loadPercent multiplies. Empty: the same window one week
-                        earlier.
+                        What loadPercent multiplies. Empty: the same window a whole number of
+                        weeks earlier, the latest one that has ended when the review starts.
                       properties:
                         from:
                           description: RFC 3339, in UTC with the Z suffix.
