@@ -13,8 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -27,7 +25,7 @@ import (
 // Spec 13 §13.1: the training client reaches its own cluster and nothing
 // else. Its methods are the ground's, the demo's scenario and incident
 // among them (§13.3), it holds one client, and that client's transport is
-// fenced (TestGroundOnly).
+// fenced (TestGroundFence).
 func TestGroundMethodSet(t *testing.T) {
 	var got []string //nolint:prealloc // filled by an iterator
 	for m := range reflect.TypeFor[*kubeGround]().Methods() {
@@ -52,7 +50,7 @@ func TestGroundMethodSet(t *testing.T) {
 // The transport lets through reads and applies in the demo's namespace on
 // the training cluster's server, and refuses every other request before
 // it leaves the process.
-func TestGroundOnly(t *testing.T) {
+func TestGroundFence(t *testing.T) {
 	var reached []string
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		reached = append(reached, r.Method+" "+r.URL.Path)
@@ -66,11 +64,13 @@ func TestGroundOnly(t *testing.T) {
 	// "PATCH path merge" (a merge patch), json or strategic for the others.
 	allowed := []string{
 		"GET /api", "GET /apis", "GET /api/v1", "GET /apis/takecare.agaetis.fr/v1alpha1",
-		"PATCH " + ns + " apply", "PATCH " + ns + "/secrets/takecare-model apply", "GET " + ns + "/secrets/" + ForgeTLS,
+		"PATCH " + ns + " apply", "PATCH " + ns + "/secrets/takecare-model apply", "PATCH " + ns + "/secrets/" + ForgeTLS + " apply",
+		"PATCH " + ns + "/secrets/" + ForgeTokens + " apply", "GET " + ns + "/secrets/" + ForgeTLS, "GET " + ns + "/secrets/" + ForgeTokens, "GET " + ns + "/configmaps/" + DemoCA,
 		"PATCH " + ns + "/configmaps/" + DemoCA + " apply", "PATCH " + tc + "/takecaredemos/demo apply",
 		"PATCH " + tc + "/takecaredocs/doc apply", "PATCH " + tc + "/takecareintendants/intendant apply",
 		"PATCH " + tc + "/takecarekines/kine apply", "PATCH " + tc + "/takecaredemos/demo merge",
 		"GET " + tc + "/takecareconnectors",
+		"GET /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms/main", // up waits for it
 	}
 	refused := []string{
 		"DELETE " + ns + "/secrets/takecare-model", "POST " + ns + "/secrets", "PUT " + ns + "/secrets/x",
@@ -89,6 +89,13 @@ func TestGroundOnly(t *testing.T) {
 		"PATCH " + tc + "/takecareverdicts/x apply", "PATCH " + tc + "/takecareinvestigations/x apply",
 		"PATCH " + tc + "/takecaremecanos/x apply", "PATCH " + tc + "/takecaredemos apply",
 		"PATCH " + ns + "/secrets apply",
+		// The platform is read, by its name, never written.
+		"GET /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms", "GET /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms/x",
+		"PATCH /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms/main apply", "PATCH /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms/main merge",
+		// Each by its name: no other Secret, ConfigMap or role.
+		"PATCH " + ns + "/secrets/x apply", "PATCH " + ns + "/configmaps/x apply", "PATCH " + tc + "/takecaredocs/x apply",
+		"PATCH " + tc + "/takecaredemos/x apply", "PATCH " + tc + "/takecaredemos/x merge", "PATCH " + tc + "/takecaredemos/demo/status merge",
+		"GET " + ns + "/secrets", "GET " + ns + "/secrets/" + ModelSecret, "GET " + ns + "/configmaps/x", "GET " + ns + "/pods",
 	}
 	contentType := map[string]string{"apply": "application/apply-patch+yaml", "merge": "application/merge-patch+json",
 		"json": "application/json-patch+json", "strategic": "application/strategic-merge-patch+json"}
@@ -120,27 +127,6 @@ func TestGroundOnly(t *testing.T) {
 	}
 	if len(reached) != len(allowed) {
 		t.Errorf("the server saw %d requests, want %d: %q", len(reached), len(allowed), reached)
-	}
-}
-
-// NewGround opens only a cluster on this machine: a kubeconfig pointing
-// elsewhere is refused before any request.
-func TestNewGroundRefusesARemoteServer(t *testing.T) {
-	for host, ok := range map[string]bool{
-		"https://0.0.0.0:6443": true, "https://127.0.0.1:52345": true, "https://localhost:6443": true,
-		"https://host.docker.internal:6443": true, "https://[::1]:6443": true,
-		"https://k8s.example.com:6443": false, "https://10.0.0.1:6443": false,
-	} {
-		path := filepath.Join(t.TempDir(), "kubeconfig")
-		kc := "apiVersion: v1\nkind: Config\nclusters:\n- name: c\n  cluster:\n    server: " + host +
-			"\ncontexts:\n- name: c\n  context:\n    cluster: c\n    user: u\ncurrent-context: c\nusers:\n- name: u\n  user:\n    token: t\n"
-		if err := os.WriteFile(path, []byte(kc), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_, err := NewGround(path)
-		if refused := err != nil && strings.Contains(err.Error(), "not at a cluster on this machine"); refused == ok {
-			t.Errorf("%s: %v", host, err)
-		}
 	}
 }
 

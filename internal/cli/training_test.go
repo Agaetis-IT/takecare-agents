@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/kubeact"
 	"github.com/agaetis-it/takecare-agents/internal/training"
+	"github.com/agaetis-it/takecare-agents/internal/training/trainingtest"
 )
 
 const (
@@ -29,10 +29,15 @@ const (
 	envState             = "XDG_STATE_HOME"
 	msgNoteRefused       = "looks like a credential"
 	msgNoTraining        = "no training cluster"
+	flagYes              = "--yes"
+	kubeconfigArg        = "--kubeconfig=/x"
 	msgKubeconfigRefused = "--kubeconfig is refused"
 	trainVersion         = "v0.6.0"
 	cmdTraining          = "training"
 	devBuildWord         = "dev build"
+	envDocker            = "DOCKER_HOST"
+	localDocker          = "unix:///var/run/docker.sock"
+	systemPath           = ":/usr/bin:/bin"
 )
 
 // What training refuses before it runs a binary or opens a cluster.
@@ -44,8 +49,8 @@ func TestTrainingRefusals(t *testing.T) {
 		want    string
 	}{
 		{"kubeconfig", trainVersion, []string{trainUp, "--kubeconfig", "/x"}, msgKubeconfigRefused},
-		{"kubeconfig=", trainVersion, []string{trainReset, "--kubeconfig=/x"}, msgKubeconfigRefused},
-		{"context", trainVersion, []string{trainDown, "-context", "prod", "--yes"}, "--context is refused"},
+		{"kubeconfig=", trainVersion, []string{trainReset, kubeconfigArg}, msgKubeconfigRefused},
+		{"context", trainVersion, []string{trainDown, "-context", "prod", flagYes}, "--context is refused"},
 		{"unknown command", trainVersion, []string{"bench"}, "unknown command"},
 		{"no command", trainVersion, nil, "Usage"},
 		{"name", trainVersion, []string{trainUp, "--name", "Prod_Cluster"}, "--name"},
@@ -59,7 +64,7 @@ func TestTrainingRefusals(t *testing.T) {
 		{"follow of nothing", trainVersion, []string{trainFollow}, msgNoTraining},
 		{"verdict of nothing", trainVersion, []string{trainVerdict, flagValue, valRight}, msgNoTraining},
 		{"unknown scenario", trainVersion, []string{trainIncident, "--scenario", "removed-api-upgrade"}, "one of proxy-timeout"},
-		{"incident kubeconfig", trainVersion, []string{trainIncident, "--kubeconfig=/x"}, msgKubeconfigRefused},
+		{"incident kubeconfig", trainVersion, []string{trainIncident, kubeconfigArg}, msgKubeconfigRefused},
 		{"follow context", trainVersion, []string{trainFollow, "--context", "prod"}, "--context is refused"},
 		{"verdict kubeconfig", trainVersion, []string{trainVerdict, flagValue, valRight, "--kubeconfig", "/x"}, msgKubeconfigRefused},
 		{"verdict json", trainVersion, []string{trainVerdict, flagValue, valRight, outputFlag, outputJSON}, "text only"},
@@ -71,14 +76,14 @@ func TestTrainingRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
 			state := t.TempDir()
-			env := map[string]string{envState: state, envPath: t.TempDir()}
+			env := map[string]string{envState: state, envPath: t.TempDir(), envDocker: localDocker}
 			opened := false
 			a := &app{stdout: &out, stderr: &errOut, now: time.Now, cliVersion: tc.version,
 				getenv: func(k string) string { return env[k] },
 				trainer: func(tr *training.Trainer) {
-					tr.NewGround = func(string) (training.Ground, error) { opened = true; return nil, context.Canceled }
-					tr.NewView = func(string) (training.View, error) { opened = true; return nil, context.Canceled }
-					tr.NewWriter = func(string) (training.VerdictWriter, error) { opened = true; return nil, context.Canceled }
+					tr.NewGround = func(*training.Cluster) (training.Ground, error) { opened = true; return nil, context.Canceled }
+					tr.NewView = func(*training.Cluster) (training.View, error) { opened = true; return nil, context.Canceled }
+					tr.NewWriter = func(*training.Cluster) (training.VerdictWriter, error) { opened = true; return nil, context.Canceled }
 				}}
 			code := a.run(t.Context(), append([]string{cmdTraining}, tc.args...))
 			if code != ExitError || !strings.Contains(errOut.String(), tc.want) {
@@ -95,7 +100,7 @@ func TestTrainingRefusals(t *testing.T) {
 // the model key comes from.
 func TestTrainingPrerequisitesAndHelp(t *testing.T) {
 	var out, errOut bytes.Buffer
-	env := map[string]string{envState: t.TempDir(), envPath: t.TempDir()}
+	env := map[string]string{envState: t.TempDir(), envPath: t.TempDir(), envDocker: localDocker}
 	a := &app{stdout: &out, stderr: &errOut, now: time.Now, cliVersion: trainVersion,
 		getenv: func(k string) string { return env[k] }}
 	if code := a.run(t.Context(), []string{cmdTraining, trainUp}); code != ExitError ||
@@ -133,32 +138,23 @@ func (trainView) Byline(context.Context, v1alpha1.RoleRef) string {
 
 func (trainView) Posts(context.Context, time.Time) ([]training.Post, error) { return nil, nil }
 
-// recordedTraining is an app whose training cluster is recorded and whose
-// fake docker lists its nodes with the record's token, with view and
-// writer stubbed.
+// recordedTraining is an app whose training cluster is recorded and passes
+// the guard, with view and writer stubbed.
 func recordedTraining(t *testing.T, stdin string, terminal bool, w *fakeWriter) (*app, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
-	state, bin := t.TempDir(), t.TempDir()
-	dir := filepath.Join(state, "takecare", "training", training.DefaultName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "record.json"), []byte(`{"name":"`+training.DefaultName+`","token":"tok"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	script := "#!/bin/sh\nprintf 'k3d-x-server-0\\tserver\\ttok\\nk3d-x-agent-0\\tagent\\ttok\\n'\n"
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o700); err != nil { //nolint:gosec // G306: the test's fake docker must run
-		t.Fatal(err)
-	}
+	state := t.TempDir()
+	api := trainingtest.NewAPI(t, nil)
+	tools := trainingtest.NewTools(t, api)
+	tools.Install(filepath.Join(state, "takecare", "training", training.DefaultName), training.DefaultName, api)
 	var out, errOut bytes.Buffer
-	env := map[string]string{envState: state, envPath: bin}
+	env := map[string]string{envState: state, envPath: tools.Bin + systemPath}
 	diag := "The proxy idle timeout (600 s) is below the pool's 900 s\x1b]8;;x\x07, see RB-014."
 	a := &app{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, terminal: terminal, now: time.Now, cliVersion: trainVersion,
 		getenv: func(k string) string { return env[k] },
 		trainer: func(tr *training.Trainer) {
-			tr.NewGround = func(string) (training.Ground, error) { return nil, errors.New("the ground was opened") }
-			tr.NewView = func(string) (training.View, error) { return trainView{diagnosis: diag}, nil }
-			tr.NewWriter = func(string) (training.VerdictWriter, error) { w.made = true; return w, nil }
+			tr.NewGround = func(*training.Cluster) (training.Ground, error) { return nil, errors.New("the ground was opened") }
+			tr.NewView = func(*training.Cluster) (training.View, error) { return trainView{diagnosis: diag}, nil }
+			tr.NewWriter = func(*training.Cluster) (training.VerdictWriter, error) { w.made = true; return w, nil }
 		}}
 	return a, &out, &errOut
 }

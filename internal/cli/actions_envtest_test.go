@@ -90,7 +90,6 @@ func TestActionsAsPerson(t *testing.T) {
 // person who cannot list the platforms gets no warning and no error.
 func checkActionSkew(ctx context.Context, t *testing.T, admin client.Client, alicePath string) {
 	const (
-		flagYes         = "--yes"
 		kindClusterRole = "ClusterRole"
 		platformName    = "main" // a singleton
 		ahead           = "v0.8.0"

@@ -23,8 +23,7 @@ import (
 // incident writes the demo's scenario and incident annotation through
 // Ground, follow only reads through View, and verdict reads through View
 // and creates the person's TakeCareVerdict through VerdictWriter. Each
-// opens the recorded cluster's own kubeconfig, once the cluster is proven
-// the one the command created.
+// opens the cluster the guard proved to be the one the command created.
 
 // View is what follow and verdict read in the training cluster. kubeView
 // is the real one: its transport lets reads only through.
@@ -65,23 +64,6 @@ const (
 	publicationWait = 2 * time.Minute
 )
 
-// ours refuses a cluster the command did not create and record, or whose
-// nodes do not all carry the record's token.
-func (t *Trainer) ours(ctx context.Context) error {
-	rec, err := t.loadRecord()
-	if err != nil {
-		return t.notOurs(err)
-	}
-	n, _, err := t.owned(ctx, rec)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return fmt.Errorf("the training cluster %s is recorded but has no node: takecare training down, then up", t.Name)
-	}
-	return nil
-}
-
 // Scenarios are the scenarios incident can switch to: the values of
 // TakeCareDemo.spec.scenario (spec 14 §3.1).
 func Scenarios() []string { return slices.Clone(corpus.Scenarios) }
@@ -94,10 +76,11 @@ func (t *Trainer) Incident(ctx context.Context, scenario string) error {
 	if scenario != "" && !slices.Contains(corpus.Scenarios, scenario) {
 		return fmt.Errorf("--scenario %q: one of %s", scenario, strings.Join(corpus.Scenarios, ", "))
 	}
-	if err := t.ours(ctx); err != nil {
+	c, err := t.Guard(ctx)
+	if err != nil {
 		return err
 	}
-	g, err := t.NewGround(t.Kubeconfig())
+	g, err := t.NewGround(c)
 	if err != nil {
 		return err
 	}
@@ -188,10 +171,11 @@ func ended(p v1alpha1.RunPhase) bool {
 // and is published (or publicationWait has passed), or ctx ends. It only
 // reads.
 func (t *Trainer) Follow(ctx context.Context) error {
-	if err := t.ours(ctx); err != nil {
+	c, err := t.Guard(ctx)
+	if err != nil {
 		return err
 	}
-	v, err := t.NewView(t.Kubeconfig())
+	v, err := t.NewView(c)
 	if err != nil {
 		return err
 	}
@@ -320,10 +304,11 @@ type Scored struct {
 // scores its diagnosis against the demo scenario's file embedded in the
 // binary, as make demo-verdict prints it. It only reads.
 func (t *Trainer) Score(ctx context.Context) (*Scored, error) {
-	if err := t.ours(ctx); err != nil {
+	c, err := t.Guard(ctx)
+	if err != nil {
 		return nil, err
 	}
-	v, err := t.NewView(t.Kubeconfig())
+	v, err := t.NewView(c)
 	if err != nil {
 		return nil, err
 	}
@@ -369,10 +354,11 @@ func (t *Trainer) Score(ctx context.Context) (*Scored, error) {
 // training cluster, with the identity of its kubeconfig; the admission
 // policy checks the actor (ADR 0023).
 func (t *Trainer) RecordVerdict(ctx context.Context, investigation string, value v1alpha1.VerdictValue, note string) (*v1alpha1.TakeCareVerdict, error) {
-	if err := t.ours(ctx); err != nil {
+	c, err := t.Guard(ctx)
+	if err != nil {
 		return nil, err
 	}
-	w, err := t.NewWriter(t.Kubeconfig())
+	w, err := t.NewWriter(c)
 	if err != nil {
 		return nil, err
 	}

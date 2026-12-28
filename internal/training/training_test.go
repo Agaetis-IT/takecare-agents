@@ -9,9 +9,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +24,25 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/demo/manifests"
+	"github.com/agaetis-it/takecare-agents/internal/training/trainingtest"
+)
+
+// Strings the tests of several files name.
+const (
+	localSocket   = "unix:///var/run/docker.sock"
+	noLB          = "no load balancer"
+	lbNamed       = "load balancer k3d-x-serverlb"
+	moreOrLess    = "more or less than"
+	notOurs       = "not the one takecare created"
+	openGround    = "ground"
+	openView      = "view"
+	cmdDown       = "down"
+	inspect       = "docker context inspect"
+	kubeconfigEnv = "KUBECONFIG"
+	helmConfigEnv = "HELM_CONFIG_HOME"
+	helmDataEnv   = "HELM_DATA_HOME"
+	helmCacheEnv  = "HELM_CACHE_HOME"
+	tufRootEnv    = "TUF_ROOT"
 )
 
 const (
@@ -109,33 +131,44 @@ type rig struct {
 	view   *fakeView
 	writer *fakeWriter
 	out    *bytes.Buffer
-	// kubeconfigs NewGround was opened on.
+	// api is the training cluster's API server, tools the fake binaries.
+	api   *trainingtest.API
+	tools *trainingtest.Tools
+	// opened are the clients opened, each on the guard's result.
 	opened []string
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
+	return newRigOn(t, trainingtest.NewAPI(t, nil))
+}
+
+// answering is an API server that gives one answer to every request.
+func answering(code int, body string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(code)
+		_, _ = io.WriteString(w, body)
+	})
+}
+
+// newRigOn is newRig on the training cluster of api.
+func newRigOn(t *testing.T, api *trainingtest.API) *rig {
+	t.Helper()
 	// The state directory has a space, as macOS's Application Support:
 	// every path the tests read back goes through it.
-	bin, fake, state := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "Application Support")
-	script, err := filepath.Abs(filepath.Join("testdata", "fake.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range []string{"docker", "k3d", "helm", "cosign"} {
-		if err := os.Symlink(script, filepath.Join(bin, tool)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	state := filepath.Join(t.TempDir(), "Application Support")
+	tools := trainingtest.NewTools(t, api)
 	for _, c := range charts {
-		writeFile(t, filepath.Join(fake, "digest-"+c), digestOf(chartRepo(c)))
+		tools.Write("digest-"+c, digestOf(chartRepo(c)))
 	}
-	r := &rig{t: t, fake: fake, ground: &fakeGround{demo: v1alpha1.TakeCareDemo{Spec: v1alpha1.TakeCareDemoSpec{Scenario: scenarioProxy, AppNamespace: testAppNS},
+	startingWait = 200 * time.Millisecond
+	t.Cleanup(func() { startingWait = time.Minute })
+	r := &rig{t: t, fake: tools.Dir, api: api, tools: tools, ground: &fakeGround{demo: v1alpha1.TakeCareDemo{Spec: v1alpha1.TakeCareDemoSpec{Scenario: scenarioProxy, AppNamespace: testAppNS},
 		Status: v1alpha1.TakeCareDemoStatus{Phase: v1alpha1.DemoReady}}},
 		view: &fakeView{}, writer: &fakeWriter{}, out: &bytes.Buffer{}}
 	r.tr = &Trainer{
 		Version: testVersion, Name: DefaultName, StateBase: state, Out: r.out,
-		Environ: []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_DIR=" + fake, "KUBECONFIG=" + userKube,
+		Environ: []string{"PATH=" + tools.Bin + ":/usr/bin:/bin", "KUBECONFIG=" + userKube,
 			"HELM_KUBECONTEXT=prod", ModelKeyEnv + "=" + testModelKey},
 		Resolve: func(_ context.Context, repo, tag string) (string, error) {
 			if tag != "0.6.0" {
@@ -143,21 +176,52 @@ func newRig(t *testing.T) *rig {
 			}
 			return digestOf(repo), nil
 		},
-		NewGround: func(kubeconfig string) (Ground, error) {
-			r.opened = append(r.opened, kubeconfig)
+		NewGround: func(c *Cluster) (Ground, error) {
+			r.open(openGround, c)
 			return r.ground, nil
 		},
-		NewView: func(kubeconfig string) (View, error) {
-			r.opened = append(r.opened, "view "+kubeconfig)
+		NewView: func(c *Cluster) (View, error) {
+			r.open(openView, c)
 			return r.view, nil
 		},
-		NewWriter: func(kubeconfig string) (VerdictWriter, error) {
-			r.opened = append(r.opened, "writer "+kubeconfig)
+		NewWriter: func(c *Cluster) (VerdictWriter, error) {
+			r.open("writer", c)
 			return r.writer, nil
 		},
 		Now: func() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) },
 	}
 	return r
+}
+
+// open records that a client was opened, which only the guard's result does.
+func (r *rig) open(client string, c *Cluster) {
+	r.t.Helper()
+	if _, address, err := c.config(); err != nil || address != "127.0.0.1:"+r.api.Port {
+		r.t.Errorf("%s opened on %q: %v", client, address, err)
+	}
+	r.opened = append(r.opened, client)
+}
+
+// install leaves the rig as after a finished up.
+func (r *rig) install() { r.tools.Install(r.tr.dir(), r.tr.Name, r.api) }
+
+// host is the machine, past check 0, with a state directory as up makes it.
+func (r *rig) host() *host {
+	r.t.Helper()
+	if err := os.MkdirAll(r.tr.dir(), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	return &host{t: r.tr, endpoint: localSocket}
+}
+
+// record is the cluster's record.
+func (r *rig) record() *Record {
+	r.t.Helper()
+	rec, err := r.tr.loadRecord()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return rec
 }
 
 func writeFile(t *testing.T, path, content string) {
@@ -168,11 +232,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 // calls are the fake binaries' calls, one per line, and forgets them.
-func (r *rig) calls() []string {
-	b, _ := os.ReadFile(filepath.Join(r.fake, "calls"))
-	_ = os.Remove(filepath.Join(r.fake, "calls"))
-	return strings.Split(strings.TrimSpace(string(b)), "\n")
-}
+func (r *rig) calls() []string { return r.tools.Calls() }
 
 func (r *rig) up() error { return r.tr.Up(r.t.Context(), []byte(testModelKey)) }
 
@@ -212,14 +272,21 @@ func TestUpFromNothing(t *testing.T) {
 		t.Fatalf("the cluster must be created after the signatures verify: %q", calls)
 	}
 	for _, want := range []string{"--kubeconfig-update-default=false", "--kubeconfig-switch-context=false",
-		"--image " + K3sImage, "--runtime-label " + OwnerLabel + "="} {
+		"--image " + K3sImage, "--runtime-label " + OwnerLabel + "=" + r.record().Token + "@server:*;agent:* ",
+		"--runtime-label " + OwnerLabel + "=" + r.record().Token + "@loadbalancer "} {
 		if !strings.Contains(calls[create], want) {
 			t.Errorf("k3d cluster create %q lacks %q", calls[create], want)
 		}
 	}
+	if !regexp.MustCompile(` --api-port 127\.0\.0\.1:[1-9][0-9]* `).MatchString(calls[create]) {
+		t.Errorf("k3d cluster create %q does not publish the API server on 127.0.0.1 alone", calls[create])
+	}
+	if rec := r.record(); rec.CADigest != r.api.Digest || !rec.DemoInstalled {
+		t.Errorf("record %+v, want the CA digest %s and the demo installed", rec, r.api.Digest)
+	}
 	checkInstalls(t, r, calls)
-	if !slices.Equal(r.opened, []string{r.tr.Kubeconfig()}) {
-		t.Errorf("the API was opened on %q, want only the training kubeconfig", r.opened)
+	if !slices.Equal(r.opened, []string{openGround}) {
+		t.Errorf("opened %q, want the ground alone", r.opened)
 	}
 	if string(r.ground.key) != testModelKey {
 		t.Error("the model key did not reach the Secret's request")
@@ -263,7 +330,7 @@ func checkInstalls(t *testing.T, r *rig, calls []string) {
 	if len(installs) != 2 || !strings.Contains(installs[0], "takecare-crds") || !strings.Contains(installs[1], " takecare ") {
 		t.Fatalf("helm installs %q", installs)
 	}
-	kube := "--kubeconfig " + r.tr.Kubeconfig()
+	kube := "--kubeconfig " + filepath.Join(r.tr.dir(), runPrefix)
 	operator := "0.6.0@" + digestOf(imageRepo("operator"))
 	if !strings.Contains(installs[0], kube) || !strings.Contains(installs[0], "image.tag="+operator) {
 		t.Errorf("crds install %q: want its own kubeconfig and the operator by digest", installs[0])
@@ -295,8 +362,10 @@ func checkNoLeaks(t *testing.T, r *rig, calls []string) {
 			}
 		}
 	}
-	if !bytes.Contains(env, []byte("KUBECONFIG="+r.tr.Kubeconfig())) {
-		t.Error("the binaries did not get the training kubeconfig")
+	for line := range strings.Lines(string(env)) {
+		if kube, ok := strings.CutPrefix(line, "KUBECONFIG="); ok && !strings.HasPrefix(kube, filepath.Join(r.tr.dir(), runPrefix)) {
+			t.Errorf("a binary got the kubeconfig %q, not one of its run directory", kube)
+		}
 	}
 }
 
@@ -312,7 +381,7 @@ func TestUpRefusals(t *testing.T) {
 	}{
 		{"pseudo-version", func(r *rig) { r.tr.Version = "v0.6.1-0.20261130120000-0123456789ab" }, devBuild},
 		{"devel", func(r *rig) { r.tr.Version = "(devel)" }, devBuild},
-		{"a cluster takecare did not create", func(r *rig) { writeFile(r.t, filepath.Join(r.fake, "nodes"), "s\tserver\t\na\tagent\t\n") }, "did not create"},
+		{"a cluster takecare did not create", func(r *rig) { r.tools.Write("nodes", r.api.Containers("", "")) }, "did not create"},
 		{"one image does not verify", func(r *rig) {
 			writeFile(r.t, filepath.Join(r.fake, "cosign-bad"), imageRepo("mcp-map")+"\n")
 		}, "does not verify"},
@@ -359,7 +428,7 @@ func TestUpRefusals(t *testing.T) {
 			if tc.name != "helm pulls another digest" && len(callsTo(calls, "k3d cluster create")) != 0 {
 				t.Errorf("created a cluster: %q", calls)
 			}
-			if tc.want == devBuild && calls[0] != "" {
+			if tc.want == devBuild && len(calls) != 0 {
 				t.Errorf("a dev build ran %q", calls)
 			}
 			if strings.Contains(err.Error(), testModelKey) {
@@ -377,7 +446,7 @@ func TestPrerequisites(t *testing.T) {
 	writeFile(t, filepath.Join(r.fake, "k3d-version"), "v5.8.3")
 	writeFile(t, filepath.Join(r.fake, "helm-version"), "v3.19.0+g1234")
 	writeFile(t, filepath.Join(r.fake, "cosign-version"), "v2.6.1")
-	err := r.tr.Prerequisites(t.Context())
+	err := r.host().Prerequisites(t.Context())
 	if !errors.Is(err, ErrPrerequisites) {
 		t.Fatalf("got %v", err)
 	}
@@ -392,7 +461,7 @@ func TestPrerequisites(t *testing.T) {
 	writeFile(t, filepath.Join(r.fake, "helm-version"), "v5.0.0")
 	writeFile(t, filepath.Join(r.fake, "fail-docker-info"), "")
 	r.tr.Environ = append(r.tr.Environ, "PATH=") // the last PATH wins: cosign and k3d are not found
-	err = r.tr.Prerequisites(t.Context())
+	err = r.host().Prerequisites(t.Context())
 	for _, want := range []string{"docker: not found or not running", "k3d: not found in PATH", "cosign: not found in PATH"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v lacks %q", err, want)
@@ -401,12 +470,60 @@ func TestPrerequisites(t *testing.T) {
 
 	r = newRig(t)
 	writeFile(t, filepath.Join(r.fake, "helm-version"), "v5.0.0")
-	if err := r.tr.Prerequisites(t.Context()); err == nil || !strings.Contains(err.Error(), "tested with Helm 4") {
+	if err := r.host().Prerequisites(t.Context()); err == nil || !strings.Contains(err.Error(), "tested with Helm 4") {
 		t.Errorf("helm 5: %v", err)
 	}
 	r = newRig(t)
-	if err := r.tr.Prerequisites(t.Context()); err != nil {
+	if err := r.host().Prerequisites(t.Context()); err != nil {
 		t.Errorf("all present: %v", err)
+	}
+}
+
+// A state directory where no run directory can be made is named as such,
+// not as a tool whose version cannot be read.
+func TestPrerequisitesWithoutRunDirectory(t *testing.T) {
+	r := newRig(t)
+	h := r.host()
+	if err := os.Mkdir(r.tr.runsLockPath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := h.Prerequisites(t.Context())
+	if !errors.Is(err, errRunDir) || errors.Is(err, ErrPrerequisites) || !strings.Contains(err.Error(), runsLockFile) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// What a tool prints on stderr is quoted line by line under its name.
+func TestToolStderrIsQuoted(t *testing.T) {
+	r := newRig(t)
+	r.tools.Write("fail-docker-ps", "")
+	_, err := r.host().containers(t.Context())
+	if err == nil || !strings.HasSuffix(err.Error(), "exit status 1:\n  docker| docker failed on purpose\n  docker| takecare: a second line\n  docker| and a third") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// changingGround changes a pulled chart while up applies the demo, between
+// the two installs.
+type changingGround struct {
+	*fakeGround
+	file string
+}
+
+func (g changingGround) Apply(ctx context.Context, manifest []byte) error {
+	return errors.Join(os.WriteFile(g.file, []byte("changed"), 0o600), g.fakeGround.Apply(ctx, manifest))
+}
+
+func TestUpRefusesAChangedChart(t *testing.T) {
+	r := newRig(t)
+	r.tr.NewGround = func(*Cluster) (Ground, error) {
+		return changingGround{r.ground, filepath.Join(r.tr.dir(), "charts", "takecare", "values-demo.yaml")}, nil
+	}
+	if err := r.up(); err == nil || !strings.Contains(err.Error(), "the pulled chart takecare changed since helm pulled it: not installed") {
+		t.Errorf("up: %v", err)
+	}
+	if c := callsTo(r.calls(), "helm upgrade"); len(c) != 1 || !strings.Contains(c[0], "takecare-crds") {
+		t.Errorf("installs %q, want the first chart's only", c)
 	}
 }
 
@@ -433,7 +550,7 @@ func TestPrerequisitesToolBounds(t *testing.T) {
 			for tool, v := range versions {
 				writeFile(t, filepath.Join(r.fake, tool+"-version"), v)
 			}
-			err := r.tr.prerequisites(t.Context(), bounds)
+			err := r.host().prerequisites(t.Context(), bounds)
 			if (err != nil) != (tc.want == refused) || err != nil && (!errors.Is(err, ErrPrerequisites) || !strings.Contains(err.Error(), tc.tool+": "+tc.version)) {
 				t.Errorf("got %v, want %s", err, tc.want)
 			}
@@ -474,13 +591,13 @@ func TestDownAndReset(t *testing.T) {
 
 	// Another cluster of the same name, nodes without our token.
 	nodes, _ := os.ReadFile(filepath.Join(r.fake, "nodes"))
-	writeFile(t, filepath.Join(r.fake, "nodes"), "s\tserver\tsomeone-else\na\tagent\tsomeone-else\n")
+	r.tools.Write("nodes", r.api.Containers("someone-else", "someone-else"))
 	for name, run := range map[string]func() error{
-		"down":    func() error { return r.tr.Down(t.Context(), yes) },
+		cmdDown:   func() error { return r.tr.Down(t.Context(), yes) },
 		callReset: func() error { return r.tr.Reset(t.Context()) },
 		"up":      r.up,
 	} {
-		if err := run(); err == nil || !strings.Contains(err.Error(), "not the one takecare created") {
+		if err := run(); err == nil || !strings.Contains(err.Error(), notOurs) {
 			t.Errorf("%s on a cluster not ours: %v", name, err)
 		}
 	}
@@ -515,31 +632,21 @@ func TestDownAndReset(t *testing.T) {
 // is deleted or installed.
 func TestNodeWithoutOwnerLabel(t *testing.T) {
 	yes := func(string) bool { return true }
-	for _, missing := range []string{"server", "agent"} {
+	for _, missing := range []string{roleServer, "agent"} {
 		t.Run(missing, func(t *testing.T) {
 			r := newRig(t)
 			if err := r.up(); err != nil {
 				t.Fatal(err)
 			}
-			rec, err := r.tr.loadRecord()
-			if err != nil {
-				t.Fatal(err)
-			}
-			server, agent := rec.Token, rec.Token
-			if missing == "server" {
-				server = ""
-			} else {
-				agent = ""
-			}
-			writeFile(t, filepath.Join(r.fake, "nodes"), "k3d-takecare-training-server-0\tserver\t"+server+
-				"\nk3d-takecare-training-agent-0\tagent\t"+agent+"\nk3d-takecare-training-serverlb\tloadbalancer\t\n")
+			nodes := r.api.Containers(r.record().Token, r.record().Token)
+			r.tools.Write("nodes", strings.Replace(nodes, missing+"\t"+r.record().Token, missing+"\t", 1))
 			r.calls()
 			for name, run := range map[string]func() error{
 				"up":      r.up,
-				"down":    func() error { return r.tr.Down(t.Context(), yes) },
+				cmdDown:   func() error { return r.tr.Down(t.Context(), yes) },
 				callReset: func() error { return r.tr.Reset(t.Context()) },
 			} {
-				if err := run(); err == nil || !strings.Contains(err.Error(), "not the one takecare created") {
+				if err := run(); err == nil || !strings.Contains(err.Error(), notOurs) {
 					t.Errorf("%s with a %s node without the owner label: %v", name, missing, err)
 				}
 			}
@@ -590,7 +697,7 @@ func TestRecordWithOrphanContainers(t *testing.T) {
 	if err := r.up(); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(r.fake, "nodes"), "k3d-takecare-training-serverlb\tloadbalancer\t\n")
+	writeFile(t, filepath.Join(r.fake, "nodes"), "k3d-takecare-training-serverlb\trunning\tloadbalancer\t\t"+trainingtest.Made)
 	r.calls()
 	err := r.up()
 	if err == nil || !strings.Contains(err.Error(), "no server or agent node") || !strings.Contains(err.Error(), "k3d-takecare-training-serverlb") {
@@ -673,7 +780,7 @@ func TestCachesInTheStateDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"HELM_CACHE_HOME": false, "HELM_CONFIG_HOME": false, "HELM_DATA_HOME": false, "TUF_ROOT": false}
+	want := map[string]bool{helmCacheEnv: false, helmConfigEnv: false, helmDataEnv: false, tufRootEnv: false}
 	for line := range strings.Lines(string(env)) {
 		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
 		if !strings.HasPrefix(k, "HELM_") && !strings.HasPrefix(k, "TUF_") && !strings.HasPrefix(k, "SIGSTORE_") {

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agaetis-it/takecare-agents/internal/training"
+	"github.com/agaetis-it/takecare-agents/internal/training/trainingtest"
 )
 
 // quietChildEnv carries, to the child process, the command line it runs.
@@ -38,22 +40,21 @@ func TestNoSetLoggerTrace(t *testing.T) {
 	}
 	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
 	writeUnreachableKubeconfig(t, kubeconfig)
-	// The training commands read their cluster's own kubeconfig in the
-	// state directory, after a fake docker listed the recorded nodes.
-	state, bin := t.TempDir(), t.TempDir()
-	dir := filepath.Join(state, "takecare", "training", training.DefaultName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "record.json"), []byte(`{"name":"`+training.DefaultName+`","token":"tok"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	writeUnreachableKubeconfig(t, filepath.Join(dir, "kubeconfig"))
-	script := "#!/bin/sh\nprintf 'k3d-x-server-0\\tserver\\ttok\\n'\n"
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o700); err != nil { //nolint:gosec // G306: the test's fake docker must run
-		t.Fatal(err)
-	}
-	trainingEnv := []string{envState + "=" + state, envPath + "=" + bin}
+	// The training commands' cluster passes the guard, then answers a
+	// client's first request with an error of its own.
+	const broken = "failed to get server groups" // a client's own words, not the guard's
+	api := trainingtest.NewAPI(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == trainingtest.DemoPath {
+			_, _ = io.WriteString(w, trainingtest.Demo)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","code":500}`)
+	}))
+	tools, state := trainingtest.NewTools(t, api), t.TempDir()
+	tools.Install(filepath.Join(state, "takecare", "training", training.DefaultName), training.DefaultName, api)
+	trainingEnv := []string{envState + "=" + state, envPath + "=" + tools.Bin + systemPath, envDocker + "=" + localDocker}
 	for _, c := range []struct {
 		args []string
 		env  []string
@@ -92,7 +93,11 @@ func TestNoSetLoggerTrace(t *testing.T) {
 			out := stderr.String()
 			// The command must have reached the cluster, so its clients
 			// were built: otherwise this test proves nothing.
-			if !strings.Contains(out, unreachable) {
+			proof := unreachable
+			if args[0] == cmdTraining {
+				proof = broken
+			}
+			if !strings.Contains(out, proof) {
 				t.Fatalf("takecare %s never reached the cluster, so it built no client; stderr:\n%s",
 					strings.Join(args, " "), out)
 			}

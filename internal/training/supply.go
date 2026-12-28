@@ -6,10 +6,13 @@ package training
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -69,6 +72,7 @@ var charts = []string{"takecare-crds", "takecare"}
 type supply struct {
 	images map[string]string // image name → digest
 	charts map[string]string // chart → digest
+	trees  map[string]string // chart → treeDigest of its pulled copy
 }
 
 // ref of an image or a chart in the registry.
@@ -81,7 +85,7 @@ func chartRepo(name string) string { return Registry + "/charts/" + name }
 // expected, stops before anything is installed.
 func (t *Trainer) verifySupply(ctx context.Context) (*supply, error) {
 	tag := strings.TrimPrefix(t.Version, "v")
-	s := &supply{images: map[string]string{}, charts: map[string]string{}}
+	s := &supply{images: map[string]string{}, charts: map[string]string{}, trees: map[string]string{}}
 	verified := 0
 	check := func(repo string) (string, error) {
 		digest, err := t.Resolve(ctx, repo, tag)
@@ -120,7 +124,7 @@ func (t *Trainer) verifySupply(ctx context.Context) (*supply, error) {
 // payloads on stdout as a JSON array: an empty one, or one naming another
 // digest, is a check that verified nothing.
 func (t *Trainer) cosignVerify(ctx context.Context, ref, digest string) error {
-	out, err := t.run(ctx, cosign, "verify",
+	out, err := t.cosign(ctx, "verify",
 		"--certificate-identity", Identity(t.Version), "--certificate-oidc-issuer", Issuer, ref)
 	if err != nil {
 		return fmt.Errorf("the signature of %s does not verify against %s: %w", ref, Identity(t.Version), err)
@@ -147,7 +151,7 @@ func (t *Trainer) cosignVerify(ctx context.Context, ref, digest string) error {
 
 // pullCharts pulls each verified chart into the state directory, fresh,
 // and checks that Helm pulled the very digest that verified.
-func (t *Trainer) pullCharts(ctx context.Context, s *supply) (string, error) {
+func (t *Trainer) pullCharts(ctx context.Context, cluster *Cluster, s *supply) (string, error) {
 	dir := filepath.Join(t.dir(), "charts")
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
@@ -157,7 +161,7 @@ func (t *Trainer) pullCharts(ctx context.Context, s *supply) (string, error) {
 	}
 	tag := strings.TrimPrefix(t.Version, "v")
 	for _, c := range charts {
-		stdout, stderr, err := t.exec(ctx, helm, "pull", "oci://"+chartRepo(c), "--version", tag, "--untar", "--untardir", dir)
+		stdout, stderr, err := cluster.helm(ctx, "pull", "oci://"+chartRepo(c), "--version", tag, "--untar", "--untardir", dir)
 		if err != nil {
 			return "", fmt.Errorf("pull the chart %s %s: %w", c, tag, err)
 		}
@@ -167,8 +171,26 @@ func (t *Trainer) pullCharts(ctx context.Context, s *supply) (string, error) {
 		if m == nil || string(m[1]) != s.charts[c] {
 			return "", fmt.Errorf("helm pulled the chart %s at another digest than the one verified (%s): nothing installed", c, s.charts[c])
 		}
+		if s.trees[c], err = treeDigest(filepath.Join(dir, c)); err != nil {
+			return "", fmt.Errorf("read the pulled chart %s: %w", c, err)
+		}
 	}
 	return dir, nil
+}
+
+// treeDigest is a digest of the paths and contents of a pulled chart: the
+// one taken right after the pull is compared just before the install.
+func treeDigest(dir string) (string, error) {
+	h := sha256.New()
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p) //nolint:gosec // G304: the chart helm has just pulled
+		_, _ = fmt.Fprintf(h, "%q %x\n", p, sha256.Sum256(b))
+		return err
+	})
+	return hex.EncodeToString(h.Sum(nil)), err
 }
 
 // helmDigest is the line helm pull prints for an OCI chart.

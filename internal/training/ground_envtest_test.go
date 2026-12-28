@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Agaetis
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build !windows
+
 package training
 
 import (
 	"bytes"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,8 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -32,7 +31,7 @@ func TestKubeGround(t *testing.T) {
 	ctx := t.Context()
 	pollEvery = 50 * time.Millisecond
 	t.Cleanup(func() { pollEvery = 5 * time.Second })
-	g, err := NewGround(writeKubeconfig(t, cfg))
+	g, err := NewGround(provenCluster(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,9 +95,10 @@ func TestKubeGround(t *testing.T) {
 		t.Error("applied an object outside the demo's namespace")
 	}
 
-	// The wait names what is missing.
+	// The wait names what is missing, and its own fence lets it read all it
+	// waits for.
 	err = g.WaitReady(ctx, 300*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "TakeCarePlatform main") {
+	if err == nil || !strings.Contains(err.Error(), "TakeCarePlatform main") || strings.Contains(err.Error(), "refused") {
 		t.Errorf("wait: %v", err)
 	}
 
@@ -167,16 +167,11 @@ func checkIncident(t *testing.T, g Ground, admin client.Client, now time.Time) {
 	}
 }
 
-func writeKubeconfig(t *testing.T, cfg *rest.Config) string {
-	t.Helper()
-	kc := clientcmdapi.NewConfig()
-	kc.Clusters[envtestName] = &clientcmdapi.Cluster{Server: cfg.Host, CertificateAuthorityData: cfg.CAData}
-	kc.AuthInfos["admin"] = &clientcmdapi.AuthInfo{ClientCertificateData: cfg.CertData, ClientKeyData: cfg.KeyData}
-	kc.Contexts[envtestName] = &clientcmdapi.Context{Cluster: envtestName, AuthInfo: "admin"}
-	kc.CurrentContext = envtestName
-	path := filepath.Join(t.TempDir(), "kubeconfig")
-	if err := clientcmd.WriteToFile(*kc, path); err != nil {
-		t.Fatal(err)
-	}
-	return path
+// provenCluster is what the guard returns, for the test's API server: the
+// guard's own tests are guard_test.go's. envtest ends its host with a slash,
+// which the guard refuses in a kubeconfig.
+func provenCluster(cfg *rest.Config) *Cluster {
+	c := rest.CopyConfig(cfg)
+	c.Host = strings.TrimSuffix(c.Host, "/")
+	return &Cluster{rest: c}
 }

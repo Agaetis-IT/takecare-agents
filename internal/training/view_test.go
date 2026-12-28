@@ -16,7 +16,7 @@ import (
 )
 
 // follow and verdict read through a client whose methods are the view's
-// only, none of which writes (TestViewOnly fences its transport).
+// only, none of which writes (TestViewFence fences its transport).
 func TestViewMethodSet(t *testing.T) {
 	var got, want []string //nolint:prealloc // filled by iterators
 	for m := range reflect.TypeFor[*kubeView]().Methods() {
@@ -75,7 +75,7 @@ func fenceCase(t *testing.T, fence func(string) func(http.RoundTripper) http.Rou
 
 // The view's transport lets reads of the demo's namespace only through:
 // no write verb, no Secret, no ConfigMap, no other namespace or server.
-func TestViewOnly(t *testing.T) {
+func TestViewFence(t *testing.T) {
 	ns := "/api/v1/namespaces/" + Namespace
 	tc := "/apis/takecare.agaetis.fr/v1alpha1/namespaces/" + Namespace
 	allowed := []string{"GET /api", "GET /apis", "GET /apis/takecare.agaetis.fr/v1alpha1",
@@ -94,7 +94,7 @@ func TestViewOnly(t *testing.T) {
 
 // The verdict writer's transport lets through the SelfSubjectReview and a
 // verdict's creation in the demo's namespace, nothing else.
-func TestVerdictOnly(t *testing.T) {
+func TestVerdictWriterFence(t *testing.T) {
 	tc := "/apis/takecare.agaetis.fr/v1alpha1/namespaces/"
 	allowed := []string{"POST " + ssrPath, "POST " + tc + Namespace + "/takecareverdicts"}
 	refused := []string{

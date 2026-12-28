@@ -4,6 +4,7 @@
 package training
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -47,6 +48,15 @@ type Record struct {
 	Name string `json:"name"`
 	// Token is the value of OwnerLabel on the cluster's nodes.
 	Token string `json:"token"`
+	// CADigest is the SHA-256 digest of the cluster's CA certificate (its
+	// DER bytes), taken from the kubeconfig k3d gives right after the
+	// cluster's creation. A record made by an earlier version has none.
+	CADigest string `json:"caDigest,omitempty"`
+	// Endpoint is the local Docker endpoint the cluster was created on, its
+	// socket's links resolved. A record made by an earlier version has none.
+	Endpoint string `json:"endpoint,omitempty"`
+	// DemoInstalled: an up reached the end, the demo Ready.
+	DemoInstalled bool `json:"demoInstalled,omitempty"`
 	// Charts are the OCI digests of the charts installed, by chart.
 	Charts map[string]string `json:"charts,omitempty"`
 }
@@ -80,11 +90,42 @@ func StateBase(getenv func(string) string) (string, error) {
 // dir is the state directory of one cluster.
 func (t *Trainer) dir() string { return filepath.Join(t.StateBase, t.Name) }
 
-// Kubeconfig is the training cluster's own kubeconfig: the only one any
-// training command reads or hands to Helm.
-func (t *Trainer) Kubeconfig() string { return filepath.Join(t.dir(), "kubeconfig") }
+// checkDir refuses a state directory that is there and is not a real
+// directory: through a link, the command would change or delete files that
+// are not its own. It looks at that directory only, not at its parents.
+// When private is set, it refuses one others may open too.
+func (t *Trainer) checkDir(private bool) error {
+	fi, err := os.Lstat(t.dir())
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return refuse(checkRecord, "read the state directory: %w", err)
+	case !fi.IsDir():
+		return refuse(checkRecord, "the state directory %s is a link or a file, not a directory: nothing done; remove or rename it yourself", t.dir())
+	case private && openToOthers(fi):
+		return refuse(checkRecord, "the state directory %s is open to others: chmod 700 %s", t.dir(), shellQuote(t.dir()))
+	}
+	return nil
+}
 
-func (t *Trainer) recordPath() string { return filepath.Join(t.dir(), "record.json") }
+// openToOthers tells whether the mode lets the file's group or others in.
+// Windows has access control lists instead, which up sets.
+func openToOthers(fi fs.FileInfo) bool {
+	return runtime.GOOS != goosWindows && fi.Mode().Perm()&0o077 != 0
+}
+
+// The state directory's files.
+const (
+	recordFile     = "record.json"
+	kubeconfigFile = "kubeconfig"
+)
+
+// Kubeconfig is the training cluster's own kubeconfig: the only one any
+// training command reads, or hands to Helm in a copy of its own.
+func (t *Trainer) Kubeconfig() string { return filepath.Join(t.dir(), kubeconfigFile) }
+
+func (t *Trainer) recordPath() string { return filepath.Join(t.dir(), recordFile) }
 
 // errNoRecord: no cluster of that name was created by the command.
 var errNoRecord = errors.New("no record")
@@ -107,15 +148,12 @@ func (t *Trainer) loadRecord() (*Record, error) {
 	return &r, nil
 }
 
-func (t *Trainer) saveRecord(r *Record) error {
-	if err := os.MkdirAll(t.dir(), 0o700); err != nil {
-		return err
-	}
+func (t *Trainer) saveRecord(ctx context.Context, r *Record) error {
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(t.recordPath(), append(b, '\n'), 0o600)
+	return t.writeState(ctx, recordFile, append(b, '\n'))
 }
 
 func newToken() (string, error) {
