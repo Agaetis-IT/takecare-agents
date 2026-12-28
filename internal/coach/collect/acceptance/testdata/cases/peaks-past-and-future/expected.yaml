@@ -8,7 +8,7 @@ peaks:
     start: "2027-01-07T07:00:00Z"
     end: "2027-01-07T22:00:00Z"
     loadPercent: 300
-    baseline: 2026-12-31T07:00:00Z/2026-12-31T22:00:00Z
+    baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
 verdicts:
   - { peak: a-winter, verdict: Unknown }
 blindSpots:

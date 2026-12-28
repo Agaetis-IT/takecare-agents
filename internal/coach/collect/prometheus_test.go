@@ -25,8 +25,10 @@ import (
 
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"sigs.k8s.io/yaml"
 
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
+	"github.com/agaetis-it/takecare-agents/internal/golden"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
 
@@ -369,7 +371,7 @@ func table(t *testing.T, text string) map[collect.QueryID]map[string]float64 {
 
 // TestCoachQueriesOnPrometheus runs the catalog through the pinned add-on on
 // a real Prometheus and checks the numbers (make guard-corpus; needs
-// Docker).
+// Docker), then the answers the parser's tests read, which -update records.
 func TestCoachQueriesOnPrometheus(t *testing.T) {
 	send := startMetrics(t, dataset())
 	near := cmpopts.EquateApprox(0, 1e-9)
@@ -414,4 +416,27 @@ func TestCoachQueriesOnPrometheus(t *testing.T) {
 	if !strings.Contains(long.Text, "\n\n⚠️  RESULT TRUNCATED") || long.IsError {
 		t.Errorf("a long answer: %.200s", long.Text[max(0, len(long.Text)-900):])
 	}
+
+	_, end, _ := strings.Cut(long.Text, "\n\n")
+	recorded := map[string]string{"long's end": "\n\n" + end}
+	for _, ns := range []string{shop, nsTwin, nsPair, nsHeir, nsLate, nsEmpty} {
+		for _, id := range catalog {
+			if !clusterWide(id) {
+				recorded[ns+" "+string(id)] = sortedRows(send(t, id, ns, 2*time.Hour, windowEnd).Text)
+			}
+		}
+	}
+	raw, err := yaml.Marshal(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden.Assert(t, "mcp-prometheus-0.17.0/answers.yaml", raw)
+}
+
+// sortedRows puts an answer's rows in order: Prometheus gives them in none.
+func sortedRows(text string) string {
+	head, body, _ := strings.Cut(text, "\nResult: ")
+	lines := strings.Split(body, "\n")
+	slices.Sort(lines)
+	return head + "\nResult: " + strings.Join(lines, "\n")
 }

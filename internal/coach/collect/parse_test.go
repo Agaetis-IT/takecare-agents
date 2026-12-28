@@ -41,7 +41,7 @@ func object(t *testing.T, kind [2]string, body string) json.RawMessage {
 func TestParseObject(t *testing.T) {
 	const (
 		ref    = "scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: api}, maxReplicas: 3"
-		cpu    = "{name: cpu, target: {type: Utilization}}"
+		cpu    = "{name: cpu, target: {type: Utilization, averageUtilization: 70}}"
 		limits = "spec: {limits: [{type: Container, "
 		target = "targetRef: {apiVersion: apps/v1, kind: Deployment, name: api}"
 	)
@@ -62,6 +62,7 @@ func TestParseObject(t *testing.T) {
 		{"an unreadable limit", kindStatefulSet, "spec: {template: {spec: {containers: [{name: app, resources: {limits: {memory: 1Zb}}}]}}}", false},
 
 		{"an autoscaler", kindHPA, "spec: {" + ref + ", metrics: [{type: Resource, resource: " + cpu + "}]}", true},
+		{"a utilization without its percentage", kindHPA, "spec: {" + ref + ", metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization}}}]}", false},
 		{"no target", kindHPA, "spec: {maxReplicas: 3}", false},
 		{"no maximum", kindHPA, "spec: {scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: api}}", false},
 		{"an unknown metric type", kindHPA, "spec: {" + ref + ", metrics: [{type: Magic, magic: " + cpu + "}]}", false},

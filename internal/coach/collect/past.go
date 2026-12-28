@@ -32,6 +32,7 @@ const (
 var replayed = reading{empty: v1alpha1.PeakBlindNoDataInWindow, feeds: []feed{
 	{QueryAtMaximum, []v1alpha1.PeakCheck{v1alpha1.CheckPastHPA}},
 	{QueryQuotas, []v1alpha1.PeakCheck{v1alpha1.CheckPastQuota}},
+	{QueryReplicas, []v1alpha1.PeakCheck{v1alpha1.CheckPastPending}},
 	{QueryPending, []v1alpha1.PeakCheck{v1alpha1.CheckPastPending}},
 	{QueryThrottled, []v1alpha1.PeakCheck{v1alpha1.CheckPastThrottled}},
 	{QueryOOMKilled, []v1alpha1.PeakCheck{v1alpha1.CheckPastOOM}},
@@ -121,9 +122,9 @@ func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName)
 	workload := func(s series) v1alpha1.WorkloadRef {
 		return v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(s.kind), Name: s.name}
 	}
-	for _, f := range replayed.feeds[:2] {
+	for _, f := range replayed.feeds[:3] {
 		if u.read(f.id) && len(u.answers[f.id]) == 0 {
-			// No autoscaler or quota, or none that is scraped.
+			// No autoscaler, quota or Running pod, or none that is scraped.
 			rv.blindSeries(peak, v1alpha1.PeakBlindNoSeries, namespace, string(f.id), f.checks)
 		}
 	}
@@ -145,8 +146,10 @@ func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName)
 			there[s], all[s] = true, true
 		}
 	}
-	for s := range memory {
-		all[s] = true
+	for _, a := range []answer{memory, u.answers[QueryThrottled]} {
+		for s := range a {
+			all[s] = true
+		}
 	}
 	for s := range all {
 		var checks []v1alpha1.PeakCheck

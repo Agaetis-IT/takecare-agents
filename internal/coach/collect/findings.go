@@ -87,7 +87,9 @@ type hit struct {
 	place
 	severity v1alpha1.PeakSeverity
 	object   v1alpha1.ObjectReference
-	facts    []v1alpha1.PeakFact
+	// facts are at most maxFacts of the n it has.
+	facts []v1alpha1.PeakFact
+	n     int
 }
 
 // facts gathers a finding's facts by groups that are kept whole. One place
@@ -131,7 +133,7 @@ func (rv *review) findAt(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, sever
 		if rv.at == nil {
 			rv.at = map[place]*hit{}
 		}
-		h = &hit{place: where, severity: severity, object: object, facts: facts}
+		h = &hit{place: where, severity: severity, object: object, facts: facts, n: len(facts)}
 		rv.hits, rv.at[where] = append(rv.hits, h), h
 		return
 	}
@@ -139,7 +141,10 @@ func (rv *review) findAt(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, sever
 		h.severity = severity
 	}
 	for _, f := range facts {
-		if len(h.facts) < maxFacts && !slices.Contains(h.facts, f) {
+		if slices.Contains(h.facts, f) {
+			continue
+		}
+		if h.n++; len(h.facts) < maxFacts {
 			h.facts = append(h.facts, f)
 		}
 	}
@@ -158,6 +163,11 @@ func (rv *review) result() Result {
 	out := Result{Peaks: rv.peaks, BlindSpots: rv.spots()}
 	// Before a finding is written once per peak: they share its facts.
 	for _, h := range rv.hits {
+		if h.n > maxFacts {
+			// The first says how many there are. 18 holds whole groups of the
+			// two or three facts an object gives.
+			h.facts = append([]v1alpha1.PeakFact{count(factOmitted, h.n, h.facts[0].From)}, h.facts[:maxFacts-2]...)
+		}
 		for _, v := range []any{&h.workload, &h.object, &h.facts} {
 			scrub(reflect.ValueOf(v))
 		}
@@ -435,7 +445,7 @@ func cut[T any](list []T, over *int, of ...func(T) string) []T {
 // others, else how many there were, at the first one's field.
 func thinned(facts []v1alpha1.PeakFact) []v1alpha1.PeakFact {
 	first := facts[0]
-	if !slices.Contains([]string{factRequests, factBudgets, factConflicts}, first.Name) {
+	if !slices.Contains([]string{factRequests, factBudgets, factConflicts, factOmitted}, first.Name) {
 		first = count(factOmitted, len(facts), first.From)
 	}
 	return []v1alpha1.PeakFact{first}

@@ -25,8 +25,7 @@ heir Q-DATA: |-
 heir Q-HPA: |-
   Query executed successfully.
   Result Type: vector
-  Result: {horizontalpodautoscaler="api", instance="10.0.0.6:8080", job="kube-state-metrics", namespace="heir"} => 4 @[1797768000]
-  {horizontalpodautoscaler="api", instance="10.0.0.7:8080", job="kube-state-metrics", namespace="heir"} => 3 @[1797768000]
+  Result: {horizontalpodautoscaler="api", namespace="heir"} => 7 @[1797768000]
 heir Q-LIM: |-
   Query executed successfully.
   Result Type: vector
@@ -36,13 +35,23 @@ heir Q-MEM: |-
   Query executed successfully.
   Result Type: vector
   Result: {container="app", kind="Deployment", namespace="heir", workload="api"} => 104857600 @[1797768000]
-heir Q-OOM: "Query executed successfully.\nResult Type: vector\nResult: "
-heir Q-PEND: "Query executed successfully.\nResult Type: vector\nResult: "
-heir Q-QUO: "Query executed successfully.\nResult Type: vector\nResult: "
+heir Q-OOM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="heir", workload="api"} => 1 @[1797768000]
+heir Q-PEND: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="StatefulSet", namespace="heir", workload="db"} => 7 @[1797768000]
+heir Q-QUO: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="heir", resource="pods", resourcequota="team"} => 0.9 @[1797768000]
 heir Q-REP: |-
   Query executed successfully.
   Result Type: vector
   Result: {kind="Deployment", namespace="heir", workload="api"} => 1 @[1797768000]
+  {kind="StatefulSet", namespace="heir", workload="db"} => 1 @[1797768000]
 heir Q-REQ: |-
   Query executed successfully.
   Result Type: vector
@@ -52,6 +61,44 @@ heir Q-THR: |-
   Query executed successfully.
   Result Type: vector
   Result: {container="app", kind="Deployment", namespace="heir", workload="api"} => 0 @[1797768000]
+late Q-CPU: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="late", workload="api"} => 0.5 @[1797768000]
+late Q-CPUC: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", workload="api"} => 0.5 @[1797768000]
+late Q-DATA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="late"} => 62 @[1797768000]
+late Q-HPA: "Query executed successfully.\nResult Type: vector\nResult: "
+late Q-LIM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", resource="cpu", workload="api"} => 1 @[1797768000]
+  {container="app", kind="Deployment", namespace="late", resource="memory", workload="api"} => 536870912 @[1797768000]
+late Q-MEM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", workload="api"} => 104857600 @[1797768000]
+late Q-OOM: "Query executed successfully.\nResult Type: vector\nResult: "
+late Q-PEND: "Query executed successfully.\nResult Type: vector\nResult: "
+late Q-QUO: "Query executed successfully.\nResult Type: vector\nResult: "
+late Q-REP: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="late", workload="api"} => 1 @[1797768000]
+late Q-REQ: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", resource="cpu", workload="api"} => 0.25 @[1797768000]
+  {container="app", kind="Deployment", namespace="late", resource="memory", workload="api"} => 268435456 @[1797768000]
+late Q-THR: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", workload="api"} => 0 @[1797768000]
 long's end: "\n\n⚠️  RESULT TRUNCATED: The query returned a very large result (>50k
   characters).\n\n\U0001F4A1 To optimize your query and get less output, consider:\n
   \  • Adding more specific label filters: {app=\"specific-app\", namespace=\"specific-ns\"}\n
@@ -60,84 +107,57 @@ long's end: "\n\n⚠️  RESULT TRUNCATED: The query returned a very large resul
   N results\n   • Filtering by specific metrics instead of using wildcards\n\n\U0001F527
   To get the full untruncated result, add \"unlimited\": \"true\" to your query parameters,
   but be aware this may impact performance."
-pair Q-CPU: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="pair", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="pair", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="pair", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-pair Q-CPUC: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="pair", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="pair", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="pair", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
+pair Q-CPU: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="pair", workload="api"} => 0.5 @[1797768000]
+pair Q-CPUC: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", workload="api"} => 0.5 @[1797768000]
 pair Q-DATA: |-
   Query executed successfully.
   Result Type: vector
   Result: {namespace="pair"} => 480 @[1797768000]
-pair Q-HPA: "Query executed successfully.\nResult Type: vector\nResult: "
-pair Q-LIM: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="pair", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="pair", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="pair", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-pair Q-MEM: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="pair", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="pair", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="pair", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-pair Q-OOM: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="pair", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="pair", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="pair", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-pair Q-PEND: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="pair", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="pair", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="pair", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-pair Q-QUO: "Query executed successfully.\nResult Type: vector\nResult: "
-pair Q-REP: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="pair", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="pair", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="pair", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-pair Q-REQ: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="pair", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="pair", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="pair", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-pair Q-THR: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="pair", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="pair", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="pair", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
+pair Q-HPA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {horizontalpodautoscaler="api", namespace="pair"} => 8 @[1797768000]
+pair Q-LIM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", resource="cpu", workload="api"} => 1 @[1797768000]
+  {container="app", kind="Deployment", namespace="pair", resource="memory", workload="api"} => 536870912 @[1797768000]
+pair Q-MEM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", workload="api"} => 104857600 @[1797768000]
+pair Q-OOM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", workload="api"} => 1 @[1797768000]
+pair Q-PEND: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="StatefulSet", namespace="pair", workload="db"} => 8 @[1797768000]
+pair Q-QUO: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="pair", resource="pods", resourcequota="team"} => 0.9 @[1797768000]
+pair Q-REP: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="pair", workload="api"} => 1 @[1797768000]
+  {kind="StatefulSet", namespace="pair", workload="db"} => 1 @[1797768000]
+pair Q-REQ: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", resource="cpu", workload="api"} => 0.25 @[1797768000]
+  {container="app", kind="Deployment", namespace="pair", resource="memory", workload="api"} => 268435456 @[1797768000]
+pair Q-THR: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", workload="api"} => 0 @[1797768000]
 shop Q-CPU: |-
   Query executed successfully.
   Result Type: vector
@@ -158,7 +178,7 @@ shop Q-DATA: |-
 shop Q-HPA: |-
   Query executed successfully.
   Result Type: vector
-  Result: {horizontalpodautoscaler="web", instance="10.0.0.1:8080", job="kube-state-metrics", namespace="shop"} => 7 @[1797768000]
+  Result: {horizontalpodautoscaler="web", namespace="shop"} => 7 @[1797768000]
 shop Q-LIM: |-
   Query executed successfully.
   Result Type: vector
@@ -186,9 +206,9 @@ shop Q-PEND: |-
 shop Q-QUO: |-
   Query executed successfully.
   Result Type: vector
-  Result: {instance="10.0.0.1:8080", job="kube-state-metrics", namespace="shop", resource="limits.cpu", resourcequota="team"} => +Inf @[1797768000]
-  {instance="10.0.0.1:8080", job="kube-state-metrics", namespace="shop", resource="pods", resourcequota="team"} => NaN @[1797768000]
-  {instance="10.0.0.1:8080", job="kube-state-metrics", namespace="shop", resource="requests.cpu", resourcequota="team"} => 0.95 @[1797768000]
+  Result: {namespace="shop", resource="limits.cpu", resourcequota="team"} => +Inf @[1797768000]
+  {namespace="shop", resource="pods", resourcequota="team"} => NaN @[1797768000]
+  {namespace="shop", resource="requests.cpu", resourcequota="team"} => 0.95 @[1797768000]
 shop Q-REP: |-
   Query executed successfully.
   Result Type: vector
@@ -215,75 +235,54 @@ shop Q-THR: |-
   Result: {container="app", kind="Deployment", namespace="shop", workload="api"} => 0 @[1797768000]
   {container="app", kind="Deployment", namespace="shop", workload="web"} => 0 @[1797768000]
   {container="db", kind="StatefulSet", namespace="shop", workload="db"} => 0.4 @[1797768000]
-twin Q-CPU: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="twin", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="twin", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="twin", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-twin Q-CPUC: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="twin", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="twin", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="twin", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
+twin Q-CPU: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="twin", workload="api"} => 0.5 @[1797768000]
+twin Q-CPUC: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", workload="api"} => 0.5 @[1797768000]
 twin Q-DATA: |-
   Query executed successfully.
   Result Type: vector
   Result: {namespace="twin"} => 246 @[1797768000]
-twin Q-HPA: "Query executed successfully.\nResult Type: vector\nResult: "
+twin Q-HPA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {horizontalpodautoscaler="api", namespace="twin"} => 8 @[1797768000]
 twin Q-LIM: |-
   Query executed successfully.
   Result Type: vector
   Result: {container="app", kind="Deployment", namespace="twin", resource="cpu", workload="api"} => 1 @[1797768000]
   {container="app", kind="Deployment", namespace="twin", resource="memory", workload="api"} => 536870912 @[1797768000]
-twin Q-MEM: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="twin", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="twin", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="twin", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-twin Q-OOM: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="twin", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="twin", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="twin", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-twin Q-PEND: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="twin", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="twin", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="twin", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
-twin Q-QUO: "Query executed successfully.\nResult Type: vector\nResult: "
-twin Q-REP: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="twin", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="twin", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="twin", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
+twin Q-MEM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", workload="api"} => 104857600 @[1797768000]
+twin Q-OOM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", workload="api"} => 1 @[1797768000]
+twin Q-PEND: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="StatefulSet", namespace="twin", workload="db"} => 8 @[1797768000]
+twin Q-QUO: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="twin", resource="pods", resourcequota="team"} => 0.9 @[1797768000]
+twin Q-REP: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="twin", workload="api"} => 1 @[1797768000]
+  {kind="StatefulSet", namespace="twin", workload="db"} => 1 @[1797768000]
 twin Q-REQ: |-
   Query executed successfully.
   Result Type: vector
   Result: {container="app", kind="Deployment", namespace="twin", resource="cpu", workload="api"} => 0.25 @[1797768000]
   {container="app", kind="Deployment", namespace="twin", resource="memory", workload="api"} => 268435456 @[1797768000]
-twin Q-THR: 'Error executing query: failed to execute query: execution: found duplicate
-  series for the match group {namespace="twin", replicaset="api-1"} on the right hand-side
-  of the operation: [{__name__="kube_replicaset_owner", instance="10.0.0.0:8080",
-  job="kube-state-metrics", namespace="twin", owner_is_controller="true", owner_kind="Deployment",
-  owner_name="api", replicaset="api-1", workload="api"}, {__name__="kube_replicaset_owner",
-  instance="10.0.0.0:8080", job="kube-state-metrics", namespace="twin", owner_is_controller="true",
-  owner_kind="Deployment", owner_name="api", replicaset="api-1", workload="api"}];many-to-many
-  matching not allowed: matching labels must be unique on one side'
+twin Q-THR: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", workload="api"} => 0 @[1797768000]

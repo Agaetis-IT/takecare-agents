@@ -1,0 +1,19 @@
+description: >-
+  Spec 19 §5 and §5.2 (H-FIX): a fixed workload needs the projected CPU over
+  the CPU request per pod: 0.9 cores times 200 % over 500m is 3.6, so 4 pods,
+  and it runs 3. No autoscaler of the workload: Q-HPA says nothing of it, and
+  nothing is missing.
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 200

@@ -1,0 +1,20 @@
+description: >-
+  Spec 19 §5.1, every check on a past peak: 47 minutes at maxReplicas, a quota
+  within 10 % of its hard, 12 minutes Pending, 41 % of the CFS periods
+  throttled, a container killed for its memory, and a working set within 10 %
+  of its limit. §6.2: a past peak has no verdict.
+now: "2026-12-26T09:00:00Z"
+peaks: [autumn-sales]
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: autumn-sales
+      start: "2026-11-27T07:00:00Z"
+      end: "2026-11-27T22:00:00Z"
+      loadPercent: 280

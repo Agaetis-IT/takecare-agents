@@ -95,7 +95,7 @@ func (s *space) project(ctx context.Context, rv *review, u *usage, headroom int)
 			}
 			if held {
 				rv.note(p, v1alpha1.NoteBaselineSaturated, w.ref)
-			} else if !known {
+			} else if !known && why == "" {
 				rv.blindWorkload(p, v1alpha1.PeakBlindNoSeries, w.ref, projectionChecks)
 			}
 			if why == "" {
@@ -230,6 +230,11 @@ func (s *space) podRequest(w *workload) int64 {
 func (s *space) heldBack(w *workload, u *usage) (held, known bool) {
 	known = true
 	is := func(row series) bool { return row.kind == string(w.ref.Kind) && row.name == w.ref.Name }
+	if u.read(QueryPending) && u.read(QueryReplicas) {
+		// The pods' phases are one series: without a Running pod in it, that
+		// none was Pending is not known.
+		known = u.answers[QueryReplicas].has(series{kind: string(w.ref.Kind), name: w.ref.Name})
+	}
 	for _, h := range w.hpas {
 		row := series{name: h.name}
 		held = held || u.in.lasted(u.answers[QueryAtMaximum][row]) >= longEnough
@@ -291,7 +296,6 @@ func (m *meters) past(ctx context.Context, rv *review, scope []v1alpha1.Namespac
 			}
 			for _, p := range u.peaks {
 				rv.replay(string(ns), u, p)
-				rv.unmeasured(string(ns), u, p)
 			}
 		}
 	}

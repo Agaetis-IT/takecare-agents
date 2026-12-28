@@ -35,10 +35,13 @@ const (
 	leastSlice = 10 * time.Minute
 	// maxQueries bounds the queries of one review: four peaks over 64
 	// namespaces, at the most one namespace takes over a window.
-	maxQueries = 4 * 64 * (2*maxSlices + 8)
+	maxQueries = 4 * 64 * (2*maxSlices + 9)
 	// maxFailures is how many calls may give no answer, each up to
 	// callTimeout, before the review stops asking.
 	maxFailures = 32
+	// maxKept is how many findings and blind spots a review may hold when
+	// it asks for one more namespace: about 50 MiB of the operator's.
+	maxKept = 50_000
 )
 
 // window is a time span as the queries read it: it ends on a multiple of
@@ -112,14 +115,14 @@ type meters struct {
 	last          v1alpha1.PeakBlindSpotReason
 }
 
-// spent says why n more queries would pass the review's bounds, if so. It
-// looks at counts, never at the clock: the same answers give the same
-// result.
-func (m *meters) spent(n int) v1alpha1.PeakBlindSpotReason {
+// spent says why n more queries would pass the review's bounds, if so, when
+// it has kept so many findings and blind spots. It looks at counts, never at
+// the clock: the same answers give the same result.
+func (m *meters) spent(n, kept int) v1alpha1.PeakBlindSpotReason {
 	switch {
 	case m.silent >= maxFailures:
 		return m.last
-	case m.asked+n > maxQueries:
+	case m.asked+n > maxQueries, kept >= maxKept:
 		return v1alpha1.PeakBlindAnswerCut
 	}
 	return ""
@@ -233,7 +236,7 @@ func (m *meters) usage(ctx context.Context, rv *review, r reading, namespace str
 		}
 	}
 	parts := in.slices()
-	if why := m.spent(2*len(parts) + len(r.feeds) - 1); why != "" {
+	if why := m.spent(2*len(parts)+len(r.feeds)-1, len(rv.hits)+len(rv.unseen)); why != "" {
 		blind(why, in.String(), r.all())
 		return nil, nil
 	}

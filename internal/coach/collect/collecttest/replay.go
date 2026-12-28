@@ -22,6 +22,7 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/yaml"
 
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
 
@@ -59,9 +60,11 @@ type outcome struct {
 type Replay struct {
 	objects []*unstructured.Unstructured
 	raw     map[call]outcome
+	series  []Series
 
 	mu    sync.Mutex
 	asked map[call]int
+	used  []bool
 }
 
 // NewReplay checks the raw answers: each names a call once and gives one
@@ -107,7 +110,11 @@ func (a Answer) outcome() (outcome, error) {
 		res, err := parseResult(raw)
 		return outcome{res: res}, err
 	}
-	switch a.Fail {
+	return failure(a.Fail)
+}
+
+func failure(how string) (outcome, error) {
+	switch how {
 	case failTimeout:
 		return outcome{err: fmt.Errorf("replay: %w", context.DeadlineExceeded)}, nil
 	case failUnreachable:
@@ -115,7 +122,7 @@ func (a Answer) outcome() (outcome, error) {
 	case failNotAllowed:
 		return outcome{err: fmt.Errorf("replay: %w", mcp.ErrCallForbidden)}, nil
 	}
-	return outcome{}, fmt.Errorf("fail is %s, %s or %s, not %q", failTimeout, failUnreachable, failNotAllowed, a.Fail)
+	return outcome{}, fmt.Errorf("fail is %s, %s or %s, not %q", failTimeout, failUnreachable, failNotAllowed, how)
 }
 
 // Recorded reads a recorded tools/call result by its file's name.
@@ -178,6 +185,9 @@ func (r *Replay) Call(ctx context.Context, ep mcp.Endpoint, tool string, args ma
 	if err := ctx.Err(); err != nil {
 		return mcp.Result{}, err
 	}
+	if tool == collect.QueryTool {
+		return r.query(ctx, ep, args)
+	}
 	text := func(k string) string { s, _ := args[k].(string); return s }
 	c := call{strings.TrimPrefix(ep.URL, replayScheme), tool, text("apiVersion"), text("kind"), text("namespace"), text("name")}
 	if !ep.Allowed(tool, args) {
@@ -203,6 +213,11 @@ func (r *Replay) Unused() []string {
 	for c := range r.raw {
 		if r.asked[c] == 0 {
 			out = append(out, c.String())
+		}
+	}
+	for i, used := range r.used {
+		if !used {
+			out = append(out, fmt.Sprintf("%s %s, series %d", r.series[i].Query, r.series[i].Namespace, i))
 		}
 	}
 	slices.Sort(out)

@@ -1,0 +1,18 @@
+description: >-
+  Spec 19 §5.2 (H-MAX): "the projected pods exceed maxReplicas" gives Gives.
+  0.95 cores times 300 % is 2.85 cores, over 0.35 a pod: 8.14, so 9 pods for 8.
+  §6.2: a Gives makes the peak NotReady.
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300
