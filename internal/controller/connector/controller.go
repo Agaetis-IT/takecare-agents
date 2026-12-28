@@ -145,15 +145,29 @@ type Reconciler struct {
 	CABundle CARef
 	// Now is replaceable in tests.
 	Now func() time.Time
-	// Requeue, when set, replaces both requeue delays (30 s not Ready,
-	// DiscoveryInterval Ready). Secrets are read by name and not watched
-	// (spec 02 §3): a new or rotated one is seen at the next requeue, which
-	// tests shorten with it.
+	// Requeue, when set, replaces every requeue delay (nextRound). Secrets
+	// are read by name and not watched (spec 02 §3): a new or rotated one is
+	// seen at the next requeue, which tests shorten with it.
 	Requeue time.Duration
 
 	mu sync.Mutex
 	// clients holds each remote cluster connector's client (ADR 0016).
 	clients map[types.NamespacedName]cachedClient
+	// unpinned holds, for each Ready connector whose tool set is not
+	// pinned, since when: nextRound spaces its retries with it. A restart
+	// of the operator starts them over.
+	unpinned map[types.NamespacedName]unpinned
+}
+
+// unpinned is when a connector's rounds, at one generation of its spec,
+// first ended with no digest for each reason worth a retry; zero: not since
+// it was last pinned or not Ready. The UID tells a connector deleted and
+// created again under its name with no round between: its generation starts
+// at 1 again.
+type unpinned struct {
+	uid            types.UID
+	generation     int64
+	failed, varied time.Time
 }
 
 // Reconcile computes the connector's state from its spec and the server it
@@ -165,11 +179,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		if apierrors.IsNotFound(err) {
 			r.mu.Lock()
 			delete(r.clients, req.NamespacedName)
+			delete(r.unpinned, req.NamespacedName)
 			r.mu.Unlock()
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	st := &status{generation: c.Generation, conditions: c.Status.Conditions}
+	st := &status{uid: c.UID, generation: c.Generation, conditions: c.Status.Conditions}
 	mapBefore := meta.FindStatusCondition(c.Status.Conditions, ConditionMapCurrent).DeepCopy()
 	// Read before st.set, which updates the conditions in place.
 	wasReady := meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady)
@@ -256,13 +271,64 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	r.mapEvent(&c, mapBefore, st)
 	logger.V(1).Info("reconciled", "ready", ready, "tools", len(st.tools))
-	switch {
-	case r.Requeue > 0:
-		return ctrl.Result{RequeueAfter: r.Requeue}, nil
-	case !ready:
-		return ctrl.Result{RequeueAfter: requeueNotReady}, nil
+	next := r.nextRound(req.NamespacedName, st, ready)
+	if r.Requeue > 0 {
+		next = r.Requeue
 	}
-	return ctrl.Result{RequeueAfter: DiscoveryInterval}, nil
+	return ctrl.Result{RequeueAfter: next}, nil
+}
+
+// nextRound is the delay before the connector's next discovery round: 30 s
+// while it is not Ready, DiscoveryInterval once it is. A Ready connector
+// whose tool set was not pinned is read again sooner (spec 18 §3.2): when
+// the second session failed, after 30 s, then after as long as the failures
+// have lasted, up to DiscoveryInterval; when the two sessions differed, once
+// after 30 s, since a server being rolled out answers two sets for a moment.
+// The delays follow the time elapsed, not the number of rounds: a round a
+// watch triggers uses up no retry. The two reasons keep a time each, so that
+// a server alternating between them backs off too. A name twice is the
+// server's own doing: it waits for the normal round.
+func (r *Reconciler) nextRound(key types.NamespacedName, st *status, ready bool) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !ready {
+		delete(r.unpinned, key)
+		return requeueNotReady
+	}
+	reason := ""
+	if c, found := st.get(v1alpha1.ConditionToolsPinned); found {
+		reason = c.Reason
+	}
+	now := r.now()
+	u := r.unpinned[key]
+	if u.uid != st.uid || u.generation != st.generation {
+		u = unpinned{uid: st.uid, generation: st.generation}
+	}
+	next := DiscoveryInterval
+	switch reason {
+	case ReasonUnreachable:
+		if u.failed.IsZero() {
+			u.failed = now
+		}
+		next = min(max(now.Sub(u.failed), requeueNotReady), DiscoveryInterval)
+	case v1alpha1.ReasonToolsVary:
+		if u.varied.IsZero() {
+			u.varied = now
+		}
+		if now.Sub(u.varied) < requeueNotReady {
+			next = requeueNotReady
+		}
+	case v1alpha1.ReasonToolsPinned:
+		delete(r.unpinned, key)
+		return next
+	default:
+		return next
+	}
+	if r.unpinned == nil {
+		r.unpinned = map[types.NamespacedName]unpinned{}
+	}
+	r.unpinned[key] = u
+	return next
 }
 
 // endpoint resolves where the operator reaches the server: the add-on's
@@ -543,7 +609,7 @@ func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, first
 	if err == nil {
 		var second []mcp.Tool
 		if second, err = r.MCP.ListTools(ctx, ep); err != nil {
-			st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "the second session's tools/list failed: "+err.Error())
+			st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "the second session's tools/list failed: "+external(err.Error()))
 			return
 		}
 		var again string
@@ -555,9 +621,9 @@ func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, first
 	}
 	switch {
 	case errors.Is(err, equipment.ErrDuplicateToolName):
-		st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonDuplicateToolName, err.Error()+": the server is not pinnable")
+		st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonDuplicateToolName, external(err.Error())+": the server is not pinnable")
 	case err != nil:
-		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "the tool set has no digest: "+err.Error())
+		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "the tool set has no digest: "+external(err.Error()))
 	default:
 		st.toolsDigest = digest
 		st.set(v1alpha1.ConditionToolsPinned, true, v1alpha1.ReasonToolsPinned, "the same tool set in both sessions of the discovery round: "+digest)
@@ -822,6 +888,7 @@ type status struct {
 	tools      []v1alpha1.ToolStatus
 	overrides  []v1alpha1.ToolClassChange
 	discovered bool
+	uid        types.UID
 	generation int64
 	// mapRevision is the revision a map add-on serves, when it said.
 	mapRevision string

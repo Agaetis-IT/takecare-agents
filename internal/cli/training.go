@@ -41,6 +41,7 @@ $XDG_CONFIG_HOME/takecare/env, which must then have mode 0600 or narrower
 is not read. It is never exported to a
 binary the command runs.
 Prerequisites: Docker with at least 6 GiB of memory, k3d ` + training.MinK3D + `+, helm ` + training.MinHelm + `+ and cosign v3.
+This release is tested with k3d ` + training.TestedK3D + ` and helm ` + training.TestedHelm + `: an older one gets a warning.
 `
 
 // The training commands.

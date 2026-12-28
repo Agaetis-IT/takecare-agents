@@ -45,6 +45,46 @@ func tools(descriptions ...string) []mcp.Tool {
 	return out
 }
 
+// ToolsPinned's message never copies a server's text as it is: the second
+// session's error and a tool's name go through external.
+func TestPinMessageIsBounded(t *testing.T) {
+	hostile := "\x1b[2Jfailed\r\nnext line " + strings.Repeat("é", maxExternal)
+	v1 := tools("Lists pods.")
+	twice := []mcp.Tool{{Name: hostile}, {Name: hostile}}
+	unserializable := []mcp.Tool{{Name: hostile, InputSchema: map[string]any{"bad": make(chan int)}}}
+	for _, tc := range []struct {
+		name       string
+		lister     *sessions
+		wantReason string
+	}{
+		{"the second session's error", &sessions{answers: [][]mcp.Tool{v1, nil}, errs: []error{nil, errors.New(hostile)}}, ReasonUnreachable},
+		{"the name listed twice", &sessions{answers: [][]mcp.Tool{twice}}, v1alpha1.ReasonDuplicateToolName},
+		{"the name of a tool with no digest", &sessions{answers: [][]mcp.Tool{unserializable}}, ReasonNotReady},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Reconciler{MCP: tc.lister}
+			st := &status{generation: 1}
+			// discover made the first session's call.
+			tc.lister.n = 1
+			r.pin(context.Background(), st, mcp.Endpoint{}, tc.lister.answers[0])
+			c := meta.FindStatusCondition(st.conditions, v1alpha1.ConditionToolsPinned)
+			if c == nil || c.Reason != tc.wantReason {
+				t.Fatalf("ToolsPinned %+v, want reason %s", c, tc.wantReason)
+			}
+			if !strings.Contains(c.Message, "[2Jfailed") {
+				t.Errorf("message %q does not say what the server answered", c.Message)
+			}
+			if strings.ContainsAny(c.Message, "\x1b\r\n") {
+				t.Errorf("message %q keeps control characters", c.Message)
+			}
+			// The operator's own words come on top of the bounded text.
+			if limit := maxExternal + 100; len(c.Message) > limit {
+				t.Errorf("message of %d bytes, want at most %d", len(c.Message), limit)
+			}
+		})
+	}
+}
+
 // Spec 18 §3.2 and §7.1: two sessions per round. The same answer twice
 // pins the server; an answer that changed since the last round but is the
 // same twice gets the new digest (the upgrade case); two answers, or a

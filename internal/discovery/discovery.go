@@ -232,6 +232,9 @@ type run struct {
 	// updates: the entries the survey changes, gathered across layers
 	// and proposed once each.
 	updates map[string]*pending
+	// unnamed: the alerting rules whose name's end is not sure, by their
+	// text, so that one read by two calls counts once.
+	unnamed map[string]bool
 }
 
 // pending is an entry changed by one or more layers.
@@ -260,7 +263,7 @@ func Import(ctx context.Context, caller Caller, grounds []Ground, metrics *Metri
 		ix: ix, today: now.UTC().Format(time.DateOnly),
 		layers: map[string]*Layer{}, seen: map[string]bool{}, surveyed: map[string]bool{}, listedClusters: map[string]bool{},
 		objects: map[string][]seenObject{}, proposedKeys: map[string]bool{}, computeKeys: map[string]string{},
-		updates: map[string]*pending{},
+		updates: map[string]*pending{}, unnamed: map[string]bool{},
 	}
 	for _, name := range layerOrder {
 		r.layers[name] = &Layer{Name: name}
