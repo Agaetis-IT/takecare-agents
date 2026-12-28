@@ -34,6 +34,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
@@ -54,7 +55,13 @@ const (
 	connRep  = "report"
 	// queryRange is the metrics connector's tool.
 	queryRange = "query_range"
-	podsLog    = "pods_log"
+	// conditionAccepted is the engine's and the gateway's condition.
+	conditionAccepted = "Accepted"
+	// statusField is an object's status, and a condition's.
+	statusField = "status"
+	// connMetrics is a second metrics connector.
+	connMetrics = "metrics"
+	podsLog     = "pods_log"
 	// listDeployments is the deployments connector's tool.
 	listDeployments = "list_deployments"
 	// coachName is the Coach the fixtures create, coachAgent its agent.
@@ -95,14 +102,15 @@ type fixture struct {
 }
 
 // start runs the Coach's reconciler as the operator, under its own Roles:
-// a request its Roles refuse fails the test.
-func start(t *testing.T) *fixture {
+// a request its Roles refuse fails the test. Each change is made to the
+// reconciler before it runs.
+func start(t *testing.T, changes ...func(*Reconciler)) *fixture {
 	t.Helper()
-	return startOn(t, testenv.StartOperator(t))
+	return startOn(t, testenv.StartOperator(t), changes...)
 }
 
 // startOn is start on an API server that runs already.
-func startOn(t *testing.T, env testenv.Env) *fixture {
+func startOn(t *testing.T, env testenv.Env, changes ...func(*Reconciler)) *fixture {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
@@ -129,6 +137,9 @@ func startOn(t *testing.T, env testenv.Env) *fixture {
 		OperatorNamespace: ns, EngineNamespace: engineNS,
 		Engine: &kagent0103.Agents{Client: mgr.GetClient()}, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: f.maps},
+	}
+	for _, change := range changes {
+		change(r)
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
@@ -290,9 +301,11 @@ func (f *fixture) waitCondition(t *testing.T, name, condType string, status meta
 	return c
 }
 
-// waitMessage waits for a condition's reason and a phrase of its message.
-func (f *fixture) waitMessage(t *testing.T, name, condType, reason, phrase string) {
+// waitMessage waits for a reason of ConnectorsReady and a phrase of its
+// message.
+func (f *fixture) waitMessage(t *testing.T, name, reason, phrase string) {
 	t.Helper()
+	const condType = v1alpha1.ConditionConnectorsReady
 	eventually(t, name+" "+condType+" "+reason+" saying "+phrase, func() (bool, string) {
 		c := f.getCoach(t, name)
 		x := meta.FindStatusCondition(c.Status.Conditions, condType)
@@ -320,9 +333,9 @@ func (f *fixture) agentReady(t *testing.T) {
 		})
 		// The controller applies these objects too: retry on a conflict.
 		if err := testenv.UpdateStatus(context.Background(), f.c, obj, func(obj *unstructured.Unstructured) {
-			obj.Object["status"] = map[string]any{"conditions": []any{
-				map[string]any{"type": "Accepted", "status": "True", "reason": "Accepted", "message": "", "lastTransitionTime": "2026-11-25T00:00:00Z"},
-				map[string]any{"type": "Ready", "status": "True", "reason": "Ready", "message": "", "lastTransitionTime": "2026-11-25T00:00:00Z"},
+			obj.Object[statusField] = map[string]any{"conditions": []any{
+				map[string]any{"type": conditionAccepted, statusField: "True", "reason": conditionAccepted, "message": "", "lastTransitionTime": "2026-11-25T00:00:00Z"},
+				map[string]any{"type": "Ready", statusField: "True", "reason": "Ready", "message": "", "lastTransitionTime": "2026-11-25T00:00:00Z"},
 			}}
 		}); err != nil {
 			t.Fatal(err)
@@ -419,8 +432,10 @@ func startMap(t *testing.T, entries map[string]string) string {
 // The Coach's routes and agent (spec 19 §9, §11), lot CO1b1: one MCP route
 // per connector given to the agent, with its read tools and the listed
 // content tools only, the same at every level; its A2A route and its model
-// route; no route for the metrics connector (the collector's, lot CO2) nor
-// for the report connector (the operator's). Each route is controlled by
+// route; the metrics connector's, the collector's, with the argument rule
+// of its scope, closed until a review proves it, which degrades the Coach
+// and does not stop it; no route for the report connector (the
+// operator's). Each route is controlled by
 // the Coach. Practitioner and Expert work as Apprentice in 1.0. Deleted,
 // the finalizer removes its routes and its agent, then lets it go.
 func TestRoutes(t *testing.T) {
@@ -428,7 +443,7 @@ func TestRoutes(t *testing.T) {
 	f := start(t)
 	f.platform(t)
 	f.connector(t, connK8s, v1alpha1.ConnectorCluster, k8sTools, true)
-	f.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{queryRange}), true)
+	f.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{collect.QueryTool, queryRange}), true)
 	f.connector(t, connDep, v1alpha1.ConnectorChanges, tools([]string{listDeployments}), true)
 	f.connector(t, connRep, v1alpha1.ConnectorReport, tools([]string{"post_message"}), true)
 	f.coach(t, "coach", func(c *v1alpha1.TakeCareCoach) {
@@ -446,7 +461,7 @@ func TestRoutes(t *testing.T) {
 		{v1alpha1.ConditionEngineReady, metav1.ConditionTrue, ReasonReady},
 		{v1alpha1.ConditionLevelSupported, metav1.ConditionTrue, ReasonSupported},
 		{v1alpha1.ConditionModelResolved, metav1.ConditionTrue, ReasonResolved},
-		{v1alpha1.ConditionConnectorsReady, metav1.ConditionTrue, ReasonReady},
+		{v1alpha1.ConditionConnectorsReady, metav1.ConditionFalse, ReasonConnectorsDegraded},
 		{v1alpha1.ConditionPeaksValid, metav1.ConditionTrue, ReasonPeaksValid},
 	} {
 		if got := meta.FindStatusCondition(c.Status.Conditions, x.condType); got == nil || got.Status != x.status || got.Reason != x.reason {
@@ -462,19 +477,22 @@ func TestRoutes(t *testing.T) {
 		t.Errorf("observedGeneration %d, blind spots %v", c.Status.ObservedGeneration, c.Status.BlindSpots)
 	}
 	role := roleOf(c)
-	k8sRoute, depRoute := routes.MCPRouteName(role, connK8s), routes.MCPRouteName(role, connDep)
+	k8sRoute, depRoute, promRoute := routes.MCPRouteName(role, connK8s), routes.MCPRouteName(role, connDep), routes.MCPRouteName(role, connProm)
 	eventually(t, "the routes", func() (bool, string) {
 		got := f.roleObjects(t, "coach")
 		slices.Sort(got)
 		want := []string{
 			"AgentgatewayBackend/" + routes.A2ARouteName(role),
 			"AgentgatewayPolicy/" + depRoute, "AgentgatewayPolicy/" + k8sRoute,
-			"HTTPRoute/" + routes.A2ARouteName(role), "HTTPRoute/" + depRoute, "HTTPRoute/" + k8sRoute,
+			"AgentgatewayPolicy/" + promRoute, "AgentgatewayPolicy/" + routes.CallsPolicyName(role, connProm),
+			"HTTPRoute/" + routes.A2ARouteName(role), "HTTPRoute/" + depRoute, "HTTPRoute/" + k8sRoute, "HTTPRoute/" + promRoute,
 			"HTTPRoute/" + routes.ModelRouteName(role, "default"),
 		}
 		slices.Sort(want)
 		return slices.Equal(got, want), strings.Join(got, " ")
 	})
+	f.metricsRouteClosed(t, c)
+
 	k8sPolicy := `mcp.tool.name in ["pods_list", "pods_log", "resources_list"]`
 	if got := f.expression(t, k8sRoute); got != k8sPolicy {
 		t.Errorf("cluster allow-list = %s", got)
@@ -553,12 +571,12 @@ func TestConnectors(t *testing.T) {
 
 	// The cluster connector: the metrics one is missing.
 	f.connector(t, connK8s, v1alpha1.ConnectorCluster, k8sTools, true)
-	f.waitMessage(t, "coach", v1alpha1.ConditionConnectorsReady, ReasonMetricsMissing, "metrics connector prometheus does not exist: the Coach cannot read what gave at past peaks")
+	f.waitMessage(t, "coach", ReasonMetricsMissing, "metrics connector prometheus does not exist: the Coach cannot read what gave at past peaks")
 	// Bound under another type, it is still missing.
 	f.connector(t, connProm, v1alpha1.ConnectorHistory, tools([]string{queryRange}), true)
-	f.waitMessage(t, "coach", v1alpha1.ConditionConnectorsReady, ReasonMetricsMissing, "connector prometheus is bound as metrics but does not declare that type")
-	f.update(t, "coach", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Metrics = "metrics" })
-	f.connector(t, "metrics", v1alpha1.ConnectorMetrics, tools([]string{queryRange}), false)
+	f.waitMessage(t, "coach", ReasonMetricsMissing, "connector prometheus is bound as metrics but does not declare that type")
+	f.update(t, "coach", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Metrics = connMetrics })
+	f.connector(t, connMetrics, v1alpha1.ConnectorMetrics, tools([]string{collect.QueryTool}), false)
 
 	// Bound and not ready, with the changes connector never discovered:
 	// degraded, the content tools unknown while it is.
@@ -578,14 +596,14 @@ func TestConnectors(t *testing.T) {
 	if x := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionReady); strings.HasPrefix(x.Message, "ConnectorsReady: ") {
 		t.Errorf("a degraded connector stops the Coach: %s", x.Message)
 	}
-	if objs := strings.Join(f.roleObjects(t, "coach"), " "); strings.Contains(objs, connDep) || strings.Contains(objs, "metrics") {
-		t.Errorf("a connector never discovered, or the metrics one, is routed: %s", objs)
+	if objs := strings.Join(f.roleObjects(t, "coach"), " "); strings.Contains(objs, connDep) {
+		t.Errorf("a connector never discovered is routed: %s", objs)
 	}
 
 	// Discovered and ready: the content tool no connector exposes is
 	// named, once.
 	var conn v1alpha1.TakeCareConnector
-	for _, name := range []string{connDep, "metrics"} {
+	for _, name := range []string{connDep, connMetrics} {
 		if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, &conn); err != nil {
 			t.Fatal(err)
 		}
@@ -595,10 +613,13 @@ func TestConnectors(t *testing.T) {
 		f.setReady(t, &conn, true)
 	}
 	phrase := "spec.contentTools lists logs_get, which no bound connector exposes as a content tool"
-	c = f.waitCondition(t, "coach", v1alpha1.ConditionConnectorsReady, metav1.ConditionTrue, ReasonReady)
-	if msg := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionConnectorsReady).Message; !strings.Contains(msg, phrase) {
-		t.Errorf("ConnectorsReady message = %q", msg)
-	}
+	// Only the metrics route's proof is left to wait for.
+	eventually(t, "ConnectorsReady naming the metrics route and the content tool alone", func() (bool, string) {
+		c = f.getCoach(t, "coach")
+		x := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionConnectorsReady)
+		return x != nil && x.Reason == ReasonConnectorsDegraded && strings.HasPrefix(x.Message, "metrics connector metrics is not queried: ") &&
+			strings.Contains(x.Message, phrase) && !strings.Contains(x.Message, connDep), describe(c)
+	})
 	f.update(t, "coach", func(c *v1alpha1.TakeCareCoach) { c.Spec.Suspend = true })
 	f.waitCondition(t, "coach", v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonSuspended)
 	eventually(t, "one ContentToolUnknown event", func() (bool, string) {
@@ -611,7 +632,28 @@ func TestConnectors(t *testing.T) {
 		c.Spec.Suspend = false
 		c.Spec.Connectors.Report = connDep
 	})
-	f.waitMessage(t, "coach", v1alpha1.ConditionConnectorsReady, ReasonConnectorMissing, "connector deployments is bound as report but does not declare that type")
+	f.waitMessage(t, "coach", ReasonConnectorMissing, "connector deployments is bound as report but does not declare that type")
+
+	// A connector bound as metrics and in a slot of the agent's: its one
+	// route is the collector's.
+	if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: connMetrics}, &conn); err != nil {
+		t.Fatal(err)
+	}
+	conn.Spec.Types = []v1alpha1.ConnectorType{v1alpha1.ConnectorMetrics, v1alpha1.ConnectorChanges}
+	if err := f.c.Update(context.Background(), &conn); err != nil {
+		t.Fatal(err)
+	}
+	f.update(t, "coach", func(c *v1alpha1.TakeCareCoach) {
+		c.Spec.Connectors.Report = ""
+		c.Spec.Connectors.Changes = []string{connMetrics}
+	})
+	c = f.waitCondition(t, "coach", v1alpha1.ConditionConnectorsReady, metav1.ConditionFalse, ReasonConnectorsDegraded)
+	if msg := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionConnectorsReady).Message; !strings.Contains(msg, "connector metrics is the metrics connector too, whose route is the collector's alone: bind another connector as changes") {
+		t.Errorf("ConnectorsReady message = %q", msg)
+	}
+	if got := f.expression(t, routes.MCPRouteName(roleOf(c), connMetrics)); got != "false" {
+		t.Errorf("the shared connector's allow-list = %s", got)
+	}
 }
 
 // Two Coaches of one namespace whose scopes overlap: the later one is

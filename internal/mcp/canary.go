@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -44,8 +45,8 @@ func canaryArgs() map[string]any {
 // CallRuleCanary sends the one call the gateway's argument rule on a
 // metrics route must refuse (spec 10 §8) and says what the gateway did,
 // from the HTTP status of the tools/call: the SDK reports a 403 as text
-// only. It is one of the two calls that skip Allowed; its tool and
-// arguments are fixed. The answer, if any, is dropped unread. The status
+// only. It is one of the three canaries, the only calls that skip Allowed;
+// its tool and arguments are fixed. The answer, if any, is dropped unread. The status
 // is 0 when no tools/call response came back.
 func (c *Client) CallRuleCanary(ctx context.Context, ep Endpoint) (CanaryVerdict, int) {
 	return c.canary(ctx, ep, RulesTool, canaryArgs())
@@ -80,6 +81,37 @@ func proposeCanaryArgs() map[string]any {
 func (c *Client) ProposeCanary(ctx context.Context, ep Endpoint) (CanaryVerdict, int) {
 	return c.canary(ctx, ep, ProposeTool, proposeCanaryArgs())
 }
+
+// noTool is a tool of ours that no server has and no route lists.
+const noTool = "takecare_canary"
+
+// QueryCanaries sends the three calls the rule on a Coach's metrics route
+// must refuse, and says the worst of what the gateway did with them: only
+// three refusals prove the rule. Two are callrule.Rule.Canaries, made from
+// the admitted call. The third is the admitted call to a tool the route
+// never lists, which shows that the 403 is the gateway's: the rule answers
+// it, and without the rule the route's tool list refuses the call
+// (CanaryClosed). All skip Allowed, which would refuse them; their answers
+// are dropped unread. The status is that verdict's.
+func (c *Client) QueryCanaries(ctx context.Context, ep Endpoint, admitted map[string]any) (CanaryVerdict, int) {
+	if ep.CoachQueries == nil {
+		return CanaryPending, 0
+	}
+	calls, err := ep.CoachQueries.Canaries(admitted)
+	if err != nil {
+		return CanaryPending, 0
+	}
+	worst, code := c.canary(ctx, ep, noTool, admitted)
+	for _, args := range calls {
+		if v, status := c.canary(ctx, ep, ep.CoachQueries.Tool(), args); slices.Index(bySeverity, v) > slices.Index(bySeverity, worst) {
+			worst, code = v, status
+		}
+	}
+	return worst, code
+}
+
+// bySeverity are the verdicts, the best first.
+var bySeverity = []CanaryVerdict{CanaryRefused, CanaryPending, CanaryClosed, CanaryLetThrough}
 
 // ProposeTool is the propose server's one tool (spec 12 §6.2).
 const ProposeTool = "propose_change"

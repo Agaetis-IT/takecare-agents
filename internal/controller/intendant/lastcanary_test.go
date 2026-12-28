@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
 )
 
@@ -33,38 +34,38 @@ func TestRulesRouteState(t *testing.T) {
 		return s
 	}
 	const statusProblem = "the argument rule on prometheus's route is not enforced yet"
-	closed := func(survey, reason string) rulesRoute {
-		return rulesRoute{problem: "survey " + survey + ": " + reason, canary: true}
+	closed := func(survey, reason string) callrule.Route {
+		return callrule.Route{Problem: "survey " + survey + ": " + reason, Canary: true}
 	}
 	for _, tc := range []struct {
 		name     string
 		statusOK bool
 		surveys  []*v1alpha1.TakeCareSurvey
-		want     rulesRoute
+		want     callrule.Route
 	}{
-		{"the status refuses: closed", false, nil, rulesRoute{problem: statusProblem}},
-		{"a new Intendant, no survey completed: open", true, []*v1alpha1.TakeCareSurvey{survey("a", "i", v1alpha1.RunRunning, nil, "")}, rulesRoute{open: true}},
+		{"the status refuses: closed", false, nil, callrule.Route{Problem: statusProblem}},
+		{"a new Intendant, no survey completed: open", true, []*v1alpha1.TakeCareSurvey{survey("a", "i", v1alpha1.RunRunning, nil, "")}, callrule.Route{Open: true}},
 		{"let through, then refused on the open route: open", true, []*v1alpha1.TakeCareSurvey{
-			survey("b", "i", v1alpha1.RunCompleted, at(1), letThrough), survey("a", "i", v1alpha1.RunCompleted, at(2), ""),
-		}, rulesRoute{open: true}},
-		{"let through: closed", true, []*v1alpha1.TakeCareSurvey{survey("a", "i", v1alpha1.RunCompleted, at(1), letThrough)}, closed("a", letThrough)},
+			survey("b", "i", v1alpha1.RunCompleted, at(1), callrule.LetThrough), survey("a", "i", v1alpha1.RunCompleted, at(2), ""),
+		}, callrule.Route{Open: true}},
+		{"let through: closed", true, []*v1alpha1.TakeCareSurvey{survey("a", "i", v1alpha1.RunCompleted, at(1), callrule.LetThrough)}, closed("a", callrule.LetThrough)},
 		{"refused, then unproven: closed", true, []*v1alpha1.TakeCareSurvey{
-			survey("a", "i", v1alpha1.RunCompleted, at(1), ""), survey("b", "i", v1alpha1.RunCompleted, at(2), notChecked),
-		}, closed("b", notChecked)},
-		{"refused by the tool list: closed", true, []*v1alpha1.TakeCareSurvey{survey("a", "i", v1alpha1.RunCompleted, at(1), canaryClosed)}, closed("a", canaryClosed)},
+			survey("a", "i", v1alpha1.RunCompleted, at(1), ""), survey("b", "i", v1alpha1.RunCompleted, at(2), callrule.NotChecked),
+		}, closed("b", callrule.NotChecked)},
+		{"refused by the tool list: closed", true, []*v1alpha1.TakeCareSurvey{survey("a", "i", v1alpha1.RunCompleted, at(1), callrule.CanaryClosed)}, closed("a", callrule.CanaryClosed)},
 		{"closed, then proven: open, no problem", true, []*v1alpha1.TakeCareSurvey{
-			survey("a", "i", v1alpha1.RunCompleted, at(1), canaryClosed), survey("b", "i", v1alpha1.RunCompleted, at(2), proven),
-		}, rulesRoute{open: true, canary: true}},
+			survey("a", "i", v1alpha1.RunCompleted, at(1), callrule.CanaryClosed), survey("b", "i", v1alpha1.RunCompleted, at(2), proven),
+		}, callrule.Route{Open: true, Canary: true}},
 		{"the same second: the problem wins over the proof", true, []*v1alpha1.TakeCareSurvey{
-			survey("a", "i", v1alpha1.RunCompleted, at(3), proven), survey("z", "i", v1alpha1.RunCompleted, at(3), letThrough),
-		}, closed("z", letThrough)},
+			survey("a", "i", v1alpha1.RunCompleted, at(3), proven), survey("z", "i", v1alpha1.RunCompleted, at(3), callrule.LetThrough),
+		}, closed("z", callrule.LetThrough)},
 		{"blocked by the status: the status read reports it", true, []*v1alpha1.TakeCareSurvey{
-			survey("a", "i", v1alpha1.RunCompleted, at(1), notEnforced),
-		}, rulesRoute{open: true}},
+			survey("a", "i", v1alpha1.RunCompleted, at(1), callrule.NotEnforced),
+		}, callrule.Route{Open: true}},
 		{"another Intendant's, or a failed survey", true, []*v1alpha1.TakeCareSurvey{
-			survey("a", "other", v1alpha1.RunCompleted, at(5), letThrough), survey("b", "i", v1alpha1.RunFailed, at(6), letThrough),
+			survey("a", "other", v1alpha1.RunCompleted, at(5), callrule.LetThrough), survey("b", "i", v1alpha1.RunFailed, at(6), callrule.LetThrough),
 			survey("c", "i", v1alpha1.RunCompleted, at(1), ""),
-		}, rulesRoute{open: true}},
+		}, callrule.Route{Open: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scheme := runtime.NewScheme()
@@ -84,8 +85,8 @@ func TestRulesRouteState(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := rulesRouteState(tc.statusOK, statusProblem, last); got != tc.want {
-					t.Errorf("indexed %v: rulesRouteState = %+v, want %+v", indexed, got, tc.want)
+				if got := callrule.State(tc.statusOK, statusProblem, last); got != tc.want {
+					t.Errorf("indexed %v: State = %+v, want %+v", indexed, got, tc.want)
 				}
 			}
 		})

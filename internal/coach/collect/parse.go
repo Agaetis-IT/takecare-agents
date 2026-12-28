@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -64,7 +65,7 @@ const maxQuantity = 32
 var quantityText = regexp.MustCompile(`^"?\+?([0-9]+\.?[0-9]*|\.[0-9]+)([KMGTPE]i|[numkMGTPE]|[eE][+-]?[0-9]{1,2})?"?$`)
 
 func (q *quantity) UnmarshalJSON(raw []byte) error {
-	if len(raw) > maxQuantity+len(`""`) || !quantityText.Match(raw) {
+	if len(bytes.Trim(raw, `"`)) > maxQuantity || !quantityText.Match(raw) {
 		return errShape
 	}
 	return q.Quantity.UnmarshalJSON(raw)
@@ -88,10 +89,13 @@ type requirements struct {
 	Limits   amounts `json:"limits"`
 }
 
-// requested says whether the pod created from the template has a request
-// for r: its own, or its limit, which Kubernetes copies.
-func (q requirements) requested(r corev1.ResourceName) bool {
-	return q.Requests.of(r) != nil || q.Limits.of(r) != nil
+// request is the one for r of the pod created from the template: its own,
+// or its limit, which Kubernetes copies. Nil without either.
+func (q requirements) request(r corev1.ResourceName) *quantity {
+	if own := q.Requests.of(r); own != nil {
+		return own
+	}
+	return q.Limits.of(r)
 }
 
 // container is a container of a pod template that runs with the pod: a
@@ -469,9 +473,14 @@ func parsePDB(raw json.RawMessage, name string) (*budget, error) {
 	if v.Type == intstr.String && !percentage.MatchString(v.StrVal) || v.IntVal < 0 {
 		return nil, errShape
 	}
-	if s := o.Spec.Selector; s != nil && (tooMany(len(s.MatchLabels), len(s.MatchExpressions)) ||
-		slices.ContainsFunc(s.MatchExpressions, func(e metav1.LabelSelectorRequirement) bool { return tooMany(len(e.Values)) })) {
-		return nil, errShape
+	if s := o.Spec.Selector; s != nil {
+		values := 0
+		for _, e := range s.MatchExpressions {
+			values += len(e.Values)
+		}
+		if tooMany(len(s.MatchLabels), len(s.MatchExpressions), values) {
+			return nil, errShape
+		}
 	}
 	// policy/v1: no selector selects no pod, an empty one every pod.
 	if b.selector, err = metav1.LabelSelectorAsSelector(o.Spec.Selector); err != nil {
@@ -516,7 +525,7 @@ func parseVPA(raw json.RawMessage, namespace, name string) (*vpa, error) {
 		return nil, errShape
 	}
 	for _, p := range o.Spec.ResourcePolicy.ContainerPolicies {
-		if tooMany(len(p.ControlledResources)) || p.ContainerName != anyContainer && len(validation.IsDNS1123Label(p.ContainerName)) > 0 ||
+		if len(p.ControlledResources) > len(resources) || p.ContainerName != anyContainer && len(validation.IsDNS1123Label(p.ContainerName)) > 0 ||
 			!slices.Contains([]string{"", vpaAuto, vpaOff}, p.Mode) ||
 			!slices.Contains([]string{"", "RequestsAndLimits", "RequestsOnly"}, p.ControlledValues) ||
 			slices.ContainsFunc(p.ControlledResources, func(r corev1.ResourceName) bool { return !slices.Contains(resources, r) }) {

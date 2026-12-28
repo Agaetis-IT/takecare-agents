@@ -24,6 +24,17 @@ var CoachKinds = [][2]string{
 	{"autoscaling.k8s.io/v1", "VerticalPodAutoscaler"},
 }
 
+// CallRule is the rule a route carries (a *callrule.Rule), whose client
+// side Allowed runs too.
+type CallRule interface {
+	// Tool is the one tool it admits, Admits whether a call passes, and
+	// Canaries the calls to that tool it must refuse, made from one it
+	// admits.
+	Tool() string
+	Admits(tool string, args map[string]any) bool
+	Canaries(admitted map[string]any) ([]map[string]any, error)
+}
+
 // maxCoachBody bounds the body of one response on a Coach endpoint: an
 // object is at most etcd's 1.5 MiB, and an answer holds it twice, once as
 // escaped text.
@@ -53,7 +64,15 @@ func withBodyLimit(c *http.Client, limit int64) *http.Client {
 // name Kubernetes admits, with no other key. Nothing else, whatever the
 // caller asks: no Pod, no Secret, no ConfigMap, no other kind, no list
 // across namespaces.
+//
+// With CoachQueries, the instant query tool on a metrics connector
+// instead, classed the same, with the arguments the rule of the Coach's
+// metrics route admits (spec 19 §11): no range query, no query of the
+// caller's own, no namespace outside the scope.
 func (ep Endpoint) coachAllowed(tool string, args map[string]any) bool {
+	if ep.CoachQueries != nil {
+		return ep.StateTools[tool] && slices.Contains(ep.Types, v1alpha1.ConnectorMetrics) && ep.CoachQueries.Admits(tool, args)
+	}
 	if !ep.StateTools[tool] || !slices.Contains(ep.Types, v1alpha1.ConnectorCluster) {
 		return false
 	}

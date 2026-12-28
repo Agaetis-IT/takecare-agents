@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/yaml"
 
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
@@ -161,6 +164,14 @@ func TestQuantityText(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"cpu":2,"memory":null}`), &a); err != nil || a.CPU.Value() != 2 || a.Memory != nil {
 			t.Errorf("amounts = %+v, %v", a, err)
 		}
+		// The bound is the text's, quoted or not.
+		for n, ok := range map[int]bool{maxQuantity: true, maxQuantity + 1: false, maxQuantity + 2: false} {
+			for _, quote := range []string{"", `"`} {
+				if err := json.Unmarshal([]byte(`{"cpu":`+quote+"0."+strings.Repeat("1", n-2)+quote+`}`), &a); (err == nil) != ok {
+					t.Errorf("%d characters between %q: %v", n, quote, err)
+				}
+			}
+		}
 	}()
 	select {
 	case <-done:
@@ -183,6 +194,7 @@ func TestTooMany(t *testing.T) {
 		}
 		return strings.Join(out, ", ")
 	}
+	most := map[string]int{"controlled resources": 2}
 	for what, tc := range map[string]struct {
 		kind [2]string
 		body func(n int) string
@@ -207,6 +219,10 @@ func TestTooMany(t *testing.T) {
 		"values": {kindPDB, func(n int) string {
 			return "spec: {minAvailable: 1, selector: {matchExpressions: [{key: app, operator: In, values: [" + named(n, "v%d") + "]}]}}"
 		}},
+		"values in all": {kindPDB, func(n int) string {
+			return "spec: {minAvailable: 1, selector: {matchExpressions: [{key: app, operator: In, values: [" + named(n-50, "v%d") +
+				"]}, {key: tier, operator: NotIn, values: [" + named(50, "v%d") + "]}]}}"
+		}},
 		"policies": {kindVPA, func(n int) string {
 			return "spec: {" + target + ", resourcePolicy: {containerPolicies: [" + times(n, "{containerName: app}") + "]}}"
 		}},
@@ -217,12 +233,29 @@ func TestTooMany(t *testing.T) {
 			return "spec: {" + target + "}\nstatus: {recommendation: {containerRecommendations: [" + times(n, "{containerName: app}") + "]}}"
 		}},
 	} {
-		if _, err := parseObject(object(t, tc.kind, tc.body(maxItems)), tc.kind, testNS, testName); err != nil {
-			t.Errorf("%d %s: %v", maxItems, what, err)
+		n := cmp.Or(most[what], maxItems)
+		if _, err := parseObject(object(t, tc.kind, tc.body(n)), tc.kind, testNS, testName); err != nil {
+			t.Errorf("%d %s: %v", n, what, err)
 		}
-		if _, err := parseObject(object(t, tc.kind, tc.body(maxItems+1)), tc.kind, testNS, testName); !errors.Is(err, errShape) {
-			t.Errorf("%d %s: %v", maxItems+1, what, err)
+		if _, err := parseObject(object(t, tc.kind, tc.body(n+1)), tc.kind, testNS, testName); !errors.Is(err, errShape) {
+			t.Errorf("%d %s: %v", n+1, what, err)
 		}
+	}
+}
+
+// An amount of cores is exact, whatever its size.
+func TestAmount(t *testing.T) {
+	for text, want := range map[string]string{
+		"0": "0", "1m": "0.001", "250m": "0.25", "10": "10", "1500m": "1.5", "100u": "0.001",
+		"9007199254740993m": "9007199254740.993", "9223372036854775": "9223372036854775", "9223372036854776": "9223372036854776", "2E": "2E",
+	} {
+		q := &quantity{resource.MustParse(text)}
+		if got := amount(corev1.ResourceCPU, q); got != want {
+			t.Errorf("amount(%s) = %s, want %s", text, got, want)
+		}
+	}
+	if got := amount(corev1.ResourceMemory, &quantity{resource.MustParse("1Gi")}); got != "1073741824" {
+		t.Errorf("1Gi = %s", got)
 	}
 }
 

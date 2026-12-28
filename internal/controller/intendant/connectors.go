@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
@@ -46,8 +47,8 @@ type binding struct {
 	// the agent's own tools: never the operator's get_rules.
 	agent []agentTools
 	// rules is, per metrics connector, whether its route admits get_rules
-	// and why not (rulesRouteState).
-	rules map[string]rulesRoute
+	// and why not (callrule.State).
+	rules map[string]callrule.Route
 	// content are the content tools the connectors given to the agent
 	// expose; contentUnknown is set when a cluster or knowledge connector
 	// could not be read, so that its tools cannot be known.
@@ -146,7 +147,7 @@ func (b *binding) giveAgent(in *v1alpha1.TakeCareIntendant, conn *v1alpha1.TakeC
 // map connector is required; the cluster and metrics connectors are
 // optional, each one that cannot be read named in the condition.
 func (r *Reconciler) connectors(ctx context.Context, in *v1alpha1.TakeCareIntendant, st *status) (binding, error) {
-	b := binding{rules: map[string]rulesRoute{}}
+	b := binding{rules: map[string]callrule.Route{}}
 	c := in.Spec.Connectors
 	// The connectors the agent may be given: the metrics connectors are
 	// the import's alone (spec 10 §5).
@@ -231,7 +232,7 @@ func (r *Reconciler) connectors(ctx context.Context, in *v1alpha1.TakeCareIntend
 		// rule, which the gateway enforces once it has Accepted and Attached
 		// it and the survey has seen it refuse the canary, and the operator's
 		// client. The route admits get_rules by name only in the state
-		// rulesRouteState decides: closed while the status refuses the rule,
+		// callrule.State decides: closed while the status refuses the rule,
 		// and from a survey whose canary was not refused until one whose
 		// canary is. The rule stays on the route either way, so the canary
 		// can prove it again.
@@ -240,15 +241,15 @@ func (r *Reconciler) connectors(ctx context.Context, in *v1alpha1.TakeCareIntend
 			return b, err
 		}
 		admitted := tools
-		if !state.open {
+		if !state.Open {
 			admitted = nil
 		}
 		m := route(name, admitted, nil)
 		m.CallRule = RulesCallCEL
 		b.addRoute(m)
 		b.rules[name] = state
-		if state.problem != "" {
-			b.problems = append(b.problems, state.problem)
+		if state.Problem != "" {
+			b.problems = append(b.problems, state.Problem)
 		}
 	}
 	unknown := r.contentToolsUnknown(in, b)

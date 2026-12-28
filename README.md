@@ -281,6 +281,7 @@ The demo caps each role's route to its model at 2,000,000 tokens an hour (`range
 | [`docs/how-to/guide.md`](docs/how-to/guide.md) | The Guide: the Rope, what your network must allow, its bench |
 | [`docs/how-to/pisteur-findings.md`](docs/how-to/pisteur-findings.md) | The Pisteur's findings: running it, reading your namespaces, its blind spots, and how to close each of its 15 checks |
 | [`docs/how-to/equipment-list.md`](docs/how-to/equipment-list.md) | The equipment list: writing a first one in `Audit`, reading what `Enforce` would leave out, switching, and the Intendant's proposals |
+| [`docs/how-to/coach-connectors.md`](docs/how-to/coach-connectors.md) | Binding a Coach's connectors: one for `metrics`, another for the other slots |
 | [`docs/how-to/review-proposals.md`](docs/how-to/review-proposals.md) | Reviewing the Intendant's proposals and turning them into a Map pull request |
 | [`docs/spikes/001-kagent-doc-engine.md`](docs/spikes/001-kagent-doc-engine.md) | Spike 001: can kagent run the Doc as well as HolmesGPT? |
 | [`docs/specs/90-agent-output-localization.md`](docs/specs/90-agent-output-localization.md) | Localized agent output (deferred) |

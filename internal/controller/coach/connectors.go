@@ -49,8 +49,11 @@ var instructions = sync.OnceValue(func() string { return equipment.InstructionSe
 // binding is what the Coach's connectors give: the routes to render with
 // the types they are bound as, and what is missing.
 type binding struct {
-	routes []routes.MCP
-	types  map[v1alpha1.ConnectorType]bool
+	// routes are the agent's; metricsRoute is the collector's, nil with
+	// none, and never given to the agent.
+	routes       []routes.MCP
+	metricsRoute *routes.MCP
+	types        map[v1alpha1.ConnectorType]bool
 	// cluster says why no cluster connector can be read, metrics why the
 	// metrics connector is not bound; problems why the report connector
 	// cannot be published to; unavailable names each connector that
@@ -111,9 +114,7 @@ func agentNames(c *v1alpha1.TakeCareCoach) []string {
 // them (ADR 0014 §5). A connector the equipment list leaves out under
 // Enforce is treated as not bound: it is given no tool and no route, and
 // is named among the connectors that cannot be read (spec 18 §5.3). The
-// metrics connector gets no route in this lot: its route admits the
-// collector's query tool only, under an argument rule (spec 19 §11, lot
-// CO2).
+// metrics connector's route is the collector's (metricsRoute).
 func (r *Reconciler) connectors(ctx context.Context, c *v1alpha1.TakeCareCoach, res equipment.Resolution, st *status) (binding, error) {
 	b := binding{content: map[string]bool{}, types: map[v1alpha1.ConnectorType]bool{}}
 	for _, s := range slots(c) {
@@ -166,7 +167,7 @@ func (r *Reconciler) connectors(ctx context.Context, c *v1alpha1.TakeCareCoach, 
 			strings.Join(slices.Concat(b.unavailable, []string{"each review names them in its blind spots"}, unknown), "; "))
 	default:
 		st.set(v1alpha1.ConditionConnectorsReady, true, ReasonReady,
-			strings.Join(slices.Concat([]string{fmt.Sprintf("%d connector(s) routed on the gateway", len(b.routes))}, unknown), "; "))
+			strings.Join(slices.Concat([]string{fmt.Sprintf("%d connector(s) routed on the gateway", len(b.all()))}, unknown), "; "))
 	}
 	return b, nil
 }
@@ -184,6 +185,9 @@ func (r *Reconciler) inspect(ctx context.Context, c *v1alpha1.TakeCareCoach, t v
 		return fmt.Sprintf("connector %s does not exist", name), nil
 	case !slices.Contains(conn.Spec.Types, t):
 		return fmt.Sprintf("connector %s is bound as %s but does not declare that type", name, t), nil
+	case name == c.Spec.Connectors.Metrics && slices.Contains(conn.Spec.Types, v1alpha1.ConnectorMetrics):
+		// A connector has one route per Coach, and one rule on it.
+		return fmt.Sprintf("connector %s is the metrics connector too, whose route is the collector's alone: bind another connector as %s", name, t), nil
 	}
 	for _, tool := range conn.Status.Tools {
 		if tool.Content {
@@ -208,6 +212,14 @@ func (r *Reconciler) inspect(ctx context.Context, c *v1alpha1.TakeCareCoach, t v
 		return fmt.Sprintf("connector %s is not Ready", name), nil
 	}
 	return "", nil
+}
+
+// all are the MCP routes to render: the agent's, then the collector's.
+func (b *binding) all() []routes.MCP {
+	if b.metricsRoute == nil {
+		return b.routes
+	}
+	return append(slices.Clone(b.routes), *b.metricsRoute)
 }
 
 // addRoute adds a connector's route. A connector named in several slots
@@ -238,8 +250,17 @@ func (r *Reconciler) inspectMetrics(ctx context.Context, c *v1alpha1.TakeCareCoa
 		b.metrics = fmt.Sprintf("metrics connector %s does not exist", name)
 	case !slices.Contains(conn.Spec.Types, v1alpha1.ConnectorMetrics):
 		b.metrics = fmt.Sprintf("connector %s is bound as metrics but does not declare that type", name)
-	case !meta.IsStatusConditionTrue(conn.Status.Conditions, v1alpha1.ConditionReady):
-		b.unavailable = append(b.unavailable, fmt.Sprintf("metrics connector %s is not Ready", name))
+	default:
+		var problem string
+		if b.metricsRoute, problem, err = r.metricsRoute(ctx, c, conn); err != nil {
+			return err
+		}
+		if !meta.IsStatusConditionTrue(conn.Status.Conditions, v1alpha1.ConditionReady) {
+			problem = "is not Ready"
+		}
+		if problem != "" {
+			b.unavailable = append(b.unavailable, fmt.Sprintf("metrics connector %s %s", name, problem))
+		}
 	}
 	return nil
 }

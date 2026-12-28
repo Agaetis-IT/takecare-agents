@@ -111,7 +111,7 @@ func (h *heavy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	kind := args["kind"]
 	b := h.kinds[kind]
 	switch {
-	case call.Method != "tools/call":
+	case call.Method != toolsCall:
 		write(`{"protocolVersion":"`, call.Params.ProtocolVersion, `","capabilities":{"tools":{}},"serverInfo":{"name":"heavy","version":"1"}}`)
 	case args["name"] != "":
 		h.gets.Add(1)

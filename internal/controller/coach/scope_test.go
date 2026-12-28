@@ -97,21 +97,25 @@ func TestScopeOfPlaces(t *testing.T) {
 	}
 }
 
-// The Coach's model and MCP routes admit its agent alone, the operator
-// calling none of them in this lot; its A2A route the operator alone,
-// applied at once (ADR 0030, decision 5).
+// The Coach's model and MCP routes admit its agent alone; its A2A route
+// and its metrics route the operator alone, applied at once (ADR 0030,
+// decision 5).
 func TestBibRoutes(t *testing.T) {
 	c := &v1alpha1.TakeCareCoach{Name: "c", Namespace: ns}
 	role := roleOf(c)
 	const agent, op = "AGENT", "OP"
 	names := []string{routes.ModelRouteName(role, "default"), routes.MCPRouteName(role, "kubernetes")}
-	got := bibRoutesOf(&roleagent.Bib{Operator: op}, role, names, agent)
+	got := bibRoutesOf(&roleagent.Bib{Operator: op}, role, names, agent, &routes.MCP{Connector: connProm})
 	want := []roleagent.Route{
 		{Name: "role-coach-1-c-model-7-default", Subjects: []string{agent}},
 		{Name: "role-coach-1-c-mcp-10-kubernetes", Subjects: []string{agent}},
 		{Name: "role-coach-1-c-a2a", Subjects: []string{op}, OperatorOnly: true},
+		{Name: "role-coach-1-c-mcp-10-prometheus", Subjects: []string{op}, OperatorOnly: true},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("routes and subjects (-want +got):\n%s", diff)
+	}
+	if got := bibRoutesOf(&roleagent.Bib{Operator: op}, role, names, agent, nil); !cmp.Equal(want[:3], got) {
+		t.Errorf("without a metrics route: %v", got)
 	}
 }

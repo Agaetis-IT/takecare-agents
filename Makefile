@@ -510,9 +510,22 @@ docker-buildx: ## Build every image for IMAGE_PLATFORMS (amd64 and arm64; pushed
 
 ##@ End-to-end (spec 04; never changes your kube context)
 
-.PHONY: guard-corpus
-guard-corpus: ## The guard corpus through the pinned gateway (ADR 0020; needs Docker): real outputs unchanged, samples masked whole.
+.PHONY: guard-corpus coach-queries
+guard-corpus: coach-queries ## The guard corpus (ADR 0020) and the Coach's metrics rule (spec 19 §11) through the pinned gateway, its queries on the pinned Prometheus; needs Docker.
 	go test -count=1 -v -tags guardcorpus -run 'TestGuardCorpus' ./internal/controller/ranger/
+	go test -count=1 -v -tags guardcorpus -run 'TestCoachRouteOnTheGateway' ./internal/coach/collect/
+# The Prometheus of the pinned chart: its image's tag is the chart's
+# appVersion, which hack/versions.env does not repeat. With no version read,
+# or no image, the test does not run and the target fails.
+coach-queries: helm ## The Coach's query catalogue (spec 19 §4.2) on a real Prometheus, with synthetic samples; needs Docker.
+	@set -e; for i in 1 2 3; do \
+	  version="$$(HELM_CACHE_HOME="$(LOCALBIN)/helm" $(HELM_RUN) show chart prometheus --repo https://prometheus-community.github.io/helm-charts --version $(PROMETHEUS_CHART_VERSION) | sed -n 's/^appVersion: *//p' | tr -d '\042\047' || true)"; \
+	  image="quay.io/prometheus/prometheus:$$version"; \
+	  if [ -n "$$version" ] && docker pull -q "$$image" && docker pull -q "$(MCP_PROMETHEUS_IMAGE)"; then break; fi; \
+	  if [ $$i = 3 ]; then echo "coach-queries: the pinned Prometheus or its MCP server could not be fetched 3 times" >&2; exit 1; fi; \
+	  echo "coach-queries: a download failed (attempt $$i of 3), retrying in 20 s" >&2; sleep 20; \
+	done; \
+	PROMETHEUS_IMAGE="$$image" go test -count=1 -v -tags guardcorpus -run 'TestCoachQueriesOnPrometheus' ./internal/coach/collect/
 
 .PHONY: pisteur-bench pisteur-bench-down
 pisteur-bench: ## The Pisteur's bench on k3d, no model (spec 17 §13): both healthy profiles give no finding, each fixture exactly its own.

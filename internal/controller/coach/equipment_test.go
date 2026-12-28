@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
@@ -47,7 +48,7 @@ func TestEquipment(t *testing.T) {
 	f := start(t)
 	f.platform(t)
 	f.connector(t, connK8s, v1alpha1.ConnectorCluster, k8sTools, true)
-	f.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{queryRange}), true)
+	f.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{collect.QueryTool}), true)
 	f.connector(t, connDep, v1alpha1.ConnectorChanges, tools([]string{listDeployments}), true)
 	testenv.Pin(t, f.c, ns, connK8s, connProm, connDep)
 	const name = coachName
@@ -85,8 +86,9 @@ func TestEquipment(t *testing.T) {
 		e := f.events(t, v1alpha1.ReasonEquipmentRefused)
 		return len(e) == 1, strings.Join(e, " | ")
 	})
-	if c := meta.FindStatusCondition(f.getCoach(t, name).Status.Conditions, v1alpha1.ConditionConnectorsReady); c == nil || strings.Contains(c.Message, connProm) {
-		t.Errorf("the unlisted metrics connector is named: %+v", c)
+	if c := meta.FindStatusCondition(f.getCoach(t, name).Status.Conditions, v1alpha1.ConditionConnectorsReady); c == nil ||
+		!strings.Contains(c.Message, "metrics connector "+connProm+" is not queried: the argument rule") {
+		t.Errorf("the unlisted metrics connector waits for something else than its rule: %+v", c)
 	}
 
 	// Instructions not listed: the agent last rendered stays as it is.
@@ -129,7 +131,7 @@ func TestActToolNeverGiven(t *testing.T) {
 	f.platform(t)
 	withAct := append(slices.Clone(k8sTools), v1alpha1.ToolStatus{Name: "pods_delete", Class: v1alpha1.ToolAct, Source: "annotation"})
 	f.connector(t, connK8s, v1alpha1.ConnectorCluster, withAct, true)
-	f.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{queryRange}), true)
+	f.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{collect.QueryTool}), true)
 	const name = coachName
 	f.coach(t, name, func(c *v1alpha1.TakeCareCoach) { c.Spec.ContentTools = []string{podsLog} })
 	f.agentReady(t)

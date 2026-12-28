@@ -80,19 +80,20 @@ func (s *space) active(rv *review, h *autoscaler) {
 func (s *space) missing(rv *review, w *workload) {
 	var found facts
 	first, from := len(w.hpas), "spec.template.spec.containers"
-	pooled := map[corev1.ResourceName]bool{}
+	lacks := map[corev1.ResourceName]func(container) bool{}
 	for _, r := range resources {
-		pooled[r] = s.pooled(w, r)
+		lacks[r] = s.lacking(w, r)
 	}
 	for _, c := range w.containers {
 		for _, r := range resources {
-			if s.requested(w, c, r) {
+			if _, some := s.request(w, c, r); some {
 				continue
 			}
+			lack := lacks[r](c)
 			wanting := slices.IndexFunc(w.hpas, func(h *autoscaler) bool {
 				return slices.ContainsFunc(h.metrics, func(m metric) bool {
 					return m.targetType == targetUtilization && m.resource == r &&
-						(m.container == c.name || m.container == "" && !pooled[r])
+						(m.container == c.name || m.container == "" && lack)
 				})
 			})
 			if wanting < 0 {
@@ -113,21 +114,35 @@ func (s *space) missing(rv *review, w *workload) {
 	}
 }
 
-// requested says whether the pods' container has a request for r, as the
-// autoscaler sees it: the template's, the one a VPA sets, or the one a
-// LimitRange fills.
-func (s *space) requested(w *workload, c container, r corev1.ResourceName) bool {
-	v := w.vpa()
-	return c.resources.requested(r) || s.filled[r] || v != nil && v.sets(c, r)
+// request says whether the pods' container has a request for r, as the
+// autoscaler sees it, and whether it is more than zero: the one a VPA
+// sets, the template's, or the one a LimitRange fills.
+func (s *space) request(w *workload, c container, r corev1.ResourceName) (has, some bool) {
+	if v := w.vpa(); v != nil && v.sets(c, r) {
+		return true, true
+	}
+	if own := c.resources.request(r); own != nil {
+		return true, !own.IsZero()
+	}
+	return s.filled[r], s.filled[r]
 }
 
-// pooled says whether the pod itself has a request for r, which then
-// stands for every container's, except for a metric on one container. With
-// pod-level resources, a resource they leave out takes the sum of the
-// containers that request it (replica_calculator.go, PodRequests).
-func (s *space) pooled(w *workload, r corev1.ResourceName) bool {
-	return w.pod.requested(r) || (w.pod.requested(corev1.ResourceCPU) || w.pod.requested(corev1.ResourceMemory)) &&
-		slices.ContainsFunc(w.containers, func(c container) bool { return s.requested(w, c, r) })
+// lacking says which containers leave the pods without the sum of requests
+// for r that a utilization divides by: those without a request, and every
+// one when the sum is zero, which the controller refuses the same way
+// (replica_calculator.go, GetResourceUtilizationRatio).
+//
+// None does when the pod itself has a request, which then stands for every
+// container's. With pod-level resources, a resource they leave out takes
+// the sum of the containers that request it (PodRequests).
+func (s *space) lacking(w *workload, r corev1.ResourceName) func(container) bool {
+	sum := slices.ContainsFunc(w.containers, func(c container) bool { _, some := s.request(w, c, r); return some })
+	own := w.pod.request(r)
+	leveled := w.pod.request(corev1.ResourceCPU) != nil || w.pod.request(corev1.ResourceMemory) != nil
+	if own != nil && !own.IsZero() || leveled && sum {
+		return func(container) bool { return false }
+	}
+	return func(c container) bool { has, _ := s.request(w, c, r); return !has || !sum }
 }
 
 // projections notes the workloads the linear model projects by their
@@ -140,9 +155,7 @@ func (s *space) projections(ctx context.Context, rv *review) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		bare := !s.partial[kindLimitRange] && !s.pooled(w, corev1.ResourceCPU) && slices.ContainsFunc(w.containers, func(c container) bool {
-			return !s.requested(w, c, corev1.ResourceCPU)
-		})
+		bare := !s.partial[kindLimitRange] && slices.ContainsFunc(w.containers, s.lacking(w, corev1.ResourceCPU))
 		v := w.vpa()
 		moved := v != nil && slices.ContainsFunc(w.containers, func(c container) bool { return v.sets(c, corev1.ResourceCPU) })
 		if bare || len(w.hpas) > 0 && moved || slices.ContainsFunc(w.hpas, (*autoscaler).byReplicas) {

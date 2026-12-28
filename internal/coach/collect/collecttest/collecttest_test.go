@@ -134,13 +134,13 @@ func TestReplay(t *testing.T) {
 		t.Errorf("notAllowed gives %v", err)
 	}
 	res, err := ask(toolList, "apps/v1", "Deployment", "")
-	if err != nil || strings.Contains(string(res.Structured), "containers") || !strings.Contains(string(res.Structured), `"Name":"checkout-api"`) {
+	if err != nil || res.Texts != 1 || strings.Contains(string(res.Structured), "containers") || !strings.Contains(string(res.Structured), `"Name":"checkout-api"`) {
 		t.Errorf("a list gives names only: %s, %v", res.Structured, err)
 	}
 	if res, err = ask(toolGet, "apps/v1", "Deployment", "checkout-api"); err != nil || !strings.Contains(string(res.Structured), `"containers"`) {
 		t.Errorf("a get gives the whole object: %s, %v", res.Structured, err)
 	}
-	if res, err = ask(toolGet, "apps/v1", "Deployment", "gone"); err != nil || !res.IsError || !strings.Contains(res.Text, "not found") {
+	if res, err = ask(toolGet, "apps/v1", "Deployment", "gone"); err != nil || !res.IsError || res.Texts != 1 || !strings.Contains(res.Text, "not found") {
 		t.Errorf("a get of nothing: %+v, %v", res, err)
 	}
 	if res, err = ask(toolList, "apps/v1", "StatefulSet", ""); err != nil || res.IsError || res.Text != "" || res.Structured != nil {
