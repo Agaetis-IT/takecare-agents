@@ -25,9 +25,11 @@ import (
 // and creates the person's TakeCareVerdict through VerdictWriter. Each
 // opens the cluster the guard proved to be the one the command created.
 
-// View is what follow and verdict read in the training cluster. kubeView
-// is the real one: its transport lets reads only through.
+// View is what follow, verdict and maintenance read in the training
+// cluster. kubeView is the real one: its transport lets reads only through.
 type View interface {
+	// Get and List read the demo namespace's TakeCare objects.
+	Reader
 	// Demo is the TakeCareDemo.
 	Demo(ctx context.Context) (*v1alpha1.TakeCareDemo, error)
 	// Investigations are the investigations of the alerts of appNamespace.
@@ -168,9 +170,10 @@ func ended(p v1alpha1.RunPhase) bool {
 
 // Follow shows, as they happen, the alert, the investigation's phase, the
 // Doc's diagnosis and its publication, until the investigation has ended
-// and is published (or publicationWait has passed), or ctx ends. It only
-// reads.
-func (t *Trainer) Follow(ctx context.Context) error {
+// and is published (or publicationWait has passed), or ctx ends; with
+// review, it then goes on to the Kiné's review of it (followReview). It
+// only reads.
+func (t *Trainer) Follow(ctx context.Context, review bool) error {
 	c, err := t.Guard(ctx)
 	if err != nil {
 		return err
@@ -191,8 +194,14 @@ func (t *Trainer) Follow(ctx context.Context) error {
 	f := &follower{t: t, v: v, since: since}
 	for {
 		done, err := f.step(ctx, string(d.Spec.AppNamespace))
-		if err != nil || done {
+		if err != nil {
 			return err
+		}
+		if done && review {
+			return t.followReview(ctx, v, f.inv)
+		}
+		if done {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -208,6 +217,7 @@ type follower struct {
 	v     View
 	since time.Time
 
+	inv         *v1alpha1.TakeCareInvestigation
 	name, phase string
 	diagnosis   bool
 	published   bool
@@ -229,6 +239,7 @@ func (f *follower) step(ctx context.Context, appNamespace string) (bool, error) 
 	if inv == nil {
 		return false, nil
 	}
+	f.inv = inv
 	if inv.Name != f.name {
 		f.name, f.phase, f.diagnosis, f.published, f.endedAt = inv.Name, "", false, false, time.Time{}
 		a := inv.Spec.Alert
@@ -351,9 +362,16 @@ func (t *Trainer) Score(ctx context.Context) (*Scored, error) {
 }
 
 // RecordVerdict creates the person's verdict on the investigation, in the
-// training cluster, with the identity of its kubeconfig; the admission
-// policy checks the actor (ADR 0023).
+// training cluster (Record).
 func (t *Trainer) RecordVerdict(ctx context.Context, investigation string, value v1alpha1.VerdictValue, note string) (*v1alpha1.TakeCareVerdict, error) {
+	return t.Record(ctx, kubeact.Verdict{Value: value, Note: note,
+		Target: v1alpha1.VerdictTargetRef{Kind: v1alpha1.VerdictOnInvestigation, Name: investigation}})
+}
+
+// Record creates the person's verdict in the training cluster's demo
+// namespace, with the identity of its kubeconfig; the admission policy
+// checks the actor (ADR 0023).
+func (t *Trainer) Record(ctx context.Context, v kubeact.Verdict) (*v1alpha1.TakeCareVerdict, error) {
 	c, err := t.Guard(ctx)
 	if err != nil {
 		return nil, err
@@ -362,8 +380,6 @@ func (t *Trainer) RecordVerdict(ctx context.Context, investigation string, value
 	if err != nil {
 		return nil, err
 	}
-	return w.CreateVerdict(ctx, kubeact.Verdict{
-		Namespace: Namespace, Value: value, Note: note,
-		Target: v1alpha1.VerdictTargetRef{Kind: v1alpha1.VerdictOnInvestigation, Name: investigation},
-	})
+	v.Namespace = Namespace
+	return w.CreateVerdict(ctx, v)
 }

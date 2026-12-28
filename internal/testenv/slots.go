@@ -4,13 +4,11 @@
 package testenv
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -91,15 +89,16 @@ func trySlot(t *testing.T, path string) (func(), bool) {
 	if err != nil {
 		t.Fatalf("envtest slot %s: %v", path, err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	locked, err := lockSlot(f)
+	if !locked {
 		_ = f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, false
+		if err != nil {
+			t.Fatalf("lock envtest slot %s: %v", path, err)
 		}
-		t.Fatalf("lock envtest slot %s: %v", path, err)
+		return nil, false
 	}
 	return func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		unlockSlot(f)
 		_ = f.Close()
 	}, true
 }

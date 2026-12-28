@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -53,7 +54,7 @@ func (t *Trainer) localHost(ctx context.Context) (*host, error) {
 		return nil, refuse(checkDocker, "%s names the Docker endpoint %q, not a socket or a pipe of this machine: the training ground runs on a local Docker only",
 			from, redact(endpoint))
 	}
-	return &host{t: t, endpoint: endpoint}, nil
+	return &host{t: t, endpoint: followSocket(endpoint)}, nil
 }
 
 // contextEndpoint reads the endpoint of the person's Docker context, and
@@ -110,15 +111,24 @@ func localEndpoint(endpoint string) bool {
 	return false
 }
 
-// resolvedEndpoint names a local endpoint by its socket once links are
-// followed: two names of one socket are one endpoint, and a link pointed at
-// another Docker since is another one.
-func resolvedEndpoint(endpoint string) string {
+// followSocket names a unix socket by its real path, its links followed,
+// and leaves any other endpoint as it is. Check 0 does it once, so that a
+// link pointed at another Docker during the run is never followed.
+func followSocket(endpoint string) string {
 	if p, ok := strings.CutPrefix(endpoint, "unix://"); ok {
 		if real, err := filepath.EvalSymlinks(p); err == nil {
 			return "unix://" + real
 		}
-		return endpoint
+	}
+	return endpoint
+}
+
+// resolvedEndpoint names a local endpoint as a record holds it: two names
+// of one socket or of one pipe are one endpoint, and a link pointed at
+// another Docker since is another one.
+func resolvedEndpoint(endpoint string) string {
+	if strings.HasPrefix(endpoint, "unix://") {
+		return followSocket(endpoint)
 	}
 	return strings.ToLower(strings.ReplaceAll(endpoint, `\`, "/")) // a named pipe, whatever its case
 }
@@ -136,12 +146,16 @@ func (h *host) elsewhere(rec *Record, cs []container, sub string) error {
 		h.t.Name, recorded, here, shellQuote(recorded), h.t.command(sub), shellQuote(h.t.dir()))
 }
 
+// schemePattern is a URL's scheme: what comes before :// may otherwise be a
+// user and a password.
+var schemePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://$`)
+
 // redact keeps the scheme and the host of an endpoint before it is printed:
 // never a user, a password, a path or a query, with … where some were left
 // out. It does not parse a URL: a malformed one is redacted too.
 func redact(endpoint string) string {
 	scheme, rest, ok := strings.Cut(endpoint, "://")
-	if scheme += "://"; !ok || strings.ContainsAny(scheme, "@?#") {
+	if scheme += "://"; !ok || !schemePattern.MatchString(scheme) {
 		scheme, rest = "", endpoint
 	}
 	host, more := rest, ""

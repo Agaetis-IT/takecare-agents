@@ -130,7 +130,9 @@ type rig struct {
 	ground *fakeGround
 	view   *fakeView
 	writer *fakeWriter
-	out    *bytes.Buffer
+	// starter starts the runs; the survey's view reads the view's fakeKube.
+	starter *fakeStarter
+	out     *bytes.Buffer
 	// api is the training cluster's API server, tools the fake binaries.
 	api   *trainingtest.API
 	tools *trainingtest.Tools
@@ -165,7 +167,7 @@ func newRigOn(t *testing.T, api *trainingtest.API) *rig {
 	t.Cleanup(func() { startingWait = time.Minute })
 	r := &rig{t: t, fake: tools.Dir, api: api, tools: tools, ground: &fakeGround{demo: v1alpha1.TakeCareDemo{Spec: v1alpha1.TakeCareDemoSpec{Scenario: scenarioProxy, AppNamespace: testAppNS},
 		Status: v1alpha1.TakeCareDemoStatus{Phase: v1alpha1.DemoReady}}},
-		view: &fakeView{}, writer: &fakeWriter{}, out: &bytes.Buffer{}}
+		view: &fakeView{fakeKube: newFakeKube(t)}, starter: &fakeStarter{}, writer: &fakeWriter{}, out: &bytes.Buffer{}}
 	r.tr = &Trainer{
 		Version: testVersion, Name: DefaultName, StateBase: state, Out: r.out,
 		Environ: []string{"PATH=" + tools.Bin + ":/usr/bin:/bin", "KUBECONFIG=" + userKube,
@@ -187,6 +189,14 @@ func newRigOn(t *testing.T, api *trainingtest.API) *rig {
 		NewWriter: func(c *Cluster) (VerdictWriter, error) {
 			r.open("writer", c)
 			return r.writer, nil
+		},
+		NewSurveyView: func(c *Cluster) (Reader, error) {
+			r.open("survey view", c)
+			return r.view.fakeKube, nil
+		},
+		NewStarter: func(c *Cluster, run Run) (Starter, error) {
+			r.open("starter of "+string(run), c)
+			return r.starter, nil
 		},
 		Now: func() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) },
 	}
@@ -493,12 +503,13 @@ func TestPrerequisitesWithoutRunDirectory(t *testing.T) {
 	}
 }
 
-// What a tool prints on stderr is quoted line by line under its name.
+// What a tool prints on stderr is quoted line by line under its name,
+// without its control characters.
 func TestToolStderrIsQuoted(t *testing.T) {
 	r := newRig(t)
 	r.tools.Write("fail-docker-ps", "")
 	_, err := r.host().containers(t.Context())
-	if err == nil || !strings.HasSuffix(err.Error(), "exit status 1:\n  docker| docker failed on purpose\n  docker| takecare: a second line\n  docker| and a third") {
+	if err == nil || !strings.HasSuffix(err.Error(), "exit status 1:\n  docker| docker failed on purpose\n  docker| takecare: a [2Jsecond line\n  docker| and a third") {
 		t.Errorf("got %v", err)
 	}
 }

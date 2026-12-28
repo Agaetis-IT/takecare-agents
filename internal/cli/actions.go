@@ -203,15 +203,18 @@ func (it *items) Set(s string) error {
 
 // checkNote refuses a note that is too long, not printable or shaped like
 // a credential (spec 13 §4.2). Its errors never hold the note.
-func checkNote(note string) error {
+func checkNote(note string) error { return checkNoteFlag("--note", note) }
+
+// checkNoteFlag is checkNote for the note the flag name gives.
+func checkNoteFlag(name, note string) error {
 	if utf8.RuneCountInString(note) > v1alpha1.MaxVerdictNote {
-		return fmt.Errorf("--note is at most %d characters", v1alpha1.MaxVerdictNote)
+		return fmt.Errorf("%s is at most %d characters", name, v1alpha1.MaxVerdictNote)
 	}
 	if strings.ContainsFunc(note, func(r rune) bool { return unicode.IsControl(r) || r == utf8.RuneError }) {
-		return errors.New("--note holds a control character or invalid text")
+		return fmt.Errorf("%s holds a control character or invalid text", name)
 	}
 	if err := questionnaire.CheckCredential(note); err != nil {
-		return errors.New("--note looks like a credential and is refused (it is not shown): a verdict's note is kept a year in the cluster")
+		return fmt.Errorf("%s looks like a credential and is refused (it is not shown): a verdict's note is kept a year in the cluster", name)
 	}
 	return nil
 }
@@ -370,27 +373,51 @@ func changeOn(ch v1alpha1.PeakChange) string {
 // askValue reads right, partly or wrong on the terminal; q stops, and so
 // does an interrupt (Ctrl-C).
 func (a *app) askValue(ctx context.Context) (string, error) {
-	in := bufio.NewScanner(a.stdin)
+	return a.askOne(ctx, "", false)
+}
+
+// askOne is askValue after a prompt of its own, whose answer stops only
+// what it names; with skip, s gives no value.
+func (a *app) askOne(ctx context.Context, prompt string, skip bool) (string, error) {
+	choices, nothing := "[r] right  [p] partly  [w] wrong  ", "nothing written"
+	if prompt != "" {
+		nothing = "no verdict recorded on it"
+	}
+	if skip {
+		choices += "[s] skip  "
+	}
 	for {
-		_, _ = fmt.Fprint(a.stdout, "[r] right  [p] partly  [w] wrong  [q] stop, nothing written: ")
-		line, err := a.readLine(ctx, in)
+		_, _ = fmt.Fprint(a.stdout, prompt+choices+"[q] stop, "+nothing+": ")
+		line, err := a.readLine(ctx, a.lines())
 		if errors.Is(err, errInterrupted) {
-			return "", errors.New("interrupted: nothing written")
+			return "", errors.New("interrupted: " + nothing)
 		}
 		if errors.Is(err, io.EOF) {
-			return "", errors.New("no answer: nothing written")
+			return "", errors.New("no answer: " + nothing)
 		}
 		if err != nil {
 			return "", err
 		}
 		answer := strings.TrimSpace(line)
 		if answer == "q" {
-			return "", errors.New("stopped: nothing written")
+			return "", errors.New("stopped: " + nothing)
+		}
+		if skip && answer == "s" {
+			return "", nil
 		}
 		if _, err := verdictValue(answer); err == nil {
 			return answer, nil
 		}
 	}
+}
+
+// lines are the lines of the command's input, read by one scanner: it
+// reads ahead, so that a second one would miss lines.
+func (a *app) lines() *bufio.Scanner {
+	if a.input == nil {
+		a.input = bufio.NewScanner(a.stdin)
+	}
+	return a.input
 }
 
 // errInterrupted ends a prompt on an interrupt.
@@ -603,7 +630,7 @@ func (a *app) actionSkew(ctx context.Context, c common, r lister) *VersionSkew {
 // and the answer to an interrupt (Ctrl-C).
 func (a *app) confirm(ctx context.Context, question string) bool {
 	_, _ = fmt.Fprint(a.stdout, question)
-	line, err := a.readLine(ctx, bufio.NewScanner(a.stdin))
+	line, err := a.readLine(ctx, a.lines())
 	if err != nil {
 		return false
 	}

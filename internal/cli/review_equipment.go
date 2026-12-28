@@ -37,8 +37,8 @@ const equipmentToolsets = "toolsets"
 // readEquipment reads a survey's equipment proposals (spec 18 §6.1): the
 // full set from its equipment ConfigMap, over those its status holds;
 // when the ConfigMap cannot be read, the status's, with how many were not
-// read. They come sorted by kind, name and action.
-func (a *app) readEquipment(ctx context.Context, r getLister, s *v1alpha1.TakeCareSurvey) ([]*v1alpha1.EquipmentProposal, int, error) {
+// read. They come sorted by kind, name and action. name is the command's.
+func (a *app) readEquipment(ctx context.Context, name string, r getLister, s *v1alpha1.TakeCareSurvey) ([]*v1alpha1.EquipmentProposal, int, error) {
 	eq := s.Status.EquipmentProposals
 	if eq == nil {
 		return nil, 0, nil
@@ -50,7 +50,7 @@ func (a *app) readEquipment(ctx context.Context, r getLister, s *v1alpha1.TakeCa
 	if eq.ConfigMap != "" {
 		var cm corev1.ConfigMap
 		if err := r.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: eq.ConfigMap}, &cm); err != nil {
-			_, _ = fmt.Fprintf(a.stderr, "takecare: review: could not read the ConfigMap %s, working on the equipment proposals the status holds: %v\n", eq.ConfigMap, err)
+			a.warn(name, "could not read the ConfigMap %s, working on the equipment proposals the status holds: %v", eq.ConfigMap, err)
 		}
 		for _, id := range slices.Sorted(maps.Keys(cm.Data)) {
 			if id == equipmentToolsets {
@@ -68,7 +68,7 @@ func (a *app) readEquipment(ctx context.Context, r getLister, s *v1alpha1.TakeCa
 	}
 	notRead := max(int(eq.Counts.Total)-len(byID), 0)
 	if notRead > 0 {
-		_, _ = fmt.Fprintf(a.stderr, "takecare: review: %d of the survey's %d equipment proposals were not read\n", notRead, eq.Counts.Total)
+		a.warn(name, "%d of the survey's %d equipment proposals were not read", notRead, eq.Counts.Total)
 	}
 	props := slices.Collect(maps.Values(byID))
 	slices.SortFunc(props, func(x, y *v1alpha1.EquipmentProposal) int {

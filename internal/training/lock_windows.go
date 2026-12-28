@@ -64,6 +64,10 @@ func tryLock(f *os.File) (bool, error) {
 	return false, &os.PathError{Op: "LockFileEx", Path: f.Name(), Err: err}
 }
 
+// linked is not read on Windows, where the state directory's access
+// control list lets nobody else make a name in it.
+func linked(*os.File) bool { return false }
+
 // restrict gives a file or a directory, and what is made in it, to the
 // current user only: an access control list of that one entry, with
 // nothing inherited from the parent.

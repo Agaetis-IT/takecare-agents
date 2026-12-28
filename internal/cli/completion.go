@@ -80,10 +80,11 @@ type option struct {
 func flagChoices() map[string][]string {
 	verdicts := []string{"right", "partly", "wrong"}
 	return map[string][]string{
-		"output":   {outputText, outputJSON},
-		"value":    verdicts,
-		"verdict":  verdicts,
-		"scenario": training.Scenarios(),
+		"output":       {outputText, outputJSON},
+		"value":        verdicts,
+		"review-value": verdicts,
+		"verdict":      verdicts,
+		"scenario":     training.Scenarios(),
 	}
 }
 

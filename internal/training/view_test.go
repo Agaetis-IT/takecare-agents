@@ -26,7 +26,7 @@ func TestViewMethodSet(t *testing.T) {
 		want = append(want, m.Name)
 	}
 	slices.Sort(got)
-	if d := cmp.Diff([]string{"Byline", "Demo", "Investigations", "Posts"}, got); d != "" {
+	if d := cmp.Diff([]string{"Byline", "Demo", "Get", "Investigations", "List", "Posts"}, got); d != "" {
 		t.Errorf("*kubeView's exported methods (-want +got):\n%s", d)
 	}
 	if !slices.Equal(want, got) {
@@ -78,7 +78,7 @@ func fenceCase(t *testing.T, fence func(string) func(http.RoundTripper) http.Rou
 func TestViewFence(t *testing.T) {
 	ns := "/api/v1/namespaces/" + Namespace
 	tc := "/apis/takecare.agaetis.fr/v1alpha1/namespaces/" + Namespace
-	allowed := []string{"GET /api", "GET /apis", "GET /apis/takecare.agaetis.fr/v1alpha1",
+	allowed := []string{getAPI, getAPIs, getTakeCare,
 		"GET " + tc + "/takecaredemos/demo", "GET " + tc + "/takecareinvestigations", "GET " + tc + "/takecaredocs/doc",
 		"GET " + ns + "/pods", "GET " + ns + "/pods/takecare-addon-report-log-1/log"}
 	refused := []string{
@@ -90,6 +90,62 @@ func TestViewFence(t *testing.T) {
 		"GET /apis/takecare.agaetis.fr/v1alpha1/namespaces/default/takecareinvestigations",
 	}
 	fenceCase(t, viewOnly, allowed, refused, "only reads its own cluster")
+}
+
+// A starter creates, and the survey's view reads: no other method.
+func TestStarterAndSurveyViewMethodSets(t *testing.T) {
+	starts, reads := []string{"Start"}, []string{"Get", "List"}
+	for typ, want := range map[reflect.Type][]string{
+		reflect.TypeFor[*kubeStarter](): starts, reflect.TypeFor[Starter](): starts,
+		reflect.TypeFor[kubeReader](): reads, reflect.TypeFor[Reader](): reads,
+	} {
+		got := []string{}
+		for m := range typ.Methods() {
+			got = append(got, m.Name)
+		}
+		slices.Sort(got)
+		if d := cmp.Diff(want, got); d != "" {
+			t.Errorf("%s's exported methods (-want +got):\n%s", typ, d)
+		}
+	}
+}
+
+// A starter's transport lets through the creation of its one kind of
+// record in the demo's namespace, nothing else, the other kind included.
+func TestStarterFence(t *testing.T) {
+	tc := "/apis/takecare.agaetis.fr/v1alpha1/namespaces/"
+	for run, other := range map[Run]Run{RunMaintenance: RunSurvey, RunSurvey: RunMaintenance} {
+		t.Run(string(run), func(t *testing.T) {
+			path := tc + Namespace + "/" + string(run)
+			refused := []string{
+				"POST " + tc + Namespace + "/" + string(other), "POST " + tc + "default/" + string(run), "POST " + tc + "demo-apps/" + string(run),
+				"GET " + path, "PUT " + path + "/x", "PATCH " + path + "/x", "DELETE " + path, "DELETE " + path + "/x",
+				"POST " + path + "/x", "POST " + path + "/", "PUT " + path + "/x/status", "POST " + tc + Namespace + "/takecareverdicts",
+				"POST /api/v1/namespaces/" + Namespace + "/secrets", getAPIs,
+			}
+			fenceCase(t, startOnly(run), []string{"POST " + path}, refused, "only creates one of the "+string(run))
+		})
+	}
+}
+
+// The survey's view reads the surveys and the ConfigMaps of proposals the
+// operator writes for them, and no other ConfigMap or object.
+func TestSurveyViewFence(t *testing.T) {
+	ns := "/api/v1/namespaces/" + Namespace
+	tc := "/apis/takecare.agaetis.fr/v1alpha1/namespaces/" + Namespace
+	allowed := []string{getAPI, getAPIs, "GET /api/v1", getTakeCare,
+		"GET " + tc + "/takecaresurveys", "GET " + tc + "/takecaresurveys/intendant-x1",
+		"GET " + ns + "/configmaps/survey-intendant-x1-proposals", "GET " + ns + "/configmaps/survey-demo-abc12-equipment"}
+	refused := []string{
+		"GET " + ns + "/configmaps", "GET " + ns + "/configmaps/takecare-map", "GET " + ns + "/configmaps/survey-x-state",
+		"GET " + ns + "/configmaps/x-survey-a-proposals", "GET " + ns + "/configmaps/survey-a-proposals/x", "GET " + ns + "/configmaps/survey-a-proposals-x",
+		"GET /api/v1/namespaces/default/configmaps/survey-a-proposals", "GET " + ns + "/secrets/survey-a-proposals", "GET " + ns + "/pods",
+		"GET " + tc + "/takecaremaintenances", "GET " + tc + "/takecaredemos/demo", "GET " + tc + "/takecaresurveys/x/status",
+		"GET /apis/takecare.agaetis.fr/v1alpha1/namespaces/default/takecaresurveys", "GET /apis/takecare.agaetis.fr/v1alpha1/takecaresurveys",
+		"POST " + tc + "/takecaresurveys", "PATCH " + tc + "/takecaresurveys/x", "DELETE " + tc + "/takecaresurveys/x",
+		"PUT " + ns + "/configmaps/survey-a-proposals", "DELETE " + ns + "/configmaps/survey-a-proposals",
+	}
+	fenceCase(t, surveyOnly, allowed, refused, "only reads its own cluster's surveys")
 }
 
 // The verdict writer's transport lets through the SelfSubjectReview and a

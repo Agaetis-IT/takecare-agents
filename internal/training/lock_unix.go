@@ -44,6 +44,13 @@ func tryLock(f *os.File) (bool, error) {
 	}
 }
 
+// linked tells whether the open file f has more than one name.
+func linked(f *os.File) bool {
+	var st unix.Stat_t
+	err := unix.Fstat(int(f.Fd()), &st) //nolint:gosec // G115: a file descriptor fits an int
+	return err != nil || st.Nlink > 1
+}
+
 // restrict gives a file or a directory to its owner only.
 func restrict(path string, dir bool) error {
 	if dir {

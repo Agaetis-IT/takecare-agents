@@ -138,8 +138,8 @@ func (a *API) Containers(token, lbToken string) string {
 }
 
 // Made ends the line docker ps gives for a container k3d made: its label
-// app, and the network of the cluster takecare-training.
-const Made = "\tk3d\tk3d-takecare-training\n"
+// app.
+const Made = "\tk3d\n"
 
 // Endpoint is the Docker endpoint the fake docker context names, as a
 // record holds it: the links of its socket's path resolved.

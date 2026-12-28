@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -202,6 +203,7 @@ func TestTrainingUpDownStates(t *testing.T) {
 // shown, and nothing is deleted.
 func TestDownChecksAgainAfterTheQuestion(t *testing.T) {
 	const tok, changed = trainingtest.Token, "changed while the question waited"
+	const toolsOnly = "k3d-x-tools\trunning\tnoRole\t\t" + trainingtest.Made
 	for name, tc := range map[string]struct {
 		before string // the containers when down asks, the command's own by default
 		after  func(r *rig, own string)
@@ -212,8 +214,14 @@ func TestDownChecksAgainAfterTheQuestion(t *testing.T) {
 		"a node more": {after: func(r *rig, own string) {
 			r.tools.Write("nodes", own+"k3d-x-agent-1\trunning\tagent\ttok\t"+trainingtest.Made)
 		}, want: changed},
+		"a container of another role": {before: toolsOnly, after: func(r *rig, _ string) {
+			r.tools.Write("nodes", "k3d-x-tools\trunning\tother\t\t"+trainingtest.Made)
+		}, want: changed},
+		"a container of another owner": {before: toolsOnly, after: func(r *rig, _ string) {
+			r.tools.Write("nodes", "k3d-x-tools\trunning\tnoRole\tsomeone-else\t"+trainingtest.Made)
+		}, want: changed},
 		"no node anymore":          {after: func(r *rig, _ string) { r.gone() }, want: changed},
-		"nodes where none was":     {before: "none", after: func(r *rig, own string) { r.tools.Write("nodes", own) }, want: changed},
+		"nodes where none was":     {before: "\n", after: func(r *rig, own string) { r.tools.Write("nodes", own) }, want: changed},
 		"docker not answering":     {after: func(r *rig, _ string) { r.tools.Write("fail-docker-ps", "") }, want: "list the containers"},
 		"the same, stopped (none)": {after: func(r *rig, own string) { r.tools.Write("nodes", strings.ReplaceAll(own, "running", "exited")) }},
 	} {
@@ -221,7 +229,7 @@ func TestDownChecksAgainAfterTheQuestion(t *testing.T) {
 			r := newRig(t)
 			r.install()
 			if tc.before != "" {
-				r.gone()
+				r.tools.Write("nodes", tc.before)
 			}
 			err := r.tr.Down(t.Context(), func(string) bool { tc.after(r, r.api.Containers(tok, tok)); return true })
 			calls := k3dCalls(r.calls())
@@ -246,6 +254,107 @@ func TestDownChecksAgainAfterTheQuestion(t *testing.T) {
 	unchanged(t)
 	if c := k3dCalls(r.calls()); len(c) != 0 {
 		t.Errorf("k3d calls %q", c)
+	}
+}
+
+// The state directory replaced while k3d deletes the cluster: down removes
+// nothing from what is there then, whatever took its place.
+func TestDownEmptiesOnlyItsOwnDirectory(t *testing.T) {
+	for name, script := range map[string]string{
+		"a link to a directory of the person's":     "mv STATE STATE.moved && ln -s DOCUMENTS STATE",
+		"a link to the state directory's own":       "mv STATE STATE.moved && ln -s STATE.moved STATE",
+		"another directory, with a lock of its own": "mv STATE STATE.moved && cp -R DOCUMENTS STATE",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.install()
+			documents := t.TempDir()
+			writeFile(t, filepath.Join(documents, "letter"), "the person's")
+			writeFile(t, filepath.Join(documents, sessionLockFile), "")
+			r.tools.Write("on-delete", strings.NewReplacer("STATE", "'"+r.tr.dir()+"'", "DOCUMENTS", "'"+documents+"'").Replace(script))
+			before := trainingtest.Files(t, documents)
+			err := r.tr.Down(t.Context(), agreed)
+			if err == nil || !strings.Contains(err.Error(), "was replaced while this command ran: nothing removed from it") {
+				t.Errorf("down: %v", err)
+			}
+			if d := cmp.Diff(before, trainingtest.Files(t, documents)); d != "" {
+				t.Errorf("the person's directory changed:\n%s", d)
+			}
+			// What stands at the path, and the directory moved away, stay whole.
+			for _, p := range []string{filepath.Join(r.tr.dir(), sessionLockFile), filepath.Join(r.tr.dir()+".moved", recordFile), filepath.Join(r.tr.dir()+".moved", sessionLockFile)} {
+				if _, err := os.Stat(p); err != nil {
+					t.Error(err)
+				}
+			}
+			if c := k3dCalls(r.calls()); !slices.Equal(c, []string{remove}) {
+				t.Errorf("k3d calls %q", c)
+			}
+		})
+	}
+}
+
+// A lock file with a second name is refused before anything is written in
+// it, which would change the other file.
+func TestSessionLockLinked(t *testing.T) {
+	r := newRig(t)
+	r.install()
+	letter := filepath.Join(t.TempDir(), "letter")
+	writeFile(t, letter, "the person's")
+	_ = os.Remove(r.tr.sessionLockPath())
+	if err := os.Link(letter, r.tr.sessionLockPath()); err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func() error{"up": r.up, cmdDown: func() error { return r.tr.Down(t.Context(), agreed) }} {
+		if err := run(); err == nil || !strings.Contains(err.Error(), "has a second name (a hard link)") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if d := cmp.Diff([]string{inspect}, r.calls()); d != "" {
+			t.Errorf("%s: calls (-want +got):\n%s", name, d)
+		}
+	}
+	if got := string(mustRead(t, letter)); got != "the person's" {
+		t.Errorf("the other file now holds %q", got)
+	}
+}
+
+// up on a state directory others could write in: its cache, which k3d,
+// helm and cosign read, is emptied before any of them runs. One others
+// could only read keeps it. An up refused by a held lock leaves the mode,
+// so that the next one still sees it.
+func TestUpEmptiesAnOpenCache(t *testing.T) {
+	for mode, emptied := range map[os.FileMode]bool{0o770: true, 0o702: true, 0o755: false, 0o700: false} {
+		r := newRig(t)
+		r.install()
+		planted := filepath.Join(r.tr.cacheDir(), "helm", "planted")
+		if err := os.MkdirAll(filepath.Dir(planted), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, planted, "")
+		chmod(t, r.tr.dir(), mode)
+
+		held, err := r.tr.lockSession(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.up(); err == nil {
+			t.Error("up ran while a session held the lock")
+		}
+		held.release()
+		if fi, err := os.Stat(r.tr.dir()); err != nil || fi.Mode().Perm() != mode {
+			t.Errorf("mode %o: a refused up changed it: %v, %v", mode, fi, err)
+		}
+
+		// up stops at its prerequisites, the first calls after the lock: the
+		// cache is empty already.
+		r.tools.Write("fail-k3d-version", "")
+		if err := r.up(); err == nil {
+			t.Error("up went past a failing k3d")
+		}
+		_, err = os.Stat(planted)
+		if os.IsNotExist(err) != emptied || strings.Contains(r.out.String(), "its cache is emptied") != emptied {
+			t.Errorf("mode %o: the planted file: %v, out %s", mode, err, r.out)
+		}
+		checkPrivate(t, r.tr.dir(), true)
 	}
 }
 
@@ -636,6 +745,47 @@ func TestRunDirectorySweep(t *testing.T) {
 	}
 	if err := r.tr.withRunDir(ctx, func(string) error { return nil }); err != nil || made != 2 {
 		t.Errorf("made %d directories: %v", made, err)
+	}
+}
+
+// A run directory whose removal fails is removed again, once: what made the
+// first one fail, a sweep's lock file made meanwhile, happens once. One
+// that still fails is an error, never silent.
+func TestRunDirectoryRemovedAgain(t *testing.T) {
+	if runtime.GOOS == goosWindows || os.Geteuid() == 0 {
+		t.Skip("a directory's mode does not stop its removal here")
+	}
+	for name, heals := range map[string]bool{"once": true, "twice": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.install()
+			var stuck string
+			retries := 0
+			r.tr.at = func(point string) {
+				if point != atRunDirLeft {
+					return
+				}
+				retries++
+				if heals {
+					chmod(t, stuck, 0o700)
+				}
+			}
+			err := r.tr.withRunDir(t.Context(), func(dir string) error {
+				stuck = filepath.Join(dir, "stuck")
+				if err := os.Mkdir(stuck, 0o700); err != nil {
+					return err
+				}
+				writeFile(t, filepath.Join(stuck, "f"), "")
+				chmod(t, stuck, 0o500)
+				return nil
+			})
+			if (err == nil) != heals || retries != 1 || len(r.tr.runDirs()) != map[bool]int{true: 0, false: 1}[heals] {
+				t.Errorf("%v after %d retries, left %q", err, retries, r.tr.runDirs())
+			}
+			if !heals {
+				chmod(t, stuck, 0o700) // for the test's own cleanup
+			}
+		})
 	}
 }
 

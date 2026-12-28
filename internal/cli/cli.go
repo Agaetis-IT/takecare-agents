@@ -10,6 +10,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,7 +62,7 @@ Commands:
   pause     pause a role for at most 24h: pause doc|intendant|kine|mecano|coach <name> --for 2h
   resume    end a role's pause now: resume doc|intendant|kine|mecano|coach <name>
   training  the demo on a k3d cluster of your own:
-            training up|incident|follow|verdict|reset|down
+            training up|incident|follow|verdict|maintenance|survey|reset|down
   config    config view: the TAKECARE_ settings and the files they come from, values masked
   guide     guide <guide>: talk with a Guide through its Rope, with your own token
             (a person's conversations are coming)
@@ -87,8 +88,10 @@ type app struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	terminal       bool
-	now            func() time.Time
-	cliVersion     string
+	// input reads stdin's lines, for every prompt of a command (lines).
+	input      *bufio.Scanner
+	now        func() time.Time
+	cliVersion string
 	// getenv replaces the process's environment in tests.
 	getenv func(string) string
 	// settings are the settings files, read by the commands that read
@@ -263,6 +266,11 @@ func command(fs *flag.FlagSet) string { return strings.TrimPrefix(fs.Name(), "ta
 func (a *app) fail(format string, args ...any) int {
 	_, _ = io.WriteString(a.stderr, kubeview.Printable(fmt.Sprintf("takecare: "+format, args...))+"\n")
 	return ExitError
+}
+
+// warn prints one line on stderr for the command name, which goes on.
+func (a *app) warn(name, format string, args ...any) {
+	_, _ = io.WriteString(a.stderr, kubeview.Line("takecare: "+name+": "+fmt.Sprintf(format, args...))+"\n")
 }
 
 // printJSON prints v, indented, on stdout.

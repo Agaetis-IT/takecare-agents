@@ -130,7 +130,7 @@ func TestVerdictValueAndItems(t *testing.T) {
 			t.Errorf("verdictValue(%q) = %q, %v", in, got, err)
 		}
 	}
-	if _, err := verdictValue("maybe"); err == nil {
+	if _, err := verdictValue(badVerdict); err == nil {
 		t.Error("maybe is a verdict")
 	}
 	var its items
@@ -385,7 +385,7 @@ func TestActionRefusalsBeforeTheCluster(t *testing.T) {
 		{"extra argument", []string{cmdResume, docName, docName, "more"}, "unexpected argument"},
 		{"unknown target", []string{cmdVerdict, "survey/s", valRight}, "unknown kind"},
 		{"a peak review, no value, no terminal", []string{cmdVerdict, "TakeCarePeakReview/p-1", flagItem, "c-1=right"}, noTerminal},
-		{"items on an investigation", []string{cmdVerdict, invRef, valRight, flagItem, "a=right"}, "no items"},
+		{"items on an investigation", []string{cmdVerdict, invRef, valRight, flagItem, itemRight}, "no items"},
 		{"value twice", []string{cmdVerdict, invRef, valRight, "--value", valWrong}, "unexpected argument"},
 		{"no value, no terminal", []string{cmdVerdict, wordInv, invName}, noTerminal},
 		{"credential note", []string{cmdVerdict, invRef, valWrong, flagNote, "key AKIA" + "ABCDEFGHIJKLMNOP"}, "looks like a credential"},

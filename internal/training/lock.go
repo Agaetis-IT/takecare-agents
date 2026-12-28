@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -35,13 +36,11 @@ type holder struct {
 // lockSession takes the session lock without waiting, creating its file,
 // and the state directory, when create is set. A missing file, not to be
 // created, is fs.ErrNotExist; a lock held by another process, any other
-// lock error, and a file replaced while it was being locked are refused.
+// lock error, a file replaced while it was being locked and one with a
+// second name are refused.
 func (t *Trainer) lockSession(create bool) (*session, error) {
 	if create {
 		if err := os.MkdirAll(t.dir(), 0o700); err != nil {
-			return nil, err
-		}
-		if err := restrict(t.dir(), true); err != nil {
 			return nil, err
 		}
 	}
@@ -64,8 +63,35 @@ func (t *Trainer) lockSession(create bool) (*session, error) {
 	case !samePath(f, path):
 		s.release()
 		return nil, fmt.Errorf("the session lock %s was replaced while this command took it (a takecare training down ended meanwhile): nothing done, run the command again", path)
+	case linked(f):
+		// This command writes the file in place: under its other name too.
+		s.release()
+		return nil, fmt.Errorf("the session lock %s has a second name (a hard link), which takecare never gives it: nothing done; remove it yourself, then run the command again", path)
+	}
+	if create {
+		if err := t.makePrivate(); err != nil {
+			s.release()
+			return nil, err
+		}
 	}
 	return s, nil
+}
+
+// makePrivate gives the state directory to its owner only, its lock held.
+// When others could write in it, it first empties the cache, whose files
+// k3d, helm and cosign would read as their own.
+func (t *Trainer) makePrivate() error {
+	fi, err := os.Lstat(t.dir())
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS != goosWindows && fi.Mode().Perm()&0o022 != 0 {
+		if err := os.RemoveAll(t.cacheDir()); err != nil {
+			return fmt.Errorf("empty the cache of the state directory, which others could write in: %w", err)
+		}
+		_, _ = fmt.Fprintf(t.Out, "others could write in the state directory %s: its cache is emptied, and it is yours only again\n", t.dir())
+	}
+	return restrict(t.dir(), true)
 }
 
 // sinceStale: the holder writes its process into the file only once its
@@ -140,6 +166,7 @@ func (t *Trainer) withRunDir(ctx context.Context, fn func(dir string) error) err
 		// that listed it before may make its lock file again meanwhile, once.
 		rmErr := os.RemoveAll(dir)
 		if rmErr != nil {
+			t.reached(atRunDirLeft)
 			rmErr = os.RemoveAll(dir)
 		}
 		_ = lock.Close()
@@ -300,6 +327,7 @@ const (
 	atSessionOpened   = "session lock opened"
 	atSessionUnlinked = "session lock unlinked"
 	atRunDirMade      = "run directory made"
+	atRunDirLeft      = "run directory not removed yet"
 )
 
 func (t *Trainer) reached(point string) {

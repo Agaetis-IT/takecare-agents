@@ -215,13 +215,15 @@ export TAKECARE_MODEL_API_KEY=...   # or in your user settings file, at mode 060
 takecare config view                # where each setting comes from, secrets masked
 takecare training up                # checks the signatures, then the cluster, TakeCare with the demo profile, the scenery and the roles
 takecare training incident          # triggers the failure and prints when its alerts are expected
-takecare training follow            # the alert, the investigation, the Doc's diagnosis and its publication, as they happen
-takecare training verdict           # the diagnosis scored against the scenario, then your own verdict, recorded in the training cluster
+takecare training follow            # the alert, the investigation, the Doc's diagnosis and its publication, then the Kiné's review, as they happen
+takecare training verdict           # the diagnosis scored against the scenario, then your own verdict on it and on the review, recorded in the training cluster
+takecare training maintenance       # asks the Mécano for a maintenance, scores it, then your verdict on it; it spends the model key, and asks first
+takecare training survey            # the Intendant's newest survey and its proposals; --new asks for one
 takecare training reset             # puts the scenery back in shape; incident --scenario <id> switches to another incident
 takecare training down              # deletes the cluster and its state directory, after asking
 ```
 
-`takecare training` does not post to Slack: diagnoses stay in the report server's log, and `follow` shows them. The screens, the Mécano's maintenance, the benches and Slack are run from a checkout, below.
+`takecare training` does not post to Slack: diagnoses stay in the report server's log, and `follow` shows them. The screens, the benches and Slack are run from a checkout, below.
 
 ### From a checkout (contributors)
 

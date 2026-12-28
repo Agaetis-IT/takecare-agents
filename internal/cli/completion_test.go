@@ -83,7 +83,9 @@ func TestDescribeCommands(t *testing.T) {
 	for _, want := range []string{
 		"status: --accessible --context --kubeconfig --namespace --no-color --output",
 		"training down: --accessible --env-file --name --no-color --output --yes",
-		"training verdict: --accessible --env-file --name --no-color --note --output --value",
+		"training verdict: --accessible --env-file --item --name --no-color --note --output --review --review-note --review-value --value",
+		"training maintenance: --accessible --env-file --item --name --no-color --note --output --value --yes",
+		"training survey: --accessible --env-file --name --new --no-color --output --yes",
 		"config view: --accessible --env-file --no-color --output",
 		"completion: ",
 		"pause: --accessible --context --for --kubeconfig --namespace --no-color --output --yes",
@@ -195,7 +197,8 @@ func TestBashCompletes(t *testing.T) {
 	}
 	for _, tc := range []struct{ line, want string }{
 		{"takecare st", "status"},
-		{"takecare training ", "up incident follow verdict reset down"},
+		{"takecare training ", "up incident follow verdict maintenance survey reset down"},
+		{"takecare training verdict --review-value p", "partly"},
 		{"takecare training verdict --va", flagValue},
 		{"takecare status --output ", "text json"},
 		{"takecare review --verdict p", "partly"},

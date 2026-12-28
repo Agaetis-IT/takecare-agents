@@ -168,7 +168,7 @@ _takecare() {
 _takecare_training() {
   local curcontext="$curcontext" state line
   typeset -A opt_args
-  _arguments -C '1:command:(up incident follow verdict reset down)' '*::argument:->argument'
+  _arguments -C '1:command:(up incident follow verdict maintenance survey reset down)' '*::argument:->argument'
   case $state in
     argument)
       case $line[1] in
@@ -195,17 +195,44 @@ _takecare_training() {
             '--env-file=[a settings file, read before the user'\''s file (also TAKECARE_ENV_FILE)]:env-file:_files' \
             '--name=[the training cluster'\''s name]:name: ' \
             '--no-color[print no color]' \
+            '--no-review[stop at the publication, without the Kiné'\''s review]' \
             '--output=[output format\: text or json]:output:(text json)'
           ;;
         (verdict)
           _arguments \
             '--accessible[line prompts instead of full screens]' \
             '--env-file=[a settings file, read before the user'\''s file (also TAKECARE_ENV_FILE)]:env-file:_files' \
+            '--item=[with --review-value\: your verdict on one action of the review, <id>=right|partly|wrong (repeatable)]:item: ' \
             '--name=[the training cluster'\''s name]:name: ' \
             '--no-color[print no color]' \
             '--note=[a note, at most 1,024 characters, never a credential]:note: ' \
             '--output=[output format\: text or json]:output:(text json)' \
+            '--review[judge the review alone, without the diagnosis again]' \
+            '--review-note=[a note on the review, at most 1,024 characters, never a credential]:review-note: ' \
+            '--review-value=[your verdict on the Kiné'\''s review\: right, partly or wrong (asked on a terminal without it)]:review-value:(right partly wrong)' \
             '--value=[your verdict on the diagnosis\: right, partly or wrong (asked on a terminal without it)]:value:(right partly wrong)'
+          ;;
+        (maintenance)
+          _arguments \
+            '--accessible[line prompts instead of full screens]' \
+            '--env-file=[a settings file, read before the user'\''s file (also TAKECARE_ENV_FILE)]:env-file:_files' \
+            '--item=[with --value\: your verdict on one step of the plan, <id>=right|partly|wrong (repeatable)]:item: ' \
+            '--name=[the training cluster'\''s name]:name: ' \
+            '--no-color[print no color]' \
+            '--note=[a note, at most 1,024 characters, never a credential]:note: ' \
+            '--output=[output format\: text or json]:output:(text json)' \
+            '--value=[your verdict on the plan\: right, partly or wrong (asked on a terminal without it)]:value:(right partly wrong)' \
+            '--yes[start without asking\: it spends your model key (required without a terminal)]'
+          ;;
+        (survey)
+          _arguments \
+            '--accessible[line prompts instead of full screens]' \
+            '--env-file=[a settings file, read before the user'\''s file (also TAKECARE_ENV_FILE)]:env-file:_files' \
+            '--name=[the training cluster'\''s name]:name: ' \
+            '--new[ask for a new survey first\: it spends your model key]' \
+            '--no-color[print no color]' \
+            '--output=[output format\: text or json]:output:(text json)' \
+            '--yes[with --new\: start without asking (required without a terminal)]'
           ;;
         (reset)
           _arguments \
