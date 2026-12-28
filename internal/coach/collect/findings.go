@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -35,14 +36,23 @@ var rules = map[v1alpha1.PeakCheck]struct {
 	layer    v1alpha1.PeakLayer
 	severity v1alpha1.PeakSeverity
 }{
-	v1alpha1.CheckHPARequest:  {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
-	v1alpha1.CheckHPAActive:   {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
-	v1alpha1.CheckLimitRange:  {v1alpha1.LayerQuota, v1alpha1.PeakGives},
-	v1alpha1.CheckPDBZero:     {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
-	v1alpha1.CheckPDBNone:     {v1alpha1.LayerDisruption, v1alpha1.PeakWatch},
-	v1alpha1.CheckPDBOverlap:  {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
-	v1alpha1.CheckVPAWithHPA:  {v1alpha1.LayerVertical, v1alpha1.PeakTight},
-	v1alpha1.CheckVPAMultiple: {v1alpha1.LayerVertical, v1alpha1.PeakTight},
+	v1alpha1.CheckPastHPA:       {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastQuota:     {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastPending:   {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastThrottled: {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastOOM:       {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastMemory:    {v1alpha1.LayerPast, v1alpha1.PeakWouldHaveGiven},
+	v1alpha1.CheckHPAMax:        {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckHPAHeadroom:   {v1alpha1.LayerAutoscaling, v1alpha1.PeakTight},
+	v1alpha1.CheckHPARequest:    {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckHPAActive:     {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckFixedReplicas: {v1alpha1.LayerAutoscaling, v1alpha1.PeakTight},
+	v1alpha1.CheckLimitRange:    {v1alpha1.LayerQuota, v1alpha1.PeakGives},
+	v1alpha1.CheckPDBZero:       {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
+	v1alpha1.CheckPDBNone:       {v1alpha1.LayerDisruption, v1alpha1.PeakWatch},
+	v1alpha1.CheckPDBOverlap:    {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
+	v1alpha1.CheckVPAWithHPA:    {v1alpha1.LayerVertical, v1alpha1.PeakTight},
+	v1alpha1.CheckVPAMultiple:   {v1alpha1.LayerVertical, v1alpha1.PeakTight},
 }
 
 // severities, the worst first.
@@ -53,17 +63,29 @@ type review struct {
 	peaks []v1alpha1.ReviewedPeak
 	// future are the names of the peaks to come, in order.
 	future []v1alpha1.PeakName
-	hits   []*hit
-	// notes hold no peak yet: they are the same at every future one.
+	// windows are what is read of each peak: a future one's baseline, a
+	// past one's own time.
+	windows map[v1alpha1.PeakName][2]time.Time
+	hits    []*hit
+	at      map[place]*hit
+	// notes without a peak are the same at every future one.
 	notes  []v1alpha1.PeakNote
 	unseen []unseen
+	// metrics is the metrics connector's name, in blind spots.
+	metrics string
 }
 
-// hit is one check that found something on a workload, the same at every
-// future peak.
-type hit struct {
+// place is what one finding is about. No peak is every future one.
+type place struct {
+	peak     v1alpha1.PeakName
 	check    v1alpha1.PeakCheck
 	workload v1alpha1.WorkloadRef
+}
+
+// hit is one check that found something on a workload.
+type hit struct {
+	place
+	severity v1alpha1.PeakSeverity
 	object   v1alpha1.ObjectReference
 	facts    []v1alpha1.PeakFact
 }
@@ -93,16 +115,29 @@ func (f *facts) counted(name, from string) []v1alpha1.PeakFact {
 	return append([]v1alpha1.PeakFact{count(name, f.n, from)}, f.list...)
 }
 
-// find records a finding. Several objects that give the same one on the
-// same workload are one finding: the first object by name, as the checks
-// go through them, and every fact.
+// find records a finding, the same at every future peak.
 func (rv *review) find(check v1alpha1.PeakCheck, w v1alpha1.WorkloadRef, object v1alpha1.ObjectReference, facts ...v1alpha1.PeakFact) {
-	i := slices.IndexFunc(rv.hits, func(h *hit) bool { return h.check == check && h.workload == w })
-	if i < 0 {
-		rv.hits = append(rv.hits, &hit{check: check, workload: w, object: object, facts: facts})
+	rv.findAt("", check, rules[check].severity, w, object, facts...)
+}
+
+// findAt records a peak's finding. Several objects that give the same one
+// on the same workload are one finding: the first object by name, as the
+// checks go through them, every fact, and the worst severity.
+func (rv *review) findAt(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, severity v1alpha1.PeakSeverity, w v1alpha1.WorkloadRef,
+	object v1alpha1.ObjectReference, facts ...v1alpha1.PeakFact) {
+	where := place{peak, check, w}
+	h := rv.at[where]
+	if h == nil {
+		if rv.at == nil {
+			rv.at = map[place]*hit{}
+		}
+		h = &hit{place: where, severity: severity, object: object, facts: facts}
+		rv.hits, rv.at[where] = append(rv.hits, h), h
 		return
 	}
-	h := rv.hits[i]
+	if slices.Index(severities, severity) < slices.Index(severities, h.severity) {
+		h.severity = severity
+	}
 	for _, f := range facts {
 		if len(h.facts) < maxFacts && !slices.Contains(h.facts, f) {
 			h.facts = append(h.facts, f)
@@ -131,11 +166,14 @@ func (rv *review) result() Result {
 		scrub(reflect.ValueOf(v))
 	}
 	slices.SortFunc(rv.hits, func(a, b *hit) int {
-		return cmp.Or(byWorkload(a.workload, b.workload), checkRank(a.check)-checkRank(b.check))
+		return cmp.Or(byWorkload(a.workload, b.workload), checkRank(a.check)-checkRank(b.check), cmp.Compare(a.peak, b.peak))
 	})
-	for _, peak := range rv.future {
+	for _, p := range rv.peaks {
+		future := slices.Contains(rv.future, p.Name)
 		for _, h := range rv.hits {
-			out.Findings = append(out.Findings, h.at(peak))
+			if h.peak == p.Name || h.peak == "" && future {
+				out.Findings = append(out.Findings, h.at(p.Name))
+			}
 		}
 	}
 	slices.SortStableFunc(out.Findings, func(a, b v1alpha1.PeakFinding) int {
@@ -147,8 +185,10 @@ func (rv *review) result() Result {
 	for _, peak := range rv.future {
 		out.Verdicts = append(out.Verdicts, v1alpha1.PeakVerdictLine{Peak: peak, Verdict: verdict(peak, out.Findings)})
 		for _, n := range rv.notes {
-			n.Peak = peak
-			out.Notes = append(out.Notes, n)
+			if n.Peak == "" || n.Peak == peak {
+				n.Peak = peak
+				out.Notes = append(out.Notes, n)
+			}
 		}
 	}
 	out.count()
@@ -160,13 +200,13 @@ func (h *hit) at(peak v1alpha1.PeakName) v1alpha1.PeakFinding {
 	object := h.object
 	return v1alpha1.PeakFinding{
 		ID:    fmt.Sprintf("%s/%s/%s/%s/%s", h.check, peak, h.workload.Namespace, h.workload.Kind, h.workload.Name),
-		Check: h.check, Layer: rules[h.check].layer, Peak: peak, Severity: rules[h.check].severity,
+		Check: h.check, Layer: rules[h.check].layer, Peak: peak, Severity: h.severity,
 		Object: &object, Facts: h.facts,
 	}
 }
 
-// verdict is NotReady when something gives, else Unknown: the checks on
-// usage, which could have given, are always blind here.
+// verdict is NotReady when something gives, else Unknown: checks that could
+// have given are always blind here (unbuilt).
 func verdict(peak v1alpha1.PeakName, findings []v1alpha1.PeakFinding) v1alpha1.PeakVerdict {
 	if slices.ContainsFunc(findings, func(f v1alpha1.PeakFinding) bool { return f.Peak == peak && f.Severity == v1alpha1.PeakGives }) {
 		return v1alpha1.PeakNotReady
@@ -199,13 +239,14 @@ func (r *Result) bound(limit int) {
 	r.Findings = share(r.Findings, v1alpha1.MaxPeakFindings, ofFinding, ofClosed)
 	r.Changes = share(changes(r.Findings), v1alpha1.MaxPeakChanges, ofChange)
 	blind, notes := len(r.BlindSpots), len(r.Notes)
-	// Those of one peak, few and last, are the last to go.
+	// Those of one peak, which come last, are the last to go, but leave the
+	// others half of the room.
 	first := slices.IndexFunc(r.BlindSpots, func(b v1alpha1.PeakBlindSpot) bool { return b.Peak != "" })
 	if first < 0 {
 		first = blind
 	}
 	spots, own := r.BlindSpots[:first], r.BlindSpots[first:]
-	own = own[:min(len(own), v1alpha1.MaxPeakBlindSpots)]
+	own = share(own, v1alpha1.MaxPeakBlindSpots-min(len(spots), v1alpha1.MaxPeakBlindSpots/2), ofPeak, ofSpot)
 	spots = share(spots, v1alpha1.MaxPeakBlindSpots-len(own), ofSpot)
 	r.BlindSpots = slices.Concat(spots, own)
 	r.Notes = r.Notes[:min(notes, v1alpha1.MaxPeakNotes)]
@@ -218,6 +259,7 @@ func (r *Result) bound(limit int) {
 	// Each namespace's own first, whatever the others hold.
 	r.Changes = cut(r.Changes, &over, ofChange)
 	spots = cut(spots, &over, ofSpot)
+	own = cut(own, &over, ofPeak, ofSpot)
 	r.Findings = cut(r.Findings, &over, ofFinding, ofClosed)
 	thin(r.Findings, &over)
 	r.Changes = cut(r.Changes, &over)
@@ -251,8 +293,14 @@ func ofClosed(f v1alpha1.PeakFinding) string {
 
 func ofChange(c v1alpha1.PeakChange) string { return c.Target.Namespace }
 
-// ofSpot reads the namespace in the ref; what names none is its own share.
+func ofPeak(b v1alpha1.PeakBlindSpot) string { return string(b.Peak) }
+
+// ofSpot is the workload's namespace, or the one in the ref; what names
+// none is its own share.
 func ofSpot(b v1alpha1.PeakBlindSpot) string {
+	if b.Workload != nil {
+		return string(b.Workload.Namespace)
+	}
 	_, in, found := strings.Cut(b.Ref, ":")
 	if !found {
 		return string(b.Reason) + ":" + b.Ref
