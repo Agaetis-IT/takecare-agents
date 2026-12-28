@@ -110,6 +110,17 @@ func TestRunRefusesANonPositiveMaintenanceRetention(t *testing.T) {
 	}
 }
 
+// So is a peak review retention: the sweep would delete every ended peak
+// review its Coach does not keep.
+func TestRunRefusesANonPositivePeakReviewRetention(t *testing.T) {
+	for _, v := range []string{"0s", "-1h"} {
+		err := run([]string{"--peak-review-retention=" + v})
+		if err == nil || !strings.Contains(err.Error(), "peak-review-retention must be positive") {
+			t.Errorf("--peak-review-retention=%s: run = %v, want the refusal", v, err)
+		}
+	}
+}
+
 // The Bib sidecar's flags are checked before anything starts: no image,
 // an image without a digest, a bad quantity or port, a limit below its
 // request each refuse to start, since every Doc would render a sidecar

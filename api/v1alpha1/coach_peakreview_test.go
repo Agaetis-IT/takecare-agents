@@ -31,6 +31,7 @@ const (
 	wantBaselineBoth = "a baseline sets both from and to, or neither"
 	wantOneDeclared  = "a PeakDeclared review names the peaks it covers"
 	wantOnePeak      = "a BeforePeak or AfterPeak review covers exactly one peak"
+	wantCoachName    = "coachRef.name is a Coach's name"
 	wantClusterSlot  = "connectors.cluster"
 	wantLoad         = "loadPercent"
 	wantDestination  = "a report destination is at most 253 characters"
@@ -269,7 +270,7 @@ func peakReviewFixture() *v1alpha1.TakeCarePeakReview {
 	return &v1alpha1.TakeCarePeakReview{
 		Name: uniqueName("peakreview"), Namespace: testNamespace,
 		Spec: v1alpha1.TakeCarePeakReviewSpec{
-			CoachRef: v1alpha1.RoleRef{Kind: v1alpha1.KindTakeCareCoach, Name: "coach"},
+			CoachRef: v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: "coach"},
 			Trigger:  v1alpha1.PeakReviewTriggerBefore,
 			Peaks:    []v1alpha1.PeakName{peakWinter},
 			Level:    v1alpha1.LevelApprentice,
@@ -308,8 +309,16 @@ func TestPeakReviewValidation(t *testing.T) {
 		}, wantDuplicate},
 		{"another role's kind", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Kind = v1alpha1.KindTakeCareMecano }, "a peak review belongs to a TakeCareCoach"},
 		{caseUnknownRoleKind, func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Kind = "TakeCareNutri" }, wantKind},
-		{"a Coach's name at 253", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = strings.Repeat("é", 253) }, ""},
-		{"a Coach's name past 253", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = strings.Repeat("c", 254) }, "coachRef.name is at most 253 characters"},
+		{"a Coach's name at 253, with dots", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = padded("coach.team-a.", 253) }, ""},
+		{"a Coach's name of one digit", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "1" }, ""},
+		{"a Coach's name with a slash", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "a/b" }, wantCoachName},
+		{"a Coach's name of dots", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = ".." }, wantCoachName},
+		{"a Coach's name with a percent", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "a%2fb" }, wantCoachName},
+		{"a Coach's name in upper case", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "Coach" }, wantCoachName},
+		{"a Coach's name ending with a hyphen", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "coach-" }, wantCoachName},
+		{"a Coach's name with an empty label", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "a..b" }, wantCoachName},
+		{"a Coach's name with a line break", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = "coach\n" }, wantCoachName},
+		{"a Coach's name past 253", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.CoachRef.Name = strings.Repeat("c", 254) }, "spec.coachRef.name: Too long"},
 		{"a trigger outside the list", func(r *v1alpha1.TakeCarePeakReview) { r.Spec.Trigger = "Schedule" }, "spec.trigger"},
 		{caseNameAtBound, func(r *v1alpha1.TakeCarePeakReview) { r.Name = padded(r.Name, v1alpha1.MaxPeakReviewName) }, ""},
 		{caseNamePastBound, func(r *v1alpha1.TakeCarePeakReview) { r.Name = padded(r.Name, v1alpha1.MaxPeakReviewName+1) }, v1alpha1.MessagePeakReviewName},
@@ -820,12 +829,11 @@ func longestCoachSpec(t *testing.T, c *v1alpha1.TakeCareCoach) {
 }
 
 // longestReviewSpec fills a review's name and spec at their bounds, applied
-// with kubectl: the Coach's name, free text for the API, at 253 characters
-// in the costliest character.
+// with kubectl: the Coach's name, an object's name, at 253 characters.
 func longestReviewSpec(t *testing.T, r *v1alpha1.TakeCarePeakReview) {
 	t.Helper()
 	r.Name = padded(r.Name, 63)
-	r.Spec.CoachRef.Name = wide("", 253)
+	r.Spec.CoachRef.Name = padded("coach.team-a.", 253)
 	r.Spec.Trigger, r.Spec.Level, r.Spec.Silent = v1alpha1.PeakReviewTriggerOnDemand, v1alpha1.LevelPractitioner, true
 	r.Spec.Peaks = nil
 	for i := range 4 {

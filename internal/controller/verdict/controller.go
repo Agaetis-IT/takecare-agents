@@ -165,8 +165,12 @@ func (r *Reconciler) target(ctx context.Context, v *v1alpha1.TakeCareVerdict) (*
 	case v1alpha1.VerdictOnMaintenance:
 		o := &v1alpha1.TakeCareMaintenance{}
 		t.obj, run = o, &o.Status.RunStatus
+	case v1alpha1.VerdictOnPeakReview:
+		o := &v1alpha1.TakeCarePeakReview{}
+		t.obj, run = o, &o.Status.RunStatus
 	default:
-		// Refused by the CRD's enum: stored before it, it judges nothing.
+		// No kind of the CRD's enum comes here: one it gains later judges
+		// nothing until it has its case above.
 		return nil, nil
 	}
 	if err := r.Get(ctx, key, t.obj); err != nil {
