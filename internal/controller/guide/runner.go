@@ -133,8 +133,9 @@ func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 }
 
 // endConversation writes Ended on a conversation whose last turn has
-// ended once it reaches its Guide's maxTurns or idleHours, and reads it
-// again at its idle end otherwise. Its Guide gone, the conversation ends:
+// ended once it reaches its Guide's maxTurns or idleHours, or its stored
+// turns reach rope.MaxStoredBytes (1 MiB), and reads it again at its idle
+// end otherwise. Its Guide gone, the conversation ends:
 // no turn can follow. The same write keeps the cause on the record, as
 // the Ended condition's reason.
 func (q *Queuer) endConversation(ctx context.Context, c *v1alpha1.TakeCareConversation) (ctrl.Result, error) {
