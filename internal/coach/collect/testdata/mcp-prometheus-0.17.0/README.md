@@ -13,11 +13,12 @@ What the answers show, and `TestCoachQueriesOnPrometheus` checks:
 | Case | Answer |
 |---|---|
 | no series | `Result:` and nothing after it, not an error |
-| two kube-state-metrics at one minute of the window (`twin`, its own rollout) or all along (`pair`) | an error, "found duplicate series for the match group", from every query that joins a pod to its Deployment there |
-| one kube-state-metrics after another (`heir`) | `Q-HPA` and `Q-QUO` keep the `instance` label: one row each, the steps shared between them |
+| two kube-state-metrics for a few minutes (`twin`, its own rollout) or all along (`pair`) | one row per object, the same as with one: the queries keep one value per object before they join, sum or count |
+| one kube-state-metrics after another (`heir`) | one row per object, the steps of both counted together |
+| nothing in the namespace (`empty`) | no row, from every query |
 | more series than `limit` | exactly `limit` rows and no mark: the add-on logs Prometheus' warnings and does not return them |
 | more than 50,000 characters | whole rows, then a notice that starts with `RESULT TRUNCATED` (`long's end`) |
-| samples in a part of the window only | the same shape as for the whole of it |
+| samples in the last half hour only (`late`) | the same shape as for the whole window: `Q-DATA`'s count alone is lower |
 | a quota whose `hard` is zero | `NaN` when nothing is used, `+Inf` when something is |
 
 The test needs Docker and is not part of `make test`. To check the queries
