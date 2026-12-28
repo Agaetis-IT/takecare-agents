@@ -13,7 +13,7 @@ import (
 // control sequences, and bounded.
 func TestExternal(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{
-		{"control sequences dropped", "dial \x1b[2Jfailed\u009b0m\r\nnext line", "dial [2Jfailed0m  next line"},
+		{"control sequences dropped", "dial \x1b[2Jfailed\u009b0m\r\nnext line", "dial [2Jfailed0m next line"},
 		{"plain text untouched", `Post "https://mcp.example/mcp": connection refused`, `Post "https://mcp.example/mcp": connection refused`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
