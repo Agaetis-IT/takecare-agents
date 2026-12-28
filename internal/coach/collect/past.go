@@ -116,8 +116,8 @@ func (rv *review) replay(namespace string, u *usage, peak v1alpha1.PeakName) {
 }
 
 // unmeasured declares what the P-* checks could not tell apart from nothing
-// wrong: a query without a row, and a container whose limit or whose use no
-// series shows.
+// wrong: a query without a row, a workload without a container, and a
+// container whose limit or whose use no series shows.
 func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName) {
 	workload := func(s series) v1alpha1.WorkloadRef {
 		return v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(s.kind), Name: s.name}
@@ -158,6 +158,16 @@ func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName)
 	for _, a := range []answer{memory, u.answers[QueryThrottled]} {
 		for s := range a {
 			all[s] = true
+		}
+	}
+	seen := map[series]bool{}
+	for s := range all {
+		seen[series{kind: s.kind, name: s.name}] = true
+	}
+	for s := range u.answers[QueryCPU] {
+		if !seen[s] {
+			// It used CPU, and no series shows a container of it.
+			rv.blindWorkload(peak, v1alpha1.PeakBlindNoSeries, workload(s), containerChecks)
 		}
 	}
 	for s := range all {

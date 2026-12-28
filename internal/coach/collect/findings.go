@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode"
 
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
@@ -372,16 +374,16 @@ func ofHeld(n v1alpha1.PeakNote) string {
 }
 
 // ofSpot is the workload's namespace, or the one in the ref; what names
-// none is its own share.
+// none is its own share, at each peak.
 func ofSpot(b v1alpha1.PeakBlindSpot) string {
 	if b.Workload != nil {
 		return string(b.Workload.Namespace)
 	}
-	_, in, found := strings.Cut(b.Ref, ":")
-	if !found {
-		return string(b.Reason) + ":" + b.Ref
-	}
+	_, in, _ := strings.Cut(b.Ref, ":")
 	namespace, _, _ := strings.Cut(in, "/")
+	if len(validation.IsDNS1123Label(namespace)) > 0 {
+		return fmt.Sprintf("%s:%s:%s", b.Reason, b.Peak, b.Ref)
+	}
 	return namespace
 }
 

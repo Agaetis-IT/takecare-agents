@@ -93,12 +93,9 @@ func (s *space) project(ctx context.Context, rv *review, u *usage, headroom int)
 			return err
 		}
 		if len(w.hpas) == 0 && (w.unsure || s.hpaUnread) {
-			// How it scales is not known. An autoscaler at another version
-			// has said so already.
+			// How it scales is not known.
 			for _, p := range u.peaks {
-				if !w.unsure {
-					rv.blindWorkload(p, v1alpha1.PeakBlindAnswerUnknown, w.ref, projectionChecks)
-				}
+				rv.blindWorkload(p, v1alpha1.PeakBlindAnswerUnknown, w.ref, projectionChecks)
 			}
 			continue
 		}

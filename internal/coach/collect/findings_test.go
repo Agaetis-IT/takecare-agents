@@ -391,20 +391,20 @@ func TestHeldBackSaid(t *testing.T) {
 		for i := range p1 {
 			rv.note("p1", v1alpha1.NoteBaselineSaturated, on("loud", i))
 		}
-		rv.note("p1", v1alpha1.NoteBaselineSaturated, on("calm", 0))
+		rv.note("p1", v1alpha1.NoteBaselineSaturated, on("silent", 0))
 		for i := range p2 {
 			rv.note("p2", v1alpha1.NoteBaselineSaturated, on("loud", i))
 		}
 		return rv.result()
 	}
-	// In loud then calm at p1, then at p2.
+	// In loud then silent, the last by name, at p1, then at p2.
 	held := func(r Result) (n [3]int) {
 		for _, note := range r.Notes {
 			switch {
 			case note.Reason != v1alpha1.NoteBaselineSaturated:
 			case note.Peak == "p2":
 				n[2]++
-			case note.Workload.Namespace == "calm":
+			case note.Workload.Namespace == "silent":
 				n[1]++
 			default:
 				n[0]++
@@ -412,7 +412,7 @@ func TestHeldBackSaid(t *testing.T) {
 		}
 		return n
 	}
-	// The others are 200 at each peak, before those of loud and quiet.
+	// The others are 200 at each peak, before those of loud and silent.
 	for _, tc := range []struct {
 		name    string
 		p1, p2  int
@@ -455,7 +455,28 @@ func TestHeldBackSaid(t *testing.T) {
 // The namespaces share the blind spots, and at the API's bound on
 // namespaces each keeps its own of everything: the facts go first.
 func TestNamespacesShare(t *testing.T) {
+	// What names no namespace is said once per peak, however many blind
+	// spots each peak has before it, and even where the text is the same.
+	const heldBack = "prometheus: 3 baselines held back"
 	var r Result
+	for _, peak := range []v1alpha1.PeakName{"p1", "p2", "p3"} {
+		for i := range 100 {
+			r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:loud/Deployment/api-%03d", i)})
+		}
+		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoBaselineData, Ref: heldBack})
+	}
+	r.bound(v1alpha1.MaxReviewResultBytes)
+	said := 0
+	for _, b := range r.BlindSpots {
+		if b.Ref == heldBack {
+			said++
+		}
+	}
+	if said != 3 || len(r.BlindSpots) != v1alpha1.MaxPeakBlindSpots {
+		t.Errorf("%d peaks of 3 say what was held back, in %d blind spots", said, len(r.BlindSpots))
+	}
+
+	r = Result{}
 	for i := range 300 {
 		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:loud/Deployment/api-%03d", i)})
 	}

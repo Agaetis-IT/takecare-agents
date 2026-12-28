@@ -195,6 +195,8 @@ func TestProjection(t *testing.T) {
 			[]string{hfix + "projectedPods=3 replicas=2"}, nil},
 		{"no request at all: by replicas", workload("api", bare) + pdb("api", "api", fine), 200, 20, running("2"), []string{hfix + "projectedPods=4 replicas=2"}, []string{by}},
 		{"a VPA grows the pods, not their count", fixed + vpa("v", "", "", recommended), 2000, 20, cpu("5"), nil, nil},
+		{"one container's alone, the other without a request: by replicas", workload("api", "containers: [{name: app, resources: {requests: {cpu: 500m}}}, {name: proxy}]") + pdb("api", "api", fine) + vpa("v", "", "", recommended), 200, 20, running("2"),
+			[]string{hfix + "projectedPods=4 replicas=2"}, []string{by}},
 		{"one in Initial leaves the running ones", fixed + vpa("v", "Initial", "", recommended), 200, 20, cpu("0.6"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
 		{"a request only a VPA gives", workload("api", bare) + vpa("v", "Initial", "", recommended) + pdb("api", "api", fine), 200, 20, cpu("0.31"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
 		{"an autoscaler's CPU under a VPA: by replicas", scaled + vpa("v", "", "", recommended), 300, 20, running("3"),
@@ -202,6 +204,8 @@ func TestProjection(t *testing.T) {
 		{"scaled to zero today, in use then", strings.Replace(fixed, "replicas: 2", "replicas: 0", 1), 100, 20, cpu("0.5"), []string{hfix + "projectedPods=1 replicas=0"}, nil},
 
 		{"one pod today, two at the peak, no budget", one(workload("api", limitless) + hpa("api", "api", cpuTarget, healthy)), 200, 20, cpu("0.3"), []string{dnone + "pods=2"}, nil},
+		{"needed past the maximum: one pod alone", strings.Replace(one(workload("api", limitless)+hpa("api", "api", cpuTarget, healthy)), "maxReplicas: 8", "maxReplicas: 1", 1), 200, 20, cpu("0.3"),
+			[]string{hmax + "projectedPods=2 maxReplicas=1", dnone + "pods=2"}, nil},
 		{"one at the peak too", one(workload("api", limitless) + hpa("api", "api", cpuTarget, healthy)), 100, 20, cpu("0.3"), nil, nil},
 		{"fewer at the peak than today: today's", workload("api", limitless) + hpa("api", "api", cpuTarget, healthy), 100, 20, cpu("0.1"), []string{dnone + "pods=2"}, nil},
 		{"a budget that holds the pods of the peak", workload("api", limitless) + hpa("api", "api", cpuTarget, healthy) + pdb("api", "api", "minAvailable: 4"), 200, 20, cpu("0.7"),
@@ -213,6 +217,9 @@ func TestProjection(t *testing.T) {
 			[]string{hmax + "projectedPods=9 maxReplicas=8", dzero + "pods=8 minAvailable=8"}, nil},
 		{"one pod of them may go", workload("api", limitless) + hpa("api", "api", cpuTarget, healthy) + pdb("api", "api", "minAvailable: 7"), 200, 20, cpu("1.5"),
 			[]string{hmax + "projectedPods=9 maxReplicas=8"}, nil},
+		{"of two autoscalers, the one that lets more run", workload("api", limitless) + hpa("api", "api", cpuTarget, healthy) + strings.Replace(hpa("low", "api", cpuTarget, healthy), "maxReplicas: 8", "maxReplicas: 4", 1) +
+			pdb("api", "api", "minAvailable: 8"), 200, 20, answers(is(collect.QueryCPU, apiRow+" 1.5"), is(collect.QueryAtMaximum, "api 0, low 0")),
+			[]string{hmax + "projectedPods=9 maxReplicas=8 maxReplicas=4", dzero + "pods=8 minAvailable=8"}, nil},
 		{"a budget that holds what it needs", workload("api", limitless) + hpa("api", "api", cpuTarget, healthy) + pdb("api", "api", "minAvailable: 9"), 200, 20, cpu("1.5"),
 			[]string{hmax + "projectedPods=9 maxReplicas=8", dzero + "pods=9 minAvailable=9"}, nil},
 	} {
@@ -399,9 +406,11 @@ func TestOneAutoscalerUnread(t *testing.T) {
 	const (
 		hmax   = "H-MAX/winter-sales/shop/Deployment/api Gives HorizontalPodAutoscaler/api: projectedPods=9 maxReplicas=8"
 		hfix   = "H-FIX/winter-sales/shop/Deployment/web Tight Deployment/web: projectedPods=4 replicas=2"
+		dnone  = "D-NONE/winter-sales/shop/Deployment/web Watch Deployment/web: pods=4"
 		others = "[H-MAX H-HEAD H-REQ H-ACT H-FIX V-HPA]"
 	)
-	objects := workload("api", limitless) + pdb("api", "api", fine) + hpa("api", "api", cpuTarget, healthy) + workload("web", limitless) + pdb("web", "web", fine)
+	bare := workload("api", limitless) + pdb("api", "api", fine) + hpa("api", "api", cpuTarget, healthy) + workload("web", limitless)
+	objects, evil := bare+pdb("web", "web", fine), hpa("evil", "web", cpuTarget, healthy)
 	used := func() []collecttest.Series {
 		return answers(is(collect.QueryCPU, apiRow+" 1.5, Deployment/web 1"), is(collect.QueryReplicas, apiRow+" 2, Deployment/web 2"))
 	}
@@ -418,7 +427,13 @@ func TestOneAutoscalerUnread(t *testing.T) {
 		{"one of a name no workload has", objects + hpa("odd", "Not_a_name", cpuTarget, healthy), nil, []string{hmax, hfix},
 			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/odd: " + others}},
 		{"one that names its workload at another version", objects + strings.Replace(hpa("odd", "web", cpuTarget, healthy), "apps/v1", "apps/v1beta2", 1), nil, []string{hmax},
-			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/odd: [H-MAX H-HEAD H-REQ H-ACT H-FIX D-ZERO D-NONE V-HPA]"}},
+			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/odd: [H-MAX H-HEAD H-REQ H-ACT H-FIX D-ZERO D-NONE V-HPA]", "AnswerUnknown Deployment/web: " + projected}},
+		{"one of another group: it scales nothing here", bare + strings.Replace(evil, "apps/v1", "example.com/v1", 1), nil, []string{hmax, hfix, dnone},
+			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/evil: " + others}},
+		{"of the core group", bare + strings.Replace(evil, "apps/v1", "v1", 1), nil, []string{hmax, hfix, dnone},
+			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/evil: " + others}},
+		{"of a group that held Deployments once", bare + strings.Replace(evil, "apps/v1", "extensions/v1beta1", 1), nil, []string{hmax, hfix, dnone},
+			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/evil: " + others}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := reviewed(t, loaded(t, 200), tc.objects, used(), tc.failing...)
@@ -542,6 +557,7 @@ func TestPastPeaks(t *testing.T) {
 		{name: "a memory limit and no working set", series: is(collect.QueryMemory, ""), blind: []string{"NoSeries " + api + ": [P-MEM]"}},
 		{name: "no limit seen", series: is(collect.QueryLimits, ""), blind: []string{"NoSeries prometheus:shop/Q-LIM: [P-THR P-MEM]"}},
 		{name: "a workload seen by its Running pods alone", series: is(collect.QueryReplicas, api+" 2, Deployment/web 1"), blind: []string{"NoDataInWindow Deployment/web: [P-THR P-MEM]"}},
+		{name: "one that shows CPU use and no container", series: is(collect.QueryCPU, api+" 0.7, Deployment/web 0.1"), blind: []string{"NoSeries Deployment/web: [P-THR P-MEM]"}},
 		{name: "one without a Running pod", series: is(collect.QueryReplicas, api+" 2, Deployment/web 0")},
 		{name: "none killed", series: is(collect.QueryOOMKilled, "StatefulSet/db/db 0")},
 		{name: "no limit, no series", series: is(collect.QueryLimits, "StatefulSet/db/db/cpu 1"), blind: []string{"NoSeries StatefulSet/db: [P-THR]"}},
