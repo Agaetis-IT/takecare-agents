@@ -1,0 +1,13 @@
+- tool: resources_list
+  apiVersion: policy/v1
+  kind: PodDisruptionBudget
+  namespace: shop
+  result:
+    isError: true
+    content:
+      - type: text
+        text: >-
+          failed to list resources: poddisruptionbudgets.policy is forbidden:
+          User "system:serviceaccount:takecare-system:takecare-addon-kubernetes"
+          cannot list resource "poddisruptionbudgets" in API group "policy" in
+          the namespace "shop"

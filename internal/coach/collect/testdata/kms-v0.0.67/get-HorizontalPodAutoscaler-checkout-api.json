@@ -1,0 +1,81 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  creationTimestamp: \"2026-12-26T13:02:01Z\"\n  generation: 1\n  name: checkout-api\n  namespace: demo-apps\n  resourceVersion: \"219\"\n  uid: 0214d89c-827b-4d52-ab61-3e53bf3ea1b8\nspec:\n  maxReplicas: 3\n  metrics:\n  - resource:\n      name: cpu\n      target:\n        averageUtilization: 70\n        type: Utilization\n    type: Resource\n  minReplicas: 2\n  scaleTargetRef:\n    apiVersion: apps/v1\n    kind: Deployment\n    name: checkout-api\nstatus:\n  conditions:\n  - lastTransitionTime: \"2026-12-26T08:00:00Z\"\n    message: recommended size matches current size\n    reason: ReadyForNewScale\n    status: \"True\"\n    type: AbleToScale\n  - lastTransitionTime: \"2026-12-26T08:00:00Z\"\n    message: the metric is not there\n    reason: FailedGetResourceMetric\n    status: \"False\"\n    type: ScalingActive\n  - lastTransitionTime: \"2026-12-26T08:00:00Z\"\n    message: the desired count is within the acceptable range\n    reason: DesiredWithinRange\n    status: \"False\"\n    type: ScalingLimited\n  currentMetrics:\n  - resource:\n      current:\n        averageUtilization: 35\n        averageValue: 175m\n      name: cpu\n    type: Resource\n  currentReplicas: 2\n  desiredReplicas: 2\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "apiVersion": "autoscaling/v2",
+    "kind": "HorizontalPodAutoscaler",
+    "metadata": {
+      "creationTimestamp": "2026-12-26T13:02:01Z",
+      "generation": 1,
+      "name": "checkout-api",
+      "namespace": "demo-apps",
+      "resourceVersion": "219",
+      "uid": "0214d89c-827b-4d52-ab61-3e53bf3ea1b8"
+    },
+    "spec": {
+      "maxReplicas": 3,
+      "metrics": [
+        {
+          "resource": {
+            "name": "cpu",
+            "target": {
+              "averageUtilization": 70,
+              "type": "Utilization"
+            }
+          },
+          "type": "Resource"
+        }
+      ],
+      "minReplicas": 2,
+      "scaleTargetRef": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "checkout-api"
+      }
+    },
+    "status": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-26T08:00:00Z",
+          "message": "recommended size matches current size",
+          "reason": "ReadyForNewScale",
+          "status": "True",
+          "type": "AbleToScale"
+        },
+        {
+          "lastTransitionTime": "2026-12-26T08:00:00Z",
+          "message": "the metric is not there",
+          "reason": "FailedGetResourceMetric",
+          "status": "False",
+          "type": "ScalingActive"
+        },
+        {
+          "lastTransitionTime": "2026-12-26T08:00:00Z",
+          "message": "the desired count is within the acceptable range",
+          "reason": "DesiredWithinRange",
+          "status": "False",
+          "type": "ScalingLimited"
+        }
+      ],
+      "currentMetrics": [
+        {
+          "resource": {
+            "current": {
+              "averageUtilization": 35,
+              "averageValue": "175m"
+            },
+            "name": "cpu"
+          },
+          "type": "Resource"
+        }
+      ],
+      "currentReplicas": 2,
+      "desiredReplicas": 2
+    }
+  }
+}

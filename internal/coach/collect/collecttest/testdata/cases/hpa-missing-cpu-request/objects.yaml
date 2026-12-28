@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: checkout-api, namespace: shop }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: checkout-api } }
+  template:
+    metadata: { labels: { app: checkout-api } }
+    spec:
+      containers:
+        - name: app
+          resources: { requests: { cpu: 500m, memory: 256Mi } }
+        - name: proxy
+          resources: { requests: { memory: 64Mi } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: checkout-api, namespace: shop }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: checkout-api }
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+status:
+  currentReplicas: 2
+  desiredReplicas: 2
+  conditions:
+    - { type: AbleToScale, status: "True" }
+    - { type: ScalingActive, status: "True" }
+    - { type: ScalingLimited, status: "False" }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: checkout-api, namespace: shop }
+spec:
+  maxUnavailable: 1
+  selector: { matchLabels: { app: checkout-api } }
+status: { disruptionsAllowed: 1, expectedPods: 2, currentHealthy: 2, desiredHealthy: 1 }

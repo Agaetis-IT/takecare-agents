@@ -1,0 +1,14 @@
+# The connector's extraResources do not list VerticalPodAutoscalers.
+- tool: resources_list
+  apiVersion: autoscaling.k8s.io/v1
+  kind: VerticalPodAutoscaler
+  namespace: shop
+  result:
+    isError: true
+    content:
+      - type: text
+        text: >-
+          failed to list resources: verticalpodautoscalers.autoscaling.k8s.io
+          is forbidden: User "system:serviceaccount:takecare-system:takecare-addon-kubernetes"
+          cannot list resource "verticalpodautoscalers" in API group
+          "autoscaling.k8s.io" in the namespace "shop"

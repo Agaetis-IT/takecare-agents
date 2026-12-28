@@ -1,0 +1,17 @@
+description: >-
+  After spec 19 §5.2 (H-REQ): the HPA targets memory utilization beside CPU
+  utilization and one container of the workload has no memory request; all
+  containers have CPU requests, so no ProjectionByReplicas note is emitted.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

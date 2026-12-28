@@ -435,7 +435,7 @@ func (a *app) roleByline(ctx context.Context, r getLister, ns string, ref v1alph
 }
 
 func runText(s v1alpha1.RunStatus) string {
-	return cmp.Or(string(s.Phase), "no phase yet") + reasonText(s.Reason)
+	return cmp.Or(kubeview.Line(string(s.Phase)), "no phase yet") + reasonText(s.Reason)
 }
 
 // newRole returns an empty object of a pausable role kind.

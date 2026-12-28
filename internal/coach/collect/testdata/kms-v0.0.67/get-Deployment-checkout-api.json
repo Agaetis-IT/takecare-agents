@@ -1,0 +1,117 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  creationTimestamp: \"2026-12-26T13:02:01Z\"\n  generation: 1\n  labels:\n    app.kubernetes.io/part-of: takecare-demo\n  name: checkout-api\n  namespace: demo-apps\n  resourceVersion: \"215\"\n  uid: 58c249fc-f554-41aa-a336-64e26175cf0d\nspec:\n  progressDeadlineSeconds: 600\n  replicas: 2\n  revisionHistoryLimit: 10\n  selector:\n    matchLabels:\n      app: checkout-api\n  strategy:\n    rollingUpdate:\n      maxSurge: 25%\n      maxUnavailable: 25%\n    type: RollingUpdate\n  template:\n    metadata:\n      labels:\n        app: checkout-api\n    spec:\n      containers:\n      - env:\n        - name: LOG_LEVEL\n          value: info\n        image: registry.example.test/checkout-api:1.0.0\n        imagePullPolicy: IfNotPresent\n        name: app\n        resources:\n          limits:\n            cpu: \"1\"\n            memory: 512Mi\n          requests:\n            cpu: 500m\n            memory: 256Mi\n        terminationMessagePath: /dev/termination-log\n        terminationMessagePolicy: File\n      - image: registry.example.test/proxy:1.0.0\n        imagePullPolicy: IfNotPresent\n        name: proxy\n        resources:\n          requests:\n            memory: 64Mi\n        terminationMessagePath: /dev/termination-log\n        terminationMessagePolicy: File\n      dnsPolicy: ClusterFirst\n      initContainers:\n      - image: registry.example.test/setup:1.0.0\n        imagePullPolicy: IfNotPresent\n        name: setup\n        resources: {}\n        terminationMessagePath: /dev/termination-log\n        terminationMessagePolicy: File\n      - image: registry.example.test/mesh:1.0.0\n        imagePullPolicy: IfNotPresent\n        name: mesh\n        resources:\n          requests:\n            cpu: 50m\n            memory: 32Mi\n        restartPolicy: Always\n        terminationMessagePath: /dev/termination-log\n        terminationMessagePolicy: File\n      restartPolicy: Always\n      schedulerName: default-scheduler\n      securityContext: {}\n      terminationGracePeriodSeconds: 30\nstatus: {}\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "creationTimestamp": "2026-12-26T13:02:01Z",
+      "generation": 1,
+      "labels": {
+        "app.kubernetes.io/part-of": "takecare-demo"
+      },
+      "name": "checkout-api",
+      "namespace": "demo-apps",
+      "resourceVersion": "215",
+      "uid": "58c249fc-f554-41aa-a336-64e26175cf0d"
+    },
+    "spec": {
+      "progressDeadlineSeconds": 600,
+      "replicas": 2,
+      "revisionHistoryLimit": 10,
+      "selector": {
+        "matchLabels": {
+          "app": "checkout-api"
+        }
+      },
+      "strategy": {
+        "rollingUpdate": {
+          "maxSurge": "25%",
+          "maxUnavailable": "25%"
+        },
+        "type": "RollingUpdate"
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app": "checkout-api"
+          }
+        },
+        "spec": {
+          "containers": [
+            {
+              "env": [
+                {
+                  "name": "LOG_LEVEL",
+                  "value": "info"
+                }
+              ],
+              "image": "registry.example.test/checkout-api:1.0.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "app",
+              "resources": {
+                "limits": {
+                  "cpu": "1",
+                  "memory": "512Mi"
+                },
+                "requests": {
+                  "cpu": "500m",
+                  "memory": "256Mi"
+                }
+              },
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File"
+            },
+            {
+              "image": "registry.example.test/proxy:1.0.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "proxy",
+              "resources": {
+                "requests": {
+                  "memory": "64Mi"
+                }
+              },
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File"
+            }
+          ],
+          "dnsPolicy": "ClusterFirst",
+          "initContainers": [
+            {
+              "image": "registry.example.test/setup:1.0.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "setup",
+              "resources": {},
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File"
+            },
+            {
+              "image": "registry.example.test/mesh:1.0.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "mesh",
+              "resources": {
+                "requests": {
+                  "cpu": "50m",
+                  "memory": "32Mi"
+                }
+              },
+              "restartPolicy": "Always",
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File"
+            }
+          ],
+          "restartPolicy": "Always",
+          "schedulerName": "default-scheduler",
+          "securityContext": {},
+          "terminationGracePeriodSeconds": 30
+        }
+      }
+    },
+    "status": {}
+  }
+}

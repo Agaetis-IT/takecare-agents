@@ -78,9 +78,15 @@ func TestCopiesMatchTheirSources(t *testing.T) {
 			env[k] = v
 		}
 	}
-	for k, got := range map[string]string{"K3S_IMAGE": K3sImage, "K3D_VERSION": MinK3D, "HELM_VERSION": MinHelm, "IMAGE_REGISTRY": Registry} {
+	for k, got := range map[string]string{"K3S_IMAGE": K3sImage, "K3D_VERSION": TestedK3D, "HELM_VERSION": TestedHelm, "IMAGE_REGISTRY": Registry} {
 		if env[k] != got {
 			t.Errorf("%s: versions.env says %q, the package %q", k, env[k], got)
+		}
+	}
+	// The floors do not follow the pins, and never pass them.
+	for floor, tested := range map[string]string{MinK3D: TestedK3D, MinHelm: TestedHelm} {
+		if !atLeast(tested, floor) || major(tested) != major(floor) {
+			t.Errorf("the floor %s is past the version tested, %s, or on another line", floor, tested)
 		}
 	}
 	if major(env["COSIGN_VERSION"]) != CosignMajor {

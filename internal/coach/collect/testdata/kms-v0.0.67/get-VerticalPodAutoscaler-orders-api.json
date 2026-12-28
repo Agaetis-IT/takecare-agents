@@ -1,0 +1,28 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: autoscaling.k8s.io/v1\nkind: VerticalPodAutoscaler\nmetadata:\n  creationTimestamp: \"2026-12-26T13:02:05Z\"\n  generation: 1\n  name: orders-api\n  namespace: demo-apps\n  resourceVersion: \"236\"\n  uid: 4c874648-cc41-4fa2-b4bc-b9f6db3f27f5\nspec:\n  targetRef:\n    apiVersion: apps/v1\n    kind: StatefulSet\n    name: orders-api\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "apiVersion": "autoscaling.k8s.io/v1",
+    "kind": "VerticalPodAutoscaler",
+    "metadata": {
+      "creationTimestamp": "2026-12-26T13:02:05Z",
+      "generation": 1,
+      "name": "orders-api",
+      "namespace": "demo-apps",
+      "resourceVersion": "236",
+      "uid": "4c874648-cc41-4fa2-b4bc-b9f6db3f27f5"
+    },
+    "spec": {
+      "targetRef": {
+        "apiVersion": "apps/v1",
+        "kind": "StatefulSet",
+        "name": "orders-api"
+      }
+    }
+  }
+}

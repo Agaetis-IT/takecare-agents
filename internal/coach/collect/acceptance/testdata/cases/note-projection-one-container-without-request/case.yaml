@@ -1,0 +1,16 @@
+description: >-
+  Spec 19 §5: "a workload with a container without a CPU request", "one being
+  enough", is projected by replicas: the other container has one.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

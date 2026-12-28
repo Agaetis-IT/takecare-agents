@@ -1,0 +1,20 @@
+description: >-
+  Spec 19 §6.4: a namespace of the scope that no connector reads is
+  `ConnectorNotReady`, "its `ref` the namespace alone", with every check on
+  objects.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [payments, shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300
+clusters:
+  - connector: kubernetes
+    namespaces: [shop]

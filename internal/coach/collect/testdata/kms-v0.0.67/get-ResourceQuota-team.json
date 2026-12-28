@@ -1,0 +1,42 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: v1\nkind: ResourceQuota\nmetadata:\n  creationTimestamp: \"2026-12-26T13:02:01Z\"\n  name: team\n  namespace: demo-apps\n  resourceVersion: \"221\"\n  uid: b7a634f7-5810-46b1-9482-1f0d7978337e\nspec:\n  hard:\n    count/deployments.apps: \"10\"\n    pods: \"6\"\n    requests.cpu: \"4\"\n    requests.memory: 4Gi\nstatus:\n  hard:\n    count/deployments.apps: \"10\"\n    pods: \"6\"\n    requests.cpu: \"4\"\n    requests.memory: 4Gi\n  used:\n    count/deployments.apps: \"2\"\n    pods: \"5\"\n    requests.cpu: 1600m\n    requests.memory: 960Mi\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "apiVersion": "v1",
+    "kind": "ResourceQuota",
+    "metadata": {
+      "creationTimestamp": "2026-12-26T13:02:01Z",
+      "name": "team",
+      "namespace": "demo-apps",
+      "resourceVersion": "221",
+      "uid": "b7a634f7-5810-46b1-9482-1f0d7978337e"
+    },
+    "spec": {
+      "hard": {
+        "count/deployments.apps": "10",
+        "pods": "6",
+        "requests.cpu": "4",
+        "requests.memory": "4Gi"
+      }
+    },
+    "status": {
+      "hard": {
+        "count/deployments.apps": "10",
+        "pods": "6",
+        "requests.cpu": "4",
+        "requests.memory": "4Gi"
+      },
+      "used": {
+        "count/deployments.apps": "2",
+        "pods": "5",
+        "requests.cpu": "1600m",
+        "requests.memory": "960Mi"
+      }
+    }
+  }
+}

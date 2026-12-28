@@ -72,6 +72,12 @@ const MaxRuleGroups = 8
 // (api/map/entry.schema.json).
 var alertName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
+// AlertNameAllowed says whether a Map entry may name this alert, and so
+// whether the import may ask get_rules for it by name.
+func AlertNameAllowed(name string) bool {
+	return alertName.MatchString(name)
+}
+
 // ruleGroup is a rule group's name as the import may ask for it: 1 to 128
 // letters, digits, "_", ".", ":" and "-", starting with a letter or digit.
 // Prometheus allows any name; one outside this shape is not read, so that
@@ -137,6 +143,10 @@ type Endpoint struct {
 	// only by its controller: Allowed then admits its shapes and nothing
 	// else (pisteurAllowed), in Namespaces for a namespaced kind.
 	Pisteur bool
+	// Coach marks the Coach collector's endpoint on a cluster connector
+	// (spec 19 §4.1), set only by its runner: Allowed then admits its
+	// shapes and nothing else (coachAllowed), in Namespaces.
+	Coach bool
 	// Bib marks an endpoint on one of the Intendant's or the Mécano's MCP
 	// routes whose Bib policy is in force (ADR 0030, decision 5): every
 	// request to it carries the operator's own token (Client.Bib), read at
@@ -239,6 +249,9 @@ func (ep Endpoint) Allowed(tool string, args map[string]any) bool {
 	if ep.Pisteur {
 		return ep.pisteurAllowed(tool, args)
 	}
+	if ep.Coach {
+		return ep.coachAllowed(tool, args)
+	}
 	if slices.Contains(ep.Types, v1alpha1.ConnectorReport) {
 		return true
 	}
@@ -317,6 +330,9 @@ type Result struct {
 	IsError bool
 	// Text is the concatenated text content.
 	Text string
+	// Texts is how many text contents Text holds: an empty text the server
+	// sent is not an answer without one.
+	Texts int
 	// Structured is the call's structuredContent, as the server sent it.
 	// The Intendant's import reads it, and report.Post a failed post's
 	// outcome (retryable or not, Retry-After); map calls ignore it.
@@ -344,7 +360,7 @@ func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[st
 			parts = append(parts, text.Text)
 		}
 	}
-	out.Text = strings.Join(parts, "\n")
+	out.Text, out.Texts = strings.Join(parts, "\n"), len(parts)
 	if res.StructuredContent != nil {
 		if out.Structured, err = json.Marshal(res.StructuredContent); err != nil {
 			return Result{}, fmt.Errorf("tools/call %s on %s: structured content: %w", tool, ep.URL, err)
@@ -359,6 +375,9 @@ func (c *Client) connect(ctx context.Context, ep Endpoint) (*sdk.ClientSession, 
 		httpClient = ep.HTTP
 	}
 	httpClient = noRedirect(httpClient)
+	if ep.Coach {
+		httpClient = withBodyLimit(httpClient, maxCoachBody)
+	}
 	if len(ep.Headers) > 0 {
 		httpClient = withHeaders(httpClient, ep.Headers)
 	}

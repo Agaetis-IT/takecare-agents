@@ -448,11 +448,11 @@ func TestStartRefusedAtConnectIsNotSent(t *testing.T) {
 	}
 }
 
-// The ends of a task seen on kagent 0.10.6.
 // questionMarker opens the questions the fake agent asks: no result may
 // carry it.
 const questionMarker = "QUESTION-MARKER-7f3a"
 
+// The ends of a task, as kagent 0.10.7 writes them.
 func TestPollEndings(t *testing.T) {
 	for _, tc := range []struct {
 		ending  string

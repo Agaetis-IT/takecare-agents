@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §5.2 (H-REQ): "a `ContainerResource` metric, which reads its own
+  container": one on a container without a CPU request gives H-REQ on that
+  container and ProjectionByReplicas.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

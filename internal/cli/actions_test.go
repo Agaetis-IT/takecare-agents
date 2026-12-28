@@ -159,6 +159,20 @@ func TestVerdictValueAndItems(t *testing.T) {
 	}
 }
 
+// A run's phase and reason stay on their line and reach the terminal
+// without control characters.
+func TestRunTextOneLine(t *testing.T) {
+	for want, s := range map[string]v1alpha1.RunStatus{
+		"no phase yet":         {},
+		"Failed (TimedOut)":    {Phase: v1alpha1.RunFailed, Reason: "TimedOut"},
+		"Completed x[2J (a b)": {Phase: "Completed\nx\x1b[2J", Reason: "a\nb"},
+	} {
+		if got := runText(s); got != want {
+			t.Errorf("runText(%+v) = %q, want %q", s, got, want)
+		}
+	}
+}
+
 // A note is checked as an answer is (spec 13 §4.2), and a refusal never
 // echoes it.
 func TestCheckNote(t *testing.T) {

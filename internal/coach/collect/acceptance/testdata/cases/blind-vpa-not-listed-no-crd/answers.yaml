@@ -1,0 +1,11 @@
+- tool: resources_list
+  apiVersion: autoscaling.k8s.io/v1
+  kind: VerticalPodAutoscaler
+  namespace: shop
+  result:
+    isError: true
+    content:
+      - type: text
+        text: >-
+          failed to list resources: no matches for kind "VerticalPodAutoscaler"
+          in version "autoscaling.k8s.io/v1"

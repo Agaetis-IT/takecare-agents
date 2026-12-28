@@ -1,0 +1,67 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  creationTimestamp: \"2026-12-26T13:02:01Z\"\n  generation: 1\n  name: web\n  namespace: demo-apps\n  resourceVersion: \"216\"\n  uid: cb9a9cbc-6dfb-4282-b816-051f303d7bea\nspec:\n  progressDeadlineSeconds: 600\n  replicas: 1\n  revisionHistoryLimit: 10\n  selector:\n    matchLabels:\n      app: web\n  strategy:\n    rollingUpdate:\n      maxSurge: 25%\n      maxUnavailable: 25%\n    type: RollingUpdate\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n      - image: registry.example.test/web:1.0.0\n        imagePullPolicy: IfNotPresent\n        name: app\n        resources:\n          limits:\n            cpu: 500m\n        terminationMessagePath: /dev/termination-log\n        terminationMessagePolicy: File\n      dnsPolicy: ClusterFirst\n      restartPolicy: Always\n      schedulerName: default-scheduler\n      securityContext: {}\n      terminationGracePeriodSeconds: 30\nstatus: {}\n",
+      "type": "text"
+    }
+  ],
+  "resultType": "complete",
+  "structuredContent": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "creationTimestamp": "2026-12-26T13:02:01Z",
+      "generation": 1,
+      "name": "web",
+      "namespace": "demo-apps",
+      "resourceVersion": "216",
+      "uid": "cb9a9cbc-6dfb-4282-b816-051f303d7bea"
+    },
+    "spec": {
+      "progressDeadlineSeconds": 600,
+      "replicas": 1,
+      "revisionHistoryLimit": 10,
+      "selector": {
+        "matchLabels": {
+          "app": "web"
+        }
+      },
+      "strategy": {
+        "rollingUpdate": {
+          "maxSurge": "25%",
+          "maxUnavailable": "25%"
+        },
+        "type": "RollingUpdate"
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app": "web"
+          }
+        },
+        "spec": {
+          "containers": [
+            {
+              "image": "registry.example.test/web:1.0.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "app",
+              "resources": {
+                "limits": {
+                  "cpu": "500m"
+                }
+              },
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File"
+            }
+          ],
+          "dnsPolicy": "ClusterFirst",
+          "restartPolicy": "Always",
+          "schedulerName": "default-scheduler",
+          "securityContext": {},
+          "terminationGracePeriodSeconds": 30
+        }
+      }
+    },
+    "status": {}
+  }
+}

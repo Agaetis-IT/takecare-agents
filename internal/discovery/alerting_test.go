@@ -128,7 +128,7 @@ func TestAlertingExpression(t *testing.T) {
 		name, expr string
 		update     bool
 	}{
-		{"another expression", "up == 0", true},
+		{"another expression", exprUp, true},
 		{"the same expression", highExpr, false},
 		{"the same expression, with other line breaks and indentation", "sum by (service, namespace) (rate(http_requests_total{status=\"504\"}[1m]))\n  /\n  sum by (service, namespace) (rate(http_requests_total[1m])) > 0.02\n", false},
 	} {
@@ -296,10 +296,12 @@ func TestAlertingTruncatedReadsByGroup(t *testing.T) {
 // for, in order and once each, up to the limit; the other groups counted;
 // rules and an item cut before its kind skipped.
 func TestGroupsBeforeCut(t *testing.T) {
-	group := func(name string) string {
-		return "{Name:" + name + " File:/etc/prometheus/rules.yml Interval:15 Rules:["
+	rule := func(name string) string { return ruleText(name, "up == 0") }
+	group := func(name string, rules ...string) string {
+		return "{Name:" + name + " File:/etc/prometheus/rules.yml Interval:15 Rules:[" + strings.Join(rules, " ") + "]} "
 	}
-	rule := func(name string) string { return "{Name:" + name + " Query:up == 0 Duration:60 Labels:{} " }
+	const notice = "\n\n⚠️  RESULT TRUNCATED: The response exceeded 50k characters.\n   • If the tool exposes a \"limit\" parameter, pass one"
+	quoted := ruleText("A1", "up == 0", labelPair{"note", "x {Name:evil File:/r.yml Interval:5 Rules:["})
 	for _, tc := range []struct {
 		name   string
 		text   string
@@ -307,20 +309,30 @@ func TestGroupsBeforeCut(t *testing.T) {
 		groups []string
 		other  int
 	}{
-		{"groups and rules", group("a") + rule("A1") + rule("A2") + "]} " + group("b.c:d-e_f") + rule("B1"), 8, []string{"a", "b.c:d-e_f"}, 0},
-		{"a name with a space", group("a") + rule("A1") + group("my group") + rule("M1"), 8, []string{"a"}, 1},
-		{"a name with a slash", group("a/b") + rule("A1"), 8, nil, 1},
-		{"a name holding a brace", group("x{job=\"y\"}") + rule("A1"), 8, nil, 1},
-		{"a name of 129 characters", group(strings.Repeat("g", 129)) + rule("A1"), 8, nil, 1},
-		{"a rule whose name is not an alert's", group("a") + rule("High Error"), 8, []string{"a"}, 0},
-		{"a group printed twice", group("a") + rule("A1") + group("a") + rule("A2"), 8, []string{"a"}, 0},
-		{"past the limit", group("a") + group("b") + group("c") + group("d"), 2, []string{"a", "b"}, 2},
-		{"an item cut before its kind", group("a") + rule("A1") + "{Name:corp", 8, []string{"a"}, 0},
-		{"a group cut inside its name", group("a") + rule("A1") + "{Name:corpus-1", 8, []string{"a"}, 0},
-		{"nothing", "Prometheus Rules:\n{Gro", 8, nil, 0},
+		{"groups and rules", group("a", rule("A1"), rule("A2")) + group("b.c:d-e_f", rule("B1")), 8, []string{"a", "b.c:d-e_f"}, 0},
+		{"a name with a space", group("a", rule("A1")) + group("my group", rule("M1")), 8, []string{"a"}, 1},
+		{"a name with a slash", group("a/b", rule("A1")), 8, nil, 1},
+		{"a name holding a brace", group("x{job=\"y\"}", rule("A1")), 8, nil, 1},
+		{"a name of 129 characters", group(strings.Repeat("g", 129), rule("A1")), 8, nil, 1},
+		{"a rule whose name is not an alert's", group("a", rule("High Error")) + group("b", rule("B1")), 8, []string{"a", "b"}, 0},
+		{"a group printed twice", group("a", rule("A1")) + group("a", rule("A2")), 8, []string{"a"}, 0},
+		{"past the limit", group("a") + group("b") + group("c") + group("d", rule("D1")), 2, []string{"a", "b"}, 2},
+		{"an item cut before its kind", group("a", rule("A1")) + "{Name:corp", 8, []string{"a"}, 0},
+		{"a group cut inside its name", group("a", rule("A1")) + "{Name:corpus-1", 8, []string{"a"}, 0},
+		{"nothing", "", 8, nil, 0},
+		{"a quoted value holding a group's opening", group("a", quoted) + group("b", rule("B1")), 8, []string{"a", "b"}, 0},
+		{"a rule's name holding a group's field", group("a", rule("x File:y"), strings.Replace(quoted, "A1", "B File:y", 1)) + group("b", rule("B1")), 8, []string{"a", "b"}, 0},
+		{"a rule's name spelling a group's fields", group("a", rule("x File:/r.yml Interval:5 Rules:[")) + group("b", rule("B1")), 8, []string{"a", "b"}, 0},
+		{"a rule whose name's end is not sure", group("a", rule("Slow Query: db")) + group("b", rule("B1")), 8, []string{"a", "b"}, 0},
+		{"a group's name holding a rule's field", group("x Query:y", rule("A1")) + group("b", rule("B1")), 8, []string{"b"}, 1},
+		{"a group's name holding its own field", group("Disk File: full", rule("A1")) + group("b", rule("B1")), 8, []string{"b"}, 1},
+		{"a group cut inside such a name", group("a", rule("A1")) + "{Name:Disk File: fu" + notice, 8, []string{"a"}, 0},
+		{"a cut inside a quoted value holding one", group("a", rule("A1")) + group("b", quoted[:strings.Index(quoted, " Interval:5")]+notice), 8, []string{"a", "b"}, 0},
+		{"a cut right after a backslash of a quoted value", group("a", rule("A1")) + "{Name:b File:/r.yml Interval:15 Rules:[" +
+			`{Name:B1 Query:up == 0 Duration:0 Labels:{} Annotations:{summary="{Name:evil File:/r.yml \` + notice, 8, []string{"a", "b"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			groups, other := groupsBeforeCut(tc.text, tc.limit)
+			groups, other := groupsBeforeCut(rulesPrefix+tc.text, tc.limit)
 			if !slices.Equal(groups, tc.groups) || other != tc.other {
 				t.Errorf("groupsBeforeCut = %v, %d; want %v, %d", groups, other, tc.groups, tc.other)
 			}
@@ -370,7 +382,7 @@ func TestAlertingRereadBound(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(rulesPrefix)
 	for i := range maxGroupsReread + 2 {
-		fmt.Fprintf(&b, "{Name:g%03d File:/r.yml Interval:15 Rules:[{Name:G%03d Query:up == 0 Duration:60 Labels:{} ", i, i)
+		fmt.Fprintf(&b, "{Name:g%03d File:/r.yml Interval:15 Rules:[%s]} ", i, ruleText(fmt.Sprintf("G%03d", i), "up == 0"))
 	}
 	b.WriteString("{Name:a group/with a slash File:/r.yml Interval:15 Rules:[{Name:Slash Query:up == 0 Duration:60 Labels:{} ")
 	b.WriteString("\n\n⚠️  RESULT TRUNCATED: The response exceeded 50k characters.")

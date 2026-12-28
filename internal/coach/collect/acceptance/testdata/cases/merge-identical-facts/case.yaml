@@ -1,0 +1,17 @@
+description: >-
+  Spec 19 §6.1: "Several objects that give the same finding on a workload are
+  one finding" and "a fact they share is written once, the others side by side":
+  two PDBs that each allow no disruption.
+now: "2026-12-26T09:00:00Z"
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300
