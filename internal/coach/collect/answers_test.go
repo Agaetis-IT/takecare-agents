@@ -252,8 +252,8 @@ func TestSpentAcross(t *testing.T) {
 		{"and at it", 0, maxKept, []v1alpha1.PeakBlindSpotReason{v1alpha1.PeakBlindAnswerCut, v1alpha1.PeakBlindAnswerCut}},
 	} {
 		m, rv := &meters{caller: refusing{}, asked: tc.asked}, &review{notes: make([]v1alpha1.PeakNote, tc.kept)}
-		var got []v1alpha1.PeakBlindSpotReason
-		for _, namespace := range []string{"shop", "pay"} {
+		got := make([]v1alpha1.PeakBlindSpotReason, 0, 2)
+		for _, namespace := range []string{testNS, "other"} {
 			if _, err := m.usage(t.Context(), rv, replayed, namespace, at); err != nil {
 				t.Fatal(err)
 			}

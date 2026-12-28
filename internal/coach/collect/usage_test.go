@@ -171,7 +171,7 @@ func TestProjection(t *testing.T) {
 		{"whichever comes first", fixed + hpa("api", "api", strings.Replace(cpuTarget, "70", "35", 1)+","+cpuTarget, healthy), 200, 20, cpu("0.71"),
 			[]string{hmax + "projectedPods=9 maxReplicas=8"}, nil},
 		{"no metric at all: the API's 80 % of the request", fixed + hpa("api", "api", "", healthy), 200, 0, cpu("1.6"), nil, nil},
-		{"and past it", fixed + hpa("api", "api", "", healthy), 200, 0, cpu("1.600001"), []string{hmax + "projectedPods=9 maxReplicas=8"}, nil},
+		{"and past those 80 %", fixed + hpa("api", "api", "", healthy), 200, 0, cpu("1.600001"), []string{hmax + "projectedPods=9 maxReplicas=8"}, nil},
 		{"one by the CPU, one by replicas: each its own way", fixed + hpa("api", "api", cpuTarget, healthy) + hpa("mem", "api", memTarget, healthy), 200, 20,
 			answers(is(collect.QueryCPU, apiRow+" 1.5"), is(collect.QueryAtMaximum, "api 0, mem 0")), []string{hmax + "projectedPods=9 maxReplicas=8"}, []string{by}},
 		{"two autoscalers: each its own count", fixed + hpa("api", "api", cpuTarget, healthy) + hpa("low", "api", strings.Replace(cpuTarget, "70", "35", 1), healthy), 200, 20,
@@ -347,7 +347,10 @@ func TestHighestPart(t *testing.T) {
 // Without its autoscalers, a LimitRange or a VPA read, no projection is
 // taken for one: the objects' own blind spot names its checks.
 func TestProjectionUnread(t *testing.T) {
-	half := "containers: [{name: app, resources: {requests: {cpu: 500m}}}, {name: proxy}]"
+	const (
+		half   = "containers: [{name: app, resources: {requests: {cpu: 500m}}}, {name: proxy}]"
+		ranges = "AnswerCut kubernetes:shop/LimitRange: [H-REQ R-LIM V-MAX]"
+	)
 	for _, tc := range []struct {
 		name, kind, version string
 		containers          string
@@ -355,11 +358,11 @@ func TestProjectionUnread(t *testing.T) {
 		asked               bool
 	}{
 		{"autoscalers", hpaKind, scaling, bare, []string{"AnswerCut kubernetes:shop/HorizontalPodAutoscaler" + hpaBlinds}, false},
-		{"limit ranges", rangeK, "v1", bare, []string{"AnswerCut kubernetes:shop/LimitRange: [H-REQ R-LIM V-MAX]", "AnswerUnknown Deployment/api: " + projected}, true},
-		{"limit ranges, one container of two with a request", rangeK, "v1", half, []string{"AnswerCut kubernetes:shop/LimitRange: [H-REQ R-LIM V-MAX]", "AnswerUnknown Deployment/api: " + projected}, true},
+		{"limit ranges", rangeK, "v1", bare, []string{ranges, "AnswerUnknown Deployment/api: " + projected}, true},
+		{"limit ranges, one container of two with a request", rangeK, "v1", half, []string{ranges, "AnswerUnknown Deployment/api: " + projected}, true},
 		// The answers show the throttling of app, not of web.
 		{"limit ranges, which may give a CPU limit", rangeK, "v1", strings.Replace(limitless, "name: app", "name: web", 1),
-			[]string{"AnswerCut kubernetes:shop/LimitRange: [H-REQ R-LIM V-MAX]", "NoSeries Deployment/api: " + projected}, true},
+			[]string{ranges, "NoSeries Deployment/api: " + projected}, true},
 		{"VPAs", vpaKind, vpaAPI, bare, []string{"AnswerCut kubernetes:shop/VerticalPodAutoscaler: [H-MAX H-HEAD H-FIX R-LIM D-ZERO D-NONE V-MAX V-HPA V-MULTI]"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

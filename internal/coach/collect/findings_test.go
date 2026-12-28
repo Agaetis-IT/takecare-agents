@@ -391,17 +391,23 @@ func TestHeldBackSaid(t *testing.T) {
 		for i := range p1 {
 			rv.note("p1", v1alpha1.NoteBaselineSaturated, on("loud", i))
 		}
-		rv.note("p1", v1alpha1.NoteBaselineSaturated, on("quiet", 0))
+		rv.note("p1", v1alpha1.NoteBaselineSaturated, on("calm", 0))
 		for i := range p2 {
 			rv.note("p2", v1alpha1.NoteBaselineSaturated, on("loud", i))
 		}
 		return rv.result()
 	}
-	held := func(r Result) map[string]int {
-		n := map[string]int{}
+	// In loud then calm at p1, then at p2.
+	held := func(r Result) (n [3]int) {
 		for _, note := range r.Notes {
-			if note.Reason == v1alpha1.NoteBaselineSaturated {
-				n[string(note.Peak)+" "+string(note.Workload.Namespace)]++
+			switch {
+			case note.Reason != v1alpha1.NoteBaselineSaturated:
+			case note.Peak == "p2":
+				n[2]++
+			case note.Workload.Namespace == "calm":
+				n[1]++
+			default:
+				n[0]++
 			}
 		}
 		return n
@@ -410,13 +416,13 @@ func TestHeldBackSaid(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		p1, p2  int
-		held    map[string]int
+		held    [3]int
 		omitted int32
 		blind   []string
 	}{
-		{"all of them fit", 89, 10, map[string]int{"p1 loud": 89, "p1 quiet": 1, "p2 loud": 10}, 400, nil},
-		{"one too many", 90, 10, map[string]int{"p1 loud": 90, "p1 quiet": 1, "p2 loud": 9}, 401, []string{"p2 NoBaselineData prometheus: 1 baselines held back"}},
-		{"a peak that takes the room", 150, 10, map[string]int{"p1 loud": 98, "p1 quiet": 1, "p2 loud": 1}, 461,
+		{"all of them fit", 89, 10, [3]int{89, 1, 10}, 400, nil},
+		{"one too many", 90, 10, [3]int{90, 1, 9}, 401, []string{"p2 NoBaselineData prometheus: 1 baselines held back"}},
+		{"a peak that takes the room", 150, 10, [3]int{98, 1, 1}, 461,
 			[]string{"p1 NoBaselineData prometheus: 52 baselines held back", "p2 NoBaselineData prometheus: 9 baselines held back"}},
 	} {
 		r := reviewed(tc.p1, tc.p2)
@@ -441,7 +447,7 @@ func TestHeldBackSaid(t *testing.T) {
 	// The byte cap takes the others only.
 	r := reviewed(30, 0)
 	r.bound(capped(r) - 5000)
-	if diff := cmp.Diff(map[string]int{"p1 loud": 30, "p1 quiet": 1}, held(r)); diff != "" || len(r.Notes) >= v1alpha1.MaxPeakNotes {
+	if diff := cmp.Diff([3]int{30, 1, 0}, held(r)); diff != "" || len(r.Notes) >= v1alpha1.MaxPeakNotes {
 		t.Errorf("%d notes past the byte cap, held back (-want +got):\n%s", len(r.Notes), diff)
 	}
 }
