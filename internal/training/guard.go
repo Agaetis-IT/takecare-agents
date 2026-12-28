@@ -361,9 +361,13 @@ func (t *Trainer) server(ctx context.Context, rec *Record, cs []container, kubec
 		CertData: user.ClientCertificateData, KeyData: user.ClientKeyData,
 		// Never through a proxy of the person's environment.
 		Proxy:   func(*http.Request) (*url.URL, error) { return nil, nil },
-		Timeout: 30 * time.Second,
+		Timeout: requestTimeout,
 	}}, nil
 }
+
+// requestTimeout bounds each request to the training cluster; client-go
+// also puts it in the request's query.
+const requestTimeout = 30 * time.Second
 
 // entries reads the one cluster and the one user of a kubeconfig k3d
 // wrote, and refuses anything else in it: a second entry, a current

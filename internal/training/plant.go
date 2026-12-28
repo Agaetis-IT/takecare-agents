@@ -334,6 +334,19 @@ const labelSelector = "labelSelector"
 // plant's label.
 var plantQuery = url.Values{labelSelector: {plantLabel}}.Encode()
 
+// queryIs says whether req's query is want, with or without the timeout
+// client-go adds to every request of a client that has one.
+func queryIs(req *http.Request, want string) bool {
+	q, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return false
+	}
+	if slices.Equal(q["timeout"], []string{requestTimeout.String()}) {
+		q.Del("timeout")
+	}
+	return q.Encode() == want
+}
+
 // plantPath is the path of one of plantKinds in namespace.
 func plantPath(namespace, kind string) string {
 	if kind == plantPolicies {
@@ -357,7 +370,7 @@ func planterOnly(namespace string, p plant) func(host string) func(http.RoundTri
 	}
 	return func(host string) func(http.RoundTripper) http.RoundTripper {
 		return fence(host, "takecare training only plants the flaw of "+string(p.check)+" here, in its own cluster's "+namespace+" namespace", func(req *http.Request) bool {
-			return req.Method == http.MethodPost && req.URL.RawQuery == "" && inPlant(req.URL.Path, namespace, kinds) &&
+			return req.Method == http.MethodPost && queryIs(req, "") && inPlant(req.URL.Path, namespace, kinds) &&
 				req.Header.Get(contentType) == runtime.ContentTypeJSON
 		})
 	}
@@ -377,7 +390,7 @@ func plantsOnly(namespace string) func(host string) func(http.RoundTripper) http
 func byPlantLabel(method, namespace, what string) func(host string) func(http.RoundTripper) http.RoundTripper {
 	return func(host string) func(http.RoundTripper) http.RoundTripper {
 		return fence(host, "takecare training "+what+" here, by its label, in its own cluster's "+namespace+" namespace", func(req *http.Request) bool {
-			return req.Method == method && req.URL.RawQuery == plantQuery && inPlant(req.URL.Path, namespace, plantKinds)
+			return req.Method == method && queryIs(req, plantQuery) && inPlant(req.URL.Path, namespace, plantKinds)
 		})
 	}
 }

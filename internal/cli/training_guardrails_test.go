@@ -105,8 +105,8 @@ func finding(check v1alpha1.PisteurCheck, severity v1alpha1.PisteurSeverity, nam
 }
 
 // Spec 13 criterion 41: --plant shows what the sweep gave, then heals: by
-// default on a terminal and without one, not with --keep, n or an input
-// that ended. An expected finding the sweep missed is exit 2.
+// default on a terminal, at an input that ended and without a terminal, not
+// with --keep or n. An expected finding the sweep missed is exit 2.
 func TestTrainingPlant(t *testing.T) {
 	const kept = "the flaw stays planted: takecare training pisteur --heal deletes it\n"
 	const terminal = true
@@ -125,7 +125,7 @@ func TestTrainingPlant(t *testing.T) {
 		"yes heals":                  {"y\n", terminal, nil, expected, nil, ExitOK, true, "Delete the planted flaw now? [Y/n] ", ""},
 		"n keeps":                    {"n\n", terminal, nil, expected, nil, ExitOK, false, kept, ""},
 		"No keeps":                   {" No \n", terminal, nil, expected, nil, ExitOK, false, kept, ""},
-		"an ended input keeps":       {"", terminal, nil, expected, nil, ExitOK, false, kept, ""},
+		"an ended input heals":       {"", terminal, nil, expected, nil, ExitOK, true, "[Y/n] \n", ""},
 		"no terminal heals":          {"", false, nil, expected, nil, ExitOK, true, "found: MCP-03\n", ""},
 		"--yes asks nothing":         {"n\n", terminal, []string{flagYes}, expected, nil, ExitOK, true, "", ""},
 		"--keep keeps":               {"", false, []string{flagKeep}, expected, nil, ExitOK, false, kept, ""},

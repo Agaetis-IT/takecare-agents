@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -296,11 +297,15 @@ func (a *app) trainingPlant(ctx context.Context, t *training.Trainer, o *plantOp
 	return code
 }
 
-// askHeal asks whether to heal now, the default; Ctrl-C and an input that
-// ended leave the flaw.
+// askHeal asks whether to heal now, the default, which an input that ended
+// takes too: /dev/null passes for a terminal. Ctrl-C leaves the flaw.
 func (a *app) askHeal(ctx context.Context) bool {
 	_, _ = fmt.Fprint(a.stdout, "Delete the planted flaw now? [Y/n] ")
 	line, err := a.readLine(ctx, a.lines())
+	if errors.Is(err, io.EOF) {
+		_, _ = fmt.Fprintln(a.stdout)
+		return true
+	}
 	if err != nil {
 		return false
 	}
