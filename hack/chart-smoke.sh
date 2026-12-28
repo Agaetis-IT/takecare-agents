@@ -645,7 +645,11 @@ EOF
     out="$(curl -sk -m 5 -H "Authorization: Bearer ${token}" https://127.0.0.1:18443/metrics)" && [[ -n "$out" ]] && break
     sleep 1
   done
+  # Reaped before the print: bash's own printf can fail with "Interrupted
+  # system call" when the forward's end is signalled during its write, and
+  # set -e then stops the script.
   kill "$pf" 2>/dev/null || true
+  wait "$pf" 2>/dev/null || true
   printf '%s\n' "$out"
 }
 
@@ -820,6 +824,18 @@ bib_expired_check() {
   bib_wait_code 401 "$BIB_EXPIRED" "$1"
 }
 
+# runs_digest DIGEST CONTAINER SELECTOR: in the engine namespace, every
+# container of that name in the running pods SELECTOR picks runs the image
+# of that digest. A pod being deleted, which an upgrade leaves for a moment,
+# is not compared; no pod left to compare, or an empty DIGEST, is a failure.
+runs_digest() {
+  local ids
+  ids="$(kubectl -n kagent get pods -l "$3" -o go-template="{{range .items}}{{if and (not .metadata.deletionTimestamp) (eq .status.phase \"Running\")}}{{range .status.containerStatuses}}{{if eq .name \"$2\"}}{{.imageID}}{{\"\\n\"}}{{end}}{{end}}{{end}}{{end}}")" || return 1
+  [[ "$1" == sha256:* && -n "$ids" ]] && ! grep -qvF "$1" <<<"$ids" && return 0
+  echo "      running: ${ids:-no such container in a running pod}" >>"${DIAG:-/dev/stderr}"
+  return 1
+}
+
 # bib_verify AGENT GATEWAY: the Bib of the smoke Doc (ADR 0030, spec 16
 # §17.1 lot B1). Its agent's token, minted here with the admin kubeconfig
 # for the gateway's audience, is the one later calls on the Doc's model and
@@ -840,6 +856,13 @@ bib_verify() {
   digest="${AGENTGATEWAY_IMAGE##*@}"
   check "the gateway's proxy and the Doc's sidecar run the pinned digest (${digest:0:19}…)" \
     bash -c "kubectl -n ${NS} get pods -l gateway.networking.k8s.io/gateway-name=agentgateway-proxy -o jsonpath='{.items[*].status.containerStatuses[*].imageID}' | grep -qF '${digest}' && kubectl -n kagent get pods -l kagent=${agent} -o jsonpath='{.items[*].status.containerStatuses[?(@.name==\"takecare-bib\")].imageID}' | grep -qF '${digest}'"
+  # kagent's chart deploys its controller by tag, and the agents by
+  # tag@digest: both run the digests of hack/versions.env. Its UI runs zero
+  # replicas, so no pod shows its digest.
+  check "kagent's controller runs the pinned digest (${KAGENT_CONTROLLER_DIGEST:0:19}…)" \
+    runs_digest "$KAGENT_CONTROLLER_DIGEST" controller app.kubernetes.io/name=kagent,app.kubernetes.io/component=controller
+  check "the Doc's agent runs kagent's pinned app digest (${KAGENT_APP_DIGEST:0:19}…)" \
+    runs_digest "$KAGENT_APP_DIGEST" kagent "kagent=${agent}"
   check "every ReplicaSet of the Doc's agent carries the Bib sidecar: no pod ran without it" \
     bash -c "c=\$(kubectl -n kagent get replicasets -l kagent=${agent} -o jsonpath='{range .items[*]}{.spec.template.spec.containers[*].name}{\"\\n\"}{end}'); [[ -n \$c ]] && ! grep -v takecare-bib <<<\"\$c\""
   BIB_TOKEN="$(kubectl -n kagent create token "$agent" --audience takecare-gateway --duration=2h)"
@@ -3224,7 +3247,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=352 CHECKS_UPGRADE=352 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
+CHECKS_INSTALL=354 CHECKS_UPGRADE=354 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

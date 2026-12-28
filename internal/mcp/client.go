@@ -72,6 +72,12 @@ const MaxRuleGroups = 8
 // (api/map/entry.schema.json).
 var alertName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
+// AlertNameAllowed says whether a Map entry may name this alert, and so
+// whether the import may ask get_rules for it by name.
+func AlertNameAllowed(name string) bool {
+	return alertName.MatchString(name)
+}
+
 // ruleGroup is a rule group's name as the import may ask for it: 1 to 128
 // letters, digits, "_", ".", ":" and "-", starting with a letter or digit.
 // Prometheus allows any name; one outside this shape is not read, so that

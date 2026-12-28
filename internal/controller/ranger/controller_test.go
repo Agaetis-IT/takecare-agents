@@ -516,13 +516,37 @@ func TestA2AExclusionSkippedSaid(t *testing.T) {
 		return len(e) == 1 && strings.HasPrefix(e[0], "Warning: ") && strings.Contains(e[0], "16384"), strings.Join(e, " | ")
 	})
 
-	// Every route gone: Enforcing as before, and no second event.
+	// The Gateway goes missing: ranger-caps stays in its fallback form, and
+	// Enforcing keeps saying so. Back, it is no new transition.
+	// The platform names the Gateway, and its change is what the Ranger
+	// watches.
+	platformGateway := func(name string) {
+		h.must(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			var p v1alpha1.TakeCarePlatform
+			if err := h.c.Get(h.ctx, client.ObjectKey{Name: Name}, &p); err != nil {
+				return err
+			}
+			p.Spec.Gateway.GatewayRef.Name = name
+			return h.c.Update(h.ctx, &p)
+		}))
+	}
+	platformGateway("absent")
+	rg := h.condition(v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonGatewayMissing)
+	if c := meta.FindStatusCondition(rg.Status.Conditions, ConditionEnforcing); c == nil || c.Status != metav1.ConditionTrue || c.Reason != ReasonA2AExclusionSkipped || !strings.Contains(c.Message, "16384") {
+		t.Errorf("Enforcing without the Gateway: %+v, want it unchanged", c)
+	}
+	platformGateway(gatewayNm)
+	h.condition(v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonMarkersPending)
+	h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonA2AExclusionSkipped)
+
+	// Every route gone: Enforcing as before, and no second event. A repeat
+	// of the same event would be counted in its series, not listed.
 	route := &unstructured.Unstructured{}
 	route.SetGroupVersionKind(routes.HTTPRouteGVK)
 	h.must(h.c.DeleteAllOf(h.ctx, route, client.InNamespace(operatorNS), client.HasLabels{routes.RoleLabel}))
 	h.condition(ConditionEnforcing, metav1.ConditionTrue, ReasonEnforcing)
-	if e := h.typedEvents(ReasonA2AExclusionSkipped); len(e) != 1 {
-		t.Errorf("A2AExclusionSkipped events %v, want one", e)
+	if e := h.rangerEvents(ReasonA2AExclusionSkipped); len(e) != 1 || e[0].Series != nil {
+		t.Errorf("A2AExclusionSkipped events %+v, want one, never repeated", e)
 	}
 }
 

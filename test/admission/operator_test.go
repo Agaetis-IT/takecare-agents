@@ -70,6 +70,11 @@ func setupOperator(t *testing.T) *operatorFixture {
 	eventually(t, "the agent policy applies", func() error {
 		return refusedBy(f.operator.Create(ctx, byoAgent("probe"), dry), policyAgents)
 	})
+	// Each policy and its binding take effect on their own: the three above
+	// say nothing of the reserve, which refuses everyone else's writes.
+	eventually(t, "the engine reserve applies", func() error {
+		return refusedWith(f.admin.Create(ctx, byoAgent("takecare-doc-probe"), dry), policyReserve, msgReserved)
+	})
 	return f
 }
 
