@@ -39,9 +39,9 @@ case "${tool} ${1:-} ${2:-}" in
       prev="$a"
     done
     {
-      printf 'k3d-%s-server-0\trunning\tserver\t%s\t\tk3d\tk3d-%s\n' "$3" "$token" "$3"
-      printf 'k3d-%s-agent-0\trunning\tagent\t%s\t\tk3d\tk3d-%s\n' "$3" "$token" "$3"
-      printf 'k3d-%s-serverlb\trunning\tloadbalancer\t%s\t80/tcp, 127.0.0.1:%s->6443/tcp\tk3d\tk3d-%s\n' "$3" "$lb" "$(cat "${d}/port")" "$3"
+      printf 'k3d-%s-server-0\trunning\tserver\t%s\t\tk3d\n' "$3" "$token"
+      printf 'k3d-%s-agent-0\trunning\tagent\t%s\t\tk3d\n' "$3" "$token"
+      printf 'k3d-%s-serverlb\trunning\tloadbalancer\t%s\t80/tcp, 127.0.0.1:%s->6443/tcp\tk3d\n' "$3" "$lb" "$(cat "${d}/port")"
       # create-more: containers someone else adds meanwhile.
       cat "${d}/create-more" 2>/dev/null || true
     } >"${d}/nodes"
@@ -54,6 +54,8 @@ case "${tool} ${1:-} ${2:-}" in
     ;;
   "k3d cluster delete")
     rm -f "${d}/nodes"
+    # on-delete: what someone else does meanwhile.
+    if [ -f "${d}/on-delete" ]; then sh "${d}/on-delete"; fi
     # As k3d v5.9.0: the cluster's entries leave the default kubeconfig,
     # which is written back with another current context.
     kube="${KUBECONFIG:-${HOME:-/nonexistent}/.kube/config}"

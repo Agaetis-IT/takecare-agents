@@ -108,6 +108,27 @@ func linkedState(t *testing.T, g *guardRun) {
 	}
 }
 
+const onAnotherDocker = "a cluster created on another Docker, no node here"
+
+// createdElsewhere has the record name another Docker endpoint, and leaves
+// no node on this one.
+func createdElsewhere(t *testing.T, g *guardRun) {
+	record := `{"name":"` + training.DefaultName + `","token":"` + trainingtest.Token + `","caDigest":"` + g.api.Digest + `","endpoint":"unix:///run/other.sock"}`
+	if err := os.WriteFile(filepath.Join(g.dir(), "record.json"), []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.tools.Write("nodes", "")
+}
+
+// namesTheCommand: the refusal of the row onAnotherDocker says to run again
+// the command typed.
+func namesTheCommand(t *testing.T, row, sub, stderr string) {
+	t.Helper()
+	if want := "then run takecare training " + sub + ". If"; row == onAnotherDocker && !strings.Contains(stderr, want) {
+		t.Errorf("stderr %q; want %q", stderr, want)
+	}
+}
+
 // Spec 13 §13.6.1: every training subcommand stops with exit 2 at each of
 // the guard's checks, in turn: the check named, no client opened, no
 // request but check 4's one read, no binary but the guard's own, and
@@ -155,6 +176,7 @@ func TestTrainingGuardCoversEverySubcommand(t *testing.T) {
 		{"another owner", "2", nil, func(_ *testing.T, g *guardRun) {
 			g.tools.Write("nodes", g.api.Containers("someone-else", trainingtest.Token))
 		}},
+		{onAnotherDocker, "2", nil, createdElsewhere},
 		{"another API server", "3", nil, func(t *testing.T, g *guardRun) {
 			another := trainingtest.NewAPI(t, nil)
 			g.tools.Write("nodes", another.Containers(trainingtest.Token, trainingtest.Token))
@@ -184,6 +206,7 @@ func TestTrainingGuardCoversEverySubcommand(t *testing.T) {
 				if want := "check " + tc.check + " of the training guard failed"; code != ExitError || !strings.Contains(g.stderr.String(), want) {
 					t.Errorf("exit %d, stderr %q; want 2 and %q", code, &g.stderr, want)
 				}
+				namesTheCommand(t, tc.name, sub, g.stderr.String())
 				var wantRequests []string
 				if tc.check == "4" {
 					wantRequests = []string{"GET " + trainingtest.DemoPath}
@@ -221,9 +244,9 @@ func checkGuardCalls(t *testing.T, sub, check string, calls []string) {
 	t.Helper()
 	allowed := []string{"docker context inspect"}
 	if check != "0" {
-		allowed = append(allowed, "docker --host "+localDocker+" ps --all ")
+		allowed = append(allowed, "docker --host "+trainingtest.Endpoint()+" ps --all ")
 		if sub == trainUp {
-			allowed = append(allowed, "docker --host "+localDocker+" info ", "k3d version", "helm version ", "cosign version", "cosign verify ")
+			allowed = append(allowed, "docker --host "+trainingtest.Endpoint()+" info ", "k3d version", "helm version ", "cosign version", "cosign verify ")
 			if check == "3" || check == "4" {
 				allowed = append(allowed, "k3d kubeconfig write ")
 			}

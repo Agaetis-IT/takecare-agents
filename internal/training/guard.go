@@ -114,7 +114,7 @@ func (t *Trainer) Guard(ctx context.Context) (*Cluster, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := h.elsewhere(rec, cs, "up"); err != nil {
+	if err := h.elsewhere(rec, cs, t.Command); err != nil {
 		return nil, err
 	}
 	if err := t.owns(rec, cs); err != nil {
@@ -179,17 +179,15 @@ func (t *Trainer) currentRecord() (*Record, error) {
 }
 
 // container is one container labeled with the cluster's name. app is its
-// label app, k3d on every container k3d made; networks are its Docker
-// networks, comma separated.
-type container struct{ name, state, role, owner, ports, app, networks string }
+// label app, k3d on every container k3d made.
+type container struct{ name, state, role, owner, ports, app string }
 
 // The roles k3d gives its containers (their label k3d.role).
 const (
-	roleServer   = "server"
-	roleAgent    = "agent"
-	roleLB       = "loadbalancer"
-	roleRegistry = "registry"
-	roleNone     = "noRole"
+	roleServer = "server"
+	roleAgent  = "agent"
+	roleLB     = "loadbalancer"
+	roleNone   = "noRole"
 )
 
 func (c container) node() bool { return c.role == roleServer || c.role == roleAgent }
@@ -198,7 +196,7 @@ func (c container) node() bool { return c.role == roleServer || c.role == roleAg
 // balancer, the tools and the stopped ones included.
 func (h *host) containers(ctx context.Context) ([]container, error) {
 	out, err := h.docker(ctx, "ps", "--all", "--no-trunc", "--filter", "label=k3d.cluster="+h.t.Name,
-		"--format", `{{.Names}}\t{{.State}}\t{{.Label "k3d.role"}}\t{{.Label "`+OwnerLabel+`"}}\t{{.Ports}}\t{{.Label "app"}}\t{{.Networks}}`)
+		"--format", `{{.Names}}\t{{.State}}\t{{.Label "k3d.role"}}\t{{.Label "`+OwnerLabel+`"}}\t{{.Ports}}\t{{.Label "app"}}`)
 	if err != nil {
 		return nil, refuse(checkOwner, "list the containers of the k3d cluster %s: %w", h.t.Name, err)
 	}
@@ -209,10 +207,10 @@ func (h *host) containers(ctx context.Context) ([]container, error) {
 			continue
 		}
 		f := strings.Split(line, "\t")
-		if len(f) != 7 {
-			return nil, refuse(checkOwner, "docker ps gave a line of %d fields, want 7: %q", len(f), line)
+		if len(f) != 6 {
+			return nil, refuse(checkOwner, "docker ps gave a line of %d fields, want 6: %q", len(f), line)
 		}
-		cs = append(cs, container{name: f[0], state: f[1], role: f[2], owner: f[3], ports: f[4], app: f[5], networks: f[6]})
+		cs = append(cs, container{name: f[0], state: f[1], role: f[2], owner: f[3], ports: f[4], app: f[5]})
 	}
 	return cs, nil
 }
@@ -268,25 +266,22 @@ func (t *Trainer) owns(rec *Record, cs []container) error {
 // ownsAll is check 2 before a deletion. k3d cluster delete removes, by
 // name, every container labeled app=k3d and k3d.cluster=<name>, whoever
 // made it (k3d v5.9.0, pkg/client/cluster.go): one that carries no token
-// of the record's is refused, unless it is k3d's own tools container or a
-// registry k3d keeps, being on a network of its own too.
+// of the record's is refused, unless it is k3d's own tools container. A
+// registry is refused too, even one k3d would keep: takecare makes none.
 func (t *Trainer) ownsAll(rec *Record, cs []container) error {
 	if err := t.owns(rec, cs); err != nil {
 		return err
 	}
-	prefix := "k3d-" + t.Name
+	tools := "k3d-" + t.Name + "-tools"
 	others := names(cs, func(c container) bool {
 		// owns proved the nodes and the load balancer.
 		if c.app != "k3d" || c.node() || isLB(c) || c.owner == rec.Token {
 			return false
 		}
-		kept := c.role == roleRegistry && slices.ContainsFunc(strings.Split(c.networks, ","), func(n string) bool {
-			return !slices.Contains([]string{"", prefix, "bridge", "host"}, n)
-		})
-		return !kept && (c.role != roleNone || c.name != prefix+"-tools")
+		return c.role != roleNone || c.name != tools
 	})
 	if len(others) > 0 {
-		return refuse(checkOwner, "k3d would delete with the cluster %s containers takecare did not create: %s: nothing deleted. Keep what you need of them, remove them yourself (docker rm -f -v %s), then run %s",
+		return refuse(checkOwner, "the k3d cluster %s holds, and k3d may delete with it, containers takecare did not create: %s: nothing deleted. Keep what you need of them, remove them yourself (docker rm -f -v %s), then run %s",
 			t.Name, strings.Join(others, ", "), strings.Join(others, " "), t.command("down"))
 	}
 	return nil

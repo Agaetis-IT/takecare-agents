@@ -96,6 +96,8 @@ type Trainer struct {
 	Version string
 	// Name is the k3d cluster's name.
 	Name string
+	// Command is the training subcommand the person typed, for messages.
+	Command string
 	// StateBase is the directory of every cluster's state (StateBase).
 	StateBase string
 	// Out receives the progress lines.

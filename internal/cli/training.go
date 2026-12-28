@@ -125,7 +125,7 @@ func (a *app) training(ctx context.Context, args []string) int {
 		return a.fail("training %s: the state directory: %v", sub, err)
 	}
 	t := &training.Trainer{
-		Version: a.cliVersion, Name: o.name, StateBase: base, Out: a.stdout, Environ: a.environ(),
+		Version: a.cliVersion, Name: o.name, Command: sub, StateBase: base, Out: a.stdout, Environ: a.environ(),
 		Resolve: training.NewResolver().Digest, NewGround: training.NewGround, NewView: training.NewView,
 		NewWriter: training.NewVerdictWriter, NewSurveyView: training.NewSurveyView, NewStarter: training.NewStarter, Now: a.now,
 	}

@@ -72,7 +72,7 @@ func TestGuardRefusesARemoteDocker(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if tc.host != "" && h.endpoint != tc.host {
+				if tc.host != "" && h.endpoint != followSocket(tc.host) {
 					t.Errorf("endpoint %q", h.endpoint)
 				}
 			} else {
@@ -104,7 +104,7 @@ func TestGuardRefusesARemoteDocker(t *testing.T) {
 	for endpoint, want := range map[string]string{
 		"tcp://far:2376": "tcp://far:2376", "far:2375": "far:2375", "ssh://u:word@far": "ssh://far…", "u:word@far": "far…",
 		"ssh://u@far/x?k=word#word": "ssh://far…", "tcp://far?k=word": "tcp://far…", "ssh://u:wo/word@far": "ssh://…",
-		"tcp://far?k=word@word": "tcp://…", "u:word@far://x": "far:…", "npipe:////far/pipe/x": "npipe://…", "/run/x.sock": "…",
+		"tcp://far?k=word@word": "tcp://…", "u:word@far://x": "far:…", "u:word://x@far": "…", "word://far": "word://far", "npipe:////far/pipe/x": "npipe://…", "/run/x.sock": "…",
 	} {
 		if got := redact(endpoint); got != want {
 			t.Errorf("redact(%q) = %q, want %q", endpoint, got, want)
@@ -139,6 +139,61 @@ func TestResolvedEndpoint(t *testing.T) {
 	}
 	if a, b := resolvedEndpoint(`npipe://\\.\pipe\Docker_Engine`), resolvedEndpoint("npipe:////./pipe/docker_engine"); a != b {
 		t.Errorf("one pipe has two names: %s, %s", a, b)
+	}
+}
+
+// Check 0 follows the socket's links once: every later docker and k3d call
+// stays on that socket when the link is pointed at another one meanwhile.
+func TestTheSocketIsResolvedOnce(t *testing.T) {
+	r := newRig(t)
+	r.install()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, first := filepath.Join(dir, "docker.sock"), filepath.Join(dir, "first.sock")
+	writeFile(t, first, "")
+	writeFile(t, filepath.Join(dir, "second.sock"), "")
+	if err := os.Symlink(first, link); err != nil {
+		t.Fatal(err)
+	}
+	r.tr.Environ = append(r.tr.Environ, dockerHostEnv+"=unix://"+link)
+	err = r.tr.Down(t.Context(), func(string) bool {
+		_ = os.Remove(link)
+		return os.Symlink(filepath.Join(dir, "second.sock"), link) == nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := r.calls()
+	for _, c := range calls {
+		if strings.HasPrefix(c, "docker ") && !strings.HasPrefix(c, "docker --host unix://"+first+" ps ") {
+			t.Errorf("ran %q", c)
+		}
+	}
+	env := string(mustRead(t, filepath.Join(r.fake, "env")))
+	if len(calls) != 3 || strings.Count(env, "\n"+dockerHostEnv+"=unix://"+first+"\n") != 1 || strings.Contains(env, "second.sock") {
+		t.Errorf("calls %q, want two docker ps and one k3d on the first socket; environments:\n%s", calls, env)
+	}
+}
+
+// A record naming another Docker endpoint, no node on this one: the
+// guard's own refusal, after docker ps, names the command the person typed.
+func TestGuardOnAnotherDocker(t *testing.T) {
+	r := newRig(t)
+	r.install()
+	r.gone()
+	r.tr.Command = "follow"
+	rec := r.record()
+	rec.Endpoint = "unix:///run/other.sock"
+	if err := r.tr.saveRecord(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.tr.Guard(t.Context())
+	wantCheck(t, err, checkOwner, "created on the Docker endpoint unix:///run/other.sock and has no node on this one, "+trainingtest.Endpoint()+": nothing done")
+	wantCheck(t, err, checkOwner, "then run takecare training follow. If")
+	if c := r.calls(); len(c) != 2 || len(r.api.Requests()) != 0 {
+		t.Errorf("calls %q, requests %q", c, r.api.Requests())
 	}
 }
 
@@ -217,23 +272,22 @@ func (r *rig) linkState(t *testing.T) (unchanged func(t *testing.T)) {
 
 // Check 2 before a deletion: k3d deletes every container labeled app=k3d
 // with the cluster's name, so down refuses while one of them is not the
-// command's, k3d's tools container and a registry k3d keeps aside.
+// command's, k3d's tools container aside.
 func TestDownRefusesOtherContainers(t *testing.T) {
-	const network = "k3d-" + DefaultName
+	const tools = "k3d-" + DefaultName + "-tools"
 	for _, tc := range []struct {
 		name, line string
 		refused    bool
 	}{
-		{"a node added without a role", "mine\trunning\t\t\t\tk3d\t" + network, true},
-		{"another container with no role", "mine\trunning\tnoRole\t\t\tk3d\t" + network, true},
-		{"a tools container's name, another role", network + "-tools\trunning\tother\t\t\tk3d\t" + network, true},
-		{"another token", "mine\trunning\tnoRole\tsomeone-else\t\tk3d\t" + network, true},
-		{"a registry of the cluster's network only", "mine\trunning\tregistry\t\t\tk3d\tbridge," + network, true},
-		{"a registry of no network", "mine\texited\tregistry\t\t\tk3d\t", true},
-		{"k3d's tools container", network + "-tools\trunning\tnoRole\t\t\tk3d\t" + network, false},
-		{"a registry k3d keeps", "mine\trunning\tregistry\t\t\tk3d\t" + network + ",other", false},
-		{"a container k3d did not make", "mine\trunning\t\t\t\t\t" + network, false},
-		{"one with the token", "mine\trunning\tnoRole\t" + trainingtest.Token + "\t\tk3d\t" + network, false},
+		{"a node added without a role", "mine\trunning\t\t\t\tk3d", true},
+		{"another container with no role", "mine\trunning\tnoRole\t\t\tk3d", true},
+		{"a tools container's name, another role", tools + "\trunning\tother\t\t\tk3d", true},
+		{"another token", "mine\trunning\tnoRole\tsomeone-else\t\tk3d", true},
+		{"a registry", "mine\trunning\tregistry\t\t\tk3d", true},
+		{"a registry of another token", "mine\texited\tregistry\tsomeone-else\t\tk3d", true},
+		{"k3d's tools container", tools + "\trunning\tnoRole\t\t\tk3d", false},
+		{"a container k3d did not make", "mine\trunning\t\t\t\t", false},
+		{"one with the token", "mine\trunning\tnoRole\t" + trainingtest.Token + "\t\tk3d", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
@@ -368,6 +422,17 @@ func TestGuardRefusesForeignOwnerToken(t *testing.T) {
 		_, err := r.tr.Guard(t.Context())
 		wantCheck(t, err, checkOwner, "docker rm -f -v k3d-x-server-0 k3d-x-agent-0 k3d-x-tools")
 	})
+	// Without a token, the load balancer may still be the person's to delete;
+	// with another one's, no line tells how to.
+	for lb, line := range map[string]bool{"": true, other: false} {
+		r := newRig(t)
+		r.install()
+		r.tools.Write("nodes", r.api.Containers(tok, lb))
+		_, err := r.tr.Guard(t.Context())
+		if got := strings.Contains(fmt.Sprint(err), "It carries none: if this cluster is yours to delete, remove its containers yourself (docker rm -f -v k3d-x-server-0 k3d-x-agent-0 k3d-x-serverlb), then run takecare training down"); got != line {
+			t.Errorf("a load balancer of token %q: %v", lb, err)
+		}
+	}
 	// A load balancer of the command's own, alone: down's case is a row of
 	// TestTrainingUpDownStates.
 	t.Run("no node", func(t *testing.T) {
@@ -676,14 +741,14 @@ func TestRunnersEnvironment(t *testing.T) {
 			if slices.Contains(added[tool], k) && k != dockerHostEnv && !strings.HasPrefix(v, state) {
 				t.Errorf("%s got %s outside the state directory", lines[0], line)
 			}
-			if k == dockerHostEnv && v != localSocket {
+			if k == dockerHostEnv && v != trainingtest.Endpoint() {
 				t.Errorf("%s got %s", lines[0], line)
 			}
 		}
 		want := slices.Concat(base, added[tool])
 		if lines[0] == inspect {
 			want = append(want, dockerContextEnv, dockerConfigEnv)
-		} else if tool == docker && !strings.HasPrefix(lines[0], "docker --host unix:///var/run/docker.sock ") {
+		} else if tool == docker && !strings.HasPrefix(lines[0], "docker --host "+trainingtest.Endpoint()+" ") {
 			t.Errorf("%s: not on the endpoint check 0 resolved", lines[0])
 		}
 		slices.Sort(got)

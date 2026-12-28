@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -374,7 +373,7 @@ func (t *Trainer) Down(ctx context.Context, confirm func(what string) bool) erro
 		if err := h.elsewhere(rec, cs, "down"); err != nil {
 			return err
 		}
-		what = fmt.Sprintf("the state directory %s (the cluster %s has no node left on the Docker endpoint %s)", t.dir(), t.Name, h.endpoint)
+		what = fmt.Sprintf("the state directory %s (the cluster %s has no node left on the Docker endpoint %s)", t.dir(), t.Name, resolvedEndpoint(h.endpoint))
 		if left := names(cs, func(container) bool { return true }); len(left) > 0 {
 			// Not nodes takecare can prove it owns: named, never deleted.
 			what += fmt.Sprintf("; the containers %s stay: remove them yourself (docker rm -f -v %s)",
@@ -454,26 +453,56 @@ func (t *Trainer) lockDown() (*session, error) {
 	return lock, err
 }
 
+// lockedIn tells whether root is the state directory, no link to it, and
+// holds the lock file this command locked.
+func (t *Trainer) lockedIn(root *os.Root, lock *session) bool {
+	opened, err := root.Stat(".")
+	if err != nil {
+		return false
+	}
+	named, err := os.Lstat(t.dir())
+	if err != nil || !os.SameFile(opened, named) {
+		return false
+	}
+	held, err := lock.f.Stat()
+	if err != nil {
+		return false
+	}
+	file, err := root.Lstat(sessionLockFile)
+	return err == nil && os.SameFile(held, file)
+}
+
 // removeState empties the state directory, its lock file last and while
 // the lock is held, then removes it unless another up made something there
-// after that: left is then true.
+// after that: left is then true. The directory is opened once and emptied
+// through that handle, once it proved to be the one the lock was taken in:
+// k3d ran since it was last looked at.
 func (t *Trainer) removeState(lock *session) (left bool, err error) {
-	entries, err := os.ReadDir(t.dir())
+	root, err := os.OpenRoot(t.dir())
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+	if !t.lockedIn(root, lock) {
+		return false, fmt.Errorf("the state directory %s was replaced while this command ran: nothing removed from it, look at it and remove it yourself", t.dir())
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return false, err
 	}
 	for _, e := range entries {
 		if e.Name() != sessionLockFile {
-			if err := os.RemoveAll(filepath.Join(t.dir(), e.Name())); err != nil {
+			if err := root.RemoveAll(e.Name()); err != nil {
 				return false, err
 			}
 		}
 	}
-	if err := os.Remove(t.sessionLockPath()); err != nil {
+	if err := root.Remove(sessionLockFile); err != nil {
 		return false, err
 	}
 	t.reached(atSessionUnlinked)
 	lock.release()
+	_ = root.Close() // Windows removes no open directory
 	if err := os.Remove(t.dir()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		if entries, readErr := os.ReadDir(t.dir()); readErr == nil && len(entries) > 0 {
 			return true, nil
