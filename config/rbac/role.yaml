@@ -310,6 +310,7 @@ rules:
   - takecarekines/status
   - takecaremaintenances/status
   - takecaremecanos/status
+  - takecarepeakreviews/status
   - takecarereviews/status
   - takecaresurveys/status
   - takecareverdicts/status
@@ -346,6 +347,7 @@ rules:
   - takecare.agaetis.fr
   resources:
   - takecaremaintenances
+  - takecarepeakreviews
   - takecarereviews
   - takecaresurveys
   verbs:

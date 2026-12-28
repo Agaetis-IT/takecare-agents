@@ -741,7 +741,7 @@ func TestGuideInteractiveEnds(t *testing.T) {
 		{"end of input", "answer\n", true, ExitOK, ""},
 		{"ended conversation", "ended\nanswer\n", true, ExitFinding, ""},
 		{"ended conversation, its cause", "ended " + v1alpha1.ReasonEndIdle + "\nanswer\n", true, ExitFinding, idle},
-		{"no terminal", "answer\n", false, ExitError, ""},
+		{noTerminal, "answer\n", false, ExitError, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

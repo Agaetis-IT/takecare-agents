@@ -39,6 +39,7 @@ const (
 	policyPause = "takecare-pause-only"
 	policyRange = "takecare-ranger-never-paused"
 	policyPist  = "takecare-pisteur-never-paused"
+	policyPeak  = "takecare-peak-review-on-demand"
 	until       = "2026-12-01T18:00:00Z"
 	settle      = 30 * time.Second
 	keyPause    = v1alpha1.AnnotationPausedUntil
@@ -446,7 +447,7 @@ func TestPolicyObjects(t *testing.T) {
 			t.Errorf("unexpected %s %s", o.GetKind(), o.GetName())
 		}
 	}
-	for _, p := range []string{policyActor, policyPause, policyRange, policyPist} {
+	for _, p := range []string{policyActor, policyPause, policyRange, policyPist, policyPeak} {
 		if !policies[p] || !bindings[p] {
 			t.Errorf("%s: policy %v, binding %v", p, policies[p], bindings[p])
 		}

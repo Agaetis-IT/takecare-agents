@@ -73,8 +73,8 @@ spec:
             properties:
               coachRef:
                 description: |-
-                  RoleRef names the role resource that owns a record: an investigation,
-                  a survey or a review.
+                  CoachRef is the Coach of a peak review: a RoleRef, which the released
+                  kinds share, with a bound on the name.
                 properties:
                   kind:
                     enum:
@@ -85,6 +85,7 @@ spec:
                     - TakeCareCoach
                     type: string
                   name:
+                    maxLength: 253
                     minLength: 1
                     type: string
                 required:
@@ -136,8 +137,9 @@ spec:
               rule: self == oldSelf
             - message: a peak review belongs to a TakeCareCoach
               rule: self.coachRef.kind == 'TakeCareCoach'
-            - message: coachRef.name is at most 253 characters
-              rule: size(self.coachRef.name) <= 253
+            - message: 'coachRef.name is a Coach''s name: lower case letters, digits,
+                - and ., starting and ending with a letter or a digit'
+              rule: size(self.coachRef.name) <= 253 && self.coachRef.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$')
             - message: a BeforePeak or AfterPeak review covers exactly one peak
               rule: '!(self.trigger in [''BeforePeak'', ''AfterPeak'']) || (has(self.peaks)
                 && size(self.peaks) == 1)'
