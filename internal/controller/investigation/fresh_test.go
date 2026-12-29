@@ -5,6 +5,7 @@ package investigation
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -91,7 +92,7 @@ func TestAPhaseFromAnOldCopyIsNotWritten(t *testing.T) {
 				queue.Add(types.NamespacedName{Namespace: ns, Name: "doc-other"}, time.Now())
 			}
 			rec := kevents.NewFakeRecorder(10)
-			r := &Reconciler{Client: behind{Client: api, cache: fakeAPI(t, d, &old)}, Recorder: rec, Queue: queue, Phases: phases}
+			r := &Reconciler{Client: behind{Client: api, cache: fakeAPI(t, d, &old)}, Reader: api, Recorder: rec, Queue: queue, Phases: phases}
 			req := ctrl.Request{NamespacedName: key}
 			if _, err := r.Reconcile(ctx, req); !apierrors.IsConflict(err) {
 				t.Errorf("on the older copy: error %v, want a conflict, retried", err)
@@ -114,6 +115,68 @@ func TestAPhaseFromAnOldCopyIsNotWritten(t *testing.T) {
 				t.Errorf("on the record as it is: %v", err)
 			}
 			check("on the record as it is")
+		})
+	}
+}
+
+// docReads counts the reads of a Doc made outside the cache, and fails
+// them with err when it is set.
+type docReads struct {
+	client.Reader
+	n   int
+	err error
+}
+
+func (r *docReads) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*v1alpha1.TakeCareDoc); ok {
+		r.n++
+		if r.err != nil {
+			return r.err
+		}
+	}
+	return r.Reader.Get(ctx, key, obj, opts...)
+}
+
+// Dropped is final: a new record is dropped for a pause the API server's
+// copy of the Doc still holds, never for one the cache alone does. A read
+// that fails drops nothing.
+func TestAPauseJustLiftedDropsNothing(t *testing.T) {
+	t.Parallel()
+	doc := func(annotations map[string]string) []client.Object {
+		return []client.Object{&v1alpha1.TakeCareDoc{Name: docName, Namespace: ns, Annotations: annotations}}
+	}
+	paused := pausedFor(time.Hour)
+	unanswered := errors.New("the API server does not answer")
+	for name, tc := range map[string]struct {
+		cached, live []client.Object
+		err          error
+		phase        v1alpha1.RunPhase
+		reads        int
+	}{
+		"lifted":              {cached: doc(paused), live: doc(nil), phase: v1alpha1.PhaseQueued, reads: 1},
+		"still paused":        {cached: doc(paused), live: doc(paused), phase: v1alpha1.PhaseDropped, reads: 1},
+		"deleted":             {cached: doc(paused), phase: v1alpha1.PhaseQueued, reads: 1},
+		"the read fails":      {cached: doc(paused), live: doc(nil), err: unanswered, reads: 1},
+		"no pause, no reread": {cached: doc(nil), live: doc(nil), phase: v1alpha1.PhaseQueued},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			api := fakeAPI(t, append(tc.live, freshRecord(""))...)
+			reader := &docReads{Reader: api, err: tc.err}
+			r := &Reconciler{Client: behind{Client: api, cache: fakeAPI(t, append(tc.cached, freshRecord(""))...)}, Reader: reader,
+				Recorder: kevents.NewFakeRecorder(10), Queue: runs.NewQueue(1)}
+			key := client.ObjectKeyFromObject(freshRecord(""))
+			if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); !errors.Is(err, tc.err) {
+				t.Errorf("error %v, want %v", err, tc.err)
+			}
+			var got v1alpha1.TakeCareInvestigation
+			if err := api.Get(ctx, key, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Status.Phase != tc.phase || reader.n != tc.reads {
+				t.Errorf("phase %q (%s) after %d reads outside the cache, want %q after %d", got.Status.Phase, got.Status.Reason, reader.n, tc.phase, tc.reads)
+			}
 		})
 	}
 }
