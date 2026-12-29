@@ -421,6 +421,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, c *v1alpha1.TakeCareCoach,
 	for _, cond := range st.conditions {
 		meta.SetStatusCondition(&c.Status.Conditions, cond)
 	}
+	c.Status.RenderPendingSince = st.pendingSince
 	st.plan.write(c)
 	patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
 	err := r.Status().Patch(ctx, c, patch)
@@ -540,6 +541,9 @@ type status struct {
 	level      v1alpha1.Level
 	conditions []metav1.Condition
 	now        time.Time
+	// pendingSince is since when a new rendering of the agent waits, nil
+	// when none does.
+	pendingSince *metav1.Time
 	// pause is the person's pause as read in this reconcile (ADR 0023).
 	pause pause.State
 	// plan is the reviews to come and the floor; nil for a Coach whose

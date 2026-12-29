@@ -123,6 +123,17 @@ func (h records) demandedBefore(rv *v1alpha1.TakeCarePeakReview) int {
 	return n
 }
 
+// runningUntil is the Running review that ends last and its deadline, its
+// start plus the timeout; no name when none runs.
+func (h records) runningUntil(timeout time.Duration) (name string, until time.Time) {
+	for _, rv := range h {
+		if end := startedAt(rv).Add(timeout); rv.Status.Phase == v1alpha1.RunRunning && end.After(until) {
+			name, until = rv.Name, end
+		}
+	}
+	return name, until
+}
+
 // covering is the review the peak's floor comes from: the newest
 // completed, non-silent one with a Plan that read the peak as it is
 // declared now. changed says that none did, and that one read the peak
