@@ -1,0 +1,21 @@
+- { query: Q-DATA, namespace: shop, rows: ["9000"] }
+- { query: Q-CPU, namespace: shop, rows: [Deployment/checkout-api 0.7] }
+- { query: Q-REP, namespace: shop, rows: [Deployment/checkout-api 3] }
+- { query: Q-THR, namespace: shop, rows: [Deployment/checkout-api/app 0.02] }
+- { query: Q-HPA, namespace: shop, rows: [checkout-api 0] }
+- { query: Q-PEND, namespace: shop }
+- { query: Q-CPUC, namespace: shop, rows: [Deployment/checkout-api/app 0.3] }
+- { query: Q-MEM, namespace: shop, rows: [Deployment/checkout-api/app 209715200] }
+- { query: Q-NALLOC, rows: [node-a/cpu 4, node-a/memory 17179869184, node-a/pods 110, node-b/cpu 4, node-b/memory 17179869184, node-b/pods 110] }
+- { query: Q-NREQ, rows: [node-a/cpu 3.8, node-a/memory 4294967296, node-b/cpu 3.2, node-b/memory 4294967296] }
+- { query: Q-NPODS, rows: [node-a/false 12, node-a/true 2, node-b/false 9, node-b/true 2] }
+- { query: Q-NCIDR, rows: [node-a/10.42.0.0/24 1, node-b/10.42.1.0/24 1] }
+- query: Q-CAS
+  rows:
+    - max_nodes_count 5
+    - nodes_count/ready 2
+    - nodes_count/notStarted 1
+    - cpu_limits_cores/maximum 320000
+    - cluster_cpu_current_cores 8
+    - memory_limits_bytes/maximum 6400000000000000
+    - cluster_memory_current_bytes 34359738368

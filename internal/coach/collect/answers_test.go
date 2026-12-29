@@ -156,7 +156,7 @@ func TestParseRefuses(t *testing.T) {
 		{"a container that never ran", answerHead + thr + "NaN" + when, QueryThrottled, nil},
 		{"an infinite share", answerHead + thr + "+Inf" + when, QueryThrottled, errShape},
 		{"a container's name that is not one", answerHead + strings.Replace(thr, `"app"`, `"App"`, 1) + "0" + when, QueryThrottled, errShape},
-		{"a query it does not ask", answerHead, QueryNodeRequested, errShape},
+		{"a query it does not ask", answerHead, "Q-NONE", errShape},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parsed(tc.text, tc.id, testNS)

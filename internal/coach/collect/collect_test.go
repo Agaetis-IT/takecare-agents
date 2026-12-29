@@ -99,7 +99,11 @@ func findings(res collect.Result) []string {
 		for _, x := range f.Facts {
 			facts = append(facts, x.Name+"="+x.Value)
 		}
-		out = append(out, fmt.Sprintf("%s %s %s/%s: %s", f.ID, f.Severity, f.Object.Kind, f.Object.Name, strings.Join(facts, " ")))
+		on := ""
+		if f.Object != nil {
+			on = " " + f.Object.Kind + "/" + f.Object.Name
+		}
+		out = append(out, fmt.Sprintf("%s %s%s: %s", f.ID, f.Severity, on, strings.Join(facts, " ")))
 	}
 	return out
 }

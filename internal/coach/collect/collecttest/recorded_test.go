@@ -91,6 +91,69 @@ func TestRecordedAnswers(t *testing.T) {
 	}
 }
 
+// The same for the NodePools, whose list shows no limit: the review counts
+// the room of the one that can add a node, 2 cores and 68 GiB, and none of a
+// static one's or of one that is not ready.
+func TestRecordedNodePools(t *testing.T) {
+	const cores = "7"
+	raw, err := os.ReadFile("../testdata/kms-v0.0.67/nodepools.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects, err := Objects(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const kind = "NodePool"
+	answers := []Answer{{Connector: recordedConn, Tool: toolList, APIVersion: objects[0].GetAPIVersion(), Kind: kind, File: "list-NodePool.json"}}
+	for _, o := range objects {
+		answers = append(answers, Answer{Connector: recordedConn, Tool: toolGet, APIVersion: o.GetAPIVersion(), Kind: kind, Name: o.GetName(), File: "get-NodePool-" + o.GetName() + ".json"})
+	}
+	reviewed := func(objects []*unstructured.Unstructured, answers []Answer) collect.Result {
+		replay, err := NewReplay(objects, answers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The nodes lack a core with nothing added: 7 are placed on 6.
+		if replay, err = replay.With([]Series{
+			{Query: collect.QueryNodeAllocatable, Rows: []string{"node-a/cpu 6", "node-a/memory 1e+10", "node-a/pods 110"}},
+			{Query: collect.QueryNodeRequested, Rows: []string{"node-a/cpu " + cores, "node-a/memory 1e+09"}},
+			{Query: collect.QueryNodePods, Rows: []string{"node-a/false 9"}}, {Query: collect.QueryNodeRanges, Rows: []string{"node-a/10.42.0.0/24 1"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ep, err := MetricsEndpoint([]string{recordedNS})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+		in := collect.Input{Now: now, Metrics: &collect.Metrics{Endpoint: ep}, Clusters: []collect.Cluster{{Connector: recordedConn, Namespaces: []string{recordedNS}, Endpoint: Endpoint(recordedConn, []string{recordedNS})}}}
+		in.Clusters[0].Endpoint.CoachNodePools = true
+		in.Spec.Scope.Namespaces = []v1alpha1.Namespace{recordedNS}
+		in.Spec.Connectors = v1alpha1.CoachConnectors{Cluster: []string{recordedConn}, Metrics: "prometheus"}
+		in.Spec.Peaks = []v1alpha1.Peak{{Name: "sales", Start: metav1.NewTime(now.Add(24 * time.Hour)), End: metav1.NewTime(now.Add(36 * time.Hour)), LoadPercent: 200}}
+		got, err := collect.Collect(t.Context(), replay, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left := replay.Unused(); len(left) > 0 {
+			t.Errorf("never asked for: %v", left)
+		}
+		return got
+	}
+	got := reviewed(nil, answers)
+	if diff := cmp.Diff(reviewed(objects, nil), got); diff != "" {
+		t.Errorf("review (-derived +recorded):\n%s", diff)
+	}
+	if len(got.Findings) != 1 || got.Findings[0].Check != v1alpha1.CheckNodeAutoscaling || got.Verdicts[0].Verdict != v1alpha1.PeakReady {
+		t.Fatalf("findings %+v, verdict %s, want N-AUTO and Ready", got.Findings, got.Verdicts[0].Verdict)
+	}
+	want := v1alpha1.PeakFact{Name: "cpuRoom", Value: "2", From: "NodePool/broken: spec.limits, NodePool/general: spec.limits, NodePool/reserved: spec.limits"}
+	if !slices.Contains(got.Findings[0].Facts, want) {
+		t.Errorf("facts %v, want %v", got.Findings[0].Facts, want)
+	}
+}
+
 // The server's own words for a kind it may not read, one it does not serve,
 // an object that is gone, and none at all.
 func TestRecordedFailures(t *testing.T) {

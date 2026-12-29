@@ -1,0 +1,20 @@
+description: >-
+  Spec 19 §5.5, rule 3: the peak lacks half a core, 1.5 with the margin, and
+  the only NodePool's limits leave a quarter of one. The nodes give, the pool
+  is named, and the change says what is missing past its room.
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+clusters:
+  - { connector: kubernetes, nodePools: true }
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

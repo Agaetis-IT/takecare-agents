@@ -89,6 +89,7 @@ func (s *space) charge(rv *review, peak v1alpha1.PeakName, t *toll, w *workload,
 	if t.from == "" && more > 0 {
 		t.from = from
 	}
+	s.place(rv, peak, w, figures, added, more)
 	if more > 0 && s.unpriced(w) {
 		rv.blindWorkload(peak, v1alpha1.PeakBlindAnswerUnknown, w.ref, blinds[kindQuota])
 		t.uncounted = true
@@ -118,7 +119,10 @@ func (s *space) charge(rv *review, peak v1alpha1.PeakName, t *toll, w *workload,
 // not known: a RuntimeClass may add to it, several LimitRanges fill it
 // otherwise, or a LimitRange's request may replace the pod's limit as its
 // request, which Kubernetes does from 1.37 on.
-func (s *space) unpriced(w *workload) bool {
+func (s *space) unpriced(w *workload) bool { return s.untold(w, s.held) }
+
+// untold is unpriced for some amounts.
+func (s *space) untold(w *workload, held map[filling]bool) bool {
 	taken := make([]requirements, 0, len(w.containers)+len(w.starters))
 	for _, c := range w.containers {
 		taken = append(taken, c.resources)
@@ -126,7 +130,7 @@ func (s *space) unpriced(w *workload) bool {
 	for _, st := range w.starters {
 		taken = append(taken, st.resources)
 	}
-	for a := range s.held {
+	for a := range held {
 		pod, own := w.pod.Requests.of(a.r), func(q requirements) bool { return q.request(a.r) != nil }
 		if a.limit {
 			pod, own = w.pod.Limits.of(a.r), func(q requirements) bool { return q.Limits.of(a.r) != nil }

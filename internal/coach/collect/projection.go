@@ -141,6 +141,7 @@ func (s *space) project(ctx context.Context, rv *review, u *usage) error {
 	}
 	for _, p := range u.peaks {
 		s.quota(rv, p, tolls[p])
+		rv.demand(p).take(tolls[p])
 	}
 	return nil
 }

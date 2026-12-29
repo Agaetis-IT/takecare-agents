@@ -288,7 +288,7 @@ func readObjects(path string) ([]*unstructured.Unstructured, error) {
 }
 
 // Objects reads multi-document YAML objects, each with its apiVersion,
-// kind, namespace and name.
+// kind, namespace and name; a NodePool has no namespace.
 func Objects(raw []byte) ([]*unstructured.Unstructured, error) {
 	var out []*unstructured.Unstructured
 	docs := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(raw)))
@@ -307,7 +307,8 @@ func Objects(raw []byte) ([]*unstructured.Unstructured, error) {
 		if len(o.Object) == 0 {
 			continue // a document of comments only
 		}
-		if o.GetAPIVersion() == "" || o.GetKind() == "" || o.GetNamespace() == "" || o.GetName() == "" {
+		if o.GetAPIVersion() == "" || o.GetKind() == "" || o.GetName() == "" ||
+			(o.GetNamespace() == "") != (o.GetKind() == mcp.CoachNodePool[1]) {
 			return nil, fmt.Errorf("object %d lacks an apiVersion, a kind, a namespace or a name", len(out))
 		}
 		out = append(out, o)

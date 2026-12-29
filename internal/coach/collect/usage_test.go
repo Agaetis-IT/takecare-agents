@@ -18,10 +18,10 @@ import (
 const (
 	apiRow = "Deployment/api"
 	appRow = "Deployment/api/app"
-	// projected are the checks a projection feeds, and unbuiltChecks those
-	// on usage that this version does not run.
-	projected     = "[H-MAX H-HEAD H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX]"
-	unbuiltChecks = "[N-CAP N-HEAD N-AUTO N-ADDR N-FIT]"
+	// projected are the checks a projection feeds, and nodeLayer the
+	// nodes'.
+	projected = "[H-MAX H-HEAD H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX]"
+	nodeLayer = "[N-CAP N-HEAD N-AUTO N-ADDR N-FIT]"
 	// boxed are those that need each container's use, and held those that
 	// need its memory.
 	boxed = "[R-QUO R-HEAD R-LIM U-REQ U-LIM V-MAX]"
@@ -103,8 +103,8 @@ func reviewed(t *testing.T, in collect.Input, objects string, series []collectte
 	return res
 }
 
-// unmeasured writes the blind spots of the series, but for the one of the
-// checks not built yet: "reason ref-or-workload: checks".
+// unmeasured writes the blind spots of the series, but for the one of a
+// review without its node layer: "reason ref-or-workload: checks".
 func unmeasured(t *testing.T, res collect.Result) []string {
 	t.Helper()
 	var out []string
@@ -114,7 +114,7 @@ func unmeasured(t *testing.T, res collect.Result) []string {
 			on = fmt.Sprintf("%s/%s", b.Workload.Kind, b.Workload.Name)
 		}
 		switch line := fmt.Sprintf("%s %s: %v", b.Reason, on, b.Checks); {
-		case b.Reason == v1alpha1.PeakBlindNoMap, line == "NoSeries prometheus: "+unbuiltChecks:
+		case b.Reason == v1alpha1.PeakBlindNoMap, line == "NoSeries prometheus: "+nodeLayer:
 		default:
 			out = append(out, line)
 		}

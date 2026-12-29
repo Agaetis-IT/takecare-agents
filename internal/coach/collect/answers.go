@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"maps"
 	"math"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,12 +32,23 @@ const (
 	labelRes    = "resource"
 	labelHPA    = "horizontalpodautoscaler"
 	labelQuota  = "resourcequota"
+	labelNode   = "node"
+	labelHost   = "host_network"
+	labelRange  = "pod_cidr"
+	labelName   = "__name__"
+	labelBound  = "direction"
+	labelState  = "state"
+	labelGroup  = "node_group"
 	maxCores    = 1e6
 	maxMeasured = 1e15
 )
 
 // series names one value of an answer by the labels its query groups by:
-// a workload, an autoscaler or a quota, then its container or resource.
+// a workload, an autoscaler or a quota, then its container or resource. A
+// node's are its name, whether its pods are on the host's network (kind),
+// its range (container) and a resource; the node autoscaler's, the name of
+// the series (kind), a node group, a state (container) and a direction
+// (resource).
 type series struct{ kind, name, container, resource string }
 
 func bySeries(a, b series) int {
@@ -71,11 +83,42 @@ var answerLabels = map[QueryID][]string{
 	QueryQuotas:         {labelQuota, labelRes},
 	QueryPending:        {labelKind, labelOwner},
 	QuerySamples:        {},
+
+	QueryNodeAllocatable: {labelNode, labelRes},
+	QueryNodeRequested:   {labelNode, labelRes},
+	QueryNodePods:        {labelNode, labelHost},
+	QueryNodeRanges:      {labelNode, labelRange},
+	QueryNodeAutoscaler:  {labelName, labelBound, labelState, labelGroup},
 }
 
-// parseAnswer reads the answer to a query on a namespace at an instant.
-// Anything it does not expect makes the whole answer unknown, never a
-// shorter one. errPart is one that says it is cut, or that has as many rows
+// absent are the labels a row may lack: a node's range, when it has none,
+// and those of the autoscaler's series that are another one's.
+var absent = map[string]bool{labelRange: true, labelBound: true, labelState: true, labelGroup: true}
+
+// shaped says whether a row has the labels of its query and no other: the
+// namespace asked for, none for a cluster-wide query.
+func shaped(row map[string]string, labels []string, namespace string) bool {
+	n := 0
+	if namespace != "" {
+		if n++; row[labelNS] != namespace {
+			return false
+		}
+	}
+	for _, l := range labels {
+		v, there := row[l]
+		if !there && absent[l] {
+			continue
+		}
+		if n++; !validLabel(l, v) {
+			return false
+		}
+	}
+	return n == len(row)
+}
+
+// parseAnswer reads the answer to a query on a namespace, or on none, at an
+// instant. Anything it does not expect makes the whole answer unknown, never
+// a shorter one. errPart is one that says it is cut, or that has as many rows
 // as the limit asked for: the add-on does not say when more were left out.
 func parseAnswer(res mcp.Result, id QueryID, namespace string, at time.Time) (answer, error) {
 	text, ok := strings.CutPrefix(res.Text, answerHead)
@@ -95,17 +138,13 @@ func parseAnswer(res mcp.Result, id QueryID, namespace string, at time.Time) (an
 	out := make(answer, len(lines))
 	for _, line := range lines {
 		row, rest, ok := parseLabels(line)
-		if !ok || len(row) != len(labels)+1 || row[labelNS] != namespace {
+		if !ok || !shaped(row, labels, namespace) {
 			return nil, errShape
-		}
-		for _, l := range labels {
-			if !validLabel(l, row[l]) {
-				return nil, errShape
-			}
 		}
 		number, stamp, ok := strings.Cut(rest, " @[")
 		v, err := strconv.ParseFloat(number, 64)
-		s := series{kind: row[labelKind], name: cmp.Or(row[labelOwner], row[labelHPA], row[labelQuota]), container: row[labelBox], resource: row[labelRes]}
+		s := series{kind: cmp.Or(row[labelKind], row[labelHost], row[labelName]), name: cmp.Or(row[labelOwner], row[labelHPA], row[labelQuota], row[labelNode], row[labelGroup]),
+			container: cmp.Or(row[labelBox], row[labelRange], row[labelState]), resource: cmp.Or(row[labelRes], row[labelBound])}
 		if _, twice := out[s]; twice || !ok || err != nil || stamp != strconv.FormatInt(at.Unix(), 10)+"]" || !measurable(id, v) {
 			return nil, errShape
 		}
@@ -115,9 +154,16 @@ func parseAnswer(res mcp.Result, id QueryID, namespace string, at time.Time) (an
 }
 
 // parseLabels reads {name="value", ...} and returns what follows the arrow.
-// Prometheus quotes a value as Go does.
+// Prometheus quotes a value as Go does. Before the labels, or in their place,
+// it writes the name of a series that keeps it.
 func parseLabels(line string) (row map[string]string, rest string, ok bool) {
 	row = map[string]string{}
+	if i := strings.IndexAny(line, "{ "); i > 0 {
+		row[labelName], line = line[:i], line[i:]
+		if end, alone := strings.CutPrefix(line, " => "); alone {
+			return row, end, true
+		}
+	}
 	rest, ok = strings.CutPrefix(line, "{")
 	for ok {
 		var name string
@@ -151,6 +197,14 @@ func validLabel(label, value string) bool {
 		return len(validation.IsDNS1123Label(value)) == 0
 	case labelRes:
 		return len(validation.IsQualifiedName(value)) == 0
+	case labelHost:
+		return value == "true" || value == "false"
+	case labelRange:
+		_, err := netip.ParsePrefix(value)
+		return err == nil
+	case labelName, labelBound, labelState, labelGroup:
+		// A node group's name is its cloud's: a path, at times.
+		return value != "" && len(value) <= maxText && !strings.ContainsFunc(value, func(r rune) bool { return r < '!' || r > '~' })
 	}
 	return len(validation.IsDNS1123Subdomain(value)) == 0
 }
@@ -167,6 +221,9 @@ func measurable(id QueryID, v float64) bool {
 		return id == QueryQuotas
 	case id == QueryCPU, id == QueryCPUByContainer:
 		return v >= 0 && v <= maxCores
+	case id == QueryNodeAutoscaler:
+		// Its bounds are past any cluster's when it has none.
+		return v >= 0 && !math.IsInf(v, 1)
 	}
 	return v >= 0 && v <= maxMeasured
 }
