@@ -137,10 +137,16 @@ func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 // turns reach rope.MaxStoredBytes (1 MiB), and reads it again at its idle
 // end otherwise. Its Guide gone, the conversation ends:
 // no turn can follow. The same write keeps the cause on the record, as
-// the Ended condition's reason.
+// the Ended condition's reason. The end is final, and the cache may be
+// behind the Guide: the API server's copy decides it.
 func (q *Queuer) endConversation(ctx context.Context, c *v1alpha1.TakeCareConversation) (ctrl.Result, error) {
 	var g v1alpha1.TakeCareGuide
-	err := q.Get(ctx, client.ObjectKey{Namespace: c.Namespace, Name: c.Spec.Guide}, &g)
+	key := client.ObjectKey{Namespace: c.Namespace, Name: c.Spec.Guide}
+	err := q.Get(ctx, key, &g)
+	if apierrors.IsNotFound(err) || (err == nil && rope.Ended(c, &g, q.now())) {
+		g = v1alpha1.TakeCareGuide{}
+		err = q.Reader.Get(ctx, key, &g)
+	}
 	switch {
 	case apierrors.IsNotFound(err):
 	case err != nil:

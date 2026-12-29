@@ -44,6 +44,9 @@ const EventVerdictRecorded = "VerdictRecorded"
 // Reconciler records each verdict's link to its target, once.
 type Reconciler struct {
 	client.Client
+	// Reader reads the target again outside the cache before a verdict is
+	// refused; SetupWithManager sets the manager's API reader when nil.
+	Reader   client.Reader
 	Recorder recorder.EventRecorder
 	// Tracer is the global provider's when nil.
 	Tracer trace.Tracer
@@ -73,7 +76,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if meta.FindStatusCondition(v.Status.Conditions, v1alpha1.ConditionRecorded) != nil {
 		return ctrl.Result{}, nil
 	}
-	t, err := r.target(ctx, &v)
+	t, err := readTarget(ctx, r.Client, &v)
+	if err == nil && (t == nil || !t.ended) {
+		// A refusal is final, and the cache may be behind a run that has
+		// just ended: the API server's copy decides.
+		t, err = readTarget(ctx, r.Reader, &v)
+	}
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -149,9 +157,9 @@ func (r *Reconciler) captureContent(ctx context.Context) bool {
 	return list.Items[0].Spec.Observability.CaptureContent
 }
 
-// target reads the verdict's target in its namespace; nil when it does
-// not exist.
-func (r *Reconciler) target(ctx context.Context, v *v1alpha1.TakeCareVerdict) (*target, error) {
+// readTarget reads the verdict's target in its namespace through c; nil
+// when it does not exist.
+func readTarget(ctx context.Context, c client.Reader, v *v1alpha1.TakeCareVerdict) (*target, error) {
 	key := client.ObjectKey{Namespace: v.Namespace, Name: v.Spec.TargetRef.Name}
 	var t target
 	var run *v1alpha1.RunStatus
@@ -173,7 +181,7 @@ func (r *Reconciler) target(ctx context.Context, v *v1alpha1.TakeCareVerdict) (*
 		// nothing until it has its case above.
 		return nil, nil
 	}
-	if err := r.Get(ctx, key, t.obj); err != nil {
+	if err := c.Get(ctx, key, t.obj); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, nil
 		}
@@ -189,6 +197,9 @@ func (r *Reconciler) target(ctx context.Context, v *v1alpha1.TakeCareVerdict) (*
 
 // SetupWithManager registers the controller.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.Reader == nil {
+		r.Reader = mgr.GetAPIReader()
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("verdict").
 		For(&v1alpha1.TakeCareVerdict{}).

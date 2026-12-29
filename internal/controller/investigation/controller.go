@@ -39,6 +39,10 @@ import (
 // record nobody follows any more (the backstop).
 type Reconciler struct {
 	client.Client
+	// Reader reads a Doc again outside the cache before a new record is
+	// dropped for its pause; SetupWithManager sets the manager's API reader
+	// when nil.
+	Reader   client.Reader
 	Recorder recorder.EventRecorder
 	Queue    *runs.Queue
 	// Phases counts transitions by phase (takecare_investigations_total).
@@ -127,8 +131,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{RequeueAfter: queuedResync}, nil
 		}
 		reason := fmt.Sprintf("the run queue holds %d investigations already", r.Queue.Len())
+		if err := r.setPhase(ctx, &inv, v1alpha1.PhaseDropped, reason); err != nil {
+			return ctrl.Result{}, err
+		}
 		r.Recorder.Eventf(&inv, nil, corev1.EventTypeWarning, "Dropped", "Queue", "%s", reason)
-		return ctrl.Result{}, r.setPhase(ctx, &inv, v1alpha1.PhaseDropped, reason)
+		return ctrl.Result{}, nil
 	case v1alpha1.PhaseRunning:
 		r.Queue.Remove(req.NamespacedName)
 		return r.backstop(ctx, &inv)
@@ -140,9 +147,20 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 // paused says why a new record of a paused Doc is dropped, empty when its
 // Doc is not paused or does not exist (the worker fails the record then).
+// Dropped is final, and the cache may be behind a pause just lifted: the
+// API server's copy of the Doc decides.
 func (r *Reconciler) paused(ctx context.Context, inv *v1alpha1.TakeCareInvestigation) (string, error) {
+	why, err := r.pausedIn(ctx, r.Client, inv)
+	if err != nil || why == "" {
+		return "", err
+	}
+	return r.pausedIn(ctx, r.Reader, inv)
+}
+
+// pausedIn is paused, on the copy of the Doc c reads.
+func (r *Reconciler) pausedIn(ctx context.Context, c client.Reader, inv *v1alpha1.TakeCareInvestigation) (string, error) {
 	var d v1alpha1.TakeCareDoc
-	if err := r.Get(ctx, client.ObjectKey{Namespace: inv.Namespace, Name: inv.Spec.RoleRef.Name}, &d); err != nil {
+	if err := c.Get(ctx, client.ObjectKey{Namespace: inv.Namespace, Name: inv.Spec.RoleRef.Name}, &d); err != nil {
 		if apierrors.IsNotFound(err) {
 			return "", nil
 		}
@@ -214,8 +232,11 @@ func (r *Reconciler) backstop(ctx context.Context, inv *v1alpha1.TakeCareInvesti
 	return ctrl.Result{}, nil
 }
 
+// setPhase writes the phase decided on the copy read, only while the record
+// is still that copy: a later write, the worker's above all, is a conflict,
+// returned so that the reconcile runs again and decides on it.
 func (r *Reconciler) setPhase(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, phase v1alpha1.RunPhase, reason string) error {
-	patch := client.MergeFrom(inv.DeepCopy())
+	patch := client.MergeFromWithOptions(inv.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	inv.Status.Phase = phase
 	inv.Status.Reason = reason
 	inv.Status.ObservedGeneration = inv.Generation
@@ -235,6 +256,9 @@ func (r *Reconciler) setPhase(ctx context.Context, inv *v1alpha1.TakeCareInvesti
 // SetupWithManager registers the controller; it runs on the leader only,
 // which holds the queue.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.Reader == nil {
+		r.Reader = mgr.GetAPIReader()
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("investigation").
 		For(&v1alpha1.TakeCareInvestigation{}).
