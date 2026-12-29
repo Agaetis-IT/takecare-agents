@@ -19,6 +19,7 @@ The Coach's metrics route is closed until a review has proven that the gateway e
 
 A review that could not prove it runs without the series, names the checks it could not make (`MetricsRouteUnproven` in `status.blindSpots`) and says what its canaries met in `status.metricsRoute.verdict`:
 
+- `Proven`, beside the blind spot: the rule holds, but the route did not open in time, or the metrics server did not answer the first query. The next review finds the route open. If it says the same, check that the metrics server answers.
 - `LetThrough`: the gateway let a refused call through. The route closes, with a `MetricsRouteClosed` event on the Coach. Look for another policy on the route that admits it.
 - `ToolListRefused`: the gateway does not enforce the rule. Read the status of the `AgentgatewayPolicy` whose name ends with `-calls`.
 - `NotChecked`: the gateway did not answer in time, or a policy changed meanwhile. The next review tries again.
@@ -30,7 +31,7 @@ Give nobody `patch` or `update` on `takecarepeakreviews/status`: the route opens
 
 The operator posts each completed review through the connector bound as `report`, to `spec.report.apprentice` at the `Apprentice` level and to `spec.report.practitioner` above it. Without a destination at its level the review stays in its status, and `status.published.reason` says so; an `Apprentice` never posts to the `practitioner` destination. The review after a peak is posted only when something gave. A post that failed for good gives a `PublicationFailed` event and is not tried again: read the review with `kubectl get takecarepeakreview <name> -o yaml`.
 
-In the message, the verdicts, figures and changes are computed by the operator; what the agent wrote is quoted, after `the agent:`.
+In the message, the verdicts, figures and changes are computed by the operator; what the agent wrote is quoted, after `the agent:`. A past peak has no verdict: what the review could not see of it is listed by name, and "No finding that the review could see" is not an all-clear. When the usage is unknown, the message says why in a few words; the detail is in the review's `UsageAttributed` condition.
 
 ## What the `cluster` connector must list
 
