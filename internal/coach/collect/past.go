@@ -120,6 +120,10 @@ func (rv *review) replay(namespace string, u *usage, peak v1alpha1.PeakName) {
 		}
 	}
 	rv.unmeasured(namespace, u, peak)
+	for s := range u.untold() {
+		rv.blindWorkload(peak, v1alpha1.PeakBlindNoSeries, v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(s.kind), Name: s.name},
+			[]v1alpha1.PeakCheck{v1alpha1.CheckPastOOM})
+	}
 }
 
 // unmeasured declares what the P-* checks could not tell apart from nothing
@@ -135,9 +139,6 @@ func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName)
 			// or none that is scraped.
 			rv.blindSeries(peak, v1alpha1.PeakBlindNoSeries, namespace, string(f.id), f.checks)
 		}
-	}
-	for s := range u.untold() {
-		rv.blindWorkload(peak, v1alpha1.PeakBlindNoSeries, workload(s), []v1alpha1.PeakCheck{v1alpha1.CheckPastOOM})
 	}
 	if u.read(QueryCPU) {
 		for s, pods := range u.answers[QueryReplicas] {
