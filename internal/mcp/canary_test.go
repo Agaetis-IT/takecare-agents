@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
@@ -186,7 +187,7 @@ func TestQueryCanaries(t *testing.T) {
 				URL: gatewayOf(t, srv.URL, call), Coach: true, CoachQueries: rule,
 				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMetrics}, StateTools: map[string]bool{collect.QueryTool: true},
 			}
-			v, status := (&mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}).QueryCanaries(t.Context(), ep, admitted)
+			v, status := (&mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}).QueryCanaries(t.Context(), ep, admitted, nil)
 			if v != tc.want || status != tc.status || len(tools) != 3 || len(got) != tc.calls {
 				t.Errorf("verdict %s (%d) after %d calls, %d let through; want %s (%d)", v, status, len(tools), len(got), tc.want, tc.status)
 			}
@@ -202,8 +203,64 @@ func TestQueryCanaries(t *testing.T) {
 			}
 		})
 	}
-	if v, _ := (&mcp.Client{HTTP: http.DefaultClient}).QueryCanaries(t.Context(), mcp.Endpoint{Coach: true}, admitted); v != mcp.CanaryPending {
+	if v, _ := (&mcp.Client{HTTP: http.DefaultClient}).QueryCanaries(t.Context(), mcp.Endpoint{Coach: true}, admitted, nil); v != mcp.CanaryPending {
 		t.Errorf("with no rule: %s", v)
+	}
+}
+
+// After a scope is narrowed, a gateway still on the rule before it refuses
+// the three canaries: only the one on the namespace gone tells.
+func TestQueryCanariesAfterANarrowedScope(t *testing.T) {
+	scope := func(ns ...string) *callrule.Rule {
+		r, err := collect.CallRule(ns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	now, before := scope("shop"), scope("shop", "payments")
+	admitted, err := collect.CanaryArgs("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		inForce *callrule.Rule
+		gone    []string
+		want    mcp.CanaryVerdict
+		calls   int
+	}{
+		{"the new rule in force", now, []string{"payments"}, mcp.CanaryRefused, 4},
+		{"the old rule in force", before, []string{"payments"}, mcp.CanaryLetThrough, 4},
+		{"the old rule in force, the namespace not tried", before, nil, mcp.CanaryRefused, 3},
+		{"a namespace still in the scope", now, []string{"shop"}, mcp.CanaryPending, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := mcptest.Start(t, mcptest.ToolSpec{Name: collect.QueryTool, ReadOnly: true, Handle: func(map[string]any) (string, any, bool) { return "", nil, false }})
+			gate := gatewayOf(t, srv.URL, func(w http.ResponseWriter, body []byte) bool {
+				calls++
+				var sent struct {
+					Params struct {
+						Name      string         `json:"name"`
+						Arguments map[string]any `json:"arguments"`
+					} `json:"params"`
+				}
+				if err := json.Unmarshal(body, &sent); err != nil {
+					t.Error(err)
+				}
+				if tc.inForce.Admits(sent.Params.Name, sent.Params.Arguments) {
+					return false
+				}
+				http.Error(w, "denied", http.StatusForbidden)
+				return true
+			})
+			ep := mcp.Endpoint{URL: gate, Coach: true, CoachQueries: now}
+			v, _ := (&mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}).QueryCanaries(t.Context(), ep, admitted, tc.gone)
+			if v != tc.want || calls != tc.calls {
+				t.Errorf("verdict %s after %d calls, want %s after %d", v, calls, tc.want, tc.calls)
+			}
+		})
 	}
 }
 

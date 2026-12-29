@@ -182,17 +182,41 @@ func (r *Rule) Admits(tool string, args map[string]any) bool {
 // holds.
 const CanaryKey = "takecare_canary"
 
-// Canaries are the two calls the rule must refuse, made from one it
-// admits: a query that is in no catalog, with the admitted arguments,
-// which proves the clause on the query, and the admitted call with one
-// more argument, which proves the clause on the arguments. One alone would
-// leave the other unproven. The operator's client adds a third, to another
-// tool (mcp.Client.QueryCanaries, spec 19 §11).
-func (r *Rule) Canaries(admitted map[string]any) ([]map[string]any, error) {
+// MaxGone is the most namespaces taken out of a scope the canaries try.
+const MaxGone = 192
+
+// selected is the namespace of a selector, as the shapes write it.
+var selected = regexp.MustCompile(`\{namespace="[a-z0-9-]+"`)
+
+// Canaries are the calls the rule must refuse, made from one it admits: a
+// query that is in no catalog, with the admitted arguments, which proves
+// the clause on the query; the admitted call with one more argument, which
+// proves the clause on the arguments; and, for each namespace gone from
+// the scope since the last proof, the admitted call on it, which an older
+// rule still in force would let through. One alone would leave the others
+// unproven. The operator's client adds one, to another tool
+// (mcp.Client.QueryCanaries, spec 19 §11).
+func (r *Rule) Canaries(admitted map[string]any, gone []string) ([]map[string]any, error) {
 	if r == nil || !r.Admits(r.tool, admitted) {
 		return nil, errors.New("the call the canaries are made from is not admitted")
 	}
+	if len(gone) > MaxGone {
+		return nil, fmt.Errorf("%d namespaces gone from the scope: at most %d", len(gone), MaxGone)
+	}
 	free, extra := maps.Clone(admitted), maps.Clone(admitted)
 	free[r.query], extra[CanaryKey] = "up", "true"
-	return []map[string]any{free, extra}, nil
+	calls := []map[string]any{free, extra}
+	query, _ := admitted[r.query].(string)
+	for _, ns := range gone {
+		if len(validation.IsDNS1123Label(ns)) > 0 {
+			return nil, fmt.Errorf("%q is not a namespace's name", ns)
+		}
+		out := maps.Clone(admitted)
+		out[r.query] = selected.ReplaceAllLiteralString(query, `{namespace="`+ns+`"`)
+		if r.Admits(r.tool, out) {
+			return nil, fmt.Errorf("the rule admits the canary on %s: it would prove nothing", ns)
+		}
+		calls = append(calls, out)
+	}
+	return calls, nil
 }

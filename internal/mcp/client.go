@@ -151,11 +151,11 @@ type Endpoint struct {
 	// admits the calls of that rule, the route's own, and nothing else. No
 	// other endpoint admits the query tool.
 	CoachQueries CallRule
-	// Bib marks an endpoint on one of the Intendant's or the Mécano's MCP
-	// routes whose Bib policy is in force (ADR 0030, decision 5): every
-	// request to it carries the operator's own token (Client.Bib), read at
-	// that request. Set only by those two roles' runners, never on a
-	// connector's own server.
+	// Bib marks an endpoint on one of the Intendant's, the Mécano's or the
+	// Coach's MCP routes whose Bib policy is in force (ADR 0030, decision
+	// 5): every request to it carries the operator's own token
+	// (Client.Bib), read at that request. Set only by those three roles'
+	// runners, never on a connector's own server.
 	Bib bool
 }
 
