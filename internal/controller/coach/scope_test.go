@@ -103,16 +103,18 @@ func TestScopeOfPlaces(t *testing.T) {
 // slot too or not; its A2A route and its metrics route admit the operator
 // alone, applied at once (ADR 0030, decision 5).
 func TestBibRoutes(t *testing.T) {
+	const both = "both"
 	c := &v1alpha1.TakeCareCoach{Name: "c", Namespace: ns}
 	c.Spec.Connectors = v1alpha1.CoachConnectors{
-		Cluster: []string{connK8s, "both"}, Metrics: connProm, Map: connMap,
-		Changes: []string{connDep, "both"}, History: "past", Knowledge: []string{"docs"},
+		Cluster: []string{connK8s, both}, Metrics: connProm, Map: connMap,
+		Changes: []string{connDep, both}, History: "past", Knowledge: []string{"docs"},
 	}
 	role := roleOf(c)
 	const agent, op = "AGENT", "OP"
-	names := []string{routes.ModelRouteName(role, "default")}
-	for _, n := range []string{connK8s, "both", connMap, connDep, "past", "docs"} {
-		names = append(names, routes.MCPRouteName(role, n))
+	names := []string{
+		routes.ModelRouteName(role, "default"),
+		routes.MCPRouteName(role, connK8s), routes.MCPRouteName(role, both), routes.MCPRouteName(role, connMap),
+		routes.MCPRouteName(role, connDep), routes.MCPRouteName(role, "past"), routes.MCPRouteName(role, "docs"),
 	}
 	got := bibRoutesOf(&roleagent.Bib{Operator: op}, c, names, agent, &routes.MCP{Connector: connProm})
 	want := []roleagent.Route{

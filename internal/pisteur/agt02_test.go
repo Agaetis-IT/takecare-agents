@@ -114,7 +114,7 @@ func TestAGT02(t *testing.T) {
 				Name: routes.MCPRouteName(r, "cluster"), Kind: RouteMCP,
 				Bib: &BibPolicy{
 					Name: routes.MCPRouteName(r, "cluster") + routes.BibSuffix, Targets: []string{routes.MCPRouteName(r, "cluster")},
-					Mode: "Strict", Audiences: []string{bib.Audience}, Issuers: []string{bibIssuer},
+					Mode: strictMode, Audiences: []string{bib.Audience}, Issuers: []string{bibIssuer},
 					Expressions: []string{bib.AgentExpression(bibIssuer, []string{agent, operatorSubject})},
 				},
 			}}
@@ -162,14 +162,14 @@ func TestAGT02Coach(t *testing.T) {
 			inv := healthy()
 			role := &Role{Kind: "coach", Name: "c", Namespace: opNS, Level: v1alpha1.LevelApprentice, Beside: map[string]bool{cluster: true}, Alone: metrics}
 			inv.Agents = append(inv.Agents, Agent{Ref: agentRef(engNS, "takecare-coach-c"), Role: role})
-			var rs []RoleRoute
+			rs := make([]RoleRoute, 0, len(inForce))
 			for _, name := range []string{cluster, metrics, theMap} {
 				subjects := inForce[name]
 				if name == tc.route {
 					subjects = tc.subjects
 				}
 				rs = append(rs, RoleRoute{Name: name, Kind: RouteMCP, Bib: &BibPolicy{
-					Name: name + routes.BibSuffix, Targets: []string{name}, Mode: "Strict",
+					Name: name + routes.BibSuffix, Targets: []string{name}, Mode: strictMode,
 					Audiences: []string{bib.Audience}, Issuers: []string{bibIssuer}, Expressions: []string{bib.AgentExpression(bibIssuer, subjects)},
 				}})
 			}

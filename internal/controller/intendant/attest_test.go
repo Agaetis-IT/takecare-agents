@@ -245,9 +245,10 @@ func TestAttestCoach(t *testing.T) {
 			o.SetLabels(map[string]string{v1alpha1.LabelRole: "coach", ownerLabel: "c", ownerNSLabel: attestNS})
 			coach := &v1alpha1.TakeCareCoach{Name: "c", Namespace: attestNS}
 			coach.Spec.Connectors = v1alpha1.CoachConnectors{
-				Cluster: []string{"kubernetes", "both"}, Metrics: "prometheus", Map: "map", Changes: []string{"deployments", "both"},
+				Cluster: []string{"kubernetes", connBoth}, Metrics: "prometheus", Map: "map", Changes: []string{"deployments", connBoth},
 			}
-			objs := []client.Object{o, coach}
+			objs := make([]client.Object, 0, 2+2*len(inForce))
+			objs = append(objs, o, coach)
 			for name, subjects := range inForce {
 				if name == tt.route {
 					subjects = tt.subjects

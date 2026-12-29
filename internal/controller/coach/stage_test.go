@@ -44,7 +44,8 @@ const (
 	// firstTask is the engine's first.
 	firstTask = "t-1"
 	// goodAnswer explains it, and names a finding nobody computed.
-	goodAnswer = "```json\n" + `{"findings": [{"id": "` + hReq + `", "text": "Gives first."}, {"id": "made-up", "text": "x"}],
+	goodText   = "Gives first."
+	goodAnswer = "```json\n" + `{"findings": [{"id": "` + hReq + `", "text": "` + goodText + `"},{"id": "made-up", "text": "x"}],
  "changes": [], "summaries": [{"peak": "winter", "summary": "Not ready."}]}` + "\n```"
 )
 

@@ -29,11 +29,11 @@ const (
 	pausedFor = "Paused: the Coach a is paused until "
 )
 
-// automatic creates a review the Coach's controller makes before a peak.
-func (s *stage) automatic(name, coach string) {
+// automatic creates the review the Coach's controller makes before a peak.
+func (s *stage) automatic(coach string) {
 	s.t.Helper()
 	c := s.getCoach(s.t, coach)
-	s.review(name, coach, func(rv *v1alpha1.TakeCarePeakReview) {
+	s.review(automatic, coach, func(rv *v1alpha1.TakeCarePeakReview) {
 		rv.Spec.Trigger, rv.Spec.Peaks = beforeBy, []v1alpha1.PeakName{winter}
 		rv.OwnerReferences = []metav1.OwnerReference{*ownerRef(c)}
 	})
@@ -80,7 +80,7 @@ func TestAResumedReviewKeepsItsCoach(t *testing.T) {
 	} else if name, _ := h.runningUntil(defaultTimeout); name != asked {
 		t.Errorf("a new rendering waits for %q", name)
 	}
-	s.automatic(automatic, "a")
+	s.automatic("a")
 	s.phase(automatic, v1alpha1.RunQueued, "")
 	s.pause("a", false)
 	s.following(asked)
@@ -107,7 +107,7 @@ func TestAResumedReviewGoesBeforeTheQueue(t *testing.T) {
 	s.play()
 	s.review(asked, "a", nil)
 	s.phase(asked, v1alpha1.RunRunning, "")
-	s.automatic(automatic, "a")
+	s.automatic("a")
 	s.phase(automatic, v1alpha1.RunQueued, ReasonCoachBusy)
 	s.halt()
 	c := s.getCoach(t, "a")
@@ -136,7 +136,7 @@ func TestAResumedReviewGoesBeforeTheQueue(t *testing.T) {
 func TestAReviewWaitsForTheOneUnderway(t *testing.T) {
 	s := fakeStage(t)
 	c := s.ready("a", nil)
-	s.automatic(automatic, "a")
+	s.automatic("a")
 	s.status(automatic, func(st *v1alpha1.TakeCarePeakReviewStatus) { st.Phase = v1alpha1.RunQueued })
 	s.review(asked, "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = []metav1.OwnerReference{*ownerRef(c)} })
 	s.left(asked, s.clock.Now())
@@ -156,7 +156,7 @@ func TestHeldReviewsTakeNoPlace(t *testing.T) {
 	t.Parallel()
 	const places = 16
 	s := fakeStage(t)
-	var held []string
+	held := make([]string, 0, places)
 	coaches := []string{"a", "b", "c", "d"}
 	for _, coach := range coaches {
 		s.ready(coach, nil)
@@ -172,7 +172,7 @@ func TestHeldReviewsTakeNoPlace(t *testing.T) {
 		s.phase(name, v1alpha1.RunQueued, "Paused: ")
 	}
 	s.ready("e", nil)
-	s.automatic(automatic, "e")
+	s.automatic("e")
 	s.phase(automatic, v1alpha1.RunCompleted, "")
 	// One is out for an instant, while the runner looks at it.
 	eventually(t, "every held review in the queue", func() (bool, string) {
@@ -291,7 +291,7 @@ func TestASuspendedCoachIsSentNothingNew(t *testing.T) {
 		s.engine.set(engine.OutcomeCompleted)
 		s.play()
 		rv := s.phase("r", v1alpha1.RunCompleted, "")
-		if sent, canceled := s.engine.seen(); len(sent) != 1 || len(canceled) != 0 || rv.Status.Reason != "" || rv.Status.Findings[0].Text != "Gives first." {
+		if sent, canceled := s.engine.seen(); len(sent) != 1 || len(canceled) != 0 || rv.Status.Reason != "" || rv.Status.Findings[0].Text != goodText {
 			t.Errorf("sent %d times, canceled %v, %q, %+v", len(sent), canceled, rv.Status.Reason, rv.Status.Findings)
 		}
 	})

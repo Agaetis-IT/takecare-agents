@@ -70,7 +70,7 @@ var ends = []struct {
 		s.review("r", "a", nil)
 		rv := s.phase("r", v1alpha1.RunCompleted, "")
 		st := rv.Status
-		if st.Reason != "" || len(st.Findings) != 1 || st.Findings[0].Text != "Gives first." || st.Verdicts[0].Summary != "Not ready." ||
+		if st.Reason != "" || len(st.Findings) != 1 || st.Findings[0].Text != goodText || st.Verdicts[0].Summary != "Not ready." ||
 			st.StartedAt == nil || st.CompletedAt == nil || st.Attempts != 1 || st.Engine == nil || st.Engine.TaskID != firstTask {
 			s.t.Errorf("status %+v", st)
 		}
@@ -164,7 +164,7 @@ var ends = []struct {
 		s.engine.set(engine.OutcomeCompleted)
 		s.play()
 		rv := s.phase("r", v1alpha1.RunCompleted, "")
-		if !rv.Status.StartedAt.Equal(before.Status.StartedAt) || rv.Status.Attempts != 2 || rv.Status.Findings[0].Text != "Gives first." {
+		if !rv.Status.StartedAt.Equal(before.Status.StartedAt) || rv.Status.Attempts != 2 || rv.Status.Findings[0].Text != goodText {
 			s.t.Errorf("status %+v", rv.Status)
 		}
 		if sent, _ := s.engine.seen(); len(sent) != 1 || len(s.ground.collections()) != 1 {

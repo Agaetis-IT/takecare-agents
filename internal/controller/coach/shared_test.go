@@ -37,7 +37,7 @@ func TestTheCachesReviewsAreNotModified(t *testing.T) {
 		}),
 		*unitReview("waits", func(rv *v1alpha1.TakeCarePeakReview) { rv.CreationTimestamp = metav1.NewTime(clock0.Add(-2 * day)) }),
 	}
-	var before []v1alpha1.TakeCarePeakReview
+	before := make([]v1alpha1.TakeCarePeakReview, 0, len(cached))
 	for i := range cached {
 		before = append(before, *cached[i].DeepCopy())
 	}
