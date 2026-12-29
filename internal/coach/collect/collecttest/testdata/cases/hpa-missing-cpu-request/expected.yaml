@@ -16,7 +16,10 @@ findings:
       - { name: missingCpuRequest, value: "1", from: "spec.template.spec.containers[proxy].resources.requests.cpu" }
 verdicts:
   - { peak: winter-sales, verdict: NotReady }
-# No change: RaiseRequest's value needs the projection (report, question 4).
+# No change: RaiseRequest's value needs the projection. No route is proven, so
+# the peak's floor is blind for the whole scope, an hour before it included.
+floorIncomplete:
+  - { peak: winter-sales, window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }, reason: ProjectionBlind }
 blindSpots:
   # Blind for every peak first, then per peak; by reason within each.
   - { reason: NoMap }

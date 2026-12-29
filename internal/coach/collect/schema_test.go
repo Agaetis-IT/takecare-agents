@@ -50,7 +50,7 @@ func admitted(t *testing.T, res collect.Result) {
 		t.Fatal(err)
 	}
 	r := v1alpha1.TakeCarePeakReview{Status: v1alpha1.TakeCarePeakReviewStatus{Peaks: res.Peaks, Findings: res.Findings, Verdicts: res.Verdicts,
-		Plan: &v1alpha1.PeakPlan{Changes: res.Changes}, BlindSpots: res.BlindSpots, Notes: res.Notes, Counts: &res.Counts}}
+		Plan: &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}, BlindSpots: res.BlindSpots, Notes: res.Notes, Counts: &res.Counts}}
 	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&r)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,11 @@ func admitted(t *testing.T, res collect.Result) {
 			}
 		}
 	}
-	res.Counts = v1alpha1.PeakReviewCounts{}
+	// The floor has a bound of its own.
+	if raw, err := json.Marshal([]any{res.Floor, res.FloorIncomplete}); err != nil || len(raw) > v1alpha1.MaxReviewFloorBytes {
+		t.Errorf("a floor of %d bytes, %v", len(raw), err)
+	}
+	res.Counts, res.Floor, res.FloorIncomplete = v1alpha1.PeakReviewCounts{}, nil, nil
 	if raw, err := json.Marshal(res); err != nil || len(raw) > v1alpha1.MaxReviewResultBytes {
 		t.Errorf("%d bytes, %v", len(raw), err)
 	}
@@ -128,16 +132,25 @@ func TestBudgetNames(t *testing.T) {
 func TestFullResult(t *testing.T) {
 	loud := padded("a", 63)
 	var objects strings.Builder
-	for i := range 25 {
-		objects.WriteString(in(loud, ranged(padded(fmt.Sprintf("range-%02d", i), 253), fmt.Sprintf("%dm", i+1))))
+	// Two maximums of memory under what every container's policy sets, beside
+	// the CPU's of the range the finding is on: each names its own range, and
+	// all have the longest names there are.
+	memory := strings.Replace(ranged(padded("range-1", 253), "1Gi"), "{cpu:", "{memory:", 1)
+	objects.WriteString(in(loud, ranged(padded("range-0", 253), "1")+memory+strings.NewReplacer("type: Container", "type: Pod", "range-1", "range-2").Replace(memory)))
+	const many = 12
+	boxes, policies := make([]string, 0, many), make([]string, 0, many)
+	for i := range many {
+		box := padded(fmt.Sprintf("c%02d", i), 63)
+		boxes = append(boxes, "{name: "+box+", resources: {requests: {cpu: 500m}}}")
+		policies = append(policies, "{containerName: "+box+", minAllowed: {cpu: 4, memory: 8Gi}}")
 	}
 	for i := range 110 {
 		name := padded(fmt.Sprintf("api-%03d", i), 253)
-		objects.WriteString(in(loud, workload(name, requested)+
-			strings.Replace(vpa(name, "", "{containerName: '*', minAllowed: {cpu: 4}}", "{}"), "kind: Deployment, name: api", "kind: Deployment, name: "+name, 1)))
-		if i < 60 {
-			objects.WriteString(in(loud, strings.Replace(ranged(padded(fmt.Sprintf("bad-%02d", i), 253), "1"), "type: Container", "type: Other", 1)))
-		}
+		objects.WriteString(in(loud, workload(name, "containers: ["+strings.Join(boxes, ", ")+"]")+
+			strings.Replace(vpa(name, "", strings.Join(policies, ", "), "{}"), "kind: Deployment, name: api", "kind: Deployment, name: "+name, 1)))
+	}
+	for i := range 60 {
+		objects.WriteString(in(loud, strings.Replace(ranged(padded(fmt.Sprintf("bad-%03d", i), 253), "1"), "type: Container", "type: Other", 1)))
 	}
 	scope := []string{loud, "quiet", "still"}
 	for _, ns := range scope[1:] {

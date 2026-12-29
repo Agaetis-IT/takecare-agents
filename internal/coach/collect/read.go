@@ -51,6 +51,7 @@ type space struct {
 	name      string
 	workloads []*workload
 	hpas      []*autoscaler
+	quotas    []*quota
 	ranges    []*limitRange
 	budgets   []*budget
 	vpas      []*vpa
@@ -60,11 +61,20 @@ type space struct {
 	// hpaUnread says that an autoscaler of the list was not read, and not
 	// the whole kind: a workload without one may be the one it scales.
 	hpaUnread bool
-	// filled are the requests a LimitRange gives a container without one:
-	// the smallest of several. limited says that one gives a container a
-	// CPU limit. Set by link.
-	filled  map[corev1.ResourceName]*quantity
-	limited bool
+	// filled are the requests a LimitRange gives a container without one,
+	// and bounded the limits: the smallest of several. split are those of
+	// several that differ, whose one Kubernetes does not say. Set by link.
+	filled, bounded map[corev1.ResourceName]*quantity
+	split           map[filling]bool
+	// bars are what the LimitRanges together hold a container or a pod to.
+	// Set by link, which drops the ranges: no check goes through them.
+	bars map[barred]bar
+	// held are the amounts a quota of the namespace bounds. Set by link.
+	held map[filling]bool
+	// unread are the workloads named by their list and not read.
+	// vpasUnread says that a VPA may act on the namespace and was not read.
+	unread     []v1alpha1.WorkloadRef
+	vpasUnread bool
 	// selected says that disruption matched each workload with the budgets,
 	// and needs are the projected pods it counts at each peak.
 	selected bool
@@ -93,21 +103,83 @@ func (s *space) link() {
 			w.vpas = append(w.vpas, v)
 		}
 	}
-	s.filled = map[corev1.ResourceName]*quantity{}
+	s.reduce()
+}
+
+// filling is an amount of a container: its limit, or its request.
+type filling struct {
+	r     corev1.ResourceName
+	limit bool
+}
+
+// barred is what a type of item bounds: a container's resource, or a pod's.
+type barred struct {
+	in corev1.LimitType
+	r  corev1.ResourceName
+}
+
+// bar is what the items of one type hold a resource to: their lowest
+// maximum, the first one by name of the range that has it, the lowest one
+// that is not zero, since the VPA takes zero as none, and their highest
+// minimum.
+type bar struct {
+	most, cap, least *quantity
+	in, capIn        string
+}
+
+// reduce keeps of the LimitRanges what the checks need, and of the quotas
+// which amounts they bound, once: what a check costs then depends neither on
+// how many ranges there are nor on the peaks.
+func (s *space) reduce() {
+	s.filled, s.bounded = map[corev1.ResourceName]*quantity{}, map[corev1.ResourceName]*quantity{}
+	s.split, s.bars = map[filling]bool{}, map[barred]bar{}
+	fill := func(into map[corev1.ResourceName]*quantity, r corev1.ResourceName, limit bool, q *quantity) {
+		had := into[r]
+		if q == nil {
+			return
+		}
+		if had == nil || q.Cmp(had.Quantity) < 0 {
+			into[r] = q
+		}
+		if had != nil && q.Cmp(had.Quantity) != 0 {
+			s.split[filling{r, limit}] = true
+		}
+	}
 	for _, l := range s.ranges {
 		for _, i := range l.items {
-			if i.Type != corev1.LimitTypeContainer {
-				continue
-			}
 			for _, r := range resources {
-				// The API server derives a default request from the default
-				// limit, and that one from the maximum.
-				q := cmp.Or(i.DefaultRequest.of(r), i.Default.of(r), i.Max.of(r))
-				if q != nil && (s.filled[r] == nil || q.Cmp(s.filled[r].Quantity) < 0) {
-					s.filled[r] = q
+				if i.Type == corev1.LimitTypeContainer {
+					// The API server derives a default limit from the maximum,
+					// and a default request from that limit, else from the
+					// minimum (defaults.go, SetDefaults_LimitRangeItem).
+					limit := cmp.Or(i.Default.of(r), i.Max.of(r))
+					fill(s.bounded, r, true, limit)
+					fill(s.filled, r, false, cmp.Or(i.DefaultRequest.of(r), limit, i.Min.of(r)))
 				}
+				k := barred{i.Type, r}
+				b := s.bars[k]
+				if q := i.Max.of(r); q != nil {
+					if b.most == nil || q.Cmp(b.most.Quantity) < 0 {
+						b.most, b.in = q, l.name
+					}
+					if !q.IsZero() && (b.cap == nil || q.Cmp(b.cap.Quantity) < 0) {
+						b.cap, b.capIn = q, l.name
+					}
+				}
+				if q := i.Min.of(r); q != nil && (b.least == nil || q.Cmp(b.least.Quantity) > 0) {
+					b.least = q
+				}
+				s.bars[k] = b
 			}
-			s.limited = s.limited || i.Default.CPU != nil || i.Max.CPU != nil
+		}
+	}
+	s.ranges = nil
+	s.held = map[filling]bool{}
+	for _, q := range s.quotas {
+		for _, a := range counted {
+			if a.r != "" && q.hard[string(a.name)] != nil {
+				s.held[filling{a.r, a.limits}] = true
+			}
 		}
 	}
 }
@@ -118,6 +190,8 @@ func (s *space) keep(o any) {
 		s.workloads = append(s.workloads, o)
 	case *autoscaler:
 		s.hpas = append(s.hpas, o)
+	case *quota:
+		s.quotas = append(s.quotas, o)
 	case *limitRange:
 		s.ranges = append(s.ranges, o)
 	case *budget:
@@ -176,6 +250,7 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 				taken[ns] = cl
 			}
 			if cl.NotReady || by != nil {
+				rv.unlisted = true
 				rv.blind(v1alpha1.PeakBlindConnectorNotReady, cl.Connector+":"+ns, objectChecks)
 				continue
 			}
@@ -189,6 +264,7 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 	}
 	for _, ns := range in.Spec.Scope.Namespaces {
 		if taken[string(ns)] == nil {
+			rv.unlisted = true
 			rv.blind(v1alpha1.PeakBlindConnectorNotReady, string(ns), objectChecks)
 		}
 	}
@@ -385,9 +461,16 @@ func (b *batch) unread(rv *review, why v1alpha1.PeakBlindSpotReason, name string
 	b.space.partial[b.kind] = true
 	b.space.hpaUnread = b.space.hpaUnread || b.kind == kindHPA && name != ""
 	checks := blinds[b.kind]
-	if b.kind == kindVPA && why != notListed[kindVPA] {
+	switch {
+	case b.kind == kindVPA && why != notListed[kindVPA]:
 		// One is there that may move the request the projection divides by.
-		checks = append(slices.Clone(checks), projectionChecks...)
+		b.space.vpasUnread = true
+		checks = append(slices.Clone(checks), needChecks...)
+	case b.kind != kindDeployment && b.kind != kindStatefulSet:
+	case name == "":
+		rv.unlisted = true
+	default:
+		b.space.unread = append(b.space.unread, v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(b.space.name), Kind: v1alpha1.PeakWorkloadKind(b.kind[1]), Name: name})
 	}
 	switch {
 	case why == notListed[b.kind]:

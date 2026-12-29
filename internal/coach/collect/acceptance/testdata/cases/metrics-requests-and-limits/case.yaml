@@ -1,0 +1,21 @@
+description: >-
+  Spec 19 §5.6 (U-REQ, U-LIM) and §5.3 (R-LIM) on a fixed workload of 2 pods:
+  1.2 cores times 200 % is 1.2 a pod, shared as the containers used it, 0.5
+  and 0.1: 1 core for app, at its limit, and twice its request; 0.2 for proxy,
+  twice its own. Memory follows the load: 400Mi of 512Mi for app, 116Mi of
+  128Mi for proxy, within 10 % of it. app's limit with the margin, 1.2, passes
+  the LimitRange's 1.1. 2.4 cores over 0.6 a pod are 4 pods.
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 200

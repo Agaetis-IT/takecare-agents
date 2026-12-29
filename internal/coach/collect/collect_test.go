@@ -135,6 +135,7 @@ spec:
   template:
     metadata: {labels: {app: %[1]s}}
     spec: {%[2]s}
+status: {replicas: 2}
 `, name, containers)
 }
 
@@ -253,7 +254,7 @@ func TestAutoscaling(t *testing.T) {
 		{name: "another kind of workload", objects: strings.Replace(hpa("roll", "roll", cpuTarget, "[]"), "apiVersion: apps/v1, kind: Deployment", "apiVersion: argoproj.io/v1alpha1, kind: Rollout", 1),
 			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/roll: [H-MAX H-HEAD H-REQ H-ACT H-FIX V-HPA]"}},
 		{name: "another version of the workload's group", objects: strings.Replace(hpa("old", "api", cpuTarget, "[]"), "apiVersion: apps/v1", "apiVersion: apps/v1beta1", 1),
-			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/old: [H-MAX H-HEAD H-REQ H-ACT H-FIX D-ZERO D-NONE V-HPA]"}},
+			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/old: [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX V-HPA]"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := review(t, input(shop), tc.objects+pdb("api", "api", "maxUnavailable: 1"))
@@ -418,8 +419,10 @@ func failed(s string) map[string]any {
 }
 
 const (
-	hpaBlinds = ": [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD D-ZERO D-NONE N-CAP N-HEAD N-AUTO N-ADDR U-REQ U-LIM V-MAX V-HPA]"
-	allObject = "[H-MAX H-HEAD H-REQ H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE D-OVER N-CAP N-HEAD N-AUTO N-ADDR N-FIT U-REQ U-LIM V-MAX V-HPA V-MULTI]"
+	hpaBlinds   = ": [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE N-CAP N-HEAD N-AUTO N-ADDR U-REQ U-LIM V-MAX V-HPA]"
+	rangeBlinds = ": [H-REQ R-QUO R-HEAD R-LIM U-REQ U-LIM V-MAX]"
+	vpaBlinds   = ": [H-MAX H-HEAD H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX V-HPA V-MULTI]"
+	allObject   = "[H-MAX H-HEAD H-REQ H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE D-OVER N-CAP N-HEAD N-AUTO N-ADDR N-FIT U-REQ U-LIM V-MAX V-HPA V-MULTI]"
 )
 
 // Every way a read fails is a blind spot naming what it blinds, never a
@@ -427,7 +430,6 @@ const (
 func TestUnread(t *testing.T) {
 	const (
 		dBlinds   = ": [D-ZERO D-NONE D-OVER]"
-		rBlinds   = ": [H-REQ R-LIM V-MAX]"
 		forbidden = `failed to list resources: x is forbidden: User "u" cannot list resource "x"`
 		notServed = `failed to list resources: no matches for kind "X" in version "v1"`
 		gone      = `failed to get resource: poddisruptionbudgets.policy "p" not found`
@@ -446,11 +448,11 @@ func TestUnread(t *testing.T) {
 		{"a server not reached", base, []collecttest.Answer{fail(list, scaling, hpaKind, "", "unreachable"), fail(list, policy, pdbKind, "", timeout)},
 			[]string{"AnswerCut kubernetes:shop/PodDisruptionBudget" + dBlinds, "ConnectorNotReady kubernetes:shop/HorizontalPodAutoscaler" + hpaBlinds}, nil},
 		{"a call refused", workload("api", bare) + hpa("api", "api", cpuTarget, healthy) + pdb("p", "api", "maxUnavailable: 1"),
-			[]collecttest.Answer{fail(list, "v1", rangeK, "", "notAllowed")}, []string{"ConnectorNotReady kubernetes:shop/LimitRange" + rBlinds}, nil},
+			[]collecttest.Answer{fail(list, "v1", rangeK, "", "notAllowed")}, []string{"ConnectorNotReady kubernetes:shop/LimitRange" + rangeBlinds}, nil},
 		{"budgets forbidden", base, []collecttest.Answer{says(list, policy, pdbKind, "", failed(forbidden))}, []string{"PDBNotListed kubernetes" + dBlinds}, nil},
 		{"budgets not served", base, []collecttest.Answer{says(list, policy, pdbKind, "", failed(notServed))}, []string{"PDBNotListed kubernetes" + dBlinds}, nil},
 		{"another kind forbidden", base + pdb("p", "api", "maxUnavailable: 1"), []collecttest.Answer{says(list, "v1", rangeK, "", failed(forbidden))},
-			[]string{"ConnectorNotReady kubernetes:shop/LimitRange" + rBlinds}, nil},
+			[]string{"ConnectorNotReady kubernetes:shop/LimitRange" + rangeBlinds}, nil},
 		{"another error", base, []collecttest.Answer{says(list, policy, pdbKind, "", failed("etcdserver: request timed out"))},
 			[]string{"AnswerUnknown kubernetes:shop/PodDisruptionBudget" + dBlinds}, nil},
 		{"an object gone since its list", base + pdb("p", "api", "maxUnavailable: 1") + pdb("web", "web", "maxUnavailable: 1"),

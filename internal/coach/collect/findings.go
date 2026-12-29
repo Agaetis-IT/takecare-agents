@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -49,7 +50,12 @@ var rules = map[v1alpha1.PeakCheck]struct {
 	v1alpha1.CheckHPARequest:    {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
 	v1alpha1.CheckHPAActive:     {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
 	v1alpha1.CheckFixedReplicas: {v1alpha1.LayerAutoscaling, v1alpha1.PeakTight},
+	v1alpha1.CheckQuota:         {v1alpha1.LayerQuota, v1alpha1.PeakGives},
+	v1alpha1.CheckQuotaHeadroom: {v1alpha1.LayerQuota, v1alpha1.PeakTight},
 	v1alpha1.CheckLimitRange:    {v1alpha1.LayerQuota, v1alpha1.PeakGives},
+	v1alpha1.CheckRequestUse:    {v1alpha1.LayerRequests, v1alpha1.PeakTight},
+	v1alpha1.CheckLimitUse:      {v1alpha1.LayerRequests, v1alpha1.PeakGives},
+	v1alpha1.CheckVPAMax:        {v1alpha1.LayerVertical, v1alpha1.PeakTight},
 	v1alpha1.CheckPDBZero:       {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
 	v1alpha1.CheckPDBNone:       {v1alpha1.LayerDisruption, v1alpha1.PeakWatch},
 	v1alpha1.CheckPDBOverlap:    {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
@@ -75,6 +81,21 @@ type review struct {
 	unseen []unseen
 	// metrics is the metrics connector's name, in blind spots.
 	metrics string
+	// headroom is the spec's margin in percent, and warmup the peak's
+	// preparation.
+	headroom int
+	warmup   time.Duration
+	// fixes are the changes that raise a value, by the id of the finding
+	// they close; raised counts them, and unraised those past maxKept.
+	fixes            map[string][]v1alpha1.PeakChange
+	raised, unraised int
+	// partly says that the baseline of the workload at hand does not hold
+	// its whole use: what it finds holds, and no value is proposed from it.
+	partly bool
+	// floors are the peaks', and unlisted says that some of the scope's
+	// workloads are not even named.
+	floors   map[v1alpha1.PeakName]*ledger
+	unlisted bool
 }
 
 // place is what one finding is about. No peak is every future one.
@@ -82,6 +103,11 @@ type place struct {
 	peak     v1alpha1.PeakName
 	check    v1alpha1.PeakCheck
 	workload v1alpha1.WorkloadRef
+}
+
+// id is the finding's at a peak.
+func (p place) id(peak v1alpha1.PeakName) string {
+	return fmt.Sprintf("%s/%s/%s/%s/%s", p.check, peak, p.workload.Namespace, p.workload.Kind, p.workload.Name)
 }
 
 // hit is one check that found something on a workload.
@@ -197,7 +223,9 @@ func (rv *review) result() Result {
 		out.Verdicts = append(out.Verdicts, v1alpha1.PeakVerdictLine{Peak: peak, Verdict: verdict(peak, out.Findings)})
 	}
 	out.count()
-	out.bound(v1alpha1.MaxReviewResultBytes)
+	out.bound(v1alpha1.MaxReviewResultBytes, rv.fixes)
+	out.Counts.ChangesOmitted += int32(rv.unraised) //nolint:gosec // see count
+	out.Floor, out.FloorIncomplete = rv.floor()
 	return out
 }
 
@@ -218,6 +246,10 @@ func (rv *review) listed() []v1alpha1.PeakNote {
 	return out
 }
 
+// heldBack ends the ref of a peak's blind spot on them. No name holds a
+// space, so no other ref ends so.
+const heldBack = " baselines held back"
+
 // unsaid declares, by peak, the baselines held back whose note the API's
 // bound cuts: no finding says it, and a projection from one is too low.
 func (rv *review) unsaid(notes []v1alpha1.PeakNote) {
@@ -234,7 +266,7 @@ func (rv *review) unsaid(notes []v1alpha1.PeakNote) {
 	}
 	for _, peak := range rv.future {
 		if n := lost[peak]; n > 0 {
-			rv.blindAt(peak, v1alpha1.PeakBlindNoBaselineData, fmt.Sprintf("%s: %d baselines held back", rv.metrics, n), projectionChecks)
+			rv.blindAt(peak, v1alpha1.PeakBlindNoBaselineData, fmt.Sprintf("%s: %d%s", rv.metrics, n, heldBack), needChecks)
 		}
 	}
 }
@@ -267,7 +299,7 @@ func shareNotes(notes []v1alpha1.PeakNote) []v1alpha1.PeakNote {
 func (h *hit) at(peak v1alpha1.PeakName) v1alpha1.PeakFinding {
 	object := h.object
 	return v1alpha1.PeakFinding{
-		ID:    fmt.Sprintf("%s/%s/%s/%s/%s", h.check, peak, h.workload.Namespace, h.workload.Kind, h.workload.Name),
+		ID:    h.id(peak),
 		Check: h.check, Layer: rules[h.check].layer, Peak: peak, Severity: h.severity,
 		Object: &object, Facts: h.facts,
 	}
@@ -299,13 +331,22 @@ func (r *Result) count() {
 
 // bound cuts the lists to the API's bounds, then to limit bytes in all.
 // The changes follow the findings kept, so that no change closes a finding
-// the review does not show.
-func (r *Result) bound(limit int) {
-	all := len(changes(r.Findings))
+// the review does not show. The floor has bounds of its own.
+func (r *Result) bound(limit int, fixes map[string][]v1alpha1.PeakChange) {
+	// The namespace of a finding that a change closes.
+	ofClosed := func(f v1alpha1.PeakFinding) string {
+		if f.Check != v1alpha1.CheckPDBNone && len(fixes[f.ID]) == 0 {
+			return ""
+		}
+		return ofFinding(f)
+	}
+	all := len(changes(r.Findings, fixes))
 	// An id no list key could hold is never written.
 	r.Findings = slices.DeleteFunc(r.Findings, func(f v1alpha1.PeakFinding) bool { return !validID(f.ID) })
 	r.Findings = share(r.Findings, v1alpha1.MaxPeakFindings, ofFinding, ofClosed)
-	r.Changes = share(changes(r.Findings), v1alpha1.MaxPeakChanges, ofChange)
+	r.Changes = changes(r.Findings, fixes)
+	closed, served := closable(r.Changes, r.Findings, v1alpha1.MaxPeakChanges)
+	r.Changes = closing(r.Changes, closed)
 	blind, notes := len(r.BlindSpots), len(r.Notes)
 	// Those of one peak, which come last, are the last to go, but leave the
 	// others half of the room.
@@ -314,6 +355,17 @@ func (r *Result) bound(limit int) {
 		first = blind
 	}
 	spots, own := r.BlindSpots[:first], r.BlindSpots[first:]
+	// A peak's baselines held back stay said before anything else of its own.
+	lost := map[v1alpha1.PeakName]bool{}
+	for _, b := range own {
+		lost[b.Peak] = lost[b.Peak] || strings.HasSuffix(b.Ref, heldBack)
+	}
+	ofPeak := func(b v1alpha1.PeakBlindSpot) string {
+		if lost[b.Peak] && !strings.HasSuffix(b.Ref, heldBack) {
+			return ""
+		}
+		return string(b.Peak)
+	}
 	own = share(own, v1alpha1.MaxPeakBlindSpots-min(len(spots), v1alpha1.MaxPeakBlindSpots/2), ofPeak, ofSpot)
 	spots = share(spots, v1alpha1.MaxPeakBlindSpots-len(own), ofSpot)
 	r.BlindSpots = slices.Concat(spots, own)
@@ -327,16 +379,25 @@ func (r *Result) bound(limit int) {
 	// of the cap.
 	r.Notes = cut(r.Notes, &over, ofHeld)
 	// Each namespace's own first, whatever the others hold.
-	r.Changes = cut(r.Changes, &over, ofChange)
+	r.reopen(closed, served, &over)
 	spots = cut(spots, &over, ofSpot)
 	own = cut(own, &over, ofPeak, ofSpot)
-	r.Findings = cut(r.Findings, &over, ofFinding, ofClosed)
+	r.Findings = cut(r.Findings, &over, ofFinding, func(f v1alpha1.PeakFinding) string {
+		if !closed[f.ID] {
+			return ""
+		}
+		return ofFinding(f)
+	})
 	thin(r.Findings, &over)
-	r.Changes = cut(r.Changes, &over)
+	r.reopen(closed, nil, &over)
 	spots = cut(spots, &over)
-	r.BlindSpots = slices.Concat(spots, cut(own, &over))
+	r.BlindSpots = slices.Concat(spots, cut(own, &over, ofPeak))
 	r.Findings = cut(r.Findings, &over)
-	r.Changes = closing(r.Changes, r.Findings)
+	shown := map[string]bool{}
+	for _, f := range r.Findings {
+		shown[f.ID] = closed[f.ID]
+	}
+	r.Changes = closing(r.Changes, shown)
 
 	r.Counts.FindingsOmitted = r.Counts.Findings - int32(len(r.Findings)) //nolint:gosec // see count
 	r.Counts.ChangesOmitted = int32(all - len(r.Changes))                 //nolint:gosec // see count
@@ -352,18 +413,6 @@ func ofFinding(f v1alpha1.PeakFinding) string {
 	}
 	return f.Object.Namespace
 }
-
-// ofClosed is the namespace of a finding that a change closes.
-func ofClosed(f v1alpha1.PeakFinding) string {
-	if f.Check != v1alpha1.CheckPDBNone {
-		return ""
-	}
-	return ofFinding(f)
-}
-
-func ofChange(c v1alpha1.PeakChange) string { return c.Target.Namespace }
-
-func ofPeak(b v1alpha1.PeakBlindSpot) string { return string(b.Peak) }
 
 // ofHeld makes each note of a baseline held back its own share.
 func ofHeld(n v1alpha1.PeakNote) string {
@@ -427,14 +476,33 @@ func share[T any](list []T, limit int, of ...func(T) string) []T {
 	return out
 }
 
-// changes are what would close the findings, one per workload, numbered in
-// the findings' order. Two workloads of the same name but of another kind
+// changes are what would close the findings, numbered in their order: one
+// per field and peak, whose value closes all those that raise it, and one
+// budget per workload. Two workloads of the same name but of another kind
 // need a budget each: the second one's is named after its kind too.
-func changes(findings []v1alpha1.PeakFinding) []v1alpha1.PeakChange {
+func changes(findings []v1alpha1.PeakFinding, fixes map[string][]v1alpha1.PeakChange) []v1alpha1.PeakChange {
 	var out []v1alpha1.PeakChange
 	at := map[v1alpha1.ObjectReference]int{}
 	named := map[v1alpha1.ObjectReference]bool{}
+	type field struct {
+		peak   v1alpha1.PeakName
+		target v1alpha1.ObjectReference
+		path   string
+	}
+	fields := map[field]int{}
 	for _, f := range findings {
+		for _, c := range fixes[f.ID] {
+			k := field{f.Peak, *c.Target, c.Field}
+			i, known := fields[k]
+			if !known {
+				i, c.ID = len(out), "c-"+strconv.Itoa(len(out)+1)
+				fields[k], out = i, append(out, c)
+			}
+			if higher(c.To, out[i].To) {
+				out[i].To = c.To
+			}
+			out[i].Closes = append(out[i].Closes, f.ID)
+		}
 		if f.Check != v1alpha1.CheckPDBNone {
 			continue
 		}
@@ -459,6 +527,13 @@ func changes(findings []v1alpha1.PeakFinding) []v1alpha1.PeakChange {
 	return out
 }
 
+// higher compares two values the collector wrote itself.
+func higher(a, b string) bool {
+	x, errX := resource.ParseQuantity(a)
+	y, errY := resource.ParseQuantity(b)
+	return errX == nil && errY == nil && x.Cmp(y) > 0
+}
+
 // budgetName is <name>-<kind>, in lower case. When another budget has that
 // name or an object's cannot be that long, a digest ends it.
 func budgetName(o *v1alpha1.ObjectReference, try int) string {
@@ -472,16 +547,69 @@ func budgetName(o *v1alpha1.ObjectReference, try int) string {
 	return strings.TrimRight(name[:min(len(name), maxText-len(end))], "-.") + end
 }
 
-// closing keeps of the changes what closes a finding still shown, numbered
-// again in their order.
-func closing(changes []v1alpha1.PeakChange, findings []v1alpha1.PeakFinding) []v1alpha1.PeakChange {
-	shown := map[string]bool{}
-	for _, f := range findings {
-		shown[f.ID] = true
+// closable are the ids of the findings whose changes, all of them, fit in
+// limit: one with a part of its changes would not be closed, and a request
+// could pass the limit its other change raises. Each namespace's first that
+// fits comes first, which it returns apart, then the others in their order.
+func closable(all []v1alpha1.PeakChange, findings []v1alpha1.PeakFinding, limit int) (closed, first map[string]bool) {
+	by := map[string][]int{}
+	for i, c := range all {
+		for _, id := range c.Closes {
+			by[id] = append(by[id], i)
+		}
 	}
+	closed, first = map[string]bool{}, map[string]bool{}
+	used, served := map[int]bool{}, map[string]bool{}
+	take := func(id string) bool {
+		more := 0
+		for _, i := range by[id] {
+			if !used[i] {
+				more++
+			}
+		}
+		if len(by[id]) == 0 || len(used)+more > limit {
+			return false
+		}
+		for _, i := range by[id] {
+			used[i] = true
+		}
+		closed[id] = true
+		return true
+	}
+	for _, f := range findings {
+		if in := ofFinding(f); in != "" && !served[in] && take(f.ID) {
+			served[in], first[f.ID] = true, true
+		}
+	}
+	for _, f := range findings {
+		if !closed[f.ID] {
+			take(f.ID)
+		}
+	}
+	return closed, first
+}
+
+// reopen drops the changes of the last findings, all of each one's together,
+// until over bytes are gone, but for those that stay.
+func (r *Result) reopen(closed, stay map[string]bool, over *int) {
+	for i := len(r.Findings) - 1; i >= 0 && *over > 0; i-- {
+		id := r.Findings[i].ID
+		if !closed[id] || stay[id] {
+			continue
+		}
+		delete(closed, id)
+		had := size(r.Changes)
+		r.Changes = closing(r.Changes, closed)
+		*over -= had - size(r.Changes)
+	}
+}
+
+// closing keeps of the changes those of the findings closed, numbered again
+// in their order.
+func closing(changes []v1alpha1.PeakChange, closed map[string]bool) []v1alpha1.PeakChange {
 	var out []v1alpha1.PeakChange
 	for _, c := range changes {
-		if c.Closes = slices.DeleteFunc(c.Closes, func(id string) bool { return !shown[id] }); len(c.Closes) > 0 {
+		if c.Closes = slices.DeleteFunc(c.Closes, func(id string) bool { return !closed[id] }); len(c.Closes) > 0 {
 			c.ID = "c-" + strconv.Itoa(len(out)+1)
 			out = append(out, c)
 		}
@@ -513,7 +641,7 @@ func cut[T any](list []T, over *int, of ...func(T) string) []T {
 // others, else how many there were, at the first one's field.
 func thinned(facts []v1alpha1.PeakFact) []v1alpha1.PeakFact {
 	first := facts[0]
-	if !slices.Contains([]string{factRequests, factBudgets, factConflicts, factOmitted}, first.Name) {
+	if !slices.Contains([]string{factRequests, factBudgets, factConflicts, factPassed, factOmitted}, first.Name) {
 		first = count(factOmitted, len(facts), first.From)
 	}
 	return []v1alpha1.PeakFact{first}

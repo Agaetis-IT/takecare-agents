@@ -1,0 +1,21 @@
+description: >-
+  Spec 19 §5.3 (R-QUO, R-HEAD): 0.8 cores times 300 % over 0.35 a pod is 7
+  pods, 4 more than the 3 that run, and 6 more with the margin of 20 % (9). A
+  pod asks for 500m and 256Mi. The quota has 2.5 of 4 cores used: 4.5 gives.
+  It has 1Gi of 2Gi used: 2Gi fits, 2.5Gi with the margin does not. Its 4 of
+  10 cores of limits take 6 more to the last one. 5 of 10 pods: 9 fit, 11 do
+  not. §6.3: "a quota's to adds what the projected pods add", with the margin.
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

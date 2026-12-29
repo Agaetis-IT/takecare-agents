@@ -119,7 +119,7 @@ func (s *space) disruption(ctx context.Context, rv *review, peak v1alpha1.PeakNa
 			find(v1alpha1.CheckPDBOverlap, w, s.reference(groupPolicy, kindPDB, s.budgets[w.budgets[0]].name),
 				count(factBudgets, len(w.budgets), "spec.selector"))
 		case len(w.budgets) == 0 && own.n >= 2 && !s.partial[kindPDB]:
-			find(v1alpha1.CheckPDBNone, w, v1alpha1.ObjectReference{Group: "apps", Kind: string(w.ref.Kind), Namespace: s.name, Name: w.ref.Name},
+			find(v1alpha1.CheckPDBNone, w, w.object(),
 				count(factPods, own.n, own.from))
 		}
 	}
@@ -131,7 +131,7 @@ func (s *space) disruption(ctx context.Context, rv *review, peak v1alpha1.PeakNa
 func zeroFacts(w *workload, b *budget, at pods, said []v1alpha1.PeakFact) []v1alpha1.PeakFact {
 	list := []v1alpha1.PeakFact{count(factPods, at.n, at.from), count(b.field, b.limit(at.n), "spec."+b.field)}
 	if v := w.vpa(); v != nil && slices.Contains([]string{vpaRecreate, vpaAuto, vpaInPlace}, v.mode) {
-		list = append(list, v1alpha1.PeakFact{Name: "verticalPodAutoscaler", Value: v.name, From: "spec.updatePolicy.updateMode"})
+		list = append(list, v.fact("spec.updatePolicy.updateMode"))
 	}
 	return slices.DeleteFunc(list, func(f v1alpha1.PeakFact) bool { return slices.Contains(said, f) })
 }

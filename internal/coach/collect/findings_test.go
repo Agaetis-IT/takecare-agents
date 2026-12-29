@@ -76,7 +76,7 @@ func TestFindingID(t *testing.T) {
 
 // closes is sorted and holds each id once.
 func TestCloses(t *testing.T) {
-	got := changes([]v1alpha1.PeakFinding{none("z", "api"), none("a", "api"), none("z", "api")})
+	got := changes([]v1alpha1.PeakFinding{none("z", "api"), none("a", "api"), none("z", "api")}, nil)
 	if len(got) != 1 || !slices.Equal(got[0].Closes, []string{"D-NONE/a/shop/Deployment/api", "D-NONE/z/shop/Deployment/api"}) {
 		t.Errorf("changes = %+v", got)
 	}
@@ -115,7 +115,7 @@ func omitted(r Result) sizes {
 // Each list is cut to the API's bound, and what is cut is counted.
 func TestBounds(t *testing.T) {
 	r := many(250)
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	if diff := cmp.Diff(sizes{100, 50, 200, 100}, lengths(r)); diff != "" {
 		t.Errorf("lists (-want +got):\n%s", diff)
 	}
@@ -137,10 +137,10 @@ func TestClosesNamesNoCutFinding(t *testing.T) {
 		}
 		return r
 	}
-	full := capped(func() Result { r := twice(); r.bound(1 << 30); return r }())
+	full := capped(func() Result { r := twice(); r.bound(1<<30, nil); return r }())
 	for _, limit := range []int{1 << 30, full - 1, full / 2, full / 4, full / 20} {
 		r := twice()
-		r.bound(limit)
+		r.bound(limit, nil)
 		shown := map[string]bool{}
 		for _, f := range r.Findings {
 			shown[f.ID] = true
@@ -161,7 +161,7 @@ func TestClosesAcrossPeaks(t *testing.T) {
 	for i := range v1alpha1.MaxPeakFindings + 20 {
 		r.Findings = append(r.Findings, none(fmt.Sprintf("p-%03d", i), "api"))
 	}
-	r.bound(1 << 30)
+	r.bound(1<<30, nil)
 	if len(r.Changes) != 1 || len(r.Changes[0].Closes) != v1alpha1.MaxPeakFindings {
 		t.Fatalf("changes = %+v", r.Changes)
 	}
@@ -176,7 +176,7 @@ func TestClosesAcrossPeaks(t *testing.T) {
 func TestBadID(t *testing.T) {
 	r := Result{Findings: []v1alpha1.PeakFinding{none("p", "a\u202eb"), none("p", "api")}}
 	r.count()
-	r.bound(1 << 30)
+	r.bound(1<<30, nil)
 	if len(r.Findings) != 1 || len(r.Changes) != 1 || r.Changes[0].Closes[0] != none("p", "api").ID || r.Counts.FindingsOmitted != 1 || r.Counts.ChangesOmitted != 1 {
 		t.Errorf("result = %+v", r)
 	}
@@ -186,7 +186,7 @@ func TestBadID(t *testing.T) {
 // and the findings, but for the namespace's first of each.
 func TestByteCap(t *testing.T) {
 	whole := many(40)
-	whole.bound(1 << 30)
+	whole.bound(1<<30, nil)
 	total := capped(whole)
 	want := []sizes{{40, 40, 40, 39}, {40, 39, 40, 0}, {40, 1, 35, 0}, {38, 1, 1, 0}}
 	drops := []int{1, 0, 0, 0}
@@ -195,7 +195,7 @@ func TestByteCap(t *testing.T) {
 	}
 	for i, over := range drops {
 		r := many(40)
-		r.bound(total - over)
+		r.bound(total-over, nil)
 		if diff := cmp.Diff(want[i], lengths(r)); diff != "" {
 			t.Errorf("%d bytes over (-want +got):\n%s", over, diff)
 		}
@@ -210,9 +210,78 @@ func TestByteCap(t *testing.T) {
 			r.Findings[i].Facts = append(r.Findings[i].Facts, v1alpha1.PeakFact{Name: fmt.Sprint("f", n), Value: strings.Repeat("9", 253), From: strings.Repeat("x", 253)})
 		}
 	}
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	if n := capped(r); n > v1alpha1.MaxReviewResultBytes || len(r.Findings) < 40 || len(r.Changes) != 1 {
 		t.Errorf("%d bytes, %+v", n, lengths(r))
+	}
+}
+
+// A finding's changes stay or go together, at the API's count as at every
+// byte: whatever is cut, a finding a change says it closes has all of its
+// own. One too large for the room left is passed over for the next.
+func TestWholeFindings(t *testing.T) {
+	const each = 3
+	build := func(sizes ...int) (Result, map[string][]v1alpha1.PeakChange) {
+		var r Result
+		fixes := map[string][]v1alpha1.PeakChange{}
+		for i, n := range sizes {
+			f := none("p", fmt.Sprintf("api-%02d", i))
+			f.ID, f.Check = fmt.Sprintf("U-REQ/%02d", i), v1alpha1.CheckRequestUse
+			r.Findings = append(r.Findings, f)
+			for c := range n {
+				fixes[f.ID] = append(fixes[f.ID], v1alpha1.PeakChange{Kind: v1alpha1.ChangeRaiseRequest, Target: f.Object, Field: fmt.Sprint("f", c), To: "1"})
+			}
+		}
+		r.count()
+		return r, fixes
+	}
+	had := func(r Result) map[string]int {
+		out := map[string]int{}
+		for _, c := range r.Changes {
+			for _, id := range c.Closes {
+				out[id]++
+			}
+		}
+		return out
+	}
+
+	// 60 do not fit, 48 do, 3 no longer do and 2 do.
+	r, fixes := build(60, 48, 3, 2)
+	r.bound(1<<30, fixes)
+	if diff := cmp.Diff(map[string]int{"U-REQ/01": 48, "U-REQ/03": 2}, had(r)); diff != "" {
+		t.Errorf("changes by finding (-want +got):\n%s", diff)
+	}
+	if r.Counts.ChangesOmitted != 63 {
+		t.Errorf("changesOmitted = %d", r.Counts.ChangesOmitted)
+	}
+
+	// A field two findings raise is one change: 48, and two more of three.
+	r, fixes = build(48, 3)
+	fixes["U-REQ/01"][0] = fixes["U-REQ/00"][0]
+	r.bound(1<<30, fixes)
+	if len(r.Changes) != v1alpha1.MaxPeakChanges || r.Counts.ChangesOmitted != 0 {
+		t.Errorf("%d changes, %d omitted", len(r.Changes), r.Counts.ChangesOmitted)
+	}
+
+	whole, fixes := build(each, each, each, each)
+	whole.bound(1<<30, fixes)
+	one := size(whole.Changes) / 4
+	seen := map[int]bool{}
+	for limit := capped(whole); limit > capped(whole)-size(whole.Changes)-200; limit-- {
+		r, fixes := build(each, each, each, each)
+		r.bound(limit, fixes)
+		seen[len(r.Changes)] = true
+		for id, n := range had(r) {
+			if n != each {
+				t.Fatalf("at %d bytes, %s has %d of its %d changes", limit, id, n, each)
+			}
+		}
+		if spare := limit - capped(r); len(r.Changes) < 4*each && len(r.Changes) > 0 && spare > one+10 {
+			t.Fatalf("at %d bytes, %d changes are left: %d bytes, another finding's room, are not used", limit, len(r.Changes), spare)
+		}
+	}
+	if len(seen) < 4 {
+		t.Errorf("the cap cut no finding's changes: %v", seen)
 	}
 }
 
@@ -318,7 +387,7 @@ func TestManyBlindSpots(t *testing.T) {
 	if n := len(r.BlindSpots); n != 200 || r.BlindSpots[198].Peak != "p" || r.BlindSpots[199].Peak != "q" || r.Counts.BlindSpotsOmitted != 103 {
 		t.Errorf("%d blind spots, the last %+v, %d omitted", n, r.BlindSpots[n-1], r.Counts.BlindSpotsOmitted)
 	}
-	r.bound(size(r.Peaks) + 2000)
+	r.bound(size(r.Peaks)+2000, nil)
 	if n := len(r.BlindSpots); n < 2 || n > 50 || r.BlindSpots[n-2].Peak != "p" {
 		t.Errorf("past the byte cap, %d blind spots left: %+v", n, r.BlindSpots)
 	}
@@ -435,7 +504,7 @@ func TestHeldBackSaid(t *testing.T) {
 		var blind []string
 		for _, b := range r.BlindSpots {
 			blind = append(blind, fmt.Sprintf("%s %s %s", b.Peak, b.Reason, b.Ref))
-			if !slices.Equal(b.Checks, projectionChecks) {
+			if !slices.Equal(b.Checks, needChecks) {
 				t.Errorf("%s: %s blinds %v", tc.name, b.Ref, b.Checks)
 			}
 		}
@@ -446,29 +515,27 @@ func TestHeldBackSaid(t *testing.T) {
 
 	// The byte cap takes the others only.
 	r := reviewed(30, 0)
-	r.bound(capped(r) - 5000)
+	r.bound(capped(r)-5000, nil)
 	if diff := cmp.Diff([3]int{30, 1, 0}, held(r)); diff != "" || len(r.Notes) >= v1alpha1.MaxPeakNotes {
 		t.Errorf("%d notes past the byte cap, held back (-want +got):\n%s", len(r.Notes), diff)
 	}
 }
 
-// The namespaces share the blind spots, and at the API's bound on
-// namespaces each keeps its own of everything: the facts go first.
-func TestNamespacesShare(t *testing.T) {
-	// What names no namespace is said once per peak, however many blind
-	// spots each peak has before it, and even where the text is the same.
-	const heldBack = "prometheus: 3 baselines held back"
+// What names no namespace is said once per peak, however many blind spots
+// each peak has before it, and even where the text is the same.
+func TestHeldBackStays(t *testing.T) {
+	const three = "prometheus: 3 baselines held back"
 	var r Result
 	for _, peak := range []v1alpha1.PeakName{"p1", "p2", "p3"} {
 		for i := range 100 {
 			r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:loud/Deployment/api-%03d", i)})
 		}
-		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoBaselineData, Ref: heldBack})
+		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoBaselineData, Ref: three})
 	}
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	said := 0
 	for _, b := range r.BlindSpots {
-		if b.Ref == heldBack {
+		if b.Ref == three {
 			said++
 		}
 	}
@@ -476,14 +543,48 @@ func TestNamespacesShare(t *testing.T) {
 		t.Errorf("%d peaks of 3 say what was held back, in %d blind spots", said, len(r.BlindSpots))
 	}
 
-	r = Result{}
+	// At the API's bounds on peaks and namespaces, beside as many said for
+	// every peak, and past the byte cap too.
+	for _, limit := range []int{v1alpha1.MaxReviewResultBytes, 1} {
+		r = Result{}
+		for ns := range 64 {
+			for i := range 4 {
+				r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:ns-%02d/kind-%d", ns, i)})
+			}
+		}
+		for p := range 32 {
+			peak := v1alpha1.PeakName(fmt.Sprintf("p%02d", p))
+			for ns := range 64 {
+				r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("prometheus:ns-%02d/Q-CPU", ns)})
+			}
+			r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoBaselineData, Ref: fmt.Sprintf("prometheus: %d baselines held back", 40+p)},
+				v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoSeries, Ref: "prometheus"})
+		}
+		all := len(r.BlindSpots)
+		r.bound(limit, nil)
+		said = 0
+		for _, b := range r.BlindSpots {
+			if b.Reason == v1alpha1.PeakBlindNoBaselineData {
+				said++
+			}
+		}
+		if n := len(r.BlindSpots); said != 32 || n > v1alpha1.MaxPeakBlindSpots || int(r.Counts.BlindSpotsOmitted) != all-n {
+			t.Errorf("under %d bytes, %d peaks of 32 say what was held back, in %d blind spots, %d omitted", limit, said, n, r.Counts.BlindSpotsOmitted)
+		}
+	}
+}
+
+// The namespaces share the blind spots, and at the API's bound on
+// namespaces each keeps its own of everything: the facts go first.
+func TestNamespacesShare(t *testing.T) {
+	var r Result
 	for i := range 300 {
 		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:loud/Deployment/api-%03d", i)})
 	}
 	for _, ref := range []string{"k:quiet/Deployment/api", "k:still", "unread"} {
 		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindConnectorNotReady, Ref: ref})
 	}
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	if n := len(r.BlindSpots); n != 200 || r.BlindSpots[196].Ref != "k:loud/Deployment/api-196" || r.BlindSpots[197].Ref != "k:quiet/Deployment/api" || r.BlindSpots[199].Ref != "unread" {
 		t.Errorf("%d blind spots, the last %+v", n, r.BlindSpots[n-4:])
 	}
@@ -492,7 +593,7 @@ func TestNamespacesShare(t *testing.T) {
 	quiet := none("p", "api")
 	quiet.ID, quiet.Object.Namespace = "quiet"+quiet.ID, "quiet"
 	r.Findings = append(r.Findings, quiet)
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	if n := len(r.Changes); n != 50 || r.Changes[49].Target.Namespace != "quiet" || r.Changes[49].ID != "c-50" {
 		t.Errorf("%d changes, the last %+v", n, r.Changes[n-1])
 	}
@@ -511,7 +612,7 @@ func TestNamespacesShare(t *testing.T) {
 		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: shorten("k:" + name(i%namespaces) + "/Deployment/" + f.Object.Name), Checks: workloadChecks})
 	}
 	r.count()
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	kept := map[string]int{}
 	thinned := 0
 	for _, f := range r.Findings {
@@ -524,7 +625,7 @@ func TestNamespacesShare(t *testing.T) {
 		}
 	}
 	for _, c := range r.Changes {
-		kept[ofChange(c)]++
+		kept[c.Target.Namespace]++
 	}
 	for _, b := range r.BlindSpots {
 		kept[ofSpot(b)]++

@@ -18,6 +18,10 @@ verdicts:
   - { peak: sales-b, verdict: Unknown }
   - { peak: sales-a, verdict: Unknown }
   - { peak: sales-c, verdict: Unknown }
+floorIncomplete:
+  - { peak: sales-b, window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }, reason: ProjectionBlind }
+  - { peak: sales-a, window: { from: "2027-01-21T06:00:00Z", to: "2027-01-21T22:00:00Z" }, reason: ProjectionBlind }
+  - { peak: sales-c, window: { from: "2027-01-21T06:00:00Z", to: "2027-01-21T22:00:00Z" }, reason: ProjectionBlind }
 blindSpots:
   - { reason: NoMap }
   - reason: MetricsRouteUnproven

@@ -11,6 +11,8 @@ peaks:
     baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
 verdicts:
   - { peak: a-winter, verdict: Unknown }
+floorIncomplete:
+  - { peak: a-winter, window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }, reason: ProjectionBlind }
 blindSpots:
   - { reason: NoMap }
   - reason: MetricsRouteUnproven

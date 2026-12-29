@@ -6,10 +6,12 @@ peaks:
     baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
 verdicts:
   - { peak: winter-sales, verdict: Unknown }
+floorIncomplete:
+  - { peak: winter-sales, window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }, reason: ProjectionBlind }
 blindSpots:
   - reason: AnswerUnknown
     ref: "kubernetes:shop/LimitRange/bad-limits"
-    checks: [H-REQ, R-LIM, V-MAX]
+    checks: [H-REQ, R-QUO, R-HEAD, R-LIM, U-REQ, U-LIM, V-MAX]
   - { reason: NoMap }
   - reason: MetricsRouteUnproven
     peak: winter-sales

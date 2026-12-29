@@ -159,12 +159,13 @@ func TestChecksEnd(t *testing.T) {
 		s.selected = false
 		return s.disruption(ctx, rv, "")
 	}
+	projections := func(ctx context.Context, rv *review) error { return s.projections(ctx, rv, "") }
 	for name, tc := range map[string]struct {
 		check func(context.Context, *review) error
 		calls int
 	}{
 		"autoscaling": {s.autoscaling, before},
-		"projections": {s.projections, before},
+		"projections": {projections, before},
 		"vertical":    {s.vertical, before},
 		// It goes through the workloads twice: once to match the budgets.
 		"disruption": {disruption, many + before},
@@ -205,8 +206,9 @@ func TestShortDeadline(t *testing.T) {
 	}
 	s.workloads = slices.Repeat([]*workload{w}, 200)
 	for name, check := range map[string]func(context.Context, *review) error{
-		"autoscaling": s.autoscaling, "projections": s.projections, "vertical": s.vertical,
-		"disruption": func(ctx context.Context, rv *review) error { return s.disruption(ctx, rv, "") },
+		"autoscaling": s.autoscaling, "vertical": s.vertical,
+		"projections": func(ctx context.Context, rv *review) error { return s.projections(ctx, rv, "") },
+		"disruption":  func(ctx context.Context, rv *review) error { return s.disruption(ctx, rv, "") },
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		done := make(chan error, 1)
@@ -245,7 +247,7 @@ func TestFindingsShared(t *testing.T) {
 	all = append(all, in("quiet", 0, v1alpha1.PeakWatch), in("quiet", 1, v1alpha1.PeakWatch), in("still", 0, v1alpha1.PeakWatch))
 	r := Result{Findings: slices.Clone(all)}
 	r.count()
-	r.bound(v1alpha1.MaxReviewResultBytes)
+	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	want := append(slices.Clone(all[:98]), all[150], all[152])
 	if diff := cmp.Diff(want, r.Findings); diff != "" || r.Counts.FindingsOmitted != 53 {
 		t.Errorf("%d omitted, findings (-want +got):\n%s", r.Counts.FindingsOmitted, diff)

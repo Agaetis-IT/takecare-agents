@@ -68,10 +68,15 @@ type Result struct {
 	// Verdicts, one per future peak.
 	Verdicts []v1alpha1.PeakVerdictLine `json:"verdicts,omitempty"`
 	// Changes that would close findings.
-	Changes    []v1alpha1.PeakChange     `json:"changes,omitempty"`
-	BlindSpots []v1alpha1.PeakBlindSpot  `json:"blindSpots,omitempty"`
-	Notes      []v1alpha1.PeakNote       `json:"notes,omitempty"`
-	Counts     v1alpha1.PeakReviewCounts `json:"counts"`
+	Changes []v1alpha1.PeakChange `json:"changes,omitempty"`
+	// Floor is the capacity each workload needs at each future peak, and
+	// FloorIncomplete what has none, and why: a workload of the scope is in
+	// one or the other, or under a peak's scope-wide entry.
+	Floor           []v1alpha1.FloorLine       `json:"floor,omitempty"`
+	FloorIncomplete []v1alpha1.FloorIncomplete `json:"floorIncomplete,omitempty"`
+	BlindSpots      []v1alpha1.PeakBlindSpot   `json:"blindSpots,omitempty"`
+	Notes           []v1alpha1.PeakNote        `json:"notes,omitempty"`
+	Counts          v1alpha1.PeakReviewCounts  `json:"counts"`
 }
 
 // ErrUnknownPeak is returned when Input.Peaks names a peak the spec does
@@ -82,7 +87,13 @@ var ErrUnknownPeak = errors.New("the Coach declares no such peak")
 // It returns an error only when ctx ends or for ErrUnknownPeak, and then no
 // Result; what it could not read is a blind spot of the Result.
 func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
-	rv := &review{metrics: in.Spec.Connectors.Metrics}
+	rv := &review{metrics: in.Spec.Connectors.Metrics, headroom: defaultHeadroom, warmup: defaultWarmup}
+	if own := in.Spec.Readiness.HeadroomPercent; own != nil {
+		rv.headroom = int(*own)
+	}
+	if own := in.Spec.Readiness.Warmup; own != nil {
+		rv.warmup = own.Duration
+	}
 	if err := rv.readPeaks(in); err != nil {
 		return Result{}, err
 	}
@@ -100,18 +111,17 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 		peaks := []v1alpha1.PeakName{""}
 		if m != nil {
 			peaks = rv.future
-			headroom := defaultHeadroom
-			if own := in.Spec.Readiness.HeadroomPercent; own != nil {
-				headroom = int(*own)
-			}
-			if err := m.future(ctx, rv, spaces, in.Now, headroom); err != nil {
+			if err := m.future(ctx, rv, spaces, in.Now); err != nil {
 				return Result{}, fmt.Errorf("read the peaks' baselines: %w", err)
 			}
+			rv.close(spaces)
 		}
 		for _, s := range spaces {
-			checks := []func(context.Context, *review) error{s.autoscaling, s.projections, s.vertical}
+			checks := []func(context.Context, *review) error{s.autoscaling, s.vertical}
 			for _, p := range peaks {
-				checks = append(checks, func(ctx context.Context, rv *review) error { return s.disruption(ctx, rv, p) })
+				checks = append(checks, func(ctx context.Context, rv *review) error { return s.projections(ctx, rv, p) },
+					func(ctx context.Context, rv *review) error { return s.ranged(ctx, rv, p) },
+					func(ctx context.Context, rv *review) error { return s.disruption(ctx, rv, p) })
 			}
 			for _, check := range checks {
 				if err := check(ctx, rv); err != nil {

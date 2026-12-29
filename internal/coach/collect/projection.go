@@ -7,6 +7,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -23,18 +24,21 @@ const (
 	// maxPods holds the products of a count of pods in an integer. It is
 	// far past what an autoscaler's maximum can be.
 	maxPods = 1 << 40
-	// defaultHeadroom is the API's, for a spec that has none.
+	// The API's defaults, for a spec that has none.
 	defaultHeadroom = 20
+	defaultWarmup   = time.Hour
 )
 
 // baselines is what a baseline is asked for.
 var baselines = reading{empty: v1alpha1.PeakBlindNoBaselineData, feeds: []feed{
-	{QueryCPU, projectionChecks},
-	{QueryReplicas, projectionChecks},
+	{QueryCPU, needChecks},
+	{QueryReplicas, needChecks},
 	// The next ones say whether the baseline was held back.
-	{QueryThrottled, projectionChecks},
-	{QueryAtMaximum, projectionChecks},
-	{QueryPending, projectionChecks},
+	{QueryThrottled, needChecks},
+	{QueryAtMaximum, needChecks},
+	{QueryPending, needChecks},
+	{QueryCPUByContainer, boxChecks},
+	{QueryMemory, without(boxChecks, v1alpha1.CheckRequestUse)},
 }}
 
 // pods is a count of them, and what says so.
@@ -86,16 +90,22 @@ func (f forecast) pods(i int, load int32) pods {
 }
 
 // project computes what the usage makes of each workload at its peaks, and
-// runs H-MAX, H-HEAD and H-FIX on it.
-func (s *space) project(ctx context.Context, rv *review, u *usage, headroom int) error {
+// runs on it the checks on its need: its pods', its containers', then what
+// they all add to the namespace's quotas. It writes the peaks' floor.
+func (s *space) project(ctx context.Context, rv *review, u *usage) error {
+	tolls := map[v1alpha1.PeakName]*toll{}
+	for _, p := range u.peaks {
+		tolls[p] = &toll{uncounted: len(s.unread) > 0 || s.hpaUnread || s.partial[kindDeployment] || s.partial[kindStatefulSet]}
+	}
+	defer func() { rv.partly = false }()
 	for _, w := range s.workloads {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if len(w.hpas) == 0 && (w.unsure || s.hpaUnread) {
-			// How it scales is not known.
+		if s.unscaled(w) {
 			for _, p := range u.peaks {
-				rv.blindWorkload(p, v1alpha1.PeakBlindAnswerUnknown, w.ref, projectionChecks)
+				tolls[p].uncounted = true
+				rv.blindWorkload(p, v1alpha1.PeakBlindAnswerUnknown, w.ref, needChecks)
 			}
 			continue
 		}
@@ -103,33 +113,60 @@ func (s *space) project(ctx context.Context, rv *review, u *usage, headroom int)
 		held, known := s.heldBack(w, u)
 		row := series{kind: string(w.ref.Kind), name: w.ref.Name}
 		idle := w.replicas == 0 && why == v1alpha1.PeakBlindNoBaselineData && !u.answers[QueryCPU].has(row) && !u.answers[QueryReplicas].has(row)
+		// The total sums the series of the containers: one without its own is
+		// missing from it too.
+		partly := u.partly[row] || !u.answers[QueryCPU].has(row) || u.read(QueryCPUByContainer) &&
+			slices.ContainsFunc(w.containers, func(c container) bool {
+				return !u.answers[QueryCPUByContainer].has(series{kind: row.kind, name: row.name, container: c.name})
+			})
+		// Under several VPAs, or one not read, the request that runs may not
+		// be the template's.
+		rv.partly = partly || !held && !known || len(w.vpas) > 1 || s.vpasUnread
 		for _, p := range u.peaks {
-			switch {
-			case idle:
+			if idle {
 				// Nothing ran then, nothing is asked for now.
 				continue
-			case why == reasonUnread:
-			case why != "":
-				rv.blindWorkload(p, why, w.ref, projectionChecks)
-			case u.partly[row] || u.read(QueryCPU) && !u.answers[QueryCPU].has(row):
-				rv.blindWorkload(p, v1alpha1.PeakBlindNoBaselineData, w.ref, projectionChecks)
 			}
-			if held {
-				rv.note(p, v1alpha1.NoteBaselineSaturated, w.ref)
-			} else if !known && why == "" {
-				rv.blindWorkload(p, v1alpha1.PeakBlindNoSeries, w.ref, projectionChecks)
+			rv.unsure(p, w, why, partly && u.read(QueryCPU), held, known)
+			if why != "" {
+				tolls[p].uncounted = true
+				continue
 			}
-			if why == "" {
-				s.compare(rv, p, w, f, headroom)
-			}
+			needed := s.compare(rv, p, w, f)
+			figures := s.weigh(rv, p, w, u, needed.n)
+			s.charge(rv, p, tolls[p], w, figures, needed)
+			tolls[p].uncounted = tolls[p].uncounted || rv.partly
+			rv.keep(p, w.ref, s.capacity(rv, p, w, u, f, figures))
 		}
+	}
+	for _, p := range u.peaks {
+		s.quota(rv, p, tolls[p])
 	}
 	return nil
 }
 
-// compare holds a workload's projected pods at a peak against its bounds.
-func (s *space) compare(rv *review, peak v1alpha1.PeakName, w *workload, f forecast, headroom int) {
-	load := rv.peaks[rv.peakRank(peak)].LoadPercent
+// unsure says what a workload's projection at a peak does not know: why it
+// has none, a part of its baseline that is missing, and whether the CPU was
+// held back then.
+func (rv *review) unsure(peak v1alpha1.PeakName, w *workload, why v1alpha1.PeakBlindSpotReason, partly, held, known bool) {
+	switch {
+	case why == reasonUnread:
+	case why != "":
+		rv.blindWorkload(peak, why, w.ref, needChecks)
+	case partly:
+		rv.blindWorkload(peak, v1alpha1.PeakBlindNoBaselineData, w.ref, needChecks)
+	}
+	if held {
+		rv.note(peak, v1alpha1.NoteBaselineSaturated, w.ref)
+	} else if !known && why == "" {
+		rv.blindWorkload(peak, v1alpha1.PeakBlindNoSeries, w.ref, needChecks)
+	}
+}
+
+// compare holds a workload's projected pods at a peak, which it returns,
+// against its bounds.
+func (s *space) compare(rv *review, peak v1alpha1.PeakName, w *workload, f forecast) pods {
+	load, headroom := rv.load(peak), rv.headroom
 	var n need
 	for i := range f.parts {
 		p := f.pods(i, load)
@@ -149,12 +186,18 @@ func (s *space) compare(rv *review, peak v1alpha1.PeakName, w *workload, f forec
 	}
 	s.needs[peak][w] = n
 	if f.fixed {
-		return
+		return n.needed
+	}
+	raise := func(check v1alpha1.PeakCheck, kind v1alpha1.PeakChangeKind, object v1alpha1.ObjectReference, field string, now, pods int) {
+		// The field holds an int32: past it, no value would do.
+		if to := (pods*(100+headroom) + 99) / 100; to <= math.MaxInt32 {
+			rv.propose(peak, check, w.ref, *rv.change(peak, kind, object, field, strconv.Itoa(now), strconv.Itoa(to)))
+		}
 	}
 	if len(w.hpas) == 0 && n.needed.n > w.replicas {
-		rv.findAt(peak, v1alpha1.CheckFixedReplicas, v1alpha1.PeakTight, w.ref,
-			v1alpha1.ObjectReference{Group: "apps", Kind: string(w.ref.Kind), Namespace: s.name, Name: w.ref.Name},
+		rv.findAt(peak, v1alpha1.CheckFixedReplicas, v1alpha1.PeakTight, w.ref, w.object(),
 			count(factProjected, n.needed.n, n.needed.from), count("replicas", w.replicas, fieldReplicas))
+		raise(v1alpha1.CheckFixedReplicas, v1alpha1.ChangeRaiseReplicas, w.object(), fieldReplicas, w.replicas, n.needed.n)
 	}
 	for i, h := range w.hpas {
 		p := f.pods(i, load)
@@ -163,11 +206,14 @@ func (s *space) compare(rv *review, peak v1alpha1.PeakName, w *workload, f forec
 		switch {
 		case p.n > h.most:
 			rv.findAt(peak, v1alpha1.CheckHPAMax, v1alpha1.PeakGives, w.ref, object, count(factProjected, p.n, p.from), bound)
+			raise(v1alpha1.CheckHPAMax, v1alpha1.ChangeRaiseHPAMax, object, fieldMaxReplicas, h.most, p.n)
 		case p.n*(100+headroom) > h.most*100:
 			rv.findAt(peak, v1alpha1.CheckHPAHeadroom, v1alpha1.PeakTight, w.ref, object, count(factProjected, p.n, p.from),
 				count("podsWithMargin", (p.n*(100+headroom)+99)/100, p.from), bound)
+			raise(v1alpha1.CheckHPAHeadroom, v1alpha1.ChangeRaiseHPAMax, object, fieldMaxReplicas, h.most, p.n)
 		}
 	}
+	return n.needed
 }
 
 // reasonUnread is a query not read, already a blind spot of the namespace.
@@ -189,15 +235,19 @@ func (s *space) forecast(w *workload, u *usage) (forecast, v1alpha1.PeakBlindSpo
 	}
 	bare := func(c container) bool { return c.resources.request(corev1.ResourceCPU) == nil }
 	switch v := w.vpa(); {
-	case s.partial[kindLimitRange] && w.pod.request(corev1.ResourceCPU) == nil && slices.ContainsFunc(w.containers, bare):
+	case s.partial[kindLimitRange] && w.pod.Requests.CPU == nil && slices.ContainsFunc(w.containers, bare):
 		// A LimitRange not read may give the request that is missing.
 		return forecast{}, v1alpha1.PeakBlindAnswerUnknown
 	case !s.undivided(w) && len(w.hpas) == 0 && w.movedCPU() && v.mode != vpaInitial:
-		// The VPA grows each pod, not their count.
+		// The VPA grows each pod, not their count: one scaled to zero since
+		// has none to carry the use.
+		if w.replicas == 0 && u.answers[QueryCPU].has(row) {
+			return forecast{}, v1alpha1.PeakBlindAnswerUnknown
+		}
 		return forecast{fixed: true, parts: []part{{from: QueryCPU, use: int64(w.replicas)}}}, measured(QueryCPU)
 	}
 	replicas := part{QueryReplicas, int64(math.Ceil(u.answers[QueryReplicas][row])), 100}
-	cpu := part{QueryCPU, int64(math.Ceil(u.answers[QueryCPU][row]*microCores - noise*microCores)), s.podRequest(w) * 100}
+	cpu := part{QueryCPU, micros(u.answers[QueryCPU][row]), s.podRequest(w) * 100}
 	if s.undivided(w) {
 		cpu = replicas
 	}
@@ -212,14 +262,7 @@ func (s *space) forecast(w *workload, u *usage) (forecast, v1alpha1.PeakBlindSpo
 		case h.byReplicas():
 			p = replicas
 		case p.from == QueryCPU:
-			// Of several CPU targets the lowest asks for the most pods.
-			target := int32(1e6)
-			for _, m := range h.metrics {
-				if m.resource == corev1.ResourceCPU {
-					target = min(target, m.utilization)
-				}
-			}
-			p.per = p.per / 100 * int64(target)
+			p.per = p.per / 100 * h.target100()
 		}
 		f.parts = append(f.parts, p)
 	}
@@ -232,6 +275,18 @@ func (s *space) forecast(w *workload, u *usage) (forecast, v1alpha1.PeakBlindSpo
 		}
 	}
 	return f, ""
+}
+
+// target100 is the autoscaler's CPU utilization target in percent: of
+// several, the lowest asks for the most pods.
+func (h *autoscaler) target100() int64 {
+	target := int32(1e6)
+	for _, m := range h.metrics {
+		if m.resource == corev1.ResourceCPU {
+			target = min(target, m.utilization)
+		}
+	}
+	return int64(target)
 }
 
 // podRequest is a pod's CPU request in millionths of a core: its own, else
@@ -248,7 +303,7 @@ func (s *space) podRequest(w *workload) int64 {
 		// Thousandths, as the autoscaler reads it.
 		return q.MilliValue() * 1000
 	}
-	if own := w.pod.request(corev1.ResourceCPU); own != nil {
+	if own := s.podAsked(w, corev1.ResourceCPU); own != nil {
 		return micro(own)
 	}
 	sum := int64(0)
@@ -293,7 +348,7 @@ func (s *space) heldBack(w *workload, u *usage) (held, known bool) {
 		return held, known
 	}
 	for _, c := range w.containers {
-		limited := c.resources.Limits.CPU != nil || w.pod.Limits.CPU != nil || s.limited || s.partial[kindLimitRange]
+		limited := c.resources.Limits.CPU != nil || w.pod.Limits.CPU != nil || s.bounded[corev1.ResourceCPU] != nil || s.partial[kindLimitRange]
 		known = known && (!limited || throttled.has(series{kind: string(w.ref.Kind), name: w.ref.Name, container: c.name}))
 	}
 	return held, known
@@ -302,7 +357,7 @@ func (s *space) heldBack(w *workload, u *usage) (held, known bool) {
 // future reads the peaks' baselines, a window then a namespace after the
 // other, and projects the workloads: no more than one namespace's answers
 // are held at once.
-func (m *meters) future(ctx context.Context, rv *review, spaces []*space, now time.Time, headroom int) error {
+func (m *meters) future(ctx context.Context, rv *review, spaces []*space, now time.Time) error {
 	for _, sp := range rv.spans(baselines, now, true) {
 		for _, s := range spaces {
 			if len(s.workloads) == 0 || s.partial[kindHPA] && !s.hpaUnread {
@@ -317,7 +372,7 @@ func (m *meters) future(ctx context.Context, rv *review, spaces []*space, now ti
 			if u == nil {
 				continue
 			}
-			if err := s.project(ctx, rv, u, headroom); err != nil {
+			if err := s.project(ctx, rv, u); err != nil {
 				return err
 			}
 		}

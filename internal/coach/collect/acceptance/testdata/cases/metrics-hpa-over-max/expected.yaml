@@ -16,10 +16,28 @@ findings:
       - { name: maxReplicas, value: "8", from: "spec.maxReplicas" }
 verdicts:
   - { peak: winter-sales, verdict: NotReady }
+changes:
+  - id: c-1
+    kind: RaiseHPAMax
+    closes: [H-MAX/winter-sales/shop/Deployment/checkout-api]
+    target: { group: autoscaling, kind: HorizontalPodAutoscaler, namespace: shop, name: checkout-api }
+    field: spec.maxReplicas
+    from: "8"
+    to: "11"
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+floor:
+  - peak: winter-sales
+    workload: { namespace: shop, kind: Deployment, name: checkout-api }
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    cpuRequests: "4072m"
+    cpuRequestPerPodMin: 509m
+    containers:
+      - { name: app, memory: 200Mi }
 blindSpots:
   - { reason: NoMap }
   - reason: NoSeries
     peak: winter-sales
     ref: prometheus
-    checks: [R-QUO, R-HEAD, R-LIM, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+    checks: [N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT]
 counts: { verdict: NotReady, findings: 1, gives: 1 }

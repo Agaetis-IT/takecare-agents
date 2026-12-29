@@ -133,7 +133,7 @@ func TestNothingLeaks(t *testing.T) {
 	// Each planted value was read: the review went through what holds it.
 	expect(t, "blind spots", blind(got), []string{
 		"AnswerUnknown kubernetes:shop/Deployment/web: " + allObject,
-		"AnswerUnknown kubernetes:shop/LimitRange: [H-REQ R-LIM V-MAX]",
+		"AnswerUnknown kubernetes:shop/LimitRange" + rangeBlinds,
 		"AnswerUnknown kubernetes:shop/PodDisruptionBudget/gone: [D-ZERO D-NONE D-OVER]"})
 	raw, err := json.Marshal(got)
 	if err != nil {

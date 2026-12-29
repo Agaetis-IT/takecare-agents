@@ -16,6 +16,8 @@ findings:
       - { name: scalingActive, value: "0", from: "status.conditions[ScalingActive].status" }
 verdicts:
   - { peak: winter-sales, verdict: NotReady }
+floorIncomplete:
+  - { peak: winter-sales, window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }, reason: ProjectionBlind }
 blindSpots:
   - { reason: NoMap }
   - reason: MetricsRouteUnproven

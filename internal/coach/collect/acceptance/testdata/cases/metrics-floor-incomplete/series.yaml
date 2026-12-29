@@ -1,0 +1,8 @@
+- { query: Q-DATA, namespace: shop, rows: ["9000"] }
+- { query: Q-CPU, namespace: shop, rows: [Deployment/cart-api 0.4, Deployment/checkout-api 0.5] }
+- { query: Q-REP, namespace: shop, rows: [Deployment/cart-api 2, Deployment/checkout-api 2] }
+- { query: Q-THR, namespace: shop }
+- { query: Q-HPA, namespace: shop, rows: [cart-api 0] }
+- { query: Q-PEND, namespace: shop }
+- { query: Q-CPUC, namespace: shop, rows: [Deployment/cart-api/app 0.2, Deployment/checkout-api/app 0.25] }
+- { query: Q-MEM, namespace: shop, rows: [Deployment/cart-api/app 104857600, Deployment/checkout-api/app 104857600] }

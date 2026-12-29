@@ -10,12 +10,12 @@ import (
 	"errors"
 	"regexp"
 	"slices"
-	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -107,14 +107,28 @@ type container struct {
 	sidecar    bool
 }
 
+// starter is an init container that ends before the pod's containers start,
+// beside the sidecars before it: a pod reserves the larger of the two.
+type starter struct {
+	resources requirements
+	sidecars  int
+}
+
 // workload is what is kept of a Deployment or a StatefulSet.
 type workload struct {
-	ref        v1alpha1.WorkloadRef
-	replicas   int
-	labels     labels.Set
-	containers []container
+	ref v1alpha1.WorkloadRef
+	// replicas are those asked for, and running the pods there are, which a
+	// quota already counts: none when the status does not say.
+	replicas, running int
+	labels            labels.Set
+	containers        []container
+	starters          []starter
 	// pod is the pod-level resources, which replace the containers' sums.
 	pod requirements
+	// overhead is what the pod takes beside its containers. unweighed says
+	// that a RuntimeClass, which is not read, may give it one.
+	overhead  amounts
+	unweighed bool
 	// hpas scale it, and vpas act on it: one in Off only recommends. Set
 	// by link, by name.
 	hpas []*autoscaler
@@ -143,9 +157,17 @@ type autoscaler struct {
 	name         string
 	target       *v1alpha1.WorkloadRef
 	named        *v1alpha1.WorkloadRef
-	most         int
+	least, most  int
 	metrics      []metric
 	able, active metav1.ConditionStatus
+}
+
+// quota is what is kept of a ResourceQuota: scoped says that it counts some
+// pods only.
+type quota struct {
+	name       string
+	hard, used map[string]*quantity
+	scoped     bool
 }
 
 // limitRange is what is kept of a LimitRange.
@@ -156,6 +178,7 @@ type limitRange struct {
 
 type limitItem struct {
 	Type           corev1.LimitType `json:"type"`
+	Min            amounts          `json:"min"`
 	Max            amounts          `json:"max"`
 	Default        amounts          `json:"default"`
 	DefaultRequest amounts          `json:"defaultRequest"`
@@ -185,6 +208,7 @@ type vpaPolicy struct {
 	ContainerName       string                `json:"containerName"`
 	Mode                string                `json:"mode"`
 	MinAllowed          amounts               `json:"minAllowed"`
+	MaxAllowed          amounts               `json:"maxAllowed"`
 	ControlledResources []corev1.ResourceName `json:"controlledResources"`
 	ControlledValues    string                `json:"controlledValues"`
 }
@@ -260,7 +284,7 @@ func parseObject(raw json.RawMessage, kind [2]string, namespace, name string) (a
 	case kindHPA:
 		return parseHPA(raw, namespace, name)
 	case kindQuota:
-		return nil, checkQuota(raw)
+		return parseQuota(raw, name)
 	case kindLimitRange:
 		return parseLimitRange(raw, name)
 	case kindPDB:
@@ -285,18 +309,27 @@ func parseWorkload(raw json.RawMessage, ref v1alpha1.WorkloadRef) (*workload, er
 					Labels labels.Set `json:"labels"`
 				} `json:"metadata"`
 				Spec struct {
-					Resources      requirements   `json:"resources"`
-					InitContainers []rawContainer `json:"initContainers"`
-					Containers     []rawContainer `json:"containers"`
+					Resources        requirements   `json:"resources"`
+					InitContainers   []rawContainer `json:"initContainers"`
+					Containers       []rawContainer `json:"containers"`
+					RuntimeClassName string         `json:"runtimeClassName"`
+					Overhead         *amounts       `json:"overhead"`
 				} `json:"spec"`
 			} `json:"template"`
 		} `json:"spec"`
+		Status struct {
+			Replicas int32 `json:"replicas"`
+		} `json:"status"`
 	}](raw)
 	pod := o.Spec.Template.Spec
-	if err != nil || len(pod.Containers) == 0 || tooMany(len(pod.Containers), len(pod.InitContainers), len(o.Spec.Template.Metadata.Labels)) {
+	if err != nil || o.Status.Replicas < 0 || len(pod.Containers) == 0 || tooMany(len(pod.Containers), len(pod.InitContainers), len(o.Spec.Template.Metadata.Labels)) {
 		return nil, errShape
 	}
-	w := &workload{ref: ref, replicas: 1, labels: o.Spec.Template.Metadata.Labels, pod: pod.Resources}
+	w := &workload{ref: ref, replicas: 1, running: int(o.Status.Replicas), labels: o.Spec.Template.Metadata.Labels, pod: pod.Resources,
+		unweighed: pod.RuntimeClassName != "" && pod.Overhead == nil}
+	if pod.Overhead != nil {
+		w.overhead = *pod.Overhead
+	}
 	if n := o.Spec.Replicas; n != nil {
 		if *n < 0 {
 			return nil, errShape
@@ -313,7 +346,9 @@ func parseWorkload(raw json.RawMessage, ref v1alpha1.WorkloadRef) (*workload, er
 		}
 	}
 	for _, c := range pod.InitContainers {
-		if c.RestartPolicy == string(corev1.ContainerRestartPolicyAlways) && !add("spec.template.spec.initContainers", c, true) {
+		if c.RestartPolicy != string(corev1.ContainerRestartPolicyAlways) {
+			w.starters = append(w.starters, starter{resources: c.Resources, sidecars: len(w.containers) - len(pod.Containers)})
+		} else if !add("spec.template.spec.initContainers", c, true) {
 			return nil, errShape
 		}
 	}
@@ -325,6 +360,8 @@ const (
 	metricResource          = "Resource"
 	metricContainerResource = "ContainerResource"
 	targetUtilization       = "Utilization"
+	// requestsOnly leaves a container's limit where it is.
+	requestsOnly = "RequestsOnly"
 )
 
 type rawMetric struct {
@@ -340,6 +377,7 @@ func parseHPA(raw json.RawMessage, namespace, name string) (*autoscaler, error) 
 	o, err := decode[struct {
 		Spec struct {
 			ScaleTargetRef targetRef `json:"scaleTargetRef"`
+			MinReplicas    *int32    `json:"minReplicas"`
 			MaxReplicas    int32     `json:"maxReplicas"`
 			Metrics        []struct {
 				Type              string     `json:"type"`
@@ -361,12 +399,19 @@ func parseHPA(raw json.RawMessage, namespace, name string) (*autoscaler, error) 
 	if err != nil || to.Kind == "" || to.Name == "" || o.Spec.MaxReplicas < 1 || tooMany(len(o.Spec.Metrics)) {
 		return nil, errShape
 	}
-	h := &autoscaler{name: name, most: int(o.Spec.MaxReplicas)}
+	h := &autoscaler{name: name, least: 1, most: int(o.Spec.MaxReplicas)}
+	if n := o.Spec.MinReplicas; n != nil {
+		if *n < 0 {
+			return nil, errShape
+		}
+		h.least = int(*n)
+	}
 	// The HPA controller matches on the group only (horizontal.go,
-	// RESTMappings): a workload named at another version of apps is scaled
-	// too, and is a blind spot here. Any other group is another kind's, and
-	// so is a name no workload can have.
-	if strings.HasPrefix(to.APIVersion, "apps/") && to.valid() {
+	// RESTMappings): a workload named at another version of apps, even an
+	// empty one, is scaled too, and is a blind spot here. Any other group is
+	// another kind's, and so is what does not parse, which scales nothing,
+	// and a name no workload can have.
+	if gv, err := schema.ParseGroupVersion(to.APIVersion); err == nil && gv.Group == "apps" && to.valid() {
 		h.named = to.workload(namespace)
 	}
 	if to.APIVersion == kindDeployment[0] {
@@ -429,21 +474,28 @@ func (t targetRef) workload(namespace string) *v1alpha1.WorkloadRef {
 	return &v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(t.Kind), Name: t.Name}
 }
 
-// checkQuota keeps nothing: no check here reads a quota, but one that
-// cannot be read is a blind spot.
-func checkQuota(raw json.RawMessage) error {
+// parseQuota keeps the amounts of a quota. One whose status holds none, or
+// an amount without its use, says nothing yet: it is not read.
+func parseQuota(raw json.RawMessage, name string) (*quota, error) {
 	o, err := decode[struct {
+		Spec struct {
+			Scopes        []string        `json:"scopes"`
+			ScopeSelector json.RawMessage `json:"scopeSelector"`
+		} `json:"spec"`
 		Status struct {
 			Hard map[string]*quantity `json:"hard"`
 			Used map[string]*quantity `json:"used"`
 		} `json:"status"`
 	}](raw)
+	if err != nil || len(o.Status.Hard) == 0 || tooMany(len(o.Status.Hard), len(o.Status.Used)) {
+		return nil, errShape
+	}
 	for name, hard := range o.Status.Hard {
 		if hard == nil || o.Status.Used[name] == nil {
-			return errShape
+			return nil, errShape
 		}
 	}
-	return err
+	return &quota{name: name, hard: o.Status.Hard, used: o.Status.Used, scoped: len(o.Spec.Scopes) > 0 || len(o.Spec.ScopeSelector) > 0}, nil
 }
 
 func parseLimitRange(raw json.RawMessage, name string) (*limitRange, error) {
@@ -547,7 +599,7 @@ func parseVPA(raw json.RawMessage, namespace, name string) (*vpa, error) {
 	for _, p := range o.Spec.ResourcePolicy.ContainerPolicies {
 		if len(p.ControlledResources) > len(resources) || p.ContainerName != anyContainer && len(validation.IsDNS1123Label(p.ContainerName)) > 0 ||
 			!slices.Contains([]string{"", vpaAuto, vpaOff}, p.Mode) ||
-			!slices.Contains([]string{"", "RequestsAndLimits", "RequestsOnly"}, p.ControlledValues) ||
+			!slices.Contains([]string{"", "RequestsAndLimits", requestsOnly}, p.ControlledValues) ||
 			slices.ContainsFunc(p.ControlledResources, func(r corev1.ResourceName) bool { return !slices.Contains(resources, r) }) {
 			return nil, errShape
 		}
