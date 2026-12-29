@@ -14,6 +14,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/controller/pisteur"
+	"github.com/agaetis-it/takecare-agents/internal/controller/ranger"
 	"github.com/agaetis-it/takecare-agents/internal/training"
 )
 
@@ -171,7 +173,7 @@ func TestTrainingPisteur(t *testing.T) {
 	if code := a.run(t.Context(), []string{cmdTraining, trainPisteur}); code != ExitOK {
 		t.Errorf("exit %d", code)
 	}
-	if out, _ := text(); !strings.Contains(out, "last sweep: none yet\nopen findings: 0 (0 Critical, 0 High, 0 Medium, 0 Low)\n") {
+	if out, _ := text(); !strings.HasSuffix(out, "last sweep: none yet\nopen findings and blind spots: not known, no sweep has completed yet\n") {
 		t.Errorf("no sweep:\n%s", out)
 	}
 
@@ -217,6 +219,35 @@ func TestTrainingPisteur(t *testing.T) {
 	}
 }
 
+// A failed sweep is said with its reason, and what follows as the last
+// completed sweep's; with none, there is no count.
+func TestTrainingPisteurAfterAFailedSweep(t *testing.T) {
+	const failed = "last sweep: Failed, started 4m ago, at 2026-"
+	const why = "\n  SweepFailed: the sweep failed at collect: a[2Jb Verdict forged\n"
+	for name, completed := range map[string]bool{"after a completed one": true, "the first one": false} {
+		t.Run(name, func(t *testing.T) {
+			p := demoPisteur()
+			p.Status.LastSweep = &v1alpha1.PisteurSweep{StartedAt: metav1.NewTime(testNow.Add(-4 * time.Minute)), Outcome: v1alpha1.SweepFailed}
+			p.Status.Conditions = []metav1.Condition{{Type: pisteur.ConditionSwept, Status: metav1.ConditionFalse, Reason: pisteur.ReasonSweepFailed,
+				Message: "the sweep failed at collect: " + forgedText}}
+			want := why + "open findings and blind spots: not known, no sweep has completed yet\n"
+			if completed {
+				p.Status.FindingsConfigMap = v1alpha1.PisteurFindingsConfigMap
+				p.Status.Counts = []v1alpha1.PisteurCount{{Severity: v1alpha1.SeverityHigh, Open: 1}}
+				p.Status.Findings = []v1alpha1.PisteurFinding{finding(v1alpha1.CheckMCP03, v1alpha1.SeverityHigh, plantService)}
+				want = why + "what follows is the last completed sweep's, not this one's\nopen findings: 1 (0 Critical, 1 High, 0 Medium, 0 Low)\n  MCP-03  High  "
+			}
+			a, text := guardrailTraining(t, "", false, p, nil, &fakeFlaw{})
+			code := a.run(t.Context(), []string{cmdTraining, trainPisteur})
+			out, _ := text()
+			if code != ExitOK || !strings.Contains(out, failed) || !strings.Contains(out, want) || strings.Contains(out, "open findings: ") != completed {
+				t.Errorf("exit %d, want %q:\n%s", code, want, out)
+			}
+			checkFiltered(t, out, 1)
+		})
+	}
+}
+
 // The Ranger's view, its answers fixed.
 type rangerView struct {
 	ranger   *v1alpha1.TakeCareRanger
@@ -248,10 +279,23 @@ func TestTrainingRanger(t *testing.T) {
 	rg.Spec.Filtering.Patterns = []v1alpha1.NamedPattern{{Name: "project", Regex: expression}}
 	rg.Spec.Caps = v1alpha1.Caps{Gateway: &v1alpha1.Budget{RequestsPerMinute: new(int32(60)), Burst: new(int32(5))},
 		Models: []v1alpha1.ModelCap{{Name: "small", TokensPerHour: new(int64(2000000))}}}
-	rg.Status.Conditions = []metav1.Condition{{Type: enforcing, Status: "True", Reason: enforcing, Message: "applied " + forgedText}}
+	applied := metav1.Condition{Type: enforcing, Status: "True", Reason: enforcing, Message: "applied " + forgedText}
+	rg.Status.Conditions = []metav1.Condition{applied, {Type: ranger.ConditionAlertsSource, Status: metav1.ConditionTrue, Reason: ranger.ReasonAlertsRead}}
 	rg.Status.Markers = []v1alpha1.Marker{{Name: "masking", Policy: "ranger-guard", Target: "Gateway/agentgateway-proxy", Action: "Mask " + forgedText}}
 	zero := map[string]int64{"masked": 0, "rejected": 0, "rate-limited": 0}
 	incident := metav1.NewTime(testNow.Add(-10 * time.Minute))
+	// source is rg with another AlertsSource condition, none without a
+	// status, and counts the demo's Prometheus still gives.
+	source := func(status metav1.ConditionStatus, reason, message string) rangerView {
+		other := rg.DeepCopy()
+		other.Status.Conditions = []metav1.Condition{applied}
+		if status != "" {
+			other.Status.Conditions = append(other.Status.Conditions, metav1.Condition{Type: ranger.ConditionAlertsSource, Status: status, Reason: reason, Message: message})
+		}
+		return rangerView{other, &incident, &training.RangerCounts{ByKind: zero}, nil}
+	}
+	const aCount = "masked: "
+	const notRead = "since the incident started, 10m ago: no count: the Ranger does not read the gateway's counters "
 	from := testNow.Add(-5 * time.Minute)
 	earlier := testNow.Add(-4 * time.Hour)
 	for name, tc := range map[string]struct {
@@ -268,7 +312,19 @@ func TestTrainingRanger(t *testing.T) {
 		"nothing held": {rangerView{rg, &incident, &training.RangerCounts{ByKind: zero, From: &earlier}, nil},
 			[]string{"  counted since the operator's start, 4h ago: Prometheus holds no earlier reading of it\n"}, "it started later"},
 		"no Prometheus": {rangerView{rg, &incident, nil, errors.New("connection refused")},
-			[]string{"since the incident started, 10m ago: the counts cannot be read: connection refused\n"}, "masked: "},
+			[]string{"since the incident started, 10m ago: the counts cannot be read: connection refused\n"}, aCount},
+		"the Ranger cannot reach Prometheus": {source(metav1.ConditionFalse, ranger.ReasonPrometheusUnreachable, "dial tcp: refused"),
+			[]string{notRead + "(PrometheusUnreachable: dial tcp: refused)\n"}, aCount},
+		"the platform names no Prometheus": {source(metav1.ConditionFalse, ranger.ReasonPrometheusMissing, "the platform names no Prometheus"),
+			[]string{notRead + "(PrometheusNotConfigured: the platform names no Prometheus)\n"}, aCount},
+		"a suspended Ranger": {source(metav1.ConditionFalse, ranger.ReasonSuspended, "spec.suspend is set"),
+			[]string{notRead + "(Suspended: spec.suspend is set)\n"}, aCount},
+		"an Apprentice's source": {source(metav1.ConditionFalse, ranger.ReasonAuditOnly, "Apprentice: the gateway's counters are not read"),
+			[]string{notRead + "(AuditOnly: Apprentice: the gateway's counters are not read)\n"}, aCount},
+		"no condition yet": {source("", "", ""),
+			[]string{"10m ago: no count: whether the Ranger reads the gateway's counters is not known yet, its status has no AlertsSource condition\n"}, aCount},
+		"an unknown one": {source(metav1.ConditionUnknown, "Starting", "not read yet"),
+			[]string{"10m ago: no count: whether the Ranger reads the gateway's counters is unknown (Starting: not read yet)\n"}, aCount},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, text := guardrailTraining(t, "", false, demoPisteur(), tc.view, &fakeFlaw{})

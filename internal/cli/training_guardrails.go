@@ -14,6 +14,7 @@ import (
 	"time"
 
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/duration"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -113,6 +114,19 @@ func rangerText(r *training.Ranged, now time.Time) string {
 		since = "the demo was created (no incident ran)"
 	}
 	since = fmt.Sprintf("since %s, %s ago", since, duration.HumanDuration(now.Sub(r.Since)))
+	// The counts are of what the Ranger reads: while it does not read, they
+	// stand still, and a zero would be no result.
+	switch c := apimeta.FindStatusCondition(rg.Status.Conditions, "AlertsSource"); {
+	case c == nil:
+		l.add("%s: no count: whether the Ranger reads the gateway's counters is not known yet, its status has no AlertsSource condition", since)
+		return l.text
+	case c.Status == metav1.ConditionFalse:
+		l.add("%s: no count: the Ranger does not read the gateway's counters (%s: %s)", since, c.Reason, c.Message)
+		return l.text
+	case c.Status != metav1.ConditionTrue:
+		l.add("%s: no count: whether the Ranger reads the gateway's counters is unknown (%s: %s)", since, c.Reason, c.Message)
+		return l.text
+	}
 	if r.Counts == nil {
 		l.add("%s: the counts cannot be read: %v", since, r.Unread)
 		return l.text
@@ -207,6 +221,23 @@ func pisteurText(p *v1alpha1.TakeCarePisteur, now time.Time) string {
 		l.add("last sweep: none yet")
 	} else {
 		l.add("last sweep: %s, started %s ago, at %s", s.Outcome, duration.HumanDuration(now.Sub(s.StartedAt.Time)), s.StartedAt.UTC().Format(time.RFC3339))
+	}
+	// A sweep that failed leaves the status as the last completed one wrote
+	// it, the findings ConfigMap's name included.
+	completed := st.FindingsConfigMap != ""
+	if s := st.LastSweep; s != nil && s.Outcome == v1alpha1.SweepCompleted {
+		completed = true
+	} else if s != nil {
+		if c := apimeta.FindStatusCondition(st.Conditions, "Swept"); c != nil && c.Status != metav1.ConditionTrue {
+			l.add("  %s: %s", c.Reason, c.Message)
+		}
+		if completed {
+			l.add("what follows is the last completed sweep's, not this one's")
+		}
+	}
+	if !completed {
+		l.add("open findings and blind spots: not known, no sweep has completed yet")
+		return l.text
 	}
 	open := map[v1alpha1.PisteurSeverity]int{}
 	total := 0
