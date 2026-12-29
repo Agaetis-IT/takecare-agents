@@ -58,7 +58,18 @@ The Coach checks that the cluster's nodes hold what a peak adds ([spec 19](../sp
 
 **At most 166 nodes.** A larger cluster, or one a little smaller whose nodes have long names, gives the blind spot `AnswerCut` on `Q-NALLOC`: its peaks have no node checks and are `Unknown` at best.
 
-**Nodes that take no ordinary pod** (control planes, a tainted pool, a cordoned node, one that is not ready) are not counted on. When a peak needs their room, it is `Unknown`, since the Coach does not read which pods tolerate a taint. Kube-state-metrics must expose `kube_node_spec_taint` and `kube_node_spec_unschedulable`, and for the sidecars and the pod overhead `kube_pod_init_container_info`, `kube_pod_init_container_resource_requests` and `kube_pod_overhead_*`: keep them if you filter its metrics.
+**Nodes that take no ordinary pod** (control planes, a tainted pool, a cordoned node, one that is not ready) are not counted on. When a peak needs their room, and node autoscaling shows none for it, it is `Unknown`, since the Coach does not read which pods tolerate a taint. Kube-state-metrics must expose `kube_node_spec_taint` and `kube_node_spec_unschedulable`, and for the sidecars and the pod overhead `kube_pod_init_container_info`, `kube_pod_init_container_resource_requests` and `kube_pod_overhead_*`: keep them if you filter its metrics.
+
+**"A place for 2 of 6 pods".** The cluster has enough free room in all, but in pieces: the Coach put the peak's pods on the nodes one by one, and four found none with their CPU, their memory and a pod slot free. The peak is `Unknown`. Add a node, or let node autoscaling add one and show its bounds (below); smaller requests, or fewer and larger nodes, leave fewer pieces. "Running pods to replace" are those a vertical autoscaler makes larger: the Coach looks for a place for each new one beside the one it replaces, all at once, so a cluster that replaces them one at a time may need less.
+
+**What a place does not say.** The Coach compares CPU, memory and pod slots only. Required anti-affinity, node selectors and affinity, topology spread, host ports and the zones of volumes are not modelled: a peak that is `Ready` may still have pods that one of them keeps `Pending`. The room that DaemonSets take on a new node is not counted either.
+
+**Requests that no metric shows.** Two kinds of pods take room on a node that the Coach does not see, and a peak can then be `Ready` with less room than it says:
+
+- pods whose requests are set for the whole pod (`spec.resources`), which kube-state-metrics does not expose;
+- pods with an ordinary init container that asks for more than their other containers together, while it runs.
+
+The Coach accounts for them in the workloads of its own scope, and says so. For the pods of other namespaces it cannot: leave a margin if you use them.
 
 ### Karpenter
 
