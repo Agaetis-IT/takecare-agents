@@ -60,7 +60,7 @@ The Coach then binds `metrics: observability-metrics` and `changes: [observabili
 
 ## What the nodes can add
 
-The Coach checks that the cluster's nodes hold what a peak adds ([spec 19](../specs/19-coach.md) §5.5). The nodes' size and what is placed on them come from kube-state-metrics, through the `metrics` connector. What node autoscaling can add comes from one of the two sources below. Without either, a peak that lacks room on the nodes is reported with the blind spot `NodeAutoscalingUnknown`: autoscaling may cover it, and the review says it does not know.
+The Coach checks that the cluster's nodes hold what a peak adds ([spec 19](../specs/19-coach.md) §5.5). The nodes' size and what is placed on them come from kube-state-metrics, through the `metrics` connector. What node autoscaling can add comes from one of the two sources below. Without either, a peak that lacks room on the nodes is reported with the blind spot `NodeAutoscalingUnknown`: autoscaling may cover it, and the review says it does not know. While the metrics route stays closed (above), no node is checked and no NodePool is read, whatever you turn on here.
 
 **Bind one `cluster` connector.** Kube-state-metrics does not say which cluster a node is of, so a Coach with several cluster connectors has no node checks and its peaks are `Unknown` at best. For the same reason, the Prometheus behind its `metrics` connector must scrape that one cluster only: the Coach cannot tell another cluster's nodes from its own.
 
