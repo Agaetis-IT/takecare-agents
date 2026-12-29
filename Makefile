@@ -152,6 +152,7 @@ test-scripts: ## Run the tests of the hack scripts.
 	hack/homebrew-formula-test.sh
 	hack/merge-pr-test.sh
 	hack/check-roadmap-test.sh
+	hack/check-count-test.sh
 
 test-go: setup-envtest chart-deps ## Run the Go tests (unit, golden, envtest, chart) of TEST_PKGS.
 	@# setup-envtest installs its binaries read-only: writable, a worktree's bin/ can be removed.
@@ -360,7 +361,7 @@ site-deploy-test: ## Check which runs publish the site (hack/site-deploy.sh): a 
 ##@ Lint
 
 .PHONY: lint
-lint: lint-go lint-sh lint-md lint-spdx scenarios-check changelog-check whats-new-check ## Run every linter.
+lint: lint-go lint-sh lint-md lint-spdx scenarios-check changelog-check whats-new-check check-count ## Run every linter.
 
 .PHONY: lint-go
 lint-go: golangci-lint ## Run golangci-lint.
@@ -390,6 +391,10 @@ changelog-check: ## Check the changelog fragments, and that a change of api/, in
 .PHONY: whats-new-check
 whats-new-check: ## Check the what's new files, and that a release pull request from 0.6.0 on has its version's (docs/whats-new/README.md).
 	hack/whats-new-check.sh
+
+.PHONY: check-count
+check-count: ## Count the checks of the chart smoke and of the e2e without a cluster, against the totals they declare.
+	hack/check-count.sh
 
 .PHONY: dco
 dco: ## Check the DCO sign-off of every commit of DCO_BASE..DCO_HEAD (default origin/main..HEAD; merges excepted).
