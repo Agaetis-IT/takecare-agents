@@ -77,12 +77,12 @@ type Result struct {
 	BlindSpots      []v1alpha1.PeakBlindSpot   `json:"blindSpots,omitempty"`
 	Notes           []v1alpha1.PeakNote        `json:"notes,omitempty"`
 	Counts          v1alpha1.PeakReviewCounts  `json:"counts"`
-	// Queries are the catalogue's queries asked, by id: for the trace, not
+	// Queries are the catalog's queries asked, by id: for the trace, not
 	// the record.
 	Queries []Asked `json:"-"`
 }
 
-// Asked counts what became of one query of the catalogue, over the
+// Asked counts what became of one query of the catalog, over the
 // namespaces and windows it was asked on.
 type Asked struct {
 	ID              QueryID

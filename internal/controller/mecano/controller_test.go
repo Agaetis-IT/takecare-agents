@@ -58,6 +58,7 @@ const (
 	denyAll      = "false"
 	keyConds     = "conditions"
 	keyName      = "name"
+	keyKind      = "kind"
 	platformName = "main"
 )
 
@@ -424,7 +425,7 @@ func gatewayVerdict(generation int64, conds ...map[string]any) map[string]any {
 		list = append(list, c)
 	}
 	return map[string]any{"ancestors": []any{map[string]any{
-		"ancestorRef":    map[string]any{"group": "gateway.networking.k8s.io", "kind": "Gateway", keyName: gwName},
+		"ancestorRef":    map[string]any{"group": "gateway.networking.k8s.io", keyKind: "Gateway", keyName: gwName},
 		"controllerName": "agentgateway.dev/agentgateway",
 		keyConds:         list,
 	}}}

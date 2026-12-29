@@ -222,7 +222,7 @@ func recordedParent(traceID string) trace.SpanContext {
 }
 
 // describe writes what a collection did under its span: a child per layer
-// with what it found and could not see, and one per query of the catalogue
+// with what it found and could not see, and one per query of the catalog
 // with how many were asked and answered. Never an answer.
 func (w *Runner) describe(ctx context.Context, res collect.Result) {
 	trace.SpanFromContext(ctx).SetAttributes(attribute.Int(semconv.PeakReviewFindings, int(res.Counts.Findings)),

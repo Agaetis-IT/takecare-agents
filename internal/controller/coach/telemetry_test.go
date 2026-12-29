@@ -38,7 +38,7 @@ func spansOf(spans *tracetest.SpanRecorder, traceID, prefix string) []sdktrace.R
 func attr(s sdktrace.ReadOnlySpan, key string) string {
 	for _, kv := range s.Attributes() {
 		if string(kv.Key) == key {
-			return kv.Value.Emit()
+			return kv.Value.String()
 		}
 	}
 	return ""
@@ -99,7 +99,7 @@ func TestReviewSpans(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		semconv.PeakReviewName: "r", semconv.PeakReviewTrigger: string(demandBy), semconv.Level: string(v1alpha1.LevelApprentice),
-		semconv.RunTaskID: firstTask, semconv.RunOutcome: "completed",
+		semconv.RunTaskID: firstTask, semconv.RunOutcome: strings.ToLower(string(engine.OutcomeCompleted)),
 	} {
 		if got := attr(roots[1], key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -129,7 +129,7 @@ func TestFailedSpans(t *testing.T) {
 	s.ready("a", reports)
 	s.review("r", "a", nil)
 	posted := s.published("r", false, peaksTeam, "channel_not_found").Status.TraceID
-	s.review("bad", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Peaks = []v1alpha1.PeakName{"gone"} })
+	s.review("bad", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Peaks = []v1alpha1.PeakName{"undeclared"} })
 	refused := s.phase("bad", v1alpha1.RunFailed, failUnknownPeak).Status.TraceID
 	s.halt()
 	for _, tc := range []struct{ trace, name, says string }{

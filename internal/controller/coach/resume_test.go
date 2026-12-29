@@ -91,7 +91,7 @@ func TestAResumedReviewKeepsItsCoach(t *testing.T) {
 	}
 	s.engine.set(engine.OutcomeCompleted)
 	first, second := s.phase(asked, v1alpha1.RunCompleted, ""), s.phase(automatic, v1alpha1.RunCompleted, "")
-	if first.Status.Engine.TaskID != firstTask || second.Status.Engine.TaskID != "t-2" || second.Status.StartedAt.Before(first.Status.StartedAt) {
+	if first.Status.Engine.TaskID != firstTask || second.Status.Engine.TaskID != secondTask || second.Status.StartedAt.Before(first.Status.StartedAt) {
 		t.Errorf("tasks %s and %s", first.Status.Engine.TaskID, second.Status.Engine.TaskID)
 	}
 }
@@ -106,15 +106,15 @@ func TestAResumedReviewDeletedWhileItWaits(t *testing.T) {
 		do   func(*stage, *v1alpha1.TakeCarePeakReview)
 		next string
 	}{
-		{"deleted", func(s *stage, rv *v1alpha1.TakeCarePeakReview) { s.delete(rv) }, "next"},
+		{"deleted", func(s *stage, rv *v1alpha1.TakeCarePeakReview) { s.delete(rv) }, nextReview},
 		{"kept by a finalizer", func(s *stage, rv *v1alpha1.TakeCarePeakReview) {
 			rv.Finalizers = []string{"test.example/keep"}
 			if err := s.c.Update(context.Background(), rv); err != nil {
 				s.t.Fatal(err)
 			}
 			s.delete(rv)
-		}, "next"},
-		{"its send not answered", func(s *stage, rv *v1alpha1.TakeCarePeakReview) { s.delete(rv) }, "next"},
+		}, nextReview},
+		{"its send not answered", func(s *stage, rv *v1alpha1.TakeCarePeakReview) { s.delete(rv) }, nextReview},
 		{"its name taken", func(s *stage, rv *v1alpha1.TakeCarePeakReview) { s.delete(rv) }, asked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,7 +145,7 @@ func TestAResumedReviewDeletedWhileItWaits(t *testing.T) {
 			s.engine.set(engine.OutcomeCompleted)
 			s.pause("a", false)
 			rv := s.phase(tc.next, v1alpha1.RunCompleted, "")
-			if u := rv.Status.Usage; rv.UID != "uid-next" || rv.Status.Engine.TaskID != "t-2" || u == nil || !u.Approximate {
+			if u := rv.Status.Usage; rv.UID != "uid-next" || rv.Status.Engine.TaskID != secondTask || u == nil || !u.Approximate {
 				t.Errorf("task %+v, usage %+v", rv.Status.Engine, u)
 			}
 			s.review("after", "a", nil)
@@ -353,8 +353,8 @@ func TestANameTakenByAnotherCoach(t *testing.T) {
 	}
 	s.w.mu.Unlock()
 	s.delete(rv)
-	s.review("r", "b", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = "uid-second" })
-	if got := s.phase("r", v1alpha1.RunCompleted, ""); got.UID != "uid-second" {
+	s.review("r", "b", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = secondUID })
+	if got := s.phase("r", v1alpha1.RunCompleted, ""); got.UID != secondUID {
 		t.Errorf("%s ran", got.UID)
 	}
 	s.phase("first", v1alpha1.RunQueued, "Paused: ")
@@ -491,7 +491,7 @@ func TestTheQueuerWritesOnItsReviewOnly(t *testing.T) {
 			before := d.reviews()[0]
 			q := d.queuer(holder(false))
 			q.Reader = d.c
-			q.Queue.Add(types.NamespacedName{Namespace: ns, Name: "another"}, clock0)
+			q.Queue.Add(types.NamespacedName{Namespace: ns, Name: "ahead"}, clock0)
 			q.Client = interceptor.NewClient(d.c, interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 				if rv, ok := obj.(*v1alpha1.TakeCarePeakReview); ok {
 					*rv = *unitReview("r", func(rv *v1alpha1.TakeCarePeakReview) {

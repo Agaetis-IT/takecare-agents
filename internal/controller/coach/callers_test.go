@@ -41,9 +41,14 @@ func callersPolicy(c *v1alpha1.TakeCareCoach, subjects ...string) *unstructured.
 	return bib.AgentPolicy(ns, routes.MCPRouteName(roleOf(c), connProm), testKeys, subjects)
 }
 
+// onRoute is a policy's target: the route of that name.
+func onRoute(name string) map[string]any {
+	return map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", nameField: name}
+}
+
 // callsPolicy is the policy with the argument rule on that route.
 func callsPolicy(c *v1alpha1.TakeCareCoach, rule string) *unstructured.Unstructured {
-	target := map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": routes.MCPRouteName(roleOf(c), connProm)}
+	target := onRoute(routes.MCPRouteName(roleOf(c), connProm))
 	p := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"targetRefs": []any{target}, "traffic": map[string]any{"authorization": map[string]any{
 		"action": "Require", "policy": map[string]any{"matchExpressions": []any{routes.CallsExpression(rule)}},
 	}}}}}
@@ -108,7 +113,7 @@ func says(p *unstructured.Unstructured, accepted, reason, attached string, gener
 		written = append(written, o)
 	}
 	p.Object[statusField] = map[string]any{"ancestors": []any{map[string]any{
-		"ancestorRef": map[string]any{"name": "agentgateway-proxy"}, "controllerName": "agentgateway.dev/agentgateway", "conditions": written,
+		"ancestorRef": map[string]any{nameField: gatewayName}, "controllerName": "agentgateway.dev/agentgateway", "conditions": written,
 	}}}
 }
 
@@ -151,12 +156,9 @@ func TestMetricsRouteCallers(t *testing.T) {
 		}
 		return p
 	}
-	target := func(name string) map[string]any {
-		return map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": name}
-	}
 	issuer := with(operator, yes, conditionAccepted, yes, 2)
 	providers, _, _ := unstructured.NestedSlice(issuer.Object, "spec", "traffic", "jwtAuthentication", "providers")
-	providers[0].(map[string]any)["audiences"] = []any{"another"}
+	providers[0].(map[string]any)["audiences"] = []any{"elsewhere"}
 	rotated := testBib()
 	rotated.Keys = func() bib.Keys { return bib.Keys{Issuer: testKeys.Issuer, JWKS: `{"keys":[{}]}`} }
 	unknown := testBib()
@@ -175,8 +177,8 @@ func TestMetricsRouteCallers(t *testing.T) {
 		"the agent, as in its own slot":   {testBib(), with([]string{testAgent}, yes, conditionAccepted, yes, 2), notAlone},
 		"the agent beside the operator":   {testBib(), with([]string{testAgent, testOperator}, yes, conditionAccepted, yes, 2), notAlone},
 		"a policy that does not require":  {testBib(), allow, notAlone},
-		"on another route":                {testBib(), changed([]any{target("other")}, "spec", "targetRefs"), notAlone},
-		"on two routes":                   {testBib(), changed([]any{target(routes.MCPRouteName(roleOf(c), connProm)), target("other")}, "spec", "targetRefs"), notAlone},
+		"on another route":                {testBib(), changed([]any{onRoute("other")}, "spec", "targetRefs"), notAlone},
+		"on two routes":                   {testBib(), changed([]any{onRoute(routes.MCPRouteName(roleOf(c), connProm)), onRoute("other")}, "spec", "targetRefs"), notAlone},
 		"a token that is optional":        {testBib(), changed("Permissive", "spec", "traffic", "jwtAuthentication", "mode"), notAlone},
 		"another audience":                {testBib(), changed(providers, "spec", "traffic", "jwtAuthentication", "providers"), notAlone},
 		"nobody, for want of keys":        {testBib(), bib.AgentPolicy(ns, routes.MCPRouteName(roleOf(c), connProm), bib.Keys{}, operator), notAlone},

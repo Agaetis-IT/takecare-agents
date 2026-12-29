@@ -31,7 +31,7 @@ func enforcedPolicy(role routes.Role, repositories ...string) *unstructured.Unst
 	p.SetNamespace(role.Namespace)
 	p.SetName(routes.CallsPolicyName(role, connPropose))
 	p.SetGeneration(2)
-	target := map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": routes.MCPRouteName(role, connPropose)}
+	target := map[string]any{"group": "gateway.networking.k8s.io", keyKind: "HTTPRoute", keyName: routes.MCPRouteName(role, connPropose)}
 	p.Object["spec"] = map[string]any{"targetRefs": []any{target}, "traffic": map[string]any{"authorization": map[string]any{
 		"action": "Require",
 		"policy": map[string]any{"matchExpressions": []any{routes.CallsExpression(ProposeCallRule(proposeRepos(repositories...)))}},

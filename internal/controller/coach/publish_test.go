@@ -257,8 +257,9 @@ var posts = []play{
 		s.playPosting(p)
 		early, late := s.published("early", true, peaksTeam, ""), s.published("late", true, peaksTeam, "")
 		s.published("marked", true, "", lateReason)
-		var keys []any
-		for _, c := range p.posted() {
+		calls := p.posted()
+		keys := make([]any, 0, len(calls))
+		for _, c := range calls {
 			keys = append(keys, c[reportslack.FieldKey])
 		}
 		if want := []any{"peakreview/" + string(early.UID), "peakreview/" + string(late.UID)}; !slices.Equal(keys, want) {

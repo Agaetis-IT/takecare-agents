@@ -49,6 +49,9 @@ const (
 	ns       = "takecare-system"
 	engineNS = "kagent"
 	gwURL    = "http://agentgateway-proxy.takecare-system.svc"
+	// gatewayName is the Gateway's.
+	gatewayName = "agentgateway-proxy"
+
 	connK8s  = "kubernetes"
 	connProm = "prometheus"
 	connDep  = "deployments"
@@ -60,6 +63,7 @@ const (
 	conditionAccepted = "Accepted"
 	// statusField is an object's status, and a condition's.
 	statusField = "status"
+	nameField   = "name"
 	// connMetrics is a second metrics connector.
 	connMetrics = "metrics"
 	podsLog     = "pods_log"
@@ -174,7 +178,7 @@ func (f *fixture) platform(t *testing.T) {
 	ctx := context.Background()
 	p := &v1alpha1.TakeCarePlatform{Name: "main"}
 	p.Spec.Models = []v1alpha1.ModelSpec{{Name: "default", Model: "m", BaseURL: "https://x/v1", APIKeySecretRef: v1alpha1.SecretKeyRef{Name: "k", Key: "k"}}}
-	p.Spec.Gateway.GatewayRef = &v1alpha1.ObjectRef{Name: "agentgateway-proxy"}
+	p.Spec.Gateway.GatewayRef = &v1alpha1.ObjectRef{Name: gatewayName}
 	if err := f.c.Create(ctx, p); err != nil {
 		t.Fatal(err)
 	}

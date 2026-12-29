@@ -136,7 +136,7 @@ const (
 	// A review of the Coach (spec 19 §15): its record and trigger, on the
 	// root span; the metrics connector whose rule was checked; what the
 	// collector found and could not see, on its span and each layer's; a
-	// catalogue query's id, and how many were asked and answered, on that
+	// catalog query's id, and how many were asked and answered, on that
 	// query's span. Never an answer, nor a peak's name.
 	PeakReviewName       = "takecare.peakreview.name"
 	PeakReviewTrigger    = "takecare.peakreview.trigger"

@@ -103,9 +103,18 @@ func requires(policy *unstructured.Unstructured, role Role, connector, expressio
 	return equality.Semantic.DeepEqual(targets, any([]any{map[string]any{
 		keyGroup: gatewayAPIGroup, keyKind: HTTPRouteGVK.Kind, keyName: mcpName(role, connector),
 	}})) && equality.Semantic.DeepEqual(rule, any(map[string]any{
-		"action": "Require", "policy": map[string]any{"matchExpressions": []any{expression}},
+		keyAction: requireAll, keyPolicy: map[string]any{keyExpressions: []any{expression}},
 	}))
 }
+
+// What EnsureMCP renders, written apart: a policy is compared with what
+// protects the route, not with what the operator happens to render.
+const (
+	keyAction      = "action"
+	keyPolicy      = "policy"
+	keyExpressions = "matchExpressions"
+	requireAll     = "Require"
+)
 
 // enforcement says why the gateway does not enforce a policy at its
 // generation, empty when it does. A policy accepted in part

@@ -30,6 +30,12 @@ const (
 	keyAuthorization = "authorization"
 	keyTargetRefs    = "targetRefs"
 	keyTraffic       = "traffic"
+	keyMCP           = "mcp"
+	keyMessage       = "message"
+	keyReason        = "reason"
+	keyStatus        = "status"
+	keyType          = "type"
+	keyObserved      = "observedGeneration"
 )
 
 // renamed is one route of a role across the rename: its 0.8 name, its
@@ -175,14 +181,14 @@ func seedLegacy(ctx context.Context, t *testing.T, c client.Client, gw Gateway, 
 		return []any{map[string]any{keyGroup: gatewayAPIGroup, keyKind: HTTPRouteGVK.Kind, keyName: route}}
 	}
 	require := func(expr string) map[string]any {
-		return map[string]any{"action": actionRequire, "policy": map[string]any{"matchExpressions": []any{expr}}}
+		return map[string]any{keyAction: actionRequire, keyPolicy: map[string]any{keyExpressions: []any{expr}}}
 	}
 	mcpRoute, modelRoute, a2a := legacyMCPName(r, m.Connector), legacyModelName(r, testModel), legacyA2AName(r)
 	objs := make([]*unstructured.Unstructured, 0, 10)
 	calls := r.object(PolicyGVK, mcpRoute+"-calls")
 	calls.Object["spec"] = map[string]any{keyTargetRefs: ref(mcpRoute), keyTraffic: map[string]any{keyAuthorization: require(CallsExpression(m.CallRule))}}
 	allow := r.object(PolicyGVK, mcpRoute)
-	allow.Object["spec"] = map[string]any{keyTargetRefs: ref(mcpRoute), "backend": map[string]any{"mcp": map[string]any{keyAuthorization: require(Expression(m.Tools))}}}
+	allow.Object["spec"] = map[string]any{keyTargetRefs: ref(mcpRoute), "backend": map[string]any{keyMCP: map[string]any{keyAuthorization: require(Expression(m.Tools))}}}
 	objs = append(objs, calls, allow)
 	for _, route := range []string{mcpRoute, modelRoute} {
 		p := bib.AgentPolicy(ns, route, keys, []string{subject})

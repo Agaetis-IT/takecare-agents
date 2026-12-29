@@ -142,10 +142,10 @@ var ends = []play{
 		s.review("r", "a", nil)
 		first := s.following("r")
 		s.delete(first)
-		s.review("r", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = "uid-second" })
+		s.review("r", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = secondUID })
 		eventually(s.t, "the first one's task canceled", func() (bool, string) {
 			_, canceled := s.engine.seen()
-			return slices.Equal(canceled, []string{firstTask, "t-2"}), strings.Join(canceled, ", ")
+			return slices.Equal(canceled, []string{firstTask, secondTask}), strings.Join(canceled, ", ")
 		})
 		s.engine.set(engine.OutcomeCompleted)
 		second := s.phase("r", v1alpha1.RunCompleted, "")

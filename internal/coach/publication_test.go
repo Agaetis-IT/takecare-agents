@@ -237,12 +237,12 @@ func TestPublicationHeader(t *testing.T) {
 	}{
 		{"days", Kind, "", "BeforePeak", []v1alpha1.ReviewedPeak{peak("p", 7*day-4*time.Minute, 8*day)}, "Coach · p in 7 days"},
 		{"a day", Kind, "", "BeforePeak", []v1alpha1.ReviewedPeak{peak("p", day-4*time.Minute, 8*day)}, "Coach · p in 24 h"},
-		{"minutes", Kind, "", "OnDemand", []v1alpha1.ReviewedPeak{peak("p", 50*time.Minute, 8*day)}, "Coach · p in 50 min"},
-		{"seconds", Kind, "", "OnDemand", []v1alpha1.ReviewedPeak{peak("p", time.Second, 8*day)}, "Coach · p in 1 min"},
-		{"under way", "shop", "", "OnDemand", []v1alpha1.ReviewedPeak{peak("p", -time.Hour, time.Hour)}, "Coach shop · p under way"},
-		{"the nearest", Kind, "Suzanne", "OnDemand", []v1alpha1.ReviewedPeak{peak("q", 9*day, 10*day), peak("old", -9*day, -8*day), peak("p", 3*day, 4*day)}, "Suzanne · Coach · p in 3 days and 1 more"},
+		{"minutes", Kind, "", v1alpha1.PeakReviewTriggerOnDemand, []v1alpha1.ReviewedPeak{peak("p", 50*time.Minute, 8*day)}, "Coach · p in 50 min"},
+		{"seconds", Kind, "", v1alpha1.PeakReviewTriggerOnDemand, []v1alpha1.ReviewedPeak{peak("p", time.Second, 8*day)}, "Coach · p in 1 min"},
+		{"under way", "shop", "", v1alpha1.PeakReviewTriggerOnDemand, []v1alpha1.ReviewedPeak{peak("p", -time.Hour, time.Hour)}, "Coach shop · p under way"},
+		{"the nearest", Kind, "Suzanne", v1alpha1.PeakReviewTriggerOnDemand, []v1alpha1.ReviewedPeak{peak("q", 9*day, 10*day), peak("old", -9*day, -8*day), peak("p", 3*day, 4*day)}, "Suzanne · Coach · p in 3 days and 1 more"},
 		{"after", Kind, "", "AfterPeak", []v1alpha1.ReviewedPeak{peak("p", -2*day, -day)}, "Coach · after p"},
-		{"none", Kind, "", "OnDemand", nil, "Coach · no coming peak"},
+		{"none", Kind, "", v1alpha1.PeakReviewTriggerOnDemand, nil, "Coach · no coming peak"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rv := completed(tc.trigger)

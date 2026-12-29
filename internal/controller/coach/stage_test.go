@@ -42,8 +42,11 @@ import (
 const (
 	// hReq is the finding of the collector on the stage's ground.
 	hReq = "H-REQ/winter/shop/Deployment/checkout-api"
-	// firstTask is the engine's first.
-	firstTask = "t-1"
+	// firstTask is the engine's first, secondTask the one after.
+	firstTask, secondTask = "t-1", "t-2"
+	// secondUID is another review's of the same name, nextReview the name of
+	// the one after.
+	secondUID, nextReview = "uid-second", "next"
 	// goodAnswer explains it, and names a finding nobody computed.
 	goodText   = "Gives first."
 	goodAnswer = "```json\n" + `{"findings": [{"id": "` + hReq + `", "text": "` + goodText + `"},{"id": "made-up", "text": "x"}],

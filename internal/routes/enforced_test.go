@@ -5,6 +5,7 @@ package routes
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -34,8 +35,8 @@ func TestPolicyOnItsRoute(t *testing.T) {
 		}
 	}
 	authorization := map[string][]string{
-		CallsPolicyName(role, connector): {"spec", "traffic", "authorization"},
-		MCPPolicyName(role, connector):   {"spec", "backend", "mcp", "authorization"},
+		CallsPolicyName(role, connector): {"spec", keyTraffic, keyAuthorization},
+		MCPPolicyName(role, connector):   {"spec", "backend", keyMCP, keyAuthorization},
 	}
 	policy := func(name, expression string) *unstructured.Unstructured {
 		p := role.object(PolicyGVK, name)
@@ -43,15 +44,14 @@ func TestPolicyOnItsRoute(t *testing.T) {
 		p.SetGeneration(generation)
 		p.Object["spec"] = map[string]any{"targetRefs": []any{onRoute(role, connector)}}
 		if err := unstructured.SetNestedMap(p.Object, map[string]any{
-			"action": actionRequire, "policy": map[string]any{"matchExpressions": []any{expression}},
+			keyAction: actionRequire, keyPolicy: map[string]any{keyExpressions: []any{expression}},
 		}, authorization[name]...); err != nil {
 			t.Fatal(err)
 		}
-		var conditions []any
-		for _, typ := range []string{"Accepted", "Attached"} {
-			conditions = append(conditions, map[string]any{"type": typ, "status": "True", "reason": typ, "message": "", "observedGeneration": generation})
+		said := func(typ string) any {
+			return map[string]any{keyType: typ, keyStatus: "True", keyReason: typ, keyMessage: "", keyObserved: generation}
 		}
-		p.Object["status"] = map[string]any{"ancestors": []any{map[string]any{"conditions": conditions}}}
+		p.Object["status"] = map[string]any{"ancestors": []any{map[string]any{"conditions": []any{said("Accepted"), said("Attached")}}}}
 		return p
 	}
 	set := func(value any, field ...string) func(*unstructured.Unstructured) {
@@ -70,7 +70,7 @@ func TestPolicyOnItsRoute(t *testing.T) {
 		{"the tool list", MCPPolicyName(role, connector), Expression([]string{"q"}), list("q")},
 		{"the closed tool list", MCPPolicyName(role, connector), Expression(nil), list()},
 	} {
-		field := authorization[on.policy]
+		field := slices.Clip(authorization[on.policy])
 		for name, tc := range map[string]struct {
 			change func(*unstructured.Unstructured)
 			want   bool
@@ -79,12 +79,12 @@ func TestPolicyOnItsRoute(t *testing.T) {
 			"on another route": {set([]any{other}, "spec", "targetRefs"), false},
 			"on two routes":    {set([]any{onRoute(role, connector), other}, "spec", "targetRefs"), false},
 			"on no route":      {func(p *unstructured.Unstructured) { unstructured.RemoveNestedField(p.Object, "spec", "targetRefs") }, false},
-			"allowed":          {set("Allow", append(field[:len(field):len(field)], "action")...), false},
+			"allowed":          {set("Allow", append(field, keyAction)...), false},
 			"without action": {func(p *unstructured.Unstructured) {
-				unstructured.RemoveNestedField(p.Object, append(field[:len(field):len(field)], "action")...)
+				unstructured.RemoveNestedField(p.Object, append(field, keyAction)...)
 			}, false},
-			"one of two":         {set([]any{on.expression, "true"}, append(field[:len(field):len(field)], "policy", "matchExpressions")...), false},
-			"another expression": {set([]any{"true"}, append(field[:len(field):len(field)], "policy", "matchExpressions")...), false},
+			"one of two":         {set([]any{on.expression, "true"}, append(field, keyPolicy, keyExpressions)...), false},
+			"another expression": {set([]any{"true"}, append(field, keyPolicy, keyExpressions)...), false},
 			"never attached":     {set([]any{}, "status", "ancestors"), false},
 		} {
 			t.Run(on.name+" "+name, func(t *testing.T) {
@@ -132,9 +132,9 @@ func TestCallRuleEnforced(t *testing.T) {
 	role := Role{Kind: "mecano", Name: "mecano", Namespace: ns}
 	pending := "the argument rule on code-propose's route is not enforced yet"
 	cond := func(typ, status string, observed any) map[string]any {
-		c := map[string]any{"type": typ, "status": status, "reason": typ, "message": ""}
+		c := map[string]any{keyType: typ, keyStatus: status, keyReason: typ, keyMessage: ""}
 		if observed != nil {
-			c["observedGeneration"] = observed
+			c[keyObserved] = observed
 		}
 		return c
 	}
@@ -184,7 +184,7 @@ func TestCallRuleEnforced(t *testing.T) {
 			[]any{ancestor(cond("Accepted", "False", generation), cond("Attached", "True", generation))}, false,
 			"the gateway does not enforce the argument rule on code-propose's route: Accepted Accepted"},
 		{"accepted in part", rule,
-			[]any{ancestor(map[string]any{"type": "Accepted", "status": "True", "reason": "PartiallyValid", "message": "", "observedGeneration": generation}, cond("Attached", "True", generation))}, false,
+			[]any{ancestor(map[string]any{keyType: "Accepted", keyStatus: "True", keyReason: "PartiallyValid", keyMessage: "", keyObserved: generation}, cond("Attached", "True", generation))}, false,
 			"the gateway does not enforce the argument rule on code-propose's route: Accepted PartiallyValid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -192,8 +192,8 @@ func TestCallRuleEnforced(t *testing.T) {
 			if tc.rendered != "" {
 				policy := role.object(PolicyGVK, CallsPolicyName(role, connector))
 				policy.SetGeneration(generation)
-				policy.Object["spec"] = map[string]any{"targetRefs": []any{onRoute(role, connector)}, "traffic": map[string]any{"authorization": map[string]any{
-					"action": actionRequire, "policy": map[string]any{"matchExpressions": []any{CallsExpression(tc.rendered)}},
+				policy.Object["spec"] = map[string]any{"targetRefs": []any{onRoute(role, connector)}, keyTraffic: map[string]any{keyAuthorization: map[string]any{
+					keyAction: actionRequire, keyPolicy: map[string]any{keyExpressions: []any{CallsExpression(tc.rendered)}},
 				}}}
 				if tc.ancestors != nil {
 					policy.Object["status"] = map[string]any{"ancestors": tc.ancestors}

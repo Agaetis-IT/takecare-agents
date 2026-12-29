@@ -188,7 +188,7 @@ func (p *proofStage) render(ctx context.Context) {
 		var b binding
 		var err error
 		if b.metricsRoute, b.metricsState, err = p.r.metricsRoute(ctx, &c, &conn); err == nil {
-			_ = p.r.render(ctx, &c, roleOf(&c), routes.Gateway{Name: "agentgateway-proxy"}, b, "")
+			_ = p.r.render(ctx, &c, roleOf(&c), routes.Gateway{Name: gatewayName}, b, "")
 		}
 		p.gw.sync(ctx, p.c, roleOf(&c))
 	}

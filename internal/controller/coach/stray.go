@@ -8,7 +8,6 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -68,7 +67,7 @@ func (w *Runner) cancelStray(ctx context.Context, key types.NamespacedName, left
 	w.markStray(owner)
 	ctx, done := context.WithTimeout(ctx, 10*time.Second)
 	defer done()
-	c := &v1alpha1.TakeCareCoach{ObjectMeta: metav1.ObjectMeta{Namespace: owner.Namespace, Name: owner.Name}}
+	c := &v1alpha1.TakeCareCoach{Namespace: owner.Namespace, Name: owner.Name}
 	r := engine.Run{Namespace: w.EngineNamespace, Agent: coachagent.AgentName(c), A2ARoute: roleagent.A2ARoute(roleOf(c)), ConversationID: left.Name}
 	p, err := platformOf(ctx, w.Client)
 	if err == nil && p != nil {
