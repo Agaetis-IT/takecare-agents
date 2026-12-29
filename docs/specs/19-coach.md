@@ -755,7 +755,7 @@ The message, in English, golden-tested:
 - the verdict per peak, then the findings, `Gives` first, at most 10, then how many more;
 - the changes, at most 10, as `<kind> <target> <field> <from> → <to>`, under a title that says a person makes them, at every level;
 - the blind spots that make a verdict `Unknown`, by name, and `VPANotListed` and `PodIPsNotRead` when declared (§6.2);
-- the blind spots of each past peak reviewed, which has no verdict to stand beside, by name: its own, and those of every peak that blind a `P-*` check; then how many the review left out for its size;
+- the blind spots of each past peak reviewed, which has no verdict to stand beside, by name: its own, and those of every peak that blind a `P-*` check; then, once for the review, how many it left out for its size, since they may be on any of its peaks;
 - without a finding, "No finding.", or "No finding that the review could see." when the message names a blind spot of any peak;
 - the linear model's assumption in one line;
 - a context line: model calls, tokens, estimated cost, trace ID. When the usage is unknown it says why with a fixed phrase per class; the metrics server's answer and its address stay in the `UsageAttributed` condition, where the address never shows a password;
