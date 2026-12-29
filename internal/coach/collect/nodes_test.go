@@ -640,6 +640,8 @@ func TestNodesThatMayCome(t *testing.T) {
 		{"a pool with another limit", "", one("limits: {cpu: 1000, ephemeral-storage: 0}", nineUsed), []string{short + " cpuRoom=964", unknownRoom, isUnknown}},
 		{"a pool with another limit, beside one that is enough", "", one("limits: {cpu: 1000, nvidia.com/gpu: 4}", nineUsed) + pool("spare", "limits: {cpu: 100}", nineUsed, "True"),
 			[]string{short + " cpuRoom=1028", isReady}},
+		{"a pool with another limit, beside one that is too small", "", one("limits: {cpu: 1000, nvidia.com/gpu: 4}", nineUsed) + pool("spare", "limits: {cpu: 40}", nineUsed, "True"),
+			[]string{short + " cpuRoom=968", unknownRoom, isUnknown}},
 		{"a limit past any cluster's", "", one("limits: {cpu: 9e99}", nineUsed), []string{short + " cpuRoom=unbounded", unknownRoom, isUnknown}},
 		{"a limit under them", "", one("limits: {cpu: 319999}", nineUsed), []string{short + " cpuRoom=319963", isReady}},
 	} {
