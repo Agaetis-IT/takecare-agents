@@ -30,7 +30,7 @@ import (
 // operator's own rights.
 func TestRunnerEnds(t *testing.T) {
 	t.Parallel()
-	for _, e := range ends {
+	for _, e := range slices.Concat(ends, posts) {
 		t.Run(e.name, func(t *testing.T) {
 			t.Parallel()
 			e.run(fakeStage(t))
@@ -42,7 +42,7 @@ func TestRunnerUnderTheOperatorsRoles(t *testing.T) {
 	t.Parallel()
 	admin, operator, live := realServer(t)
 	newStage(t, admin, operator, live).build()
-	for _, e := range ends {
+	for _, e := range slices.Concat(ends, posts) {
 		t.Run(e.name, func(t *testing.T) {
 			s := newStage(t, admin, operator, live)
 			e.run(s)
@@ -59,11 +59,14 @@ func TestRunnerUnderTheOperatorsRoles(t *testing.T) {
 	}
 }
 
-// ends are the ends of a review (spec 19 §9).
-var ends = []struct {
+// play is one story of the runner's.
+type play struct {
 	name string
 	run  func(*stage)
-}{
+}
+
+// ends are the ends of a review (spec 19 §9).
+var ends = []play{
 	{"completed", func(s *stage) {
 		s.play()
 		s.ready("a", nil)

@@ -457,6 +457,8 @@ func setupCoach(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cli
 		// The send waits for the agent's current rendering, read from the
 		// kagent Agent the Coach controller already watches.
 		Agents: rr.agents,
+		// The publication (spec 19 §10), posted as the Kiné's reviews are.
+		Poster: &mcp.Client{HTTP: mcpClient}, Recorder: mgr.GetEventRecorder("takecare-operator"),
 	}
 	// The queuer ends a Running review the runner does not hold at its
 	// bound (spec 19 §9).

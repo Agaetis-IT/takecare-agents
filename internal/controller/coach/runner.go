@@ -21,12 +21,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/uuid"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
+	"github.com/agaetis-it/takecare-agents/internal/report"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/usage"
@@ -92,6 +94,14 @@ type Runner struct {
 	Agents        runs.AgentGate
 	AgentWait     time.Duration
 	SendRetryWait time.Duration
+
+	// Poster posts the reviews through the Coach's report connector; nil
+	// publishes nothing. Backoff is the first wait between two attempts
+	// (report.Backoff when zero). Recorder says when a post failed.
+	Poster     report.Poster
+	Backoff    time.Duration
+	Recorder   recorder.EventRecorder
+	publishing report.Locks
 
 	mu sync.Mutex
 	// running holds each Coach's running review, held the reviews this
@@ -188,12 +198,13 @@ func (w *Runner) Start(ctx context.Context) error {
 // Running, its start, its facts and its task kept: the run goes on from
 // there, to the same deadline, before any review of its Coach that never
 // started. One that cannot be written is left to the backstop, and holds
-// no other back.
+// no other back. The ones it left Completed are published.
 func (w *Runner) resume(ctx context.Context) error {
 	var list v1alpha1.TakeCarePeakReviewList
 	if err := w.Client.List(ctx, &list); err != nil {
 		return fmt.Errorf("list peak reviews: %w", err)
 	}
+	w.resumePublish(ctx, list.Items)
 	for i := range list.Items {
 		rv := &list.Items[i]
 		if rv.Status.Phase != v1alpha1.RunRunning {
@@ -314,7 +325,10 @@ func (w *Runner) start(ctx context.Context, owner types.NamespacedName, rv *v1al
 			stop(nil)
 			w.wake()
 		}()
-		w.run(rctx, rv, c)
+		if w.run(rctx, rv, c) {
+			// Under the operator's context: the run's own ends here.
+			w.startPublish(ctx, key)
+		}
 	})
 	return ""
 }
@@ -419,8 +433,9 @@ func classOf(err error) string {
 
 // run reviews once and writes the outcome. A stopped operator leaves the
 // review Running, with its facts and its task, for the next leader; a
-// review that was deleted ends Failed when a finalizer keeps it.
-func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) {
+// review that was deleted ends Failed when a finalizer keeps it. It says
+// whether it wrote a Completed one, which is to publish.
+func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) bool {
 	logger := log.FromContext(ctx).WithValues("review", rv.Name, "coach", c.Name)
 	ctx = log.IntoContext(ctx, logger)
 	marked, err := w.patch(ctx, rv, markRunning(metav1.NewTime(w.now())))
@@ -428,7 +443,7 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1
 		if err != nil {
 			logger.Error(err, "mark the peak review running")
 		}
-		return
+		return false
 	}
 	out, err := w.review(ctx, rv, c, levelOf(rv, c))
 	if errors.Is(context.Cause(ctx), errGone) {
@@ -441,7 +456,7 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1
 		ctx, out, err = wctx, notDone(errGone.Error(), usageNotRead, rv.Generation), nil
 	}
 	if ctx.Err() != nil || errors.Is(err, errNotRunning) {
-		return // the operator stops, or an end written meanwhile stands
+		return false // the operator stops, or an end written meanwhile stands
 	}
 	if err != nil {
 		// Never the error itself: it may quote the engine's or a server's
@@ -453,11 +468,12 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1
 		if !apierrors.IsNotFound(err) {
 			logger.Error(err, "record the peak review's outcome")
 		}
-		return
+		return false
 	}
 	if recorded {
 		w.UsageMetrics.Count(v1alpha1.KindTakeCareCoach, c.Name, out.Usage)
 	}
+	return recorded && out.Phase == v1alpha1.RunCompleted
 }
 
 // execute starts the review's task, or follows the one recorded before a

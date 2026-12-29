@@ -51,10 +51,6 @@ const (
 	reasonEngine        = "the engine did not finish the agent's run" + onlyFacts
 )
 
-// notPublished is why no completed review is posted yet. It is written
-// with the outcome, so that a later version posts none of them.
-const notPublished = "this version publishes no peak review"
-
 // Why a review has no usage.
 const (
 	usageNotRun  = "the review's agent did not run"
@@ -90,7 +86,6 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 	w.collectionEnded(client.ObjectKeyFromObject(rv))
 	out := *rv.Status.DeepCopy()
 	out.Phase, out.Reason = v1alpha1.RunCompleted, ""
-	out.Published = &v1alpha1.Publication{OK: true, Reason: notPublished}
 	sayUsage(&out, nil, usageNotRun, rv.Generation)
 	switch {
 	case len(out.Peaks) == 0:
