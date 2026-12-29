@@ -127,8 +127,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{RequeueAfter: queuedResync}, nil
 		}
 		reason := fmt.Sprintf("the run queue holds %d investigations already", r.Queue.Len())
+		if err := r.setPhase(ctx, &inv, v1alpha1.PhaseDropped, reason); err != nil {
+			return ctrl.Result{}, err
+		}
 		r.Recorder.Eventf(&inv, nil, corev1.EventTypeWarning, "Dropped", "Queue", "%s", reason)
-		return ctrl.Result{}, r.setPhase(ctx, &inv, v1alpha1.PhaseDropped, reason)
+		return ctrl.Result{}, nil
 	case v1alpha1.PhaseRunning:
 		r.Queue.Remove(req.NamespacedName)
 		return r.backstop(ctx, &inv)
@@ -214,8 +217,11 @@ func (r *Reconciler) backstop(ctx context.Context, inv *v1alpha1.TakeCareInvesti
 	return ctrl.Result{}, nil
 }
 
+// setPhase writes the phase decided on the copy read, only while the record
+// is still that copy: a later write, the worker's above all, is a conflict,
+// returned so that the reconcile runs again and decides on it.
 func (r *Reconciler) setPhase(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, phase v1alpha1.RunPhase, reason string) error {
-	patch := client.MergeFrom(inv.DeepCopy())
+	patch := client.MergeFromWithOptions(inv.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	inv.Status.Phase = phase
 	inv.Status.Reason = reason
 	inv.Status.ObservedGeneration = inv.Generation
