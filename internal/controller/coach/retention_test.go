@@ -6,12 +6,15 @@ package coach
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -81,6 +84,86 @@ func TestTheLastRealReviewIsKept(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A Coach has at most 200 ended reviews after a sweep, however recent: the
+// oldest go first, but never the ones it keeps, which count, nor one that
+// has not ended, which does not.
+func TestAtMost200EndedReviews(t *testing.T) {
+	w := ahead(winter, 60)
+	d := newDesk(t, w)
+	// The oldest gives the peak's floor: every later one is silent.
+	d.add("covering", func(rv *v1alpha1.TakeCarePeakReview) { *rv = *ended0("covering", -30, []v1alpha1.Peak{w}, 1, nil) })
+	d.add("waiting", func(rv *v1alpha1.TakeCarePeakReview) { rv.CreationTimestamp = metav1.NewTime(clock0.Add(-29 * day)) })
+	d.add("others", func(rv *v1alpha1.TakeCarePeakReview) {
+		*rv = *ended0("others", -29, nil, 0, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.CoachRef.Name = otherCoach })
+	})
+	for i := range 201 {
+		name := fmt.Sprintf("r%03d", i)
+		d.add(name, func(rv *v1alpha1.TakeCarePeakReview) {
+			*rv = *ended0(name, -20, []v1alpha1.Peak{w}, 0, func(rv *v1alpha1.TakeCarePeakReview) {
+				rv.Spec.Silent, rv.CreationTimestamp = true, metav1.NewTime(clock0.Add(-20*day+time.Duration(i)*time.Minute))
+			})
+		})
+	}
+	s := &Sweeper{Client: d.c, Namespace: ns, Clock: fixedClock(clock0)}
+	n, err := s.Sweep(context.Background())
+	got := make([]string, 0, 4)
+	for _, rv := range d.reviews()[:4] {
+		got = append(got, rv.Name)
+	}
+	slices.Sort(got[1:3])
+	if want := []string{"covering", "others", "waiting", "r002"}; err != nil || n != 2 || !slices.Equal(got, want) {
+		t.Errorf("deleted %d (%v), the oldest left %v, want 2 and %v", n, err, got, want)
+	}
+	if n, err := s.Sweep(context.Background()); n != 0 || err != nil {
+		t.Errorf("a second sweep deleted %d (%v)", n, err)
+	}
+}
+
+// A review that no Coach took, refused before it started, is kept a week;
+// one that started, or that a Coach took, the whole retention.
+func TestARefusedReviewExpiresSooner(t *testing.T) {
+	d := newDesk(t, ahead(winter, 60))
+	add := func(name string, age time.Duration, change func(*v1alpha1.TakeCarePeakReview)) {
+		d.add(name, func(rv *v1alpha1.TakeCarePeakReview) {
+			byHand(rv)
+			rv.CreationTimestamp = metav1.NewTime(clock0.Add(-age))
+			rv.Status.Phase, rv.Status.CompletedAt = v1alpha1.RunFailed, new(metav1.NewTime(clock0.Add(-age)))
+			if change != nil {
+				change(rv)
+			}
+		})
+	}
+	owned := func(uid types.UID) func(*v1alpha1.TakeCarePeakReview) {
+		return func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.OwnerReferences = unitReview("x", nil).OwnerReferences
+			rv.OwnerReferences[0].UID = uid
+		}
+	}
+	add("refused-old", 7*day, nil)
+	add("refused-recent", 7*day-time.Second, nil)
+	add("another-object's", 7*day, owned(uidOther))
+	add("no-such-coach", 7*day, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.CoachRef.Name = otherCoach })
+	add("waits", 30*day, func(rv *v1alpha1.TakeCarePeakReview) {
+		rv.Status.Phase, rv.Status.CompletedAt = v1alpha1.RunQueued, nil
+	})
+	add("started", 30*day, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.StartedAt = rv.Status.CompletedAt })
+	add("taken", 30*day, owned(uidCoach))
+	add("taken-newest", 29*day, owned(uidCoach))
+	n, err := (&Sweeper{Client: d.c, Namespace: ns, Clock: fixedClock(clock0)}).Sweep(t.Context())
+	got := map[string]bool{}
+	for _, rv := range d.reviews() {
+		got[rv.Name] = true
+	}
+	if want := map[string]bool{"refused-recent": true, "waits": true, "started": true, "taken": true, "taken-newest": true}; err != nil || n != 3 || !maps.Equal(got, want) {
+		t.Errorf("deleted %d (%v), kept %v", n, err, got)
+	}
+	// A shorter retention is not lengthened.
+	n, err = (&Sweeper{Client: d.c, Namespace: ns, Retention: 6 * day, Clock: fixedClock(clock0)}).Sweep(t.Context())
+	if err != nil || n != 3 {
+		t.Errorf("a retention of 6 days deleted %d (%v), want refused-recent, started and taken", n, err)
 	}
 }
 

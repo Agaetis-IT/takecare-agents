@@ -20,6 +20,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
+	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -44,9 +45,9 @@ var bibRoles = map[string]bibRole{
 	"coach":  {v1alpha1.KindTakeCareCoach, v1alpha1.CoachAgentPrefix},
 }
 
-// operatorCalls are the roles whose MCP routes the operator calls itself,
-// with its own token (ADR 0030, decision 5). Not the Coach yet: its
-// collector calls its metrics route from lot CO2, which adds it here.
+// operatorCalls are the roles all of whose MCP routes the operator calls
+// itself, with its own token (ADR 0030, decision 5). The Coach is not one:
+// it calls some of them only (coachagent.OperatorRoutes).
 var operatorCalls = map[string]bool{"mecano": true, Kind: true}
 
 // ownAgent is a TakeCare agent as the attestation reads it.
@@ -271,6 +272,15 @@ func (w *Runner) attestAgent(ctx context.Context, a ownAgent, policies []unstruc
 		byName[policies[i].GetName()] = &policies[i]
 	}
 	agent := bib.Subject(w.EngineNamespace, a.name)
+	var beside map[string]bool // the Coach's MCP routes that admit the operator besides
+	alone := ""                // and the one that admits it alone
+	if a.role == coachagent.Kind {
+		var c v1alpha1.TakeCareCoach
+		if err := w.Client.Get(ctx, client.ObjectKey{Namespace: a.ownerNS, Name: a.owner}, &c); err != nil {
+			return nil, false, fmt.Errorf("get the Coach %s of an engine agent: %w", a.owner, err)
+		}
+		beside, alone = coachagent.OperatorRoutes(&c)
+	}
 	for _, r := range rs {
 		ref := "AgentgatewayPolicy/" + r.name + bib.PolicySuffix
 		p := byName[r.name+bib.PolicySuffix]
@@ -290,11 +300,12 @@ func (w *Runner) attestAgent(ctx context.Context, a ownAgent, policies []unstruc
 		}
 		subjects := make([]string, 0, 2)
 		switch {
-		case r.a2a:
+		case r.a2a, r.mcp && r.name == alone:
 			// The A2A route admits the operator alone: its runs and the
-			// Doc's card probe (lot B3).
+			// Doc's card probe (lot B3). So does the Coach's metrics route,
+			// its collector's.
 			subjects = append(subjects, w.Bib.Operator)
-		case r.mcp && operatorCalls[a.role] && w.Bib.Operator != "":
+		case r.mcp && (operatorCalls[a.role] || beside[r.name]) && w.Bib.Operator != "":
 			subjects = append(subjects, agent, w.Bib.Operator)
 		default:
 			subjects = append(subjects, agent)

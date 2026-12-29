@@ -229,6 +229,11 @@ type Role struct {
 	// Level is the level the role works at (status.level).
 	Level    v1alpha1.Level
 	ActTools []string
+	// Beside and Alone name the MCP routes the operator calls, beside the
+	// agent and alone, for a role whose routes differ (the Coach's,
+	// coach.OperatorRoutes).
+	Beside map[string]bool
+	Alone  string
 	// Unverified is set on the role an agent's labels claim when the
 	// agent is not that role's (its name or owner namespace do not
 	// match): Level is then Apprentice and ActTools empty, and AGT-04

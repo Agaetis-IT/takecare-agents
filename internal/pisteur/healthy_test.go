@@ -167,6 +167,9 @@ func docRole() *Role {
 	return &Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS, Level: v1alpha1.LevelApprentice}
 }
 
+// strictMode is the JWT mode of a Bib policy.
+const strictMode = "Strict"
+
 // The Doc's routes and the Bib's issuer and subjects (ADR 0030).
 var (
 	docRouteRole    = routes.Role{Kind: roleDoc, Name: roleDoc, Namespace: opNS}
@@ -182,7 +185,7 @@ func docRoutes() []RoleRoute {
 	agent := bib.Subject(engNS, docAgent)
 	route := func(name, kind string, subjects ...string) RoleRoute {
 		return RoleRoute{Name: name, Kind: kind, Bib: &BibPolicy{
-			Name: name + routes.BibSuffix, Targets: []string{name}, Mode: "Strict",
+			Name: name + routes.BibSuffix, Targets: []string{name}, Mode: strictMode,
 			Audiences: []string{bib.Audience}, Issuers: []string{bibIssuer},
 			Expressions: []string{bib.AgentExpression(bibIssuer, subjects)},
 		}}

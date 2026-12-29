@@ -21,6 +21,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/coach"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
@@ -338,6 +339,7 @@ func (r *Reconciler) role(ctx context.Context, name string, l map[string]string)
 		out.Level = o.Status.Level
 	case *v1alpha1.TakeCareCoach:
 		out.Level = o.Status.Level
+		out.Beside, out.Alone = coach.OperatorRoutes(o)
 	}
 	if out.Level == "" {
 		out.Level = v1alpha1.LevelApprentice

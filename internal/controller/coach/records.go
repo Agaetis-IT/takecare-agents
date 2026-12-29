@@ -20,16 +20,20 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
 // records are a Coach's own reviews, newest first.
 type records []*v1alpha1.TakeCarePeakReview
 
-// reviewsOf reads the Coach's reviews.
+// reviewsOf reads the Coach's reviews, to be read only: from the cache they
+// are its own objects, not copies, since the ended ones alone may take a
+// hundred MiB. What is kept of one, or written from it, is copied first
+// (ofPeak, planned.write).
 func reviewsOf(ctx context.Context, r client.Reader, c *v1alpha1.TakeCareCoach) (records, error) {
 	var list v1alpha1.TakeCarePeakReviewList
-	if err := r.List(ctx, &list, client.InNamespace(c.Namespace)); err != nil {
+	if err := r.List(ctx, &list, client.InNamespace(c.Namespace), client.UnsafeDisableDeepCopy); err != nil {
 		return nil, fmt.Errorf("list peak reviews: %w", err)
 	}
 	return recordsOf(list.Items, c), nil
@@ -85,7 +89,7 @@ func madeSince(rv *v1alpha1.TakeCarePeakReview, t time.Time) bool {
 // fresh says whether a review is one a person asks for that the queuer has
 // not taken yet, the only kind a Coach adopts: on demand, with no phase.
 func fresh(rv *v1alpha1.TakeCarePeakReview) bool {
-	return rv.Status.Phase == "" && (rv.Spec.Trigger == "" || rv.Spec.Trigger == v1alpha1.PeakReviewTriggerOnDemand)
+	return rv.Status.Phase == "" && onDemand(rv)
 }
 
 // has says whether the review of this UID is among the records.
@@ -93,10 +97,61 @@ func (h records) has(uid types.UID) bool {
 	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool { return rv.UID == uid })
 }
 
-// inFlight says whether a review, one made by hand included, has not
-// ended.
+// underway says whether a review started and has not ended: it runs, or an
+// operator that stopped left it and it waits, Queued again, to go on.
+func underway(rv *v1alpha1.TakeCarePeakReview) bool {
+	return rv.Status.Phase == v1alpha1.RunRunning || rv.Status.Phase == v1alpha1.RunQueued && rv.Status.StartedAt != nil
+}
+
+// busy says that another review than rv is underway, as status.reason does;
+// empty when none is.
+func (h records) busy(rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) string {
+	for _, x := range h {
+		if x.UID != rv.UID && underway(x) {
+			return fmt.Sprintf("%s: the Coach %s runs review %s", ReasonCoachBusy, c.Name, x.Name)
+		}
+	}
+	return ""
+}
+
+// inFlight says whether a review holds the triggers back: one of theirs
+// that has not ended, or any that is underway. One on demand that never
+// started does not: the automatic reviews go before it.
 func (h records) inFlight() bool {
-	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool { return !ended(rv.Status.Phase) })
+	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool {
+		return underway(rv) || !onDemand(rv) && !ended(rv.Status.Phase)
+	})
+}
+
+// onDemand says whether a person asked for the review.
+func onDemand(rv *v1alpha1.TakeCarePeakReview) bool {
+	return rv.Spec.Trigger == "" || rv.Spec.Trigger == v1alpha1.PeakReviewTriggerOnDemand
+}
+
+// demandedBefore counts the Coach's on-demand reviews that wait, never
+// started, and were created before rv.
+func (h records) demandedBefore(rv *v1alpha1.TakeCarePeakReview) int {
+	n := 0
+	for _, x := range slices.Backward(h) {
+		if x.UID == rv.UID {
+			break
+		}
+		if onDemand(x) && !ended(x.Status.Phase) && !underway(x) {
+			n++
+		}
+	}
+	return n
+}
+
+// runningUntil is the review underway that ends last and its deadline, its
+// start plus the timeout; no name when there is none.
+func (h records) runningUntil(timeout time.Duration) (name string, until time.Time) {
+	for _, rv := range h {
+		if end := startedAt(rv).Add(timeout); underway(rv) && end.After(until) {
+			name, until = rv.Name, end
+		}
+	}
+	return name, until
 }
 
 // covering is the review the peak's floor comes from: the newest
@@ -112,7 +167,7 @@ func (h records) covering(p v1alpha1.Peak) (rv *v1alpha1.TakeCarePeakReview, cha
 		switch {
 		case i < 0:
 			// It never read the peak, declared since for instance.
-		case sameAsRead(p, x.Status.Peaks[i]):
+		case sameAsRead(p, x.Status.Peaks[i], startedAt(x)):
 			return x, false
 		default:
 			changed = true
@@ -146,7 +201,7 @@ func (h records) coveredSince(p v1alpha1.Peak, t time.Time) bool {
 func (h records) tried(c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, p v1alpha1.PeakName, since time.Time) bool {
 	for _, rv := range h {
 		if rv.Spec.Trigger != v1alpha1.PeakReviewTriggerDeclared || rv.Spec.Silent || rv.Spec.Level != lvl ||
-			!slices.Contains(rv.Spec.Peaks, p) || !madeSince(rv, since) {
+			!slices.Contains(rv.Spec.Peaks, p) || !(due{at: since}).madeBy(rv) {
 			continue
 		}
 		var peaks []v1alpha1.Peak
@@ -213,26 +268,34 @@ func endedAt(rv *v1alpha1.TakeCarePeakReview) time.Time {
 
 func instant(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// baselineOf is the peak's baseline window, resolved as a review records
-// it: the explicit one, or the peak's window a week earlier.
-func baselineOf(p v1alpha1.Peak) string {
-	if p.Baseline.From != nil && p.Baseline.To != nil {
-		return instant(p.Baseline.From.Time) + "/" + instant(p.Baseline.To.Time)
-	}
-	const week = 7 * 24 * time.Hour
-	return instant(p.Start.Add(-week)) + "/" + instant(p.End.Add(-week))
+// sameAsRead says whether a review that started at start read the peak as
+// it is declared now. A default baseline is the one the collector resolved
+// then: the latest equivalent week already ended, which moves on as the
+// peak nears.
+func sameAsRead(p v1alpha1.Peak, read v1alpha1.ReviewedPeak, start time.Time) bool {
+	return read.Name == p.Name && read.Start.Time.Equal(p.Start.Time) && read.End.Time.Equal(p.End.Time) &&
+		read.LoadPercent == p.LoadPercent && read.Baseline == collect.Window(collect.Baseline(p, start))
 }
 
-// sameAsRead says whether a review read the peak as it is declared now.
-func sameAsRead(p v1alpha1.Peak, read v1alpha1.ReviewedPeak) bool {
-	return read.Name == p.Name && read.Start.Time.Equal(p.Start.Time) && read.End.Time.Equal(p.End.Time) &&
-		read.LoadPercent == p.LoadPercent && read.Baseline == baselineOf(p)
+// startedAt is when a review started, its creation when that is not known.
+func startedAt(rv *v1alpha1.TakeCarePeakReview) time.Time {
+	if rv.Status.StartedAt != nil {
+		return rv.Status.StartedAt.Time
+	}
+	return rv.CreationTimestamp.Time
 }
 
 // definition is what a review of the peak depends on: its name, window,
-// load and baseline.
+// load and baseline, as they are declared. It names the reviews, so it
+// never moves with the clock: no baseline is the window a week earlier,
+// whichever week a review then reads.
 func definition(p v1alpha1.Peak) string {
-	return strings.Join([]string{string(p.Name), instant(p.Start.Time), instant(p.End.Time), strconv.Itoa(int(p.LoadPercent)), baselineOf(p)}, "|")
+	const week = 7 * 24 * time.Hour
+	from, to := p.Start.Add(-week), p.End.Add(-week)
+	if p.Baseline.From != nil && p.Baseline.To != nil {
+		from, to = p.Baseline.From.Time, p.Baseline.To.Time
+	}
+	return strings.Join([]string{string(p.Name), instant(p.Start.Time), instant(p.End.Time), strconv.Itoa(int(p.LoadPercent)), collect.Window(from, to)}, "|")
 }
 
 // digest is the hash of parts, in hexadecimal.

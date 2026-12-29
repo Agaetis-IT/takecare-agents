@@ -517,6 +517,7 @@ func TestFloor(t *testing.T) {
 		{"no baseline", fixed, answers(is(collect.QueryCPU, "")), []string{noLine}},
 		{"no memory", fixed, answers(is(collect.QueryMemory, "")), []string{noLine}},
 		{"no CPU of a container", fixed, answers(is(collect.QueryCPUByContainer, "")), []string{noLine}},
+		{"no answer on the containers' CPU", fixed, answers(collecttest.Series{Query: collect.QueryCPUByContainer, Namespace: shop, Fail: timeout}), []string{noLine}},
 		{"an autoscaler that cannot scale", fixed + hpa("api", "api", cpuTarget, strings.Replace(healthy, "'True'", "'False'", 1)), answers(), []string{noLine}},
 		{"one that computes nothing", fixed + hpa("api", "api", cpuTarget, "[{type: AbleToScale, status: 'True'}, {type: ScalingActive, status: 'False'}]"), answers(), []string{noLine}},
 		{"one that does not say", fixed + hpa("api", "api", cpuTarget, "[{type: AbleToScale, status: Unknown}]"), answers(), []string{scaledLine}},

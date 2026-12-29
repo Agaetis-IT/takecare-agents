@@ -432,8 +432,9 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 // setupCoach sets up the Coach (spec 19): its controller (its conditions,
 // its scope, the validity of its peaks, its routes on the gateway, its
 // agent in the engine, the triggers of its reviews and its floor), the
-// retention of its reviews, and their queuer. No runner takes them yet:
-// they stay Queued, saying so, until lot CO3 brings it.
+// retention of its reviews, and its reviews, queued as they come and run
+// one per Coach at a time; the collector reads through the Coach's routes
+// on the gateway.
 func setupCoach(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns) error {
 	if err := (&coach.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
@@ -444,11 +445,26 @@ func setupCoach(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Coach controller: %w", err)
 	}
+	reviews := runs.NewQueue(16)
+	runner := &coach.Runner{
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: reviews,
+		Caller: &mcp.Client{HTTP: mcpClient, Bib: operatorBib},
+		Runs:   rr.a2a, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
+		RunMetrics: rr.metrics, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait, UsageMetrics: rr.counted,
+		// The send waits for the agent's current rendering, read from the
+		// kagent Agent the Coach controller already watches.
+		Agents: rr.agents,
+	}
+	// The queuer ends a Running review the runner does not hold at its
+	// bound (spec 19 §9).
 	if err := (&coach.ReviewQueuer{
-		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(),
-		Recorder: mgr.GetEventRecorder("takecare-operator"), ScrapeWait: cfg.usageScrapeWait,
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: reviews,
+		Recorder: mgr.GetEventRecorder("takecare-operator"), Runs: runner, ScrapeWait: cfg.usageScrapeWait,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the peak review queue: %w", err)
+	}
+	if err := mgr.Add(runner); err != nil {
+		return fmt.Errorf("add the peak review runner: %w", err)
 	}
 	if err := mgr.Add(&coach.Sweeper{
 		Client: mgr.GetClient(), Namespace: cfg.operatorNamespace, Retention: cfg.peakReviewRetention,
@@ -865,7 +881,10 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
 		bib:    roleBib, keys: keys, agents: agents,
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
-		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupCoach(mgr, cfg, mcpClient, roleRuns{bib: roleBib, keys: keys, agents: agents}), setupGuide(mgr, cfg, mcpClient, roleRuns{
+		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupCoach(mgr, cfg, mcpClient, roleRuns{
+			a2a: a2aRuns, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
+			bib: roleBib, keys: keys, agents: agents,
+		}), setupGuide(mgr, cfg, mcpClient, roleRuns{
 			a2a: a2aRuns, metrics: runMetrics,
 			tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/guide"),
 			bib:    roleBib, keys: keys, agents: agents,

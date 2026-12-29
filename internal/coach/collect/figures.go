@@ -196,6 +196,32 @@ func (s *space) limitOf(q requirements, r corev1.ResourceName) *quantity {
 	return limit
 }
 
+// askedIn is the field that has the figure's request: its own, else its
+// limit, else a LimitRange's default; its containers' for a pod whose own
+// limit does not stand for them.
+func (s *space) askedIn(w *workload, f *figure) string {
+	at := f.path + ".resources.requests." + string(f.r)
+	switch {
+	case f.resources.Requests.of(f.r) != nil:
+		return at
+	case f.name == "" && s.podAsked(w, f.r) == nil:
+		return "spec.template.spec.containers[*].resources.requests." + string(f.r)
+	case f.resources.Limits.of(f.r) != nil:
+		return f.path + ".resources.limits." + string(f.r)
+	}
+	return cmp.Or(s.givers[filling{f.r, false}], at)
+}
+
+// limitIn is the field that has the figure's limit: its own, else a
+// LimitRange's default.
+func (s *space) limitIn(f *figure) string {
+	at := f.path + ".resources.limits." + string(f.r)
+	if f.name == "" || f.resources.Limits.of(f.r) != nil {
+		return at
+	}
+	return cmp.Or(s.givers[filling{f.r, true}], at)
+}
+
 // torn says whether the container takes its request, or its limit, from one
 // of several LimitRanges whose defaults differ.
 func (s *space) torn(q requirements, r corev1.ResourceName, limit bool) bool {

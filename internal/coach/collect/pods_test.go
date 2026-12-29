@@ -61,10 +61,84 @@ func TestContainerWithoutCPU(t *testing.T) {
 		})
 	}
 
-	// The query that fails as a whole says nothing of the total, which was
-	// read: the line stays.
-	res := reviewed(t, loaded(t, 300), workload("api", limitless)+pdb("api", "api", fine), answers(collecttest.Series{Query: collect.QueryCPUByContainer, Namespace: shop, Fail: timeout}))
-	expect(t, "floor without the query", floor(res), []string{fixedLine})
+	// Without the query, nothing says whether the total lacks one: proxy's
+	// core is not in it here either.
+	unread := collecttest.Series{Query: collect.QueryCPUByContainer, Namespace: shop, Fail: timeout}
+	res := reviewed(t, loaded(t, 300), fixed, answers(is(collect.QueryCPU, apiRow+" 1"), unread, is(collect.QueryMemory, appRow+" 1, "+apiRow+"/proxy 1")))
+	expect(t, "floor without the query", floor(res), []string{noLine})
+	expect(t, "blind spots without the query", unmeasured(t, res), []string{"AnswerCut prometheus:shop/Q-CPUC: " + projected})
+	if len(res.Changes) > 0 {
+		t.Errorf("a value without the query: %+v", res.Changes)
+	}
+}
+
+// Without the LimitRanges, a container that says no limit may have a
+// default one, which its request must not pass: no value is proposed.
+func TestRequestUnderAnUnreadLimitRange(t *testing.T) {
+	const raise = ownRequest + "100m -> 840m"
+	unread := fail(list, "v1", rangeK, "", timeout)
+	for _, tc := range []struct {
+		name, resources string
+		others          []collecttest.Answer
+		want            []string
+	}{
+		{"read, and none", "requests: {cpu: 100m}", nil, []string{raise}},
+		{"not read", "requests: {cpu: 100m}", []collecttest.Answer{unread}, nil},
+		{"not read, a limit of its own", "requests: {cpu: 100m}, limits: {cpu: 2}", []collecttest.Answer{unread}, []string{raise}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := reviewed(t, loaded(t, 200), workload("api", appWith(tc.resources))+pdb("api", "api", fine), answers(), tc.others...)
+			expect(t, "U-REQ", only(res, v1alpha1.CheckRequestUse), append([]string{"Deployment/api: projectedCpu=0.7 cpuRequest=0.1"}, tc.want...))
+		})
+	}
+}
+
+// The request and the limit of a finding are said to come from the field
+// that has them.
+func TestWhereARequestIsWritten(t *testing.T) {
+	const (
+		app = "spec.template.spec.containers[app].resources."
+		pod = "spec.template.spec.resources."
+		// Of a core.
+		tenth, fifth = "0.1", "0.2"
+	)
+	other := strings.Replace(limits("{type: Container, defaultRequest: {cpu: 200m}, default: {cpu: 600m}}"), "name: bounds", "name: wide", 1)
+	for _, tc := range []struct {
+		name, objects string
+		check         v1alpha1.PeakCheck
+		value, want   string
+	}{
+		{"its request", appWith("requests: {cpu: 100m}"), v1alpha1.CheckRequestUse, tenth, app + "requests.cpu"},
+		{"none", appWith(""), v1alpha1.CheckRequestUse, "0", app + "requests.cpu"},
+		{"its limit", appWith("limits: {cpu: 200m}"), v1alpha1.CheckRequestUse, fifth, app + "limits.cpu"},
+		{"the pod's own", "resources: {requests: {cpu: 300m}}, " + appWith("requests: {cpu: 100m}"), v1alpha1.CheckRequestUse, "0.3", pod + "requests.cpu"},
+		{"the pod's limit", "resources: {limits: {cpu: 400m}}, " + appWith(""), v1alpha1.CheckRequestUse, "0.4", pod + "limits.cpu"},
+		{"its containers', in a pod with a limit alone", "resources: {limits: {cpu: 2}}, " + appWith("requests: {cpu: 100m}"), v1alpha1.CheckRequestUse, tenth,
+			"spec.template.spec.containers[*].resources.requests.cpu"},
+		{"a LimitRange's request", limits("{type: Container, defaultRequest: {cpu: 100m}}"), v1alpha1.CheckRequestUse, tenth, "LimitRange/bounds: spec.limits[Container].defaultRequest.cpu"},
+		{"the smallest of several", limits("{type: Container, defaultRequest: {cpu: 300m}, default: {cpu: 900m}}") + other, v1alpha1.CheckRequestUse, fifth,
+			"LimitRange/wide: spec.limits[Container].defaultRequest.cpu"},
+		{"its limit for a request", limits("{type: Container, default: {cpu: 200m}}"), v1alpha1.CheckRequestUse, fifth, "LimitRange/bounds: spec.limits[Container].default.cpu"},
+		{"its maximum", limits("{type: Container, max: {cpu: 200m}}"), v1alpha1.CheckRequestUse, fifth, "LimitRange/bounds: spec.limits[Container].max.cpu"},
+		{"its minimum", limits("{type: Container, min: {cpu: 100m}}"), v1alpha1.CheckRequestUse, tenth, "LimitRange/bounds: spec.limits[Container].min.cpu"},
+		{"a limit", appWith("limits: {cpu: 200m}"), v1alpha1.CheckLimitUse, fifth, app + "limits.cpu"},
+		{"a LimitRange's limit", limits("{type: Container, defaultRequest: {cpu: 100m}, default: {cpu: 300m}}"), v1alpha1.CheckLimitUse, "0.3", "LimitRange/bounds: spec.limits[Container].default.cpu"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, more := tc.objects, ""
+			if strings.HasPrefix(spec, "---") {
+				spec, more = appWith(""), spec
+			}
+			res := reviewed(t, loaded(t, 200), workload("api", spec)+pdb("api", "api", fine)+more, answers())
+			i := slices.IndexFunc(res.Findings, func(f v1alpha1.PeakFinding) bool { return f.Check == tc.check })
+			if i < 0 {
+				t.Fatalf("no %s in %v", tc.check, findings(res))
+			}
+			if got := res.Findings[i].Facts[1]; got.Value != tc.value || got.From != tc.want {
+				t.Errorf("%s = %s from %s, want %s from %s", got.Name, got.Value, got.From, tc.value, tc.want)
+			}
+		})
+	}
 }
 
 // A request is raised past a limit only with the change that raises that
@@ -272,7 +346,9 @@ func TestPodCost(t *testing.T) {
 			[]string{appQuota + "quotaHard=5 quotaUsed=1.5 addedWithMargin=4.5", quotaValue + "[requests.cpu]: 5 -> 6"}, nil},
 		{"on a limit too", scaled("runtimeClassName: kata, overhead: {cpu: 250m}, "+appWith("requests: {cpu: 500m}, limits: {cpu: 1}")) + quota("", "limits.cpu: 8", "limits.cpu: 2"), nil,
 			[]string{appQuota + "quotaHard=8 quotaUsed=2 addedWithMargin=7.5", quotaValue + "[limits.cpu]: 8 -> 9500m"}, nil},
-		{"but on none of zero", scaled("runtimeClassName: kata, overhead: {cpu: 250m}, "+appWith("requests: {cpu: 500m}, limits: {cpu: 0}")) + quota("", "limits.cpu: 1", "limits.cpu: 1"), nil, nil, nil},
+		// Without a request, two pods become six at three times the load, four
+		// more. Kubernetes accepts a limit of zero beside no request only.
+		{"but on none of zero", sized(5, 2, "runtimeClassName: kata, overhead: {cpu: 250m}, "+appWith("limits: {cpu: 0}")) + quota("", "limits.cpu: 1", "limits.cpu: 1"), nil, nil, nil},
 		{"one that is not known", scaled(kata+limitless) + quota("", "requests.cpu: 9", "requests.cpu: 1"), nil, nil, []string{unknownQuotas}},
 		{"which leaves what gives", scaled(kata+limitless) + quota("", "requests.cpu: 2", "requests.cpu: 1"),
 			[]string{appQuota + "quotaHard=2 quotaUsed=1 projectedAdded=2"}, nil, []string{unknownQuotas}},
@@ -281,7 +357,9 @@ func TestPodCost(t *testing.T) {
 		// Kubernetes asks a pod with resources of its own for nothing else.
 		{"a pod's own of another resource", scaled("resources: {requests: {cpu: 500m}}, "+appWith("")) + quota("", "requests.memory: 100Gi", "requests.memory: 1Gi"), nil, nil, nil},
 		// Zero is an amount: the pod says it.
-		{"a limit of zero", scaled(appWith("requests: {cpu: 500m}, limits: {cpu: 0}")) + quota("", "limits.cpu: 100", "limits.cpu: 1"), nil, nil, nil},
+		{"a limit of zero", sized(5, 2, appWith("requests: {cpu: 0}, limits: {cpu: 0}")) + quota("", "limits.cpu: 100", "limits.cpu: 1"), nil, nil, nil},
+		{"and none at all", sized(5, 2, appWith("requests: {cpu: 0}")) + quota("", "limits.cpu: 100", "limits.cpu: 1"),
+			[]string{appQuota + "quotaHard=100 quotaUsed=1 refusedPods=4"}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := reviewed(t, loaded(t, 300), tc.objects, answers())
@@ -294,17 +372,17 @@ func TestPodCost(t *testing.T) {
 }
 
 // Under a VPA, a limit of zero is a LimitRange's default, which it keeps in
-// proportion (VPA 1.8.1, limit_and_request_scaling.go).
+// proportion (VPA 1.8.1, limit_and_request_scaling.go): equal to the
+// request, for a container that requests nothing.
 func TestZeroLimitUnderVPA(t *testing.T) {
-	zero := workload("api", appWith("requests: {cpu: 500m, memory: 256Mi}, limits: {cpu: 0}")) + pdb("api", "api", fine)
+	zero := workload("api", appWith("requests: {memory: 256Mi}, limits: {cpu: 0}")) + pdb("api", "api", fine)
 	res := reviewed(t, loaded(t, 200), zero+vpa("v", "Recreate", "", recommended)+limits("{type: Container, default: {cpu: 1}}")+quota("", "limits.cpu: 1", "limits.cpu: 1"), answers())
 	if got := only(res, v1alpha1.CheckQuota); len(got) == 0 || !strings.HasPrefix(got[0], appQuota+"quotaHard=1 quotaUsed=1 projectedAdded=") {
 		t.Errorf("R-QUO = %v", got)
 	}
-	// The limit is twice the request: under a maximum of 800m, the request
-	// stops at 400m.
-	res = reviewed(t, loaded(t, 200), zero+vpa("v", "", "", recommended)+limits("{type: Container, default: {cpu: 1}, max: {cpu: 800m}}"), answers(is(collect.QueryCPU, apiRow+" 0.401")))
-	expect(t, "V-MAX", only(res, v1alpha1.CheckVPAMax), []string{"VerticalPodAutoscaler/v: projectedCpu=0.401 limitRangeMax=0.8 requestAtRangeMax=0.4"})
+	// Under a maximum of 800m, the request stops there with its limit.
+	res = reviewed(t, loaded(t, 200), zero+vpa("v", "", "", recommended)+limits("{type: Container, default: {cpu: 800m}, max: {cpu: 800m}}"), answers(is(collect.QueryCPU, apiRow+" 0.801")))
+	expect(t, "V-MAX", only(res, v1alpha1.CheckVPAMax), []string{"VerticalPodAutoscaler/v: projectedCpu=0.801 limitRangeMax=0.8 requestAtRangeMax=0.8"})
 }
 
 // Several defaults of a container a VPA moves leave its proportion unknown.
@@ -334,4 +412,35 @@ func TestWorstBoundsFirst(t *testing.T) {
 	if got := only(res, v1alpha1.CheckRequestUse); len(got) == 0 || !strings.HasPrefix(got[0], "Deployment/api: boundsPassed=11 projectedCpu=0.1 cpuRequest=0.01 projectedCpu=0.1 cpuRequest=0.05") {
 		t.Errorf("U-REQ = %v", got)
 	}
+}
+
+// Of bounds passed as much, the first by the container's name stay: the
+// order of the template changes nothing.
+func TestEqualBoundsByName(t *testing.T) {
+	const many = 15
+	shown := func(order func([]string)) []string {
+		boxes, cpus, mems := make([]string, 0, many), make([]string, 0, many), make([]string, 0, many)
+		for i := range many {
+			boxes = append(boxes, fmt.Sprintf("{name: c%02d, resources: {requests: {cpu: 50m}}}", i))
+			cpus, mems = append(cpus, fmt.Sprintf("%s/c%02d 0.01", apiRow, i)), append(mems, fmt.Sprintf("%s/c%02d 1", apiRow, i))
+		}
+		order(boxes)
+		res := reviewed(t, loaded(t, 200), workload("api", "containers: ["+strings.Join(boxes, ", ")+"]")+pdb("api", "api", fine),
+			answers(is(collect.QueryCPU, apiRow+" 1.5"), is(collect.QueryCPUByContainer, strings.Join(cpus, ", ")), is(collect.QueryMemory, strings.Join(mems, ", "))))
+		var from []string
+		for _, f := range res.Findings {
+			if f.Check == v1alpha1.CheckRequestUse {
+				for _, x := range f.Facts {
+					from = append(from, x.Name+" "+x.From)
+				}
+			}
+		}
+		return from
+	}
+	want := shown(func([]string) {})
+	// The count, and nine bounds of two facts.
+	if len(want) != 19 || want[1] != "projectedCpu Q-CPUC[c00]" {
+		t.Errorf("facts = %v", want)
+	}
+	expect(t, "facts of the template reversed", shown(slices.Reverse[[]string]), want)
 }

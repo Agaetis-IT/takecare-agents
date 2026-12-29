@@ -72,6 +72,7 @@ func TestTheBackstopsBound(t *testing.T) {
 		{"a start within the clocks' drift", 20 * time.Minute, started(24 * time.Minute), 44*time.Minute + wait},
 		{"a timeout past the API's", 5000 * time.Hour, nil, 2*time.Hour + wait},
 		{"another Coach's review", 20 * time.Minute, func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences[0].UID = uidOther }, defaultTimeout + wait},
+		{"a reference the operator does not write", 20 * time.Minute, func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences[0].BlockOwnerDeletion = nil }, defaultTimeout + wait},
 		{"nobody's review", 20 * time.Minute, func(rv *v1alpha1.TakeCarePeakReview) { rv.OwnerReferences = nil }, defaultTimeout + wait},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,7 +106,7 @@ func TestANameNoCoachCanHave(t *testing.T) {
 	for _, name := range []string{"a/b", "..", "%", "Coach", "a b"} {
 		d := newDesk(t, ahead(winter, 60))
 		d.add("by-hand", func(rv *v1alpha1.TakeCarePeakReview) { byHand(rv); rv.Spec.CoachRef.Name = name })
-		q := d.queuer(nil)
+		q := d.queuer(holder(false))
 		q.Reader = interceptor.NewClient(d.c, interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if _, ok := obj.(*v1alpha1.TakeCareCoach); ok {
 				t.Errorf("%q was read", name)
@@ -146,14 +147,17 @@ func TestQueueFullIsSaidOncePerEpisode(t *testing.T) {
 // queuer clears and replaces its own.
 func TestTheQueuerKeepsTheRunnersReasons(t *testing.T) {
 	const paused, busy, full = "Paused: the Coach coach is paused", ReasonCoachBusy + ": x", ReasonQueueFull + ": x"
+	const demanded, slot = ReasonOnDemandLimit + ": x", ReasonWaitingForSlot + ": x"
 	for _, tc := range []struct{ held, reason, want string }{
+		{paused, demanded, demanded},
+		{demanded, "", ""},
+		{slot, "", slot},
 		{paused, "", paused},
 		{"Equipped: the list left a tool out", "", "Equipped: the list left a tool out"},
 		{paused, busy, paused},
 		{paused, full, full},
 		{busy, "", ""},
 		{full, "", ""},
-		{messageNoRunner, "", ""},
 		{full, busy, busy},
 		{"", busy, busy},
 	} {
@@ -186,7 +190,7 @@ func TestReasonsAreCleanAndBounded(t *testing.T) {
 		byHand(rv)
 		rv.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "Kind\x1b[31m\n", Name: "\u202e" + strings.Repeat("n", 5000), UID: uidOther, Controller: new(true)}}
 	})
-	reason := d.queue(d.queuer(nil), "by-hand").Status.Reason
+	reason := d.queue(d.queuer(holder(false)), "by-hand").Status.Reason
 	if !strings.HasSuffix(reason, "names the Coach coach") || strings.ContainsFunc(reason, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
 		t.Errorf("reason %q", reason)
 	}
@@ -208,7 +212,7 @@ func TestAStartedReviewIsNotFailed(t *testing.T) {
 func TestAWriteInBetweenIsKept(t *testing.T) {
 	d := newDesk(t, ahead(winter, 60))
 	d.add("by-hand", byHand)
-	q := d.queuer(nil)
+	q := d.queuer(holder(false))
 	q.Client = interceptor.NewClient(d.c, interceptor.Funcs{Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 		var cur v1alpha1.TakeCarePeakReview
 		if err := c.Get(ctx, client.ObjectKeyFromObject(obj), &cur); err != nil {

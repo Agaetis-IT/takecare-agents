@@ -4,18 +4,23 @@
 package coach
 
 import (
+	"strings"
+
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 )
 
 // InstructionSet is every part of the Coach's rendering that reaches the
 // model's input, in a fixed order (spec 18 §3.3): its digest pins the
-// Coach's instructions in the equipment list. Lot CO3 adds the review's
-// message and its answer's schema.
+// Coach's instructions in the equipment list.
 func InstructionSet() []equipment.Part {
 	parts := []equipment.Part{
 		{Name: "internal/coach/instructions.md", Text: instructionsSource},
 		{Name: "internal/coach/agent.go#description", Text: description},
+		{Name: "internal/coach/message.tmpl", Text: messageSource},
+		{Name: "internal/coach/message.go#statement", Text: Statement},
+		{Name: "internal/coach/message.go#titles", Text: strings.Join(titles[:], "\n")},
+		{Name: "internal/coach/answer.schema.json", Text: string(answerSchemaSource)},
 	}
 	for _, s := range sources {
 		parts = append(parts, equipment.Part{Name: "internal/coach/agent.go#sources." + string(s.t), Text: s.text})

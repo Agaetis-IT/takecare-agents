@@ -37,7 +37,8 @@ var baselines = reading{empty: v1alpha1.PeakBlindNoBaselineData, feeds: []feed{
 	{QueryThrottled, needChecks},
 	{QueryAtMaximum, needChecks},
 	{QueryPending, needChecks},
-	{QueryCPUByContainer, boxChecks},
+	// Only this one says whether QueryCPU's total is whole.
+	{QueryCPUByContainer, needChecks},
 	{QueryMemory, without(boxChecks, v1alpha1.CheckRequestUse)},
 }}
 
@@ -114,11 +115,10 @@ func (s *space) project(ctx context.Context, rv *review, u *usage) error {
 		row := series{kind: string(w.ref.Kind), name: w.ref.Name}
 		idle := w.replicas == 0 && why == v1alpha1.PeakBlindNoBaselineData && !u.answers[QueryCPU].has(row) && !u.answers[QueryReplicas].has(row)
 		// The total sums the series of the containers: one without its own is
-		// missing from it too.
-		partly := u.partly[row] || !u.answers[QueryCPU].has(row) || u.read(QueryCPUByContainer) &&
-			slices.ContainsFunc(w.containers, func(c container) bool {
-				return !u.answers[QueryCPUByContainer].has(series{kind: row.kind, name: row.name, container: c.name})
-			})
+		// missing from it too, and without the answer any may be.
+		partly := u.partly[row] || !u.answers[QueryCPU].has(row) || slices.ContainsFunc(w.containers, func(c container) bool {
+			return !u.answers[QueryCPUByContainer].has(series{kind: row.kind, name: row.name, container: c.name})
+		})
 		// Under several VPAs, or one not read, the request that runs may not
 		// be the template's.
 		rv.partly = partly || !held && !known || len(w.vpas) > 1 || s.vpasUnread
@@ -127,7 +127,7 @@ func (s *space) project(ctx context.Context, rv *review, u *usage) error {
 				// Nothing ran then, nothing is asked for now.
 				continue
 			}
-			rv.unsure(p, w, why, partly && u.read(QueryCPU), held, known)
+			rv.unsure(p, w, why, partly && u.read(QueryCPU) && u.read(QueryCPUByContainer), held, known)
 			if why != "" {
 				tolls[p].uncounted = true
 				continue
