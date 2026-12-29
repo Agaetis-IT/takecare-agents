@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -111,10 +112,10 @@ func TestProposeRuleSize(t *testing.T) {
 			sorted := slices.Clone(tc.repos)
 			slices.SortFunc(sorted, func(a, b v1alpha1.ProposeRepository) int { return strings.Compare(a.Repository, b.Repository) })
 			policy := enforcedPolicy(role)
-			policy.Object["spec"] = map[string]any{"traffic": map[string]any{"authorization": map[string]any{
-				"action": "Require",
-				"policy": map[string]any{"matchExpressions": []any{routes.CallsExpression(ProposeCallRule(sorted))}},
-			}}}
+			if err := unstructured.SetNestedStringSlice(policy.Object, []string{routes.CallsExpression(ProposeCallRule(sorted))},
+				"spec", "traffic", "authorization", "policy", "matchExpressions"); err != nil {
+				t.Fatal(err)
+			}
 			r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(conn, policy).Build()}
 			b := binding{agent: map[string][]string{}, types: map[v1alpha1.ConnectorType]bool{}, content: map[string]bool{}}
 			if err := r.propose(context.Background(), m, v1alpha1.LevelPractitioner, role, equipment.Resolution{}, &b); err != nil {

@@ -217,17 +217,25 @@ func (p *proofStage) found(rv *v1alpha1.TakeCarePeakReview, verdict v1alpha1.Met
 	}
 }
 
-// open waits for the route to admit the query tool, or no tool.
+// open waits for the route to admit the query tool, or no tool, and for the
+// gateway to say that it enforces it, unless it says nothing of that policy.
 func (p *proofStage) open(want bool) {
 	p.t.Helper()
-	list := routes.Expression(nil)
+	var tools []string
 	if want {
-		list = routes.Expression([]string{collect.QueryTool})
+		tools = []string{collect.QueryTool}
 	}
-	name := routes.MCPPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm)
+	role := roleOf(p.getCoach(p.t, p.name))
+	name := routes.MCPPolicyName(role, connProm)
 	eventually(p.t, fmt.Sprintf("the route open: %t", want), func() (bool, string) {
-		got := p.expression(p.t, name)
-		return got == list, got
+		p.gw.mu.Lock()
+		mute := slices.Contains(p.gw.mute, name)
+		p.gw.mu.Unlock()
+		if got := p.expression(p.t, name); mute || got != routes.Expression(tools) {
+			return got == routes.Expression(tools), got
+		}
+		ok, problem, err := routes.ToolListEnforced(context.Background(), p.c, role, connProm, tools)
+		return ok, fmt.Sprint(problem, err)
 	})
 }
 
