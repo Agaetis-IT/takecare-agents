@@ -120,21 +120,64 @@ func TestAPhaseFromAnOldCopyIsNotWritten(t *testing.T) {
 }
 
 // docReads counts the reads of a Doc made outside the cache, and fails
-// them with err when it is set.
+// them with err, when it is set, past the first after.
 type docReads struct {
 	client.Reader
-	n   int
-	err error
+	n, after int
+	err      error
 }
 
 func (r *docReads) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 	if _, ok := obj.(*v1alpha1.TakeCareDoc); ok {
 		r.n++
-		if r.err != nil {
+		if r.err != nil && r.n > r.after {
 			return r.err
 		}
 	}
 	return r.Reader.Get(ctx, key, obj, opts...)
+}
+
+// DocMissing is final: a record fails for its Doc's absence from the API
+// server, never for its absence from the cache alone. A read that fails
+// ends nothing: the record is back in the queue, as after any failed read.
+func TestADocTheCacheMissesIsReadAgain(t *testing.T) {
+	t.Parallel()
+	gone := apierrors.NewNotFound(v1alpha1.GroupVersion.WithResource("takecaredocs").GroupResource(), docName)
+	unanswered := errors.New("the API server does not answer")
+	const missing = "DocMissing: the Doc " + docName + " no longer exists"
+	for name, tc := range map[string]struct {
+		err    error
+		after  int // the admission reads the Doc once, then the run does
+		phase  v1alpha1.RunPhase
+		reason string
+	}{
+		"in the API server":             {phase: v1alpha1.PhaseCompleted},
+		"nowhere, admitted":             {err: gone, phase: v1alpha1.PhaseFailed, reason: missing},
+		"nowhere, once admitted":        {err: gone, after: 1, phase: v1alpha1.PhaseFailed, reason: missing},
+		"the read fails, admitted":      {err: unanswered, phase: v1alpha1.PhaseQueued},
+		"the read fails, once admitted": {err: unanswered, after: 1, phase: v1alpha1.PhaseQueued},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var w *Worker
+			got := runOne(t, &fakeRuns{scripts: map[string][]poll{task1: {completed}}, traces: map[string]string{}}, func(worker *Worker) {
+				w = worker
+				api := w.Client
+				var list v1alpha1.TakeCareInvestigationList
+				if err := api.List(context.Background(), &list); err != nil || len(list.Items) != 1 {
+					t.Fatalf("%d records, error %v", len(list.Items), err)
+				}
+				w.Client = behind{Client: api, cache: fakeAPI(t, &list.Items[0])} // no Doc
+				w.Reader = &docReads{Reader: api, err: tc.err, after: tc.after}
+			})
+			if got.Status.Phase != tc.phase || got.Status.Reason != tc.reason {
+				t.Errorf("phase %s, reason %q; want %s, %q", got.Status.Phase, got.Status.Reason, tc.phase, tc.reason)
+			}
+			if back := w.Queue.Contains(client.ObjectKeyFromObject(&got)); back != (tc.phase == v1alpha1.PhaseQueued) {
+				t.Errorf("back in the queue: %t", back)
+			}
+		})
+	}
 }
 
 // Dropped is final: a new record is dropped for a pause the API server's

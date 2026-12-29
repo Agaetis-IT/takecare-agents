@@ -1,0 +1,108 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package guide
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/engine"
+)
+
+// behind is a client whose cache may be behind the API server: it gets
+// objects from the cache, and writes to the API server.
+type behind struct {
+	client.Client
+	cache client.Reader
+}
+
+func (b behind) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	return b.cache.Get(ctx, key, obj, opts...)
+}
+
+// guideReads counts the reads of a Guide made outside the cache, and fails
+// them with err when it is set.
+type guideReads struct {
+	client.Reader
+	n   int
+	err error
+}
+
+func (r *guideReads) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*v1alpha1.TakeCareGuide); ok {
+		r.n++
+		if r.err != nil {
+			return r.err
+		}
+	}
+	return r.Reader.Get(ctx, key, obj, opts...)
+}
+
+// A conversation's end is final: it is decided on the API server's copy of
+// the Guide, its bounds and its absence, never on a cached one that may be
+// behind. A read that fails ends nothing, and is retried.
+func TestAConversationEndsOnTheGuideAsItIs(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	guide := func(maxTurns, idleHours int32) []client.Object {
+		g := readyGuide()
+		g.Spec.Rope.Conversation = v1alpha1.GuideConversation{MaxTurns: maxTurns, IdleHours: idleHours}
+		return []client.Object{g}
+	}
+	unanswered := errors.New("the API server does not answer")
+	// The conversation has 3 turns, the last one 2 h ago.
+	for name, tc := range map[string]struct {
+		cached, live []client.Object
+		err          error
+		cause        string // empty: it stays open
+		again        time.Duration
+		reads        int
+	}{
+		"maxTurns raised":          {cached: guide(3, 24), live: guide(5, 24), again: 22 * time.Hour, reads: 1},
+		"idleHours raised":         {cached: guide(5, 1), live: guide(5, 24), again: 22 * time.Hour, reads: 1},
+		"the cache without it":     {live: guide(5, 24), again: 22 * time.Hour, reads: 1},
+		"maxTurns reached":         {cached: guide(3, 24), live: guide(3, 24), cause: v1alpha1.ReasonEndMaxTurns, reads: 1},
+		"idle":                     {cached: guide(5, 1), live: guide(5, 1), cause: v1alpha1.ReasonEndIdle, reads: 1},
+		"not in the cache, at max": {live: guide(3, 24), cause: v1alpha1.ReasonEndMaxTurns, reads: 1},
+		"deleted":                  {cause: v1alpha1.ReasonEndGuideGone, reads: 1},
+		"deleted, still cached":    {cached: guide(3, 24), cause: v1alpha1.ReasonEndGuideGone, reads: 1},
+		"the read fails":           {cached: guide(3, 24), live: guide(3, 24), err: unanswered, reads: 1},
+		"open, no reread":          {cached: guide(5, 24), live: guide(5, 24), again: 22 * time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			c := personTurn("guide-platform-fresh", 3)
+			c.Status.Phase, c.Status.Reason, c.Status.LastTurnTime = v1alpha1.RunCompleted, lastTurnReason, &metav1.Time{Time: now.Add(-2 * time.Hour)}
+			f := newRunner(t, engine.Result{}, append(tc.live, c)...)
+			reader := &guideReads{Reader: f.c, err: tc.err}
+			cache := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(append(tc.cached, c)...).Build()
+			q := &Queuer{Client: behind{Client: f.c, cache: cache}, Reader: reader, Turns: f.runner.Turns, Metrics: f.metrics, Now: func() time.Time { return now }}
+			key := client.ObjectKeyFromObject(c)
+			res, err := q.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			if !errors.Is(err, tc.err) || res.RequeueAfter != tc.again {
+				t.Errorf("read again in %s, error %v; want %s, %v", res.RequeueAfter, err, tc.again, tc.err)
+			}
+			var got v1alpha1.TakeCareConversation
+			if err := f.c.Get(ctx, key, &got); err != nil {
+				t.Fatal(err)
+			}
+			if ended := got.Status.Phase == v1alpha1.ConversationEnded; ended != (tc.cause != "") {
+				t.Errorf("phase %s, want it ended: %t", got.Status.Phase, tc.cause != "")
+			}
+			checkEndCause(t, &got, tc.cause)
+			if reader.n != tc.reads {
+				t.Errorf("%d reads of the Guide outside the cache, want %d", reader.n, tc.reads)
+			}
+		})
+	}
+}

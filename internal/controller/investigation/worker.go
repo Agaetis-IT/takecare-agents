@@ -81,7 +81,8 @@ type Worker struct {
 	Client client.Client
 	// Reader reads a record before the worker patches it, outside the
 	// cache (the manager's API reader): a cached copy may not hold the
-	// worker's own last write yet. Client when nil.
+	// worker's own last write yet. It also reads again a Doc the cache does
+	// not hold. Client when nil.
 	Reader   client.Reader
 	Recorder recorder.EventRecorder
 	Queue    *runs.Queue
@@ -779,14 +780,10 @@ func (w *Worker) degradation(ctx context.Context, d *v1alpha1.TakeCareDoc) (*v1a
 // applied again to a new read. A cached read could miss the worker's own
 // last write, and an increment from it would undo that write.
 func (w *Worker) patch(ctx context.Context, key types.NamespacedName, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
-	reader := w.Reader
-	if reader == nil {
-		reader = w.Client
-	}
 	var inv v1alpha1.TakeCareInvestigation
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		inv = v1alpha1.TakeCareInvestigation{}
-		if err := reader.Get(ctx, key, &inv); err != nil {
+		if err := w.reader().Get(ctx, key, &inv); err != nil {
 			return fmt.Errorf("read investigation %s: %w", key.Name, err)
 		}
 		before := inv.DeepCopy()
@@ -798,6 +795,13 @@ func (w *Worker) patch(ctx context.Context, key types.NamespacedName, change fun
 		return nil
 	})
 	return inv, err
+}
+
+func (w *Worker) reader() client.Reader {
+	if w.Reader == nil {
+		return w.Client
+	}
+	return w.Reader
 }
 
 func (w *Worker) count(inv *v1alpha1.TakeCareInvestigation, phase v1alpha1.RunPhase) {
@@ -816,9 +820,17 @@ func (w *Worker) lastInvestigation(ctx context.Context, d *v1alpha1.TakeCareDoc,
 	}
 }
 
+// doc reads the record's Doc, nil when it does not exist: a record ends for
+// good on that, and the cache may not hold a new Doc yet, so the API server
+// says it.
 func (w *Worker) doc(ctx context.Context, inv *v1alpha1.TakeCareInvestigation) (*v1alpha1.TakeCareDoc, error) {
 	var d v1alpha1.TakeCareDoc
-	if err := w.Client.Get(ctx, client.ObjectKey{Namespace: inv.Namespace, Name: inv.Spec.RoleRef.Name}, &d); err != nil {
+	key := client.ObjectKey{Namespace: inv.Namespace, Name: inv.Spec.RoleRef.Name}
+	err := w.Client.Get(ctx, key, &d)
+	if apierrors.IsNotFound(err) {
+		err = w.reader().Get(ctx, key, &d)
+	}
+	if err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, nil
 		}
