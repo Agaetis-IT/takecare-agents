@@ -15,6 +15,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
+var coachRole = Role{Kind: "coach", Name: "coach", Namespace: ns}
+
 // onRoute is the target of a policy on a connector's route.
 func onRoute(role Role, connector string) map[string]any {
 	return map[string]any{keyGroup: gatewayAPIGroup, keyKind: HTTPRouteGVK.Kind, keyName: MCPRouteName(role, connector)}
@@ -26,7 +28,7 @@ func onRoute(role Role, connector string) map[string]any {
 // expression.
 func TestPolicyOnItsRoute(t *testing.T) {
 	const connector, rule, generation = "prometheus", "mcp.tool.name == \"q\"", int64(3)
-	role := Role{Kind: "coach", Name: "coach", Namespace: ns}
+	role := coachRole
 	calls := func(p *unstructured.Unstructured) (bool, string, error) {
 		return CallRuleEnforced(t.Context(), fake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(p).Build(), role, connector, rule)
 	}
@@ -125,16 +127,16 @@ func TestPolicyOnItsRoute(t *testing.T) {
 // a namespace's name is dropped and counted.
 func TestReadCallNamespaces(t *testing.T) {
 	const connector = "metrics"
-	role := Role{Kind: "coach", Name: "coach", Namespace: ns}
+	role, both := coachRole, []string{"shop", "billing"}
 	for _, tc := range []struct {
 		in      string
 		want    []string
 		dropped int
 	}{
 		{"", nil, 0},
-		{"shop,billing", []string{"shop", "billing"}, 0},
-		{"shop,Not_A_Name,billing", []string{"shop", "billing"}, 1},
-		{`shop,,a"} or up{x="`, []string{"shop"}, 2},
+		{"shop,billing", both, 0},
+		{"shop,Not_A_Name,billing", both, 1},
+		{`shop,,a"} or up{x="`, both[:1], 2},
 		{strings.Repeat("a", 64), nil, 1},
 	} {
 		p := &unstructured.Unstructured{}

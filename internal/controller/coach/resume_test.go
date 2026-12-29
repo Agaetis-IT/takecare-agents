@@ -108,7 +108,7 @@ func TestAResumedReviewDeletedWhileItWaits(t *testing.T) {
 	}{
 		{"deleted", func(s *stage, rv *v1alpha1.TakeCarePeakReview) { s.delete(rv) }, nextReview},
 		{"kept by a finalizer", func(s *stage, rv *v1alpha1.TakeCarePeakReview) {
-			rv.Finalizers = []string{"test.example/keep"}
+			rv.Finalizers = []string{keeps}
 			if err := s.c.Update(context.Background(), rv); err != nil {
 				s.t.Fatal(err)
 			}
@@ -134,7 +134,7 @@ func TestAResumedReviewDeletedWhileItWaits(t *testing.T) {
 				w.Usage = func(*v1alpha1.TakeCarePlatform) usage.Source { return &snapshots{} }
 			})
 			tc.do(s, s.phase(asked, v1alpha1.RunQueued, pausedFor))
-			s.review(tc.next, "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = "uid-next" })
+			s.review(tc.next, "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = uidNext })
 			canceled := func(at string) {
 				eventually(t, "its task canceled "+at, func() (bool, string) {
 					sent, canceled := s.engine.seen()
@@ -145,7 +145,7 @@ func TestAResumedReviewDeletedWhileItWaits(t *testing.T) {
 			s.engine.set(engine.OutcomeCompleted)
 			s.pause("a", false)
 			rv := s.phase(tc.next, v1alpha1.RunCompleted, "")
-			if u := rv.Status.Usage; rv.UID != "uid-next" || rv.Status.Engine.TaskID != secondTask || u == nil || !u.Approximate {
+			if u := rv.Status.Usage; rv.UID != uidNext || rv.Status.Engine.TaskID != secondTask || u == nil || !u.Approximate {
 				t.Errorf("task %+v, usage %+v", rv.Status.Engine, u)
 			}
 			s.review("after", "a", nil)

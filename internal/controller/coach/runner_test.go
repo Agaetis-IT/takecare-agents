@@ -132,7 +132,7 @@ var ends = []play{
 		s.engine.set("")
 		s.play()
 		s.ready("a", nil)
-		s.review("kept", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.Finalizers = []string{"test.example/keep"} })
+		s.review("kept", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.Finalizers = []string{keeps} })
 		rv := s.following("kept")
 		s.delete(rv)
 		s.nothing(s.phase("kept", v1alpha1.RunFailed, errGone.Error()))

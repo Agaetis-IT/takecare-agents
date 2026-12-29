@@ -239,7 +239,7 @@ func TestGauges(t *testing.T) {
 	}
 	// Another Coach of its name has its own.
 	next := c.DeepCopy()
-	next.UID = "uid-next"
+	next.UID = uidNext
 	all(next)
 	for i, n := range counts() {
 		if n != 2*alone[i] {
@@ -263,7 +263,7 @@ func TestADeletedCoachLeavesNoSeries(t *testing.T) {
 			s.play(func(w *Runner) { w.Metrics = m })
 			s.review("r", "a", func(rv *v1alpha1.TakeCarePeakReview) {
 				if kept {
-					rv.Finalizers = []string{"test.example/keep"}
+					rv.Finalizers = []string{keeps}
 				}
 			})
 			rv := s.phase("r", v1alpha1.RunRunning, "")

@@ -45,6 +45,10 @@ const (
 	// object's.
 	uidOther = types.UID("uid-other")
 	planted  = "planted"
+	// uidNext is a review made again under its name; keeps holds a deleted
+	// one.
+	uidNext = types.UID("uid-next")
+	keeps   = "test.example/keep"
 )
 
 // desk drives the plan and the status write of one Coach on a fake API,
