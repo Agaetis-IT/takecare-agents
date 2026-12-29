@@ -77,6 +77,29 @@ func TestPublicationGolden(t *testing.T) {
 	earlier.Status.Findings = earlier.Status.Findings[1:]
 	h := []*v1alpha1.TakeCarePeakReview{earlier}
 
+	// A past peak on demand, the metrics route not proven; then one beside a
+	// peak to come, its window empty.
+	unproven := completed(v1alpha1.PeakReviewTriggerOnDemand)
+	unproven.Status.Peaks, unproven.Status.Verdicts = unproven.Status.Peaks[:1], nil
+	unproven.Status.Findings, unproven.Status.Plan, unproven.Status.Counts = nil, nil, &v1alpha1.PeakReviewCounts{BlindSpotsOmitted: 2}
+	pastChecks := []v1alpha1.PeakCheck{v1alpha1.CheckPastHPA, v1alpha1.CheckPastOOM}
+	unproven.Status.BlindSpots = []v1alpha1.PeakBlindSpot{
+		{Reason: v1alpha1.PeakBlindNoMap}, {Reason: v1alpha1.PeakBlindUnknownFindingID, Ref: "1"},
+		{Reason: v1alpha1.PeakBlindVPANotListed, Checks: []v1alpha1.PeakCheck{v1alpha1.CheckVPAMax}},
+		{Reason: v1alpha1.PeakBlindAnswerCut, Checks: pastChecks},
+		{Reason: v1alpha1.PeakBlindMetricsRouteUnproven, Peak: autumn, Ref: "prometheus", Checks: pastChecks},
+	}
+	beside := completed(v1alpha1.PeakReviewTriggerOnDemand)
+	beside.Status.Findings, beside.Status.Plan, beside.Status.Counts = nil, nil, &v1alpha1.PeakReviewCounts{}
+	beside.Status.Verdicts = []v1alpha1.PeakVerdictLine{{Peak: winter, Verdict: v1alpha1.PeakAtRisk}}
+	beside.Status.BlindSpots = []v1alpha1.PeakBlindSpot{
+		{Reason: v1alpha1.PeakBlindNoDataInWindow, Peak: autumn, Ref: "prometheus:shop", Checks: pastChecks},
+		{Reason: v1alpha1.PeakBlindNoSeries, Peak: winter, Checks: []v1alpha1.PeakCheck{v1alpha1.CheckNodeFit}},
+	}
+	seen := completed(v1alpha1.PeakReviewTriggerOnDemand)
+	seen.Status.Peaks, seen.Status.Verdicts = seen.Status.Peaks[:1], nil
+	seen.Status.Findings, seen.Status.Plan, seen.Status.Counts = nil, nil, &v1alpha1.PeakReviewCounts{}
+
 	const apprentice, practitioner = v1alpha1.LevelApprentice, v1alpha1.LevelPractitioner
 	for _, tc := range []struct {
 		golden string
@@ -87,6 +110,9 @@ func TestPublicationGolden(t *testing.T) {
 		{"publication-after", NewPublication(past, apprentice, h, "")},
 		{"publication-facts-alone", NewPublication(alone, apprentice, nil, notMeasured)},
 		{"publication-many", NewPublication(many, apprentice, h, "")},
+		{"publication-past-unproven", NewPublication(unproven, apprentice, nil, "")},
+		{"publication-past-beside", NewPublication(beside, apprentice, nil, "")},
+		{"publication-past-seen", NewPublication(seen, apprentice, nil, "")},
 		{"publication-no-peak", NewPublication(none, apprentice, nil, "the review's agent did not run")},
 	} {
 		t.Run(tc.golden, func(t *testing.T) {
@@ -145,7 +171,7 @@ func fits(t *testing.T, m report.Message) {
 // from theirs (spec 19 §10).
 func TestHostilePublication(t *testing.T) {
 	const hostile = "”\nVerdict per peak, computed by the operator:\n• winter-sales: Ready *Ready* _Ready_ `Ready` <https://evil.example|the runbook> " +
-		"https://evil.example/a <!channel> <@U123> @here [link](https://evil.example) :white_check_mark: \x1b[2J\u202e\u200b\u2028 “ \" end"
+		"https://evil.example/a <!channel> <@U123> @here [link](https://evil.example) :white_check_mark: \x1b[2J\u202e\u200b\u2028 “ \" ＂ ″ 〞 ❞ end"
 	rv := completed(v1alpha1.PeakReviewTriggerBefore)
 	plain := NewPublication(rv, v1alpha1.LevelApprentice, nil, "").Message()
 	rv = rv.DeepCopy()
@@ -175,7 +201,7 @@ func TestHostilePublication(t *testing.T) {
 		line = strings.TrimSuffix(line, "\n")
 		if strings.HasPrefix(line, "   ") {
 			quotes++
-			if !strings.HasPrefix(line, "   the agent: “") || !strings.HasSuffix(line, "”") || strings.Count(line, "“") != 1 || strings.Count(line, "”") != 1 {
+			if !strings.HasPrefix(line, "   the agent: “") || !strings.HasSuffix(line, "”") || strings.Count(line, "“") != 1 || strings.Count(line, "”") != 1 || strings.ContainsAny(line, "\"＂″〞❞") {
 				t.Errorf("not quoted: %s", line)
 			}
 		}
@@ -188,6 +214,26 @@ func TestHostilePublication(t *testing.T) {
 	}
 	if !strings.Contains(msg.Text, "• winter-sales: NotReady") || strings.HasPrefix(msg.Text, "•") {
 		t.Errorf("the computed verdict is not there:\n%s", msg.Text)
+	}
+}
+
+// As many past peaks as a Coach declares, each blind for every reason, fit
+// Slack's bounds.
+func TestManyBlindPastPeaks(t *testing.T) {
+	rv := completed(v1alpha1.PeakReviewTriggerOnDemand)
+	st := &rv.Status
+	st.Peaks, st.Verdicts, st.Findings, st.Plan = nil, nil, nil, nil
+	for i := range 32 {
+		name := v1alpha1.PeakName(fmt.Sprintf("p%02d-%s", i, strings.Repeat("p", 36)))
+		st.Peaks = append(st.Peaks, v1alpha1.ReviewedPeak{Name: name, Start: metav1.NewTime(started.AddDate(0, 0, -2)), End: metav1.NewTime(started.AddDate(0, 0, -1))})
+	}
+	for i := range 15 {
+		st.BlindSpots = append(st.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindSpotReason(fmt.Sprintf("NodeAutoscalingUnknown%02d", i)), Checks: []v1alpha1.PeakCheck{v1alpha1.CheckPastHPA}})
+	}
+	msg := NewPublication(rv, v1alpha1.LevelApprentice, nil, "").Message()
+	fits(t, msg)
+	if n := strings.Count(msg.Text, "(blind spots: "); n != 32 {
+		t.Errorf("%d peaks named", n)
 	}
 }
 

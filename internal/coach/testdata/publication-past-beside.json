@@ -1,0 +1,53 @@
+[
+  {
+    "text": {
+      "text": "Coach · winter-sales in 5 days",
+      "type": "plain_text"
+    },
+    "type": "header"
+  },
+  {
+    "elements": [
+      {
+        "text": ":warning: *Apprentice: review only, nothing was changed or proposed.*",
+        "type": "mrkdwn",
+        "verbatim": true
+      }
+    ],
+    "type": "context"
+  },
+  {
+    "text": {
+      "text": "Verdict per peak, computed by the operator:\n• winter-sales: AtRisk · starts 2027-01-09T09:00:00Z · load 400 %\nComputed with a linear model: CPU and pods follow the declared load.",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "text": {
+      "text": "Past peaks the review did not see in full:\n• autumn-sales (blind spots: NoDataInWindow)",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "text": {
+      "text": "No finding that the review could see.",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "elements": [
+      {
+        "text": "peak review coach-0a1b2c3d4e · 5 model calls · 32,650 tokens · 0.0241 USD · trace 4bf92f3577b34da6a3ce929d0e0e4736",
+        "type": "mrkdwn",
+        "verbatim": true
+      }
+    ],
+    "type": "context"
+  }
+]

@@ -26,6 +26,14 @@
   },
   {
     "text": {
+      "text": "Past peaks the review did not see in full:\n• autumn-sales (blind spots: 3 more not listed)",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "text": {
       "text": "Note: the agent's answer could not be read: the review holds the collector's facts alone.",
       "type": "mrkdwn",
       "verbatim": true
@@ -34,7 +42,7 @@
   },
   {
     "text": {
-      "text": "No finding.",
+      "text": "No finding that the review could see.",
       "type": "mrkdwn",
       "verbatim": true
     },
