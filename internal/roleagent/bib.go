@@ -86,6 +86,17 @@ func (b *Bib) Close(ctx context.Context, c client.Client, role routes.Role, rout
 	return routes.ApplyBib(ctx, c, role, b.policy(role.Namespace, b.OnlyOperator(route)))
 }
 
+// Renew applies a route's policy again with its callers as they are now,
+// when the route has one: they never wait for the agent, which may not be
+// rendered. A route's first policy does (Policies).
+func (b *Bib) Renew(ctx context.Context, c client.Client, role routes.Role, r Route) error {
+	policy := b.policy(role.Namespace, r)
+	if current, err := read(ctx, c, role.Namespace, policy.GetName()); err != nil || current == nil {
+		return err
+	}
+	return routes.ApplyBib(ctx, c, role, policy)
+}
+
 // OperatorAlone says whether the gateway admits the operator and no other
 // caller on the named route: its policy holds exactly that rule, accepted
 // whole and attached at its generation. Otherwise it says why not. A nil

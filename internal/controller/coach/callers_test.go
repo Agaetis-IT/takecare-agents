@@ -321,9 +321,16 @@ func TestCallersBeforeTools(t *testing.T) {
 		got := f.expression(t, route(connDep))
 		return strings.Contains(got, listDeployments), got
 	})
-	if err := routes.ApplyBib(context.Background(), f.c, role, bib.AgentPolicy(ns, route(connDep), testKeys, []string{testAgent})); err != nil {
+	// Its policy admits the operator too, as when it was bound as cluster:
+	// the operator goes, though the agent is not rendered.
+	agent := bib.Subject(engineNS, v1alpha1.CoachAgentPrefix+coachName)
+	if err := routes.ApplyBib(context.Background(), f.c, role, bib.AgentPolicy(ns, route(connDep), testKeys, []string{testOperator, agent})); err != nil {
 		t.Fatal(err)
 	}
+	eventually(t, "the agent alone on "+connDep, func() (bool, string) {
+		got := callers(connDep)
+		return got == bib.AgentExpression(testKeys.Issuer, []string{agent}), got
+	})
 	enforce(route(connDep) + bib.PolicySuffix)
 	f.update(t, coachName, func(c *v1alpha1.TakeCareCoach) {
 		c.Spec.Connectors.Changes, c.Spec.Connectors.Metrics = nil, connDep

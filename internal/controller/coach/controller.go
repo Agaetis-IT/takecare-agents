@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
@@ -320,22 +321,28 @@ func (r *Reconciler) reconcileCoach(ctx context.Context, c *v1alpha1.TakeCareCoa
 // route is the collector's, under its argument rule (metricsRoute): the
 // policy that admits the operator alone on it comes first, whatever the
 // agent's state, so that a connector moved from one of the agent's slots
-// admits the agent no more. A route that fails to apply does not stop the
-// others, the A2A and model routes or the prune: its previous objects are
-// kept as they are, and the failures are returned together, so the Coach
-// is reconciled again.
+// admits the agent no more. The policy another route has already follows
+// its connector's slot at once too. A route that fails to apply does not
+// stop the others, the A2A and model routes or the prune: its previous
+// objects are kept as they are, and the failures are returned together, so
+// the Coach is reconciled again.
 func (r *Reconciler) render(ctx context.Context, c *v1alpha1.TakeCareCoach, role routes.Role, gw routes.Gateway, b binding, model string) error {
 	keep := map[string]bool{}
 	var errs []error
 	for _, m := range b.all() {
 		keep[m.Connector] = true
 		metrics, admitted := b.metricsRoute != nil && m.Connector == b.metricsRoute.Connector, false
+		name := routes.MCPRouteName(role, m.Connector)
 		var err error
-		if metrics {
+		switch {
+		case metrics:
 			admitted, _, err = callrule.Admits(ctx, r.Client, role, m.Connector, collect.QueryTool)
 			if err == nil && r.Bib != nil {
-				err = r.Bib.Close(ctx, r.Client, role, routes.MCPRouteName(role, m.Connector))
+				err = r.Bib.Close(ctx, r.Client, role, name)
 			}
+		case r.Bib != nil:
+			agent := bib.Subject(r.EngineNamespace, coachagent.AgentName(c))
+			err = r.Bib.Renew(ctx, r.Client, role, bibRoutesOf(r.Bib, c, []string{name}, agent, nil)[0])
 		}
 		if err == nil {
 			err = routes.EnsureMCP(ctx, r.Client, gw, role, m)
