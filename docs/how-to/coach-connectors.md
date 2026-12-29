@@ -8,9 +8,29 @@ spec:
     cluster: [kubernetes]    # required
     metrics: prometheus      # required, exactly one
     changes: [deployments]   # optional
+    report: slack            # optional, where the reviews are posted
+  report:
+    apprentice: peaks-team   # a destination of the report connector
 ```
 
-The Coach is still being built. It runs its reviews on the cluster's objects and publishes none: read them with `kubectl get takecarepeakreviews`. Its metrics route stays closed until a review has proven the route's rule. Until then `ConnectorsReady` is `False` with reason `ConnectorsDegraded`, the Coach stays `Ready`, and each review names the checks it could not make without the series (`MetricsRouteUnproven` in `status.blindSpots`).
+## How the metrics route opens
+
+The Coach's metrics route is closed until a review has proven that the gateway enforces its argument rule. Each review proves it at its start, then reads the series: nothing is to be done by hand. Until the first one has, `ConnectorsReady` is `False` with reason `ConnectorsDegraded`, and the Coach stays `Ready`. A change of `scope.namespaces` closes the route until the next review.
+
+A review that could not prove it runs without the series, names the checks it could not make (`MetricsRouteUnproven` in `status.blindSpots`) and says what its canaries met in `status.metricsRoute.verdict`:
+
+- `LetThrough`: the gateway let a refused call through. The route closes, with a `MetricsRouteClosed` event on the Coach. Look for another policy on the route that admits it.
+- `ToolListRefused`: the gateway does not enforce the rule. Read the status of the `AgentgatewayPolicy` whose name ends with `-calls`.
+- `NotChecked`: the gateway did not answer in time, or a policy changed meanwhile. The next review tries again.
+- No `status.metricsRoute`: a policy of the route is not accepted and attached yet, so no canary was sent.
+
+Give nobody `patch` or `update` on `takecarepeakreviews/status`: the route opens on the proof written there. The charts grant it to the operator alone.
+
+## Where the reviews are posted
+
+The operator posts each completed review through the connector bound as `report`, to `spec.report.apprentice` at the `Apprentice` level and to `spec.report.practitioner` above it. Without a destination at its level the review stays in its status, and `status.published.reason` says so; an `Apprentice` never posts to the `practitioner` destination. The review after a peak is posted only when something gave. A post that failed for good gives a `PublicationFailed` event and is not tried again: read the review with `kubectl get takecarepeakreview <name> -o yaml`.
+
+In the message, the verdicts, figures and changes are computed by the operator; what the agent wrote is quoted, after `the agent:`.
 
 ## What the `cluster` connector must list
 
