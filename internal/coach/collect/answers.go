@@ -226,8 +226,10 @@ func measurable(id QueryID, v float64) bool {
 		return id == QueryQuotas
 	case id == QueryCPU, id == QueryCPUByContainer:
 		return v >= 0 && v <= maxCores
-	case id == QueryNodeAutoscaler:
-		// Its bounds are past any cluster's when it has none.
+	case id == QueryNodeAutoscaler, id == QueryNodeRequested:
+		// The autoscaler's bounds are past any cluster's when it has none, and
+		// what a pod asks of a node it names is whatever its author wrote:
+		// amountOf bounds both.
 		return v >= 0 && !math.IsInf(v, 1)
 	case id == QueryOOMKilled:
 		return v == 0 || v == restartUntold || v == killedForMemory

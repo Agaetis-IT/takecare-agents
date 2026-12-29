@@ -171,8 +171,11 @@ func TestNodeAutoscaling(t *testing.T) {
 				"N-AUTO Watch: cpuShortfall=1 cpuAdded=2 cpuPlaced=9 cpuCapacity=10 cpuRoom=1.5", "change " + onPool + ": 0.5 cores, closes N-HEAD", isAtRisk}},
 		{"rule 3: past a pool's room", lacking, "", pool("general", "limits: {cpu: '8250m'}", used, "True"),
 			[]string{"N-CAP Gives: " + short + " cpuRoom=0.25", "change " + onPool + ": 1.25 cores, closes N-CAP", isNotReady}},
-		{"rule 3: the rooms of two pools add up", lacking, "", pool("general", "limits: {cpu: '8300m'}", used, "True") + pool("spot", "limits: {cpu: '8250m'}", used, "True"),
-			[]string{"N-HEAD Tight: " + spare + " cpuRoom=0.55", "N-AUTO Watch: " + short + " cpuRoom=0.55", "change - : 0.95 cores, closes N-HEAD", isAtRisk}},
+		// One pod has no place, and asks for half a core.
+		{"rule 3: the rooms of two pools add up, and neither has a pod's", lacking, "", pool("general", "limits: {cpu: '8300m'}", used, "True") + pool("spot", "limits: {cpu: '8250m'}", used, "True"),
+			[]string{"N-HEAD Tight: " + spare + " cpuRoom=0.55", "N-AUTO Watch: " + short + " cpuRoom=0.55", "change - : 0.95 cores, closes N-HEAD", unknownRoom, isUnknown}},
+		{"rule 3: the rooms of two pools add up, and one has a pod's", lacking, "", pool("general", "limits: {cpu: '8500m'}", used, "True") + pool("spot", "limits: {cpu: '8250m'}", used, "True"),
+			[]string{"N-HEAD Tight: " + spare + " cpuRoom=0.75", "N-AUTO Watch: " + short + " cpuRoom=0.75", "change - : 0.75 cores, closes N-HEAD", isAtRisk}},
 		{"rule 3: within the autoscaler's room", lacking, fiveNodes + strings.Replace(noLimits, "320000", "12", 1), "",
 			[]string{"N-AUTO Watch: " + short + " cpuRoom=2 nodeRoom=2", isReady}},
 		{"rule 3: past the autoscaler's room", lacking, fiveNodes + strings.Replace(noLimits, "320000", "10.25", 1), "",
@@ -502,10 +505,12 @@ func TestNodesExtreme(t *testing.T) {
 }
 
 // machine is a node: its cores and GiB, the cores placed on it, and whether
-// it takes no ordinary pod.
+// it takes no ordinary pod. used are the GiB placed on it, 1e9 bytes at
+// least.
 type machine struct {
 	cores, memory, placed float64
 	closed                bool
+	used                  float64
 }
 
 // onNodes is the answers on so many nodes, named after their place, with a few
@@ -517,7 +522,7 @@ func onNodes(machines []machine, others ...collecttest.Series) []collecttest.Ser
 	}
 	for i, m := range machines {
 		add(collect.QueryNodeAllocatable, "node-%02d/cpu %g, node-%02d/memory %g, node-%02d/pods 110", i, m.cores, i, m.memory*(1<<30), i)
-		add(collect.QueryNodeRequested, "node-%02d/cpu %g, node-%02d/memory 1e+09", i, m.placed, i)
+		add(collect.QueryNodeRequested, "node-%02d/cpu %g, node-%02d/memory %g", i, m.placed, i, max(1e9, m.used*(1<<30)))
 		add(collect.QueryNodePods, "node-%02d/false 8, node-%02d/true 2", i, i)
 		add(collect.QueryNodeRanges, "node-%02d/10.42.%d.0/24 1", i, i)
 		add(collect.QueryNodeTaints, "node-%02d %d", i, map[bool]int{true: 1}[m.closed])
@@ -651,6 +656,13 @@ func TestNodesThatMayCome(t *testing.T) {
 			expect(t, "the nodes", ofNodes(t, reviewed(t, in, more+tc.pools, onNodes(nine, across(collect.QueryNodeAutoscaler, tc.scaler)))), tc.want)
 		})
 	}
+
+	t.Run("one node, and the largest today is closed", func(t *testing.T) {
+		closed := append(slices.Clone(nine), machine{cores: 64, memory: 256, placed: 64, closed: true})
+		scaler := across(collect.QueryNodeAutoscaler, "max_nodes_count 11, nodes_count/ready 10, cpu_limits_cores/maximum 1000, cluster_cpu_current_cores 100"+noMemoryLimit)
+		expect(t, "the nodes", ofNodes(t, reviewed(t, loaded(t, 900), more, onNodes(closed, scaler))),
+			[]string{"N-AUTO Watch: cpuShortfall=7.1 cpuAdded=8 cpuPlaced=99.1 cpuCapacity=100 cpuRoom=900 nodeRoom=1", unknownRoom, isUnknown})
+	})
 
 	t.Run("enough of them without the closed node's room", func(t *testing.T) {
 		closed := append(slices.Clone(nine), machine{cores: 4, memory: 16, placed: 3.5, closed: true})

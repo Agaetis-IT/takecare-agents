@@ -6,6 +6,7 @@ package collecttest
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,15 +96,23 @@ func TestRecordedAnswers(t *testing.T) {
 // the room of the one that can add a node, 2 cores and 68 GiB, and none of a
 // static one's or of one that is not ready.
 func TestRecordedNodePools(t *testing.T) {
-	const cores = "7"
-	raw, err := os.ReadFile("../testdata/kms-v0.0.67/nodepools.yaml")
-	if err != nil {
-		t.Fatal(err)
+	const (
+		cores = "5.75"
+		app   = "Deployment/checkout-api"
+		box   = app + "/app"
+	)
+	read := func(raw []byte, err error) []*unstructured.Unstructured {
+		if err != nil {
+			t.Fatal(err)
+		}
+		objects, err := Objects([]byte(strings.ReplaceAll(string(raw), "namespace: shop", "namespace: "+recordedNS)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return objects
 	}
-	objects, err := Objects(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	objects := read(os.ReadFile("../testdata/kms-v0.0.67/nodepools.yaml"))
+	workload := read(os.ReadFile("../acceptance/testdata/cases/nodes-ready/objects.yaml"))
 	const kind = "NodePool"
 	answers := make([]Answer, 0, 1+len(objects))
 	answers = append(answers, Answer{Connector: recordedConn, Tool: toolList, APIVersion: objects[0].GetAPIVersion(), Kind: kind, File: "list-NodePool.json"})
@@ -115,8 +124,13 @@ func TestRecordedNodePools(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The nodes lack a core with nothing added: 7 are placed on 6.
+		// One pod of half a core more, two with the margin, and a quarter of a
+		// core is free.
 		if replay, err = replay.With([]Series{
+			{Query: collect.QuerySamples, Namespace: recordedNS, Rows: []string{"900"}}, {Query: collect.QueryCPU, Namespace: recordedNS, Rows: []string{app + " 0.7"}},
+			{Query: collect.QueryReplicas, Namespace: recordedNS, Rows: []string{app + " 3"}}, {Query: collect.QueryThrottled, Namespace: recordedNS, Rows: []string{box + " 0"}},
+			{Query: collect.QueryAtMaximum, Namespace: recordedNS, Rows: []string{"checkout-api 0"}}, {Query: collect.QueryPending, Namespace: recordedNS},
+			{Query: collect.QueryCPUByContainer, Namespace: recordedNS, Rows: []string{box + " 0.01"}}, {Query: collect.QueryMemory, Namespace: recordedNS, Rows: []string{box + " 104857600"}},
 			{Query: collect.QueryNodeAllocatable, Rows: []string{"node-a/cpu 6", "node-a/memory 1e+10", "node-a/pods 110"}},
 			{Query: collect.QueryNodeRequested, Rows: []string{"node-a/cpu " + cores, "node-a/memory 1e+09"}},
 			{Query: collect.QueryNodePods, Rows: []string{"node-a/false 9"}}, {Query: collect.QueryNodeRanges, Rows: []string{"node-a/10.42.0.0/24 1"}},
@@ -143,8 +157,8 @@ func TestRecordedNodePools(t *testing.T) {
 		}
 		return got
 	}
-	got := reviewed(nil, answers)
-	if diff := cmp.Diff(reviewed(objects, nil), got); diff != "" {
+	got := reviewed(workload, answers)
+	if diff := cmp.Diff(reviewed(append(objects, workload...), nil), got); diff != "" {
 		t.Errorf("review (-derived +recorded):\n%s", diff)
 	}
 	if len(got.Findings) != 1 || got.Findings[0].Check != v1alpha1.CheckNodeAutoscaling || got.Verdicts[0].Verdict != v1alpha1.PeakReady {

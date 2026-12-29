@@ -19,6 +19,11 @@ import (
 const (
 	// maxPools bounds the NodePools a review reads: with more, none is.
 	maxPools = 100
+	// maxComing bounds the new nodes a peak's pods are put on, for one
+	// autoscaler: three times those a review reads. More are no more proof.
+	maxComing = 500
+	// maxSizes bounds the sizes those nodes are tried with.
+	maxSizes = 10
 	// The defaults of the cluster autoscaler's --cores-total and
 	// --memory-total: a bound at or above them is none (spec 19 §5.5).
 	coresUnbounded = 320_000
@@ -134,13 +139,8 @@ type autoscaling struct {
 	// says that some of it has no bound.
 	room      [2]int64
 	unbounded [2]bool
-	// firm is the part of the room that no limit the Coach does not compare
-	// may stop, and nodes how many nodes may bring it, unless endless.
-	// largest is the largest node's of today.
-	firm    [2]int64
-	nodes   int64
-	endless bool
-	largest [2]int64
+	// offers are what each that can add a node may add.
+	offers []offer
 	// from names them, places says how many nodes the cluster autoscaler
 	// may add, in all then by node group.
 	from   []string
@@ -162,7 +162,8 @@ type stop struct {
 }
 
 // covers applies the rules of spec 19 §5.5 to a shortfall, in their order:
-// whether node autoscaling may cover it, and whether that is unsure.
+// whether node autoscaling may cover it, and whether that is unsure. What is
+// covered here has yet to hold each pod.
 func (a *autoscaling) covers(i int, short int64) (covered, unsure bool) {
 	switch {
 	case !a.read:
@@ -174,8 +175,62 @@ func (a *autoscaling) covers(i int, short int64) (covered, unsure bool) {
 	case short > a.room[i]:
 		return false, a.unsure
 	}
-	// A new node may be larger than those there are: too few are no proof.
-	return true, short > a.firm[i] || !a.endless && ratio(a.nodes, a.largest[i], 1, false) < short
+	return true, false
+}
+
+// holds says whether node autoscaling has the room that the pods without a
+// place ask for, and whether it is unsure that each finds one there. It is
+// sure when the nodes that may come, each as one of the largest there are
+// and empty, hold them all: a new node may be larger, so too few of them, or
+// too small, are no proof that they do not.
+func (a *autoscaling) holds(left []alike, lacking [3]bool, sizes [][3]int64) (covered, unsure bool) {
+	asked := sum(left)
+	for i := range resources {
+		if !a.adds || !a.unbounded[i] && asked[i] > a.room[i] {
+			return false, false
+		}
+	}
+	return true, !slices.ContainsFunc(sizes, func(size [3]int64) bool {
+		still := left
+		for _, o := range a.offers {
+			if o.bounds(lacking) {
+				still = o.hold(still, size)
+			}
+		}
+		return len(still) == 0
+	})
+}
+
+// bounds says whether the offer shows its bound on all that leaves a pod
+// without a place, and on CPU or memory at least. None shows how many pods
+// its nodes hold, and one that is not firm may be stopped before.
+func (o offer) bounds(lacking [3]bool) bool {
+	cpu, memory := o.left[ofCPU] >= 0, o.left[ofMemory] >= 0
+	return o.firm && !lacking[ofPods] && (cpu || memory) && (cpu || !lacking[ofCPU]) && (memory || !lacking[ofMemory])
+}
+
+// hold puts pods on the empty nodes of a size that the offer may bring, and
+// returns those without a place.
+func (o offer) hold(pods []alike, size [3]int64) []alike {
+	within := endless
+	for i, n := range o.left {
+		if n >= 0 {
+			within[i] = n
+		}
+	}
+	if o.nodes >= 0 {
+		return pack(pods, slices.Repeat([][3]int64{size}, int(min(o.nodes, maxComing))), within)
+	}
+	// As many nodes as it takes: a pod only has to fit one.
+	var large, small []alike
+	for _, p := range pods {
+		if p.asks[ofCPU] > size[ofCPU] || p.asks[ofMemory] > size[ofMemory] || size[ofPods] == 0 {
+			large = append(large, p)
+		} else {
+			small = append(small, p)
+		}
+	}
+	return append(large, pack(small, [][3]int64{endless}, within)...)
 }
 
 // has is the room counted of a resource.
@@ -296,19 +351,13 @@ func (a *autoscaling) leave(o offer) {
 	if !o.adds {
 		return
 	}
-	a.adds = true
+	a.adds, a.offers = true, append(a.offers, o)
 	for i, n := range o.left {
 		if n < 0 {
 			a.unbounded[i] = true
 			continue
 		}
 		a.room[i] = plus(a.room[i], n)
-		if o.firm {
-			a.firm[i] = plus(a.firm[i], n)
-		}
-	}
-	if o.firm {
-		a.endless, a.nodes = a.endless || o.nodes < 0, plus(a.nodes, max(o.nodes, 0))
 	}
 }
 

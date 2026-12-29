@@ -81,6 +81,14 @@ type fit struct {
 	w       *workload
 	request [2][2]int64
 	count   [2]int64
+	// replaced is how many of them are running pods that grow.
+	replaced [2]int64
+}
+
+// alike are so many pods that ask for the same, a place for a pod included.
+type alike struct {
+	asks  [3]int64
+	count int64
 }
 
 func (rv *review) demand(peak v1alpha1.PeakName) *demand {
@@ -126,7 +134,7 @@ func (s *space) place(rv *review, peak v1alpha1.PeakName, w *workload, figures [
 		for n := range here {
 			asked.request[n][i] = cost[n]
 			if rise[n] > 0 {
-				here[n] = int64(w.running)
+				here[n], asked.replaced[n] = int64(w.running), int64(w.running)
 			}
 		}
 	}
@@ -255,7 +263,12 @@ func capacityOf(read map[QueryID]answer) *capacity {
 			continue
 		}
 		c.nodes = append(c.nodes, n)
+		// A pod may name its node, and ask there for more than it holds: it
+		// makes that node full, and takes nothing from the others.
+		n.host = min(n.host, n.total[ofPods])
+		n.own = min(n.own, n.total[ofPods]-n.host)
 		for i := range nodeResources {
+			n.placed[i] = min(n.placed[i], n.total[i])
 			c.total[i], c.placed[i] = plus(c.total[i], n.total[i]), plus(c.placed[i], n.placed[i])
 			if i != ofPods && n.total[ofPods] > 0 {
 				c.largest[i] = max(c.largest[i], n.total[i])
@@ -298,12 +311,22 @@ func (c *capacity) holds(request [2]int64) bool {
 	})
 }
 
-// pack puts a peak's pods one after the other in the room each node has, the
-// largest first. It returns how many there are, how many find no place, and
-// what those request. A place for each is a proof that they fit; the lack of
-// one is none that they do not, with several workloads: another order might
-// do.
-func (c *capacity) pack(d *demand, margin int) (all, left int64, rest [2]int64) {
+// pods are those a peak looks a place for, the largest share of the nodes
+// first.
+func (c *capacity) pods(d *demand, margin int) []alike {
+	out := make([]alike, len(d.fits))
+	for i, f := range d.fits {
+		out[i] = alike{[3]int64{f.request[margin][ofCPU], f.request[margin][ofMemory], 1}, f.count[margin]}
+	}
+	size := func(p alike) float64 {
+		return max(times(p.asks[ofCPU], c.total[ofCPU]), times(p.asks[ofMemory], c.total[ofMemory]))
+	}
+	slices.SortStableFunc(out, func(a, b alike) int { return cmp.Compare(size(b), size(a)) })
+	return out
+}
+
+// pack puts pods on the nodes there are, and returns those without a place.
+func (c *capacity) pack(pods []alike) []alike {
 	free := make([][3]int64, len(c.nodes))
 	for k, n := range c.nodes {
 		for i := range free[k] {
@@ -312,32 +335,77 @@ func (c *capacity) pack(d *demand, margin int) (all, left int64, rest [2]int64) 
 			}
 		}
 	}
-	size := func(f fit) float64 {
-		return max(times(f.request[margin][ofCPU], c.total[ofCPU]), times(f.request[margin][ofMemory], c.total[ofMemory]))
-	}
-	fits := slices.Clone(d.fits)
-	slices.SortStableFunc(fits, func(a, b fit) int { return cmp.Compare(size(b), size(a)) })
-	for _, f := range fits {
-		n, asks := f.count[margin], [3]int64{f.request[margin][ofCPU], f.request[margin][ofMemory], 1}
-		all = plus(all, n)
+	return pack(pods, free, endless)
+}
+
+// endless is more of each resource than anything asks for.
+var endless = [3]int64{largest, largest, largest}
+
+// pack puts pods one after the other in the free room of each node, no more
+// in all than within, and returns those without a place. A place for each is
+// a proof that they fit; the lack of one is none that they do not, with
+// several workloads: another order might do.
+func pack(pods []alike, free [][3]int64, within [3]int64) (left []alike) {
+	for _, p := range pods {
 		for k := range free {
-			here := n
-			for i, ask := range asks {
-				if ask > 0 {
-					here = min(here, free[k][i]/ask)
+			room, here := &free[k], p.count
+			for i := range room {
+				if ask := p.asks[i]; ask > 0 {
+					here = min(here, room[i]/ask, within[i]/ask)
 				}
 			}
-			for i, ask := range asks {
-				free[k][i] -= here * ask
+			for i := range room {
+				room[i] -= here * p.asks[i]
+				within[i] -= here * p.asks[i]
 			}
-			n -= here
+			if p.count -= here; p.count == 0 {
+				break
+			}
 		}
-		left = plus(left, n)
-		for i := range rest {
-			rest[i] = plus(rest[i], ratio(n, asks[i], 1, true))
+		if p.count > 0 {
+			left = append(left, p)
 		}
 	}
-	return all, left, rest
+	return left
+}
+
+// sum is how many pods there are, and what they ask for together.
+func sum(pods []alike) (asks [3]int64) {
+	for _, p := range pods {
+		for i, ask := range p.asks {
+			asks[i] = plus(asks[i], ratio(p.count, ask, 1, true))
+		}
+	}
+	return asks
+}
+
+// lacking says which resources alone, were there enough of the others, leave
+// a pod without a place.
+func (c *capacity) lacking(pods []alike) (out [3]bool) {
+	for i := range out {
+		alone := slices.Clone(pods)
+		for k := range alone {
+			alone[k].asks = [3]int64{}
+			alone[k].asks[i] = pods[k].asks[i]
+		}
+		out[i] = len(c.pack(alone)) > 0
+	}
+	return out
+}
+
+// sizes are what the largest nodes hold: those that no other passes in all
+// three resources, no more than maxSizes. A size left out is one proof less,
+// never a wrong one.
+func (c *capacity) sizes() (out [][3]int64) {
+	within := func(a, b [3]int64) bool {
+		return a[ofCPU] <= b[ofCPU] && a[ofMemory] <= b[ofMemory] && a[ofPods] <= b[ofPods]
+	}
+	for _, n := range c.nodes {
+		if !slices.ContainsFunc(out, func(size [3]int64) bool { return within(n.total, size) }) {
+			out = append(slices.DeleteFunc(out, func(size [3]int64) bool { return within(size, n.total) }), n.total)
+		}
+	}
+	return out[:min(len(out), maxSizes)]
 }
 
 // addresses is how many pods a range has an address for. One in IPv6 never
@@ -415,7 +483,7 @@ func (m *meters) nodes(ctx context.Context, rv *review, in Input, spaces []*spac
 	for i, q := range questions {
 		switch {
 		case q == scaler:
-			// Only a peak that lacks something needs it.
+			// Only a peak whose pods do not all have a place needs it.
 		case q.why != "":
 			blind(q.why, rv.metrics+":"+string(q.id), nodeAnswers[i].checks)
 		case len(q.values) == 0 && i == 0:
@@ -444,12 +512,11 @@ func (m *meters) nodes(ctx context.Context, rv *review, in Input, spaces []*spac
 	for _, p := range rv.future {
 		d := rv.demand(p)
 		d.uncounted = d.uncounted || rv.unlisted || d.spaces < projectable(spaces)
-		if a == nil && c.lackAt(d, 1) {
+		if a == nil && c.lackAny(d) {
 			var err error
 			if a, err = m.autoscaling(ctx, rv, in, scaler); err != nil {
 				return err
 			}
-			a.largest = c.largest
 		}
 		rv.placed(p, c, d, a)
 	}
@@ -475,10 +542,17 @@ func named(names []string) string {
 	return strings.Join(names, ", ")
 }
 
-// lackAt says whether the sums lack anything, without the margin or with it.
-func (c *capacity) lackAt(d *demand, margin int) bool {
-	for i := range nodeResources {
-		if c.known[i] && c.lacks(i, d, margin, 0).short > 0 {
+// lackAny says whether the sums lack anything, or a pod has no place on the
+// nodes that take ordinary pods, without the margin or with it.
+func (c *capacity) lackAny(d *demand) bool {
+	open := c.open()
+	for margin := range 2 {
+		for i := range nodeResources {
+			if c.known[i] && c.lacks(i, d, margin, 0).short > 0 {
+				return true
+			}
+		}
+		if len(open.pack(open.pods(d, margin))) > 0 {
 			return true
 		}
 	}
@@ -526,17 +600,19 @@ func (rv *review) fit(peak v1alpha1.PeakName, c *capacity, d *demand) bool {
 type outcome struct {
 	found   map[v1alpha1.PeakCheck][]v1alpha1.PeakFact
 	missing [3]int64
-	// short: the sums lack something. unknown: what may come is not known.
-	// waits and untold: pods not ready yet, or requests that no series gives,
-	// would make them lack something.
+	// short: the sums lack something, or a pod has no place. unknown: what may
+	// come is not known. waits and untold: pods not ready yet, or requests that
+	// no series gives, would make the sums lack something.
 	short, unknown, waits, untold bool
-	// shut and scattered are those of capacity.scattered.
+	// shut says that the peak needs the room of nodes that take no ordinary
+	// pod, which its pods may tolerate or not; scattered, that not every pod
+	// finds a place, and how many do.
 	shut      bool
 	scattered string
 }
 
 // compare compares the sums, then the nodes one by one. a is nil when no
-// peak so far lacks anything.
+// peak so far lacks anything, by either.
 func (c *capacity) compare(d *demand, a *autoscaling) *outcome {
 	o := &outcome{found: map[v1alpha1.PeakCheck][]v1alpha1.PeakFact{}}
 	add := func(check v1alpha1.PeakCheck, i, margin int, s shortage) {
@@ -584,7 +660,9 @@ func (c *capacity) compare(d *demand, a *autoscaling) *outcome {
 			add(v1alpha1.CheckNodeAutoscaling, i, 1, spare)
 		}
 	}
-	o.shut, o.scattered = c.scattered(d, a, len(o.found[v1alpha1.CheckNodeCapacity]) > 0, len(o.found[v1alpha1.CheckNodeHeadroom]) > 0)
+	if a != nil {
+		c.oneByOne(d, a, o)
+	}
 	return o
 }
 
@@ -600,10 +678,10 @@ func (rv *review) nodeSpots(peak v1alpha1.PeakName, c *capacity, o *outcome, a *
 	if o.shut {
 		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, refNodes+": room on nodes that take no ordinary pod", nodeChecks)
 	}
-	if o.scattered != "" && !o.shut && !o.waits && !o.unknown {
+	if o.scattered != "" && !o.waits && !o.unknown {
 		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, o.scattered, []v1alpha1.PeakCheck{v1alpha1.CheckNodeCapacity, v1alpha1.CheckNodeHeadroom})
 	}
-	if len(c.unlisted) > 0 && (tooLarge || o.short || o.waits || o.untold || o.shut || o.scattered != "") {
+	if len(c.unlisted) > 0 && (tooLarge || o.short || o.waits || o.untold) {
 		// What such a node holds could only add room.
 		rv.blindAt(peak, v1alpha1.PeakBlindNoSeries, rv.metrics+":"+string(QueryNodeAllocatable)+"/nodes/"+named(c.unlisted), nodeChecks)
 	}
@@ -644,49 +722,77 @@ func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *auto
 	}
 }
 
-// scattered looks at the room node by node where the sums are enough, or
-// node autoscaling covers what they lack. shut says that the peak needs the
-// room of nodes that take no ordinary pod, which its pods may tolerate or
-// not; scattered, that not every pod finds a place, and how many do. gives
-// and tight say what the sums already found.
-func (c *capacity) scattered(d *demand, a *autoscaling, gives, tight bool) (shut bool, scattered string) {
-	open := c.open()
+// oneByOne looks for a place for each pod on the nodes that take ordinary
+// ones, then on those that may come, where the sums did not already say that
+// some have none.
+func (c *capacity) oneByOne(d *demand, a *autoscaling, o *outcome) {
+	open, shut := c.open(), false
 	for i := range nodeResources {
-		s, all := open.lacks(i, d, 1, 0), c.lacks(i, d, 1, 0)
-		if !c.known[i] || s.short <= max(all.short, 0) || s.alone {
-			continue
+		s := open.lacks(i, d, 1, 0)
+		if c.known[i] && s.short > max(c.lacks(i, d, 1, 0).short, 0) && !s.alone {
+			covered, unsure := a.covers(i, s.short)
+			shut = shut || !covered || unsure
 		}
-		in, unsure := false, false
-		if all.short > 0 {
-			in, unsure = a.covers(i, s.short)
-		}
-		shut = shut || !in || unsure
 	}
+	gives, tight := len(o.found[v1alpha1.CheckNodeCapacity]) > 0, len(o.found[v1alpha1.CheckNodeHeadroom]) > 0
 	for margin, said := range [2]bool{gives, gives || tight} {
 		if said {
-			break
+			o.shut = shut
+			return
 		}
-		all, left, rest := open.pack(d, margin)
-		if left == 0 {
+		pods := open.pods(d, margin)
+		left := open.pack(pods)
+		if len(left) == 0 {
 			continue
 		}
-		// Where the sums lack something, the nodes that may come may hold them.
-		comes := c.lackAt(d, margin)
-		for i := range resources {
-			if comes && rest[i] > 0 {
-				in, unsure := a.covers(i, rest[i])
-				comes = in && (!unsure || c.lacks(i, d, margin, 0).short <= 0)
+		o.short = true
+		covered, unsure := a.holds(left, open.lacking(pods), open.sizes())
+		if !covered {
+			if o.shut = shut || len(c.pack(pods)) == 0; !o.shut {
+				o.scattered = scattered(d, margin, sum(pods)[ofPods], sum(left)[ofPods])
 			}
+			return
 		}
-		if comes {
-			continue
+		o.unknown = o.unknown || unsure
+		if len(o.found[v1alpha1.CheckNodeAutoscaling]) == 0 && (margin == 0 || unsure) {
+			o.found[v1alpha1.CheckNodeAutoscaling] = a.placeless(d, margin, sum(pods), sum(left))
 		}
-		if _, still, _ := c.pack(d, margin); still == 0 {
-			return true, ""
-		}
-		return shut, fmt.Sprintf("%s: a place for %d of %d pods", refNodes, all-left, all)
 	}
-	return shut, ""
+}
+
+// scattered says how many pods find a place, and how many of them all run
+// today and are to be replaced by larger ones.
+func scattered(d *demand, margin int, all, left int64) string {
+	out, replaced := fmt.Sprintf("%s: a place for %d of %d pods", refNodes, all-left, all), int64(0)
+	for _, f := range d.fits {
+		replaced = plus(replaced, f.replaced[margin])
+	}
+	if replaced > 0 {
+		out += fmt.Sprintf(", %d of them running pods to replace by larger ones", replaced)
+	}
+	return out
+}
+
+// placeless are the facts of the pods that node autoscaling is to hold.
+func (a *autoscaling) placeless(d *demand, margin int, all, left [3]int64) []v1alpha1.PeakFact {
+	from := cmp.Or(d.from, string(QueryReplicas))
+	out := make([]v1alpha1.PeakFact, 0, 2+2*len(resources))
+	out = append(out, v1alpha1.PeakFact{Name: "podsWithoutPlace", Value: written("", left[ofPods]), From: from},
+		v1alpha1.PeakFact{Name: [2]string{"podsToPlace", "podsToPlaceWithMargin"}[margin], Value: written("", all[ofPods]), From: from})
+	for i := range resources {
+		n := nodeResources[i]
+		out = append(out, v1alpha1.PeakFact{Name: n.name + "WithoutPlace", Value: written(n.r, left[i]), From: from}, a.roomFact(i))
+	}
+	return out
+}
+
+// roomFact is what node autoscaling may add of CPU or of memory.
+func (a *autoscaling) roomFact(i int) v1alpha1.PeakFact {
+	out := v1alpha1.PeakFact{Name: nodeResources[i].name + "Room", Value: written(nodeResources[i].r, a.room[i]), From: shorten(strings.Join(a.from, ", "))}
+	if a.unbounded[i] {
+		out.Value = "unbounded"
+	}
+	return out
 }
 
 // facts are what one resource lacks, and what makes it so.
@@ -715,11 +821,7 @@ func (a *autoscaling) facts(d *demand, i, margin int, s shortage) []v1alpha1.Pea
 		out = append(out, v1alpha1.PeakFact{Name: "podAddresses", Value: podRanges, From: string(QueryNodeRanges)})
 	}
 	if i != ofPods && a.read {
-		room := fact(n.name+"Room", a.has(i), shorten(strings.Join(a.from, ", ")))
-		if a.unbounded[i] {
-			room.Value = "unbounded"
-		}
-		out = append(out, room)
+		out = append(out, a.roomFact(i))
 	}
 	return out
 }

@@ -5,6 +5,27 @@ package collect
 
 import "testing"
 
+// The most nodes a review reads, each of a size that no other passes, and
+// more pods, one a node, than the nodes that may come hold: the search ends
+// soon.
+func TestPackingIsBounded(t *testing.T) {
+	c := capacity{known: [3]bool{true, true, true}}
+	for i := range int64(166) {
+		n := &node{total: [3]int64{1000 + i, 1000 - i, 110}, placed: [3]int64{1000 + i, 1000 - i, 0}}
+		c.nodes, c.total = append(c.nodes, n), [3]int64{c.total[0] + n.total[0], c.total[1] + n.total[1], c.total[2] + 110}
+	}
+	d := &demand{}
+	for range 5000 {
+		d.fits = append(d.fits, fit{request: [2][2]int64{{600, 600}, {600, 600}}, count: [2]int64{1, 1}})
+	}
+	a := &autoscaling{adds: true, room: [2]int64{largest, largest}, offers: []offer{{left: [2]int64{largest, largest}, nodes: largest, adds: true, firm: true}}}
+	pods := c.pods(d, 0)
+	covered, unsure := a.holds(c.pack(pods), c.lacking(pods), c.sizes())
+	if !covered || !unsure || len(c.sizes()) != maxSizes {
+		t.Errorf("covered %v, unsure %v, %d sizes; want a room that is unsure, of %d", covered, unsure, len(c.sizes()), maxSizes)
+	}
+}
+
 // A workload finds only the room that those before it leave on each node, and
 // the largest pods go first, whatever the order of the workloads. The sums
 // are enough in every case.
@@ -37,9 +58,9 @@ func TestPodsOfSeveralWorkloadsOnTheNodes(t *testing.T) {
 					c.total[i] += n.total[i]
 				}
 			}
-			all, left, rest := c.pack(&demand{fits: tc.fits}, 0)
-			if all != 2 || left != tc.left || rest != tc.rest {
-				t.Errorf("%d pods, %d without a place, which request %v; want 2, %d, %v", all, left, rest, tc.left, tc.rest)
+			left := sum(c.pack(c.pods(&demand{fits: tc.fits}, 0)))
+			if want := [3]int64{tc.rest[ofCPU], tc.rest[ofMemory], tc.left}; left != want {
+				t.Errorf("without a place: %v, want %v", left, want)
 			}
 		})
 	}
