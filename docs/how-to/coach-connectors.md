@@ -47,3 +47,33 @@ The Coach then binds `metrics: observability-metrics` and `changes: [observabili
 `spec.tools` is needed on both. TakeCare does not trust what a server given by `url` says of its own tools: each is classed `act` until `spec.tools` classes it ([spec 05](../specs/05-connectors.md), "Tool classification"). Without it a connector gives no read tool, and `ConnectorsReady` says so. Each tool you class `read` is also recorded in the connector's `status.overrides`.
 
 **Never list a query tool on the connector given to the agent**: not `execute_query`, nor `execute_range_query`, nor any tool that takes a query as free text. The agent would run queries of its own on every namespace the server reads: the argument rule that holds a query to the Coach's namespaces is on the metrics route only.
+
+## What the nodes can add
+
+The Coach checks that the cluster's nodes hold what a peak adds ([spec 19](../specs/19-coach.md) §5.5). The nodes' size and what is placed on them come from kube-state-metrics, through the `metrics` connector. What node autoscaling can add comes from one of the two sources below. Without either, a peak that lacks room on the nodes is reported with the blind spot `NodeAutoscalingUnknown`: autoscaling may cover it, and the review says it does not know.
+
+**Bind one `cluster` connector.** Kube-state-metrics does not say which cluster a node is of, so a Coach with several cluster connectors has no node checks and its peaks are `Unknown` at best. For the same reason, the Prometheus behind its `metrics` connector must scrape that one cluster only: the Coach cannot tell another cluster's nodes from its own.
+
+### Karpenter
+
+Let the Kubernetes connector read the NodePools:
+
+```yaml
+# chart takecare, the central cluster
+addons:
+  kubernetes:
+    readNodePools: true
+```
+
+In a workload cluster, the `takecare-cluster` chart has the same value as `cluster.readNodePools`. It grants `get`, `list` and `watch` on `nodepools` of `karpenter.sh`, and nothing else.
+
+Turn it on only where Karpenter is installed. Without Karpenter's CRD, the connector is not `Ready`, with the reason `CRDNotInstalled`, and every role that uses it is told so: install Karpenter, or turn the value off.
+
+A NodePool counts for its `spec.limits` less what it uses, and only when its `Ready` condition is `True`. One without a limit on CPU or memory has no bound the cluster shows: the peak then relies on the cloud, and its verdict is `Unknown`. Set limits that match what you can really get.
+
+### The cluster autoscaler
+
+Nothing to turn on in TakeCare: your Prometheus must scrape the cluster autoscaler's own metrics (`cluster_autoscaler_*`, on its port 8085 by default). Two of its flags change what the Coach can say:
+
+- `--emit-per-nodegroup-metrics` gives each node group's room. Without it, the Coach has one figure for the whole cluster, which nodes outside the groups make too low.
+- `--cores-total` and `--memory-total` are the bounds the Coach compares a peak with. At their defaults they bound nothing, and a peak that needs new nodes is `Unknown`.
