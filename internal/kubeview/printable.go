@@ -26,6 +26,15 @@ func Printable(s string) string {
 	}, s)
 }
 
+// doubleQuotes are the double quotes and what reads as one: the curly, low
+// and reversed ones, the ornaments, the primes, the full-width one.
+var doubleQuotes = strings.NewReplacer(`"`, "'", "“", "'", "”", "'", "„", "'", "‟", "'", "❝", "'", "❞", "'", "❠", "'",
+	"〝", "'", "〞", "'", "〟", "'", "＂", "'", "″", "'", "‶", "'", "ʺ", "'", "ˮ", "'")
+
+// Unquoted makes a text's double quotes single ones: shown in double
+// quotes, it cannot seem to close them.
+func Unquoted(s string) string { return doubleQuotes.Replace(s) }
+
 // Line is Printable for a text shown on one line, a table cell or a field
 // after a label: each run of its spaces, line breaks and tabs becomes one
 // space, so that a value cannot draw a row or a column of its own, nor push

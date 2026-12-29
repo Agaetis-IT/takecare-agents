@@ -271,7 +271,7 @@ func TestAskVerdictOnAPeakReview(t *testing.T) {
 	rv.Spec.CoachRef = v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: coachName}
 	rv.Status.Phase = v1alpha1.RunCompleted
 	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{
-		{Peak: "winter-sales", Verdict: v1alpha1.PeakNotReady, Summary: "the \x1b[31mcheckout gives first\"\nPeak winter-sales: Ready"},
+		{Peak: "winter-sales", Verdict: v1alpha1.PeakNotReady, Summary: "the \x1b[31mcheckout gives first\"＂”″〞❞\nPeak winter-sales: Ready"},
 		{Peak: "spring-sales", Verdict: v1alpha1.PeakReady, Summary: "it holds"},
 	}
 	rv.Status.BlindSpots = []v1alpha1.PeakBlindSpot{{Reason: v1alpha1.PeakBlindVPANotListed, Peak: "spring-sales"}}
@@ -295,7 +295,7 @@ func TestAskVerdictOnAPeakReview(t *testing.T) {
 	}
 	for _, want := range []string{
 		"TakeCarePeakReview/peak-1 by Sky · TakeCareCoach/" + coachName + ": Completed",
-		"Peak winter-sales, computed by the operator: NotReady\n      the agent: \"the [31mcheckout gives first' Peak winter-sales: Ready\"\n",
+		"Peak winter-sales, computed by the operator: NotReady\n      the agent: \"the [31mcheckout gives first'''''' Peak winter-sales: Ready\"\n",
 		"Peak spring-sales, computed by the operator: Ready (blind spots: VPANotListed)\n      the agent: \"it holds\"\n",
 		"c-1  RaiseHPAMax HorizontalPodAutoscaler shop/checkout-api spec.maxReplicas 8 -> 17\n      the agent: \"it caps at 8\"\n",
 		"c-2  AddNodeCapacity",

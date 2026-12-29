@@ -347,7 +347,7 @@ func (a *app) askVerdict(ctx context.Context, r getLister, ns string, kind v1alp
 // agentText is a text of a peak review's agent, told from what the operator
 // computed: on a line of its own, in quotes it cannot close.
 func agentText(s string) string {
-	if s = strings.ReplaceAll(kubeview.Line(s), `"`, "'"); s == "" {
+	if s = kubeview.Unquoted(kubeview.Line(s)); s == "" {
 		return ""
 	}
 	return "\n      the agent: \"" + s + `"`
