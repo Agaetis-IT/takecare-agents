@@ -149,3 +149,62 @@ func TestFloorCut(t *testing.T) {
 		t.Errorf("%d bytes", len(out))
 	}
 }
+
+// The message has a bound whatever the review holds: the previous reviews
+// give way first, then the floor, then the lists from the end, and each
+// says how many of its lines are not shown.
+func TestTheMessageIsBounded(t *testing.T) {
+	wide := strings.Repeat("w", 200)
+	for _, tc := range []struct {
+		name string
+		// value is the size of a finding's value.
+		value int
+		// whole and cut are lists' titles, by their index.
+		whole, cut []int
+	}{
+		{"all fits but the previous reviews", 1000, []int{0, 1, 2, 3, 4, 5}, []int{6, 7, 8}},
+		{"the floor gives way", 2180, []int{0, 1, 2, 3, 4, 5}, []int{6, 7, 8}},
+		{"past the findings", 4600, []int{0, 1}, []int{2, 6, 7, 8}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rv := demoReview(v1alpha1.PeakReviewTriggerBefore)
+			st := &rv.Status
+			st.Findings = nil
+			for i := range v1alpha1.MaxPeakFindings {
+				st.Findings = append(st.Findings, v1alpha1.PeakFinding{ID: fmt.Sprintf("D-NONE/%d", i), Facts: []v1alpha1.PeakFact{{Name: "x", Value: strings.Repeat("v", tc.value)}}})
+			}
+			line := st.Plan.Floor[0]
+			line.Workload.Name = wide
+			st.Plan.Floor = slices.Repeat([]v1alpha1.FloorLine{line}, 1000)
+			st.Plan.FloorIncomplete = slices.Repeat([]v1alpha1.FloorIncomplete{{Peak: winter, Workload: &line.Workload, Reason: v1alpha1.FloorProjectionBlind}}, 1000)
+			before := slices.Repeat([]Previous{{Peak: winter, Review: "coach-9f8e7d6c5b", Findings: slices.Repeat([]string{wide}, 100)}}, 4)
+			out, err := Message(Request{Review: rv, Level: v1alpha1.LevelApprentice, Previous: before})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out) > MaxMessageBytes {
+				t.Errorf("%d bytes, past %d", len(out), MaxMessageBytes)
+			}
+			total := []int{len(st.Peaks), len(st.Verdicts), len(st.Findings), len(st.Plan.Changes), len(st.BlindSpots), len(st.Notes), 1000, 1000, len(before)}
+			for i, title := range titles {
+				_, list, _ := strings.Cut(out, "\n"+title+":\n")
+				if i+1 < len(titles) {
+					list, _, _ = strings.Cut(list, "\n"+titles[i+1]+":\n")
+				} else {
+					list, _, _ = strings.Cut(list, "\n</facts>")
+				}
+				shown, left := 0, 0
+				for l := range strings.Lines(list) {
+					if strings.HasPrefix(l, "{") {
+						shown++
+					} else if _, err := fmt.Sscanf(l, "%d more, not shown", &left); err != nil && l != "none\n" && l != "none" {
+						t.Errorf("%s: %q", title, l)
+					}
+				}
+				if shown+left != total[i] || slices.Contains(tc.whole, i) && left > 0 || slices.Contains(tc.cut, i) && left == 0 {
+					t.Errorf("%s: %d shown, %d said not shown, of %d", title, shown, left, total[i])
+				}
+			}
+		})
+	}
+}

@@ -14,13 +14,13 @@ Findings, the worst first:
 none
 Changes that would close them:
 none
-Floor, the capacity each peak needs:
-none
-Workloads with no floor:
-none
 Blind spots, what was not read:
 none
 Notes on the projections:
+none
+Floor, the capacity each peak needs:
+none
+Workloads with no floor:
 none
 Previous review of each peak:
 none

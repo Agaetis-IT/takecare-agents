@@ -34,10 +34,21 @@ const Statement = "CPU and pods follow the declared load; memory per container f
 	"the vertical autoscaler's lag, its memory bump after an out-of-memory kill, its recommender-wide caps and a margin set other than the default, " +
 	"the cloud's capacity, quotas and pod addresses, and dependencies outside the scope"
 
-// maxFloorBytes is what the floor's lines take of the message: they are
-// context for the agent, which writes nothing of them, and a wide scope has
-// a thousand. The findings, changes and blind spots are all given.
-const maxFloorBytes = 64 << 10
+const (
+	// MaxMessageBytes bounds the message. A review holds up to 512 KiB of
+	// results beside its floor, more than a model with a context of 200,000
+	// tokens reads: 256 KiB is at most about 90,000 tokens of JSON, and
+	// leaves room for the instructions, the agent's tool calls and its
+	// answer.
+	MaxMessageBytes = 256 << 10
+	// fixedBytes is kept for what is not a fact: the titles, the counts of
+	// what is not shown, the model's statement and the task.
+	fixedBytes = 8 << 10
+	// maxFloorBytes is what each of the floor's lists takes of it at most:
+	// they are context for the agent, which writes nothing of them, and a
+	// wide scope has a thousand lines.
+	maxFloorBytes = 64 << 10
+)
 
 // Previous is the last completed review of a peak: its verdict and its
 // findings' ids, read from the operator's own records, never its texts.
@@ -72,32 +83,36 @@ var titles = [...]string{
 	"Verdicts",
 	"Findings, the worst first",
 	"Changes that would close them",
-	"Floor, the capacity each peak needs",
-	"Workloads with no floor",
 	"Blind spots, what was not read",
 	"Notes on the projections",
+	"Floor, the capacity each peak needs",
+	"Workloads with no floor",
 	"Previous review of each peak",
 }
 
-// facts writes a list, up to limit bytes; zero for no limit.
+// facts writes a list, up to limit bytes.
 func facts[T any](list []T, limit int) (section, error) {
 	var s section
-	used := 0
 	for i, item := range list {
 		raw, err := json.Marshal(item)
 		if err != nil {
 			return s, fmt.Errorf("write the review's facts: %w", err)
 		}
-		if used += len(raw); limit > 0 && used > limit {
+		line := collect.Clean(string(raw))
+		// With its newline.
+		if limit -= len(line) + 1; limit < 0 {
 			s.Left = len(list) - i
 			break
 		}
-		s.Lines = append(s.Lines, collect.Clean(string(raw)))
+		s.Lines = append(s.Lines, line)
 	}
 	return s, nil
 }
 
-// Message renders the review's request to the agent (spec 19 §9).
+// Message renders the review's request to the agent (spec 19 §9), within
+// MaxMessageBytes. The lists take their room in the order of what the agent
+// needs most, so the previous reviews are cut first, then the floor, then
+// the rest from its end; each says how many of its lines are not shown.
 func Message(r Request) (string, error) {
 	st := &r.Review.Status
 	plan := st.Plan
@@ -106,22 +121,26 @@ func Message(r Request) (string, error) {
 	}
 	var sections []section
 	var failed error
+	room := MaxMessageBytes - fixedBytes
 	add := func(s section, err error) {
 		s.Title = titles[len(sections)]
 		sections = append(sections, s)
+		for _, l := range s.Lines {
+			room -= len(l) + 1
+		}
 		if failed == nil {
 			failed = err
 		}
 	}
-	add(facts(st.Peaks, 0))
-	add(facts(st.Verdicts, 0))
-	add(facts(st.Findings, 0))
-	add(facts(plan.Changes, 0))
-	add(facts(plan.Floor, maxFloorBytes))
-	add(facts(plan.FloorIncomplete, maxFloorBytes))
-	add(facts(st.BlindSpots, 0))
-	add(facts(st.Notes, 0))
-	add(facts(r.Previous, 0))
+	add(facts(st.Peaks, room))
+	add(facts(st.Verdicts, room))
+	add(facts(st.Findings, room))
+	add(facts(plan.Changes, room))
+	add(facts(st.BlindSpots, room))
+	add(facts(st.Notes, room))
+	add(facts(plan.Floor, min(room, maxFloorBytes)))
+	add(facts(plan.FloorIncomplete, min(room, maxFloorBytes)))
+	add(facts(r.Previous, room))
 	if failed != nil {
 		return "", failed
 	}

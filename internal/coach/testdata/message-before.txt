@@ -16,14 +16,14 @@ Findings, the worst first:
 {"id":"P-THR/autumn-sales/shop/Deployment/checkout","check":"P-THR","layer":"Pod","peak":"autumn-sales","severity":"Gave"}
 Changes that would close them:
 {"id":"c-1","kind":"RaiseHPAMax","closes":["H-MAX/winter-sales/shop/HorizontalPodAutoscaler/checkout"],"target":{"group":"autoscaling","kind":"HorizontalPodAutoscaler","namespace":"shop","name":"checkout"},"field":"spec.maxReplicas","from":"10","to":"29","class":"reversible"}
-Floor, the capacity each peak needs:
-{"peak":"winter-sales","workload":{"namespace":"shop","kind":"Deployment","name":"checkout"},"window":{"from":"2027-01-08T09:00:00Z","to":"2027-01-11T09:00:00Z"},"cpuRequests":"12","cpuRequestPerPodMin":"500m"}
-Workloads with no floor:
-none
 Blind spots, what was not read:
 {"reason":"NoMap"}
 Notes on the projections:
 {"reason":"BaselineSaturated","peak":"winter-sales","workload":{"namespace":"shop","kind":"Deployment","name":"checkout"}}
+Floor, the capacity each peak needs:
+{"peak":"winter-sales","workload":{"namespace":"shop","kind":"Deployment","name":"checkout"},"window":{"from":"2027-01-08T09:00:00Z","to":"2027-01-11T09:00:00Z"},"cpuRequests":"12","cpuRequestPerPodMin":"500m"}
+Workloads with no floor:
+none
 Previous review of each peak:
 {"peak":"winter-sales","review":"coach-9f8e7d6c5b","started":"2026-12-28T09:00:00Z","verdict":"AtRisk","findings":["H-MAX/winter-sales/shop/HorizontalPodAutoscaler/checkout"]}
 </facts>
