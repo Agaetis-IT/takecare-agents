@@ -76,8 +76,8 @@ queries:
     query: |
       max by (namespace, kind, workload, container) (
         max_over_time((
-          max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"} == 1)
-          and on (namespace, pod, container) (
+          max by (namespace, pod, uid, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"} == 1)
+          and on (namespace, pod, uid, container) (
             max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace="<ns>"})
             > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace="<ns>"}[5m] offset <r>))
           ))[<w>:<r>])
@@ -132,3 +132,25 @@ queries:
         max by (namespace, pod, container, node, resource) (kube_pod_container_resource_requests{node!="", resource=~"cpu|memory"})
         * on (namespace, pod) group_left ()
         max by (namespace, pod) (kube_pod_status_phase{phase=~"Running|Pending"}))
+
+  # The pods placed on a node, every namespace's, those on the host's network
+  # apart: a count, and no pod's name.
+  - id: Q-NPODS
+    clusterWide: true
+    query: |
+      count by (node, host_network) (
+        max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=""})
+        and on (namespace, pod, uid) (kube_pod_status_phase{phase=~"Running|Pending"} == 1))
+
+  # Each node's pod address range, of which the collector keeps the size.
+  - id: Q-NCIDR
+    clusterWide: true
+    query: |
+      max by (node, pod_cidr) (kube_node_info{node!=""})
+
+  # The cluster autoscaler's bounds and its current size, by the names of its
+  # version 1.36, without the scrape's own labels.
+  - id: Q-CAS
+    clusterWide: true
+    query: |
+      max by (__name__, direction, state, node_group) ({__name__=~"cluster_autoscaler_(cpu_limits_cores|cluster_cpu_current_cores|memory_limits_bytes|cluster_memory_current_bytes|max_nodes_count|nodes_count|node_group_max_count|node_group_target_count)"})

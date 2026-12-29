@@ -1,5 +1,10 @@
 [
   {
+    "name": "Q-CAS on shop",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (__name__, direction, state, node_group) ({__name__=~\\\"cluster_autoscaler_(cpu_limits_cores|cluster_cpu_current_cores|memory_limits_bytes|cluster_memory_current_bytes|max_nodes_count|nodes_count|node_group_max_count|node_group_target_count)\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": true
+  },
+  {
     "name": "Q-CPU on another namespace",
     "args": "{\"limit\":\"500\",\"query\":\"max_over_time((sum by (namespace, kind, workload) ( max by (namespace, pod, container, id) (rate(container_cpu_usage_seconds_total{namespace=\\\"billing\\\", container!=\\\"\\\", image!=\\\"\\\"}[5m])) * on (namespace, pod) group_left (kind, workload) (label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"billing\\\", owner_kind=\\\"ReplicaSet\\\"}, \\\"replicaset\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") * on (namespace, replicaset) group_left (workload) max by (namespace, replicaset, workload) (label_replace(kube_replicaset_owner{namespace=\\\"billing\\\", owner_kind=\\\"Deployment\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\")) ), \\\"kind\\\", \\\"Deployment\\\", \\\"\\\", \\\"\\\") or label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"billing\\\", owner_kind=\\\"StatefulSet\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") ), \\\"kind\\\", \\\"StatefulSet\\\", \\\"\\\", \\\"\\\"))))[900m:1m])\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": false
@@ -95,23 +100,33 @@
     "want": true
   },
   {
+    "name": "Q-NCIDR on shop",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (node, pod_cidr) (kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": true
+  },
+  {
+    "name": "Q-NPODS on shop",
+    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": true
+  },
+  {
     "name": "Q-NREQ on shop",
     "args": "{\"limit\":\"500\",\"query\":\"sum by (node, resource) ( max by (namespace, pod, container, node, resource) (kube_pod_container_resource_requests{node!=\\\"\\\", resource=~\\\"cpu|memory\\\"}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"}))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": true
   },
   {
     "name": "Q-OOM on another namespace",
-    "args": "{\"limit\":\"500\",\"query\":\"max by (namespace, kind, workload, container) ( max_over_time(( max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=\\\"billing\\\", reason=\\\"OOMKilled\\\"} == 1) and on (namespace, pod, container) ( max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace=\\\"billing\\\"}) > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace=\\\"billing\\\"}[5m] offset 1m)) ))[900m:1m]) * on (namespace, pod) group_left (kind, workload) max_over_time((label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"billing\\\", owner_kind=\\\"ReplicaSet\\\"}, \\\"replicaset\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") * on (namespace, replicaset) group_left (workload) max by (namespace, replicaset, workload) (label_replace(kube_replicaset_owner{namespace=\\\"billing\\\", owner_kind=\\\"Deployment\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\")) ), \\\"kind\\\", \\\"Deployment\\\", \\\"\\\", \\\"\\\") or label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"billing\\\", owner_kind=\\\"StatefulSet\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") ), \\\"kind\\\", \\\"StatefulSet\\\", \\\"\\\", \\\"\\\"))[900m:1m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (namespace, kind, workload, container) ( max_over_time(( max by (namespace, pod, uid, container) (kube_pod_container_status_last_terminated_reason{namespace=\\\"billing\\\", reason=\\\"OOMKilled\\\"} == 1) and on (namespace, pod, uid, container) ( max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace=\\\"billing\\\"}) > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace=\\\"billing\\\"}[5m] offset 1m)) ))[900m:1m]) * on (namespace, pod) group_left (kind, workload) max_over_time((label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"billing\\\", owner_kind=\\\"ReplicaSet\\\"}, \\\"replicaset\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") * on (namespace, replicaset) group_left (workload) max by (namespace, replicaset, workload) (label_replace(kube_replicaset_owner{namespace=\\\"billing\\\", owner_kind=\\\"Deployment\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\")) ), \\\"kind\\\", \\\"Deployment\\\", \\\"\\\", \\\"\\\") or label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"billing\\\", owner_kind=\\\"StatefulSet\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") ), \\\"kind\\\", \\\"StatefulSet\\\", \\\"\\\", \\\"\\\"))[900m:1m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": false
   },
   {
     "name": "Q-OOM on payments",
-    "args": "{\"limit\":\"500\",\"query\":\"max by (namespace, kind, workload, container) ( max_over_time(( max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=\\\"payments\\\", reason=\\\"OOMKilled\\\"} == 1) and on (namespace, pod, container) ( max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace=\\\"payments\\\"}) > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace=\\\"payments\\\"}[5m] offset 1m)) ))[900m:1m]) * on (namespace, pod) group_left (kind, workload) max_over_time((label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"payments\\\", owner_kind=\\\"ReplicaSet\\\"}, \\\"replicaset\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") * on (namespace, replicaset) group_left (workload) max by (namespace, replicaset, workload) (label_replace(kube_replicaset_owner{namespace=\\\"payments\\\", owner_kind=\\\"Deployment\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\")) ), \\\"kind\\\", \\\"Deployment\\\", \\\"\\\", \\\"\\\") or label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"payments\\\", owner_kind=\\\"StatefulSet\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") ), \\\"kind\\\", \\\"StatefulSet\\\", \\\"\\\", \\\"\\\"))[900m:1m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (namespace, kind, workload, container) ( max_over_time(( max by (namespace, pod, uid, container) (kube_pod_container_status_last_terminated_reason{namespace=\\\"payments\\\", reason=\\\"OOMKilled\\\"} == 1) and on (namespace, pod, uid, container) ( max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace=\\\"payments\\\"}) > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace=\\\"payments\\\"}[5m] offset 1m)) ))[900m:1m]) * on (namespace, pod) group_left (kind, workload) max_over_time((label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"payments\\\", owner_kind=\\\"ReplicaSet\\\"}, \\\"replicaset\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") * on (namespace, replicaset) group_left (workload) max by (namespace, replicaset, workload) (label_replace(kube_replicaset_owner{namespace=\\\"payments\\\", owner_kind=\\\"Deployment\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\")) ), \\\"kind\\\", \\\"Deployment\\\", \\\"\\\", \\\"\\\") or label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"payments\\\", owner_kind=\\\"StatefulSet\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") ), \\\"kind\\\", \\\"StatefulSet\\\", \\\"\\\", \\\"\\\"))[900m:1m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": true
   },
   {
     "name": "Q-OOM on shop",
-    "args": "{\"limit\":\"500\",\"query\":\"max by (namespace, kind, workload, container) ( max_over_time(( max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=\\\"shop\\\", reason=\\\"OOMKilled\\\"} == 1) and on (namespace, pod, container) ( max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace=\\\"shop\\\"}) > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace=\\\"shop\\\"}[5m] offset 1m)) ))[900m:1m]) * on (namespace, pod) group_left (kind, workload) max_over_time((label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"shop\\\", owner_kind=\\\"ReplicaSet\\\"}, \\\"replicaset\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") * on (namespace, replicaset) group_left (workload) max by (namespace, replicaset, workload) (label_replace(kube_replicaset_owner{namespace=\\\"shop\\\", owner_kind=\\\"Deployment\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\")) ), \\\"kind\\\", \\\"Deployment\\\", \\\"\\\", \\\"\\\") or label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"shop\\\", owner_kind=\\\"StatefulSet\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") ), \\\"kind\\\", \\\"StatefulSet\\\", \\\"\\\", \\\"\\\"))[900m:1m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (namespace, kind, workload, container) ( max_over_time(( max by (namespace, pod, uid, container) (kube_pod_container_status_last_terminated_reason{namespace=\\\"shop\\\", reason=\\\"OOMKilled\\\"} == 1) and on (namespace, pod, uid, container) ( max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace=\\\"shop\\\"}) > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace=\\\"shop\\\"}[5m] offset 1m)) ))[900m:1m]) * on (namespace, pod) group_left (kind, workload) max_over_time((label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"shop\\\", owner_kind=\\\"ReplicaSet\\\"}, \\\"replicaset\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") * on (namespace, replicaset) group_left (workload) max by (namespace, replicaset, workload) (label_replace(kube_replicaset_owner{namespace=\\\"shop\\\", owner_kind=\\\"Deployment\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\")) ), \\\"kind\\\", \\\"Deployment\\\", \\\"\\\", \\\"\\\") or label_replace(max by (namespace, pod, workload) ( label_replace(kube_pod_owner{namespace=\\\"shop\\\", owner_kind=\\\"StatefulSet\\\"}, \\\"workload\\\", \\\"$1\\\", \\\"owner_name\\\", \\\"(.+)\\\") ), \\\"kind\\\", \\\"StatefulSet\\\", \\\"\\\", \\\"\\\"))[900m:1m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": true
   },
   {
@@ -440,6 +455,11 @@
     "want": false
   },
   {
+    "name": "another series beside the autoscaler's",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (__name__, direction, state, node_group) ({__name__=~\\\"cluster_autoscaler_(cpu_limits_cores|cluster_cpu_current_cores|memory_limits_bytes|cluster_memory_current_bytes|max_nodes_count|nodes_count|node_group_max_count|node_group_target_count|unschedulable_pods_count)\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
     "name": "arguments nested in one",
     "args": "{\"query\":{\"limit\":\"500\",\"query\":\"sum by (namespace) (count_over_time(kube_pod_container_resource_requests{namespace=\\\"shop\\\"}[900m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}}",
     "want": false
@@ -457,6 +477,16 @@
   {
     "name": "every namespace by a pattern",
     "args": "{\"limit\":\"500\",\"query\":\"sum by (namespace) (count_over_time(kube_pod_container_resource_requests{namespace=~\\\"shop\\\"}[900m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "every series by its name",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (__name__, direction, state, node_group) ({__name__=~\\\".*(cpu_limits_cores|cluster_cpu_current_cores|memory_limits_bytes|cluster_memory_current_bytes|max_nodes_count|nodes_count|node_group_max_count|node_group_target_count)\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "every series of the autoscaler",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (__name__, direction, state, node_group) ({__name__=~\\\"cluster_autoscaler_.*|(cpu_limits_cores|cluster_cpu_current_cores|memory_limits_bytes|cluster_memory_current_bytes|max_nodes_count|nodes_count|node_group_max_count|node_group_target_count)\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": false
   },
   {
@@ -545,6 +575,16 @@
     "want": false
   },
   {
+    "name": "the autoscaler's series by pod",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (__name__, direction, state, node_group, pod) ({__name__=~\\\"cluster_autoscaler_(cpu_limits_cores|cluster_cpu_current_cores|memory_limits_bytes|cluster_memory_current_bytes|max_nodes_count|nodes_count|node_group_max_count|node_group_target_count)\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the autoscaler's series with the scrape's labels",
+    "args": "{\"limit\":\"500\",\"query\":\"({__name__=~\\\"cluster_autoscaler_(cpu_limits_cores|cluster_cpu_current_cores|memory_limits_bytes|cluster_memory_current_bytes|max_nodes_count|nodes_count|node_group_max_count|node_group_target_count)\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
     "name": "the canary on the arguments",
     "args": "{\"limit\":\"500\",\"query\":\"sum by (namespace) (count_over_time(kube_pod_container_resource_requests{namespace=\\\"shop\\\"}[900m]))\",\"takecare_canary\":\"true\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": false
@@ -598,6 +638,31 @@
     "name": "the longest window",
     "args": "{\"limit\":\"500\",\"query\":\"sum by (namespace) (count_over_time(kube_pod_container_resource_requests{namespace=\\\"shop\\\"}[10080m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": true
+  },
+  {
+    "name": "the nodes' addresses",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (node, internal_ip) (kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the nodes' information whole",
+    "args": "{\"limit\":\"500\",\"query\":\"(kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the pods in every phase",
+    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\".*\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the pods of a node by name",
+    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network, namespace, pod) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the pods of a node, one series each",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (namespace, pod, node) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
   },
   {
     "name": "time \"1798754400\"",

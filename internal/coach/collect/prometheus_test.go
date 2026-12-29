@@ -209,8 +209,9 @@ func startMetrics(t *testing.T, d *tsdb) ask {
 	}
 }
 
-// row is one row of an answer, as the add-on writes a vector.
-var row = regexp.MustCompile(`(?m)^(?:Result: )?\{(.*)\} => (\S+) @\[\d+\]$`)
+// row is one row of an answer, as the add-on writes a vector: a series that
+// keeps its name has it before the braces, or alone without other labels.
+var row = regexp.MustCompile(`(?m)^(?:Result: )?([a-z_]*)(?:\{(.*)\})? => (\S+) @\[\d+\]$`)
 
 // rows are an answer's values by their labels, in short: no name of a label,
 // nor what every row of the namespace shares.
@@ -219,12 +220,15 @@ func rows(t *testing.T, text string) map[string]float64 {
 	out := map[string]float64{}
 	for _, m := range row.FindAllStringSubmatch(text, -1) {
 		var key []string
-		for _, l := range regexp.MustCompile(`(\w+)="([^"]*)"`).FindAllStringSubmatch(m[1], -1) {
+		if m[1] != "" {
+			key = append(key, strings.TrimPrefix(m[1], "cluster_autoscaler_"))
+		}
+		for _, l := range regexp.MustCompile(`(\w+)="([^"]*)"`).FindAllStringSubmatch(m[2], -1) {
 			if l[1] != labelNamespace && l[1] != jobName {
 				key = append(key, l[2])
 			}
 		}
-		v, err := strconv.ParseFloat(m[2], 64)
+		v, err := strconv.ParseFloat(m[3], 64)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -314,7 +318,8 @@ Q-CPU: Deployment api = 0.5
 Q-CPUC: app Deployment api = 0.5
 Q-MEM: app Deployment api = 104857600
 Q-THR: app Deployment api = 0.2`,
-	// Not older, before, start nor wrong.
+	// Not older, before, start nor wrong, nor swap, whose pod killed for its
+	// memory is another one than the pod that restarted.
 	nsKills: `
 Q-OOM: app Deployment first = 1
 Q-OOM: app Deployment last = 1
@@ -343,7 +348,24 @@ Q-NALLOC: node-c cpu = 4
 Q-NREQ: node-a cpu = 11.95
 Q-NREQ: node-a memory = 283736276992
 Q-NREQ: node-b cpu = 4.5
-Q-NREQ: node-b memory = 1342177280`,
+Q-NREQ: node-b memory = 1342177280
+Q-NPODS: false node-a = 8
+Q-NPODS: true node-a = 1
+Q-NPODS: false node-b = 6
+Q-NCIDR: node-a 10.42.0.0/24 = 1
+Q-NCIDR: node-b = 1
+Q-NCIDR: node-c fd00:0:0:1::/64 = 1
+Q-CAS: cpu_limits_cores minimum = 0
+Q-CAS: cpu_limits_cores maximum = 320000
+Q-CAS: cluster_cpu_current_cores = 16
+Q-CAS: memory_limits_bytes minimum = 0
+Q-CAS: memory_limits_bytes maximum = 6.4e15
+Q-CAS: cluster_memory_current_bytes = 51539607552
+Q-CAS: max_nodes_count = 10
+Q-CAS: nodes_count ready = 3
+Q-CAS: nodes_count unready = 0
+Q-CAS: node_group_max_count pool-1 = 10
+Q-CAS: node_group_target_count pool-1 = 3`,
 }
 
 // table reads one of measured's.
@@ -388,7 +410,7 @@ func TestCoachQueriesOnPrometheus(t *testing.T) {
 	// opens; seven days, at the other resolution; and one minute, two after a
 	// restart, where the rate is that of both containers: 2 minutes of 5 of
 	// the ended one, and half a scrape more, and 2 of the next.
-	before := "Q-OOM: app Deployment older = 1\nQ-OOM: app Deployment before = 1\nQ-OOM: app Deployment start = 1\nQ-OOM: app Deployment again = 1"
+	before := "Q-OOM: db StatefulSet swap = 1\nQ-OOM: app Deployment older = 1\nQ-OOM: app Deployment before = 1\nQ-OOM: app Deployment start = 1\nQ-OOM: app Deployment again = 1"
 	for _, tc := range []struct {
 		ns, want string
 		window   time.Duration

@@ -11,6 +11,8 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -85,6 +87,8 @@ type pod struct {
 	// after is its phase once running; Running when empty.
 	after string
 	node  string
+	// host: on its node's own network.
+	host bool
 	// uid tells two pods of one name apart; the name when empty.
 	uid string
 	// kubelets are the jobs that scrape its kubelet, when more than one do.
@@ -138,6 +142,7 @@ func (p pod) write(d *tsdb, states ...ksm) {
 	}
 	for _, k := range states {
 		k.series("kube_pod_owner", with("owner_kind", p.ownerKind, "owner_name", p.owner, "owner_is_controller", "true", "uid", uid), p.from, p.to, constant(1))
+		k.series("kube_pod_info", with("node", p.node, "host_network", strconv.FormatBool(p.host), "pod_ip", "10.1.0.1", "created_by_name", p.owner, "uid", uid), p.from, p.to, constant(1))
 		for _, phase := range []string{"Pending", "Running", "Succeeded", "Failed", "Unknown"} {
 			before, after := 0.0, 0.0
 			if phase == "Pending" {
@@ -345,6 +350,23 @@ func dataset() *tsdb {
 	db.write(d, one)
 	db.uid, db.from, db.to, db.containers = "new", minute(50), windowEnd, []box{{name: "db", ends: oom(52), noUse: true}}
 	db.write(d, one)
+	// The same name again, seen by two instances for five minutes: the one
+	// that lags still shows the pod killed for its memory before the window,
+	// the other one the next, which restarts for another reason.
+	lags := ksm{d, "10.0.0.11:8080", dataStart, minute(55)}
+	swap := pod{ns: nsKills, name: "swap-0", uid: "swapped", ownerKind: statefulSetKind, owner: "swap", from: dataStart, to: minute(55), containers: []box{{name: "db", ends: oom(-30), noUse: true}}}
+	swap.write(d, lags)
+	swap.uid, swap.from, swap.to, swap.containers = "swapping", minute(50), windowEnd, []box{{name: "db", ends: crash(52), noUse: true}}
+	swap.write(d, one)
+
+	// Two instances again: one pod of a node's network, and a pod that ended
+	// on node-a, which one of them still shows beside the next of its name.
+	pair := []ksm{{d, "10.0.0.4:8080", dataStart, windowEnd}, {d, "10.0.0.5:8080", dataStart, windowEnd}}
+	pod{ns: nsPair, name: "agent-0", ownerKind: "DaemonSet", owner: "agent", from: dataStart, to: windowEnd, node: nodeA, host: true}.write(d, pair...)
+	moved := pod{ns: nsPair, name: "moved-0", uid: "ended", ownerKind: "Job", owner: "moved", from: dataStart, to: windowEnd, after: "Failed", node: nodeA}
+	moved.write(d, pair[0])
+	moved.uid, moved.after, moved.node = "next", "", nodeB
+	moved.write(d, pair[1])
 
 	one.replicaSet(nsTwice, apiSet, "api", dataStart, windowEnd)
 	pod{ns: nsTwice, name: "api-1-x", ownerKind: replicaSetKind, owner: apiSet, from: dataStart, to: windowEnd, kubelets: []string{"kubelet", "cadvisor"},
@@ -373,6 +395,33 @@ func dataset() *tsdb {
 	// Two instances of kube-state-metrics show one node.
 	for _, k := range []ksm{one, {d, "10.0.0.9:8080", dataStart, windowEnd}} {
 		k.series("kube_node_status_allocatable", map[string]string{"node": "node-c", labelResource: "cpu"}, dataStart, windowEnd, constant(4))
+		k.series("kube_node_info", map[string]string{"node": "node-c", "pod_cidr": "fd00:0:0:1::/64", "internal_ip": "10.2.0.3"}, dataStart, windowEnd, constant(1))
+	}
+	// node-b has no pod range: its pods' addresses are the cloud's.
+	one.series("kube_node_info", map[string]string{"node": nodeA, "pod_cidr": "10.42.0.0/24", "internal_ip": "10.2.0.1"}, dataStart, windowEnd, constant(1))
+	one.series("kube_node_info", map[string]string{"node": nodeB, "pod_cidr": "", "internal_ip": "10.2.0.2"}, dataStart, windowEnd, constant(1))
+
+	// The cluster autoscaler, scraped twice, with a series that is not read.
+	for _, scraper := range []string{"autoscaler", "pods"} {
+		for name, rows := range map[string]map[string]float64{
+			"cpu_limits_cores":             {"direction=minimum": 0, "direction=maximum": 320000},
+			"cluster_cpu_current_cores":    {"": 16},
+			"memory_limits_bytes":          {"direction=minimum": 0, "direction=maximum": 6.4e15},
+			"cluster_memory_current_bytes": {"": 48 << 30},
+			"max_nodes_count":              {"": 10},
+			"nodes_count":                  {"state=ready": 3, "state=unready": 0},
+			"node_group_max_count":         {"node_group=pool-1": 10},
+			"node_group_target_count":      {"node_group=pool-1": 3},
+			"unschedulable_pods_count":     {"type=unschedulable": 7},
+		} {
+			for label, v := range rows {
+				labels := map[string]string{jobName: scraper, labelNamespace: "kube-system", "pod": "cluster-autoscaler-0"}
+				if key, value, ok := strings.Cut(label, "="); ok {
+					labels[key] = value
+				}
+				d.series("cluster_autoscaler_"+name, labels, dataStart, windowEnd, constant(v))
+			}
+		}
 	}
 	return d
 }
