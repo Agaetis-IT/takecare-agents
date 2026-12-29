@@ -83,11 +83,9 @@ func noCap(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 // A TakeCare agent's identity is its Bib, a floor the Ranger does not
 // render (ADR 0030, decision 9): each route of its role must have its own
 // <route>-bib policy, accepted by the gateway whole, with the cluster's
-// issuer and the subjects the role declares (the agent on its model and
-// MCP routes, the operator besides on the Intendant's and the Mécano's MCP
-// routes, the operator alone on its A2A route). Anything else names the
-// route or the policy, with NoIdentityMarker; a role whose routes were not
-// read names the agent's role labels.
+// issuer and the subjects the role declares (bibSubjects). Anything else
+// names the route or the policy, with NoIdentityMarker; a role whose routes
+// were not read names the agent's role labels.
 //
 // Any other agent's identity is the Ranger's Identity Marker (spec 09
 // §4), which renders none for it before 1.0: RangerAbsent without a
@@ -125,7 +123,7 @@ func noBib(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 			// policies refuse every call meanwhile.
 		case len(p.Issuers) != 1 || p.Issuers[0] != inv.BibIssuer || p.Mode != "Strict" || !slices.Equal(p.Audiences, []string{bib.Audience}):
 			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.traffic.jwtAuthentication", Reason: v1alpha1.ReasonNoIdentityMarker})
-		case len(p.Expressions) != 1 || p.Expressions[0] != bib.AgentExpression(inv.BibIssuer, bibSubjects(inv, a.Role.Kind, r.Kind, agent)):
+		case len(p.Expressions) != 1 || p.Expressions[0] != bib.AgentExpression(inv.BibIssuer, bibSubjects(inv, a.Role, r.Name, r.Kind, agent)):
 			ev = append(ev, v1alpha1.FindingEvidence{Ref: ref, Field: "spec.traffic.authorization", Reason: v1alpha1.ReasonNoIdentityMarker})
 		}
 	}
@@ -133,21 +131,21 @@ func noBib(inv *Inventory, a *Agent) []v1alpha1.FindingEvidence {
 }
 
 // bibSubjects are the subjects a role's route admits (ADR 0030, decision
-// 5): the operator alone on its A2A route; the agent on its model and MCP
-// routes, and the operator besides on the MCP routes of the roles whose
-// routes it calls itself.
-func bibSubjects(inv *Inventory, role, route, agent string) []string {
+// 5): the operator alone on its A2A route and on the Coach's metrics route;
+// the agent on its model and MCP routes, and the operator besides on the
+// MCP routes it calls itself.
+func bibSubjects(inv *Inventory, role *Role, route, kind, agent string) []string {
 	switch {
-	case route == RouteA2A:
+	case kind == RouteA2A, kind == RouteMCP && route == role.Alone:
 		return []string{inv.OperatorSubject}
-	case route == RouteMCP && operatorCalls[role]:
+	case kind == RouteMCP && (operatorCalls[role.Kind] || role.Beside[route]):
 		return []string{inv.OperatorSubject, agent}
 	}
 	return []string{agent}
 }
 
-// operatorCalls are the roles whose MCP routes the operator calls with its
-// own token: the Intendant's and the Mécano's, as the Intendant's
+// operatorCalls are the roles all of whose MCP routes the operator calls
+// with its own token: the Intendant's and the Mécano's, as the Intendant's
 // attestation reads them (its operatorCalls).
 var operatorCalls = map[string]bool{"intendant": true, "mecano": true}
 

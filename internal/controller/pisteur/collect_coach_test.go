@@ -23,6 +23,7 @@ import (
 func TestCollectCoachAgent(t *testing.T) {
 	c := &v1alpha1.TakeCareCoach{Name: "peaks", Namespace: operatorNS}
 	c.Spec.Scope = v1alpha1.Scope{Namespaces: []v1alpha1.Namespace{"shop"}}
+	c.Spec.Connectors = v1alpha1.CoachConnectors{Cluster: []string{"kubernetes"}, Metrics: "prometheus", Map: "map"}
 	c.Status.Level = v1alpha1.LevelApprentice
 	rendered, err := coach.Agent{Coach: c, EngineNamespace: engineNS, Model: coach.AgentName(c)}.Render()
 	if err != nil {
@@ -53,7 +54,10 @@ func TestCollectCoachAgent(t *testing.T) {
 	if len(inv.Agents) != 1 {
 		t.Fatalf("agents: %+v", inv.Agents)
 	}
-	want := &pisteur.Role{Kind: coach.Kind, Name: "peaks", Namespace: operatorNS, Level: v1alpha1.LevelApprentice}
+	want := &pisteur.Role{
+		Kind: coach.Kind, Name: "peaks", Namespace: operatorNS, Level: v1alpha1.LevelApprentice,
+		Beside: map[string]bool{"role-coach-5-peaks-mcp-10-kubernetes": true}, Alone: "role-coach-5-peaks-mcp-10-prometheus",
+	}
 	if diff := cmp.Diff(want, inv.Agents[0].Role); diff != "" {
 		t.Errorf("the Coach agent's role (-want +got):\n%s", diff)
 	}

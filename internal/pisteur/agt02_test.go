@@ -142,6 +142,56 @@ func TestAGT02(t *testing.T) {
 	}
 }
 
+// The Coach's MCP routes do not all admit the same callers: the operator
+// beside the agent on a cluster connector's, alone on the metrics one, and
+// not at all on the others.
+func TestAGT02Coach(t *testing.T) {
+	const cluster, metrics, theMap = "role-coach-1-c-mcp-10-kubernetes", "role-coach-1-c-mcp-10-prometheus", "role-coach-1-c-mcp-3-map"
+	agent := bib.Subject(engNS, "takecare-coach-c")
+	inForce := map[string][]string{cluster: {agent, operatorSubject}, metrics: {operatorSubject}, theMap: {agent}}
+	for _, tc := range []struct {
+		name, route string // the route whose policy differs, none for ""
+		subjects    []string
+	}{
+		{"in force", "", nil},
+		{"the operator missing on the cluster route", cluster, []string{agent}},
+		{"the agent on the metrics route", metrics, []string{agent, operatorSubject}},
+		{"the operator on the map's route", theMap, []string{agent, operatorSubject}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inv := healthy()
+			role := &Role{Kind: "coach", Name: "c", Namespace: opNS, Level: v1alpha1.LevelApprentice, Beside: map[string]bool{cluster: true}, Alone: metrics}
+			inv.Agents = append(inv.Agents, Agent{Ref: agentRef(engNS, "takecare-coach-c"), Role: role})
+			var rs []RoleRoute
+			for _, name := range []string{cluster, metrics, theMap} {
+				subjects := inForce[name]
+				if name == tc.route {
+					subjects = tc.subjects
+				}
+				rs = append(rs, RoleRoute{Name: name, Kind: RouteMCP, Bib: &BibPolicy{
+					Name: name + routes.BibSuffix, Targets: []string{name}, Mode: "Strict",
+					Audiences: []string{bib.Audience}, Issuers: []string{bibIssuer}, Expressions: []string{bib.AgentExpression(bibIssuer, subjects)},
+				}})
+			}
+			inv.RoleRoutes[role.Key()] = rs
+			var got, want []string
+			if tc.route != "" {
+				want = []string{tc.route + routes.BibSuffix}
+			}
+			for _, f := range Sweep(inv, nil).Findings {
+				for _, e := range f.Evidence {
+					if f.Check == v1alpha1.CheckAGT02 {
+						got = append(got, e.Ref.Name)
+					}
+				}
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("AGT-02 policies (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // agentRef is a kagent Agent in namespace.
 func agentRef(namespace, name string) v1alpha1.ObjectReference {
 	ref := healthy().Agents[0].Ref
