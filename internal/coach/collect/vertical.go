@@ -166,60 +166,58 @@ func (v *vpa) fact(from string) v1alpha1.PeakFact {
 }
 
 // above is R-LIM: where a range's maximum is under what the VPA sets at the
-// least, or under one of the needs given, one bound then range after the
-// other. The VPA's own policy wins over the range, whose admission then
-// refuses the pod (VPA 1.8.1, docs/features.md). The finding names the first
-// range by name; a maximum read from another one says which.
+// least, or under one of the needs given. The VPA's own policy wins over the
+// range, whose admission then refuses the pod (VPA 1.8.1, docs/features.md).
+// Of several ranges, the lowest maximum of a container and that of a pod are
+// those named. The finding is on the first of these ranges by name; a
+// maximum read from another one says which.
 func (s *space) above(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa, needed []bound) {
 	set := w.lower(v)
-	conflicts := func(bounds []bound) func(*limitRange) bool {
-		return func(l *limitRange) bool {
-			return slices.ContainsFunc(l.items, func(i limitItem) bool { return slices.ContainsFunc(bounds, i.under) })
-		}
-	}
-	bounds := slices.Concat(set, needed)
-	first := slices.IndexFunc(s.ranges, conflicts(bounds))
-	if first < 0 {
-		return
-	}
-	var found facts
-	if slices.ContainsFunc(s.ranges, conflicts(set)) {
-		found.list = []v1alpha1.PeakFact{v.fact("spec.targetRef")}
-	}
-	for _, b := range bounds {
-		said := false
-		for n, l := range s.ranges {
-			for _, i := range l.items {
-				if !i.under(b) {
-					continue
-				}
-				found.add(func() []v1alpha1.PeakFact {
-					from := "spec.limits[" + string(i.Type) + "].max." + string(b.r)
-					if n != first {
-						from = kindLimitRange[1] + "/" + l.name + ": " + from
-					}
-					pair := []v1alpha1.PeakFact{{Name: "limitRangeMax", Value: amount(b.r, i.Max.of(b.r)), From: shorten(from)}}
-					if !said {
-						said = true
-						pair = slices.Insert(pair, 0, b.fact)
-					}
-					return pair
-				})
+	first := ""
+	for _, b := range slices.Concat(set, needed) {
+		for _, k := range s.under(b) {
+			if in := s.bars[k].in; first == "" || in < first {
+				first = in
 			}
 		}
 	}
-	list := found.list
-	if found.cut {
-		list = found.counted(factConflicts, "spec.limits")
+	if first == "" {
+		return
 	}
-	rv.findAt(peak, v1alpha1.CheckLimitRange, v1alpha1.PeakGives, w.ref, s.reference("", kindLimitRange, s.ranges[first].name), list...)
+	var names []v1alpha1.PeakFact
+	if slices.ContainsFunc(set, func(b bound) bool { return len(s.under(b)) > 0 }) {
+		names = []v1alpha1.PeakFact{v.fact("spec.targetRef")}
+	}
+	var found []over
+	for _, b := range slices.Concat(set, needed) {
+		o := over{facts: []v1alpha1.PeakFact{b.fact}}
+		for _, k := range s.under(b) {
+			at := s.bars[k]
+			from := "spec.limits[" + string(k.in) + "].max." + string(b.r)
+			if at.in != first {
+				from = kindLimitRange[1] + "/" + at.in + ": " + from
+			}
+			o.facts = append(o.facts, v1alpha1.PeakFact{Name: "limitRangeMax", Value: amount(b.r, at.most), From: shorten(from)})
+			o.times = max(o.times, times(units(b.r, b.least), units(b.r, at.most)))
+		}
+		if len(o.facts) > 1 {
+			found = append(found, o)
+		}
+	}
+	rv.findAt(peak, v1alpha1.CheckLimitRange, v1alpha1.PeakGives, w.ref, s.reference("", kindLimitRange, first), worst(names, found, factConflicts, "spec.limits")...)
 }
 
-// under says whether the item's maximum is below a bound of a container, or
-// a pod's below one of the pod itself.
-func (i limitItem) under(b bound) bool {
-	most := i.Max.of(b.r)
-	return most != nil && (i.Type == corev1.LimitTypePod || i.Type == corev1.LimitTypeContainer && !b.pod) && b.least.Cmp(most.Quantity) > 0
+// under are the maximums below a bound: a container's, but for a bound of
+// the pod itself, then a pod's.
+func (s *space) under(b bound) []barred {
+	var out []barred
+	for _, in := range []corev1.LimitType{corev1.LimitTypeContainer, corev1.LimitTypePod} {
+		k := barred{in, b.r}
+		if most := s.bars[k].most; most != nil && (in == corev1.LimitTypePod || !b.pod) && b.least.Cmp(most.Quantity) > 0 {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // amount writes a quantity in cores or in bytes; one too large to count

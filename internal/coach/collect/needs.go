@@ -4,6 +4,8 @@
 package collect
 
 import (
+	"cmp"
+	"math"
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
@@ -16,46 +18,75 @@ import (
 const factPassed = "boundsPassed"
 
 // passed gathers what one check found on one object: each bound's facts, and
-// the change that raises it. open says that one has none: the changes of the
+// the changes that raise it. open says that one has none: the changes of the
 // others would not close the finding, and are not proposed.
 type passed struct {
-	facts facts
-	raise []v1alpha1.PeakChange
-	open  bool
+	bounds []over
+	raise  []v1alpha1.PeakChange
+	open   bool
 }
 
-func (p *passed) add(change *v1alpha1.PeakChange, group ...v1alpha1.PeakFact) {
-	p.facts.add(func() []v1alpha1.PeakFact { return group })
-	if change == nil {
-		p.open = true
-		return
-	}
-	p.raise = append(p.raise, *change)
+// over is one bound passed: its facts, and how many times it what passes it
+// is.
+type over struct {
+	facts []v1alpha1.PeakFact
+	times float64
 }
 
-// passes records what was gathered, if anything.
-func (rv *review) passes(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, w v1alpha1.WorkloadRef, object v1alpha1.ObjectReference, p passed) {
-	if p.facts.n == 0 {
-		return
+// times is a over a bound, past any other for one of zero.
+func times(a, bound int64) float64 {
+	if bound <= 0 {
+		return math.Inf(1)
 	}
-	list := p.facts.list
-	if p.facts.cut {
-		list = p.facts.counted(factPassed, list[0].From)
-	}
-	rv.findAt(peak, check, rules[check].severity, w, object, list...)
-	if !p.open {
-		rv.propose(peak, check, w, p.raise...)
-	}
+	return float64(a) / float64(bound)
 }
 
-// propose keeps the changes that close a finding together.
-func (rv *review) propose(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, w v1alpha1.WorkloadRef, raise ...v1alpha1.PeakChange) {
+func (p *passed) add(times float64, raise []v1alpha1.PeakChange, group ...v1alpha1.PeakFact) {
+	p.bounds = append(p.bounds, over{group, times})
+	p.open = p.open || len(raise) == 0
+	p.raise = append(p.raise, raise...)
+}
+
+// worst are the facts after those given, of every bound in their order.
+// Where they pass what a finding holds, the ones passed the most come first
+// and stay, and name counts them all.
+func worst(first []v1alpha1.PeakFact, bounds []over, name, from string) []v1alpha1.PeakFact {
+	n := len(first)
+	for _, b := range bounds {
+		n += len(b.facts)
+	}
+	found := facts{list: first}
+	if n >= maxFacts {
+		slices.SortStableFunc(bounds, func(a, b over) int { return cmp.Compare(b.times, a.times) })
+	}
+	for _, b := range bounds {
+		found.add(func() []v1alpha1.PeakFact { return b.facts })
+	}
+	if found.cut {
+		return found.counted(name, cmp.Or(from, found.list[0].From))
+	}
+	return found.list
+}
+
+// passes records what was gathered, if anything, and says whether its
+// changes are proposed.
+func (rv *review) passes(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, w v1alpha1.WorkloadRef, object v1alpha1.ObjectReference, p passed) bool {
+	if len(p.bounds) == 0 {
+		return false
+	}
+	rv.findAt(peak, check, rules[check].severity, w, object, worst(nil, p.bounds, factPassed, "")...)
+	return !p.open && rv.propose(peak, check, w, p.raise...)
+}
+
+// propose keeps the changes that close a finding together, or none, and says
+// which.
+func (rv *review) propose(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, w v1alpha1.WorkloadRef, raise ...v1alpha1.PeakChange) bool {
 	if rv.partly {
-		return
+		return false
 	}
 	if rv.raised+len(raise) > maxKept {
 		rv.unraised += len(raise)
-		return
+		return false
 	}
 	if rv.fixes == nil {
 		rv.fixes = map[string][]v1alpha1.PeakChange{}
@@ -63,6 +94,7 @@ func (rv *review) propose(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, w v1
 	id := place{peak, check, w}.id(peak)
 	rv.fixes[id] = append(rv.fixes[id], raise...)
 	rv.raised += len(raise)
+	return true
 }
 
 // change raises one field for a peak, from its preparation to its end.
@@ -107,18 +139,24 @@ func (f *figure) enough(headroom int) int64 {
 func whole(n int64) int64 { return min(ratio(n, 1, mebibyte, true), largest/mebibyte) * mebibyte }
 
 // raiseRequest proposes the container's need with the margin, at least one
-// unit, as its request. It goes past a limit only where U-LIM raises that
-// one to the same amount.
-func (rv *review) raiseRequest(peak v1alpha1.PeakName, w *workload, f *figure) *v1alpha1.PeakChange {
+// unit, as its request, and returns that value beside the change. It goes
+// past a limit only where U-LIM really raises that one, at least as high,
+// and then with that change: neither stays without the other.
+func (rv *review) raiseRequest(peak v1alpha1.PeakName, w *workload, f *figure) ([]v1alpha1.PeakChange, int64) {
 	to := max(withMargin(f.need, rv.headroom), 1)
 	if f.r == corev1.ResourceMemory {
 		to = whole(to)
 	}
-	if limit := units(f.r, f.limit); limit > 0 && !f.reaches(limit) {
-		to = min(to, limit)
+	var raise []v1alpha1.PeakChange
+	if limit := units(f.r, f.limit); limit > 0 && to > limit {
+		if f.lift == nil {
+			to = limit
+		} else {
+			raise = append(raise, *f.lift)
+		}
 	}
 	q := quantityOf(f.r, to)
-	return rv.change(peak, v1alpha1.ChangeRaiseRequest, w.object(), f.path+".resources.requests."+string(f.r), text(f.resources.Requests.of(f.r)), q.String())
+	return append(raise, *rv.change(peak, v1alpha1.ChangeRaiseRequest, w.object(), f.path+".resources.requests."+string(f.r), text(f.resources.Requests.of(f.r)), q.String())), to
 }
 
 // reaches says whether the need reaches a CPU limit, or comes within a tenth
@@ -146,10 +184,14 @@ func (s *space) weigh(rv *review, peak v1alpha1.PeakName, w *workload, u *usage,
 		s.above(rv, peak, w, v, nil)
 		return nil
 	}
+	if slices.ContainsFunc(figures, func(f figure) bool { return f.vague }) {
+		// The VPA keeps a proportion to a default, and nothing says which.
+		rv.blindWorkload(peak, v1alpha1.PeakBlindAnswerUnknown, w.ref, boxChecks)
+	}
 	compared := figures
 	for _, r := range resources {
-		if w.pod.request(r) != nil || w.pod.Limits.of(r) != nil {
-			compared = append(slices.Clip(compared), w.whole(figures, r))
+		if w.pod.request(r) != nil {
+			compared = append(slices.Clip(compared), s.whole(w, figures, r))
 		}
 	}
 
@@ -160,23 +202,32 @@ func (s *space) weigh(rv *review, peak v1alpha1.PeakName, w *workload, u *usage,
 		if !f.known {
 			continue
 		}
-		s.requestUse(rv, peak, w, v, f, &request)
 		s.vpaMax(rv, peak, v, f, &most)
 		if f.r == corev1.ResourceMemory && f.name != "" {
 			need := quantityOf(f.r, f.need)
 			bounds = append(bounds, bound{fact: f.fact("projectedMemory"), r: f.r, least: &quantity{need}})
 		}
-		if raised := s.limitUse(rv, peak, w, v, f, pods > w.replicas, &limit); raised != nil {
+		if raised := s.limitUse(rv, peak, w, v, f, pods > w.running, &limit); raised != nil {
 			bounds = append(bounds, *raised)
 		}
 	}
+	// The limits first: a request may pass one only once it is really raised.
+	lifted := rv.passes(peak, v1alpha1.CheckLimitUse, w.ref, w.object(), limit)
+	for i := range compared {
+		f := &compared[i]
+		if !lifted {
+			f.lift = nil
+		}
+		if f.known {
+			s.requestUse(rv, peak, w, v, f, &request)
+		}
+	}
 	rv.passes(peak, v1alpha1.CheckRequestUse, w.ref, w.object(), request)
-	rv.passes(peak, v1alpha1.CheckLimitUse, w.ref, w.object(), limit)
 	if v != nil {
 		rv.passes(peak, v1alpha1.CheckVPAMax, w.ref, s.reference(groupVPA, kindVPA, v.name), most)
 	}
 	s.above(rv, peak, w, v, bounds)
-	s.requestMissing(rv, peak, w, figures)
+	s.requestMissing(rv, peak, w, compared)
 	s.shares(rv, peak, w, figures)
 	return figures
 }
@@ -212,12 +263,15 @@ func (w *workload) raisable(f *figure) bool { return f.name == "" || !w.leveled(
 // request the scheduler counts, the pod's own when it has one.
 func (s *space) requestUse(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa, f *figure, found *passed) {
 	asked := units(f.r, f.asked)
-	if f.r != corev1.ResourceCPU || f.follows || f.name != "" && w.pod.request(f.r) != nil || f.name == "" && f.asked == nil || 2*f.need <= 3*asked {
+	if f.r != corev1.ResourceCPU || f.follows || f.name != "" && w.pod.request(f.r) != nil || 2*f.need <= 3*asked {
 		return
 	}
-	var change *v1alpha1.PeakChange
+	var raise []v1alpha1.PeakChange
 	if !f.moved && w.raisable(f) {
-		change = rv.raiseRequest(peak, w, f)
+		// One that stops at the limit too far under the need closes nothing.
+		if with, to := rv.raiseRequest(peak, w, f); 2*f.need <= 3*to {
+			raise = with
+		}
 	}
 	group := append([]v1alpha1.PeakFact{f.fact("projectedCpu"),
 		{Name: "cpuRequest", Value: written(f.r, asked), From: f.path + ".resources.requests.cpu"}}, waiting(v, f)...)
@@ -225,7 +279,7 @@ func (s *space) requestUse(rv *review, peak v1alpha1.PeakName, w *workload, v *v
 		group[1].From = "status.recommendation"
 		group = append(group, v.fact("spec.targetRef"))
 	}
-	found.add(change, group...)
+	found.add(times(f.need, asked), raise, group...)
 }
 
 // limitUse is U-LIM, on the limit of the pods that run and, where the
@@ -246,19 +300,20 @@ func (s *space) limitUse(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa
 	if !own {
 		// The VPA sets the limit too: its maximum is what may rise, for the
 		// pods it changes, unless the LimitRange stops it first.
-		var change *v1alpha1.PeakChange
+		var raise []v1alpha1.PeakChange
 		if created && (f.cap == 0 || f.enough(rv.headroom) <= f.cap) {
-			change = s.raiseVPA(rv, peak, v, f)
+			raise = s.raiseVPA(rv, peak, v, f)
 		}
-		found.add(change, append(group, v.fact("spec.resourcePolicy"))...)
+		found.add(times(f.need, limit), raise, append(group, v.fact("spec.resourcePolicy"))...)
 		return nil
 	}
 	if !w.raisable(f) {
-		found.add(nil, group...)
+		found.add(times(f.need, limit), nil, group...)
 		return nil
 	}
 	to := quantityOf(f.r, f.enough(rv.headroom))
-	found.add(rv.change(peak, v1alpha1.ChangeRaiseLimit, w.object(), field, text(f.resources.Limits.of(f.r)), to.String()), group...)
+	f.lift = rv.change(peak, v1alpha1.ChangeRaiseLimit, w.object(), field, text(f.resources.Limits.of(f.r)), to.String())
+	found.add(times(f.need, limit), []v1alpha1.PeakChange{*f.lift}, group...)
 	return &bound{fact: v1alpha1.PeakFact{Name: "raisedLimit", Value: written(f.r, f.enough(rv.headroom)), From: field}, r: f.r, least: &quantity{to}, pod: f.name == ""}
 }
 
@@ -267,15 +322,15 @@ func (v *vpa) maxField(f *figure) string {
 	return "spec.resourcePolicy.containerPolicies[" + v.policy(f.name).ContainerName + "].maxAllowed." + string(f.r)
 }
 
-// raiseVPA lets the VPA follow the need, with the margin; nil when its own
-// maximum does not stop it.
-func (s *space) raiseVPA(rv *review, peak v1alpha1.PeakName, v *vpa, f *figure) *v1alpha1.PeakChange {
+// raiseVPA lets the VPA follow the need, with the margin; nothing when its
+// own maximum does not stop it.
+func (s *space) raiseVPA(rv *review, peak v1alpha1.PeakName, v *vpa, f *figure) []v1alpha1.PeakChange {
 	own, to := v.policy(f.name).MaxAllowed.of(f.r), f.enough(rv.headroom)
 	if most := units(f.r, own); most == 0 || most >= to {
 		return nil
 	}
 	q := quantityOf(f.r, to)
-	return rv.change(peak, v1alpha1.ChangeRaiseVPAMax, s.reference(groupVPA, kindVPA, v.name), v.maxField(f), text(own), q.String())
+	return []v1alpha1.PeakChange{*rv.change(peak, v1alpha1.ChangeRaiseVPAMax, s.reference(groupVPA, kindVPA, v.name), v.maxField(f), text(own), q.String())}
 }
 
 // vpaMax is V-MAX: the need passes what the VPA may ask for, its own maximum
@@ -296,38 +351,54 @@ func (s *space) vpaMax(rv *review, peak v1alpha1.PeakName, v *vpa, f *figure, fo
 		group = append(group, v1alpha1.PeakFact{Name: "maxAllowed", Value: written(f.r, own), From: v.maxField(f)})
 	}
 	if f.cap > 0 && f.enough(rv.headroom) > ranged {
-		t := s.tops[f.r]
-		group = append(group, v1alpha1.PeakFact{Name: "limitRangeMax", Value: amount(f.r, t.most),
-			From: shorten(kindLimitRange[1] + "/" + t.in + ": spec.limits[Container].max." + string(f.r))},
+		b := s.bars[barred{corev1.LimitTypeContainer, f.r}]
+		group = append(group, v1alpha1.PeakFact{Name: "limitRangeMax", Value: amount(f.r, b.cap),
+			From: shorten(kindLimitRange[1] + "/" + b.capIn + ": spec.limits[Container].max." + string(f.r))},
 			v1alpha1.PeakFact{Name: "requestAtRangeMax", Value: written(f.r, ranged), From: f.path + ".resources"})
 	}
-	var change *v1alpha1.PeakChange
+	var raise []v1alpha1.PeakChange
 	if !overRange {
-		change = s.raiseVPA(rv, peak, v, f)
+		raise = s.raiseVPA(rv, peak, v, f)
 	}
-	found.add(change, group...)
+	least := ranged
+	if overOwn && (!overRange || own < ranged) {
+		least = own
+	}
+	found.add(times(f.need, least), raise, group...)
 }
 
-// shares declares what a pod's maximum in a LimitRange does to the requests a
-// VPA sets: it lowers them together (VPA 1.8.1, applyPodLimitRange), by how
-// much is not modeled.
+// shares declares what a pod's maximum and minimum in a LimitRange do to the
+// requests a VPA sets: it lowers or raises them together (VPA 1.8.1,
+// applyPodLimitRange), by how much is not modeled.
 func (s *space) shares(rv *review, peak v1alpha1.PeakName, w *workload, figures []figure) {
-	for _, r := range resources {
-		limits, moved := int64(0), false
-		for i := range figures {
-			if f := &figures[i]; f.r == r && !f.sidecar {
-				limits, moved = plus(limits, f.peakLimit), moved || f.moved
-			}
-		}
-		for _, l := range s.ranges {
-			for _, i := range l.items {
-				if most := units(r, i.Max.of(r)); moved && i.Type == corev1.LimitTypePod && most > 0 && limits > most {
-					rv.blindWorkload(peak, v1alpha1.PeakBlindAnswerUnknown, w.ref, boxChecks)
-					return
-				}
-			}
+	lowered := slices.ContainsFunc(resources, func(r corev1.ResourceName) bool {
+		_, limits, moved := together(figures, r)
+		most := units(r, s.bars[barred{corev1.LimitTypePod, r}].cap)
+		return moved && most > 0 && limits > most
+	})
+	if lowered || s.lifted(figures) {
+		rv.blindWorkload(peak, v1alpha1.PeakBlindAnswerUnknown, w.ref, boxChecks)
+	}
+}
+
+// lifted says whether a pod's minimum raises the requests a VPA sets: the
+// peak request is then too low. The VPA does so only where there is a limit.
+func (s *space) lifted(figures []figure) bool {
+	return slices.ContainsFunc(resources, func(r corev1.ResourceName) bool {
+		requests, limits, moved := together(figures, r)
+		return moved && limits > 0 && units(r, s.bars[barred{corev1.LimitTypePod, r}].least) > min(requests, limits)
+	})
+}
+
+// together sums the peak requests and limits of a pod's containers, sidecars
+// left out as the VPA does, and says whether it moves one.
+func together(figures []figure, r corev1.ResourceName) (requests, limits int64, moved bool) {
+	for i := range figures {
+		if f := &figures[i]; f.r == r && !f.sidecar {
+			requests, limits, moved = plus(requests, f.peak), plus(limits, f.peakLimit), moved || f.moved
 		}
 	}
+	return requests, limits, moved
 }
 
 // requestMissing proposes the requests H-REQ finds missing, once each one's
@@ -342,7 +413,8 @@ func (s *space) requestMissing(rv *review, peak v1alpha1.PeakName, w *workload, 
 		if !figures[i].known {
 			return
 		}
-		raise = append(raise, *rv.raiseRequest(peak, w, &figures[i]))
+		with, _ := rv.raiseRequest(peak, w, &figures[i])
+		raise = append(raise, with...)
 	}
 	if len(raise) > 0 {
 		rv.propose(peak, v1alpha1.CheckHPARequest, w.ref, raise...)

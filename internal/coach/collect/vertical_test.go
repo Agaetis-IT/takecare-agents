@@ -186,34 +186,43 @@ spec: {limits: [{type: Container, max: {cpu: %s}}]}
 `, name, most)
 }
 
-// Two ranges on one workload are told apart: the finding names the first,
-// and a maximum read from the other says so.
+// Of several ranges the lowest maximum is the one that binds: a container's
+// and a pod's are told apart, the finding names the first range, and a
+// maximum read from the other says so.
 func TestTwoLimitRanges(t *testing.T) {
 	const own, every = "spec.resourcePolicy.containerPolicies[app].minAllowed.cpu", "spec.resourcePolicy.containerPolicies[*].minAllowed.cpu"
 	app := workload("api", "containers: [{name: app}, {name: proxy}, {name: other}]") + pdb("api", "api", onePDB)
-	res := review(t, input(shop), app+ranged("a", "8")+ranged("c", "500m")+ranged("b", "250m")+
+	pod := func(name, most string) string {
+		return strings.Replace(ranged(name, most), "type: Container", "type: Pod", 1)
+	}
+	res := review(t, input(shop), app+ranged("a", "8")+ranged("d", "500m")+ranged("b", "250m")+pod("a2", "9")+pod("c", "400m")+
 		vpa("v", "", "{containerName: '*', minAllowed: {cpu: 300m}}, {containerName: app, minAllowed: {cpu: 1}}", "{}"))
 	expect(t, "findings", findings(res), []string{"R-LIM/winter-sales/shop/Deployment/api Gives LimitRange/b: verticalPodAutoscaler=v " +
-		"minAllowed=1 limitRangeMax=0.25 limitRangeMax=0.5 minAllowed=0.3 limitRangeMax=0.25"})
-	expect(t, "sources", sources(res.Findings[0]), []string{"spec.targetRef", own, maxCPU, "LimitRange/c: " + maxCPU, every, maxCPU})
+		"minAllowed=1 limitRangeMax=0.25 limitRangeMax=0.4 minAllowed=0.3 limitRangeMax=0.25"})
+	expect(t, "sources", sources(res.Findings[0]), []string{"spec.targetRef", own, maxCPU, "LimitRange/c: spec.limits[Pod].max.cpu", every, maxCPU})
 }
 
-// Past twenty facts the first one counts every pair, and each pair kept is
-// whole. An amount no counter holds is written as Kubernetes does.
+// Past twenty facts the first one counts every bound passed, the ones passed
+// the most come first, and each one kept is whole. An amount no counter
+// holds is written as Kubernetes does.
 func TestManyLimitRanges(t *testing.T) {
 	var names, policies, ranges strings.Builder
 	for i := range 12 {
 		fmt.Fprintf(&names, "{name: c%d}, ", i)
-		fmt.Fprintf(&policies, "{containerName: c%d, minAllowed: {cpu: '1e%d'}}, ", i, 30+i)
+		least := fmt.Sprint(3 + i)
+		if i == 11 {
+			least = "'1e30'"
+		}
+		fmt.Fprintf(&policies, "{containerName: c%d, minAllowed: {cpu: %s}}, ", i, least)
 	}
-	ranges.WriteString(ranged("a", "1") + ranged("b", "2E"))
+	ranges.WriteString(ranged("a", "1") + strings.Replace(ranged("b", "2"), "type: Container", "type: Pod", 1))
 	res := review(t, input(shop), workload("api", "containers: ["+names.String()+"]")+pdb("api", "api", onePDB)+ranges.String()+
 		vpa("v", "", strings.TrimSuffix(policies.String(), ", "), "{}"))
 	if len(res.Findings) != 1 {
 		t.Fatalf("findings = %v", findings(res))
 	}
 	facts := res.Findings[0].Facts
-	if len(facts) > 20 || facts[0].Name != "limitRangeConflicts" || facts[0].Value != "24" || facts[1].Value != "v" || facts[2].Value != "1e30" || facts[4].Value != "2E" {
+	if len(facts) > 20 || facts[0].Name != "limitRangeConflicts" || facts[0].Value != "12" || facts[1].Value != "v" || facts[2].Value != "1e30" || facts[4].Value != "2" || facts[5].Value != "13" {
 		t.Errorf("facts = %+v", facts)
 	}
 	if last := facts[len(facts)-1]; last.Name != "limitRangeMax" {

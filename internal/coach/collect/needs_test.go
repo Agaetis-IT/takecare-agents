@@ -63,6 +63,7 @@ const (
 	atLimit     = "Deployment/api: projectedCpu=1 cpuLimit=1"
 	nearLimit   = "Deployment/api: projectedMemory=483183821 memoryLimit=536870912"
 	noRequest   = "HorizontalPodAutoscaler/api: missingRequests=1 missingCpuRequest=1"
+	fixedLine   = "winter-sales Deployment/api 5 2100m 420m app=300Mi"
 	scaledLine  = "winter-sales Deployment/api - 3 375m app=100Mi"
 	noLine      = "winter-sales Deployment/api ProjectionBlind"
 )
@@ -92,7 +93,7 @@ func TestNeeds(t *testing.T) {
 		{"half as much again as the request", appWith(half), "", ureq, 200, 20, cpu("0.75"), nil},
 		{"a millionth more", appWith(half), "", ureq, 200, 20, cpu("0.750001"), []string{pastRequest, ownRequest + "500m -> 902m"}},
 		{"its value stops at the limit", appWith(half + ", limits: {cpu: 800m}"), "", ureq, 200, 20, cpu("0.750001"), []string{pastRequest, ownRequest + "500m -> 800m"}},
-		{"unless U-LIM raises that one", appWith(half + ", limits: {cpu: 751m}"), "", ureq, 200, 20, cpu("0.750001"), []string{pastRequest, ownRequest + "500m -> 902m"}},
+		{"unless U-LIM raises that one", appWith(half + ", limits: {cpu: 751m}"), "", ureq, 200, 20, cpu("0.750001"), []string{pastRequest, ownLimit + "cpu: 751m -> 902m", ownRequest + "500m -> 902m"}},
 		{"a container's own highest use, times the load", appWith(half), "", ureq, 200, 20, answers(is(collect.QueryCPUByContainer, appRow+" 0.4")),
 			[]string{"Deployment/api: projectedCpu=0.8 cpuRequest=0.5", ownRequest + "500m -> 960m"}},
 		{"which stays as measured when pods are added", appWith(half), hpa("api", "api", cpuTarget, healthy), ureq, 300, 20, answers(is(collect.QueryCPUByContainer, appRow+" 0.9")),
@@ -332,9 +333,10 @@ func TestNeedsBlind(t *testing.T) {
 		series        []collecttest.Series
 		blind         []string
 	}{
-		{"no CPU of its container", fixed, answers(is(collect.QueryCPUByContainer, "")), []string{"NoBaselineData Deployment/api: " + boxed}},
+		{"no CPU of its container", fixed, answers(is(collect.QueryCPUByContainer, "")), []string{"NoBaselineData Deployment/api: " + projected}},
 		{"no memory", fixed, answers(is(collect.QueryMemory, "")), []string{"NoBaselineData Deployment/api: " + boxed}},
-		{"of one container of two", two, answers(is(collect.QueryMemory, appRow+" 1, "+apiRow+"/proxy 1")), []string{"NoBaselineData Deployment/api: " + boxed}},
+		// The total lacks proxy's use too: no check on the need holds.
+		{"of one container of two", two, answers(is(collect.QueryMemory, appRow+" 1, "+apiRow+"/proxy 1")), []string{"NoBaselineData Deployment/api: " + projected}},
 		{"a VPA on a pod with resources of its own", leveled + vpa("v", "", "", recommended), answers(), []string{"AnswerUnknown Deployment/api: " + boxed}},
 		{"one that moves nothing there", leveled + vpa("v", "Off", "", recommended), answers(), nil},
 		// 0.7 plus 15 % and the limit twice that: 1610m a pod.
@@ -418,8 +420,8 @@ func TestNoLineUnread(t *testing.T) {
 	}
 }
 
-// Past twenty facts a finding counts the bounds it passes, and its changes
-// raise them all.
+// Past twenty facts a finding counts the bounds it passes and shows the
+// worst, and its changes raise them all.
 func TestManyBounds(t *testing.T) {
 	const many = 11
 	boxes, cpus, mems := make([]string, 0, many), make([]string, 0, many), make([]string, 0, many)
@@ -497,7 +499,7 @@ func TestFloor(t *testing.T) {
 		want          []string
 	}{
 		// 2.1 cores over 500m are 5 pods; 100Mi times the load.
-		{"fixed", fixed, answers(), []string{"winter-sales Deployment/api 5 2100m 420m app=300Mi"}},
+		{"fixed", fixed, answers(), []string{fixedLine}},
 		// 2.1 cores at 70 % are 3, over 8 pods 375m; memory as measured.
 		{"autoscaled", fixed + hpa("api", "api", cpuTarget, healthy), answers(), []string{scaledLine}},
 		{"beside a memory target", fixed + hpa("api", "api", cpuTarget+","+memTarget, healthy), answers(), []string{scaledLine}},
@@ -514,7 +516,10 @@ func TestFloor(t *testing.T) {
 		{"two VPAs", fixed + vpa("a", "", "", recommended) + vpa("b", "", "", recommended), answers(), []string{noLine}},
 		{"no baseline", fixed, answers(is(collect.QueryCPU, "")), []string{noLine}},
 		{"no memory", fixed, answers(is(collect.QueryMemory, "")), []string{noLine}},
-		{"a container's CPU does not count", fixed, answers(is(collect.QueryCPUByContainer, "")), []string{"winter-sales Deployment/api 5 2100m 420m app=300Mi"}},
+		{"no CPU of a container", fixed, answers(is(collect.QueryCPUByContainer, "")), []string{noLine}},
+		{"an autoscaler that cannot scale", fixed + hpa("api", "api", cpuTarget, strings.Replace(healthy, "'True'", "'False'", 1)), answers(), []string{noLine}},
+		{"one that computes nothing", fixed + hpa("api", "api", cpuTarget, "[{type: AbleToScale, status: 'True'}, {type: ScalingActive, status: 'False'}]"), answers(), []string{noLine}},
+		{"one that does not say", fixed + hpa("api", "api", cpuTarget, "[{type: AbleToScale, status: Unknown}]"), answers(), []string{scaledLine}},
 		// A pod of theirs asks for 16 cores: one carries the 2.1.
 		{"sixteen containers", sixteen, of16, []string{"winter-sales Deployment/api 1 2100m 2100m" + func() (s string) {
 			for i := range 16 {

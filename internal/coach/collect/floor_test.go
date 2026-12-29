@@ -200,13 +200,44 @@ func TestExtremes(t *testing.T) {
 	figures := []figure{{r: corev1.ResourceCPU, known: true, asked: &quantity{resource.MustParse("9E99")}, peak: largest, marginal: largest}}
 	total := &toll{}
 	for range 3 {
-		s.charge(total, w, figures, maxPods, "Q-CPU", 100)
+		s.charge(&review{headroom: 100}, "a", total, w, figures, pods{maxPods, "Q-CPU"})
 	}
 	if c := *total.of(corev1.ResourceCPU, false); c.added != largest || c.marginal != largest {
 		t.Errorf("three such workloads add %+v", c)
 	}
 	if c := *total.of("", false); c.added != 3*maxPods || c.marginal != 6*maxPods {
 		t.Errorf("and pods: %+v", c)
+	}
+}
+
+// A namespace's ranges are read once, into the bounds the checks compare
+// with: none is walked again at each workload and peak.
+func TestRangesReduced(t *testing.T) {
+	read := func(name, items string) *limitRange {
+		o, err := parseObject(object(t, kindLimitRange, "spec: {limits: ["+items+"]}"), kindLimitRange, testNS, testName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := o.(*limitRange)
+		l.name = name
+		return l
+	}
+	s := &space{ranges: []*limitRange{
+		read("a", "{type: Container, min: {cpu: 100m}, max: {cpu: 0}}, {type: Pod, max: {cpu: 4}}"),
+		read("b", "{type: Container, min: {cpu: 200m}, max: {cpu: 2}, defaultRequest: {cpu: 300m}}"),
+	}}
+	s.reduce()
+	if s.ranges != nil {
+		t.Errorf("%d ranges kept", len(s.ranges))
+	}
+	cpu := corev1.ResourceCPU
+	box, pod := s.bars[barred{corev1.LimitTypeContainer, cpu}], s.bars[barred{corev1.LimitTypePod, cpu}]
+	got := []string{box.in, text(box.most), box.capIn, text(box.cap), text(box.least), pod.in, text(pod.most), text(s.filled[cpu]), text(s.bounded[cpu])}
+	if diff := cmp.Diff([]string{"a", "0", "b", "2", "200m", "a", "4", "0", "0"}, got); diff != "" {
+		t.Errorf("bounds (-want +got):\n%s", diff)
+	}
+	if !s.split[filling{cpu, true}] || !s.split[filling{cpu, false}] {
+		t.Errorf("defaults that differ are not told: %v", s.split)
 	}
 }
 

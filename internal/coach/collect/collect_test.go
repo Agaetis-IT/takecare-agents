@@ -135,6 +135,7 @@ spec:
   template:
     metadata: {labels: {app: %[1]s}}
     spec: {%[2]s}
+status: {replicas: 2}
 `, name, containers)
 }
 

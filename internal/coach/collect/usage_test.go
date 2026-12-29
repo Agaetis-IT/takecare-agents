@@ -381,7 +381,7 @@ func TestProjectionUnread(t *testing.T) {
 		{"limit ranges, one container of two with a request", rangeK, "v1", half, []string{ranges, "AnswerUnknown Deployment/api: " + projected}, true},
 		// The answers show the throttling of app, not of web.
 		{"limit ranges, which may give a CPU limit", rangeK, "v1", strings.Replace(limitless, "name: app", "name: web", 1),
-			[]string{ranges, "NoBaselineData Deployment/api: [R-QUO R-HEAD R-LIM U-REQ U-LIM V-MAX]", "NoSeries Deployment/api: " + projected}, true},
+			[]string{ranges, "NoBaselineData Deployment/api: " + projected, "NoSeries Deployment/api: " + projected}, true},
 		{"VPAs", vpaKind, vpaAPI, limitless, []string{"AnswerCut kubernetes:shop/VerticalPodAutoscaler" + vpaBlinds}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

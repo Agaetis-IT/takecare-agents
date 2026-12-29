@@ -116,13 +116,19 @@ type starter struct {
 
 // workload is what is kept of a Deployment or a StatefulSet.
 type workload struct {
-	ref        v1alpha1.WorkloadRef
-	replicas   int
-	labels     labels.Set
-	containers []container
-	starters   []starter
+	ref v1alpha1.WorkloadRef
+	// replicas are those asked for, and running the pods there are, which a
+	// quota already counts: none when the status does not say.
+	replicas, running int
+	labels            labels.Set
+	containers        []container
+	starters          []starter
 	// pod is the pod-level resources, which replace the containers' sums.
 	pod requirements
+	// overhead is what the pod takes beside its containers. unweighed says
+	// that a RuntimeClass, which is not read, may give it one.
+	overhead  amounts
+	unweighed bool
 	// hpas scale it, and vpas act on it: one in Off only recommends. Set
 	// by link, by name.
 	hpas []*autoscaler
@@ -172,6 +178,7 @@ type limitRange struct {
 
 type limitItem struct {
 	Type           corev1.LimitType `json:"type"`
+	Min            amounts          `json:"min"`
 	Max            amounts          `json:"max"`
 	Default        amounts          `json:"default"`
 	DefaultRequest amounts          `json:"defaultRequest"`
@@ -302,18 +309,27 @@ func parseWorkload(raw json.RawMessage, ref v1alpha1.WorkloadRef) (*workload, er
 					Labels labels.Set `json:"labels"`
 				} `json:"metadata"`
 				Spec struct {
-					Resources      requirements   `json:"resources"`
-					InitContainers []rawContainer `json:"initContainers"`
-					Containers     []rawContainer `json:"containers"`
+					Resources        requirements   `json:"resources"`
+					InitContainers   []rawContainer `json:"initContainers"`
+					Containers       []rawContainer `json:"containers"`
+					RuntimeClassName string         `json:"runtimeClassName"`
+					Overhead         *amounts       `json:"overhead"`
 				} `json:"spec"`
 			} `json:"template"`
 		} `json:"spec"`
+		Status struct {
+			Replicas int32 `json:"replicas"`
+		} `json:"status"`
 	}](raw)
 	pod := o.Spec.Template.Spec
-	if err != nil || len(pod.Containers) == 0 || tooMany(len(pod.Containers), len(pod.InitContainers), len(o.Spec.Template.Metadata.Labels)) {
+	if err != nil || o.Status.Replicas < 0 || len(pod.Containers) == 0 || tooMany(len(pod.Containers), len(pod.InitContainers), len(o.Spec.Template.Metadata.Labels)) {
 		return nil, errShape
 	}
-	w := &workload{ref: ref, replicas: 1, labels: o.Spec.Template.Metadata.Labels, pod: pod.Resources}
+	w := &workload{ref: ref, replicas: 1, running: int(o.Status.Replicas), labels: o.Spec.Template.Metadata.Labels, pod: pod.Resources,
+		unweighed: pod.RuntimeClassName != "" && pod.Overhead == nil}
+	if pod.Overhead != nil {
+		w.overhead = *pod.Overhead
+	}
 	if n := o.Spec.Replicas; n != nil {
 		if *n < 0 {
 			return nil, errShape

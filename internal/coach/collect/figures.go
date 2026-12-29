@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"cmp"
 	"math"
 	"math/big"
 	"slices"
@@ -83,6 +84,13 @@ type figure struct {
 	// VPA's, for want of any other.
 	asked, limit *quantity
 	given        bool
+	// base is the limit a VPA keeps in proportion: a LimitRange's default
+	// for one written as zero too (VPA 1.8.1, limit_and_request_scaling.go).
+	// vague says that it, or the request, is one of several defaults.
+	base  *quantity
+	vague bool
+	// lift is the change that raises the limit, once it is proposed.
+	lift *v1alpha1.PeakChange
 	// moved says that a VPA sets the request of a pod it creates, and
 	// follows that it changes the running ones too. peak and peakLimit are
 	// then those of such a pod at the peak; today's otherwise. marginal and
@@ -90,8 +98,9 @@ type figure struct {
 	moved, follows          bool
 	peak, peakLimit         int64
 	marginal, marginalLimit int64
-	// cap is the most the LimitRange lets the VPA ask for; zero without one.
-	cap int64
+	// cap is the most the LimitRange lets the VPA ask for, and least what it
+	// raises it to; zero without one.
+	cap, least int64
 }
 
 // name of the figure's place in a query, or in the pod.
@@ -127,7 +136,7 @@ func (s *space) figures(w *workload, u *usage, load int32, pods, headroom int) [
 			id := map[corev1.ResourceName]QueryID{corev1.ResourceCPU: QueryCPUByContainer, corev1.ResourceMemory: QueryMemory}[r]
 			f := figure{container: c, r: r, from: string(id) + "[" + c.name + "]", known: u.answers[id].has(in(c)),
 				asked: s.asked(c.resources, r), limit: s.limitOf(c.resources, r)}
-			f.lost = u.read(id) && !f.known
+			f.lost, f.base = u.read(id) && !f.known, cmp.Or(f.limit, s.bounded[r])
 			switch used := u.answers[id][in(c)]; {
 			case !f.known:
 			case r == corev1.ResourceMemory:
@@ -142,6 +151,7 @@ func (s *space) figures(w *workload, u *usage, load int32, pods, headroom int) [
 			}
 			if f.moved = v != nil && v.sets(c, r); f.moved {
 				f.follows = v.mode != vpaInitial
+				f.vague = s.torn(c.resources, r, false) || s.torn(c.resources, r, true)
 				if f.given = f.asked == nil; f.given {
 					f.asked = v.targets[c.name].of(r)
 				}
@@ -150,8 +160,9 @@ func (s *space) figures(w *workload, u *usage, load int32, pods, headroom int) [
 			if len(w.hpas) == 0 {
 				marginal = withMargin(f.need, headroom)
 			}
-			if s.tops[r].most != nil {
-				f.cap = s.mostAsked(&f)
+			bar := s.bars[barred{corev1.LimitTypeContainer, r}]
+			if f.least = units(r, bar.least); bar.cap != nil {
+				f.cap = f.mostAsked(units(r, bar.cap))
 			}
 			f.peak, f.peakLimit = f.at(v, f.need)
 			f.marginal, f.marginalLimit = f.at(v, marginal)
@@ -185,11 +196,20 @@ func (s *space) limitOf(q requirements, r corev1.ResourceName) *quantity {
 	return limit
 }
 
+// torn says whether the container takes its request, or its limit, from one
+// of several LimitRanges whose defaults differ.
+func (s *space) torn(q requirements, r corev1.ResourceName, limit bool) bool {
+	if own := q.Limits.of(r); limit && (own != nil && !own.IsZero()) || !limit && q.request(r) != nil {
+		return false
+	}
+	return s.split[filling{r, limit}]
+}
+
 // mostAsked is the largest request whose limit, in proportion, stays within
 // the LimitRange's maximum: where the VPA stops (VPA 1.8.1,
 // GetBoundaryRequest).
-func (s *space) mostAsked(f *figure) int64 {
-	most, asked, limit := units(f.r, s.tops[f.r].most), units(f.r, f.asked), units(f.r, f.limit)
+func (f *figure) mostAsked(most int64) int64 {
+	asked, limit := units(f.r, f.asked), units(f.r, f.base)
 	if asked == 0 || limit == 0 {
 		return most
 	}
@@ -204,7 +224,8 @@ func (f *figure) at(v *vpa, need int64) (request, limit int64) {
 		return units(f.r, f.asked), units(f.r, f.limit)
 	}
 	p := v.policy(f.name)
-	request = max(units(f.r, v.targets[f.name].of(f.r)), ratio(need, vpaMargin, 100, true))
+	// The range's minimum holds for the request, and so for a limit above it.
+	request = max(units(f.r, v.targets[f.name].of(f.r)), ratio(need, vpaMargin, 100, true), f.least)
 	if f.cap > 0 {
 		request = min(request, f.cap)
 	}
@@ -220,7 +241,7 @@ func (f *figure) at(v *vpa, need int64) (request, limit int64) {
 
 // scaled is the limit in the proportion it has to the request today.
 func (f *figure) scaled(request int64) int64 {
-	asked, limit := units(f.r, f.asked), units(f.r, f.limit)
+	asked, limit := units(f.r, f.asked), units(f.r, f.base)
 	switch {
 	case limit == 0:
 		return 0
@@ -251,10 +272,34 @@ func (w *workload) leveled() bool {
 	})
 }
 
+// podAsked is the pod's own request for r. Its limit stands for a missing
+// one only where no container has a request, a LimitRange's included; nil
+// otherwise: the pod then asks for what its containers do (Kubernetes 1.37,
+// defaultPodRequests).
+func (s *space) podAsked(w *workload, r corev1.ResourceName) *quantity {
+	if own := w.pod.Requests.of(r); own != nil {
+		return own
+	}
+	if s.filled[r] != nil || slices.ContainsFunc(w.containers, func(c container) bool { return c.resources.request(r) != nil }) ||
+		slices.ContainsFunc(w.starters, func(st starter) bool { return st.resources.request(r) != nil }) {
+		return nil
+	}
+	return w.pod.Limits.of(r)
+}
+
 // whole is the figure of the pod's own request and limit for r, against
 // what its containers need together.
-func (w *workload) whole(figures []figure, r corev1.ResourceName) figure {
-	f := figure{r: r, known: true, asked: w.pod.request(r), limit: w.pod.Limits.of(r)}
+func (s *space) whole(w *workload, figures []figure, r corev1.ResourceName) figure {
+	f := figure{r: r, known: true, asked: s.podAsked(w, r), limit: w.pod.Limits.of(r)}
+	if f.asked == nil {
+		sum := int64(0)
+		for i := range figures {
+			if c := &figures[i]; c.r == r {
+				sum = plus(sum, units(r, c.asked))
+			}
+		}
+		f.asked = &quantity{quantityOf(r, sum)}
+	}
 	f.path, f.resources = "spec.template.spec", w.pod
 	if f.limit != nil && f.limit.IsZero() {
 		f.limit = nil

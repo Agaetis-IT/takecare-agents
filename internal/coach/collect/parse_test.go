@@ -58,6 +58,9 @@ func TestParseObject(t *testing.T) {
 		{"a container's name that is not one", kindDeployment, `spec: {template: {spec: {containers: [{name: "a\u202eb"}]}}}`, false},
 		{"replicas as text", kindDeployment, "spec: {replicas: '2', template: {spec: {containers: [{name: app}]}}}", false},
 		{"negative replicas", kindDeployment, "spec: {replicas: -1, template: {spec: {containers: [{name: app}]}}}", false},
+		{"a negative count of pods", kindDeployment, "spec: {template: {spec: {containers: [{name: app}]}}}\nstatus: {replicas: -1}", false},
+		{"an overhead", kindDeployment, "spec: {template: {spec: {runtimeClassName: kata, overhead: {cpu: 250m}, containers: [{name: app}]}}}", true},
+		{"an unreadable one", kindDeployment, "spec: {template: {spec: {overhead: {cpu: some}, containers: [{name: app}]}}}", false},
 		{"an unreadable quantity", kindStatefulSet, "spec: {template: {spec: {containers: [{name: app, resources: {requests: {cpu: lots}}}]}}}", false},
 		{"an unreadable limit", kindStatefulSet, "spec: {template: {spec: {containers: [{name: app, resources: {limits: {memory: 1Zb}}}]}}}", false},
 

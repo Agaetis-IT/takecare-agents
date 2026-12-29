@@ -113,7 +113,12 @@ func (s *space) project(ctx context.Context, rv *review, u *usage) error {
 		held, known := s.heldBack(w, u)
 		row := series{kind: string(w.ref.Kind), name: w.ref.Name}
 		idle := w.replicas == 0 && why == v1alpha1.PeakBlindNoBaselineData && !u.answers[QueryCPU].has(row) && !u.answers[QueryReplicas].has(row)
-		partly := u.partly[row] || !u.answers[QueryCPU].has(row)
+		// The total sums the series of the containers: one without its own is
+		// missing from it too.
+		partly := u.partly[row] || !u.answers[QueryCPU].has(row) || u.read(QueryCPUByContainer) &&
+			slices.ContainsFunc(w.containers, func(c container) bool {
+				return !u.answers[QueryCPUByContainer].has(series{kind: row.kind, name: row.name, container: c.name})
+			})
 		// Under several VPAs, or one not read, the request that runs may not
 		// be the template's.
 		rv.partly = partly || !held && !known || len(w.vpas) > 1 || s.vpasUnread
@@ -129,7 +134,7 @@ func (s *space) project(ctx context.Context, rv *review, u *usage) error {
 			}
 			needed := s.compare(rv, p, w, f)
 			figures := s.weigh(rv, p, w, u, needed.n)
-			s.charge(tolls[p], w, figures, needed.n, needed.from, rv.headroom)
+			s.charge(rv, p, tolls[p], w, figures, needed)
 			tolls[p].uncounted = tolls[p].uncounted || rv.partly
 			rv.keep(p, w.ref, s.capacity(rv, p, w, u, f, figures))
 		}
@@ -230,7 +235,7 @@ func (s *space) forecast(w *workload, u *usage) (forecast, v1alpha1.PeakBlindSpo
 	}
 	bare := func(c container) bool { return c.resources.request(corev1.ResourceCPU) == nil }
 	switch v := w.vpa(); {
-	case s.partial[kindLimitRange] && w.pod.request(corev1.ResourceCPU) == nil && slices.ContainsFunc(w.containers, bare):
+	case s.partial[kindLimitRange] && w.pod.Requests.CPU == nil && slices.ContainsFunc(w.containers, bare):
 		// A LimitRange not read may give the request that is missing.
 		return forecast{}, v1alpha1.PeakBlindAnswerUnknown
 	case !s.undivided(w) && len(w.hpas) == 0 && w.movedCPU() && v.mode != vpaInitial:
@@ -298,7 +303,7 @@ func (s *space) podRequest(w *workload) int64 {
 		// Thousandths, as the autoscaler reads it.
 		return q.MilliValue() * 1000
 	}
-	if own := w.pod.request(corev1.ResourceCPU); own != nil {
+	if own := s.podAsked(w, corev1.ResourceCPU); own != nil {
 		return micro(own)
 	}
 	sum := int64(0)
@@ -343,7 +348,7 @@ func (s *space) heldBack(w *workload, u *usage) (held, known bool) {
 		return held, known
 	}
 	for _, c := range w.containers {
-		limited := c.resources.Limits.CPU != nil || w.pod.Limits.CPU != nil || s.limited || s.partial[kindLimitRange]
+		limited := c.resources.Limits.CPU != nil || w.pod.Limits.CPU != nil || s.bounded[corev1.ResourceCPU] != nil || s.partial[kindLimitRange]
 		known = known && (!limited || throttled.has(series{kind: string(w.ref.Kind), name: w.ref.Name, container: c.name}))
 	}
 	return held, known

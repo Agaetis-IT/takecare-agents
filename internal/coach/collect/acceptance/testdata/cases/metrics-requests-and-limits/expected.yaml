@@ -48,9 +48,10 @@ findings:
 verdicts:
   - { peak: winter-sales, verdict: NotReady }
 changes:
+  # app's request is raised past the limit it has: the two go together.
   - id: c-1
     kind: RaiseLimit
-    closes: [U-LIM/winter-sales/shop/Deployment/checkout-api]
+    closes: [U-LIM/winter-sales/shop/Deployment/checkout-api, U-REQ/winter-sales/shop/Deployment/checkout-api]
     target: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
     field: "spec.template.spec.containers[app].resources.limits.cpu"
     from: "1"

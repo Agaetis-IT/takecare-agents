@@ -61,15 +61,16 @@ type space struct {
 	// hpaUnread says that an autoscaler of the list was not read, and not
 	// the whole kind: a workload without one may be the one it scales.
 	hpaUnread bool
-	// filled are the requests a LimitRange gives a container without one:
-	// the smallest of several. limited says that one gives a container a
-	// CPU limit. Set by link.
-	filled  map[corev1.ResourceName]*quantity
-	limited bool
-	// bounded are the limits a LimitRange gives a container without one, and
-	// tops the lowest maximum of a container, with its range. Set by link.
-	bounded map[corev1.ResourceName]*quantity
-	tops    map[corev1.ResourceName]top
+	// filled are the requests a LimitRange gives a container without one,
+	// and bounded the limits: the smallest of several. split are those of
+	// several that differ, whose one Kubernetes does not say. Set by link.
+	filled, bounded map[corev1.ResourceName]*quantity
+	split           map[filling]bool
+	// bars are what the LimitRanges together hold a container or a pod to.
+	// Set by link, which drops the ranges: no check goes through them.
+	bars map[barred]bar
+	// held are the amounts a quota of the namespace bounds. Set by link.
+	held map[filling]bool
 	// unread are the workloads named by their list and not read.
 	// vpasUnread says that a VPA may act on the namespace and was not read.
 	unread     []v1alpha1.WorkloadRef
@@ -102,35 +103,85 @@ func (s *space) link() {
 			w.vpas = append(w.vpas, v)
 		}
 	}
-	s.filled, s.bounded, s.tops = map[corev1.ResourceName]*quantity{}, map[corev1.ResourceName]*quantity{}, map[corev1.ResourceName]top{}
-	for _, l := range s.ranges {
-		for _, i := range l.items {
-			if i.Type != corev1.LimitTypeContainer {
-				continue
-			}
-			for _, r := range resources {
-				// The API server derives a default request from the default
-				// limit, and that one from the maximum.
-				q := cmp.Or(i.DefaultRequest.of(r), i.Default.of(r), i.Max.of(r))
-				if q != nil && (s.filled[r] == nil || q.Cmp(s.filled[r].Quantity) < 0) {
-					s.filled[r] = q
-				}
-				if q = cmp.Or(i.Default.of(r), i.Max.of(r)); q != nil && (s.bounded[r] == nil || q.Cmp(s.bounded[r].Quantity) < 0) {
-					s.bounded[r] = q
-				}
-				if q = i.Max.of(r); q != nil && !q.IsZero() && (s.tops[r].most == nil || q.Cmp(s.tops[r].most.Quantity) < 0) {
-					s.tops[r] = top{q, l.name}
-				}
-			}
-			s.limited = s.limited || i.Default.CPU != nil || i.Max.CPU != nil
-		}
-	}
+	s.reduce()
 }
 
-// top is a LimitRange's maximum for a container.
-type top struct {
-	most *quantity
-	in   string
+// filling is an amount of a container: its limit, or its request.
+type filling struct {
+	r     corev1.ResourceName
+	limit bool
+}
+
+// barred is what a type of item bounds: a container's resource, or a pod's.
+type barred struct {
+	in corev1.LimitType
+	r  corev1.ResourceName
+}
+
+// bar is what the items of one type hold a resource to: their lowest
+// maximum, the first one by name of the range that has it, the lowest one
+// that is not zero, since the VPA takes zero as none, and their highest
+// minimum.
+type bar struct {
+	most, cap, least *quantity
+	in, capIn        string
+}
+
+// reduce keeps of the LimitRanges what the checks need, and of the quotas
+// which amounts they bound, once: what a check costs then depends neither on
+// how many ranges there are nor on the peaks.
+func (s *space) reduce() {
+	s.filled, s.bounded = map[corev1.ResourceName]*quantity{}, map[corev1.ResourceName]*quantity{}
+	s.split, s.bars = map[filling]bool{}, map[barred]bar{}
+	fill := func(into map[corev1.ResourceName]*quantity, r corev1.ResourceName, limit bool, q *quantity) {
+		had := into[r]
+		if q == nil {
+			return
+		}
+		if had == nil || q.Cmp(had.Quantity) < 0 {
+			into[r] = q
+		}
+		if had != nil && q.Cmp(had.Quantity) != 0 {
+			s.split[filling{r, limit}] = true
+		}
+	}
+	for _, l := range s.ranges {
+		for _, i := range l.items {
+			for _, r := range resources {
+				if i.Type == corev1.LimitTypeContainer {
+					// The API server derives a default limit from the maximum,
+					// and a default request from that limit, else from the
+					// minimum (defaults.go, SetDefaults_LimitRangeItem).
+					limit := cmp.Or(i.Default.of(r), i.Max.of(r))
+					fill(s.bounded, r, true, limit)
+					fill(s.filled, r, false, cmp.Or(i.DefaultRequest.of(r), limit, i.Min.of(r)))
+				}
+				k := barred{i.Type, r}
+				b := s.bars[k]
+				if q := i.Max.of(r); q != nil {
+					if b.most == nil || q.Cmp(b.most.Quantity) < 0 {
+						b.most, b.in = q, l.name
+					}
+					if !q.IsZero() && (b.cap == nil || q.Cmp(b.cap.Quantity) < 0) {
+						b.cap, b.capIn = q, l.name
+					}
+				}
+				if q := i.Min.of(r); q != nil && (b.least == nil || q.Cmp(b.least.Quantity) > 0) {
+					b.least = q
+				}
+				s.bars[k] = b
+			}
+		}
+	}
+	s.ranges = nil
+	s.held = map[filling]bool{}
+	for _, q := range s.quotas {
+		for _, a := range counted {
+			if a.r != "" && q.hard[string(a.name)] != nil {
+				s.held[filling{a.r, a.limits}] = true
+			}
+		}
+	}
 }
 
 func (s *space) keep(o any) {

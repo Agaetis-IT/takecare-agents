@@ -344,7 +344,9 @@ func (r *Result) bound(limit int, fixes map[string][]v1alpha1.PeakChange) {
 	// An id no list key could hold is never written.
 	r.Findings = slices.DeleteFunc(r.Findings, func(f v1alpha1.PeakFinding) bool { return !validID(f.ID) })
 	r.Findings = share(r.Findings, v1alpha1.MaxPeakFindings, ofFinding, ofClosed)
-	r.Changes = share(changes(r.Findings, fixes), v1alpha1.MaxPeakChanges, ofChange)
+	r.Changes = changes(r.Findings, fixes)
+	closed, served := closable(r.Changes, r.Findings, v1alpha1.MaxPeakChanges)
+	r.Changes = closing(r.Changes, closed)
 	blind, notes := len(r.BlindSpots), len(r.Notes)
 	// Those of one peak, which come last, are the last to go, but leave the
 	// others half of the room.
@@ -377,16 +379,25 @@ func (r *Result) bound(limit int, fixes map[string][]v1alpha1.PeakChange) {
 	// of the cap.
 	r.Notes = cut(r.Notes, &over, ofHeld)
 	// Each namespace's own first, whatever the others hold.
-	r.Changes = cut(r.Changes, &over, ofChange)
+	r.reopen(closed, served, &over)
 	spots = cut(spots, &over, ofSpot)
 	own = cut(own, &over, ofPeak, ofSpot)
-	r.Findings = cut(r.Findings, &over, ofFinding, ofClosed)
+	r.Findings = cut(r.Findings, &over, ofFinding, func(f v1alpha1.PeakFinding) string {
+		if !closed[f.ID] {
+			return ""
+		}
+		return ofFinding(f)
+	})
 	thin(r.Findings, &over)
-	r.Changes = cut(r.Changes, &over)
+	r.reopen(closed, nil, &over)
 	spots = cut(spots, &over)
 	r.BlindSpots = slices.Concat(spots, cut(own, &over, ofPeak))
 	r.Findings = cut(r.Findings, &over)
-	r.Changes = closing(r.Changes, r.Findings)
+	shown := map[string]bool{}
+	for _, f := range r.Findings {
+		shown[f.ID] = closed[f.ID]
+	}
+	r.Changes = closing(r.Changes, shown)
 
 	r.Counts.FindingsOmitted = r.Counts.Findings - int32(len(r.Findings)) //nolint:gosec // see count
 	r.Counts.ChangesOmitted = int32(all - len(r.Changes))                 //nolint:gosec // see count
@@ -402,8 +413,6 @@ func ofFinding(f v1alpha1.PeakFinding) string {
 	}
 	return f.Object.Namespace
 }
-
-func ofChange(c v1alpha1.PeakChange) string { return c.Target.Namespace }
 
 // ofHeld makes each note of a baseline held back its own share.
 func ofHeld(n v1alpha1.PeakNote) string {
@@ -538,16 +547,69 @@ func budgetName(o *v1alpha1.ObjectReference, try int) string {
 	return strings.TrimRight(name[:min(len(name), maxText-len(end))], "-.") + end
 }
 
-// closing keeps of the changes what closes a finding still shown, numbered
-// again in their order.
-func closing(changes []v1alpha1.PeakChange, findings []v1alpha1.PeakFinding) []v1alpha1.PeakChange {
-	shown := map[string]bool{}
-	for _, f := range findings {
-		shown[f.ID] = true
+// closable are the ids of the findings whose changes, all of them, fit in
+// limit: one with a part of its changes would not be closed, and a request
+// could pass the limit its other change raises. Each namespace's first that
+// fits comes first, which it returns apart, then the others in their order.
+func closable(all []v1alpha1.PeakChange, findings []v1alpha1.PeakFinding, limit int) (closed, first map[string]bool) {
+	by := map[string][]int{}
+	for i, c := range all {
+		for _, id := range c.Closes {
+			by[id] = append(by[id], i)
+		}
 	}
+	closed, first = map[string]bool{}, map[string]bool{}
+	used, served := map[int]bool{}, map[string]bool{}
+	take := func(id string) bool {
+		more := 0
+		for _, i := range by[id] {
+			if !used[i] {
+				more++
+			}
+		}
+		if len(by[id]) == 0 || len(used)+more > limit {
+			return false
+		}
+		for _, i := range by[id] {
+			used[i] = true
+		}
+		closed[id] = true
+		return true
+	}
+	for _, f := range findings {
+		if in := ofFinding(f); in != "" && !served[in] && take(f.ID) {
+			served[in], first[f.ID] = true, true
+		}
+	}
+	for _, f := range findings {
+		if !closed[f.ID] {
+			take(f.ID)
+		}
+	}
+	return closed, first
+}
+
+// reopen drops the changes of the last findings, all of each one's together,
+// until over bytes are gone, but for those that stay.
+func (r *Result) reopen(closed, stay map[string]bool, over *int) {
+	for i := len(r.Findings) - 1; i >= 0 && *over > 0; i-- {
+		id := r.Findings[i].ID
+		if !closed[id] || stay[id] {
+			continue
+		}
+		delete(closed, id)
+		had := size(r.Changes)
+		r.Changes = closing(r.Changes, closed)
+		*over -= had - size(r.Changes)
+	}
+}
+
+// closing keeps of the changes those of the findings closed, numbered again
+// in their order.
+func closing(changes []v1alpha1.PeakChange, closed map[string]bool) []v1alpha1.PeakChange {
 	var out []v1alpha1.PeakChange
 	for _, c := range changes {
-		if c.Closes = slices.DeleteFunc(c.Closes, func(id string) bool { return !shown[id] }); len(c.Closes) > 0 {
+		if c.Closes = slices.DeleteFunc(c.Closes, func(id string) bool { return !closed[id] }); len(c.Closes) > 0 {
 			c.ID = "c-" + strconv.Itoa(len(out)+1)
 			out = append(out, c)
 		}

@@ -216,6 +216,63 @@ func TestByteCap(t *testing.T) {
 	}
 }
 
+// A finding's changes stay or go together, at the API's count as at every
+// byte: whatever is cut, a finding a change says it closes has all of its
+// own. One too large for the room left is passed over for the next.
+func TestWholeFindings(t *testing.T) {
+	const each = 3
+	build := func(sizes ...int) (Result, map[string][]v1alpha1.PeakChange) {
+		var r Result
+		fixes := map[string][]v1alpha1.PeakChange{}
+		for i, n := range sizes {
+			f := none("p", fmt.Sprintf("api-%02d", i))
+			f.ID, f.Check = fmt.Sprintf("U-REQ/%02d", i), v1alpha1.CheckRequestUse
+			r.Findings = append(r.Findings, f)
+			for c := range n {
+				fixes[f.ID] = append(fixes[f.ID], v1alpha1.PeakChange{Kind: v1alpha1.ChangeRaiseRequest, Target: f.Object, Field: fmt.Sprint("f", c), To: "1"})
+			}
+		}
+		r.count()
+		return r, fixes
+	}
+	had := func(r Result) map[string]int {
+		out := map[string]int{}
+		for _, c := range r.Changes {
+			for _, id := range c.Closes {
+				out[id]++
+			}
+		}
+		return out
+	}
+
+	// 60 do not fit, 48 do, 3 no longer do and 2 do.
+	r, fixes := build(60, 48, 3, 2)
+	r.bound(1<<30, fixes)
+	if diff := cmp.Diff(map[string]int{"U-REQ/01": 48, "U-REQ/03": 2}, had(r)); diff != "" {
+		t.Errorf("changes by finding (-want +got):\n%s", diff)
+	}
+	if r.Counts.ChangesOmitted != 63 {
+		t.Errorf("changesOmitted = %d", r.Counts.ChangesOmitted)
+	}
+
+	whole, fixes := build(each, each, each, each)
+	whole.bound(1<<30, fixes)
+	seen := map[int]bool{}
+	for limit := capped(whole); limit > capped(whole)-size(whole.Changes)-200; limit-- {
+		r, fixes := build(each, each, each, each)
+		r.bound(limit, fixes)
+		seen[len(r.Changes)] = true
+		for id, n := range had(r) {
+			if n != each {
+				t.Fatalf("at %d bytes, %s has %d of its %d changes", limit, id, n, each)
+			}
+		}
+	}
+	if len(seen) < 4 {
+		t.Errorf("the cap cut no finding's changes: %v", seen)
+	}
+}
+
 // More objects than one review reads cut whole kinds, never a part of one.
 func TestBudgetGets(t *testing.T) {
 	names := func(n int) []string { return make([]string, n) }
@@ -556,7 +613,7 @@ func TestNamespacesShare(t *testing.T) {
 		}
 	}
 	for _, c := range r.Changes {
-		kept[ofChange(c)]++
+		kept[c.Target.Namespace]++
 	}
 	for _, b := range r.BlindSpots {
 		kept[ofSpot(b)]++

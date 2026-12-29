@@ -79,6 +79,11 @@ func (s *space) active(rv *review, h *autoscaler) {
 	}
 }
 
+// stopped says that the autoscaler does not scale today, as H-ACT gives.
+func (h *autoscaler) stopped() bool {
+	return h.able == metav1.ConditionFalse || h.active == metav1.ConditionFalse
+}
+
 // missing is H-REQ: the requests without which the workload's autoscalers
 // compute no utilization, by container then resource. The first of those
 // autoscalers is the one named.
@@ -159,7 +164,7 @@ func (s *space) request(w *workload, c container, r corev1.ResourceName) (has, s
 // the sum of the containers that request it (PodRequests).
 func (s *space) lacking(w *workload, r corev1.ResourceName) func(container) bool {
 	sum := slices.ContainsFunc(w.containers, func(c container) bool { _, some := s.request(w, c, r); return some })
-	own := w.pod.request(r)
+	own := s.podAsked(w, r)
 	leveled := w.pod.request(corev1.ResourceCPU) != nil || w.pod.request(corev1.ResourceMemory) != nil
 	if own != nil && !own.IsZero() || leveled && sum {
 		return func(container) bool { return false }
