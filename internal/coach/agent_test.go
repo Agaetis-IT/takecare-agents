@@ -109,7 +109,8 @@ func TestInstructionSet(t *testing.T) {
 			t.Errorf("the source %s is not a part", s.t)
 		}
 	}
-	for _, want := range []string{"internal/coach/instructions.md", "internal/coach/agent.go#description"} {
+	for _, want := range []string{"internal/coach/instructions.md", "internal/coach/agent.go#description", "internal/coach/message.tmpl",
+		"internal/coach/message.go#statement", "internal/coach/message.go#titles", "internal/coach/answer.schema.json"} {
 		if !names[want] {
 			t.Errorf("%s is not a part", want)
 		}

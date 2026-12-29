@@ -328,8 +328,8 @@ func TestScrub(t *testing.T) {
 	if !r.Peaks[0].Start.Equal(&start) {
 		t.Errorf("start = %v", r.Peaks[0].Start)
 	}
-	if clean("Doc, Kiné — 100 %") != "Doc, Kiné — 100 %" {
-		t.Error("clean drops what a reader sees")
+	if Clean("Doc, Kiné — 100 %") != "Doc, Kiné — 100 %" {
+		t.Error("Clean drops what a reader sees")
 	}
 }
 

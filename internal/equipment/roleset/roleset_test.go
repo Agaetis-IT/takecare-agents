@@ -18,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/coach"
@@ -161,13 +163,60 @@ var render = map[v1alpha1.EquipmentRole]func(t *testing.T, in install) []string{
 		}
 		return append(sys, surveyagent.Message(res, in.scope, in.revision), surveyagent.Message(discovery.Result{}, v1alpha1.Scope{}, ""))
 	},
-	// The Coach's system message only: its review's message comes with
-	// lot CO1b2.
 	v1alpha1.EquipmentRoleCoach: func(t *testing.T, in install) []string {
 		c := &v1alpha1.TakeCareCoach{}
 		c.Name, c.Spec.Scope = "coach-1", in.scope
-		return engineTexts(t, coach.Agent{Coach: c, Types: allTypes}.Render)
+		out := engineTexts(t, coach.Agent{Coach: c, Types: allTypes}.Render)
+		for _, trigger := range []v1alpha1.PeakReviewTrigger{v1alpha1.PeakReviewTriggerDeclared, v1alpha1.PeakReviewTriggerBefore,
+			v1alpha1.PeakReviewTriggerAfter, v1alpha1.PeakReviewTriggerOnDemand} {
+			rv := &v1alpha1.TakeCarePeakReview{}
+			rv.Name, rv.CreationTimestamp, rv.Spec.Trigger = "review-1", fired, trigger
+			empty, err := coach.Message(coach.Request{Review: rv, Level: v1alpha1.LevelApprentice})
+			must(t, err)
+			w := v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(in.namespaces[0]), Kind: "Deployment", Name: "app"}
+			// Enough floor lines for some to be left out.
+			rv.Status.Plan = &v1alpha1.PeakPlan{Floor: slices.Repeat([]v1alpha1.FloorLine{{Peak: "sales", Workload: w}}, 1000)}
+			run, err := coach.Message(coach.Request{Review: rv, Level: v1alpha1.LevelApprentice, Previous: []coach.Previous{{Peak: "sales", Review: "review-0"}}})
+			must(t, err)
+			out = append(out, empty, run)
+		}
+		return out
 	},
+}
+
+// Every role with an instruction set can be listed, and no other: the
+// CRD's enum, the operator's own reading of the list and the sets this
+// operator carries name the same roles.
+func TestRolesAreTheLists(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(root, "config/crd/takecare.agaetis.fr_takecareequipmentlists.yaml"))
+	must(t, err)
+	var crd apiextensionsv1.CustomResourceDefinition
+	must(t, yaml.Unmarshal(raw, &crd))
+	enum := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Properties["instructions"].Items.Schema.Properties["role"].Enum
+	if len(enum) == 0 {
+		t.Fatal("no enum on the list's role: the test does not bite")
+	}
+	var listed []v1alpha1.EquipmentRole
+	for _, v := range enum {
+		var role v1alpha1.EquipmentRole
+		must(t, yaml.Unmarshal(v.Raw, &role))
+		listed = append(listed, role)
+	}
+	var carried []v1alpha1.EquipmentRole
+	for _, s := range Sets() {
+		carried = append(carried, s.Role)
+		l := &v1alpha1.TakeCareEquipmentList{}
+		l.Name = "main"
+		l.Spec.Instructions = []v1alpha1.EquipmentInstructions{{Role: s.Role, Digests: []v1alpha1.EquipmentDigest{v1alpha1.EquipmentDigest(s.Digest())}}}
+		if err := equipment.Validate(l); err != nil {
+			t.Errorf("the operator refuses a list with the role %s: %v", s.Role, err)
+		}
+	}
+	slices.Sort(listed)
+	slices.Sort(carried)
+	if !slices.Equal(listed, carried) {
+		t.Errorf("the CRD lists %v, the operator carries %v", listed, carried)
+	}
 }
 
 func must(t *testing.T, err error) {

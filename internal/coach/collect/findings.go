@@ -675,7 +675,7 @@ func validID(id string) bool {
 	return id != "" && len(id) <= maxID && !strings.ContainsFunc(id, func(r rune) bool { return r < '!' || r > '~' })
 }
 
-// scrub passes every string of a result through clean.
+// scrub passes every string of a result through Clean.
 func scrub(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Pointer:
@@ -694,13 +694,13 @@ func scrub(v reflect.Value) {
 			}
 		}
 	case reflect.String:
-		v.SetString(clean(v.String()))
+		v.SetString(Clean(v.String()))
 	}
 }
 
-// clean drops what a reader would not see: control and format characters,
+// Clean drops what a reader would not see: control and format characters,
 // and bytes that are not UTF-8.
-func clean(s string) string {
+func Clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) {
 			return -1

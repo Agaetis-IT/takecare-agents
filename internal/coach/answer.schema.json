@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/agaetis-it/takecare-agents/internal/coach/answer.schema.json",
+  "title": "The Coach's answer",
+  "description": "One peak review's answer, as the instructions state it (spec 19 §9): texts on the collector's findings, changes and verdicts, by their ids. The operator drops an id it did not compute and cuts a text past its bound; the shape alone is checked here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["findings", "changes", "summaries"],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "description": "By what gives first.",
+      "items": { "$ref": "#/$defs/text" }
+    },
+    "changes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/text" }
+    },
+    "summaries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["peak", "summary"],
+        "properties": {
+          "peak": { "type": "string", "minLength": 1 },
+          "summary": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "text": { "type": "string" }
+      }
+    }
+  }
+}
