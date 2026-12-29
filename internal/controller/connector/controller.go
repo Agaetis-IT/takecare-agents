@@ -741,22 +741,29 @@ func (r *Reconciler) can(ctx context.Context, user, namespace, group, resource, 
 }
 
 // resourcesListable checks that the server's API discovery sees each
-// declared extra resource (the kubernetes add-on caches discovery at
-// startup, spec 05): a CRD that is not installed is reported, not retried;
-// one that exists but the server does not see restarts the server, at most
-// once per RestartCooldown.
+// declared extra resource, and Karpenter's NodePools with readNodePools
+// (the kubernetes add-on caches discovery at startup, spec 05): a CRD that
+// is not installed is reported, not retried; one that exists but the server
+// does not see restarts the server, at most once per RestartCooldown.
 func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status, ep mcp.Endpoint) error {
 	if c.Spec.MCP.Addon == "" {
 		st.set(ConditionResourcesListable, true, ReasonNotApplicable, "a customer's server is not probed (its tools are unknown and it would not be restarted)")
 		return nil
 	}
-	if c.Spec.Kubernetes == nil || len(c.Spec.Kubernetes.ExtraResources) == 0 {
+	var declared []v1alpha1.ResourceRef
+	if k := c.Spec.Kubernetes; k != nil {
+		declared = slices.Clone(k.ExtraResources)
+		if k.ReadNodePools {
+			declared = append(declared, nodePools)
+		}
+	}
+	if len(declared) == 0 {
 		st.set(ConditionResourcesListable, true, ReasonNotApplicable, "no extra resource declared")
 		return nil
 	}
 	ep.ReadTools = st.readTools()
 	var notInstalled, notSeen []string
-	for _, res := range c.Spec.Kubernetes.ExtraResources {
+	for _, res := range declared {
 		// The real kind and version come from the API server's discovery
 		// through the manager's REST mapper (no right needed): a plural
 		// alone does not give the kind (dbproxies is DBProxy).
@@ -768,8 +775,10 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 			}
 			return fmt.Errorf("resolve kind of %s: %w", resourceName(res), err)
 		}
-		ns := string(c.Spec.Kubernetes.Namespaces[0])
-		args := map[string]any{"apiVersion": gvk.GroupVersion().String(), keyKind: gvk.Kind, "namespace": ns}
+		args := map[string]any{"apiVersion": gvk.GroupVersion().String(), keyKind: gvk.Kind}
+		if res != nodePools { // cluster-scoped
+			args["namespace"] = string(c.Spec.Kubernetes.Namespaces[0])
+		}
 		result, err := r.MCP.Call(ctx, ep, mcp.ProbeTool, args)
 		if err != nil {
 			st.set(ConditionResourcesListable, false, ReasonProbeFailed, fmt.Sprintf("probe %s for %s: %v", mcp.ProbeTool, res.Resource, err))
@@ -797,12 +806,15 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 		}
 		st.set(ConditionResourcesListable, false, ReasonServerRestarted, msg)
 	case len(notInstalled) > 0:
-		st.set(ConditionResourcesListable, false, ReasonCRDNotInstalled, fmt.Sprintf("extraResources name CRDs that are not installed: %s", strings.Join(notInstalled, ", ")))
+		st.set(ConditionResourcesListable, false, ReasonCRDNotInstalled, fmt.Sprintf("extraResources or readNodePools name CRDs that are not installed: %s", strings.Join(notInstalled, ", ")))
 	default:
-		st.set(ConditionResourcesListable, true, ReasonReady, fmt.Sprintf("%d extra resource(s) listable through the server", len(c.Spec.Kubernetes.ExtraResources)))
+		st.set(ConditionResourcesListable, true, ReasonReady, fmt.Sprintf("%d extra resource(s) listable through the server", len(declared)))
 	}
 	return nil
 }
+
+// nodePools is the resource readNodePools declares (spec 19 §4.1).
+var nodePools = v1alpha1.ResourceRef{Group: "karpenter.sh", Resource: "nodepools"}
 
 // restartAddon rolls the add-on's Deployment, at most once per cooldown.
 func (r *Reconciler) restartAddon(ctx context.Context, c *v1alpha1.TakeCareConnector) (bool, error) {
@@ -984,7 +996,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	})
 	toClusterConnectors := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, _ client.Object) []reconcile.Request {
 		return r.connectorsMatching(ctx, func(c v1alpha1.TakeCareConnector) bool {
-			return c.Spec.Kubernetes != nil && len(c.Spec.Kubernetes.ExtraResources) > 0
+			return c.Spec.Kubernetes != nil && (len(c.Spec.Kubernetes.ExtraResources) > 0 || c.Spec.Kubernetes.ReadNodePools)
 		})
 	})
 	// The deny set of ADR 0037 is read from the platform, the Deployments

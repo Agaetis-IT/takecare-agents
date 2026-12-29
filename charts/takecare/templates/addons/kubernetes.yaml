@@ -286,5 +286,8 @@ spec:
     extraResources:
       {{- toYaml . | nindent 6 }}
     {{- end }}
+    {{- if $a.readNodePools }}
+    readNodePools: true
+    {{- end }}
   {{- with include "takecare.addon.tools" (dict "contentTools" $a.contentTools "tools" $a.tools) | trim }}{{ . | nindent 2 }}{{ end }}
 {{- end }}
