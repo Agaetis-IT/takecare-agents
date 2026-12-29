@@ -96,15 +96,22 @@ type ReviewQueuer struct {
 	full map[types.NamespacedName]bool
 }
 
-// Reconcile queues one review, or ends one nobody runs.
+// Reconcile queues one review, or ends one nobody runs. A review the cache
+// still holds and the API server no longer does, or holds another of its
+// name for, is left: the watch brings what there is now.
 func (q *ReviewQueuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	res, err := q.reconcile(ctx, req)
+	return res, client.IgnoreNotFound(err)
+}
+
+func (q *ReviewQueuer) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var rv v1alpha1.TakeCarePeakReview
 	if err := q.Get(ctx, req.NamespacedName, &rv); err != nil {
 		if apierrors.IsNotFound(err) {
 			q.Queue.Remove(req.NamespacedName)
 			q.Runs.Stop(req.NamespacedName, "")
 		}
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		return ctrl.Result{}, err
 	}
 	if rv.DeletionTimestamp.IsZero() {
 		// An earlier review of that name is gone.
@@ -116,13 +123,13 @@ func (q *ReviewQueuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 	case "", v1alpha1.RunQueued:
 		if !rv.DeletionTimestamp.IsZero() {
 			// Ended, so that one a finalizer keeps holds no trigger back.
-			return ctrl.Result{}, client.IgnoreNotFound(q.refuse(ctx, &rv, reasonDeleted))
+			return ctrl.Result{}, q.refuse(ctx, &rv, reasonDeleted)
 		}
 		c, err := q.adopt(ctx, &rv)
 		if err != nil || c == nil {
 			return ctrl.Result{}, err
 		}
-		if _, err := patchStatus(ctx, q.Client, q.reader(), req.NamespacedName, setQueued); err != nil {
+		if _, err := patchStatus(ctx, q.Client, q.reader(), &rv, setQueued); err != nil {
 			return ctrl.Result{}, err
 		}
 		return q.enqueue(ctx, &rv, c)
@@ -186,13 +193,17 @@ func (q *ReviewQueuer) adopt(ctx context.Context, rv *v1alpha1.TakeCarePeakRevie
 
 // refuse ends a review that never started, saying why.
 func (q *ReviewQueuer) refuse(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, reason string) error {
-	_, err := patchStatus(ctx, q.Client, q.reader(), client.ObjectKeyFromObject(rv), fail(reason, metav1.NewTime(q.now())))
+	_, err := patchStatus(ctx, q.Client, q.reader(), rv, fail(reason, metav1.NewTime(q.now())))
 	return err
 }
 
-// turn is a review's place in the queue, which serves the oldest first: the
-// automatic ones before any on demand, each kind by its creation.
+// turn is a review's place in the queue, which serves the oldest first:
+// those that started before any that never did, then the automatic ones
+// before any on demand, each kind by its creation.
 func turn(rv *v1alpha1.TakeCarePeakReview) time.Time {
+	if rv.Status.StartedAt != nil {
+		return rv.CreationTimestamp.AddDate(-100, 0, 0)
+	}
 	if onDemand(rv) {
 		return rv.CreationTimestamp.AddDate(100, 0, 0)
 	}
@@ -205,30 +216,24 @@ func turn(rv *v1alpha1.TakeCarePeakReview) time.Time {
 func (q *ReviewQueuer) enqueue(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) (ctrl.Result, error) {
 	key, owner := client.ObjectKeyFromObject(rv), client.ObjectKeyFromObject(c)
 	say := func(reason string) error {
-		_, err := patchStatus(ctx, q.Client, q.reader(), key, waitingFor(reason))
+		_, err := patchStatus(ctx, q.Client, q.reader(), rv, waitingFor(reason))
 		return err
 	}
 	h, err := reviewsOf(ctx, q.Client, c)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if onDemand(rv) && !q.Queue.Contains(key) && h.demandedBefore(rv) >= maxOnDemand {
+	if onDemand(rv) && !underway(rv) && !q.Queue.Contains(key) && h.demandedBefore(rv) >= maxOnDemand {
 		return ctrl.Result{RequeueAfter: fullRetry}, say(fmt.Sprintf("%s: %d on-demand reviews of the Coach %s wait before this one", ReasonOnDemandLimit, maxOnDemand, c.Name))
 	}
-	if q.Queue.Len() < q.Queue.Cap() {
+	if !q.Queue.Full() {
 		// Room again: the next refusal is said again.
 		q.mu.Lock()
 		clear(q.full)
 		q.mu.Unlock()
 	}
 	if q.Queue.Add(key, turn(rv)) {
-		reason := ""
-		for _, x := range h {
-			if x.Status.Phase == v1alpha1.RunRunning {
-				reason = fmt.Sprintf("%s: the Coach %s runs review %s", ReasonCoachBusy, c.Name, x.Name)
-			}
-		}
-		return ctrl.Result{RequeueAfter: queuedResync}, say(reason)
+		return ctrl.Result{RequeueAfter: queuedResync}, say(h.busy(rv, c))
 	}
 	if err := say(fmt.Sprintf("%s: the peak review queue is full (%d)", ReasonQueueFull, q.Queue.Cap())); err != nil {
 		return ctrl.Result{}, err
@@ -278,7 +283,7 @@ func (q *ReviewQueuer) backstop(ctx context.Context, rv *v1alpha1.TakeCarePeakRe
 		return ctrl.Result{RequeueAfter: backstopGrace}, nil
 	}
 	reason := fmt.Sprintf("%s: %s; the operator ended it at %s", v1alpha1.ReasonAbandoned, v1alpha1.MessageEndNotRecorded, instant(now))
-	done, err := patchStatus(ctx, q.Client, q.reader(), key, abandon(reason, metav1.NewTime(now)))
+	done, err := patchStatus(ctx, q.Client, q.reader(), rv, abandon(reason, metav1.NewTime(now)))
 	if err != nil || !done {
 		return ctrl.Result{}, err
 	}
@@ -371,12 +376,13 @@ func abandon(reason string, at metav1.Time) func(*v1alpha1.TakeCarePeakReviewSta
 }
 
 // patchStatus is every write of a review's status: on a fresh read, under
-// an optimistic lock, again on a conflict.
-func patchStatus(ctx context.Context, c client.Client, r client.Reader, key types.NamespacedName, change func(*v1alpha1.TakeCarePeakReviewStatus) bool) (bool, error) {
+// an optimistic lock, again on a conflict, and on that very review: one of
+// the same name made since is another, and is NotFound here.
+func patchStatus(ctx context.Context, c client.Client, r client.Reader, rv *v1alpha1.TakeCarePeakReview, change func(*v1alpha1.TakeCarePeakReviewStatus) bool) (bool, error) {
 	applied := false
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var cur v1alpha1.TakeCarePeakReview
-		if err := r.Get(ctx, key, &cur); err != nil {
+		if err := (only{r, rv.UID}).Get(ctx, client.ObjectKeyFromObject(rv), &cur); err != nil {
 			return err
 		}
 		before := cur.DeepCopy()
@@ -387,7 +393,7 @@ func patchStatus(ctx context.Context, c client.Client, r client.Reader, key type
 		return c.Status().Patch(ctx, &cur, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	})
 	if err != nil {
-		return false, fmt.Errorf("update peak review %s: %w", key.Name, err)
+		return false, fmt.Errorf("update peak review %s: %w", rv.Name, err)
 	}
 	return applied, nil
 }

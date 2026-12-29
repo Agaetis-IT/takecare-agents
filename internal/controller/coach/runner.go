@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +38,9 @@ var (
 	errGone = errors.New("the review was deleted while it ran")
 	// errNotRunning: the review ended meanwhile (the backstop), or is gone.
 	errNotRunning = errors.New("the review no longer runs")
+	// errSuspended and errCoachUnread: no new send is made.
+	errSuspended   = errors.New("the Coach is suspended")
+	errCoachUnread = errors.New("the Coach could not be read before the send")
 )
 
 // Runner runs the queued peak reviews, one per Coach at a time (spec 19
@@ -135,11 +139,14 @@ func (w *Runner) Start(ctx context.Context) error {
 			return nil //nolint:nilerr // ctx ended: the manager stops
 		}
 		if ok {
-			if owner, place, waits := w.admit(ctx, key); waits {
+			if owner, place, why := w.admit(ctx, key); why != "" {
 				ownerOf[key], blocked[owner] = owner, true
 				// Its place kept, and quietly: Added would wake this loop at
-				// once to admit it again, without end.
-				w.Queue.PutBack(key, place)
+				// once to admit it again, without end. One that waits for its
+				// own Coach takes no place from the other Coaches' reviews.
+				if !strings.HasPrefix(why, ReasonWaitingForSlot+": ") || !w.Queue.PutBack(key, place) {
+					w.Queue.Hold(key, place)
+				}
 			} else {
 				delete(ownerOf, key)
 			}
@@ -158,7 +165,9 @@ func (w *Runner) Start(ctx context.Context) error {
 
 // resume puts back in the queue every review a stopped operator left
 // Running, its start, its facts and its task kept: the run goes on from
-// there, to the same deadline.
+// there, to the same deadline, before any review of its Coach that never
+// started. One that cannot be written is left to the backstop, and holds
+// no other back.
 func (w *Runner) resume(ctx context.Context) error {
 	var list v1alpha1.TakeCarePeakReviewList
 	if err := w.Client.List(ctx, &list); err != nil {
@@ -169,22 +178,26 @@ func (w *Runner) resume(ctx context.Context) error {
 		if rv.Status.Phase != v1alpha1.RunRunning {
 			continue
 		}
-		if ok, err := w.patch(ctx, rv, requeueResumed); err != nil {
-			return fmt.Errorf("put peak review %s back in the queue: %w", rv.Name, err)
-		} else if ok {
-			w.Queue.Add(client.ObjectKeyFromObject(rv), turn(rv))
+		ok, err := w.patch(ctx, rv, requeueResumed)
+		switch {
+		case apierrors.IsNotFound(err):
+			// Deleted since the list was read.
+		case err != nil:
+			log.FromContext(ctx).Error(nil, "put a peak review left running back in the queue", "review", rv.Name, "class", classOf(err))
+		case ok:
+			w.Queue.Hold(client.ObjectKeyFromObject(rv), turn(rv))
 		}
 	}
 	return nil
 }
 
-// admit starts a queued review, or says that it waits and why: its Coach
-// is paused, waits for its equipment or its Bib, or runs another review;
-// or another review collects, whatever its Coach. It returns the Coach and
-// the review's place in the queue. What it drops from the queue without
-// running, the queuer looks at again within a minute, and ends when it is
-// not one to run.
-func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.NamespacedName, time.Time, bool) {
+// admit starts a queued review, or says why it waits: its Coach is paused,
+// waits for its equipment or its Bib, or has another review started; or
+// another review collects, whatever its Coach. It returns the Coach, the
+// review's place in the queue and why, empty when it does not wait. What it
+// drops from the queue without running, the queuer looks at again within a
+// minute, and ends when it is not one to run.
+func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.NamespacedName, time.Time, string) {
 	none := types.NamespacedName{}
 	logger := log.FromContext(ctx).WithValues("review", key.Name)
 	var rv v1alpha1.TakeCarePeakReview
@@ -192,7 +205,7 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 		if !apierrors.IsNotFound(err) {
 			logger.Error(err, "read a queued peak review")
 		}
-		return none, time.Time{}, false
+		return none, time.Time{}, ""
 	}
 	owner := types.NamespacedName{Namespace: rv.Namespace, Name: rv.Spec.CoachRef.Name}
 	var c v1alpha1.TakeCareCoach
@@ -200,10 +213,10 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 		if !apierrors.IsNotFound(err) {
 			logger.Error(err, "read the review's Coach")
 		}
-		return none, time.Time{}, false
+		return none, time.Time{}, ""
 	}
 	if rv.Status.Phase != v1alpha1.RunQueued || !rv.DeletionTimestamp.IsZero() || !c.DeletionTimestamp.IsZero() || !controls(&c, &rv) {
-		return none, time.Time{}, false
+		return none, time.Time{}, ""
 	}
 	why := ""
 	if ps := pause.Read(c.Annotations, c.Status.Pause, w.now()); ps.Honored() {
@@ -214,15 +227,33 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 		why = bibWaiting(&c)
 	}
 	if why == "" {
+		why = w.behind(ctx, &rv, &c)
+	}
+	if why == "" {
 		why = w.start(ctx, owner, &rv, &c)
 	}
 	if why == "" {
-		return none, time.Time{}, false
+		return none, time.Time{}, ""
 	}
 	if _, err := w.patch(ctx, &rv, heldBack(why)); err != nil {
 		logger.Error(err, "say why the review waits")
 	}
-	return owner, turn(&rv), true
+	return owner, turn(&rv), why
+}
+
+// behind says which review of the Coach goes before one that never
+// started: one that started and has not ended, whether it runs here or
+// waits to be resumed.
+func (w *Runner) behind(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) string {
+	if rv.Status.StartedAt != nil {
+		return ""
+	}
+	h, err := reviewsOf(ctx, w.Client, c)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "read the Coach's other reviews")
+		return fmt.Sprintf("%s: the other reviews of the Coach %s could not be read", ReasonCoachBusy, c.Name)
+	}
+	return h.busy(rv, c)
 }
 
 // start runs the review unless its Coach already runs one or, for a review
@@ -334,6 +365,32 @@ func lower(a, b v1alpha1.Level) v1alpha1.Level {
 	return levels[max(0, min(slices.Index(levels, a), slices.Index(levels, b)))]
 }
 
+// classOf names an error in the log without its text, which may quote the
+// engine's answer or a server's: a closed set, and the API server's reasons.
+func classOf(err error) string {
+	var read *engine.ReadError
+	switch {
+	case errors.Is(err, errCoachUnread):
+		return "CoachUnread"
+	case errors.Is(err, runs.ErrAgentNotCurrent):
+		return "AgentNotCurrent"
+	case errors.Is(err, runs.ErrNoTask):
+		return "NoTask"
+	case errors.Is(err, runs.ErrSendUnknown):
+		return "SendUnknown"
+	case errors.Is(err, collect.ErrUnknownPeak):
+		return "UnknownPeak"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "Timeout"
+	case errors.As(err, &read):
+		return "Read " + read.Label()
+	}
+	if reason := apierrors.ReasonForError(err); reason != metav1.StatusReasonUnknown {
+		return "API " + string(reason)
+	}
+	return "Other"
+}
+
 // run reviews once and writes the outcome. A stopped operator leaves the
 // review Running, with its facts and its task, for the next leader; a
 // review that was deleted ends Failed when a finalizer keeps it.
@@ -358,7 +415,9 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1
 		return // the operator stops, or an end written meanwhile stands
 	}
 	if err != nil {
-		logger.Error(err, "the peak review's run failed", "reason", out.Reason)
+		// Never the error itself: it may quote the engine's or a server's
+		// text.
+		logger.Error(nil, "the peak review's run failed", "reason", out.Reason, "class", classOf(err))
 	}
 	recorded, err := w.patch(ctx, rv, recordOutcome(out, metav1.NewTime(w.now())))
 	if err != nil {
@@ -385,7 +444,7 @@ func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, r
 	out, err := w.follow(ctx, rv, ex, r, deadline, record)
 	if err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut && w.now().Before(deadline) {
 		r.ContextID = string(uuid.NewUUID())
-		if err := w.write(ctx, rv, recordSend(r.ContextID)); err != nil {
+		if err := w.beforeSend(ctx, rv, r.ContextID); err != nil {
 			return out, err
 		}
 		out, err = ex.Execute(ctx, r, deadline, record)
@@ -423,15 +482,40 @@ func (w *Runner) follow(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, ex
 		}
 		return ex.Follow(ctx, r, task, deadline)
 	}
+	if err := w.sendable(ctx, rv); err != nil {
+		return runs.Outcome{}, err
+	}
 	await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Interval, Clock: w.Clock}
 	if err := await.Await(ctx, r.Namespace, r.Agent, deadline); err != nil {
 		return runs.Outcome{}, err
 	}
 	s := runs.Sender{
 		Executor: ex, RetryWait: w.SendRetryWait,
-		Record: func(ctx context.Context, contextID string) error { return w.write(ctx, rv, recordSend(contextID)) },
+		Record: func(ctx context.Context, contextID string) error { return w.beforeSend(ctx, rv, contextID) },
 	}
 	return s.Send(ctx, r, deadline, record)
+}
+
+// beforeSend checks that a new send may be made, then records its context.
+func (w *Runner) beforeSend(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, contextID string) error {
+	if err := w.sendable(ctx, rv); err != nil {
+		return err
+	}
+	return w.write(ctx, rv, recordSend(contextID))
+}
+
+// sendable reads the Coach again: one suspended since the review was
+// admitted, or while the operator was stopped, is sent nothing new. A task
+// already sent is followed all the same.
+func (w *Runner) sendable(ctx context.Context, rv *v1alpha1.TakeCarePeakReview) error {
+	var c v1alpha1.TakeCareCoach
+	if err := w.Reader.Get(ctx, types.NamespacedName{Namespace: rv.Namespace, Name: rv.Spec.CoachRef.Name}, &c); err != nil {
+		return fmt.Errorf("%w: %w", errCoachUnread, err)
+	}
+	if c.Spec.Suspend {
+		return errSuspended
+	}
+	return nil
 }
 
 // sentBefore is the task the review was sent as, and whether its status
@@ -457,10 +541,9 @@ func (w *Runner) sentBefore(ctx context.Context, rv *v1alpha1.TakeCarePeakReview
 	return task, false, nil
 }
 
-// patch writes the status of this very review: one of the same name made
-// since is another, and is NotFound here.
+// patch writes the status of the review, and what it wrote into rv.
 func (w *Runner) patch(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, change func(*v1alpha1.TakeCarePeakReviewStatus) bool) (bool, error) {
-	return patchStatus(ctx, w.Client, only{w.Reader, rv.UID}, client.ObjectKeyFromObject(rv), func(st *v1alpha1.TakeCarePeakReviewStatus) bool {
+	return patchStatus(ctx, w.Client, w.Reader, rv, func(st *v1alpha1.TakeCarePeakReviewStatus) bool {
 		if !change(st) {
 			return false
 		}

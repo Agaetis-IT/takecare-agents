@@ -43,6 +43,8 @@ const (
 	onlyFacts           = ": the review holds the collector's facts alone"
 	reasonNoPeak        = "no coming peak to review"
 	reasonAgentNotReady = "the engine did not run the agent's current rendering in time" + onlyFacts
+	reasonSuspended     = "the Coach was suspended before the review was sent" + onlyFacts
+	reasonCoachUnread   = "the Coach could not be read again before the review was sent" + onlyFacts
 	reasonNoTask        = "the engine took no task" + onlyFacts
 	reasonSendUnknown   = "the send got no answer and the engine could not say whether it took the review, which is not sent again" + onlyFacts
 	reasonQuestion      = "the agent asked a question, which no one answers during a review" + onlyFacts
@@ -133,6 +135,11 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 	sayUsage(&out, u, unknown, rv.Generation)
 	switch {
 	case ran.TimedOut:
+	case errors.Is(err, errSuspended):
+		// A person's choice, no failure.
+		out.Reason, err = reasonSuspended, nil
+	case errors.Is(err, errCoachUnread):
+		out.Reason = reasonCoachUnread
 	case errors.Is(err, runs.ErrAgentNotCurrent):
 		out.Reason = reasonAgentNotReady
 	case errors.Is(err, runs.ErrNoTask):

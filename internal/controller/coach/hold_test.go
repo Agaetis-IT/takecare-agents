@@ -62,6 +62,10 @@ func TestARunningReviewHoldsANewRendering(t *testing.T) {
 		{"past its timeout", old, running, 20 * time.Minute, false},
 		{"the same rendering", changed, running, time.Minute, false},
 		{"a first rendering", "", running, time.Minute, false},
+		{"a review that waits to be resumed", old, func(rv *v1alpha1.TakeCarePeakReview) {
+			running(rv)
+			rv.Status.Phase = v1alpha1.RunQueued
+		}, time.Minute, true},
 		{"a review that waits", old, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunQueued }, time.Minute, false},
 		{"a review of another Coach", old, func(rv *v1alpha1.TakeCarePeakReview) {
 			running(rv)

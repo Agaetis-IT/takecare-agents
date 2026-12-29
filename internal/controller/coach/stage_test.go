@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -25,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/cluster"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/cachescope"
@@ -55,8 +57,10 @@ type agentRuns struct {
 	text   string
 	// tasks are those the sends opened, by context; lose is how many
 	// sends, first, open theirs and answer an error.
-	tasks    map[string]string
-	lose     int
+	tasks map[string]string
+	lose  int
+	// refuse is what every send and lookup answers, when set.
+	refuse   error
 	sent     []engine.Run
 	canceled []string
 }
@@ -65,6 +69,9 @@ func (r *agentRuns) Start(_ context.Context, run engine.Run) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sent = append(r.sent, run)
+	if r.refuse != nil {
+		return "", r.refuse
+	}
 	id := fmt.Sprintf("t-%d", len(r.sent))
 	r.tasks[run.ContextID] = id
 	if r.lose > 0 {
@@ -77,7 +84,7 @@ func (r *agentRuns) Start(_ context.Context, run engine.Run) (string, error) {
 func (r *agentRuns) FindTask(_ context.Context, run engine.Run) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.tasks[run.ContextID], nil
+	return r.tasks[run.ContextID], r.refuse
 }
 
 func (r *agentRuns) Poll(context.Context, engine.Run, string) (engine.Result, bool, error) {
@@ -165,6 +172,8 @@ type stage struct {
 	engine *agentRuns
 	ground *ground
 	clock  *shifted
+	logged sync.Mutex
+	logs   []string
 	// halt stops the runner and the queuer, as an operator that stops.
 	halt func()
 }
@@ -263,8 +272,12 @@ func (s *stage) play(changes ...func(*Runner)) {
 	for _, change := range changes {
 		change(s.w)
 	}
-	s.q = &ReviewQueuer{Client: s.op, Reader: s.live, Queue: queue, Runs: s.w, Now: s.clock.Now}
-	ctx, cancel := context.WithCancel(context.Background())
+	s.q = &ReviewQueuer{Client: s.op, Reader: s.live, Queue: s.w.Queue, Runs: s.w, Now: s.clock.Now}
+	ctx, cancel := context.WithCancel(log.IntoContext(context.Background(), funcr.New(func(prefix, args string) {
+		s.logged.Lock()
+		defer s.logged.Unlock()
+		s.logs = append(s.logs, prefix+args)
+	}, funcr.Options{})))
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = s.w.Start(ctx) })
 	wg.Go(func() { s.pump(ctx) })

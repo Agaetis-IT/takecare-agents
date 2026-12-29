@@ -27,10 +27,13 @@ import (
 // records are a Coach's own reviews, newest first.
 type records []*v1alpha1.TakeCarePeakReview
 
-// reviewsOf reads the Coach's reviews.
+// reviewsOf reads the Coach's reviews, to be read only: from the cache they
+// are its own objects, not copies, since the ended ones alone may take a
+// hundred MiB. What is kept of one, or written from it, is copied first
+// (ofPeak, planned.write).
 func reviewsOf(ctx context.Context, r client.Reader, c *v1alpha1.TakeCareCoach) (records, error) {
 	var list v1alpha1.TakeCarePeakReviewList
-	if err := r.List(ctx, &list, client.InNamespace(c.Namespace)); err != nil {
+	if err := r.List(ctx, &list, client.InNamespace(c.Namespace), client.UnsafeDisableDeepCopy); err != nil {
 		return nil, fmt.Errorf("list peak reviews: %w", err)
 	}
 	return recordsOf(list.Items, c), nil
@@ -94,12 +97,29 @@ func (h records) has(uid types.UID) bool {
 	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool { return rv.UID == uid })
 }
 
+// underway says whether a review started and has not ended: it runs, or an
+// operator that stopped left it and it waits, Queued again, to go on.
+func underway(rv *v1alpha1.TakeCarePeakReview) bool {
+	return rv.Status.Phase == v1alpha1.RunRunning || rv.Status.Phase == v1alpha1.RunQueued && rv.Status.StartedAt != nil
+}
+
+// busy says that another review than rv is underway, as status.reason does;
+// empty when none is.
+func (h records) busy(rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) string {
+	for _, x := range h {
+		if x.UID != rv.UID && underway(x) {
+			return fmt.Sprintf("%s: the Coach %s runs review %s", ReasonCoachBusy, c.Name, x.Name)
+		}
+	}
+	return ""
+}
+
 // inFlight says whether a review holds the triggers back: one of theirs
-// that has not ended, or any that runs. One on demand that waits does not:
-// the automatic reviews go before it.
+// that has not ended, or any that is underway. One on demand that never
+// started does not: the automatic reviews go before it.
 func (h records) inFlight() bool {
 	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool {
-		return rv.Status.Phase == v1alpha1.RunRunning || !onDemand(rv) && !ended(rv.Status.Phase)
+		return underway(rv) || !onDemand(rv) && !ended(rv.Status.Phase)
 	})
 }
 
@@ -108,26 +128,26 @@ func onDemand(rv *v1alpha1.TakeCarePeakReview) bool {
 	return rv.Spec.Trigger == "" || rv.Spec.Trigger == v1alpha1.PeakReviewTriggerOnDemand
 }
 
-// demandedBefore counts the Coach's on-demand reviews that wait and were
-// created before rv.
+// demandedBefore counts the Coach's on-demand reviews that wait, never
+// started, and were created before rv.
 func (h records) demandedBefore(rv *v1alpha1.TakeCarePeakReview) int {
 	n := 0
 	for _, x := range slices.Backward(h) {
 		if x.UID == rv.UID {
 			break
 		}
-		if onDemand(x) && !ended(x.Status.Phase) && x.Status.Phase != v1alpha1.RunRunning {
+		if onDemand(x) && !ended(x.Status.Phase) && !underway(x) {
 			n++
 		}
 	}
 	return n
 }
 
-// runningUntil is the Running review that ends last and its deadline, its
-// start plus the timeout; no name when none runs.
+// runningUntil is the review underway that ends last and its deadline, its
+// start plus the timeout; no name when there is none.
 func (h records) runningUntil(timeout time.Duration) (name string, until time.Time) {
 	for _, rv := range h {
-		if end := startedAt(rv).Add(timeout); rv.Status.Phase == v1alpha1.RunRunning && end.After(until) {
+		if end := startedAt(rv).Add(timeout); underway(rv) && end.After(until) {
 			name, until = rv.Name, end
 		}
 	}
