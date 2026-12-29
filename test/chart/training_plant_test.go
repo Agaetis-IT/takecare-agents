@@ -33,7 +33,11 @@ import (
 // source that ships names the label, whatever would render or build it.
 
 const (
-	plantLabel  = "takecare.agaetis.fr/training-plant"
+	plantLabel = plantDomain + plantName
+	// plantName is what no source that ships may hold, so that a label built
+	// from its parts is found too.
+	plantName   = "training-plant"
+	plantDomain = "takecare.agaetis.fr/"
 	modulePath  = "github.com/agaetis-it/takecare-agents"
 	trainingPkg = modulePath + "/internal/training"
 	cliPkg      = modulePath + "/internal/cli"
@@ -326,13 +330,7 @@ func shippedSources(t *testing.T, root string, d deps) []sourceSet {
 	under("demo/manifests", "demo/manifests", "kind: TakeCareDemo")
 	under("the scenario files", "test/scenarios", "id: proxy-timeout")
 
-	base, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if base, err = filepath.Abs(base); err != nil {
-		t.Fatal(err)
-	}
+	base := realPath(t, root)
 	sources := func(name string, deps map[string]goPackage) {
 		gone, embedded := sourceSet{name: name, known: `"` + modulePath + `/`}, sourceSet{name: name + ", embedded files", known: "proxy-timeout"}
 		for _, p := range deps {
@@ -364,6 +362,38 @@ func shippedSources(t *testing.T, root string, d deps) []sourceSet {
 	return sets
 }
 
+// realPath is dir as go list names it: absolute, then its links followed.
+// The other way round would keep a link of the working directory's own
+// path, which a relative path does not show.
+func realPath(t *testing.T, dir string) string {
+	t.Helper()
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A checkout reached through a link is found where it really is.
+func TestRealPathOfALinkedCheckout(t *testing.T) {
+	dir := realPath(t, t.TempDir())
+	want := filepath.Join(dir, "checkout")
+	if err := os.MkdirAll(filepath.Join(want, "test"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(want, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(dir, "link", "test"))
+	if got := realPath(t, ".."); got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+}
+
 func trackedFiles(t *testing.T, root string) []string {
 	t.Helper()
 	ls := exec.Command("git", "ls-files", "-z")
@@ -375,7 +405,7 @@ func trackedFiles(t *testing.T, root string) []string {
 	return strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
 }
 
-// namingPlant are the files of the sets that name the plant's label. It
+// namingPlant are the files of the sets that hold plantName. It
 // fails on a set with no file, or without the text it must hold.
 func namingPlant(t *testing.T, root string, sets []sourceSet) []string {
 	t.Helper()
@@ -388,7 +418,7 @@ func namingPlant(t *testing.T, root string, sets []sourceSet) []string {
 				t.Fatal(err)
 			}
 			known = known || bytes.Contains(raw, []byte(s.known))
-			if bytes.Contains(raw, []byte(plantLabel)) && !slices.Contains(out, f) {
+			if bytes.Contains(raw, []byte(plantName)) && !slices.Contains(out, f) {
 				out = append(out, f)
 			}
 		}
@@ -401,7 +431,7 @@ func namingPlant(t *testing.T, root string, sets []sourceSet) []string {
 
 func TestNoShippedSourceNamesTraining(t *testing.T) {
 	if got := namingPlant(t, repoRoot, shippedSources(t, repoRoot, treeDeps(t, repoRoot))); len(got) != 0 {
-		t.Errorf("%q name %s: only internal/training may", got, plantLabel)
+		t.Errorf("%q name %s: only internal/training may", got, plantName)
 	}
 	// The matcher finds the label where it is.
 	own := sourceSet{name: "internal/training", known: "package training", files: []string{"internal/training/plant.go"}}
@@ -410,19 +440,24 @@ func TestNoShippedSourceNamesTraining(t *testing.T) {
 	}
 
 	// The mutants: one file more in a copy of the tree, tracked, that
-	// names the label and that no profile renders, or no system builds.
+	// names the label, whole or in parts, and that no profile renders, or no
+	// system builds.
 	root := copyOfTree(t)
 	d := treeDeps(t, root) // no mutant changes what a package imports
 	const template = "{{- if .Values.neverSet }}\nmetadata:\n  labels:\n    " + plantLabel + ": MCP-03\n{{- end }}\n"
 	const source = "package pisteur\n\nconst planted = \"" + plantLabel + "\"\n"
+	const printed = "{{- if .Values.neverSet }}\nmetadata:\n  labels:\n    {{ printf \"%s%s\" \"" + plantDomain + "\" \"" + plantName + "\" }}: MCP-03\n{{- end }}\n"
+	const joined = "package pisteur\n\nconst planted = \"" + plantDomain + "\" + \"" + plantName + "\"\n"
 	for _, m := range []struct{ file, content string }{
 		{"charts/takecare/templates/never.yaml", template},
+		{"charts/takecare/templates/never-printed.yaml", printed},
 		{"charts/takecare/templates/NOTES.txt", ""},
 		{"charts/takecare-cluster/templates/never.yaml", template},
 		{"charts/takecare-crds/notes.md", plantLabel + "\n"},
 		{"demo/manifests/never.yaml", "# " + plantLabel + "\n"},
 		{"test/scenarios/never.yaml", "# " + plantLabel + "\n"},
 		{"internal/pisteur/plant_windows.go", source},
+		{"internal/pisteur/plant_joined.go", joined},
 		{"internal/pisteur/plant.go", "//go:build never\n\n" + source},
 		{"internal/cli/plant.go", "//go:build never\n\n" + strings.Replace(source, "pisteur", "cli", 1)},
 		{"internal/kine/instructions.md", ""},
