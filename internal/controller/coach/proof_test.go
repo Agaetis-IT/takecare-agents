@@ -625,8 +625,11 @@ var proofs = []struct {
 		if err := p.c.Update(context.Background(), u); err != nil {
 			p.t.Fatal(err)
 		}
-		// The names that are ones are still tried, and the route opens.
+		// The names that are ones are still tried, and the route opens. Until
+		// the tool list is closed on the new scope, it is open on the proof
+		// of the old one, and the canaries would be let through.
 		p.start()
+		p.open(false)
 		p.found(p.reviewed("r2"), v1alpha1.MetricsRouteProven, true)
 		if gone, _ := p.gw.seen(); !slices.Equal(gone[1], []string{string(billing)}) {
 			p.t.Errorf("canaries on %v", gone[1])
