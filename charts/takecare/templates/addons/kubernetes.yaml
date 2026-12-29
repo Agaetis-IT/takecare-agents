@@ -104,6 +104,35 @@ subjects:
     name: takecare-addon-kubernetes
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- if $a.readNodePools }}
+---
+# Opt-in (addons.kubernetes.readNodePools, spec 19 §4.1): Karpenter's
+# NodePools, cluster-wide, for the Coach to read how far node autoscaling
+# may go. get, list and watch on nodepools only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: takecare-addon-kubernetes-nodepools
+  labels:
+    {{- include "takecare.addon.labels" $ctx | nindent 4 }}
+rules:
+  {{- include "takecare.kubernetes.nodePoolRules" . | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: takecare-addon-kubernetes-nodepools
+  labels:
+    {{- include "takecare.addon.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: takecare-addon-kubernetes-nodepools
+subjects:
+  - kind: ServiceAccount
+    name: takecare-addon-kubernetes
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- if $a.readRBAC }}
 ---
 # Opt-in (addons.kubernetes.readRBAC, spec 17 §8): the ClusterRoles and
@@ -179,7 +208,8 @@ spec:
       annotations:
         # A changed configuration restarts the server (it caches its API
         # discovery at startup, spec 05).
-        checksum/config: {{ printf "%s|%s|%s" (toYaml $a) .Values.platform.observability.otlp.endpoint .Values.platform.observability.otlp.protocol | sha256sum | trunc 16 }}
+        {{- /* readNodePools counts only when it is on: an upgrade that leaves it off restarts nothing. */}}
+        checksum/config: {{ printf "%s|%s|%s" (toYaml (ternary (omit $a "readNodePools") $a (empty $a.readNodePools))) .Values.platform.observability.otlp.endpoint .Values.platform.observability.otlp.protocol | sha256sum | trunc 16 }}
     spec:
       serviceAccountName: takecare-addon-kubernetes
       {{- with .Values.global.imagePullSecrets }}

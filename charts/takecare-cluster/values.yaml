@@ -24,6 +24,14 @@ cluster:
   # objects. Never nodes/proxy, nodes/stats or nodes/log, and the server's
   # nodes_* tools stay disabled.
   readNodes: false
+  # -- Read Karpenter's NodePools, cluster-wide: get, list and watch on
+  # `nodepools` of karpenter.sh only, in a ClusterRole of its own (spec 19
+  # §4.1), for the Coach to read how far this cluster's node autoscaling may
+  # go. Only for a cluster that runs Karpenter. The right is the front's:
+  # every role bound to this cluster's connector can then read these
+  # objects, their requirements and labels included. Never NodeClaims, node
+  # classes or a write.
+  readNodePools: false
   # -- Read the RBAC objects (spec 17 §8): get and list, never watch, on
   # Roles and RoleBindings in the namespaces above, and on ClusterRoles and
   # ClusterRoleBindings cluster-wide, in a ClusterRole of its own: the

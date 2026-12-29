@@ -43,7 +43,8 @@ spec:
       annotations:
         # A changed configuration restarts the server (it caches its API
         # discovery at startup).
-        checksum/config: {{ toYaml .Values.cluster | sha256sum | trunc 16 }}
+        {{- /* readNodePools counts only when it is on: an upgrade that leaves it off restarts nothing. */}}
+        checksum/config: {{ toYaml (ternary (omit .Values.cluster "readNodePools") .Values.cluster (empty .Values.cluster.readNodePools)) | sha256sum | trunc 16 }}
     spec:
       serviceAccountName: {{ $name }}
       {{- with .Values.global.imagePullSecrets }}
