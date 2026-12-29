@@ -19,6 +19,7 @@ import (
 const (
 	labelNamespace = "namespace"
 	labelResource  = "resource"
+	labelAddress   = "internal_ip"
 	replicaSetKind = "ReplicaSet"
 	// jobName is a label's name, a workload's and a container's.
 	jobName      = "job"
@@ -142,7 +143,7 @@ func (p pod) write(d *tsdb, states ...ksm) {
 	}
 	for _, k := range states {
 		k.series("kube_pod_owner", with("owner_kind", p.ownerKind, "owner_name", p.owner, "owner_is_controller", "true", "uid", uid), p.from, p.to, constant(1))
-		k.series("kube_pod_info", with("node", p.node, "host_network", strconv.FormatBool(p.host), "pod_ip", "10.1.0.1", "created_by_name", p.owner, "uid", uid), p.from, p.to, constant(1))
+		k.series("kube_pod_info", with(labelNode, p.node, "host_network", strconv.FormatBool(p.host), "pod_ip", "10.1.0.1", "created_by_name", p.owner, "uid", uid), p.from, p.to, constant(1))
 		for _, phase := range []string{"Pending", "Running", "Succeeded", "Failed", "Unknown"} {
 			before, after := 0.0, 0.0
 			if phase == "Pending" {
@@ -159,12 +160,12 @@ func (p pod) write(d *tsdb, states ...ksm) {
 			}
 			node := p.node
 			if c.cpu > 0 {
-				k.series("kube_pod_container_resource_requests", of(labelResource, "cpu", "unit", "core", "node", node), p.from, p.to, constant(c.cpu))
-				k.series("kube_pod_container_resource_requests", of(labelResource, "memory", "unit", "byte", "node", node), p.from, p.to, constant(256<<20))
+				k.series("kube_pod_container_resource_requests", of(labelResource, "cpu", "unit", "core", labelNode, node), p.from, p.to, constant(c.cpu))
+				k.series("kube_pod_container_resource_requests", of(labelResource, "memory", "unit", "byte", labelNode, node), p.from, p.to, constant(256<<20))
 			}
 			if c.limit > 0 {
-				k.series("kube_pod_container_resource_limits", of(labelResource, "cpu", "unit", "core", "node", node), p.from, p.to, constant(c.limit))
-				k.series("kube_pod_container_resource_limits", of(labelResource, "memory", "unit", "byte", "node", node), p.from, p.to, constant(512<<20))
+				k.series("kube_pod_container_resource_limits", of(labelResource, "cpu", "unit", "core", labelNode, node), p.from, p.to, constant(c.limit))
+				k.series("kube_pod_container_resource_limits", of(labelResource, "memory", "unit", "byte", labelNode, node), p.from, p.to, constant(512<<20))
 			}
 			// The last end's reason alone is shown, one series for as long as
 			// it stays the same.
@@ -389,17 +390,17 @@ func dataset() *tsdb {
 
 	for node, cores := range map[string]float64{nodeA: 4, nodeB: 8} {
 		for resource, v := range map[string]float64{"cpu": cores, "memory": 16 << 30, "pods": 110} {
-			one.series("kube_node_status_allocatable", map[string]string{"node": node, labelResource: resource}, dataStart, windowEnd, constant(v))
+			one.series("kube_node_status_allocatable", map[string]string{labelNode: node, labelResource: resource}, dataStart, windowEnd, constant(v))
 		}
 	}
 	// Two instances of kube-state-metrics show one node.
 	for _, k := range []ksm{one, {d, "10.0.0.9:8080", dataStart, windowEnd}} {
-		k.series("kube_node_status_allocatable", map[string]string{"node": "node-c", labelResource: "cpu"}, dataStart, windowEnd, constant(4))
-		k.series("kube_node_info", map[string]string{"node": "node-c", "pod_cidr": "fd00:0:0:1::/64", "internal_ip": "10.2.0.3"}, dataStart, windowEnd, constant(1))
+		k.series("kube_node_status_allocatable", map[string]string{labelNode: "node-c", labelResource: "cpu"}, dataStart, windowEnd, constant(4))
+		k.series("kube_node_info", map[string]string{labelNode: "node-c", "pod_cidr": "fd00:0:0:1::/64", labelAddress: "10.2.0.3"}, dataStart, windowEnd, constant(1))
 	}
 	// node-b has no pod range: its pods' addresses are the cloud's.
-	one.series("kube_node_info", map[string]string{"node": nodeA, "pod_cidr": "10.42.0.0/24", "internal_ip": "10.2.0.1"}, dataStart, windowEnd, constant(1))
-	one.series("kube_node_info", map[string]string{"node": nodeB, "pod_cidr": "", "internal_ip": "10.2.0.2"}, dataStart, windowEnd, constant(1))
+	one.series("kube_node_info", map[string]string{labelNode: nodeA, "pod_cidr": "10.42.0.0/24", labelAddress: "10.2.0.1"}, dataStart, windowEnd, constant(1))
+	one.series("kube_node_info", map[string]string{labelNode: nodeB, "pod_cidr": "", labelAddress: "10.2.0.2"}, dataStart, windowEnd, constant(1))
 
 	// The cluster autoscaler, scraped twice, with a series that is not read.
 	for _, scraper := range []string{"autoscaler", "pods"} {
