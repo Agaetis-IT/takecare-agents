@@ -113,6 +113,31 @@ func TestQueryFailures(t *testing.T) {
 	})
 }
 
+// The tally counts each query asked, once, and those that had an answer;
+// a review that asks none has none.
+func TestQueriesCounted(t *testing.T) {
+	in := loaded(t, 100)
+	res := reviewed(t, in, workload("api", limitless)+pdb("api", "api", fine), answers(collecttest.Series{Query: collect.QueryCPU, Namespace: shop, Fail: timeout}))
+	seen := map[collect.QueryID]bool{}
+	for _, q := range res.Queries {
+		want := q.Asked
+		if q.ID == collect.QueryCPU {
+			want = 0
+		}
+		if seen[q.ID] || q.Asked == 0 || q.Answered != want {
+			t.Errorf("%s: asked %d, answered %d, want %d", q.ID, q.Asked, q.Answered, want)
+		}
+		seen[q.ID] = true
+	}
+	if !seen[collect.QueryCPU] || !seen[collect.QuerySamples] {
+		t.Errorf("queries %+v", res.Queries)
+	}
+	in.Metrics = nil
+	if res = reviewed(t, in, workload("api", limitless), nil); res.Queries != nil {
+		t.Errorf("queries without metrics: %+v", res.Queries)
+	}
+}
+
 // shuffled gives the rows of each vector in another order, and lets the
 // calls end in another one.
 type shuffled struct {

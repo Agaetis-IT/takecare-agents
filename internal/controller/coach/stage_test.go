@@ -34,6 +34,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	"github.com/agaetis-it/takecare-agents/internal/reportslack"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
@@ -41,8 +42,11 @@ import (
 const (
 	// hReq is the finding of the collector on the stage's ground.
 	hReq = "H-REQ/winter/shop/Deployment/checkout-api"
-	// firstTask is the engine's first.
-	firstTask = "t-1"
+	// firstTask is the engine's first, secondTask the one after.
+	firstTask, secondTask = "t-1", "t-2"
+	// secondUID is another review's of the same name, nextReview the name of
+	// the one after.
+	secondUID, nextReview = "uid-second", "next"
 	// goodAnswer explains it, and names a finding nobody computed.
 	goodText   = "Gives first."
 	goodAnswer = "```json\n" + `{"findings": [{"id": "` + hReq + `", "text": "` + goodText + `"},{"id": "made-up", "text": "x"}],
@@ -260,6 +264,7 @@ func (s *stage) build() {
 	s.t.Helper()
 	s.platform(s.t)
 	s.connector(s.t, connK8s, v1alpha1.ConnectorCluster, tools([]string{"resources_get", listAny, podsLog}, podsLog), true)
+	s.connector(s.t, connRep, v1alpha1.ConnectorReport, tools([]string{reportslack.ToolName}), true)
 }
 
 // play starts an operator's runner and queuer.
@@ -400,7 +405,7 @@ func (s *stage) following(name string) *v1alpha1.TakeCarePeakReview {
 }
 
 // factsAlone checks that a completed review holds the collector's facts,
-// none of the agent's texts and no publication to come.
+// none of the agent's texts, and that nothing published it.
 func (s *stage) factsAlone(rv *v1alpha1.TakeCarePeakReview) {
 	s.t.Helper()
 	st := rv.Status
@@ -413,8 +418,8 @@ func (s *stage) factsAlone(rv *v1alpha1.TakeCarePeakReview) {
 
 func (s *stage) unpublished(rv *v1alpha1.TakeCarePeakReview) {
 	s.t.Helper()
-	if p := rv.Status.Published; p == nil || !p.OK || p.Reason != notPublished {
-		s.t.Errorf("published = %+v", p)
+	if p := rv.Status.Published; p != nil {
+		s.t.Errorf("published = %+v with nothing to post through", p)
 	}
 }
 

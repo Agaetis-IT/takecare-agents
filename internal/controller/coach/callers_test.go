@@ -5,18 +5,21 @@ package coach
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/bib"
-	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -38,15 +41,57 @@ func callersPolicy(c *v1alpha1.TakeCareCoach, subjects ...string) *unstructured.
 	return bib.AgentPolicy(ns, routes.MCPRouteName(roleOf(c), connProm), testKeys, subjects)
 }
 
+// onRoute is a policy's target: the route of that name.
+func onRoute(name string) map[string]any {
+	return map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", nameField: name}
+}
+
 // callsPolicy is the policy with the argument rule on that route.
 func callsPolicy(c *v1alpha1.TakeCareCoach, rule string) *unstructured.Unstructured {
-	p := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"traffic": map[string]any{"authorization": map[string]any{
-		"policy": map[string]any{"matchExpressions": []any{routes.CallsExpression(rule)}},
+	target := onRoute(routes.MCPRouteName(roleOf(c), connProm))
+	p := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"targetRefs": []any{target}, "traffic": map[string]any{"authorization": map[string]any{
+		"action": "Require", "policy": map[string]any{"matchExpressions": []any{routes.CallsExpression(rule)}},
 	}}}}}
 	p.SetGroupVersionKind(routes.PolicyGVK)
 	p.SetNamespace(ns)
 	p.SetName(routes.CallsPolicyName(roleOf(c), connProm))
+	p.SetUID("uid-rule")
 	return p
+}
+
+// digestOf is the digest of the rule on the Coach's metrics route.
+func digestOf(t *testing.T, r client.Reader, c *v1alpha1.TakeCareCoach, connector string) string {
+	t.Helper()
+	rule, err := collect.CallRule(scopeOf(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _, err := routes.ReadCallRule(t.Context(), r, roleOf(c), connector, rule.CEL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Digest
+}
+
+// checked is an ended review of the Coach whose canaries met the rule of a
+// digest, at a time.
+func checked(c *v1alpha1.TakeCareCoach, name, connector, digest string, v v1alpha1.MetricsRouteVerdict, at time.Time) *v1alpha1.TakeCarePeakReview {
+	rv := &v1alpha1.TakeCarePeakReview{Name: name, Namespace: ns, UID: types.UID("uid-" + name), OwnerReferences: []metav1.OwnerReference{*ownerRef(c)}}
+	rv.Spec.CoachRef = v1alpha1.CoachRef{Kind: v1alpha1.KindTakeCareCoach, Name: c.Name}
+	rv.Status.Phase = v1alpha1.RunCompleted
+	rv.Status.MetricsRoute = &v1alpha1.MetricsRouteProof{Connector: connector, RuleDigest: digest, Verdict: v, CheckedAt: metav1.NewTime(at)}
+	return rv
+}
+
+// policyScheme is the scheme of a fake API server with the Coach's kinds,
+// the gateway's policies left unstructured.
+func policyScheme(t *testing.T) *runtime.Scheme {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	return scheme
 }
 
 // A condition's status.
@@ -68,7 +113,7 @@ func says(p *unstructured.Unstructured, accepted, reason, attached string, gener
 		written = append(written, o)
 	}
 	p.Object[statusField] = map[string]any{"ancestors": []any{map[string]any{
-		"ancestorRef": map[string]any{"name": "agentgateway-proxy"}, "controllerName": "agentgateway.dev/agentgateway", "conditions": written,
+		"ancestorRef": map[string]any{nameField: gatewayName}, "controllerName": "agentgateway.dev/agentgateway", "conditions": written,
 	}}}
 }
 
@@ -104,6 +149,16 @@ func TestMetricsRouteCallers(t *testing.T) {
 	if err := unstructured.SetNestedField(allow.Object, "Allow", "spec", "traffic", "authorization", "action"); err != nil {
 		t.Fatal(err)
 	}
+	changed := func(value any, field ...string) *unstructured.Unstructured {
+		p := with(operator, yes, conditionAccepted, yes, 2)
+		if err := unstructured.SetNestedField(p.Object, value, field...); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	issuer := with(operator, yes, conditionAccepted, yes, 2)
+	providers, _, _ := unstructured.NestedSlice(issuer.Object, "spec", "traffic", "jwtAuthentication", "providers")
+	providers[0].(map[string]any)["audiences"] = []any{"elsewhere"}
 	rotated := testBib()
 	rotated.Keys = func() bib.Keys { return bib.Keys{Issuer: testKeys.Issuer, JWKS: `{"keys":[{}]}`} }
 	unknown := testBib()
@@ -122,6 +177,10 @@ func TestMetricsRouteCallers(t *testing.T) {
 		"the agent, as in its own slot":   {testBib(), with([]string{testAgent}, yes, conditionAccepted, yes, 2), notAlone},
 		"the agent beside the operator":   {testBib(), with([]string{testAgent, testOperator}, yes, conditionAccepted, yes, 2), notAlone},
 		"a policy that does not require":  {testBib(), allow, notAlone},
+		"on another route":                {testBib(), changed([]any{onRoute("other")}, "spec", "targetRefs"), notAlone},
+		"on two routes":                   {testBib(), changed([]any{onRoute(routes.MCPRouteName(roleOf(c), connProm)), onRoute("other")}, "spec", "targetRefs"), notAlone},
+		"a token that is optional":        {testBib(), changed("Permissive", "spec", "traffic", "jwtAuthentication", "mode"), notAlone},
+		"another audience":                {testBib(), changed(providers, "spec", "traffic", "jwtAuthentication", "providers"), notAlone},
 		"nobody, for want of keys":        {testBib(), bib.AgentPolicy(ns, routes.MCPRouteName(roleOf(c), connProm), bib.Keys{}, operator), notAlone},
 		"not judged at its generation":    {testBib(), with(operator, yes, conditionAccepted, yes, 1), notYet},
 		"refused":                         {testBib(), with(operator, no, "Invalid", yes, 2), "refuses"},
@@ -132,27 +191,26 @@ func TestMetricsRouteCallers(t *testing.T) {
 		"an operator that has no subject": {nobody, with(operator, yes, conditionAccepted, yes, 2), notChecked},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(calls.DeepCopy())
+			b := fake.NewClientBuilder().WithScheme(policyScheme(t)).WithObjects(calls.DeepCopy())
 			if tc.policy != nil {
 				b = b.WithObjects(tc.policy)
 			}
-			r := &Reconciler{Client: b.Build(), Bib: tc.bib, MetricsProof: proven}
+			r := &Reconciler{Client: b.Build(), Bib: tc.bib}
+			if err := r.Create(t.Context(), checked(c, "r", connProm, digestOf(t, r.Client, c, connProm), v1alpha1.MetricsRouteProven, time.Now())); err != nil {
+				t.Fatal(err)
+			}
 			conn := &v1alpha1.TakeCareConnector{Name: connProm, Namespace: ns}
 			conn.Status.Tools = tools([]string{collect.QueryTool})
-			m, problem, err := r.metricsRoute(t.Context(), c, conn)
+			m, state, err := r.metricsRoute(t.Context(), c, conn)
 			if err != nil {
 				t.Fatal(err)
 			}
+			problem := state.Problem
 			if (problem == "") != (tc.problem == "") || !strings.Contains(problem, tc.problem) || (len(m.Tools) == 0) != (tc.problem != "") {
 				t.Errorf("tools %v, problem %q; want %q", m.Tools, problem, tc.problem)
 			}
 		})
 	}
-}
-
-// proven is a review whose canaries proved the rule.
-func proven(context.Context, *v1alpha1.TakeCareCoach, string, string) (callrule.Record, error) {
-	return callrule.Record{Run: "review r", Proven: true}, nil
 }
 
 // The policy that admits the operator alone comes with the metrics route,
@@ -163,7 +221,7 @@ func proven(context.Context, *v1alpha1.TakeCareCoach, string, string) (callrule.
 func TestCallersBeforeTools(t *testing.T) {
 	t.Parallel()
 	const coachName = "callers"
-	f := start(t, func(r *Reconciler) { r.Bib, r.MetricsProof = testBib(), proven })
+	f := start(t, func(r *Reconciler) { r.Bib = testBib() })
 	f.platform(t)
 	f.connector(t, connK8s, v1alpha1.ConnectorCluster, k8sTools, true)
 	query := tools([]string{collect.QueryTool})
@@ -196,11 +254,28 @@ func TestCallersBeforeTools(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// prove leaves a review whose canaries the rule on the route refused.
+	proofs := 0
+	prove := func(connector string) {
+		t.Helper()
+		proofs++
+		c := f.getCoach(t, coachName)
+		rv := checked(c, fmt.Sprintf("proof-%d", proofs), connector, digestOf(t, f.c, c, connector), v1alpha1.MetricsRouteProven, time.Now())
+		done := rv.Status
+		rv.UID = ""
+		if err := f.c.Create(context.Background(), rv); err != nil {
+			t.Fatal(err)
+		}
+		if err := testenv.UpdateStatus(context.Background(), f.c, rv, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status = done }); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// opens checks the way to an open route: the rule enforced, the
 	// operator's policy there, and no tool until the gateway enforces it.
 	opens := func(connector string) {
 		t.Helper()
 		enforce(routes.CallsPolicyName(role, connector))
+		prove(connector)
 		eventually(t, "the operator alone on "+connector, func() (bool, string) {
 			got := callers(connector)
 			return got == bib.AgentExpression(testKeys.Issuer, []string{testOperator}), got
@@ -248,9 +323,16 @@ func TestCallersBeforeTools(t *testing.T) {
 		got := f.expression(t, route(connDep))
 		return strings.Contains(got, listDeployments), got
 	})
-	if err := routes.ApplyBib(context.Background(), f.c, role, bib.AgentPolicy(ns, route(connDep), testKeys, []string{testAgent})); err != nil {
+	// Its policy admits the operator too, as when it was bound as cluster:
+	// the operator goes, though the agent is not rendered.
+	agent := bib.Subject(engineNS, v1alpha1.CoachAgentPrefix+coachName)
+	if err := routes.ApplyBib(context.Background(), f.c, role, bib.AgentPolicy(ns, route(connDep), testKeys, []string{testOperator, agent})); err != nil {
 		t.Fatal(err)
 	}
+	eventually(t, "the agent alone on "+connDep, func() (bool, string) {
+		got := callers(connDep)
+		return got == bib.AgentExpression(testKeys.Issuer, []string{agent}), got
+	})
 	enforce(route(connDep) + bib.PolicySuffix)
 	f.update(t, coachName, func(c *v1alpha1.TakeCareCoach) {
 		c.Spec.Connectors.Changes, c.Spec.Connectors.Metrics = nil, connDep

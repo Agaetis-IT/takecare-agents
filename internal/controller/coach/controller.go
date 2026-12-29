@@ -32,7 +32,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
@@ -102,11 +105,11 @@ type Reconciler struct {
 	// Lookup places the scope's entities through the bound Map, for the
 	// scope overlap; nil asks nothing.
 	Lookup *coverage.Lookup
-	// MetricsProof opens the metrics route (spec 19 §11). Nil until the
-	// reviews prove its rule: the route stays closed.
-	MetricsProof MetricsProof
 	// Now is time.Now when nil; tests inject a clock.
 	Now func() time.Time
+	// Metrics holds the findings and the peaks of each Coach; nil says
+	// nothing.
+	Metrics *ReviewMetrics
 
 	mu sync.Mutex
 	// said holds, per Coach and event reason, what an event last said: a
@@ -321,23 +324,36 @@ func (r *Reconciler) reconcileCoach(ctx context.Context, c *v1alpha1.TakeCareCoa
 // route is the collector's, under its argument rule (metricsRoute): the
 // policy that admits the operator alone on it comes first, whatever the
 // agent's state, so that a connector moved from one of the agent's slots
-// admits the agent no more. A route that fails to apply does not stop the
-// others, the A2A and model routes or the prune: its previous objects are
-// kept as they are, and the failures are returned together, so the Coach
-// is reconciled again.
+// admits the agent no more. The policy another route has already follows
+// its connector's slot at once too. A route that fails to apply does not
+// stop the others, the A2A and model routes or the prune: its previous
+// objects are kept as they are, and the failures are returned together, so
+// the Coach is reconciled again.
 func (r *Reconciler) render(ctx context.Context, c *v1alpha1.TakeCareCoach, role routes.Role, gw routes.Gateway, b binding, model string) error {
 	keep := map[string]bool{}
 	var errs []error
 	for _, m := range b.all() {
 		keep[m.Connector] = true
-		if b.metricsRoute != nil && m.Connector == b.metricsRoute.Connector && r.Bib != nil {
-			if err := r.Bib.Close(ctx, r.Client, role, routes.MCPRouteName(role, m.Connector)); err != nil {
-				errs = append(errs, fmt.Errorf("route to connector %s: %w", m.Connector, err))
-				continue
+		metrics, admitted := b.metricsRoute != nil && m.Connector == b.metricsRoute.Connector, false
+		name := routes.MCPRouteName(role, m.Connector)
+		var err error
+		switch {
+		case metrics:
+			admitted, _, err = callrule.Admits(ctx, r.Client, role, m.Connector, collect.QueryTool)
+			if err == nil && r.Bib != nil {
+				err = r.Bib.Close(ctx, r.Client, role, name)
 			}
+		case r.Bib != nil:
+			agent := bib.Subject(r.EngineNamespace, coachagent.AgentName(c))
+			err = r.Bib.Renew(ctx, r.Client, role, bibRoutesOf(r.Bib, c, []string{name}, agent, nil)[0])
 		}
-		if err := routes.EnsureMCP(ctx, r.Client, gw, role, m); err != nil {
+		if err == nil {
+			err = routes.EnsureMCP(ctx, r.Client, gw, role, m)
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("route to connector %s: %w", m.Connector, err))
+		} else if metrics {
+			r.sayMetricsRoute(c, m.Connector, admitted, b.metricsState)
 		}
 	}
 	if err := routes.EnsureA2A(ctx, r.Client, gw, role, r.Engine.Endpoint(r.EngineNamespace, coachagent.AgentName(c))); err != nil {
@@ -364,6 +380,7 @@ func (r *Reconciler) remove(ctx context.Context, c *v1alpha1.TakeCareCoach) erro
 		return err
 	}
 	r.forget(c)
+	r.Metrics.Forget(c)
 	controllerutil.RemoveFinalizer(c, Finalizer)
 	if err := r.Update(ctx, c); err != nil {
 		return fmt.Errorf("remove the finalizer of %s: %w", c.Name, err)

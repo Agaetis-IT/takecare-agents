@@ -85,19 +85,21 @@ func (c *Client) ProposeCanary(ctx context.Context, ep Endpoint) (CanaryVerdict,
 // noTool is a tool of ours that no server has and no route lists.
 const noTool = "takecare_canary"
 
-// QueryCanaries sends the three calls the rule on a Coach's metrics route
-// must refuse, and says the worst of what the gateway did with them: only
-// three refusals prove the rule. Two are callrule.Rule.Canaries, made from
-// the admitted call. The third is the admitted call to a tool the route
-// never lists, which shows that the 403 is the gateway's: the rule answers
-// it, and without the rule the route's tool list refuses the call
-// (CanaryClosed). All skip Allowed, which would refuse them; their answers
-// are dropped unread. The status is that verdict's.
-func (c *Client) QueryCanaries(ctx context.Context, ep Endpoint, admitted map[string]any) (CanaryVerdict, int) {
+// QueryCanaries sends the calls the rule on a Coach's metrics route must
+// refuse, and says the worst of what the gateway did with them: only a
+// refusal of each proves the rule. All but one are callrule.Rule.Canaries,
+// made from the admitted call and from the namespaces gone from the scope
+// since the last proof, which only the newest rule refuses. The other is
+// the admitted call to a tool the route never lists, which shows that the
+// 403 is the gateway's: the rule answers it, and without the rule the
+// route's tool list refuses the call (CanaryClosed). All skip Allowed,
+// which would refuse them; their answers are dropped unread. The status is
+// that verdict's.
+func (c *Client) QueryCanaries(ctx context.Context, ep Endpoint, admitted map[string]any, gone []string) (CanaryVerdict, int) {
 	if ep.CoachQueries == nil {
 		return CanaryPending, 0
 	}
-	calls, err := ep.CoachQueries.Canaries(admitted)
+	calls, err := ep.CoachQueries.Canaries(admitted, gone)
 	if err != nil {
 		return CanaryPending, 0
 	}

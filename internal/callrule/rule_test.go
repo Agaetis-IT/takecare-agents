@@ -4,16 +4,22 @@
 package callrule
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 )
 
 const (
-	shop = "shop"
+	shop, pay, old = "shop", "pay", "old"
 	// wide is the cluster-wide shape.
 	wide = `c{x="y"}`
 )
+
+// scoped is the scoped shape on one namespace.
+func scoped(ns string) string {
+	return `a{namespace="` + ns + `", x!=""}[5m] / b{namespace="` + ns + `"}`
+}
 
 func catalog() Catalog {
 	return Catalog{
@@ -23,7 +29,7 @@ func catalog() Catalog {
 }
 
 func TestRuleAdmits(t *testing.T) {
-	r, err := catalog().Rule([]string{shop, "pay", shop})
+	r, err := catalog().Rule([]string{shop, pay, shop})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +37,7 @@ func TestRuleAdmits(t *testing.T) {
 	const good = `a{namespace="shop", x!=""}[5m] / b{namespace="pay"}`
 	for q, want := range map[string]bool{
 		good: true, wide: true,
-		strings.Replace(good, shop, "web", 1): false, strings.Replace(good, "pay", "web", 1): false,
+		strings.Replace(good, shop, "web", 1): false, strings.Replace(good, pay, "web", 1): false,
 		strings.Replace(good, "5m", "0m", 1): false, good + " ": false, `c{x="yy"}`: false,
 		// Everything in a shape but its holes is literal.
 		strings.Replace(good, "/", "|", 1): false, `c{xx"y"}`: false,
@@ -43,7 +49,7 @@ func TestRuleAdmits(t *testing.T) {
 	if r.Admits("other", args(good)) || (*Rule)(nil).Admits("ask", args(good)) || r.Admits("ask", args(1)) || r.Admits("ask", nil) {
 		t.Error("another tool, no rule, a number or no argument is admitted")
 	}
-	other, err := catalog().Rule([]string{"pay", shop})
+	other, err := catalog().Rule([]string{pay, shop})
 	if err != nil || other.CEL() != r.CEL() {
 		t.Errorf("the order of the scope changes the rule: %v", err)
 	}
@@ -55,7 +61,7 @@ func TestCanaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	from := map[string]any{"q": wide, "n": "2"}
-	calls, err := r.Canaries(from)
+	calls, err := r.Canaries(from, nil)
 	if err != nil || len(calls) != 2 || calls[0]["q"] != "up" || calls[0]["n"] != "2" || len(calls[0]) != 2 ||
 		calls[1]["q"] != from["q"] || calls[1][CanaryKey] == nil || len(calls[1]) != 3 || len(from) != 2 {
 		t.Errorf("Canaries = %v, %v", calls, err)
@@ -63,11 +69,55 @@ func TestCanaries(t *testing.T) {
 	if slices.ContainsFunc(calls, func(c map[string]any) bool { return r.Admits("ask", c) }) {
 		t.Error("a canary is admitted")
 	}
-	if _, err := r.Canaries(map[string]any{"q": "up", "n": "2"}); err == nil {
+	if _, err := r.Canaries(map[string]any{"q": "up", "n": "2"}, nil); err == nil {
 		t.Error("canaries made from a refused call: a refusal would prove nothing")
 	}
-	if _, err := (*Rule)(nil).Canaries(from); err == nil {
+	if _, err := (*Rule)(nil).Canaries(from, nil); err == nil {
 		t.Error("canaries of no rule")
+	}
+}
+
+// One canary per namespace gone from the scope: refused by the new rule,
+// admitted by the one before it.
+func TestCanariesOfGoneNamespaces(t *testing.T) {
+	now, err := catalog().Rule([]string{shop})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := catalog().Rule([]string{shop, pay, old})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := map[string]any{"q": scoped(shop), "n": "2"}
+	calls, err := now.Canaries(from, []string{old, pay})
+	if err != nil || len(calls) != 4 || calls[2]["q"] != scoped(old) || calls[3]["q"] != scoped(pay) {
+		t.Fatalf("Canaries = %v, %v", calls, err)
+	}
+	for _, c := range calls[2:] {
+		if now.Admits("ask", c) || !before.Admits("ask", c) {
+			t.Errorf("the canary %v does not tell the new rule from the one before", c)
+		}
+	}
+	many := make([]string, MaxGone+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("ns-%d", i)
+	}
+	if calls, err := now.Canaries(from, many[:MaxGone]); err != nil || len(calls) != MaxGone+2 {
+		t.Errorf("%d namespaces: %d calls, %v", MaxGone, len(calls), err)
+	}
+	for name, tc := range map[string]struct {
+		from map[string]any
+		gone []string
+	}{
+		"a namespace still in the scope":       {from, []string{shop}},
+		"a value that leaves its quotes":       {from, []string{`old"} or up{a="`}},
+		"no namespace":                         {from, []string{""}},
+		"one namespace too many":               {from, many},
+		"an admitted call without a namespace": {map[string]any{"q": wide, "n": "2"}, []string{old}},
+	} {
+		if calls, err := now.Canaries(tc.from, tc.gone); err == nil {
+			t.Errorf("%s: %v", name, calls)
+		}
 	}
 }
 

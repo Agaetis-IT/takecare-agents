@@ -30,7 +30,7 @@ import (
 // operator's own rights.
 func TestRunnerEnds(t *testing.T) {
 	t.Parallel()
-	for _, e := range ends {
+	for _, e := range slices.Concat(ends, posts) {
 		t.Run(e.name, func(t *testing.T) {
 			t.Parallel()
 			e.run(fakeStage(t))
@@ -42,7 +42,7 @@ func TestRunnerUnderTheOperatorsRoles(t *testing.T) {
 	t.Parallel()
 	admin, operator, live := realServer(t)
 	newStage(t, admin, operator, live).build()
-	for _, e := range ends {
+	for _, e := range slices.Concat(ends, posts) {
 		t.Run(e.name, func(t *testing.T) {
 			s := newStage(t, admin, operator, live)
 			e.run(s)
@@ -59,11 +59,14 @@ func TestRunnerUnderTheOperatorsRoles(t *testing.T) {
 	}
 }
 
-// ends are the ends of a review (spec 19 §9).
-var ends = []struct {
+// play is one story of the runner's.
+type play struct {
 	name string
 	run  func(*stage)
-}{
+}
+
+// ends are the ends of a review (spec 19 §9).
+var ends = []play{
 	{"completed", func(s *stage) {
 		s.play()
 		s.ready("a", nil)
@@ -129,7 +132,7 @@ var ends = []struct {
 		s.engine.set("")
 		s.play()
 		s.ready("a", nil)
-		s.review("kept", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.Finalizers = []string{"test.example/keep"} })
+		s.review("kept", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.Finalizers = []string{keeps} })
 		rv := s.following("kept")
 		s.delete(rv)
 		s.nothing(s.phase("kept", v1alpha1.RunFailed, errGone.Error()))
@@ -139,10 +142,10 @@ var ends = []struct {
 		s.review("r", "a", nil)
 		first := s.following("r")
 		s.delete(first)
-		s.review("r", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = "uid-second" })
+		s.review("r", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = secondUID })
 		eventually(s.t, "the first one's task canceled", func() (bool, string) {
 			_, canceled := s.engine.seen()
-			return slices.Equal(canceled, []string{firstTask, "t-2"}), strings.Join(canceled, ", ")
+			return slices.Equal(canceled, []string{firstTask, secondTask}), strings.Join(canceled, ", ")
 		})
 		s.engine.set(engine.OutcomeCompleted)
 		second := s.phase("r", v1alpha1.RunCompleted, "")
@@ -562,7 +565,7 @@ func TestPrevious(t *testing.T) {
 		})
 	}
 	now := said("now", 0, func(rv *v1alpha1.TakeCarePeakReview) {
-		rv.Status.Peaks = []v1alpha1.ReviewedPeak{{Name: winter}, {Name: spring}, {Name: "autumn"}}
+		rv.Status.Peaks = []v1alpha1.ReviewedPeak{{Name: winter}, {Name: spring}, {Name: autumn}}
 	})
 	h := records{now,
 		said("silent", 1, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Silent = true }),

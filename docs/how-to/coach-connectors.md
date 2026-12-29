@@ -8,9 +8,30 @@ spec:
     cluster: [kubernetes]    # required
     metrics: prometheus      # required, exactly one
     changes: [deployments]   # optional
+    report: slack            # optional, where the reviews are posted
+  report:
+    apprentice: peaks-team   # a destination of the report connector
 ```
 
-The Coach is still being built. It runs its reviews on the cluster's objects and publishes none: read them with `kubectl get takecarepeakreviews`. Its metrics route stays closed until a review has proven the route's rule. Until then `ConnectorsReady` is `False` with reason `ConnectorsDegraded`, the Coach stays `Ready`, and each review names the checks it could not make without the series (`MetricsRouteUnproven` in `status.blindSpots`).
+## How the metrics route opens
+
+The Coach's metrics route is closed until a review has proven that the gateway enforces its argument rule. Each review proves it at its start, then reads the series: nothing is to be done by hand. Until the first one has, `ConnectorsReady` is `False` with reason `ConnectorsDegraded`, and the Coach stays `Ready`. A change of `scope.namespaces` closes the route until the next review.
+
+A review that could not prove it runs without the series, names the checks it could not make (`MetricsRouteUnproven` in `status.blindSpots`) and says what its canaries met in `status.metricsRoute.verdict`:
+
+- `Proven`, beside the blind spot: the rule holds, but the route did not open in time, or the metrics server did not answer the first query. The next review finds the route open. If it says the same, check that the metrics server answers.
+- `LetThrough`: the gateway let a refused call through. The route closes, with a `MetricsRouteClosed` event on the Coach. Look for another policy on the route that admits it.
+- `ToolListRefused`: the gateway does not enforce the rule. Read the status of the `AgentgatewayPolicy` whose name ends with `-calls`.
+- `NotChecked`: the gateway did not answer in time, or a policy changed meanwhile. The next review tries again.
+- No `status.metricsRoute`: a policy of the route is not accepted and attached yet, so no canary was sent.
+
+Give nobody `patch` or `update` on `takecarepeakreviews/status`: the route opens on the proof written there. The charts grant it to the operator alone.
+
+## Where the reviews are posted
+
+The operator posts each completed review through the connector bound as `report`, to `spec.report.apprentice` at the `Apprentice` level and to `spec.report.practitioner` above it. Without a destination at its level the review stays in its status, and `status.published.reason` says so; an `Apprentice` never posts to the `practitioner` destination. The review after a peak is posted only when something gave. A post that failed for good gives a `PublicationFailed` event and is not tried again: read the review with `kubectl get takecarepeakreview <name> -o yaml`.
+
+In the message, the verdicts, figures and changes are computed by the operator; what the agent wrote is quoted, after `the agent:`. A past peak has no verdict: what the review could not see of it is listed by name, and "No finding that the review could see" is not an all-clear. When the usage is unknown, the message says why in a few words; the detail is in the review's `UsageAttributed` condition.
 
 ## What the `cluster` connector must list
 
@@ -60,7 +81,7 @@ The Coach then binds `metrics: observability-metrics` and `changes: [observabili
 
 ## What the nodes can add
 
-The Coach checks that the cluster's nodes hold what a peak adds ([spec 19](../specs/19-coach.md) §5.5). The nodes' size and what is placed on them come from kube-state-metrics, through the `metrics` connector. What node autoscaling can add comes from one of the two sources below. Without either, a peak that lacks room on the nodes is reported with the blind spot `NodeAutoscalingUnknown`: autoscaling may cover it, and the review says it does not know. While the metrics route stays closed (above), no node is checked and no NodePool is read, whatever you turn on here.
+The Coach checks that the cluster's nodes hold what a peak adds ([spec 19](../specs/19-coach.md) §5.5). The nodes' size and what is placed on them come from kube-state-metrics, through the `metrics` connector. What node autoscaling can add comes from one of the two sources below. Without either, a peak that lacks room on the nodes is reported with the blind spot `NodeAutoscalingUnknown`: autoscaling may cover it, and the review says it does not know. A review that could not prove the metrics route (above) checks no node and reads no NodePool, whatever you turn on here; the next one that proves it does both.
 
 **Bind one `cluster` connector.** Kube-state-metrics does not say which cluster a node is of, so a Coach with several cluster connectors has no node checks and its peaks are `Unknown` at best. For the same reason, the Prometheus behind its `metrics` connector must scrape that one cluster only: the Coach cannot tell another cluster's nodes from its own.
 

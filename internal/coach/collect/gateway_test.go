@@ -300,7 +300,7 @@ func TestCoachRouteOnTheGateway(t *testing.T) {
 		}
 		for path, want := range map[string]mcp.CanaryVerdict{openPath: mcp.CanaryRefused, closedPath: mcp.CanaryRefused, noRulePath: mcp.CanaryLetThrough, noRuleClosedPath: mcp.CanaryClosed} {
 			ep.URL = at + path
-			if got, status := c.QueryCanaries(t.Context(), ep, canary); got != want {
+			if got, status := c.QueryCanaries(t.Context(), ep, canary, nil); got != want {
 				t.Errorf("the canaries on %s: %s (%d), want %s", path, got, status, want)
 			}
 			upstream.take()
@@ -310,7 +310,7 @@ func TestCoachRouteOnTheGateway(t *testing.T) {
 			denies.Store(&says)
 			for path, want := range map[string]mcp.CanaryVerdict{openPath: mcp.CanaryRefused, closedPath: mcp.CanaryRefused, noRulePath: mcp.CanaryClosed, noRuleClosedPath: mcp.CanaryClosed} {
 				ep.URL = at + path
-				if got, status := c.QueryCanaries(t.Context(), ep, canary); got != want {
+				if got, status := c.QueryCanaries(t.Context(), ep, canary, nil); got != want {
 					t.Errorf("the canaries on %s, the server answering 403 %.8q: %s (%d), want %s", path, says, got, status, want)
 				}
 			}

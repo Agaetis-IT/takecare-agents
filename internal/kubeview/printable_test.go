@@ -27,6 +27,20 @@ func TestPrintable(t *testing.T) {
 	}
 }
 
+// No character that reads as a double quote is left, and nothing else
+// changes.
+func TestUnquoted(t *testing.T) {
+	const quotes = "\"“”„‟❝❞❠〝〞〟＂″‶ʺˮ"
+	for _, q := range quotes {
+		if got := Unquoted("a" + string(q) + "b"); got != "a'b" {
+			t.Errorf("%U: %q", q, got)
+		}
+	}
+	if plain := "l'été « 10 % » – 日本"; Unquoted(plain) != plain {
+		t.Errorf("%q", Unquoted(plain))
+	}
+}
+
 // A one-line field keeps one line: a value cannot forge a row or a cell.
 func TestLine(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{

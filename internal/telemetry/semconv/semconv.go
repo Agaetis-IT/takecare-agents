@@ -133,6 +133,21 @@ const (
 	MaintenancePullRequests = "takecare.maintenance.pull_requests"
 	MaintenanceConnector    = "takecare.maintenance.connector"
 
+	// A review of the Coach (spec 19 §15): its record and trigger, on the
+	// root span; the metrics connector whose rule was checked; what the
+	// collector found and could not see, on its span and each layer's; a
+	// catalog query's id, and how many were asked and answered, on that
+	// query's span. Never an answer, nor a peak's name.
+	PeakReviewName       = "takecare.peakreview.name"
+	PeakReviewTrigger    = "takecare.peakreview.trigger"
+	PeakReviewConnector  = "takecare.peakreview.connector"
+	PeakReviewLayer      = "takecare.peakreview.layer"
+	PeakReviewFindings   = "takecare.peakreview.findings"
+	PeakReviewBlindSpots = "takecare.peakreview.blind_spots"
+	PeakReviewQuery      = "takecare.peakreview.query"
+	PeakReviewAsked      = "takecare.peakreview.asked"
+	PeakReviewAnswered   = "takecare.peakreview.answered"
+
 	// A sweep of the Pisteur (spec 17 §12), on the root span "pisteur
 	// sweep": its outcome, the open findings in all, and the counts by
 	// family and severity as "family/severity=n"; a check's id, state and
@@ -200,6 +215,20 @@ const (
 	// and the propose server's result read from the run's history:
 	// opened, reused or refused.
 	MetricProposals = "takecare_proposals_total"
+)
+
+// The Coach's metrics (spec 19 §15). No label holds an id or a peak's name.
+const (
+	// MetricPeakReviews counts the peak reviews ended, per Coach, trigger
+	// and result.
+	MetricPeakReviews = "takecare_peak_reviews_total"
+	// MetricPeakFindings is the findings of each Coach's last completed
+	// review, per layer and severity.
+	MetricPeakFindings = "takecare_peak_findings"
+	// MetricPeakReadiness is each Coach's coming peaks, per verdict.
+	MetricPeakReadiness = "takecare_peak_readiness"
+	// MetricCoachCollect is how long the collections take, per Coach.
+	MetricCoachCollect = "takecare_coach_collect_duration_seconds"
 )
 
 // The Pisteur's metrics (spec 17 §12). No label holds an id.

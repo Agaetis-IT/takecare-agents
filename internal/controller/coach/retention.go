@@ -36,8 +36,9 @@ const (
 // many they are, each Coach keeps its newest ended review and, for each
 // peak still in its spec, the newest ended review of that peak and the one
 // its floor comes from. Where that newest one failed, was dropped or is
-// silent, the newest completed, non-silent one is kept beside it. A Queued
-// or Running review is never deleted.
+// silent, the newest completed, non-silent one is kept beside it; so is
+// the one that checked the Coach's metrics route last. A Queued or Running
+// review is never deleted.
 type Sweeper struct {
 	Client    client.Client
 	Namespace string
@@ -184,5 +185,8 @@ func kept(c *v1alpha1.TakeCareCoach, h records) records {
 		covering, _ := h.covering(p)
 		add(covering)
 	}
+	// What its canaries found stands until the next ones': without it an
+	// older proof would count again.
+	add(h.lastProof(c, c.Spec.Connectors.Metrics))
 	return out
 }

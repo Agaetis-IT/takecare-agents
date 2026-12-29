@@ -99,7 +99,19 @@ type MCP struct {
 	// requests without a tool (initialize, tools/list), which have no
 	// mcp.tool. It is rendered behind MCPRequest.
 	CallRule string
+	// CallNamespaces are the namespaces the call rules rendered on the
+	// route since its last proof admit, this one's included: what the next
+	// proof must show refused, once taken out of the scope (spec 19 §11).
+	// Written on the rule's policy, in the same apply as the rule, as
+	// CallNamespacesAnnotation. Not a part of the rule.
+	CallNamespaces []string
 }
+
+// CallNamespacesAnnotation holds MCP.CallNamespaces on the call rule's
+// policy, joined by commas. An annotation leaves the policy's generation as
+// it is, so the gateway's verdict on the rule stands when a proof resets
+// it.
+const CallNamespacesAnnotation = "takecare.agaetis.fr/call-rule-namespaces"
 
 // MCPRequest is what a route-level rule requires before its own body: a
 // request the gateway read as MCP JSON-RPC, or one of the two methods the
@@ -231,6 +243,9 @@ func EnsureMCP(ctx context.Context, c client.Client, g Gateway, r Role, m MCP) e
 	// its own on the route, removed when the route no longer carries one.
 	calls := r.object(PolicyGVK, CallsPolicyName(r, m.Connector))
 	if m.CallRule != "" {
+		if len(m.CallNamespaces) > 0 {
+			calls.SetAnnotations(map[string]string{CallNamespacesAnnotation: strings.Join(m.CallNamespaces, ",")})
+		}
 		calls.Object["spec"] = map[string]any{
 			"targetRefs": []any{map[string]any{keyGroup: gatewayAPIGroup, keyKind: HTTPRouteGVK.Kind, keyName: name}},
 			"traffic": map[string]any{"authorization": map[string]any{

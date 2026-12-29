@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -263,8 +264,11 @@ func TestBackstop(t *testing.T) {
 			})
 			d.now = clock0.Add(tc.after)
 			q := d.queuer(tc.runs)
-			q.ScrapeWait = 30 * time.Second
+			q.ScrapeWait, q.Metrics = 30*time.Second, testMetrics(t)
 			rv := d.queue(q, "running")
+			if n := testutil.CollectAndCount(q.Metrics.Ended); (n == 1) != tc.ended {
+				t.Errorf("%d results counted, want ended %t", n, tc.ended)
+			}
 			abandoned := rv.Status.Phase == v1alpha1.RunFailed && strings.HasPrefix(rv.Status.Reason, v1alpha1.ReasonAbandoned) &&
 				meta.IsStatusConditionFalse(rv.Status.Conditions, v1alpha1.ConditionUsageAttributed)
 			if abandoned != tc.ended || (len(d.events()) == 1) != tc.ended {

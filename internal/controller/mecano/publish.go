@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -112,51 +111,6 @@ func posted(mt *v1alpha1.TakeCareMaintenance) bool {
 	return p != nil && p.OK && p.Destination != ""
 }
 
-// publishLocks serialize one Mécano's publications: from reading its
-// last posted maintenance to recording the outcome, so that two
-// publications of the same Mécano never compare with the same reference,
-// nor post the same maintenance twice. A lock goes when no one holds or
-// waits for it.
-type publishLocks struct {
-	mu    sync.Mutex
-	locks map[types.NamespacedName]*publishLock
-}
-
-type publishLock struct {
-	ch    chan struct{} // holds one token while the lock is held
-	users int           // holders and waiters
-}
-
-// lock takes the Mécano's lock, or gives up when ctx ends; unlock is
-// called once, after a successful lock.
-func (l *publishLocks) lock(ctx context.Context, mecano types.NamespacedName) (unlock func(), err error) {
-	l.mu.Lock()
-	if l.locks == nil {
-		l.locks = map[types.NamespacedName]*publishLock{}
-	}
-	e := l.locks[mecano]
-	if e == nil {
-		e = &publishLock{ch: make(chan struct{}, 1)}
-		l.locks[mecano] = e
-	}
-	e.users++
-	l.mu.Unlock()
-	release := func() {
-		l.mu.Lock()
-		if e.users--; e.users == 0 {
-			delete(l.locks, mecano)
-		}
-		l.mu.Unlock()
-	}
-	select {
-	case e.ch <- struct{}{}:
-		return func() { <-e.ch; release() }, nil
-	case <-ctx.Done():
-		release()
-		return nil, ctx.Err()
-	}
-}
-
 // startPublish publishes a completed maintenance in a goroutine of its
 // own, so that its retries hold neither the Mécano's next maintenance nor
 // the queue; the publication's span is a child of parent, the
@@ -171,7 +125,7 @@ func (w *Runner) startPublish(ctx context.Context, key types.NamespacedName, par
 // publish posts a Completed maintenance not yet published through its
 // Mécano's report connector, when it has news, and records the outcome in
 // status.published, written once; a final failure is also a warning
-// event. One Mécano's publications run one at a time (publishLocks). At
+// event. One Mécano's publications run one at a time (report.Locks). At
 // least once: an operator stopped between the post and the record posts
 // again, with the same idempotency key.
 func (w *Runner) publish(ctx context.Context, key types.NamespacedName, parent trace.SpanContext) {
@@ -180,7 +134,7 @@ func (w *Runner) publish(ctx context.Context, key types.NamespacedName, parent t
 	if !w.toPublish(ctx, key, &mt) {
 		return
 	}
-	unlock, err := w.publishing.lock(ctx, types.NamespacedName{Namespace: mt.Namespace, Name: mt.Spec.MecanoRef.Name})
+	unlock, err := w.publishing.Lock(ctx, types.NamespacedName{Namespace: mt.Namespace, Name: mt.Spec.MecanoRef.Name})
 	if err != nil {
 		return // the operator stops: the next leader publishes
 	}

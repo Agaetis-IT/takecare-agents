@@ -33,10 +33,10 @@ var CoachNodePool = [2]string{"karpenter.sh/v1", "NodePool"}
 type CallRule interface {
 	// Tool is the one tool it admits, Admits whether a call passes, and
 	// Canaries the calls to that tool it must refuse, made from one it
-	// admits.
+	// admits and from the namespaces gone from its scope.
 	Tool() string
 	Admits(tool string, args map[string]any) bool
-	Canaries(admitted map[string]any) ([]map[string]any, error)
+	Canaries(admitted map[string]any, gone []string) ([]map[string]any, error)
 }
 
 // maxCoachBody bounds the body of one response on a Coach endpoint: an

@@ -28,6 +28,12 @@ import (
 // nodes, with one NodePool that has room for a part of them.
 const lackingNodes = "../../coach/collect/acceptance/testdata/cases/nodes-pool-exceeded"
 
+const (
+	checkNodes = "N-CAP"
+	// everyPool is the list call on NodePools, in what poolCalls keeps.
+	everyPool = "every pool"
+)
+
 // ofCase reads a file of lackingNodes.
 func ofCase(t *testing.T, file string, into any) {
 	t.Helper()
@@ -51,7 +57,7 @@ func (p *poolCalls) Call(ctx context.Context, ep mcp.Endpoint, tool string, args
 	if args["kind"] == mcp.CoachNodePool[1] {
 		name, ok := args["name"].(string)
 		if !ok {
-			name = "every pool"
+			name = everyPool
 		}
 		p.asked = append(p.asked, name)
 	}
@@ -61,8 +67,8 @@ func (p *poolCalls) Call(ctx context.Context, ep mcp.Endpoint, tool string, args
 
 // The connector's field alone opens the NodePools (spec 19 §4.1): without
 // it none is asked for, and the review says that node autoscaling is not
-// known (§5.5, rule 1). The metrics are the test's: the runner proves no
-// route to them yet, and without them no node is compared.
+// known (§5.5, rule 1). The metrics are the test's; nodesOnceProven reads
+// them through the runner.
 func TestNodePoolsOnTheConnectorsField(t *testing.T) {
 	t.Parallel()
 	const unknown = "NodeAutoscalingUnknown nodes"
@@ -72,7 +78,7 @@ func TestNodePoolsOnTheConnectorsField(t *testing.T) {
 		room        string
 		blind       []string
 	}{
-		{"says true", `{"readNodePools": true}`, []string{"every pool", "general"}, "0.25", nil},
+		{"says true", `{"readNodePools": true}`, []string{everyPool, "general"}, "0.25", nil},
 		{"says false", `{"readNodePools": false}`, nil, "", []string{unknown}},
 		{"absent", `{}`, nil, "", []string{unknown}},
 	} {
@@ -112,7 +118,7 @@ func TestNodePoolsOnTheConnectorsField(t *testing.T) {
 			if d := cmp.Diff(tc.asked, asked); d != "" {
 				t.Errorf("calls on NodePools:\n%s", d)
 			}
-			i := slices.IndexFunc(res.Findings, func(f v1alpha1.PeakFinding) bool { return f.Check == "N-CAP" })
+			i := slices.IndexFunc(res.Findings, func(f v1alpha1.PeakFinding) bool { return f.Check == checkNodes })
 			if i < 0 {
 				t.Fatalf("no N-CAP in %+v", res.Findings)
 			}
@@ -142,6 +148,17 @@ func TestNodePoolsOnTheConnectorsField(t *testing.T) {
 // says which calls asked for NodePools.
 func collectCase(t *testing.T, in collect.Input) (collect.Result, []string) {
 	t.Helper()
+	caller := lacking(t)
+	res, err := collect.Collect(t.Context(), caller, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res, caller.asked
+}
+
+// lacking answers from the objects and the series of lackingNodes.
+func lacking(t *testing.T) *poolCalls {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(lackingNodes, "objects.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -159,10 +176,61 @@ func collectCase(t *testing.T, in collect.Input) (collect.Result, []string) {
 	if replay, err = replay.With(series); err != nil {
 		t.Fatal(err)
 	}
-	caller := &poolCalls{replay: replay}
-	res, err := collect.Collect(t.Context(), caller, in)
-	if err != nil {
-		t.Fatal(err)
+	return &poolCalls{replay: replay}
+}
+
+// nodesOnceProven is the node layer through the runner: a review that
+// proves no route compares no node and asks for no NodePool, whatever the
+// connector's field says; the next one proves it, and reads both.
+func nodesOnceProven(p *proofStage) {
+	ctx, key := context.Background(), client.ObjectKey{Namespace: ns, Name: connK8s}
+	field := func(on bool) {
+		var conn v1alpha1.TakeCareConnector
+		if err := p.c.Get(ctx, key, &conn); err != nil {
+			p.t.Fatal(err)
+		}
+		conn.Spec.Kubernetes.ReadNodePools = on
+		if err := p.c.Update(ctx, &conn); err != nil {
+			p.t.Fatal(err)
+		}
 	}
-	return res, caller.asked
+	field(true)
+	defer field(false)
+	p.update(p.t, p.name, func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks[0].LoadPercent = 300 }) // the case's
+	cluster := lacking(p.t)
+	p.gw.next, p.gw.silent = cluster, true
+	p.start()
+	p.admits(string(shop))
+	nodes := func(rv *v1alpha1.TakeCarePeakReview) (room string, found bool) {
+		for _, f := range rv.Status.Findings {
+			for _, fact := range f.Facts {
+				if f.Check == checkNodes && fact.Name == "cpuRoom" {
+					room = fact.Value
+				}
+			}
+			found = found || f.Check == checkNodes
+		}
+		return room, found
+	}
+
+	rv := p.reviewed("r")
+	p.found(rv, v1alpha1.MetricsRouteNotChecked, false)
+	if _, found := nodes(rv); found || len(cluster.asked) != 0 {
+		p.t.Errorf("without a proof: N-CAP %t, NodePools asked %v", found, cluster.asked)
+	}
+	if !slices.ContainsFunc(rv.Status.BlindSpots, func(b v1alpha1.PeakBlindSpot) bool {
+		return b.Reason == v1alpha1.PeakBlindMetricsRouteUnproven && slices.Contains(b.Checks, checkNodes)
+	}) {
+		p.t.Errorf("N-CAP is not among the blind spots: %+v", rv.Status.BlindSpots)
+	}
+
+	p.gw.set(func(g *gateway) { g.silent = false })
+	rv = p.reviewed("r2")
+	p.found(rv, v1alpha1.MetricsRouteProven, true)
+	if room, found := nodes(rv); !found || room != "0.25" {
+		p.t.Errorf("proven: N-CAP %t with the room %q, findings %+v, blind spots %+v", found, room, rv.Status.Findings, rv.Status.BlindSpots)
+	}
+	if want := []string{everyPool, "general"}; !slices.Equal(cluster.asked, want) {
+		p.t.Errorf("NodePools asked %v, want %v", cluster.asked, want)
+	}
 }

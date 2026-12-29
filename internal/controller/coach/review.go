@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -23,6 +25,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
+	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
@@ -51,15 +54,17 @@ const (
 	reasonEngine        = "the engine did not finish the agent's run" + onlyFacts
 )
 
-// notPublished is why no completed review is posted yet. It is written
-// with the outcome, so that a later version posts none of them.
-const notPublished = "this version publishes no peak review"
-
 // Why a review has no usage.
 const (
 	usageNotRun  = "the review's agent did not run"
 	usageNotRead = "the review was stopped before its usage was read"
 	usageResumed = "the operator restarted during the review: its start was not measured"
+
+	usageNoSource     = "the operator measures no usage"
+	usageNoPrometheus = "the platform declares no Prometheus (observability.metrics.prometheusURL)"
+	usageNoModel      = "the Coach's model is not resolved"
+	// usageUnknown is what a message says of any other reason.
+	usageUnknown = "it could not be measured"
 )
 
 // collected says whether a review holds the collector's facts: they are
@@ -90,7 +95,6 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 	w.collectionEnded(client.ObjectKeyFromObject(rv))
 	out := *rv.Status.DeepCopy()
 	out.Phase, out.Reason = v1alpha1.RunCompleted, ""
-	out.Published = &v1alpha1.Publication{OK: true, Reason: notPublished}
 	sayUsage(&out, nil, usageNotRun, rv.Generation)
 	switch {
 	case len(out.Peaks) == 0:
@@ -117,13 +121,15 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 	}
 	var meter *usage.Meter
 	unknown := usageResumed
-	if rv.Status.SendContextID == "" && rv.Status.Engine == nil {
-		meter, unknown = w.meter(ctx, c, p, h == nil || unfinished(h, rv))
+	if !sent(rv) {
+		stray := w.tookStray(client.ObjectKeyFromObject(c))
+		meter, unknown = w.meter(ctx, c, p, stray || h == nil || unfinished(h, rv))
 	}
 	ran, err := w.execute(ctx, rv, r, timeout)
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, ran.TaskID), attribute.String(semconv.RunOutcome, ran.Label()))
 	var u *v1alpha1.Usage
 	if meter != nil {
 		u, unknown = meter.End(ctx, w.ScrapeWait)
@@ -167,23 +173,39 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 // agent is asked once they are safe, and no restart collects them again.
 // With an error it gives the reason of the review's failure.
 func (w *Runner) collect(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, timeout time.Duration) (string, error) {
+	ctx, span := w.tracer().Start(ctx, spanCollect)
+	defer span.End()
+	reason, err := w.collectFacts(ctx, rv, c, p, timeout)
+	if err != nil {
+		spanFailed(span, reason)
+	}
+	return reason, err
+}
+
+func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, timeout time.Duration) (string, error) {
 	start := startedAt(rv)
 	in := collect.Input{Spec: c.Spec, Peaks: rv.Spec.Peaks, Now: start}
-	// No metrics: this version proves no route to them, and the collector
-	// says so in a blind spot.
 	var err error
 	if in.Clusters, err = w.clusters(ctx, c, p.Status.GatewayURL); err != nil {
 		return failConnectors, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, start.Add(timeout/2).Sub(w.now()))
 	defer cancel()
+	if in.Metrics, err = w.metrics(cctx, rv, c, p.Status.GatewayURL, timeout); err != nil {
+		return failNotFinished, err
+	}
+	began := w.now()
 	res, err := collect.Collect(cctx, w.Caller, in)
+	if ctx.Err() == nil { // one cut short, its review gone or the operator stopping, measures nothing
+		w.Metrics.collected(c, w.now().Sub(began))
+	}
 	switch {
 	case errors.Is(err, collect.ErrUnknownPeak):
 		return failUnknownPeak, err
 	case err != nil:
 		return failCollector, err
 	}
+	w.describe(ctx, res)
 	return failNotFinished, w.write(ctx, rv, whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		st.Peaks, st.Findings, st.Verdicts, st.BlindSpots, st.Notes = res.Peaks, res.Findings, res.Verdicts, res.BlindSpots, res.Notes
 		st.Plan = &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}
@@ -283,15 +305,15 @@ func unfinished(h records, rv *v1alpha1.TakeCarePeakReview) bool {
 // at a time; without one, it says why.
 func (w *Runner) meter(ctx context.Context, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, approximate bool) (*usage.Meter, string) {
 	if w.Usage == nil {
-		return nil, "the operator measures no usage"
+		return nil, usageNoSource
 	}
 	src := w.Usage(p)
 	if src == nil {
-		return nil, "the platform declares no Prometheus (observability.metrics.prometheusURL)"
+		return nil, usageNoPrometheus
 	}
 	name, _, _ := roleagent.Model(p, c.Spec.Model)
 	if name == "" {
-		return nil, "the Coach's model is not resolved"
+		return nil, usageNoModel
 	}
 	var pricing *v1alpha1.Pricing
 	for _, m := range p.Spec.Models {

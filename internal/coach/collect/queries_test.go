@@ -222,7 +222,7 @@ func buildTable(t *testing.T) []byte {
 		}
 		with(want, name, "query", changed)
 	}
-	canaries, err := scopeRule(t, tableScope...).Canaries(base)
+	canaries, err := scopeRule(t, tableScope...).Canaries(base, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

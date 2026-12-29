@@ -86,6 +86,17 @@ func (b *Bib) Close(ctx context.Context, c client.Client, role routes.Role, rout
 	return routes.ApplyBib(ctx, c, role, b.policy(role.Namespace, b.OnlyOperator(route)))
 }
 
+// Renew applies a route's policy again with its callers as they are now,
+// when the route has one: they never wait for the agent, which may not be
+// rendered. A route's first policy does (Policies).
+func (b *Bib) Renew(ctx context.Context, c client.Client, role routes.Role, r Route) error {
+	policy := b.policy(role.Namespace, r)
+	if current, err := read(ctx, c, role.Namespace, policy.GetName()); err != nil || current == nil {
+		return err
+	}
+	return routes.ApplyBib(ctx, c, role, policy)
+}
+
 // OperatorAlone says whether the gateway admits the operator and no other
 // caller on the named route: its policy holds exactly that rule, accepted
 // whole and attached at its generation. Otherwise it says why not. A nil
@@ -131,11 +142,20 @@ func attached(u *unstructured.Unstructured) bool {
 	return found
 }
 
-// callers is a Bib policy's rule on who calls, without the keys: they
-// change with the cluster's, which opens the route to nobody else.
+// callers is a Bib policy's rule on who calls: the routes it targets, how
+// it checks a token, and whom it admits. It leaves the inline keys out:
+// they change with the cluster's, which opens the route to nobody else.
 func callers(policy *unstructured.Unstructured) any {
-	rule, _, _ := unstructured.NestedFieldNoCopy(policy.Object, "spec", "traffic", "authorization")
-	return rule
+	spec, _, _ := unstructured.NestedMap(policy.Object, "spec")
+	traffic, _ := spec["traffic"].(map[string]any)
+	jwt, _ := traffic["jwtAuthentication"].(map[string]any)
+	providers, _ := jwt["providers"].([]any)
+	for _, p := range providers {
+		if provider, ok := p.(map[string]any); ok {
+			unstructured.RemoveNestedField(provider, "jwks", "inline")
+		}
+	}
+	return []any{spec["targetRefs"], jwt, traffic["authorization"]}
 }
 
 // policy is a route's Bib policy with the current keys.

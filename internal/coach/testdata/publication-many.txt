@@ -1,0 +1,31 @@
+Coach · winter-sales in 5 days
+Apprentice: review only, nothing was changed or proposed.
+Verdict per peak, computed by the operator:
+• winter-sales: NotReady · starts 2027-01-09T09:00:00Z · load 400 %
+   the agent: “Checkout reaches its ten pods an hour after the peak opens.”
+Computed with a linear model: CPU and pods follow the declared load.
+Findings: 18 give, 20 in all
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-00 (new)
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-01 (new)
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-02 (new)
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-03 (new)
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-04 (new)
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-05 (new)
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-06 (new)
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-07 (new)
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-08 (new)
+• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-09 (new)
+and 10 more: kubectl -n takecare-system get takecarepeakreview coach-0a1b2c3d4e -o yaml
+Changes that would close findings, for a person to make:
+• AddNodeCapacity unset → 2 nodes
+• AddNodeCapacity unset → 2 nodes
+• AddNodeCapacity unset → 2 nodes
+• AddNodeCapacity unset → 2 nodes
+• AddNodeCapacity unset → 2 nodes
+• AddNodeCapacity unset → 2 nodes
+• AddNodeCapacity unset → 2 nodes
+• AddNodeCapacity unset → 2 nodes
+• AddNodeCapacity unset → 2 nodes
+• AddNodeCapacity unset → 2 nodes
+and 5 more: kubectl -n takecare-system get takecarepeakreview coach-0a1b2c3d4e -o yaml
+peak review coach-0a1b2c3d4e · 5 model calls · 32,650 tokens · 0.0241 USD (approximate) · trace 4bf92f3577b34da6a3ce929d0e0e4736
