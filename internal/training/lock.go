@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -85,13 +84,20 @@ func (t *Trainer) makePrivate() error {
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS != goosWindows && fi.Mode().Perm()&0o022 != 0 {
-		if err := os.RemoveAll(t.cacheDir()); err != nil {
-			return fmt.Errorf("empty the cache of the state directory, which others could write in: %w", err)
-		}
-		_, _ = fmt.Fprintf(t.Out, "others could write in the state directory %s: its cache is emptied, and it is yours only again\n", t.dir())
+	// First, so that nobody puts a file back once the cache is emptied.
+	if err := restrict(t.dir(), true); err != nil {
+		return err
 	}
-	return restrict(t.dir(), true)
+	t.reached(atStatePrivate)
+	if !writableByOthers(fi) {
+		return nil
+	}
+	if err := os.RemoveAll(t.cacheDir()); err != nil {
+		// The mode is what tells the next up to empty it.
+		return errors.Join(fmt.Errorf("empty the cache of the state directory, which others could write in: %w", err), os.Chmod(t.dir(), fi.Mode().Perm()))
+	}
+	_, _ = fmt.Fprintf(t.Out, "others could write in the state directory %s: its cache is emptied, and it is yours only again\n", t.dir())
+	return nil
 }
 
 // sinceStale: the holder writes its process into the file only once its
@@ -182,14 +188,11 @@ var errRunDir = errors.New("make a run directory")
 // runs.lock. It returns no lock when the path no longer names the
 // directory it made.
 func (t *Trainer) makeRunDir(ctx context.Context) (string, *os.File, error) {
-	runs, err := openLock(t.runsLockPath(), true)
+	runs, err := t.lockRuns(ctx)
 	if err != nil {
 		return "", nil, err
 	}
 	defer func() { _ = runs.Close() }()
-	if err := waitLock(ctx, runs); err != nil {
-		return "", nil, err
-	}
 	dir, err := os.MkdirTemp(t.dir(), runPrefix)
 	if err != nil {
 		return "", nil, err
@@ -225,6 +228,19 @@ func (t *Trainer) makeRunDir(ctx context.Context) (string, *os.File, error) {
 		return "", nil, nil
 	}
 	return dir, lock, nil
+}
+
+// lockRuns takes runs.lock, until its file is closed.
+func (t *Trainer) lockRuns(ctx context.Context) (*os.File, error) {
+	runs, err := openLock(t.runsLockPath(), true)
+	if err != nil {
+		return nil, err
+	}
+	if err := waitLock(ctx, runs); err != nil {
+		_ = runs.Close()
+		return nil, err
+	}
+	return runs, nil
 }
 
 // waitLock takes the lock on f, waiting at most runsLockWait.
@@ -326,6 +342,7 @@ func writePrivate(path string, content []byte) error {
 const (
 	atSessionOpened   = "session lock opened"
 	atSessionUnlinked = "session lock unlinked"
+	atStatePrivate    = "state directory made private"
 	atRunDirMade      = "run directory made"
 	atRunDirLeft      = "run directory not removed yet"
 )

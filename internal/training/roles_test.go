@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -373,6 +374,58 @@ func TestMaintain(t *testing.T) {
 	}
 }
 
+// Two terminals that both had a yes create one run: the second look and the
+// creation hold runs.lock, so that the other one waits, then follows it.
+func TestLaunchFromTwoTerminals(t *testing.T) {
+	r := roleRig(t)
+	var mu sync.Mutex
+	running, made := "", 0
+	starting, second := make(chan struct{}), make(chan struct{})
+	r.starter.start = func() (string, error) {
+		close(starting)
+		<-second // the other terminal has its yes, and is at the lock
+		if other, err := openLock(r.tr.runsLockPath(), false); err != nil {
+			t.Error(err)
+		} else {
+			if free, err := tryLock(other); free || err != nil {
+				t.Errorf("runs.lock while a run is created: free %v, %v", free, err)
+			}
+			_ = other.Close()
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		made++
+		running = testMaintenance
+		return running, nil
+	}
+	inFlight := func() (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return running, nil
+	}
+	c, err := r.tr.Guard(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := func(approve func() bool) (string, error) {
+		return r.tr.launch(t.Context(), c, RunMaintenance, inFlight, approve)
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if name, err := launch(func() bool { return true }); err != nil || name != testMaintenance {
+			t.Errorf("the first terminal: %q, %v", name, err)
+		}
+	})
+	<-starting
+	if name, err := launch(func() bool { close(second); return true }); err != nil || name != testMaintenance {
+		t.Errorf("the second terminal: %q, %v", name, err)
+	}
+	wg.Wait()
+	if made != 1 {
+		t.Errorf("%d runs created", made)
+	}
+}
+
 // Refused, maintenance and survey create nothing; interrupted, they leave
 // the record, which the caller can name.
 func TestRunsRefusedAndInterrupted(t *testing.T) {
@@ -383,7 +436,7 @@ func TestRunsRefusedAndInterrupted(t *testing.T) {
 	if _, _, err := r.tr.Survey(t.Context(), true, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "nothing created") {
 		t.Errorf("survey refused: %v", err)
 	}
-	if d := cmp.Diff([]string{openView, "survey view"}, r.opened); d != "" {
+	if d := cmp.Diff([]string{openView, openPlants, "survey view"}, r.opened); d != "" {
 		t.Errorf("opened (-want +got):\n%s", d)
 	}
 
@@ -448,6 +501,35 @@ func TestRunWaits(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// The survey's reader gives only the ConfigMaps that survey owns: one its
+// status names and another object made is an error, with none of its data.
+func TestSurveyReadsItsOwnConfigMaps(t *testing.T) {
+	r := playRig(t)
+	s := survey("s-1", demoIntendant, incidentAt, v1alpha1.RunCompleted)
+	s.UID = "uid-1"
+	other := s.DeepCopy()
+	other.UID = "uid-2"
+	configMap := func(name string, owner *v1alpha1.TakeCareSurvey) *corev1.ConfigMap {
+		cm := &corev1.ConfigMap{ObjectMeta: objMeta(name, incidentAt), Data: map[string]string{"x": name}}
+		if owner != nil {
+			cm.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(owner, v1alpha1.GroupVersion.WithKind("TakeCareSurvey"))}
+		}
+		return cm
+	}
+	r.view.put(s, configMap("own", s), configMap("another", other), configMap("nobody", nil))
+	_, rd, err := r.tr.Survey(t.Context(), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, ok := range map[string]bool{"own": true, "another": false, "nobody": false, "missing": false} {
+		var cm corev1.ConfigMap
+		err := rd.Get(t.Context(), client.ObjectKey{Namespace: Namespace, Name: name}, &cm)
+		if (err == nil) != ok || (len(cm.Data) > 0) != ok {
+			t.Errorf("%s: %v, data %v", name, err, cm.Data)
+		}
 	}
 }
 

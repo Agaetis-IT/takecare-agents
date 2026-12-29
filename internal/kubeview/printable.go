@@ -27,16 +27,23 @@ func Printable(s string) string {
 }
 
 // Line is Printable for a text shown on one line, a table cell or a field
-// after a label: its line breaks and tabs become spaces, so that a value
-// cannot draw a row or a column of its own.
+// after a label: each run of its spaces, line breaks and tabs becomes one
+// space, so that a value cannot draw a row or a column of its own, nor push
+// the rest of itself to the next line of the screen.
 func Line(s string) string {
+	spaced := false
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r == '\n' || r == '\r' || r == '\t' || r == '\v' || r == '\f' || r == '\u0085' || r == ' ' || r == ' ':
+		case unicode.IsSpace(r): // the line and paragraph separators too
+			if spaced {
+				return -1
+			}
+			spaced = true
 			return ' '
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
 			return -1
 		}
+		spaced = false
 		return r
 	}, s)
 }

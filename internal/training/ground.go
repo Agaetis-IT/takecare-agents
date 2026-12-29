@@ -132,13 +132,15 @@ func (g *kubeGround) forgeCurrent(ctx context.Context, now time.Time) (bool, err
 }
 
 // Apply server-side applies one of the demo's manifests, in the demo's
-// namespace only.
+// namespace only but for the Pisteur, which has none.
 func (g *kubeGround) Apply(ctx context.Context, manifest []byte) error {
 	var u unstructured.Unstructured
 	if err := yaml.Unmarshal(manifest, &u.Object); err != nil {
 		return err
 	}
-	if u.GetNamespace() != Namespace {
+	// The Pisteur has no namespace: main is the one there is.
+	pisteur := u.GetKind() == v1alpha1.KindTakeCarePisteur && u.GetNamespace() == "" && u.GetName() == demoPisteur
+	if u.GetNamespace() != Namespace && !pisteur {
 		return fmt.Errorf("%s %s is not in %s", u.GetKind(), u.GetName(), Namespace)
 	}
 	return g.apply(ctx, client.ApplyConfigurationFromUnstructured(&u))
@@ -155,6 +157,7 @@ var waited = []struct {
 	{func() client.Object { return &v1alpha1.TakeCareDoc{} }, "doc"},
 	{func() client.Object { return &v1alpha1.TakeCareKine{} }, "kine"},
 	{func() client.Object { return &v1alpha1.TakeCareMecano{} }, "mecano"},
+	{func() client.Object { return &v1alpha1.TakeCarePisteur{} }, demoPisteur},
 }
 
 // WaitReady waits until every waited object and connector is Ready.
@@ -321,11 +324,11 @@ const inGround = `^/apis/takecare\.agaetis\.fr/v1alpha1/namespaces/` + Namespace
 const discoveryPath = `^/(api|apis)(/[a-z0-9.-]+(/v[a-z0-9]+)?)?$`
 
 // groundRead is what the training client may read: discovery, the fake
-// forge's material, the platform, which has no namespace, and the demo
-// namespace's TakeCare objects.
+// forge's material, the platform and the Pisteur, which have no namespace,
+// and the demo namespace's TakeCare objects.
 var groundRead = regexp.MustCompile(discoveryPath + `|` +
 	`^/api/v1/namespaces/` + Namespace + `/(secrets/(` + ForgeTLS + `|` + ForgeTokens + `)|configmaps/` + DemoCA + `)$|` +
-	`^/apis/takecare\.agaetis\.fr/v1alpha1/takecareplatforms/main$|` +
+	`^/apis/takecare\.agaetis\.fr/v1alpha1/takecareplatforms/main$|` + pisteurPath + `|` +
 	inGround + `/takecare[a-z]+(/[a-z0-9.-]+)?$`)
 
 // groundApply is what a server-side apply may reach: the demo's
@@ -333,7 +336,8 @@ var groundRead = regexp.MustCompile(discoveryPath + `|` +
 // the demo's manifests (demo/manifests), each by its name.
 var groundApply = regexp.MustCompile(`^/api/v1/namespaces/` + Namespace +
 	`(/secrets/(` + ModelSecret + `|` + ForgeTLS + `|` + ForgeTokens + `)|/configmaps/` + DemoCA + `)?$|` +
-	inGround + `/(takecaredemos/demo|takecaredocs/doc|takecareintendants/intendant|takecarekines/kine)$`)
+	inGround + `/(takecaredemos/demo|takecaredocs/doc|takecareintendants/intendant|takecarekines/kine)$|` +
+	pisteurPath)
 
 // patchType is a request's content type, without its parameters.
 func patchType(req *http.Request) string {
@@ -369,17 +373,36 @@ func groundOnly(host string) func(http.RoundTripper) http.RoundTripper {
 }
 
 // fence refuses, before it leaves the process, a request to another host
-// than the training cluster's API server, or one allows does not let
-// through; rule says what is, in the refusal.
+// than the training cluster's API server, one whose URL has an opaque part
+// (sent in place of the path allows reads), one that asks to act as someone
+// else, or one allows does not let through; rule says what is, in the
+// refusal.
 func fence(host, rule string, allows func(*http.Request) bool) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		return roundTripper(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host != host || !allows(req) {
+			if req.URL.Host != host || req.URL.Opaque != "" || impersonates(req) || !allows(req) {
 				return nil, fmt.Errorf("%s: %s %s%s refused", rule, req.Method, req.URL.Host, req.URL.Path)
 			}
-			return next.RoundTrip(req)
+			resp, err := next.RoundTrip(req)
+			// The API server redirects none of these requests: one that does
+			// would send the next elsewhere.
+			if err == nil && resp.StatusCode/100 == 3 {
+				_ = resp.Body.Close()
+				return nil, fmt.Errorf("%s: %s %s%s answered with a redirect, refused", rule, req.Method, req.URL.Host, req.URL.Path)
+			}
+			return resp, err
 		})
 	}
+}
+
+// impersonates says whether req carries one of the Impersonate-* headers.
+func impersonates(req *http.Request) bool {
+	for name := range req.Header {
+		if strings.HasPrefix(http.CanonicalHeaderKey(name), "Impersonate-") {
+			return true
+		}
+	}
+	return false
 }
 
 type roundTripper func(*http.Request) (*http.Response, error)

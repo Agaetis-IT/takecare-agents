@@ -90,6 +90,18 @@ func TestTrainingRefusals(t *testing.T) {
 		{"survey --yes alone", trainVersion, []string{trainSurvey, flagYes}, "--yes goes with --new"},
 		{"survey --new without a terminal", trainVersion, []string{trainSurvey, flagNew}, msgPassYes},
 		{"survey of nothing", trainVersion, []string{trainSurvey}, msgNoTraining},
+		{"ranger of nothing", trainVersion, []string{trainRanger}, msgNoTraining},
+		{"ranger json", trainVersion, []string{trainRanger, outputFlag, outputJSON}, msgTextOnly},
+		{"pisteur of nothing", trainVersion, []string{trainPisteur}, msgNoTraining},
+		{"plant of nothing", trainVersion, []string{trainPisteur, flagPlant, plantMCP03}, msgNoTraining},
+		{"heal of nothing", trainVersion, []string{trainPisteur, flagHeal}, msgNoTraining},
+		// The guard comes before the check's name
+		// (TestTrainingPlantRefusedReminds).
+		{"plant another check of nothing", trainVersion, []string{trainPisteur, flagPlant, "AGT-01"}, msgNoTraining},
+		{"plant and heal", trainVersion, []string{trainPisteur, flagPlant, plantMCP03, flagHeal}, "give one of them"},
+		{"keep and yes", trainVersion, []string{trainPisteur, flagPlant, plantMCP03, flagKeep, flagYes}, "give one of them"},
+		{"keep alone", trainVersion, []string{trainPisteur, flagKeep}, "--keep and --yes go with --plant"},
+		{"heal and yes", trainVersion, []string{trainPisteur, flagHeal, flagYes}, "--keep and --yes go with --plant"},
 		{"scenario on follow", trainVersion, []string{trainFollow, "--scenario", "proxy-timeout"}, "flag provided but not defined"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,6 +120,9 @@ func TestTrainingRefusals(t *testing.T) {
 						opened = true
 						return nil, context.Canceled
 					}
+					tr.NewRangerView = func(*training.Cluster) (training.RangerView, error) { opened = true; return nil, context.Canceled }
+					tr.NewPisteurView = func(*training.Cluster) (training.Reader, error) { opened = true; return nil, context.Canceled }
+					tr.NewPlants = func(*training.Cluster) (training.Plants, error) { opened = true; return nil, context.Canceled }
 				}}
 			code := a.run(t.Context(), append([]string{cmdTraining}, tc.args...))
 			if code != ExitError || !strings.Contains(errOut.String(), tc.want) {
@@ -187,6 +202,7 @@ func recordedTraining(t *testing.T, stdin string, terminal bool, w *fakeWriter, 
 				return nil, errors.New("the starter was opened")
 			}
 			tr.NewWriter = func(*training.Cluster) (training.VerdictWriter, error) { w.made = true; return w, nil }
+			tr.NewPlants = func(*training.Cluster) (training.Plants, error) { return &fakeFlaw{}, nil }
 		}}
 	return a, &out, &errOut
 }

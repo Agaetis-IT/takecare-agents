@@ -12,9 +12,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// openLock opens a lock file, creating it when create is set.
+// openLock opens a lock file, creating it when create is set. It follows no
+// link: what one leads to is not the command's to write.
 func openLock(path string, create bool) (*os.File, error) {
-	flags := os.O_RDWR
+	flags := os.O_RDWR | unix.O_NOFOLLOW
 	if create {
 		flags |= os.O_CREATE
 	}

@@ -172,6 +172,7 @@ func pisteurDemoGap(t *testing.T, extra ...string) []string {
 			t.Errorf("the add-on %s has no pod: MCP-01, SUP-01 and the K8S checks would pass on nothing", s.Ref.Name)
 		}
 	}
+	bindDemoPisteur(t, inv, objs)
 	inv.Normalize()
 	res := pisteur.Sweep(inv, nil)
 	var gap []string
@@ -193,16 +194,90 @@ func pisteurDemoGap(t *testing.T, extra ...string) []string {
 	return gap
 }
 
-// demoBlindSpots are the blind spots spec 17 §13 expects before lot PT2:
-// the engine's Services the operator does not list, and the bindings to
-// ClusterRoles read through a connector.
-var demoBlindSpots = map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
-	v1alpha1.CheckMCP01: {v1alpha1.BlindSpotServicesNotListed},
-	v1alpha1.CheckMCP03: {v1alpha1.BlindSpotServicesNotListed},
-	v1alpha1.CheckK8S01: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
-	v1alpha1.CheckK8S02: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
-	v1alpha1.CheckK8S03: {v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotConnectorMissing},
+// bindDemoPisteur gives the inventory what the demo's own Pisteur reads
+// beyond TakeCare's namespaces (demo/manifests/pisteur.yaml, spec 13
+// §13.6.5): the scenery's namespace, through the demo's kubernetes
+// connector, with the blind spots the collector takes from what the
+// connector's ServiceAccount may not list there.
+func bindDemoPisteur(t *testing.T, inv *pisteur.Inventory, objs []*unstructured.Unstructured) {
+	t.Helper()
+	raw, err := manifests.FS.ReadFile("pisteur.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p v1alpha1.TakeCarePisteur
+	if err := sigsyaml.UnmarshalStrict(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Spec.Level != v1alpha1.LevelApprentice || p.Spec.Suspend {
+		t.Errorf("the demo's Pisteur is at %s, suspended %t, want Apprentice", p.Spec.Level, p.Spec.Suspend)
+	}
+	if m := inv.Connectors[p.Spec.Connectors.Map]; m == nil || !slices.Contains(m.Spec.Types, v1alpha1.ConnectorMap) {
+		t.Errorf("the demo renders no map connector %q", p.Spec.Connectors.Map)
+	}
+	if len(p.Spec.Scope.Namespaces) == 0 || len(p.Spec.Connectors.Cluster) != 1 {
+		t.Fatalf("the demo's Pisteur reads %v through %v, want the scenery's namespace through one connector", p.Spec.Scope.Namespaces, p.Spec.Connectors.Cluster)
+	}
+	c := inv.Connectors[p.Spec.Connectors.Cluster[0]]
+	if c == nil || c.Spec.Kubernetes == nil {
+		t.Fatalf("the demo renders no kubernetes connector %q", p.Spec.Connectors.Cluster[0])
+	}
+	for _, ns := range p.Spec.Scope.Namespaces {
+		if !slices.Contains(c.Spec.Kubernetes.Namespaces, ns) {
+			t.Errorf("the connector %s does not read %s", c.Name, ns)
+			inv.NotRead = append(inv.NotRead, string(ns))
+			continue
+		}
+		if !addonLists(t, objs, c.Name, string(ns), "", "services") {
+			t.Fatalf("the Role of %s in %s lists no Service: its rules were not read", c.Name, ns)
+		}
+		if !addonLists(t, objs, c.Name, string(ns), kagentGroup, "agents") {
+			inv.AddBlind(v1alpha1.BlindSpotKagentKindNotListed, pisteur.NamespaceChecks...)
+		}
+		if !addonLists(t, objs, c.Name, string(ns), rbacv1.GroupName, "roles") {
+			inv.AddBlind(v1alpha1.BlindSpotRBACOptInMissing, pisteur.RightsChecks...)
+			inv.ClusterRBACReason = v1alpha1.BlindSpotRBACOptInMissing
+		}
+	}
 }
+
+// addonLists says whether the rendered Role of a kubernetes add-on lets it
+// list a resource in a namespace.
+func addonLists(t *testing.T, objs []*unstructured.Unstructured, addon, ns, group, resource string) bool {
+	t.Helper()
+	for _, o := range ofKind(objs, "Role") {
+		if o.GetNamespace() != ns || o.GetLabels()["takecare.agaetis.fr/addon"] != addon {
+			continue
+		}
+		var r rbacv1.Role
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, &r); err != nil {
+			t.Fatal(err)
+		}
+		for _, rule := range r.Rules {
+			if slices.Contains(rule.APIGroups, group) && slices.Contains(rule.Resources, resource) && slices.Contains(rule.Verbs, "list") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// demoBlindSpots are the blind spots the demo's Pisteur gives (spec 17 §13,
+// spec 13 criterion 29): the engine's Services the operator does not list,
+// the kagent kinds the demo's kubernetes connector does not list in the
+// scenery's namespace, and the RBAC objects it reads with readRBAC only,
+// which the demo leaves off.
+var demoBlindSpots = func() map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason {
+	kagent := []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotKagentKindNotListed}
+	servers := []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotKagentKindNotListed}
+	rights := []v1alpha1.CheckBlindSpotReason{v1alpha1.BlindSpotServicesNotListed, v1alpha1.BlindSpotRBACOptInMissing}
+	return map[v1alpha1.PisteurCheck][]v1alpha1.CheckBlindSpotReason{
+		v1alpha1.CheckMCP01: servers, v1alpha1.CheckMCP02: kagent, v1alpha1.CheckMCP03: servers,
+		v1alpha1.CheckAGT01: kagent, v1alpha1.CheckAGT02: kagent, v1alpha1.CheckAGT03: kagent, v1alpha1.CheckAGT04: kagent,
+		v1alpha1.CheckGW01: kagent, v1alpha1.CheckSUP01: kagent, v1alpha1.CheckTRC01: kagent,
+		v1alpha1.CheckK8S01: rights, v1alpha1.CheckK8S02: rights, v1alpha1.CheckK8S03: rights,
+	}
+}()
 
 // kagentAgentImage is the image kagent's controller gives its agents, as
 // the rendered kagent chart configures it (its controller's ConfigMap,

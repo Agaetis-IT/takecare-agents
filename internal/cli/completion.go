@@ -85,6 +85,7 @@ func flagChoices() map[string][]string {
 		"review-value": verdicts,
 		"verdict":      verdicts,
 		"scenario":     training.Scenarios(),
+		"plant":        training.Plantable(),
 	}
 }
 

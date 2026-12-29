@@ -184,6 +184,7 @@ func (t *Trainer) upCluster(ctx context.Context, h *host) (*Record, *Cluster, er
 		if err := c.demo(ctx, true); err != nil {
 			return nil, nil, err
 		}
+		t.proven = c
 	}
 	if err := t.writeState(ctx, kubeconfigFile, kubeconfig); err != nil {
 		return nil, nil, err
@@ -316,10 +317,15 @@ func freePort(ctx context.Context) (string, error) {
 	return port, errors.Join(err, l.Close())
 }
 
-// Reset restores the demo's state (spec 03) on the cluster it created.
+// Reset restores the demo's state (spec 03) on the cluster it created, and
+// deletes a planted flaw.
 func (t *Trainer) Reset(ctx context.Context) error {
 	c, err := t.Guard(ctx)
 	if err != nil {
+		return err
+	}
+	// First, so that a reset that fails leaves no planted flaw either.
+	if err := t.healPlanted(ctx, c); err != nil {
 		return err
 	}
 	g, err := t.NewGround(c)

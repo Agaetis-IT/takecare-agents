@@ -11,8 +11,10 @@
 // Ground, whose transport refuses any other API server, and, for the
 // person's verdict, through internal/kubeact's write client, fenced the
 // same way; a maintenance and a survey are created through Starter, fenced
-// to that one record. follow and verdict read through View, survey through
-// a view of its own, which write nothing.
+// to that one record, and the Pisteur's planted flaw is created through
+// Planter and deleted through Healer, by its label. follow and verdict read
+// through View, survey, ranger and pisteur through views of their own,
+// which write nothing.
 // It never reads the user's kubeconfig nor changes its current context.
 package training
 
@@ -117,7 +119,20 @@ type Trainer struct {
 	NewStarter func(*Cluster, Run) (Starter, error)
 	// NewWriter opens it to create the person's verdict.
 	NewWriter func(*Cluster) (VerdictWriter, error)
-	Now       func() time.Time
+	// NewRangerView opens it to read the Ranger and its counts.
+	NewRangerView func(*Cluster) (RangerView, error)
+	// NewPisteurView opens it to read the Pisteur only.
+	NewPisteurView func(*Cluster) (Reader, error)
+	// NewPlants, NewPlanter and NewHealer open it to list the planted
+	// flaw's objects, to create those of one check, and to delete them.
+	NewPlants  func(*Cluster) (Plants, error)
+	NewPlanter func(c *Cluster, check string) (Planter, error)
+	NewHealer  func(*Cluster) (Healer, error)
+	Now        func() time.Time
+
+	// proven is the cluster whose five checks passed last, nil before:
+	// the one RemindPlanted may read.
+	proven *Cluster
 
 	// at, when set, is called at the points of lock.go (tests).
 	at func(point string)

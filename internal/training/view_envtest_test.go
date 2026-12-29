@@ -28,13 +28,6 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
-// personCluster is a proven cluster whose kubeconfig's user is person.
-func personCluster(cfg *rest.Config, person string) *Cluster {
-	c := provenCluster(cfg)
-	c.rest.Impersonate = rest.ImpersonationConfig{UserName: person, Groups: []string{"system:authenticated"}}
-	return c
-}
-
 // checkView reads, through the view's fence, the demo, the incident's
 // investigations (not another namespace's) and the Doc's nickname.
 func checkView(t *testing.T, cfg *rest.Config) {
@@ -178,7 +171,7 @@ func TestViewAndVerdictWriter(t *testing.T) {
 	if err := admin.Create(ctx, binding); err != nil {
 		t.Fatal(err)
 	}
-	w, err := NewVerdictWriter(personCluster(env.Admin, alice))
+	w, err := NewVerdictWriter(provenCluster(env.User(t, alice)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +196,7 @@ func TestViewAndVerdictWriter(t *testing.T) {
 		t.Errorf("a verdict in another namespace: %v", err)
 	}
 	// A person without the ClusterRole: the API's refusal, with the hint.
-	wb, err := NewVerdictWriter(personCluster(env.Admin, bob))
+	wb, err := NewVerdictWriter(provenCluster(env.User(t, bob)))
 	if err != nil {
 		t.Fatal(err)
 	}

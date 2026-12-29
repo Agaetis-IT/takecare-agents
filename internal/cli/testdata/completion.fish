@@ -128,7 +128,7 @@ complete -c takecare -n '__takecare_is resume' -l namespace -x -d 'the operator\
 complete -c takecare -n '__takecare_is resume' -l no-color -d 'print no color'
 complete -c takecare -n '__takecare_is resume' -l output -x -a 'text json' -d 'output format: text or json'
 
-complete -c takecare -n '__takecare_first training' -a 'up incident follow verdict maintenance survey reset down'
+complete -c takecare -n '__takecare_first training' -a 'up incident follow verdict maintenance survey ranger pisteur reset down'
 
 complete -c takecare -n '__takecare_is training up' -l accessible -d 'line prompts instead of full screens'
 complete -c takecare -n '__takecare_is training up' -l env-file -r -F -d 'a settings file, read before the user\'s file (also TAKECARE_ENV_FILE)'
@@ -179,6 +179,22 @@ complete -c takecare -n '__takecare_is training survey' -l new -d 'ask for a new
 complete -c takecare -n '__takecare_is training survey' -l no-color -d 'print no color'
 complete -c takecare -n '__takecare_is training survey' -l output -x -a 'text json' -d 'output format: text or json'
 complete -c takecare -n '__takecare_is training survey' -l yes -d 'with --new: start without asking (required without a terminal)'
+
+complete -c takecare -n '__takecare_is training ranger' -l accessible -d 'line prompts instead of full screens'
+complete -c takecare -n '__takecare_is training ranger' -l env-file -r -F -d 'a settings file, read before the user\'s file (also TAKECARE_ENV_FILE)'
+complete -c takecare -n '__takecare_is training ranger' -l name -x -d 'the training cluster\'s name'
+complete -c takecare -n '__takecare_is training ranger' -l no-color -d 'print no color'
+complete -c takecare -n '__takecare_is training ranger' -l output -x -a 'text json' -d 'output format: text or json'
+
+complete -c takecare -n '__takecare_is training pisteur' -l accessible -d 'line prompts instead of full screens'
+complete -c takecare -n '__takecare_is training pisteur' -l env-file -r -F -d 'a settings file, read before the user\'s file (also TAKECARE_ENV_FILE)'
+complete -c takecare -n '__takecare_is training pisteur' -l heal -d 'delete the planted flaw'
+complete -c takecare -n '__takecare_is training pisteur' -l keep -d 'with --plant: leave the flaw planted'
+complete -c takecare -n '__takecare_is training pisteur' -l name -x -d 'the training cluster\'s name'
+complete -c takecare -n '__takecare_is training pisteur' -l no-color -d 'print no color'
+complete -c takecare -n '__takecare_is training pisteur' -l output -x -a 'text json' -d 'output format: text or json'
+complete -c takecare -n '__takecare_is training pisteur' -l plant -x -a 'MCP-01 MCP-03 SUP-01' -d 'plant a flaw for this check, and show what the next sweep finds: MCP-01, MCP-03, SUP-01'
+complete -c takecare -n '__takecare_is training pisteur' -l yes -d 'with --plant: heal it without asking'
 
 complete -c takecare -n '__takecare_is training reset' -l accessible -d 'line prompts instead of full screens'
 complete -c takecare -n '__takecare_is training reset' -l env-file -r -F -d 'a settings file, read before the user\'s file (also TAKECARE_ENV_FILE)'

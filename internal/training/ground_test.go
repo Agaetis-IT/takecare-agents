@@ -71,6 +71,7 @@ func TestGroundFence(t *testing.T) {
 		"PATCH " + tc + "/takecarekines/kine apply", "PATCH " + tc + "/takecaredemos/demo merge",
 		"GET " + tc + "/takecareconnectors",
 		"GET /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms/main", // up waits for it
+		"GET " + pisteurObject, "PATCH " + pisteurObject + " apply",
 	}
 	refused := []string{
 		"DELETE " + ns + "/secrets/takecare-model", "POST " + ns + "/secrets", "PUT " + ns + "/secrets/x",
@@ -92,6 +93,9 @@ func TestGroundFence(t *testing.T) {
 		// The platform is read, by its name, never written.
 		"GET /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms", "GET /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms/x",
 		"PATCH /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms/main apply", "PATCH /apis/takecare.agaetis.fr/v1alpha1/takecareplatforms/main merge",
+		// The one Pisteur, applied and read.
+		"PATCH " + pisteurObject + " merge", "DELETE " + pisteurObject, "PATCH " + pisteurObject + "/status apply",
+		"PATCH " + pisteurObject + "2 apply", "GET /apis/takecare.agaetis.fr/v1alpha1/takecarepisteurs", "PATCH " + rangerObject + " apply",
 		// Each by its name: no other Secret, ConfigMap or role.
 		"PATCH " + ns + "/secrets/x apply", "PATCH " + ns + "/configmaps/x apply", "PATCH " + tc + "/takecaredocs/x apply",
 		"PATCH " + tc + "/takecaredemos/x apply", "PATCH " + tc + "/takecaredemos/x merge", "PATCH " + tc + "/takecaredemos/demo/status merge",

@@ -5,6 +5,7 @@ package training
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -78,13 +79,19 @@ type Cluster struct {
 	t          *Trainer
 	kubeconfig []byte
 	rest       *rest.Config
+	// appNamespace and platformNamespace are the demo's, as its
+	// TakeCareDemo names them (check 4).
+	appNamespace, platformNamespace string
 }
+
+// errNotProven refuses to open anything without the guard's result.
+var errNotProven = errors.New("the training cluster was not checked by the guard: nothing done")
 
 // config is a client's configuration on the cluster, and its host:port,
 // which the client's fence holds the requests to.
 func (c *Cluster) config() (*rest.Config, string, error) {
 	if c == nil || c.rest == nil {
-		return nil, "", errors.New("the training cluster was not checked by the guard: nothing done")
+		return nil, "", errNotProven
 	}
 	cfg := rest.CopyConfig(c.rest)
 	return cfg, strings.TrimPrefix(cfg.Host, "https://"), nil
@@ -132,6 +139,7 @@ func (t *Trainer) Guard(ctx context.Context) (*Cluster, error) {
 		return nil, err
 	}
 	t.sweep(ctx)
+	t.proven = c
 	return c, nil
 }
 
@@ -354,9 +362,13 @@ func (t *Trainer) server(ctx context.Context, rec *Record, cs []container, kubec
 		CertData: user.ClientCertificateData, KeyData: user.ClientKeyData,
 		// Never through a proxy of the person's environment.
 		Proxy:   func(*http.Request) (*url.URL, error) { return nil, nil },
-		Timeout: 30 * time.Second,
+		Timeout: requestTimeout,
 	}}, nil
 }
+
+// requestTimeout bounds each request to the training cluster; client-go
+// also puts it in the request's query.
+const requestTimeout = 30 * time.Second
 
 // entries reads the one cluster and the one user of a kubeconfig k3d
 // wrote, and refuses anything else in it: a second entry, a current
@@ -487,10 +499,17 @@ func (c *Cluster) demo(ctx context.Context, installed bool) error {
 		Metadata struct {
 			Name string `json:"name"`
 		} `json:"metadata"`
+		Spec struct {
+			AppNamespace      string `json:"appNamespace"`
+			PlatformNamespace string `json:"platformNamespace"`
+		} `json:"spec"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&got); resp.StatusCode != http.StatusOK || err != nil ||
 		got.Kind != "TakeCareDemo" || got.Metadata.Name != demoKey.Name {
 		return refuse(checkDemo, "read the TakeCareDemo %s: the API server answered %s", demoKey.Name, resp.Status)
 	}
+	// The API's defaults, when the answer names none.
+	c.appNamespace = cmp.Or(got.Spec.AppNamespace, "demo-apps")
+	c.platformNamespace = cmp.Or(got.Spec.PlatformNamespace, "ack-system")
 	return nil
 }

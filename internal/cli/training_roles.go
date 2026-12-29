@@ -157,13 +157,17 @@ func (a *app) record(ctx context.Context, t *training.Trainer, kind v1alpha1.Ver
 }
 
 // checkedReview reads the review --review-value judges, before anything is
-// written: an --item that names none of its actions is refused.
+// written: a run that ended without an answer and an --item that names none
+// of its actions are refused.
 func checkedReview(ctx context.Context, t *training.Trainer, inv *v1alpha1.TakeCareInvestigation, o *trainReviewOpts) (*training.Reviewed, error) {
 	r, err := t.Review(ctx, inv)
 	if err != nil {
 		return nil, err
 	}
 	if r.Ended() {
+		if st := r.Review.Status.RunStatus; o.value != "" && st.Phase != v1alpha1.RunCompleted {
+			return nil, fmt.Errorf("the review %s is %s: --review-value judges a Completed review only, no verdict recorded on it", r.Review.Name, runText(st))
+		}
 		if ids := unknown(o.items, actionsOf(r.Review)); len(ids) > 0 {
 			return nil, fmt.Errorf("--item: the review %s has no action %q: nothing written", r.Review.Name, ids)
 		}
@@ -241,8 +245,12 @@ func (a *app) trainingMaintenance(ctx context.Context, t *training.Trainer, j ju
 	if m == nil {
 		return a.fail("training maintenance: %v", err)
 	}
-	return a.fail("training maintenance: %s\nthe maintenance %s stays in the training cluster; once it has ended, this shows it and records your verdict:\n  takecare review --kubeconfig '%s' --maintenance %s",
-		kubeview.Line(err.Error()), m.Maintenance.Name, strings.ReplaceAll(t.Kubeconfig(), "'", `'\''`), m.Maintenance.Name)
+	once := "once it has ended, "
+	if m.Ended() {
+		once = ""
+	}
+	return a.fail("training maintenance: %s\nthe maintenance %s stays in the training cluster; %sthis shows it and records your verdict:\n  takecare review --kubeconfig '%s' --maintenance %s",
+		kubeview.Line(err.Error()), m.Maintenance.Name, once, strings.ReplaceAll(t.Kubeconfig(), "'", `'\''`), m.Maintenance.Name)
 }
 
 func (a *app) judgeMaintenance(ctx context.Context, t *training.Trainer, m *training.Maintained, j judged) error {
@@ -307,14 +315,17 @@ func (a *app) trainingSurvey(ctx context.Context, t *training.Trainer, start, ye
 	if _, err := fmt.Fprint(a.stdout, surveyText(s, props, eqProps, a.now())); err != nil {
 		return a.fail("%s: %v", name, err)
 	}
+	if start && s.Status.Phase != v1alpha1.RunCompleted {
+		return ExitFinding
+	}
 	return ExitOK
 }
 
 // surveyText is a survey and its proposals, one line per field, each
 // through kubeview.Line.
 func surveyText(s *v1alpha1.TakeCareSurvey, props []*v1alpha1.Proposal, eqProps []*v1alpha1.EquipmentProposal, now time.Time) string {
-	var b strings.Builder
-	line := func(format string, args ...any) { b.WriteString(kubeview.Line(fmt.Sprintf(format, args...)) + "\n") }
+	var l viewText
+	line := l.add
 	line("survey %s: %s, trigger %s, %s old", s.Name, runText(s.Status.RunStatus),
 		cmp.Or(string(s.Spec.Trigger), "unknown"), duration.HumanDuration(now.Sub(s.CreationTimestamp.Time)))
 	actions, sources := map[v1alpha1.ProposalAction]int{}, map[v1alpha1.ProposalSource]int{}
@@ -342,5 +353,5 @@ func surveyText(s *v1alpha1.TakeCareSurvey, props []*v1alpha1.Proposal, eqProps 
 		line("    evidence: %s", evidence(p.Evidence))
 	}
 	line("On a real install, takecare review turns proposals into Map files and a local commit, for a pull request.")
-	return b.String()
+	return l.text
 }

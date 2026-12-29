@@ -223,7 +223,7 @@ up() {
   tag="$(images)"
   secrets
   install "$tag"
-  log "applying the Doc, the Intendant, the Kiné and the TakeCareDemo (demo/manifests)"
+  log "applying the Doc, the Intendant, the Kiné, the Pisteur and the TakeCareDemo (demo/manifests)"
   kubectl apply -f demo/manifests/ >/dev/null
   wait_ready takecareplatform main 300
   for c in kubernetes prometheus report incidents runbooks deployments vendor support history code code-propose; do
@@ -233,6 +233,8 @@ up() {
   wait_ready takecaredoc doc 300
   wait_ready takecarekine kine 300
   wait_ready takecaremecano "$MECANO" 300
+  # Cluster-scoped: its first sweep, then its connectors.
+  wait_ready takecarepisteur main 300
   log "the demo is ready: make demo-incident, then make demo-verdict; make demo-maintenance for the Mécano (KUBECONFIG=${KUBECONFIG})"
 }
 

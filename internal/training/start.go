@@ -12,7 +12,6 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/client-go/rest"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -67,21 +66,9 @@ type kubeStarter struct {
 // NewStarter opens the training cluster the guard proved, to create the
 // record of run and nothing else: its transport refuses any other request.
 func NewStarter(cluster *Cluster, run Run) (Starter, error) {
-	cfg, host, err := cluster.config()
+	rc, err := cluster.restClient(startOnly(run))
 	if err != nil {
 		return nil, err
-	}
-	scheme := runtime.NewScheme()
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
-		return nil, err
-	}
-	cfg.ContentType = runtime.ContentTypeJSON
-	cfg.AcceptContentTypes = runtime.ContentTypeJSON
-	cfg.NegotiatedSerializer = serializer.NewCodecFactory(scheme).WithoutConversion()
-	cfg.Wrap(startOnly(run)(host))
-	rc, err := rest.UnversionedRESTClientFor(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("open the training cluster: %w", err)
 	}
 	return &kubeStarter{rc: rc, run: run}, nil
 }
@@ -95,7 +82,7 @@ func (s *kubeStarter) Start(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	raw, err := s.rc.Post().AbsPath(s.run.path()).Body(body).Do(ctx).Raw()
+	raw, err := s.rc.Post().AbsPath(s.run.path()).SetHeader(contentType, runtime.ContentTypeJSON).Body(body).Do(ctx).Raw()
 	if err != nil {
 		return "", fmt.Errorf("create one of the %s: %w", s.run, err)
 	}
@@ -112,10 +99,12 @@ func (s *kubeStarter) Start(ctx context.Context) (string, error) {
 func startOnly(run Run) func(host string) func(http.RoundTripper) http.RoundTripper {
 	return func(host string) func(http.RoundTripper) http.RoundTripper {
 		return fence(host, "takecare training only creates one of the "+string(run)+" here, in its own cluster's "+Namespace+" namespace", func(req *http.Request) bool {
-			return req.Method == http.MethodPost && req.URL.Path == run.path()
+			return req.Method == http.MethodPost && req.URL.Path == run.path() && req.Header.Get(contentType) == runtime.ContentTypeJSON
 		})
 	}
 }
+
+const contentType = "Content-Type"
 
 // surveyPath is what the survey's view may read: discovery, the surveys
 // of the demo's namespace, and the ConfigMaps of proposals the operator

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package manifests embeds the demo's TakeCare objects (spec 03): the
-// TakeCareDemo, the Doc, the Intendant and the Kiné that `make demo-up`
-// applies from this directory and `takecare training up` applies from its
-// own binary, at its version.
+// TakeCareDemo, the Doc, the Intendant, the Kiné and the Pisteur that
+// `make demo-up` applies from this directory and `takecare training up`
+// applies from its own binary, at its version.
 package manifests
 
 import "embed"

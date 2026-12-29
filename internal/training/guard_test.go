@@ -72,7 +72,7 @@ func TestGuardRefusesARemoteDocker(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if tc.host != "" && h.endpoint != followSocket(tc.host) {
+				if tc.host != "" && h.endpoint != resolvedEndpoint(tc.host) {
 					t.Errorf("endpoint %q", h.endpoint)
 				}
 			} else {
@@ -139,6 +139,35 @@ func TestResolvedEndpoint(t *testing.T) {
 	}
 	if a, b := resolvedEndpoint(`npipe://\\.\pipe\Docker_Engine`), resolvedEndpoint("npipe:////./pipe/docker_engine"); a != b {
 		t.Errorf("one pipe has two names: %s, %s", a, b)
+	}
+}
+
+// Check 0 refuses a socket behind a link that leads nowhere, the socket
+// itself or a directory on its way: it could lead to another Docker later.
+// Only docker context inspect may have run, and here not even that.
+func TestGuardRefusesADanglingSocket(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(filepath.Join(dir, "nowhere"), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, socket := range []string{link, filepath.Join(link, "run", "docker.sock")} {
+		r := newRig(t)
+		r.install()
+		r.tr.Environ = append(r.tr.Environ, dockerHostEnv+"=unix://"+socket)
+		_, err := r.tr.localHost(t.Context())
+		wantCheck(t, err, checkDocker, "a Docker socket whose link cannot be resolved")
+		if calls := r.calls(); len(calls) != 0 {
+			t.Errorf("%s: calls %q", socket, calls)
+		}
+	}
+	// A socket that is not there, behind no link: Docker does not run.
+	missing := "unix://" + filepath.Join(dir, "run", "docker.sock")
+	if got, err := followSocket(missing); err != nil || got != missing {
+		t.Errorf("a missing socket: %s, %v", got, err)
 	}
 }
 
@@ -214,11 +243,12 @@ func TestGuardChecksTheStateDirectory(t *testing.T) {
 			writeFile(t, r.tr.dir(), "")
 		}, checkRecord, "is a link or a file, not a directory", false},
 		{"open to others", func(t *testing.T, r *rig) { chmod(t, r.tr.dir(), 0o750) }, checkRecord, "chmod 700 '", false},
+		{"others can write", func(t *testing.T, r *rig) { chmod(t, r.tr.dir(), 0o720) }, checkRecord, "run takecare training up, which empties its cache", false},
 		{"a kubeconfig open to others", func(t *testing.T, r *rig) { chmod(t, r.tr.Kubeconfig(), 0o604) }, checkServer, "chmod 600 '", true},
 		{"no kubeconfig yet", func(_ *testing.T, r *rig) { _ = os.Remove(r.tr.Kubeconfig()) }, checkServer, "takecare training up finishes it", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if runtime.GOOS == goosWindows && strings.Contains(tc.name, "others") {
+			if runtime.GOOS == goosWindows && strings.Contains(tc.name, "others") { // each row of a mode
 				t.Skip("Windows has access control lists instead of modes")
 			}
 			r := newRig(t)

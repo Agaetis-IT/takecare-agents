@@ -176,6 +176,18 @@ func scenery(d *v1alpha1.TakeCareDemo, image, scenario string) []client.Object {
 	}
 }
 
+// Objects are every object the controller writes for d in its scenario's
+// incident, the corpus included, dated at: what the chart tests scan for
+// what must never ship.
+func Objects(d *v1alpha1.TakeCareDemo, image string, at time.Time) ([]client.Object, error) {
+	out := scenery(d, image, d.Spec.Scenario)
+	cms, err := corpusConfigMaps(d, d.Spec.Scenario, at)
+	for _, cm := range cms {
+		out = append(out, cm)
+	}
+	return out, err
+}
+
 // deployments are the scenery's Deployments, in order.
 func deployments(objs []client.Object) []*appsv1.Deployment {
 	var out []*appsv1.Deployment

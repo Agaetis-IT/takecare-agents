@@ -344,11 +344,26 @@ func TestUpEmptiesAnOpenCache(t *testing.T) {
 			t.Errorf("mode %o: a refused up changed it: %v, %v", mode, fi, err)
 		}
 
+		// Closed to others before it is emptied, so that nobody fills it
+		// again meanwhile.
+		private := false
+		r.tr.at = func(point string) {
+			if point == atStatePrivate {
+				private = true
+				checkPrivate(t, r.tr.dir(), true)
+				if _, err := os.Stat(planted); err != nil {
+					t.Errorf("mode %o: emptied before the directory was closed: %v", mode, err)
+				}
+			}
+		}
 		// up stops at its prerequisites, the first calls after the lock: the
 		// cache is empty already.
 		r.tools.Write("fail-k3d-version", "")
 		if err := r.up(); err == nil {
 			t.Error("up went past a failing k3d")
+		}
+		if !private {
+			t.Errorf("mode %o: up never closed the directory", mode)
 		}
 		_, err = os.Stat(planted)
 		if os.IsNotExist(err) != emptied || strings.Contains(r.out.String(), "its cache is emptied") != emptied {

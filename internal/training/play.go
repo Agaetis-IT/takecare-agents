@@ -243,8 +243,8 @@ func (f *follower) step(ctx context.Context, appNamespace string) (bool, error) 
 	if inv.Name != f.name {
 		f.name, f.phase, f.diagnosis, f.published, f.endedAt = inv.Name, "", false, false, time.Time{}
 		a := inv.Spec.Alert
-		f.printf("alert %s on %s, fired at %s: investigation %s by %s\n", kubeview.Printable(a.Name), kubeview.Printable(cmp.Or(a.Service, a.Workload, a.Namespace)),
-			a.FiredAt.UTC().Format(time.TimeOnly), inv.Name, kubeview.Printable(f.v.Byline(ctx, inv.Spec.RoleRef)))
+		f.printf("alert %s on %s, fired at %s: investigation %s by %s\n", kubeview.Line(a.Name), kubeview.Line(cmp.Or(a.Service, a.Workload, a.Namespace)),
+			a.FiredAt.UTC().Format(time.TimeOnly), inv.Name, kubeview.Line(f.v.Byline(ctx, inv.Spec.RoleRef)))
 	}
 	st := inv.Status
 	if p := string(st.Phase) + reasonText(st.Reason); st.Phase != "" && p != f.phase {
@@ -264,15 +264,15 @@ func (f *follower) step(ctx context.Context, appNamespace string) (bool, error) 
 	if st.Published != nil && !f.published {
 		f.published = true
 		if !st.Published.OK {
-			f.printf("not published (%s %s): %s\n", kubeview.Printable(st.Published.Connector), kubeview.Printable(st.Published.Destination), kubeview.Printable(st.Published.Reason))
+			f.printf("not published (%s %s): %s\n", kubeview.Line(st.Published.Connector), kubeview.Line(st.Published.Destination), kubeview.Line(st.Published.Reason))
 		} else {
-			f.printf("published by %s to %s\n", kubeview.Printable(st.Published.Connector), kubeview.Printable(st.Published.Destination))
+			f.printf("published by %s to %s\n", kubeview.Line(st.Published.Connector), kubeview.Line(st.Published.Destination))
 			posts, err := f.v.Posts(ctx, f.since)
 			if err != nil {
 				f.printf("the report server's log cannot be read: %v\n", err)
 			}
 			for _, p := range posts {
-				f.printf("report log, to %s:\n%s\n", kubeview.Printable(p.Destination), kubeview.Printable(p.Text))
+				f.printf("report log, to %s:\n%s\n", kubeview.Line(p.Destination), kubeview.Printable(p.Text))
 			}
 		}
 	}
@@ -293,14 +293,14 @@ func reasonText(reason string) string {
 	if reason == "" {
 		return ""
 	}
-	return " (" + kubeview.Printable(reason) + ")"
+	return " (" + kubeview.Line(reason) + ")"
 }
 
 func confidenceText(c v1alpha1.Confidence) string {
 	if c == "" {
 		return ""
 	}
-	return ", confidence " + kubeview.Printable(string(c))
+	return ", confidence " + kubeview.Line(string(c))
 }
 
 // Scored is the investigation a verdict is given on, and its score

@@ -1,0 +1,24 @@
+# The demo's Pisteur (spec 17, spec 13 §13.6.5): at Apprentice, it checks
+# TakeCare's two namespaces, always read, and the scenery's, through the
+# demo's kubernetes connector. It is read-only, calls no model and adds no
+# right: the operator runs its checks, no agent does.
+#
+# Every five minutes here (every six hours by default): the scenery's
+# namespace is read through the connector, so only a scheduled sweep sees a
+# change there.
+#
+# Its blind spots are expected: the demo's connector reads no RBAC object
+# (addons.kubernetes.readRBAC is off) and lists no kagent kind, and the
+# operator lists no Service in the engine's namespace.
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCarePisteur
+metadata:
+  name: main
+spec:
+  level: Apprentice
+  scope:
+    namespaces: [demo-apps]
+  connectors:
+    cluster: [kubernetes]
+    map: map
+  schedule: "*/5 * * * *"

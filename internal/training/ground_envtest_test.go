@@ -169,9 +169,11 @@ func checkIncident(t *testing.T, g Ground, admin client.Client, now time.Time) {
 
 // provenCluster is what the guard returns, for the test's API server: the
 // guard's own tests are guard_test.go's. envtest ends its host with a slash,
-// which the guard refuses in a kubeconfig.
+// which the guard refuses in a kubeconfig. It has the guard's timeout,
+// which client-go puts in every request's query, before the fences.
 func provenCluster(cfg *rest.Config) *Cluster {
 	c := rest.CopyConfig(cfg)
+	c.Timeout = requestTimeout
 	c.Host = strings.TrimSuffix(c.Host, "/")
 	return &Cluster{rest: c}
 }

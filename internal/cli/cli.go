@@ -62,7 +62,7 @@ Commands:
   pause     pause a role for at most 24h: pause doc|intendant|kine|mecano|coach <name> --for 2h
   resume    end a role's pause now: resume doc|intendant|kine|mecano|coach <name>
   training  the demo on a k3d cluster of your own:
-            training up|incident|follow|verdict|maintenance|survey|reset|down
+            training up|incident|follow|verdict|maintenance|survey|ranger|pisteur|reset|down
   config    config view: the TAKECARE_ settings and the files they come from, values masked
   guide     guide <guide>: talk with a Guide through its Rope, with your own token
             (a person's conversations are coming)

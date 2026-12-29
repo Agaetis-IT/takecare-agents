@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -54,7 +55,11 @@ func (t *Trainer) localHost(ctx context.Context) (*host, error) {
 		return nil, refuse(checkDocker, "%s names the Docker endpoint %q, not a socket or a pipe of this machine: the training ground runs on a local Docker only",
 			from, redact(endpoint))
 	}
-	return &host{t: t, endpoint: followSocket(endpoint)}, nil
+	endpoint, err := followSocket(endpoint)
+	if err != nil {
+		return nil, refuse(checkDocker, "%s names a Docker socket whose link cannot be resolved: %w", from, err)
+	}
+	return &host{t: t, endpoint: endpoint}, nil
 }
 
 // contextEndpoint reads the endpoint of the person's Docker context, and
@@ -113,14 +118,26 @@ func localEndpoint(endpoint string) bool {
 
 // followSocket names a unix socket by its real path, its links followed,
 // and leaves any other endpoint as it is. Check 0 does it once, so that a
-// link pointed at another Docker during the run is never followed.
-func followSocket(endpoint string) string {
-	if p, ok := strings.CutPrefix(endpoint, "unix://"); ok {
-		if real, err := filepath.EvalSymlinks(p); err == nil {
-			return "unix://" + real
-		}
+// link pointed at another Docker during the run is never followed. A link
+// that leads nowhere is an error: it could lead somewhere later. Of a
+// socket that is not there, the directories that are get their real path.
+func followSocket(endpoint string) (string, error) {
+	p, ok := strings.CutPrefix(endpoint, "unix://")
+	if !ok {
+		return endpoint, nil
 	}
-	return endpoint
+	missing := ""
+	for {
+		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) || p == filepath.Dir(p) {
+			break
+		}
+		p, missing = filepath.Dir(p), filepath.Join(filepath.Base(p), missing)
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", err
+	}
+	return "unix://" + filepath.Join(real, missing), nil
 }
 
 // resolvedEndpoint names a local endpoint as a record holds it: two names
@@ -128,7 +145,10 @@ func followSocket(endpoint string) string {
 // another Docker since is another one.
 func resolvedEndpoint(endpoint string) string {
 	if strings.HasPrefix(endpoint, "unix://") {
-		return followSocket(endpoint)
+		if real, err := followSocket(endpoint); err == nil {
+			return real
+		}
+		return endpoint
 	}
 	return strings.ToLower(strings.ReplaceAll(endpoint, `\`, "/")) // a named pipe, whatever its case
 }

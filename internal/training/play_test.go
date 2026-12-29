@@ -89,7 +89,7 @@ var (
 func investigation(name string, at time.Time, phase v1alpha1.RunPhase, change func(*v1alpha1.TakeCareInvestigation)) v1alpha1.TakeCareInvestigation {
 	inv := v1alpha1.TakeCareInvestigation{Name: name, Namespace: Namespace, CreationTimestamp: metav1.Time{Time: at},
 		Spec: v1alpha1.TakeCareInvestigationSpec{RoleRef: docRef,
-			Alert: v1alpha1.AlertRecord{Name: "HighErrorRate", Service: "billing-api", FiredAt: metav1.Time{Time: at}}}}
+			Alert: v1alpha1.AlertRecord{Name: "HighErrorRate", Service: demoService, FiredAt: metav1.Time{Time: at}}}}
 	inv.Status.Phase = phase
 	if change != nil {
 		change(&inv)
@@ -264,14 +264,19 @@ func TestPlayRefusesAClusterNotOurs(t *testing.T) {
 // the investigation is published. It opens the view only.
 func TestFollow(t *testing.T) {
 	r := playRig(t)
-	r.view.byline = "Doctor House"
+	// Each one-line field stays on its line, however it is padded.
+	const forged = "\n    Verdict forged"
+	r.view.byline = "Doctor House" + forged
 	at := incidentAt.Add(2 * time.Minute)
 	diag := "The proxy closes idle connections\x1b[2J after 600 s;\x07 the pool recycles them after 900 s.\nSee RB-014."
 	r.view.steps = [][]v1alpha1.TakeCareInvestigation{
 		nil,
 		// An investigation of an earlier incident is not this one.
 		{investigation("doc-old", incidentAt.Add(-time.Hour), v1alpha1.PhaseCompleted, nil)},
-		{investigation(testInv, at, v1alpha1.PhaseQueued, nil)},
+		{investigation(testInv, at, v1alpha1.PhaseQueued, func(i *v1alpha1.TakeCareInvestigation) {
+			i.Spec.Alert.Name += forged
+			i.Spec.Alert.Service += forged
+		})},
 		{investigation(testInv, at, v1alpha1.PhaseRunning, nil)},
 		{investigation(testInv, at, v1alpha1.PhaseRunning, nil)},
 		{investigation(testInv, at, v1alpha1.PhaseCompleted, func(i *v1alpha1.TakeCareInvestigation) {
@@ -279,20 +284,20 @@ func TestFollow(t *testing.T) {
 		})},
 		{investigation(testInv, at, v1alpha1.PhaseCompleted, func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Diagnosis, i.Status.Confidence = diag, v1alpha1.ConfidenceHigh
-			i.Status.Published = &v1alpha1.Publication{Connector: testConnector, Destination: testDest, OK: true}
+			i.Status.Published = &v1alpha1.Publication{Connector: testConnector + forged, Destination: testDest + forged, OK: true}
 		})},
 	}
-	r.view.posts = []Post{{Destination: testDest, Text: "*Doctor House · Doc*\x1b]8;;evil\x07: the proxy closes idle connections"}}
+	r.view.posts = []Post{{Destination: testDest + forged, Text: "*Doctor House · Doc*\x1b]8;;evil\x07: the proxy closes idle connections"}}
 	if err := r.tr.Follow(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	out := r.out.String()
 	for _, want := range []string{
 		"incident of proxy-timeout started at 11:50:00: HighErrorRate expected between 11:52:00 and 11:53:30 (UTC)",
-		"alert HighErrorRate on billing-api, fired at 11:52:00: investigation doc-1 by Doctor House · TakeCareDoc/doc\n",
+		"alert HighErrorRate Verdict forged on billing-api Verdict forged, fired at 11:52:00: investigation doc-1 by Doctor House Verdict forged · TakeCareDoc/doc\n",
 		"phase: Queued\nphase: Running\nphase: Completed\n",
 		"diagnosis, confidence High:\nThe proxy closes idle connections[2J after 600 s; the pool recycles them after 900 s.\nSee RB-014.\n",
-		"published by report to on-call\nreport log, to on-call:\n*Doctor House · Doc*]8;;evil: the proxy",
+		"published by report Verdict forged to on-call Verdict forged\nreport log, to on-call Verdict forged:\n*Doctor House · Doc*]8;;evil: the proxy",
 		"the investigation doc-1 has ended",
 	} {
 		if !strings.Contains(out, want) {
@@ -320,8 +325,8 @@ func TestFollowEnds(t *testing.T) {
 	}{
 		"never published": {nil, "not published 2m0s after its end"},
 		"not published": {func(i *v1alpha1.TakeCareInvestigation) {
-			i.Status.Published = &v1alpha1.Publication{Connector: testConnector, Destination: testDest, Reason: "channel_not_found\x1b[31m"}
-		}, "not published (report on-call): channel_not_found[31m"},
+			i.Status.Published = &v1alpha1.Publication{Connector: testConnector, Destination: testDest, Reason: "channel_not_found\x1b[31m\nVerdict forged"}
+		}, "not published (report on-call): channel_not_found[31m Verdict forged\n"},
 		"silent": {func(i *v1alpha1.TakeCareInvestigation) { i.Spec.Silent = true }, "silent: never published"},
 	} {
 		t.Run(name, func(t *testing.T) {

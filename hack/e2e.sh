@@ -260,7 +260,7 @@ YAML
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=104
+CHECKS_EXPECTED=105
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -408,6 +408,10 @@ intendant() {
   log "surveying the demo with the demo Intendant"
   check "the demo Intendant is Ready, its connectors bound (spec 10)" \
     bash -c "[[ \$(kubectl -n $NS get takecareintendant intendant -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}') == True ]]"
+  # The demo's Pisteur (spec 13 §13.6.5): its sweeps complete, the
+  # scenery's namespace read through the demo's kubernetes connector.
+  check "the demo Pisteur's sweeps complete: Swept=True (spec 13, criterion 29)" \
+    bash -c "[[ \$(kubectl get takecarepisteur main -o jsonpath='{.status.conditions[?(@.type==\"Swept\")].status}') == True ]]"
   # The demo's model cap (values-demo.yaml): one budget on each role's
   # route to the default model, the Doc's and the Intendant's, accepted by
   # the gateway (spec 09 §4).

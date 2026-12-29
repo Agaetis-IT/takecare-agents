@@ -103,6 +103,9 @@ func (t *Trainer) checkDir(private bool) error {
 		return refuse(checkRecord, "read the state directory: %w", err)
 	case !fi.IsDir():
 		return refuse(checkRecord, "the state directory %s is a link or a file, not a directory: nothing done; remove or rename it yourself", t.dir())
+	case private && writableByOthers(fi):
+		// chmod alone would leave the cache another user may have changed.
+		return refuse(checkRecord, "others can write in the state directory %s: run %s, which empties its cache and makes it yours only again", t.dir(), t.command("up"))
 	case private && openToOthers(fi):
 		return refuse(checkRecord, "the state directory %s is open to others: chmod 700 %s", t.dir(), shellQuote(t.dir()))
 	}
@@ -113,6 +116,12 @@ func (t *Trainer) checkDir(private bool) error {
 // Windows has access control lists instead, which up sets.
 func openToOthers(fi fs.FileInfo) bool {
 	return runtime.GOOS != goosWindows && fi.Mode().Perm()&0o077 != 0
+}
+
+// writableByOthers tells whether the mode lets the file's group or others
+// write.
+func writableByOthers(fi fs.FileInfo) bool {
+	return runtime.GOOS != goosWindows && fi.Mode().Perm()&0o022 != 0
 }
 
 // The state directory's files.

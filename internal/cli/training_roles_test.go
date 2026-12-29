@@ -90,6 +90,7 @@ func TestTrainingVerdictOnReview(t *testing.T) {
 		return verdictOn(v1alpha1.VerdictOnReview, trainReviewName, v, note, its...)
 	}
 	ended, running := trainReviewed(v1alpha1.RunCompleted), trainReviewed(v1alpha1.RunRunning)
+	failed, timedOut := trainReviewed(v1alpha1.RunFailed), trainReviewed(v1alpha1.PhaseTimedOut)
 	// The demo's Kiné is an Apprentice: the actions of earlier incidents
 	// still undone, none of its own; often none at all.
 	apprentice := trainReviewed(v1alpha1.RunCompleted)
@@ -131,6 +132,10 @@ func TestTrainingVerdictOnReview(t *testing.T) {
 			"the review kine-1 is still Running: no verdict recorded on it; once it has ended, takecare training verdict --review judges it alone", ""},
 		{"running, with a verdict on it", running, "", false, []string{flagValue, valRight, flagReviewValue, valRight}, ExitError, []kubeact.Verdict{onInv}, "",
 			"your verdict on the diagnosis is recorded; on the review: the review kine-1 is still Running"},
+		{"failed, with a verdict on it", failed, "", false, []string{flagValue, valRight, flagReviewValue, valRight}, ExitError, nil, "",
+			"the review kine-1 is Failed: --review-value judges a Completed review only, no verdict recorded on it"},
+		{"timed out, alone", timedOut, "", false, []string{flagReview, flagReviewValue, valRight}, ExitError, nil, "", "the review kine-1 is TimedOut: --review-value"},
+		{"failed, asked", failed, "r\nw\n", terminal, nil, ExitOK, []kubeact.Verdict{onInv, onReview(v1alpha1.VerdictWrong, "")}, "", ""},
 		{"alone, asked", ended, "w\ns\nr\n", terminal, []string{flagReview}, ExitOK,
 			[]kubeact.Verdict{onReview(v1alpha1.VerdictWrong, "", item(actionRunbook, v1alpha1.VerdictRight))}, "", ""},
 		{"alone, flags", ended, "", false, []string{flagReview, flagReviewValue, valRight}, ExitOK, []kubeact.Verdict{onReview(v1alpha1.VerdictRight, "")}, "", ""},
@@ -255,7 +260,7 @@ func TestTrainingMaintenance(t *testing.T) {
 		{"an unknown step", nil, "", false, append(slices.Clone(auto), flagItem, "nope=wrong", flagItem, stepIngress+"=wrong"), ExitOK, 1,
 			onPlan(v1alpha1.VerdictRight, "", item(stepIngress, v1alpha1.VerdictWrong)), "", `the plan has no step "nope", not judged`},
 		{"failed, a verdict given before", failed, "", false, auto, ExitError, 1, nil, "verdict removed-api-upgrade@1: fail",
-			"is Failed (the model a[2Jb Verdict forged): --value was given before it, no verdict recorded\nthe maintenance demo-m1 stays"},
+			"is Failed (the model a[2Jb Verdict forged): --value was given before it, no verdict recorded\nthe maintenance demo-m1 stays in the training cluster; this shows it and"},
 		{"failed, asked", failed, "y\nw\n", terminal, nil, ExitOK, 1, onPlan(v1alpha1.VerdictWrong, ""), "Your verdict on the maintenance (its findings, as it has no plan): ", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -307,7 +312,11 @@ func TestTrainingSurvey(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Status.EquipmentProposals = &v1alpha1.EquipmentProposals{Counts: v1alpha1.ProposalCounts{Update: 1, Total: 1}, ConfigMap: eqCM}
-	objs = append(objs, &corev1.ConfigMap{Name: eqCM, Namespace: testNS, Data: map[string]string{eq.ID: string(raw)}})
+	eqMap := &corev1.ConfigMap{Name: eqCM, Namespace: testNS, Data: map[string]string{eq.ID: string(raw)}}
+	objs = append(objs, eqMap)
+	s.UID = "survey-uid"
+	owner := []metav1.OwnerReference{*metav1.NewControllerRef(s, v1alpha1.GroupVersion.WithKind("TakeCareSurvey"))}
+	cm.OwnerReferences, eqMap.OwnerReferences = owner, owner
 
 	w := &fakeWriter{}
 	next := &v1alpha1.TakeCareSurvey{ObjectMeta: meta("demo-s", training.Namespace, 0), Spec: *s.Spec.DeepCopy()}
@@ -347,6 +356,29 @@ func TestTrainingSurvey(t *testing.T) {
 		!strings.Contains(out.String(), "survey demo-s: Completed, trigger Schedule") || w.made {
 		t.Errorf("new: exit %d, started %q, %s\n%s", code, *started, errOut, out)
 	}
+
+	// One that ended without an answer is shown, and is exit 1; only shown,
+	// it is exit 0.
+	for _, phase := range []v1alpha1.RunPhase{v1alpha1.RunFailed, v1alpha1.PhaseTimedOut} {
+		bad := next.DeepCopy()
+		bad.Status.Phase = phase
+		a, out, errOut, _ = roleTraining(t, "", false, w, bad, objs...)
+		if code := a.run(t.Context(), []string{cmdTraining, trainSurvey, flagNew, flagYes}); code != ExitFinding || !strings.Contains(out.String(), "survey demo-s: "+string(phase)) {
+			t.Errorf("%s: exit %d, %s\n%s", phase, code, errOut, out)
+		}
+		a, _, _, _ = roleTraining(t, "", false, w, next, append([]client.Object{bad}, objs[1:]...)...)
+		if code := a.run(t.Context(), []string{cmdTraining, trainSurvey}); code != ExitOK {
+			t.Errorf("%s, shown: exit %d", phase, code)
+		}
+	}
+	// A ConfigMap of someone else's is not shown, and it is said.
+	cm.OwnerReferences = nil
+	a, out, errOut, _ = roleTraining(t, "", false, w, next.DeepCopy(), objs...)
+	if code := a.run(t.Context(), []string{cmdTraining, trainSurvey}); code != ExitOK || strings.Contains(out.String(), agent.ID) ||
+		!strings.Contains(errOut.String(), "it does not belong to the survey "+s.Name) {
+		t.Errorf("another's ConfigMap: exit %d, %s\n%s", code, errOut, out)
+	}
+	cm.OwnerReferences = owner
 
 	// A proposal that does not parse is an error, on one line.
 	cm.Data[agent.ID] = "id: \"other\\nVerdict forged\"\n"

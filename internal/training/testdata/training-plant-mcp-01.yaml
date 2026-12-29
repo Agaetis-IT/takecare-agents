@@ -1,0 +1,41 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    takecare.agaetis.fr/mcp-server: "true"
+    takecare.agaetis.fr/training-plant: MCP-01
+  name: training-plant-mcp-01
+  namespace: demo-apps
+spec:
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+  selector:
+    takecare.agaetis.fr/training-plant: MCP-01
+status:
+  loadBalancer: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    takecare.agaetis.fr/training-plant: MCP-01
+  name: training-plant-mcp-01
+  namespace: demo-apps
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - image: registry.invalid/training-plant/mcp-server@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    name: server
+    resources: {}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - ALL
+      runAsNonRoot: true
+  nodeSelector:
+    takecare.agaetis.fr/training-plant: never-scheduled
+status: {}
