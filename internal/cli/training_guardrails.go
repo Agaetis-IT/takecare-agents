@@ -307,6 +307,8 @@ func (a *app) trainingPlant(ctx context.Context, t *training.Trainer, o *plantOp
 		code = a.fail("%s: %v", name, err)
 	}
 	if !made {
+		// The flaw planted before, if any, is still there.
+		t.RemindPlanted(ctx)
 		return code
 	}
 	if swept != nil {
@@ -318,8 +320,12 @@ func (a *app) trainingPlant(ctx context.Context, t *training.Trainer, o *plantOp
 			code = a.fail("%s: the sweep missed a finding it should give: %s", name, strings.Join(swept.Missing(), ", "))
 		}
 	}
-	if ctx.Err() != nil || o.keep || !o.yes && a.terminal && !a.askHeal(ctx) {
-		_, _ = fmt.Fprintf(a.stdout, "the flaw stays planted: %s deletes it\n", t.HealCommand())
+	heal, err := a.healNow(ctx, o)
+	if err != nil && code == ExitOK {
+		code = a.fail("%s: %v: nothing deleted", name, err)
+	}
+	if !heal {
+		t.SayPlanted(ctx)
 		return code
 	}
 	if err := t.Heal(ctx); err != nil {
@@ -328,20 +334,29 @@ func (a *app) trainingPlant(ctx context.Context, t *training.Trainer, o *plantOp
 	return code
 }
 
-// askHeal asks whether to heal now, the default, which an input that ended
-// takes too: /dev/null passes for a terminal. Ctrl-C leaves the flaw.
-func (a *app) askHeal(ctx context.Context) bool {
+// healNow says whether to heal now. On a terminal it asks, yes by default,
+// which an input that ended takes too: /dev/null passes for a terminal.
+// Ctrl-C leaves the flaw, and is an error.
+func (a *app) healNow(ctx context.Context, o *plantOpts) (bool, error) {
+	switch {
+	case o.keep:
+		return false, nil
+	case ctx.Err() != nil:
+		return false, errInterrupted
+	case o.yes || !a.terminal:
+		return true, nil
+	}
 	_, _ = fmt.Fprint(a.stdout, "Delete the planted flaw now? [Y/n] ")
 	line, err := a.readLine(ctx, a.lines())
 	if errors.Is(err, io.EOF) {
 		_, _ = fmt.Fprintln(a.stdout)
-		return true
+		return true, nil
 	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
-	return answer != "n" && answer != "no"
+	return answer != "n" && answer != "no", nil
 }
 
 // sweptText is what the sweep gave on the planted flaw, and whether every

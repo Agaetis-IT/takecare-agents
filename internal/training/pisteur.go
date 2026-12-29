@@ -109,14 +109,15 @@ func (s *Swept) Missing() []string {
 
 // Plant puts the flaw of check in the demo's app namespace, in place of
 // the one there, then waits for the next completed sweep and returns what
-// it gave on it. There is a flaw to heal as soon as made is true, an error
-// or not.
+// it gave on it. There may be a flaw to heal as soon as made is true, an
+// error or not. The guard comes first, so that every later refusal can
+// remind of the flaw that is there.
 func (t *Trainer) Plant(ctx context.Context, check string) (swept *Swept, made bool, err error) {
-	p, err := plantOf(check)
+	c, err := t.Guard(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	c, err := t.Guard(ctx)
+	p, err := plantOf(check)
 	if err != nil {
 		return nil, false, err
 	}
@@ -139,16 +140,9 @@ func (t *Trainer) Plant(ctx context.Context, check string) (swept *Swept, made b
 	case !slices.Contains(pisteur.Spec.Scope.Namespaces, v1alpha1.Namespace(ns)):
 		return nil, false, fmt.Errorf("the demo's Pisteur does not check %s: nothing planted", ns)
 	}
-	if err := t.healPlanted(ctx, c); err != nil {
-		return nil, false, err
-	}
-	pl, err := t.NewPlanter(c, check)
+	created, made, err := t.replacePlanted(ctx, c, check)
 	if err != nil {
-		return nil, false, err
-	}
-	created, err := pl.Plant(ctx)
-	if err != nil {
-		return nil, true, err
+		return nil, made, err
 	}
 	t.linef("planted a flaw for %s in %s: it grants nothing and runs nothing", check, ns)
 	t.linef("waiting for the Pisteur's next sweep, at most %s (Ctrl-C to stop, the flaw stays)", duration.HumanDuration(sweepWait))
@@ -172,6 +166,27 @@ func (t *Trainer) Plant(ctx context.Context, check string) (swept *Swept, made b
 		return nil, true, fmt.Errorf("wait for the sweep: %w", err)
 	}
 	return swept, true, nil
+}
+
+// replacePlanted heals what is planted and plants check's flaw, under one
+// lock (runs.lock), so that two terminals never leave two flaws. The lock
+// is released before the wait for a sweep and before any question. It
+// returns when the flaw was created, and whether there may be one.
+func (t *Trainer) replacePlanted(ctx context.Context, c *Cluster, check string) (created time.Time, made bool, err error) {
+	lock, err := t.lockRuns(ctx)
+	if err != nil {
+		return created, false, err
+	}
+	defer func() { _ = lock.Close() }()
+	if err := t.healPlanted(ctx, c); err != nil {
+		return created, false, err
+	}
+	pl, err := t.NewPlanter(c, check)
+	if err != nil {
+		return created, false, err
+	}
+	created, err = pl.Plant(ctx)
+	return created, true, err
 }
 
 func sweepText(s *v1alpha1.PisteurSweep) string {
@@ -280,9 +295,7 @@ func (t *Trainer) RemindPlanted(ctx context.Context) {
 	if t.proven == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remindWait)
-	defer cancel()
-	pl, err := t.planted(ctx, t.proven)
+	pl, err := t.plantedNow(ctx)
 	switch {
 	case err != nil:
 		t.linef("reminder: whether a flaw is planted cannot be read: %v", err)
@@ -290,6 +303,32 @@ func (t *Trainer) RemindPlanted(ctx context.Context) {
 		t.linef("reminder: a flaw for %s is planted in %s, %s old: %s deletes it", pl.Check, pl.Namespace,
 			duration.HumanDuration(t.Now().Sub(pl.Since)), t.HealCommand())
 	}
+}
+
+// SayPlanted ends a --plant that does not heal with what is planted, read
+// on the cluster: a creation may have failed before its first object, and
+// another terminal may have healed the flaw or replaced it.
+func (t *Trainer) SayPlanted(ctx context.Context) {
+	if t.proven == nil {
+		return
+	}
+	pl, err := t.plantedNow(ctx)
+	switch {
+	case err != nil:
+		t.linef("whether the flaw stays planted cannot be read: %v; if it does, %s deletes it", err, t.HealCommand())
+	case pl == nil:
+		t.linef("no flaw is planted")
+	default:
+		t.linef("the flaw for %s stays planted in %s: %s deletes it", pl.Check, pl.Namespace, t.HealCommand())
+	}
+}
+
+// plantedNow is what is planted on the proven cluster, read within
+// remindWait even when the command's own context is over.
+func (t *Trainer) plantedNow(ctx context.Context) (*Planted, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remindWait)
+	defer cancel()
+	return t.planted(ctx, t.proven)
 }
 
 // HealCommand is the command that deletes the planted flaw.

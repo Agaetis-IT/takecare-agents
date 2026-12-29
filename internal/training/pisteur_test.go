@@ -41,12 +41,15 @@ type fakePlants struct {
 	next                               string
 	at                                 time.Time
 	openErr, plantErr, healErr, seeErr error
-	onHeal                             func()
+	onHeal, onPlant                    func()
 	calls                              []string
 }
 
 func (p *fakePlants) Plant(context.Context) (time.Time, error) {
 	p.calls = append(p.calls, "plant "+p.next)
+	if p.onPlant != nil {
+		p.onPlant()
+	}
 	pl, err := plantOf(p.next)
 	if err != nil {
 		return p.at, err
@@ -195,6 +198,85 @@ func TestPlantRefusedOrStopped(t *testing.T) {
 	r.plants.plantErr = errors.New("quota")
 	if _, made, err := r.tr.Plant(t.Context(), checkMCP03); !made || err == nil || !strings.Contains(err.Error(), "quota") {
 		t.Errorf("half planted: made %v, %v", made, err)
+	}
+}
+
+// Two --plant at once: one lock is held from before the healing until the
+// flaw is created, and released before the wait for a sweep, so that the
+// other terminal finds the whole flaw and replaces it.
+func TestPlantHoldsTheLock(t *testing.T) {
+	r := pisteurRig(t)
+	r.plants.flaw = theFlaw("SUP-01")
+	free := func() bool {
+		t.Helper()
+		other, err := openLock(r.tr.runsLockPath(), false)
+		if err != nil {
+			t.Error(err)
+			return false
+		}
+		defer func() { _ = other.Close() }()
+		ok, err := tryLock(other)
+		if err != nil {
+			t.Error(err)
+		}
+		return ok
+	}
+	at := func(what string) func() {
+		return func() {
+			if free() {
+				t.Errorf("runs.lock is free at %s", what)
+			}
+		}
+	}
+	r.plants.onHeal, r.plants.onPlant = at("the healing"), at("the creation")
+	waited := false
+	r.view.onRead = func(n int) {
+		if n < 2 {
+			return
+		}
+		waited = true
+		if !free() {
+			t.Error("runs.lock is held while the command waits for a sweep")
+		}
+		r.view.put(sweptPisteur(incidentAt.Add(time.Minute), v1alpha1.SweepCompleted, plantedName, v1alpha1.CheckMCP03))
+	}
+	if _, _, err := r.tr.Plant(t.Context(), checkMCP03); err != nil || !waited {
+		t.Errorf("waited %v, %v", waited, err)
+	}
+	if d := cmp.Diff([]string{"heal", "plant MCP-03"}, r.plants.calls); d != "" {
+		t.Errorf("calls (-want +got):\n%s", d)
+	}
+	if !free() {
+		t.Error("runs.lock is held after the command")
+	}
+}
+
+// A --plant that does not heal says what is planted as the cluster has it,
+// Ctrl-C included, and says so when it cannot read it.
+func TestSayPlanted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		flaw *Planted
+		err  error
+		want string
+	}{
+		"the flaw":           {theFlaw(checkMCP03), nil, "the flaw for MCP-03 stays planted in demo-apps: takecare training pisteur --heal deletes it\n"},
+		"another terminal's": {theFlaw("SUP-01"), nil, "the flaw for SUP-01 stays planted in demo-apps: takecare training pisteur --heal deletes it\n"},
+		"nothing":            {nil, nil, "no flaw is planted\n"},
+		"unreadable":         {nil, errors.New("refused"), "whether the flaw stays planted cannot be read: refused; if it does, takecare training pisteur --heal deletes it\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := pisteurRig(t)
+			if _, err := r.tr.Guard(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			r.out.Reset()
+			r.plants.flaw, r.plants.seeErr = tc.flaw, tc.err
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if r.tr.SayPlanted(ctx); r.out.String() != tc.want {
+				t.Errorf("%q, want %q", r.out, tc.want)
+			}
+		})
 	}
 }
 

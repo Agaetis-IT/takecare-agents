@@ -260,8 +260,8 @@ func TestTrainingGuardCoversEverySubcommand(t *testing.T) {
 
 // The known positive of the guard's table: with every check passing, each
 // subcommand opens its client, then the reminder's (spec 13 criterion 41),
-// which what plants or heals does without; down opens none, and deletes
-// the cluster.
+// a --plant that planted nothing included; --heal does without, and down
+// opens none and deletes the cluster.
 func TestTrainingSubcommandsPastTheGuard(t *testing.T) {
 	for _, run := range trainingRuns() {
 		g := newGuardRun(t, nil)
@@ -270,7 +270,7 @@ func TestTrainingSubcommandsPastTheGuard(t *testing.T) {
 		switch {
 		case run.sub == trainDown:
 			want = 0
-		case run.sub == trainPisteur && len(run.args) > 0:
+		case slices.Contains(run.args, flagHeal):
 			want = 1
 		}
 		if len(g.opened) != want || want == 2 && g.opened[1] != openedPlants || run.sub == trainDown && code != ExitOK {

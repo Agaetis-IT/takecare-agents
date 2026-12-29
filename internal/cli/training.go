@@ -62,7 +62,7 @@ pisteur --plant waits for a sweep, at most 10 minutes, then asks whether to
 delete it: yes by default, and without a terminal. --yes does not ask and
 --keep leaves it: the other commands then remind you of it, until --heal,
 reset or down.
-Ctrl-C at a prompt ends it, nothing more written or deleted.
+Ctrl-C at a prompt ends it with exit 2, nothing more written or deleted.
 
 It writes only into the k3d cluster it created, on this machine's Docker,
 with that cluster's own kubeconfig: --kubeconfig and --context are refused,
@@ -149,7 +149,7 @@ func (a *app) training(ctx context.Context, args []string) int {
 		a.trainer(t)
 	}
 	code := a.runTraining(ctx, t, sub, &o)
-	// down deletes the cluster, and what plants or heals says what it left.
+	// down deletes the cluster; --plant and --heal say what they leave.
 	if sub != trainDown && o.plant.check == "" && !o.plant.heal {
 		t.RemindPlanted(ctx)
 	}

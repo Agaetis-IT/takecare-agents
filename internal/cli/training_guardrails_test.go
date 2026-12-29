@@ -6,6 +6,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ type fakeFlaw struct {
 	flaw          *training.Planted
 	made, healed  int
 	swept, healer func()
-	err           error
+	err, healErr  error
 }
 
 func (f *fakeFlaw) Planted(context.Context) (*training.Planted, error) { return f.flaw, nil }
@@ -51,6 +52,9 @@ func (f *fakeFlaw) Plant(context.Context) (time.Time, error) {
 }
 
 func (f *fakeFlaw) Heal(context.Context) error {
+	if f.healErr != nil {
+		return f.healErr
+	}
 	f.healed++
 	f.flaw = nil
 	return nil
@@ -110,7 +114,7 @@ func finding(check v1alpha1.PisteurCheck, severity v1alpha1.PisteurSeverity, nam
 // default on a terminal, at an input that ended and without a terminal, not
 // with --keep or n. An expected finding the sweep missed is exit 2.
 func TestTrainingPlant(t *testing.T) {
-	const kept = "the flaw stays planted: takecare training pisteur --heal deletes it\n"
+	const kept = "the flaw for MCP-03 stays planted in demo-apps: takecare training pisteur --heal deletes it\n"
 	const terminal = true
 	expected := []v1alpha1.PisteurFinding{finding(v1alpha1.CheckMCP03, v1alpha1.SeverityMedium, plantService)}
 	for name, tc := range map[string]struct {
@@ -161,6 +165,67 @@ func TestTrainingPlant(t *testing.T) {
 	code := a.run(ctx, []string{cmdTraining, trainPisteur, flagPlant, plantMCP03})
 	if out, errOut := text(); code != ExitError || f.healed != 0 || !strings.HasSuffix(out, kept) {
 		t.Errorf("Ctrl-C: exit %d, healed %d\n%s\n%s", code, f.healed, out, errOut)
+	}
+	// Ctrl-C at the question keeps it too, and is no success.
+	f = &fakeFlaw{}
+	p := demoPisteur()
+	p.Status.Findings = expected
+	a, text = guardrailTraining(t, "", terminal, p, nil, f)
+	ctx, cancel = context.WithCancel(t.Context())
+	a.stdin = interrupting{cancel, t.Context().Done()}
+	code = a.run(ctx, []string{cmdTraining, trainPisteur, flagPlant, plantMCP03})
+	if out, errOut := text(); code != ExitError || f.healed != 0 || !strings.Contains(errOut, "interrupted: nothing deleted") ||
+		!strings.Contains(out, "found: MCP-03\n") || !strings.HasSuffix(out, "[Y/n] \n"+kept) {
+		t.Errorf("Ctrl-C at the question: exit %d, healed %d\n%s\n%s", code, f.healed, out, errOut)
+	}
+	// What stays is what the cluster has, not what the command made.
+	f = &fakeFlaw{}
+	f.healer = func() { f.flaw = nil }
+	a, text = guardrailTraining(t, "", false, p, nil, f)
+	code = a.run(t.Context(), []string{cmdTraining, trainPisteur, flagPlant, plantMCP03, flagKeep})
+	if out, errOut := text(); code != ExitOK || strings.Contains(out, "stays planted") || !strings.HasSuffix(out, "no flaw is planted\n") {
+		t.Errorf("healed elsewhere: exit %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// interrupting is a terminal where the person types Ctrl-C at the first
+// question, and nothing after.
+type interrupting struct {
+	cancel context.CancelFunc
+	done   <-chan struct{}
+}
+
+func (i interrupting) Read([]byte) (int, error) {
+	i.cancel()
+	<-i.done
+	return 0, io.EOF
+}
+
+// A --plant refused or failed before it planted anything ends with the
+// reminder of the flaw that was there.
+func TestTrainingPlantRefusedReminds(t *testing.T) {
+	const reminder = "reminder: a flaw for MCP-03 is planted in demo-apps, 60m old: takecare training pisteur --heal deletes it\n"
+	for name, tc := range map[string]struct {
+		check  string
+		change func(*v1alpha1.TakeCarePisteur, *fakeFlaw)
+		err    string
+	}{
+		"an unknown check":    {"AGT-01", nil, "one of MCP-01, MCP-03, SUP-01"},
+		"a suspended Pisteur": {plantMCP03, func(p *v1alpha1.TakeCarePisteur, _ *fakeFlaw) { p.Spec.Suspend = true }, "suspended: nothing planted"},
+		"a failed healing":    {plantMCP03, func(_ *v1alpha1.TakeCarePisteur, f *fakeFlaw) { f.healErr = errors.New("forbidden") }, "forbidden"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := demoPisteur()
+			f := &fakeFlaw{flaw: &training.Planted{Check: plantMCP03, Since: testNow.Add(-time.Hour), Namespace: demoApps}}
+			if tc.change != nil {
+				tc.change(p, f)
+			}
+			a, text := guardrailTraining(t, "", false, p, nil, f)
+			code := a.run(t.Context(), []string{cmdTraining, trainPisteur, flagPlant, tc.check})
+			if out, errOut := text(); code != ExitError || f.made != 0 || out != reminder || !strings.Contains(errOut, tc.err) {
+				t.Errorf("exit %d, made %d\n%s\n%s", code, f.made, out, errOut)
+			}
+		})
 	}
 }
 

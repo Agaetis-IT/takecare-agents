@@ -95,7 +95,9 @@ func TestTrainingRefusals(t *testing.T) {
 		{"pisteur of nothing", trainVersion, []string{trainPisteur}, msgNoTraining},
 		{"plant of nothing", trainVersion, []string{trainPisteur, flagPlant, plantMCP03}, msgNoTraining},
 		{"heal of nothing", trainVersion, []string{trainPisteur, flagHeal}, msgNoTraining},
-		{"plant another check", trainVersion, []string{trainPisteur, flagPlant, "AGT-01"}, "one of MCP-01, MCP-03, SUP-01"},
+		// The guard comes before the check's name
+		// (TestTrainingPlantRefusedReminds).
+		{"plant another check of nothing", trainVersion, []string{trainPisteur, flagPlant, "AGT-01"}, msgNoTraining},
 		{"plant and heal", trainVersion, []string{trainPisteur, flagPlant, plantMCP03, flagHeal}, "give one of them"},
 		{"keep and yes", trainVersion, []string{trainPisteur, flagPlant, plantMCP03, flagKeep, flagYes}, "give one of them"},
 		{"keep alone", trainVersion, []string{trainPisteur, flagKeep}, "--keep and --yes go with --plant"},
