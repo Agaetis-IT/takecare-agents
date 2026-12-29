@@ -24,7 +24,7 @@ Such an entry says that nothing is known of the capacity the peak needs: the Nut
 
 ## One connector for `metrics`, another for the other slots
 
-A connector bound as `metrics` serves the metrics route only: the operator queries it, never the Coach's agent. Named in another slot too, `changes` for example, it is reported there as a connector that cannot be read. When one MCP server serves both, declare a second `TakeCareConnector` on the same server and bind that one in the other slot:
+A connector bound as `metrics` serves the metrics route only: the operator queries it, never the Coach's agent. Named in another slot too, `changes` for example, it is reported there as a connector that cannot be read. The same connector bound as `cluster` and as `metrics` without `metrics` in its `spec.types` also makes the Intendant's attestation and the Pisteur's `AGT-02` report a drift on its route: the binding causes it, and correcting the binding ends it. When one MCP server serves both, declare a second `TakeCareConnector` on the same server and bind that one in the other slot:
 
 ```yaml
 apiVersion: takecare.agaetis.fr/v1alpha1
