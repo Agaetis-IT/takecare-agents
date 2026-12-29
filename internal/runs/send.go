@@ -136,6 +136,18 @@ func (s Sender) Send(ctx context.Context, run engine.Run, deadline time.Time, re
 		}
 		// No task: the send reached no agent, an old pod on its way out
 		// for one.
-		logger.Info("the engine took no task for the run: sent once more", "error", err.Error())
+		logger.Info("the engine took no task for the run: sent once more", "class", sendClass(err))
 	}
+}
+
+// sendClass names a failed send in the log without its text, which may
+// quote what the engine's server answered: a closed set.
+func sendClass(err error) string {
+	switch {
+	case errors.Is(err, engine.ErrNotSent):
+		return "NotSent"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "Timeout"
+	}
+	return "Other"
 }

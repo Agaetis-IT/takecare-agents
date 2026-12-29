@@ -7,9 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/go-logr/logr/funcr"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 )
@@ -19,7 +23,8 @@ import (
 type sendEngine struct {
 	mu       sync.Mutex
 	failures int
-	notSent  bool // its failed sends never reached the agent
+	notSent  bool  // its failed sends never reached the agent
+	refuse   error // what its failed sends answer, "connection refused" when nil
 	contexts []string
 	find     func(engine.Run) (string, error)
 }
@@ -31,6 +36,9 @@ func (e *sendEngine) Start(_ context.Context, r engine.Run) (string, error) {
 	if len(e.contexts) <= e.failures {
 		if e.notSent {
 			return "", fmt.Errorf("%w: connect: connection refused", engine.ErrNotSent)
+		}
+		if e.refuse != nil {
+			return "", e.refuse
 		}
 		return "", errors.New("connection refused")
 	}
@@ -122,6 +130,32 @@ func TestSender(t *testing.T) {
 				case tc.context == "" && i > 0 && c == se.contexts[i-1]:
 					t.Errorf("send %d reused the context of the one before", i+1)
 				}
+			}
+		})
+	}
+}
+
+// A send sent once more is told with the class of its error, never with
+// what the engine's server answered, which may quote the run.
+func TestTheRetryLogsNoServerText(t *testing.T) {
+	const canary = "PROMPT-CANARY from the server"
+	for class, refuse := range map[string]error{
+		"Other":   errors.New(canary),
+		"NotSent": fmt.Errorf("%w: %s", engine.ErrNotSent, canary),
+		"Timeout": fmt.Errorf("%s: %w", canary, context.DeadlineExceeded),
+	} {
+		t.Run(class, func(t *testing.T) {
+			var logs []string
+			ctx := log.IntoContext(context.Background(), funcr.New(func(prefix, args string) { logs = append(logs, prefix+args) }, funcr.Options{}))
+			se := &sendEngine{failures: 1, refuse: refuse, find: func(engine.Run) (string, error) { return "", nil }}
+			clock := &stepClock{now: time.Now()}
+			s := Sender{Executor: &Executor{Engine: finderEngine{se}, Interval: time.Millisecond, Clock: clock}, RetryWait: time.Second}
+			if _, err := s.Send(ctx, engine.Run{}, clock.Now().Add(time.Minute), func(context.Context, string) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(logs, "\n")
+			if strings.Contains(got, "CANARY") || !strings.Contains(got, "sent once more") || !strings.Contains(got, `"class"="`+class+`"`) {
+				t.Errorf("logs:\n%s", got)
 			}
 		})
 	}
