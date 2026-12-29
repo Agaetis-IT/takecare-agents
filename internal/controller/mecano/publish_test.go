@@ -437,12 +437,7 @@ func waitPublishers(t *testing.T, w *Runner, n int) {
 	key := types.NamespacedName{Namespace: ns, Name: mecanoName}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		w.publishing.mu.Lock()
-		users := 0
-		if e := w.publishing.locks[key]; e != nil {
-			users = e.users
-		}
-		w.publishing.mu.Unlock()
+		users := w.publishing.Users(key)
 		if users == n {
 			return
 		}
@@ -511,8 +506,8 @@ func TestPublishSerialized(t *testing.T) {
 			if pub := readPublished(t, c, tc.second); pub == nil || !pub.OK || pub.Destination != "" || pub.Reason != tc.reason {
 				t.Errorf("the second recorded %+v, want %q", pub, tc.reason)
 			}
-			if n := len(w.publishing.locks); n != 0 {
-				t.Errorf("%d locks left", n)
+			if n := w.publishing.Users(types.NamespacedName{Namespace: ns, Name: mecanoName}); n != -1 {
+				t.Errorf("a lock is left, with %d users", n)
 			}
 		})
 	}
@@ -587,7 +582,7 @@ func TestPublishStopMidPost(t *testing.T) {
 		t.Errorf("event %q", e)
 	default:
 	}
-	if n := len(w.publishing.locks); n != 0 {
-		t.Errorf("%d locks left", n)
+	if n := w.publishing.Users(types.NamespacedName{Namespace: ns, Name: mecanoName}); n != -1 {
+		t.Errorf("a lock is left, with %d users", n)
 	}
 }

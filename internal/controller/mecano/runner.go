@@ -130,7 +130,7 @@ type Runner struct {
 	freed   chan struct{}
 	wg      sync.WaitGroup
 	// publishing serializes each Mécano's publications.
-	publishing publishLocks
+	publishing report.Locks
 }
 
 // NeedLeaderElection implements manager.LeaderElectionRunnable.
