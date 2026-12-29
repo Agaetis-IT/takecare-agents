@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/callrule"
@@ -46,6 +47,11 @@ func (r *Reconciler) metricsRoute(ctx context.Context, c *v1alpha1.TakeCareCoach
 	live, problem, err := routes.ReadCallRule(ctx, r.reader(), roleOf(c), conn.Name, rule.CEL())
 	if err != nil {
 		return nil, callrule.Route{}, err
+	}
+	if live.Dropped > 0 {
+		// How many, never their text: someone else wrote them.
+		log.FromContext(ctx).Info("entries that are no namespace's name on the argument rule's policy are ignored",
+			"coach", c.Name, "connector", conn.Name, "entries", live.Dropped)
 	}
 	h, err := reviewsOf(ctx, r.Client, c)
 	if err != nil {

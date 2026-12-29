@@ -8,11 +8,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -36,8 +38,11 @@ type CallRuleState struct {
 	// expression. A rule changed and changed back, or a policy made again,
 	// has another. Empty when the policy does not carry the caller's rule.
 	Digest string
-	// Namespaces are those CallNamespacesAnnotation holds.
+	// Namespaces are those CallNamespacesAnnotation holds. Dropped is how
+	// many of its entries are no namespace's name: no rule ever admitted
+	// one, and a canary on it could not be made.
 	Namespaces []string
+	Dropped    int
 }
 
 // ReadCallRule is CallRuleEnforced, with the state of the rule it judged,
@@ -53,7 +58,9 @@ func ReadCallRule(ctx context.Context, c client.Reader, role Role, connector, ru
 	}
 	var st CallRuleState
 	if names := policy.GetAnnotations()[CallNamespacesAnnotation]; names != "" {
-		st.Namespaces = strings.Split(names, ",")
+		all := strings.Split(names, ",")
+		st.Namespaces = slices.DeleteFunc(slices.Clone(all), func(ns string) bool { return len(validation.IsDNS1123Label(ns)) > 0 })
+		st.Dropped = len(all) - len(st.Namespaces)
 	}
 	if !requires(policy, role, connector, CallsExpression(rule), "spec", "traffic", "authorization") {
 		return st, notYet(what, connector), nil

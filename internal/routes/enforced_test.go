@@ -6,6 +6,7 @@ package routes
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -117,6 +118,34 @@ func TestPolicyOnItsRoute(t *testing.T) {
 		p.SetAnnotations(map[string]string{CallNamespacesAnnotation: "a,b"})
 	}) {
 		t.Errorf("digests %v: want one per UID, generation and expression, whatever the annotation", seen)
+	}
+}
+
+// The annotation's namespaces are read as they were written; what cannot be
+// a namespace's name is dropped and counted.
+func TestReadCallNamespaces(t *testing.T) {
+	const connector = "metrics"
+	role := Role{Kind: "coach", Name: "coach", Namespace: ns}
+	for _, tc := range []struct {
+		in      string
+		want    []string
+		dropped int
+	}{
+		{"", nil, 0},
+		{"shop,billing", []string{"shop", "billing"}, 0},
+		{"shop,Not_A_Name,billing", []string{"shop", "billing"}, 1},
+		{`shop,,a"} or up{x="`, []string{"shop"}, 2},
+		{strings.Repeat("a", 64), nil, 1},
+	} {
+		p := &unstructured.Unstructured{}
+		p.SetGroupVersionKind(PolicyGVK)
+		p.SetNamespace(ns)
+		p.SetName(CallsPolicyName(role, connector))
+		p.SetAnnotations(map[string]string{CallNamespacesAnnotation: tc.in})
+		st, _, err := ReadCallRule(t.Context(), fake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(p).Build(), role, connector, "true")
+		if err != nil || !slices.Equal(st.Namespaces, tc.want) || st.Dropped != tc.dropped {
+			t.Errorf("%q: %q, %d dropped, %v; want %q, %d", tc.in, st.Namespaces, st.Dropped, err, tc.want, tc.dropped)
+		}
 	}
 }
 
