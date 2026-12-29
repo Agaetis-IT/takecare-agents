@@ -629,10 +629,13 @@ func TestNodesThatMayCome(t *testing.T) {
 	}{
 		{"one node of the autoscaler's", "max_nodes_count 10, nodes_count/ready 9, cpu_limits_cores/maximum 1000, cluster_cpu_current_cores 36" + noMemoryLimit, "",
 			[]string{short + " cpuRoom=964 nodeRoom=1", unknownRoom, isUnknown}},
+		{"one too few for the margin", "max_nodes_count 11, nodes_count/ready 9, cpu_limits_cores/maximum 1000, cluster_cpu_current_cores 36" + noMemoryLimit, "",
+			[]string{short + " cpuRoom=964 nodeRoom=2", unknownRoom, isUnknown}},
 		{"enough of them", "max_nodes_count 12, nodes_count/ready 9, cpu_limits_cores/maximum 1000, cluster_cpu_current_cores 36" + noMemoryLimit, "",
 			[]string{short + " cpuRoom=964 nodeRoom=3", isReady}},
 		{"one node of a pool's", "", one("limits: {cpu: 1000, nodes: 10}", nineUsed), []string{short + " cpuRoom=964 nodeRoom=1", unknownRoom, isUnknown}},
 		{"enough of a pool's", "", one("limits: {cpu: 1000, nodes: 12}", nineUsed), []string{short + " cpuRoom=964 nodeRoom=3", isReady}},
+		{"a pool with room for the sums, not for the pods", "", one("limits: {cpu: 45500m}", nineUsed), []string{short + " cpuRoom=9.5", "AnswerUnknown nodes: a place for 0 of 20 pods: [N-CAP N-HEAD]", isUnknown}},
 		{"a pool that bounds none", "", one("limits: {cpu: 1000}", nineUsed), []string{short + " cpuRoom=964", isReady}},
 		{"a pool with another limit", "", one("limits: {cpu: 1000, ephemeral-storage: 0}", nineUsed), []string{short + " cpuRoom=964", unknownRoom, isUnknown}},
 		{"a pool with another limit, beside one that is enough", "", one("limits: {cpu: 1000, nvidia.com/gpu: 4}", nineUsed) + pool("spare", "limits: {cpu: 100}", nineUsed, "True"),
