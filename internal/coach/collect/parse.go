@@ -119,10 +119,13 @@ type workload struct {
 	ref v1alpha1.WorkloadRef
 	// replicas are those asked for, and running the pods there are, which a
 	// quota already counts: none when the status does not say.
-	replicas, running int
-	labels            labels.Set
-	containers        []container
-	starters          []starter
+	// ready are those of them that surely are on a node, and host says that
+	// they are on its network.
+	replicas, running, ready int
+	host                     bool
+	labels                   labels.Set
+	containers               []container
+	starters                 []starter
 	// pod is the pod-level resources, which replace the containers' sums.
 	pod requirements
 	// overhead is what the pod takes beside its containers. unweighed says
@@ -291,6 +294,8 @@ func parseObject(raw json.RawMessage, kind [2]string, namespace, name string) (a
 		return parsePDB(raw, name)
 	case kindVPA:
 		return parseVPA(raw, namespace, name)
+	case mcp.CoachNodePool:
+		return parseNodePool(raw, name)
 	}
 	return nil, errShape
 }
@@ -314,19 +319,21 @@ func parseWorkload(raw json.RawMessage, ref v1alpha1.WorkloadRef) (*workload, er
 					Containers       []rawContainer `json:"containers"`
 					RuntimeClassName string         `json:"runtimeClassName"`
 					Overhead         *amounts       `json:"overhead"`
+					HostNetwork      bool           `json:"hostNetwork"`
 				} `json:"spec"`
 			} `json:"template"`
 		} `json:"spec"`
 		Status struct {
-			Replicas int32 `json:"replicas"`
+			Replicas      int32 `json:"replicas"`
+			ReadyReplicas int32 `json:"readyReplicas"`
 		} `json:"status"`
 	}](raw)
 	pod := o.Spec.Template.Spec
-	if err != nil || o.Status.Replicas < 0 || len(pod.Containers) == 0 || tooMany(len(pod.Containers), len(pod.InitContainers), len(o.Spec.Template.Metadata.Labels)) {
+	if err != nil || o.Status.Replicas < 0 || o.Status.ReadyReplicas < 0 || len(pod.Containers) == 0 || tooMany(len(pod.Containers), len(pod.InitContainers), len(o.Spec.Template.Metadata.Labels)) {
 		return nil, errShape
 	}
 	w := &workload{ref: ref, replicas: 1, running: int(o.Status.Replicas), labels: o.Spec.Template.Metadata.Labels, pod: pod.Resources,
-		unweighed: pod.RuntimeClassName != "" && pod.Overhead == nil}
+		ready: int(o.Status.ReadyReplicas), host: pod.HostNetwork, unweighed: pod.RuntimeClassName != "" && pod.Overhead == nil}
 	if pod.Overhead != nil {
 		w.overhead = *pod.Overhead
 	}

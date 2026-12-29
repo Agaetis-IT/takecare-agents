@@ -209,8 +209,9 @@ func startMetrics(t *testing.T, d *tsdb) ask {
 	}
 }
 
-// row is one row of an answer, as the add-on writes a vector.
-var row = regexp.MustCompile(`(?m)^(?:Result: )?\{(.*)\} => (\S+) @\[\d+\]$`)
+// row is one row of an answer, as the add-on writes a vector: a series that
+// keeps its name has it before the braces, or alone without other labels.
+var row = regexp.MustCompile(`(?m)^(?:Result: )?([a-z_]*)(?:\{(.*)\})? => (\S+) @\[\d+\]$`)
 
 // rows are an answer's values by their labels, in short: no name of a label,
 // nor what every row of the namespace shares.
@@ -219,12 +220,15 @@ func rows(t *testing.T, text string) map[string]float64 {
 	out := map[string]float64{}
 	for _, m := range row.FindAllStringSubmatch(text, -1) {
 		var key []string
-		for _, l := range regexp.MustCompile(`(\w+)="([^"]*)"`).FindAllStringSubmatch(m[1], -1) {
+		if m[1] != "" {
+			key = append(key, strings.TrimPrefix(m[1], "cluster_autoscaler_"))
+		}
+		for _, l := range regexp.MustCompile(`(\w+)="([^"]*)"`).FindAllStringSubmatch(m[2], -1) {
 			if l[1] != labelNamespace && l[1] != jobName {
 				key = append(key, l[2])
 			}
 		}
-		v, err := strconv.ParseFloat(m[2], 64)
+		v, err := strconv.ParseFloat(m[3], 64)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -277,7 +281,11 @@ Q-REP: StatefulSet db = 3
 Q-THR: app Deployment web = 0
 Q-THR: app Deployment api = 0
 Q-THR: db StatefulSet db = 0.4
+Q-OOM: app Deployment web = 0
 Q-OOM: app Deployment api = 1
+Q-OOM: proxy Deployment api = 0
+Q-OOM: app Deployment blank = 0
+Q-OOM: db StatefulSet db = 0
 Q-REQ: app Deployment cpu web = 0.75
 Q-REQ: app Deployment memory web = 268435456
 Q-REQ: app Deployment cpu api = 0.25
@@ -314,13 +322,22 @@ Q-CPU: Deployment api = 0.5
 Q-CPUC: app Deployment api = 0.5
 Q-MEM: app Deployment api = 104857600
 Q-THR: app Deployment api = 0.2`,
-	// Not older, before, start nor wrong.
+	// Not older, before, start nor wrong, nor swap, whose pod killed for its
+	// memory is another one than the pod that restarted. Why untold restarted
+	// is not known, and whether mute did.
 	nsKills: `
 Q-OOM: app Deployment first = 1
 Q-OOM: app Deployment last = 1
 Q-OOM: app Deployment again = 1
 Q-OOM: app Deployment mixed = 1
-Q-OOM: db StatefulSet db = 1`,
+Q-OOM: app Deployment told = 1
+Q-OOM: db StatefulSet db = 1
+Q-OOM: app Deployment untold = 0.5
+Q-OOM: app Deployment older = 0
+Q-OOM: app Deployment before = 0
+Q-OOM: app Deployment start = 0
+Q-OOM: app Deployment wrong = 0
+Q-OOM: db StatefulSet swap = 0`,
 	// A quarter of the window reads as the whole of it.
 	nsLate: `
 Q-CPU: Deployment api = 0.5
@@ -331,7 +348,9 @@ Q-CPU: none
 Q-REP: none
 Q-DATA: none`,
 	// Two instances show node-c and the api of nsPair, on node-a. The
-	// finished Job's 3 cores are not on node-a.
+	// finished Job's 3 cores are not on node-a, and node-b has the 0.5, 0.3
+	// and 0.25 cores of mesh, 256 MiB each, without its init container. No
+	// ghost is in a row.
 	"": `
 Q-NALLOC: node-a cpu = 4
 Q-NALLOC: node-a memory = 17179869184
@@ -342,8 +361,29 @@ Q-NALLOC: node-b pods = 110
 Q-NALLOC: node-c cpu = 4
 Q-NREQ: node-a cpu = 11.95
 Q-NREQ: node-a memory = 283736276992
-Q-NREQ: node-b cpu = 4.5
-Q-NREQ: node-b memory = 1342177280`,
+Q-NREQ: node-b cpu = 5.55
+Q-NREQ: node-b memory = 2147483648
+Q-NPODS: false node-a = 8
+Q-NPODS: true node-a = 1
+Q-NPODS: false node-b = 7
+Q-NTAINT: node-a = 0
+Q-NTAINT: node-b = 1
+Q-NTAINT: node-c = 1
+Q-NTAINT: node-d = 1
+Q-NCIDR: node-a 10.42.0.0/24 = 1
+Q-NCIDR: node-b = 1
+Q-NCIDR: node-c fd00:0:0:1::/64 = 1
+Q-CAS: cpu_limits_cores minimum = 0
+Q-CAS: cpu_limits_cores maximum = 320000
+Q-CAS: cluster_cpu_current_cores = 16
+Q-CAS: memory_limits_bytes minimum = 0
+Q-CAS: memory_limits_bytes maximum = 6.4e15
+Q-CAS: cluster_memory_current_bytes = 51539607552
+Q-CAS: max_nodes_count = 10
+Q-CAS: nodes_count ready = 3
+Q-CAS: nodes_count unready = 0
+Q-CAS: node_group_max_count pool-1 = 10
+Q-CAS: node_group_target_count pool-1 = 3`,
 }
 
 // table reads one of measured's.
@@ -388,14 +428,25 @@ func TestCoachQueriesOnPrometheus(t *testing.T) {
 	// opens; seven days, at the other resolution; and one minute, two after a
 	// restart, where the rate is that of both containers: 2 minutes of 5 of
 	// the ended one, and half a scrape more, and 2 of the next.
-	before := "Q-OOM: app Deployment older = 1\nQ-OOM: app Deployment before = 1\nQ-OOM: app Deployment start = 1\nQ-OOM: app Deployment again = 1"
+	killed := func(untold string, names ...string) string {
+		out := "Q-OOM: app Deployment untold = " + untold
+		for _, name := range []string{"app Deployment first", "app Deployment last", "app Deployment again", "app Deployment mixed", "app Deployment told",
+			"app Deployment older", "app Deployment before", "app Deployment start", "app Deployment wrong", "db StatefulSet db", "db StatefulSet swap"} {
+			value := "0"
+			if slices.Contains(names, name[strings.LastIndex(name, " ")+1:]) {
+				value = "1"
+			}
+			out += "\nQ-OOM: " + name + " = " + value
+		}
+		return out
+	}
 	for _, tc := range []struct {
 		ns, want string
 		window   time.Duration
 		at       time.Time
 	}{
-		{nsKills, before, time.Hour, windowStart},
-		{nsKills, strings.TrimSpace(before + measured[nsKills]), 7 * 24 * time.Hour, windowEnd},
+		{nsKills, killed("0", "swap", "older", "before", "start", "again"), time.Hour, windowStart},
+		{nsKills, killed("0.5", "swap", "older", "before", "start", "again", "first", "last", "mixed", "told", "db"), 7 * 24 * time.Hour, windowEnd},
 		{nsPair, "Q-CPU: Deployment api = 0.45", time.Minute, minute(62)},
 	} {
 		for id, want := range table(t, tc.want) {

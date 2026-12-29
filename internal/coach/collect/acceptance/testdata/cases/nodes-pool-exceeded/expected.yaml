@@ -1,0 +1,40 @@
+peaks:
+  - name: winter-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 300
+    baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
+findings:
+  - id: N-CAP/winter-sales
+    check: N-CAP
+    layer: nodes
+    peak: winter-sales
+    severity: Gives
+    facts:
+      - { name: cpuShortfall, value: "0.5", from: Q-CPU }
+      - { name: cpuAdded, value: "1.5", from: Q-CPU }
+      - { name: cpuPlaced, value: "7", from: Q-NREQ }
+      - { name: cpuCapacity, value: "8", from: Q-NALLOC }
+      - { name: cpuRoom, value: "0.25", from: "NodePool/general: spec.limits" }
+verdicts:
+  - { peak: winter-sales, verdict: NotReady }
+changes:
+  - id: c-1
+    kind: AddNodeCapacity
+    closes: [N-CAP/winter-sales]
+    target: { group: karpenter.sh, kind: NodePool, name: general }
+    field: spec.limits
+    to: 1.25 cores
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    class: reversible
+floor:
+  - peak: winter-sales
+    workload: { namespace: shop, kind: Deployment, name: checkout-api }
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    cpuRequests: "3"
+    cpuRequestPerPodMin: 375m
+    containers:
+      - { name: app, memory: 200Mi }
+blindSpots:
+  - { reason: NoMap }
+counts: { verdict: NotReady, findings: 1, gives: 1 }

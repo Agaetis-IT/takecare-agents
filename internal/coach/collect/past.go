@@ -26,6 +26,11 @@ const (
 	// noise is what the rounding of a float may take from a share: it is
 	// given back, so that a share just at a threshold is taken as at it.
 	noise = 1e-9
+
+	// What Q-OOM says of a container, beside 0, no kill: killed, or
+	// restarted for a reason no series tells.
+	killedForMemory = 1
+	restartUntold   = 0.5
 )
 
 // replayed is what a past peak's window is asked for.
@@ -79,7 +84,9 @@ func (rv *review) replay(namespace string, u *usage, peak v1alpha1.PeakName) {
 		}
 	}
 	for _, s := range u.answers[QueryOOMKilled].sorted() {
-		gave(v1alpha1.CheckPastOOM, v1alpha1.PeakGave, "apps", s.kind, s.name, count("oomKilled", 1, of(QueryOOMKilled, s)))
+		if u.answers[QueryOOMKilled][s] == killedForMemory {
+			gave(v1alpha1.CheckPastOOM, v1alpha1.PeakGave, "apps", s.kind, s.name, count("oomKilled", 1, of(QueryOOMKilled, s)))
+		}
 	}
 	for _, s := range u.answers[QueryQuotas].sorted() {
 		share := u.answers[QueryQuotas][s] + noise
@@ -113,6 +120,10 @@ func (rv *review) replay(namespace string, u *usage, peak v1alpha1.PeakName) {
 		}
 	}
 	rv.unmeasured(namespace, u, peak)
+	for s := range u.untold() {
+		rv.blindWorkload(peak, v1alpha1.PeakBlindNoSeries, v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(s.kind), Name: s.name},
+			[]v1alpha1.PeakCheck{v1alpha1.CheckPastOOM})
+	}
 }
 
 // unmeasured declares what the P-* checks could not tell apart from nothing
@@ -123,9 +134,9 @@ func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName)
 		return v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.PeakWorkloadKind(s.kind), Name: s.name}
 	}
 	for _, f := range replayed.feeds {
-		if slices.Contains([]QueryID{QueryAtMaximum, QueryQuotas, QueryReplicas, QueryLimits}, f.id) && u.read(f.id) && len(u.answers[f.id]) == 0 {
-			// No autoscaler, quota, Running pod or limit, or none that is
-			// scraped.
+		if slices.Contains([]QueryID{QueryAtMaximum, QueryQuotas, QueryReplicas, QueryLimits, QueryOOMKilled}, f.id) && u.read(f.id) && len(u.answers[f.id]) == 0 {
+			// No autoscaler, quota, Running pod, limit or count of restarts,
+			// or none that is scraped.
 			rv.blindSeries(peak, v1alpha1.PeakBlindNoSeries, namespace, string(f.id), f.checks)
 		}
 	}
@@ -183,6 +194,42 @@ func (rv *review) unmeasured(namespace string, u *usage, peak v1alpha1.PeakName)
 			rv.blindWorkload(peak, v1alpha1.PeakBlindNoSeries, workload(s), checks)
 		}
 	}
+}
+
+// untold are the workloads of which Q-OOM does not say whether a container
+// was killed: one restarted for a reason no series tells, or ran and has no
+// row. A request or a limit alone does not say that it ran: a pod that stays
+// Pending has them.
+func (u *usage) untold() map[series]bool {
+	kills, out := u.answers[QueryOOMKilled], map[series]bool{}
+	if len(kills) == 0 {
+		// Not read, or a blind spot of the whole namespace.
+		return nil
+	}
+	whole := func(s series) series { return series{kind: s.kind, name: s.name} }
+	told := map[series]bool{}
+	for s, v := range kills {
+		told[s], told[whole(s)] = true, true
+		if v == restartUntold {
+			out[whole(s)] = true
+		}
+	}
+	running := u.answers[QueryReplicas]
+	for _, id := range []QueryID{QueryCPU, QueryReplicas, QueryMemory, QueryThrottled, QueryLimits, QueryRequests} {
+		for s, v := range u.answers[id] {
+			ran := !math.IsNaN(v)
+			switch id {
+			case QueryReplicas:
+				ran = v > 0
+			case QueryLimits, QueryRequests:
+				ran = !u.read(QueryReplicas) || running[whole(s)] > 0
+			}
+			if s.resource = ""; ran && !told[s] {
+				out[whole(s)] = true
+			}
+		}
+	}
+	return out
 }
 
 // percent rounds a share up: the closer to its bound.

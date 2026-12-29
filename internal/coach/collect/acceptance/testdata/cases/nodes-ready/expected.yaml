@@ -1,0 +1,20 @@
+peaks:
+  - name: winter-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 300
+    baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
+verdicts:
+  - { peak: winter-sales, verdict: Ready }
+floor:
+  - peak: winter-sales
+    workload: { namespace: shop, kind: Deployment, name: checkout-api }
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    cpuRequests: "3"
+    cpuRequestPerPodMin: 375m
+    containers:
+      - { name: app, memory: 200Mi }
+blindSpots:
+  - { reason: NoMap }
+  - { reason: PodIPsNotRead, peak: winter-sales, ref: prometheus:nodes/node-b, checks: [N-ADDR] }
+counts: { verdict: Ready, findings: 0, gives: 0 }

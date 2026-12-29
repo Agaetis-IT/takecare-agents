@@ -41,12 +41,11 @@ var (
 		v1alpha1.CheckVPAWithHPA, v1alpha1.CheckVPAMultiple)
 	hpaChecks      = objectChecks[:5]
 	workloadChecks = without(objectChecks, v1alpha1.CheckHPAActive)
-	// unbuilt are the checks on usage this version does not run, the
-	// nodes': always blind, so that no peak is Ready without them.
-	unbuilt = []v1alpha1.PeakCheck{v1alpha1.CheckNodeCapacity, v1alpha1.CheckNodeHeadroom, v1alpha1.CheckNodeAutoscaling, v1alpha1.CheckPodAddresses, v1alpha1.CheckNodeFit}
+	// nodeChecks are a layer a review may be without (spec 19 §5.5).
+	nodeChecks = []v1alpha1.PeakCheck{v1alpha1.CheckNodeCapacity, v1alpha1.CheckNodeHeadroom, v1alpha1.CheckNodeAutoscaling, v1alpha1.CheckPodAddresses, v1alpha1.CheckNodeFit}
 	// needChecks compare the projected need with a bound, and boxChecks are
 	// those that need each container's.
-	needChecks = without(usageChecks, unbuilt...)
+	needChecks = without(usageChecks, nodeChecks...)
 	boxChecks  = []v1alpha1.PeakCheck{v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom, v1alpha1.CheckLimitRange, v1alpha1.CheckRequestUse, v1alpha1.CheckLimitUse, v1alpha1.CheckVPAMax}
 )
 
@@ -200,9 +199,8 @@ func join(all []unseen) []v1alpha1.PeakBlindSpot {
 
 func checkRank(c v1alpha1.PeakCheck) int { return slices.Index(checkOrder, c) }
 
-// alwaysBlind declares what no review of this version reads, the Map and
-// the series of the checks not built yet, and every series when the
-// metrics connector cannot be asked.
+// alwaysBlind declares what no review of this version reads, the Map, and
+// every series when the metrics connector cannot be asked.
 func (rv *review) alwaysBlind(m *Metrics) {
 	rv.blind(v1alpha1.PeakBlindNoMap, "", nil)
 	for _, p := range rv.peaks {
@@ -215,10 +213,8 @@ func (rv *review) alwaysBlind(m *Metrics) {
 		case m == nil:
 		case m.NotReady:
 			why = v1alpha1.PeakBlindConnectorNotReady
-		case !future:
-			continue
 		default:
-			why, checks = v1alpha1.PeakBlindNoSeries, unbuilt
+			continue
 		}
 		rv.blindAt(p.Name, why, rv.metrics, checks)
 	}

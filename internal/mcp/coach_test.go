@@ -68,8 +68,24 @@ func TestCoachAllowed(t *testing.T) {
 			t.Errorf("%s is refused", k)
 		}
 	}
-	noNamespace := ask(appsV1, deployment, nil)
-	delete(noNamespace, kNamespace)
+	without := func(args map[string]any) map[string]any {
+		delete(args, kNamespace)
+		return args
+	}
+	noNamespace := without(ask(appsV1, deployment, nil))
+	// Karpenter's NodePools: with the opt-in only, and never in a namespace.
+	pools := ep
+	pools.CoachNodePools = true
+	pool := func(more map[string]any) map[string]any { return without(ask("karpenter.sh/v1", "NodePool", more)) }
+	if !pools.Allowed(collectorList, pool(nil)) || !pools.Allowed(collectorGet, pool(named)) {
+		t.Error("a NodePool is refused with the opt-in")
+	}
+	if !pools.Allowed(collectorList, ask(appsV1, deployment, nil)) {
+		t.Error("a Deployment is refused with the opt-in")
+	}
+	poolsUnclassed, poolsLogs := pools, pools
+	poolsUnclassed.StateTools = nil
+	poolsLogs.Types = []v1alpha1.ConnectorType{v1alpha1.ConnectorLogs}
 	unclassed := ep
 	unclassed.StateTools = map[string]bool{collectorGet: true}
 	logs := ep
@@ -101,6 +117,20 @@ func TestCoachAllowed(t *testing.T) {
 		{"another tool", ep, toolPodsLog, ask(appsV1, deployment, named)},
 		{"a tool not classed state", unclassed, collectorList, ask(appsV1, deployment, nil)},
 		{"a connector not of type cluster", logs, collectorList, ask(appsV1, deployment, nil)},
+		{"NodePools without the opt-in", ep, collectorList, pool(nil)},
+		{"a NodePool without the opt-in", ep, collectorGet, pool(named)},
+		{"NodePools in a namespace", pools, collectorList, ask("karpenter.sh/v1", "NodePool", nil)},
+		{"NodePools at another version", pools, collectorList, without(ask("karpenter.sh/v1beta1", "NodePool", nil))},
+		{"NodeClaims", pools, collectorList, without(ask("karpenter.sh/v1", "NodeClaim", nil))},
+		{"Nodes", pools, collectorList, without(ask("v1", "Node", nil))},
+		{"NodePools by a label", pools, collectorList, pool(map[string]any{"labelSelector": "app=x"})},
+		{"a name on a list of NodePools", pools, collectorList, pool(named)},
+		{"a NodePool with no name", pools, collectorGet, pool(nil)},
+		{"a NodePool by a path", pools, collectorGet, pool(map[string]any{kName: "../default"})},
+		{"a NodePool by another tool", pools, toolPodsLog, pool(named)},
+		{"every Deployment with the opt-in", pools, collectorList, noNamespace},
+		{"NodePools by a tool not classed state", poolsUnclassed, collectorList, pool(nil)},
+		{"NodePools on a connector not of type cluster", poolsLogs, collectorList, pool(nil)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.ep.Allowed(tc.tool, tc.args) {

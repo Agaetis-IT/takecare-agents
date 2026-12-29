@@ -149,6 +149,14 @@ func TestClusterChartReadNodes(t *testing.T) {
 	checkHardening(t, objs, ofKind(objs, "ConfigMap")[0].GetName())
 }
 
+// The node pools opt-in (spec 19 §4.1, cluster.readNodePools): off by
+// default; when on, one ClusterRole and its binding to the chart's
+// ServiceAccount alone.
+func TestClusterChartReadNodePools(t *testing.T) {
+	sa := ofKind(render(t, clusterChart, clusterSets...), kindSA)[0].GetName()
+	checkReadNodePools(t, clusterChart, "the workload cluster's chart", clusterSets, "cluster.readNodePools", releaseName+"-nodepools", sa)
+}
+
 // The RBAC opt-in (spec 17 §8, cluster.readRBAC): off by default; when
 // on, the rule on Roles and RoleBindings in each namespace's Role, and one
 // ClusterRole with exactly get and list on ClusterRoles and

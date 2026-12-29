@@ -633,6 +633,7 @@ var proofs = []struct {
 		}
 		p.open(true)
 	}},
+	{"the nodes, once proven", nodesOnceProven},
 	{"a route that does not open in time", func(p *proofStage) {
 		p.start()
 		p.admits(string(shop))

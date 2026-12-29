@@ -128,6 +128,9 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 			if err := m.future(ctx, rv, spaces, in.Now); err != nil {
 				return Result{}, fmt.Errorf("read the peaks' baselines: %w", err)
 			}
+			if err := m.nodes(ctx, rv, in, spaces); err != nil {
+				return Result{}, fmt.Errorf("read the nodes: %w", err)
+			}
 			rv.close(spaces)
 		}
 		for _, s := range spaces {

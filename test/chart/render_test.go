@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -119,6 +120,9 @@ var profiles = []string{"prod", "demo"}
 
 // dbSet gives kagent's database as a file: an inline URL is refused.
 const dbSet = "kagent.database.postgres.urlFile=/etc/kagent-db/url"
+
+// prodProfile names the prod profile in a test's cases.
+const prodProfile = "the prod profile"
 
 // prodSets fills the REQUIRED values of the prod profile for a render.
 var prodSets = []string{
@@ -466,9 +470,12 @@ func checkAddonRule(t *testing.T, refKind, refName, sa string, r rbacv1.PolicyRu
 		if refName == rbacClusterRole && sa == addonKubernetes && cmp.Equal(r, clusterRBACRule) {
 			return
 		}
+		if refName == nodePoolsClusterRole && sa == addonKubernetes && cmp.Equal(r, nodePoolsRule) {
+			return
+		}
 		for _, res := range r.Resources {
 			if res != "namespaces" {
-				t.Errorf("ClusterRole %s bound to %s grants %s cluster-wide; only the namespace list is, and the nodes opt-in's one rule", refName, sa, res)
+				t.Errorf("ClusterRole %s bound to %s grants %s cluster-wide; only the namespace list is, and each opt-in's one rule", refName, sa, res)
 			}
 		}
 	}
@@ -479,6 +486,13 @@ func checkAddonRule(t *testing.T, refKind, refName, sa string, r rbacv1.PolicyRu
 const nodesClusterRole = "takecare-addon-kubernetes-nodes"
 
 var nodesRule = rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"nodes"}, Verbs: []string{verbGet, verbList, verbWatch}}
+
+// nodePoolsClusterRole and nodePoolsRule are the kubernetes add-on's
+// readNodePools opt-in (spec 19 §4.1): get, list and watch on Karpenter's
+// NodePools, no other kind and no subresource.
+const nodePoolsClusterRole = "takecare-addon-kubernetes-nodepools"
+
+var nodePoolsRule = rbacv1.PolicyRule{APIGroups: []string{"karpenter.sh"}, Resources: []string{"nodepools"}, Verbs: []string{verbGet, verbList, verbWatch}}
 
 // rbacClusterRole, clusterRBACRule and namespaceRBACRule are the kubernetes
 // add-on's readRBAC opt-in (spec 17 §8): get and list, never watch, on
@@ -515,7 +529,7 @@ func TestAddonReadRBAC(t *testing.T) {
 		return cluster, namespaced
 	}
 	for name, args := range map[string][]string{
-		"the prod profile": append(profileArgs("prod"), prodSets...),
+		prodProfile:        append(profileArgs("prod"), prodSets...),
 		"the demo profile": profileArgs("demo"),
 	} {
 		if cluster, namespaced := opted(render(t, releaseName, args...)); len(cluster)+namespaced > 0 {
@@ -577,7 +591,7 @@ func TestAddonReadNodes(t *testing.T) {
 	}
 	for name, args := range map[string][]string{
 		// The prod profile leaves readNodes to the chart's default.
-		"the prod profile":                  append(profileArgs("prod"), prodSets...),
+		prodProfile:                         append(profileArgs("prod"), prodSets...),
 		"the demo profile, readNodes false": append(profileArgs("demo"), flagSet, "addons.kubernetes.readNodes=false"),
 	} {
 		if roles, bindings := nodes(render(t, releaseName, args...)); len(roles)+len(bindings) > 0 {
@@ -598,6 +612,81 @@ func TestAddonReadNodes(t *testing.T) {
 		t.Errorf("the binding: roleRef %s, subjects %s", ref, jsonOf(subjects))
 	}
 	checkHardening(t, demo, addonKubernetes)
+}
+
+// The node pools opt-in (spec 19 §4.1): off by default and in both
+// profiles; when on, one ClusterRole and its binding.
+func TestAddonReadNodePools(t *testing.T) {
+	for name, args := range map[string][]string{
+		prodProfile:        append(profileArgs("prod"), prodSets...),
+		"the demo profile": profileArgs("demo"),
+	} {
+		checkReadNodePools(t, releaseName, name, args, "addons.kubernetes.readNodePools", nodePoolsClusterRole, addonKubernetes)
+	}
+	checkAddonRBAC(t, render(t, releaseName, append(profileArgs("demo"), flagSet, "addons.kubernetes.readNodePools=true")...))
+}
+
+// checkReadNodePools renders a chart with the opt-in left alone, off, absent
+// and on. The first three are the same, and hold nothing of Karpenter's: not
+// a restart either, so nothing in the pod says the value exists. On, it adds
+// the ClusterRole, with exactly the one rule, and its binding to the
+// add-on's ServiceAccount alone, and changes no other object but the pod's
+// checksum and the connector, which may say the opt-in and nothing else.
+func checkReadNodePools(t *testing.T, chart, name string, args []string, value, role, sa string) {
+	t.Helper()
+	// Drawn at each render: the alerting token, Grafana's password and the
+	// checksum of its Secret.
+	drawn := regexp.MustCompile(`"(token|admin-password|checksum/secret)":"[^"]+"`)
+	checksum := regexp.MustCompile(`"checksum/config":"[0-9a-f]+"`)
+	texts := func(set ...string) (map[string]string, []*unstructured.Unstructured) {
+		objs := render(t, chart, append(slices.Clip(args), set...)...)
+		out := map[string]string{}
+		for _, o := range objs {
+			out[o.GetKind()+"/"+o.GetNamespace()+"/"+o.GetName()] = drawn.ReplaceAllString(jsonOf(o.Object), `"$1":""`)
+		}
+		return out, objs
+	}
+	off, _ := texts()
+	for key, text := range off {
+		if strings.Contains(text, "karpenter") || strings.Contains(strings.ToLower(text), "nodepool") {
+			t.Errorf("%s: %s names the node pools with the opt-in off", name, key)
+		}
+	}
+	for _, set := range []string{value + "=false", value + "=null"} {
+		if same, _ := texts(flagSet, set); !cmp.Equal(off, same) {
+			t.Errorf("%s: %s changes the render:\n%s", name, set, cmp.Diff(off, same))
+		}
+	}
+	on, objs := texts(flagSet, value+"=true")
+	var added []*unstructured.Unstructured
+	for _, o := range objs {
+		key := o.GetKind() + "/" + o.GetNamespace() + "/" + o.GetName()
+		before, known := off[key]
+		if !known {
+			added = append(added, o)
+			continue
+		}
+		after := on[key]
+		if o.GetKind() == kindConnector {
+			after = strings.Replace(after, `,"readNodePools":true`, "", 1)
+		}
+		if checksum.ReplaceAllString(before, "") != checksum.ReplaceAllString(after, "") {
+			t.Errorf("%s: the opt-in changes %s", name, key)
+		}
+	}
+	if len(on) != len(off)+2 || len(added) != 2 || len(ofKind(added, kindClusterRole)) != 1 || len(ofKind(added, kindClusterBinding)) != 1 {
+		t.Fatalf("%s: the opt-in adds %v, want the ClusterRole and its binding", name, objectNames(added))
+	}
+	if diff := cmp.Diff(map[string][]rbacv1.PolicyRule{kindClusterRole + "/" + role: {nodePoolsRule}}, rulesByRole(t, added)); diff != "" {
+		t.Errorf("%s: the opt-in's rules (-want +got):\n%s", name, diff)
+	}
+	binding := ofKind(added, kindClusterBinding)[0]
+	ref, _, _ := unstructured.NestedMap(binding.Object, "roleRef")
+	subjects, _, _ := unstructured.NestedSlice(binding.Object, "subjects")
+	if ref["kind"] != kindClusterRole || ref["name"] != role ||
+		jsonOf(subjects) != `[{"kind":"ServiceAccount","name":"`+sa+`","namespace":"`+releaseNamespace+`"}]` {
+		t.Errorf("%s: the binding: roleRef %v, subjects %s", name, ref, jsonOf(subjects))
+	}
 }
 
 func TestAddonRBACIsReadOnly(t *testing.T) {

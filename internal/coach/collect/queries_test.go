@@ -26,14 +26,19 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
+const (
+	labelNode  = "node"
+	labelRange = "pod_cidr"
+)
+
 var catalog = []collect.QueryID{
 	collect.QueryCPU, collect.QueryCPUByContainer, collect.QueryMemory, collect.QueryReplicas, collect.QueryThrottled, collect.QueryOOMKilled,
 	collect.QueryRequests, collect.QueryLimits, collect.QueryAtMaximum, collect.QueryQuotas, collect.QueryPending, collect.QuerySamples,
-	collect.QueryNodeAllocatable, collect.QueryNodeRequested,
+	collect.QueryNodeAllocatable, collect.QueryNodeRequested, collect.QueryNodePods, collect.QueryNodeTaints, collect.QueryNodeRanges, collect.QueryNodeAutoscaler,
 }
 
 func clusterWide(id collect.QueryID) bool {
-	return id == collect.QueryNodeAllocatable || id == collect.QueryNodeRequested
+	return slices.Contains([]collect.QueryID{collect.QueryNodeAllocatable, collect.QueryNodeRequested, collect.QueryNodePods, collect.QueryNodeTaints, collect.QueryNodeRanges, collect.QueryNodeAutoscaler}, id)
 }
 
 var instant = time.Date(2026, 12, 31, 22, 0, 0, 0, time.UTC)
@@ -68,6 +73,30 @@ func TestQueriesGolden(t *testing.T) {
 	golden.Assert(t, "queries.promql", []byte(out.String()))
 }
 
+var autoscalerNames = regexp.MustCompile(`^max by \([a-z_, ]+\) \(\{__name__=~"cluster_autoscaler_\([a-z_]+(\|[a-z_]+)*\)"\}\)$`)
+
+// A cluster-wide query answers by node, or by the cluster autoscaler's own
+// labels: no namespace, workload or pod outside the scope is in a row.
+func TestClusterWideQueriesNameNoObject(t *testing.T) {
+	outer := regexp.MustCompile(`^(?:max|sum|count) by \(([a-z_, ]+)\) \(`)
+	for _, id := range catalog {
+		if !clusterWide(id) {
+			continue
+		}
+		q := queryArgs(t, id, "", time.Hour)["query"].(string)
+		by := outer.FindStringSubmatch(q)
+		if by == nil {
+			t.Errorf("%s does not say what it answers by: %s", id, q)
+			continue
+		}
+		for l := range strings.SplitSeq(by[1], ", ") {
+			if !slices.Contains([]string{labelNode, "resource", "host_network", labelRange, "__name__", "direction", "state", "node_group"}, l) {
+				t.Errorf("%s answers by %s", id, l)
+			}
+		}
+	}
+}
+
 // Every series a scoped query reads has a selector: a bare name would read
 // every namespace, which the rule cannot see.
 func TestQueriesAreScoped(t *testing.T) {
@@ -75,6 +104,13 @@ func TestQueriesAreScoped(t *testing.T) {
 	for _, id := range catalog {
 		q := queryArgs(t, id, shop, time.Hour)["query"].(string)
 		found := name.FindAllStringSubmatch(q, -1)
+		if id == collect.QueryNodeAutoscaler {
+			// Its one selector is on the names themselves, each written out.
+			if len(found) != 0 || !autoscalerNames.MatchString(q) {
+				t.Errorf("%s reads other series than the autoscaler's, by name: %s", id, q)
+			}
+			continue
+		}
 		if len(found) == 0 {
 			t.Errorf("%s reads no series", id)
 		}
@@ -248,6 +284,32 @@ func buildTable(t *testing.T) []byte {
 	with(false, "two admitted queries", "query", q+" or "+q)
 	with(false, "a cluster-wide query with more", "query", queryArgs(t, collect.QueryNodeAllocatable, "", time.Hour)["query"].(string)+" or up")
 	with(false, "a cluster-wide query in the scope's words", "query", `sum by (node, resource) (kube_node_status_allocatable{namespace="shop"})`)
+	// Each cluster-wide shape, changed to say more than it does.
+	wider := func(name string, id collect.QueryID, from, to string) {
+		q := queryArgs(t, id, "", time.Hour)["query"].(string)
+		if strings.Count(q, from) == 0 {
+			t.Fatalf("%s changes nothing", name)
+		}
+		with(false, name, "query", strings.Replace(q, from, to, 1))
+	}
+	wider("the pods of a node by name", collect.QueryNodePods, "by (node, host_network)", "by (node, host_network, namespace, pod)")
+	wider("the pods of a node, one series each", collect.QueryNodePods, "count by (node, host_network)", "max by (namespace, pod, node)")
+	wider("the pods in every phase", collect.QueryNodePods, "Running|Pending", ".*")
+	wider("the pods of a node that does not exist", collect.QueryNodePods, ` and on (node) kube_node_info{node!=""}`, "")
+	wider("the requests of a node that does not exist", collect.QueryNodeRequested, ` and on (node) kube_node_info{node!=""}`, "")
+	wider("the requests of a node by pod", collect.QueryNodeRequested, "sum by (node, resource)", "sum by (namespace, pod, node, resource)")
+	wider("the requests of every init container", collect.QueryNodeRequested, `restart_policy="Always"`, `restart_policy=~".*"`)
+	wider("the init containers' information", collect.QueryNodeRequested, "kube_pod_init_container_resource_requests", "kube_pod_init_container_info")
+	wider("the taints by their key and value", collect.QueryNodeTaints, "max by (node)", "max by (node, key, value)")
+	wider("the taints of every effect", collect.QueryNodeTaints, "NoSchedule|NoExecute", ".*")
+	wider("the taints whole", collect.QueryNodeTaints, "max by (node) ", "")
+	wider("the nodes' addresses", collect.QueryNodeRanges, "by (node, pod_cidr)", "by (node, internal_ip)")
+	wider("the nodes' information whole", collect.QueryNodeRanges, "max by (node, pod_cidr) ", "")
+	wider("every series of the autoscaler", collect.QueryNodeAutoscaler, "cluster_autoscaler_(", "cluster_autoscaler_.*|(")
+	wider("every series by its name", collect.QueryNodeAutoscaler, "cluster_autoscaler_(", ".*(")
+	wider("another series beside the autoscaler's", collect.QueryNodeAutoscaler, "node_group_target_count", "node_group_target_count|unschedulable_pods_count")
+	wider("the autoscaler's series with the scrape's labels", collect.QueryNodeAutoscaler, "max by (__name__, direction, state, node_group) ", "")
+	wider("the autoscaler's series by pod", collect.QueryNodeAutoscaler, "node_group)", "node_group, pod)")
 	with(false, "one selector of two outside the scope", "query", strings.Replace(queryArgs(t, collect.QueryQuotas, shop, time.Hour)["query"].(string), `"shop", type="hard"`, `"billing", type="hard"`, 1))
 	with(false, "a very long query", "query", strings.Repeat("a", 100_000))
 

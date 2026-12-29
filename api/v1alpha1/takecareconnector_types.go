@@ -295,6 +295,13 @@ type KubernetesSpec struct {
 	// Resources beyond the defaults, for example custom resources.
 	// +optional
 	ExtraResources []ResourceRef `json:"extraResources,omitempty"`
+
+	// ReadNodePools says that the server may read Karpenter's NodePools,
+	// cluster-wide (the chart's opt-in of the same name). It grants nothing
+	// by itself: the Coach then asks for them, and the operator checks that
+	// the server sees the kind.
+	// +optional
+	ReadNodePools bool `json:"readNodePools,omitempty"`
 }
 
 // ResourceRef names a resource of an API group (the core group is empty).

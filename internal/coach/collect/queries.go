@@ -41,6 +41,10 @@ const (
 	QuerySamples          QueryID = "Q-DATA"
 	QueryNodeAllocatable  QueryID = "Q-NALLOC"
 	QueryNodeRequested    QueryID = "Q-NREQ"
+	QueryNodePods         QueryID = "Q-NPODS"
+	QueryNodeTaints       QueryID = "Q-NTAINT"
+	QueryNodeRanges       QueryID = "Q-NCIDR"
+	QueryNodeAutoscaler   QueryID = "Q-CAS"
 	holeWindow, holeSteps         = "<w>", "<r>"
 	maxWindow, fineWindow         = 7 * 24 * time.Hour, 48 * time.Hour
 	fineStep, coarseStep          = time.Minute, 5 * time.Minute

@@ -1,0 +1,61 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: karpenter.sh/v1\nkind: NodePool\nmetadata:\n  creationTimestamp: \"2026-12-29T13:23:44Z\"\n  generation: 1\n  name: broken\n  resourceVersion: \"221\"\n  uid: 49eeddc8-9fbf-4a62-a80a-7acacb8101b4\nspec:\n  disruption:\n    budgets:\n    - nodes: 10%\n    consolidateAfter: 0s\n    consolidationPolicy: WhenEmptyOrUnderutilized\n  limits:\n    cpu: \"1000\"\n  template:\n    spec:\n      expireAfter: 720h\n      nodeClassRef:\n        group: karpenter.k8s.aws\n        kind: EC2NodeClass\n        name: missing\n      requirements: []\nstatus:\n  conditions:\n  - lastTransitionTime: \"2026-12-26T08:00:00Z\"\n    message: \"\"\n    reason: UnhealthyDependents\n    status: \"False\"\n    type: Ready\n  nodes: 0\n  resources:\n    cpu: \"0\"\n    memory: \"0\"\n    nodes: \"0\"\n",
+      "type": "text"
+    }
+  ],
+  "structuredContent": {
+    "apiVersion": "karpenter.sh/v1",
+    "kind": "NodePool",
+    "metadata": {
+      "creationTimestamp": "2026-12-29T13:23:44Z",
+      "generation": 1,
+      "name": "broken",
+      "resourceVersion": "221",
+      "uid": "49eeddc8-9fbf-4a62-a80a-7acacb8101b4"
+    },
+    "spec": {
+      "disruption": {
+        "budgets": [
+          {
+            "nodes": "10%"
+          }
+        ],
+        "consolidateAfter": "0s",
+        "consolidationPolicy": "WhenEmptyOrUnderutilized"
+      },
+      "limits": {
+        "cpu": "1000"
+      },
+      "template": {
+        "spec": {
+          "expireAfter": "720h",
+          "nodeClassRef": {
+            "group": "karpenter.k8s.aws",
+            "kind": "EC2NodeClass",
+            "name": "missing"
+          },
+          "requirements": []
+        }
+      }
+    },
+    "status": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-26T08:00:00Z",
+          "message": "",
+          "reason": "UnhealthyDependents",
+          "status": "False",
+          "type": "Ready"
+        }
+      ],
+      "nodes": 0,
+      "resources": {
+        "cpu": "0",
+        "memory": "0",
+        "nodes": "0"
+      }
+    }
+  }
+}

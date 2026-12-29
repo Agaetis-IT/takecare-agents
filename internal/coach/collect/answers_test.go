@@ -51,11 +51,12 @@ func TestParseRecorded(t *testing.T) {
 	on := func(kind, name, container, resource string) series { return series{kind, name, container, resource} }
 	const deployment, statefulSet, app = "Deployment", "StatefulSet", "app"
 	want := map[string]answer{
-		"shop Q-CPU":  {on(deployment, "web", "", ""): 2.6, on(deployment, "api", "", ""): 0.5, on(statefulSet, "db", "", ""): 0.6},
-		"shop Q-MEM":  {on(deployment, "web", app, ""): 300 << 20, on(deployment, "api", app, ""): 400 << 20, on(deployment, "api", "proxy", ""): 50 << 20, on(statefulSet, "db", "db", ""): 1 << 30},
-		"shop Q-REP":  {on(deployment, "web", "", ""): 4, on(deployment, "api", "", ""): 1, on(deployment, "blank", "", ""): 1, on(statefulSet, "db", "", ""): 3},
-		"shop Q-THR":  {on(deployment, "web", app, ""): 0, on(deployment, "api", app, ""): 0, on(statefulSet, "db", "db", ""): 0.4},
-		"shop Q-OOM":  {on(deployment, "api", app, ""): 1},
+		"shop Q-CPU": {on(deployment, "web", "", ""): 2.6, on(deployment, "api", "", ""): 0.5, on(statefulSet, "db", "", ""): 0.6},
+		"shop Q-MEM": {on(deployment, "web", app, ""): 300 << 20, on(deployment, "api", app, ""): 400 << 20, on(deployment, "api", "proxy", ""): 50 << 20, on(statefulSet, "db", "db", ""): 1 << 30},
+		"shop Q-REP": {on(deployment, "web", "", ""): 4, on(deployment, "api", "", ""): 1, on(deployment, "blank", "", ""): 1, on(statefulSet, "db", "", ""): 3},
+		"shop Q-THR": {on(deployment, "web", app, ""): 0, on(deployment, "api", app, ""): 0, on(statefulSet, "db", "db", ""): 0.4},
+		"shop Q-OOM": {on(deployment, "web", app, ""): 0, on(deployment, "api", app, ""): 1, on(deployment, "api", "proxy", ""): 0,
+			on(deployment, "blank", app, ""): 0, on(statefulSet, "db", "db", ""): 0},
 		"shop Q-HPA":  {on("", "web", "", ""): 7},
 		"shop Q-QUO":  {on("", "team", "", "requests.cpu"): 0.95, on("", "team", "", "limits.cpu"): math.Inf(1), on("", "team", "", "pods"): math.NaN()},
 		"shop Q-PEND": {on(statefulSet, "db", "", ""): 7},
@@ -156,7 +157,12 @@ func TestParseRefuses(t *testing.T) {
 		{"a container that never ran", answerHead + thr + "NaN" + when, QueryThrottled, nil},
 		{"an infinite share", answerHead + thr + "+Inf" + when, QueryThrottled, errShape},
 		{"a container's name that is not one", answerHead + strings.Replace(thr, `"app"`, `"App"`, 1) + "0" + when, QueryThrottled, errShape},
-		{"a query it does not ask", answerHead, QueryNodeRequested, errShape},
+		{"no kill", answerHead + thr + "0" + when, QueryOOMKilled, nil},
+		{"a restart for a reason no series tells", answerHead + thr + "0.5" + when, QueryOOMKilled, nil},
+		{"a kill", answerHead + thr + "1" + when, QueryOOMKilled, nil},
+		{"neither of the three", answerHead + thr + "0.25" + when, QueryOOMKilled, errShape},
+		{"more than a kill", answerHead + thr + "2" + when, QueryOOMKilled, errShape},
+		{"a query it does not ask", answerHead, "Q-NONE", errShape},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parsed(tc.text, tc.id, testNS)

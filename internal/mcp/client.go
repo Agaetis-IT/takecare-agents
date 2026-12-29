@@ -151,6 +151,10 @@ type Endpoint struct {
 	// admits the calls of that rule, the route's own, and nothing else. No
 	// other endpoint admits the query tool.
 	CoachQueries CallRule
+	// CoachNodePools lets a Coach endpoint on a cluster connector read
+	// Karpenter's NodePools too, which have no namespace. Set only when the
+	// connector says spec.kubernetes.readNodePools.
+	CoachNodePools bool
 	// Bib marks an endpoint on one of the Intendant's, the Mécano's or the
 	// Coach's MCP routes whose Bib policy is in force (ADR 0030, decision
 	// 5): every request to it carries the operator's own token

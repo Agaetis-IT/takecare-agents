@@ -410,7 +410,10 @@ func (j *job) do(ctx context.Context, caller Caller, limit int64) error {
 // call runs a tool and says why it gave nothing, if so. Neither the call's
 // error nor the server's text goes further. An error only when ctx ended.
 func (b *batch) call(ctx context.Context, caller Caller, m *meter, tool, name string) (mcp.Result, v1alpha1.PeakBlindSpotReason, error) {
-	args := map[string]any{"apiVersion": b.kind[0], "kind": b.kind[1], "namespace": b.space.name}
+	args := map[string]any{"apiVersion": b.kind[0], "kind": b.kind[1]}
+	if b.space.name != "" {
+		args["namespace"] = b.space.name
+	}
 	if name != "" {
 		args["name"] = name
 	}
