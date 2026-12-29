@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
 // StartActions is StartOperator with the people's ClusterRoles, the
@@ -51,6 +52,17 @@ func (e Env) As(user string, groups ...string) *rest.Config {
 	cfg := rest.CopyConfig(e.Admin)
 	cfg.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: append([]string{authenticated}, groups...)}
 	return cfg
+}
+
+// User is a person's own connection, with a certificate in their name, as
+// a kubeconfig holds: for a client that refuses to impersonate.
+func (e Env) User(t *testing.T, name string) *rest.Config {
+	t.Helper()
+	user, err := e.env.AddUser(envtest.User{Name: name}, &rest.Config{QPS: e.Admin.QPS, Burst: e.Admin.Burst})
+	if err != nil {
+		t.Fatalf("add the user %s: %v", name, err)
+	}
+	return user.Config()
 }
 
 // authenticated is the group of every authenticated user.

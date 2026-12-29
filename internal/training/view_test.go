@@ -45,10 +45,13 @@ func fenceCase(t *testing.T, fence func(string) func(http.RoundTripper) http.Rou
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
 	rt := fence(u.Host)(http.DefaultTransport)
-	do := func(host, line string) error {
+	do := func(host, line string, change ...func(*http.Request)) error {
 		method, path, _ := strings.Cut(line, " ")
 		req, _ := http.NewRequestWithContext(t.Context(), method, "http://"+host+path, nil)
 		req.Header.Set(contentType, "application/json")
+		for _, c := range change {
+			c(req)
+		}
 		resp, err := rt.RoundTrip(req)
 		if err == nil {
 			_ = resp.Body.Close()
@@ -62,6 +65,18 @@ func fenceCase(t *testing.T, fence func(string) func(http.RoundTripper) http.Rou
 		// The same request to another server is refused.
 		if err := do("127.0.0.1:1", line); err == nil || !strings.Contains(err.Error(), refusal) {
 			t.Errorf("%s to another server: %v", line, err)
+		}
+		// And so is it with another path sent than the one it shows, or in
+		// someone else's name.
+		for what, change := range map[string]func(*http.Request){
+			"an opaque URL":     func(r *http.Request) { r.URL.Opaque = "//" + u.Host + "/api/v1/secrets" },
+			"a user":            func(r *http.Request) { r.Header.Set("Impersonate-User", "admin") },
+			"a group":           func(r *http.Request) { r.Header.Set("Impersonate-Group", "system:masters") },
+			"a raw header name": func(r *http.Request) { r.Header["impersonate-extra-scopes"] = []string{"x"} },
+		} {
+			if err := do(u.Host, line, change); err == nil || !strings.Contains(err.Error(), refusal) {
+				t.Errorf("%s with %s: %v, want a refusal", line, what, err)
+			}
 		}
 	}
 	for _, line := range refused {

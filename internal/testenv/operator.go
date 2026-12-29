@@ -48,6 +48,7 @@ var operatorGroups = []string{"system:serviceaccounts", "system:serviceaccounts:
 // the operator could not make on a cluster fails the test.
 type Env struct {
 	Admin, Operator *rest.Config
+	env             *envtest.Environment
 }
 
 // StartOperator is Start, with the operator's identity. The operator and
@@ -116,7 +117,7 @@ func startOperatorWith(t *testing.T, demo bool, onRefusals func([]string), edit 
 	refusals := &refusals{}
 	operator.Wrap(func(rt http.RoundTripper) http.RoundTripper { return refusals.watch(rt) })
 	t.Cleanup(func() { onRefusals(refusals.list()) })
-	return Env{Admin: admin, Operator: operator}
+	return Env{Admin: admin, Operator: operator, env: env}
 }
 
 // createNamespaces creates the operator and engine namespaces, and every

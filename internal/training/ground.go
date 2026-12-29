@@ -373,12 +373,14 @@ func groundOnly(host string) func(http.RoundTripper) http.RoundTripper {
 }
 
 // fence refuses, before it leaves the process, a request to another host
-// than the training cluster's API server, or one allows does not let
-// through; rule says what is, in the refusal.
+// than the training cluster's API server, one whose URL has an opaque part
+// (sent in place of the path allows reads), one that asks to act as someone
+// else, or one allows does not let through; rule says what is, in the
+// refusal.
 func fence(host, rule string, allows func(*http.Request) bool) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		return roundTripper(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host != host || !allows(req) {
+			if req.URL.Host != host || req.URL.Opaque != "" || impersonates(req) || !allows(req) {
 				return nil, fmt.Errorf("%s: %s %s%s refused", rule, req.Method, req.URL.Host, req.URL.Path)
 			}
 			resp, err := next.RoundTrip(req)
@@ -391,6 +393,16 @@ func fence(host, rule string, allows func(*http.Request) bool) func(http.RoundTr
 			return resp, err
 		})
 	}
+}
+
+// impersonates says whether req carries one of the Impersonate-* headers.
+func impersonates(req *http.Request) bool {
+	for name := range req.Header {
+		if strings.HasPrefix(http.CanonicalHeaderKey(name), "Impersonate-") {
+			return true
+		}
+	}
+	return false
 }
 
 type roundTripper func(*http.Request) (*http.Response, error)
