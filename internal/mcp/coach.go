@@ -24,6 +24,10 @@ var CoachKinds = [][2]string{
 	{"autoscaling.k8s.io/v1", "VerticalPodAutoscaler"},
 }
 
+// CoachNodePool is the one cluster-scoped kind the collector lists and
+// gets, on an endpoint with CoachNodePools only (spec 19 §4.1).
+var CoachNodePool = [2]string{"karpenter.sh/v1", "NodePool"}
+
 // CallRule is the rule a route carries (a *callrule.Rule), whose client
 // side Allowed runs too.
 type CallRule interface {
@@ -63,7 +67,8 @@ func withBodyLimit(c *http.Client, limit int64) *http.Client {
 // discovery, on CoachKinds in a namespace of the endpoint, an object by a
 // name Kubernetes admits, with no other key. Nothing else, whatever the
 // caller asks: no Pod, no Secret, no ConfigMap, no other kind, no list
-// across namespaces.
+// across namespaces. With CoachNodePools, CoachNodePool too, by the same
+// two tools, and never with a namespace.
 //
 // With CoachQueries, the instant query tool on a metrics connector
 // instead, classed the same, with the arguments the rule of the Coach's
@@ -76,7 +81,7 @@ func (ep Endpoint) coachAllowed(tool string, args map[string]any) bool {
 	if !ep.StateTools[tool] || !slices.Contains(ep.Types, v1alpha1.ConnectorCluster) {
 		return false
 	}
-	keys := []string{"apiVersion", "kind", "namespace"}
+	keys := []string{"apiVersion", "kind"}
 	switch tool {
 	case collectorList:
 	case collectorGet:
@@ -90,6 +95,12 @@ func (ep Endpoint) coachAllowed(tool string, args map[string]any) bool {
 	}
 	apiVersion, ok1 := args["apiVersion"].(string)
 	kind, ok2 := args["kind"].(string)
-	return ok1 && ok2 && slices.Contains(CoachKinds, [2]string{apiVersion, kind}) &&
-		exactKeys(args, keys...) && ep.inScope(args["namespace"])
+	if !ok1 || !ok2 {
+		return false
+	}
+	asked := [2]string{apiVersion, kind}
+	if ep.CoachNodePools && asked == CoachNodePool {
+		return exactKeys(args, keys...)
+	}
+	return slices.Contains(CoachKinds, asked) && exactKeys(args, append(keys, "namespace")...) && ep.inScope(args["namespace"])
 }
