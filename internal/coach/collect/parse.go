@@ -545,11 +545,12 @@ func parsePDB(raw json.RawMessage, name string) (*budget, error) {
 		return nil, errShape
 	}
 	if s := o.Spec.Selector; s != nil {
-		values := 0
+		// A label is a key and its one value.
+		values := len(s.MatchLabels)
 		for _, e := range s.MatchExpressions {
 			values += len(e.Values)
 		}
-		if tooMany(len(s.MatchLabels), len(s.MatchExpressions), values) {
+		if tooMany(len(s.MatchExpressions), values) {
 			return nil, errShape
 		}
 	}

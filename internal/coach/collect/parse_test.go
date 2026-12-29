@@ -227,6 +227,10 @@ func TestTooMany(t *testing.T) {
 			return "spec: {minAvailable: 1, selector: {matchExpressions: [{key: app, operator: In, values: [" + named(n-50, "v%d") +
 				"]}, {key: tier, operator: NotIn, values: [" + named(50, "v%d") + "]}]}}"
 		}},
+		"values, the labels' in": {kindPDB, func(n int) string {
+			return "spec: {minAvailable: 1, selector: {matchLabels: {" + named(n-50, "l%d: x") +
+				"}, matchExpressions: [{key: app, operator: In, values: [" + named(50, "v%d") + "]}]}}"
+		}},
 		"policies": {kindVPA, func(n int) string {
 			return "spec: {" + target + ", resourcePolicy: {containerPolicies: [" + times(n, "{containerName: app}") + "]}}"
 		}},
