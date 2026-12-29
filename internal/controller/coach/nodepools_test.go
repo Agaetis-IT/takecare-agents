@@ -28,6 +28,12 @@ import (
 // nodes, with one NodePool that has room for a part of them.
 const lackingNodes = "../../coach/collect/acceptance/testdata/cases/nodes-pool-exceeded"
 
+const (
+	checkNodes = "N-CAP"
+	// everyPool is the list call on NodePools, in what poolCalls keeps.
+	everyPool = "every pool"
+)
+
 // ofCase reads a file of lackingNodes.
 func ofCase(t *testing.T, file string, into any) {
 	t.Helper()
@@ -51,7 +57,7 @@ func (p *poolCalls) Call(ctx context.Context, ep mcp.Endpoint, tool string, args
 	if args["kind"] == mcp.CoachNodePool[1] {
 		name, ok := args["name"].(string)
 		if !ok {
-			name = "every pool"
+			name = everyPool
 		}
 		p.asked = append(p.asked, name)
 	}
@@ -72,7 +78,7 @@ func TestNodePoolsOnTheConnectorsField(t *testing.T) {
 		room        string
 		blind       []string
 	}{
-		{"says true", `{"readNodePools": true}`, []string{"every pool", "general"}, "0.25", nil},
+		{"says true", `{"readNodePools": true}`, []string{everyPool, "general"}, "0.25", nil},
 		{"says false", `{"readNodePools": false}`, nil, "", []string{unknown}},
 		{"absent", `{}`, nil, "", []string{unknown}},
 	} {
@@ -112,7 +118,7 @@ func TestNodePoolsOnTheConnectorsField(t *testing.T) {
 			if d := cmp.Diff(tc.asked, asked); d != "" {
 				t.Errorf("calls on NodePools:\n%s", d)
 			}
-			i := slices.IndexFunc(res.Findings, func(f v1alpha1.PeakFinding) bool { return f.Check == "N-CAP" })
+			i := slices.IndexFunc(res.Findings, func(f v1alpha1.PeakFinding) bool { return f.Check == checkNodes })
 			if i < 0 {
 				t.Fatalf("no N-CAP in %+v", res.Findings)
 			}
@@ -198,11 +204,11 @@ func nodesOnceProven(p *proofStage) {
 	nodes := func(rv *v1alpha1.TakeCarePeakReview) (room string, found bool) {
 		for _, f := range rv.Status.Findings {
 			for _, fact := range f.Facts {
-				if f.Check == "N-CAP" && fact.Name == "cpuRoom" {
+				if f.Check == checkNodes && fact.Name == "cpuRoom" {
 					room = fact.Value
 				}
 			}
-			found = found || f.Check == "N-CAP"
+			found = found || f.Check == checkNodes
 		}
 		return room, found
 	}
@@ -213,7 +219,7 @@ func nodesOnceProven(p *proofStage) {
 		p.t.Errorf("without a proof: N-CAP %t, NodePools asked %v", found, cluster.asked)
 	}
 	if !slices.ContainsFunc(rv.Status.BlindSpots, func(b v1alpha1.PeakBlindSpot) bool {
-		return b.Reason == v1alpha1.PeakBlindMetricsRouteUnproven && slices.Contains(b.Checks, "N-CAP")
+		return b.Reason == v1alpha1.PeakBlindMetricsRouteUnproven && slices.Contains(b.Checks, checkNodes)
 	}) {
 		p.t.Errorf("N-CAP is not among the blind spots: %+v", rv.Status.BlindSpots)
 	}
@@ -224,7 +230,7 @@ func nodesOnceProven(p *proofStage) {
 	if room, found := nodes(rv); !found || room != "0.25" {
 		p.t.Errorf("proven: N-CAP %t with the room %q, findings %+v, blind spots %+v", found, room, rv.Status.Findings, rv.Status.BlindSpots)
 	}
-	if want := []string{"every pool", "general"}; !slices.Equal(cluster.asked, want) {
+	if want := []string{everyPool, "general"}; !slices.Equal(cluster.asked, want) {
 		p.t.Errorf("NodePools asked %v, want %v", cluster.asked, want)
 	}
 }
