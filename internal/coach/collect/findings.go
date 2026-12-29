@@ -698,11 +698,26 @@ func scrub(v reflect.Value) {
 	}
 }
 
+// maxMarks is how many combining marks in a row Clean leaves on a
+// character: the most a written language stacks (Hindi has 3, pointed
+// Hebrew 4); past it they only hide the text around them.
+const maxMarks = 4
+
+// blankBraille is a symbol to Unicode, and empty on the screen.
+const blankBraille = '\u2800'
+
 // Clean drops what a reader would not see: control and format characters,
-// and bytes that are not UTF-8.
+// the other characters Unicode says to ignore, variation selectors, blank
+// braille, combining marks past maxMarks, and bytes that are not UTF-8.
 func Clean(s string) string {
+	marks := 0
 	return strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) {
+		if r == blankBraille || unicode.In(r, unicode.C, unicode.Zl, unicode.Zp, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+			return -1
+		}
+		if !unicode.Is(unicode.M, r) {
+			marks = 0
+		} else if marks++; marks > maxMarks {
 			return -1
 		}
 		return r

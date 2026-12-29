@@ -328,8 +328,39 @@ func TestScrub(t *testing.T) {
 	if !r.Peaks[0].Start.Equal(&start) {
 		t.Errorf("start = %v", r.Peaks[0].Start)
 	}
-	if Clean("Doc, Kiné — 100 %") != "Doc, Kiné — 100 %" {
-		t.Error("Clean drops what a reader sees")
+}
+
+// What a reader sees stays whole, accents composed or not, in any
+// language; what they do not see goes, and so do the marks piled on a
+// character past what a language writes.
+func TestClean(t *testing.T) {
+	acute := func(n int) string { return "e" + strings.Repeat("\u0301", n) }
+	for _, tc := range []struct{ name, in, want string }{
+		{"French", "Doc, Kiné — 100 % à l'été, œuvre", ""},
+		{"French, decomposed", "Kine\u0301 a\u0300 l'e\u0301te\u0301", ""},
+		{"Vietnamese", "Đặt lại giới hạn đỉnh điểm", ""},
+		{"Vietnamese, decomposed", "e\u0302\u0301 o\u031b\u0323 a\u0306\u0309", ""},
+		{"Hindi", "क्षेत्र में बड़ी माँग, पढ़ीं", ""},
+		{"Hebrew, pointed", "שָּׁלוֹם", ""},
+		{"Thai", "น้ำ ที่", ""},
+		{"an emoji", "ready ✔ 🚀", ""},
+		{"an emoji and its selector", "✔\ufe0f", "✔"},
+		{"variation selectors", "a\ufe00b\U000e0100c\U000e01efd\u180be", "abcde"},
+		{"a grapheme joiner", "a\u034fb", "ab"},
+		{"Hangul fillers", "a\u3164b\u115fc\u1160d\uffa0e", "abcde"},
+		{"blank braille", "a\u2800b", "ab"},
+		{"braille", "\u2813\u2811", ""},
+		{"marks at the cap", acute(maxMarks) + "x" + acute(maxMarks), ""},
+		{"20 marks", acute(20) + "x" + acute(1), acute(maxMarks) + "x" + acute(1)},
+		{"marks around what is dropped", acute(maxMarks) + "\u200b\u0301", acute(maxMarks)},
+	} {
+		want := tc.want
+		if want == "" {
+			want = tc.in
+		}
+		if got := Clean(tc.in); got != want {
+			t.Errorf("%s: %+q, want %+q", tc.name, got, want)
+		}
 	}
 }
 
