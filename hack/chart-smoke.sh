@@ -3335,7 +3335,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=366 CHECKS_UPGRADE=366 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
+CHECKS_INSTALL=371 CHECKS_UPGRADE=371 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
