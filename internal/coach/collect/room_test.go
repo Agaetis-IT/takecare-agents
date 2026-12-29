@@ -168,6 +168,24 @@ func TestNodeAskedForMoreThanItHolds(t *testing.T) {
 	}
 }
 
+// Pods may name a node whose range has fewer addresses than it has places:
+// those past its range take none, and no other node has fewer for that. The
+// first has 13 addresses, the second 110 with 20 taken, and four pods come,
+// six with the margin.
+func TestNodeAskedForMoreThanItsRange(t *testing.T) {
+	const full = 110
+	for _, pods := range []int{13, full, 900} {
+		for _, closed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%d pods, closed %t", pods, closed), func(t *testing.T) {
+				nodes := []machine{{cores: 10, memory: 64, placed: 5, closed: closed}, {cores: 10, memory: 64, placed: 5}}
+				res := reviewed(t, loaded(t, 300), ready, onNodes(nodes, across(collect.QueryNodeRanges, "node-00/10.42.0.0/28 1, node-01/10.42.1.0/25 1"),
+					across(collect.QueryNodePods, fmt.Sprintf("node-00/false %d, node-01/false 20", pods))))
+				expect(t, "the nodes", ofNodes(t, res), []string{isReady})
+			})
+		}
+	}
+}
+
 // More room on the nodes, or an autoscaler with more of it, never makes a
 // peak less ready. Each axis of the table goes from less room to more, and
 // each cluster is compared with the next one on every axis.

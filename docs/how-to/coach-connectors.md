@@ -106,7 +106,7 @@ spec:
     memory: 800Gi
 ```
 
-A limit pays for whole nodes, of the size of those you have: 15 cores left are three nodes of 4 cores. A limit on anything else than `cpu`, `memory` and `nodes` is not compared, and makes the peaks that need the pool `Unknown`.
+A limit pays for whole nodes, of the size of those you have: 15 cores left are three nodes of 4 cores. Read a limit close to the need with care: it pays for a machine's full capacity, and the Coach divides it by what a node can allocate, which is less, so it may count more nodes than the limit pays for, and say `Ready`. With machines of 4 GiB that have 3.3 allocatable, 20 GiB left pay for five nodes, and the Coach counts six. A limit on anything else than `cpu`, `memory` and `nodes` is not compared, and makes the peaks that need the pool `Unknown`.
 
 ### The cluster autoscaler
 

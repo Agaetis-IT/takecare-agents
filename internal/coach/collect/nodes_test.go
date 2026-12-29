@@ -246,17 +246,18 @@ func TestPodsPerNode(t *testing.T) {
 			[]string{"N-AUTO Watch: podsShortfall=1 podsAdded=4 podsPlaced=22 podsCapacity=25", unknownRoom, isUnknown}},
 		// A /27 has 32 addresses, 29 for pods: 20 are taken and six come.
 		{"a range large enough", ready, []collecttest.Series{cidr("node-a/10.42.0.0/27 1")}, "", []string{isReady}},
-		// A /28 has 13 for 26, and one of 30 or more leaves none.
+		// A /28 has 13, which the 20 placed fill: the four that come lack four.
+		// One of 30 or more leaves none.
 		{"a range too small", ready, []collecttest.Series{cidr("node-a/10.42.0.0/28 1")}, "",
-			[]string{"N-ADDR Tight: podsShortfall=11 podsAdded=4 podsPlaced=20 podsCapacity=13" + byRange, isAtRisk}},
+			[]string{"N-ADDR Tight: podsShortfall=4 podsAdded=4 podsPlaced=13 podsCapacity=13" + byRange, isAtRisk}},
 		{"a range of one address", ready, []collecttest.Series{cidr("node-a/10.42.0.0/32 1")}, "",
-			[]string{"N-ADDR Tight: podsShortfall=24 podsAdded=4 podsPlaced=20 podsCapacity=0" + byRange, isAtRisk}},
+			[]string{"N-ADDR Tight: podsShortfall=4 podsAdded=4 podsPlaced=0 podsCapacity=0" + byRange, isAtRisk}},
 		{"a range too small for the margin", ready, []collecttest.Series{cidr("node-a/10.42.0.0/27 1"), across(collect.QueryNodePods, "node-a/false 24")}, "",
 			[]string{"N-ADDR Tight: podsShortfall=1 podsAddedWithMargin=6 podsPlaced=24 podsCapacity=29" + byRange, isAtRisk}},
 		{"pods on the host's network take no address", strings.Replace(ready, "spec: {containers", "spec: {hostNetwork: true, containers", 1),
 			[]collecttest.Series{cidr("node-a/10.42.0.0/27 1"), across(collect.QueryNodePods, "node-a/false 29, node-a/true 2")}, "", []string{isReady}},
 		{"both the range and the pods", ready, []collecttest.Series{pods("25"), cidr("node-a/10.42.0.0/28 1")}, "",
-			[]string{"N-CAP Gives: podsShortfall=11 podsAdded=4 podsPlaced=20 podsCapacity=13" + byRange, "change - : 13 pods, closes N-CAP", unknownRoom, isNotReady}},
+			[]string{"N-CAP Gives: podsShortfall=4 podsAdded=4 podsPlaced=13 podsCapacity=13" + byRange, "change - : 6 pods, closes N-CAP", unknownRoom, isNotReady}},
 		{"a range in IPv6", ready, []collecttest.Series{cidr("node-a/fd00:10:42::/126 1")}, "", []string{isReady}},
 		{"no range", ready, []collecttest.Series{cidr("node-a 1")}, "", []string{"PodIPsNotRead prometheus:nodes/node-a: [N-ADDR]", isReady}},
 	} {

@@ -217,7 +217,11 @@ func (o offer) hold(pods []alike, size [3]int64) []alike {
 		nodes = min(nodes, o.nodes)
 	}
 	for i, n := range o.left {
-		// A limit counts whole nodes, whatever their pods ask for.
+		// A limit counts whole nodes, whatever their pods ask for. It pays for
+		// a machine's full capacity, and size is what one can allocate, which
+		// is less: this may count too many nodes, by the share of a node that
+		// is not allocatable. 20 GiB pay for five machines of 4 GiB, and
+		// count for six where each has 3.3 allocatable.
 		if n >= 0 && size[i] > 0 {
 			nodes = min(nodes, n/size[i])
 		}

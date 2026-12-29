@@ -187,7 +187,7 @@ type capacity struct {
 	// largest is the most one node that takes pods has of a resource.
 	largest [2]int64
 	// addresses are those the nodes' ranges leave to pods, no more on a node
-	// than it holds, and addressed the pods placed that take one. rangeless
+	// than it holds, and addressed those that the pods placed take. rangeless
 	// are the nodes that have no range, and unlisted those that a series
 	// names without what they hold.
 	addresses, addressed int64
@@ -264,9 +264,10 @@ func capacityOf(read map[QueryID]answer) *capacity {
 		}
 		c.nodes = append(c.nodes, n)
 		// A pod may name its node, and ask there for more than it holds: it
-		// makes that node full, and takes nothing from the others.
+		// makes that node full, and takes nothing from the others: neither
+		// their room nor their addresses.
 		n.host = min(n.host, n.total[ofPods])
-		n.own = min(n.own, n.total[ofPods]-n.host)
+		n.own = min(n.own, n.addresses())
 		for i := range nodeResources {
 			n.placed[i] = min(n.placed[i], n.total[i])
 			c.total[i], c.placed[i] = plus(c.total[i], n.total[i]), plus(c.placed[i], n.placed[i])
