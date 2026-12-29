@@ -330,18 +330,27 @@ func (a *app) askVerdict(ctx context.Context, r getLister, ns string, kind v1alp
 		}
 		fmt.Fprintf(&b, "%s/%s by %s: %s\n\n", kind, name, a.roleByline(ctx, r, ns, v1alpha1.RoleRef(x.Spec.CoachRef)), runText(x.Status.RunStatus))
 		for _, v := range x.Status.Verdicts {
-			fmt.Fprintf(&b, "Peak %s: %s%s  %s\n", kubeview.Line(string(v.Peak)), kubeview.Line(string(v.Verdict)), blindText(&x.Status, v.Peak), kubeview.Line(v.Summary))
+			fmt.Fprintf(&b, "Peak %s, computed by the operator: %s%s%s\n", kubeview.Line(string(v.Peak)), kubeview.Line(string(v.Verdict)), blindText(&x.Status, v.Peak), agentText(v.Summary))
 		}
 		b.WriteString("Changes (--item <id>=right|partly|wrong):\n")
 		if x.Status.Plan != nil {
 			for _, ch := range x.Status.Plan.Changes {
-				fmt.Fprintf(&b, "  %s  %s %s %s -> %s  %s\n", kubeview.Line(ch.ID), kubeview.Line(string(ch.Kind)), kubeview.Line(changeOn(ch)),
-					kubeview.Line(cmp.Or(ch.From, "unset")), kubeview.Line(ch.To), kubeview.Line(ch.Text))
+				fmt.Fprintf(&b, "  %s  %s %s %s -> %s%s\n", kubeview.Line(ch.ID), kubeview.Line(string(ch.Kind)), kubeview.Line(changeOn(ch)),
+					kubeview.Line(cmp.Or(ch.From, "unset")), kubeview.Line(ch.To), agentText(ch.Text))
 			}
 		}
 	}
 	_, _ = fmt.Fprintln(a.stdout, b.String())
 	return a.askValue(ctx)
+}
+
+// agentText is a text of a peak review's agent, told from what the operator
+// computed: on a line of its own, in quotes it cannot close.
+func agentText(s string) string {
+	if s = strings.ReplaceAll(kubeview.Line(s), `"`, "'"); s == "" {
+		return ""
+	}
+	return "\n      the agent: \"" + s + `"`
 }
 
 // blindText names what a review did not see for a peak, beside its verdict:
