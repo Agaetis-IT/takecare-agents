@@ -651,4 +651,11 @@ func TestNodesThatMayCome(t *testing.T) {
 			expect(t, "the nodes", ofNodes(t, reviewed(t, in, more+tc.pools, onNodes(nine, across(collect.QueryNodeAutoscaler, tc.scaler)))), tc.want)
 		})
 	}
+
+	t.Run("enough of them without the closed node's room", func(t *testing.T) {
+		closed := append(slices.Clone(nine), machine{cores: 4, memory: 16, placed: 3.5, closed: true})
+		scaler := across(collect.QueryNodeAutoscaler, "max_nodes_count 14, nodes_count/ready 10, cpu_limits_cores/maximum 1000, cluster_cpu_current_cores 40"+noMemoryLimit)
+		expect(t, "the nodes", ofNodes(t, reviewed(t, loaded(t, 900), more, onNodes(closed, scaler))),
+			[]string{"N-AUTO Watch: cpuShortfall=6.6 cpuAdded=8 cpuPlaced=38.6 cpuCapacity=40 cpuRoom=960 nodeRoom=4", isReady})
+	})
 }
