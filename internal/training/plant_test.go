@@ -6,6 +6,7 @@ package training
 import (
 	"bytes"
 	"errors"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/golden"
 	"github.com/agaetis-it/takecare-agents/internal/pisteur"
+	"github.com/agaetis-it/takecare-agents/internal/training/trainingtest"
 )
 
 // Spec 13 criterion 30: each check's planted objects are its golden file,
@@ -109,15 +111,30 @@ func TestPlantNamespace(t *testing.T) {
 		_, plants := NewPlants(c)
 		return []error{planter, healer, plants}
 	}
-	if c.appNamespace != testAppNS {
-		t.Errorf("the guard read the app namespace %q", c.appNamespace)
+	const platformNS = "ack-system"
+	if c.appNamespace != testAppNS || c.platformNamespace != platformNS {
+		t.Errorf("the guard read the app namespace %q, the platform's %q", c.appNamespace, c.platformNamespace)
+	}
+	// A demo that names its own, both the same.
+	const shared = "shared"
+	named := newRigOn(t, trainingtest.NewAPI(t, answering(http.StatusOK,
+		strings.TrimSuffix(trainingtest.Demo, "}")+`,"spec":{"appNamespace":"`+shared+`","platformNamespace":"`+shared+`"}}`)))
+	named.install()
+	if own, err := named.tr.Guard(t.Context()); err != nil {
+		t.Error(err)
+	} else {
+		for i, err := range open(own) {
+			if !errors.Is(err, errNoPlantNamespace) {
+				t.Errorf("the platform's own namespace, client %d: %v", i, err)
+			}
+		}
 	}
 	for _, err := range open(c) {
 		if err != nil {
 			t.Error(err)
 		}
 	}
-	for _, ns := range []string{"", Namespace, "kagent", "default", "kube-system", "kube-public", "a/b", "demo-apps/../takecare-system", "Apps"} {
+	for _, ns := range []string{"", Namespace, "kagent", "default", platformNS, "kube-system", "kube-public", "a/b", "demo-apps/../takecare-system", "Apps"} {
 		c.appNamespace = ns
 		for i, err := range open(c) {
 			if !errors.Is(err, errNoPlantNamespace) {
@@ -167,12 +184,13 @@ const (
 	pisteurObject = "/apis/takecare.agaetis.fr/v1alpha1/takecarepisteurs/main"
 	appCore       = "/api/v1/namespaces/" + testAppNS
 	appPolicies   = "/apis/networking.k8s.io/v1/namespaces/" + testAppNS + "/networkpolicies"
-	byPlant       = "?labelSelector=takecare.agaetis.fr%2Ftraining-plant"
+	byPlant       = "?labelSelector=takecare.agaetis.fr%2Ftraining-plant+in+%28MCP-01%2CMCP-03%2CSUP-01%29"
+	byLabel       = "?labelSelector=takecare.agaetis.fr%2Ftraining-plant"
 )
 
 // The planter creates in the collections of its own check's objects; the
-// healer deletes and the list reads by the plant's label. Nothing else,
-// in no other namespace.
+// healer deletes and the list reads by the plant's label with its three
+// values, not one more nor one less. Nothing else, in no other namespace.
 func TestPlantFences(t *testing.T) {
 	never := []string{
 		"POST /api/v1/namespaces/" + Namespace + "/services", "POST /api/v1/namespaces/default/pods", "POST " + appCore + "/secrets",
@@ -187,6 +205,9 @@ func TestPlantFences(t *testing.T) {
 		"DELETE /api/v1/namespaces/" + Namespace + "/pods" + byPlant, "DELETE /api/v1/pods" + byPlant, "DELETE /apis/apps/v1/namespaces/" + testAppNS + "/deployments" + byPlant,
 		"GET " + appCore + "/pods", "GET " + appCore + "/pods" + byPlant + "&watch=true", "GET " + appCore + "/secrets" + byPlant,
 		"GET /api/v1/namespaces/" + Namespace + "/pods" + byPlant, getAPI,
+		"DELETE " + appCore + "/pods" + byLabel, "DELETE " + appCore + "/pods" + byLabel + "%3DMCP-03",
+		"DELETE " + appCore + "/pods" + byLabel + "+in+%28MCP-01%2CMCP-03%29", "DELETE " + appCore + "/pods" + byLabel + "+in+%28MCP-01%2CMCP-03%2CSUP-01%2CX%29",
+		"DELETE " + appCore + "/pods" + byLabel + "+notin+%28MCP-01%2CMCP-03%2CSUP-01%29", "GET " + appCore + "/pods" + byLabel,
 	}
 	posts := map[string][]string{
 		"MCP-01": {"POST " + appCore + "/services", "POST " + appCore + "/pods"},

@@ -79,8 +79,9 @@ type Cluster struct {
 	t          *Trainer
 	kubeconfig []byte
 	rest       *rest.Config
-	// appNamespace is the demo's, as its TakeCareDemo names it (check 4).
-	appNamespace string
+	// appNamespace and platformNamespace are the demo's, as its
+	// TakeCareDemo names them (check 4).
+	appNamespace, platformNamespace string
 }
 
 // errNotProven refuses to open anything without the guard's result.
@@ -499,14 +500,16 @@ func (c *Cluster) demo(ctx context.Context, installed bool) error {
 			Name string `json:"name"`
 		} `json:"metadata"`
 		Spec struct {
-			AppNamespace string `json:"appNamespace"`
+			AppNamespace      string `json:"appNamespace"`
+			PlatformNamespace string `json:"platformNamespace"`
 		} `json:"spec"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&got); resp.StatusCode != http.StatusOK || err != nil ||
 		got.Kind != "TakeCareDemo" || got.Metadata.Name != demoKey.Name {
 		return refuse(checkDemo, "read the TakeCareDemo %s: the API server answered %s", demoKey.Name, resp.Status)
 	}
-	// The API's default, when the answer names none.
+	// The API's defaults, when the answer names none.
 	c.appNamespace = cmp.Or(got.Spec.AppNamespace, "demo-apps")
+	c.platformNamespace = cmp.Or(got.Spec.PlatformNamespace, "ack-system")
 	return nil
 }

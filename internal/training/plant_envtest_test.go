@@ -39,6 +39,8 @@ func TestPlantAndHealOnAnAPIServer(t *testing.T) {
 		&corev1.Namespace{Name: testAppNS}, &corev1.Namespace{Name: elsewhere},
 		&corev1.Service{Name: demoService, Namespace: testAppNS, Spec: spec},
 		&corev1.Service{Name: "copied", Namespace: elsewhere, Labels: labeled, Spec: *spec.DeepCopy()},
+		// The label with a value that is no plant's.
+		&corev1.Service{Name: "another-value", Namespace: testAppNS, Labels: map[string]string{plantLabel: "AGT-01"}, Spec: *spec.DeepCopy()},
 		// A kind --heal does not delete, carrying the label.
 		&corev1.ConfigMap{Name: "labeled", Namespace: testAppNS, Labels: labeled},
 	} {

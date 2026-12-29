@@ -231,13 +231,13 @@ func NewPlants(cluster *Cluster) (Plants, error) {
 
 // plantNamespace is the demo's app namespace, the only one a flaw is
 // planted in. The name comes from the cluster: one that is no namespace of
-// an application is refused.
+// an application is refused, the demo's own platform namespace included.
 func (c *Cluster) plantNamespace() (string, error) {
 	if c == nil {
 		return "", errNotProven
 	}
 	ns := c.appNamespace
-	if len(validation.IsDNS1123Label(ns)) > 0 || slices.Contains([]string{Namespace, "kagent", "default"}, ns) || strings.HasPrefix(ns, "kube-") {
+	if len(validation.IsDNS1123Label(ns)) > 0 || slices.Contains([]string{Namespace, "kagent", "default", c.platformNamespace}, ns) || strings.HasPrefix(ns, "kube-") {
 		return "", fmt.Errorf("%w: it is %q", errNoPlantNamespace, ns)
 	}
 	return ns, nil
@@ -290,7 +290,7 @@ func (k *kubePlanter) Plant(ctx context.Context) (time.Time, error) {
 
 func (k *kubeHealer) Heal(ctx context.Context) error {
 	for _, kind := range plantKinds {
-		if err := k.rc.Delete().AbsPath(plantPath(k.namespace, kind)).Param(labelSelector, plantLabel).Do(ctx).Error(); err != nil {
+		if err := k.rc.Delete().AbsPath(plantPath(k.namespace, kind)).Param(labelSelector, plantSelector).Do(ctx).Error(); err != nil {
 			return fmt.Errorf("delete the planted %s: %w", kind, err)
 		}
 	}
@@ -301,7 +301,7 @@ func (k *kubePlants) Planted(ctx context.Context) (*Planted, error) {
 	out := &Planted{Namespace: k.namespace}
 	var checks []string
 	for _, kind := range plantKinds {
-		raw, err := k.rc.Get().AbsPath(plantPath(k.namespace, kind)).Param(labelSelector, plantLabel).Do(ctx).Raw()
+		raw, err := k.rc.Get().AbsPath(plantPath(k.namespace, kind)).Param(labelSelector, plantSelector).Do(ctx).Raw()
 		if err != nil {
 			return nil, fmt.Errorf("list the planted %s: %w", kind, err)
 		}
@@ -330,9 +330,13 @@ func (k *kubePlants) Planted(ctx context.Context) (*Planted, error) {
 
 const labelSelector = "labelSelector"
 
-// plantQuery is the one query of the reads and the deletions: by the
-// plant's label.
-var plantQuery = url.Values{labelSelector: {plantLabel}}.Encode()
+// plantSelector selects what --plant makes: the plant's label, with the
+// check of one of plants. An object that carries the label with another
+// value is not the command's: it is neither listed nor deleted.
+var plantSelector = plantLabel + " in (" + strings.Join(Plantable(), ",") + ")"
+
+// plantQuery is the one query of the reads and the deletions.
+var plantQuery = url.Values{labelSelector: {plantSelector}}.Encode()
 
 // queryIs says whether req's query is want, with or without the timeout
 // client-go adds to every request of a client that has one.
@@ -376,8 +380,8 @@ func planterOnly(namespace string, p plant) func(host string) func(http.RoundTri
 	}
 }
 
-// healerOnly refuses any request but the deletion, by the plant's label,
-// in plantKinds of namespace.
+// healerOnly refuses any request but the deletion, by plantSelector, in
+// plantKinds of namespace.
 func healerOnly(namespace string) func(host string) func(http.RoundTripper) http.RoundTripper {
 	return byPlantLabel(http.MethodDelete, namespace, "only deletes what it planted")
 }
