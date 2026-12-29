@@ -151,6 +151,7 @@ test-scripts: ## Run the tests of the hack scripts.
 	hack/release-body-test.sh
 	hack/homebrew-formula-test.sh
 	hack/merge-pr-test.sh
+	hack/check-roadmap-test.sh
 
 test-go: setup-envtest chart-deps ## Run the Go tests (unit, golden, envtest, chart) of TEST_PKGS.
 	@# setup-envtest installs its binaries read-only: writable, a worktree's bin/ can be removed.

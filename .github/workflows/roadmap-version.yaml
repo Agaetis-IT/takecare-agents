@@ -44,6 +44,8 @@ concurrency:
 jobs:
   sync:
     name: sync the roadmap's Version field
+    # A milestone set on a pull request sends the same event: nothing to sync.
+    if: ${{ !github.event.issue.pull_request }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
