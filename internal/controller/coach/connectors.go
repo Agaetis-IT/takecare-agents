@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
@@ -50,9 +51,10 @@ var instructions = sync.OnceValue(func() string { return equipment.InstructionSe
 // the types they are bound as, and what is missing.
 type binding struct {
 	// routes are the agent's; metricsRoute is the collector's, nil with
-	// none, and never given to the agent.
+	// none, and never given to the agent; metricsState is its state.
 	routes       []routes.MCP
 	metricsRoute *routes.MCP
+	metricsState callrule.Route
 	types        map[v1alpha1.ConnectorType]bool
 	// cluster says why no cluster connector can be read, metrics why the
 	// metrics connector is not bound; problems why the report connector
@@ -251,9 +253,12 @@ func (r *Reconciler) inspectMetrics(ctx context.Context, c *v1alpha1.TakeCareCoa
 	case !slices.Contains(conn.Spec.Types, v1alpha1.ConnectorMetrics):
 		b.metrics = fmt.Sprintf("connector %s is bound as metrics but does not declare that type", name)
 	default:
-		var problem string
-		if b.metricsRoute, problem, err = r.metricsRoute(ctx, c, conn); err != nil {
+		if b.metricsRoute, b.metricsState, err = r.metricsRoute(ctx, c, conn); err != nil {
 			return err
+		}
+		problem := b.metricsState.Problem
+		if b.metricsRoute != nil && problem != "" {
+			problem = "is not queried: " + problem
 		}
 		if !meta.IsStatusConditionTrue(conn.Status.Conditions, v1alpha1.ConditionReady) {
 			problem = "is not Ready"

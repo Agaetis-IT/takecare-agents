@@ -87,6 +87,41 @@ func TestTheLastRealReviewIsKept(t *testing.T) {
 	}
 }
 
+// The review that checked the metrics route last is kept however old: an
+// older proof, on a review kept for its peak, would count again.
+func TestTheLastRouteCheckIsKept(t *testing.T) {
+	w := ahead(winter, 60)
+	d := newDesk(t, w)
+	const digest = "sha256:" + "0"
+	add := func(name string, days int, v v1alpha1.MetricsRouteVerdict) {
+		d.add(name, func(rv *v1alpha1.TakeCarePeakReview) {
+			*rv = *ended0(name, days, []v1alpha1.Peak{w}, 1, func(rv *v1alpha1.TakeCarePeakReview) {
+				rv.Spec.Silent = v != v1alpha1.MetricsRouteProven
+				if v != "" {
+					rv.Status.MetricsRoute = &v1alpha1.MetricsRouteProof{Connector: connProm, RuleDigest: digest, Verdict: v, CheckedAt: metav1.NewTime(clock0.Add(time.Duration(days) * day))}
+				}
+			})
+		})
+	}
+	add("proven", -372, v1alpha1.MetricsRouteProven)
+	add("let-through", -371, v1alpha1.MetricsRouteLetThrough)
+	add("later", -370, "")
+	var c v1alpha1.TakeCareCoach
+	if err := d.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: coachName}, &c); err != nil {
+		t.Fatal(err)
+	}
+	c.Spec.Connectors.Metrics = connProm
+	if err := d.c.Update(context.Background(), &c); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := (&Sweeper{Client: d.c, Namespace: ns, Clock: fixedClock(clock0)}).Sweep(context.Background()); n != 0 || err != nil {
+		t.Errorf("deleted %d (%v): the last check, or the review its peak keeps, is gone", n, err)
+	}
+	if got := recordsOf(d.reviews(), &c).routeRecord(&c, connProm, digest); got.Proven || !got.Problem() {
+		t.Errorf("the route's record is %+v", got)
+	}
+}
+
 // A Coach has at most 200 ended reviews after a sweep, however recent: the
 // oldest go first, but never the ones it keeps, which count, nor one that
 // has not ended, which does not.

@@ -169,14 +169,15 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 func (w *Runner) collect(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, timeout time.Duration) (string, error) {
 	start := startedAt(rv)
 	in := collect.Input{Spec: c.Spec, Peaks: rv.Spec.Peaks, Now: start}
-	// No metrics: this version proves no route to them, and the collector
-	// says so in a blind spot.
 	var err error
 	if in.Clusters, err = w.clusters(ctx, c, p.Status.GatewayURL); err != nil {
 		return failConnectors, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, start.Add(timeout/2).Sub(w.now()))
 	defer cancel()
+	if in.Metrics, err = w.metrics(cctx, rv, c, p.Status.GatewayURL, timeout); err != nil {
+		return failNotFinished, err
+	}
 	res, err := collect.Collect(cctx, w.Caller, in)
 	switch {
 	case errors.Is(err, collect.ErrUnknownPeak):

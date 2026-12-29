@@ -27,6 +27,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
@@ -57,6 +58,14 @@ type Runner struct {
 	// the gateway: *mcp.Client itself, whose answers the collector can
 	// weigh before it holds them.
 	Caller collect.Caller
+	// Canary proves the argument rule on the Coach's metrics route, whose
+	// callers Bib checks; without it no review proves the route, and none
+	// reads the series. RoutePoll is the pause between two looks at a route
+	// that opens (defaultRoutePoll when zero).
+	Canary    Canary
+	Bib       *roleagent.Bib
+	RoutePoll time.Duration
+
 	// Runs runs the review on the engine; EngineKind names the engine in
 	// the review's record.
 	Runs            engine.Runs
@@ -651,13 +660,13 @@ func recordTask(kind, agent, taskID string) func(*v1alpha1.TakeCarePeakReviewSta
 	})
 }
 
-// recordOutcome: the runner ends a Running review, its start, attempts and
-// task kept.
+// recordOutcome: the runner ends a Running review, its start, attempts,
+// task and metrics route's proof kept.
 func recordOutcome(out v1alpha1.TakeCarePeakReviewStatus, done metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
 	return whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		next := *out.DeepCopy()
 		next.StartedAt, next.Attempts, next.CompletedAt = st.StartedAt, st.Attempts, &done
-		next.Engine, next.SendContextID = st.Engine, st.SendContextID
+		next.Engine, next.SendContextID, next.MetricsRoute = st.Engine, st.SendContextID, st.MetricsRoute
 		*st = next
 	})
 }

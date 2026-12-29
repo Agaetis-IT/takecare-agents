@@ -435,7 +435,7 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 // retention of its reviews, and its reviews, queued as they come and run
 // one per Coach at a time; the collector reads through the Coach's routes
 // on the gateway.
-func setupCoach(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns) error {
+func setupCoach(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Client, rr roleRuns) error {
 	if err := (&coach.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
@@ -449,7 +449,10 @@ func setupCoach(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 	runner := &coach.Runner{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: reviews,
 		Caller: &mcp.Client{HTTP: mcpClient, Bib: operatorBib},
-		Runs:   rr.a2a, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
+		// Each review proves its metrics route before it queries (spec 19
+		// §11).
+		Canary: &mcp.Client{HTTP: gatewayClient, Bib: operatorBib}, Bib: rr.bib,
+		Runs: rr.a2a, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
 		RunMetrics: rr.metrics, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait, UsageMetrics: rr.counted,
 		// The send waits for the agent's current rendering, read from the
 		// kagent Agent the Coach controller already watches.
@@ -881,7 +884,7 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 		tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/mecano"),
 		bib:    roleBib, keys: keys, agents: agents,
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
-		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupCoach(mgr, cfg, mcpClient, roleRuns{
+		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupCoach(mgr, cfg, mcpClient, gatewayClient, roleRuns{
 			a2a: a2aRuns, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
 			bib: roleBib, keys: keys, agents: agents,
 		}), setupGuide(mgr, cfg, mcpClient, roleRuns{

@@ -32,7 +32,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
@@ -102,9 +104,6 @@ type Reconciler struct {
 	// Lookup places the scope's entities through the bound Map, for the
 	// scope overlap; nil asks nothing.
 	Lookup *coverage.Lookup
-	// MetricsProof opens the metrics route (spec 19 §11). Nil until the
-	// reviews prove its rule: the route stays closed.
-	MetricsProof MetricsProof
 	// Now is time.Now when nil; tests inject a clock.
 	Now func() time.Time
 
@@ -330,14 +329,21 @@ func (r *Reconciler) render(ctx context.Context, c *v1alpha1.TakeCareCoach, role
 	var errs []error
 	for _, m := range b.all() {
 		keep[m.Connector] = true
-		if b.metricsRoute != nil && m.Connector == b.metricsRoute.Connector && r.Bib != nil {
-			if err := r.Bib.Close(ctx, r.Client, role, routes.MCPRouteName(role, m.Connector)); err != nil {
-				errs = append(errs, fmt.Errorf("route to connector %s: %w", m.Connector, err))
-				continue
+		metrics, admitted := b.metricsRoute != nil && m.Connector == b.metricsRoute.Connector, false
+		var err error
+		if metrics {
+			admitted, _, err = callrule.Admits(ctx, r.Client, role, m.Connector, collect.QueryTool)
+			if err == nil && r.Bib != nil {
+				err = r.Bib.Close(ctx, r.Client, role, routes.MCPRouteName(role, m.Connector))
 			}
 		}
-		if err := routes.EnsureMCP(ctx, r.Client, gw, role, m); err != nil {
+		if err == nil {
+			err = routes.EnsureMCP(ctx, r.Client, gw, role, m)
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("route to connector %s: %w", m.Connector, err))
+		} else if metrics {
+			r.sayMetricsRoute(c, m.Connector, admitted, b.metricsState)
 		}
 	}
 	if err := routes.EnsureA2A(ctx, r.Client, gw, role, r.Engine.Endpoint(r.EngineNamespace, coachagent.AgentName(c))); err != nil {

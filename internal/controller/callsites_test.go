@@ -22,10 +22,12 @@ import (
 // route of the gateway, as file:function (spec 16 §17.1, lot B2): the
 // Intendant's survey runner (the Map read, the import, the inventory and
 // the call rule's canary, all through bind), the Mécano's maintenance
-// collector and propose canary, and the Coach's collector. Each takes its
-// Bib flag from bibOn: the route's Bib policy applied and accepted. A new
-// site fails this test until it is listed, and reviewed.
+// collector and propose canary, and the Coach's collector and its metrics
+// route's canaries. Each takes its Bib flag from bibOn: the route's Bib
+// policy applied and accepted. A new site fails this test until it is
+// listed, and reviewed.
 var bibSites = []string{
+	"coach/proof.go:metricsPath",
 	"coach/review.go:clusters",
 	"intendant/runner.go:bind",
 	"mecano/maintain.go:canary",
@@ -35,6 +37,7 @@ var bibSites = []string{
 // canarySites are the canaries' calls, each sending an endpoint of a Bib
 // site.
 var canarySites = []string{
+	"coach/proof.go:prove",
 	"intendant/callrule.go:checkCallRule",
 	"mecano/maintain.go:canary",
 }
@@ -85,7 +88,7 @@ func endpoints(t *testing.T) (lits []site, canaries []string, bibOn map[string]b
 				case *ast.CallExpr:
 					if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
 						switch sel.Sel.Name {
-						case "CallRuleCanary", "ProposeCanary":
+						case "CallRuleCanary", "ProposeCanary", "QueryCanaries":
 							canaries = append(canaries, where)
 						case "bibOn":
 							bibOn[where] = true
@@ -185,7 +188,7 @@ func TestOperatorTokenSourceOnlyInTheRunners(t *testing.T) {
 		return true
 	})
 	slices.Sort(given)
-	want := []string{"coach.Caller", "intendant.Caller", "intendant.Canary", "mecano.Caller", "mecano.Canary"}
+	want := []string{"coach.Caller", "coach.Canary", "intendant.Caller", "intendant.Canary", "mecano.Caller", "mecano.Canary"}
 	if sources != 1 || all != len(want) || !slices.Equal(given, want) {
 		t.Errorf("token sources %d, MCP clients with the token %d %v; want 1 and %v", sources, all, given, want)
 	}
