@@ -49,7 +49,10 @@ type gateway struct {
 	// calls admitted that read something.
 	gone    [][]string
 	queries int
-	next    collect.Caller
+	// late is how many calls it still refuses once its status says the
+	// route open; early counts those that were no probe.
+	late, early int
+	next        collect.Caller
 }
 
 // named are the namespaces of a rule, as its scope pattern writes them.
@@ -134,6 +137,13 @@ func (g *gateway) Call(ctx context.Context, ep mcp.Endpoint, tool string, args m
 	probe := strings.HasPrefix(fmt.Sprint(args["time"]), "1970-")
 	g.mu.Lock()
 	open := g.open && g.rule != nil && ep.Allowed(tool, args)
+	if open && g.late > 0 {
+		open = false
+		g.late--
+		if !probe {
+			g.early++
+		}
+	}
 	if open && !probe {
 		g.queries++
 	}
@@ -425,6 +435,55 @@ var proofs = []struct {
 		p.admits(string(shop))
 		p.found(p.reviewed("r"), v1alpha1.MetricsRouteNotChecked, false)
 		p.open(false)
+	}},
+	{"the same rule remade while the canaries run", func(p *proofStage) {
+		p.gw.during = func() {
+			name := routes.CallsPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm)
+			old, err := p.get(routes.PolicyGVK, ns, name)
+			if err != nil {
+				p.t.Error(err)
+				return
+			}
+			if err := p.c.Delete(context.Background(), old); err != nil {
+				p.t.Error(err)
+			}
+			eventually(p.t, "the rule remade", func() (bool, string) {
+				u, err := p.get(routes.PolicyGVK, ns, name)
+				return err == nil && u.GetUID() != old.GetUID(), fmt.Sprint(err)
+			})
+			p.admits(string(shop))
+		}
+		p.start()
+		p.admits(string(shop))
+		p.found(p.reviewed("r"), v1alpha1.MetricsRouteNotChecked, false)
+		p.open(false)
+	}},
+	{"a policy detached while the canaries run", func(p *proofStage) {
+		p.gw.during = func() {
+			u, err := p.get(routes.PolicyGVK, ns, routes.CallsPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm))
+			if err != nil {
+				p.t.Error(err)
+				return
+			}
+			says(u, yes, conditionAccepted, no, u.GetGeneration())
+			if err := p.c.Status().Update(context.Background(), u); err != nil {
+				p.t.Error(err)
+			}
+		}
+		p.start()
+		p.admits(string(shop))
+		p.found(p.reviewed("r"), v1alpha1.MetricsRouteNotChecked, false)
+	}},
+	{"a gateway behind its status", func(p *proofStage) {
+		p.gw.late = 5
+		p.start()
+		p.admits(string(shop))
+		p.found(p.reviewed("r"), v1alpha1.MetricsRouteProven, true)
+		p.gw.mu.Lock()
+		defer p.gw.mu.Unlock()
+		if p.gw.late != 0 || p.gw.early != 0 {
+			p.t.Errorf("%d queries sent before the route let one through", p.gw.early)
+		}
 	}},
 	{"a policy that is not in force", func(p *proofStage) {
 		role := roleOf(p.getCoach(p.t, p.name))
