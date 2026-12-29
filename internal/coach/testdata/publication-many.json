@@ -1,0 +1,53 @@
+[
+  {
+    "text": {
+      "text": "Coach · winter-sales in 5 days",
+      "type": "plain_text"
+    },
+    "type": "header"
+  },
+  {
+    "elements": [
+      {
+        "text": ":warning: *Apprentice: review only, nothing was changed or proposed.*",
+        "type": "mrkdwn",
+        "verbatim": true
+      }
+    ],
+    "type": "context"
+  },
+  {
+    "text": {
+      "text": "Verdict per peak, computed by the operator:\n• winter-sales: NotReady · starts 2027-01-09T09:00:00Z · load 400 %\n   the agent: “Checkout reaches its ten pods an hour after the peak opens.”\nComputed with a linear model: CPU and pods follow the declared load.",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "text": {
+      "text": "Findings: 18 give, 20 in all\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-00 (new)\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-01 (new)\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-02 (new)\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-03 (new)\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-04 (new)\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-05 (new)\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-06 (new)\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-07 (new)\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-08 (new)\n• Gives · H-MAX/winter-sales/shop/HorizontalPodAutoscaler/service-09 (new)\nand 10 more: kubectl -n takecare-system get takecarepeakreview coach-0a1b2c3d4e -o yaml",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "text": {
+      "text": "Changes that would close findings, for a person to make:\n• AddNodeCapacity unset → 2 nodes\n• AddNodeCapacity unset → 2 nodes\n• AddNodeCapacity unset → 2 nodes\n• AddNodeCapacity unset → 2 nodes\n• AddNodeCapacity unset → 2 nodes\n• AddNodeCapacity unset → 2 nodes\n• AddNodeCapacity unset → 2 nodes\n• AddNodeCapacity unset → 2 nodes\n• AddNodeCapacity unset → 2 nodes\n• AddNodeCapacity unset → 2 nodes\nand 5 more: kubectl -n takecare-system get takecarepeakreview coach-0a1b2c3d4e -o yaml",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "elements": [
+      {
+        "text": "peak review coach-0a1b2c3d4e · 5 model calls · 32,650 tokens · 0.0241 USD (approximate) · trace 4bf92f3577b34da6a3ce929d0e0e4736",
+        "type": "mrkdwn",
+        "verbatim": true
+      }
+    ],
+    "type": "context"
+  }
+]
