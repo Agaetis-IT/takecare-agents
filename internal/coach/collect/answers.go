@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,6 +88,7 @@ var answerLabels = map[QueryID][]string{
 	QueryNodeAllocatable: {labelNode, labelRes},
 	QueryNodeRequested:   {labelNode, labelRes},
 	QueryNodePods:        {labelNode, labelHost},
+	QueryNodeTaints:      {labelNode},
 	QueryNodeRanges:      {labelNode, labelRange},
 	QueryNodeAutoscaler:  {labelName, labelBound, labelState, labelGroup},
 }
@@ -187,6 +189,9 @@ func parseLabels(line string) (row map[string]string, rest string, ok bool) {
 	return nil, "", false
 }
 
+// cloudName is what the clouds name a node group with.
+var cloudName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
+
 // validLabel holds a label to what Kubernetes admits as that name: it goes
 // into the result.
 func validLabel(label, value string) bool {
@@ -203,8 +208,8 @@ func validLabel(label, value string) bool {
 		_, err := netip.ParsePrefix(value)
 		return err == nil
 	case labelName, labelBound, labelState, labelGroup:
-		// A node group's name is its cloud's: a path, at times.
-		return value != "" && len(value) <= maxText && !strings.ContainsFunc(value, func(r rune) bool { return r < '!' || r > '~' })
+		// A node group's name is its cloud's: a path or a URL, at times.
+		return len(value) <= maxText && cloudName.MatchString(value)
 	}
 	return len(validation.IsDNS1123Subdomain(value)) == 0
 }

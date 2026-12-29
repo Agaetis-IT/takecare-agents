@@ -120,6 +120,7 @@ func TestRecordedNodePools(t *testing.T) {
 			{Query: collect.QueryNodeAllocatable, Rows: []string{"node-a/cpu 6", "node-a/memory 1e+10", "node-a/pods 110"}},
 			{Query: collect.QueryNodeRequested, Rows: []string{"node-a/cpu " + cores, "node-a/memory 1e+09"}},
 			{Query: collect.QueryNodePods, Rows: []string{"node-a/false 9"}}, {Query: collect.QueryNodeRanges, Rows: []string{"node-a/10.42.0.0/24 1"}},
+			{Query: collect.QueryNodeTaints, Rows: []string{"node-a 0"}},
 		}); err != nil {
 			t.Fatal(err)
 		}

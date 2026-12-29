@@ -72,6 +72,7 @@ var rowLabels = map[collect.QueryID][]string{
 	collect.QueryNodeAllocatable: {labelNode, labelResource},
 	collect.QueryNodeRequested:   {labelNode, labelResource},
 	collect.QueryNodePods:        {labelNode, "host_network"},
+	collect.QueryNodeTaints:      {labelNode},
 	collect.QueryNodeRanges:      {labelNode, "pod_cidr"},
 	collect.QueryNodeAutoscaler:  {labelSeries, ""},
 }

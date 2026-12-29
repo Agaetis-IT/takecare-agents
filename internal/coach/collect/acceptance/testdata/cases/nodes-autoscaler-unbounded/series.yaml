@@ -9,6 +9,7 @@
 - { query: Q-NALLOC, rows: [node-a/cpu 4, node-a/memory 17179869184, node-a/pods 110, node-b/cpu 4, node-b/memory 17179869184, node-b/pods 110] }
 - { query: Q-NREQ, rows: [node-a/cpu 3.8, node-a/memory 4294967296, node-b/cpu 3.2, node-b/memory 4294967296] }
 - { query: Q-NPODS, rows: [node-a/false 12, node-a/true 2, node-b/false 9, node-b/true 2] }
+- { query: Q-NTAINT, rows: [node-a 0, node-b 0] }
 - { query: Q-NCIDR, rows: [node-a/10.42.0.0/24 1, node-b/10.42.1.0/24 1] }
 - query: Q-CAS
   rows:

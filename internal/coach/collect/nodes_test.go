@@ -21,6 +21,8 @@ const (
 	oneNode  = "node-a/cpu 10, node-a/memory 6.8719476736e+10, node-a/pods 110"
 	taken    = "node-a/false 20, node-a/true 2"
 	oneRange = "node-a/10.42.0.0/24 1"
+	// openNodes are two that take any pod.
+	openNodes = "node-a 0, node-b 0"
 	// unknownRoom and uncounted are what a peak says of a room or a need it
 	// does not know.
 	unknownRoom = "NodeAutoscalingUnknown nodes: [N-CAP N-HEAD N-AUTO]"
@@ -28,7 +30,9 @@ const (
 	// The cluster autoscaler at its defaults, with three nodes of five.
 	fiveNodes = "max_nodes_count 5, nodes_count/ready 3"
 	noLimits  = ", cpu_limits_cores/maximum 320000, cluster_cpu_current_cores 10, memory_limits_bytes/maximum 6.4e+15, cluster_memory_current_bytes 6.8719476736e+10"
-	tenPods   = "status: {replicas: 2, readyReplicas: 2}"
+	// noMemoryLimit is the same for memory alone.
+	noMemoryLimit = ", memory_limits_bytes/maximum 6.4e+15, cluster_memory_current_bytes 6.8719476736e+10"
+	tenPods       = "status: {replicas: 2, readyReplicas: 2}"
 
 	// The cores placed that leave too few for the peak, and too few for its
 	// margin alone; and the change that gives the first ones room.
@@ -52,7 +56,7 @@ func placed(cores string, others ...collecttest.Series) []collecttest.Series {
 		id   collect.QueryID
 		rows string
 	}{
-		{collect.QueryNodeAllocatable, oneNode}, {collect.QueryNodePods, taken}, {collect.QueryNodeRanges, oneRange},
+		{collect.QueryNodeAllocatable, oneNode}, {collect.QueryNodePods, taken}, {collect.QueryNodeRanges, oneRange}, {collect.QueryNodeTaints, "node-a 0"},
 		{collect.QueryNodeRequested, "node-a/cpu " + cores + ", node-a/memory 8.589934592e+09"},
 	} {
 		if !slices.ContainsFunc(others, func(o collecttest.Series) bool { return o.Query == s.id }) {
@@ -132,7 +136,7 @@ func TestNodeAutoscaling(t *testing.T) {
 		{"rule 2: a static pool", lacking, "", pool("general", "replicas: 3", used, "True"),
 			[]string{"N-CAP Gives: " + short + " cpuRoom=0", addCores, isNotReady}},
 		{"rule 2: a pool at its nodes", lacking, "", pool("general", "limits: {nodes: '2'}", used, "True"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", isNotReady}},
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", isNotReady}},
 		{"rule 2: a pool without memory left", lacking, "", pool("general", "limits: {cpu: '100', memory: 32Gi}", used, "True"),
 			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", isNotReady}},
 		{"rule 2: a pool that is not ready", lacking, "", pool("general", tenCores, used, "False"),
@@ -146,7 +150,7 @@ func TestNodeAutoscaling(t *testing.T) {
 		{"rule 2, unsure: a pool that does not say its use", lacking, "", pool("general", tenCores, "nodes: 2", "True"),
 			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", unknownRoom, isNotReady}},
 		{"rule 2, unsure: a pool that does not say its nodes", lacking, "", pool("general", "limits: {nodes: '5'}", "resources: {cpu: '8', memory: 32Gi}", "True"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", unknownRoom, isNotReady}},
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", unknownRoom, isNotReady}},
 		{"rule 2: every node group is full", lacking, "max_nodes_count 10, nodes_count/ready 9, node_group_max_count/pool-1 10, node_group_target_count/pool-1 10" + noLimits, "",
 			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=0 nodeGroupRoom=0", "change - " + casNodes + ": 1.5 cores, closes N-CAP", isNotReady}},
 		{"rule 2: the total of nodes is reached", lacking, "max_nodes_count 9, nodes_count/ready 9, node_group_max_count/pool-1 10, node_group_target_count/pool-1 8" + noLimits, "",
@@ -178,7 +182,8 @@ func TestNodeAutoscaling(t *testing.T) {
 
 		{"rule 4: a pool without a limit", lacking, "", pool("general", "limits: {memory: 100Gi}", used, "True"),
 			[]string{"N-AUTO Watch: " + short + " cpuRoom=unbounded", unknownRoom, isUnknown}},
-		{"rule 4: the margin alone", tightly, "", pool("general", "weight: 10", used, "True"), []string{unknownRoom, isUnknown}},
+		{"rule 4: the margin alone", tightly, "", pool("general", "weight: 10", used, "True"),
+			[]string{"N-AUTO Watch: " + tight + " cpuRoom=unbounded", unknownRoom, isUnknown}},
 		{"rule 4: an autoscaler at its defaults", lacking, fiveNodes + noLimits, "",
 			[]string{"N-AUTO Watch: " + short + " cpuRoom=unbounded nodeRoom=2", unknownRoom, isUnknown}},
 		{"rule 4: node groups that say their own", lacking, allGroups + noLimits, "",
@@ -248,7 +253,7 @@ func TestPodsPerNode(t *testing.T) {
 // every resource lacks.
 func TestNodesTogether(t *testing.T) {
 	const two = "node-a/cpu 5.5, node-b/cpu 4.5, node-a/memory 5e+09, node-b/memory 5e+09, node-a/pods 12, node-b/pods 13"
-	res := reviewed(t, loaded(t, 300), ready, placed("", across(collect.QueryNodeAllocatable, two), across(collect.QueryNodeRanges, "node-a/10.42.0.0/24 1, node-b/10.42.1.0/24 1"),
+	res := reviewed(t, loaded(t, 300), ready, placed("", across(collect.QueryNodeAllocatable, two), across(collect.QueryNodeRanges, "node-a/10.42.0.0/24 1, node-b/10.42.1.0/24 1"), across(collect.QueryNodeTaints, openNodes),
 		across(collect.QueryNodeRequested, "node-a/cpu 4.1, node-b/cpu 4.4, node-a/memory 5e+09, node-b/memory 4.5e+09"), across(collect.QueryNodePods, "node-a/false 10, node-a/true 2, node-b/false 10")))
 	expect(t, "the nodes", ofNodes(t, res), []string{
 		"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10 " +
@@ -272,7 +277,7 @@ func TestPodFits(t *testing.T) {
 		fits          bool
 	}{{"no more than the largest", at("'4'"), true}, {"a thousandth more", at("4001m"), false}, {"today's request", fixed, true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			res := reviewed(t, loaded(t, 100), tc.objects, placed("0.1", across(collect.QueryNodeAllocatable, nodes), ranges))
+			res := reviewed(t, loaded(t, 100), tc.objects, placed("0.1", across(collect.QueryNodeAllocatable, nodes), ranges, across(collect.QueryNodeTaints, openNodes)))
 			var fit []string
 			for _, f := range ofNodes(t, res) {
 				if strings.HasPrefix(f, "N-FIT") {
@@ -318,7 +323,7 @@ func TestNodesUnread(t *testing.T) {
 		{"no autoscaler, and too few cores", ready, tightly, fails(collect.QueryNodeAutoscaler),
 			[]string{tight, raise, "AnswerCut prometheus:Q-CAS: " + scaler, unknownRoom, isUnknown}},
 		{"a node without its memory", ready, "7", across(collect.QueryNodeAllocatable, "node-a/cpu 10, node-a/pods 110"), []string{"NoSeries prometheus:Q-NALLOC: " + layer, isUnknown}},
-		{"pods on a node that is not listed", ready, "7", across(collect.QueryNodePods, "node-a/false 20, node-b/false 1"), []string{"NoSeries prometheus:Q-NALLOC: " + layer, isUnknown}},
+		{"pods on a node that is not listed, and enough", ready, "7", across(collect.QueryNodePods, "node-a/false 20, node-b/false 1"), []string{isReady}},
 		// Its request may not be on a node yet.
 		{"a pod that is not ready, with room for it", starting, "6.5", across(collect.QueryNodeAutoscaler, ""), []string{isReady}},
 		{"a pod that is not ready, without", starting, "7", across(collect.QueryNodeAutoscaler, ""), []string{"AnswerUnknown nodes: pods not ready yet: " + layer, isUnknown}},
@@ -452,17 +457,18 @@ func TestVerdicts(t *testing.T) {
 // no more than ten nodes of those that have none.
 func TestNodesNamed(t *testing.T) {
 	const nodes = 30
-	alloc, ranges := make([]string, 0, 3*nodes), make([]string, 0, nodes)
+	alloc, ranges, taints := make([]string, 0, 3*nodes), make([]string, 0, nodes), make([]string, 0, nodes)
 	for i := range nodes {
 		name := fmt.Sprintf("node-%02d", i)
 		alloc = append(alloc, name+"/cpu 10", name+"/memory 6.8719476736e+10", name+"/pods 110")
+		taints = append(taints, name+" 0")
 		if i%2 == 0 {
 			ranges = append(ranges, name+" 1")
 		} else {
 			ranges = append(ranges, name+"/10.42.7.0/29 1")
 		}
 	}
-	res := reviewed(t, loaded(t, 300), ready, placed("", across(collect.QueryNodeAllocatable, strings.Join(alloc, ", ")), across(collect.QueryNodeRanges, strings.Join(ranges, ", ")),
+	res := reviewed(t, loaded(t, 300), ready, placed("", across(collect.QueryNodeAllocatable, strings.Join(alloc, ", ")), across(collect.QueryNodeRanges, strings.Join(ranges, ", ")), across(collect.QueryNodeTaints, strings.Join(taints, ", ")),
 		across(collect.QueryNodeRequested, "node-00/cpu 1"), across(collect.QueryNodePods, "node-01/false 5")))
 	expect(t, "the nodes", ofNodes(t, res), []string{"PodIPsNotRead prometheus:nodes/node-00, node-02, node-04, node-06, node-08, node-10, node-12, node-14, node-16, node-18 and 5 more: [N-ADDR]", isReady})
 	if raw := fmt.Sprintf("%+v", res); strings.Contains(raw, "10.42.") {
@@ -486,8 +492,156 @@ func TestNodesExtreme(t *testing.T) {
 	}
 	res = reviewed(t, in, ready, placed(lacking, across(collect.QueryNodeAutoscaler, "max_nodes_count 360, nodes_count/ready 120, "+strings.Join(groups, ", ")+noLimits)))
 	expect(t, "many groups", ofNodes(t, res), []string{"N-AUTO Watch: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10 cpuRoom=unbounded nodeRoom=240 nodeGroups=120", unknownRoom, isUnknown})
-	for _, hostile := range []string{"max_nodes_count 5, nodes_count/ready 3, node_group_max_count/a\u202eb 5", "max_nodes_count +Inf, nodes_count/ready 3", "max_nodes_count -1", "max_nodes_count NaN"} {
+	for _, hostile := range []string{"max_nodes_count 5, nodes_count/ready 3, node_group_max_count/a\u202eb 5",
+		"max_nodes_count 5, nodes_count/ready 3, node_group_max_count/a;b 5", "max_nodes_count 5, nodes_count/ready 3, node_group_max_count/{{a}} 5", "max_nodes_count +Inf, nodes_count/ready 3", "max_nodes_count -1", "max_nodes_count NaN"} {
 		res = reviewed(t, in, ready, placed(lacking, across(collect.QueryNodeAutoscaler, hostile)))
 		expect(t, hostile, unmeasured(t, res), []string{"AnswerUnknown prometheus:Q-CAS: [N-CAP N-HEAD N-AUTO]", unknownRoom})
+	}
+}
+
+// machine is a node: its cores and GiB, the cores placed on it, and whether
+// it takes no ordinary pod.
+type machine struct {
+	cores, memory, placed float64
+	closed                bool
+}
+
+// onNodes is the answers on so many nodes, named after their place, with a few
+// pods on each.
+func onNodes(machines []machine, others ...collecttest.Series) []collecttest.Series {
+	rows := map[collect.QueryID][]string{}
+	add := func(id collect.QueryID, format string, args ...any) {
+		rows[id] = append(rows[id], fmt.Sprintf(format, args...))
+	}
+	for i, m := range machines {
+		add(collect.QueryNodeAllocatable, "node-%02d/cpu %g, node-%02d/memory %g, node-%02d/pods 110", i, m.cores, i, m.memory*(1<<30), i)
+		add(collect.QueryNodeRequested, "node-%02d/cpu %g, node-%02d/memory 1e+09", i, m.placed, i)
+		add(collect.QueryNodePods, "node-%02d/false 8, node-%02d/true 2", i, i)
+		add(collect.QueryNodeRanges, "node-%02d/10.42.%d.0/24 1", i, i)
+		add(collect.QueryNodeTaints, "node-%02d %d", i, map[bool]int{true: 1}[m.closed])
+	}
+	out := slices.Clone(others)
+	for id, r := range rows {
+		if !slices.ContainsFunc(others, func(o collecttest.Series) bool { return o.Query == id }) {
+			out = append(out, across(id, strings.Join(r, ", ")))
+		}
+	}
+	return placed("", out...)
+}
+
+func times(n int, m machine) []machine { return slices.Repeat([]machine{m}, n) }
+
+// What the sums of the nodes hold is not what a pod finds: the room may be
+// on nodes that keep it off, or in pieces too small. Four pods of half a core
+// are added, six with the margin.
+func TestRoomNodeByNode(t *testing.T) {
+	const (
+		shut     = "AnswerUnknown nodes: room on nodes that take no ordinary pod: " + nodeLayer
+		pieces   = ": [N-CAP N-HEAD]"
+		unlisted = "NoSeries prometheus:Q-NALLOC/nodes/"
+		taints   = "[N-CAP N-HEAD N-AUTO N-FIT]"
+	)
+	control := machine{cores: 4, memory: 16, placed: 0.9, closed: true}
+	fixed := strings.Replace(workload("api", requested), "status: {replicas: 2}", tenPods, 1) + pdb("api", "api", fine)
+	podLevel := strings.Replace(ready, "spec: {containers", "spec: {resources: {requests: {cpu: 500m}}, containers", 1)
+	for _, tc := range []struct {
+		name, objects string
+		machines      []machine
+		series        []collecttest.Series
+		want          []string
+	}{
+		// An ordinary cluster: three alike, with their DaemonSets' pods, a
+		// sidecar's request among what is placed, and room enough.
+		{"one pool, and enough", ready, times(3, machine{cores: 8, memory: 32, placed: 3.35}), nil, []string{isReady}},
+		{"closed nodes, and enough elsewhere", ready, append(times(3, control), machine{cores: 10, memory: 64, placed: 7}), nil, []string{isReady}},
+		// The worker has a tenth of a core left, and the peak needs two.
+		{"the room is the control plane's", ready, append(times(3, control), machine{cores: 10, memory: 64, placed: 9.9}), nil, []string{shut, isUnknown}},
+		{"only the margin needs it", ready, append(times(3, control), machine{cores: 10, memory: 64, placed: 8}), nil, []string{shut, isUnknown}},
+		// Two workers have the sum, and no place for the last pods.
+		{"what is left elsewhere is in pieces", ready, append(times(1, control), times(8, machine{cores: 4, memory: 16, placed: 3.6})...), nil, []string{shut, isUnknown}},
+		{"without it and with it, too few", ready, []machine{{cores: 4, memory: 16, placed: 3.5, closed: true}, {cores: 4, memory: 16, placed: 3.5}}, nil,
+			[]string{"N-CAP Gives: cpuShortfall=1 cpuAdded=2 cpuPlaced=7 cpuCapacity=8", shut, unknownRoom, isNotReady}},
+		{"a node without a row may be closed", ready, append(times(1, machine{cores: 10, memory: 64, placed: 5}), machine{cores: 10, memory: 64, placed: 9.9}),
+			[]collecttest.Series{across(collect.QueryNodeTaints, "node-01 0")}, []string{shut, isUnknown}},
+		{"which are closed is not read", ready, times(3, machine{cores: 8, memory: 32, placed: 3.35}), []collecttest.Series{across(collect.QueryNodeTaints, "")},
+			[]string{"NoSeries prometheus:Q-NTAINT: " + taints, isUnknown}},
+		{"which are closed fails", ready, times(3, machine{cores: 8, memory: 32, placed: 3.35}), []collecttest.Series{{Query: collect.QueryNodeTaints, Fail: timeout}},
+			[]string{"AnswerCut prometheus:Q-NTAINT: " + taints, isUnknown}},
+
+		// Eight cores are free, four tenths on each node.
+		{"no piece holds a pod", ready, times(20, machine{cores: 4, memory: 16, placed: 3.6}), nil, []string{"AnswerUnknown nodes: a place for 0 of 4 pods" + pieces, isUnknown}},
+		{"the pieces hold those without the margin", ready, append(times(4, machine{cores: 4, memory: 16, placed: 3.5}), times(10, machine{cores: 4, memory: 16, placed: 3.6})...), nil,
+			[]string{"AnswerUnknown nodes: a place for 4 of 6 pods" + pieces, isUnknown}},
+		{"the pieces hold them all", ready, times(6, machine{cores: 4, memory: 16, placed: 3.5}), nil, []string{isReady}},
+
+		{"no node has both amounts", fixed + vpa("api", "Recreate", "", "{containerRecommendations: [{containerName: app, target: {cpu: '6', memory: 20Gi}}]}"),
+			[]machine{{cores: 32, memory: 16, placed: 0.1}, {cores: 4, memory: 64, placed: 0.1}}, nil,
+			[]string{"N-FIT/shop/Deployment/api Gives Deployment/api: cpuPeakRequest=6 cpuLargestNodeWithMemory=4 memoryPeakRequest=21474836480 memoryLargestNodeWithCpu=17179869184"}},
+
+		{"a node without its amounts, and too few cores", ready, times(1, machine{cores: 10, memory: 64, placed: 8.5}),
+			[]collecttest.Series{across(collect.QueryNodeRanges, "node-00/10.42.0.0/24 1, node-01/10.42.1.0/24 1")},
+			[]string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", addCores, unlisted + "node-01: " + nodeLayer, unknownRoom, isNotReady}},
+		{"a closed one without its amounts, and enough", ready, times(1, machine{cores: 10, memory: 64, placed: 5}),
+			[]collecttest.Series{across(collect.QueryNodeTaints, "node-00 0, node-01 1")}, []string{isReady}},
+		{"a pod on a node that is not there", ready, times(1, machine{cores: 10, memory: 64, placed: 8.5}),
+			[]collecttest.Series{across(collect.QueryNodePods, "node-00/false 8, ghost/false 1"), across(collect.QueryNodeRequested, "node-00/cpu 8.5, node-00/memory 1e+09, ghost/cpu 0.001")},
+			[]string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", addCores, unlisted + "ghost: " + nodeLayer, unknownRoom, isNotReady}},
+		{"a node that no range names", ready, times(2, machine{cores: 10, memory: 64, placed: 5}), []collecttest.Series{across(collect.QueryNodeRanges, "node-00/10.42.0.0/24 1")},
+			[]string{"PodIPsNotRead prometheus:nodes/node-01: [N-ADDR]", isReady}},
+
+		// Its two pods ask for half a core each, of which their container says
+		// a tenth: 0.8 more than the series tell.
+		{"pod-level requests, and room for them", strings.Replace(podLevel, "cpu: 500m, memory", "cpu: 100m, memory", 1), times(1, machine{cores: 10, memory: 64, placed: 6}), nil, []string{isReady}},
+		{"pod-level requests, without", strings.Replace(podLevel, "cpu: 500m, memory", "cpu: 100m, memory", 1), times(1, machine{cores: 10, memory: 64, placed: 7}), nil,
+			[]string{"AnswerUnknown nodes: requests that no series gives: " + nodeLayer, isUnknown}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			load := int32(300)
+			if tc.objects != ready && strings.Contains(tc.objects, "Recreate") {
+				load = 100
+			}
+			got := ofNodes(t, reviewed(t, loaded(t, load), tc.objects, onNodes(tc.machines, tc.series...)))
+			if load == 100 {
+				got = got[:1]
+			}
+			slices.Sort(got)
+			slices.Sort(tc.want)
+			expect(t, "the nodes", got, tc.want)
+		})
+	}
+}
+
+// What bounds the nodes that may come, where CPU has room: how few they are,
+// and a limit the review does not compare.
+func TestNodesThatMayCome(t *testing.T) {
+	// Nine nodes have a tenth of a core each. The peak adds sixteen pods, and
+	// lacks 7.1 cores, or more with the margin: two nodes at least.
+	nine := times(9, machine{cores: 4, memory: 16, placed: 3.9})
+	const short = "N-AUTO Watch: cpuShortfall=7.1 cpuAdded=8 cpuPlaced=35.1 cpuCapacity=36"
+	more := strings.Replace(ready, "maxReplicas: 8", "maxReplicas: 40", 1)
+	one := func(limits, status string) string { return pool("general", limits, status, "True") }
+	const nineUsed = "resources: {cpu: '36', memory: 144Gi}, nodes: 9"
+	for _, tc := range []struct {
+		name, scaler, pools string
+		want                []string
+	}{
+		{"one node of the autoscaler's", "max_nodes_count 10, nodes_count/ready 9, cpu_limits_cores/maximum 1000, cluster_cpu_current_cores 36" + noMemoryLimit, "",
+			[]string{short + " cpuRoom=964 nodeRoom=1", unknownRoom, isUnknown}},
+		{"enough of them", "max_nodes_count 12, nodes_count/ready 9, cpu_limits_cores/maximum 1000, cluster_cpu_current_cores 36" + noMemoryLimit, "",
+			[]string{short + " cpuRoom=964 nodeRoom=3", isReady}},
+		{"one node of a pool's", "", one("limits: {cpu: 1000, nodes: 10}", nineUsed), []string{short + " cpuRoom=964 nodeRoom=1", unknownRoom, isUnknown}},
+		{"enough of a pool's", "", one("limits: {cpu: 1000, nodes: 12}", nineUsed), []string{short + " cpuRoom=964 nodeRoom=3", isReady}},
+		{"a pool that bounds none", "", one("limits: {cpu: 1000}", nineUsed), []string{short + " cpuRoom=964", isReady}},
+		{"a pool with another limit", "", one("limits: {cpu: 1000, ephemeral-storage: 0}", nineUsed), []string{short + " cpuRoom=964", unknownRoom, isUnknown}},
+		{"a pool with another limit, beside one that is enough", "", one("limits: {cpu: 1000, nvidia.com/gpu: 4}", nineUsed) + pool("spare", "limits: {cpu: 100}", nineUsed, "True"),
+			[]string{short + " cpuRoom=1028", isReady}},
+		{"a limit past any cluster's", "", one("limits: {cpu: 9e99}", nineUsed), []string{short + " cpuRoom=unbounded", unknownRoom, isUnknown}},
+		{"a limit under them", "", one("limits: {cpu: 319999}", nineUsed), []string{short + " cpuRoom=319963", isReady}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := loaded(t, 900)
+			in.Clusters[0].Endpoint.CoachNodePools = tc.pools != ""
+			expect(t, "the nodes", ofNodes(t, reviewed(t, in, more+tc.pools, onNodes(nine, across(collect.QueryNodeAutoscaler, tc.scaler)))), tc.want)
+		})
 	}
 }

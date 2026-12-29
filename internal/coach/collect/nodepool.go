@@ -27,6 +27,8 @@ const (
 	casPrefix  = "cluster_autoscaler_"
 	casMaximum = "maximum"
 	casNodes   = "max_nodes_count"
+	// nodeRoomFact is how many nodes an autoscaler may add.
+	nodeRoomFact = "nodeRoom"
 )
 
 // nodePool is what is kept of a Karpenter NodePool.
@@ -37,7 +39,9 @@ type nodePool struct {
 	limits, used           amounts
 	nodesLimit, nodesCount *quantity
 	static, leaving        bool
-	ready                  metav1.ConditionStatus
+	// others says that a limit bounds something else, which is not compared.
+	others bool
+	ready  metav1.ConditionStatus
 }
 
 func parseNodePool(raw json.RawMessage, name string) (*nodePool, error) {
@@ -50,8 +54,8 @@ func parseNodePool(raw json.RawMessage, name string) (*nodePool, error) {
 			DeletionTimestamp *string `json:"deletionTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
-			Replicas *int64  `json:"replicas"`
-			Limits   counted `json:"limits"`
+			Replicas *int64               `json:"replicas"`
+			Limits   map[string]*quantity `json:"limits"`
 		} `json:"spec"`
 		Status struct {
 			Resources  counted   `json:"resources"`
@@ -65,8 +69,12 @@ func parseNodePool(raw json.RawMessage, name string) (*nodePool, error) {
 	if err != nil || tooMany(len(o.Status.Conditions)) {
 		return nil, errShape
 	}
-	p := &nodePool{name: name, limits: o.Spec.Limits.amounts, used: o.Status.Resources.amounts, nodesLimit: o.Spec.Limits.Nodes, nodesCount: o.Status.Nodes,
+	limits := o.Spec.Limits
+	p := &nodePool{name: name, limits: amounts{limits["cpu"], limits["memory"]}, used: o.Status.Resources.amounts, nodesLimit: limits["nodes"], nodesCount: o.Status.Nodes,
 		static: o.Spec.Replicas != nil, leaving: o.Metadata.DeletionTimestamp != nil}
+	for name := range limits {
+		p.others = p.others || !slices.Contains([]string{"cpu", "memory", "nodes"}, name)
+	}
 	if p.nodesCount == nil {
 		p.nodesCount = o.Status.Resources.Nodes
 	}
@@ -78,32 +86,43 @@ func parseNodePool(raw json.RawMessage, name string) (*nodePool, error) {
 	return p, nil
 }
 
-// room says whether the pool can add a node, and what its limits leave of
-// CPU and memory: less than zero is without a limit. sure is false when
-// what says so is missing: no room is then counted.
-func (p *nodePool) room() (left [2]int64, adds, sure bool) {
+// offer is what one autoscaler may add: CPU and memory, and nodes, each less
+// than zero without a bound. adds says that it can add a node, sure that what
+// says so was read, and firm that no other limit may stop it before.
+type offer struct {
+	left             [2]int64
+	nodes            int64
+	adds, sure, firm bool
+}
+
+// room is what the pool's limits leave. Where what says so is missing, no
+// room is counted.
+func (p *nodePool) room() offer {
 	switch {
 	case p.static, p.leaving, p.ready == metav1.ConditionFalse:
-		return left, false, true
+		return offer{sure: true}
 	case p.ready != metav1.ConditionTrue, p.nodesLimit != nil && p.nodesCount == nil:
-		return left, false, false
+		return offer{}
 	case p.nodesLimit != nil && p.nodesCount.Cmp(p.nodesLimit.Quantity) >= 0:
-		return left, false, true
+		return offer{sure: true}
 	}
-	adds = true
+	out := offer{nodes: -1, adds: true, sure: true, firm: !p.others}
+	if p.nodesLimit != nil {
+		out.nodes = max(units("", p.nodesLimit)-units("", p.nodesCount), 0)
+	}
 	for i, r := range resources {
 		limit, used := p.limits.of(r), p.used.of(r)
 		switch {
-		case limit == nil:
-			left[i] = -1
+		case limit == nil, limit.CmpInt64([2]int64{coresUnbounded, bytesUnbounded}[i]) >= 0:
+			out.left[i] = -1
 			continue
 		case used == nil:
-			return [2]int64{}, false, false
+			return offer{}
 		}
-		left[i] = max(units(r, limit)-units(r, used), 0)
-		adds = adds && left[i] > 0
+		out.left[i] = max(units(r, limit)-units(r, used), 0)
+		out.adds = out.adds && out.left[i] > 0
 	}
-	return left, adds, true
+	return out
 }
 
 // autoscaling is what may add nodes, as far as the cluster shows it.
@@ -115,10 +134,21 @@ type autoscaling struct {
 	// says that some of it has no bound.
 	room      [2]int64
 	unbounded [2]bool
+	// firm is the part of the room that no limit the Coach does not compare
+	// may stop, and nodes how many nodes may bring it, unless endless.
+	// largest is the largest node's of today.
+	firm    [2]int64
+	nodes   int64
+	endless bool
+	largest [2]int64
 	// from names them, places says how many nodes the cluster autoscaler
 	// may add, in all then by node group.
 	from   []string
 	places []v1alpha1.PeakFact
+	// pooled is how many nodes the NodePools with a limit on them may add,
+	// and limited names those.
+	pooled  int64
+	limited []string
 	// bounds are what stops them, and failed what was not read.
 	bounds []stop
 	failed []v1alpha1.PeakBlindSpot
@@ -144,7 +174,8 @@ func (a *autoscaling) covers(i int, short int64) (covered, unsure bool) {
 	case short > a.room[i]:
 		return false, a.unsure
 	}
-	return true, false
+	// A new node may be larger than those there are: too few are no proof.
+	return true, short > a.firm[i] || !a.endless && ratio(a.nodes, a.largest[i], 1, false) < short
 }
 
 // has is the room counted of a resource.
@@ -158,6 +189,9 @@ func (a *autoscaling) has(i int) int64 {
 // named adds the node groups' room to a finding's facts, or their number
 // when they do not fit.
 func (a *autoscaling) named(facts []v1alpha1.PeakFact) []v1alpha1.PeakFact {
+	if len(a.limited) > 0 {
+		facts = append(facts, v1alpha1.PeakFact{Name: nodeRoomFact, Value: written("", a.pooled), From: shorten(strings.Join(a.limited, ", ") + ": spec.limits.nodes")})
+	}
 	if len(facts)+len(a.places) <= maxFacts {
 		return append(facts, a.places...)
 	}
@@ -243,27 +277,38 @@ func (m *meters) autoscaling(ctx context.Context, rv *review, in Input, scaler *
 // pool adds a NodePool.
 func (a *autoscaling) pool(p *nodePool) {
 	kind := mcp.CoachNodePool[1]
-	left, adds, sure := p.room()
-	a.read, a.adds, a.unsure = true, a.adds || adds, a.unsure || !sure
+	o := p.room()
+	a.read, a.unsure = true, a.unsure || !o.sure
 	a.from = append(a.from, kind+"/"+p.name+": spec.limits")
 	if !p.static && !p.leaving && p.ready == metav1.ConditionTrue && (p.nodesLimit != nil || p.limits != amounts{}) {
 		group, _, _ := strings.Cut(mcp.CoachNodePool[0], "/")
 		a.bounds = append(a.bounds, stop{&v1alpha1.ObjectReference{Group: group, Kind: kind, Name: p.name}, [3]string{fieldLimits, fieldLimits, fieldLimits}})
 	}
-	if adds {
-		a.leave(left)
+	if p.nodesLimit != nil {
+		a.limited = append(a.limited, kind+"/"+p.name)
+		a.pooled = plus(a.pooled, max(o.nodes, 0))
 	}
+	a.leave(o)
 }
 
-// leave adds the room of one that can add a node; less than zero is
-// without a bound.
-func (a *autoscaling) leave(left [2]int64) {
-	for i, n := range left {
+// leave adds the room of one that can add a node.
+func (a *autoscaling) leave(o offer) {
+	if !o.adds {
+		return
+	}
+	a.adds = true
+	for i, n := range o.left {
 		if n < 0 {
 			a.unbounded[i] = true
-		} else {
-			a.room[i] = plus(a.room[i], n)
+			continue
 		}
+		a.room[i] = plus(a.room[i], n)
+		if o.firm {
+			a.firm[i] = plus(a.firm[i], n)
+		}
+	}
+	if o.firm {
+		a.endless, a.nodes = a.endless || o.nodes < 0, plus(a.nodes, max(o.nodes, 0))
 	}
 }
 
@@ -276,10 +321,9 @@ func (a *autoscaling) cluster(rows answer) {
 		v, there := rows[series{kind: casPrefix + name, container: state, resource: direction}]
 		return v, there
 	}
-	places, sure := nodeRoom(rows, of)
+	places, room, sure := nodeRoom(rows, of)
 	a.places = places
-	n := places[0].Value
-	adds, stopped := n != "0", false
+	adds, stopped := room > 0, false
 	nodes := casPrefix + casNodes
 	stops := stop{fields: [3]string{casPrefix + "cpu_limits_cores", casPrefix + "memory_limits_bytes", nodes}}
 	if !adds {
@@ -311,19 +355,16 @@ func (a *autoscaling) cluster(rows answer) {
 	a.read = true
 	// One at a limit of its own adds nothing, whatever else is missing.
 	a.unsure = a.unsure || !sure && !stopped
-	if adds && !stopped {
-		a.adds = true
-		a.leave(left)
-	}
+	a.leave(offer{left: left, nodes: room, adds: adds && !stopped, firm: true})
 }
 
 // nodeRoom is how many nodes the cluster autoscaler may add, in all then in
 // each node group that says its own. It is not sure when a series it needs
 // is missing, and when the cluster's own count leaves none: the nodes
 // outside the node groups are in that count, and not in the bound.
-func nodeRoom(rows answer, of func(name, state, direction string) (float64, bool)) (places []v1alpha1.PeakFact, sure bool) {
+func nodeRoom(rows answer, of func(name, state, direction string) (float64, bool)) (places []v1alpha1.PeakFact, room int64, sure bool) {
 	const group = casPrefix + "node_group_max_count"
-	var room, most, nodes int64
+	var most, nodes int64
 	counted, grouped, from := false, false, string(QueryNodeAutoscaler)+": "
 	sure = true
 	for _, s := range rows.sorted() {
@@ -364,5 +405,5 @@ func nodeRoom(rows answer, of func(name, state, direction string) (float64, bool
 	default:
 		from += "node_group_max_count less node_group_target_count"
 	}
-	return slices.Insert(places, 0, v1alpha1.PeakFact{Name: "nodeRoom", Value: written(corev1.ResourcePods, room), From: from}), sure
+	return slices.Insert(places, 0, v1alpha1.PeakFact{Name: nodeRoomFact, Value: written(corev1.ResourcePods, room), From: from}), room, sure
 }
