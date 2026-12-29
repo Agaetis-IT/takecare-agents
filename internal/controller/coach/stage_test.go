@@ -337,17 +337,24 @@ func (s *stage) review(name, coach string, mutate func(*v1alpha1.TakeCarePeakRev
 	}
 }
 
-// status rewrites a review's status, as an earlier operator left it.
+// status rewrites a review's status, as an earlier operator left it, and
+// waits for the operator's cache to hold it: an operator that starts reads
+// a cache just filled, where the stage keeps one through its restarts.
 func (s *stage) status(name string, change func(*v1alpha1.TakeCarePeakReviewStatus)) {
 	s.t.Helper()
+	var rv v1alpha1.TakeCarePeakReview
 	eventually(s.t, "write the status of "+name, func() (bool, string) {
-		var rv v1alpha1.TakeCarePeakReview
 		if err := s.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, &rv); err != nil {
 			return false, err.Error()
 		}
 		change(&rv.Status)
 		err := s.c.Status().Update(context.Background(), &rv)
 		return err == nil, fmt.Sprint(err)
+	})
+	eventually(s.t, "the operator's cache holds "+name, func() (bool, string) {
+		var seen v1alpha1.TakeCarePeakReview
+		err := s.op.Get(context.Background(), client.ObjectKeyFromObject(&rv), &seen)
+		return err == nil && seen.ResourceVersion == rv.ResourceVersion, fmt.Sprint(err, " at ", seen.ResourceVersion)
 	})
 }
 

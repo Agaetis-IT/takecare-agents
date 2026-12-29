@@ -196,13 +196,13 @@ func TestRolesAreTheLists(t *testing.T) {
 	if len(enum) == 0 {
 		t.Fatal("no enum on the list's role: the test does not bite")
 	}
-	var listed []v1alpha1.EquipmentRole
+	listed := make([]v1alpha1.EquipmentRole, 0, len(enum))
 	for _, v := range enum {
 		var role v1alpha1.EquipmentRole
 		must(t, yaml.Unmarshal(v.Raw, &role))
 		listed = append(listed, role)
 	}
-	var carried []v1alpha1.EquipmentRole
+	carried := make([]v1alpha1.EquipmentRole, 0, len(enum))
 	for _, s := range Sets() {
 		carried = append(carried, s.Role)
 		l := &v1alpha1.TakeCareEquipmentList{}
