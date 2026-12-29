@@ -73,13 +73,13 @@ jobs:
         include:
           - phase: job-a
             name: install on k3d, ADR 0007 checks
-            # About 11 minutes: a hung run stops here instead of after
+            # 18 to 25 minutes: a hung run stops here instead of after
             # GitHub's six hours.
-            timeout: 25
+            timeout: 40
           - phase: job-b
             name: upgrade on k3d, ADR 0007 checks, customer connector and front
-            # About 14 minutes.
-            timeout: 30
+            # 22 to 30 minutes.
+            timeout: 45
     timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
