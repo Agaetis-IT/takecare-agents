@@ -32,24 +32,32 @@ case "$1 $2" in
     elif [[ "$*" == *body* ]]; then
       jq -n --arg b "${GH_BODY-No issue: a test}" --arg a "${GH_AUTHOR:-someone}" '{body: $b, author: {login: $a}}'
     else
-      printf '%s\t%s\t%s\t%s\n' "$GH_HEAD" "${GH_STATE:-OPEN}" "${GH_DRAFT:-true}" 'feat(cli): a title'
+      printf '%s\t%s\t%s\t%s\n' "$GH_HEAD" "${GH_STATE:-OPEN}" "${GH_DRAFT:-true}" "${GH_TITLE:-feat(cli): a title}"
     fi ;;
   "pr checks") [[ -z "$GH_CHECKS" ]] || printf '%s\n' $GH_CHECKS; exit "${GH_CHECKS_RC:-0}" ;;
+  "api --paginate") # two pages of commits, the head on the second
+    [[ "$3" == repos/[ox]/[ry]/pulls/7/commits\?per_page=100 ]] || exit 2
+    jq -n --arg h "${GH_LAST:-$GH_HEAD}" --arg m "${GH_MESSAGE-feat: a commit}" \
+      '[{sha: ("d" * 40), commit: {message: "test: another"}}], [{sha: $h, commit: {message: $m}}]' ;;
   "pr ready") ;;
   "pr merge") touch "$GH_MERGED" ;;
   "api graphql")
-    # The issue is "STATE|STATUS": GH_ISSUE, then GH_AFTER once merged; a
-    # move puts it in In Progress, unless GH_MOVE_RC says it fails.
+    # The issue is "STATE|STATUS" (STATUS "off": not on the board): GH_ISSUE,
+    # then GH_AFTER once merged; a move puts it in In Progress, unless
+    # GH_MOVE_RC says it fails. Issue #4 is always GH_ISSUE4 when that is
+    # set. GH_OTHER is the status of a card on another project, listed first.
     now="${GH_ISSUE:-OPEN|Todo}"
     [[ ! -f "$GH_MERGED" ]] || now="${GH_AFTER:-$now}"
     [[ ! -f "$GH_MERGED.moved" ]] || now="OPEN|In Progress"
+    [[ -z "${GH_ISSUE4:-}" || "$*" != *number=4* ]] || now="$GH_ISSUE4"
     case "$*" in
       *mutation*) [[ "${GH_MOVE_RC:-0}" == 0 ]] || exit 1; touch "$GH_MERGED.moved" ;;
       *projectV2\(*) [[ -z "${GH_NO_BOARD:-}" ]] || exit 1
         echo '{"data":{"organization":{"projectV2":{"id":"P","field":{"id":"F","options":[{"id":"T","name":"Todo"},{"id":"IP","name":"In Progress"}]}}}}}' ;;
       *) [[ "$now" != missing ]] || { echo '{"data":{"repository":{"issue":null}}}'; exit 1; }
-        jq -n --arg s "${now%|*}" --arg b "${now#*|}" '{data: {repository: {issue: {state: $s,
-          projectItems: {nodes: [{id: "I", project: {id: "P"}, fieldValueByName: {name: $b}}]}}}}}' ;;
+        jq -n --arg s "${now%|*}" --arg b "${now#*|}" --arg o "${GH_OTHER:-}" '{data: {repository: {issue: {state: $s,
+          projectItems: {nodes: ([{id: "X", project: {id: "OTHER"}, fieldValueByName: {name: $o}} | select($o != "")]
+            + [{id: "I", project: {id: "P"}, fieldValueByName: {name: $b}} | select($b != "off")])}}}}}' ;;
     esac ;;
   *) echo "stub gh: unexpected $*" >&2; exit 2 ;;
 esac
@@ -109,6 +117,7 @@ refuses() { # NAME BODY TEXT
 }
 refuses "an empty body" "" "the body has none of"
 refuses "the template's empty Closes" 'Closes #<!-- issue number, if any -->' "the body has none of"
+refuses "the untouched template" "$(<.github/pull_request_template.md)" "the body has none of"
 refuses "a commented or quoted Closes" $'<!-- Closes #1 -->\n`Closes #2`\n```\nCloses #3\n```' "the body has none of"
 refuses "No issue without a reason" "No issue: <!-- why -->" "the body has none of"
 refuses "Refs without what remains" "Refs #5" "Refs #5 needs a line"
@@ -120,6 +129,32 @@ refuses "one bad issue among several" $'Closes #4\nRefs #5, #6\nRemaining on #5:
 refuses "a second issue without its keyword" "Closes #4, #5" "write Closes #5"
 expect "refuses an issue that does not exist" "exit 1" "$(run GH_BODY="Closes #4" GH_ISSUE=missing -- 7 "$head_sha")"
 expect "refuses when the board cannot be read" "exit 1" "$(run GH_BODY="Closes #4" GH_NO_BOARD=1 -- 7 "$head_sha")"
+
+# The squash commit's message may not close an issue the body does not.
+refs=$'Refs #5\nRemaining on #5: the docs'
+stray() { # NAME TEXT [ENV…] -- ARGS…
+  local name="$1" text="$2"
+  shift 2
+  expect "refuses $name" "exit 1" "$(run "$@")"
+  expect "says which: $name" 1 "$(command grep -cF -- "$text" "$tmp/out")"
+}
+printf 'feat: a\n\nFixes #5\n' >"$tmp/stray"
+printf 'Closes #4\n' >"$tmp/clean"
+stray "a commit that closes a referred issue" "commit ${head_sha:0:12} closes #5, which" \
+  GH_BODY="$refs" GH_MESSAGE=$'feat: a\n\nCloses #5' -- 7 "$head_sha"
+stray "a commit that closes one issue too many" "commit ${head_sha:0:12} closes #6, which" \
+  GH_BODY="Closes #4" GH_MESSAGE=$'feat: a\n\ncloses #4, fixes #6' -- 7 "$head_sha"
+stray "a body file that closes a referred issue" "--body-file closes #5, which" \
+  GH_BODY="$refs" -- --body-file "$tmp/stray" 7 "$head_sha"
+stray "a title that closes a referred issue" "the title closes #5, which" \
+  GH_BODY="$refs" GH_TITLE="fix: resolve #5" -- 7 "$head_sha"
+stray "a stray keyword in a dry run" "closes #5, which" GH_BODY="$refs" GH_MESSAGE="fix #5" -- --dry-run 7 "$head_sha"
+stray "commits that were not all read" "were not all read" GH_LAST="$other_sha" -- 7 "$head_sha"
+expect "a commit may close what the body closes" "exit 0" \
+  "$(run GH_BODY="Closes #4" GH_MESSAGE="fix: a, closes #4" GH_AFTER="CLOSED|Done" -- 7 "$head_sha" | head -n 1)"
+expect "a body file replaces the commits' messages" "exit 0" \
+  "$(run GH_BODY="Closes #4" GH_MESSAGE="fixes #6" GH_AFTER="CLOSED|Done" -- --body-file "$tmp/clean" 7 "$head_sha" | head -n 1)"
+
 canary="Closes #4 \$(touch $tmp/pwned) \`touch $tmp/pwned\`"
 run GH_DRAFT=false GH_BODY="$canary" GH_AFTER="CLOSED|Done" -- 7 "$head_sha" >/dev/null
 expect "the body is neither run nor sent" "no 0" "$([[ -e "$tmp/pwned" ]] && echo yes || echo no) $(command grep -c pwned "$tmp/log")"
@@ -132,9 +167,16 @@ tracks() { # NAME WANT ENV…
   rc="$(run "$@" -- 7 "$head_sha" | head -n 1)"
   expect "$name" "$want" "$rc, $(command grep -c mutation "$tmp/log") move, $(command grep -c '^sleep' "$tmp/log") waits, merged $(command grep -c "^merged: PR #7 squash $squash_sha" "$tmp/out")"
 }
-refs=$'Refs #5\nRemaining on #5: the docs'
-tracks "moves a referred issue from Todo" "exit 0, 1 move, 1 waits, merged 1" GH_BODY="$refs"
+tracks "moves a referred issue from Todo" "exit 0, 1 move, 0 waits, merged 1" GH_BODY="$refs"
 expect "with the project's own ids" 1 "$(command grep -c -- '-f project=P -f item=I -f field=F -f option=IP' "$tmp/log")"
+tracks "a card on another project is not ours" "exit 0, 1 move, 0 waits, merged 1" GH_BODY="$refs" GH_OTHER="In Progress"
+expect "and is not the one moved" 1 "$(command grep -c -- '-f item=I ' "$tmp/log")"
+for status in Done Blocked off; do
+  tracks "an open issue that is $status is not written" "exit 3, 0 move, 15 waits, merged 1" GH_BODY="$refs" GH_ISSUE="OPEN|$status"
+done
+tracks "a move is read again when another issue used up the waits" "exit 3, 1 move, 15 waits, merged 1" \
+  GH_BODY=$'Closes #4\n'"$refs" GH_ISSUE4="OPEN|In Progress"
+expect "and only the other issue is warned about" "WARNING: issue #4" "$(command grep -o 'WARNING: issue #[0-9]*' "$tmp/out")"
 tracks "leaves a referred issue in review" "exit 0, 0 move, 0 waits, merged 1" GH_BODY="$refs" GH_ISSUE="OPEN|In review"
 tracks "a closed issue is Done" "exit 0, 0 move, 0 waits, merged 1" GH_BODY="Closes #4" GH_AFTER="CLOSED|Done"
 tracks "Dependabot is exempt" "exit 0, 0 move, 0 waits, merged 1" GH_BODY="closes #4" GH_AUTHOR=app/dependabot

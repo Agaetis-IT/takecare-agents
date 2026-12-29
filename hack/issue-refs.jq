@@ -30,6 +30,10 @@ def refs:
   ([prose | scan("(?<![\\w-])(?i:refs?):?[ \\t]+(#[1-9][0-9]*(?:[ \\t]*(?:,|&|and)[ \\t]*#[1-9][0-9]*)*)")[0]
     | scan("[0-9]+") | tonumber] | unique) - closes;
 
+# The issues a commit message closes. It is plain text: code and comments
+# mean nothing there, so a keyword inside them counts too.
+def message_closes: [(. // "") | scan(closing + "([1-9][0-9]*)")[0] | tonumber] | unique;
+
 # A text that says something: not empty, "none", "nothing" or "n/a".
 def says_something:
   ascii_downcase | gsub("[\\s*_`.!-]"; "") | IN("", "none", "nothing", "n/a", "na") | not;

@@ -23,11 +23,13 @@
 #
 # The pull request's body names its issues (Dependabot's own is exempt):
 # "Closes #N"; or "Refs #N" with a line "Remaining on #N: <what is left>";
-# or "No issue: <reason>". After the merge, an issue still open moves from
-# Todo to In Progress on the roadmap board, and a closed one must be Done
-# there within about a minute. When that part fails, the merge stands: the
-# script has printed the squash commit, warns, and exits 3. The board needs
-# gh's project scope (gh auth refresh -s project).
+# or "No issue: <reason>". The squash commit's own message (the title, then
+# --body-file, else the messages of the pull request's commits) may close no
+# other issue. After the merge, an issue still open moves from Todo to In
+# Progress on the roadmap board, and a closed one must be Done there within
+# about a minute. When that part fails, the merge stands: the script has
+# printed the squash commit, warns, and exits 3. The board needs gh's
+# project scope (gh auth refresh -s project).
 set -euo pipefail
 
 die() { echo "merge-pr: $*" >&2; exit 1; }
@@ -42,7 +44,7 @@ while (($#)); do
     -R | --repo) (($# >= 2)) || die "$1 needs a value"; repo="$2"; shift 2 ;;
     --body-file) (($# >= 2)) || die "$1 needs a value"; body_file="$2"; shift 2 ;;
     --dry-run) dry_run=true; shift ;;
-    -h | --help) sed -n '5,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '5,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) args+=("$1"); shift ;;
   esac
@@ -82,6 +84,23 @@ else
   closes="$(jq -r -L "$here" 'include "issue-refs"; .body | closes[]' <<<"$about")" || die "cannot parse the body of $pr"
   refs="$(jq -r -L "$here" 'include "issue-refs"; .body | refs[]' <<<"$about")" || die "cannot parse the body of $pr"
 fi
+
+# The squash commit's message closes issues too: its subject is the title, its
+# body --body-file, else the commits' messages (the repository's setting is
+# COMMIT_MESSAGES). GitHub lists 250 commits at most, so the head must be read.
+if [[ -n "$body_file" ]]; then
+  messages="$(jq -Rsc '[{from: "--body-file", text: .}]' <"$body_file")" || die "cannot read the body file $body_file"
+else
+  messages="$(gh api --paginate "repos/$repo/pulls/$pr/commits?per_page=100")" || die "cannot read the commits of $pr"
+  messages="$(jq -ces --arg sha "$sha" '[.[][]] | select(length < 250 and any(.[]; .sha == $sha))
+    | map({from: "commit \(.sha[:12])", text: .commit.message})' <<<"$messages")" ||
+    die "the commits of $pr were not all read"
+fi
+stray="$(jq -r -L "$here" --arg title "$title" --arg closes "$closes" 'include "issue-refs";
+  [$closes | scan("[0-9]+") | tonumber] as $body
+  | ({from: "the title", text: $title}, .[]) | .from as $from | (.text | message_closes) - $body
+  | .[] | "\($from) closes #\(.), which the description does not close"' <<<"$messages")" || die "cannot parse the commit messages of $pr"
+[[ -z "$stray" ]] || die "refusing the squash commit's message of pull request $pr:"$'\n'"$stray"$'\n'"write Closes #N in the description, or pass a --body-file without that keyword"
 
 # read_board sets the project's id, its Status field's and In Progress's.
 project_id="" status_field="" in_progress=""
@@ -197,7 +216,7 @@ waits=15
 # settle N closes|refs returns 0 once the issue and its card are as they
 # should be, asking for the move itself for an open issue in Todo.
 settle() {
-  local seen="unread"
+  local seen="unread" moved=false
   while :; do
     if read_issue "$1"; then
       seen="$issue_state, $issue_status on the board"
@@ -205,12 +224,17 @@ settle() {
         *" CLOSED Done" | "refs OPEN In Progress" | "refs OPEN In review") echo "merge-pr: issue #$1 is $seen"; return 0 ;;
         "refs OPEN Todo")
           # shellcheck disable=SC2016 # GraphQL variables, not the shell's
-          gh api graphql -f project="$project_id" -f item="$issue_item" -f field="$status_field" -f option="$in_progress" -f query='
+          if gh api graphql -f project="$project_id" -f item="$issue_item" -f field="$status_field" -f option="$in_progress" -f query='
             mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
               updateProjectV2ItemFieldValue(input: {
                 projectId: $project, itemId: $item, fieldId: $field, value: { singleSelectOptionId: $option }
               }) { projectV2Item { id } }
-            }' >/dev/null || echo "merge-pr: moving issue #$1 failed" >&2 ;;
+            }' >/dev/null; then
+            # Read again at once: another issue may have used up the waits.
+            $moved || { moved=true; continue; }
+          else
+            echo "merge-pr: moving issue #$1 failed" >&2
+          fi ;;
       esac
     fi
     ((waits > 0)) || break

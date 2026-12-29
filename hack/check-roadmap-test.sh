@@ -31,10 +31,12 @@ page() { # CONNECTION NODES [TOTAL] [HAS_NEXT]
   jq -n --arg c "$1" --argjson n "$2" --argjson t "${3:-null}" --argjson more "${4:-false}" \
     '{data: {repository: {($c): {totalCount: ($t // ($n | length)), pageInfo: {hasNextPage: $more}, nodes: $n}}}}' >"$tmp/$1"
 }
-issue() { # NUMBER STATE STATUS|off [MILESTONE]
-  jq -nc --argjson n "$1" --arg s "$2" --arg b "$3" --arg m "${4-0.2.0}" '{number: $n, state: $s,
-    milestone: (if $m == "" then null else {title: $m} end),
-    projectItems: ((if $b == "off" then [] else [{project: {id: "P"}, fieldValueByName: {name: $b}}] end) | {totalCount: length, nodes: .})}'
+issue() { # NUMBER STATE STATUS|none|off [MILESTONE] [MILESTONE_STATE] [CARDS]
+  jq -nc --argjson n "$1" --arg s "$2" --arg b "$3" --arg m "${4-0.2.0}" --arg ms "${5:-OPEN}" --argjson t "${6:-null}" '{
+    number: $n, state: $s, milestone: (if $m == "" then null else {title: $m, state: $ms} end),
+    projectItems: ((if $b == "off" then [] else
+        [{project: {id: "P"}, fieldValueByName: (if $b == "none" then null else {name: $b} end)}] end)
+      | {totalCount: ($t // length), nodes: .})}'
 }
 issues() { page issues "$(printf '%s\n' "$@" | jq -sc .)"; }
 board() { jq -n --argjson n "$1" --arg todo "${2:-Todo}" '{data: {organization: {projectV2: {id: "P", items: {totalCount: $n},
@@ -44,7 +46,7 @@ pull() { page pullRequests "$(jq -nc --argjson n "$1" --arg b "$2" --arg a "${3:
 # A repository without drift, which each case changes.
 clean() {
   board 3
-  issues "$(issue 1 OPEN Todo)" "$(issue 2 CLOSED Done 0.1.0)" "$(issue 3 OPEN "In Progress")"
+  issues "$(issue 1 OPEN Todo)" "$(issue 2 CLOSED Done 0.1.0 CLOSED)" "$(issue 3 OPEN "In Progress")"
   pull 9 $'Closes #2\nRefs #3'
   page milestones '[{"title":"0.1.0","state":"CLOSED"},{"title":"0.2.0","state":"OPEN"},{"title":"after 1.0","state":"OPEN"}]'
   page releases '[{"tagName":"v0.1.0","isDraft":false,"isPrerelease":false},{"tagName":"v0.2.0-rc.1","isDraft":false,"isPrerelease":true}]'
@@ -64,6 +66,8 @@ issues "$(issue 1 OPEN Done)"; check "open but Done" 1 "drift: issue #1 is open 
 issues "$(issue 1 CLOSED Todo)"; check "closed but not Done" 1 "drift: issue #1 is closed but Todo"
 issues "$(issue 1 OPEN off)"; check "open and off the board" 1 "drift: issue #1 is open and not on the board"
 issues "$(issue 1 OPEN Todo "")"; check "open without a milestone" 1 "drift: issue #1 is open and has no milestone"
+issues "$(issue 1 OPEN none)"; check "open with no status" 1 "drift: issue #1 is open and has no status on the board"
+issues "$(issue 1 OPEN "In Progress" 0.1.0 CLOSED)"; check "open in a closed milestone" 1 "drift: issue #1 is open but its milestone 0.1.0 is closed"
 issues "$(issue 1 CLOSED off "")"; check "closed and never on the board is noted" 0 "not a drift: #1"
 pull 9 'Refs #1'; check "Todo with a merged Refs" 1 "drift: issue #1 is in Todo but merged pull request #9"
 pull 9 'Closes #1'; check "Todo with a merged Closes" 1 "drift: issue #1 is in Todo but merged pull request #9"
@@ -81,6 +85,7 @@ echo '{"data":{"organization":{"projectV2":null}}}' >"$tmp/board"; check "no boa
 board 3 Backlog; check "a renamed status" 2 "not all of it: the board"
 page issues "[$(issue 1 OPEN Todo)]" 2; check "an issue missing" 2 "not all of it: the issues"
 page issues "[$(issue 1 OPEN Todo)]" 1 true; check "a page missing" 2 "not all of it: the issues"
+issues "$(issue 1 OPEN Todo 0.2.0 OPEN 2)"; check "a card missing" 2 "an issue has more board items than were read"
 rm "$tmp/releases"; check "a failed read" 2 "not all of it: the releases"
 
 exit "$failed"

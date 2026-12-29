@@ -10,11 +10,12 @@
 # A drift is an open issue that is Done; a closed one on the board that is
 # not Done; an open issue in Todo that a merged pull request names in
 # "Closes #N" or "Refs #N" (Dependabot's quote upstream and are left out);
-# an open issue off the board or without a milestone; an open milestone
-# whose version has its final release. Exit 0: no drift; 1: drifts, one per
-# line; 2: the check could not read everything (no issue, no board, a page
-# missing), which proves nothing. Run it again if the repository changed
-# meanwhile. The board needs gh's project scope (gh auth refresh -s project).
+# an open issue off the board, or on it with no status; an open issue with no
+# milestone, or in a closed one; an open milestone whose version has its
+# final release. Exit 0: no drift; 1: drifts, one per line; 2: the check
+# could not read everything (no issue, no board, a page missing), which
+# proves nothing. Run it again if the repository changed meanwhile. The
+# board needs gh's project scope (gh auth refresh -s project).
 set -euo pipefail
 
 die() { echo "check-roadmap: $*" >&2; exit 2; }
@@ -31,7 +32,7 @@ repo=""
 while (($#)); do
   case "$1" in
     -R | --repo) (($# >= 2)) || die "$1 needs a value"; repo="$2"; shift 2 ;;
-    -h | --help) sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '5,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "usage: hack/check-roadmap.sh [-R OWNER/REPO]" ;;
   esac
 done
@@ -81,7 +82,7 @@ read_board() {
 pids=() names=()
 start() { "${@:2}" & pids+=("$!"); names+=("$1"); }
 start "the board" read_board
-start "the issues" read_all issues "" 'number state milestone { title }
+start "the issues" read_all issues "" 'number state milestone { title state }
   projectItems(first: 20) { totalCount nodes {
     project { id } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }'
 start "the merged pull requests" read_all pullRequests ", states: MERGED" 'number body author { login }'
@@ -110,6 +111,9 @@ findings="$(jq -nr -L "$here" --arg exceptions "$exceptions" --slurpfile board "
         else
           (select(.status == "Done") | "drift\t\($it) is open but Done on the board"),
           (select(.on | not) | "drift\t\($it) is open and not on the board"),
+          (select(.on and .status == "no status") | "drift\t\($it) is open and has no status on the board"),
+          (select(.milestone.state == "CLOSED")
+            | "drift\t\($it) is open but its milestone \(.milestone.title | gsub("[[:cntrl:]]"; " ")) is closed"),
           (select(.milestone == null) | "drift\t\($it) is open and has no milestone"),
           (select(.status == "Todo") | .number as $n | $named["\($n)"] // [] | sort[]
             | . as $pr | $except["\($n) \($pr)"] as $why
