@@ -21,6 +21,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 const (
@@ -92,6 +93,89 @@ func TestAResumedReviewKeepsItsCoach(t *testing.T) {
 	first, second := s.phase(asked, v1alpha1.RunCompleted, ""), s.phase(automatic, v1alpha1.RunCompleted, "")
 	if first.Status.Engine.TaskID != firstTask || second.Status.Engine.TaskID != "t-2" || second.Status.StartedAt.Before(first.Status.StartedAt) {
 		t.Errorf("tasks %s and %s", first.Status.Engine.TaskID, second.Status.Engine.TaskID)
+	}
+}
+
+// The task of a review that waits to be resumed is canceled when the review
+// is deleted, before the Coach's next one is sent, whose usage is not
+// claimed exact: no run of the first is there to cancel it.
+func TestAResumedReviewDeletedWhileItWaits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		do   func(*stage, *v1alpha1.TakeCarePeakReview)
+		next string
+	}{
+		{"deleted", func(s *stage, rv *v1alpha1.TakeCarePeakReview) { s.delete(rv) }, "next"},
+		{"kept by a finalizer", func(s *stage, rv *v1alpha1.TakeCarePeakReview) {
+			rv.Finalizers = []string{"test.example/keep"}
+			if err := s.c.Update(context.Background(), rv); err != nil {
+				s.t.Fatal(err)
+			}
+			s.delete(rv)
+		}, "next"},
+		{"its send not answered", func(s *stage, rv *v1alpha1.TakeCarePeakReview) { s.delete(rv) }, "next"},
+		{"its name taken", func(s *stage, rv *v1alpha1.TakeCarePeakReview) { s.delete(rv) }, asked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := fakeStage(t)
+			s.engine.set("")
+			s.ready("a", nil)
+			s.play()
+			s.review(asked, "a", nil)
+			s.following(asked)
+			s.halt()
+			if tc.name == "its send not answered" {
+				s.status(asked, func(st *v1alpha1.TakeCarePeakReviewStatus) { st.Engine = nil })
+			}
+			s.pause("a", true)
+			s.play(func(w *Runner) {
+				w.Usage = func(*v1alpha1.TakeCarePlatform) usage.Source { return &snapshots{} }
+			})
+			tc.do(s, s.phase(asked, v1alpha1.RunQueued, pausedFor))
+			s.review(tc.next, "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = "uid-next" })
+			canceled := func(at string) {
+				eventually(t, "its task canceled "+at, func() (bool, string) {
+					sent, canceled := s.engine.seen()
+					return len(sent) == 1 && slices.Equal(canceled, []string{firstTask}), fmt.Sprint(len(sent), canceled)
+				})
+			}
+			canceled("during the pause")
+			s.engine.set(engine.OutcomeCompleted)
+			s.pause("a", false)
+			rv := s.phase(tc.next, v1alpha1.RunCompleted, "")
+			if u := rv.Status.Usage; rv.UID != "uid-next" || rv.Status.Engine.TaskID != "t-2" || u == nil || !u.Approximate {
+				t.Errorf("task %+v, usage %+v", rv.Status.Engine, u)
+			}
+			s.review("after", "a", nil)
+			if u := s.phase("after", v1alpha1.RunCompleted, "").Status.Usage; u == nil || u.Approximate {
+				t.Errorf("the usage of the one after is not exact: %+v", u)
+			}
+		})
+	}
+}
+
+// A review resumed keeps its task when nothing ends it.
+func TestAResumedReviewKeepsItsTask(t *testing.T) {
+	t.Parallel()
+	s := fakeStage(t)
+	s.engine.set("")
+	s.ready("a", nil)
+	s.play()
+	s.review(asked, "a", nil)
+	s.following(asked)
+	s.halt()
+	s.pause("a", true)
+	s.play()
+	s.phase(asked, v1alpha1.RunQueued, pausedFor)
+	// Out of the queue for a moment, as after a read that failed.
+	s.w.Queue.Remove(types.NamespacedName{Namespace: ns, Name: asked})
+	s.engine.set(engine.OutcomeCompleted)
+	s.pause("a", false)
+	s.phase(asked, v1alpha1.RunCompleted, "")
+	if sent, canceled := s.engine.seen(); len(sent) != 1 || len(canceled) != 0 {
+		t.Errorf("sent %d times, canceled %v", len(sent), canceled)
 	}
 }
 

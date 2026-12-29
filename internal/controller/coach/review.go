@@ -117,8 +117,9 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 	}
 	var meter *usage.Meter
 	unknown := usageResumed
-	if rv.Status.SendContextID == "" && rv.Status.Engine == nil {
-		meter, unknown = w.meter(ctx, c, p, h == nil || unfinished(h, rv))
+	if !sent(rv) {
+		stray := w.tookStray(client.ObjectKeyFromObject(c))
+		meter, unknown = w.meter(ctx, c, p, stray || h == nil || unfinished(h, rv))
 	}
 	ran, err := w.execute(ctx, rv, r, timeout)
 	if ctx.Err() != nil {

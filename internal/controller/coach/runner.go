@@ -100,9 +100,14 @@ type Runner struct {
 	running    map[types.NamespacedName]types.NamespacedName
 	held       map[types.NamespacedName]run
 	collecting types.NamespacedName
-	// ownerOf is the Coach of each review held back in the queue; Start's
-	// loop alone uses it, without the lock.
+	// strays are the Coaches whose engine may still finish a task that no
+	// review records.
+	strays map[types.NamespacedName]bool
+	// ownerOf is the Coach of each review held back in the queue, left the
+	// reviews resumed that wait with a task: Start's loop alone uses both,
+	// without the lock.
 	ownerOf map[types.NamespacedName]types.NamespacedName
+	left    map[types.NamespacedName]*v1alpha1.TakeCarePeakReview
 	resumed atomic.Bool
 	freed   chan struct{}
 	wg      sync.WaitGroup
@@ -132,7 +137,7 @@ func (w *Runner) Start(ctx context.Context) error {
 	w.mu.Lock()
 	w.running, w.held = map[types.NamespacedName]types.NamespacedName{}, map[types.NamespacedName]run{}
 	w.mu.Unlock()
-	w.ownerOf = map[types.NamespacedName]types.NamespacedName{}
+	w.ownerOf, w.left = map[types.NamespacedName]types.NamespacedName{}, map[types.NamespacedName]*v1alpha1.TakeCarePeakReview{}
 	w.freed = make(chan struct{}, 1)
 	retry := w.GateRetry
 	if retry <= 0 {
@@ -147,6 +152,7 @@ func (w *Runner) Start(ctx context.Context) error {
 	blocked := map[types.NamespacedName]bool{}
 	held := func(k types.NamespacedName) bool { return blocked[w.ownerOf[k]] }
 	for {
+		w.cancelStrays(ctx)
 		key, ok, err := w.Queue.NextExcept(ctx, held)
 		if err != nil {
 			return nil //nolint:nilerr // ctx ended: the manager stops
@@ -200,6 +206,7 @@ func (w *Runner) resume(ctx context.Context) error {
 		case err != nil:
 			log.FromContext(ctx).Error(nil, "put a peak review left running back in the queue", "review", rv.Name, "class", classOf(err))
 		case ok:
+			w.keepTask(rv)
 			w.Queue.Hold(client.ObjectKeyFromObject(rv), turn(rv))
 		}
 	}
@@ -221,6 +228,9 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 			logger.Error(err, "read a queued peak review")
 		}
 		return none, time.Time{}, ""
+	}
+	if left := w.left[key]; left != nil && left.UID != rv.UID {
+		w.cancelStray(ctx, key, left) // another review took its name
 	}
 	owner := types.NamespacedName{Namespace: rv.Namespace, Name: rv.Spec.CoachRef.Name}
 	var c v1alpha1.TakeCareCoach
@@ -293,6 +303,7 @@ func (w *Runner) start(ctx context.Context, owner types.NamespacedName, rv *v1al
 	rctx, stop := context.WithCancelCause(ctx)
 	// Before markRunning: never Running unheld while it runs.
 	w.running[owner], w.held[key] = key, run{uid: rv.UID, stop: stop}
+	delete(w.left, key) // its run cancels its task from here on
 	w.wg.Go(func() {
 		defer func() {
 			w.collectionEnded(key)
@@ -421,6 +432,9 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1
 	}
 	out, err := w.review(ctx, rv, c, levelOf(rv, c))
 	if errors.Is(context.Cause(ctx), errGone) {
+		if sent(rv) {
+			w.markStray(client.ObjectKeyFromObject(c))
+		}
 		// A bounded write: ctx has ended.
 		wctx, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer done()

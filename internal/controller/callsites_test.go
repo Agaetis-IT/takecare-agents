@@ -279,7 +279,7 @@ func TestRunsNameTheirA2ARoute(t *testing.T) {
 		}
 	}
 	slices.Sort(builders)
-	want := []string{"../doc/run.go", "coach/review.go", "guide/runner.go", "intendant/pass.go", "kine/runner.go", "mecano/maintain.go"}
+	want := []string{"../doc/run.go", "coach/review.go", "coach/stray.go", "guide/runner.go", "intendant/pass.go", "kine/runner.go", "mecano/maintain.go"}
 	if !slices.Equal(builders, want) || len(missing) > 0 {
 		t.Errorf("run builders %v, want %v; without A2ARoute: %v", builders, want, missing)
 	}
