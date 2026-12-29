@@ -64,21 +64,17 @@ func (g *gateway) set(change func(*gateway)) {
 	change(g)
 }
 
-// sync reads the route's policies, writes the verdicts and enforces them.
+// sync reads the route's policies, enforces them, then writes the verdicts:
+// a slow look never says more than the gateway enforces.
 func (g *gateway) sync(ctx context.Context, c client.Client, role routes.Role) {
-	g.mu.Lock()
-	mute, stuck := slices.Clone(g.mute), g.stuck
-	g.mu.Unlock()
+	var found []*unstructured.Unstructured
 	read := func(name string) *unstructured.Unstructured {
 		p := &unstructured.Unstructured{}
 		p.SetGroupVersionKind(routes.PolicyGVK)
 		if err := c.Get(ctx, client.ObjectKey{Namespace: role.Namespace, Name: name}, p); err != nil {
 			return nil
 		}
-		if _, said := p.Object[statusField]; !slices.Contains(mute, name) && (!said || generationSaid(p) != p.GetGeneration()) {
-			says(p, yes, conditionAccepted, yes, p.GetGeneration())
-			_ = c.Status().Update(ctx, p)
-		}
+		found = append(found, p)
 		return p
 	}
 	expression := func(p *unstructured.Unstructured, field ...string) string {
@@ -91,12 +87,21 @@ func (g *gateway) sync(ctx context.Context, c client.Client, role routes.Role) {
 	read(routes.MCPRouteName(role, connProm) + bib.PolicySuffix)
 	rule := expression(read(routes.CallsPolicyName(role, connProm)), "spec", "traffic")
 	list := expression(read(routes.MCPPolicyName(role, connProm)), "spec", "backend", "mcp")
+	var mute []string
 	g.set(func(g *gateway) {
+		mute = slices.Clone(g.mute)
 		g.open = strings.Contains(list, collect.QueryTool)
-		if m := named.FindStringSubmatch(rule); m != nil && !stuck {
+		// stuck is read here: a look begun before it was set changes nothing.
+		if m := named.FindStringSubmatch(rule); m != nil && !g.stuck {
 			g.rule = strings.Split(m[1], "|")
 		}
 	})
+	for _, p := range found {
+		if _, said := p.Object[statusField]; !slices.Contains(mute, p.GetName()) && (!said || generationSaid(p) != p.GetGeneration()) {
+			says(p, yes, conditionAccepted, yes, p.GetGeneration())
+			_ = c.Status().Update(ctx, p)
+		}
+	}
 }
 
 func generationSaid(p *unstructured.Unstructured) int64 {
