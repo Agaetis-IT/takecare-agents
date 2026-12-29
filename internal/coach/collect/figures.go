@@ -300,7 +300,7 @@ func (s *space) whole(w *workload, figures []figure, r corev1.ResourceName) figu
 		}
 		f.asked = &quantity{quantityOf(r, sum)}
 	}
-	f.path, f.resources = "spec.template.spec", w.pod
+	f.path, f.resources = fieldPodSpec, w.pod
 	if f.limit != nil && f.limit.IsZero() {
 		f.limit = nil
 	}

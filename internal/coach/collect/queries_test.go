@@ -26,7 +26,10 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
-const labelNode = "node"
+const (
+	labelNode  = "node"
+	labelRange = "pod_cidr"
+)
 
 var catalog = []collect.QueryID{
 	collect.QueryCPU, collect.QueryCPUByContainer, collect.QueryMemory, collect.QueryReplicas, collect.QueryThrottled, collect.QueryOOMKilled,
@@ -87,7 +90,7 @@ func TestClusterWideQueriesNameNoObject(t *testing.T) {
 			continue
 		}
 		for l := range strings.SplitSeq(by[1], ", ") {
-			if !slices.Contains([]string{labelNode, "resource", "host_network", "pod_cidr", "__name__", "direction", "state", "node_group"}, l) {
+			if !slices.Contains([]string{labelNode, "resource", "host_network", labelRange, "__name__", "direction", "state", "node_group"}, l) {
 				t.Errorf("%s answers by %s", id, l)
 			}
 		}

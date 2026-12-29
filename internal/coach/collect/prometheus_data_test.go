@@ -396,11 +396,11 @@ func dataset() *tsdb {
 	// Two instances of kube-state-metrics show one node.
 	for _, k := range []ksm{one, {d, "10.0.0.9:8080", dataStart, windowEnd}} {
 		k.series("kube_node_status_allocatable", map[string]string{labelNode: "node-c", labelResource: "cpu"}, dataStart, windowEnd, constant(4))
-		k.series("kube_node_info", map[string]string{labelNode: "node-c", "pod_cidr": "fd00:0:0:1::/64", labelAddress: "10.2.0.3"}, dataStart, windowEnd, constant(1))
+		k.series("kube_node_info", map[string]string{labelNode: "node-c", labelRange: "fd00:0:0:1::/64", labelAddress: "10.2.0.3"}, dataStart, windowEnd, constant(1))
 	}
 	// node-b has no pod range: its pods' addresses are the cloud's.
-	one.series("kube_node_info", map[string]string{labelNode: nodeA, "pod_cidr": "10.42.0.0/24", labelAddress: "10.2.0.1"}, dataStart, windowEnd, constant(1))
-	one.series("kube_node_info", map[string]string{labelNode: nodeB, "pod_cidr": "", labelAddress: "10.2.0.2"}, dataStart, windowEnd, constant(1))
+	one.series("kube_node_info", map[string]string{labelNode: nodeA, labelRange: "10.42.0.0/24", labelAddress: "10.2.0.1"}, dataStart, windowEnd, constant(1))
+	one.series("kube_node_info", map[string]string{labelNode: nodeB, labelRange: "", labelAddress: "10.2.0.2"}, dataStart, windowEnd, constant(1))
 
 	// The cluster autoscaler, scraped twice, with a series that is not read.
 	for _, scraper := range []string{"autoscaler", "pods"} {

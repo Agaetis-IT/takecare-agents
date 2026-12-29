@@ -131,8 +131,8 @@ func Vector(id collect.QueryID, namespace string, at time.Time, rows []string) (
 			pairs = append(pairs, cmp.Or(name, autoscalerLabel(values[0]))+"="+strconv.Quote(v))
 		}
 		slices.Sort(pairs)
-		if labelled := "{" + strings.Join(pairs, ", ") + "}"; series == "" || len(pairs) > 0 {
-			series += labelled
+		if series == "" || len(pairs) > 0 {
+			series += "{" + strings.Join(pairs, ", ") + "}"
 		}
 		lines = append(lines, fmt.Sprintf("%s => %s @[%d]", series, value, at.Unix()))
 	}

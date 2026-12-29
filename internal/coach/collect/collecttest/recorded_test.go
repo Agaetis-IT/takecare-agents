@@ -105,7 +105,8 @@ func TestRecordedNodePools(t *testing.T) {
 		t.Fatal(err)
 	}
 	const kind = "NodePool"
-	answers := []Answer{{Connector: recordedConn, Tool: toolList, APIVersion: objects[0].GetAPIVersion(), Kind: kind, File: "list-NodePool.json"}}
+	answers := make([]Answer, 0, 1+len(objects))
+	answers = append(answers, Answer{Connector: recordedConn, Tool: toolList, APIVersion: objects[0].GetAPIVersion(), Kind: kind, File: "list-NodePool.json"})
 	for _, o := range objects {
 		answers = append(answers, Answer{Connector: recordedConn, Tool: toolGet, APIVersion: o.GetAPIVersion(), Kind: kind, Name: o.GetName(), File: "get-NodePool-" + o.GetName() + ".json"})
 	}

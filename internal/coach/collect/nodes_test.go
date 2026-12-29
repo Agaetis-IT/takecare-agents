@@ -29,6 +29,17 @@ const (
 	fiveNodes = "max_nodes_count 5, nodes_count/ready 3"
 	noLimits  = ", cpu_limits_cores/maximum 320000, cluster_cpu_current_cores 10, memory_limits_bytes/maximum 6.4e+15, cluster_memory_current_bytes 6.8719476736e+10"
 	tenPods   = "status: {replicas: 2, readyReplicas: 2}"
+
+	// The cores placed that leave too few for the peak, and too few for its
+	// margin alone; and the change that gives the first ones room.
+	lacking  = "8.5"
+	tightly  = "7.5"
+	addCores = "change - : 1.5 cores, closes N-CAP"
+
+	isReady    = string(v1alpha1.PeakReady)
+	isAtRisk   = string(v1alpha1.PeakAtRisk)
+	isUnknown  = string(v1alpha1.PeakUnknown)
+	isNotReady = string(v1alpha1.PeakNotReady)
 )
 
 // placed is a node with the default figures and so many cores requested on
@@ -114,66 +125,66 @@ func TestNodeAutoscaling(t *testing.T) {
 		name, cores, scaler, pools string
 		want                       []string
 	}{
-		{"it fits, with the margin", "7", "", "", []string{"Ready"}},
-		{"rule 1: no autoscaler, the margin alone", "7.5", "", "", []string{"N-HEAD Tight: " + tight, "change - : 0.5 cores, closes N-HEAD", unknownRoom, "Unknown"}},
-		{"rule 1: no autoscaler", "8.5", "", "", []string{"N-CAP Gives: " + short, "change - : 1.5 cores, closes N-CAP", unknownRoom, "NotReady"}},
+		{"it fits, with the margin", "7", "", "", []string{isReady}},
+		{"rule 1: no autoscaler, the margin alone", tightly, "", "", []string{"N-HEAD Tight: " + tight, "change - : 0.5 cores, closes N-HEAD", unknownRoom, isUnknown}},
+		{"rule 1: no autoscaler", lacking, "", "", []string{"N-CAP Gives: " + short, addCores, unknownRoom, isNotReady}},
 
-		{"rule 2: a static pool", "8.5", "", pool("general", "replicas: 3", used, "True"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change - : 1.5 cores, closes N-CAP", "NotReady"}},
-		{"rule 2: a pool at its nodes", "8.5", "", pool("general", "limits: {nodes: '2'}", used, "True"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", "NotReady"}},
-		{"rule 2: a pool without memory left", "8.5", "", pool("general", "limits: {cpu: '100', memory: 32Gi}", used, "True"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", "NotReady"}},
-		{"rule 2: a pool that is not ready", "8.5", "", pool("general", tenCores, used, "False"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change - : 1.5 cores, closes N-CAP", "NotReady"}},
-		{"rule 2: a pool that goes away", "8.5", "", strings.Replace(object, "{name: general}", "{name: general, deletionTimestamp: '2026-12-26T08:00:00Z'}", 1),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change - : 1.5 cores, closes N-CAP", "NotReady"}},
-		{"rule 2, unsure: a pool whose readiness is unknown", "8.5", "", pool("general", tenCores, used, "Unknown"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change - : 1.5 cores, closes N-CAP", unknownRoom, "NotReady"}},
-		{"rule 2, unsure: a pool that does not say its readiness", "8.5", "", strings.Replace(object, "{type: Ready, status: 'True'}", "{type: Drifted, status: 'True'}", 1),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change - : 1.5 cores, closes N-CAP", unknownRoom, "NotReady"}},
-		{"rule 2, unsure: a pool that does not say its use", "8.5", "", pool("general", tenCores, "nodes: 2", "True"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", unknownRoom, "NotReady"}},
-		{"rule 2, unsure: a pool that does not say its nodes", "8.5", "", pool("general", "limits: {nodes: '5'}", "resources: {cpu: '8', memory: 32Gi}", "True"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", unknownRoom, "NotReady"}},
-		{"rule 2: every node group is full", "8.5", "max_nodes_count 10, nodes_count/ready 9, node_group_max_count/pool-1 10, node_group_target_count/pool-1 10" + noLimits, "",
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=0 nodeGroupRoom=0", "change - " + casNodes + ": 1.5 cores, closes N-CAP", "NotReady"}},
-		{"rule 2: the total of nodes is reached", "8.5", "max_nodes_count 9, nodes_count/ready 9, node_group_max_count/pool-1 10, node_group_target_count/pool-1 8" + noLimits, "",
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=0 nodeGroupRoom=2", "change - " + casNodes + ": 1.5 cores, closes N-CAP", "NotReady"}},
-		{"rule 2, unsure: as many nodes in all as the groups may have", "8.5", "max_nodes_count 5, nodes_count/ready 3, nodes_count/unready 1, nodes_count/notStarted 1" + noLimits, "",
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=0", "change - " + casNodes + ": 1.5 cores, closes N-CAP", unknownRoom, "NotReady"}},
-		{"rule 2: the autoscaler's cores are reached", "8.5", fiveNodes + strings.Replace(noLimits, "320000", "10", 1), "",
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=2", "change - " + casCores + ": 1.5 cores, closes N-CAP", "NotReady"}},
+		{"rule 2: a static pool", lacking, "", pool("general", "replicas: 3", used, "True"),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0", addCores, isNotReady}},
+		{"rule 2: a pool at its nodes", lacking, "", pool("general", "limits: {nodes: '2'}", used, "True"),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", isNotReady}},
+		{"rule 2: a pool without memory left", lacking, "", pool("general", "limits: {cpu: '100', memory: 32Gi}", used, "True"),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", isNotReady}},
+		{"rule 2: a pool that is not ready", lacking, "", pool("general", tenCores, used, "False"),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0", addCores, isNotReady}},
+		{"rule 2: a pool that goes away", lacking, "", strings.Replace(object, "{name: general}", "{name: general, deletionTimestamp: '2026-12-26T08:00:00Z'}", 1),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0", addCores, isNotReady}},
+		{"rule 2, unsure: a pool whose readiness is unknown", lacking, "", pool("general", tenCores, used, isUnknown),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0", addCores, unknownRoom, isNotReady}},
+		{"rule 2, unsure: a pool that does not say its readiness", lacking, "", strings.Replace(object, "{type: Ready, status: 'True'}", "{type: Drifted, status: 'True'}", 1),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0", addCores, unknownRoom, isNotReady}},
+		{"rule 2, unsure: a pool that does not say its use", lacking, "", pool("general", tenCores, "nodes: 2", "True"),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", unknownRoom, isNotReady}},
+		{"rule 2, unsure: a pool that does not say its nodes", lacking, "", pool("general", "limits: {nodes: '5'}", "resources: {cpu: '8', memory: 32Gi}", "True"),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0", "change " + onPool + ": 1.5 cores, closes N-CAP", unknownRoom, isNotReady}},
+		{"rule 2: every node group is full", lacking, "max_nodes_count 10, nodes_count/ready 9, node_group_max_count/pool-1 10, node_group_target_count/pool-1 10" + noLimits, "",
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=0 nodeGroupRoom=0", "change - " + casNodes + ": 1.5 cores, closes N-CAP", isNotReady}},
+		{"rule 2: the total of nodes is reached", lacking, "max_nodes_count 9, nodes_count/ready 9, node_group_max_count/pool-1 10, node_group_target_count/pool-1 8" + noLimits, "",
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=0 nodeGroupRoom=2", "change - " + casNodes + ": 1.5 cores, closes N-CAP", isNotReady}},
+		{"rule 2, unsure: as many nodes in all as the groups may have", lacking, "max_nodes_count 5, nodes_count/ready 3, nodes_count/unready 1, nodes_count/notStarted 1" + noLimits, "",
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=0", "change - " + casNodes + ": 1.5 cores, closes N-CAP", unknownRoom, isNotReady}},
+		{"rule 2: the autoscaler's cores are reached", lacking, fiveNodes + strings.Replace(noLimits, "320000", "10", 1), "",
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=2", "change - " + casCores + ": 1.5 cores, closes N-CAP", isNotReady}},
 
-		{"rule 2: the autoscaler's memory is reached", "8.5", fiveNodes + strings.Replace(noLimits, "6.4e+15", "6.8719476736e+10", 1), "",
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=2", "change - cluster_autoscaler_memory_limits_bytes: 1.5 cores, closes N-CAP", "NotReady"}},
+		{"rule 2: the autoscaler's memory is reached", lacking, fiveNodes + strings.Replace(noLimits, "6.4e+15", "6.8719476736e+10", 1), "",
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=2", "change - cluster_autoscaler_memory_limits_bytes: 1.5 cores, closes N-CAP", isNotReady}},
 
-		{"rule 3: within a pool's room", "8.5", "", object, []string{"N-AUTO Watch: " + short + " cpuRoom=2", "Ready"}},
+		{"rule 3: within a pool's room", lacking, "", object, []string{"N-AUTO Watch: " + short + " cpuRoom=2", isReady}},
 		{"rule 3: the margin past a pool's room", "9", "", pool("general", "limits: {cpu: '9500m'}", used, "True"),
 			[]string{"N-HEAD Tight: cpuShortfall=2 cpuAddedWithMargin=3 cpuPlaced=9 cpuCapacity=10 cpuRoom=1.5",
-				"N-AUTO Watch: cpuShortfall=1 cpuAdded=2 cpuPlaced=9 cpuCapacity=10 cpuRoom=1.5", "change " + onPool + ": 0.5 cores, closes N-HEAD", "AtRisk"}},
-		{"rule 3: past a pool's room", "8.5", "", pool("general", "limits: {cpu: '8250m'}", used, "True"),
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0.25", "change " + onPool + ": 1.25 cores, closes N-CAP", "NotReady"}},
-		{"rule 3: the rooms of two pools add up", "8.5", "", pool("general", "limits: {cpu: '8300m'}", used, "True") + pool("spot", "limits: {cpu: '8250m'}", used, "True"),
-			[]string{"N-HEAD Tight: " + spare + " cpuRoom=0.55", "N-AUTO Watch: " + short + " cpuRoom=0.55", "change - : 0.95 cores, closes N-HEAD", "AtRisk"}},
-		{"rule 3: within the autoscaler's room", "8.5", fiveNodes + strings.Replace(noLimits, "320000", "12", 1), "",
-			[]string{"N-AUTO Watch: " + short + " cpuRoom=2 nodeRoom=2", "Ready"}},
-		{"rule 3: past the autoscaler's room", "8.5", fiveNodes + strings.Replace(noLimits, "320000", "10.25", 1), "",
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0.25 nodeRoom=2", "change - " + casCores + ": 1.25 cores, closes N-CAP", "NotReady"}},
-		{"rule 3: a pool and the autoscaler", "8.5", fiveNodes + strings.Replace(noLimits, "320000", "11", 1), pool("general", "limits: {cpu: '8500m'}", used, "True"),
-			[]string{"N-AUTO Watch: " + short + " cpuRoom=1.5 nodeRoom=2", "Ready"}},
-		{"rule 3, unsure: the autoscaler does not say its cores", "8.5", fiveNodes + ", memory_limits_bytes/maximum 6.4e+15", "",
-			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=2", "change - " + casCores + ": 1.5 cores, closes N-CAP", unknownRoom, "NotReady"}},
+				"N-AUTO Watch: cpuShortfall=1 cpuAdded=2 cpuPlaced=9 cpuCapacity=10 cpuRoom=1.5", "change " + onPool + ": 0.5 cores, closes N-HEAD", isAtRisk}},
+		{"rule 3: past a pool's room", lacking, "", pool("general", "limits: {cpu: '8250m'}", used, "True"),
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0.25", "change " + onPool + ": 1.25 cores, closes N-CAP", isNotReady}},
+		{"rule 3: the rooms of two pools add up", lacking, "", pool("general", "limits: {cpu: '8300m'}", used, "True") + pool("spot", "limits: {cpu: '8250m'}", used, "True"),
+			[]string{"N-HEAD Tight: " + spare + " cpuRoom=0.55", "N-AUTO Watch: " + short + " cpuRoom=0.55", "change - : 0.95 cores, closes N-HEAD", isAtRisk}},
+		{"rule 3: within the autoscaler's room", lacking, fiveNodes + strings.Replace(noLimits, "320000", "12", 1), "",
+			[]string{"N-AUTO Watch: " + short + " cpuRoom=2 nodeRoom=2", isReady}},
+		{"rule 3: past the autoscaler's room", lacking, fiveNodes + strings.Replace(noLimits, "320000", "10.25", 1), "",
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0.25 nodeRoom=2", "change - " + casCores + ": 1.25 cores, closes N-CAP", isNotReady}},
+		{"rule 3: a pool and the autoscaler", lacking, fiveNodes + strings.Replace(noLimits, "320000", "11", 1), pool("general", "limits: {cpu: '8500m'}", used, "True"),
+			[]string{"N-AUTO Watch: " + short + " cpuRoom=1.5 nodeRoom=2", isReady}},
+		{"rule 3, unsure: the autoscaler does not say its cores", lacking, fiveNodes + ", memory_limits_bytes/maximum 6.4e+15", "",
+			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=2", "change - " + casCores + ": 1.5 cores, closes N-CAP", unknownRoom, isNotReady}},
 
-		{"rule 4: a pool without a limit", "8.5", "", pool("general", "limits: {memory: 100Gi}", used, "True"),
-			[]string{"N-AUTO Watch: " + short + " cpuRoom=unbounded", unknownRoom, "Unknown"}},
-		{"rule 4: the margin alone", "7.5", "", pool("general", "weight: 10", used, "True"), []string{unknownRoom, "Unknown"}},
-		{"rule 4: an autoscaler at its defaults", "8.5", fiveNodes + noLimits, "",
-			[]string{"N-AUTO Watch: " + short + " cpuRoom=unbounded nodeRoom=2", unknownRoom, "Unknown"}},
-		{"rule 4: node groups that say their own", "8.5", allGroups + noLimits, "",
-			[]string{"N-AUTO Watch: " + short + " cpuRoom=unbounded nodeRoom=2 nodeGroupRoom=2 nodeGroupRoom=0", unknownRoom, "Unknown"}},
+		{"rule 4: a pool without a limit", lacking, "", pool("general", "limits: {memory: 100Gi}", used, "True"),
+			[]string{"N-AUTO Watch: " + short + " cpuRoom=unbounded", unknownRoom, isUnknown}},
+		{"rule 4: the margin alone", tightly, "", pool("general", "weight: 10", used, "True"), []string{unknownRoom, isUnknown}},
+		{"rule 4: an autoscaler at its defaults", lacking, fiveNodes + noLimits, "",
+			[]string{"N-AUTO Watch: " + short + " cpuRoom=unbounded nodeRoom=2", unknownRoom, isUnknown}},
+		{"rule 4: node groups that say their own", lacking, allGroups + noLimits, "",
+			[]string{"N-AUTO Watch: " + short + " cpuRoom=unbounded nodeRoom=2 nodeGroupRoom=2 nodeGroupRoom=0", unknownRoom, isUnknown}},
 
-		{"a pool of a cluster that has none", "8.5", "", "---\n", []string{"N-CAP Gives: " + short, "change - : 1.5 cores, closes N-CAP", unknownRoom, "NotReady"}},
+		{"a pool of a cluster that has none", lacking, "", "---\n", []string{"N-CAP Gives: " + short, addCores, unknownRoom, isNotReady}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := loaded(t, 300)
@@ -202,28 +213,28 @@ func TestPodsPerNode(t *testing.T) {
 		pools   string
 		want    []string
 	}{
-		{"exactly enough", ready, []collecttest.Series{pods("28")}, "", []string{"Ready"}},
+		{"exactly enough", ready, []collecttest.Series{pods("28")}, "", []string{isReady}},
 		{"rule 1: one too few", ready, []collecttest.Series{pods("25")}, "",
-			[]string{"N-CAP Gives: podsShortfall=1 podsAdded=4 podsPlaced=22 podsCapacity=25", "change - : 3 pods, closes N-CAP", unknownRoom, "NotReady"}},
+			[]string{"N-CAP Gives: podsShortfall=1 podsAdded=4 podsPlaced=22 podsCapacity=25", "change - : 3 pods, closes N-CAP", unknownRoom, isNotReady}},
 		{"rule 2: no node can come", ready, []collecttest.Series{pods("25")}, pool("general", "replicas: 3", used, "True"),
-			[]string{"N-CAP Gives: podsShortfall=1 podsAdded=4 podsPlaced=22 podsCapacity=25", "change - : 3 pods, closes N-CAP", "NotReady"}},
+			[]string{"N-CAP Gives: podsShortfall=1 podsAdded=4 podsPlaced=22 podsCapacity=25", "change - : 3 pods, closes N-CAP", isNotReady}},
 		{"rule 5: a node can come", ready, []collecttest.Series{pods("25")}, pool("general", "limits: {cpu: '100'}", used, "True"),
-			[]string{"N-AUTO Watch: podsShortfall=1 podsAdded=4 podsPlaced=22 podsCapacity=25", unknownRoom, "Unknown"}},
+			[]string{"N-AUTO Watch: podsShortfall=1 podsAdded=4 podsPlaced=22 podsCapacity=25", unknownRoom, isUnknown}},
 		// A /27 has 32 addresses, 29 for pods: 20 are taken and six come.
-		{"a range large enough", ready, []collecttest.Series{cidr("node-a/10.42.0.0/27 1")}, "", []string{"Ready"}},
+		{"a range large enough", ready, []collecttest.Series{cidr("node-a/10.42.0.0/27 1")}, "", []string{isReady}},
 		// A /28 has 13 for 26, and one of 30 or more leaves none.
 		{"a range too small", ready, []collecttest.Series{cidr("node-a/10.42.0.0/28 1")}, "",
-			[]string{"N-ADDR Tight: podsShortfall=11 podsAdded=4 podsPlaced=20 podsCapacity=13" + byRange, "AtRisk"}},
+			[]string{"N-ADDR Tight: podsShortfall=11 podsAdded=4 podsPlaced=20 podsCapacity=13" + byRange, isAtRisk}},
 		{"a range of one address", ready, []collecttest.Series{cidr("node-a/10.42.0.0/32 1")}, "",
-			[]string{"N-ADDR Tight: podsShortfall=24 podsAdded=4 podsPlaced=20 podsCapacity=0" + byRange, "AtRisk"}},
+			[]string{"N-ADDR Tight: podsShortfall=24 podsAdded=4 podsPlaced=20 podsCapacity=0" + byRange, isAtRisk}},
 		{"a range too small for the margin", ready, []collecttest.Series{cidr("node-a/10.42.0.0/27 1"), across(collect.QueryNodePods, "node-a/false 24")}, "",
-			[]string{"N-ADDR Tight: podsShortfall=1 podsAddedWithMargin=6 podsPlaced=24 podsCapacity=29" + byRange, "AtRisk"}},
+			[]string{"N-ADDR Tight: podsShortfall=1 podsAddedWithMargin=6 podsPlaced=24 podsCapacity=29" + byRange, isAtRisk}},
 		{"pods on the host's network take no address", strings.Replace(ready, "spec: {containers", "spec: {hostNetwork: true, containers", 1),
-			[]collecttest.Series{cidr("node-a/10.42.0.0/27 1"), across(collect.QueryNodePods, "node-a/false 29, node-a/true 2")}, "", []string{"Ready"}},
+			[]collecttest.Series{cidr("node-a/10.42.0.0/27 1"), across(collect.QueryNodePods, "node-a/false 29, node-a/true 2")}, "", []string{isReady}},
 		{"both the range and the pods", ready, []collecttest.Series{pods("25"), cidr("node-a/10.42.0.0/28 1")}, "",
-			[]string{"N-CAP Gives: podsShortfall=11 podsAdded=4 podsPlaced=20 podsCapacity=13" + byRange, "change - : 13 pods, closes N-CAP", unknownRoom, "NotReady"}},
-		{"a range in IPv6", ready, []collecttest.Series{cidr("node-a/fd00:10:42::/126 1")}, "", []string{"Ready"}},
-		{"no range", ready, []collecttest.Series{cidr("node-a 1")}, "", []string{"PodIPsNotRead prometheus:nodes/node-a: [N-ADDR]", "Ready"}},
+			[]string{"N-CAP Gives: podsShortfall=11 podsAdded=4 podsPlaced=20 podsCapacity=13" + byRange, "change - : 13 pods, closes N-CAP", unknownRoom, isNotReady}},
+		{"a range in IPv6", ready, []collecttest.Series{cidr("node-a/fd00:10:42::/126 1")}, "", []string{isReady}},
+		{"no range", ready, []collecttest.Series{cidr("node-a 1")}, "", []string{"PodIPsNotRead prometheus:nodes/node-a: [N-ADDR]", isReady}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := loaded(t, 300)
@@ -244,7 +255,7 @@ func TestNodesTogether(t *testing.T) {
 			"memoryShortfall=573741824 memoryAdded=1073741824 memoryPlaced=9500000000 memoryCapacity=10000000000 " +
 			"podsShortfall=1 podsAdded=4 podsPlaced=22 podsCapacity=25",
 		// 1,110,612,736 bytes, rounded up to a mebibyte.
-		"change - : 1.5 cores, 1111490560 bytes, 3 pods, closes N-CAP", unknownRoom, "NotReady"})
+		"change - : 1.5 cores, 1111490560 bytes, 3 pods, closes N-CAP", unknownRoom, isNotReady})
 }
 
 // N-FIT compares a pod's peak request with the largest node, whatever the
@@ -296,32 +307,32 @@ func TestNodesUnread(t *testing.T) {
 		series        collecttest.Series
 		want          []string
 	}{
-		{"no series", ready, "7", across(collect.QueryNodeAllocatable, ""), []string{"Unknown"}},
-		{"no allocatable", ready, "7", fails(collect.QueryNodeAllocatable), []string{"AnswerCut prometheus:Q-NALLOC: " + layer, "Unknown"}},
-		{"no requests", ready, "8.5", fails(collect.QueryNodeRequested), []string{"AnswerCut prometheus:Q-NREQ: " + scaler, "Unknown"}},
-		{"no request at all", ready, "8.5", across(collect.QueryNodeRequested, ""), []string{"NoSeries prometheus:Q-NREQ: " + scaler, "Unknown"}},
-		{"no pods, and too few cores", ready, "7.5", fails(collect.QueryNodePods),
-			[]string{tight, raise, "AnswerCut prometheus:Q-NPODS: [N-CAP N-HEAD N-AUTO N-ADDR]", unknownRoom, "Unknown"}},
-		{"no ranges", ready, "7", fails(collect.QueryNodeRanges), []string{"AnswerCut prometheus:Q-NCIDR: [N-CAP N-ADDR]", "Unknown"}},
-		{"no autoscaler, and enough", ready, "7", fails(collect.QueryNodeAutoscaler), []string{"Ready"}},
-		{"no autoscaler, and too few cores", ready, "7.5", fails(collect.QueryNodeAutoscaler),
-			[]string{tight, raise, "AnswerCut prometheus:Q-CAS: " + scaler, unknownRoom, "Unknown"}},
-		{"a node without its memory", ready, "7", across(collect.QueryNodeAllocatable, "node-a/cpu 10, node-a/pods 110"), []string{"NoSeries prometheus:Q-NALLOC: " + layer, "Unknown"}},
-		{"pods on a node that is not listed", ready, "7", across(collect.QueryNodePods, "node-a/false 20, node-b/false 1"), []string{"NoSeries prometheus:Q-NALLOC: " + layer, "Unknown"}},
+		{"no series", ready, "7", across(collect.QueryNodeAllocatable, ""), []string{isUnknown}},
+		{"no allocatable", ready, "7", fails(collect.QueryNodeAllocatable), []string{"AnswerCut prometheus:Q-NALLOC: " + layer, isUnknown}},
+		{"no requests", ready, lacking, fails(collect.QueryNodeRequested), []string{"AnswerCut prometheus:Q-NREQ: " + scaler, isUnknown}},
+		{"no request at all", ready, lacking, across(collect.QueryNodeRequested, ""), []string{"NoSeries prometheus:Q-NREQ: " + scaler, isUnknown}},
+		{"no pods, and too few cores", ready, tightly, fails(collect.QueryNodePods),
+			[]string{tight, raise, "AnswerCut prometheus:Q-NPODS: [N-CAP N-HEAD N-AUTO N-ADDR]", unknownRoom, isUnknown}},
+		{"no ranges", ready, "7", fails(collect.QueryNodeRanges), []string{"AnswerCut prometheus:Q-NCIDR: [N-CAP N-ADDR]", isUnknown}},
+		{"no autoscaler, and enough", ready, "7", fails(collect.QueryNodeAutoscaler), []string{isReady}},
+		{"no autoscaler, and too few cores", ready, tightly, fails(collect.QueryNodeAutoscaler),
+			[]string{tight, raise, "AnswerCut prometheus:Q-CAS: " + scaler, unknownRoom, isUnknown}},
+		{"a node without its memory", ready, "7", across(collect.QueryNodeAllocatable, "node-a/cpu 10, node-a/pods 110"), []string{"NoSeries prometheus:Q-NALLOC: " + layer, isUnknown}},
+		{"pods on a node that is not listed", ready, "7", across(collect.QueryNodePods, "node-a/false 20, node-b/false 1"), []string{"NoSeries prometheus:Q-NALLOC: " + layer, isUnknown}},
 		// Its request may not be on a node yet.
-		{"a pod that is not ready, with room for it", starting, "6.5", across(collect.QueryNodeAutoscaler, ""), []string{"Ready"}},
-		{"a pod that is not ready, without", starting, "7", across(collect.QueryNodeAutoscaler, ""), []string{"AnswerUnknown nodes: pods not ready yet: " + layer, "Unknown"}},
+		{"a pod that is not ready, with room for it", starting, "6.5", across(collect.QueryNodeAutoscaler, ""), []string{isReady}},
+		{"a pod that is not ready, without", starting, "7", across(collect.QueryNodeAutoscaler, ""), []string{"AnswerUnknown nodes: pods not ready yet: " + layer, isUnknown}},
 		{"a workload without a baseline", ready + strings.Replace(workload("web", requested), "status: {replicas: 2}", tenPods, 1) + pdb("web", "web", fine), "7",
-			across(collect.QueryNodeAutoscaler, ""), []string{uncounted, "NoBaselineData Deployment/web: " + projected, "Unknown"}},
+			across(collect.QueryNodeAutoscaler, ""), []string{uncounted, "NoBaselineData Deployment/web: " + projected, isUnknown}},
 		{"a namespace without samples", ready, "7", is(collect.QuerySamples, ""),
-			[]string{uncounted, "NoBaselineData prometheus:shop/2026-12-24T07:00:00Z/2026-12-24T22:00:00Z: " + projected, "Unknown"}},
+			[]string{uncounted, "NoBaselineData prometheus:shop/2026-12-24T07:00:00Z/2026-12-24T22:00:00Z: " + projected, isUnknown}},
 		// What lacks is the least: no value would close the finding.
-		{"too few cores, and a workload without a baseline", ready + strings.Replace(workload("web", requested), "status: {replicas: 2}", tenPods, 1) + pdb("web", "web", fine), "8.5",
-			across(collect.QueryNodeAutoscaler, ""), []string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", uncounted, unknownRoom, "NoBaselineData Deployment/web: " + projected, "NotReady"}},
-		{"too few cores, and a pod that is not ready", starting, "8.5", across(collect.QueryNodeAutoscaler, ""),
-			[]string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", "AnswerUnknown nodes: pods not ready yet: " + layer, unknownRoom, "NotReady"}},
+		{"too few cores, and a workload without a baseline", ready + strings.Replace(workload("web", requested), "status: {replicas: 2}", tenPods, 1) + pdb("web", "web", fine), lacking,
+			across(collect.QueryNodeAutoscaler, ""), []string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", uncounted, unknownRoom, "NoBaselineData Deployment/web: " + projected, isNotReady}},
+		{"too few cores, and a pod that is not ready", starting, lacking, across(collect.QueryNodeAutoscaler, ""),
+			[]string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", "AnswerUnknown nodes: pods not ready yet: " + layer, unknownRoom, isNotReady}},
 		{"a pod whose overhead is not known", strings.Replace(ready, "spec: {containers", "spec: {runtimeClassName: gvisor, containers", 1), "7",
-			across(collect.QueryNodeAutoscaler, ""), []string{uncounted, "Unknown"}},
+			across(collect.QueryNodeAutoscaler, ""), []string{uncounted, isUnknown}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ofNodes(t, reviewed(t, loaded(t, 300), tc.objects, placed(tc.cores, tc.series)))
@@ -351,15 +362,15 @@ func TestNodePoolsRead(t *testing.T) {
 		answer               []collecttest.Answer
 		want                 []string
 	}{
-		{"off", "7.5", object, false, nil, []string{unknownRoom}},
-		{"on", "7.5", object, true, nil, nil},
+		{"off", tightly, object, false, nil, []string{unknownRoom}},
+		{"on", tightly, object, true, nil, nil},
 		{"nothing lacks", "7", object, true, []collecttest.Answer{listed(timeout)}, nil},
-		{"the list fails", "7.5", object, true, []collecttest.Answer{listed(timeout)}, []string{"AnswerCut kubernetes:NodePool" + checks, unknownRoom}},
-		{"one fails", "7.5", object, true, []collecttest.Answer{{Tool: get, APIVersion: kind[0], Kind: kind[1], Name: "general", Fail: timeout}},
+		{"the list fails", tightly, object, true, []collecttest.Answer{listed(timeout)}, []string{"AnswerCut kubernetes:NodePool" + checks, unknownRoom}},
+		{"one fails", tightly, object, true, []collecttest.Answer{{Tool: get, APIVersion: kind[0], Kind: kind[1], Name: "general", Fail: timeout}},
 			[]string{"AnswerCut kubernetes:NodePool/general" + checks, unknownRoom}},
-		{"one of another shape", "7.5", strings.Replace(object, "{cpu: '100', memory", "{cpu: plenty, memory", 1), true, nil,
+		{"one of another shape", tightly, strings.Replace(object, "{cpu: '100', memory", "{cpu: plenty, memory", 1), true, nil,
 			[]string{"AnswerUnknown kubernetes:NodePool/general" + checks, unknownRoom}},
-		{"too many", "7.5", many.String(), true, nil, []string{"AnswerCut kubernetes:NodePool" + checks, unknownRoom}},
+		{"too many", tightly, many.String(), true, nil, []string{"AnswerCut kubernetes:NodePool" + checks, unknownRoom}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := loaded(t, 300)
@@ -391,7 +402,7 @@ func TestNodesOfSeveralClusters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expect(t, "the nodes", ofNodes(t, res), []string{"NoSeries prometheus: the nodes of several clusters: " + nodeLayer, "Unknown"})
+	expect(t, "the nodes", ofNodes(t, res), []string{"NoSeries prometheus: the nodes of several clusters: " + nodeLayer, isUnknown})
 	asked := 0
 	for _, s := range series {
 		if s.Namespace == "" && !slices.ContainsFunc(replay.Unused(), func(u string) bool { return strings.HasPrefix(u, string(s.Query)+" ") }) {
@@ -411,7 +422,7 @@ func TestVerdicts(t *testing.T) {
 	unread := collecttest.Answer{Tool: list, APIVersion: vpaAPI, Kind: kindVPA, Namespace: shop, Fail: timeout}
 	for _, tc := range []struct {
 		name, objects string
-		april         int32
+		spring        int32
 		series        []collecttest.Series
 		answers       []collecttest.Answer
 		want          string
@@ -426,9 +437,9 @@ func TestVerdicts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := loaded(t, 300)
-			april := in.Spec.Peaks[0]
-			april.Name, april.Start, april.End, april.LoadPercent = "april", at("2027-04-01T07:00:00Z"), at("2027-04-01T22:00:00Z"), tc.april
-			in.Spec.Peaks = append(in.Spec.Peaks, april)
+			spring := in.Spec.Peaks[0]
+			spring.Name, spring.Start, spring.End, spring.LoadPercent = "spring", at("2027-04-01T07:00:00Z"), at("2027-04-01T22:00:00Z"), tc.spring
+			in.Spec.Peaks = append(in.Spec.Peaks, spring)
 			res := reviewed(t, in, tc.objects, tc.series, tc.answers...)
 			if got := fmt.Sprintf("%s %s: %s", res.Verdicts[0].Verdict, res.Verdicts[1].Verdict, res.Counts.Verdict); got != tc.want {
 				t.Errorf("verdicts %s, want %s\n%v\n%v", got, tc.want, findings(res), blind(res))
@@ -440,8 +451,9 @@ func TestVerdicts(t *testing.T) {
 // The names the result holds are the nodes' and the pools': no range, and
 // no more than ten nodes of those that have none.
 func TestNodesNamed(t *testing.T) {
-	var alloc, ranges []string
-	for i := range 30 {
+	const nodes = 30
+	alloc, ranges := make([]string, 0, 3*nodes), make([]string, 0, nodes)
+	for i := range nodes {
 		name := fmt.Sprintf("node-%02d", i)
 		alloc = append(alloc, name+"/cpu 10", name+"/memory 6.8719476736e+10", name+"/pods 110")
 		if i%2 == 0 {
@@ -452,7 +464,7 @@ func TestNodesNamed(t *testing.T) {
 	}
 	res := reviewed(t, loaded(t, 300), ready, placed("", across(collect.QueryNodeAllocatable, strings.Join(alloc, ", ")), across(collect.QueryNodeRanges, strings.Join(ranges, ", ")),
 		across(collect.QueryNodeRequested, "node-00/cpu 1"), across(collect.QueryNodePods, "node-01/false 5")))
-	expect(t, "the nodes", ofNodes(t, res), []string{"PodIPsNotRead prometheus:nodes/node-00, node-02, node-04, node-06, node-08, node-10, node-12, node-14, node-16, node-18 and 5 more: [N-ADDR]", "Ready"})
+	expect(t, "the nodes", ofNodes(t, res), []string{"PodIPsNotRead prometheus:nodes/node-00, node-02, node-04, node-06, node-08, node-10, node-12, node-14, node-16, node-18 and 5 more: [N-ADDR]", isReady})
 	if raw := fmt.Sprintf("%+v", res); strings.Contains(raw, "10.42.") {
 		t.Error("a range is in the result")
 	}
@@ -472,10 +484,10 @@ func TestNodesExtreme(t *testing.T) {
 	for i := range 120 {
 		groups = append(groups, fmt.Sprintf("node_group_max_count/pool-%03d 3", i), fmt.Sprintf("node_group_target_count/pool-%03d 1", i))
 	}
-	res = reviewed(t, in, ready, placed("8.5", across(collect.QueryNodeAutoscaler, "max_nodes_count 360, nodes_count/ready 120, "+strings.Join(groups, ", ")+noLimits)))
-	expect(t, "many groups", ofNodes(t, res), []string{"N-AUTO Watch: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10 cpuRoom=unbounded nodeRoom=240 nodeGroups=120", unknownRoom, "Unknown"})
+	res = reviewed(t, in, ready, placed(lacking, across(collect.QueryNodeAutoscaler, "max_nodes_count 360, nodes_count/ready 120, "+strings.Join(groups, ", ")+noLimits)))
+	expect(t, "many groups", ofNodes(t, res), []string{"N-AUTO Watch: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10 cpuRoom=unbounded nodeRoom=240 nodeGroups=120", unknownRoom, isUnknown})
 	for _, hostile := range []string{"max_nodes_count 5, nodes_count/ready 3, node_group_max_count/a\u202eb 5", "max_nodes_count +Inf, nodes_count/ready 3", "max_nodes_count -1", "max_nodes_count NaN"} {
-		res = reviewed(t, in, ready, placed("8.5", across(collect.QueryNodeAutoscaler, hostile)))
+		res = reviewed(t, in, ready, placed(lacking, across(collect.QueryNodeAutoscaler, hostile)))
 		expect(t, hostile, unmeasured(t, res), []string{"AnswerUnknown prometheus:Q-CAS: [N-CAP N-HEAD N-AUTO]", unknownRoom})
 	}
 }

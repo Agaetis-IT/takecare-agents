@@ -248,7 +248,7 @@ func (a *autoscaling) pool(p *nodePool) {
 	a.from = append(a.from, kind+"/"+p.name+": spec.limits")
 	if !p.static && !p.leaving && p.ready == metav1.ConditionTrue && (p.nodesLimit != nil || p.limits != amounts{}) {
 		group, _, _ := strings.Cut(mcp.CoachNodePool[0], "/")
-		a.bounds = append(a.bounds, stop{&v1alpha1.ObjectReference{Group: group, Kind: kind, Name: p.name}, [3]string{"spec.limits", "spec.limits", "spec.limits"}})
+		a.bounds = append(a.bounds, stop{&v1alpha1.ObjectReference{Group: group, Kind: kind, Name: p.name}, [3]string{fieldLimits, fieldLimits, fieldLimits}})
 	}
 	if adds {
 		a.leave(left)

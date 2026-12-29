@@ -43,6 +43,9 @@ const (
 	podRanges = "assumes pod addresses from each node's pod range (host-local allocation)"
 	// refNodes is the ref of a blind spot on what the nodes will hold.
 	refNodes = "nodes"
+	// The fields several checks name.
+	fieldPodSpec = "spec.template.spec"
+	fieldLimits  = "spec.limits"
 )
 
 // demand is what the scope's workloads ask of the nodes at a peak, over all
@@ -363,15 +366,14 @@ func (c *capacity) short(d *demand) bool {
 	return false
 }
 
-// placed runs N-FIT, N-CAP, N-HEAD, N-AUTO and N-ADDR at a peak. a is nil
-// when no peak so far lacks anything.
-func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *autoscaling) {
+// fit runs N-FIT at a peak.
+func (rv *review) fit(peak v1alpha1.PeakName, c *capacity, d *demand) {
 	for _, f := range d.fits {
 		var facts []v1alpha1.PeakFact
 		for i, r := range resources {
 			if f.request[i] > c.largest[i] {
 				name := nodeResources[i].name
-				facts = append(facts, v1alpha1.PeakFact{Name: name + "PeakRequest", Value: written(r, f.request[i]), From: "spec.template.spec"},
+				facts = append(facts, v1alpha1.PeakFact{Name: name + "PeakRequest", Value: written(r, f.request[i]), From: fieldPodSpec},
 					v1alpha1.PeakFact{Name: name + "LargestNode", Value: written(r, c.largest[i]), From: string(QueryNodeAllocatable)})
 			}
 		}
@@ -379,6 +381,12 @@ func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *auto
 			rv.findAt(peak, v1alpha1.CheckNodeFit, v1alpha1.PeakGives, f.w.ref, f.w.object(), facts...)
 		}
 	}
+}
+
+// placed runs N-FIT, N-CAP, N-HEAD, N-AUTO and N-ADDR at a peak. a is nil
+// when no peak so far lacks anything.
+func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *autoscaling) {
+	rv.fit(peak, c, d)
 	if d.uncounted {
 		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, refNodes+": workloads not counted", nodeChecks)
 	}
