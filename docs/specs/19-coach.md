@@ -690,7 +690,7 @@ The engine is the other roles': a kagent `Agent` named `takecare-coach-<name>`, 
 **Limits of the run:**
 
 - The message holds at most 256 KiB (`MaxMessageBytes`): a review may hold 512 KiB of results beside its floor, more than a model with a context of 200,000 tokens reads, and 256 KiB of JSON is at most about 90,000 tokens, which leaves room for the instructions, the agent's tool calls and its answer. The previous reviews are cut first, then the floor's lines and its incomplete workloads, each at most 64 KiB in any case, then the notes, the blind spots, the changes and the findings, from the end of each list. Each list says how many entries it leaves out, and the record keeps them all.
-- The names the message shows, taken from the cluster, lose their control and invisible characters and keep at most 4 combining marks in a row, so that a name holds nothing its reader does not see; accented text in any language stays whole.
+- The names the message shows, taken from the cluster, lose their control, format and other invisible characters, the variation selectors, the characters that are blank on the screen (blank braille, the Khitan filler, the null notehead) and the combining marks past 8 in a row; wide spaces stay. A written language keeps its letters and its accents. It loses the zero-width joiner and non-joiner, which Hindi and Persian use to choose a letter's shape.
 - The agent's order of the findings is not stored: `status.findings` stays sorted by severity (§6.1).
 - A review resumed after a stop keeps its first deadline, so one resumed past it ends `Failed`: a restart never lengthens a review.
 - A summary on a peak the review does not hold is dropped without being counted, unlike an unknown id.
