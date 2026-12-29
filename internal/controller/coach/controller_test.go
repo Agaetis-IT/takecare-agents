@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -444,10 +445,12 @@ func startMap(t *testing.T, entries map[string]string) string {
 // and does not stop it; no route for the report connector (the
 // operator's). Each route is controlled by
 // the Coach. Practitioner and Expert work as Apprentice in 1.0. Deleted,
-// the finalizer removes its routes and its agent, then lets it go.
+// the finalizer removes its routes, its agent and its metrics' series, then
+// lets it go.
 func TestRoutes(t *testing.T) {
 	t.Parallel()
-	f := start(t)
+	m := testMetrics(t)
+	f := start(t, func(r *Reconciler) { r.Metrics = m })
 	f.platform(t)
 	f.connector(t, connK8s, v1alpha1.ConnectorCluster, k8sTools, true)
 	f.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{collect.QueryTool, queryRange}), true)
@@ -541,8 +544,11 @@ func TestRoutes(t *testing.T) {
 		return got == `mcp.tool.name in ["pods_list", "resources_list"]` && !strings.Contains(objs, connDep), got + " / " + objs
 	})
 
-	// Deletion: the finalizer removes the routes and the agent, then lets
-	// the Coach go.
+	// Deletion: the finalizer removes the routes, the agent and the series,
+	// then lets the Coach go.
+	if n := testutil.CollectAndCount(m.Findings); n == 0 {
+		t.Error("the Coach has no findings series")
+	}
 	if err := f.c.Delete(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
@@ -552,6 +558,9 @@ func TestRoutes(t *testing.T) {
 		_, agentErr := f.get(agentGVK, engineNS, coachAgent)
 		return apierrors.IsNotFound(err) && len(objs) == 0 && apierrors.IsNotFound(agentErr), fmt.Sprint(err, objs, agentErr)
 	})
+	if n := testutil.CollectAndCount(m.Findings) + testutil.CollectAndCount(m.Readiness); n != 0 {
+		t.Errorf("%d series of a Coach that is gone", n)
+	}
 }
 
 // Without a usable cluster connector the Coach cannot read the workloads

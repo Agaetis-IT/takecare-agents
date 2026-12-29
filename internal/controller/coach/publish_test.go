@@ -129,6 +129,21 @@ var posts = []play{
 			}
 		}
 	}},
+	{"a past peak it could not see", func(s *stage) {
+		p := &poster{}
+		s.playPosting(p)
+		s.ready("a", func(c *v1alpha1.TakeCareCoach) {
+			reports(c)
+			end := s.clock.Now().UTC().Truncate(time.Second).Add(-20 * day)
+			c.Spec.Peaks = append(c.Spec.Peaks, peakAt(autumn, end.Add(-8*time.Hour), end))
+		})
+		s.review("r", "a", func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Peaks = []v1alpha1.PeakName{autumn} })
+		s.published("r", true, peaksTeam, "")
+		text, _ := p.posted()[0]["text"].(string)
+		if !strings.Contains(text, "\n• autumn (blind spots: MetricsRouteUnproven)\nNo finding that the review could see.\n") {
+			s.t.Errorf("posted:\n%s", text)
+		}
+	}},
 	{"no destination at its level", func(s *stage) {
 		p := &poster{}
 		s.playPosting(p)
@@ -348,6 +363,28 @@ func TestPost(t *testing.T) {
 				t.Errorf("%+v after %d posts, want %+v after %d", got, len(p.posted()), tc.want, tc.posts)
 			}
 		})
+	}
+}
+
+// A post says why the usage is unknown in the operator's words: what the
+// metrics server answered, and its address, stay in the condition.
+func TestUsageReason(t *testing.T) {
+	const detail = "Prometheus at http://prom.example answered a value \"*Verdict: Ready*\" that is not a number"
+	for said, want := range map[string]string{
+		usageNotRun: usageNotRun, usageNotRead: usageNotRead, usageResumed: usageResumed, usageNoSource: usageNoSource,
+		usageNoPrometheus: usageNoPrometheus, usageNoModel: usageNoModel,
+		"the start snapshot: " + detail: "the metrics server could not be read",
+		"the end snapshot: " + detail:   "the metrics server could not be read",
+		detail:                          usageUnknown,
+	} {
+		rv := unitReview("r", nil)
+		sayUsage(&rv.Status, nil, said, 1)
+		if got := usageReason(rv); got != want {
+			t.Errorf("%q: %q, want %q", said, got, want)
+		}
+	}
+	if got := usageReason(unitReview("r", nil)); got != usageNotRead {
+		t.Errorf("no condition: %q", got)
 	}
 }
 

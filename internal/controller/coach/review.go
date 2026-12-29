@@ -59,6 +59,12 @@ const (
 	usageNotRun  = "the review's agent did not run"
 	usageNotRead = "the review was stopped before its usage was read"
 	usageResumed = "the operator restarted during the review: its start was not measured"
+
+	usageNoSource     = "the operator measures no usage"
+	usageNoPrometheus = "the platform declares no Prometheus (observability.metrics.prometheusURL)"
+	usageNoModel      = "the Coach's model is not resolved"
+	// usageUnknown is what a message says of any other reason.
+	usageUnknown = "it could not be measured"
 )
 
 // collected says whether a review holds the collector's facts: they are
@@ -190,7 +196,9 @@ func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakRevi
 	}
 	began := w.now()
 	res, err := collect.Collect(cctx, w.Caller, in)
-	w.Metrics.collected(c.Name, w.now().Sub(began))
+	if ctx.Err() == nil { // one cut short, its review gone or the operator stopping, measures nothing
+		w.Metrics.collected(c, w.now().Sub(began))
+	}
 	switch {
 	case errors.Is(err, collect.ErrUnknownPeak):
 		return failUnknownPeak, err
@@ -297,15 +305,15 @@ func unfinished(h records, rv *v1alpha1.TakeCarePeakReview) bool {
 // at a time; without one, it says why.
 func (w *Runner) meter(ctx context.Context, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, approximate bool) (*usage.Meter, string) {
 	if w.Usage == nil {
-		return nil, "the operator measures no usage"
+		return nil, usageNoSource
 	}
 	src := w.Usage(p)
 	if src == nil {
-		return nil, "the platform declares no Prometheus (observability.metrics.prometheusURL)"
+		return nil, usageNoPrometheus
 	}
 	name, _, _ := roleagent.Model(p, c.Spec.Model)
 	if name == "" {
-		return nil, "the Coach's model is not resolved"
+		return nil, usageNoModel
 	}
 	var pricing *v1alpha1.Pricing
 	for _, m := range p.Spec.Models {

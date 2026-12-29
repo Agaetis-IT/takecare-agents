@@ -564,7 +564,7 @@ func TestPrevious(t *testing.T) {
 		})
 	}
 	now := said("now", 0, func(rv *v1alpha1.TakeCarePeakReview) {
-		rv.Status.Peaks = []v1alpha1.ReviewedPeak{{Name: winter}, {Name: spring}, {Name: "autumn"}}
+		rv.Status.Peaks = []v1alpha1.ReviewedPeak{{Name: winter}, {Name: spring}, {Name: autumn}}
 	})
 	h := records{now,
 		said("silent", 1, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Silent = true }),

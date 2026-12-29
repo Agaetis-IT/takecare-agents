@@ -30,6 +30,7 @@ const (
 	uidCoach   = types.UID("uid-coach")
 	winter     = "winter"
 	spring     = "spring"
+	autumn     = "autumn"
 	declaredBy = v1alpha1.PeakReviewTriggerDeclared
 	beforeBy   = v1alpha1.PeakReviewTriggerBefore
 	afterBy    = v1alpha1.PeakReviewTriggerAfter

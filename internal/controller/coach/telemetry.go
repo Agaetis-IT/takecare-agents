@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -18,6 +19,8 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
@@ -61,6 +64,24 @@ type ReviewMetrics struct {
 	Findings  *prometheus.GaugeVec
 	Readiness *prometheus.GaugeVec
 	Collect   *prometheus.HistogramVec
+
+	// gone are the Coaches forgotten, by UID: a run of theirs may still end,
+	// and another Coach may take the name. One small entry per Coach deleted
+	// while this operator runs. mu orders them with the writes.
+	mu   sync.Mutex
+	gone map[types.UID]bool
+}
+
+// of runs a write of a Coach's series, unless that Coach is gone.
+func (m *ReviewMetrics) of(coach types.UID, write func()) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.gone[coach] {
+		write()
+	}
 }
 
 // NewReviewMetrics registers the Coach's metrics, or returns the ones
@@ -105,13 +126,15 @@ func register[T prometheus.Collector](reg prometheus.Registerer, c T) (T, error)
 }
 
 // End counts a review that ended. Each writer of an end calls it only when
-// its own patch ended the review, so that a review counts once.
+// its own patch ended the review, so that a review counts once. One whose
+// Coach, its controller, is gone counts for nobody.
 func (m *ReviewMetrics) End(rv *v1alpha1.TakeCarePeakReview, result string) {
-	if m == nil {
-		return
+	var coach types.UID
+	if ref := metav1.GetControllerOf(rv); ref != nil {
+		coach = ref.UID
 	}
 	trigger := cmp.Or(rv.Spec.Trigger, v1alpha1.PeakReviewTriggerOnDemand)
-	m.Ended.WithLabelValues(rv.Spec.CoachRef.Name, string(trigger), result).Inc()
+	m.of(coach, func() { m.Ended.WithLabelValues(rv.Spec.CoachRef.Name, string(trigger), result).Inc() })
 }
 
 // resultOf is the result of an outcome the runner wrote.
@@ -130,9 +153,10 @@ func resultOf(st *v1alpha1.TakeCarePeakReviewStatus) string {
 // Record sets the Coach's gauges from its records, the newest first: at a
 // leader's start too, since every Coach is reconciled then.
 func (m *ReviewMetrics) Record(c *v1alpha1.TakeCareCoach, h records, now time.Time) {
-	if m == nil {
-		return
-	}
+	m.of(c.UID, func() { m.record(c, h, now) })
+}
+
+func (m *ReviewMetrics) record(c *v1alpha1.TakeCareCoach, h records, now time.Time) {
 	found := map[[2]string]int{}
 	if i := slices.IndexFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool {
 		return rv.Status.Phase == v1alpha1.RunCompleted && !rv.Spec.Silent
@@ -163,18 +187,23 @@ func (m *ReviewMetrics) Record(c *v1alpha1.TakeCareCoach, h records, now time.Ti
 	}
 }
 
-func (m *ReviewMetrics) collected(coach string, d time.Duration) {
-	if m != nil {
-		m.Collect.WithLabelValues(coach).Observe(d.Seconds())
-	}
+func (m *ReviewMetrics) collected(c *v1alpha1.TakeCareCoach, d time.Duration) {
+	m.of(c.UID, func() { m.Collect.WithLabelValues(c.Name).Observe(d.Seconds()) })
 }
 
-// Forget removes a Coach's series, when it goes.
-func (m *ReviewMetrics) Forget(coach string) {
+// Forget removes a Coach's series, when it goes: no review of its that ends
+// later brings one back.
+func (m *ReviewMetrics) Forget(c *v1alpha1.TakeCareCoach) {
 	if m == nil {
 		return
 	}
-	of := prometheus.Labels{labelCoach: coach}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.gone == nil {
+		m.gone = map[types.UID]bool{}
+	}
+	m.gone[c.UID] = true
+	of := prometheus.Labels{labelCoach: c.Name}
 	m.Ended.DeletePartialMatch(of)
 	m.Findings.DeletePartialMatch(of)
 	m.Readiness.DeletePartialMatch(of)

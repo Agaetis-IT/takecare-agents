@@ -15,6 +15,8 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
@@ -214,15 +216,90 @@ func TestGauges(t *testing.T) {
 	d.tick()
 	want("a better one", 0, map[v1alpha1.PeakVerdict]float64{v1alpha1.PeakReady: 1, v1alpha1.PeakUnknown: 1})
 
-	m.End(unitReview("x", nil), resultCompleted)
-	m.collected(coachName, time.Second)
-	m.collected("other", time.Second)
-	m.Forget(coachName)
-	if n := testutil.CollectAndCount(m.Findings) + testutil.CollectAndCount(m.Readiness) + testutil.CollectAndCount(m.Ended); n != 0 {
-		t.Errorf("%d series left after the Coach went", n)
+	c := d.coach()
+	other := c.DeepCopy()
+	other.Name, other.UID = otherCoach, uidOther
+	all := func(c *v1alpha1.TakeCareCoach) {
+		m.End(unitReview("x", func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Spec.CoachRef.Name, rv.OwnerReferences = c.Name, []metav1.OwnerReference{*ownerRef(c)}
+		}), resultCompleted)
+		m.collected(c, time.Second)
+		m.Record(c, nil, d.now)
 	}
-	if n := testutil.CollectAndCount(m.Collect); n != 1 {
-		t.Errorf("%d collection series, want the other Coach's", n)
+	all(c)
+	all(other)
+	m.Forget(c)
+	all(c) // a run and a reconcile that end late
+	counts := func() [4]int {
+		return [4]int{testutil.CollectAndCount(m.Ended), testutil.CollectAndCount(m.Collect), testutil.CollectAndCount(m.Findings), testutil.CollectAndCount(m.Readiness)}
+	}
+	alone := [4]int{1, 1, len(layers) * len(severities), len(readinessSet)}
+	if got := counts(); got != alone {
+		t.Errorf("series %v once the Coach went, want the other's: %v", got, alone)
+	}
+	// Another Coach of its name has its own.
+	next := c.DeepCopy()
+	next.UID = "uid-next"
+	all(next)
+	for i, n := range counts() {
+		if n != 2*alone[i] {
+			t.Errorf("series %v with another Coach of its name", counts())
+		}
+	}
+}
+
+// A Coach deleted while its review collects leaves no series behind,
+// whether its review goes with it or a finalizer keeps it to its end.
+func TestADeletedCoachLeavesNoSeries(t *testing.T) {
+	t.Parallel()
+	for name, kept := range map[string]bool{"its review gone": false, "its review kept": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fakeStage(t)
+			open := s.ground.close()
+			defer open()
+			m := testMetrics(t)
+			c := s.ready("a", nil)
+			s.play(func(w *Runner) { w.Metrics = m })
+			s.review("r", "a", func(rv *v1alpha1.TakeCarePeakReview) {
+				if kept {
+					rv.Finalizers = []string{"test.example/keep"}
+				}
+			})
+			rv := s.phase("r", v1alpha1.RunRunning, "")
+			eventually(t, "the collection", func() (bool, string) { return len(s.ground.collections()) > 0, "" })
+			// As the finalizer, then the garbage collector.
+			m.Forget(c)
+			if err := s.c.Delete(t.Context(), c); err != nil {
+				t.Fatal(err)
+			}
+			s.delete(rv)
+			if kept {
+				s.nothing(s.phase("r", v1alpha1.RunFailed, errGone.Error()))
+			}
+			eventually(t, "the run ended", func() (bool, string) { return !s.w.Holds(client.ObjectKeyFromObject(rv)), "" })
+			s.halt()
+			if ended, collect := testutil.CollectAndCount(m.Ended), testutil.CollectAndCount(m.Collect); ended+collect != 0 {
+				t.Errorf("%d ends and %d collections of a Coach that is gone", ended, collect)
+			}
+		})
+	}
+}
+
+// A collection cut short by the operator's stop measures nothing.
+func TestACollectionCutShortIsNotMeasured(t *testing.T) {
+	t.Parallel()
+	s := fakeStage(t)
+	open := s.ground.close()
+	defer open()
+	m := testMetrics(t)
+	s.ready("a", nil)
+	s.play(func(w *Runner) { w.Metrics = m })
+	s.review("r", "a", nil)
+	eventually(t, "the collection", func() (bool, string) { return len(s.ground.collections()) > 0, "" })
+	s.halt()
+	if n := testutil.CollectAndCount(m.Collect); n != 0 {
+		t.Errorf("%d collections measured", n)
 	}
 }
 

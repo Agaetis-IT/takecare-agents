@@ -23,6 +23,7 @@ import (
 	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
 	"github.com/agaetis-it/takecare-agents/internal/report"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 const (
@@ -194,12 +195,21 @@ func (w *Runner) post(ctx context.Context, rv *v1alpha1.TakeCarePeakReview) v1al
 }
 
 // usageReason is why the review's usage is unknown, from its
-// UsageAttributed condition.
+// UsageAttributed condition: a fixed phrase, never the condition's text
+// when it is not one. That one may quote the metrics server and its
+// address (spec 19 §10).
 func usageReason(rv *v1alpha1.TakeCarePeakReview) string {
-	if c := meta.FindStatusCondition(rv.Status.Conditions, v1alpha1.ConditionUsageAttributed); c != nil {
+	c := meta.FindStatusCondition(rv.Status.Conditions, v1alpha1.ConditionUsageAttributed)
+	if c == nil {
+		return usageNotRead
+	}
+	if slices.Contains([]string{usageNotRun, usageNotRead, usageResumed, usageNoSource, usageNoPrometheus, usageNoModel}, c.Message) {
 		return c.Message
 	}
-	return usageNotRead
+	if phrase, ok := usage.Phrase(c.Message); ok {
+		return phrase
+	}
+	return usageUnknown
 }
 
 // recordPublished records the publication once: a record written meanwhile
