@@ -117,9 +117,10 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 			rv.close(spaces)
 		}
 		for _, s := range spaces {
-			checks := []func(context.Context, *review) error{s.autoscaling, s.projections, s.vertical}
+			checks := []func(context.Context, *review) error{s.autoscaling, s.vertical}
 			for _, p := range peaks {
-				checks = append(checks, func(ctx context.Context, rv *review) error { return s.ranged(ctx, rv, p) },
+				checks = append(checks, func(ctx context.Context, rv *review) error { return s.projections(ctx, rv, p) },
+					func(ctx context.Context, rv *review) error { return s.ranged(ctx, rv, p) },
 					func(ctx context.Context, rv *review) error { return s.disruption(ctx, rv, p) })
 			}
 			for _, check := range checks {

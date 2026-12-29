@@ -274,7 +274,11 @@ func widest(t *testing.T) collect.Input {
 // operator's processor and memory, however much gave: past the bound on what
 // it keeps, the namespaces left are blind, and no more are asked for.
 func TestWidestReview(t *testing.T) {
-	const ceiling = 100 << 20
+	const (
+		ceiling = 100 << 20
+		// About twice what the widest takes today.
+		perRow = 40
+	)
 	for _, tc := range []struct {
 		name string
 		all  bool
@@ -288,13 +292,17 @@ func TestWidestReview(t *testing.T) {
 		f, in := &fleet{n: 499, all: tc.all}, widest(t)
 		var res collect.Result
 		var err error
-		began := time.Now()
+		// What it allocates stands for its work: unlike the time it takes, it
+		// is the same on a busy machine.
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
 		top := highest(func() { res, err = collect.Collect(t.Context(), f, in) })
-		took := time.Since(began)
+		runtime.ReadMemStats(&after)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("%s: %d queries of 499 rows, %d MiB, %s", tc.name, f.calls.Load(), top>>20, took)
+		each := (after.Mallocs - before.Mallocs) / uint64(tc.read*21*499) //nolint:gosec // a few thousand queries
+		t.Logf("%s: %d queries of 499 rows, %d MiB, %d allocations a row", tc.name, f.calls.Load(), top>>20, each)
 		if n := int(f.calls.Load()); n != tc.read*21 {
 			t.Errorf("%s: %d queries, want %d", tc.name, n, tc.read*21)
 		}
@@ -310,8 +318,8 @@ func TestWidestReview(t *testing.T) {
 		if top > ceiling {
 			t.Errorf("%s: the heap went up by %d MiB, want at most %d", tc.name, top>>20, ceiling>>20)
 		}
-		if took > 2*time.Minute {
-			t.Errorf("%s: it took %s", tc.name, took)
+		if each > perRow {
+			t.Errorf("%s: %d allocations a row, want at most %d", tc.name, each, perRow)
 		}
 		admitted(t, res)
 	}

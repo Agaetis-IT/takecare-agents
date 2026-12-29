@@ -314,7 +314,7 @@ func TestBaseline(t *testing.T) {
 		{"a count of zero samples", free, []collecttest.Series{is(collect.QuerySamples, "0")},
 			[]string{"NoBaselineData prometheus:shop/2026-12-24T07:00:00Z/2026-12-24T22:00:00Z: " + projected}, nil},
 		{"no use at all", free, answers(is(collect.QueryCPU, "")), []string{noData}, nil},
-		{"by replicas, none seen", workload("api", bare) + pdb("api", "api", fine), answers(is(collect.QueryReplicas, "")), []string{noData}, []string{"ProjectionByReplicas"}},
+		{"by replicas, none seen", workload("api", bare) + pdb("api", "api", fine), answers(is(collect.QueryReplicas, "")), []string{noData}, nil},
 		{"by replicas, no use", workload("api", bare) + pdb("api", "api", fine), answers(is(collect.QueryCPU, "")), []string{noData}, []string{"ProjectionByReplicas"}},
 		{"no use in one part of six", free, answers(partOf(collect.QueryCPU, "")), []string{noData}, nil},
 		{"scaled to zero, then and now", strings.Replace(free, "replicas: 2", "replicas: 0", 1), answers(is(collect.QueryCPU, ""), is(collect.QueryReplicas, ""), is(collect.QueryThrottled, "")), nil, nil},
@@ -453,6 +453,62 @@ func TestOneAutoscalerUnread(t *testing.T) {
 			expect(t, "findings", findings(res), tc.findings)
 			expect(t, "blind spots", unmeasured(t, res), tc.blind)
 		})
+	}
+}
+
+// ProjectionByReplicas is of a projection: a workload has the note at the
+// peaks it is projected at, and nowhere else.
+func TestNotedWhereProjected(t *testing.T) {
+	const both, winter = "winter-sales api, spring-sales api", "winter-sales api"
+	scaled := workload("api", limitless) + pdb("api", "api", fine) + hpa("api", "api", memTarget, healthy)
+	odd := strings.Replace(hpa("odd", "api", memTarget, healthy), "apps/v1", "apps/v1beta2", 1)
+	unread := []collecttest.Answer{fail(get, scaling, hpaKind, "odd", timeout)}
+	then := during(is(collect.QueryReplicas, apiRow+" 2"), "2026-12-24T00:00:00Z", "2026-12-25T00:00:00Z")
+	for _, tc := range []struct {
+		name, objects string
+		series        []collecttest.Series
+		failing       []collecttest.Answer
+		want          string
+	}{
+		{"at both peaks", scaled, answers(), nil, both},
+		{"no replicas in the baseline", scaled, answers(is(collect.QueryReplicas, "")), nil, ""},
+		{"none in the one of a peak", scaled, answers(then, is(collect.QueryReplicas, "")), nil, winter},
+		{"the query fails", scaled, answers(collecttest.Series{Query: collect.QueryReplicas, Namespace: shop, Fail: timeout}), nil, ""},
+		{"scaled to zero, then and now", strings.Replace(scaled, "replicas: 2", "replicas: 0", 1),
+			answers(is(collect.QueryReplicas, ""), is(collect.QueryCPU, "")), nil, ""},
+		{"an autoscaler at another version", scaled + odd, answers(), nil, ""},
+		{"no request, an autoscaler not read", workload("api", bare) + hpa("odd", "api", memTarget, healthy), answers(), unread, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := loaded(t, 100)
+			spring := in.Spec.Peaks[0]
+			spring.Name, spring.Start, spring.End = "spring-sales", at("2027-04-01T07:00:00Z"), at("2027-04-01T22:00:00Z")
+			spring.Baseline = v1alpha1.PeakBaseline{From: new(at("2026-12-10T07:00:00Z")), To: new(at("2026-12-10T22:00:00Z"))}
+			in.Spec.Peaks = append(in.Spec.Peaks, spring)
+			var got []string
+			for _, n := range reviewed(t, in, tc.objects, tc.series, tc.failing...).Notes {
+				if n.Reason == v1alpha1.NoteProjectionByReplicas {
+					got = append(got, string(n.Peak)+" "+n.Workload.Name)
+				}
+			}
+			if s := strings.Join(got, ", "); s != tc.want {
+				t.Errorf("noted at %q, want %q", s, tc.want)
+			}
+		})
+	}
+	// The objects alone say it too, but not of a workload they do not know.
+	for name, tc := range map[string]struct {
+		objects string
+		failing []collecttest.Answer
+		want    int
+	}{
+		"known":                  {scaled, nil, 1},
+		"at another version":     {scaled + odd, nil, 0},
+		"an autoscaler not read": {workload("api", bare) + hpa("odd", "api", memTarget, healthy), unread, 0},
+	} {
+		if got := review(t, input(shop), tc.objects, tc.failing...).Notes; len(got) != tc.want {
+			t.Errorf("from the objects, %s: %d notes, want %d", name, len(got), tc.want)
+		}
 	}
 }
 

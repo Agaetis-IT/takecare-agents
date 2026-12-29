@@ -167,14 +167,25 @@ func (s *space) lacking(w *workload, r corev1.ResourceName) func(container) bool
 	return func(c container) bool { has, _ := s.request(w, c, r); return !has || !sum }
 }
 
-// projections notes the workloads projected by their replicas.
-func (s *space) projections(ctx context.Context, rv *review) error {
+// unscaled says that how the workload scales is not known: an autoscaler that
+// may be its own was not read.
+func (s *space) unscaled(w *workload) bool {
+	return w.unsure || len(w.hpas) == 0 && s.hpaUnread
+}
+
+// projections notes the workloads projected by their replicas at a peak.
+// Without a peak no series was read: the objects alone say how each would be.
+func (s *space) projections(ctx context.Context, rv *review, peak v1alpha1.PeakName) error {
 	for _, w := range s.workloads {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if s.byReplicas(w) {
-			rv.note("", v1alpha1.NoteProjectionByReplicas, w.ref)
+		_, projected := s.needs[peak][w]
+		if peak == "" {
+			projected = !s.unscaled(w)
+		}
+		if projected && s.byReplicas(w) {
+			rv.note(peak, v1alpha1.NoteProjectionByReplicas, w.ref)
 		}
 	}
 	return nil

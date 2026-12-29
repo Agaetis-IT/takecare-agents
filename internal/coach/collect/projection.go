@@ -102,8 +102,7 @@ func (s *space) project(ctx context.Context, rv *review, u *usage) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if w.unsure || len(w.hpas) == 0 && s.hpaUnread {
-			// How it scales is not known.
+		if s.unscaled(w) {
 			for _, p := range u.peaks {
 				tolls[p].uncounted = true
 				rv.blindWorkload(p, v1alpha1.PeakBlindAnswerUnknown, w.ref, needChecks)
