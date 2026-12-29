@@ -43,8 +43,8 @@ type gateway struct {
 	// nothing on the policies of these names.
 	stuck, silent bool
 	mute          []string
-	// during runs while the canaries do, once.
-	during func()
+	// during runs while the canaries do, once, under their context.
+	during func(context.Context)
 	// gone are the namespaces tried by each canary run; queries counts the
 	// calls admitted that read something.
 	gone    [][]string
@@ -106,13 +106,13 @@ func generationSaid(p *unstructured.Unstructured) int64 {
 	return n
 }
 
-func (g *gateway) QueryCanaries(_ context.Context, ep mcp.Endpoint, admitted map[string]any, gone []string) (mcp.CanaryVerdict, int) {
+func (g *gateway) QueryCanaries(ctx context.Context, ep mcp.Endpoint, admitted map[string]any, gone []string) (mcp.CanaryVerdict, int) {
 	g.mu.Lock()
 	during := g.during
 	g.during, g.gone = nil, append(g.gone, gone)
 	g.mu.Unlock()
 	if during != nil {
-		during()
+		during(ctx)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -275,6 +275,19 @@ func (p *proofStage) open(want bool) {
 	})
 }
 
+// inForceNow waits until the gateway says it enforces a policy as it stands.
+func (p *proofStage) inForceNow(name string) {
+	p.t.Helper()
+	eventually(p.t, name+" in force", func() (bool, string) {
+		u, err := p.get(routes.PolicyGVK, ns, name)
+		if err != nil {
+			return false, err.Error()
+		}
+		_, said := u.Object[statusField]
+		return said && generationSaid(u) == u.GetGeneration(), "no verdict on its generation"
+	})
+}
+
 // admits waits for the rule of the scope, and the namespaces on its policy.
 func (p *proofStage) admits(names ...string) {
 	p.t.Helper()
@@ -427,7 +440,7 @@ var proofs = []struct {
 		p.open(true)
 	}},
 	{"a rule that changes while the canaries run", func(p *proofStage) {
-		p.gw.during = func() {
+		p.gw.during = func(context.Context) {
 			p.scope(shop, billing)
 			p.admits(string(billing), string(shop))
 		}
@@ -437,7 +450,7 @@ var proofs = []struct {
 		p.open(false)
 	}},
 	{"the same rule remade while the canaries run", func(p *proofStage) {
-		p.gw.during = func() {
+		p.gw.during = func(context.Context) {
 			name := routes.CallsPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm)
 			old, err := p.get(routes.PolicyGVK, ns, name)
 			if err != nil {
@@ -459,7 +472,7 @@ var proofs = []struct {
 		p.open(false)
 	}},
 	{"a policy detached while the canaries run", func(p *proofStage) {
-		p.gw.during = func() {
+		p.gw.during = func(context.Context) {
 			u, err := p.get(routes.PolicyGVK, ns, routes.CallsPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm))
 			if err != nil {
 				p.t.Error(err)
@@ -487,19 +500,24 @@ var proofs = []struct {
 	}},
 	{"a policy that is not in force", func(p *proofStage) {
 		role := roleOf(p.getCoach(p.t, p.name))
-		for i, name := range []string{
-			routes.MCPRouteName(role, connProm) + bib.PolicySuffix, routes.CallsPolicyName(role, connProm), routes.MCPPolicyName(role, connProm),
-		} {
+		all := []string{routes.MCPRouteName(role, connProm) + bib.PolicySuffix, routes.CallsPolicyName(role, connProm), routes.MCPPolicyName(role, connProm)}
+		for i, name := range all {
 			p.gw.set(func(g *gateway) { g.mute = []string{name} })
 			p.start()
 			eventually(p.t, "the route rendered", func() (bool, string) {
 				_, err := p.get(routes.HTTPRouteGVK, ns, routes.MCPRouteName(role, connProm))
 				return err == nil, fmt.Sprint(err)
 			})
+			// That policy alone is not in force: the two others are.
+			for _, other := range all {
+				if other != name {
+					p.inForceNow(other)
+				}
+			}
 			p.found(p.reviewed(fmt.Sprintf("r%d", i)), "", false)
 			p.halt()
 			// The next one starts on policies the gateway says nothing of.
-			for _, o := range []string{name, routes.MCPRouteName(role, connProm) + bib.PolicySuffix, routes.CallsPolicyName(role, connProm), routes.MCPPolicyName(role, connProm)} {
+			for _, o := range all {
 				if u, err := p.get(routes.PolicyGVK, ns, o); err == nil {
 					_ = p.c.Delete(context.Background(), u)
 				}
@@ -510,17 +528,13 @@ var proofs = []struct {
 		}
 	}},
 	{"a restart in the middle", func(p *proofStage) {
-		held, release := make(chan struct{}), make(chan struct{})
-		p.gw.during = func() { close(held); <-release }
+		held := make(chan struct{})
+		p.gw.during = func(ctx context.Context) { close(held); <-ctx.Done() }
 		p.start()
 		p.admits(string(shop))
 		p.review("r", p.name, nil)
 		<-held
-		stopped := make(chan struct{})
-		go func() { p.halt(); close(stopped) }()
-		time.Sleep(50 * time.Millisecond)
-		close(release)
-		<-stopped
+		p.halt()
 		if rv := p.phase("r", v1alpha1.RunRunning, ""); rv.Status.MetricsRoute != nil {
 			p.t.Errorf("a stopped operator wrote %+v", rv.Status.MetricsRoute)
 		}
@@ -531,12 +545,95 @@ var proofs = []struct {
 			p.t.Errorf("%d canary runs, %d attempts", len(gone), rv.Status.Attempts)
 		}
 	}},
+	{"a scope changed and back before the route opens", func(p *proofStage) {
+		p.start()
+		p.admits(string(shop))
+		proven := p.reviewed("r").Status.MetricsRoute
+		p.open(true)
+		p.halt()
+		ctx, c := context.Background(), p.getCoach(p.t, p.name)
+		path, err := p.w.metricsPath(ctx, c, connProm, gwURL)
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		p.gw.sync(ctx, p.c, roleOf(c)) // the halt cut its last look short
+		if !p.w.opened(ctx, path, proven.RuleDigest, 0) {
+			p.t.Fatal("the route is not open on its proof")
+		}
+		// The same rule again, in force, the tool list not closed yet: it is
+		// not the one the canaries met.
+		name := routes.CallsPolicyName(roleOf(c), connProm)
+		for _, scope := range [][]string{{string(billing), string(shop)}, {string(shop)}} {
+			rule, err := collect.CallRule(scope)
+			if err != nil {
+				p.t.Fatal(err)
+			}
+			u, err := p.get(routes.PolicyGVK, ns, name)
+			if err != nil {
+				p.t.Fatal(err)
+			}
+			if err := errors.Join(
+				unstructured.SetNestedStringSlice(u.Object, []string{routes.CallsExpression(rule.CEL())}, "spec", "traffic", "authorization", "policy", "matchExpressions"),
+				p.c.Update(ctx, u)); err != nil {
+				p.t.Fatal(err)
+			}
+		}
+		p.gw.sync(ctx, p.c, roleOf(c))
+		if rule, open, problem, err := p.w.inForce(ctx, path); err != nil || problem != "" || !open || rule.Digest == proven.RuleDigest {
+			p.t.Fatalf("open %t, digest %s, %q, %v", open, rule.Digest, problem, err)
+		}
+		if p.w.opened(ctx, path, proven.RuleDigest, 0) {
+			p.t.Error("the route is taken as open on the proof of the rule it had")
+		}
+	}},
+	{"let through by a review that fails", func(p *proofStage) {
+		p.start()
+		p.admits(string(shop))
+		p.found(p.reviewed("r"), v1alpha1.MetricsRouteProven, true)
+		p.gw.set(func(g *gateway) { g.rule, g.stuck = nil, true })
+		p.engine.set("")
+		p.clock.by.Add(int64(time.Second))
+		p.review("r2", p.name, nil)
+		p.following("r2")
+		p.clock.by.Add(int64(defaultTimeout))
+		// What its canaries met outlives its facts: the older proof does not
+		// count again.
+		rv := p.phase("r2", v1alpha1.RunFailed, failNotFinished)
+		if m := rv.Status.MetricsRoute; m == nil || m.Verdict != v1alpha1.MetricsRouteLetThrough {
+			p.t.Errorf("proof %+v", m)
+		}
+		p.open(false)
+	}},
+	{"an entry that is no namespace's name", func(p *proofStage) {
+		p.start()
+		p.scope(shop, billing)
+		p.admits(string(billing), string(shop))
+		p.found(p.reviewed("r"), v1alpha1.MetricsRouteProven, true)
+		p.scope(shop)
+		p.admits(string(shop), string(billing))
+		p.halt()
+		u, err := p.get(routes.PolicyGVK, ns, routes.CallsPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm))
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		u.SetAnnotations(map[string]string{routes.CallNamespacesAnnotation: string(shop) + ",Not_A_Name," + string(billing)})
+		if err := p.c.Update(context.Background(), u); err != nil {
+			p.t.Fatal(err)
+		}
+		// The names that are ones are still tried, and the route opens.
+		p.start()
+		p.found(p.reviewed("r2"), v1alpha1.MetricsRouteProven, true)
+		if gone, _ := p.gw.seen(); !slices.Equal(gone[1], []string{string(billing)}) {
+			p.t.Errorf("canaries on %v", gone[1])
+		}
+		p.open(true)
+	}},
 	{"a route that does not open in time", func(p *proofStage) {
 		p.start()
 		p.admits(string(shop))
 		// Proven, but the gateway never says it enforces the open tool list.
 		p.gw.set(func(g *gateway) {
-			g.during = func() {
+			g.during = func(context.Context) {
 				p.gw.set(func(g *gateway) { g.mute = []string{routes.MCPPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm)} })
 			}
 		})
@@ -552,6 +649,28 @@ var proofs = []struct {
 		p.clock.by.Add(int64(maxProofWait))
 		p.found(p.phase("r", v1alpha1.RunCompleted, ""), v1alpha1.MetricsRouteProven, false)
 	}},
+}
+
+// A metrics connector that is not Ready is asked nothing, and named as
+// such: its route is not what is missing.
+func TestAMetricsConnectorNotReady(t *testing.T) {
+	t.Parallel()
+	s := fakeStage(t)
+	s.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{collect.QueryTool}), false)
+	gw := &gateway{next: s.ground}
+	s.ready("a", nil)
+	s.play(func(w *Runner) { w.Canary, w.Bib = gw, testBib() })
+	s.review("r", "a", nil)
+	rv := s.phase("r", v1alpha1.RunCompleted, "")
+	why := map[v1alpha1.PeakBlindSpotReason]bool{}
+	for _, b := range rv.Status.BlindSpots {
+		if b.Ref == connProm {
+			why[b.Reason] = true
+		}
+	}
+	if gone, _ := gw.seen(); !why[v1alpha1.PeakBlindConnectorNotReady] || why[v1alpha1.PeakBlindMetricsRouteUnproven] || len(gone) != 0 || rv.Status.MetricsRoute != nil {
+		t.Errorf("blind spots %v, %d canary runs, proof %+v", why, len(gone), rv.Status.MetricsRoute)
+	}
 }
 
 func TestMetricsProof(t *testing.T) {
