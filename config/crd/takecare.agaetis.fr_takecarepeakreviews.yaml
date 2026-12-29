@@ -539,6 +539,44 @@ spec:
                 x-kubernetes-list-map-keys:
                 - id
                 x-kubernetes-list-type: map
+              metricsRoute:
+                description: |-
+                  What the review's canaries found on the argument rule of its Coach's
+                  metrics route, written before any query: the route admits the query
+                  tool on the newest one, when it proves the rule the route carries.
+                  Unset when the review sent no canary.
+                properties:
+                  checkedAt:
+                    description: When the last canary was answered.
+                    format: date-time
+                    type: string
+                  connector:
+                    description: The metrics connector the route leads to.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  ruleDigest:
+                    description: |-
+                      The digest of the rule the canaries met: its policy's UID and
+                      generation, and its expression.
+                    maxLength: 71
+                    pattern: ^sha256:[a-f0-9]{64}$
+                    type: string
+                  verdict:
+                    description: MetricsRouteVerdict is what the gateway did with
+                      the canaries of a review.
+                    enum:
+                    - Proven
+                    - LetThrough
+                    - ToolListRefused
+                    - NotChecked
+                    type: string
+                required:
+                - checkedAt
+                - connector
+                - ruleDigest
+                - verdict
+                type: object
               notes:
                 description: What qualifies a projection.
                 items:

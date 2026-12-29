@@ -416,6 +416,43 @@ type PeakReviewCounts struct {
 	NotesOmitted int32 `json:"notesOmitted,omitempty"`
 }
 
+// MetricsRouteVerdict is what the gateway did with the canaries of a review.
+// +kubebuilder:validation:Enum=Proven;LetThrough;ToolListRefused;NotChecked
+type MetricsRouteVerdict string
+
+// Verdicts on the metrics route's argument rule (spec 19 §11). Only the
+// first one opens the route.
+const (
+	// MetricsRouteProven: the rule refused every canary.
+	MetricsRouteProven MetricsRouteVerdict = "Proven"
+	// MetricsRouteLetThrough: the gateway let a canary through.
+	MetricsRouteLetThrough MetricsRouteVerdict = "LetThrough"
+	// MetricsRouteToolListRefused: a canary passed the rule and the route's
+	// tool list refused it.
+	MetricsRouteToolListRefused MetricsRouteVerdict = "ToolListRefused"
+	// MetricsRouteNotChecked: a canary got no answer that says anything, or
+	// the rule changed while the canaries ran.
+	MetricsRouteNotChecked MetricsRouteVerdict = "NotChecked"
+)
+
+// MetricsRouteProof is what a review's canaries found on the argument rule
+// of its Coach's metrics route, before any query (spec 19 §11). It holds
+// for the rule of that digest on that connector, and for no other.
+type MetricsRouteProof struct {
+	// The metrics connector the route leads to.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Connector string `json:"connector"`
+	// The digest of the rule the canaries met: its policy's UID and
+	// generation, and its expression.
+	// +kubebuilder:validation:MaxLength=71
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	RuleDigest string              `json:"ruleDigest"`
+	Verdict    MetricsRouteVerdict `json:"verdict"`
+	// When the last canary was answered.
+	CheckedAt metav1.Time `json:"checkedAt"`
+}
+
 // TakeCarePeakReviewStatus is a review's run and its Plan.
 // +kubebuilder:validation:XValidation:rule="!has(self.phase) || self.phase in ['Queued', 'Running', 'Completed', 'Failed', 'Dropped']",message="phase must be Queued, Running, Completed, Failed or Dropped"
 type TakeCarePeakReviewStatus struct {
@@ -428,6 +465,13 @@ type TakeCarePeakReviewStatus struct {
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9-]+$`
 	// +optional
 	SendContextID string `json:"sendContextID,omitempty"`
+
+	// What the review's canaries found on the argument rule of its Coach's
+	// metrics route, written before any query: the route admits the query
+	// tool on the newest one, when it proves the rule the route carries.
+	// Unset when the review sent no canary.
+	// +optional
+	MetricsRoute *MetricsRouteProof `json:"metricsRoute,omitempty"`
 
 	// The peaks as the review read them when it started.
 	// +kubebuilder:validation:MaxItems=32
