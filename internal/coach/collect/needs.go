@@ -49,7 +49,8 @@ func (p *passed) add(times float64, raise []v1alpha1.PeakChange, group ...v1alph
 
 // worst are the facts after those given, of every bound in their order.
 // Where they pass what a finding holds, the ones passed the most come first
-// and stay, and name counts them all.
+// and stay, then by what the first fact is read from, which names the
+// container; and name counts them all.
 func worst(first []v1alpha1.PeakFact, bounds []over, name, from string) []v1alpha1.PeakFact {
 	n := len(first)
 	for _, b := range bounds {
@@ -57,7 +58,9 @@ func worst(first []v1alpha1.PeakFact, bounds []over, name, from string) []v1alph
 	}
 	found := facts{list: first}
 	if n >= maxFacts {
-		slices.SortStableFunc(bounds, func(a, b over) int { return cmp.Compare(b.times, a.times) })
+		slices.SortStableFunc(bounds, func(a, b over) int {
+			return cmp.Or(cmp.Compare(b.times, a.times), cmp.Compare(a.facts[0].From, b.facts[0].From))
+		})
 	}
 	for _, b := range bounds {
 		found.add(func() []v1alpha1.PeakFact { return b.facts })
@@ -267,14 +270,16 @@ func (s *space) requestUse(rv *review, peak v1alpha1.PeakName, w *workload, v *v
 		return
 	}
 	var raise []v1alpha1.PeakChange
-	if !f.moved && w.raisable(f) {
+	// A LimitRange not read may give a limit that the request must not pass.
+	unbound := s.partial[kindLimitRange] && f.name != "" && f.resources.Limits.of(f.r) == nil
+	if !f.moved && w.raisable(f) && !unbound {
 		// One that stops at the limit too far under the need closes nothing.
 		if with, to := rv.raiseRequest(peak, w, f); 2*f.need <= 3*to {
 			raise = with
 		}
 	}
 	group := append([]v1alpha1.PeakFact{f.fact("projectedCpu"),
-		{Name: "cpuRequest", Value: written(f.r, asked), From: f.path + ".resources.requests.cpu"}}, waiting(v, f)...)
+		{Name: "cpuRequest", Value: written(f.r, asked), From: s.askedIn(w, f)}}, waiting(v, f)...)
 	if f.given {
 		group[1].From = "status.recommendation"
 		group = append(group, v.fact("spec.targetRef"))
@@ -296,7 +301,7 @@ func (s *space) limitUse(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa
 	}
 	names := map[corev1.ResourceName][2]string{corev1.ResourceCPU: {"projectedCpu", "cpuLimit"}, corev1.ResourceMemory: {"projectedMemory", "memoryLimit"}}[f.r]
 	field := f.path + ".resources.limits." + string(f.r)
-	group := append([]v1alpha1.PeakFact{f.fact(names[0]), {Name: names[1], Value: written(f.r, limit), From: field}}, waiting(v, f)...)
+	group := append([]v1alpha1.PeakFact{f.fact(names[0]), {Name: names[1], Value: written(f.r, limit), From: s.limitIn(f)}}, waiting(v, f)...)
 	if !own {
 		// The VPA sets the limit too: its maximum is what may rise, for the
 		// pods it changes, unless the LimitRange stops it first.

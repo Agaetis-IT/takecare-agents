@@ -64,8 +64,10 @@ type space struct {
 	// filled are the requests a LimitRange gives a container without one,
 	// and bounded the limits: the smallest of several. split are those of
 	// several that differ, whose one Kubernetes does not say. Set by link.
+	// givers are the fields these come from.
 	filled, bounded map[corev1.ResourceName]*quantity
 	split           map[filling]bool
+	givers          map[filling]string
 	// bars are what the LimitRanges together hold a container or a pod to.
 	// Set by link, which drops the ranges: no check goes through them.
 	bars map[barred]bar
@@ -118,6 +120,12 @@ type barred struct {
 	r  corev1.ResourceName
 }
 
+// given is an amount of a LimitRange's item, and its field.
+type given struct {
+	field string
+	q     *quantity
+}
+
 // bar is what the items of one type hold a resource to: their lowest
 // maximum, the first one by name of the range that has it, the lowest one
 // that is not zero, since the VPA takes zero as none, and their highest
@@ -132,14 +140,17 @@ type bar struct {
 // how many ranges there are nor on the peaks.
 func (s *space) reduce() {
 	s.filled, s.bounded = map[corev1.ResourceName]*quantity{}, map[corev1.ResourceName]*quantity{}
-	s.split, s.bars = map[filling]bool{}, map[barred]bar{}
-	fill := func(into map[corev1.ResourceName]*quantity, r corev1.ResourceName, limit bool, q *quantity) {
-		had := into[r]
-		if q == nil {
+	s.split, s.givers, s.bars = map[filling]bool{}, map[filling]string{}, map[barred]bar{}
+	// fill keeps the first of the item's fields that is set.
+	fill := func(into map[corev1.ResourceName]*quantity, r corev1.ResourceName, limit bool, in string, fields ...given) {
+		i := slices.IndexFunc(fields, func(g given) bool { return g.q != nil })
+		if i < 0 {
 			return
 		}
+		had, q := into[r], fields[i].q
 		if had == nil || q.Cmp(had.Quantity) < 0 {
 			into[r] = q
+			s.givers[filling{r, limit}] = shorten(kindLimitRange[1] + "/" + in + ": spec.limits[Container]." + fields[i].field + "." + string(r))
 		}
 		if had != nil && q.Cmp(had.Quantity) != 0 {
 			s.split[filling{r, limit}] = true
@@ -152,9 +163,9 @@ func (s *space) reduce() {
 					// The API server derives a default limit from the maximum,
 					// and a default request from that limit, else from the
 					// minimum (defaults.go, SetDefaults_LimitRangeItem).
-					limit := cmp.Or(i.Default.of(r), i.Max.of(r))
-					fill(s.bounded, r, true, limit)
-					fill(s.filled, r, false, cmp.Or(i.DefaultRequest.of(r), limit, i.Min.of(r)))
+					limit, most := given{"default", i.Default.of(r)}, given{"max", i.Max.of(r)}
+					fill(s.bounded, r, true, l.name, limit, most)
+					fill(s.filled, r, false, l.name, given{"defaultRequest", i.DefaultRequest.of(r)}, limit, most, given{"min", i.Min.of(r)})
 				}
 				k := barred{i.Type, r}
 				b := s.bars[k]
