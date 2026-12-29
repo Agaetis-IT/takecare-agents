@@ -54,6 +54,12 @@ The Coach checks that the cluster's nodes hold what a peak adds ([spec 19](../sp
 
 **Bind one `cluster` connector.** Kube-state-metrics does not say which cluster a node is of, so a Coach with several cluster connectors has no node checks and its peaks are `Unknown` at best. For the same reason, the Prometheus behind its `metrics` connector must scrape that one cluster only: the Coach cannot tell another cluster's nodes from its own.
 
+**These figures are as trustworthy as what your Prometheus scrapes.** Whoever can have a pod scraped can expose a series with one of these names, and change a peak's verdict. Keep who may add a scrape target, or annotate a pod for it, as closed as who may change the cluster.
+
+**At most 166 nodes.** A larger cluster, or one a little smaller whose nodes have long names, gives the blind spot `AnswerCut` on `Q-NALLOC`: its peaks have no node checks and are `Unknown` at best.
+
+**Nodes that take no ordinary pod** (control planes, a tainted pool, a cordoned node, one that is not ready) are not counted on. When a peak needs their room, it is `Unknown`, since the Coach does not read which pods tolerate a taint. Kube-state-metrics must expose `kube_node_spec_taint` and `kube_node_spec_unschedulable`, and for the sidecars and the pod overhead `kube_pod_init_container_info`, `kube_pod_init_container_resource_requests` and `kube_pod_overhead_*`: keep them if you filter its metrics.
+
 ### Karpenter
 
 Let the Kubernetes connector read the NodePools:
@@ -69,7 +75,7 @@ In a workload cluster, the `takecare-cluster` chart has the same value as `clust
 
 Turn it on only where Karpenter is installed. Without Karpenter's CRD, the connector is not `Ready`, with the reason `CRDNotInstalled`, and every role that uses it is told so: install Karpenter, or turn the value off.
 
-A NodePool counts for its `spec.limits` less what it uses, and only when its `Ready` condition is `True`. One without a limit on CPU or memory has no bound the cluster shows: the peak then relies on the cloud, and its verdict is `Unknown`. Set limits that match what you can really get.
+A NodePool counts for its `spec.limits` less what it uses, and only when its `Ready` condition is `True`. One without a limit on CPU or memory has no bound the cluster shows: the peak then relies on the cloud, and its verdict is `Unknown`. Set limits that match what you can really get. A limit on anything else than `cpu`, `memory` and `nodes` is not compared, and makes the peaks that need the pool `Unknown`.
 
 ### The cluster autoscaler
 
