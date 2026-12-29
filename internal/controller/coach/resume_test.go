@@ -148,6 +148,31 @@ func TestAReviewWaitsForTheOneUnderway(t *testing.T) {
 	}
 }
 
+// The queue serves the reviews that started, on demand or not, before any
+// that never did, however old, then the automatic ones, then the others.
+func TestTheStartedReviewsGoFirst(t *testing.T) {
+	made := func(name string, by v1alpha1.PeakReviewTrigger, age time.Duration, started bool) *v1alpha1.TakeCarePeakReview {
+		return unitReview(name, func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Spec.Trigger, rv.CreationTimestamp = by, metav1.NewTime(clock0.Add(-age))
+			if started {
+				rv.Status.StartedAt = &metav1.Time{Time: clock0}
+			}
+		})
+	}
+	q := runs.NewQueue(4)
+	for _, rv := range []*v1alpha1.TakeCarePeakReview{
+		made("demanded", demandBy, 3*day, false), made("planned", beforeBy, 2*day, false),
+		made("planned-started", beforeBy, time.Hour, true), made("demanded-started", demandBy, time.Minute, true),
+	} {
+		q.Hold(client.ObjectKeyFromObject(rv), turn(rv))
+	}
+	for _, want := range []string{"planned-started", "demanded-started", "planned", "demanded"} {
+		if key, _, _ := q.NextExcept(t.Context(), nil); key.Name != want {
+			t.Errorf("%s goes now, want %s", key.Name, want)
+		}
+	}
+}
+
 // The reviews of paused Coaches take no place from another's: with 16 of
 // them waiting, as many as the queue holds, a fifth Coach's review before
 // its peak starts at once. None is forgotten: each runs once its Coach is
