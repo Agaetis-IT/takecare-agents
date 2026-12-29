@@ -27,6 +27,8 @@
 !internal/mecano/eos/dataset.yaml
 !internal/guide/instructions.md
 !internal/coach/instructions.md
+!internal/coach/message.tmpl
+!internal/coach/answer.schema.json
 !internal/coach/collect/queries.yaml
 !internal/questionnaire/builtin/questions.yaml
 !internal/demo/corpus/pools.json
