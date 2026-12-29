@@ -118,22 +118,25 @@ func (p Prometheus) Snapshot(ctx context.Context) (Counters, error) {
 func (p Prometheus) Query(ctx context.Context, promQL, label string) (map[string]float64, error) {
 	u, err := url.Parse(p.URL)
 	if err != nil {
-		return nil, fmt.Errorf("prometheusURL %q is not a URL: %w", p.URL, err)
+		// Neither the address nor the parser's error, which quotes it: a
+		// password in it could not be told apart.
+		return nil, errors.New("the platform's prometheusURL is not a URL")
 	}
+	at := u.Redacted() // as every error gives it: a password never shows
 	u.Path, _ = url.JoinPath(u.Path, "api/v1/query")
 	u.RawQuery = url.Values{"query": {promQL}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("build the Prometheus query: %w", err)
+		return nil, fmt.Errorf("the query of Prometheus at %s could not be built", at) // its error quotes the whole address
 	}
 	resp, err := p.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Prometheus at %s is unreachable: %w", p.URL, err) //nolint:staticcheck // a proper noun
+		return nil, fmt.Errorf("Prometheus at %s is unreachable: %w", at, err) //nolint:staticcheck // a proper noun
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only body
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Prometheus at %s answered HTTP %d", p.URL, resp.StatusCode) //nolint:staticcheck // a proper noun
+		return nil, fmt.Errorf("Prometheus at %s answered HTTP %d", at, resp.StatusCode) //nolint:staticcheck // a proper noun
 	}
 	var out struct {
 		Status string `json:"status"`
@@ -145,7 +148,7 @@ func (p Prometheus) Query(ctx context.Context, promQL, label string) (map[string
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil || out.Status != "success" {
-		return nil, fmt.Errorf("Prometheus at %s answered something other than a query result", p.URL) //nolint:staticcheck // a proper noun
+		return nil, fmt.Errorf("Prometheus at %s answered something other than a query result", at) //nolint:staticcheck // a proper noun
 	}
 	values := map[string]float64{}
 	for _, r := range out.Data.Result {
@@ -155,7 +158,7 @@ func (p Prometheus) Query(ctx context.Context, promQL, label string) (map[string
 		s, _ := r.Value[1].(string)
 		v, err := strconv.ParseFloat(s, 64)
 		if err != nil {
-			return nil, fmt.Errorf("Prometheus at %s answered a value %q that is not a number", p.URL, s) //nolint:staticcheck // a proper noun
+			return nil, fmt.Errorf("Prometheus at %s answered a value %q that is not a number", at, s) //nolint:staticcheck // a proper noun
 		}
 		values[r.Metric[label]] = v
 	}
