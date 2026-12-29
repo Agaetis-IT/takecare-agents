@@ -255,8 +255,17 @@ func TestWholeFindings(t *testing.T) {
 		t.Errorf("changesOmitted = %d", r.Counts.ChangesOmitted)
 	}
 
+	// A field two findings raise is one change: 48, and two more of three.
+	r, fixes = build(48, 3)
+	fixes["U-REQ/01"][0] = fixes["U-REQ/00"][0]
+	r.bound(1<<30, fixes)
+	if len(r.Changes) != v1alpha1.MaxPeakChanges || r.Counts.ChangesOmitted != 0 {
+		t.Errorf("%d changes, %d omitted", len(r.Changes), r.Counts.ChangesOmitted)
+	}
+
 	whole, fixes := build(each, each, each, each)
 	whole.bound(1<<30, fixes)
+	one := size(whole.Changes) / 4
 	seen := map[int]bool{}
 	for limit := capped(whole); limit > capped(whole)-size(whole.Changes)-200; limit-- {
 		r, fixes := build(each, each, each, each)
@@ -266,6 +275,9 @@ func TestWholeFindings(t *testing.T) {
 			if n != each {
 				t.Fatalf("at %d bytes, %s has %d of its %d changes", limit, id, n, each)
 			}
+		}
+		if spare := limit - capped(r); len(r.Changes) < 4*each && len(r.Changes) > 0 && spare > one+10 {
+			t.Fatalf("at %d bytes, %d changes are left: %d bytes, another finding's room, are not used", limit, len(r.Changes), spare)
 		}
 	}
 	if len(seen) < 4 {

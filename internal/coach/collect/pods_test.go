@@ -197,6 +197,19 @@ func TestPodLimitIsNoRequest(t *testing.T) {
 	// Without a request, the limit is: one pod of 4 cores carries 2.1.
 	res = reviewed(t, loaded(t, 300), workload("api", pod+appWith("requests: {memory: 1Mi}"))+pdb("api", "api", fine), answers())
 	expect(t, "floor of the limit", floor(res), []string{"winter-sales Deployment/api 1 2100m 2100m app=300Mi"})
+
+	// A LimitRange's default is one, and so is an init container's.
+	ranged := workload("api", pod+appWith("requests: {memory: 1Mi}")) + pdb("api", "api", fine) + limits("{type: Container, defaultRequest: {cpu: 500m}}")
+	res = reviewed(t, loaded(t, 300), ranged, answers())
+	expect(t, "floor of a default", floor(res), []string{fixedLine})
+	setup := workload("api", pod+"initContainers: [{name: setup, resources: {requests: {cpu: 100m}}}], "+appWith("requests: {memory: 1Mi}")) + pdb("api", "api", fine) + scale(20) + quota("", "requests.cpu: 9", "requests.cpu: 1")
+	res = reviewed(t, loaded(t, 300), setup, answers())
+	expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), nil)
+
+	// Which of the two a new pod asks for, the limit or the default, depends
+	// on the version of Kubernetes: its quota has no value.
+	res = reviewed(t, loaded(t, 300), ranged+scale(20)+quota("", "requests.cpu: 90", "requests.cpu: 1"), answers())
+	expect(t, "blind spots", unmeasured(t, res), []string{unknownQuotas})
 }
 
 // The pods added are those beyond the pods there are: the quota's use does
@@ -215,6 +228,17 @@ func TestAddedToExisting(t *testing.T) {
 	res = reviewed(t, loaded(t, 500), sized(2, 10, limitless)+scale(20)+quota("", "pods: 12", "pods: 10"), answers())
 	expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), nil)
 	expect(t, "R-HEAD", only(res, v1alpha1.CheckQuotaHeadroom), nil)
+
+	// A VPA grows the four that run, of the two asked for: each from 300m to
+	// 805m, and to 966m with the margin.
+	res = reviewed(t, loaded(t, 200), sized(2, 4, limitless)+vpa("v", "", "", recommended)+quota("", "requests.cpu: 3", "requests.cpu: 1"), answers())
+	expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), []string{appQuota + "quotaHard=3 quotaUsed=1 projectedAdded=2.02", quotaValue + "[requests.cpu]: 3 -> 3664m"})
+
+	// The third pod asked for is still to come: a VPA in Initial makes it at
+	// 200m, with a limit of 400m under the 467m each needs.
+	res = reviewed(t, loaded(t, 200), sized(3, 2, appWith("requests: {cpu: 500m, memory: 256Mi}, limits: {cpu: 1}"))+
+		vpa("v", "Initial", "{containerName: app, maxAllowed: {cpu: 200m}}", recommended), answers())
+	expect(t, "U-LIM", only(res, v1alpha1.CheckLimitUse), []string{"Deployment/api: projectedCpu=0.467 cpuLimit=0.4 verticalPodAutoscaler=v", vpaBound + "cpu: 200m -> 561m"})
 }
 
 // What a new pod counts for a quota is not always known: it then shows what
@@ -248,6 +272,7 @@ func TestPodCost(t *testing.T) {
 			[]string{appQuota + "quotaHard=5 quotaUsed=1.5 addedWithMargin=4.5", quotaValue + "[requests.cpu]: 5 -> 6"}, nil},
 		{"on a limit too", scaled("runtimeClassName: kata, overhead: {cpu: 250m}, "+appWith("requests: {cpu: 500m}, limits: {cpu: 1}")) + quota("", "limits.cpu: 8", "limits.cpu: 2"), nil,
 			[]string{appQuota + "quotaHard=8 quotaUsed=2 addedWithMargin=7.5", quotaValue + "[limits.cpu]: 8 -> 9500m"}, nil},
+		{"but on none of zero", scaled("runtimeClassName: kata, overhead: {cpu: 250m}, "+appWith("requests: {cpu: 500m}, limits: {cpu: 0}")) + quota("", "limits.cpu: 1", "limits.cpu: 1"), nil, nil, nil},
 		{"one that is not known", scaled(kata+limitless) + quota("", "requests.cpu: 9", "requests.cpu: 1"), nil, nil, []string{unknownQuotas}},
 		{"which leaves what gives", scaled(kata+limitless) + quota("", "requests.cpu: 2", "requests.cpu: 1"),
 			[]string{appQuota + "quotaHard=2 quotaUsed=1 projectedAdded=2"}, nil, []string{unknownQuotas}},
