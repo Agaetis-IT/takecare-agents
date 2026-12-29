@@ -648,6 +648,8 @@ func TestPeakReviewStatusSizeAtItsBound(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.fill(t, &r.Status)
+			r.Status.MetricsRoute = &v1alpha1.MetricsRouteProof{Connector: strings.Repeat("c", 253), RuleDigest: "sha256:" + strings.Repeat("a", 64),
+				Verdict: v1alpha1.MetricsRouteToolListRefused, CheckedAt: win.From}
 			floor := jsonSize(t, r.Status.Plan.Floor) + jsonSize(t, r.Status.Plan.FloorIncomplete)
 			results := jsonSize(t, r.Status) - floor
 			// The collector's cap counts the result lists' values. What is
@@ -655,7 +657,8 @@ func TestPeakReviewStatusSizeAtItsBound(t *testing.T) {
 			// "findings", "verdicts", "plan" with its "changes", "floor" and
 			// "floorIncomplete", "blindSpots" and "notes", their commas and
 			// braces, and the run's own fields (phase, counts,
-			// sendContextID, published), small or unset here.
+			// sendContextID, published), small or unset here, and the
+			// metrics route's proof at its bound.
 			if floor > v1alpha1.MaxReviewFloorBytes || results > v1alpha1.MaxReviewResultBytes+1024 {
 				t.Fatalf("the fixture passes its own caps: floor %d, results %d", floor, results)
 			}
