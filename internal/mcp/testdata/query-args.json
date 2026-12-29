@@ -106,12 +106,17 @@
   },
   {
     "name": "Q-NPODS on shop",
-    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1) and on (node) kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": true
   },
   {
     "name": "Q-NREQ on shop",
-    "args": "{\"limit\":\"500\",\"query\":\"sum by (node, resource) ( max by (namespace, pod, container, node, resource) (kube_pod_container_resource_requests{node!=\\\"\\\", resource=~\\\"cpu|memory\\\"}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"}))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "args": "{\"limit\":\"500\",\"query\":\"sum by (node, resource) ( max by (namespace, pod, uid, container, node, resource) ( kube_pod_container_resource_requests{resource=~\\\"cpu|memory\\\"} or kube_pod_init_container_resource_requests{resource=~\\\"cpu|memory\\\"} and on (namespace, pod, uid, container) kube_pod_init_container_info{restart_policy=\\\"Always\\\"} or (label_replace(kube_pod_overhead_cpu_cores{}, \\\"resource\\\", \\\"cpu\\\", \\\"\\\", \\\"\\\") or label_replace(kube_pod_overhead_memory_bytes{}, \\\"resource\\\", \\\"memory\\\", \\\"\\\", \\\"\\\")) * on (namespace, pod, uid) group_left (node) max by (namespace, pod, uid, node) (kube_pod_info{node!=\\\"\\\"})) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1) and on (node) kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": true
+  },
+  {
+    "name": "Q-NTAINT on shop",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (node) (kube_node_spec_taint{effect=~\\\"NoSchedule|NoExecute\\\"} or kube_node_spec_unschedulable{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": true
   },
   {
@@ -595,6 +600,11 @@
     "want": false
   },
   {
+    "name": "the init containers' information",
+    "args": "{\"limit\":\"500\",\"query\":\"sum by (node, resource) ( max by (namespace, pod, uid, container, node, resource) ( kube_pod_container_resource_requests{resource=~\\\"cpu|memory\\\"} or kube_pod_init_container_info{resource=~\\\"cpu|memory\\\"} and on (namespace, pod, uid, container) kube_pod_init_container_info{restart_policy=\\\"Always\\\"} or (label_replace(kube_pod_overhead_cpu_cores{}, \\\"resource\\\", \\\"cpu\\\", \\\"\\\", \\\"\\\") or label_replace(kube_pod_overhead_memory_bytes{}, \\\"resource\\\", \\\"memory\\\", \\\"\\\", \\\"\\\")) * on (namespace, pod, uid) group_left (node) max by (namespace, pod, uid, node) (kube_pod_info{node!=\\\"\\\"})) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1) and on (node) kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
     "name": "the key end",
     "args": "{\"end\":\"1\",\"limit\":\"500\",\"query\":\"sum by (namespace) (count_over_time(kube_pod_container_resource_requests{namespace=\\\"shop\\\"}[900m]))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": false
@@ -651,17 +661,52 @@
   },
   {
     "name": "the pods in every phase",
-    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\".*\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\".*\\\"} == 1) and on (node) kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": false
   },
   {
     "name": "the pods of a node by name",
-    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network, namespace, pod) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network, namespace, pod) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1) and on (node) kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the pods of a node that does not exist",
+    "args": "{\"limit\":\"500\",\"query\":\"count by (node, host_network) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": false
   },
   {
     "name": "the pods of a node, one series each",
-    "args": "{\"limit\":\"500\",\"query\":\"max by (namespace, pod, node) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (namespace, pod, node) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=\\\"\\\"}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1) and on (node) kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the requests of a node by pod",
+    "args": "{\"limit\":\"500\",\"query\":\"sum by (namespace, pod, node, resource) ( max by (namespace, pod, uid, container, node, resource) ( kube_pod_container_resource_requests{resource=~\\\"cpu|memory\\\"} or kube_pod_init_container_resource_requests{resource=~\\\"cpu|memory\\\"} and on (namespace, pod, uid, container) kube_pod_init_container_info{restart_policy=\\\"Always\\\"} or (label_replace(kube_pod_overhead_cpu_cores{}, \\\"resource\\\", \\\"cpu\\\", \\\"\\\", \\\"\\\") or label_replace(kube_pod_overhead_memory_bytes{}, \\\"resource\\\", \\\"memory\\\", \\\"\\\", \\\"\\\")) * on (namespace, pod, uid) group_left (node) max by (namespace, pod, uid, node) (kube_pod_info{node!=\\\"\\\"})) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1) and on (node) kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the requests of a node that does not exist",
+    "args": "{\"limit\":\"500\",\"query\":\"sum by (node, resource) ( max by (namespace, pod, uid, container, node, resource) ( kube_pod_container_resource_requests{resource=~\\\"cpu|memory\\\"} or kube_pod_init_container_resource_requests{resource=~\\\"cpu|memory\\\"} and on (namespace, pod, uid, container) kube_pod_init_container_info{restart_policy=\\\"Always\\\"} or (label_replace(kube_pod_overhead_cpu_cores{}, \\\"resource\\\", \\\"cpu\\\", \\\"\\\", \\\"\\\") or label_replace(kube_pod_overhead_memory_bytes{}, \\\"resource\\\", \\\"memory\\\", \\\"\\\", \\\"\\\")) * on (namespace, pod, uid) group_left (node) max by (namespace, pod, uid, node) (kube_pod_info{node!=\\\"\\\"})) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1))\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the requests of every init container",
+    "args": "{\"limit\":\"500\",\"query\":\"sum by (node, resource) ( max by (namespace, pod, uid, container, node, resource) ( kube_pod_container_resource_requests{resource=~\\\"cpu|memory\\\"} or kube_pod_init_container_resource_requests{resource=~\\\"cpu|memory\\\"} and on (namespace, pod, uid, container) kube_pod_init_container_info{restart_policy=~\\\".*\\\"} or (label_replace(kube_pod_overhead_cpu_cores{}, \\\"resource\\\", \\\"cpu\\\", \\\"\\\", \\\"\\\") or label_replace(kube_pod_overhead_memory_bytes{}, \\\"resource\\\", \\\"memory\\\", \\\"\\\", \\\"\\\")) * on (namespace, pod, uid) group_left (node) max by (namespace, pod, uid, node) (kube_pod_info{node!=\\\"\\\"})) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~\\\"Running|Pending\\\"} == 1) and on (node) kube_node_info{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the taints by their key and value",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (node, key, value) (kube_node_spec_taint{effect=~\\\"NoSchedule|NoExecute\\\"} or kube_node_spec_unschedulable{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the taints of every effect",
+    "args": "{\"limit\":\"500\",\"query\":\"max by (node) (kube_node_spec_taint{effect=~\\\".*\\\"} or kube_node_spec_unschedulable{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
+    "want": false
+  },
+  {
+    "name": "the taints whole",
+    "args": "{\"limit\":\"500\",\"query\":\"(kube_node_spec_taint{effect=~\\\"NoSchedule|NoExecute\\\"} or kube_node_spec_unschedulable{node!=\\\"\\\"})\",\"time\":\"2026-12-31T22:00:00Z\",\"timeout\":\"30s\"}",
     "want": false
   },
   {

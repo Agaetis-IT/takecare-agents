@@ -90,6 +90,8 @@ type pod struct {
 	node  string
 	// host: on its node's own network.
 	host bool
+	// overhead is what its runtime class adds, in cores; as many GiB.
+	overhead float64
 	// uid tells two pods of one name apart; the name when empty.
 	uid string
 	// kubelets are the jobs that scrape its kubelet, when more than one do.
@@ -105,6 +107,10 @@ type box struct {
 	cpu, limit    float64
 	// ends are when and why it ended, and started again at once.
 	ends []end
+	// bytes is the memory it requests, 256 MiB when zero. init: it is an init
+	// container, and sidecar one that always restarts.
+	bytes         float64
+	init, sidecar bool
 	// noUse: cAdvisor shows nothing of it. noCount: kube-state-metrics does
 	// not say how often it restarted.
 	noUse, noCount bool
@@ -156,14 +162,27 @@ func (p pod) write(d *tsdb, states ...ksm) {
 			}
 			k.series("kube_pod_status_phase", with("phase", phase, "uid", uid), p.from, p.to, step(started, before, after))
 		}
+		if p.overhead > 0 {
+			k.series("kube_pod_overhead_cpu_cores", with("uid", uid), p.from, p.to, constant(p.overhead))
+			k.series("kube_pod_overhead_memory_bytes", with("uid", uid), p.from, p.to, constant(p.overhead*(1<<30)))
+		}
 		for _, c := range p.containers {
 			of := func(more ...string) map[string]string {
 				return with(append(more, "container", c.name, "uid", uid)...)
 			}
 			node := p.node
+			requests := "kube_pod_container_resource_requests"
+			if c.init || c.sidecar {
+				requests = "kube_pod_init_container_resource_requests"
+				policy := ""
+				if c.sidecar {
+					policy = "Always"
+				}
+				k.series("kube_pod_init_container_info", of("restart_policy", policy, "image", "registry/app:1"), p.from, p.to, constant(1))
+			}
 			if c.cpu > 0 {
-				k.series("kube_pod_container_resource_requests", of(labelResource, "cpu", "unit", "core", labelNode, node), p.from, p.to, constant(c.cpu))
-				k.series("kube_pod_container_resource_requests", of(labelResource, "memory", "unit", "byte", labelNode, node), p.from, p.to, constant(256<<20))
+				k.series(requests, of(labelResource, "cpu", "unit", "core", labelNode, node), p.from, p.to, constant(c.cpu))
+				k.series(requests, of(labelResource, "memory", "unit", "byte", labelNode, node), p.from, p.to, constant(cmp.Or(c.bytes, 256<<20)))
 			}
 			if c.limit > 0 {
 				k.series("kube_pod_container_resource_limits", of(labelResource, "cpu", "unit", "core", labelNode, node), p.from, p.to, constant(c.limit))
@@ -275,9 +294,12 @@ const (
 	nsMany  = "many"  // more series than the limit
 	nsLong  = "long"  // more text than the add-on gives
 	nsKills = "kills" // containers that ended, and why
-	nsTwice = "twice" // a kubelet two jobs scrape
-	nsEmpty = "empty" // nothing
-	nsLate  = "late"  // samples in the last half hour only
+
+	nsMesh   = "mesh"   // a pod with a sidecar, an init container and an overhead
+	nsGhosts = "ghosts" // pods on nodes that do not exist
+	nsTwice  = "twice"  // a kubelet two jobs scrape
+	nsEmpty  = "empty"  // nothing
+	nsLate   = "late"   // samples in the last half hour only
 )
 
 func dataset() *tsdb {
@@ -408,6 +430,30 @@ func dataset() *tsdb {
 	for _, k := range []ksm{one, {d, "10.0.0.9:8080", dataStart, windowEnd}} {
 		k.series("kube_node_status_allocatable", map[string]string{labelNode: "node-c", labelResource: "cpu"}, dataStart, windowEnd, constant(4))
 		k.series("kube_node_info", map[string]string{labelNode: "node-c", labelRange: "fd00:0:0:1::/64", labelAddress: "10.2.0.3"}, dataStart, windowEnd, constant(1))
+	}
+	// Two instances show a pod of node-b that has a sidecar, an init container
+	// that ends, and an overhead. One of them has not seen its node yet.
+	mesh := pod{ns: nsMesh, name: "mesh-0", ownerKind: "DaemonSet", owner: "mesh", from: dataStart, to: windowEnd, overhead: 0.25, containers: []box{
+		{name: appBox, cpu: 0.5, noUse: true}, {name: "proxy", cpu: 0.3, noUse: true, sidecar: true}, {name: "setup", cpu: 3, noUse: true, init: true}}}
+	mesh.write(d, pair[0])
+	mesh.node = nodeB
+	mesh.write(d, pair[1])
+	// Anyone may write a pod that names a node: these 500 name none there is,
+	// and one of them asks for more than a node ever has.
+	for i := range 500 {
+		pod{ns: nsGhosts, name: fmt.Sprintf("ghost-%03d", i), from: minute(119), to: windowEnd, pending: time.Hour, node: fmt.Sprintf("ghost-%03d", i),
+			containers: []box{{name: appBox, cpu: 0.001, bytes: map[int]float64{0: 2e15}[i], noUse: true}}}.write(d, one)
+	}
+
+	// node-a has a taint that keeps nothing off, node-b one that does, as two
+	// instances show, node-c is cordoned, and node-d is not ready.
+	for node, taints := range map[string][]string{nodeA: {"PreferNoSchedule"}, nodeB: {"NoSchedule", "PreferNoSchedule"}, "node-c": nil, "node-d": {"NoExecute"}} {
+		for _, k := range pair {
+			k.series("kube_node_spec_unschedulable", map[string]string{labelNode: node}, dataStart, windowEnd, constant(map[string]float64{"node-c": 1}[node]))
+			for _, effect := range taints {
+				k.series("kube_node_spec_taint", map[string]string{labelNode: node, "key": "team", "value": "gpu", "effect": effect}, dataStart, windowEnd, constant(1))
+			}
+		}
 	}
 	// node-b has no pod range: its pods' addresses are the cloud's.
 	one.series("kube_node_info", map[string]string{labelNode: nodeA, labelRange: "10.42.0.0/24", labelAddress: "10.2.0.1"}, dataStart, windowEnd, constant(1))

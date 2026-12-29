@@ -42,6 +42,7 @@ const (
 	QueryNodeAllocatable  QueryID = "Q-NALLOC"
 	QueryNodeRequested    QueryID = "Q-NREQ"
 	QueryNodePods         QueryID = "Q-NPODS"
+	QueryNodeTaints       QueryID = "Q-NTAINT"
 	QueryNodeRanges       QueryID = "Q-NCIDR"
 	QueryNodeAutoscaler   QueryID = "Q-CAS"
 	holeWindow, holeSteps         = "<w>", "<r>"

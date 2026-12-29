@@ -25,9 +25,11 @@ sum by (namespace) (count_over_time(kube_pod_container_resource_requests{namespa
 # Q-NALLOC
 max by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory|pods"})
 # Q-NREQ
-sum by (node, resource) ( max by (namespace, pod, container, node, resource) (kube_pod_container_resource_requests{node!="", resource=~"cpu|memory"}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Running|Pending"}))
+sum by (node, resource) ( max by (namespace, pod, uid, container, node, resource) ( kube_pod_container_resource_requests{resource=~"cpu|memory"} or kube_pod_init_container_resource_requests{resource=~"cpu|memory"} and on (namespace, pod, uid, container) kube_pod_init_container_info{restart_policy="Always"} or (label_replace(kube_pod_overhead_cpu_cores{}, "resource", "cpu", "", "") or label_replace(kube_pod_overhead_memory_bytes{}, "resource", "memory", "", "")) * on (namespace, pod, uid) group_left (node) max by (namespace, pod, uid, node) (kube_pod_info{node!=""})) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~"Running|Pending"} == 1) and on (node) kube_node_info{node!=""})
 # Q-NPODS
-count by (node, host_network) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=""}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~"Running|Pending"} == 1))
+count by (node, host_network) ( max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=""}) and on (namespace, pod, uid) (kube_pod_status_phase{phase=~"Running|Pending"} == 1) and on (node) kube_node_info{node!=""})
+# Q-NTAINT
+max by (node) (kube_node_spec_taint{effect=~"NoSchedule|NoExecute"} or kube_node_spec_unschedulable{node!=""})
 # Q-NCIDR
 max by (node, pod_cidr) (kube_node_info{node!=""})
 # Q-CAS

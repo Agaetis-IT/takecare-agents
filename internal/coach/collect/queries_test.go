@@ -34,11 +34,11 @@ const (
 var catalog = []collect.QueryID{
 	collect.QueryCPU, collect.QueryCPUByContainer, collect.QueryMemory, collect.QueryReplicas, collect.QueryThrottled, collect.QueryOOMKilled,
 	collect.QueryRequests, collect.QueryLimits, collect.QueryAtMaximum, collect.QueryQuotas, collect.QueryPending, collect.QuerySamples,
-	collect.QueryNodeAllocatable, collect.QueryNodeRequested, collect.QueryNodePods, collect.QueryNodeRanges, collect.QueryNodeAutoscaler,
+	collect.QueryNodeAllocatable, collect.QueryNodeRequested, collect.QueryNodePods, collect.QueryNodeTaints, collect.QueryNodeRanges, collect.QueryNodeAutoscaler,
 }
 
 func clusterWide(id collect.QueryID) bool {
-	return slices.Contains([]collect.QueryID{collect.QueryNodeAllocatable, collect.QueryNodeRequested, collect.QueryNodePods, collect.QueryNodeRanges, collect.QueryNodeAutoscaler}, id)
+	return slices.Contains([]collect.QueryID{collect.QueryNodeAllocatable, collect.QueryNodeRequested, collect.QueryNodePods, collect.QueryNodeTaints, collect.QueryNodeRanges, collect.QueryNodeAutoscaler}, id)
 }
 
 var instant = time.Date(2026, 12, 31, 22, 0, 0, 0, time.UTC)
@@ -295,6 +295,14 @@ func buildTable(t *testing.T) []byte {
 	wider("the pods of a node by name", collect.QueryNodePods, "by (node, host_network)", "by (node, host_network, namespace, pod)")
 	wider("the pods of a node, one series each", collect.QueryNodePods, "count by (node, host_network)", "max by (namespace, pod, node)")
 	wider("the pods in every phase", collect.QueryNodePods, "Running|Pending", ".*")
+	wider("the pods of a node that does not exist", collect.QueryNodePods, ` and on (node) kube_node_info{node!=""}`, "")
+	wider("the requests of a node that does not exist", collect.QueryNodeRequested, ` and on (node) kube_node_info{node!=""}`, "")
+	wider("the requests of a node by pod", collect.QueryNodeRequested, "sum by (node, resource)", "sum by (namespace, pod, node, resource)")
+	wider("the requests of every init container", collect.QueryNodeRequested, `restart_policy="Always"`, `restart_policy=~".*"`)
+	wider("the init containers' information", collect.QueryNodeRequested, "kube_pod_init_container_resource_requests", "kube_pod_init_container_info")
+	wider("the taints by their key and value", collect.QueryNodeTaints, "max by (node)", "max by (node, key, value)")
+	wider("the taints of every effect", collect.QueryNodeTaints, "NoSchedule|NoExecute", ".*")
+	wider("the taints whole", collect.QueryNodeTaints, "max by (node) ", "")
 	wider("the nodes' addresses", collect.QueryNodeRanges, "by (node, pod_cidr)", "by (node, internal_ip)")
 	wider("the nodes' information whole", collect.QueryNodeRanges, "max by (node, pod_cidr) ", "")
 	wider("every series of the autoscaler", collect.QueryNodeAutoscaler, "cluster_autoscaler_(", "cluster_autoscaler_.*|(")

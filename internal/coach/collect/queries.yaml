@@ -127,23 +127,40 @@ queries:
     query: |
       max by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory|pods"})
 
-  # What the pods placed on a node request, every namespace's.
+  # What the pods placed on a node request, every namespace's: their
+  # containers, their sidecars (the init containers that always restart) and
+  # their overhead. The series of an overhead names no node: the pod's does.
+  # A pod without a node, or that names one that does not exist, is on none.
   - id: Q-NREQ
     clusterWide: true
     query: |
       sum by (node, resource) (
-        max by (namespace, pod, container, node, resource) (kube_pod_container_resource_requests{node!="", resource=~"cpu|memory"})
-        * on (namespace, pod) group_left ()
-        max by (namespace, pod) (kube_pod_status_phase{phase=~"Running|Pending"}))
+        max by (namespace, pod, uid, container, node, resource) (
+          kube_pod_container_resource_requests{resource=~"cpu|memory"}
+          or kube_pod_init_container_resource_requests{resource=~"cpu|memory"}
+          and on (namespace, pod, uid, container) kube_pod_init_container_info{restart_policy="Always"}
+          or (label_replace(kube_pod_overhead_cpu_cores{}, "resource", "cpu", "", "") or label_replace(kube_pod_overhead_memory_bytes{}, "resource", "memory", "", ""))
+          * on (namespace, pod, uid) group_left (node) max by (namespace, pod, uid, node) (kube_pod_info{node!=""}))
+        and on (namespace, pod, uid) (kube_pod_status_phase{phase=~"Running|Pending"} == 1)
+        and on (node) kube_node_info{node!=""})
 
-  # The pods placed on a node, every namespace's, those on the host's network
-  # apart: a count, and no pod's name.
+  # The pods placed on a node that exists, every namespace's, those on the
+  # host's network apart: a count, and no pod's name.
   - id: Q-NPODS
     clusterWide: true
     query: |
       count by (node, host_network) (
         max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=""})
-        and on (namespace, pod, uid) (kube_pod_status_phase{phase=~"Running|Pending"} == 1))
+        and on (namespace, pod, uid) (kube_pod_status_phase{phase=~"Running|Pending"} == 1)
+        and on (node) kube_node_info{node!=""})
+
+  # The nodes that take no ordinary pod: 1 for one that is cordoned or has a
+  # taint that keeps pods off, as one that is not ready has, 0 for another.
+  # Every node has a row, so that none is an answer that was not read.
+  - id: Q-NTAINT
+    clusterWide: true
+    query: |
+      max by (node) (kube_node_spec_taint{effect=~"NoSchedule|NoExecute"} or kube_node_spec_unschedulable{node!=""})
 
   # Each node's pod address range, of which the collector keeps the size.
   - id: Q-NCIDR

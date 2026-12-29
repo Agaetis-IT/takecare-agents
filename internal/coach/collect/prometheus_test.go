@@ -348,7 +348,9 @@ Q-CPU: none
 Q-REP: none
 Q-DATA: none`,
 	// Two instances show node-c and the api of nsPair, on node-a. The
-	// finished Job's 3 cores are not on node-a.
+	// finished Job's 3 cores are not on node-a, and node-b has the 0.5, 0.3
+	// and 0.25 cores of mesh, 256 MiB each, without its init container. No
+	// ghost is in a row.
 	"": `
 Q-NALLOC: node-a cpu = 4
 Q-NALLOC: node-a memory = 17179869184
@@ -359,11 +361,15 @@ Q-NALLOC: node-b pods = 110
 Q-NALLOC: node-c cpu = 4
 Q-NREQ: node-a cpu = 11.95
 Q-NREQ: node-a memory = 283736276992
-Q-NREQ: node-b cpu = 4.5
-Q-NREQ: node-b memory = 1342177280
+Q-NREQ: node-b cpu = 5.55
+Q-NREQ: node-b memory = 2147483648
 Q-NPODS: false node-a = 8
 Q-NPODS: true node-a = 1
-Q-NPODS: false node-b = 6
+Q-NPODS: false node-b = 7
+Q-NTAINT: node-a = 0
+Q-NTAINT: node-b = 1
+Q-NTAINT: node-c = 1
+Q-NTAINT: node-d = 1
 Q-NCIDR: node-a 10.42.0.0/24 = 1
 Q-NCIDR: node-b = 1
 Q-NCIDR: node-c fd00:0:0:1::/64 = 1
