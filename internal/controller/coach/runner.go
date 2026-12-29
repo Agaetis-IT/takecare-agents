@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -90,9 +91,12 @@ type Runner struct {
 	running    map[types.NamespacedName]types.NamespacedName
 	held       map[types.NamespacedName]run
 	collecting types.NamespacedName
-	resumed    atomic.Bool
-	freed      chan struct{}
-	wg         sync.WaitGroup
+	// ownerOf is the Coach of each review held back in the queue; Start's
+	// loop alone uses it, without the lock.
+	ownerOf map[types.NamespacedName]types.NamespacedName
+	resumed atomic.Bool
+	freed   chan struct{}
+	wg      sync.WaitGroup
 }
 
 // run is a review this runner runs, and the way to stop it.
@@ -119,6 +123,7 @@ func (w *Runner) Start(ctx context.Context) error {
 	w.mu.Lock()
 	w.running, w.held = map[types.NamespacedName]types.NamespacedName{}, map[types.NamespacedName]run{}
 	w.mu.Unlock()
+	w.ownerOf = map[types.NamespacedName]types.NamespacedName{}
 	w.freed = make(chan struct{}, 1)
 	retry := w.GateRetry
 	if retry <= 0 {
@@ -130,9 +135,8 @@ func (w *Runner) Start(ctx context.Context) error {
 		log.FromContext(ctx).Error(err, "resume the peak reviews left running")
 	}
 	w.resumed.Store(true)
-	ownerOf := map[types.NamespacedName]types.NamespacedName{}
 	blocked := map[types.NamespacedName]bool{}
-	held := func(k types.NamespacedName) bool { return blocked[ownerOf[k]] }
+	held := func(k types.NamespacedName) bool { return blocked[w.ownerOf[k]] }
 	for {
 		key, ok, err := w.Queue.NextExcept(ctx, held)
 		if err != nil {
@@ -140,7 +144,7 @@ func (w *Runner) Start(ctx context.Context) error {
 		}
 		if ok {
 			if owner, place, why := w.admit(ctx, key); why != "" {
-				ownerOf[key], blocked[owner] = owner, true
+				w.ownerOf[key], blocked[owner] = owner, true
 				// Its place kept, and quietly: Added would wake this loop at
 				// once to admit it again, without end. One that waits for its
 				// own Coach takes no place from the other Coaches' reviews.
@@ -148,7 +152,7 @@ func (w *Runner) Start(ctx context.Context) error {
 					w.Queue.Hold(key, place)
 				}
 			} else {
-				delete(ownerOf, key)
+				delete(w.ownerOf, key)
 			}
 			continue
 		}
@@ -160,6 +164,8 @@ func (w *Runner) Start(ctx context.Context) error {
 		case <-time.After(retry):
 		}
 		clear(blocked)
+		// A review deleted meanwhile left the queue.
+		maps.DeleteFunc(w.ownerOf, func(k, _ types.NamespacedName) bool { return !w.Queue.Contains(k) })
 	}
 }
 

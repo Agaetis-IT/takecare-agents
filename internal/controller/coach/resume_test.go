@@ -214,6 +214,35 @@ func TestHeldReviewsTakeNoPlace(t *testing.T) {
 	}
 }
 
+// A held review that is deleted is forgotten: reviews made and deleted
+// under new names leave nothing behind in the runner.
+func TestDeletedReviewsAreForgotten(t *testing.T) {
+	t.Parallel()
+	s := fakeStage(t)
+	s.ready("a", nil)
+	s.pause("a", true)
+	s.play()
+	for i := range 3 {
+		name := fmt.Sprintf("r-%d", i)
+		s.review(name, "a", nil)
+		rv := s.phase(name, v1alpha1.RunQueued, "Paused: ")
+		if err := s.c.Delete(context.Background(), rv); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, name+" out of the queue", func() (bool, string) { return !s.w.Queue.Contains(client.ObjectKeyFromObject(rv)), "" })
+	}
+	// Held back, then run once the pause ends: the runner looked at its
+	// whole queue again in between.
+	s.review("stays", "a", nil)
+	s.phase("stays", v1alpha1.RunQueued, "Paused: ")
+	s.pause("a", false)
+	s.phase("stays", v1alpha1.RunCompleted, "")
+	s.halt()
+	if len(s.w.ownerOf) != 0 {
+		t.Errorf("still known: %v", s.w.ownerOf)
+	}
+}
+
 // What the engine's server answers stays out of the operator's log and of
 // the review: the log has the review's fixed reason and the error's class.
 func TestTheServersTextIsNotLogged(t *testing.T) {
