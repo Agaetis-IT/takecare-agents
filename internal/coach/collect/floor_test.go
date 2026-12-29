@@ -127,6 +127,21 @@ func TestFloorLines(t *testing.T) {
 			t.Errorf("%d lines (-want +got):\n%s", n, diff)
 		}
 	}
+	// To the byte: the last line takes what the others leave, then one more.
+	left := v1alpha1.MaxReviewFloorBytes - 4 - 3*entry - fits*(size(lines[0])+1)
+	for more, want := range map[int]counts{
+		left:     {fits, 0, []string{farBlind, farthest}},
+		left + 1: {0, 0, []string{large, farBlind, farthest}},
+	} {
+		rv := ahead("a", "b", "c")
+		fill(rv, "a", fits-1, 253, "")
+		last := lines[0]
+		last.Workload.Name += strings.Repeat("y", more)
+		rv.keep("a", last.Workload, room{line: &last})
+		if diff := cmp.Diff(want, of(rv)); diff != "" {
+			t.Errorf("%d bytes more (-want +got):\n%s", more, diff)
+		}
+	}
 }
 
 // Every workload the scope names has a room, those not read included.

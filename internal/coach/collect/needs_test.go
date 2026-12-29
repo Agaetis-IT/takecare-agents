@@ -119,6 +119,7 @@ func TestNeeds(t *testing.T) {
 		{"exactly at them", appWith("limits: {memory: 1000Mi}"), "", ulim, 100, 20, mem("943718400"), []string{"Deployment/api: projectedMemory=943718400 memoryLimit=1048576000", ownLimit + "memory: 1000Mi -> 1080Mi"}},
 		{"without a margin, under them again", appWith(held), "", ulim, 100, 0, mem("483183821"), []string{nearLimit, ownLimit + "memory: 512Mi -> 513Mi"}},
 		{"a fixed workload's memory follows the load", appWith(held), "", ulim, 200, 20, mem("241591911"), []string{"Deployment/api: projectedMemory=483183822 memoryLimit=536870912", ownLimit + "memory: 512Mi -> 553Mi"}},
+		{"half a byte is one", appWith(held), "", ulim, 150, 20, mem("322122547"), []string{nearLimit, ownLimit + "memory: 512Mi -> 553Mi"}},
 		{"an autoscaled one's does not", appWith(held), hpa("api", "api", cpuTarget, healthy), ulim, 200, 20, mem("241591911"), nil},
 		{"a LimitRange's default limit", appWith("requests: {cpu: 1}"), limits("{type: Container, default: {memory: 512Mi}}"), ulim, 100, 20, mem("483183821"),
 			[]string{nearLimit, ownLimit + "memory:  -> 553Mi"}},
@@ -126,6 +127,9 @@ func TestNeeds(t *testing.T) {
 		{"the limit a VPA raises in proportion", appWith(capped), vpa("v", "", "", recommended), ulim, 200, 20, cpu("1"), nil},
 		{"up to its own maximum", appWith(capped), vpa("v", "", bounded("maxAllowed: {cpu: 400m}"), recommended), ulim, 200, 20, cpu("1"),
 			[]string{"Deployment/api: projectedCpu=1 cpuLimit=0.8 verticalPodAutoscaler=v", vpaBound + "cpu: 400m -> 1200m"}},
+		// 400m of 300m is five thirds of it, as 500m is: 666m, rounded down.
+		{"its proportion rounded down", appWith("requests: {cpu: 300m, memory: 256Mi}, limits: {cpu: 500m}"), vpa("v", "", bounded("maxAllowed: {cpu: 400m}"), recommended), ulim, 200, 20, cpu("0.666"),
+			[]string{"Deployment/api: projectedCpu=0.666 cpuLimit=0.666 verticalPodAutoscaler=v", vpaBound + "cpu: 400m -> 800m"}},
 		{"the one it leaves in place", appWith(capped), vpa("v", "", bounded("controlledValues: RequestsOnly"), recommended), ulim, 200, 20, cpu("1"),
 			[]string{atLimit, ownLimit + "cpu: 1 -> 1200m"}},
 		{"under Initial, today's pods at their limit", appWith(capped), vpa("v", "Initial", "", recommended), ulim, 200, 20, cpu("1"), []string{"Deployment/api: projectedCpu=1 cpuLimit=1 verticalPodAutoscaler=v"}},
@@ -148,6 +152,11 @@ func TestNeeds(t *testing.T) {
 			[]string{"VerticalPodAutoscaler/v: projectedCpu=0.501 limitRangeMax=0.5 requestAtRangeMax=0.5"}},
 		{"in proportion to the limit", appWith(capped), vpa("v", "", "", recommended) + ranged("bounds", "800m"), vmax, 200, 20, cpu("0.401"),
 			[]string{"VerticalPodAutoscaler/v: projectedCpu=0.401 limitRangeMax=0.8 requestAtRangeMax=0.4"}},
+		// 500m to 700m, as 428.57m to 600m.
+		{"that proportion rounded down", appWith("requests: {cpu: 500m, memory: 256Mi}, limits: {cpu: 700m}"), vpa("v", "", "", recommended) + ranged("bounds", "600m"), vmax, 200, 20, cpu("0.429"),
+			[]string{"VerticalPodAutoscaler/v: projectedCpu=0.429 limitRangeMax=0.6 requestAtRangeMax=0.428"}},
+		{"past both its own and the range's, no change", appWith(half), vpa("v", "", bounded("maxAllowed: {cpu: 400m}"), recommended) + ranged("bounds", "500m"), vmax, 200, 20, cpu("0.6"),
+			[]string{"VerticalPodAutoscaler/v: projectedCpu=0.6 maxAllowed=0.4 limitRangeMax=0.5 requestAtRangeMax=0.5"}},
 		{"minAllowed wins over the range", appWith(half), vpa("v", "", bounded("minAllowed: {cpu: 600m}"), recommended) + ranged("bounds", "500m"), vmax, 200, 20, cpu("0.6"), nil},
 		{"up to it", appWith(half), vpa("v", "", bounded("minAllowed: {cpu: 600m}"), recommended) + ranged("bounds", "500m"), vmax, 200, 20, cpu("0.601"),
 			[]string{"VerticalPodAutoscaler/v: projectedCpu=0.601 limitRangeMax=0.5 requestAtRangeMax=0.6"}},
@@ -168,6 +177,11 @@ func TestNeeds(t *testing.T) {
 		{"past it", appWith(capped), ranged("bounds", "1100m"), rlim, 200, 11, cpu("1"), []string{"LimitRange/bounds: raisedLimit=1.11 limitRangeMax=1.1"}},
 		{"the pod's, which a container's maximum does not bind", "resources: {limits: {cpu: 1}}, " + appWith("requests: {cpu: 500m}, limits: {cpu: 1100m}"), ranged("bounds", "1100m"), rlim, 200, 20, cpu("1"), nil},
 		{"and a pod's does", "resources: {limits: {cpu: 1}}, " + appWith("requests: {cpu: 500m}"), limits("{type: Pod, max: {cpu: 1100m}}"), rlim, 200, 20, cpu("1"), []string{"LimitRange/bounds: raisedLimit=1.2 limitRangeMax=1.1"}},
+
+		{"the most replicas a field holds", appWith("requests: {cpu: 1m}"), "", v1alpha1.CheckFixedReplicas, 1000, 0, cpu("214748.3647"),
+			[]string{"Deployment/api: projectedPods=2147483647 replicas=2", "RaiseReplicas Deployment/api spec.replicas: 2 -> 2147483647"}},
+		{"one more: no value", appWith("requests: {cpu: 1m}"), "", v1alpha1.CheckFixedReplicas, 1000, 0, cpu("214748.3648"),
+			[]string{"Deployment/api: projectedPods=2147483648 replicas=2"}},
 
 		// Two pods became four by replicas: 1.4 cores over them.
 		{"the request an autoscaler misses", appWith("requests: {memory: 256Mi}"), hpa("api", "api", cpuTarget, healthy), hreq, 200, 20, cpu("0.7"),
@@ -244,6 +258,12 @@ func TestQuotas(t *testing.T) {
 		// with the margin to 0.84 plus 15 %, 966m.
 		{"running pods a VPA grows", fixed + vpa("v", "", "", recommended) + quota("", "requests.cpu: 2", "requests.cpu: 1"), 200, answers(),
 			[]string{"ResourceQuota/team: quotaHard=2 quotaUsed=1 projectedAdded=1.01", value("requests.cpu", "2", "2332m")}, nil, nil},
+		// 701m plus 15 % are 806.15m, so 807m; with the margin 842m, so 969m.
+		{"by a margin rounded up", fixed + vpa("v", "", "", recommended) + quota("", "requests.cpu: 2", "requests.cpu: 1"), 200, answers(is(collect.QueryCPU, apiRow+" 0.701")),
+			[]string{"ResourceQuota/team: quotaHard=2 quotaUsed=1 projectedAdded=1.014", value("requests.cpu", "2", "2338m")}, nil, nil},
+		// Past what the checks count to, no value is known to be enough.
+		{"a use past the largest amount: no value", scaled + quota("", "requests.cpu: 1", "requests.cpu: 1e15"), 300, answers(),
+			[]string{"ResourceQuota/team: quotaHard=1 quotaUsed=576460752303423.487 projectedAdded=2"}, nil, nil},
 		// Today's target holds when it is above the need: 800m, from 500m.
 		{"to a target above the need", fixed + vpa("v", "", "", "{containerRecommendations: [{containerName: app, target: {cpu: 800m}}]}") + quota("", "requests.cpu: 1500m", "requests.cpu: 1"), 200,
 			answers(is(collect.QueryCPU, apiRow+" 0.1")),
