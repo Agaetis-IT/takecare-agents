@@ -83,24 +83,25 @@ var titles = [...]string{
 	"Verdicts",
 	"Findings, the worst first",
 	"Changes that would close them",
-	"Blind spots, what was not read",
-	"Notes on the projections",
 	"Floor, the capacity each peak needs",
 	"Workloads with no floor",
+	"Blind spots, what was not read",
+	"Notes on the projections",
 	"Previous review of each peak",
 }
 
-// facts writes a list, up to limit bytes.
-func facts[T any](list []T, limit int) (section, error) {
+// facts writes a list, up to most bytes of facts and, with their newlines,
+// to the room left.
+func facts[T any](list []T, most, room int) (section, error) {
 	var s section
+	used := 0
 	for i, item := range list {
 		raw, err := json.Marshal(item)
 		if err != nil {
 			return s, fmt.Errorf("write the review's facts: %w", err)
 		}
 		line := collect.Clean(string(raw))
-		// With its newline.
-		if limit -= len(line) + 1; limit < 0 {
+		if used += len(line); used > most || used+i+1 > room {
 			s.Left = len(list) - i
 			break
 		}
@@ -111,36 +112,40 @@ func facts[T any](list []T, limit int) (section, error) {
 
 // Message renders the review's request to the agent (spec 19 §9), within
 // MaxMessageBytes. The lists take their room in the order of what the agent
-// needs most, so the previous reviews are cut first, then the floor, then
-// the rest from its end; each says how many of its lines are not shown.
+// needs most, not in the message's: the previous reviews are cut first,
+// then the floor, then the notes, the blind spots, the changes and the
+// findings; each says how many of its lines are not shown.
 func Message(r Request) (string, error) {
 	st := &r.Review.Status
 	plan := st.Plan
 	if plan == nil {
 		plan = &v1alpha1.PeakPlan{}
 	}
-	var sections []section
+	var sections [len(titles)]section
 	var failed error
 	room := MaxMessageBytes - fixedBytes
-	add := func(s section, err error) {
-		s.Title = titles[len(sections)]
-		sections = append(sections, s)
-		for _, l := range s.Lines {
-			room -= len(l) + 1
-		}
-		if failed == nil {
-			failed = err
+	// put fills the section of the i-th title.
+	put := func(i int) func(section, error) {
+		return func(s section, err error) {
+			s.Title = titles[i]
+			sections[i] = s
+			for _, l := range s.Lines {
+				room -= len(l) + 1
+			}
+			if failed == nil {
+				failed = err
+			}
 		}
 	}
-	add(facts(st.Peaks, room))
-	add(facts(st.Verdicts, room))
-	add(facts(st.Findings, room))
-	add(facts(plan.Changes, room))
-	add(facts(st.BlindSpots, room))
-	add(facts(st.Notes, room))
-	add(facts(plan.Floor, min(room, maxFloorBytes)))
-	add(facts(plan.FloorIncomplete, min(room, maxFloorBytes)))
-	add(facts(r.Previous, room))
+	put(0)(facts(st.Peaks, room, room))
+	put(1)(facts(st.Verdicts, room, room))
+	put(2)(facts(st.Findings, room, room))
+	put(3)(facts(plan.Changes, room, room))
+	put(6)(facts(st.BlindSpots, room, room))
+	put(7)(facts(st.Notes, room, room))
+	put(4)(facts(plan.Floor, maxFloorBytes, room))
+	put(5)(facts(plan.FloorIncomplete, maxFloorBytes, room))
+	put(8)(facts(r.Previous, room, room))
 	if failed != nil {
 		return "", failed
 	}

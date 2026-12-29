@@ -162,9 +162,9 @@ func TestTheMessageIsBounded(t *testing.T) {
 		// whole and cut are lists' titles, by their index.
 		whole, cut []int
 	}{
-		{"all fits but the previous reviews", 1000, []int{0, 1, 2, 3, 4, 5}, []int{6, 7, 8}},
-		{"the floor gives way", 2180, []int{0, 1, 2, 3, 4, 5}, []int{6, 7, 8}},
-		{"past the findings", 4600, []int{0, 1}, []int{2, 6, 7, 8}},
+		{"all fits but the previous reviews", 1000, []int{0, 1, 2, 3, 6, 7}, []int{4, 5, 8}},
+		{"the floor gives way", 2180, []int{0, 1, 2, 3, 6, 7}, []int{4, 5, 8}},
+		{"past the findings", 4600, []int{0, 1}, []int{2, 4, 5, 8}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rv := demoReview(v1alpha1.PeakReviewTriggerBefore)
@@ -185,7 +185,7 @@ func TestTheMessageIsBounded(t *testing.T) {
 			if len(out) > MaxMessageBytes {
 				t.Errorf("%d bytes, past %d", len(out), MaxMessageBytes)
 			}
-			total := []int{len(st.Peaks), len(st.Verdicts), len(st.Findings), len(st.Plan.Changes), len(st.BlindSpots), len(st.Notes), 1000, 1000, len(before)}
+			total := []int{len(st.Peaks), len(st.Verdicts), len(st.Findings), len(st.Plan.Changes), 1000, 1000, len(st.BlindSpots), len(st.Notes), len(before)}
 			for i, title := range titles {
 				_, list, _ := strings.Cut(out, "\n"+title+":\n")
 				if i+1 < len(titles) {
