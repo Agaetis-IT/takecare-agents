@@ -33,8 +33,8 @@ func (f *fixture) waitReview(t *testing.T, name, what string, cond func(*v1alpha
 }
 
 // The Coach's reviews under the operator's own Roles (spec 19 §7, §8, §14,
-// §16): a declared peak's immediate review is created and stays Queued,
-// saying that nothing runs it yet; completed, it gives the Coach's floor; a
+// §16), with nobody to run them: a declared peak's immediate review is
+// created and stays Queued; completed, it gives the Coach's floor; a
 // review made by hand is adopted by the Coach it names, and one that
 // belongs to another object is not; the retention deletes what is past it.
 // Then a status the API server really refuses for its size.
@@ -65,7 +65,7 @@ func TestReviewsUnderTheOperatorsRoles(t *testing.T) {
 	})
 	c := f.getCoach(t, coachName)
 	held := func(rv *v1alpha1.TakeCarePeakReview) bool {
-		return rv.Status.Phase == v1alpha1.RunQueued && rv.Status.Reason == messageNoRunner && metav1.IsControlledBy(rv, c)
+		return rv.Status.Phase == v1alpha1.RunQueued && rv.Status.Reason == "" && metav1.IsControlledBy(rv, c)
 	}
 	rv := f.waitReview(t, name, "held", held)
 	if rv.Spec.Trigger != declaredBy || len(rv.Spec.Peaks) != 1 {

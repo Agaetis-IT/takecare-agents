@@ -24,6 +24,8 @@ type holder bool
 
 func (h holder) Holds(types.NamespacedName) bool { return bool(h) }
 
+func (holder) Stop(types.NamespacedName, types.UID) {}
+
 func (d *desk) queuer(runner Holder) *ReviewQueuer {
 	return &ReviewQueuer{Client: d.c, Queue: runs.NewQueue(1), Recorder: d.rec, Runs: runner, Now: func() time.Time { return d.now }}
 }
@@ -45,25 +47,88 @@ func (d *desk) queue(q *ReviewQueuer, name string) *v1alpha1.TakeCarePeakReview 
 // A review made by hand has no phase and no owner.
 func byHand(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase, rv.OwnerReferences = "", nil }
 
-// With no runner, as in this version, a review stays Queued and says so,
-// owned by its Coach, and nothing enters the queue.
-func TestReviewsWaitForARunner(t *testing.T) {
+// At most 4 on-demand reviews of a Coach are in the queue, the oldest; the
+// others say why they wait, and take the room of one that ended. The
+// automatic ones go before them all, whenever they were created, and
+// another Coach's limit is its own (spec 19 §7).
+func TestOnDemandReviewsWaitBehindTheAutomaticOnes(t *testing.T) {
 	d := newDesk(t, ahead(winter, 60))
-	d.add("by-hand", byHand)
-	q := d.queuer(nil)
-	for range 2 {
-		rv := d.queue(q, "by-hand")
-		owner := metav1.GetControllerOf(rv)
-		if rv.Status.Phase != v1alpha1.RunQueued || !strings.Contains(rv.Status.Reason, "does not run peak reviews yet") || owner == nil || owner.UID != uidCoach || len(rv.OwnerReferences) != 1 {
-			t.Errorf("review %+v, owners %v", rv.Status.RunStatus, rv.OwnerReferences)
+	names := []string{"d0", "d1", "d2", "d3", "d4", "d5"}
+	at := func(i int) metav1.Time { return metav1.NewTime(clock0.Add(time.Duration(i) * time.Minute)) }
+	for i, name := range names {
+		d.add(name, func(rv *v1alpha1.TakeCarePeakReview) { rv.CreationTimestamp = at(i) })
+	}
+	d.add("automatic", func(rv *v1alpha1.TakeCarePeakReview) {
+		rv.Spec.Trigger, rv.CreationTimestamp = beforeBy, at(len(names))
+	})
+	q := d.queuer(holder(false))
+	q.Queue = runs.NewQueue(16)
+	// The latest is looked at first: the oldest go in all the same.
+	for _, name := range []string{"d5", "d4", "d3", "d2", "d1", "d0", "automatic"} {
+		rv := d.queue(q, name)
+		if in, late := q.Queue.Contains(client.ObjectKeyFromObject(rv)), name == "d4" || name == "d5"; in == late || strings.HasPrefix(rv.Status.Reason, ReasonOnDemandLimit+": ") != late {
+			t.Errorf("%s: in the queue %t, %q", name, in, rv.Status.Reason)
 		}
 	}
-	if q.Queue.Len() != 0 {
-		t.Error("the review entered a queue nobody serves")
+	next := func() string {
+		key, _, err := q.Queue.NextExcept(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key.Name
+	}
+	if a, b := next(), next(); a != "automatic" || b != "d0" {
+		t.Errorf("served %s, then %s", a, b)
+	}
+	var rv v1alpha1.TakeCarePeakReview
+	if err := d.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: "d0"}, &rv); err != nil {
+		t.Fatal(err)
+	}
+	rv.Status.Phase = v1alpha1.RunRunning
+	if err := d.c.Status().Update(context.Background(), &rv); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := d.queue(q, "d4"), d.queue(q, "d5"); strings.HasPrefix(a.Status.Reason, ReasonOnDemandLimit) || !strings.HasPrefix(b.Status.Reason, ReasonOnDemandLimit) {
+		t.Errorf("once d0 runs: d4 %q, d5 %q", a.Status.Reason, b.Status.Reason)
 	}
 }
 
-// With a runner: a review enters the queue; one whose Coach runs another
+// stopped records the runs the queuer stops, as "<name> but <UID>".
+type stopped struct {
+	holder
+	said []string
+}
+
+func (s *stopped) Stop(key types.NamespacedName, but types.UID) {
+	s.said = append(s.said, key.Name+" but "+string(but))
+}
+
+// The run of a review that is gone, or goes, is stopped, and it leaves the
+// queue; the run of one that stays is not, whatever had its name before.
+func TestAReviewThatGoesStopsItsRun(t *testing.T) {
+	d := newDesk(t, ahead(winter, 60))
+	runner := &stopped{holder: true}
+	q := d.queuer(runner)
+	d.add("stays", func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunRunning })
+	d.add("goes", func(rv *v1alpha1.TakeCarePeakReview) {
+		rv.Status.Phase, rv.Finalizers = v1alpha1.RunRunning, []string{"example.com/hold"}
+	})
+	if err := d.c.Delete(context.Background(), unitReview("goes", nil)); err != nil {
+		t.Fatal(err)
+	}
+	d.queue(q, "stays")
+	d.queue(q, "goes")
+	gone := client.ObjectKey{Namespace: ns, Name: "gone"}
+	q.Queue.Add(gone, clock0)
+	if _, err := q.Reconcile(context.Background(), ctrl.Request{NamespacedName: gone}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"stays but uid-stays", "goes but ", "gone but "}; !slices.Equal(runner.said, want) || q.Queue.Contains(gone) {
+		t.Errorf("stopped %q, want %q", runner.said, want)
+	}
+}
+
+// A review enters the queue; one whose Coach runs another
 // says CoachBusy; the full queue says QueueFull, once on the Coach, and
 // the review stays Queued.
 func TestQueuedReviewsSayWhyTheyWait(t *testing.T) {
@@ -137,7 +202,7 @@ func TestAdoption(t *testing.T) {
 					tc.change(rv)
 				}
 			})
-			rv := d.queue(d.queuer(nil), "by-hand")
+			rv := d.queue(d.queuer(holder(false)), "by-hand")
 			owners := make([]types.UID, 0, len(rv.OwnerReferences))
 			for _, o := range rv.OwnerReferences {
 				owners = append(owners, o.UID)
@@ -187,7 +252,6 @@ func TestBackstop(t *testing.T) {
 		ended bool
 	}{
 		{"past its bound, held by nobody", bound, holder(false), true},
-		{"past its bound, no runner", bound, nil, true},
 		{"held", bound, holder(true), false},
 		{"within its bound", bound - time.Second, holder(false), false},
 	} {

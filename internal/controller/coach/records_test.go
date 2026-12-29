@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
@@ -32,7 +33,7 @@ func (d *desk) reconcile() (ctrl.Result, error) {
 
 // A review counts only once the Coach controls it (spec 19 §7, §8): one
 // with no controller gives no floor, holds no trigger back and stands for
-// none, but a new on-demand one, which is about to be adopted.
+// none.
 func TestOnlyTheCoachsReviewsCount(t *testing.T) {
 	w := ahead(winter, 60)
 	completed := func(trigger v1alpha1.PeakReviewTrigger) func(*v1alpha1.TakeCarePeakReview) {
@@ -45,21 +46,19 @@ func TestOnlyTheCoachsReviewsCount(t *testing.T) {
 		name   string
 		review string
 		change func(*v1alpha1.TakeCarePeakReview)
-		// holds says whether it holds the immediate review back.
-		holds bool
 	}{
-		{"completed, on demand", planted, completed(demandBy), false},
-		{"completed, before the peak", planted, completed(beforeBy), false},
+		{"completed, on demand", planted, completed(demandBy)},
+		{"completed, before the peak", planted, completed(beforeBy)},
 		{"the immediate review, failed", declared([]v1alpha1.Peak{w}, time.Time{}).name(uidCoach, 0), func(rv *v1alpha1.TakeCarePeakReview) {
 			rv.Spec.Trigger, rv.Spec.Peaks, rv.Status.Phase = declaredBy, []v1alpha1.PeakName{winter}, v1alpha1.RunFailed
-		}, false},
-		{"queued", planted, nil, false},
-		{"running", planted, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunRunning }, false},
+		}},
+		{"queued", planted, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Trigger = beforeBy }},
+		{"running", planted, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunRunning }},
 		{"new, before the peak", planted, func(rv *v1alpha1.TakeCarePeakReview) {
 			rv.Spec.Trigger, rv.Spec.Peaks, rv.Status.Phase = beforeBy, []v1alpha1.PeakName{winter}, ""
-		}, false},
-		{"new, on demand", planted, byHand, true},
-		{"new, no trigger", planted, func(rv *v1alpha1.TakeCarePeakReview) { byHand(rv); rv.Spec.Trigger = "" }, true},
+		}},
+		{"new, on demand", planted, byHand},
+		{"new, no trigger", planted, func(rv *v1alpha1.TakeCarePeakReview) { byHand(rv); rv.Spec.Trigger = "" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newDesk(t, w)
@@ -75,8 +74,8 @@ func TestOnlyTheCoachsReviewsCount(t *testing.T) {
 			if entries(c) != unread || len(c.Status.Floor) != 0 {
 				t.Errorf("%d lines, entries %q", len(c.Status.Floor), entries(c))
 			}
-			if n := len(d.reviews()); (n == 1) != tc.holds || (c.Status.PendingTrigger == declaredBy) != tc.holds {
-				t.Errorf("%d reviews, pending %q; want held back %t", n, c.Status.PendingTrigger, tc.holds)
+			if n := len(d.reviews()); n != 2 || c.Status.PendingTrigger != "" {
+				t.Errorf("%d reviews, pending %q: the immediate one is held back", n, c.Status.PendingTrigger)
 			}
 			if c.Status.LastReview == tc.review {
 				t.Error("it is the Coach's last review")
@@ -307,9 +306,10 @@ func TestAnImmediateReviewIsRecognizedWhole(t *testing.T) {
 	}{
 		{"itself", change, false, false, nil, false},
 		{"itself, after a restart", change, true, false, nil, false},
-		{beforeItsTime, change - time.Second, false, false, nil, true},
-		{beforeItsTime + ", then a restart", change - time.Second, true, false, nil, true},
-		{beforeItsTime + ", no operator running", change - time.Second, false, true, nil, true},
+		{"itself, by a clock behind", change - pause.Tolerance, false, false, nil, false},
+		{beforeItsTime, change - pause.Tolerance - time.Second, false, false, nil, true},
+		{beforeItsTime + ", then a restart", change - pause.Tolerance - time.Second, true, false, nil, true},
+		{beforeItsTime + ", no operator running", change - pause.Tolerance - time.Second, false, true, nil, true},
 		{neverStarted, change, false, false, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.StartedAt = nil }, true},
 		{"another level", change, false, false, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Level = v1alpha1.LevelExpert }, true},
 	} {
@@ -566,8 +566,8 @@ func TestCoveredSince(t *testing.T) {
 // the same.
 func TestSameAsRead(t *testing.T) {
 	p := withBaseline(ahead(winter, 60), clock0.Add(-2*day), clock0.Add(-day))
-	read := v1alpha1.ReviewedPeak{Name: p.Name, Start: p.Start, End: p.End, LoadPercent: p.LoadPercent, Baseline: baselineOf(p)}
-	if !sameAsRead(p, read) {
+	read := v1alpha1.ReviewedPeak{Name: p.Name, Start: p.Start, End: p.End, LoadPercent: p.LoadPercent, Baseline: collect.Window(collect.Baseline(p, clock0))}
+	if !sameAsRead(p, read, clock0) {
 		t.Fatal("the same peak is another")
 	}
 	for name, change := range map[string]func(*v1alpha1.Peak){
@@ -578,8 +578,36 @@ func TestSameAsRead(t *testing.T) {
 		"baseline": func(p *v1alpha1.Peak) { *p = withBaseline(*p, clock0.Add(-3*day), clock0.Add(-day)) },
 	} {
 		q := p
-		if change(&q); sameAsRead(q, read) {
+		if change(&q); sameAsRead(q, read, clock0) {
 			t.Errorf("another %s is the same peak", name)
+		}
+	}
+}
+
+// A review covers a peak with no baseline whatever week the collector
+// resolved for it, and goes on covering it as the peak nears: the baseline
+// written out here is what the collector records (spec 19 §3.2), 3 days
+// ahead the week before the peak, 20 days ahead the third week before it.
+func TestADefaultBaselineCoversItsPeak(t *testing.T) {
+	const week = 7 * day
+	for days, weeks := range map[int]time.Duration{3: 1, 20: 3} {
+		p := ahead(winter, days)
+		earlier := func(n time.Duration) string {
+			return instant(p.Start.Add(-n*week)) + "/" + instant(p.End.Add(-n*week))
+		}
+		res, err := collect.Collect(context.Background(), nil, collect.Input{Spec: v1alpha1.TakeCareCoachSpec{Peaks: []v1alpha1.Peak{p}}, Now: clock0})
+		if err != nil || len(res.Peaks) != 1 || res.Peaks[0].Baseline != earlier(weeks) {
+			t.Fatalf("%d days ahead: the collector read %+v (%v), want %s", days, res.Peaks, err, earlier(weeks))
+		}
+		rv := ended0("review", 0, []v1alpha1.Peak{p}, 1, func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Status.StartedAt, rv.Status.Peaks = new(metav1.NewTime(clock0)), res.Peaks
+		})
+		if got, changed := (records{rv}).covering(p); got == nil || changed {
+			t.Errorf("%d days ahead: covered %t, changed %t", days, got != nil, changed)
+		}
+		rv.Status.Peaks[0].Baseline = earlier(weeks + 1)
+		if got, changed := (records{rv}).covering(p); got != nil || !changed {
+			t.Errorf("%d days ahead, another week read: covered %t, changed %t", days, got != nil, changed)
 		}
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
@@ -244,7 +245,7 @@ func complete(rv *v1alpha1.TakeCarePeakReview, phase v1alpha1.RunPhase, at time.
 		if len(rv.Spec.Peaks) > 0 && !slices.Contains(rv.Spec.Peaks, p.Name) {
 			continue
 		}
-		rv.Status.Peaks = append(rv.Status.Peaks, v1alpha1.ReviewedPeak{Name: p.Name, Start: p.Start, End: p.End, LoadPercent: p.LoadPercent, Baseline: baselineOf(p)})
+		rv.Status.Peaks = append(rv.Status.Peaks, v1alpha1.ReviewedPeak{Name: p.Name, Start: p.Start, End: p.End, LoadPercent: p.LoadPercent, Baseline: collect.Window(collect.Baseline(p, at))})
 		for i := range n {
 			rv.Status.Plan.Floor = append(rv.Status.Plan.Floor, lineOf(p, fmt.Sprintf("%s-%04d", checkout, i)))
 		}
@@ -441,6 +442,13 @@ func TestAFailedImmediateReviewWaitsForAChange(t *testing.T) {
 	}
 }
 
+// runningSince makes a review one that was created at t and runs.
+func runningSince(t time.Time) func(*v1alpha1.TakeCarePeakReview) {
+	return func(rv *v1alpha1.TakeCarePeakReview) {
+		rv.CreationTimestamp, rv.Status.Phase = metav1.NewTime(t), v1alpha1.RunRunning
+	}
+}
+
 // The offsets before a peak and the replay after it (spec 19 §7): each
 // reconcile is at a time, and the reviews that exist after it.
 func TestOffsetsAndReplay(t *testing.T) {
@@ -499,7 +507,7 @@ func TestOffsetsAndReplay(t *testing.T) {
 			{coalesceLast, nil, first, atWeek, ""},
 			{3 * day, func(d *desk) {
 				d.end(v1alpha1.RunCompleted)
-				d.add("by-hand", func(rv *v1alpha1.TakeCarePeakReview) { rv.CreationTimestamp = metav1.NewTime(clock0.Add(3 * day)) })
+				d.add("by-hand", runningSince(clock0.Add(3*day)))
 			}, first + ", OnDemand []", atWeek, beforeBy},
 			{4 * day, end, first + ", OnDemand []", atDay, ""},
 		}},
@@ -507,7 +515,7 @@ func TestOffsetsAndReplay(t *testing.T) {
 			{coalesceLast, nil, first, atWeek, ""},
 			{3 * day, func(d *desk) {
 				d.end(v1alpha1.RunCompleted)
-				d.add("by-hand", func(rv *v1alpha1.TakeCarePeakReview) { rv.CreationTimestamp = metav1.NewTime(clock0.Add(3 * day)) })
+				d.add("by-hand", runningSince(clock0.Add(3*day)))
 			}, first + ", OnDemand []", atWeek, beforeBy},
 			{4 * day, func(d *desk) { d.end(v1alpha1.RunFailed) }, first + ", OnDemand [], BeforePeak [winter]", atDay, ""},
 		}},
@@ -516,7 +524,8 @@ func TestOffsetsAndReplay(t *testing.T) {
 			{3 * day, func(d *desk) {
 				d.end(v1alpha1.RunCompleted)
 				d.add("bench", func(rv *v1alpha1.TakeCarePeakReview) {
-					rv.Spec.Silent, rv.CreationTimestamp = true, metav1.NewTime(clock0.Add(3*day))
+					runningSince(clock0.Add(3 * day))(rv)
+					rv.Spec.Silent = true
 				})
 			}, first + ", OnDemand []", atWeek, beforeBy},
 			{4 * day, end, first + ", OnDemand [], BeforePeak [winter]", atDay, ""},
@@ -650,12 +659,29 @@ func TestAChangeWaitsForThePauseToEnd(t *testing.T) {
 	d.want("after the pause", "PeakDeclared [winter]")
 }
 
-// An on-demand review created while the immediate one runs waits for
-// nothing here, and holds the triggers back until it ends.
-func TestAnOnDemandReviewHoldsTheTriggers(t *testing.T) {
+// An on-demand review that waits does not hold the triggers back: the
+// automatic reviews go first.
+func TestAnOnDemandReviewThatWaitsHoldsNoTrigger(t *testing.T) {
+	for _, phase := range []v1alpha1.RunPhase{"", v1alpha1.RunQueued} {
+		d := newDesk(t, ahead(winter, 60))
+		d.at(0)
+		d.add("by-hand", func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Status.Phase, rv.CreationTimestamp = phase, metav1.NewTime(clock0)
+		})
+		c := d.at(coalesceLast)
+		if d.want("phase "+string(phase), "OnDemand [], PeakDeclared [winter]"); c.Status.PendingTrigger != "" {
+			t.Errorf("pendingTrigger %q", c.Status.PendingTrigger)
+		}
+	}
+}
+
+// One that runs holds them back until it ends.
+func TestAnOnDemandReviewThatRunsHoldsTheTriggers(t *testing.T) {
 	d := newDesk(t, ahead(winter, 60))
 	d.at(0)
-	d.add("by-hand", func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Silent = true })
+	d.add("by-hand", func(rv *v1alpha1.TakeCarePeakReview) {
+		rv.Spec.Silent, rv.Status.Phase = true, v1alpha1.RunRunning
+	})
 	c := d.at(time.Hour)
 	if d.want("while it runs", "OnDemand []"); c.Status.PendingTrigger != declaredBy {
 		t.Errorf("pendingTrigger %q", c.Status.PendingTrigger)
@@ -672,7 +698,7 @@ func TestAnOnDemandReviewHoldsTheTriggers(t *testing.T) {
 func TestAReviewTheCacheMisses(t *testing.T) {
 	d := newDesk(t, ahead(winter, 60))
 	d.at(0)
-	d.add("by-hand", nil)
+	d.add("by-hand", func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunRunning })
 	d.r.Reader = d.c
 	d.r.Client = interceptor.NewClient(d.c, interceptor.Funcs{List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error { return nil }})
 	c := d.at(time.Hour)

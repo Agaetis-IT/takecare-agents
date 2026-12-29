@@ -31,8 +31,11 @@ import (
 const (
 	ReasonCoachBusy = "CoachBusy"
 	ReasonQueueFull = "QueueFull"
-	// ReasonNoRunner: this version of the operator has no runner.
-	ReasonNoRunner = "NotImplemented"
+	// ReasonOnDemandLimit: the Coach has maxOnDemand on-demand reviews
+	// before this one.
+	ReasonOnDemandLimit = "OnDemandLimit"
+	// ReasonWaitingForSlot: another review collects, whatever its Coach.
+	ReasonWaitingForSlot = "WaitingForSlot"
 )
 
 // Why a review never starts.
@@ -43,9 +46,10 @@ const (
 	reasonNotOurs      = "the review's reference to its Coach is not one the operator writes"
 )
 
-const messageNoRunner = ReasonNoRunner + ": this version does not run peak reviews yet; the review stays queued for the one that does"
-
 const (
+	// maxOnDemand is how many of a Coach's on-demand reviews are in the
+	// queue at most; the others wait outside it, in their order.
+	maxOnDemand = 4
 	// defaultTimeout is reviews.timeout's default.
 	defaultTimeout = 15 * time.Minute
 	// maxTimeout is the longest reviews.timeout the API takes.
@@ -60,9 +64,13 @@ const (
 	maxReason     = 256
 )
 
-// Holder is the runner as the queuer sees it: whether it holds a review.
+// Holder is the runner as the queuer sees it: whether it holds a review,
+// and the way to stop the run of one that is gone.
 type Holder interface {
 	Holds(key types.NamespacedName) bool
+	// Stop cancels the run of the review of that name, but for the one of
+	// this UID.
+	Stop(key types.NamespacedName, but types.UID)
 }
 
 // ReviewQueuer feeds the runner: a review with no phase is Queued at once,
@@ -76,9 +84,7 @@ type ReviewQueuer struct {
 	Reader   client.Reader
 	Queue    *runs.Queue
 	Recorder recorder.EventRecorder
-	// Runs says which reviews the runner holds. Nil without a runner, as
-	// in this version (lot CO3 brings it): a review stays Queued, saying
-	// so, and none enters the queue.
+	// Runs is the runner.
 	Runs Holder
 	// ScrapeWait is the runner's; the backstop's bound counts it.
 	ScrapeWait time.Duration
@@ -94,7 +100,17 @@ type ReviewQueuer struct {
 func (q *ReviewQueuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var rv v1alpha1.TakeCarePeakReview
 	if err := q.Get(ctx, req.NamespacedName, &rv); err != nil {
+		if apierrors.IsNotFound(err) {
+			q.Queue.Remove(req.NamespacedName)
+			q.Runs.Stop(req.NamespacedName, "")
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if rv.DeletionTimestamp.IsZero() {
+		// An earlier review of that name is gone.
+		q.Runs.Stop(req.NamespacedName, rv.UID)
+	} else {
+		q.Runs.Stop(req.NamespacedName, "")
 	}
 	switch rv.Status.Phase {
 	case "", v1alpha1.RunQueued:
@@ -174,16 +190,30 @@ func (q *ReviewQueuer) refuse(ctx context.Context, rv *v1alpha1.TakeCarePeakRevi
 	return err
 }
 
+// turn is a review's place in the queue, which serves the oldest first: the
+// automatic ones before any on demand, each kind by its creation.
+func turn(rv *v1alpha1.TakeCarePeakReview) time.Time {
+	if onDemand(rv) {
+		return rv.CreationTimestamp.AddDate(100, 0, 0)
+	}
+	return rv.CreationTimestamp.Time
+}
+
 // enqueue puts a Queued review in the queue and says why it waits. A full
-// queue never loses it: its Coach is told once, and it is tried again.
+// queue never loses it: its Coach is told once, and it is tried again. So
+// is one on demand past maxOnDemand.
 func (q *ReviewQueuer) enqueue(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) (ctrl.Result, error) {
 	key, owner := client.ObjectKeyFromObject(rv), client.ObjectKeyFromObject(c)
 	say := func(reason string) error {
 		_, err := patchStatus(ctx, q.Client, q.reader(), key, waitingFor(reason))
 		return err
 	}
-	if q.Runs == nil {
-		return ctrl.Result{}, say(messageNoRunner)
+	h, err := reviewsOf(ctx, q.Client, c)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if onDemand(rv) && !q.Queue.Contains(key) && h.demandedBefore(rv) >= maxOnDemand {
+		return ctrl.Result{RequeueAfter: fullRetry}, say(fmt.Sprintf("%s: %d on-demand reviews of the Coach %s wait before this one", ReasonOnDemandLimit, maxOnDemand, c.Name))
 	}
 	if q.Queue.Len() < q.Queue.Cap() {
 		// Room again: the next refusal is said again.
@@ -191,11 +221,7 @@ func (q *ReviewQueuer) enqueue(ctx context.Context, rv *v1alpha1.TakeCarePeakRev
 		clear(q.full)
 		q.mu.Unlock()
 	}
-	if q.Queue.Add(key, rv.CreationTimestamp.Time) {
-		h, err := reviewsOf(ctx, q.Client, c)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
+	if q.Queue.Add(key, turn(rv)) {
 		reason := ""
 		for _, x := range h {
 			if x.Status.Phase == v1alpha1.RunRunning {
@@ -221,17 +247,23 @@ func (q *ReviewQueuer) enqueue(ctx context.Context, rv *v1alpha1.TakeCarePeakRev
 	return ctrl.Result{RequeueAfter: fullRetry}, nil
 }
 
+// timeoutOf is the Coach's reviews.timeout, or its default.
+func timeoutOf(c *v1alpha1.TakeCareCoach) time.Duration {
+	if t := c.Spec.Reviews.Timeout; t != nil && t.Duration > 0 {
+		return min(t.Duration, maxTimeout)
+	}
+	return defaultTimeout
+}
+
 // backstop ends a Running review nobody holds once past its bound, its
 // start plus its Coach's reviews.timeout, the scrape wait and a grace: its
 // outcome was never written. A start that is not known, or is ahead of any
 // clock's drift, is its creation. A held review is never ended here.
 func (q *ReviewQueuer) backstop(ctx context.Context, rv *v1alpha1.TakeCarePeakReview) (ctrl.Result, error) {
-	timeout := defaultTimeout
 	var c v1alpha1.TakeCareCoach
-	if err := q.Get(ctx, types.NamespacedName{Namespace: rv.Namespace, Name: rv.Spec.CoachRef.Name}, &c); err == nil && metav1.IsControlledBy(rv, &c) {
-		if t := c.Spec.Reviews.Timeout; t != nil && t.Duration > 0 {
-			timeout = min(t.Duration, maxTimeout)
-		}
+	timeout := defaultTimeout
+	if err := q.Get(ctx, types.NamespacedName{Namespace: rv.Namespace, Name: rv.Spec.CoachRef.Name}, &c); err == nil && controls(&c, rv) {
+		timeout = timeoutOf(&c)
 	}
 	now, start := q.now(), rv.CreationTimestamp.Time
 	if at := rv.Status.StartedAt; at != nil && !at.After(now.Add(pause.Tolerance)) {
@@ -242,7 +274,7 @@ func (q *ReviewQueuer) backstop(ctx context.Context, rv *v1alpha1.TakeCarePeakRe
 		return ctrl.Result{RequeueAfter: bound.Sub(now) + time.Second}, nil
 	}
 	key := client.ObjectKeyFromObject(rv)
-	if q.Runs != nil && q.Runs.Holds(key) {
+	if q.Runs.Holds(key) {
 		return ctrl.Result{RequeueAfter: backstopGrace}, nil
 	}
 	reason := fmt.Sprintf("%s: %s; the operator ended it at %s", v1alpha1.ReasonAbandoned, v1alpha1.MessageEndNotRecorded, instant(now))
@@ -300,8 +332,8 @@ func waitingFor(reason string) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
 		if st.Phase != v1alpha1.RunQueued || st.Reason == reason {
 			return false
 		}
-		queued := !has(reason, ReasonQueueFull, ReasonNoRunner)
-		if queued && st.Reason != "" && !has(st.Reason, ReasonCoachBusy, ReasonQueueFull, ReasonNoRunner) {
+		queued := !has(reason, ReasonQueueFull, ReasonOnDemandLimit)
+		if queued && st.Reason != "" && !has(st.Reason, ReasonCoachBusy, ReasonQueueFull, ReasonOnDemandLimit) {
 			return false
 		}
 		st.Reason = reason

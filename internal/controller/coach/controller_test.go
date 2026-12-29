@@ -41,6 +41,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
+	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
@@ -144,9 +145,10 @@ func startOn(t *testing.T, env testenv.Env, changes ...func(*Reconciler)) *fixtu
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
-	// The reviews' queuer, with no runner, as the operator runs it.
+	// The reviews' queuer, with nobody to serve the queue.
 	if err := (&ReviewQueuer{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"), Now: now,
+		Queue: runs.NewQueue(0), Runs: holder(false),
 	}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
