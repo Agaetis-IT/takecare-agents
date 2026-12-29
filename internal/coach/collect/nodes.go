@@ -522,30 +522,37 @@ func (rv *review) fit(peak v1alpha1.PeakName, c *capacity, d *demand) bool {
 	return found
 }
 
-// placed runs N-FIT, N-CAP, N-HEAD, N-AUTO and N-ADDR at a peak. a is nil
-// when no peak so far lacks anything.
-func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *autoscaling) {
-	lacks := rv.fit(peak, c, d)
-	if d.uncounted {
-		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, refNodes+": workloads not counted", nodeChecks)
-	}
-	found := map[v1alpha1.PeakCheck][]v1alpha1.PeakFact{}
+// outcome is what the comparisons of a peak with the nodes say.
+type outcome struct {
+	found   map[v1alpha1.PeakCheck][]v1alpha1.PeakFact
+	missing [3]int64
+	// short: the sums lack something. unknown: what may come is not known.
+	// waits and untold: pods not ready yet, or requests that no series gives,
+	// would make them lack something.
+	short, unknown, waits, untold bool
+	// shut and scattered are those of capacity.scattered.
+	shut      bool
+	scattered string
+}
+
+// compare compares the sums, then the nodes one by one. a is nil when no
+// peak so far lacks anything.
+func (c *capacity) compare(d *demand, a *autoscaling) *outcome {
+	o := &outcome{found: map[v1alpha1.PeakCheck][]v1alpha1.PeakFact{}}
 	add := func(check v1alpha1.PeakCheck, i, margin int, s shortage) {
-		found[check] = append(found[check], a.facts(d, i, margin, s)...)
+		o.found[check] = append(o.found[check], a.facts(d, i, margin, s)...)
 	}
-	var missing [3]int64
-	short, unknown, waits, untold := false, false, false, false
 	for i := range nodeResources {
 		if !c.known[i] {
 			continue
 		}
 		bare, spare := c.lacks(i, d, 0, 0), c.lacks(i, d, 1, 0)
-		waits = waits || d.waiting[i] > 0 && c.lacks(i, d, 1, d.waiting[i]).short > 0
-		untold = untold || d.untold[i] > 0 && c.lacks(i, d, 1, d.untold[i]).short > 0
+		o.waits = o.waits || d.waiting[i] > 0 && c.lacks(i, d, 1, d.waiting[i]).short > 0
+		o.untold = o.untold || d.untold[i] > 0 && c.lacks(i, d, 1, d.untold[i]).short > 0
 		if spare.short <= 0 {
 			continue
 		}
-		short = true
+		o.short = true
 		if bare.short > 0 && bare.alone {
 			add(v1alpha1.CheckPodAddresses, i, 0, bare)
 		}
@@ -558,52 +565,71 @@ func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *auto
 		relies := bare.short > 0 && !bare.alone
 		if relies {
 			covered, unsure := a.covers(i, bare.short)
-			unknown = unknown || unsure
+			o.unknown = o.unknown || unsure
 			if !covered {
 				add(v1alpha1.CheckNodeCapacity, i, 0, bare)
-				missing[i] = spare.short - a.has(i)
+				o.missing[i] = spare.short - a.has(i)
 				continue
 			}
 			add(v1alpha1.CheckNodeAutoscaling, i, 0, bare)
 		}
 		covered, unsure := a.covers(i, spare.short)
-		unknown = unknown || unsure
+		o.unknown = o.unknown || unsure
 		switch {
 		case !covered:
 			add(v1alpha1.CheckNodeHeadroom, i, 1, spare)
-			missing[i] = spare.short - a.has(i)
+			o.missing[i] = spare.short - a.has(i)
 		case unsure && !relies:
 			// Without it, nothing would say what the unknown room is for.
 			add(v1alpha1.CheckNodeAutoscaling, i, 1, spare)
 		}
 	}
-	if waits {
+	o.shut, o.scattered = c.scattered(d, a, len(o.found[v1alpha1.CheckNodeCapacity]) > 0, len(o.found[v1alpha1.CheckNodeHeadroom]) > 0)
+	return o
+}
+
+// nodeSpots says what a peak's comparisons could not see. tooLarge says that
+// N-FIT found a pod no node holds.
+func (rv *review) nodeSpots(peak v1alpha1.PeakName, c *capacity, o *outcome, a *autoscaling, tooLarge bool) {
+	if o.waits {
 		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, refNodes+": pods not ready yet", nodeChecks)
 	}
-	if untold {
+	if o.untold {
 		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, refNodes+": requests that no series gives", nodeChecks)
 	}
-	shut, scattered := c.scattered(d, a, len(found[v1alpha1.CheckNodeCapacity]) > 0, len(found[v1alpha1.CheckNodeHeadroom]) > 0)
-	if shut {
+	if o.shut {
 		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, refNodes+": room on nodes that take no ordinary pod", nodeChecks)
 	}
-	if scattered != "" && !shut && !waits && !unknown {
-		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, scattered, []v1alpha1.PeakCheck{v1alpha1.CheckNodeCapacity, v1alpha1.CheckNodeHeadroom})
+	if o.scattered != "" && !o.shut && !o.waits && !o.unknown {
+		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, o.scattered, []v1alpha1.PeakCheck{v1alpha1.CheckNodeCapacity, v1alpha1.CheckNodeHeadroom})
 	}
-	if len(c.unlisted) > 0 && (lacks || short || waits || untold || shut || scattered != "") {
+	if len(c.unlisted) > 0 && (tooLarge || o.short || o.waits || o.untold || o.shut || o.scattered != "") {
 		// What such a node holds could only add room.
 		rv.blindAt(peak, v1alpha1.PeakBlindNoSeries, rv.metrics+":"+string(QueryNodeAllocatable)+"/nodes/"+named(c.unlisted), nodeChecks)
 	}
-	if short {
+	if o.short {
 		for _, f := range a.failed {
 			rv.blindAt(peak, f.Reason, f.Ref, f.Checks)
 		}
 	}
-	if unknown {
+	if o.unknown {
 		rv.blindAt(peak, v1alpha1.PeakBlindNodeAutoscalingUnknown, refNodes, nodeAnswers[len(nodeAnswers)-1].checks)
 	}
+}
+
+// placed runs N-FIT, N-CAP, N-HEAD, N-AUTO and N-ADDR at a peak. a is nil
+// when no peak so far lacks anything.
+func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *autoscaling) {
+	tooLarge := rv.fit(peak, c, d)
+	if d.uncounted {
+		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, refNodes+": workloads not counted", nodeChecks)
+	}
+	o := c.compare(d, a)
+	rv.nodeSpots(peak, c, o, a, tooLarge)
+	// A change that adds room is proposed only where the shortfall is sure.
+	sure := !d.uncounted && !o.waits && !o.untold && !o.shut
 	for _, check := range nodeChecks {
-		facts := found[check]
+		facts := o.found[check]
 		if len(facts) == 0 {
 			continue
 		}
@@ -611,7 +637,7 @@ func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *auto
 			facts = a.named(facts)
 		}
 		rv.findAt(peak, check, rules[check].severity, v1alpha1.WorkloadRef{}, v1alpha1.ObjectReference{}, facts...)
-		if change := a.change(rv, peak, missing); change != nil && !d.uncounted && !waits && !untold && !shut &&
+		if change := a.change(rv, peak, o.missing); change != nil && sure &&
 			(check == v1alpha1.CheckNodeCapacity || check == v1alpha1.CheckNodeHeadroom) {
 			rv.propose(peak, check, v1alpha1.WorkloadRef{}, *change)
 		}

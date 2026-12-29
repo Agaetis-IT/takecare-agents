@@ -21,6 +21,8 @@ const (
 	oneNode  = "node-a/cpu 10, node-a/memory 6.8719476736e+10, node-a/pods 110"
 	taken    = "node-a/false 20, node-a/true 2"
 	oneRange = "node-a/10.42.0.0/24 1"
+	// lacksHalf is the finding of a peak that lacks half a core.
+	lacksHalf = "N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10"
 	// openNodes are two that take any pod.
 	openNodes = "node-a 0, node-b 0"
 	// unknownRoom and uncounted are what a peak says of a room or a need it
@@ -333,9 +335,9 @@ func TestNodesUnread(t *testing.T) {
 			[]string{uncounted, "NoBaselineData prometheus:shop/2026-12-24T07:00:00Z/2026-12-24T22:00:00Z: " + projected, isUnknown}},
 		// What lacks is the least: no value would close the finding.
 		{"too few cores, and a workload without a baseline", ready + strings.Replace(workload("web", requested), "status: {replicas: 2}", tenPods, 1) + pdb("web", "web", fine), lacking,
-			across(collect.QueryNodeAutoscaler, ""), []string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", uncounted, unknownRoom, "NoBaselineData Deployment/web: " + projected, isNotReady}},
+			across(collect.QueryNodeAutoscaler, ""), []string{lacksHalf, uncounted, unknownRoom, "NoBaselineData Deployment/web: " + projected, isNotReady}},
 		{"too few cores, and a pod that is not ready", starting, lacking, across(collect.QueryNodeAutoscaler, ""),
-			[]string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", "AnswerUnknown nodes: pods not ready yet: " + layer, unknownRoom, isNotReady}},
+			[]string{lacksHalf, "AnswerUnknown nodes: pods not ready yet: " + layer, unknownRoom, isNotReady}},
 		{"a pod whose overhead is not known", strings.Replace(ready, "spec: {containers", "spec: {runtimeClassName: gvisor, containers", 1), "7",
 			across(collect.QueryNodeAutoscaler, ""), []string{uncounted, isUnknown}},
 	} {
@@ -580,12 +582,12 @@ func TestRoomNodeByNode(t *testing.T) {
 
 		{"a node without its amounts, and too few cores", ready, times(1, machine{cores: 10, memory: 64, placed: 8.5}),
 			[]collecttest.Series{across(collect.QueryNodeRanges, "node-00/10.42.0.0/24 1, node-01/10.42.1.0/24 1")},
-			[]string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", addCores, unlisted + "node-01: " + nodeLayer, unknownRoom, isNotReady}},
+			[]string{lacksHalf, addCores, unlisted + "node-01: " + nodeLayer, unknownRoom, isNotReady}},
 		{"a closed one without its amounts, and enough", ready, times(1, machine{cores: 10, memory: 64, placed: 5}),
 			[]collecttest.Series{across(collect.QueryNodeTaints, "node-00 0, node-01 1")}, []string{isReady}},
 		{"a pod on a node that is not there", ready, times(1, machine{cores: 10, memory: 64, placed: 8.5}),
 			[]collecttest.Series{across(collect.QueryNodePods, "node-00/false 8, ghost/false 1"), across(collect.QueryNodeRequested, "node-00/cpu 8.5, node-00/memory 1e+09, ghost/cpu 0.001")},
-			[]string{"N-CAP Gives: cpuShortfall=0.5 cpuAdded=2 cpuPlaced=8.5 cpuCapacity=10", addCores, unlisted + "ghost: " + nodeLayer, unknownRoom, isNotReady}},
+			[]string{lacksHalf, addCores, unlisted + "ghost: " + nodeLayer, unknownRoom, isNotReady}},
 		{"a node that no range names", ready, times(2, machine{cores: 10, memory: 64, placed: 5}), []collecttest.Series{across(collect.QueryNodeRanges, "node-00/10.42.0.0/24 1")},
 			[]string{"PodIPsNotRead prometheus:nodes/node-01: [N-ADDR]", isReady}},
 

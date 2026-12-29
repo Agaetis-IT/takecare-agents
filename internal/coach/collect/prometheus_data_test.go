@@ -22,10 +22,10 @@ const (
 	labelAddress   = "internal_ip"
 	replicaSetKind = "ReplicaSet"
 	// jobName is a label's name, a workload's and a container's.
-	jobName      = "job"
-	appBox       = "app"
-	apiSet       = "api-1"
-	nodeA, nodeB = "node-a", "node-b"
+	jobName             = "job"
+	appBox              = "app"
+	apiSet              = "api-1"
+	nodeA, nodeB, nodeC = "node-a", "node-b", "node-c"
 )
 
 // The window every case is read over: two hours, ending at windowEnd. The
@@ -428,8 +428,8 @@ func dataset() *tsdb {
 	}
 	// Two instances of kube-state-metrics show one node.
 	for _, k := range []ksm{one, {d, "10.0.0.9:8080", dataStart, windowEnd}} {
-		k.series("kube_node_status_allocatable", map[string]string{labelNode: "node-c", labelResource: "cpu"}, dataStart, windowEnd, constant(4))
-		k.series("kube_node_info", map[string]string{labelNode: "node-c", labelRange: "fd00:0:0:1::/64", labelAddress: "10.2.0.3"}, dataStart, windowEnd, constant(1))
+		k.series("kube_node_status_allocatable", map[string]string{labelNode: nodeC, labelResource: "cpu"}, dataStart, windowEnd, constant(4))
+		k.series("kube_node_info", map[string]string{labelNode: nodeC, labelRange: "fd00:0:0:1::/64", labelAddress: "10.2.0.3"}, dataStart, windowEnd, constant(1))
 	}
 	// Two instances show a pod of node-b that has a sidecar, an init container
 	// that ends, and an overhead. One of them has not seen its node yet.
@@ -447,9 +447,9 @@ func dataset() *tsdb {
 
 	// node-a has a taint that keeps nothing off, node-b one that does, as two
 	// instances show, node-c is cordoned, and node-d is not ready.
-	for node, taints := range map[string][]string{nodeA: {"PreferNoSchedule"}, nodeB: {"NoSchedule", "PreferNoSchedule"}, "node-c": nil, "node-d": {"NoExecute"}} {
+	for node, taints := range map[string][]string{nodeA: {"PreferNoSchedule"}, nodeB: {"NoSchedule", "PreferNoSchedule"}, nodeC: nil, "node-d": {"NoExecute"}} {
 		for _, k := range pair {
-			k.series("kube_node_spec_unschedulable", map[string]string{labelNode: node}, dataStart, windowEnd, constant(map[string]float64{"node-c": 1}[node]))
+			k.series("kube_node_spec_unschedulable", map[string]string{labelNode: node}, dataStart, windowEnd, constant(map[string]float64{nodeC: 1}[node]))
 			for _, effect := range taints {
 				k.series("kube_node_spec_taint", map[string]string{labelNode: node, "key": "team", "value": "gpu", "effect": effect}, dataStart, windowEnd, constant(1))
 			}
