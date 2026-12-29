@@ -6,6 +6,7 @@ package coach
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,41 @@ func TestTheLastRealReviewIsKept(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A Coach has at most 200 ended reviews after a sweep, however recent: the
+// oldest go first, but never the ones it keeps, which count, nor one that
+// has not ended, which does not.
+func TestAtMost200EndedReviews(t *testing.T) {
+	w := ahead(winter, 60)
+	d := newDesk(t, w)
+	// The oldest gives the peak's floor: every later one is silent.
+	d.add("covering", func(rv *v1alpha1.TakeCarePeakReview) { *rv = *ended0("covering", -30, []v1alpha1.Peak{w}, 1, nil) })
+	d.add("waiting", func(rv *v1alpha1.TakeCarePeakReview) { rv.CreationTimestamp = metav1.NewTime(clock0.Add(-29 * day)) })
+	d.add("others", func(rv *v1alpha1.TakeCarePeakReview) {
+		*rv = *ended0("others", -29, nil, 0, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.CoachRef.Name = otherCoach })
+	})
+	for i := range 201 {
+		name := fmt.Sprintf("r%03d", i)
+		d.add(name, func(rv *v1alpha1.TakeCarePeakReview) {
+			*rv = *ended0(name, -20, []v1alpha1.Peak{w}, 0, func(rv *v1alpha1.TakeCarePeakReview) {
+				rv.Spec.Silent, rv.CreationTimestamp = true, metav1.NewTime(clock0.Add(-20*day+time.Duration(i)*time.Minute))
+			})
+		})
+	}
+	s := &Sweeper{Client: d.c, Namespace: ns, Clock: fixedClock(clock0)}
+	n, err := s.Sweep(context.Background())
+	var got []string
+	for _, rv := range d.reviews()[:4] {
+		got = append(got, rv.Name)
+	}
+	slices.Sort(got[1:3])
+	if want := []string{"covering", "others", "waiting", "r002"}; err != nil || n != 2 || !slices.Equal(got, want) {
+		t.Errorf("deleted %d (%v), the oldest left %v, want 2 and %v", n, err, got, want)
+	}
+	if n, err := s.Sweep(context.Background()); n != 0 || err != nil {
+		t.Errorf("a second sweep deleted %d (%v)", n, err)
 	}
 }
 

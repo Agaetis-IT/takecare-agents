@@ -6,6 +6,7 @@ package coach
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,10 +18,17 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
-const defaultSweepInterval = time.Hour
+const (
+	defaultSweepInterval = time.Hour
+	// maxEnded is how many ended reviews a Coach has at most after a sweep:
+	// one takes up to 1.25 MiB of etcd, and nothing else bounds those on
+	// demand.
+	maxEnded = 200
+)
 
-// Sweeper deletes the peak reviews past their retention, every hour, on
-// the leader only (spec 19 §16). However old they are, each Coach keeps
+// Sweeper deletes the peak reviews past their retention, and a Coach's
+// oldest past maxEnded, every hour, on the leader only (spec 19 §16).
+// However old and however many they are, each Coach keeps
 // its newest ended review and, for each peak still in its spec, the newest
 // ended review of that peak and the one its floor comes from. Where that
 // newest one failed, was dropped or is silent, the newest completed,
@@ -86,17 +94,21 @@ func (s *Sweeper) Sweep(ctx context.Context) (int, error) {
 	if err := s.Client.List(ctx, &coaches, client.InNamespace(s.Namespace)); err != nil {
 		return 0, fmt.Errorf("list the Coaches: %w", err)
 	}
-	keep := map[types.UID]bool{}
+	keep, over := map[types.UID]bool{}, map[types.UID]bool{}
 	for i := range coaches.Items {
-		for _, rv := range kept(&coaches.Items[i], recordsOf(list.Items, &coaches.Items[i])) {
+		h := recordsOf(list.Items, &coaches.Items[i])
+		for _, rv := range kept(&coaches.Items[i], h) {
 			keep[rv.UID] = true
+		}
+		for _, rv := range surplus(h, keep) {
+			over[rv.UID] = true
 		}
 	}
 	now := s.clock().Now()
 	deleted := 0
 	for i := range list.Items {
 		rv := &list.Items[i]
-		if !ended(rv.Status.Phase) || keep[rv.UID] || now.Sub(endedAt(rv)) < retention {
+		if !ended(rv.Status.Phase) || keep[rv.UID] || !over[rv.UID] && now.Sub(endedAt(rv)) < retention {
 			continue
 		}
 		err := s.Client.Delete(ctx, rv, client.Preconditions{UID: &rv.UID})
@@ -111,7 +123,28 @@ func (s *Sweeper) Sweep(ctx context.Context) (int, error) {
 	return deleted, nil
 }
 
-// kept are the reviews a Coach keeps however old.
+// surplus are the Coach's ended reviews past maxEnded, the oldest first,
+// but those it keeps. One kept counts among them.
+func surplus(h records, keep map[types.UID]bool) records {
+	n := 0
+	for _, rv := range h {
+		if ended(rv.Status.Phase) {
+			n++
+		}
+	}
+	var out records
+	for _, rv := range slices.Backward(h) {
+		if n-len(out) <= maxEnded {
+			break
+		}
+		if ended(rv.Status.Phase) && !keep[rv.UID] {
+			out = append(out, rv)
+		}
+	}
+	return out
+}
+
+// kept are the reviews a Coach keeps however old and however many.
 func kept(c *v1alpha1.TakeCareCoach, h records) records {
 	var out records
 	add := func(rv *v1alpha1.TakeCarePeakReview) {
