@@ -121,6 +121,9 @@ var profiles = []string{"prod", "demo"}
 // dbSet gives kagent's database as a file: an inline URL is refused.
 const dbSet = "kagent.database.postgres.urlFile=/etc/kagent-db/url"
 
+// prodProfile names the prod profile in a test's cases.
+const prodProfile = "the prod profile"
+
 // prodSets fills the REQUIRED values of the prod profile for a render.
 var prodSets = []string{
 	flagSet, "platform.models[0].baseURL=https://x/v1", flagSet, "platform.models[0].model=m",
@@ -526,7 +529,7 @@ func TestAddonReadRBAC(t *testing.T) {
 		return cluster, namespaced
 	}
 	for name, args := range map[string][]string{
-		"the prod profile": append(profileArgs("prod"), prodSets...),
+		prodProfile:        append(profileArgs("prod"), prodSets...),
 		"the demo profile": profileArgs("demo"),
 	} {
 		if cluster, namespaced := opted(render(t, releaseName, args...)); len(cluster)+namespaced > 0 {
@@ -588,7 +591,7 @@ func TestAddonReadNodes(t *testing.T) {
 	}
 	for name, args := range map[string][]string{
 		// The prod profile leaves readNodes to the chart's default.
-		"the prod profile":                  append(profileArgs("prod"), prodSets...),
+		prodProfile:                         append(profileArgs("prod"), prodSets...),
 		"the demo profile, readNodes false": append(profileArgs("demo"), flagSet, "addons.kubernetes.readNodes=false"),
 	} {
 		if roles, bindings := nodes(render(t, releaseName, args...)); len(roles)+len(bindings) > 0 {
@@ -615,7 +618,7 @@ func TestAddonReadNodes(t *testing.T) {
 // profiles; when on, one ClusterRole and its binding.
 func TestAddonReadNodePools(t *testing.T) {
 	for name, args := range map[string][]string{
-		"the prod profile": append(profileArgs("prod"), prodSets...),
+		prodProfile:        append(profileArgs("prod"), prodSets...),
 		"the demo profile": profileArgs("demo"),
 	} {
 		checkReadNodePools(t, releaseName, name, args, "addons.kubernetes.readNodePools", nodePoolsClusterRole, addonKubernetes)
