@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
@@ -70,7 +71,10 @@ func TestReadyAgainstAnExactCount(t *testing.T) {
 		memory = []int64{100, 3072, 4608, 6656}
 	)
 	pick := func(of []int64) int64 { return of[rng.IntN(len(of))] }
+	var mu sync.Mutex
 	seen := map[string]int{}
+	// The clusters are drawn one after the other, and reviewed in parallel.
+	var reviews [clusters]func(t *testing.T)
 	for n := range clusters {
 		d := drawn{pod: pods[rng.IntN(len(pods))], room: [2]int64{rng.Int64N(30_000), rng.Int64N(120 * 1024)}, most: rng.Int64N(8)}
 		open := 2 + rng.IntN(4)
@@ -83,36 +87,51 @@ func TestReadyAgainstAnExactCount(t *testing.T) {
 		}
 		// A size that only a closed node has is none of a new node's.
 		machines = append(machines, machine{cores: 64, memory: 256, placed: 64, used: 256, closed: true})
-		in := loaded(t, 300)
-		var pools, scaler string
-		if n%2 == 0 {
-			in.Clusters[0].Endpoint.CoachNodePools = true
-			pools = pool("general", fmt.Sprintf("limits: {cpu: %dm, memory: %dMi, nodes: %d}", usedCores*1000+d.room[0], usedGiB*1024+d.room[1], 6+d.most),
-				fmt.Sprintf("resources: {cpu: '%d', memory: %dGi}, nodes: 6", usedCores, usedGiB), "True")
-		} else {
-			scaler = fmt.Sprintf("max_nodes_count %d, nodes_count/ready 6, cpu_limits_cores/maximum %g, cluster_cpu_current_cores %d, memory_limits_bytes/maximum %d, cluster_memory_current_bytes %d",
-				6+d.most, float64(usedCores*1000+d.room[0])/1000, usedCores, (usedGiB*1024+d.room[1])<<20, int64(usedGiB)<<30)
-		}
-		objects := asking(fmt.Sprintf("%dm", d.pod[0]), fmt.Sprintf("%dMi", d.pod[1])) + pools
-		got := string(reviewed(t, in, objects, onNodes(machines, across(collect.QueryNodeAutoscaler, scaler), busy(float64(d.pod[0])/1000))).Verdicts[0].Verdict)
+		reviews[n] = func(t *testing.T) {
+			in := loaded(t, 300)
+			var pools, scaler string
+			if n%2 == 0 {
+				in.Clusters[0].Endpoint.CoachNodePools = true
+				pools = pool("general", fmt.Sprintf("limits: {cpu: %dm, memory: %dMi, nodes: %d}", usedCores*1000+d.room[0], usedGiB*1024+d.room[1], 6+d.most),
+					fmt.Sprintf("resources: {cpu: '%d', memory: %dGi}, nodes: 6", usedCores, usedGiB), "True")
+			} else {
+				scaler = fmt.Sprintf("max_nodes_count %d, nodes_count/ready 6, cpu_limits_cores/maximum %g, cluster_cpu_current_cores %d, memory_limits_bytes/maximum %d, cluster_memory_current_bytes %d",
+					6+d.most, float64(usedCores*1000+d.room[0])/1000, usedCores, (usedGiB*1024+d.room[1])<<20, int64(usedGiB)<<30)
+			}
+			objects := asking(fmt.Sprintf("%dm", d.pod[0]), fmt.Sprintf("%dMi", d.pod[1])) + pools
+			got := string(reviewed(t, in, objects, onNodes(machines, across(collect.QueryNodeAutoscaler, scaler), busy(float64(d.pod[0])/1000))).Verdicts[0].Verdict)
 
-		lack := d.lack()
-		holds, alike := d.fits(lack, d.most, d.room, true), d.fits(lack, d.most, d.room, false)
-		switch {
-		case got == isReady && !holds:
-			t.Errorf("cluster %d is Ready, and whole nodes do not hold its pods: %+v", n, d)
-		case got != isReady && alike:
-			t.Errorf("cluster %d is %s, and nodes of one size hold its pods: %+v", n, got, d)
-		case lack == 0:
-			seen["room today"]++
-		case holds:
-			seen["whole nodes hold them"]++
-		case lack <= d.takes(d.room):
-			seen["the room does, and whole nodes do not"]++
-		default:
-			seen["no room"]++
+			lack := d.lack()
+			holds, alike := d.fits(lack, d.most, d.room, true), d.fits(lack, d.most, d.room, false)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case got == isReady && !holds:
+				t.Errorf("cluster %d is Ready, and whole nodes do not hold its pods: %+v", n, d)
+			case got != isReady && alike:
+				t.Errorf("cluster %d is %s, and nodes of one size hold its pods: %+v", n, got, d)
+			case lack == 0:
+				seen["room today"]++
+			case holds:
+				seen["whole nodes hold them"]++
+			case lack <= d.takes(d.room):
+				seen["the room does, and whole nodes do not"]++
+			default:
+				seen["no room"]++
+			}
 		}
 	}
+	t.Run("clusters", func(t *testing.T) {
+		const batch = 100
+		for first := 0; first < clusters; first += batch {
+			t.Run(fmt.Sprintf("from %d", first), func(t *testing.T) {
+				t.Parallel()
+				for _, review := range reviews[first:min(first+batch, clusters)] {
+					review(t)
+				}
+			})
+		}
+	})
 	for _, kind := range []string{"room today", "whole nodes hold them", "the room does, and whole nodes do not", "no room"} {
 		if seen[kind] < clusters/50 {
 			t.Errorf("%d clusters of the kind %q: too few to prove anything of it", seen[kind], kind)
