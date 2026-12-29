@@ -224,6 +224,8 @@ func measurable(id QueryID, v float64) bool {
 	case id == QueryNodeAutoscaler:
 		// Its bounds are past any cluster's when it has none.
 		return v >= 0 && !math.IsInf(v, 1)
+	case id == QueryOOMKilled:
+		return v == 0 || v == restartUntold || v == killedForMemory
 	}
 	return v >= 0 && v <= maxMeasured
 }

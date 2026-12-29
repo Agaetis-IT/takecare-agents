@@ -83,7 +83,10 @@ late Q-MEM: |-
   Query executed successfully.
   Result Type: vector
   Result: {container="app", kind="Deployment", namespace="late", workload="api"} => 104857600 @[1797768000]
-late Q-OOM: "Query executed successfully.\nResult Type: vector\nResult: "
+late Q-OOM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", workload="api"} => 0 @[1797768000]
 late Q-PEND: "Query executed successfully.\nResult Type: vector\nResult: "
 late Q-QUO: "Query executed successfully.\nResult Type: vector\nResult: "
 late Q-REP: |-
@@ -199,6 +202,10 @@ shop Q-OOM: |-
   Query executed successfully.
   Result Type: vector
   Result: {container="app", kind="Deployment", namespace="shop", workload="api"} => 1 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", workload="blank"} => 0 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", workload="web"} => 0 @[1797768000]
+  {container="db", kind="StatefulSet", namespace="shop", workload="db"} => 0 @[1797768000]
+  {container="proxy", kind="Deployment", namespace="shop", workload="api"} => 0 @[1797768000]
 shop Q-PEND: |-
   Query executed successfully.
   Result Type: vector

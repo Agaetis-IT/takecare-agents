@@ -105,10 +105,12 @@ type box struct {
 	cpu, limit    float64
 	// ends are when and why it ended, and started again at once.
 	ends []end
-	// noUse: cAdvisor shows nothing of it.
-	noUse bool
+	// noUse: cAdvisor shows nothing of it. noCount: kube-state-metrics does
+	// not say how often it restarted.
+	noUse, noCount bool
 }
 
+// end is why a container ended; without a reason, no series says it.
 type end struct {
 	at     time.Time
 	reason string
@@ -177,8 +179,13 @@ func (p pod) write(d *tsdb, states ...ksm) {
 				if next < len(c.ends) {
 					until = c.ends[next].at.Add(-scrape)
 				}
-				k.series("kube_pod_container_status_last_terminated_reason", of("reason", c.ends[i].reason), c.ends[i].at, until, constant(1))
+				if c.ends[i].reason != "" {
+					k.series("kube_pod_container_status_last_terminated_reason", of("reason", c.ends[i].reason), c.ends[i].at, until, constant(1))
+				}
 				i = next
+			}
+			if c.noCount {
+				continue
 			}
 			k.series("kube_pod_container_status_restarts_total", of(), p.from, p.to, func(t time.Time) float64 {
 				return float64(len(slices.DeleteFunc(slices.Clone(c.ends), func(e end) bool { return e.at.After(t) })))
@@ -342,9 +349,13 @@ func dataset() *tsdb {
 		"again":  oom(-30, 40),                   // before and in it
 		"mixed":  append(oom(40), crash(41)...),  // then for another reason, a step later
 		"wrong":  crash(40, 50),                  // for another reason only
+		"untold": ends("", []int{40}),            // for a reason no series tells
+		"told":   append(ends("", []int{40}), oom(50)...),
+		"mute":   oom(40), // and no series counts its restarts
 	} {
 		one.replicaSet(nsKills, name+"-1", name, dataStart, windowEnd)
-		pod{ns: nsKills, name: name + "-1-x", ownerKind: replicaSetKind, owner: name + "-1", from: dataStart, to: windowEnd, containers: []box{{name: appBox, ends: ends, noUse: true}}}.write(d, one)
+		pod{ns: nsKills, name: name + "-1-x", ownerKind: replicaSetKind, owner: name + "-1", from: dataStart, to: windowEnd,
+			containers: []box{{name: appBox, ends: ends, noUse: true, noCount: name == "mute"}}}.write(d, one)
 	}
 	// A pod of a StatefulSet that failed often, then the next of its name.
 	db := pod{ns: nsKills, name: "db-0", uid: "old", ownerKind: statefulSetKind, owner: "db", from: dataStart, to: minute(49), containers: []box{{name: "db", ends: crash(10, 20, 30), noUse: true}}}

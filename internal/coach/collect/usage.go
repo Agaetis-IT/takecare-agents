@@ -210,8 +210,7 @@ func (m *meters) ask(ctx context.Context, namespace string, q *question) error {
 			q.why = v1alpha1.PeakBlindAnswerCut
 		case err != nil:
 			q.why = v1alpha1.PeakBlindAnswerUnknown
-		case q.id == QuerySamples, q.id == QueryOOMKilled:
-			// No sample, and no kill.
+		case q.id == QuerySamples:
 			maps.DeleteFunc(q.values, func(_ series, n float64) bool { return n <= 0 })
 		}
 	}

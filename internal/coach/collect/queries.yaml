@@ -71,16 +71,19 @@ queries:
   # every pod that existed in it: at one step at least, more restarts than a
   # step before, and OOMKilled as the last end. Read apart, an older
   # OOMKilled and a restart for another reason would make one. The 5 minutes
-  # reach over a gap between two kube-state-metrics.
+  # reach over a gap between two kube-state-metrics. 1 is such an end, 0.5 a
+  # restart whose last end no series tells, 0 neither; a container without a
+  # count of its restarts has no row.
   - id: Q-OOM
     query: |
       max by (namespace, kind, workload, container) (
         max_over_time((
-          max by (namespace, pod, uid, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"} == 1)
-          and on (namespace, pod, uid, container) (
-            max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace="<ns>"})
-            > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace="<ns>"}[5m] offset <r>))
-          ))[<w>:<r>])
+          (max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace="<ns>"})
+          > bool max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace="<ns>"}[5m] offset <r>)))
+          * (max by (namespace, pod, uid, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"})
+          or 0 * max by (namespace, pod, uid, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>"})
+          or 0.5 + 0 * max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace="<ns>"}))
+        )[<w>:<r>])
         * on (namespace, pod) group_left (kind, workload) max_over_time($J[<w>:<r>]))
 
   - id: Q-REQ

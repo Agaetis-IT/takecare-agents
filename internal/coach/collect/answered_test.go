@@ -94,6 +94,10 @@ func TestQueryFailures(t *testing.T) {
 		res := reviewed(t, in, "", answers(full(collect.QueryPending, "Deployment/w%03d 60")))
 		expect(t, "blind spots", unmeasured(t, res), []string{"AnswerCut prometheus:shop/Q-PEND: [P-PEND]"})
 		expect(t, "findings", findings(res), nil)
+		// Each container has a row: a kill among so many is not read either.
+		res = reviewed(t, in, "", answers(full(collect.QueryOOMKilled, "Deployment/w%03d/app 1")))
+		expect(t, "blind spots", unmeasured(t, res), []string{"AnswerCut prometheus:shop/Q-OOM: [P-OOM]"})
+		expect(t, "findings", findings(res), nil)
 	})
 	t.Run("the samples of one part of six are not known", func(t *testing.T) {
 		late := during(collecttest.Series{Query: collect.QuerySamples, Namespace: shop, Fail: timeout}, "2026-12-24T19:30:00Z", "2026-12-24T22:00:00Z")
@@ -239,11 +243,14 @@ func (f *fleet) Call(ctx context.Context, _ mcp.Endpoint, tool string, args map[
 		case collect.QueryRequests, collect.QueryLimits:
 			rows = append(rows, on+"/app/memory 100")
 		default:
-			if f.all {
-				rows = append(rows, on+"/app 100")
-			} else if id != collect.QueryOOMKilled {
-				rows = append(rows, on+"/app 0")
+			value := "0"
+			switch {
+			case f.all && id == collect.QueryOOMKilled:
+				value = "1"
+			case f.all:
+				value = "100"
 			}
+			rows = append(rows, on+"/app "+value)
 		}
 	}
 	text, err := collecttest.Vector(id, ns, at, rows)

@@ -281,7 +281,11 @@ Q-REP: StatefulSet db = 3
 Q-THR: app Deployment web = 0
 Q-THR: app Deployment api = 0
 Q-THR: db StatefulSet db = 0.4
+Q-OOM: app Deployment web = 0
 Q-OOM: app Deployment api = 1
+Q-OOM: proxy Deployment api = 0
+Q-OOM: app Deployment blank = 0
+Q-OOM: db StatefulSet db = 0
 Q-REQ: app Deployment cpu web = 0.75
 Q-REQ: app Deployment memory web = 268435456
 Q-REQ: app Deployment cpu api = 0.25
@@ -319,13 +323,21 @@ Q-CPUC: app Deployment api = 0.5
 Q-MEM: app Deployment api = 104857600
 Q-THR: app Deployment api = 0.2`,
 	// Not older, before, start nor wrong, nor swap, whose pod killed for its
-	// memory is another one than the pod that restarted.
+	// memory is another one than the pod that restarted. Why untold restarted
+	// is not known, and whether mute did.
 	nsKills: `
 Q-OOM: app Deployment first = 1
 Q-OOM: app Deployment last = 1
 Q-OOM: app Deployment again = 1
 Q-OOM: app Deployment mixed = 1
-Q-OOM: db StatefulSet db = 1`,
+Q-OOM: app Deployment told = 1
+Q-OOM: db StatefulSet db = 1
+Q-OOM: app Deployment untold = 0.5
+Q-OOM: app Deployment older = 0
+Q-OOM: app Deployment before = 0
+Q-OOM: app Deployment start = 0
+Q-OOM: app Deployment wrong = 0
+Q-OOM: db StatefulSet swap = 0`,
 	// A quarter of the window reads as the whole of it.
 	nsLate: `
 Q-CPU: Deployment api = 0.5
@@ -410,14 +422,25 @@ func TestCoachQueriesOnPrometheus(t *testing.T) {
 	// opens; seven days, at the other resolution; and one minute, two after a
 	// restart, where the rate is that of both containers: 2 minutes of 5 of
 	// the ended one, and half a scrape more, and 2 of the next.
-	before := "Q-OOM: db StatefulSet swap = 1\nQ-OOM: app Deployment older = 1\nQ-OOM: app Deployment before = 1\nQ-OOM: app Deployment start = 1\nQ-OOM: app Deployment again = 1"
+	killed := func(untold string, names ...string) string {
+		out := "Q-OOM: app Deployment untold = " + untold
+		for _, name := range []string{"app Deployment first", "app Deployment last", "app Deployment again", "app Deployment mixed", "app Deployment told",
+			"app Deployment older", "app Deployment before", "app Deployment start", "app Deployment wrong", "db StatefulSet db", "db StatefulSet swap"} {
+			value := "0"
+			if slices.Contains(names, name[strings.LastIndex(name, " ")+1:]) {
+				value = "1"
+			}
+			out += "\nQ-OOM: " + name + " = " + value
+		}
+		return out
+	}
 	for _, tc := range []struct {
 		ns, want string
 		window   time.Duration
 		at       time.Time
 	}{
-		{nsKills, before, time.Hour, windowStart},
-		{nsKills, strings.TrimSpace(before + measured[nsKills]), 7 * 24 * time.Hour, windowEnd},
+		{nsKills, killed("0", "swap", "older", "before", "start", "again"), time.Hour, windowStart},
+		{nsKills, killed("0.5", "swap", "older", "before", "start", "again", "first", "last", "mixed", "told", "db"), 7 * 24 * time.Hour, windowEnd},
 		{nsPair, "Q-CPU: Deployment api = 0.45", time.Minute, minute(62)},
 	} {
 		for id, want := range table(t, tc.want) {
