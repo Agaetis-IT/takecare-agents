@@ -679,6 +679,14 @@ The engine is the other roles': a kagent `Agent` named `takecare-coach-<name>`, 
 
 **The answer** is parsed strictly against `internal/coach/answer.schema.json`: an ordered list of finding ids with a `text` each, a `text` per change id, and a summary per peak (at most 1,024 characters). The summary is kept in `status.verdicts[].summary` (§6.2). An id the collector did not produce, a finding's or a change's, is dropped and counted in a blind spot, reason `UnknownFindingId` (§6.4: "the answer named a finding the collector did not compute"). Numbers in a `text` are not checked by the operator: the judge, which reads the record's facts beside the answer, scores a number the facts do not hold under the grid's **evidence** criterion, with its quoted span (spec 15 §6.3; §13). An answer that does not parse leaves the record `Completed` with the collector's Plan only and a fixed phrase in `status.reason`: the facts never depend on the model.
 
+**Limits of the run:**
+
+- While a Coach's Bib is in force, the gateway admits the agent alone on the Coach's `cluster` routes: the operator's collection is refused, and its reviews complete with blind spots only.
+- The message gives at most 64 KiB of the floor's lines and as much of its incomplete workloads, and says how many it leaves out. The record keeps them all.
+- The agent's order of the findings is not stored: `status.findings` stays sorted by severity (§6.1).
+- A review resumed after a stop keeps its first deadline, so one resumed past it ends `Failed`: a restart never lengthens a review.
+- A summary on a peak the review does not hold is dropped without being counted, unlike an unknown id.
+
 ## 10. Publication
 
 The operator publishes, never the model (spec 02 §4), through the `report` connector, after the record ends `Completed`. A `Failed`, `Dropped` or `silent` record posts nothing. Every attempt carries the idempotency key `peakreview/<uid>` (spec 05). Retries, bounds and the one-at-a-time rule per role are the Mécano's (spec 12 §11).
