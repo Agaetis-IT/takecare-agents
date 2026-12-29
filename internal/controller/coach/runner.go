@@ -113,10 +113,11 @@ type Runner struct {
 	// strays are the Coaches whose engine may still finish a task that no
 	// review records.
 	strays map[types.NamespacedName]bool
-	// ownerOf is the Coach of each review held back in the queue, left the
-	// reviews resumed that wait with a task: Start's loop alone uses both,
-	// without the lock.
-	ownerOf map[types.NamespacedName]types.NamespacedName
+	// ownerOf is the Coach of each review held back in the queue, until
+	// another review takes its name.
+	ownerOf map[types.NamespacedName]owned
+	// left are the reviews resumed that wait with a task: Start's loop alone
+	// uses it, without the lock.
 	left    map[types.NamespacedName]*v1alpha1.TakeCarePeakReview
 	resumed atomic.Bool
 	freed   chan struct{}
@@ -127,6 +128,12 @@ type Runner struct {
 type run struct {
 	uid  types.UID
 	stop context.CancelCauseFunc
+}
+
+// owned is the Coach of one review, whose name another may take later.
+type owned struct {
+	uid   types.UID
+	coach types.NamespacedName
 }
 
 var _ Holder = (*Runner)(nil)
@@ -146,8 +153,9 @@ func (w *Runner) now() time.Time {
 func (w *Runner) Start(ctx context.Context) error {
 	w.mu.Lock()
 	w.running, w.held = map[types.NamespacedName]types.NamespacedName{}, map[types.NamespacedName]run{}
+	w.ownerOf = map[types.NamespacedName]owned{}
 	w.mu.Unlock()
-	w.ownerOf, w.left = map[types.NamespacedName]types.NamespacedName{}, map[types.NamespacedName]*v1alpha1.TakeCarePeakReview{}
+	w.left = map[types.NamespacedName]*v1alpha1.TakeCarePeakReview{}
 	w.freed = make(chan struct{}, 1)
 	retry := w.GateRetry
 	if retry <= 0 {
@@ -160,7 +168,11 @@ func (w *Runner) Start(ctx context.Context) error {
 	}
 	w.resumed.Store(true)
 	blocked := map[types.NamespacedName]bool{}
-	held := func(k types.NamespacedName) bool { return blocked[w.ownerOf[k]] }
+	held := func(k types.NamespacedName) bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return blocked[w.ownerOf[k].coach]
+	}
 	for {
 		w.cancelStrays(ctx)
 		key, ok, err := w.Queue.NextExcept(ctx, held)
@@ -169,7 +181,7 @@ func (w *Runner) Start(ctx context.Context) error {
 		}
 		if ok {
 			if owner, place, why := w.admit(ctx, key); why != "" {
-				w.ownerOf[key], blocked[owner] = owner, true
+				blocked[owner] = true
 				// Its place kept, and quietly: Added would wake this loop at
 				// once to admit it again, without end. One that waits for its
 				// own Coach takes no place from the other Coaches' reviews.
@@ -177,7 +189,7 @@ func (w *Runner) Start(ctx context.Context) error {
 					w.Queue.Hold(key, place)
 				}
 			} else {
-				delete(w.ownerOf, key)
+				w.forget(key)
 			}
 			continue
 		}
@@ -189,9 +201,35 @@ func (w *Runner) Start(ctx context.Context) error {
 		case <-time.After(retry):
 		}
 		clear(blocked)
-		// A review deleted meanwhile left the queue.
-		maps.DeleteFunc(w.ownerOf, func(k, _ types.NamespacedName) bool { return !w.Queue.Contains(k) })
+		w.forgetGone()
 	}
+}
+
+// forgetGone forgets the Coach of each review the queue holds no more. The
+// queue is not asked under the lock: it calls held, which takes it.
+func (w *Runner) forgetGone() {
+	w.mu.Lock()
+	keys := slices.Collect(maps.Keys(w.ownerOf))
+	w.mu.Unlock()
+	w.forget(slices.DeleteFunc(keys, w.Queue.Contains)...)
+}
+
+func (w *Runner) forget(keys ...types.NamespacedName) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, k := range keys {
+		delete(w.ownerOf, k)
+	}
+}
+
+// waits remembers the Coach of a review that waits.
+func (w *Runner) waits(key types.NamespacedName, o owned) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.ownerOf == nil {
+		w.ownerOf = map[types.NamespacedName]owned{}
+	}
+	w.ownerOf[key] = o
 }
 
 // resume puts back in the queue every review a stopped operator left
@@ -271,6 +309,7 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 	if why == "" {
 		return none, time.Time{}, ""
 	}
+	w.waits(key, owned{uid: rv.UID, coach: owner})
 	if _, err := w.patch(ctx, &rv, heldBack(why)); err != nil {
 		logger.Error(err, "say why the review waits")
 	}
@@ -365,10 +404,14 @@ func (w *Runner) Holds(key types.NamespacedName) bool {
 	return ok
 }
 
-// Stop implements Holder.
+// Stop implements Holder. It forgets the Coach of the review that is gone
+// too: another of its name, for another Coach, does not wait for that one.
 func (w *Runner) Stop(key types.NamespacedName, but types.UID) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if o, ok := w.ownerOf[key]; ok && o.uid != but {
+		delete(w.ownerOf, key)
+	}
 	if r, ok := w.held[key]; ok && r.uid != but {
 		r.stop(errGone)
 	}

@@ -327,6 +327,39 @@ func TestDeletedReviewsAreForgotten(t *testing.T) {
 	}
 }
 
+// A review deleted and made again under its name, for another Coach, does
+// not wait for the first one's pause, even when the queue held the name all
+// along.
+func TestANameTakenByAnotherCoach(t *testing.T) {
+	t.Parallel()
+	s := fakeStage(t)
+	s.ready("a", nil)
+	s.ready("b", nil)
+	s.pause("a", true)
+	s.play()
+	// One of a's that is looked at first blocks a, and holds the name with it.
+	s.review("first", "a", nil)
+	s.phase("first", v1alpha1.RunQueued, "Paused: ")
+	s.review("r", "a", func(rv *v1alpha1.TakeCarePeakReview) {
+		rv.CreationTimestamp = metav1.NewTime(time.Now().Add(time.Second))
+	})
+	rv := s.phase("r", v1alpha1.RunQueued, "")
+	key := client.ObjectKeyFromObject(rv)
+	other := owned{uid: rv.UID, coach: types.NamespacedName{Namespace: ns, Name: "a"}}
+	s.w.waits(key, other)
+	s.w.Stop(key, rv.UID)
+	if s.w.mu.Lock(); s.w.ownerOf[key] != other {
+		t.Errorf("a review that stays is forgotten: %+v", s.w.ownerOf)
+	}
+	s.w.mu.Unlock()
+	s.delete(rv)
+	s.review("r", "b", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = "uid-second" })
+	if got := s.phase("r", v1alpha1.RunCompleted, ""); got.UID != "uid-second" {
+		t.Errorf("%s ran", got.UID)
+	}
+	s.phase("first", v1alpha1.RunQueued, "Paused: ")
+}
+
 // What the engine's server answers stays out of the operator's log and of
 // the review: the log has the review's fixed reason and the error's class.
 func TestTheServersTextIsNotLogged(t *testing.T) {
