@@ -7,6 +7,7 @@
 # that stops half way), and on small trees for what the real scripts do not
 # do (a real kubectl or docker in PATH, a phase that counts nothing, hangs,
 # or is not in the final case). The unchanged scripts are make lint's.
+# shellcheck disable=SC2016,SC2329 # the small trees' text; functions called through check
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -57,7 +58,7 @@ mini tools "$tools"
 printf '#!/bin/sh\ndocker run x\necho ran >>"%s/called"\n' "$tmp" >"$tmp/tools/hack/demo.sh"
 chmod +x "$tmp/tools/hack/demo.sh"
 mini nothing '  :'
-mini hangs '  check a true; x="$(while :; do command sleep 1; done)"'
+mini hangs '  check a true; x="$(tail -f /dev/null)"'
 mini orphan '  check a true' ' CHECKS_OTHER=3'
 count tools PATH="$tmp/bin:$PATH" &
 count nothing &
@@ -86,7 +87,7 @@ check "the stand-ins do record a call" grep -q '^docker ps' "$tmp/called"
 check "a phase that counts nothing: refused" rc_is nothing 1
 check "a phase that counts nothing: named" says nothing "phase install: no check counted"
 check "a phase that hangs: refused" rc_is hangs 1
-check "a phase that hangs: stopped at its limit" says hangs "stopped after 3s"
+check "a phase that hangs: stopped at its limit" says hangs "phase install: stopped at its limit of 3s"
 check "a total no phase uses: refused" rc_is orphan 1
 check "a total no phase uses: named" says orphan "CHECKS_OTHER is declared, but no phase"
 [[ "$failed" -eq 0 ]] || tail -n 30 "$tmp"/*.out

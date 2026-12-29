@@ -19,6 +19,7 @@
 # Usage: hack/check-count.sh [TREE]   (default: this repository; TREE is the
 # root of a git work tree, its uncommitted files are counted too)
 # CHECK_COUNT_TIMEOUT is each phase's limit in seconds (default 120).
+# shellcheck disable=SC2016 # single quotes: text of the scripts read, and perl
 set -euo pipefail
 
 tree="${1:-$(git rev-parse --show-toplevel)}"
@@ -59,9 +60,8 @@ SH
 
 # Runs a command in a process group of its own, killed whole at the limit
 # and at the end (macOS has not always had timeout).
-# shellcheck disable=SC2016 # the variables are perl's
 bounded='my $t = shift; my $p = fork; if (!$p) { setpgrp; exec @ARGV; exit 127 }
-  $SIG{ALRM} = $SIG{INT} = $SIG{TERM} = sub { kill "KILL", -$p; exit 124 };
+  $SIG{ALRM} = $SIG{INT} = $SIG{TERM} = sub { kill "KILL", $p; kill "KILL", -$p; exit 124 };
   alarm $t; waitpid $p, 0; my $rc = $?; kill "KILL", -$p; exit($rc >> 8)'
 
 failed=0
@@ -81,7 +81,7 @@ start() {
   } >"$run.sh"
   (cd "$tmp/tree" && perl -e "$bounded" "$limit" env PATH="$tmp/stubs:$PATH" HOME="$tmp/home" TMPDIR="$tmp/scratch" \
     KUBECONFIG="$tmp/no-such-kubeconfig" HELM="$tmp/stubs/helm" RUN_CAFFEINATED=external \
-    bash "$run.sh" >"$run.out" 2>&1 </dev/null) || [[ $? -ne 124 ]] || echo "stopped after ${limit}s" >>"$run.out" &
+    bash "$run.sh" >"$run.out" 2>&1 </dev/null) || [[ $? -ne 124 ]] || : >"$run.stopped" &
 }
 
 # The smoke's phases are the lines of its final case that give a total, so
@@ -101,6 +101,11 @@ grep -q "^$smoke " "$tmp/list" || fail "$smoke: no phase found in its final case
 
 while read -r script phase variable; do
   out="$tmp/runs/${script##*/}.$phase.out"
+  # Whatever it printed: a phase cut at its limit has no number.
+  if [[ -e "${out%.out}.stopped" ]]; then
+    fail "$script, phase $phase: stopped at its limit of ${limit}s, nothing was counted"
+    continue
+  fi
   line="$(grep -E '^checks: [0-9]+ run(, all passed| \(expected [0-9]+\), 0 failed)$' "$out" || true)"
   if [[ ! "$line" =~ ^checks:\ ([0-9]+)\ run(,\ all\ passed|\ \(expected\ ([0-9]+)\),\ 0\ failed)$ ]]; then
     fail "$script, phase $phase: it did not reach its end, nothing was counted; its last lines:"
