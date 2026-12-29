@@ -117,7 +117,7 @@ func TestVertical(t *testing.T) {
 			[]string{vhpa + "sharedCpuMetrics=1"}, true},
 		{"an external metric is not shared", app + hpa("api", "api", "{type: External, external: {target: {type: Value}}}", healthy) + vpa("v", "", "", recommended), nil, true},
 		{"a metric on a container it leaves alone", app +
-			hpa("api", "api", "{type: ContainerResource, containerResource: {name: cpu, container: app, target: {type: Utilization}}}", healthy) +
+			hpa("api", "api", "{type: ContainerResource, containerResource: {name: cpu, container: app, target: {type: Utilization, averageUtilization: 70}}}", healthy) +
 			vpa("v", "", "{containerName: app, mode: 'Off'}", recommended), nil, true},
 		{"a sidecar is never moved", workload("api", "initContainers: [{name: mesh, restartPolicy: Always, resources: {requests: {cpu: 1}}}], "+requested) +
 			pdb("api", "api", onePDB) + ceiling + vpa("v", "", least("mesh", ""), recommended), nil, false},
@@ -143,7 +143,7 @@ func TestVertical(t *testing.T) {
 			expect(t, "findings", findings(res), tc.findings)
 			var unseen []string
 			if tc.name == "two" {
-				unseen = []string{"AnswerUnknown kubernetes:shop/Deployment/api: [R-LIM V-MAX V-HPA]"}
+				unseen = []string{"AnswerUnknown kubernetes:shop/Deployment/api: [H-MAX H-HEAD H-FIX R-LIM D-ZERO D-NONE V-MAX V-HPA]"}
 			}
 			expect(t, "blind spots", blind(res), unseen)
 			if got := slices.Contains(notes(res), string(v1alpha1.NoteProjectionByReplicas)); got != tc.byReplicas {
@@ -250,7 +250,7 @@ func TestVPATarget(t *testing.T) {
 func TestVPAUnread(t *testing.T) {
 	const (
 		listed = "VPANotListed kubernetes: [R-LIM V-MAX V-HPA V-MULTI]"
-		all    = ": [R-LIM V-MAX V-HPA V-MULTI]"
+		all    = ": [H-MAX H-HEAD H-FIX R-LIM D-ZERO D-NONE V-MAX V-HPA V-MULTI]"
 	)
 	app := workload("api", requested) + pdb("api", "api", onePDB)
 	odd := vpa("v", "Sometimes", "", "{}")

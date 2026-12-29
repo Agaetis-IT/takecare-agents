@@ -1,0 +1,25 @@
+peaks:
+  - name: winter-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 200
+    baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
+findings:
+  - id: H-FIX/winter-sales/shop/Deployment/checkout-api
+    check: H-FIX
+    layer: autoscaling
+    peak: winter-sales
+    severity: Tight
+    object: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    facts:
+      - { name: projectedPods, value: "4", from: "Q-CPU" }
+      - { name: replicas, value: "3", from: "spec.replicas" }
+verdicts:
+  - { peak: winter-sales, verdict: Unknown }
+blindSpots:
+  - { reason: NoMap }
+  - reason: NoSeries
+    peak: winter-sales
+    ref: prometheus
+    checks: [R-QUO, R-HEAD, R-LIM, N-CAP, N-HEAD, N-AUTO, N-ADDR, N-FIT, U-REQ, U-LIM, V-MAX]
+counts: { verdict: Unknown, findings: 1, gives: 0 }

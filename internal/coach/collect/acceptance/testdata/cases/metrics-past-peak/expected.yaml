@@ -1,0 +1,59 @@
+peaks:
+  - name: autumn-sales
+    start: "2026-11-27T07:00:00Z"
+    end: "2026-11-27T22:00:00Z"
+    loadPercent: 280
+    baseline: 2026-11-20T07:00:00Z/2026-11-20T22:00:00Z
+findings:
+  - id: P-PEND/autumn-sales/shop/Deployment/checkout-api
+    check: P-PEND
+    layer: past
+    peak: autumn-sales
+    severity: Gave
+    object: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    facts:
+      - { name: secondsPending, value: "720", from: "Q-PEND" }
+  - id: P-THR/autumn-sales/shop/Deployment/checkout-api
+    check: P-THR
+    layer: past
+    peak: autumn-sales
+    severity: Gave
+    object: { group: apps, kind: Deployment, namespace: shop, name: checkout-api }
+    facts:
+      - { name: throttledPercent, value: "41", from: "Q-THR[app]" }
+  - id: P-HPA/autumn-sales/shop/HorizontalPodAutoscaler/checkout-api
+    check: P-HPA
+    layer: past
+    peak: autumn-sales
+    severity: Gave
+    object: { group: autoscaling, kind: HorizontalPodAutoscaler, namespace: shop, name: checkout-api }
+    facts:
+      - { name: secondsAtMaximum, value: "2820", from: "Q-HPA" }
+  - id: P-OOM/autumn-sales/shop/StatefulSet/orders-db
+    check: P-OOM
+    layer: past
+    peak: autumn-sales
+    severity: Gave
+    object: { group: apps, kind: StatefulSet, namespace: shop, name: orders-db }
+    facts:
+      - { name: oomKilled, value: "1", from: "Q-OOM[db]" }
+  - id: P-QUO/autumn-sales/shop/ResourceQuota/shop-quota
+    check: P-QUO
+    layer: past
+    peak: autumn-sales
+    severity: WouldHaveGiven
+    object: { kind: ResourceQuota, namespace: shop, name: shop-quota }
+    facts:
+      - { name: usedPercent, value: "93", from: "Q-QUO[requests.cpu]" }
+  - id: P-MEM/autumn-sales/shop/StatefulSet/orders-db
+    check: P-MEM
+    layer: past
+    peak: autumn-sales
+    severity: WouldHaveGiven
+    object: { group: apps, kind: StatefulSet, namespace: shop, name: orders-db }
+    facts:
+      - { name: workingSet, value: "1020054733", from: "Q-MEM[db]" }
+      - { name: memoryLimit, value: "1073741824", from: "Q-LIM[db]" }
+blindSpots:
+  - { reason: NoMap }
+counts: { findings: 6, gives: 0 }

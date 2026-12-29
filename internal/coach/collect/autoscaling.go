@@ -35,7 +35,12 @@ func (s *space) autoscaling(ctx context.Context, rv *review) error {
 		if h.target == nil {
 			// It scales a kind the Coach does not read, and the API cannot
 			// name that workload.
-			rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, s.ref(kindHPA[1]), h.name, append(slices.Clone(hpaChecks), v1alpha1.CheckVPAWithHPA))
+			checks := append(slices.Clone(hpaChecks), v1alpha1.CheckVPAWithHPA)
+			if h.named != nil {
+				// It scales a workload of the scope all the same.
+				checks = append(checks, projectionChecks...)
+			}
+			rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, s.ref(kindHPA[1]), h.name, checks)
 			continue
 		}
 		s.active(rv, h)
@@ -124,7 +129,8 @@ func (s *space) request(w *workload, c container, r corev1.ResourceName) (has, s
 	if own := c.resources.request(r); own != nil {
 		return true, !own.IsZero()
 	}
-	return s.filled[r], s.filled[r]
+	given := s.filled[r]
+	return given != nil, given != nil && !given.IsZero()
 }
 
 // lacking says which containers leave the pods without the sum of requests
@@ -145,26 +151,42 @@ func (s *space) lacking(w *workload, r corev1.ResourceName) func(container) bool
 	return func(c container) bool { has, _ := s.request(w, c, r); return !has || !sum }
 }
 
-// projections notes the workloads the linear model projects by their
-// replicas, as far as the objects say so (spec 19 §5): a container without
-// a CPU request, or an autoscaler that does not scale on the pods' CPU
-// utilization, or not on it alone among CPU targets, or whose CPU request
-// a VPA moves.
+// projections notes the workloads projected by their replicas.
 func (s *space) projections(ctx context.Context, rv *review) error {
 	for _, w := range s.workloads {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		bare := !s.partial[kindLimitRange] && slices.ContainsFunc(w.containers, s.lacking(w, corev1.ResourceCPU))
-		v := w.vpa()
-		moved := v != nil && slices.ContainsFunc(w.containers, func(c container) bool { return v.sets(c, corev1.ResourceCPU) })
-		if bare || len(w.hpas) > 0 && moved || slices.ContainsFunc(w.hpas, (*autoscaler).byReplicas) {
-			rv.note(v1alpha1.NoteProjectionByReplicas, w.ref)
+		if s.byReplicas(w) {
+			rv.note("", v1alpha1.NoteProjectionByReplicas, w.ref)
 		}
 	}
 	return nil
 }
 
+// byReplicas says whether the linear model projects the workload by its
+// replicas, for one of its autoscalers at least, as far as the objects say
+// so (spec 19 §5).
+func (s *space) byReplicas(w *workload) bool {
+	return s.undivided(w) || slices.ContainsFunc(w.hpas, (*autoscaler).byReplicas)
+}
+
+// undivided says whether the workload has no CPU request to divide its use
+// by, whatever scales it: a container has none, or a VPA moves the one its
+// autoscalers measure against.
+func (s *space) undivided(w *workload) bool {
+	bare := !s.partial[kindLimitRange] && slices.ContainsFunc(w.containers, s.lacking(w, corev1.ResourceCPU))
+	return bare || len(w.hpas) > 0 && w.movedCPU()
+}
+
+// movedCPU says whether a VPA sets the CPU request of a container today.
+func (w *workload) movedCPU() bool {
+	v := w.vpa()
+	return v != nil && slices.ContainsFunc(w.containers, func(c container) bool { return v.sets(c, corev1.ResourceCPU) })
+}
+
+// byReplicas: it does not scale on the pods' CPU utilization, or not on it
+// alone among CPU targets.
 func (h *autoscaler) byReplicas() bool {
 	utilization, other := false, false
 	for _, m := range h.metrics {

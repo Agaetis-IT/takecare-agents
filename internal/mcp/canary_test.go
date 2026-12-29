@@ -5,11 +5,13 @@ package mcp_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -27,6 +29,12 @@ const rulesReply = "rules"
 // session's other requests through.
 func gateway(t *testing.T, server string, call func(w http.ResponseWriter) bool) string {
 	t.Helper()
+	return gatewayOf(t, server, func(w http.ResponseWriter, _ []byte) bool { return call != nil && call(w) })
+}
+
+// gatewayOf is a gateway whose answer may depend on the call's body.
+func gatewayOf(t *testing.T, server string, call func(w http.ResponseWriter, body []byte) bool) string {
+	t.Helper()
 	target, err := url.Parse(server)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +43,7 @@ func gateway(t *testing.T, server string, call func(w http.ResponseWriter) bool)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, []byte(`"tools/call"`)) && call != nil && call(w) {
+		if bytes.Contains(body, []byte(`"tools/call"`)) && call(w, body) {
 			return
 		}
 		proxy.ServeHTTP(w, r)
@@ -161,18 +169,31 @@ func TestQueryCanaries(t *testing.T) {
 				got = append(got, args)
 				return "", nil, false
 			}})
-			n := 0
-			call := func(w http.ResponseWriter) bool {
-				n++
-				return []func(http.ResponseWriter) bool{tc.tool, tc.query, tc.extra}[(n-1)%3](w)
+			var tools []string
+			call := func(w http.ResponseWriter, body []byte) bool {
+				var sent struct {
+					Params struct {
+						Name string `json:"name"`
+					} `json:"params"`
+				}
+				if err := json.Unmarshal(body, &sent); err != nil {
+					t.Error(err)
+				}
+				tools = append(tools, sent.Params.Name)
+				return []func(http.ResponseWriter) bool{tc.tool, tc.query, tc.extra}[(len(tools)-1)%3](w)
 			}
 			ep := mcp.Endpoint{
-				URL: gateway(t, srv.URL, call), Coach: true, CoachQueries: rule,
+				URL: gatewayOf(t, srv.URL, call), Coach: true, CoachQueries: rule,
 				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMetrics}, StateTools: map[string]bool{collect.QueryTool: true},
 			}
 			v, status := (&mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}).QueryCanaries(t.Context(), ep, admitted)
-			if v != tc.want || status != tc.status || n != 3 || len(got) != tc.calls {
-				t.Errorf("verdict %s (%d) after %d calls, %d let through; want %s (%d)", v, status, n, len(got), tc.want, tc.status)
+			if v != tc.want || status != tc.status || len(tools) != 3 || len(got) != tc.calls {
+				t.Errorf("verdict %s (%d) after %d calls, %d let through; want %s (%d)", v, status, len(tools), len(got), tc.want, tc.status)
+			}
+			// The first one is a call to a tool that does not exist: it alone
+			// proves the clause on the tool.
+			if want := []string{"takecare_canary", collect.QueryTool, collect.QueryTool}; !slices.Equal(tools, want) {
+				t.Errorf("the tools called are %v, want %v", tools, want)
 			}
 			for _, args := range got {
 				if ep.Allowed(collect.QueryTool, args) || args["time"] != "1970-01-01T00:00:00Z" {

@@ -189,7 +189,7 @@ func TestAutoscaling(t *testing.T) {
 		hact = "H-ACT/winter-sales/shop/Deployment/api Gives HorizontalPodAutoscaler/api: "
 	)
 	container := func(typ string) string {
-		return "{type: ContainerResource, containerResource: {name: cpu, container: app, target: {type: " + typ + "}}}"
+		return "{type: ContainerResource, containerResource: {name: cpu, container: app, target: {type: " + typ + ", averageUtilization: 70}}}"
 	}
 	for _, tc := range []struct {
 		name, objects string
@@ -253,7 +253,7 @@ func TestAutoscaling(t *testing.T) {
 		{name: "another kind of workload", objects: strings.Replace(hpa("roll", "roll", cpuTarget, "[]"), "apiVersion: apps/v1, kind: Deployment", "apiVersion: argoproj.io/v1alpha1, kind: Rollout", 1),
 			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/roll: [H-MAX H-HEAD H-REQ H-ACT H-FIX V-HPA]"}},
 		{name: "another version of the workload's group", objects: strings.Replace(hpa("old", "api", cpuTarget, "[]"), "apiVersion: apps/v1", "apiVersion: apps/v1beta1", 1),
-			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/old: [H-MAX H-HEAD H-REQ H-ACT H-FIX V-HPA]"}},
+			blind: []string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/old: [H-MAX H-HEAD H-REQ H-ACT H-FIX D-ZERO D-NONE V-HPA]"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := review(t, input(shop), tc.objects+pdb("api", "api", "maxUnavailable: 1"))
@@ -373,7 +373,7 @@ func TestPeaks(t *testing.T) {
 	in := input(shop)
 	in.Spec.Peaks[1].Baseline = v1alpha1.PeakBaseline{From: new(at("2026-10-01T00:00:00Z")), To: new(at("2026-10-01T01:00:00Z"))}
 	res := review(t, in, "")
-	if len(res.Peaks) != 1 || res.Peaks[0].Name != nextPeak || res.Peaks[0].Baseline != "2026-12-31T07:00:00Z/2026-12-31T22:00:00Z" {
+	if len(res.Peaks) != 1 || res.Peaks[0].Name != nextPeak || res.Peaks[0].Baseline != "2026-12-24T07:00:00Z/2026-12-24T22:00:00Z" {
 		t.Errorf("with no peak named, peaks = %+v", res.Peaks)
 	}
 	in.Peaks = []v1alpha1.PeakName{nextPeak, pastPeak}
@@ -418,7 +418,7 @@ func failed(s string) map[string]any {
 }
 
 const (
-	hpaBlinds = ": [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD N-CAP N-HEAD N-AUTO N-ADDR U-REQ U-LIM V-MAX V-HPA]"
+	hpaBlinds = ": [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD D-ZERO D-NONE N-CAP N-HEAD N-AUTO N-ADDR U-REQ U-LIM V-MAX V-HPA]"
 	allObject = "[H-MAX H-HEAD H-REQ H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE D-OVER N-CAP N-HEAD N-AUTO N-ADDR N-FIT U-REQ U-LIM V-MAX V-HPA V-MULTI]"
 )
 

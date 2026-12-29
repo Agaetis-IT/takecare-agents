@@ -1,0 +1,6 @@
+- { query: Q-DATA, namespace: shop, rows: ["9000"] }
+- { query: Q-CPU, namespace: shop, rows: [Deployment/checkout-api 0.95] }
+- { query: Q-REP, namespace: shop, rows: [Deployment/checkout-api 3] }
+- { query: Q-THR, namespace: shop, rows: [Deployment/checkout-api/app 0.02] }
+- { query: Q-HPA, namespace: shop, rows: [checkout-api 20] }
+- { query: Q-PEND, namespace: shop }

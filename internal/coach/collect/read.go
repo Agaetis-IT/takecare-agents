@@ -57,9 +57,18 @@ type space struct {
 	// partial are the kinds not fully read: "there is none" cannot be said
 	// of them.
 	partial map[[2]string]bool
-	// filled are the resources for which a LimitRange gives a container
-	// without a request one. Set by link.
-	filled map[corev1.ResourceName]bool
+	// hpaUnread says that an autoscaler of the list was not read, and not
+	// the whole kind: a workload without one may be the one it scales.
+	hpaUnread bool
+	// filled are the requests a LimitRange gives a container without one:
+	// the smallest of several. limited says that one gives a container a
+	// CPU limit. Set by link.
+	filled  map[corev1.ResourceName]*quantity
+	limited bool
+	// selected says that disruption matched each workload with the budgets,
+	// and needs are the projected pods it counts at each peak.
+	selected bool
+	needs    map[v1alpha1.PeakName]map[*workload]need
 }
 
 // link gives each workload what scales it and what acts on it, so that no
@@ -74,6 +83,9 @@ func (s *space) link() {
 			w := byRef[*h.target]
 			w.hpas = append(w.hpas, h)
 		}
+		if h.named != nil && byRef[*h.named] != nil {
+			byRef[*h.named].unsure = true
+		}
 	}
 	for _, v := range s.vpas {
 		if v.target != nil && v.mode != vpaOff && byRef[*v.target] != nil {
@@ -81,16 +93,21 @@ func (s *space) link() {
 			w.vpas = append(w.vpas, v)
 		}
 	}
-	s.filled = map[corev1.ResourceName]bool{}
+	s.filled = map[corev1.ResourceName]*quantity{}
 	for _, l := range s.ranges {
 		for _, i := range l.items {
+			if i.Type != corev1.LimitTypeContainer {
+				continue
+			}
 			for _, r := range resources {
 				// The API server derives a default request from the default
 				// limit, and that one from the maximum.
-				if i.Type == corev1.LimitTypeContainer && (i.DefaultRequest.of(r) != nil || i.Default.of(r) != nil || i.Max.of(r) != nil) {
-					s.filled[r] = true
+				q := cmp.Or(i.DefaultRequest.of(r), i.Default.of(r), i.Max.of(r))
+				if q != nil && (s.filled[r] == nil || q.Cmp(s.filled[r].Quantity) < 0) {
+					s.filled[r] = q
 				}
 			}
+			s.limited = s.limited || i.Default.CPU != nil || i.Max.CPU != nil
 		}
 	}
 }
@@ -366,13 +383,19 @@ func (b *batch) settle(rv *review) {
 // unread declares an object, or the whole kind when it has no name.
 func (b *batch) unread(rv *review, why v1alpha1.PeakBlindSpotReason, name string) {
 	b.space.partial[b.kind] = true
+	b.space.hpaUnread = b.space.hpaUnread || b.kind == kindHPA && name != ""
+	checks := blinds[b.kind]
+	if b.kind == kindVPA && why != notListed[kindVPA] {
+		// One is there that may move the request the projection divides by.
+		checks = append(slices.Clone(checks), projectionChecks...)
+	}
 	switch {
 	case why == notListed[b.kind]:
-		rv.blind(why, b.space.connector, blinds[b.kind])
+		rv.blind(why, b.space.connector, checks)
 	case name == "":
-		rv.blind(why, b.space.ref(b.kind[1]), blinds[b.kind])
+		rv.blind(why, b.space.ref(b.kind[1]), checks)
 	default:
-		rv.blindObject(why, b.space.ref(b.kind[1]), name, blinds[b.kind])
+		rv.blindObject(why, b.space.ref(b.kind[1]), name, checks)
 	}
 }
 

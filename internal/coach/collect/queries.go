@@ -43,9 +43,19 @@ const (
 	QueryNodeRequested    QueryID = "Q-NREQ"
 	holeWindow, holeSteps         = "<w>", "<r>"
 	maxWindow, fineWindow         = 7 * 24 * time.Hour, 48 * time.Hour
-	querySeries                   = "500"
+	fineStep, coarseStep          = time.Minute, 5 * time.Minute
+	maxRows                       = 500
 	queryTimeout                  = "30s"
 )
+
+// resolution is a window's: how far apart the instants are at which its
+// queries are evaluated, each a multiple of it.
+func resolution(window time.Duration) time.Duration {
+	if window > fineWindow {
+		return coarseStep
+	}
+	return fineStep
+}
 
 // query is one entry of the catalog, its fragments written out and its
 // white space folded.
@@ -122,12 +132,9 @@ func QueryArgs(id QueryID, namespace string, window time.Duration, at time.Time)
 	case window < time.Minute || window > maxWindow || window%time.Minute != 0:
 		return nil, fmt.Errorf("query %s: a window of %s: want whole minutes, 1 to %d", id, window, maxWindow/time.Minute)
 	}
-	steps := "1m"
-	if window > fineWindow {
-		steps = "5m"
-	}
-	text := strings.NewReplacer(callrule.Namespace, namespace, holeWindow, strconv.Itoa(int(window/time.Minute))+"m", holeSteps, steps).Replace(all[i].Text)
-	return map[string]any{"query": text, "time": at.UTC().Format(time.RFC3339), "limit": querySeries, "timeout": queryTimeout}, nil
+	minutes := func(d time.Duration) string { return strconv.Itoa(int(d/time.Minute)) + "m" }
+	text := strings.NewReplacer(callrule.Namespace, namespace, holeWindow, minutes(window), holeSteps, minutes(resolution(window))).Replace(all[i].Text)
+	return map[string]any{"query": text, "time": at.UTC().Format(time.RFC3339), "limit": strconv.Itoa(maxRows), "timeout": queryTimeout}, nil
 }
 
 // CanaryArgs are the arguments the canaries of the Coach's call rule are

@@ -1,0 +1,11 @@
+- { query: Q-DATA, namespace: shop, rows: ["9000"] }
+- { query: Q-HPA, namespace: shop, rows: [checkout-api 47] }
+- { query: Q-QUO, namespace: shop, rows: [shop-quota/requests.cpu 0.93, shop-quota/pods 0.4] }
+- { query: Q-REP, namespace: shop, rows: [Deployment/checkout-api 8, StatefulSet/orders-db 2] }
+- { query: Q-PEND, namespace: shop, rows: [Deployment/checkout-api 12] }
+- { query: Q-THR, namespace: shop, rows: [Deployment/checkout-api/app 0.41] }
+- { query: Q-OOM, namespace: shop, rows: [StatefulSet/orders-db/db 1] }
+- { query: Q-MEM, namespace: shop, rows: [Deployment/checkout-api/app 209715200, StatefulSet/orders-db/db 1020054733] }
+- { query: Q-LIM, namespace: shop, rows: [Deployment/checkout-api/app/cpu 1, Deployment/checkout-api/app/memory 536870912, StatefulSet/orders-db/db/memory 1073741824] }
+- { query: Q-REQ, namespace: shop, rows: [Deployment/checkout-api/app/cpu 0.5, StatefulSet/orders-db/db/cpu 0.5] }
+- { query: Q-CPU, namespace: shop, rows: [Deployment/checkout-api 6.4, StatefulSet/orders-db 0.7] }

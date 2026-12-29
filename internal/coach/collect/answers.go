@@ -1,0 +1,176 @@
+// SPDX-FileCopyrightText: 2026 Agaetis
+// SPDX-License-Identifier: Apache-2.0
+
+package collect
+
+import (
+	"cmp"
+	"maps"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/agaetis-it/takecare-agents/internal/mcp"
+)
+
+// What the pinned add-on writes around a vector (mcp-prometheus v0.17.0,
+// recorded in testdata): this head, one row a line, and a notice in place
+// of what passes 50,000 characters.
+const (
+	answerHead  = "Query executed successfully.\nResult Type: vector\nResult: "
+	truncated   = "RESULT TRUNCATED"
+	labelNS     = "namespace"
+	labelKind   = "kind"
+	labelOwner  = "workload"
+	labelBox    = "container"
+	labelRes    = "resource"
+	labelHPA    = "horizontalpodautoscaler"
+	labelQuota  = "resourcequota"
+	maxCores    = 1e6
+	maxMeasured = 1e15
+)
+
+// series names one value of an answer by the labels its query groups by:
+// a workload, an autoscaler or a quota, then its container or resource.
+type series struct{ kind, name, container, resource string }
+
+func bySeries(a, b series) int {
+	return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.name, b.name), cmp.Compare(a.container, b.container), cmp.Compare(a.resource, b.resource))
+}
+
+// answer holds the values of one query on one namespace.
+type answer map[series]float64
+
+// sorted are its series in one order, whatever the server's.
+func (a answer) sorted() []series { return slices.SortedFunc(maps.Keys(a), bySeries) }
+
+// has says whether the series has a value: one that is not a number, zero
+// over zero, is none.
+func (a answer) has(s series) bool {
+	v, ok := a[s]
+	return ok && !math.IsNaN(v)
+}
+
+// answerLabels are the labels of each query's rows, beside the namespace.
+var answerLabels = map[QueryID][]string{
+	QueryCPU:       {labelKind, labelOwner},
+	QueryMemory:    {labelKind, labelOwner, labelBox},
+	QueryReplicas:  {labelKind, labelOwner},
+	QueryThrottled: {labelKind, labelOwner, labelBox},
+	QueryOOMKilled: {labelKind, labelOwner, labelBox},
+	QueryRequests:  {labelKind, labelOwner, labelBox, labelRes},
+	QueryLimits:    {labelKind, labelOwner, labelBox, labelRes},
+	QueryAtMaximum: {labelHPA},
+	QueryQuotas:    {labelQuota, labelRes},
+	QueryPending:   {labelKind, labelOwner},
+	QuerySamples:   {},
+}
+
+// parseAnswer reads the answer to a query on a namespace at an instant.
+// Anything it does not expect makes the whole answer unknown, never a
+// shorter one. errPart is one that says it is cut, or that has as many rows
+// as the limit asked for: the add-on does not say when more were left out.
+func parseAnswer(res mcp.Result, id QueryID, namespace string, at time.Time) (answer, error) {
+	text, ok := strings.CutPrefix(res.Text, answerHead)
+	labels, known := answerLabels[id]
+	switch {
+	case strings.Contains(res.Text, truncated):
+		return nil, errPart
+	case !ok || !known || res.Texts != 1:
+		return nil, errShape
+	case text == "":
+		return answer{}, nil
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) >= maxRows {
+		return nil, errPart
+	}
+	out := make(answer, len(lines))
+	for _, line := range lines {
+		row, rest, ok := parseLabels(line)
+		if !ok || len(row) != len(labels)+1 || row[labelNS] != namespace {
+			return nil, errShape
+		}
+		for _, l := range labels {
+			if !validLabel(l, row[l]) {
+				return nil, errShape
+			}
+		}
+		number, stamp, ok := strings.Cut(rest, " @[")
+		v, err := strconv.ParseFloat(number, 64)
+		s := series{kind: row[labelKind], name: cmp.Or(row[labelOwner], row[labelHPA], row[labelQuota]), container: row[labelBox], resource: row[labelRes]}
+		if _, twice := out[s]; twice || !ok || err != nil || stamp != strconv.FormatInt(at.Unix(), 10)+"]" || !measurable(id, v) {
+			return nil, errShape
+		}
+		out[s] = v
+	}
+	return out, nil
+}
+
+// parseLabels reads {name="value", ...} and returns what follows the arrow.
+// Prometheus quotes a value as Go does.
+func parseLabels(line string) (row map[string]string, rest string, ok bool) {
+	row = map[string]string{}
+	rest, ok = strings.CutPrefix(line, "{")
+	for ok {
+		var name string
+		if name, rest, ok = strings.Cut(rest, "="); !ok {
+			break
+		}
+		quoted, err := strconv.QuotedPrefix(rest)
+		if err != nil {
+			break
+		}
+		value, err := strconv.Unquote(quoted)
+		if _, twice := row[name]; err != nil || twice {
+			break
+		}
+		row[name], rest = value, rest[len(quoted):]
+		if end, last := strings.CutPrefix(rest, "} => "); last {
+			return row, end, true
+		}
+		rest, ok = strings.CutPrefix(rest, ", ")
+	}
+	return nil, "", false
+}
+
+// validLabel holds a label to what Kubernetes admits as that name: it goes
+// into the result.
+func validLabel(label, value string) bool {
+	switch label {
+	case labelKind:
+		return value == kindDeployment[1] || value == kindStatefulSet[1]
+	case labelBox:
+		return len(validation.IsDNS1123Label(value)) == 0
+	case labelRes:
+		return len(validation.IsQualifiedName(value)) == 0
+	}
+	return len(validation.IsDNS1123Subdomain(value)) == 0
+}
+
+// measurable says whether a value can be that query's. Zero over zero is
+// what a container that never ran, or an empty quota of zero, gives; a used
+// quota of zero is infinite. The bounds keep the projection's integers from
+// overflowing.
+func measurable(id QueryID, v float64) bool {
+	switch {
+	case math.IsNaN(v):
+		return id == QueryThrottled || id == QueryQuotas
+	case math.IsInf(v, 1):
+		return id == QueryQuotas
+	case id == QueryCPU:
+		return v >= 0 && v <= maxCores
+	}
+	return v >= 0 && v <= maxMeasured
+}
+
+// ofResource is a container's series for a resource.
+func (s series) ofResource(r corev1.ResourceName) series {
+	s.resource = string(r)
+	return s
+}

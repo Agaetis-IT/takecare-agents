@@ -1,0 +1,288 @@
+empty Q-CPU: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-CPUC: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-DATA: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-HPA: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-LIM: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-MEM: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-OOM: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-PEND: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-QUO: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-REP: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-REQ: "Query executed successfully.\nResult Type: vector\nResult: "
+empty Q-THR: "Query executed successfully.\nResult Type: vector\nResult: "
+heir Q-CPU: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="heir", workload="api"} => 0.5 @[1797768000]
+heir Q-CPUC: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="heir", workload="api"} => 0.5 @[1797768000]
+heir Q-DATA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="heir"} => 238 @[1797768000]
+heir Q-HPA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {horizontalpodautoscaler="api", namespace="heir"} => 7 @[1797768000]
+heir Q-LIM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="heir", resource="cpu", workload="api"} => 1 @[1797768000]
+  {container="app", kind="Deployment", namespace="heir", resource="memory", workload="api"} => 536870912 @[1797768000]
+heir Q-MEM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="heir", workload="api"} => 104857600 @[1797768000]
+heir Q-OOM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="heir", workload="api"} => 1 @[1797768000]
+heir Q-PEND: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="StatefulSet", namespace="heir", workload="db"} => 7 @[1797768000]
+heir Q-QUO: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="heir", resource="pods", resourcequota="team"} => 0.9 @[1797768000]
+heir Q-REP: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="heir", workload="api"} => 1 @[1797768000]
+  {kind="StatefulSet", namespace="heir", workload="db"} => 1 @[1797768000]
+heir Q-REQ: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="heir", resource="cpu", workload="api"} => 0.25 @[1797768000]
+  {container="app", kind="Deployment", namespace="heir", resource="memory", workload="api"} => 268435456 @[1797768000]
+heir Q-THR: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="heir", workload="api"} => 0 @[1797768000]
+late Q-CPU: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="late", workload="api"} => 0.5 @[1797768000]
+late Q-CPUC: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", workload="api"} => 0.5 @[1797768000]
+late Q-DATA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="late"} => 62 @[1797768000]
+late Q-HPA: "Query executed successfully.\nResult Type: vector\nResult: "
+late Q-LIM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", resource="cpu", workload="api"} => 1 @[1797768000]
+  {container="app", kind="Deployment", namespace="late", resource="memory", workload="api"} => 536870912 @[1797768000]
+late Q-MEM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", workload="api"} => 104857600 @[1797768000]
+late Q-OOM: "Query executed successfully.\nResult Type: vector\nResult: "
+late Q-PEND: "Query executed successfully.\nResult Type: vector\nResult: "
+late Q-QUO: "Query executed successfully.\nResult Type: vector\nResult: "
+late Q-REP: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="late", workload="api"} => 1 @[1797768000]
+late Q-REQ: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", resource="cpu", workload="api"} => 0.25 @[1797768000]
+  {container="app", kind="Deployment", namespace="late", resource="memory", workload="api"} => 268435456 @[1797768000]
+late Q-THR: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="late", workload="api"} => 0 @[1797768000]
+long's end: "\n\n⚠️  RESULT TRUNCATED: The query returned a very large result (>50k
+  characters).\n\n\U0001F4A1 To optimize your query and get less output, consider:\n
+  \  • Adding more specific label filters: {app=\"specific-app\", namespace=\"specific-ns\"}\n
+  \  • Using aggregation functions: sum(), avg(), count(), etc.\n   • Limiting time
+  ranges for range queries\n   • Using topk() or bottomk() to get only top/bottom
+  N results\n   • Filtering by specific metrics instead of using wildcards\n\n\U0001F527
+  To get the full untruncated result, add \"unlimited\": \"true\" to your query parameters,
+  but be aware this may impact performance."
+pair Q-CPU: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="pair", workload="api"} => 0.5 @[1797768000]
+pair Q-CPUC: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", workload="api"} => 0.5 @[1797768000]
+pair Q-DATA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="pair"} => 480 @[1797768000]
+pair Q-HPA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {horizontalpodautoscaler="api", namespace="pair"} => 8 @[1797768000]
+pair Q-LIM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", resource="cpu", workload="api"} => 1 @[1797768000]
+  {container="app", kind="Deployment", namespace="pair", resource="memory", workload="api"} => 536870912 @[1797768000]
+pair Q-MEM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", workload="api"} => 104857600 @[1797768000]
+pair Q-OOM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", workload="api"} => 1 @[1797768000]
+pair Q-PEND: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="StatefulSet", namespace="pair", workload="db"} => 8 @[1797768000]
+pair Q-QUO: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="pair", resource="pods", resourcequota="team"} => 0.9 @[1797768000]
+pair Q-REP: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="pair", workload="api"} => 1 @[1797768000]
+  {kind="StatefulSet", namespace="pair", workload="db"} => 1 @[1797768000]
+pair Q-REQ: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", resource="cpu", workload="api"} => 0.25 @[1797768000]
+  {container="app", kind="Deployment", namespace="pair", resource="memory", workload="api"} => 268435456 @[1797768000]
+pair Q-THR: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="pair", workload="api"} => 0 @[1797768000]
+shop Q-CPU: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="shop", workload="api"} => 0.5 @[1797768000]
+  {kind="Deployment", namespace="shop", workload="web"} => 2.6 @[1797768000]
+  {kind="StatefulSet", namespace="shop", workload="db"} => 0.6000000000000001 @[1797768000]
+shop Q-CPUC: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="shop", workload="api"} => 0.4 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", workload="web"} => 0.8 @[1797768000]
+  {container="db", kind="StatefulSet", namespace="shop", workload="db"} => 0.2 @[1797768000]
+  {container="proxy", kind="Deployment", namespace="shop", workload="api"} => 0.1 @[1797768000]
+shop Q-DATA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="shop"} => 1868 @[1797768000]
+shop Q-HPA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {horizontalpodautoscaler="web", namespace="shop"} => 7 @[1797768000]
+shop Q-LIM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="shop", resource="cpu", workload="api"} => 0.5 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", resource="cpu", workload="web"} => 1 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", resource="memory", workload="api"} => 536870912 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", resource="memory", workload="web"} => 536870912 @[1797768000]
+  {container="db", kind="StatefulSet", namespace="shop", resource="cpu", workload="db"} => 2 @[1797768000]
+  {container="db", kind="StatefulSet", namespace="shop", resource="memory", workload="db"} => 536870912 @[1797768000]
+shop Q-MEM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="shop", workload="api"} => 419430400 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", workload="web"} => 314572800 @[1797768000]
+  {container="db", kind="StatefulSet", namespace="shop", workload="db"} => 1073741824 @[1797768000]
+  {container="proxy", kind="Deployment", namespace="shop", workload="api"} => 52428800 @[1797768000]
+shop Q-OOM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="shop", workload="api"} => 1 @[1797768000]
+shop Q-PEND: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="StatefulSet", namespace="shop", workload="db"} => 7 @[1797768000]
+shop Q-QUO: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="shop", resource="limits.cpu", resourcequota="team"} => +Inf @[1797768000]
+  {namespace="shop", resource="pods", resourcequota="team"} => NaN @[1797768000]
+  {namespace="shop", resource="requests.cpu", resourcequota="team"} => 0.95 @[1797768000]
+shop Q-REP: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="shop", workload="api"} => 1 @[1797768000]
+  {kind="Deployment", namespace="shop", workload="blank"} => 1 @[1797768000]
+  {kind="Deployment", namespace="shop", workload="web"} => 4 @[1797768000]
+  {kind="StatefulSet", namespace="shop", workload="db"} => 3 @[1797768000]
+shop Q-REQ: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="shop", resource="cpu", workload="api"} => 0.25 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", resource="cpu", workload="blank"} => 0.1 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", resource="cpu", workload="web"} => 0.75 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", resource="memory", workload="api"} => 268435456 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", resource="memory", workload="blank"} => 268435456 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", resource="memory", workload="web"} => 268435456 @[1797768000]
+  {container="db", kind="StatefulSet", namespace="shop", resource="cpu", workload="db"} => 1 @[1797768000]
+  {container="db", kind="StatefulSet", namespace="shop", resource="memory", workload="db"} => 268435456 @[1797768000]
+  {container="proxy", kind="Deployment", namespace="shop", resource="cpu", workload="api"} => 0.1 @[1797768000]
+  {container="proxy", kind="Deployment", namespace="shop", resource="memory", workload="api"} => 268435456 @[1797768000]
+shop Q-THR: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="shop", workload="api"} => 0 @[1797768000]
+  {container="app", kind="Deployment", namespace="shop", workload="web"} => 0 @[1797768000]
+  {container="db", kind="StatefulSet", namespace="shop", workload="db"} => 0.4 @[1797768000]
+twin Q-CPU: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="twin", workload="api"} => 0.5 @[1797768000]
+twin Q-CPUC: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", workload="api"} => 0.5 @[1797768000]
+twin Q-DATA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="twin"} => 246 @[1797768000]
+twin Q-HPA: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {horizontalpodautoscaler="api", namespace="twin"} => 8 @[1797768000]
+twin Q-LIM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", resource="cpu", workload="api"} => 1 @[1797768000]
+  {container="app", kind="Deployment", namespace="twin", resource="memory", workload="api"} => 536870912 @[1797768000]
+twin Q-MEM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", workload="api"} => 104857600 @[1797768000]
+twin Q-OOM: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", workload="api"} => 1 @[1797768000]
+twin Q-PEND: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="StatefulSet", namespace="twin", workload="db"} => 8 @[1797768000]
+twin Q-QUO: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {namespace="twin", resource="pods", resourcequota="team"} => 0.9 @[1797768000]
+twin Q-REP: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {kind="Deployment", namespace="twin", workload="api"} => 1 @[1797768000]
+  {kind="StatefulSet", namespace="twin", workload="db"} => 1 @[1797768000]
+twin Q-REQ: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", resource="cpu", workload="api"} => 0.25 @[1797768000]
+  {container="app", kind="Deployment", namespace="twin", resource="memory", workload="api"} => 268435456 @[1797768000]
+twin Q-THR: |-
+  Query executed successfully.
+  Result Type: vector
+  Result: {container="app", kind="Deployment", namespace="twin", workload="api"} => 0 @[1797768000]

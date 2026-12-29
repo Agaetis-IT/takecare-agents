@@ -3,7 +3,7 @@ peaks:
     start: "2027-01-07T07:00:00Z"
     end: "2027-01-07T22:00:00Z"
     loadPercent: 300
-    baseline: 2026-12-31T07:00:00Z/2026-12-31T22:00:00Z
+    baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
 findings:
   - id: V-MULTI/winter-sales/shop/Deployment/checkout-api
     check: V-MULTI
@@ -16,7 +16,7 @@ findings:
 verdicts:
   - { peak: winter-sales, verdict: Unknown }
 blindSpots:
-  - { reason: AnswerUnknown, ref: "kubernetes:shop/Deployment/checkout-api", checks: [R-LIM, V-MAX, V-HPA] }
+  - { reason: AnswerUnknown, ref: "kubernetes:shop/Deployment/checkout-api", checks: [H-MAX, H-HEAD, H-FIX, R-LIM, D-ZERO, D-NONE, V-MAX, V-HPA] }
   - { reason: NoMap }
   - reason: MetricsRouteUnproven
     peak: winter-sales

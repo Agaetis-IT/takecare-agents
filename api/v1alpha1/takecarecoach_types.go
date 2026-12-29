@@ -172,15 +172,16 @@ type Peak struct {
 	// +kubebuilder:validation:Minimum=100
 	// +kubebuilder:validation:Maximum=2000
 	LoadPercent int32 `json:"loadPercent"`
-	// What loadPercent multiplies. Empty: the same window one week
-	// earlier.
+	// What loadPercent multiplies. Empty: the same window a whole number of
+	// weeks earlier, the latest one that has ended when the review starts.
 	// +kubebuilder:default={}
 	// +optional
 	Baseline PeakBaseline `json:"baseline,omitempty"`
 }
 
 // PeakBaseline is an explicit baseline window, in the past, or empty for
-// the peak's own window one week earlier.
+// the peak's own window a whole number of weeks earlier, the latest one that
+// has ended when the review starts.
 // +kubebuilder:validation:XValidation:rule="has(self.from) == has(self.to)",message="a baseline sets both from and to, or neither"
 // +kubebuilder:validation:XValidation:rule="!has(self.from) || !has(self.to) || self.to > self.from",message="a baseline ends after it starts"
 // +kubebuilder:validation:XValidation:rule="!has(self.from) || !has(self.to) || self.to - self.from <= duration('168h')",message="a baseline lasts at most 7 days"

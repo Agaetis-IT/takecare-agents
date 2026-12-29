@@ -1,0 +1,18 @@
+description: >-
+  Spec 19 §5.4: the disruption checks count "today's replicas and the projected
+  pods, the larger". 0.7 cores times 200 % is 1.4 cores, over 0.35 a pod: 4
+  pods. minAvailable: 4 lets a pod go today with none of the peak's.
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 200

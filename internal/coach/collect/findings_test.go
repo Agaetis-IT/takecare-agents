@@ -20,7 +20,7 @@ import (
 func none(peak, name string) v1alpha1.PeakFinding {
 	h := &hit{
 		check: v1alpha1.CheckPDBNone, workload: v1alpha1.WorkloadRef{Namespace: testNS, Kind: v1alpha1.WorkloadDeployment, Name: name},
-		object: v1alpha1.ObjectReference{Group: "apps", Kind: "Deployment", Namespace: testNS, Name: name},
+		severity: v1alpha1.PeakWatch, object: v1alpha1.ObjectReference{Group: "apps", Kind: "Deployment", Namespace: testNS, Name: name},
 	}
 	return h.at(v1alpha1.PeakName(peak))
 }
@@ -242,7 +242,7 @@ func TestScrub(t *testing.T) {
 	}
 	w := v1alpha1.WorkloadRef{Namespace: testNS, Kind: v1alpha1.WorkloadDeployment, Name: dirty}
 	rv.find(v1alpha1.CheckPDBNone, w, v1alpha1.ObjectReference{Name: dirty}, v1alpha1.PeakFact{Name: "pods", Value: dirty, From: dirty})
-	rv.note(v1alpha1.NoteProjectionByReplicas, w)
+	rv.note("", v1alpha1.NoteProjectionByReplicas, w)
 	rv.blind(v1alpha1.PeakBlindAnswerCut, dirty, nil)
 	r := rv.result()
 	for what, got := range map[string]string{
@@ -287,7 +287,7 @@ func TestLongRef(t *testing.T) {
 // with their number, and those of each peak are never the ones cut.
 func TestManyBlindSpots(t *testing.T) {
 	rv := &review{peaks: []v1alpha1.ReviewedPeak{{Name: "p"}, {Name: "q"}}, future: []v1alpha1.PeakName{"p", "q"}}
-	rv.alwaysBlind("prometheus")
+	rv.alwaysBlind(nil)
 	for i := range maxNamed {
 		rv.blindObject(v1alpha1.PeakBlindAnswerUnknown, "k:shop/LimitRange", fmt.Sprint("few-", i), nil)
 	}
@@ -310,7 +310,7 @@ func TestManyBlindSpots(t *testing.T) {
 
 	// Nothing to fold: the peaks' still stay.
 	rv = &review{peaks: rv.peaks, future: rv.future}
-	rv.alwaysBlind("prometheus")
+	rv.alwaysBlind(nil)
 	for i := range 300 {
 		rv.blind(v1alpha1.PeakBlindConnectorNotReady, fmt.Sprintf("k:ns-%03d", i), nil)
 	}
@@ -378,10 +378,105 @@ func TestThin(t *testing.T) {
 	}
 }
 
+// A baseline held back is said, in a note or in a blind spot of its peak.
+func TestHeldBackSaid(t *testing.T) {
+	on := func(namespace string, i int) v1alpha1.WorkloadRef {
+		return v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(namespace), Kind: v1alpha1.WorkloadDeployment, Name: fmt.Sprintf("w%03d", i)}
+	}
+	reviewed := func(p1, p2 int) Result {
+		rv := &review{future: []v1alpha1.PeakName{"p1", "p2"}, metrics: "prometheus", peaks: []v1alpha1.ReviewedPeak{{Name: "p1"}, {Name: "p2"}}}
+		for i := range 200 {
+			rv.note("", v1alpha1.NoteProjectionByReplicas, on("a", i))
+		}
+		for i := range p1 {
+			rv.note("p1", v1alpha1.NoteBaselineSaturated, on("loud", i))
+		}
+		rv.note("p1", v1alpha1.NoteBaselineSaturated, on("silent", 0))
+		for i := range p2 {
+			rv.note("p2", v1alpha1.NoteBaselineSaturated, on("loud", i))
+		}
+		return rv.result()
+	}
+	// In loud then silent, the last by name, at p1, then at p2.
+	held := func(r Result) (n [3]int) {
+		for _, note := range r.Notes {
+			switch {
+			case note.Reason != v1alpha1.NoteBaselineSaturated:
+			case note.Peak == "p2":
+				n[2]++
+			case note.Workload.Namespace == "silent":
+				n[1]++
+			default:
+				n[0]++
+			}
+		}
+		return n
+	}
+	// The others are 200 at each peak, before those of loud and silent.
+	for _, tc := range []struct {
+		name    string
+		p1, p2  int
+		held    [3]int
+		omitted int32
+		blind   []string
+	}{
+		{"all of them fit", 89, 10, [3]int{89, 1, 10}, 400, nil},
+		{"one too many", 90, 10, [3]int{90, 1, 9}, 401, []string{"p2 NoBaselineData prometheus: 1 baselines held back"}},
+		{"a peak that takes the room", 150, 10, [3]int{98, 1, 1}, 461,
+			[]string{"p1 NoBaselineData prometheus: 52 baselines held back", "p2 NoBaselineData prometheus: 9 baselines held back"}},
+	} {
+		r := reviewed(tc.p1, tc.p2)
+		if diff := cmp.Diff(tc.held, held(r)); diff != "" {
+			t.Errorf("%s: notes (-want +got):\n%s", tc.name, diff)
+		}
+		if len(r.Notes) != v1alpha1.MaxPeakNotes || r.Counts.NotesOmitted != tc.omitted {
+			t.Errorf("%s: %d notes, %d omitted, want %d", tc.name, len(r.Notes), r.Counts.NotesOmitted, tc.omitted)
+		}
+		var blind []string
+		for _, b := range r.BlindSpots {
+			blind = append(blind, fmt.Sprintf("%s %s %s", b.Peak, b.Reason, b.Ref))
+			if !slices.Equal(b.Checks, projectionChecks) {
+				t.Errorf("%s: %s blinds %v", tc.name, b.Ref, b.Checks)
+			}
+		}
+		if diff := cmp.Diff(tc.blind, blind); diff != "" {
+			t.Errorf("%s: blind spots (-want +got):\n%s", tc.name, diff)
+		}
+	}
+
+	// The byte cap takes the others only.
+	r := reviewed(30, 0)
+	r.bound(capped(r) - 5000)
+	if diff := cmp.Diff([3]int{30, 1, 0}, held(r)); diff != "" || len(r.Notes) >= v1alpha1.MaxPeakNotes {
+		t.Errorf("%d notes past the byte cap, held back (-want +got):\n%s", len(r.Notes), diff)
+	}
+}
+
 // The namespaces share the blind spots, and at the API's bound on
 // namespaces each keeps its own of everything: the facts go first.
 func TestNamespacesShare(t *testing.T) {
+	// What names no namespace is said once per peak, however many blind
+	// spots each peak has before it, and even where the text is the same.
+	const heldBack = "prometheus: 3 baselines held back"
 	var r Result
+	for _, peak := range []v1alpha1.PeakName{"p1", "p2", "p3"} {
+		for i := range 100 {
+			r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:loud/Deployment/api-%03d", i)})
+		}
+		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoBaselineData, Ref: heldBack})
+	}
+	r.bound(v1alpha1.MaxReviewResultBytes)
+	said := 0
+	for _, b := range r.BlindSpots {
+		if b.Ref == heldBack {
+			said++
+		}
+	}
+	if said != 3 || len(r.BlindSpots) != v1alpha1.MaxPeakBlindSpots {
+		t.Errorf("%d peaks of 3 say what was held back, in %d blind spots", said, len(r.BlindSpots))
+	}
+
+	r = Result{}
 	for i := range 300 {
 		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:loud/Deployment/api-%03d", i)})
 	}

@@ -3,12 +3,12 @@ peaks:
     start: "2027-01-10T07:00:00Z"
     end: "2027-01-10T22:00:00Z"
     loadPercent: 200
-    baseline: 2027-01-03T07:00:00Z/2027-01-03T22:00:00Z
+    baseline: 2026-12-20T07:00:00Z/2026-12-20T22:00:00Z
   - name: gamma-peak
     start: "2027-01-24T07:00:00Z"
     end: "2027-01-24T22:00:00Z"
     loadPercent: 300
-    baseline: 2027-01-17T07:00:00Z/2027-01-17T22:00:00Z
+    baseline: 2026-12-20T07:00:00Z/2026-12-20T22:00:00Z
 verdicts:
   - { peak: alpha-peak, verdict: Unknown }
   - { peak: gamma-peak, verdict: Unknown }

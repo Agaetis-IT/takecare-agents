@@ -11,6 +11,8 @@
 //	               be absent
 //	answers.yaml   optional: raw answers that replace the derived ones, as a
 //	               list of Answer
+//	series.yaml    optional, with case.yaml's metrics: what the metrics add-on
+//	               answers, as a list of Series
 //	expected.yaml  the whole Result, in the API's field names
 //
 // From objects.yaml the runner derives what kubernetes-mcp-server v0.0.67
@@ -48,6 +50,11 @@ type Case struct {
 	// Clusters say what each connector of coach.connectors.cluster reads.
 	// Empty: the first one reads the whole scope.
 	Clusters []Cluster `json:"clusters,omitempty"`
+	// Metrics says that the review has proven its metrics route; absent, it
+	// has not.
+	Metrics *struct {
+		NotReady bool `json:"notReady,omitempty"`
+	} `json:"metrics,omitempty"`
 }
 
 // Cluster is one connector of a case.
@@ -189,7 +196,30 @@ func load(dir string) (*loaded, error) {
 	if out.replay, err = NewReplay(objects, answers); err != nil {
 		return nil, fmt.Errorf("%s: %w", dir, err)
 	}
-	return out, nil
+	return out, out.metrics(dir, c, scope)
+}
+
+// metrics gives the case its metrics connector and what it answers.
+func (c *loaded) metrics(dir string, from Case, scope []string) error {
+	var series []Series
+	if err := readYAML(filepath.Join(dir, "series.yaml"), &series); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if from.Metrics == nil {
+		if len(series) > 0 {
+			return fmt.Errorf("%s: series.yaml, and no metrics in case.yaml", dir)
+		}
+		return nil
+	}
+	ep, err := MetricsEndpoint(scope)
+	if err != nil {
+		return err
+	}
+	c.input.Metrics = &collect.Metrics{Endpoint: ep, NotReady: from.Metrics.NotReady}
+	if _, err := c.replay.With(series); err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
+	}
+	return nil
 }
 
 // check compares the results as they serialize, so that an empty list and

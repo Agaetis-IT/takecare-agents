@@ -13,7 +13,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
+
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
@@ -35,14 +38,23 @@ var rules = map[v1alpha1.PeakCheck]struct {
 	layer    v1alpha1.PeakLayer
 	severity v1alpha1.PeakSeverity
 }{
-	v1alpha1.CheckHPARequest:  {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
-	v1alpha1.CheckHPAActive:   {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
-	v1alpha1.CheckLimitRange:  {v1alpha1.LayerQuota, v1alpha1.PeakGives},
-	v1alpha1.CheckPDBZero:     {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
-	v1alpha1.CheckPDBNone:     {v1alpha1.LayerDisruption, v1alpha1.PeakWatch},
-	v1alpha1.CheckPDBOverlap:  {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
-	v1alpha1.CheckVPAWithHPA:  {v1alpha1.LayerVertical, v1alpha1.PeakTight},
-	v1alpha1.CheckVPAMultiple: {v1alpha1.LayerVertical, v1alpha1.PeakTight},
+	v1alpha1.CheckPastHPA:       {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastQuota:     {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastPending:   {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastThrottled: {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastOOM:       {v1alpha1.LayerPast, v1alpha1.PeakGave},
+	v1alpha1.CheckPastMemory:    {v1alpha1.LayerPast, v1alpha1.PeakWouldHaveGiven},
+	v1alpha1.CheckHPAMax:        {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckHPAHeadroom:   {v1alpha1.LayerAutoscaling, v1alpha1.PeakTight},
+	v1alpha1.CheckHPARequest:    {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckHPAActive:     {v1alpha1.LayerAutoscaling, v1alpha1.PeakGives},
+	v1alpha1.CheckFixedReplicas: {v1alpha1.LayerAutoscaling, v1alpha1.PeakTight},
+	v1alpha1.CheckLimitRange:    {v1alpha1.LayerQuota, v1alpha1.PeakGives},
+	v1alpha1.CheckPDBZero:       {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
+	v1alpha1.CheckPDBNone:       {v1alpha1.LayerDisruption, v1alpha1.PeakWatch},
+	v1alpha1.CheckPDBOverlap:    {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
+	v1alpha1.CheckVPAWithHPA:    {v1alpha1.LayerVertical, v1alpha1.PeakTight},
+	v1alpha1.CheckVPAMultiple:   {v1alpha1.LayerVertical, v1alpha1.PeakTight},
 }
 
 // severities, the worst first.
@@ -53,19 +65,33 @@ type review struct {
 	peaks []v1alpha1.ReviewedPeak
 	// future are the names of the peaks to come, in order.
 	future []v1alpha1.PeakName
-	hits   []*hit
-	// notes hold no peak yet: they are the same at every future one.
+	// windows are what is read of each peak: a future one's baseline, a
+	// past one's own time.
+	windows map[v1alpha1.PeakName][2]time.Time
+	hits    []*hit
+	at      map[place]*hit
+	// notes without a peak are the same at every future one.
 	notes  []v1alpha1.PeakNote
 	unseen []unseen
+	// metrics is the metrics connector's name, in blind spots.
+	metrics string
 }
 
-// hit is one check that found something on a workload, the same at every
-// future peak.
-type hit struct {
+// place is what one finding is about. No peak is every future one.
+type place struct {
+	peak     v1alpha1.PeakName
 	check    v1alpha1.PeakCheck
 	workload v1alpha1.WorkloadRef
+}
+
+// hit is one check that found something on a workload.
+type hit struct {
+	place
+	severity v1alpha1.PeakSeverity
 	object   v1alpha1.ObjectReference
-	facts    []v1alpha1.PeakFact
+	// facts are at most maxFacts of the n it has.
+	facts []v1alpha1.PeakFact
+	n     int
 }
 
 // facts gathers a finding's facts by groups that are kept whole. One place
@@ -93,25 +119,41 @@ func (f *facts) counted(name, from string) []v1alpha1.PeakFact {
 	return append([]v1alpha1.PeakFact{count(name, f.n, from)}, f.list...)
 }
 
-// find records a finding. Several objects that give the same one on the
-// same workload are one finding: the first object by name, as the checks
-// go through them, and every fact.
+// find records a finding, the same at every future peak.
 func (rv *review) find(check v1alpha1.PeakCheck, w v1alpha1.WorkloadRef, object v1alpha1.ObjectReference, facts ...v1alpha1.PeakFact) {
-	i := slices.IndexFunc(rv.hits, func(h *hit) bool { return h.check == check && h.workload == w })
-	if i < 0 {
-		rv.hits = append(rv.hits, &hit{check: check, workload: w, object: object, facts: facts})
+	rv.findAt("", check, rules[check].severity, w, object, facts...)
+}
+
+// findAt records a peak's finding. Several objects that give the same one
+// on the same workload are one finding: the first object by name, as the
+// checks go through them, every fact, and the worst severity.
+func (rv *review) findAt(peak v1alpha1.PeakName, check v1alpha1.PeakCheck, severity v1alpha1.PeakSeverity, w v1alpha1.WorkloadRef,
+	object v1alpha1.ObjectReference, facts ...v1alpha1.PeakFact) {
+	where := place{peak, check, w}
+	h := rv.at[where]
+	if h == nil {
+		if rv.at == nil {
+			rv.at = map[place]*hit{}
+		}
+		h = &hit{place: where, severity: severity, object: object, facts: facts, n: len(facts)}
+		rv.hits, rv.at[where] = append(rv.hits, h), h
 		return
 	}
-	h := rv.hits[i]
+	if slices.Index(severities, severity) < slices.Index(severities, h.severity) {
+		h.severity = severity
+	}
 	for _, f := range facts {
-		if len(h.facts) < maxFacts && !slices.Contains(h.facts, f) {
+		if slices.Contains(h.facts, f) {
+			continue
+		}
+		if h.n++; len(h.facts) < maxFacts {
 			h.facts = append(h.facts, f)
 		}
 	}
 }
 
-func (rv *review) note(reason v1alpha1.PeakNoteReason, w v1alpha1.WorkloadRef) {
-	rv.notes = append(rv.notes, v1alpha1.PeakNote{Reason: reason, Workload: w})
+func (rv *review) note(peak v1alpha1.PeakName, reason v1alpha1.PeakNoteReason, w v1alpha1.WorkloadRef) {
+	rv.notes = append(rv.notes, v1alpha1.PeakNote{Reason: reason, Peak: peak, Workload: w})
 }
 
 func byWorkload(a, b v1alpha1.WorkloadRef) int {
@@ -120,53 +162,119 @@ func byWorkload(a, b v1alpha1.WorkloadRef) int {
 
 // result is what the review found: sorted, then bounded.
 func (rv *review) result() Result {
-	out := Result{Peaks: rv.peaks, BlindSpots: rv.spots()}
+	out := Result{Peaks: rv.peaks, Notes: rv.listed()}
+	rv.unsaid(out.Notes)
+	out.BlindSpots = rv.spots()
 	// Before a finding is written once per peak: they share its facts.
 	for _, h := range rv.hits {
+		if h.n > maxFacts {
+			// The first says how many there are. 18 holds whole groups of the
+			// two or three facts an object gives.
+			h.facts = append([]v1alpha1.PeakFact{count(factOmitted, h.n, h.facts[0].From)}, h.facts[:maxFacts-2]...)
+		}
 		for _, v := range []any{&h.workload, &h.object, &h.facts} {
 			scrub(reflect.ValueOf(v))
 		}
 	}
-	for _, v := range []any{&out.Peaks, &out.BlindSpots, &rv.future, &rv.notes} {
+	for _, v := range []any{&out.Peaks, &out.BlindSpots, &out.Notes, &rv.future} {
 		scrub(reflect.ValueOf(v))
 	}
 	slices.SortFunc(rv.hits, func(a, b *hit) int {
-		return cmp.Or(byWorkload(a.workload, b.workload), checkRank(a.check)-checkRank(b.check))
+		return cmp.Or(byWorkload(a.workload, b.workload), checkRank(a.check)-checkRank(b.check), cmp.Compare(a.peak, b.peak))
 	})
-	for _, peak := range rv.future {
+	for _, p := range rv.peaks {
+		future := slices.Contains(rv.future, p.Name)
 		for _, h := range rv.hits {
-			out.Findings = append(out.Findings, h.at(peak))
+			if h.peak == p.Name || h.peak == "" && future {
+				out.Findings = append(out.Findings, h.at(p.Name))
+			}
 		}
 	}
 	slices.SortStableFunc(out.Findings, func(a, b v1alpha1.PeakFinding) int {
 		return slices.Index(severities, a.Severity) - slices.Index(severities, b.Severity)
 	})
-	slices.SortFunc(rv.notes, func(a, b v1alpha1.PeakNote) int {
-		return cmp.Or(byWorkload(a.Workload, b.Workload), cmp.Compare(a.Reason, b.Reason))
-	})
 	for _, peak := range rv.future {
 		out.Verdicts = append(out.Verdicts, v1alpha1.PeakVerdictLine{Peak: peak, Verdict: verdict(peak, out.Findings)})
-		for _, n := range rv.notes {
-			n.Peak = peak
-			out.Notes = append(out.Notes, n)
-		}
 	}
 	out.count()
 	out.bound(v1alpha1.MaxReviewResultBytes)
 	return out
 }
 
+// listed are the notes, in the order of the peaks they are written at.
+func (rv *review) listed() []v1alpha1.PeakNote {
+	slices.SortFunc(rv.notes, func(a, b v1alpha1.PeakNote) int {
+		return cmp.Or(byWorkload(a.Workload, b.Workload), cmp.Compare(a.Reason, b.Reason))
+	})
+	var out []v1alpha1.PeakNote
+	for _, peak := range rv.future {
+		for _, n := range rv.notes {
+			if n.Peak == "" || n.Peak == peak {
+				n.Peak = peak
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// unsaid declares, by peak, the baselines held back whose note the API's
+// bound cuts: no finding says it, and a projection from one is too low.
+func (rv *review) unsaid(notes []v1alpha1.PeakNote) {
+	lost := map[v1alpha1.PeakName]int{}
+	for _, n := range notes {
+		if ofHeld(n) != "" {
+			lost[n.Peak]++
+		}
+	}
+	for _, n := range shareNotes(notes) {
+		if ofHeld(n) != "" {
+			lost[n.Peak]--
+		}
+	}
+	for _, peak := range rv.future {
+		if n := lost[peak]; n > 0 {
+			rv.blindAt(peak, v1alpha1.PeakBlindNoBaselineData, fmt.Sprintf("%s: %d baselines held back", rv.metrics, n), projectionChecks)
+		}
+	}
+}
+
+// shareNotes keeps the notes to the API's bound, in their order: those of
+// a baseline held back have the room first. Each peak has its share of it,
+// then each namespace.
+func shareNotes(notes []v1alpha1.PeakNote) []v1alpha1.PeakNote {
+	if len(notes) <= v1alpha1.MaxPeakNotes {
+		return notes
+	}
+	var held, others []v1alpha1.PeakNote
+	for _, n := range notes {
+		if ofHeld(n) != "" {
+			held = append(held, n)
+		} else {
+			others = append(others, n)
+		}
+	}
+	peak := func(n v1alpha1.PeakNote) string { return string(n.Peak) }
+	namespace := func(n v1alpha1.PeakNote) string { return string(n.Workload.Namespace) }
+	held = share(held, v1alpha1.MaxPeakNotes, peak, namespace)
+	stays := map[v1alpha1.PeakNote]bool{}
+	for _, n := range slices.Concat(held, share(others, v1alpha1.MaxPeakNotes-len(held), peak, namespace)) {
+		stays[n] = true
+	}
+	return slices.DeleteFunc(slices.Clone(notes), func(n v1alpha1.PeakNote) bool { return !stays[n] })
+}
+
 func (h *hit) at(peak v1alpha1.PeakName) v1alpha1.PeakFinding {
 	object := h.object
 	return v1alpha1.PeakFinding{
 		ID:    fmt.Sprintf("%s/%s/%s/%s/%s", h.check, peak, h.workload.Namespace, h.workload.Kind, h.workload.Name),
-		Check: h.check, Layer: rules[h.check].layer, Peak: peak, Severity: rules[h.check].severity,
+		Check: h.check, Layer: rules[h.check].layer, Peak: peak, Severity: h.severity,
 		Object: &object, Facts: h.facts,
 	}
 }
 
-// verdict is NotReady when something gives, else Unknown: the checks on
-// usage, which could have given, are always blind here.
+// verdict is NotReady when something gives, else Unknown: checks that could
+// have given are always blind here (unbuilt).
 func verdict(peak v1alpha1.PeakName, findings []v1alpha1.PeakFinding) v1alpha1.PeakVerdict {
 	if slices.ContainsFunc(findings, func(f v1alpha1.PeakFinding) bool { return f.Peak == peak && f.Severity == v1alpha1.PeakGives }) {
 		return v1alpha1.PeakNotReady
@@ -199,25 +307,29 @@ func (r *Result) bound(limit int) {
 	r.Findings = share(r.Findings, v1alpha1.MaxPeakFindings, ofFinding, ofClosed)
 	r.Changes = share(changes(r.Findings), v1alpha1.MaxPeakChanges, ofChange)
 	blind, notes := len(r.BlindSpots), len(r.Notes)
-	// Those of one peak, few and last, are the last to go.
+	// Those of one peak, which come last, are the last to go, but leave the
+	// others half of the room.
 	first := slices.IndexFunc(r.BlindSpots, func(b v1alpha1.PeakBlindSpot) bool { return b.Peak != "" })
 	if first < 0 {
 		first = blind
 	}
 	spots, own := r.BlindSpots[:first], r.BlindSpots[first:]
-	own = own[:min(len(own), v1alpha1.MaxPeakBlindSpots)]
+	own = share(own, v1alpha1.MaxPeakBlindSpots-min(len(spots), v1alpha1.MaxPeakBlindSpots/2), ofPeak, ofSpot)
 	spots = share(spots, v1alpha1.MaxPeakBlindSpots-len(own), ofSpot)
 	r.BlindSpots = slices.Concat(spots, own)
-	r.Notes = r.Notes[:min(notes, v1alpha1.MaxPeakNotes)]
+	r.Notes = shareNotes(r.Notes)
 
 	// The counts are outside the cap (spec 19 §6.3).
 	lists := *r
 	lists.Counts = v1alpha1.PeakReviewCounts{}
 	over := size(lists) - limit
-	r.Notes = cut(r.Notes, &over)
+	// A baseline held back stays said: a hundred such notes are a small part
+	// of the cap.
+	r.Notes = cut(r.Notes, &over, ofHeld)
 	// Each namespace's own first, whatever the others hold.
 	r.Changes = cut(r.Changes, &over, ofChange)
 	spots = cut(spots, &over, ofSpot)
+	own = cut(own, &over, ofPeak, ofSpot)
 	r.Findings = cut(r.Findings, &over, ofFinding, ofClosed)
 	thin(r.Findings, &over)
 	r.Changes = cut(r.Changes, &over)
@@ -251,13 +363,27 @@ func ofClosed(f v1alpha1.PeakFinding) string {
 
 func ofChange(c v1alpha1.PeakChange) string { return c.Target.Namespace }
 
-// ofSpot reads the namespace in the ref; what names none is its own share.
-func ofSpot(b v1alpha1.PeakBlindSpot) string {
-	_, in, found := strings.Cut(b.Ref, ":")
-	if !found {
-		return string(b.Reason) + ":" + b.Ref
+func ofPeak(b v1alpha1.PeakBlindSpot) string { return string(b.Peak) }
+
+// ofHeld makes each note of a baseline held back its own share.
+func ofHeld(n v1alpha1.PeakNote) string {
+	if n.Reason != v1alpha1.NoteBaselineSaturated {
+		return ""
 	}
+	return fmt.Sprintf("%s/%s/%s/%s", n.Peak, n.Workload.Namespace, n.Workload.Kind, n.Workload.Name)
+}
+
+// ofSpot is the workload's namespace, or the one in the ref; what names
+// none is its own share, at each peak.
+func ofSpot(b v1alpha1.PeakBlindSpot) string {
+	if b.Workload != nil {
+		return string(b.Workload.Namespace)
+	}
+	_, in, _ := strings.Cut(b.Ref, ":")
 	namespace, _, _ := strings.Cut(in, "/")
+	if len(validation.IsDNS1123Label(namespace)) > 0 {
+		return fmt.Sprintf("%s:%s:%s", b.Reason, b.Peak, b.Ref)
+	}
 	return namespace
 }
 
@@ -387,7 +513,7 @@ func cut[T any](list []T, over *int, of ...func(T) string) []T {
 // others, else how many there were, at the first one's field.
 func thinned(facts []v1alpha1.PeakFact) []v1alpha1.PeakFact {
 	first := facts[0]
-	if !slices.Contains([]string{factRequests, factBudgets, factConflicts}, first.Name) {
+	if !slices.Contains([]string{factRequests, factBudgets, factConflicts, factOmitted}, first.Name) {
 		first = count(factOmitted, len(facts), first.From)
 	}
 	return []v1alpha1.PeakFact{first}

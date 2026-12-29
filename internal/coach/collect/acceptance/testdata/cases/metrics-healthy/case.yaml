@@ -1,0 +1,19 @@
+description: >-
+  Spec 19 §5 and §5.2: 0.7 cores times 300 % is 2.1 cores; at 500m times 70 %
+  a pod takes 0.35, so 6 pods, 7.2 with the margin of 20 %, under the 8 of
+  maxReplicas. Nothing is found; the peak stays Unknown for the checks this
+  version does not run (§6.4).
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300
