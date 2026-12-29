@@ -189,6 +189,7 @@ var ends = []struct {
 			s.t.Errorf("sent %d times, engine %+v", len(sent), rv.Status.Engine)
 		}
 	}},
+	{"a finding on the nodes together", nodesTogether},
 	{"a pause", func(s *stage) {
 		until := func(c *v1alpha1.TakeCareCoach) {
 			c.Annotations = map[string]string{v1alpha1.AnnotationPausedUntil: instant(s.clock.Now().Add(time.Hour))}
