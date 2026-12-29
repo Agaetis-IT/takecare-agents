@@ -1,8 +1,8 @@
 description: >-
   Spec 19 §5 and §5.2: 0.7 cores times 300 % is 2.1 cores; at 500m times 70 %
   a pod takes 0.35, so 6 pods, 7.2 with the margin of 20 %, under the 8 of
-  maxReplicas. Nothing is found; the peak stays Unknown for the checks this
-  version does not run (§6.4).
+  maxReplicas. Nothing is found; the peak stays Unknown, since no
+  series of the nodes answers (§5.5).
 now: "2026-12-26T09:00:00Z"
 metrics: {}
 coach:

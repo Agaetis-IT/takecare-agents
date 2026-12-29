@@ -65,6 +65,18 @@ above.
 {{- end -}}
 
 {{/*
+The node pools opt-in's one rule (readNodePools, spec 19 §4.1),
+cluster-wide: get, list and watch on Karpenter's NodePools, no other kind
+of its group and no subresource. Shared by both charts like the rules
+above.
+*/}}
+{{- define "takecare.kubernetes.nodePoolRules" -}}
+- apiGroups: [karpenter.sh]
+  resources: [nodepools]
+  verbs: [get, list, watch]
+{{- end -}}
+
+{{/*
 The RBAC opt-in (readRBAC, spec 17 §8): the Roles and RoleBindings of each
 namespace the server reads, added to its Role there, and, cluster-wide in
 a ClusterRole of its own, the ClusterRoles and ClusterRoleBindings. get

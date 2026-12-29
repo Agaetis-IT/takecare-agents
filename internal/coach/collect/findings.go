@@ -61,6 +61,12 @@ var rules = map[v1alpha1.PeakCheck]struct {
 	v1alpha1.CheckPDBOverlap:    {v1alpha1.LayerDisruption, v1alpha1.PeakTight},
 	v1alpha1.CheckVPAWithHPA:    {v1alpha1.LayerVertical, v1alpha1.PeakTight},
 	v1alpha1.CheckVPAMultiple:   {v1alpha1.LayerVertical, v1alpha1.PeakTight},
+
+	v1alpha1.CheckNodeCapacity:    {v1alpha1.LayerNodes, v1alpha1.PeakGives},
+	v1alpha1.CheckNodeHeadroom:    {v1alpha1.LayerNodes, v1alpha1.PeakTight},
+	v1alpha1.CheckNodeAutoscaling: {v1alpha1.LayerNodes, v1alpha1.PeakWatch},
+	v1alpha1.CheckPodAddresses:    {v1alpha1.LayerNodes, v1alpha1.PeakTight},
+	v1alpha1.CheckNodeFit:         {v1alpha1.LayerNodes, v1alpha1.PeakGives},
 }
 
 // severities, the worst first.
@@ -96,9 +102,12 @@ type review struct {
 	// workloads are not even named.
 	floors   map[v1alpha1.PeakName]*ledger
 	unlisted bool
+	// demands are what each peak asks of the nodes.
+	demands map[v1alpha1.PeakName]*demand
 }
 
-// place is what one finding is about. No peak is every future one.
+// place is what one finding is about. No peak is every future one, and no
+// workload the nodes together.
 type place struct {
 	peak     v1alpha1.PeakName
 	check    v1alpha1.PeakCheck
@@ -107,6 +116,9 @@ type place struct {
 
 // id is the finding's at a peak.
 func (p place) id(peak v1alpha1.PeakName) string {
+	if p.workload == (v1alpha1.WorkloadRef{}) {
+		return fmt.Sprintf("%s/%s", p.check, peak)
+	}
 	return fmt.Sprintf("%s/%s/%s/%s/%s", p.check, peak, p.workload.Namespace, p.workload.Kind, p.workload.Name)
 }
 
@@ -220,7 +232,7 @@ func (rv *review) result() Result {
 		return slices.Index(severities, a.Severity) - slices.Index(severities, b.Severity)
 	})
 	for _, peak := range rv.future {
-		out.Verdicts = append(out.Verdicts, v1alpha1.PeakVerdictLine{Peak: peak, Verdict: verdict(peak, out.Findings)})
+		out.Verdicts = append(out.Verdicts, v1alpha1.PeakVerdictLine{Peak: peak, Verdict: verdict(peak, out.Findings, rv.unseen)})
 	}
 	out.count()
 	out.bound(v1alpha1.MaxReviewResultBytes, rv.fixes)
@@ -297,21 +309,47 @@ func shareNotes(notes []v1alpha1.PeakNote) []v1alpha1.PeakNote {
 }
 
 func (h *hit) at(peak v1alpha1.PeakName) v1alpha1.PeakFinding {
-	object := h.object
-	return v1alpha1.PeakFinding{
+	out := v1alpha1.PeakFinding{
 		ID:    h.id(peak),
-		Check: h.check, Layer: rules[h.check].layer, Peak: peak, Severity: h.severity,
-		Object: &object, Facts: h.facts,
+		Check: h.check, Layer: rules[h.check].layer, Peak: peak, Severity: h.severity, Facts: h.facts,
 	}
+	if object := h.object; object != (v1alpha1.ObjectReference{}) {
+		out.Object = &object
+	}
+	return out
 }
 
-// verdict is NotReady when something gives, else Unknown: checks that could
-// have given are always blind here (unbuilt).
-func verdict(peak v1alpha1.PeakName, findings []v1alpha1.PeakFinding) v1alpha1.PeakVerdict {
-	if slices.ContainsFunc(findings, func(f v1alpha1.PeakFinding) bool { return f.Peak == peak && f.Severity == v1alpha1.PeakGives }) {
-		return v1alpha1.PeakNotReady
+// verdicts, the worst first.
+var verdicts = []v1alpha1.PeakVerdict{v1alpha1.PeakNotReady, v1alpha1.PeakUnknown, v1alpha1.PeakAtRisk, v1alpha1.PeakReady}
+
+// known are the reasons of the blind spots that leave a verdict as it is
+// (spec 19 §6.2).
+var known = []v1alpha1.PeakBlindSpotReason{v1alpha1.PeakBlindVPANotListed, v1alpha1.PeakBlindPodIPsNotRead, v1alpha1.PeakBlindNoMap,
+	v1alpha1.PeakBlindDependencyNotRead}
+
+// verdict is NotReady when something gives, Unknown when a layer one of
+// whose checks could have given was not wholly seen, AtRisk when something
+// is tight, and Ready then only. It looks at all of them, before any cut.
+func verdict(peak v1alpha1.PeakName, findings []v1alpha1.PeakFinding, blind []unseen) v1alpha1.PeakVerdict {
+	has := func(s v1alpha1.PeakSeverity) bool {
+		return slices.ContainsFunc(findings, func(f v1alpha1.PeakFinding) bool { return f.Peak == peak && f.Severity == s })
 	}
-	return v1alpha1.PeakUnknown
+	gives := map[v1alpha1.PeakLayer]bool{}
+	for _, r := range rules {
+		gives[r.layer] = gives[r.layer] || r.severity == v1alpha1.PeakGives
+	}
+	switch {
+	case has(v1alpha1.PeakGives):
+		return v1alpha1.PeakNotReady
+	case slices.ContainsFunc(blind, func(b unseen) bool {
+		return (b.Peak == "" || b.Peak == peak) && !slices.Contains(known, b.Reason) &&
+			slices.ContainsFunc(b.Checks, func(c v1alpha1.PeakCheck) bool { return gives[rules[c].layer] })
+	}):
+		return v1alpha1.PeakUnknown
+	case has(v1alpha1.PeakTight):
+		return v1alpha1.PeakAtRisk
+	}
+	return v1alpha1.PeakReady
 }
 
 // count counts every finding, before any cut.
@@ -323,7 +361,7 @@ func (r *Result) count() {
 		}
 	}
 	for _, v := range r.Verdicts {
-		if r.Counts.Verdict == "" || v.Verdict == v1alpha1.PeakNotReady {
+		if r.Counts.Verdict == "" || slices.Index(verdicts, v.Verdict) < slices.Index(verdicts, r.Counts.Verdict) {
 			r.Counts.Verdict = v.Verdict
 		}
 	}
@@ -492,7 +530,10 @@ func changes(findings []v1alpha1.PeakFinding, fixes map[string][]v1alpha1.PeakCh
 	fields := map[field]int{}
 	for _, f := range findings {
 		for _, c := range fixes[f.ID] {
-			k := field{f.Peak, *c.Target, c.Field}
+			k := field{peak: f.Peak, path: c.Field}
+			if c.Target != nil {
+				k.target = *c.Target
+			}
 			i, known := fields[k]
 			if !known {
 				i, c.ID = len(out), "c-"+strconv.Itoa(len(out)+1)

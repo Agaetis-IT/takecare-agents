@@ -28,6 +28,9 @@ operator version that ships the cluster block):
         - { group: {{ .group | default "" | quote }}, resource: {{ .resource | quote }} }
 {{- end }}
 {{- end }}
+{{- if .Values.cluster.readNodePools }}
+      readNodePools: true
+{{- end }}
 
 Send this cluster's alerts to the administration cluster with this receiver in
 its Alertmanager (the token in a file mounted from a Secret, the same value as

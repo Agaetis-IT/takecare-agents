@@ -99,6 +99,35 @@ subjects:
     name: {{ include "takecare-cluster.name" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- if .Values.cluster.readNodePools }}
+---
+# Opt-in (cluster.readNodePools, spec 19 §4.1): Karpenter's NodePools,
+# cluster-wide, for the Coach to read how far node autoscaling may go. get,
+# list and watch on nodepools only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-nodepools
+  labels:
+    {{- include "takecare-cluster.labels" . | nindent 4 }}
+rules:
+  {{- include "takecare.kubernetes.nodePoolRules" . | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-nodepools
+  labels:
+    {{- include "takecare-cluster.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-nodepools
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "takecare-cluster.name" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- if .Values.cluster.readRBAC }}
 ---
 # Opt-in (cluster.readRBAC, spec 17 §8): the ClusterRoles and

@@ -71,16 +71,19 @@ queries:
   # every pod that existed in it: at one step at least, more restarts than a
   # step before, and OOMKilled as the last end. Read apart, an older
   # OOMKilled and a restart for another reason would make one. The 5 minutes
-  # reach over a gap between two kube-state-metrics.
+  # reach over a gap between two kube-state-metrics. 1 is such an end, 0.5 a
+  # restart whose last end no series tells, 0 neither; a container without a
+  # count of its restarts has no row.
   - id: Q-OOM
     query: |
       max by (namespace, kind, workload, container) (
         max_over_time((
-          max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"} == 1)
-          and on (namespace, pod, container) (
-            max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace="<ns>"})
-            > max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace="<ns>"}[5m] offset <r>))
-          ))[<w>:<r>])
+          (max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace="<ns>"})
+          > bool max by (namespace, pod, uid, container) (last_over_time(kube_pod_container_status_restarts_total{namespace="<ns>"}[5m] offset <r>)))
+          * (max by (namespace, pod, uid, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>", reason="OOMKilled"})
+          or 0 * max by (namespace, pod, uid, container) (kube_pod_container_status_last_terminated_reason{namespace="<ns>"})
+          or 0.5 + 0 * max by (namespace, pod, uid, container) (kube_pod_container_status_restarts_total{namespace="<ns>"}))
+        )[<w>:<r>])
         * on (namespace, pod) group_left (kind, workload) max_over_time($J[<w>:<r>]))
 
   - id: Q-REQ
@@ -124,11 +127,50 @@ queries:
     query: |
       max by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory|pods"})
 
-  # What the pods placed on a node request, every namespace's.
+  # What the pods placed on a node request, every namespace's: their
+  # containers, their sidecars (the init containers that always restart) and
+  # their overhead. The series of an overhead names no node: the pod's does.
+  # A pod without a node, or that names one that does not exist, is on none.
   - id: Q-NREQ
     clusterWide: true
     query: |
       sum by (node, resource) (
-        max by (namespace, pod, container, node, resource) (kube_pod_container_resource_requests{node!="", resource=~"cpu|memory"})
-        * on (namespace, pod) group_left ()
-        max by (namespace, pod) (kube_pod_status_phase{phase=~"Running|Pending"}))
+        max by (namespace, pod, uid, container, node, resource) (
+          kube_pod_container_resource_requests{resource=~"cpu|memory"}
+          or kube_pod_init_container_resource_requests{resource=~"cpu|memory"}
+          and on (namespace, pod, uid, container) kube_pod_init_container_info{restart_policy="Always"}
+          or (label_replace(kube_pod_overhead_cpu_cores{}, "resource", "cpu", "", "") or label_replace(kube_pod_overhead_memory_bytes{}, "resource", "memory", "", ""))
+          * on (namespace, pod, uid) group_left (node) max by (namespace, pod, uid, node) (kube_pod_info{node!=""}))
+        and on (namespace, pod, uid) (kube_pod_status_phase{phase=~"Running|Pending"} == 1)
+        and on (node) kube_node_info{node!=""})
+
+  # The pods placed on a node that exists, every namespace's, those on the
+  # host's network apart: a count, and no pod's name.
+  - id: Q-NPODS
+    clusterWide: true
+    query: |
+      count by (node, host_network) (
+        max by (namespace, pod, uid, node, host_network) (kube_pod_info{node!=""})
+        and on (namespace, pod, uid) (kube_pod_status_phase{phase=~"Running|Pending"} == 1)
+        and on (node) kube_node_info{node!=""})
+
+  # The nodes that take no ordinary pod: 1 for one that is cordoned or has a
+  # taint that keeps pods off, as one that is not ready has, 0 for another.
+  # Every node has a row, so that none is an answer that was not read.
+  - id: Q-NTAINT
+    clusterWide: true
+    query: |
+      max by (node) (kube_node_spec_taint{effect=~"NoSchedule|NoExecute"} or kube_node_spec_unschedulable{node!=""})
+
+  # Each node's pod address range, of which the collector keeps the size.
+  - id: Q-NCIDR
+    clusterWide: true
+    query: |
+      max by (node, pod_cidr) (kube_node_info{node!=""})
+
+  # The cluster autoscaler's bounds and its current size, by the names of its
+  # version 1.36, without the scrape's own labels.
+  - id: Q-CAS
+    clusterWide: true
+    query: |
+      max by (__name__, direction, state, node_group) ({__name__=~"cluster_autoscaler_(cpu_limits_cores|cluster_cpu_current_cores|memory_limits_bytes|cluster_memory_current_bytes|max_nodes_count|nodes_count|node_group_max_count|node_group_target_count)"})

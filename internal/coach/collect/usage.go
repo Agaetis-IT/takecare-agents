@@ -35,8 +35,9 @@ const (
 	maxSlices  = 6
 	leastSlice = 10 * time.Minute
 	// maxQueries bounds the queries of one review: four peaks over 64
-	// namespaces, at the most one namespace takes over a window.
-	maxQueries = 4 * 64 * (2*maxSlices + 9)
+	// namespaces, at the most one namespace takes over a window, and the
+	// nodes'.
+	maxQueries = 4*64*(2*maxSlices+9) + 5
 	// maxFailures is how many calls may give no answer, each up to
 	// callTimeout, before the review stops asking, and maxFailuresEach how
 	// many of them one namespace counts for before it is asked no more.
@@ -209,8 +210,7 @@ func (m *meters) ask(ctx context.Context, namespace string, q *question) error {
 			q.why = v1alpha1.PeakBlindAnswerCut
 		case err != nil:
 			q.why = v1alpha1.PeakBlindAnswerUnknown
-		case q.id == QuerySamples, q.id == QueryOOMKilled:
-			// No sample, and no kill.
+		case q.id == QuerySamples:
 			maps.DeleteFunc(q.values, func(_ series, n float64) bool { return n <= 0 })
 		}
 	}

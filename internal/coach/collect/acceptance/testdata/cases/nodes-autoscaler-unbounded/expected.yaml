@@ -1,0 +1,33 @@
+peaks:
+  - name: winter-sales
+    start: "2027-01-07T07:00:00Z"
+    end: "2027-01-07T22:00:00Z"
+    loadPercent: 300
+    baseline: 2026-12-24T07:00:00Z/2026-12-24T22:00:00Z
+findings:
+  - id: N-AUTO/winter-sales
+    check: N-AUTO
+    layer: nodes
+    peak: winter-sales
+    severity: Watch
+    facts:
+      - { name: cpuShortfall, value: "0.5", from: Q-CPU }
+      - { name: cpuAdded, value: "1.5", from: Q-CPU }
+      - { name: cpuPlaced, value: "7", from: Q-NREQ }
+      - { name: cpuCapacity, value: "8", from: Q-NALLOC }
+      - { name: cpuRoom, value: unbounded, from: Q-CAS }
+      - { name: nodeRoom, value: "2", from: "Q-CAS: max_nodes_count less nodes_count; nodes outside the node groups may hold the places" }
+verdicts:
+  - { peak: winter-sales, verdict: Unknown }
+floor:
+  - peak: winter-sales
+    workload: { namespace: shop, kind: Deployment, name: checkout-api }
+    window: { from: "2027-01-07T06:00:00Z", to: "2027-01-07T22:00:00Z" }
+    cpuRequests: "3"
+    cpuRequestPerPodMin: 375m
+    containers:
+      - { name: app, memory: 200Mi }
+blindSpots:
+  - { reason: NoMap }
+  - { reason: NodeAutoscalingUnknown, peak: winter-sales, ref: nodes, checks: [N-CAP, N-HEAD, N-AUTO] }
+counts: { verdict: Unknown, findings: 1, gives: 0 }

@@ -19,6 +19,12 @@ statuses are written by hand: no controller ran.
 | `forbidden-list-PodDisruptionBudget.json`, `forbidden-get-PodDisruptionBudget.json` | the same calls by a user with no rule | `isError`, "… is forbidden: …" |
 | `not-served-VerticalPodAutoscaler.json` | `resources_list` before the CRD is installed | `isError`, "no matches for kind" |
 
+The answers on NodePools, `list-NodePool.json` and `get-NodePool-<name>.json`,
+were captured the same way on 2026-12-29, without a namespace, on an API
+server holding the NodePool CRD of Karpenter's AWS provider v1.15.4
+(`karpenter.sh/v1`) and the objects of `nodepools.yaml`, whose statuses are
+written by hand too: no Karpenter ran.
+
 `objects.yaml` also feeds the case runner (`collecttest`), whose derived
 answers must give the same review as these files.
 

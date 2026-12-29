@@ -57,8 +57,8 @@ func TestVectorAsRecorded(t *testing.T) {
 		}
 	}
 	// Twelve queries on each of six namespaces.
-	if compared != 6*len(rowLabels) {
-		t.Errorf("%d answers compared, want %d", compared, 6*len(rowLabels))
+	if compared != 6*12 {
+		t.Errorf("%d answers compared, want %d", compared, 6*12)
 	}
 }
 
@@ -76,7 +76,9 @@ func TestSeriesRefused(t *testing.T) {
 		{"two outcomes", proven, cpu + "fail: timeout, error: x}", "at most one of"},
 		{"an unknown failure", proven, cpu + "fail: slow}", `not "slow"`},
 		{"too few labels", proven, cpu + `rows: ["api 1"]}`, "has 1 labels"},
-		{"a query it does not ask", proven, "- {query: Q-NREQ, namespace: shop}", "does not ask"},
+		{"a query it does not ask", proven, "- {query: Q-NONE, namespace: shop}", "does not ask"},
+		{"a namespace on the cluster's", proven, "- {query: Q-NREQ, namespace: shop}", "on the cluster"},
+		{"a node without its resource", proven, `- {query: Q-NREQ, rows: ["node-a 1"]}`, "has 1 labels"},
 		{"no namespace", proven, "- {query: Q-CPU}", "name its namespace"},
 		{"half a window", proven, cpu + `from: "2026-12-01T00:00:00Z"}`, "both from and to"},
 	} {

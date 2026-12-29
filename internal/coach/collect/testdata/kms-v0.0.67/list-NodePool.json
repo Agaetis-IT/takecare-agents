@@ -1,0 +1,51 @@
+{
+  "content": [
+    {
+      "text": "APIVERSION        KIND       NAME       NODECLASS   NODES   READY   AGE   WEIGHT   CPU   MEMORY   LABELS\nkarpenter.sh/v1   NodePool   broken     missing     0       False   1s             0     0        <none>\nkarpenter.sh/v1   NodePool   general    default     2       True    1s             8     32Gi     <none>\nkarpenter.sh/v1   NodePool   reserved   default     1       True    1s             4     16Gi     <none>\n",
+      "type": "text"
+    }
+  ],
+  "structuredContent": {
+    "items": [
+      {
+        "Age": "1s",
+        "CPU": "0",
+        "Labels": "<none>",
+        "Memory": "0",
+        "Name": "broken",
+        "NodeClass": "missing",
+        "Nodes": "0",
+        "Ready": "False",
+        "Weight": null,
+        "apiVersion": "karpenter.sh/v1",
+        "kind": "NodePool"
+      },
+      {
+        "Age": "1s",
+        "CPU": "8",
+        "Labels": "<none>",
+        "Memory": "32Gi",
+        "Name": "general",
+        "NodeClass": "default",
+        "Nodes": "2",
+        "Ready": "True",
+        "Weight": null,
+        "apiVersion": "karpenter.sh/v1",
+        "kind": "NodePool"
+      },
+      {
+        "Age": "1s",
+        "CPU": "4",
+        "Labels": "<none>",
+        "Memory": "16Gi",
+        "Name": "reserved",
+        "NodeClass": "default",
+        "Nodes": "1",
+        "Ready": "True",
+        "Weight": null,
+        "apiVersion": "karpenter.sh/v1",
+        "kind": "NodePool"
+      }
+    ]
+  }
+}

@@ -168,6 +168,13 @@ spec:
                     minItems: 1
                     type: array
                     x-kubernetes-list-type: set
+                  readNodePools:
+                    description: |-
+                      ReadNodePools says that the server may read Karpenter's NodePools,
+                      cluster-wide (the chart's opt-in of the same name). It grants nothing
+                      by itself: the Coach then asks for them, and the operator checks that
+                      the server sees the kind.
+                    type: boolean
                 required:
                 - namespaces
                 type: object

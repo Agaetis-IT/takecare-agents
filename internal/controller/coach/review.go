@@ -219,7 +219,7 @@ func (w *Runner) clusters(ctx context.Context, c *v1alpha1.TakeCareCoach, gatewa
 			return nil, err
 		}
 		ep := mcp.Endpoint{URL: route(name), Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster}, Coach: true,
-			Namespaces: namespaces, StateTools: map[string]bool{}, Bib: onBib}
+			Namespaces: namespaces, StateTools: map[string]bool{}, Bib: onBib, CoachNodePools: conn.Spec.Kubernetes.ReadNodePools}
 		for _, t := range conn.Status.Tools {
 			ep.StateTools[t.Name] = t.Class == v1alpha1.ToolRead && !t.Content
 		}

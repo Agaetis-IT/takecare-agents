@@ -20,17 +20,22 @@ import (
 )
 
 // Series is what the metrics add-on answers to one query of the catalog
-// on a namespace: rows, or another outcome.
+// on a namespace, or on the cluster: rows, or another outcome. A query on
+// the cluster that no series answers has no row.
 type Series struct {
-	Query     collect.QueryID `json:"query"`
-	Namespace string          `json:"namespace"`
+	Query collect.QueryID `json:"query"`
+	// Namespace is empty for a query on the cluster, and for it alone.
+	Namespace string `json:"namespace,omitempty"`
 	// From and To narrow it to the windows that lie within them. The first
 	// series of the file that fits a call answers it.
 	From time.Time `json:"from,omitzero"`
 	To   time.Time `json:"to,omitzero"`
 	// Rows are "<labels> <value>", the labels joined by slashes: kind and
 	// workload, then the container, then the resource; an autoscaler's name;
-	// a quota's name and its resource; none for Q-DATA. An empty list is an
+	// a quota's name and its resource; none for Q-DATA; a node, then the
+	// resource, whether its pods are on the host's network, or its range, if
+	// any; a series of the cluster autoscaler without the start of its name,
+	// then its direction, state or node group, if any. An empty list is an
 	// answer without a row.
 	Rows []string `json:"rows,omitempty"`
 	// Text is a whole answer instead, Error that of a query that failed, and
@@ -45,6 +50,8 @@ const (
 	labelWorkload  = "workload"
 	labelContainer = "container"
 	labelResource  = "resource"
+	labelNode      = "node"
+	labelSeries    = "__name__"
 )
 
 // rowLabels are the names of a row's labels, as the queries group by them.
@@ -61,6 +68,31 @@ var rowLabels = map[collect.QueryID][]string{
 	collect.QueryQuotas:         {"resourcequota", labelResource},
 	collect.QueryPending:        {labelKind, labelWorkload},
 	collect.QuerySamples:        {},
+
+	collect.QueryNodeAllocatable: {labelNode, labelResource},
+	collect.QueryNodeRequested:   {labelNode, labelResource},
+	collect.QueryNodePods:        {labelNode, "host_network"},
+	collect.QueryNodeTaints:      {labelNode},
+	collect.QueryNodeRanges:      {labelNode, "pod_cidr"},
+	collect.QueryNodeAutoscaler:  {labelSeries, ""},
+}
+
+// onCluster says whether a query takes no namespace.
+func onCluster(id collect.QueryID) bool {
+	names := rowLabels[id]
+	return len(names) > 0 && (names[0] == labelNode || names[0] == labelSeries)
+}
+
+// autoscalerLabel is the one the cluster autoscaler gives a series, beside
+// its name.
+func autoscalerLabel(series string) string {
+	switch {
+	case strings.HasPrefix(series, "node_group_"):
+		return "node_group"
+	case series == "nodes_count":
+		return "state"
+	}
+	return "direction"
 }
 
 // AnswerHead starts every vector mcp-prometheus v0.17.0 answers.
@@ -83,15 +115,27 @@ func Vector(id collect.QueryID, namespace string, at time.Time, rows []string) (
 			// A quota's resource may have a slash of its own.
 			values = strings.SplitN(labels, "/", max(1, len(names)))
 		}
-		if len(values) != len(names) {
+		if len(values) != len(names) && (len(values) != 1 || id != collect.QueryNodeRanges && id != collect.QueryNodeAutoscaler) {
 			return "", fmt.Errorf("%s: the row %q has %d labels, want %v", id, r, len(values), names)
 		}
-		pairs := []string{"namespace=" + strconv.Quote(namespace)}
-		for i, name := range names {
-			pairs = append(pairs, name+"="+strconv.Quote(values[i]))
+		var pairs []string
+		if !onCluster(id) {
+			pairs = append(pairs, "namespace="+strconv.Quote(namespace))
+		}
+		series := ""
+		for i, v := range values {
+			name := names[i]
+			if name == labelSeries {
+				series = "cluster_autoscaler_" + v
+				continue
+			}
+			pairs = append(pairs, cmp.Or(name, autoscalerLabel(values[0]))+"="+strconv.Quote(v))
 		}
 		slices.Sort(pairs)
-		lines = append(lines, fmt.Sprintf("{%s} => %s @[%d]", strings.Join(pairs, ", "), value, at.Unix()))
+		if series == "" || len(pairs) > 0 {
+			series += "{" + strings.Join(pairs, ", ") + "}"
+		}
+		lines = append(lines, fmt.Sprintf("%s => %s @[%d]", series, value, at.Unix()))
 	}
 	return AnswerHead + strings.Join(lines, "\n"), nil
 }
@@ -118,8 +162,8 @@ func (r *Replay) With(series []Series) (*Replay, error) {
 		if _, err := s.outcome(time.Unix(0, 0)); err != nil {
 			return nil, fmt.Errorf("series %d: %w", i, err)
 		}
-		if s.Namespace == "" || s.From.IsZero() != s.To.IsZero() {
-			return nil, fmt.Errorf("series %d: name its namespace, and both from and to or neither", i)
+		if (s.Namespace == "") != onCluster(s.Query) || s.From.IsZero() != s.To.IsZero() {
+			return nil, fmt.Errorf("series %d: name its namespace, unless its query is on the cluster, and both from and to or neither", i)
 		}
 	}
 	r.series, r.used = series, make([]bool, len(series))
@@ -194,6 +238,9 @@ func (r *Replay) query(ctx context.Context, ep mcp.Endpoint, args map[string]any
 			return mcp.Result{}, err
 		}
 		return out.res, cmp.Or(ctx.Err(), out.err)
+	}
+	if onCluster(id) {
+		return mcp.Result{Texts: 1, Text: AnswerHead}, ctx.Err()
 	}
 	return mcp.Result{}, fmt.Errorf("replay: no series for %s on %s at %s", id, namespace, to.Format(time.RFC3339))
 }

@@ -93,7 +93,7 @@ func (s *space) missing(rv *review, w *workload) {
 	for _, m := range s.wanting(w) {
 		first = min(first, m.hpa)
 		if m.c.sidecar {
-			from = "spec.template.spec"
+			from = fieldPodSpec
 		}
 		found.add(func() []v1alpha1.PeakFact {
 			return []v1alpha1.PeakFact{count(missingRequest[m.r], 1, m.c.path+".resources.requests."+string(m.r))}

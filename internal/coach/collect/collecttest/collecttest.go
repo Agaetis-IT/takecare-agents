@@ -63,6 +63,8 @@ type Cluster struct {
 	// Namespaces it reads. Empty: the whole scope.
 	Namespaces []string `json:"namespaces,omitempty"`
 	NotReady   bool     `json:"notReady,omitempty"`
+	// NodePools says that its opt-in lets NodePools be read.
+	NodePools bool `json:"nodePools,omitempty"`
 }
 
 // Answer is one raw answer: the call it answers, and exactly one of File,
@@ -172,10 +174,9 @@ func load(dir string) (*loaded, error) {
 		if len(cl.Namespaces) == 0 {
 			cl.Namespaces = scope
 		}
-		out.input.Clusters = append(out.input.Clusters, collect.Cluster{
-			Connector: cl.Connector, Namespaces: cl.Namespaces, NotReady: cl.NotReady,
-			Endpoint: Endpoint(cl.Connector, cl.Namespaces),
-		})
+		ep := Endpoint(cl.Connector, cl.Namespaces)
+		ep.CoachNodePools = cl.NodePools
+		out.input.Clusters = append(out.input.Clusters, collect.Cluster{Connector: cl.Connector, Namespaces: cl.Namespaces, NotReady: cl.NotReady, Endpoint: ep})
 	}
 	objects, err := readObjects(filepath.Join(dir, "objects.yaml"))
 	if err != nil {

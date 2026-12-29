@@ -18,10 +18,10 @@ import (
 const (
 	apiRow = "Deployment/api"
 	appRow = "Deployment/api/app"
-	// projected are the checks a projection feeds, and unbuiltChecks those
-	// on usage that this version does not run.
-	projected     = "[H-MAX H-HEAD H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX]"
-	unbuiltChecks = "[N-CAP N-HEAD N-AUTO N-ADDR N-FIT]"
+	// projected are the checks a projection feeds, and nodeLayer the
+	// nodes'.
+	projected = "[H-MAX H-HEAD H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX]"
+	nodeLayer = "[N-CAP N-HEAD N-AUTO N-ADDR N-FIT]"
 	// boxed are those that need each container's use, and held those that
 	// need its memory.
 	boxed = "[R-QUO R-HEAD R-LIM U-REQ U-LIM V-MAX]"
@@ -53,7 +53,7 @@ func answers(given ...collecttest.Series) []collecttest.Series {
 		rows string
 	}{
 		{collect.QuerySamples, "900"}, {collect.QueryCPU, apiRow + " 0.7"}, {collect.QueryReplicas, apiRow + " 2"}, {collect.QueryThrottled, appRow + " 0"},
-		{collect.QueryAtMaximum, "api 0"}, {collect.QueryPending, ""}, {collect.QueryQuotas, "team/pods 0.5"}, {collect.QueryOOMKilled, ""},
+		{collect.QueryAtMaximum, "api 0"}, {collect.QueryPending, ""}, {collect.QueryQuotas, "team/pods 0.5"}, {collect.QueryOOMKilled, appRow + " 0"},
 		{collect.QueryCPUByContainer, appRow + " 0.01"}, {collect.QueryMemory, appRow + " 104857600"}, {collect.QueryRequests, appRow + "/cpu 0.5"}, {collect.QueryLimits, appRow + "/memory 536870912, " + appRow + "/cpu 1"},
 	} {
 		if !slices.ContainsFunc(given, func(g collecttest.Series) bool { return g.Query == s.id && g.From.IsZero() }) {
@@ -103,8 +103,8 @@ func reviewed(t *testing.T, in collect.Input, objects string, series []collectte
 	return res
 }
 
-// unmeasured writes the blind spots of the series, but for the one of the
-// checks not built yet: "reason ref-or-workload: checks".
+// unmeasured writes the blind spots of the series, but for the one of a
+// review without its node layer: "reason ref-or-workload: checks".
 func unmeasured(t *testing.T, res collect.Result) []string {
 	t.Helper()
 	var out []string
@@ -114,7 +114,7 @@ func unmeasured(t *testing.T, res collect.Result) []string {
 			on = fmt.Sprintf("%s/%s", b.Workload.Kind, b.Workload.Name)
 		}
 		switch line := fmt.Sprintf("%s %s: %v", b.Reason, on, b.Checks); {
-		case b.Reason == v1alpha1.PeakBlindNoMap, line == "NoSeries prometheus: "+unbuiltChecks:
+		case b.Reason == v1alpha1.PeakBlindNoMap, line == "NoSeries prometheus: "+nodeLayer:
 		default:
 			out = append(out, line)
 		}
@@ -618,7 +618,7 @@ func TestPastPeaks(t *testing.T) {
 		{name: "at a quarter, which a float may write a little under", series: is(collect.QueryThrottled, api+"/app 0.24999999999999997"),
 			findings: []string{"P-THR" + id + api + " Gave " + api + ": throttledPercent=25"}},
 		{name: "under it", series: is(collect.QueryThrottled, api+"/app 0.2499")},
-		{name: "killed for its memory", series: is(collect.QueryOOMKilled, "StatefulSet/db/db 1"), findings: []string{"P-OOM" + id + "StatefulSet/db Gave StatefulSet/db: oomKilled=1"}},
+		{name: "killed for its memory", series: is(collect.QueryOOMKilled, api+"/app 0, StatefulSet/db/db 1"), findings: []string{"P-OOM" + id + "StatefulSet/db Gave StatefulSet/db: oomKilled=1"}},
 		{name: "memory within 10 % of the limit", series: is(collect.QueryMemory, api+"/app "+near),
 			findings: []string{"P-MEM" + id + api + " WouldHaveGiven " + api + ": workingSet=" + near + " memoryLimit=536870912"}},
 		{name: "a byte less", series: is(collect.QueryMemory, api+"/app "+under)},
@@ -630,13 +630,22 @@ func TestPastPeaks(t *testing.T) {
 		{name: "one that is not a number", series: is(collect.QueryThrottled, api+"/app NaN"), blind: []string{"NoSeries " + api + ": [P-THR]"}},
 		{name: "a memory limit and no working set", series: is(collect.QueryMemory, ""), blind: []string{"NoSeries " + api + ": [P-MEM]"}},
 		{name: "no limit seen", series: is(collect.QueryLimits, ""), blind: []string{"NoSeries prometheus:shop/Q-LIM: [P-THR P-MEM]"}},
-		{name: "a workload seen by its Running pods alone", series: is(collect.QueryReplicas, api+" 2, Deployment/web 1"), blind: []string{"NoDataInWindow Deployment/web: [P-THR P-MEM]"}},
-		{name: "one that shows CPU use and no container", series: is(collect.QueryCPU, api+" 0.7, Deployment/web 0.1"), blind: []string{"NoSeries Deployment/web: [P-THR P-MEM]"}},
+		{name: "a workload seen by its Running pods alone", series: is(collect.QueryReplicas, api+" 2, Deployment/web 1"), blind: []string{"NoDataInWindow Deployment/web: [P-THR P-MEM]", "NoSeries Deployment/web: [P-OOM]"}},
+		{name: "one that shows CPU use and no container", series: is(collect.QueryCPU, api+" 0.7, Deployment/web 0.1"), blind: []string{"NoSeries Deployment/web: [P-THR P-OOM P-MEM]"}},
 		{name: "one without a Running pod", series: is(collect.QueryReplicas, api+" 2, Deployment/web 0")},
-		{name: "none killed", series: is(collect.QueryOOMKilled, "StatefulSet/db/db 0")},
+		{name: "none killed", series: is(collect.QueryOOMKilled, api+"/app 0, StatefulSet/db/db 0")},
+		{name: "no restart counted", series: is(collect.QueryOOMKilled, ""), blind: []string{"NoSeries prometheus:shop/Q-OOM: [P-OOM]"}},
+		{name: "a restart for a reason no series tells", series: is(collect.QueryOOMKilled, api+"/app 0.5"), blind: []string{"NoSeries " + api + ": [P-OOM]"}},
+		{name: "beside a container killed for its memory", series: is(collect.QueryOOMKilled, api+"/app 0.5, "+api+"/proxy 1"),
+			findings: []string{"P-OOM" + id + api + " Gave " + api + ": oomKilled=1"}, blind: []string{"NoSeries " + api + ": [P-OOM]"}},
+		{name: "a workload without a count of its restarts", series: is(collect.QueryOOMKilled, "StatefulSet/db/db 0"), blind: []string{"NoSeries " + api + ": [P-OOM]"}},
+		{name: "a value it cannot have", series: is(collect.QueryOOMKilled, api+"/app 2"), blind: []string{"AnswerUnknown prometheus:shop/Q-OOM: [P-OOM]"}},
 		{name: "no limit, no series", series: is(collect.QueryLimits, "StatefulSet/db/db/cpu 1"), blind: []string{"NoSeries StatefulSet/db: [P-THR]"}},
-		{name: "a container gone before the end: its limit is not known", series: is(collect.QueryMemory, api+"/app 1, "+api+"/old 1"), blind: []string{"NoSeries " + api + ": [P-THR P-MEM]"}},
-		{name: "seen by its throttling alone", series: is(collect.QueryThrottled, api+"/app 0, "+api+"/old 0"), blind: []string{"NoSeries " + api + ": [P-MEM]"}},
+		{name: "a container gone before the end: its limit is not known", series: is(collect.QueryMemory, api+"/app 1, "+api+"/old 1"), blind: []string{"NoSeries " + api + ": [P-THR P-OOM P-MEM]"}},
+		{name: "seen by its throttling alone", series: is(collect.QueryThrottled, api+"/app 0, "+api+"/old 0"), blind: []string{"NoSeries " + api + ": [P-OOM P-MEM]"}},
+		{name: "a container that never ran", series: is(collect.QueryThrottled, api+"/app 0, "+api+"/old NaN"), blind: []string{"NoSeries " + api + ": [P-THR P-MEM]"}},
+		{name: "a container seen by its request alone", series: is(collect.QueryRequests, api+"/app/cpu 0.5, "+api+"/proxy/cpu 0.5"), blind: []string{"NoSeries " + api + ": [P-OOM]"}},
+		{name: "a workload that stays Pending: a request, and no container that ran", series: is(collect.QueryRequests, api+"/app/cpu 0.5, Deployment/web/app/cpu 0.5")},
 		{name: "no use in one part of six", series: during(is(collect.QueryCPU, ""), "2026-11-27T07:00:00Z", "2026-11-27T09:40:00Z"), blind: []string{"NoDataInWindow " + api + ": [P-THR P-MEM]"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -662,12 +671,18 @@ func TestPastPeaks(t *testing.T) {
 			expect(t, "blind spots", unmeasured(t, res), nil)
 		})
 	}
+	t.Run("no phase read: a request says enough", func(t *testing.T) {
+		in := loaded(t, 100)
+		in.Peaks = []v1alpha1.PeakName{pastPeak}
+		res := reviewed(t, in, "", answers(collecttest.Series{Query: collect.QueryReplicas, Namespace: shop, Fail: timeout}, is(collect.QueryRequests, api+"/app/cpu 0.5, Deployment/web/app/cpu 0.5")))
+		expect(t, "blind spots", unmeasured(t, res), []string{"AnswerCut prometheus:shop/Q-REP: [P-PEND]", "NoSeries Deployment/web: [P-OOM]"})
+	})
 	// Of proxy nothing says whether it has a limit: what does was not read.
 	for _, query := range []collect.QueryID{collect.QueryLimits, collect.QueryRequests} {
 		t.Run(string(query)+" not read", func(t *testing.T) {
 			in := loaded(t, 100)
 			in.Peaks = []v1alpha1.PeakName{pastPeak}
-			res := reviewed(t, in, "", answers(collecttest.Series{Query: query, Namespace: shop, Fail: timeout}, is(collect.QueryMemory, api+"/app 1, "+api+"/proxy 1")))
+			res := reviewed(t, in, "", answers(collecttest.Series{Query: query, Namespace: shop, Fail: timeout}, is(collect.QueryMemory, api+"/app 1, "+api+"/proxy 1"), is(collect.QueryOOMKilled, api+"/app 0, "+api+"/proxy 0")))
 			expect(t, "findings", findings(res), nil)
 			expect(t, "blind spots", unmeasured(t, res), []string{"AnswerCut prometheus:shop/" + string(query) + ": [P-THR P-MEM]"})
 		})

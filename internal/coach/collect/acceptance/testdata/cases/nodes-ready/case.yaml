@@ -1,0 +1,19 @@
+description: >-
+  Spec 19 §5.5 and §6.2: the three pods the peak adds, five with the margin,
+  take 2.5 cores of the 2.5 the two nodes have left. Nothing is found and
+  every layer was read, so the verdict is Ready; the node without a pod range
+  is named, and leaves it so.
+now: "2026-12-26T09:00:00Z"
+metrics: {}
+coach:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    cluster: [kubernetes]
+    metrics: prometheus
+  peaks:
+    - name: winter-sales
+      start: "2027-01-07T07:00:00Z"
+      end: "2027-01-07T22:00:00Z"
+      loadPercent: 300

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -65,6 +66,7 @@ type fakeLister struct {
 	probeReply   string
 	probeIsError bool
 	probeCalls   int
+	probeArgs    map[string]any
 }
 
 func (f *fakeLister) ListTools(ctx context.Context, ep mcp.Endpoint) ([]mcp.Tool, error) {
@@ -73,11 +75,12 @@ func (f *fakeLister) ListTools(ctx context.Context, ep mcp.Endpoint) ([]mcp.Tool
 	return f.client.ListTools(ctx, ep)
 }
 
-func (f *fakeLister) Call(_ context.Context, ep mcp.Endpoint, tool string, _ map[string]any) (mcp.Result, error) {
+func (f *fakeLister) Call(_ context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
 	if !ep.Allowed(tool, nil) {
 		return mcp.Result{}, mcp.ErrCallForbidden
 	}
 	f.probeCalls++
+	f.probeArgs = args
 	return mcp.Result{IsError: f.probeIsError, Text: f.probeReply}, nil
 }
 
@@ -420,15 +423,46 @@ func TestDiscoveryCacheIsRefreshed(t *testing.T) {
 	h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionTrue, ReasonReady)
 }
 
+// readNodePools is probed as an extra resource is, without a namespace: the
+// kind is cluster-scoped (spec 19 §4.1). Off, nothing is asked.
+func TestNodePoolsAreProbed(t *testing.T) {
+	t.Parallel()
+	srv := mcptest.Start(t, mcptest.ToolSpec{Name: mcp.ProbeTool, ReadOnly: true})
+	h := start(t, srv)
+	h.addon()
+	h.connector("kubernetes", clusterSpec())
+	h.acceptBackend("kubernetes")
+	h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionTrue, ReasonNotApplicable)
+	if h.lister.probeCalls != 0 {
+		t.Errorf("%d probes with the opt-in off", h.lister.probeCalls)
+	}
+
+	h.must(h.c.Patch(h.ctx, h.get("kubernetes"), client.RawPatch(types.MergePatchType, []byte(`{"spec":{"kubernetes":{"readNodePools":true}}}`))))
+	cond := h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionFalse, ReasonCRDNotInstalled)
+	if !strings.Contains(cond.Message, "nodepools.karpenter.sh") {
+		t.Errorf("message = %s", cond.Message)
+	}
+
+	h.must(h.c.Create(h.ctx, extraCRD("karpenter.sh", "nodepools", "nodepool", "NodePool", "v1", apiextensionsv1.ClusterScoped)))
+	h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionTrue, ReasonReady)
+	if diff := cmp.Diff(map[string]any{"apiVersion": "karpenter.sh/v1", "kind": "NodePool"}, h.lister.probeArgs); diff != "" {
+		t.Errorf("the probe (-want +got):\n%s", diff)
+	}
+}
+
 // dbProxyCRD is the demo's DBProxy CRD, an extra resource the server's
 // discovery may not see yet.
 func dbProxyCRD() *apiextensionsv1.CustomResourceDefinition {
+	return extraCRD(groupRDS, resDBProxies, "dbproxy", "DBProxy", "v1alpha1", apiextensionsv1.NamespaceScoped)
+}
+
+func extraCRD(group, plural, singular, kind, version string, scope apiextensionsv1.ResourceScope) *apiextensionsv1.CustomResourceDefinition {
 	return &apiextensionsv1.CustomResourceDefinition{
-		Name: "dbproxies.rds.services.k8s.aws",
+		Name: plural + "." + group,
 		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
-			Group: groupRDS, Scope: apiextensionsv1.NamespaceScoped,
-			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: resDBProxies, Singular: "dbproxy", Kind: "DBProxy"},
-			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1alpha1", Served: true, Storage: true,
+			Group: group, Scope: scope,
+			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: plural, Singular: singular, Kind: kind},
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: version, Served: true, Storage: true,
 				Schema: &apiextensionsv1.CustomResourceValidation{OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{Type: "object", XPreserveUnknownFields: new(true)}}}},
 		},
 	}

@@ -204,7 +204,7 @@ func (s *space) above(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa, n
 			found = append(found, o)
 		}
 	}
-	rv.findAt(peak, v1alpha1.CheckLimitRange, v1alpha1.PeakGives, w.ref, s.reference("", kindLimitRange, first), worst(names, found, factConflicts, "spec.limits")...)
+	rv.findAt(peak, v1alpha1.CheckLimitRange, v1alpha1.PeakGives, w.ref, s.reference("", kindLimitRange, first), worst(names, found, factConflicts, fieldLimits)...)
 }
 
 // under are the maximums below a bound: a container's, but for a bound of

@@ -1,0 +1,62 @@
+{
+  "content": [
+    {
+      "text": "apiVersion: karpenter.sh/v1\nkind: NodePool\nmetadata:\n  creationTimestamp: \"2026-12-29T13:23:44Z\"\n  generation: 1\n  name: reserved\n  resourceVersion: \"223\"\n  uid: f8c8fb94-791c-43f5-bf6e-7ac6d564b12e\nspec:\n  disruption:\n    budgets:\n    - nodes: 10%\n    consolidateAfter: 0s\n    consolidationPolicy: WhenEmptyOrUnderutilized\n  limits:\n    nodes: \"3\"\n  replicas: 1\n  template:\n    spec:\n      expireAfter: 720h\n      nodeClassRef:\n        group: karpenter.k8s.aws\n        kind: EC2NodeClass\n        name: default\n      requirements: []\nstatus:\n  conditions:\n  - lastTransitionTime: \"2026-12-26T08:00:00Z\"\n    message: \"\"\n    reason: Ready\n    status: \"True\"\n    type: Ready\n  nodes: 1\n  resources:\n    cpu: \"4\"\n    memory: 16Gi\n    nodes: \"1\"\n",
+      "type": "text"
+    }
+  ],
+  "structuredContent": {
+    "apiVersion": "karpenter.sh/v1",
+    "kind": "NodePool",
+    "metadata": {
+      "creationTimestamp": "2026-12-29T13:23:44Z",
+      "generation": 1,
+      "name": "reserved",
+      "resourceVersion": "223",
+      "uid": "f8c8fb94-791c-43f5-bf6e-7ac6d564b12e"
+    },
+    "spec": {
+      "disruption": {
+        "budgets": [
+          {
+            "nodes": "10%"
+          }
+        ],
+        "consolidateAfter": "0s",
+        "consolidationPolicy": "WhenEmptyOrUnderutilized"
+      },
+      "limits": {
+        "nodes": "3"
+      },
+      "replicas": 1,
+      "template": {
+        "spec": {
+          "expireAfter": "720h",
+          "nodeClassRef": {
+            "group": "karpenter.k8s.aws",
+            "kind": "EC2NodeClass",
+            "name": "default"
+          },
+          "requirements": []
+        }
+      }
+    },
+    "status": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-26T08:00:00Z",
+          "message": "",
+          "reason": "Ready",
+          "status": "True",
+          "type": "Ready"
+        }
+      ],
+      "nodes": 1,
+      "resources": {
+        "cpu": "4",
+        "memory": "16Gi",
+        "nodes": "1"
+      }
+    }
+  }
+}
