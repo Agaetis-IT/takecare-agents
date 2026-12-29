@@ -119,6 +119,20 @@ type meters struct {
 	last          v1alpha1.PeakBlindSpotReason
 	// mute are the namespaces', each counted up to maxFailuresEach.
 	mute map[string]failures
+	// tally counts the queries by id, in the order they are first asked.
+	tally []Asked
+}
+
+// count adds a question to the tally, once it was asked.
+func (m *meters) count(q *question) {
+	i := slices.IndexFunc(m.tally, func(a Asked) bool { return a.ID == q.id })
+	if i < 0 {
+		i, m.tally = len(m.tally), append(m.tally, Asked{ID: q.id})
+	}
+	m.tally[i].Asked++
+	if q.why == "" {
+		m.tally[i].Answered++
+	}
 }
 
 // failures are the queries of a namespace without an answer, and why the
@@ -157,6 +171,7 @@ func (m *meters) run(ctx context.Context, namespace string, questions []*questio
 	}
 	m.asked += len(questions)
 	for _, q := range questions {
+		m.count(q)
 		if !q.silent {
 			continue
 		}

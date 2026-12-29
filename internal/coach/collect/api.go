@@ -77,7 +77,21 @@ type Result struct {
 	BlindSpots      []v1alpha1.PeakBlindSpot   `json:"blindSpots,omitempty"`
 	Notes           []v1alpha1.PeakNote        `json:"notes,omitempty"`
 	Counts          v1alpha1.PeakReviewCounts  `json:"counts"`
+	// Queries are the catalogue's queries asked, by id: for the trace, not
+	// the record.
+	Queries []Asked `json:"-"`
 }
+
+// Asked counts what became of one query of the catalogue, over the
+// namespaces and windows it was asked on.
+type Asked struct {
+	ID              QueryID
+	Asked, Answered int
+}
+
+// LayerOf is the layer of a check, empty for one this version does not
+// run.
+func LayerOf(c v1alpha1.PeakCheck) v1alpha1.PeakLayer { return rules[c].layer }
 
 // ErrUnknownPeak is returned when Input.Peaks names a peak the spec does
 // not declare.
@@ -135,5 +149,9 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 			return Result{}, fmt.Errorf("read the past peaks: %w", err)
 		}
 	}
-	return rv.result(), nil
+	out := rv.result()
+	if m != nil {
+		out.Queries = m.tally
+	}
+	return out, nil
 }
