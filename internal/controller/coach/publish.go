@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -20,6 +22,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
 	"github.com/agaetis-it/takecare-agents/internal/report"
+	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
 
 const (
@@ -67,11 +70,12 @@ func destination(c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level) (string, string)
 
 // startPublish publishes a completed review in a goroutine of its own, so
 // that its retries hold neither the Coach's next review nor the queue.
-func (w *Runner) startPublish(ctx context.Context, key types.NamespacedName) {
+// root is the review's root span.
+func (w *Runner) startPublish(ctx context.Context, key types.NamespacedName, root trace.SpanContext) {
 	if w.Poster == nil {
 		return
 	}
-	w.wg.Go(func() { w.publish(ctx, key) })
+	w.wg.Go(func() { w.publish(ctx, key, root) })
 }
 
 // publish posts a Completed review not yet published through its Coach's
@@ -80,8 +84,9 @@ func (w *Runner) startPublish(ctx context.Context, key types.NamespacedName) {
 // run one at a time. At least once: an operator stopped between the post
 // and the record posts again, with the same idempotency key, which the
 // report server posts once. A pause holds no publication back: the review
-// was made.
-func (w *Runner) publish(ctx context.Context, key types.NamespacedName) {
+// was made. Its span is root's child, or goes on in the recorded trace when
+// root is not known.
+func (w *Runner) publish(ctx context.Context, key types.NamespacedName, root trace.SpanContext) {
 	logger := log.FromContext(ctx).WithValues("review", key.Name)
 	var rv v1alpha1.TakeCarePeakReview
 	if !w.toPublish(ctx, key, &rv) {
@@ -96,11 +101,21 @@ func (w *Runner) publish(ctx context.Context, key types.NamespacedName) {
 	if !w.toPublish(ctx, key, &rv) {
 		return
 	}
+	if !root.IsValid() {
+		root = recordedParent(rv.Status.TraceID)
+	}
+	ctx, span := w.tracer().Start(trace.ContextWithSpanContext(ctx, root), spanPublish,
+		trace.WithAttributes(attribute.String(semconv.PeakReviewName, rv.Name)))
+	defer span.End()
 	pctx, cancel := context.WithTimeout(ctx, publishTimeout)
 	result := w.post(pctx, &rv)
 	cancel()
 	if ctx.Err() != nil {
 		return // the operator stops: the next leader publishes
+	}
+	if !result.OK {
+		// Not the reason: it may quote the report server's text.
+		spanFailed(span, "the publication failed")
 	}
 	if _, err := w.patch(ctx, &rv, recordPublished(result)); err != nil && !apierrors.IsNotFound(err) {
 		logger.Error(err, "record the publication")
@@ -231,7 +246,7 @@ func (w *Runner) resumePublish(ctx context.Context, reviews []v1alpha1.TakeCareP
 			if ctx.Err() != nil {
 				return
 			}
-			w.publish(ctx, p.key)
+			w.publish(ctx, p.key, trace.SpanContext{})
 		}
 	})
 }

@@ -107,6 +107,9 @@ type Reconciler struct {
 	Lookup *coverage.Lookup
 	// Now is time.Now when nil; tests inject a clock.
 	Now func() time.Time
+	// Metrics holds the findings and the peaks of each Coach; nil says
+	// nothing.
+	Metrics *ReviewMetrics
 
 	mu sync.Mutex
 	// said holds, per Coach and event reason, what an event last said: a
@@ -377,6 +380,7 @@ func (r *Reconciler) remove(ctx context.Context, c *v1alpha1.TakeCareCoach) erro
 		return err
 	}
 	r.forget(c)
+	r.Metrics.Forget(c.Name)
 	controllerutil.RemoveFinalizer(c, Finalizer)
 	if err := r.Update(ctx, c); err != nil {
 		return fmt.Errorf("remove the finalizer of %s: %w", c.Name, err)

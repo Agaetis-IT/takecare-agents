@@ -125,6 +125,7 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 	if err != nil {
 		return nil, err
 	}
+	r.Metrics.Record(c, h, st.now)
 	out := &planned{floor: fill(c, h, st.now)}
 	// A new on-demand one is not the Coach's yet: it may be refused.
 	if i := slices.IndexFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool { return controls(c, rv) }); i >= 0 {

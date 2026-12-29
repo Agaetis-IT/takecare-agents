@@ -9,6 +9,8 @@ import (
 	"slices"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -19,6 +21,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
+	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
 
 const (
@@ -168,13 +171,22 @@ func (w *Runner) prove(ctx context.Context, p *metricsPath, bound time.Duration)
 	}
 	cctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
-	got, _ := w.Canary.QueryCanaries(cctx, p.ep, p.admitted, goneFrom(p.scope, before.Namespaces))
+	cctx, span := w.tracer().Start(cctx, spanCanary, trace.WithAttributes(attribute.String(semconv.PeakReviewConnector, p.connector)))
+	defer span.End()
+	got, code := w.Canary.QueryCanaries(cctx, p.ep, p.admitted, goneFrom(p.scope, before.Namespaces))
+	span.SetAttributes(attribute.String(semconv.CallRuleVerdict, string(got)))
+	if code != 0 {
+		span.SetAttributes(attribute.Int(semconv.HTTPResponseStatusCode, code))
+	}
 	verdict := cmp.Or(verdicts[got], v1alpha1.MetricsRouteNotChecked)
 	if verdict == v1alpha1.MetricsRouteProven {
 		after, _, problem, err := w.inForce(ctx, p)
 		if err != nil || problem != "" || after.Digest != before.Digest || !slices.Equal(after.Namespaces, before.Namespaces) {
 			verdict = v1alpha1.MetricsRouteNotChecked
 		}
+	}
+	if verdict != v1alpha1.MetricsRouteProven {
+		spanFailed(span, "the rule was not proven")
 	}
 	return &v1alpha1.MetricsRouteProof{Connector: p.connector, RuleDigest: before.Digest, Verdict: verdict, CheckedAt: metav1.NewTime(w.now())}, nil
 }

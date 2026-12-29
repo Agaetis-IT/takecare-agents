@@ -436,12 +436,16 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 // one per Coach at a time; the collector reads through the Coach's routes
 // on the gateway.
 func setupCoach(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Client, rr roleRuns) error {
+	metrics, err := coach.NewReviewMetrics(crmetrics.Registry)
+	if err != nil {
+		return err
+	}
 	if err := (&coach.Reconciler{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("takecare-operator"),
 		OperatorNamespace: cfg.operatorNamespace, EngineNamespace: cfg.engineNamespace,
 		Engine: rr.agents, Models: &kagent0103.Models{Client: mgr.GetClient()},
 		Lookup: &coverage.Lookup{MCP: &mcp.Client{HTTP: mcpClient}},
-		Bib:    rr.bib, BibEvents: rr.keys.Subscribe(),
+		Bib:    rr.bib, BibEvents: rr.keys.Subscribe(), Metrics: metrics,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Coach controller: %w", err)
 	}
@@ -459,12 +463,13 @@ func setupCoach(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cli
 		Agents: rr.agents,
 		// The publication (spec 19 §10), posted as the Kiné's reviews are.
 		Poster: &mcp.Client{HTTP: mcpClient}, Recorder: mgr.GetEventRecorder("takecare-operator"),
+		Tracer: rr.tracer, Metrics: metrics,
 	}
 	// The queuer ends a Running review the runner does not hold at its
 	// bound (spec 19 §9).
 	if err := (&coach.ReviewQueuer{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: reviews,
-		Recorder: mgr.GetEventRecorder("takecare-operator"), Runs: runner, ScrapeWait: cfg.usageScrapeWait,
+		Recorder: mgr.GetEventRecorder("takecare-operator"), Runs: runner, ScrapeWait: cfg.usageScrapeWait, Metrics: metrics,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the peak review queue: %w", err)
 	}
@@ -888,7 +893,8 @@ func setupControllers(mgr ctrl.Manager, cfg config) (*telemetry.Provider, error)
 	}), setupVerdicts(mgr, cfg, traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/verdict")),
 		setupApprovedList(mgr), setupEquipmentList(mgr, cfg), setupCoach(mgr, cfg, mcpClient, gatewayClient, roleRuns{
 			a2a: a2aRuns, metrics: runMetrics, usage: usageSource, counted: usageMetrics,
-			bib: roleBib, keys: keys, agents: agents,
+			tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/coach"),
+			bib:    roleBib, keys: keys, agents: agents,
 		}), setupGuide(mgr, cfg, mcpClient, roleRuns{
 			a2a: a2aRuns, metrics: runMetrics,
 			tracer: traces.Tracer("github.com/agaetis-it/takecare-agents/internal/controller/guide"),

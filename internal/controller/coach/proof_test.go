@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kevents "k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -24,6 +27,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine/kagent0103"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
+	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
 
 // gateway is agentgateway in front of the Coach's metrics connector: it
@@ -157,6 +161,9 @@ type proofStage struct {
 	r    *Reconciler
 	rec  *kevents.FakeRecorder
 	name string
+	// spans are the reviews', over every operator it plays.
+	spans *tracetest.SpanRecorder
+	tp    *sdktrace.TracerProvider
 }
 
 // render keeps the Coach's metrics route as the controller does, and the
@@ -179,7 +186,12 @@ func (p *proofStage) render(ctx context.Context) {
 
 // start plays the runner and the route.
 func (p *proofStage) start() {
-	p.play(func(w *Runner) { w.Caller, w.Canary, w.Bib, w.RoutePoll = p.gw, p.gw, testBib(), 10*time.Millisecond })
+	if p.spans == nil {
+		p.spans, p.tp = recording()
+	}
+	p.play(func(w *Runner) {
+		w.Caller, w.Canary, w.Bib, w.RoutePoll, w.Tracer = p.gw, p.gw, testBib(), 10*time.Millisecond, p.tp.Tracer("test")
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Go(func() { p.render(ctx) })
@@ -214,6 +226,20 @@ func (p *proofStage) found(rv *v1alpha1.TakeCarePeakReview, verdict v1alpha1.Met
 		return b.Reason == v1alpha1.PeakBlindMetricsRouteUnproven
 	}); blind == read {
 		p.t.Errorf("%s: read %t, blind spots %+v", rv.Name, !blind, rv.Status.BlindSpots)
+	}
+	// Its spans say the same.
+	canaries := spansOf(p.spans, rv.Status.TraceID, spanCanary)
+	if (len(canaries) > 0) != (verdict != "") {
+		p.t.Fatalf("%s: %d canary spans for the verdict %q", rv.Name, len(canaries), verdict)
+	}
+	if n := len(canaries); n > 0 {
+		last := canaries[n-1]
+		if bad := last.Status().Code == codes.Error; bad == (verdict == v1alpha1.MetricsRouteProven) || attr(last, semconv.PeakReviewConnector) != connProm || attr(last, semconv.CallRuleVerdict) == "" {
+			p.t.Errorf("%s: canary span %v %v", rv.Name, last.Status(), last.Attributes())
+		}
+	}
+	if queries := spansOf(p.spans, rv.Status.TraceID, "query "); (len(queries) > 0) != read {
+		p.t.Errorf("%s: %d query spans, want read %t", rv.Name, len(queries), read)
 	}
 }
 

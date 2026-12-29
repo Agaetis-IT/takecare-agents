@@ -4,6 +4,7 @@
 package coach
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -102,6 +104,10 @@ type Runner struct {
 	Backoff    time.Duration
 	Recorder   recorder.EventRecorder
 	publishing report.Locks
+
+	// Tracer and Metrics say what the reviews do; nil says nothing.
+	Tracer  trace.Tracer
+	Metrics *ReviewMetrics
 
 	mu sync.Mutex
 	// running holds each Coach's running review, held the reviews this
@@ -364,9 +370,9 @@ func (w *Runner) start(ctx context.Context, owner types.NamespacedName, rv *v1al
 			stop(nil)
 			w.wake()
 		}()
-		if w.run(rctx, rv, c) {
+		if root, ok := w.run(rctx, rv, c); ok {
 			// Under the operator's context: the run's own ends here.
-			w.startPublish(ctx, key)
+			w.startPublish(ctx, key, root)
 		}
 	})
 	return ""
@@ -477,18 +483,23 @@ func classOf(err error) string {
 // run reviews once and writes the outcome. A stopped operator leaves the
 // review Running, with its facts and its task, for the next leader; a
 // review that was deleted ends Failed when a finalizer keeps it. It says
-// whether it wrote a Completed one, which is to publish.
-func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) bool {
-	logger := log.FromContext(ctx).WithValues("review", rv.Name, "coach", c.Name)
+// whether it wrote a Completed one, which is to publish under the root span
+// it gives.
+func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) (trace.SpanContext, bool) {
+	lvl := levelOf(rv, c)
+	ctx, span := w.startSpan(ctx, rv, c, lvl)
+	defer span.End()
+	none := trace.SpanContext{}
+	logger := log.FromContext(ctx).WithValues("review", rv.Name, "coach", c.Name, "traceID", traceOf(span))
 	ctx = log.IntoContext(ctx, logger)
-	marked, err := w.patch(ctx, rv, markRunning(metav1.NewTime(w.now())))
+	marked, err := w.patch(ctx, rv, markRunning(metav1.NewTime(w.now()), traceOf(span)))
 	if err != nil || !marked {
 		if err != nil {
 			logger.Error(err, "mark the peak review running")
 		}
-		return false
+		return none, false
 	}
-	out, err := w.review(ctx, rv, c, levelOf(rv, c))
+	out, err := w.review(ctx, rv, c, lvl)
 	if errors.Is(context.Cause(ctx), errGone) {
 		if sent(rv) {
 			w.markStray(client.ObjectKeyFromObject(c))
@@ -499,7 +510,7 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1
 		ctx, out, err = wctx, notDone(errGone.Error(), usageNotRead, rv.Generation), nil
 	}
 	if ctx.Err() != nil || errors.Is(err, errNotRunning) {
-		return false // the operator stops, or an end written meanwhile stands
+		return none, false // the operator stops, or an end written meanwhile stands
 	}
 	if err != nil {
 		// Never the error itself: it may quote the engine's or a server's
@@ -511,12 +522,16 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1
 		if !apierrors.IsNotFound(err) {
 			logger.Error(err, "record the peak review's outcome")
 		}
-		return false
+		return none, false
+	}
+	if out.Phase != v1alpha1.RunCompleted {
+		spanFailed(span, out.Reason)
 	}
 	if recorded {
 		w.UsageMetrics.Count(v1alpha1.KindTakeCareCoach, c.Name, out.Usage)
+		w.Metrics.End(rv, resultOf(&out))
 	}
-	return recorded && out.Phase == v1alpha1.RunCompleted
+	return span.SpanContext(), recorded && out.Phase == v1alpha1.RunCompleted
 }
 
 // execute starts the review's task, or follows the one recorded before a
@@ -683,8 +698,8 @@ func heldBack(reason string) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
 
 // markRunning: the runner starts a Queued review. One resumed keeps its
 // start: its deadlines count from it, and its default baselines were read
-// at it.
-func markRunning(now metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
+// at it. It keeps its trace too.
+func markRunning(now metav1.Time, traceID string) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
 	return func(st *v1alpha1.TakeCarePeakReviewStatus) bool {
 		if st.Phase != v1alpha1.RunQueued {
 			return false
@@ -695,6 +710,7 @@ func markRunning(now metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus) bool 
 			st.StartedAt = &metav1.Time{Time: now.Truncate(time.Second)}
 		}
 		st.Phase, st.Reason, st.Attempts = v1alpha1.RunRunning, "", st.Attempts+1
+		st.TraceID = cmp.Or(st.TraceID, traceID)
 		return true
 	}
 }
@@ -734,12 +750,13 @@ func recordTask(kind, agent, taskID string) func(*v1alpha1.TakeCarePeakReviewSta
 }
 
 // recordOutcome: the runner ends a Running review, its start, attempts,
-// task and metrics route's proof kept.
+// task, trace and metrics route's proof kept.
 func recordOutcome(out v1alpha1.TakeCarePeakReviewStatus, done metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
 	return whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		next := *out.DeepCopy()
 		next.StartedAt, next.Attempts, next.CompletedAt = st.StartedAt, st.Attempts, &done
 		next.Engine, next.SendContextID, next.MetricsRoute = st.Engine, st.SendContextID, st.MetricsRoute
+		next.TraceID = st.TraceID
 		*st = next
 	})
 }

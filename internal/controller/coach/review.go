@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -23,6 +25,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
+	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
@@ -120,6 +123,7 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, ran.TaskID), attribute.String(semconv.RunOutcome, ran.Label()))
 	var u *v1alpha1.Usage
 	if meter != nil {
 		u, unknown = meter.End(ctx, w.ScrapeWait)
@@ -163,6 +167,16 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 // agent is asked once they are safe, and no restart collects them again.
 // With an error it gives the reason of the review's failure.
 func (w *Runner) collect(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, timeout time.Duration) (string, error) {
+	ctx, span := w.tracer().Start(ctx, spanCollect)
+	defer span.End()
+	reason, err := w.collectFacts(ctx, rv, c, p, timeout)
+	if err != nil {
+		spanFailed(span, reason)
+	}
+	return reason, err
+}
+
+func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, timeout time.Duration) (string, error) {
 	start := startedAt(rv)
 	in := collect.Input{Spec: c.Spec, Peaks: rv.Spec.Peaks, Now: start}
 	var err error
@@ -174,13 +188,16 @@ func (w *Runner) collect(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c
 	if in.Metrics, err = w.metrics(cctx, rv, c, p.Status.GatewayURL, timeout); err != nil {
 		return failNotFinished, err
 	}
+	began := w.now()
 	res, err := collect.Collect(cctx, w.Caller, in)
+	w.Metrics.collected(c.Name, w.now().Sub(began))
 	switch {
 	case errors.Is(err, collect.ErrUnknownPeak):
 		return failUnknownPeak, err
 	case err != nil:
 		return failCollector, err
 	}
+	w.describe(ctx, res)
 	return failNotFinished, w.write(ctx, rv, whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		st.Peaks, st.Findings, st.Verdicts, st.BlindSpots, st.Notes = res.Peaks, res.Findings, res.Verdicts, res.BlindSpots, res.Notes
 		st.Plan = &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}
