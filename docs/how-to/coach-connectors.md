@@ -10,11 +10,21 @@ spec:
     changes: [deployments]   # optional
 ```
 
-The Coach is still being built: it runs no review yet, and its metrics route stays closed until a review has proven the route's rule. Until then `ConnectorsReady` is `False` with reason `ConnectorsDegraded`, and the Coach stays `Ready`.
+The Coach is still being built. It runs its reviews on the cluster's objects and publishes none: read them with `kubectl get takecarepeakreviews`. Its metrics route stays closed until a review has proven the route's rule. Until then `ConnectorsReady` is `False` with reason `ConnectorsDegraded`, the Coach stays `Ready`, and each review names the checks it could not make without the series (`MetricsRouteUnproven` in `status.blindSpots`).
+
+## What the `cluster` connector must list
+
+The Coach reads VerticalPodAutoscalers only where the connector lists them. On a cluster that uses them, add `{group: autoscaling.k8s.io, resource: verticalpodautoscalers}` to its `extraResources`; without it, a review cannot tell whether a request moves at the peak, and says so (`VPANotListed`). On a cluster without their CRD, leave them out: the connector would not be `Ready`.
+
+## How many peaks to declare
+
+The floor holds one line per future peak and workload, about 1,000 at most in all: keep the future peaks under 1,000 divided by the workloads of the scope, 10 peaks for 100 workloads. A peak that does not fit has no line, and `status.floorIncomplete` says so for the whole scope (`FloorTooLarge`). A peak that is not valid (`PeaksValid` is `False`) is not reviewed, and stays there as `NotReviewed`, for the whole scope too.
+
+Such an entry says that nothing is known of the capacity the peak needs: the Nutri, once it is there, proposes no saving on any workload of the scope until it is gone. Correct the peak or remove it.
 
 ## One connector for `metrics`, another for the other slots
 
-A connector bound as `metrics` serves the metrics route only: the operator queries it, never the Coach's agent. Named in another slot too, `changes` for example, it is reported there as a connector that cannot be read. When one MCP server serves both, declare a second `TakeCareConnector` on the same server and bind that one in the other slot:
+A connector bound as `metrics` serves the metrics route only: the operator queries it, never the Coach's agent. Named in another slot too, `changes` for example, it is reported there as a connector that cannot be read. The same connector bound as `cluster` and as `metrics` without `metrics` in its `spec.types` also makes the Intendant's attestation and the Pisteur's `AGT-02` report a drift on its route: the binding causes it, and correcting the binding ends it. When one MCP server serves both, declare a second `TakeCareConnector` on the same server and bind that one in the other slot:
 
 ```yaml
 apiVersion: takecare.agaetis.fr/v1alpha1

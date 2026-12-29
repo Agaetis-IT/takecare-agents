@@ -5,6 +5,7 @@ package runs
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -121,5 +122,31 @@ func TestPutBackIsQuiet(t *testing.T) {
 	defer cancel()
 	if first, err := q.Next(ctx); err != nil || first.Name != "held" {
 		t.Errorf("first = %v, %v; want held, put back with its older creation", first, err)
+	}
+}
+
+// A run its caller holds takes none of the capacity and keeps its place;
+// one taken out, removed or put back counts again as any other.
+func TestHoldTakesNoPlace(t *testing.T) {
+	q := NewQueue(1)
+	t0 := time.Now()
+	for i := range 3 {
+		q.Hold(key(fmt.Sprint("held-", i)), t0.Add(time.Duration(i)*time.Second))
+	}
+	if q.Full() || !q.Add(key("new"), t0.Add(time.Minute)) || !q.Full() || q.Add(key("other"), t0) || q.Len() != 4 {
+		t.Fatalf("%d pending, full: %t", q.Len(), q.Full())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if first, err := q.Next(ctx); err != nil || first.Name != "held-0" || !q.Full() {
+		t.Errorf("first = %v, %v", first, err)
+	}
+	q.Remove(key("held-1"))
+	if q.PutBack(key("held-0"), t0) || !q.Full() {
+		t.Error("a place was free")
+	}
+	q.Remove(key("new"))
+	if !q.PutBack(key("held-0"), t0) || !q.Full() {
+		t.Error("a run put back takes no place")
 	}
 }

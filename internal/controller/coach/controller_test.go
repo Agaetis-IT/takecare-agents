@@ -41,6 +41,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
+	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
@@ -62,6 +63,7 @@ const (
 	// connMetrics is a second metrics connector.
 	connMetrics = "metrics"
 	podsLog     = "pods_log"
+	listAny     = "resources_list"
 	// listDeployments is the deployments connector's tool.
 	listDeployments = "list_deployments"
 	// coachName is the Coach the fixtures create, coachAgent its agent.
@@ -144,9 +146,10 @@ func startOn(t *testing.T, env testenv.Env, changes ...func(*Reconciler)) *fixtu
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
-	// The reviews' queuer, with no runner, as the operator runs it.
+	// The reviews' queuer, with nobody to serve the queue.
 	if err := (&ReviewQueuer{
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"), Now: now,
+		Queue: runs.NewQueue(0), Runs: holder(false),
 	}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +194,7 @@ func tools(names []string, content ...string) []v1alpha1.ToolStatus {
 }
 
 // k8sTools are the cluster connector's: two lists and a content tool.
-var k8sTools = tools([]string{"pods_list", "resources_list", podsLog}, podsLog)
+var k8sTools = tools([]string{"pods_list", listAny, podsLog}, podsLog)
 
 // connector creates a connector of one type with discovered tools and a
 // readiness.

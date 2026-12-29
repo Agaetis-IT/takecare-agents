@@ -246,7 +246,7 @@ func (p *planned) write(c *v1alpha1.TakeCareCoach) {
 	}
 	st := &c.Status
 	if p.last != nil {
-		st.LastReview, st.LastReviewTime = p.last.Name, p.last.Status.StartedAt
+		st.LastReview, st.LastReviewTime = p.last.Name, p.last.Status.StartedAt.DeepCopy()
 		if st.LastReviewTime == nil {
 			st.LastReviewTime = p.last.CreationTimestamp.DeepCopy()
 		}

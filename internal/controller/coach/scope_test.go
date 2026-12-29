@@ -11,6 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/coverage"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -97,25 +98,45 @@ func TestScopeOfPlaces(t *testing.T) {
 	}
 }
 
-// The Coach's model and MCP routes admit its agent alone; its A2A route
-// and its metrics route the operator alone, applied at once (ADR 0030,
-// decision 5).
+// The Coach's model and MCP routes admit its agent alone, but those of its
+// cluster connectors, which admit the operator besides, bound to another
+// slot too or not; its A2A route and its metrics route admit the operator
+// alone, applied at once (ADR 0030, decision 5).
 func TestBibRoutes(t *testing.T) {
+	const both = "both"
 	c := &v1alpha1.TakeCareCoach{Name: "c", Namespace: ns}
+	c.Spec.Connectors = v1alpha1.CoachConnectors{
+		Cluster: []string{connK8s, both}, Metrics: connProm, Map: connMap,
+		Changes: []string{connDep, both}, History: "past", Knowledge: []string{"docs"},
+	}
 	role := roleOf(c)
 	const agent, op = "AGENT", "OP"
-	names := []string{routes.ModelRouteName(role, "default"), routes.MCPRouteName(role, "kubernetes")}
-	got := bibRoutesOf(&roleagent.Bib{Operator: op}, role, names, agent, &routes.MCP{Connector: connProm})
+	names := []string{
+		routes.ModelRouteName(role, "default"),
+		routes.MCPRouteName(role, connK8s), routes.MCPRouteName(role, both), routes.MCPRouteName(role, connMap),
+		routes.MCPRouteName(role, connDep), routes.MCPRouteName(role, "past"), routes.MCPRouteName(role, "docs"),
+	}
+	got := bibRoutesOf(&roleagent.Bib{Operator: op}, c, names, agent, &routes.MCP{Connector: connProm})
 	want := []roleagent.Route{
 		{Name: "role-coach-1-c-model-7-default", Subjects: []string{agent}},
-		{Name: "role-coach-1-c-mcp-10-kubernetes", Subjects: []string{agent}},
+		{Name: "role-coach-1-c-mcp-10-kubernetes", Subjects: []string{op, agent}},
+		{Name: "role-coach-1-c-mcp-4-both", Subjects: []string{op, agent}},
+		{Name: "role-coach-1-c-mcp-3-map", Subjects: []string{agent}},
+		{Name: "role-coach-1-c-mcp-11-deployments", Subjects: []string{agent}},
+		{Name: "role-coach-1-c-mcp-4-past", Subjects: []string{agent}},
+		{Name: "role-coach-1-c-mcp-4-docs", Subjects: []string{agent}},
 		{Name: "role-coach-1-c-a2a", Subjects: []string{op}, OperatorOnly: true},
 		{Name: "role-coach-1-c-mcp-10-prometheus", Subjects: []string{op}, OperatorOnly: true},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("routes and subjects (-want +got):\n%s", diff)
 	}
-	if got := bibRoutesOf(&roleagent.Bib{Operator: op}, role, names, agent, nil); !cmp.Equal(want[:3], got) {
+	if got := bibRoutesOf(&roleagent.Bib{Operator: op}, c, names, agent, nil); !cmp.Equal(want[:len(want)-1], got) {
 		t.Errorf("without a metrics route: %v", got)
+	}
+	// The rule the gateway is given, its subjects in alphabetical order.
+	const rule = `jwt.iss == "ISS" && jwt.sub in ["AGENT", "OP"]`
+	if got := bib.AgentExpression("ISS", want[1].Subjects); got != rule {
+		t.Errorf("the cluster route's rule is %s, want %s", got, rule)
 	}
 }

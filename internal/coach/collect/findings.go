@@ -675,7 +675,7 @@ func validID(id string) bool {
 	return id != "" && len(id) <= maxID && !strings.ContainsFunc(id, func(r rune) bool { return r < '!' || r > '~' })
 }
 
-// scrub passes every string of a result through clean.
+// scrub passes every string of a result through Clean.
 func scrub(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Pointer:
@@ -694,15 +694,35 @@ func scrub(v reflect.Value) {
 			}
 		}
 	case reflect.String:
-		v.SetString(clean(v.String()))
+		v.SetString(Clean(v.String()))
 	}
 }
 
-// clean drops what a reader would not see: control and format characters,
-// and bytes that are not UTF-8.
-func clean(s string) string {
+// maxMarks is how many combining marks in a row Clean leaves on a
+// character: above what a written language stacks (Hindi has 3, Burmese 5,
+// Hebrew pointed and accented 5); past it they only hide the text around
+// them.
+const maxMarks = 8
+
+// blanks are visible characters to Unicode, and empty on the screen: blank
+// braille, the Khitan script's filler, the music notation's null notehead.
+const blanks = "\u2800\U00016fe4\U0001d159"
+
+// Clean drops what a reader would not see: control and format characters,
+// the other characters Unicode says to ignore, variation selectors, blanks,
+// combining marks past maxMarks, and bytes that are not UTF-8. A written
+// language keeps its letters and its marks; it loses the zero-width joiner
+// and non-joiner, which Hindi and Persian use to choose a letter's shape,
+// and an emoji its selector. Wide spaces stay.
+func Clean(s string) string {
+	marks := 0
 	return strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) {
+		if strings.ContainsRune(blanks, r) || unicode.In(r, unicode.C, unicode.Zl, unicode.Zp, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+			return -1
+		}
+		if !unicode.Is(unicode.M, r) {
+			marks = 0
+		} else if marks++; marks > maxMarks {
 			return -1
 		}
 		return r

@@ -76,7 +76,7 @@ func TestEquipment(t *testing.T) {
 	testenv.EquipmentList(t, f.c, v1alpha1.EnforcementEnforce, v1alpha1.EquipmentRoleCoach, instructions(), connK8s)
 	eventually(t, "the unlisted connector leaves the agent and the gateway", func() (bool, string) {
 		tools, objs := f.agentTools(t), strings.Join(f.roleObjects(t, name), " ")
-		return !strings.Contains(tools, listDeployments) && strings.Contains(tools, "resources_list") && !strings.Contains(objs, depRoute), tools + " | " + objs
+		return !strings.Contains(tools, listDeployments) && strings.Contains(tools, listAny) && !strings.Contains(objs, depRoute), tools + " | " + objs
 	})
 	eventually(t, "Equipped names the changes connector alone", func() (bool, string) {
 		got := equipped()

@@ -317,6 +317,10 @@ func (r *Reconciler) contentToolsUnknown(c *v1alpha1.TakeCareCoach, b binding) [
 // connector reads one connector of the Coach's namespace, nil when there
 // is none.
 func (r *Reconciler) connector(ctx context.Context, namespace, name string) (*v1alpha1.TakeCareConnector, error) {
+	return readConnector(ctx, r.Client, namespace, name)
+}
+
+func readConnector(ctx context.Context, r client.Reader, namespace, name string) (*v1alpha1.TakeCareConnector, error) {
 	var conn v1alpha1.TakeCareConnector
 	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &conn); err != nil {
 		if apierrors.IsNotFound(err) {

@@ -129,6 +129,8 @@ func ofPeak(plan *v1alpha1.PeakPlan, p v1alpha1.PeakName, w v1alpha1.PeakWindow)
 		if i.Peak != p {
 			continue
 		}
+		// A copy: the plan may be the cache's.
+		i = *i.DeepCopy()
 		i.Window = w
 		if i.Workload == nil {
 			return nil, nil, &i
@@ -137,6 +139,7 @@ func ofPeak(plan *v1alpha1.PeakPlan, p v1alpha1.PeakName, w v1alpha1.PeakWindow)
 	}
 	for _, l := range plan.Floor {
 		if l.Peak == p {
+			l = *l.DeepCopy()
 			l.Window = w
 			lines = append(lines, l)
 		}
