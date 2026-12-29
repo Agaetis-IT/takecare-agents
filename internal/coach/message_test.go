@@ -24,6 +24,7 @@ const (
 	autumn   = "autumn-sales"
 	checkout = "checkout"
 	shop     = "shop"
+	raiseMax = "c-1"
 )
 
 var started = time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC)
@@ -49,7 +50,7 @@ func demoReview(trigger v1alpha1.PeakReviewTrigger) *v1alpha1.TakeCarePeakReview
 		{ID: thr, Check: "P-THR", Layer: "Pod", Peak: autumn, Severity: "Gave"},
 	}
 	st.Plan = &v1alpha1.PeakPlan{
-		Changes: []v1alpha1.PeakChange{{ID: "c-1", Kind: v1alpha1.ChangeRaiseHPAMax, Closes: []string{hpaMax}, Field: "spec.maxReplicas", From: "10", To: "29",
+		Changes: []v1alpha1.PeakChange{{ID: raiseMax, Kind: v1alpha1.ChangeRaiseHPAMax, Closes: []string{hpaMax}, Field: "spec.maxReplicas", From: "10", To: "29",
 			Target: st.Findings[0].Object, Class: "reversible"}},
 		Floor: []v1alpha1.FloorLine{{Peak: winter, Workload: w, Window: v1alpha1.PeakWindow{From: at(4), To: at(7)},
 			CPURequests: resource.MustParse("12"), CPURequestPerPodMin: resource.MustParse("500m")}},

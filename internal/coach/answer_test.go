@@ -102,7 +102,7 @@ func TestRecord(t *testing.T) {
 // the peaks' own blind spots; a second text for an id is ignored.
 func TestRecordUnknownIDs(t *testing.T) {
 	a := Answer{
-		Findings:  []AnswerText{{hpaMax, "first"}, {hpaMax, "second"}, {canary, "x"}, {"c-1", "a change's id"}},
+		Findings:  []AnswerText{{hpaMax, "first"}, {hpaMax, "second"}, {canary, "x"}, {raiseMax, "a change's id"}},
 		Changes:   []AnswerText{{hpaMax, "a finding's id"}, {"c-2", "x"}},
 		Summaries: []AnswerSummary{{"spring-sales", "x"}, {autumn, "a past peak has no verdict"}},
 	}
@@ -138,7 +138,7 @@ func TestRecordCleansTexts(t *testing.T) {
 	st := demoReview(v1alpha1.PeakReviewTriggerBefore).Status
 	Record(Answer{
 		Findings:  []AnswerText{{hpaMax, "one\n\n  two\t\u202ethree\u200b\x00\x1b[31m "}, {thr, " \u200b "}},
-		Changes:   []AnswerText{{"c-1", strings.Repeat("é", 600)}},
+		Changes:   []AnswerText{{raiseMax, strings.Repeat("é", 600)}},
 		Summaries: []AnswerSummary{{winter, strings.Repeat("é", 2000)}},
 	}, &st)
 	if got := st.Findings[0].Text; got != "one two three[31m" {
@@ -165,12 +165,12 @@ func TestRecordKeepsTheBound(t *testing.T) {
 	long := strings.Repeat("<", 512) // six bytes each once written
 	reason := Record(Answer{
 		Findings:  []AnswerText{{hpaMax, long}, {thr, "short"}},
-		Summaries: []AnswerSummary{{winter, "first"}},
+		Summaries: []AnswerSummary{{winter, "fits"}},
 	}, &st)
 	if reason != TextsLeftOut {
 		t.Errorf("reason %q", reason)
 	}
-	if st.Findings[0].Text != "" || st.Findings[1].Text != "short" || st.Verdicts[0].Summary != "first" {
+	if st.Findings[0].Text != "" || st.Findings[1].Text != "short" || st.Verdicts[0].Summary != "fits" {
 		t.Errorf("texts of %d, %d and %d bytes", len(st.Findings[0].Text), len(st.Findings[1].Text), len(st.Verdicts[0].Summary))
 	}
 	if d := cmp.Diff(before, st, texts); d != "" {

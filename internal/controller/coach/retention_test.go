@@ -107,7 +107,7 @@ func TestAtMost200EndedReviews(t *testing.T) {
 	}
 	s := &Sweeper{Client: d.c, Namespace: ns, Clock: fixedClock(clock0)}
 	n, err := s.Sweep(context.Background())
-	var got []string
+	got := make([]string, 0, 4)
 	for _, rv := range d.reviews()[:4] {
 		got = append(got, rv.Name)
 	}

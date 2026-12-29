@@ -118,12 +118,12 @@ func TestAReviewThatGoesStopsItsRun(t *testing.T) {
 	}
 	d.queue(q, "stays")
 	d.queue(q, "goes")
-	gone := client.ObjectKey{Namespace: ns, Name: "gone"}
+	gone := client.ObjectKey{Namespace: ns, Name: "went"}
 	q.Queue.Add(gone, clock0)
 	if _, err := q.Reconcile(context.Background(), ctrl.Request{NamespacedName: gone}); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"stays but uid-stays", "goes but ", "gone but "}; !slices.Equal(runner.said, want) || q.Queue.Contains(gone) {
+	if want := []string{"stays but uid-stays", "goes but ", "went but "}; !slices.Equal(runner.said, want) || q.Queue.Contains(gone) {
 		t.Errorf("stopped %q, want %q", runner.said, want)
 	}
 }

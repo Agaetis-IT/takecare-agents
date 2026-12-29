@@ -63,7 +63,7 @@ func TestARunningReviewHoldsANewRendering(t *testing.T) {
 		{"the same rendering", changed, running, time.Minute, false},
 		{"a first rendering", "", running, time.Minute, false},
 		{"a review that waits", old, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunQueued }, time.Minute, false},
-		{"another Coach's review", old, func(rv *v1alpha1.TakeCarePeakReview) {
+		{"a review of another Coach", old, func(rv *v1alpha1.TakeCarePeakReview) {
 			running(rv)
 			rv.OwnerReferences[0].UID = uidOther
 		}, time.Minute, false},

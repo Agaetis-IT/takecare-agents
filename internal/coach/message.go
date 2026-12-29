@@ -30,7 +30,7 @@ const Statement = "CPU and pods follow the declared load; memory per container f
 	"pod addresses are counted from each node's pod range, which some network plugins do not use; " +
 	"a review without the node layer says the nodes were not checked; " +
 	"a saturated baseline under-states the need; " +
-	"not modelled: memory that grows with the load inside a pod, pods' and nodes' start time, the HPA's 10 % tolerance, " +
+	"not modeled: memory that grows with the load inside a pod, pods' and nodes' start time, the HPA's 10 % tolerance, " +
 	"the vertical autoscaler's lag, its memory bump after an out-of-memory kill, its recommender-wide caps and a margin set other than the default, " +
 	"the cloud's capacity, quotas and pod addresses, and dependencies outside the scope"
 
