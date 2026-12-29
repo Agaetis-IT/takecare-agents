@@ -452,23 +452,21 @@ func TestHeldBackSaid(t *testing.T) {
 	}
 }
 
-// The namespaces share the blind spots, and at the API's bound on
-// namespaces each keeps its own of everything: the facts go first.
-func TestNamespacesShare(t *testing.T) {
-	// What names no namespace is said once per peak, however many blind
-	// spots each peak has before it, and even where the text is the same.
-	const heldBack = "prometheus: 3 baselines held back"
+// What names no namespace is said once per peak, however many blind spots
+// each peak has before it, and even where the text is the same.
+func TestHeldBackStays(t *testing.T) {
+	const three = "prometheus: 3 baselines held back"
 	var r Result
 	for _, peak := range []v1alpha1.PeakName{"p1", "p2", "p3"} {
 		for i := range 100 {
 			r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:loud/Deployment/api-%03d", i)})
 		}
-		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoBaselineData, Ref: heldBack})
+		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoBaselineData, Ref: three})
 	}
 	r.bound(v1alpha1.MaxReviewResultBytes, nil)
 	said := 0
 	for _, b := range r.BlindSpots {
-		if b.Ref == heldBack {
+		if b.Ref == three {
 			said++
 		}
 	}
@@ -476,7 +474,41 @@ func TestNamespacesShare(t *testing.T) {
 		t.Errorf("%d peaks of 3 say what was held back, in %d blind spots", said, len(r.BlindSpots))
 	}
 
-	r = Result{}
+	// At the API's bounds on peaks and namespaces, beside as many said for
+	// every peak, and past the byte cap too.
+	for _, limit := range []int{v1alpha1.MaxReviewResultBytes, 1} {
+		r = Result{}
+		for ns := range 64 {
+			for i := range 4 {
+				r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:ns-%02d/kind-%d", ns, i)})
+			}
+		}
+		for p := range 32 {
+			peak := v1alpha1.PeakName(fmt.Sprintf("p%02d", p))
+			for ns := range 64 {
+				r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("prometheus:ns-%02d/Q-CPU", ns)})
+			}
+			r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoBaselineData, Ref: fmt.Sprintf("prometheus: %d baselines held back", 40+p)},
+				v1alpha1.PeakBlindSpot{Peak: peak, Reason: v1alpha1.PeakBlindNoSeries, Ref: "prometheus"})
+		}
+		all := len(r.BlindSpots)
+		r.bound(limit, nil)
+		said = 0
+		for _, b := range r.BlindSpots {
+			if b.Reason == v1alpha1.PeakBlindNoBaselineData {
+				said++
+			}
+		}
+		if n := len(r.BlindSpots); said != 32 || n > v1alpha1.MaxPeakBlindSpots || int(r.Counts.BlindSpotsOmitted) != all-n {
+			t.Errorf("under %d bytes, %d peaks of 32 say what was held back, in %d blind spots, %d omitted", limit, said, n, r.Counts.BlindSpotsOmitted)
+		}
+	}
+}
+
+// The namespaces share the blind spots, and at the API's bound on
+// namespaces each keeps its own of everything: the facts go first.
+func TestNamespacesShare(t *testing.T) {
+	var r Result
 	for i := range 300 {
 		r.BlindSpots = append(r.BlindSpots, v1alpha1.PeakBlindSpot{Reason: v1alpha1.PeakBlindAnswerCut, Ref: fmt.Sprintf("k:loud/Deployment/api-%03d", i)})
 	}

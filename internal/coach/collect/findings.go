@@ -246,6 +246,10 @@ func (rv *review) listed() []v1alpha1.PeakNote {
 	return out
 }
 
+// heldBack ends the ref of a peak's blind spot on them. No name holds a
+// space, so no other ref ends so.
+const heldBack = " baselines held back"
+
 // unsaid declares, by peak, the baselines held back whose note the API's
 // bound cuts: no finding says it, and a projection from one is too low.
 func (rv *review) unsaid(notes []v1alpha1.PeakNote) {
@@ -262,7 +266,7 @@ func (rv *review) unsaid(notes []v1alpha1.PeakNote) {
 	}
 	for _, peak := range rv.future {
 		if n := lost[peak]; n > 0 {
-			rv.blindAt(peak, v1alpha1.PeakBlindNoBaselineData, fmt.Sprintf("%s: %d baselines held back", rv.metrics, n), needChecks)
+			rv.blindAt(peak, v1alpha1.PeakBlindNoBaselineData, fmt.Sprintf("%s: %d%s", rv.metrics, n, heldBack), needChecks)
 		}
 	}
 }
@@ -349,6 +353,17 @@ func (r *Result) bound(limit int, fixes map[string][]v1alpha1.PeakChange) {
 		first = blind
 	}
 	spots, own := r.BlindSpots[:first], r.BlindSpots[first:]
+	// A peak's baselines held back stay said before anything else of its own.
+	lost := map[v1alpha1.PeakName]bool{}
+	for _, b := range own {
+		lost[b.Peak] = lost[b.Peak] || strings.HasSuffix(b.Ref, heldBack)
+	}
+	ofPeak := func(b v1alpha1.PeakBlindSpot) string {
+		if lost[b.Peak] && !strings.HasSuffix(b.Ref, heldBack) {
+			return ""
+		}
+		return string(b.Peak)
+	}
 	own = share(own, v1alpha1.MaxPeakBlindSpots-min(len(spots), v1alpha1.MaxPeakBlindSpots/2), ofPeak, ofSpot)
 	spots = share(spots, v1alpha1.MaxPeakBlindSpots-len(own), ofSpot)
 	r.BlindSpots = slices.Concat(spots, own)
@@ -369,7 +384,7 @@ func (r *Result) bound(limit int, fixes map[string][]v1alpha1.PeakChange) {
 	thin(r.Findings, &over)
 	r.Changes = cut(r.Changes, &over)
 	spots = cut(spots, &over)
-	r.BlindSpots = slices.Concat(spots, cut(own, &over))
+	r.BlindSpots = slices.Concat(spots, cut(own, &over, ofPeak))
 	r.Findings = cut(r.Findings, &over)
 	r.Changes = closing(r.Changes, r.Findings)
 
@@ -389,8 +404,6 @@ func ofFinding(f v1alpha1.PeakFinding) string {
 }
 
 func ofChange(c v1alpha1.PeakChange) string { return c.Target.Namespace }
-
-func ofPeak(b v1alpha1.PeakBlindSpot) string { return string(b.Peak) }
 
 // ofHeld makes each note of a baseline held back its own share.
 func ofHeld(n v1alpha1.PeakNote) string {

@@ -441,6 +441,11 @@ func TestOneAutoscalerUnread(t *testing.T) {
 			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/odd: " + others}},
 		{"one that names its workload at another version", objects + strings.Replace(hpa("odd", "web", cpuTarget, healthy), "apps/v1", "apps/v1beta2", 1), nil, []string{hmax},
 			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/odd: [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX V-HPA]", "AnswerUnknown Deployment/web: " + projected}},
+		// Kubernetes 1.37 takes an empty version, and scales it by its group.
+		{"at an empty version", objects + strings.Replace(hpa("odd", "web", cpuTarget, healthy), "apps/v1", "apps/", 1), nil, []string{hmax},
+			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/odd: [H-MAX H-HEAD H-REQ H-ACT H-FIX R-QUO R-HEAD R-LIM D-ZERO D-NONE U-REQ U-LIM V-MAX V-HPA]", "AnswerUnknown Deployment/web: " + projected}},
+		{"at what is no version: it scales nothing", bare + strings.Replace(evil, "apps/v1", "apps/v1/x", 1), nil, []string{hmax, hfix, dnone},
+			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/evil: " + others}},
 		{"one of another group: it scales nothing here", bare + strings.Replace(evil, "apps/v1", "example.com/v1", 1), nil, []string{hmax, hfix, dnone},
 			[]string{"AnswerUnknown kubernetes:shop/HorizontalPodAutoscaler/evil: " + others}},
 		{"of the core group", bare + strings.Replace(evil, "apps/v1", "v1", 1), nil, []string{hmax, hfix, dnone},

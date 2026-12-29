@@ -10,12 +10,12 @@ import (
 	"errors"
 	"regexp"
 	"slices"
-	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -391,10 +391,11 @@ func parseHPA(raw json.RawMessage, namespace, name string) (*autoscaler, error) 
 		h.least = int(*n)
 	}
 	// The HPA controller matches on the group only (horizontal.go,
-	// RESTMappings): a workload named at another version of apps is scaled
-	// too, and is a blind spot here. Any other group is another kind's, and
-	// so is a name no workload can have.
-	if strings.HasPrefix(to.APIVersion, "apps/") && to.valid() {
+	// RESTMappings): a workload named at another version of apps, even an
+	// empty one, is scaled too, and is a blind spot here. Any other group is
+	// another kind's, and so is what does not parse, which scales nothing,
+	// and a name no workload can have.
+	if gv, err := schema.ParseGroupVersion(to.APIVersion); err == nil && gv.Group == "apps" && to.valid() {
 		h.named = to.workload(namespace)
 	}
 	if to.APIVersion == kindDeployment[0] {
