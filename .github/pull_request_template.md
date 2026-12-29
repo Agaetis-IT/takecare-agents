@@ -2,7 +2,12 @@
 
 <!-- One paragraph: what this PR does. Title in Conventional Commits form. -->
 
-Closes #<!-- issue number, if any -->
+<!-- At least one, or hack/merge-pr.sh refuses the merge. One keyword per issue.
+Closes #N                      the PR finishes the issue
+Refs #N                        it delivers a part of it, with the line:
+Remaining on #N: <what is left>
+No issue: <reason> -->
+Closes #
 
 ## Spec and acceptance criteria
 
