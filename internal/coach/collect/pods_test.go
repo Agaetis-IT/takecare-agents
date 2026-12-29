@@ -202,9 +202,9 @@ func TestPodLimitIsNoRequest(t *testing.T) {
 	ranged := workload("api", pod+appWith("requests: {memory: 1Mi}")) + pdb("api", "api", fine) + limits("{type: Container, defaultRequest: {cpu: 500m}}")
 	res = reviewed(t, loaded(t, 300), ranged, answers())
 	expect(t, "floor of a default", floor(res), []string{fixedLine})
-	setup := workload("api", pod+"initContainers: [{name: setup, resources: {requests: {cpu: 100m}}}], "+appWith("requests: {memory: 1Mi}")) + pdb("api", "api", fine) + scale(20) + quota("", "requests.cpu: 9", "requests.cpu: 1")
+	setup := workload("api", pod+"initContainers: [{name: setup, resources: {requests: {cpu: 100m}}}], "+appWith("requests: {memory: 1Mi}")) + pdb("api", "api", fine)
 	res = reviewed(t, loaded(t, 300), setup, answers())
-	expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), nil)
+	expect(t, "floor beside an init container's", floor(res), []string{"winter-sales Deployment/api ProjectionByReplicas"})
 
 	// Which of the two a new pod asks for, the limit or the default, depends
 	// on the version of Kubernetes: its quota has no value.
