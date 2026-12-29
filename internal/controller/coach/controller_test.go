@@ -63,6 +63,7 @@ const (
 	// connMetrics is a second metrics connector.
 	connMetrics = "metrics"
 	podsLog     = "pods_log"
+	listAny     = "resources_list"
 	// listDeployments is the deployments connector's tool.
 	listDeployments = "list_deployments"
 	// coachName is the Coach the fixtures create, coachAgent its agent.
@@ -193,7 +194,7 @@ func tools(names []string, content ...string) []v1alpha1.ToolStatus {
 }
 
 // k8sTools are the cluster connector's: two lists and a content tool.
-var k8sTools = tools([]string{"pods_list", "resources_list", podsLog}, podsLog)
+var k8sTools = tools([]string{"pods_list", listAny, podsLog}, podsLog)
 
 // connector creates a connector of one type with discovered tools and a
 // readiness.

@@ -21,11 +21,12 @@ import (
 // bibSites are the only places the operator presents its own token on a
 // route of the gateway, as file:function (spec 16 §17.1, lot B2): the
 // Intendant's survey runner (the Map read, the import, the inventory and
-// the call rule's canary, all through bind) and the Mécano's maintenance
-// collector and propose canary. Each takes its Bib flag from bibOn: the
-// route's Bib policy applied and accepted. A new site fails this test
-// until it is listed, and reviewed.
+// the call rule's canary, all through bind), the Mécano's maintenance
+// collector and propose canary, and the Coach's collector. Each takes its
+// Bib flag from bibOn: the route's Bib policy applied and accepted. A new
+// site fails this test until it is listed, and reviewed.
 var bibSites = []string{
+	"coach/review.go:clusters",
 	"intendant/runner.go:bind",
 	"mecano/maintain.go:canary",
 	"mecano/maintain.go:input",
@@ -108,8 +109,8 @@ func isIdent(e ast.Expr, name string) bool {
 }
 
 // The operator's token goes only where a Bib admits the operator: every
-// Endpoint of the Intendant's and the Mécano's routes sets Bib from
-// bibOn, at the listed sites only; no other endpoint sets it.
+// Endpoint of the Coach's, the Intendant's and the Mécano's routes sets
+// Bib from bibOn, at the listed sites only; no other endpoint sets it.
 func TestOperatorBibCallSites(t *testing.T) {
 	lits, canaries, bibOn := endpoints(t)
 	var got []string
@@ -121,7 +122,7 @@ func TestOperatorBibCallSites(t *testing.T) {
 			if !isIdent(s.bib, "onBib") || !bibOn[s.where] {
 				t.Errorf("%s: Bib must be bibOn's verdict on the route", s.where)
 			}
-		case onRoute && (strings.HasPrefix(s.where, "intendant/") || strings.HasPrefix(s.where, "mecano/")):
+		case onRoute && (strings.HasPrefix(s.where, "coach/") || strings.HasPrefix(s.where, "intendant/") || strings.HasPrefix(s.where, "mecano/")):
 			t.Errorf("%s: an endpoint on a role's route without Bib: list it in bibSites once it takes bibOn's verdict", s.where)
 		}
 	}
@@ -141,8 +142,8 @@ func isCall(e ast.Expr, name string) bool {
 }
 
 // The operator's token source is built once, in the operator's main, and
-// given only to the clients of the Intendant's and the Mécano's runners:
-// their Caller and Canary.
+// given only to the clients of the Coach's, the Intendant's and the
+// Mécano's runners: their Caller and Canary.
 func TestOperatorTokenSourceOnlyInTheRunners(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, filepath.Join("..", "..", "cmd", "operator", "main.go"), nil, 0)
@@ -184,7 +185,7 @@ func TestOperatorTokenSourceOnlyInTheRunners(t *testing.T) {
 		return true
 	})
 	slices.Sort(given)
-	want := []string{"intendant.Caller", "intendant.Canary", "mecano.Caller", "mecano.Canary"}
+	want := []string{"coach.Caller", "intendant.Caller", "intendant.Canary", "mecano.Caller", "mecano.Canary"}
 	if sources != 1 || all != len(want) || !slices.Equal(given, want) {
 		t.Errorf("token sources %d, MCP clients with the token %d %v; want 1 and %v", sources, all, given, want)
 	}
@@ -275,7 +276,7 @@ func TestRunsNameTheirA2ARoute(t *testing.T) {
 		}
 	}
 	slices.Sort(builders)
-	want := []string{"../doc/run.go", "guide/runner.go", "intendant/pass.go", "kine/runner.go", "mecano/maintain.go"}
+	want := []string{"../doc/run.go", "coach/review.go", "guide/runner.go", "intendant/pass.go", "kine/runner.go", "mecano/maintain.go"}
 	if !slices.Equal(builders, want) || len(missing) > 0 {
 		t.Errorf("run builders %v, want %v; without A2ARoute: %v", builders, want, missing)
 	}

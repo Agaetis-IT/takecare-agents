@@ -102,8 +102,8 @@ type Reconciler struct {
 	// Lookup places the scope's entities through the bound Map, for the
 	// scope overlap; nil asks nothing.
 	Lookup *coverage.Lookup
-	// MetricsProof opens the metrics route (spec 19 §11). Nil until lot
-	// CO3a runs the reviews that prove its rule: the route stays closed.
+	// MetricsProof opens the metrics route (spec 19 §11). Nil until the
+	// reviews prove its rule: the route stays closed.
 	MetricsProof MetricsProof
 	// Now is time.Now when nil; tests inject a clock.
 	Now func() time.Time
