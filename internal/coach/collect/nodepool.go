@@ -180,9 +180,9 @@ func (a *autoscaling) covers(i int, short int64) (covered, unsure bool) {
 
 // holds says whether node autoscaling has the room that the pods without a
 // place ask for, and whether it is unsure that each finds one there. It is
-// sure when the nodes that may come, each as one of the largest there are
-// and empty, hold them all: a new node may be larger, so too few of them, or
-// too small, are no proof that they do not.
+// sure when the nodes that may come, all of the size of one there is and
+// empty, hold them all: a new node may be of another size, so too few of
+// them, or too small, are no proof that they do not.
 func (a *autoscaling) holds(left []alike, lacking [3]bool, sizes [][3]int64) (covered, unsure bool) {
 	asked := sum(left)
 	for i := range resources {
@@ -212,25 +212,17 @@ func (o offer) bounds(lacking [3]bool) bool {
 // hold puts pods on the empty nodes of a size that the offer may bring, and
 // returns those without a place.
 func (o offer) hold(pods []alike, size [3]int64) []alike {
-	within := endless
-	for i, n := range o.left {
-		if n >= 0 {
-			within[i] = n
-		}
-	}
+	nodes := int64(maxComing)
 	if o.nodes >= 0 {
-		return pack(pods, slices.Repeat([][3]int64{size}, int(min(o.nodes, maxComing))), within)
+		nodes = min(nodes, o.nodes)
 	}
-	// As many nodes as it takes: a pod only has to fit one.
-	var large, small []alike
-	for _, p := range pods {
-		if p.asks[ofCPU] > size[ofCPU] || p.asks[ofMemory] > size[ofMemory] || size[ofPods] == 0 {
-			large = append(large, p)
-		} else {
-			small = append(small, p)
+	for i, n := range o.left {
+		// A limit counts whole nodes, whatever their pods ask for.
+		if n >= 0 && size[i] > 0 {
+			nodes = min(nodes, n/size[i])
 		}
 	}
-	return append(large, pack(small, [][3]int64{endless}, within)...)
+	return pack(pods, slices.Repeat([][3]int64{size}, int(nodes)))
 }
 
 // has is the room counted of a resource.

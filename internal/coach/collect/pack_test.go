@@ -26,6 +26,21 @@ func TestPackingIsBounded(t *testing.T) {
 	}
 }
 
+// Past ten sizes, the largest and the smallest are kept: nodes of one type
+// often differ by a few bytes.
+func TestSizesKept(t *testing.T) {
+	c := capacity{}
+	for i := range int64(20) {
+		c.nodes = append(c.nodes, &node{total: [3]int64{4000, 16000 + i, 110}})
+	}
+	small, large := [3]int64{2000, 8000, 110}, [3]int64{8000, 32000, 110}
+	c.nodes = append(c.nodes, &node{total: small}, &node{total: large}, &node{total: large})
+	got := c.sizes()
+	if len(got) != maxSizes || got[0] != large || got[1] != small {
+		t.Errorf("%d sizes, %v; want %d, %v then %v first", len(got), got, maxSizes, large, small)
+	}
+}
+
 // A workload finds only the room that those before it leave on each node, and
 // the largest pods go first, whatever the order of the workloads. The sums
 // are enough in every case.

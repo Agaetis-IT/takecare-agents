@@ -335,28 +335,24 @@ func (c *capacity) pack(pods []alike) []alike {
 			}
 		}
 	}
-	return pack(pods, free, endless)
+	return pack(pods, free)
 }
 
-// endless is more of each resource than anything asks for.
-var endless = [3]int64{largest, largest, largest}
-
-// pack puts pods one after the other in the free room of each node, no more
-// in all than within, and returns those without a place. A place for each is
-// a proof that they fit; the lack of one is none that they do not, with
-// several workloads: another order might do.
-func pack(pods []alike, free [][3]int64, within [3]int64) (left []alike) {
+// pack puts pods one after the other in the free room of each node, and
+// returns those without a place. A place for each is a proof that they fit;
+// the lack of one is none that they do not, with several workloads: another
+// order might do.
+func pack(pods []alike, free [][3]int64) (left []alike) {
 	for _, p := range pods {
 		for k := range free {
 			room, here := &free[k], p.count
 			for i := range room {
 				if ask := p.asks[i]; ask > 0 {
-					here = min(here, room[i]/ask, within[i]/ask)
+					here = min(here, room[i]/ask)
 				}
 			}
 			for i := range room {
 				room[i] -= here * p.asks[i]
-				within[i] -= here * p.asks[i]
 			}
 			if p.count -= here; p.count == 0 {
 				break
@@ -393,18 +389,28 @@ func (c *capacity) lacking(pods []alike) (out [3]bool) {
 	return out
 }
 
-// sizes are what the largest nodes hold: those that no other passes in all
-// three resources, no more than maxSizes. A size left out is one proof less,
-// never a wrong one.
-func (c *capacity) sizes() (out [][3]int64) {
-	within := func(a, b [3]int64) bool {
-		return a[ofCPU] <= b[ofCPU] && a[ofMemory] <= b[ofMemory] && a[ofPods] <= b[ofPods]
-	}
+// sizes are the distinct sizes of the nodes, no more than maxSizes: those
+// that no other passes in all three resources, then the smallest, which a
+// small room may still pay for. A size left out is one proof less, never a
+// wrong one.
+func (c *capacity) sizes() [][3]int64 {
+	var all, largest, others [][3]int64
 	for _, n := range c.nodes {
-		if !slices.ContainsFunc(out, func(size [3]int64) bool { return within(n.total, size) }) {
-			out = append(slices.DeleteFunc(out, func(size [3]int64) bool { return within(size, n.total) }), n.total)
+		if !slices.Contains(all, n.total) {
+			all = append(all, n.total)
 		}
 	}
+	for _, a := range all {
+		if slices.ContainsFunc(all, func(b [3]int64) bool {
+			return a != b && a[ofCPU] <= b[ofCPU] && a[ofMemory] <= b[ofMemory] && a[ofPods] <= b[ofPods]
+		}) {
+			others = append(others, a)
+		} else {
+			largest = append(largest, a)
+		}
+	}
+	slices.SortFunc(others, func(a, b [3]int64) int { return slices.Compare(a[:], b[:]) })
+	out := append(largest, others...)
 	return out[:min(len(out), maxSizes)]
 }
 
@@ -746,7 +752,8 @@ func (c *capacity) oneByOne(d *demand, a *autoscaling, o *outcome) {
 			continue
 		}
 		o.short = true
-		covered, unsure := a.holds(left, open.lacking(pods), open.sizes())
+		lacking := open.lacking(pods)
+		covered, unsure := a.holds(left, lacking, open.sizes())
 		if !covered {
 			if o.shut = shut || len(c.pack(pods)) == 0; !o.shut {
 				o.scattered = scattered(d, margin, sum(pods)[ofPods], sum(left)[ofPods])
@@ -754,10 +761,27 @@ func (c *capacity) oneByOne(d *demand, a *autoscaling, o *outcome) {
 			return
 		}
 		o.unknown = o.unknown || unsure
-		if len(o.found[v1alpha1.CheckNodeAutoscaling]) == 0 && (margin == 0 || unsure) {
+		relies := o.found[v1alpha1.CheckNodeAutoscaling]
+		switch {
+		case len(relies) == 0 && (margin == 0 || unsure):
 			o.found[v1alpha1.CheckNodeAutoscaling] = a.placeless(d, margin, sum(pods), sum(left))
+		case unsure:
+			// The sums named what they lack: what leaves a pod without a place
+			// may be something else.
+			for i := range resources {
+				if lacking[i] && !slices.ContainsFunc(relies, func(f v1alpha1.PeakFact) bool { return f.Name == nodeResources[i].name+"Room" }) {
+					o.found[v1alpha1.CheckNodeAutoscaling] = append(o.found[v1alpha1.CheckNodeAutoscaling], a.unplaced(d, i, sum(left))...)
+				}
+			}
 		}
 	}
+}
+
+// unplaced are what the pods without a place ask for of CPU or of memory,
+// and what node autoscaling may add of it.
+func (a *autoscaling) unplaced(d *demand, i int, left [3]int64) []v1alpha1.PeakFact {
+	n := nodeResources[i]
+	return []v1alpha1.PeakFact{{Name: n.name + "WithoutPlace", Value: written(n.r, left[i]), From: cmp.Or(d.from, string(QueryReplicas))}, a.roomFact(i)}
 }
 
 // scattered says how many pods find a place, and how many of them all run
@@ -780,8 +804,7 @@ func (a *autoscaling) placeless(d *demand, margin int, all, left [3]int64) []v1a
 	out = append(out, v1alpha1.PeakFact{Name: "podsWithoutPlace", Value: written("", left[ofPods]), From: from},
 		v1alpha1.PeakFact{Name: [2]string{"podsToPlace", "podsToPlaceWithMargin"}[margin], Value: written("", all[ofPods]), From: from})
 	for i := range resources {
-		n := nodeResources[i]
-		out = append(out, v1alpha1.PeakFact{Name: n.name + "WithoutPlace", Value: written(n.r, left[i]), From: from}, a.roomFact(i))
+		out = append(out, a.unplaced(d, i, left)...)
 	}
 	return out
 }

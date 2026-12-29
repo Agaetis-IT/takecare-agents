@@ -33,6 +33,10 @@ func TestPlacesOnNodesToCome(t *testing.T) {
 		shut   = "AnswerUnknown nodes: room on nodes that take no ordinary pod: " + nodeLayer
 		pieces = "AnswerUnknown nodes: a place for 0 of 4 pods: [N-CAP N-HEAD]"
 		cas    = "max_nodes_count %d, nodes_count/ready %d, cpu_limits_cores/maximum 1000, cluster_cpu_current_cores 80" + noMemoryLimit
+		total  = "max_nodes_count 101, nodes_count/ready 9, cpu_limits_cores/maximum %d, cluster_cpu_current_cores 80" + noMemoryLimit
+		// fourBytes is what four pods of 4 GiB lack, where nothing bounds it.
+		fourBytes  = " memoryWithoutPlace=17179869184 memoryRoom=unbounded"
+		lacksBytes = "N-AUTO Watch: memoryShortfall=38654705664 memoryAdded=38654705664 memoryPlaced=154618822656 memoryCapacity=154618822656"
 	)
 	one := func(limits string) string {
 		return pool("general", "limits: {"+limits+"}", "resources: {cpu: '80', memory: 320Gi}, nodes: 20", "True")
@@ -47,6 +51,8 @@ func TestPlacesOnNodesToCome(t *testing.T) {
 		wide     = asking("2500m", "256Mi")
 		lacksTen = "N-AUTO Watch: cpuShortfall=10 cpuAdded=10 cpuPlaced=36 cpuCapacity=36 cpuRoom=920"
 		full     = times(9, machine{cores: 4, memory: 16, placed: 4})
+		lacksAll = strings.TrimSuffix(lacksTen, " cpuRoom=920")
+		filled   = times(9, machine{cores: 4, memory: 16, placed: 1, used: 16})
 		control  = append(times(3, machine{cores: 4, memory: 16, placed: 0.9, closed: true}), times(5, machine{cores: 4, memory: 16, placed: 3.9})...)
 		scraps   = times(20, machine{cores: 4, memory: 16, placed: 3.6})
 	)
@@ -60,12 +66,29 @@ func TestPlacesOnNodesToCome(t *testing.T) {
 		scaler, pools string
 		want          []string
 	}{
-		{"memory: one node of the autoscaler's", large, 0.5, thin, fmt.Sprintf(cas, 21, 20), "", []string{lacksCore + " nodeRoom=1", unknownRoom, isUnknown}},
-		{"memory: one node of a pool's", large, 0.5, thin, "", one("cpu: 1000, nodes: 21"), []string{lacksCore + " nodeRoom=1", unknownRoom, isUnknown}},
-		{"memory: one node of a pool's that bounds it", large, 0.5, thin, "", one("cpu: 1000, nodes: 21, memory: 10Ti"), []string{lacksCore + " nodeRoom=1", unknownRoom, isUnknown}},
+		// The cores are enough: the finding names the memory, which is not.
+		{"memory: one node of the autoscaler's", large, 0.5, thin, fmt.Sprintf(cas, 21, 20), "", []string{lacksCore + fourBytes + " nodeRoom=1", unknownRoom, isUnknown}},
+		{"memory: one node of a pool's", large, 0.5, thin, "", one("cpu: 1000, nodes: 21"), []string{lacksCore + fourBytes + " nodeRoom=1", unknownRoom, isUnknown}},
+		// One node holds the four pods, and not the six of the margin.
+		{"memory: one node of a pool's that bounds it", large, 0.5, thin, "", one("cpu: 1000, nodes: 21, memory: 10Ti"),
+			[]string{lacksCore + " memoryWithoutPlace=25769803776 memoryRoom=10651518894080 nodeRoom=1", unknownRoom, isUnknown}},
 		{"memory: two nodes", large, 0.5, thin, "", one("cpu: 1000, nodes: 22, memory: 10Ti"), []string{lacksCore + " nodeRoom=2", isReady}},
 		// No pod finds its memory, and the pool shows no bound on it: rule 4.
-		{"memory: a pool that does not bound it", large, 0.5, thin, "", one("cpu: 1000"), []string{lacksCore, unknownRoom, isUnknown}},
+		{"memory: a pool that does not bound it", large, 0.5, thin, "", one("cpu: 1000"), []string{lacksCore + fourBytes, unknownRoom, isUnknown}},
+
+		// A limit pays for whole nodes: 15 cores for three of four, which hold
+		// three of these pods, and 54 GiB for three of 16.
+		{"whole nodes: 15 cores of the autoscaler's", wide, 2.5, full, fmt.Sprintf(total, 95), "", []string{lacksAll + " cpuRoom=15 nodeRoom=92", unknownRoom, isUnknown}},
+		{"whole nodes: 23 cores of the autoscaler's", wide, 2.5, full, fmt.Sprintf(total, 103), "", []string{lacksAll + " cpuRoom=23 nodeRoom=92", unknownRoom, isUnknown}},
+		{"whole nodes: 24 cores of the autoscaler's", wide, 2.5, full, fmt.Sprintf(total, 104), "", []string{lacksAll + " cpuRoom=24 nodeRoom=92", isReady}},
+		{"whole nodes: 15 cores of a pool's", wide, 2.5, full, "", one("cpu: 95"), []string{lacksAll + " cpuRoom=15", unknownRoom, isUnknown}},
+		{"whole nodes: 15 cores of a pool's with a limit on nodes", wide, 2.5, full, "", one("cpu: 95, nodes: 26"), []string{lacksAll + " cpuRoom=15 nodeRoom=6", unknownRoom, isUnknown}},
+		{"whole nodes: 24 cores of a pool's", wide, 2.5, full, "", one("cpu: 104, memory: 10Ti"), []string{lacksAll + " cpuRoom=24", isReady}},
+		{"whole nodes: 54 GiB of a pool's", asking("500m", "9Gi"), 0.5, filled, "", one("cpu: 1000, memory: 374Gi"), []string{lacksBytes + " memoryRoom=57982058496", unknownRoom, isUnknown}},
+		{"whole nodes: 96 GiB of a pool's", asking("500m", "9Gi"), 0.5, filled, "", one("cpu: 1000, memory: 416Gi"), []string{lacksBytes + " memoryRoom=103079215104", isReady}},
+		// Six cores pay for no node of eight, and for three of two.
+		{"whole nodes: the room of a small one's size", ready, 0.5, append(times(3, machine{cores: 8, memory: 32, placed: 8}), machine{cores: 2, memory: 8, placed: 2}), "", one("cpu: 86, memory: 10Ti"),
+			[]string{"N-AUTO Watch: cpuShortfall=2 cpuAdded=2 cpuPlaced=26 cpuCapacity=26 cpuRoom=6", isReady}},
 
 		{"whole pods: four nodes for six", wide, 2.5, full, "", one("cpu: 1000, nodes: 24"), []string{lacksTen + " nodeRoom=4", unknownRoom, isUnknown}},
 		{"whole pods: six nodes", wide, 2.5, full, "", one("cpu: 1000, nodes: 26"), []string{lacksTen + " nodeRoom=6", isReady}},
@@ -76,7 +99,7 @@ func TestPlacesOnNodesToCome(t *testing.T) {
 			[]string{"N-AUTO Watch: cpuShortfall=18 cpuAdded=24 cpuPlaced=66 cpuCapacity=72 cpuRoom=920", unknownRoom, isUnknown}},
 		// No node has both the cores of the first and the memory of the second.
 		{"the largest cores and the largest memory are on two nodes", asking("6", "20Gi"), 6, []machine{{cores: 8, memory: 16, placed: 8}, {cores: 4, memory: 64, placed: 4}, {cores: 8, memory: 64, placed: 8, closed: true}}, "", one("cpu: 1000, memory: 10Ti"),
-			[]string{"N-AUTO Watch: cpuShortfall=24 cpuAdded=24 cpuPlaced=20 cpuCapacity=20 cpuRoom=920", unknownRoom, isUnknown}},
+			[]string{"N-AUTO Watch: cpuShortfall=24 cpuAdded=24 cpuPlaced=20 cpuCapacity=20 cpuRoom=920 memoryWithoutPlace=85899345920 memoryRoom=10651518894080", unknownRoom, isUnknown}},
 
 		{"the room is the control plane's: no autoscaler", ready, 0.5, control, "", "", []string{shut, isUnknown}},
 		{"the room is the control plane's: a pool", ready, 0.5, control, "", one("cpu: 1000"), []string{placeless("920"), isReady}},

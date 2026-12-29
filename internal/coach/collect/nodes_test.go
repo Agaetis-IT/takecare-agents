@@ -6,6 +6,7 @@ package collect_test
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -112,7 +113,20 @@ func ofNodes(t *testing.T, res collect.Result) []string {
 	return append(out, string(res.Verdicts[0].Verdict))
 }
 
-// The five rules of spec 19 §5.5, on a cluster of one node whose free cores
+// aside is placed, with one of the ten cores on a second node, which is full:
+// a new node may be as small as that one, and holds two of api's pods.
+func aside(t *testing.T, cores string, scaler collecttest.Series) []collecttest.Series {
+	t.Helper()
+	n, err := strconv.ParseFloat(cores, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return placed("", scaler, across(collect.QueryNodeTaints, openNodes), across(collect.QueryNodeRanges, oneRange+", node-b/10.42.1.0/24 1"),
+		across(collect.QueryNodeAllocatable, "node-a/cpu 9, node-a/memory 6.442450944e+10, node-a/pods 100, node-b/cpu 1, node-b/memory 4.294967296e+09, node-b/pods 10"),
+		across(collect.QueryNodeRequested, fmt.Sprintf("node-a/cpu %g, node-a/memory 7.589934592e+09, node-b/cpu 1, node-b/memory 1e+09", n-1)))
+}
+
+// The five rules of spec 19 §5.5, on a cluster of two nodes whose free cores
 // are the difference, with each kind of autoscaler. Every number is worked
 // out by hand.
 func TestNodeAutoscaling(t *testing.T) {
@@ -174,14 +188,14 @@ func TestNodeAutoscaling(t *testing.T) {
 		// One pod has no place, and asks for half a core.
 		{"rule 3: the rooms of two pools add up, and neither has a pod's", lacking, "", pool("general", "limits: {cpu: '8300m'}", used, "True") + pool("spot", "limits: {cpu: '8250m'}", used, "True"),
 			[]string{"N-HEAD Tight: " + spare + " cpuRoom=0.55", "N-AUTO Watch: " + short + " cpuRoom=0.55", "change - : 0.95 cores, closes N-HEAD", unknownRoom, isUnknown}},
-		{"rule 3: the rooms of two pools add up, and one has a pod's", lacking, "", pool("general", "limits: {cpu: '8500m'}", used, "True") + pool("spot", "limits: {cpu: '8250m'}", used, "True"),
-			[]string{"N-HEAD Tight: " + spare + " cpuRoom=0.75", "N-AUTO Watch: " + short + " cpuRoom=0.75", "change - : 0.75 cores, closes N-HEAD", isAtRisk}},
+		{"rule 3: the rooms of two pools add up, and one has a node's", lacking, "", pool("general", "limits: {cpu: '9'}", used, "True") + pool("spot", "limits: {cpu: '8250m'}", used, "True"),
+			[]string{"N-HEAD Tight: " + spare + " cpuRoom=1.25", "N-AUTO Watch: " + short + " cpuRoom=1.25", "change - : 0.25 cores, closes N-HEAD", isAtRisk}},
 		{"rule 3: within the autoscaler's room", lacking, fiveNodes + strings.Replace(noLimits, "320000", "12", 1), "",
 			[]string{"N-AUTO Watch: " + short + " cpuRoom=2 nodeRoom=2", isReady}},
 		{"rule 3: past the autoscaler's room", lacking, fiveNodes + strings.Replace(noLimits, "320000", "10.25", 1), "",
 			[]string{"N-CAP Gives: " + short + " cpuRoom=0.25 nodeRoom=2", "change - " + casCores + ": 1.25 cores, closes N-CAP", isNotReady}},
-		{"rule 3: a pool and the autoscaler", lacking, fiveNodes + strings.Replace(noLimits, "320000", "11", 1), pool("general", "limits: {cpu: '8500m'}", used, "True"),
-			[]string{"N-AUTO Watch: " + short + " cpuRoom=1.5 nodeRoom=2", isReady}},
+		{"rule 3: a pool and the autoscaler", lacking, fiveNodes + strings.Replace(noLimits, "320000", "11", 1), pool("general", "limits: {cpu: '9'}", used, "True"),
+			[]string{"N-AUTO Watch: " + short + " cpuRoom=2 nodeRoom=2", isReady}},
 		{"rule 3, unsure: the autoscaler does not say its cores", lacking, fiveNodes + ", memory_limits_bytes/maximum 6.4e+15", "",
 			[]string{"N-CAP Gives: " + short + " cpuRoom=0 nodeRoom=2", "change - " + casCores + ": 1.5 cores, closes N-CAP", unknownRoom, isNotReady}},
 
@@ -199,7 +213,7 @@ func TestNodeAutoscaling(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			in := loaded(t, 300)
 			in.Clusters[0].Endpoint.CoachNodePools = tc.pools != ""
-			res := reviewed(t, in, ready+strings.TrimPrefix(tc.pools, "---\n---\n"), placed(tc.cores, across(collect.QueryNodeAutoscaler, tc.scaler)))
+			res := reviewed(t, in, ready+strings.TrimPrefix(tc.pools, "---\n---\n"), aside(t, tc.cores, across(collect.QueryNodeAutoscaler, tc.scaler)))
 			expect(t, "the nodes", ofNodes(t, res), tc.want)
 		})
 	}

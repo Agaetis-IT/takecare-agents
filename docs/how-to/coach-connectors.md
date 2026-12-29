@@ -96,7 +96,17 @@ In a workload cluster, the `takecare-cluster` chart has the same value as `clust
 
 Turn it on only where Karpenter is installed. Without Karpenter's CRD, the connector is not `Ready`, with the reason `CRDNotInstalled`, and every role that uses it is told so: install Karpenter, or turn the value off.
 
-A NodePool counts for its `spec.limits` less what it uses, and only when its `Ready` condition is `True`. One without a limit on CPU or memory has no bound the cluster shows: the peak then relies on the cloud, and its verdict is `Unknown`. Set limits that match what you can really get. A limit on anything else than `cpu`, `memory` and `nodes` is not compared, and makes the peaks that need the pool `Unknown`.
+A NodePool counts for its `spec.limits` less what it uses, and only when its `Ready` condition is `True`. One without a limit on CPU or memory has no bound the cluster shows: the peak then relies on the cloud, and its verdict is `Unknown`. Set limits that match what you can really get, and set both: a NodePool with only `limits.cpu` gives `Unknown` each time memory is what lacks, and the finding then says `memoryRoom` is `unbounded`.
+
+```yaml
+# a Karpenter NodePool
+spec:
+  limits:
+    cpu: "200"
+    memory: 800Gi
+```
+
+A limit pays for whole nodes, of the size of those you have: 15 cores left are three nodes of 4 cores. A limit on anything else than `cpu`, `memory` and `nodes` is not compared, and makes the peaks that need the pool `Unknown`.
 
 ### The cluster autoscaler
 
