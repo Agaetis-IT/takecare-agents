@@ -205,6 +205,81 @@ func TestAttest(t *testing.T) {
 	}
 }
 
+// The Coach's routes do not all admit the same callers: the operator is
+// expected beside the agent on its cluster connectors' routes, alone on
+// its metrics route, and nowhere else but on its A2A route.
+func TestAttestCoach(t *testing.T) {
+	const (
+		agentName = "takecare-coach-c"
+		prefix    = "role-coach-1-c-"
+		model     = prefix + "model-7-default"
+		cluster   = prefix + "mcp-10-kubernetes"
+		both      = prefix + "mcp-4-both" // bound as cluster and as changes
+		theMap    = prefix + "mcp-3-map"
+		changes   = prefix + "mcp-11-deployments"
+		metrics   = prefix + "mcp-10-prometheus"
+		a2a       = prefix + "a2a"
+	)
+	agent := bib.Subject(attestEngine, agentName)
+	inForce := map[string][]string{
+		model: {agent}, cluster: {agent, attestOperator}, both: {agent, attestOperator}, theMap: {agent}, changes: {agent},
+		metrics: {attestOperator}, a2a: {attestOperator},
+	}
+	for _, tt := range []struct {
+		name, route string // the route whose policy differs, none for ""
+		subjects    []string
+	}{
+		{"in force", "", nil},
+		{"the operator missing on a cluster route", cluster, []string{agent}},
+		{"the operator missing on a route bound as cluster and changes", both, []string{agent}},
+		{"the agent missing on a cluster route", cluster, []string{attestOperator}},
+		{"the operator on the map's route", theMap, []string{agent, attestOperator}},
+		{"the operator on a changes route", changes, []string{agent, attestOperator}},
+		{"the operator on the model's route", model, []string{agent, attestOperator}},
+		{"the agent on the metrics route", metrics, []string{agent, attestOperator}},
+		{"the agent alone on the metrics route", metrics, []string{agent}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			o := ownAgentObj(true)
+			o.SetName(agentName)
+			o.SetLabels(map[string]string{v1alpha1.LabelRole: "coach", ownerLabel: "c", ownerNSLabel: attestNS})
+			coach := &v1alpha1.TakeCareCoach{Name: "c", Namespace: attestNS}
+			coach.Spec.Connectors = v1alpha1.CoachConnectors{
+				Cluster: []string{"kubernetes", "both"}, Metrics: "prometheus", Map: "map", Changes: []string{"deployments", "both"},
+			}
+			objs := []client.Object{o, coach}
+			for name, subjects := range inForce {
+				if name == tt.route {
+					subjects = tt.subjects
+				}
+				r := roleRouteObj(name, "backend")
+				r.SetLabels(map[string]string{routes.RoleLabel: "coach.c"})
+				objs = append(objs, r, bibPolicy(name, attestKeys.Issuer, subjects...))
+			}
+			w := &Runner{
+				Client:          fake.NewClientBuilder().WithScheme(attestScheme(t)).WithObjects(objs...).Build(),
+				EngineNamespace: attestEngine, AgentKinds: (&kagent0103.Agents{}).AgentTypes(),
+				Bib: &roleagent.Bib{Sidecar: bib.Sidecar{Image: attestImage}, Keys: func() bib.Keys { return attestKeys }, Operator: attestOperator},
+			}
+			got, err := w.attest(t.Context(), &v1alpha1.TakeCareIntendant{Name: "i", Namespace: attestNS}, attestGW)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, drift := v1alpha1.BibInForce, []v1alpha1.BibDrift(nil)
+			if tt.route != "" {
+				state = v1alpha1.BibMissing
+				drift = []v1alpha1.BibDrift{{Reason: v1alpha1.BibDriftSubject, Agent: agentName, Ref: "AgentgatewayPolicy/" + tt.route + "-bib"}}
+			}
+			if got.states[agentName] != state {
+				t.Errorf("state %q, want %q", got.states[agentName], state)
+			}
+			if diff := cmp.Diff(drift, got.drift); diff != "" {
+				t.Errorf("drift (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // The attestation joins the inventory's items of TakeCare's agents, and
 // its drift lines are counted whole and listed up to 50.
 func TestAttestationApply(t *testing.T) {

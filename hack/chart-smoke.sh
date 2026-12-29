@@ -983,7 +983,8 @@ role_token() {
 
 # op_token: a two-hour token of the operator's own account for the
 # gateway's audience: the subject the Intendant's and the Mécano's MCP
-# routes admit besides their agent (spec 16 §17.1, lot B2).
+# routes, and the Coach's cluster ones, admit besides their agent (spec 16
+# §17.1, lot B2; spec 19 §11).
 op_token() {
   kubectl -n "$NS" create token takecare-operator --audience takecare-gateway --duration=2h
 }
@@ -1722,14 +1723,16 @@ spec:
   connectors: { cluster: [kubernetes], metrics: prometheus }
 EOF
   local cagent=takecare-coach-smoke-coach ctoken croute="${gw}/mcp/${NS}/coach.smoke-coach/prometheus"
-  role_bib_state coach smoke-coach "$cagent"
+  # Its cluster route admits its agent and the operator, whose collector
+  # reads the objects there.
+  ctoken="$(role_token "$cagent")"
+  role_bib_verify coach smoke-coach "$cagent" "$ctoken" "${gw}/mcp/${NS}/coach.smoke-coach/kubernetes" "$optoken"
   check "the argument rule on the Coach's metrics route is Accepted and Attached" \
     bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy role-coach-11-smoke-coach-mcp-10-prometheus-calls -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
   check "ConnectorsReady says that the Coach's metrics route is not proven yet" \
     bash -c "for _ in \$(seq 30); do m=\$(kubectl -n ${NS} get takecarecoach smoke-coach -o jsonpath='{.status.conditions[?(@.type==\"ConnectorsReady\")].message}'); [[ \$m == *'metrics connector prometheus is not queried: '*'is not proven yet'* ]] && exit 0; sleep 2; done; exit 1"
   check "the Coach's agent is given its cluster connector and no metrics tool" \
     bash -c "t=\$(kubectl -n kagent get agent ${cagent} -o jsonpath='{range .spec.declarative.tools[*]}{.mcpServer.name}={.mcpServer.toolNames}{\"\\n\"}{end}') && [[ \$t == *resources_list* && \$t != *prometheus* && \$t != *execute_query* ]]"
-  ctoken="$(role_token "$cagent")"
   check "the operator's own token is let through the Coach's metrics route (200)" \
     bib_wait_code 200 "$optoken" "$croute"
   check "the Coach's own agent is refused on it (403)" \

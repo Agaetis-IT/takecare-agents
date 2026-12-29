@@ -681,7 +681,6 @@ The engine is the other roles': a kagent `Agent` named `takecare-coach-<name>`, 
 
 **Limits of the run:**
 
-- While a Coach's Bib is in force, the gateway admits the agent alone on the Coach's `cluster` routes: the operator's collection is refused, and its reviews complete with blind spots only.
 - The message gives at most 64 KiB of the floor's lines and as much of its incomplete workloads, and says how many it leaves out. The record keeps them all.
 - The agent's order of the findings is not stored: `status.findings` stays sorted by severity (§6.1).
 - A review resumed after a stop keeps its first deadline, so one resumed past it ends `Failed`: a restart never lengthens a review.
@@ -707,6 +706,7 @@ The level and destination rule is the Kiné's (spec 11 §8): at `Apprentice`, `s
 
 ## 11. Gateway, Markers and routes
 
+- **Who each route admits** (the Bib, ADR 0030, decision 5): the agent alone on the model route and on the MCP routes of the `map`, `changes`, `history` and `knowledge` connectors; the agent and the operator on those of the `cluster` connectors, which the collector reads (§4.1); the operator alone on the metrics route and on the A2A route. One exception: a connector has one route per Coach, so a connector bound as `cluster` and in another slot admits the operator too. The Intendant's attestation (spec 16 §17.1) and the Pisteur's `AGT-02` (spec 17 §5) expect exactly this.
 - **The metrics route** of the Coach admits the collector's one query tool only (`execute_query`), and the agent is given none (§9). The gateway checks tool names in the MCP authorization (`backend.mcp.authorization`) and the arguments in a route-level authorization of its own (`traffic.authorization`, action `Require`, a policy `<route>-calls`), as the Intendant's metrics route does (spec 10 §8, with its `has(mcp.methodName)` guard and its exception for the session's `GET` and `DELETE`): agentgateway's MCP authorization never sees arguments, a route-level rule does on `tools/call`.
 - **One shared package, `internal/callrule`.** The route rule, its client check, its canaries, its fail-closed tool list and its blind spot are one mechanism for the Intendant, the Coach and the Nutri (spec 20 §5.6). It is extracted from the Intendant's call rule (`internal/controller/intendant/callrule.go`) by whichever of the Coach's lot CO2 and the Nutri's lot NU1b1 lands first; the other reuses it (§19 counts the extraction in CO2). The package takes **the key set per catalogue**, never a union across roles: the Coach's catalogue admits `{query, time, limit, timeout}`, and each role's route admits its own catalogue's keys only.
 - **The argument rule is rendered per Coach.** The route is the Coach's own, so its rule holds the Coach's scope **literally**:

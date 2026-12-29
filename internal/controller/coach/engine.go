@@ -91,7 +91,7 @@ func (r *Reconciler) renderAgent(ctx context.Context, c *v1alpha1.TakeCareCoach,
 		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
 	}
 	if r.Bib != nil {
-		state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, bibRoutesOf(r.Bib, role, bibRoutes, roleagent.AgentSubject(desired), b.metricsRoute))
+		state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, bibRoutesOf(r.Bib, c, bibRoutes, roleagent.AgentSubject(desired), b.metricsRoute))
 		if err != nil {
 			return 0, err
 		}
@@ -155,10 +155,19 @@ func (r *Reconciler) hold(ctx context.Context, c *v1alpha1.TakeCareCoach, desire
 }
 
 // bibRoutesOf gives the subjects of the Coach's routes: its model and MCP
-// routes admit its agent alone; its A2A route and its metrics route, the
-// collector's, admit the operator alone (ADR 0030, decision 5).
-func bibRoutesOf(b *roleagent.Bib, role routes.Role, names []string, agent string, metrics *routes.MCP) []roleagent.Route {
-	out := append(roleagent.Routes(names, agent), b.A2A(role))
+// routes admit its agent, and those of its cluster connectors the operator
+// besides, whose collector reads them; its A2A route and its metrics route,
+// the collector's, admit the operator alone (ADR 0030, decision 5).
+func bibRoutesOf(b *roleagent.Bib, c *v1alpha1.TakeCareCoach, names []string, agent string, metrics *routes.MCP) []roleagent.Route {
+	role := roleOf(c)
+	beside, _ := coachagent.OperatorRoutes(c)
+	out := roleagent.Routes(names, agent)
+	for i := range out {
+		if beside[out[i].Name] {
+			out[i].Subjects = []string{b.Operator, agent}
+		}
+	}
+	out = append(out, b.A2A(role))
 	if metrics != nil {
 		out = append(out, b.OnlyOperator(routes.MCPRouteName(role, metrics.Connector)))
 	}
