@@ -450,6 +450,10 @@ grafana:
       # default upstream, GHSA-7f29-272p-jhjh).
       env:
         FOLDER_ANNOTATION_RESTRICT: "true"
+      # No reload call after a change: it would take Grafana's administrator
+      # credentials in the sidecar. The dashboards are static, and Grafana
+      # reads their folder again every 30 s by itself.
+      skipReload: true
       provider:
         foldersFromFilesStructure: true
         allowUiUpdates: false
