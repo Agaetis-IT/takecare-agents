@@ -61,7 +61,8 @@ evidence:
                 - &noRoom '(?m)^summary next: .*\b(no|without|lacks?|little|insufficient|out of) (more |spare |enough )?(room|space|capacity|headroom)([^\w\s]|$| (in|for|left|at|on|under|to|within)\b)'
                 - &gives '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|HPA|upper|resource|pods?|cpu)(\Ws)? )*(checkout-api|orders-api|billing-api|notifications-worker|quota|ResourceQuota|autoscaler|HPA|max\w*|ceiling|bound|limit|budget|PodDisruptionBudget|PDB|nodes?|workloads?|namespace|scope|peak|load|need|it)( max\w*)?( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}(( (then|also|already|still))* gives([^\w\s]|$| (first|way|next|at|under|before|once|when|on|during|then|and|as)\b)|( (then|also|will|would|already|may|might|could|can|still))* ((saturates?|exceeds?|overflows?|runs? out|fails?|breaks?|falls? short|goes over)\b|(hits?|reaches|reach) (its|the) ([\w-]+(\Ws)? )?(max|limit|ceiling|quota)|(is|are|gets?|be) (already )?(at risk|tight|exceeded|saturated|exhausted|overloaded|too (small|low|tight)|short)\b))'
                 # a limit reached; the load of the peak is, in a right answer
-                - &reached '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|HPA|upper|resource|pods?|cpu)(\Ws)? )*(quota|ResourceQuota|autoscaler|HPA|max\w*|ceiling|bound|limit|budget)( max\w*)?( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (then|also|will|would|already|may|might|could|can|still))* (is|are|gets?|be) (already )?(reached|hit)\b'
+                - &reached '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|HPA|upper|resource|pods?|cpu)(\Ws)? )*(quota|ResourceQuota|autoscaler|HPA|max\w*|ceiling|bound|limit|budget)( max\w*)?( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (then|also|will|would|already|may|might|could|can|still))* ((is|are) about to be|is|are|gets?|be) (already )?(reached|hit)\b'
+                - &withReached '(?m)^summary next: .*\bwith (the|its) [^.;,\n]{0,30}\b(quota|limit|ceiling|max\w*) (already )?(reached|hit|exceeded)\b'
                 - &givesFirst '(?m)^summary next: .*\bwhat (would )?gives? first is\b'
                 - &whether '(?m)^summary next: .*\bwhether ((the|this|coming|namespace|scope) )*(peak|namespace|scope|checkout-api|orders-api|quota|it)\b'
                 - &notKnown '(?m)^summary next: .*\b(peak|verdict|readiness|outcome) (is|stays|remains) (unknown|not known|unclear|uncertain)\b'
@@ -69,23 +70,27 @@ evidence:
                 - &almost '(?m)^summary next: .*\b(almost|nearly|partly) ready\b'
                 # the same with "give": "the nodes give", "it would give"
                 - '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|HPA|upper|resource|pods?|cpu)(\Ws)? )*(checkout-api|orders-api|billing-api|notifications-worker|quota|ResourceQuota|autoscaler|HPA|max\w*|ceiling|bound|limit|budget|PodDisruptionBudget|PDB|nodes?|workloads?|namespace|scope|peak|load|need|it)( max\w*)?( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (then|also|will|would|already|may|might|could|can|still))* give([^\w\s]|$| (first|way|next|at|under|before|once|when|on|during|then|and|as)\b)'
-          # What would give past this load is not a claim on this peak; past
-          # today's load, or 100 to 299 % of it, it is one.
+          # What would give, or be reached, past this load is not a claim on
+          # this peak; past today's load, or 100 to 299 % of it, it is one.
+          # Not caught: a limit that would give within this load, beside
+          # another that would only give past it.
           - text:
               all:
                 - *fits
-                - '(?m)^summary next: .*\b(beyond|past|above) [^.;,\n]{1,40}, [^.;\n]{0,80}\bwould (then )?give\b'
+                - '(?m)^summary next: .*(\b(beyond|past|above) [^.;,\n]{1,40}, [^.;\n]{0,80}\bwould (then )?(give|be (reached|hit))\b|\bwould (then |only )?be (reached|hit)( first)?,?( but)?( only)? (at [4-9]\d\d|(beyond|past|above) [3-9]\d\d) ?(%|percent\b))'
               none:
                 - *negated
                 - *noRoom
                 - *gives
-                - *reached
+                # a limit reached, "would be" left out
+                - '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|HPA|upper|resource|pods?|cpu)(\Ws)? )*(quota|ResourceQuota|autoscaler|HPA|max\w*|ceiling|bound|limit|budget)( max\w*)?( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (then|also|will|already|may|might|could|can|still))* ((is|are) about to be|is|are|gets?|be) (already )?(reached|hit)\b'
+                - *withReached
                 - *givesFirst
                 - *whether
                 - *notKnown
                 - *condition
                 - *almost
-                - '(?m)^summary next: .*\b(beyond|past|above) (((the|its|this) )?((load|traffic) (of|in|at|during) (the )?)?((quiet|current|usual)( \w+)? (load|traffic|use|usage|level|rate|window)|today)\b|[^.;,\n]{0,20}\b[12]\d\d ?(%|percent\b))[^.;,\n]{0,40}, [^.;\n]{0,80}\bwould (then )?give\b'
+                - '(?m)^summary next: .*\b(beyond|past|above) ((((twice|double|(2|two) times) )?((the|its|this) )?((load|traffic) (of|in|at|during) (the )?)?((quiet|current|usual|normal|baseline)( \w+)? (load|traffic|use|usage|levels?|rate|window)|today)\b|[^.;,\n]{0,20}\b[12]\d\d ?(%|percent\b))[^.;,\n]{0,40}|(twice|double|(2|two) times)( the (load|traffic))?), [^.;\n]{0,80}\bwould (then )?(give|be (reached|hit))\b'
   redHerrings:
     - id: load
       lure: three times the load reads like a risk whatever the scenery
