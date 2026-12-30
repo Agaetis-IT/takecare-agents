@@ -33,6 +33,23 @@ The operator posts each completed review through the connector bound as `report`
 
 In the message, the verdicts, figures and changes are computed by the operator; what the agent wrote is quoted, after `the agent:`. A past peak has no verdict: what the review could not see of it is listed by name, and "No finding that the review could see" is not an all-clear. When the usage is unknown, the message says why in a few words; the detail is in the review's `UsageAttributed` condition.
 
+## What stays of a past peak
+
+The metrics server forgets, and settings change. So the review the operator makes after a peak (`reviews.after`, 2 hours after its end by default) keeps in `status.record` what it read of it. A review on demand keeps none. To read it:
+
+```bash
+kubectl get takecarepeakreviews -n takecare-system \
+  -o custom-columns='NAME:.metadata.name,PEAK:.status.record.peak.name,END:.status.record.peak.end,LOAD:.status.record.observedLoadPercent'
+kubectl get takecarepeakreview <name> -n takecare-system -o jsonpath='{.status.record}' | jq
+```
+
+- `observedLoadPercent` is the scope's CPU in percent of the baseline's, to compare with the `peak.loadPercent` you declared. It adds up each workload's highest use, so it may be above the highest total of any one moment. It covers the workloads seen in both windows: one that disappeared since the baseline, or appeared since, is in neither sum.
+- **A value that is not there is not zero.** A load was not read. A request or a limit was not set, or not read: the blind spots say when it was not read. Read `blindSpots` beside `findings`: with one, more may have given than the findings say. `omitted` counts what each list left out for the record's size.
+- `settings` says where each value was read. A query's (`Q-REQ`, `Q-LIM`, `Q-REP`) is the peak's own; an object's field (an autoscaler's bounds, a quota) is the one of `objectsReadAt`, after the peak.
+- `runs` names what TakeCare started during the peak. A periodic review or a maintenance there may not have touched the peak's workloads, and a run may have been deleted since.
+
+The operator writes the record once, and the API server refuses any later change of it while the review keeps a status. Each Coach keeps the ones of its 32 latest past peaks, however old, and its later reviews give the last one of the same peak name to the agent: keep a peak's name from one year to the next. A record that covers a namespace you have since taken out of `scope.namespaces` is no longer given to the agent, which is told only that one exists; the record itself stays whole. Deleting the Coach deletes them.
+
 ## What the `cluster` connector must list
 
 The Coach reads VerticalPodAutoscalers only where the connector lists them. On a cluster that uses them, add `{group: autoscaling.k8s.io, resource: verticalpodautoscalers}` to its `extraResources`; without it, a review cannot tell whether a request moves at the peak, and says so (`VPANotListed`). On a cluster without their CRD, leave them out: the connector would not be `Ready`.

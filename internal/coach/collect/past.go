@@ -116,7 +116,7 @@ func (rv *review) replay(namespace string, u *usage, peak v1alpha1.PeakName) {
 		if most := u.answers[QueryLimits]; most[limit] > 0 && 10*used >= 9*most[limit] {
 			gave(v1alpha1.CheckPastMemory, v1alpha1.PeakWouldHaveGiven, "apps", s.kind, s.name,
 				v1alpha1.PeakFact{Name: "workingSet", Value: strconv.FormatInt(int64(math.Ceil(used)), 10), From: of(QueryMemory, s)},
-				v1alpha1.PeakFact{Name: "memoryLimit", Value: strconv.FormatInt(int64(most[limit]), 10), From: of(QueryLimits, s)})
+				v1alpha1.PeakFact{Name: factMemoryLimit, Value: strconv.FormatInt(int64(most[limit]), 10), From: of(QueryLimits, s)})
 		}
 	}
 	rv.unmeasured(namespace, u, peak)

@@ -579,12 +579,36 @@ func TestPrevious(t *testing.T) {
 		{Peak: winter, Review: "springs", Findings: []string{"f2"}},
 		{Peak: spring, Review: "springs", Findings: []string{"f1"}},
 	}
-	if d := cmp.Diff(want, previous(h, now)); d != "" {
+	scope := []v1alpha1.Namespace{shop}
+	if d := cmp.Diff(want, previous(h, now, scope)); d != "" {
 		t.Error(d)
 	}
 	h[3].Status.Findings = h[3].Status.Findings[:1]
-	if got := previous(h, now); got[0].Review != "older" || got[0].Verdict != v1alpha1.PeakAtRisk || got[0].Findings == nil {
+	if got := previous(h, now, scope); got[0].Review != "older" || got[0].Verdict != v1alpha1.PeakAtRisk || got[0].Findings == nil {
 		t.Errorf("winter's %+v", got[0])
+	}
+	// Each finding on a namespace the scope no longer has is counted, whether
+	// its id or its object says so, and a review left with none still stands.
+	object := func(on v1alpha1.Namespace) *v1alpha1.ObjectReference {
+		return &v1alpha1.ObjectReference{Kind: "Deployment", Namespace: string(on), Name: "x"}
+	}
+	h[3].Status.Findings = []v1alpha1.PeakFinding{
+		{ID: "H-MAX/winter/billing/Deployment/x", Peak: winter, Object: object(billing)},
+		{ID: "H-MAX/winter/billing/Deployment/y", Peak: winter},
+		{ID: "cut short", Peak: winter, Object: object(billing)},
+		{ID: "H-MAX/winter/shop/Deployment/x", Peak: winter, Object: object(shop)},
+		{ID: "N-CPU/winter", Peak: winter},
+		{ID: "H-MAX/spring/billing/Deployment/x", Peak: spring, Object: object(billing)},
+	}
+	want = []coachagent.Previous{
+		{Peak: winter, Review: h[3].Name, Findings: []string{"H-MAX/winter/shop/Deployment/x", "N-CPU/winter"}, LeftOut: 3},
+		{Peak: spring, Review: h[3].Name, Findings: []string{}, LeftOut: 1},
+	}
+	if d := cmp.Diff(want, previous(h, now, scope)); d != "" {
+		t.Error(d)
+	}
+	if got := previous(h, now, []v1alpha1.Namespace{ns, billing, shop}); len(got[0].Findings) != 5 || got[0].LeftOut+got[1].LeftOut != 0 {
+		t.Errorf("a wider scope: %+v", got)
 	}
 }
 
