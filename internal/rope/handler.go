@@ -59,7 +59,8 @@ func (h *handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 // conversation's first turn, and waits for that turn, at most the Guide's
 // waitSeconds, then returns its task as it stands; the caller reads it
 // again with get. The record's name comes from the caller and the message
-// id, so that a send retried with the same message finds its record.
+// id, so that a send retried with the same message finds its record: it
+// gets the turn, or writes it when the first send stopped before it did.
 func (h *handler) open(ctx context.Context, m *a2a.Message, mode v1alpha1.ConversationMode) (a2a.SendMessageResult, error) {
 	c := callOf(ctx)
 	g := c.guide
@@ -68,33 +69,67 @@ func (h *handler) open(ctx context.Context, m *a2a.Message, mode v1alpha1.Conver
 		turn = 1
 	}
 	name, digest := Name(g.Name, c.caller.Name, m.ID), Digest(c.caller.Name, m.ID)
-	if conv, found, err := h.get(ctx, name); err != nil {
+	conv, err := h.opened(ctx, h.s.Reader, name, digest, mode)
+	if err != nil {
 		return nil, err
-	} else if found {
-		// A send retried with the same message: its own record, never
-		// another caller's or another message's.
-		if !owns(conv, g.Name, c.caller, mode) || conv.Labels[MessageLabel] != digest {
-			return nil, errReused
-		}
+	}
+	if conv != nil && len(conv.Status.Turns) > 0 {
 		return h.wait(ctx, conv, turn)
 	}
 	masked, reason, phrase, err := h.screen(ctx, text(m))
 	if err != nil {
 		return nil, err
 	}
-	if reason == "" {
-		if err := h.admit(ctx); err != nil {
+	if conv == nil && reason == "" {
+		full, err := h.full(ctx, g)
+		if err != nil {
+			return nil, err
+		}
+		if full {
+			if conv, err = h.opened(ctx, h.s.APIReader, name, digest, mode); err != nil {
+				return nil, err
+			}
+			if conv == nil {
+				return nil, h.queueFull(ctx)
+			}
+		}
+	}
+	// The record and its turn are two writes: a connection that drops
+	// between them stops neither.
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
+	if conv == nil {
+		if conv, err = h.create(wctx, name, digest, mode); err != nil {
 			return nil, err
 		}
 	}
-	conv, err := h.create(ctx, name, digest, mode, masked, reason, phrase)
-	if err != nil {
-		return nil, err
-	}
-	if reason != "" {
-		return taskOf(conv, g, turn), nil
+	if len(conv.Status.Turns) == 0 {
+		if conv, _, err = h.next(wctx, conv, digest, masked, reason, phrase); err != nil {
+			return nil, err
+		}
 	}
 	return h.wait(ctx, conv, turn)
+}
+
+// writeTimeout bounds the writes that open a record.
+const writeTimeout = 10 * time.Second
+
+// opened reads the record a message opened, nil when there is none: its
+// caller's own, never another caller's or another message's (errReused).
+func (h *handler) opened(ctx context.Context, r client.Reader, name, digest string, mode v1alpha1.ConversationMode) (*v1alpha1.TakeCareConversation, error) {
+	c := callOf(ctx)
+	conv, found, err := h.get(ctx, r, name)
+	if err != nil || !found {
+		return nil, err
+	}
+	if !owns(conv, c.guide.Name, c.caller, mode) || conv.Labels[MessageLabel] != digest {
+		return nil, errReused
+	}
+	if t := conv.Status.Turns; len(t) > 0 && t[0].MessageDigest != "" && t[0].MessageDigest != digest {
+		// Its own turn was never written, and a next message took the first.
+		return nil, errReused
+	}
+	return conv, nil
 }
 
 // screen masks a question for the record, or says why it is refused with
@@ -125,20 +160,13 @@ func (h *handler) screen(ctx context.Context, question string) (masked, reason, 
 	return masked, "", "", nil
 }
 
-// admit refuses a turn beyond the Guide's concurrency and queue: HTTP 429
-// with Retry-After, and no record.
-func (h *handler) admit(ctx context.Context) error {
+// queueFull refuses a turn beyond the Guide's concurrency and queue: HTTP
+// 429 with Retry-After, and no record.
+func (h *handler) queueFull(ctx context.Context) error {
 	c := callOf(ctx)
-	full, err := h.full(ctx, c.guide)
-	if err != nil {
-		return internal(ctx, err, "read the Ranger or the conversations")
-	}
-	if full {
-		c.tooMany = true
-		h.s.Metrics.Refuse(c.guide.Name, RefusedQueueFull)
-		return errQueueFull
-	}
-	return nil
+	c.tooMany = true
+	h.s.Metrics.Refuse(c.guide.Name, RefusedQueueFull)
+	return errQueueFull
 }
 
 // taskOf is the task of a record's turn: the record's own for a
@@ -150,9 +178,9 @@ func taskOf(conv *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, turn
 	return TurnTask(conv, g, turn)
 }
 
-// create writes the record and its first turn: the masked question, or,
-// for a refused one, no text and the turn's end at once (spec 16 §9).
-func (h *handler) create(ctx context.Context, name, digest string, mode v1alpha1.ConversationMode, masked, reason, phrase string) (*v1alpha1.TakeCareConversation, error) {
+// create writes the record a message opens, with no turn yet, or returns
+// the one a concurrent send of the same message created.
+func (h *handler) create(ctx context.Context, name, digest string, mode v1alpha1.ConversationMode) (*v1alpha1.TakeCareConversation, error) {
 	c := callOf(ctx)
 	g := c.guide
 	channel := v1alpha1.ChannelRope
@@ -166,11 +194,11 @@ func (h *handler) create(ctx context.Context, name, digest string, mode v1alpha1
 	if err := h.s.Writer.Create(ctx, conv); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			// A concurrent send of the same message: its record stands.
-			existing, found, gerr := h.get(ctx, name)
-			if gerr != nil || !found || !owns(existing, g.Name, c.caller, mode) || existing.Labels[MessageLabel] != digest {
-				return nil, errReused
+			existing, err := h.opened(ctx, h.s.APIReader, name, digest, mode)
+			if err == nil && existing == nil {
+				err = errReused // deleted since
 			}
-			return existing, nil
+			return existing, err
 		}
 		return nil, internal(ctx, err, "create the conversation")
 	}
@@ -178,18 +206,11 @@ func (h *handler) create(ctx context.Context, name, digest string, mode v1alpha1
 		// conv is now what the API server stored: it dropped the field, its
 		// CRD being older than the operator, and the record would be lost to
 		// its own caller.
-		if err := h.s.Writer.Delete(ctx, conv); err != nil {
+		if err := h.s.Writer.Delete(ctx, conv, client.Preconditions{UID: &conv.UID}); err != nil {
 			log.FromContext(ctx).Error(err, "delete a conversation stored without its caller", "conversation", conv.Name)
 		}
 		return nil, internal(ctx, errOldCRD, "create the conversation")
 	}
-	before := conv.DeepCopy()
-	r := h.refusal(ctx, conv, reason, phrase)
-	addTurn(&conv.Status, c.caller.Name, digest, metav1.NewTime(h.s.now()), masked, r)
-	if err := h.s.Writer.Status().Patch(ctx, conv, client.MergeFrom(before)); err != nil {
-		return nil, internal(ctx, err, "record the question")
-	}
-	h.refused(ctx, conv, r)
 	return conv, nil
 }
 
@@ -251,7 +272,7 @@ func addTurn(st *v1alpha1.TakeCareConversationStatus, author, digest string, now
 func (h *handler) full(ctx context.Context, g *v1alpha1.TakeCareGuide) (bool, error) {
 	n, err := Active(ctx, h.s.Reader, h.s.Namespace, g.Name)
 	if err != nil {
-		return false, err
+		return false, internal(ctx, err, "count the Guide's conversations")
 	}
 	return n >= int(g.Spec.Rope.Concurrency)+int(g.Spec.Rope.QueueOrDefault()), nil
 }
@@ -273,6 +294,7 @@ func Active(ctx context.Context, c client.Reader, namespace, guide string) (int,
 
 // wait reads the record until the turn ends (turn 0: the lead climber's
 // one) or the Guide's waitSeconds pass, counted from the turn's question.
+// A late read, with fewer turns than conv, is passed over.
 func (h *handler) wait(ctx context.Context, conv *v1alpha1.TakeCareConversation, turn int) (a2a.SendMessageResult, error) {
 	g := callOf(ctx).guide
 	poll := h.s.Poll
@@ -293,18 +315,21 @@ func (h *handler) wait(ctx context.Context, conv *v1alpha1.TakeCareConversation,
 			return nil, ctx.Err()
 		case <-time.After(poll):
 		}
-		if latest, found, err := h.get(ctx, conv.Name); err != nil {
+		switch latest, found, err := h.get(ctx, h.s.Reader, conv.Name); {
+		case err != nil:
 			return nil, err
-		} else if found {
+		case found && latest.UID != conv.UID:
+			return nil, a2a.ErrTaskNotFound
+		case found && len(latest.Status.Turns) >= len(conv.Status.Turns):
 			conv = latest
 		}
 	}
 	return taskOf(conv, g, turn), nil
 }
 
-func (h *handler) get(ctx context.Context, name string) (*v1alpha1.TakeCareConversation, bool, error) {
+func (h *handler) get(ctx context.Context, r client.Reader, name string) (*v1alpha1.TakeCareConversation, bool, error) {
 	var conv v1alpha1.TakeCareConversation
-	switch err := h.s.Reader.Get(ctx, client.ObjectKey{Namespace: h.s.Namespace, Name: name}, &conv); {
+	switch err := r.Get(ctx, client.ObjectKey{Namespace: h.s.Namespace, Name: name}, &conv); {
 	case apierrors.IsNotFound(err):
 		return nil, false, nil
 	case err != nil:
@@ -330,11 +355,11 @@ func (h *handler) GetTask(ctx context.Context, req *a2a.GetTaskRequest) (*a2a.Ta
 	if (turn > 0) != (mode == v1alpha1.ModeFull) {
 		return nil, a2a.ErrTaskNotFound
 	}
-	conv, found, err := h.get(ctx, name)
+	conv, found, err := h.get(ctx, h.s.Reader, name)
 	if err != nil {
 		return nil, err
 	}
-	if !found || !owns(conv, c.guide.Name, c.caller, mode) || turn > len(conv.Status.Turns) {
+	if !found || !owns(conv, c.guide.Name, c.caller, mode) || turn > max(len(conv.Status.Turns), 1) {
 		return nil, a2a.ErrTaskNotFound
 	}
 	return taskOf(conv, c.guide, turn), nil

@@ -188,7 +188,7 @@ func newFixtureReading(t *testing.T, reader func(client.Client) client.Reader, o
 	if reader != nil {
 		r = reader(c)
 	}
-	server := &Server{Reader: r, Writer: c, Namespace: ns, Host: "rope.example.test", Metrics: m, Poll: time.Millisecond,
+	server := &Server{Reader: r, APIReader: c, Writer: c, Namespace: ns, Host: "rope.example.test", Metrics: m, Poll: time.Millisecond,
 		Tracer: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)).Tracer("test"),
 		Now:    func() time.Time { return start.Add(time.Duration(tick.Add(1)) * time.Second) }}
 	f := &fixture{t: t, c: c, srv: httptest.NewUnstartedServer(server), metrics: m, spans: spans}

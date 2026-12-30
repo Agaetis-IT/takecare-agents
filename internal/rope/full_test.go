@@ -317,7 +317,7 @@ func TestFullConcurrentTurns(t *testing.T) {
 	if err := f.c.Status().Patch(context.Background(), &stored, client.MergeFrom(before)); err != nil {
 		t.Fatal(err)
 	}
-	h := &handler{s: &Server{Reader: f.c, Writer: &staleFirst{Client: f.c, name: conv.Name, stale: before}, Namespace: ns}}
+	h := &handler{s: &Server{Reader: f.c, APIReader: &staleFirst{Client: f.c, name: conv.Name, stale: before}, Writer: f.c, Namespace: ns}}
 	ctx := context.WithValue(context.Background(), callKey{}, &call{guide: guideFixture(), caller: bib.Caller{Name: personAlice, Kind: v1alpha1.CallerPerson}})
 	_, _, err := h.next(ctx, before, Digest(personAlice, "m-this"), "this one", "", "")
 	if err == nil || !strings.Contains(err.Error(), "running") {

@@ -200,9 +200,10 @@ func terminal(c *v1alpha1.TakeCareConversation) bool {
 
 // turnEnded says whether a record's turn has ended: turn 0 is a
 // lead-climber call's one; a conversation's turn n has ended once a later
-// one exists or the record's last turn has.
+// one exists or the record's last turn has, or, its first turn never
+// written, once the operator ended the record.
 func turnEnded(c *v1alpha1.TakeCareConversation, n int) bool {
-	if n == 0 || len(c.Status.Turns) == n {
+	if n == 0 || len(c.Status.Turns) == n || len(c.Status.Turns) == 0 {
 		return terminal(c)
 	}
 	return len(c.Status.Turns) > n
@@ -248,15 +249,19 @@ var recordName = regexp.MustCompile(`^guide-[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 // the Guide's own refusal, is completed with the lead climber's artifact;
 // the Guide's question back is input-required, its text in the status
 // message and the artifact; a question the endpoint refused is rejected
-// with its fixed phrase; any other end is failed with a fixed phrase.
+// with its fixed phrase; any other end is failed with a fixed phrase, a
+// first turn the endpoint never wrote included.
 func TurnTask(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, n int) *a2a.Task {
 	t := &a2a.Task{ID: a2a.TaskID(TaskID(c.Name, n)), ContextID: c.Name}
-	if n < 1 || n > len(c.Status.Turns) {
+	if n < 1 || n > max(len(c.Status.Turns), 1) {
 		t.Status = a2a.TaskStatus{State: a2a.TaskStateUnspecified}
 		return t
 	}
-	turn := &c.Status.Turns[n-1]
-	last := n == len(c.Status.Turns)
+	turn := &v1alpha1.ConversationTurn{Time: c.CreationTimestamp}
+	if len(c.Status.Turns) > 0 {
+		turn = &c.Status.Turns[n-1]
+	}
+	last := n >= len(c.Status.Turns)
 	when := turn.Time.Time
 	if last && c.Status.CompletedAt != nil {
 		when = c.Status.CompletedAt.Time

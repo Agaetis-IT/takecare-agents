@@ -212,14 +212,15 @@ func TestSameMessageAgain(t *testing.T) {
 }
 
 // restarted is another replica of the endpoint, or the same one started
-// again: nothing of the first but the cluster. reader and writer inject a
-// late read.
+// again: nothing of the first but the cluster. reader injects a late
+// cache; writer, which serves the reads outside the cache too, a write
+// that fails or a record that changes between a read and its write.
 func restarted(f *fixture, reader client.Reader, writer client.Client) (*handler, context.Context) {
 	g := guideFixture()
 	g.Spec.Rope.WaitSeconds = 0
 	caller := bib.Caller{Name: personAlice, Kind: v1alpha1.CallerPerson, Subject: aliceSubject}
 	caller.Issuer.Issuer = issuerURL
-	return &handler{s: &Server{Reader: reader, Writer: writer, Namespace: ns, Metrics: f.metrics}},
+	return &handler{s: &Server{Reader: reader, APIReader: writer, Writer: writer, Namespace: ns, Metrics: f.metrics}},
 		context.WithValue(context.Background(), callKey{}, &call{guide: g, caller: caller})
 }
 
