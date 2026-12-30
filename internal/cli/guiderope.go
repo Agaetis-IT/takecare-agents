@@ -72,12 +72,52 @@ func (e *ropeRefusal) Error() string {
 	return msg
 }
 
-// ropeDropped is a call that got no HTTP answer: the connection could not
-// be made, or it dropped. The Rope may have served the call.
+// ropeDropped is a call that got no answer of the Rope, or a cut one: the
+// connection could not be made, it dropped, or the gateway answered for a
+// Rope it did not reach. The Rope may have served the call.
 type ropeDropped struct{ err error }
 
 func (e *ropeDropped) Error() string { return e.err.Error() }
 func (e *ropeDropped) Unwrap() error { return e.err }
+
+// ropeBody is an answer's body: a read that fails other than at its end is
+// a dropped connection, and so is an end before any byte when the headers
+// gave no length.
+type ropeBody struct {
+	io.ReadCloser
+	empty bool // no byte read, and none announced
+}
+
+func (b *ropeBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.empty = b.empty && n == 0
+	if err != nil && (b.empty || !errors.Is(err, io.EOF)) {
+		err = &ropeDropped{err}
+	}
+	return n, err
+}
+
+// twice makes a call once more, and only once, when it was dropped and the
+// person still waits: a read, or the same message (spec 16 §6.3).
+func twice[T any](ctx context.Context, call func() (T, error)) (T, error) {
+	v, err := call()
+	if _, dropped := errors.AsType[*ropeDropped](err); dropped && ctx.Err() == nil {
+		return call()
+	}
+	return v, err
+}
+
+// ropeTurnError is a turn's reads that failed, in the conversation that
+// holds its answer.
+type ropeTurnError struct {
+	conversation string
+	err          error
+}
+
+func (e *ropeTurnError) Error() string {
+	return "conversation " + e.conversation + ": " + e.err.Error()
+}
+func (e *ropeTurnError) Unwrap() error { return e.err }
 
 // ropeTransport pins every request to the Rope's scheme and host and adds
 // the person's token to it, asked for before each request: a token that
@@ -100,16 +140,23 @@ func (t *ropeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
 	r.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := t.next.RoundTrip(r)
+	if _, untrusted := errors.AsType[*tls.CertificateVerificationError](err); untrusted {
+		return nil, err
+	}
 	if err != nil {
 		return nil, &ropeDropped{err}
 	}
 	switch resp.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		_ = resp.Body.Close()
+		return nil, &ropeDropped{fmt.Errorf("the gateway answered HTTP %d", resp.StatusCode)}
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxPhrase))
 		_ = resp.Body.Close()
 		phrase, _, _ := strings.Cut(strings.TrimSpace(string(body)), "\n")
 		return nil, &ropeRefusal{status: resp.StatusCode, phrase: phrase, retryAfter: resp.Header.Get("Retry-After")}
 	}
+	resp.Body = &ropeBody{ReadCloser: resp.Body, empty: resp.ContentLength < 0}
 	return resp, nil
 }
 
@@ -242,7 +289,8 @@ type ropeData struct {
 // the first turn) and never a taskId, a send that blocks on the server up
 // to the Guide's waitSeconds, then reads of the task until it ends. A send
 // that got no answer, or a cut one, is sent once more, as the same message:
-// the Rope gives a message it already has its own turn (spec 16 §6.3).
+// the Rope gives a message it already has its own turn (spec 16 §6.3). A
+// read cut the same way is made once more.
 func (r *rope) ask(ctx context.Context, conversation, question string) (*turnResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, ropeTurnLimit)
 	defer cancel()
@@ -250,10 +298,7 @@ func (r *rope) ask(ctx context.Context, conversation, question string) (*turnRes
 	msg.ContextID = conversation
 	none := 0
 	req := &a2a.SendMessageRequest{Message: msg, Config: &a2a.SendMessageConfig{HistoryLength: &none}}
-	res, err := r.client.SendMessage(ctx, req)
-	if dropped := (*ropeDropped)(nil); (errors.As(err, &dropped) || errors.Is(err, io.ErrUnexpectedEOF)) && ctx.Err() == nil {
-		res, err = r.client.SendMessage(ctx, req)
-	}
+	res, err := twice(ctx, func() (a2a.SendMessageResult, error) { return r.client.SendMessage(ctx, req) })
 	if err != nil {
 		return nil, err
 	}
@@ -261,14 +306,15 @@ func (r *rope) ask(ctx context.Context, conversation, question string) (*turnRes
 	if !ok || task.ID == "" {
 		return nil, fmt.Errorf("the Rope answered %T, not a task", res)
 	}
+	held, get := task.ContextID, &a2a.GetTaskRequest{ID: task.ID, HistoryLength: &none}
 	for !turnEnded(task.Status.State) {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, &ropeTurnError{held, ctx.Err()}
 		case <-time.After(r.poll):
 		}
-		if task, err = r.client.GetTask(ctx, &a2a.GetTaskRequest{ID: task.ID, HistoryLength: &none}); err != nil {
-			return nil, err
+		if task, err = twice(ctx, func() (*a2a.Task, error) { return r.client.GetTask(ctx, get) }); err != nil {
+			return nil, &ropeTurnError{held, err}
 		}
 	}
 	return result(task), nil
@@ -332,6 +378,9 @@ func result(t *a2a.Task) *turnResult {
 // phrase, the server's own A2A error (an unknown conversation, a turn
 // already running), or the Rope unreachable.
 func ropeError(err error, endpoint *url.URL) string {
+	if te, ok := errors.AsType[*ropeTurnError](err); ok {
+		return ropeError(te.err, endpoint) + " (conversation " + te.conversation + ")"
+	}
 	var refusal *ropeRefusal
 	var ae *a2a.Error
 	var se *agentcard.ErrStatusNotOK

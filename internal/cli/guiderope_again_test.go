@@ -5,10 +5,15 @@ package cli
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,15 +37,62 @@ const (
 
 // droppingRope is the Rope's real endpoint behind TLS, which serves each
 // send, writes its turn's answer in the record as the runner does, and
-// drops the connection instead of answering the first drops sends: before
-// any byte of the answer, or after half of it when cut is set.
+// fails the first drops sends as how says.
 type droppingRope struct {
 	t     *testing.T
 	c     client.Client
 	next  http.Handler
 	drops int
-	cut   bool
+	how   string
 	ids   []string
+	proto int
+}
+
+// How a droppingRope fails a send it served.
+const (
+	dropNoAnswer = "no answer"
+	dropCut      = "an answer cut"
+	dropCutOpen  = "an answer of no given length cut"
+	dropReset    = "a connection reset during the answer"
+	dropEmpty    = "an empty answer of no given length"
+	dropGateway  = "the gateway without the Rope"
+	wholeButBad  = "a whole answer that is not JSON-RPC"
+)
+
+// connKey is a request's TCP connection in its context.
+type connKey struct{}
+
+// fail answers a send as d.how says, half the answer at most.
+func (d *droppingRope) fail(w http.ResponseWriter, r *http.Request, answer []byte) {
+	half := answer[:len(answer)/2]
+	w.Header().Set("Content-Type", "application/json")
+	flush := func() { _ = http.NewResponseController(w).Flush() }
+	switch d.how {
+	case dropGateway:
+		http.Error(w, "upstream connect error", http.StatusServiceUnavailable)
+		return
+	case dropEmpty:
+		flush()
+		return
+	case wholeButBad:
+		w.Header().Set("Content-Length", strconv.Itoa(len(half)))
+		_, _ = w.Write(half)
+		return
+	case dropCut:
+		w.Header().Set("Content-Length", "4096")
+		_, _ = w.Write(half)
+		flush()
+	case dropCutOpen:
+		_, _ = w.Write(half)
+		flush()
+	case dropReset:
+		_, _ = w.Write(half)
+		flush()
+		c := r.Context().Value(connKey{}).(*net.TCPConn)
+		_ = c.SetLinger(0) // the close is then a reset
+		_ = c.Close()
+	}
+	panic(http.ErrAbortHandler) // net/http drops the connection, or the stream
 }
 
 func (d *droppingRope) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,15 +112,11 @@ func (d *droppingRope) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := httptest.NewRecorder()
 	d.next.ServeHTTP(rec, r)
 	if req.Method == "SendMessage" {
-		d.ids = append(d.ids, req.Params.Message.ID)
+		d.ids, d.proto = append(d.ids, req.Params.Message.ID), r.ProtoMajor
 		d.answer(r.Context())
 		if len(d.ids) <= d.drops {
-			if d.cut {
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Content-Length", "4096")
-				_, _ = w.Write(rec.Body.Bytes()[:rec.Body.Len()/2])
-			}
-			panic(http.ErrAbortHandler) // net/http drops the connection
+			d.fail(w, r, rec.Body.Bytes())
+			return
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -100,7 +148,7 @@ func (d *droppingRope) records(ctx context.Context) []v1alpha1.TakeCareConversat
 	return list.Items
 }
 
-func startDroppingRope(t *testing.T, drops int, cut bool) (*stubRope, *droppingRope) {
+func startDroppingRope(t *testing.T, drops int, how string, http2 bool) (*stubRope, *droppingRope) {
 	t.Helper()
 	s := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(s); err != nil {
@@ -120,32 +168,39 @@ func startDroppingRope(t *testing.T, drops int, cut bool) (*stubRope, *droppingR
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &droppingRope{t: t, c: c, drops: drops, cut: cut, next: &ropesrv.Server{Reader: c, Writer: c, Namespace: againNS, Metrics: m}}
-	srv := httptest.NewTLSServer(d)
+	d := &droppingRope{t: t, c: c, drops: drops, how: how, next: &ropesrv.Server{Reader: c, APIReader: c, Writer: c, Namespace: againNS, Metrics: m}}
+	srv := httptest.NewUnstartedServer(d)
+	srv.EnableHTTP2 = http2
+	srv.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		return context.WithValue(ctx, connKey{}, c.(*tls.Conn).NetConn())
+	}
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return &stubRope{srv: srv}, d
 }
 
-// The connection drops after the Rope served a question: the command
-// sends the same message once more, with the same id, and prints the
-// answer the record already holds, one turn in all, in a first question
-// as in a next one. It sends no third time (spec 16 §6.4).
+// The connection drops after the Rope served a question, or the gateway
+// answers in its place: the command sends the same message once more, with
+// the same id, and prints the answer the record already holds, one turn in
+// all, in a first question as in a next one, over HTTP/1.1 and HTTP/2. It
+// sends no third time, and none after a whole answer (spec 16 §6.4).
 func TestGuideSendsOnceMoreWhenDropped(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
+	type try struct {
+		how   string
 		drops int
-		cut   bool
 		code  int
 		sends int
-	}{
-		{"no answer", 1, false, ExitOK, 2},
-		{"an answer cut", 1, true, ExitOK, 2},
-		{"dropped twice", 2, false, ExitError, 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	}
+	tries := []try{{dropNoAnswer, 2, ExitError, 2}, {wholeButBad, 1, ExitError, 1}}
+	for _, how := range []string{dropNoAnswer, dropCut, dropCutOpen, dropReset, dropEmpty, dropGateway} {
+		tries = append(tries, try{how, 1, ExitOK, 2})
+	}
+	for i := range 2 * len(tries) {
+		tc, proto := tries[i/2], 1+i%2
+		t.Run(fmt.Sprintf("HTTP %d, %s, %d times", proto, tc.how, tc.drops), func(t *testing.T) {
 			token := testJWT(time.Now().Add(time.Hour))
 			guideEnv(t, token)
-			s, d := startDroppingRope(t, tc.drops, tc.cut)
+			s, d := startDroppingRope(t, tc.drops, tc.how, proto == 2)
 			ask := func(turns int, extra ...string) {
 				t.Helper()
 				d.ids = nil
@@ -154,8 +209,8 @@ func TestGuideSendsOnceMoreWhenDropped(t *testing.T) {
 				if code != tc.code || strings.Contains(out.String(), againAnswer) != (code == ExitOK) {
 					t.Fatalf("exit %d, want %d\nstdout:\n%s\nstderr:\n%s", code, tc.code, out, errOut)
 				}
-				if len(d.ids) != tc.sends || d.ids[0] == "" || d.ids[0] != d.ids[1] {
-					t.Errorf("message ids sent %q, want one id %d times", d.ids, tc.sends)
+				if len(d.ids) != tc.sends || d.ids[0] == "" || len(slices.Compact(slices.Clone(d.ids))) != 1 || d.proto != proto {
+					t.Errorf("message ids sent %q over HTTP %d, want one id %d times", d.ids, d.proto, tc.sends)
 				}
 				if got := d.records(t.Context()); len(got) != 1 || len(got[0].Status.Turns) != turns {
 					t.Errorf("records %+v, want one with %d turns", got, turns)
