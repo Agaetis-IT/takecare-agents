@@ -74,6 +74,9 @@ jobs:
   series:
     name: bench (${{ matrix.series.id }})
     needs: plan
+    # Never on a re-run: it could pass on the first run's approval, and it
+    # would spend the caps again. Start a new run instead.
+    if: ${{ github.run_attempt == 1 }}
     # The key's environment: its required reviewer approves before the job
     # starts, once for all the series that wait.
     environment:
@@ -101,17 +104,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # The pinned chart archives and the Docker Hub images of the demo
-      # profile, restored when the pins are the same: the e2e's two caches,
-      # under the same keys (spec 04, hack/preload-images.sh).
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: charts/*/charts
-          key: chart-deps-${{ hashFiles('hack/versions.env', 'charts/*/Chart.lock') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: bin/preload
-          key: preload-images-${{ hashFiles('hack/versions.env', 'charts/*/Chart.lock', 'hack/preload-images.sh') }}
+          # No cache in the job that holds the model key: other workflows
+          # write them, and nothing checks their content against the pins.
+          cache: false
       - name: install k3d (version and checksum from hack/versions.env)
         run: |
           set -euo pipefail
@@ -188,18 +183,22 @@ jobs:
           path: bin/bench
           if-no-files-found: error
           retention-days: 90
-      # The state of a run that did not settle (hack/dump.sh): no Secret, no
-      # message content.
+      # The cluster's state when the job failed or ran out of time
+      # (hack/dump.sh), unless the bench saved it already: no Secret, no
+      # diagnosis. Never hack/e2e.sh status here: it prints the diagnoses,
+      # and this log is public.
+      - name: cluster state on failure
+        if: failure() || cancelled()
+        env:
+          DUMP_DIR: ${{ runner.temp }}/takecare-dump
+        run: test -f "$DUMP_DIR/README.txt" || hack/dump.sh "the bench job failed" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: dump-${{ matrix.series.id }}
           path: ${{ runner.temp }}/takecare-dump
           if-no-files-found: ignore
           retention-days: 90
-      - name: cluster state on failure
-        if: failure()
-        run: hack/e2e.sh status || true
 
   # Green only when every series asked was played, at its bar where it has
   # one: a series missing, refused or cancelled is not a pass.
