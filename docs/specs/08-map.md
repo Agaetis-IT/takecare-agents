@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed |
 | Date | 2026-11-05 |
-| Related decisions | ADR 0008, 0014, 0015; specs 02, 05, 06 (§5 invariant 4, §11), 07 (§01 Intendant), 10, 13 |
+| Related decisions | ADR 0008, 0014, 0015, 0044 (Proposed, §10); specs 02, 05, 06 (§5 invariant 4, §11), 07 (§01 Intendant), 10, 13 |
 
 ## 1. Purpose
 
@@ -147,8 +147,87 @@ Runtime metrics, logs and secrets (they stay in their sources); automatic writes
 4. An alert whose labels resolve to a validated entity is keyed by that entity; one that does not is keyed by namespace plus workload.
 5. Two Docs with overlapping `scope.entities` give `ScopeOverlap` on the later one.
 
+## 10. The Map at scale (amendment, ADR 0044)
+
+Proposed with ADR 0044, which gives the reasons. **Not built yet**: §1 to §9 describe what runs until issue #428, except `entries` (§10.6), which comes with issue #596. Where this section differs from §1 to §9, it replaces them once built.
+
+### 10.1 Entries and attached objects
+
+People review entries of the types service, team, environment, data store, external dependency, runbook and observability source, with their relations and alerts. Workloads (Deployment, StatefulSet, DaemonSet, CronJob), Services, Ingresses and HTTPRoutes, ServiceAccounts and volume claims **attach** to a service by a selector and need no file. A file for one of them stays valid.
+
+A `service` entry may carry `attach`, a list of selectors:
+
+```yaml
+schemaVersion: 2
+key: service/checkout
+provenance: declared
+status: validated
+created: 2026-12-30
+owner: team/shop
+attach:
+  - kubernetes: shop
+    labels: { app.kubernetes.io/instance: checkout }
+```
+
+- `kubernetes`, required: `[<cluster>/]<namespace>`, the namespace forms of §3's `kubernetes` source.
+- `labels`, optional: one to four exact pairs, all required. Absent: every object of the five kinds in the namespace.
+- Any other type of entry with `attach` is a fault. Only validated services attach objects.
+
+An object goes to, in order: the entry whose `sources` names it; the service whose matching selector has the most label pairs; nothing, when two services tie or none matches. An object that goes to nothing is **unattached**, and listed in the survey.
+
+### 10.2 Teams and attachments
+
+The team of an entry is its `owner`, else its single `belongsTo`. A namespace is **shared** when the validated services that name it in `attach` or `sources`, and its environment entry when it has a team, do not all have the same team; no team differs from any team.
+
+- **In a namespace that is not shared**, a new object attaches; an object whose match changes follows it; an object that matches nothing any more, or ties, keeps its last service while it exists, and the survey proposes to name it in `sources`. The survey lists each of the three.
+- **In a shared namespace**, nothing attaches. The survey proposes to name each matching object in a service's `sources`.
+- At most 500 objects attach to one service. The survey counts the others.
+
+An attachment gives no right: it is no input to a connector's namespaces, a Kubernetes right, a gateway rule or an allow-list, and never the target of a tool that acts. Coverage (§7) and `ScopeOverlap` read the namespaces written in the selectors, as they read those of the sources.
+
+### 10.3 Resolution
+
+The survey records the attachments, and the Map server reads a copy as a mounted file; it still reaches no cluster. `/resolve` applies §7's rule first. On `none` only, it looks for the attached objects named after the alert's workload, else after its `service`, in the alert's cluster and namespace: one service is a hit; with several, the one whose `alertedBy` lists the alert is; otherwise `ambiguous`. The server ignores an attachment whose service, in the revision served, is not validated or has no selector on the namespace, or whose namespace is shared. A hit says its `origin`, `declared` or `derived`.
+
+### 10.4 Survey and review
+
+- The survey proposes no new entry for the five kinds. It still matches, updates and proposes to remove the existing ones.
+- A volume claim named `<template>-<statefulset>-<number>` after a listed StatefulSet goes with it.
+- A removal is proposed when three surveys in a row that could list the object did not see it, over at least two days. Before that, the review says since when it is missing, and its entry still resolves. An attached object leaves after the same delay.
+- `takecare review` shows one screen per service, one per namespace whose workloads have no usable label, and one per namespace without a service.
+
+### 10.5 Format version and relations
+
+`schemaVersion` is optional: absent, the file is version 1, the format of §4. Version 2 adds `schemaVersion` and `attach`. Every change of the format takes the next number. A server reads every version up to its own, in one Map, and refuses a revision holding a newer one, as any invalid revision (§4). Tools write the lowest version that holds the entry.
+
+A relation is declared on the entry it starts from, and never on the other. Only `dependsOn` is transitive. The inverses, which are computed and never written, are `dependencyOf` (`dependsOn`), `runs` (`runsAs`), `answersFor` (`belongsTo`), `hosts` (`deployedIn`), `observes` (`observedBy`) and `documents` (`documentedBy`); `alertedBy` has none.
+
+An attached workload derives three facts: its service `runsAs` it, it is `deployedIn` its namespace's environment, it `belongsTo` its service's team. The other kinds are attached without a relation.
+
+### 10.6 Tools
+
+| Tool | Change |
+|---|---|
+| `entry` | on a service, `attached` (the first 50: `{source, origin, relation?, rule}`), `attachedTotal`, `attachedAsOf`; `relations` and `inbound` hold declared facts only |
+| `neighbours`, `blast_radius`, `path` | each item or step gains `origin` |
+| `map_at` | none: declared facts only, since attachments have no history |
+| `entries` (new) | input, all optional: `type`, `namespace`, `cluster`, `owner`, `sources` (100 at most), `limit` (100 by default, 200 at most), `cursor`; output `{revision, total, entries: [{key, type, status, owner, matched: [{source, origin}]}], next}`; a cursor of another revision is an error |
+
+`entries` is `read`, not content. An attached object has no key.
+
+### 10.7 Acceptance criteria
+
+1. Every file of the demo Map, unchanged, loads as version 1, and every alert that resolved before resolves to the same entry.
+2. An alert on a workload that only a selector reaches resolves to its service, with `origin: derived`; one on a workload of the same label in another namespace does not.
+3. In a shared namespace, a workload labelled for either team's service attaches to neither, and the survey proposes to name it.
+4. In a namespace of one team, removing a workload's label leaves its alerts on the same service, and the survey says so.
+5. An attachment record altered by hand to name another team's service, or a service without a selector on the namespace, gives a miss.
+6. An object missing from two surveys gives no removal; from three over two days, one; a survey that could not list it does not count.
+7. A server that reads version 1 keeps serving the last valid revision when a version 2 file arrives, and its error names the version.
+8. `entries` with 100 `sources` answers in one call; a cursor used after the Map has changed is an error.
+9. On the spike's synthetic estate, the first survey gives at most 120 review screens.
+
 ## Open questions
 
-- A relation declared on one side or on both.
 - The schema's home: `api/map/` in this repository, or a package of its own.
 - The webhook secret's handling.
