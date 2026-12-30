@@ -260,7 +260,7 @@ YAML
 export DEMO_NO_DOTENV=1
 export TAKECARE_MODEL_API_KEY=e2e-placeholder TAKECARE_SLACK_BOT_TOKEN=xoxb-e2e-fake
 export TAKECARE_SLACK_ONCALL_CHANNEL=C0E2EONCALL TAKECARE_SLACK_REVIEW_CHANNEL=C0E2EREVIEW
-CHECKS_EXPECTED=105
+CHECKS_EXPECTED=119
 # The Rope's private CA, the Guide's test issuer and its key, made at each
 # run under bin/ (rope_tls, guide_turn), never in the repository.
 ROPE_DIR="${PWD}/bin/demo/rope"
@@ -878,11 +878,16 @@ run() {
   check "each Registration survey says what changed: the install's additions, then the Doc east's agent removed (spec 10 §3)" survey_reasons
   # The bench's cooldown patch and restore touch the demo Doc.
   check "a bench run that does not settle stops after a dump with every file, and no content in any (spec 04)" bench_dump
-  # Last: the Kiné's reviews, then the Mécano's maintenances, call the
-  # fake model.
+  # Last: the Kiné's reviews, the Mécano's maintenances, the Guide's turns
+  # and the Coach's reviews call the fake model. The Coach's waits, a quiet
+  # window then the 5 minutes before its first review, pass during the
+  # Mécano's step and the Guide's.
   kine_review "$inv"
+  coach_ground
   mecano_maintenance
+  coach_declared
   guide_turn
+  coach_reviews
   # Last of all, so that it covers the whole run.
   check "the demo's Grafana and its dashboards sidecar never restarted during the run (values-demo.yaml)" grafana_steady
   if [[ "$checks" -ne "$CHECKS_EXPECTED" || "$failed" -ne 0 ]]; then
@@ -1346,6 +1351,169 @@ mecano_published() {
     [[ -n "$(kubectl -n "$NS" get takecaremaintenance "$1" -o jsonpath='{.status.published}')" ]] && return 0
     sleep 3
   done
+}
+
+# coach_ground puts the demo on the scenario peak-ceiling with its incident
+# (spec 19 §13, §17): the first half of the Coach's e2e step. The three
+# minutes that follow the scenery's first two are the quiet window the
+# Coach's peak is projected from: the load is steady, and the peak the
+# scenery plays starts later. That peak is not reviewed here: P-HPA needs
+# five minutes at the maximum, which the bench waits for.
+coach_ground() {
+  log "the Coach's ground: the demo on peak-ceiling, its incident started"
+  hack/demo.sh scenario peak-ceiling
+  hack/demo.sh incident
+  COACH_QUIET=$((($(date +%s) + 179) / 60 * 60))
+  check "peak-ceiling's scenery is in place: checkout-api's autoscaler at 3 pods at most, the quota at 8 pods, orders-api's budget at its 2 pods (spec 19 §13)" \
+    bash -c "[[ \$(kubectl -n demo-apps get hpa checkout-api -o jsonpath='{.spec.minReplicas} {.spec.maxReplicas}') == '2 3' && \$(kubectl -n demo-apps get resourcequota demo-apps -o jsonpath='{.spec.hard.pods}') == 8 && \$(kubectl -n demo-apps get pdb orders-api -o jsonpath='{.spec.minAvailable}') == 2 && \$(kubectl -n demo-apps get deployment orders-api -o jsonpath='{.status.readyReplicas}') == 2 ]]"
+}
+
+# coach_declared creates the Coach once the quiet window is over, with one
+# coming peak at 300 % of it.
+coach_declared() {
+  local left=$((COACH_QUIET + 180 - $(date +%s))) next=$((($(date +%s) / 3600 + 720) * 3600)) c="kubectl -n $NS get takecarecoach coach -o jsonpath"
+  ((left <= 0)) || sleep "$left"
+  log "the Coach, with a coming peak at 300 % of the quiet window"
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareCoach
+metadata: {name: coach, namespace: $NS}
+spec:
+  level: Apprentice
+  scope: {namespaces: [demo-apps]}
+  connectors: {cluster: [kubernetes], metrics: prometheus, report: report}
+  report: {apprentice: review}
+  reviews: {after: none}
+  peaks: $(jq -cn --argjson n "$next" --argjson q "$COACH_QUIET" '[{name: "next", start: ($n | todate), end: ($n + 7200 | todate), loadPercent: 300,
+    baseline: {from: ($q | todate), to: ($q + 180 | todate)}}]')
+YAML
+  check "the Coach is Ready at Apprentice and Equipped under the list's Enforce (spec 19 §3.1, spec 18 §5)" \
+    bash -c "for _ in \$(seq 60); do [[ \$($c='{.status.level} {.status.conditions[?(@.type==\"Ready\")].status} {.status.conditions[?(@.type==\"Equipped\")].reason}') == 'Apprentice True Equipped' ]] && exit 0; sleep 5; done; exit 1"
+}
+
+# coach_review_new NAME asks the Coach for a silent review by hand, and
+# coach_review_ended NAME waits for a review's end.
+coach_review_new() {
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCarePeakReview
+metadata: {name: $1, namespace: $NS}
+spec:
+  coachRef: {kind: TakeCareCoach, name: coach}
+  trigger: OnDemand
+  silent: true
+YAML
+}
+coach_review_ended() {
+  for _ in $(seq 120); do
+    [[ "$(kubectl -n "$NS" get takecarepeakreview "$1" -o jsonpath='{.status.phase}')" =~ ^(Completed|Failed|Dropped)$ ]] && return 0
+    sleep 5
+  done
+}
+
+# coach_canaries REVIEW prints how long the canaries of a review took, in
+# milliseconds: its span "check call rule" in Jaeger. Nothing when it has
+# none.
+coach_canaries() {
+  local trace pf ms=""
+  trace="$(kubectl -n "$NS" get takecarepeakreview "$1" -o jsonpath='{.status.traceID}')"
+  kubectl -n "$NS" port-forward svc/jaeger 18688:16686 >/dev/null 2>&1 &
+  pf=$!
+  for _ in $(seq 12); do
+    sleep 5
+    ms="$(curl -s "http://localhost:18688/api/traces/${trace:-none}" |
+      jq -r '[.data[0].spans[]? | select(.operationName == "check call rule") | .duration / 1000 | floor] | first // empty' 2>/dev/null)" || ms=""
+    [[ -n "$ms" ]] && break
+  done
+  kill "$pf" 2>/dev/null || true
+  echo "$ms"
+}
+
+# coach_reviews checks the Coach's reviews (spec 19 §17), on the real
+# gateway, Prometheus and API server, with the fake model's answer
+# (test/fakellm/testdata/e2e/coach-review.json). Its PeakDeclared review:
+# the metrics route proven, the scenery's findings (others may join them
+# on a small runner, so they are looked for, not counted; the bench holds
+# the exact list), the agent's words, the floor, one post. A silent one
+# posts nothing. Then the argument rule of a scope that moved: 63 names
+# beside demo-apps, replaced four times, leave the 192 namespaces a proof
+# tries at most. The next review sends 195 canaries, one on each of them
+# and three fixed; Proven says that the gateway refused every one with the
+# rule's 403, in the minute they have. How long they took is printed.
+coach_reviews() {
+  local before="$failed" rv="" c="kubectl -n $NS get takecarecoach coach -o jsonpath" posts="[.[] | select(tostring | contains(\"Coach · \"))]" names round ms
+  local policy="agentgatewaypolicy/role-coach-5-coach-mcp-10-prometheus-calls" note='{.metadata.annotations.takecare\.agaetis\.fr/call-rule-namespaces}'
+  log "the Coach's reviews"
+  for _ in $(seq 120); do
+    rv="$(kubectl -n "$NS" get takecarepeakreviews -o jsonpath='{range .items[?(@.spec.trigger=="PeakDeclared")]}{.metadata.name}{"\n"}{end}' | head -1)"
+    [[ -n "$rv" ]] && break
+    sleep 5
+  done
+  coach_review_ended "${rv:-none}"
+  local get="kubectl -n $NS get takecarepeakreview ${rv:-none} -o"
+  check "one PeakDeclared review of the new Coach, Completed, its answer read (spec 19 §7, §9)" \
+    bash -c "[[ \$($get jsonpath='{.spec.coachRef.name} {.spec.peaks[0]} {.status.phase} {.status.reason}') == 'coach next Completed ' && \$(kubectl -n $NS get takecarepeakreviews -o json | jq '[.items[] | select(.spec.trigger == \"PeakDeclared\")] | length') == 1 ]]"
+  check "its canaries proved the argument rule of its metrics route on the gateway (spec 19 §11)" \
+    bash -c "[[ \$($get jsonpath='{.status.metricsRoute.connector} {.status.metricsRoute.verdict}') == 'prometheus Proven' ]]"
+  check "its findings hold checkout-api's maximum, the quota and orders-api's budget, its verdict NotReady (spec 19 §5)" \
+    bash -c "$get json | jq -e '([.status.findings[]? | \"\\(.id) \\(.severity)\"] | contains([\"H-MAX/next/demo-apps/Deployment/checkout-api Gives\", \"R-QUO/next/demo-apps/ResourceQuota/demo-apps Gives\", \"D-ZERO/next/demo-apps/Deployment/orders-api Tight\"])) and .status.verdicts[0].verdict == \"NotReady\"' >/dev/null"
+  check "the agent's words are beside the facts they are about: the peak's summary and the first finding's text (spec 19 §9)" \
+    bash -c "$get json | jq -e '(.status.verdicts[0].summary // \"\" | startswith(\"checkout-api gives first\")) and ([.status.findings[]? | select(.check == \"H-MAX\") | .text // \"\" | startswith(\"Gives first\")] == [true])' >/dev/null"
+  check "the floor of the coming peak is on the Coach's status, checkout-api's line in it (spec 19 §6.3)" \
+    bash -c "for _ in \$(seq 12); do $c='{range .status.floor[*]}{.peak} {.workload.name}{\"\\n\"}{end}' | grep -qx 'next checkout-api' && exit 0; sleep 5; done; exit 1"
+  for _ in $(seq 60); do
+    [[ -n "$(kubectl -n "$NS" get takecarepeakreview "${rv:-none}" -o jsonpath='{.status.published}')" ]] && break
+    sleep 3
+  done
+  fake_get fake-slack /messages >bin/demo/slack-coach.json
+  check "it is published once, to the review destination (spec 19 §10)" \
+    bash -c "[[ \$($get jsonpath='{.status.published.ok} {.status.published.destination}') == 'true review' && \$(jq -c '${posts} | map(.channel)' bin/demo/slack-coach.json) == '[\"$TAKECARE_SLACK_REVIEW_CHANNEL\"]' ]]"
+  check "its usage is attributed and measured (spec 19 §9)" \
+    bash -c "for _ in \$(seq 24); do s=\$($get jsonpath='{.status.conditions[?(@.type==\"UsageAttributed\")].status}'); [[ -n \$s ]] && { [[ \$s == True && \$($get jsonpath='{.status.usage.modelCalls}') -ge 1 ]]; exit; }; sleep 5; done; exit 1"
+  coach_review_new e2e-peaks
+  coach_review_ended e2e-peaks
+  # Its publication would follow the measure of its usage.
+  for _ in $(seq 24); do
+    [[ -n "$(kubectl -n "$NS" get takecarepeakreview e2e-peaks -o jsonpath='{.status.conditions[?(@.type=="UsageAttributed")].status}')" ]] && break
+    sleep 5
+  done
+  sleep 10
+  fake_get fake-slack /messages >bin/demo/slack-coach-silent.json
+  check "a silent review by hand is Completed on every coming peak and posts nothing (spec 19 §3.3)" \
+    bash -c "[[ \$(kubectl -n $NS get takecarepeakreview e2e-peaks -o jsonpath='{.status.phase} {.status.peaks[*].name}') == 'Completed next' && \$(jq '${posts} | length' bin/demo/slack-coach-silent.json) == 1 ]]"
+  log "the Coach's scope: 63 names beside demo-apps, replaced four times"
+  for round in 0 1 2 3 4; do
+    names="$(jq -cn --arg r "$round" '["demo-apps"] + [range(1; 64) | "e2e-gone-\($r)-\(.)"]')"
+    kubectl -n "$NS" patch takecarecoach coach --type=merge -p "{\"spec\":{\"scope\":{\"namespaces\":${names}}}}" >/dev/null
+    # Each scope is in the rule before the next takes its place.
+    for _ in $(seq 60); do
+      [[ ",$(kubectl -n "$NS" get "$policy" -o jsonpath="$note")," == *",e2e-gone-${round}-63,"* ]] && break
+      sleep 1
+    done
+  done
+  check "the rule's policy remembers the 192 newest namespaces that left the scope, beside its 64 (spec 19 §11)" \
+    bash -c "[[ \$(kubectl -n $NS get $policy -o jsonpath='$note' | tr ',' '\\n' | sort -u | wc -l | tr -d ' ') == 256 ]]"
+  coach_review_new e2e-scope
+  coach_review_ended e2e-scope
+  ms="$(coach_canaries e2e-scope)"
+  log "the review's 195 canaries took ${ms:-an unknown number of} ms"
+  check "the gateway refused each of the 195 canaries with the rule's 403: the route is Proven (spec 19 §11)" \
+    bash -c "[[ \$(kubectl -n $NS get takecarepeakreview e2e-scope -o jsonpath='{.status.metricsRoute.verdict}') == Proven ]]"
+  check "the 195 canaries took less than the minute they have (${ms:-not measured} ms)" \
+    test "${ms:-60000}" -lt 60000
+  check "the operator's log has no forbidden line after the Coach's reviews" operator_not_forbidden
+  kubectl -n "$NS" delete takecarecoach coach --timeout=60s >/dev/null || true
+  [[ "$failed" -eq "$before" ]] && return
+  echo "--- the Coach's reviews (no text of the agent's)"
+  kubectl -n "$NS" get takecarepeakreviews -o json | jq -c '.items[] | {name: .metadata.name, trigger: .spec.trigger, phase: .status.phase, reason: .status.reason,
+    route: .status.metricsRoute, verdicts: [.status.verdicts[]? | {peak, verdict}], findings: [.status.findings[]? | {id, severity, facts}],
+    blindSpots: .status.blindSpots, notes: .status.notes, published: .status.published, started: .status.startedAt, completed: .status.completedAt}' || true
+  echo "--- demo-apps: the autoscaler, the quota and the pods"
+  kubectl -n demo-apps get hpa,resourcequota,pdb,pods -o wide || true
+  echo "--- the fake model's unknown requests"
+  kubectl -n "$E2E_NS" logs deployment/fake-llm | grep 'unknown request' | tail -5 || true
+  echo "--- the operator's lines on the Coach"
+  kubectl -n "$NS" logs deploy/takecare-operator 2>/dev/null | grep -i -e coach -e 'metrics route' | grep -v '"Starting ' | tail -20 | cut -c1-600 || true
 }
 
 # survey_reasons: the operator says why it created each Registration

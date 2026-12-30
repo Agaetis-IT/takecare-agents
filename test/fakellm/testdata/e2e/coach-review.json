@@ -1,0 +1,39 @@
+{
+  "source": "hand-written",
+  "date": "2026-12-30",
+  "description": "The e2e Coach's reviews (spec 19 §17): its one call, answered at once with a text on the two findings that give and the summary of the coming peak, the same for each review. offered is the hash of the Coach's tools: kagent's ask_user and the kubernetes connector's read tools that are not content.",
+  "exchanges": [
+    {
+      "fingerprint": {
+        "model": "e2e-doc",
+        "roles": [
+          "system",
+          "user"
+        ],
+        "called": [],
+        "offered": "f164ec1c7ff8c0ad"
+      },
+      "response": {
+        "id": "e2e-coach-1",
+        "object": "chat.completion",
+        "created": 1798588800,
+        "model": "e2e-doc",
+        "choices": [
+          {
+            "index": 0,
+            "finish_reason": "stop",
+            "message": {
+              "role": "assistant",
+              "content": "```json\n{\"findings\": [{\"id\": \"H-MAX/next/demo-apps/Deployment/checkout-api\", \"text\": \"Gives first: the declared load needs more pods than the autoscaler's maximum allows.\"}, {\"id\": \"R-QUO/next/demo-apps/ResourceQuota/demo-apps\", \"text\": \"Gives next: the namespace's quota has no room for the pods the load adds.\"}], \"changes\": [], \"summaries\": [{\"peak\": \"next\", \"summary\": \"checkout-api gives first, at its autoscaler's maximum; the namespace's quota gives next.\"}]}\n```"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 3100,
+          "completion_tokens": 180,
+          "total_tokens": 3280
+        }
+      }
+    }
+  ]
+}

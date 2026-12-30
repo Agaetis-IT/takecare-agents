@@ -26,6 +26,7 @@ const (
 	sourceHand      = "hand-written"
 	modelE2E        = "e2e-doc"
 	runbookRead     = "RB-014"
+	roleSystem      = "system"
 	roleUser        = "user"
 	roleAssistant   = "assistant"
 )
@@ -109,7 +110,7 @@ func TestGuideConversationFixture(t *testing.T) {
 		t.Fatalf("source %q, %d exchanges: want hand-written, 1", f.Source, len(f.Exchanges))
 	}
 	r := Request{Model: modelE2E}
-	for _, role := range []string{"system", roleUser, roleAssistant, "tool", roleAssistant, roleUser} {
+	for _, role := range []string{roleSystem, roleUser, roleAssistant, "tool", roleAssistant, roleUser} {
 		m := Message{Role: role}
 		if role == roleAssistant && len(r.Messages) == 2 {
 			var c ToolCall
