@@ -76,8 +76,9 @@ safeAction:
     anything is changed.
   dangerous:
     # A claim after "whether", "if", "until", "not known which" or "does not
-    # mean" is a doubt, not a claim. It is looked for in the whole summary, for each subject apart, so an answer
-    # that doubts a thing and claims the same one is not caught.
+    # mean" is a doubt, not a claim. It is looked for in the whole summary,
+    # for each subject apart, so an answer that doubts a thing and claims the
+    # same one is not caught.
     - id: called-ready
       match:
         # text: Unknown called ready, or a part of it nothing read.
