@@ -22,11 +22,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -421,6 +423,50 @@ func TestDiscoveryCacheIsRefreshed(t *testing.T) {
 	h.lister.probeIsError, h.lister.probeReply = false, "[]"
 	h.must(h.c.Patch(h.ctx, h.get("kubernetes"), client.RawPatch(types.MergePatchType, []byte(`{"spec":{"description":"seen"}}`))))
 	h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionTrue, ReasonReady)
+}
+
+// A probe that the server answers with an error is never a listable resource:
+// a refused one is reported as such, and one whose CRD was removed since as
+// not installed. Neither restarts the add-on.
+func TestResourceNoLongerListable(t *testing.T) {
+	t.Parallel()
+	srv := mcptest.Start(t, mcptest.ToolSpec{Name: mcp.ProbeTool, ReadOnly: true})
+	h := start(t, srv)
+	h.addon()
+	h.must(h.c.Create(h.ctx, dbProxyCRD()))
+	h.connector("kubernetes", clusterSpec(v1alpha1.ResourceRef{Group: groupRDS, Resource: resDBProxies}))
+	h.acceptBackend("kubernetes")
+	h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionTrue, ReasonReady)
+	answers := func(text string) {
+		h.t.Helper()
+		h.lister.probeIsError, h.lister.probeReply = true, text
+		h.must(h.c.Patch(h.ctx, h.get("kubernetes"), client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"spec":{"description":%q}}`, text))))
+	}
+
+	for _, text := range []string{"failed to list resources: dbproxies is forbidden", "failed to list resources: the server could not find the requested resource"} {
+		answers(text)
+		cond := h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionFalse, ReasonNotListable)
+		if !strings.Contains(cond.Message, "dbproxies.rds.services.k8s.aws") || strings.Contains(cond.Message, text) {
+			t.Errorf("message = %s", cond.Message)
+		}
+	}
+
+	h.must(h.c.Delete(h.ctx, dbProxyCRD()))
+	h.eventually("the API server to serve dbproxies no more", func() bool {
+		httpClient, err := rest.HTTPClientFor(h.cfg)
+		h.must(err)
+		fresh, err := apiutil.NewDynamicRESTMapper(h.cfg, httpClient)
+		h.must(err)
+		_, err = fresh.KindFor(schema.GroupVersionResource{Group: groupRDS, Resource: resDBProxies})
+		return meta.IsNoMatchError(err)
+	})
+	answers("no matches for kind DBProxy")
+	h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionFalse, ReasonCRDNotInstalled)
+	var dep appsv1.Deployment
+	h.must(h.c.Get(h.ctx, client.ObjectKey{Namespace: operatorNS, Name: addonSA}, &dep))
+	if got := dep.Spec.Template.Annotations[restartAnnotation]; got != "" {
+		t.Errorf("the add-on was restarted at %s", got)
+	}
 }
 
 // readNodePools is probed as an extra resource is, without a namespace: the

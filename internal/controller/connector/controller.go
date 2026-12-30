@@ -84,6 +84,7 @@ const (
 	ReasonServerRestarted       = "ServerRestarted"
 	ReasonStaleDiscovery        = "StaleDiscovery"
 	ReasonProbeFailed           = "ProbeFailed"
+	ReasonNotListable           = "NotListable"
 	ReasonToolClassChanged      = "ToolClassChanged"
 )
 
@@ -744,7 +745,8 @@ func (r *Reconciler) can(ctx context.Context, user, namespace, group, resource, 
 // declared extra resource, and Karpenter's NodePools with readNodePools
 // (the kubernetes add-on caches discovery at startup, spec 05): a CRD that
 // is not installed is reported, not retried; one that exists but the server
-// does not see restarts the server, at most once per RestartCooldown.
+// does not see restarts the server, at most once per RestartCooldown. Any
+// other error answer is reported: the resource is not listable.
 func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status, ep mcp.Endpoint) error {
 	if c.Spec.MCP.Addon == "" {
 		st.set(ConditionResourcesListable, true, ReasonNotApplicable, "a customer's server is not probed (its tools are unknown and it would not be restarted)")
@@ -762,7 +764,7 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 		return nil
 	}
 	ep.ReadTools = st.readTools()
-	var notInstalled, notSeen []string
+	var notInstalled, notSeen, notListed []string
 	for _, res := range declared {
 		// The real kind and version come from the API server's discovery
 		// through the manager's REST mapper (no right needed): a plural
@@ -784,8 +786,19 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 			st.set(ConditionResourcesListable, false, ReasonProbeFailed, fmt.Sprintf("probe %s for %s: %v", mcp.ProbeTool, res.Resource, err))
 			return nil
 		}
-		if result.IsError && strings.Contains(result.Text, "no matches for kind") {
+		if !result.IsError {
+			continue
+		}
+		served, err := r.stillServed(res)
+		switch {
+		case err != nil:
+			return err
+		case !served:
+			notInstalled = append(notInstalled, resourceName(res))
+		case strings.Contains(result.Text, "no matches for kind"):
 			notSeen = append(notSeen, res.Resource)
+		default:
+			notListed = append(notListed, resourceName(res))
 		}
 	}
 	switch {
@@ -807,10 +820,31 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 		st.set(ConditionResourcesListable, false, ReasonServerRestarted, msg)
 	case len(notInstalled) > 0:
 		st.set(ConditionResourcesListable, false, ReasonCRDNotInstalled, fmt.Sprintf("extraResources or readNodePools name CRDs that are not installed: %s", strings.Join(notInstalled, ", ")))
+	case len(notListed) > 0:
+		// Fixed words: the server's text is not ours to show.
+		st.set(ConditionResourcesListable, false, ReasonNotListable, fmt.Sprintf(
+			"the server answers with an error when it lists %s: check that the add-on's ServiceAccount may list it", strings.Join(notListed, ", ")))
 	default:
 		st.set(ConditionResourcesListable, true, ReasonReady, fmt.Sprintf("%d extra resource(s) listable through the server", len(declared)))
 	}
 	return nil
+}
+
+// stillServed asks the API server again whether it serves a resource. The
+// REST mapper keeps what it saw, so a CRD removed since still has its kind
+// there; a name that it does not hold makes it read the group's versions
+// afresh, and forget those that are gone.
+func (r *Reconciler) stillServed(res v1alpha1.ResourceRef) (bool, error) {
+	for _, name := range []string{"-", res.Resource} { // no resource is named "-"
+		_, err := r.RESTMapper().KindFor(schema.GroupVersionResource{Group: res.Group, Resource: name})
+		switch {
+		case err == nil:
+			return true, nil
+		case !meta.IsNoMatchError(err):
+			return false, fmt.Errorf("read the API discovery of %s again: %w", resourceName(res), err)
+		}
+	}
+	return false, nil
 }
 
 // nodePools is the resource readNodePools declares (spec 19 §4.1).
