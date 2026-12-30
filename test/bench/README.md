@@ -29,7 +29,17 @@ make demo-scenario SCENARIO=bad-config-rollout   # or play one by hand: then mak
 
 `hack/bench-scenarios.sh` plays `SCENARIOS` (default the three the demo injects) one after the other: for each, the demo switches to it from a healthy scenery, its incident is injected, and `hack/bench.sh` plays N passes. It writes `report-<date>-<id>.json` per scenario and `run-<date>.json`, the run summary: each scenario's ref, played or not and why, correct out of N, bar, whether it meets it, and cost. **Bars are per scenario, never pooled**: `<id>=<k>/5` is scaled to the N planned, ⌈kN/5⌉. A scenario whose alert does not fire is not played, never scored wrong; the run goes on and fails at the end. `BENCH_MAX_COST` caps the whole run; a scenario the cap leaves nothing for is not played. The demo is left healthy on its first scenario.
 
-The `bench` workflow (manual dispatch) runs it on k3d with the repository secret `TAKECARE_MODEL_API_KEY`, on the `scenarios` asked (default the three), with the product owner's bars: `proxy-timeout` 5/5, `bad-config-rollout` and `missing-secret-key` 4/5 each. It uploads the reports, the summary and the table as artifacts.
+## In CI
+
+The `bench` workflow plays these benches on GitHub's runners, one job, one demo and one cost cap per series:
+
+```bash
+gh workflow run bench.yaml --ref vx.y.z-rc.n -f max_cost=4                        # doc, intendant, kine, mecano, guide
+gh workflow run bench.yaml --ref main -f max_cost=0.40 -f series=kine -f n=1       # one series, one run
+gh run download <run id>                                                          # its reports, tables and dumps
+```
+
+`hack/bench-plan.sh` holds each series' cap and refuses the run when they add up to more than `max_cost`. The caps hold for N up to 5 and double above. The other jobs wait for the product owner's approval before they can read the model key. `docs/release.md` (step 1) says who approves, what stops the spending and what no script counts. The reports are public artifacts, kept 90 days: they hold no secret, no question and no answer. `hack/bench-plan-test.sh` checks the plan in `make test`.
 
 ## Scoring
 
@@ -62,6 +72,7 @@ The Intendant bench of spec 10 §11 criterion 9: N surveys of the demo by the de
 ```bash
 make demo-up                     # TAKECARE_MODEL_API_KEY set; no incident needed
 make demo-bench-intendant N=5    # BENCH_MIN=k makes it fail under k runs ok
+make demo-bench-intendant N=5 BENCH_MAX_COST=0.40   # stops, with its report, before 0.40 USD
 ```
 
 **The bench's Map.** The demo Map already holds what the scenery shows, so the bench surveys against the demo Map without `service/billing-api`'s `documentedBy`. That variant is written into the Map's ConfigMap (`takecare-demo-map`) for the bench's duration and restored on every exit, a failure or an interruption included. If the script was killed without its trap (`kill -9`, a closed terminal), `make demo-up` again puts the demo Map back. The chart, the default demo and the end-to-end test do not change. Each change of the Map is a new revision, which starts one survey (spec 10 §3). The map connector reads the Map's revision at each discovery, every 10 minutes, so the bench waits up to 12 minutes for the new revision to reach the Intendant, then waits for its survey without scoring it. The restore's revision takes as long to arrive and starts one more survey after the bench, at the cost of one more pass: a second bench waits for it before it starts (its first step waits for every survey to end), but only once that survey exists, so leave about 12 minutes between two benches.
@@ -79,9 +90,11 @@ make demo-bench-intendant N=5    # BENCH_MIN=k makes it fail under k runs ok
 - what the strict merge dropped of the model's items, by reason (the agent layer's lines): the pass's real precision;
 - `ok`: every required item matched and nothing forbidden.
 
-The report also gives each run's duration, model calls, tokens and cost. The bench counts the runs ok out of N; there is no default threshold yet, and the first reports will set one.
+**The cost cap.** `BENCH_MAX_COST=<USD>` stops the bench after a run when the next one could take the total past the cap, the dearest run so far as the guess, or when a run's cost is not measured. The report says so in `stopped`, keeps the runs done, and the bench fails. The two surveys that the Map's new revisions start, before the first run and after the restore, are not runs: they cost about as much as one each, and neither the total nor the cap counts them.
 
-`intendant-report-<date>.json` holds keys, counts, fixed phrases and metrics: never an entry or its evidence. The scorer (`test/bench/intendant`) is tested on synthetic sets by `make test`.
+The report also gives each run's duration, model calls, tokens and cost, and their total. The bench counts the runs ok out of N; there is no default threshold yet, and the first reports will set one.
+
+`intendant-report-<date>.json` holds keys, counts, fixed phrases and metrics: never an entry or its evidence. The scorer (`test/bench/intendant`) is tested on synthetic sets by `make test`, and `hack/bench-intendant-test.sh` checks the script with stubs.
 
 ## The Kiné bench
 
