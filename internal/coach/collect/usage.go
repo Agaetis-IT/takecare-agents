@@ -237,6 +237,8 @@ type usage struct {
 	span
 	// answers are those read; a query without one here is a blind spot.
 	answers map[QueryID]answer
+	// whole says that every part of the window has samples.
+	whole bool
 	// partly are the workloads that show no use in a part of the window
 	// that has samples: started since, scaled to zero, or not scraped.
 	partly map[series]bool
@@ -299,7 +301,7 @@ func (m *meters) usage(ctx context.Context, rv *review, r reading, namespace str
 			held++
 		}
 	}
-	u := &usage{span: s, answers: map[QueryID]answer{}, partly: map[series]bool{}}
+	u := &usage{span: s, whole: held == len(parts), answers: map[QueryID]answer{}, partly: map[series]bool{}}
 	if !failed && held < len(parts) {
 		blind(r.empty, in.String(), r.all())
 	}

@@ -64,7 +64,7 @@ func TestTheCachesReviewsAreNotModified(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := unitReview("now", func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Peaks = []v1alpha1.ReviewedPeak{{Name: winter}} })
-	if got := previous(h, now); len(got) != 1 {
+	if got := previous(h, now, c.Spec.Scope.Namespaces); len(got) != 1 {
 		t.Fatalf("previous %+v", got)
 	}
 	_ = unfinished(h, now)

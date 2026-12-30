@@ -174,29 +174,35 @@ func (p Publication) header() string {
 // 19 §6.2, §10).
 func (p Publication) blind(v v1alpha1.PeakVerdictLine) string {
 	all := v.Verdict == v1alpha1.PeakUnknown || v.Verdict == v1alpha1.PeakReady
-	return p.spots(all, func(b v1alpha1.PeakBlindSpot) bool {
+	return p.spots(func(b v1alpha1.PeakBlindSpot) bool {
 		always := b.Reason == v1alpha1.PeakBlindVPANotListed || b.Reason == v1alpha1.PeakBlindPodIPsNotRead
 		return (b.Peak == "" || b.Peak == v.Peak) && (all && b.Reason != v1alpha1.PeakBlindUnknownFindingID || always)
 	})
 }
 
-// spots names the blind spots shown, each reason once, and how many the
-// review left out when omitted is set; empty when there is none.
-func (p Publication) spots(omitted bool, shown func(v1alpha1.PeakBlindSpot) bool) string {
-	st := &p.Review.Status
+// spots names the blind spots shown, each reason once; empty when there is
+// none.
+func (p Publication) spots(shown func(v1alpha1.PeakBlindSpot) bool) string {
 	var names []string
-	for _, b := range st.BlindSpots {
+	for _, b := range p.Review.Status.BlindSpots {
 		if shown(b) && !slices.Contains(names, string(b.Reason)) {
 			names = append(names, string(b.Reason))
 		}
-	}
-	if omitted && st.Counts != nil && st.Counts.BlindSpotsOmitted > 0 {
-		names = append(names, fmt.Sprintf("%d more not listed", st.Counts.BlindSpotsOmitted))
 	}
 	if len(names) == 0 {
 		return ""
 	}
 	return " (blind spots: " + strings.Join(names, ", ") + ")"
+}
+
+// unlisted says, once for the review, how many blind spots its record left
+// out: it counts them together, and no peak can be said to be without one.
+func (p Publication) unlisted() []string {
+	c := p.Review.Status.Counts
+	if c == nil || c.BlindSpotsOmitted == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("The review has %d more blind spots, not listed: they may be on any of its peaks.", c.BlindSpotsOmitted)}
 }
 
 // past names what the review did not see of each peak that has no verdict,
@@ -209,7 +215,7 @@ func (p Publication) past() []string {
 		if slices.ContainsFunc(st.Verdicts, func(v v1alpha1.PeakVerdictLine) bool { return v.Peak == x.Name }) {
 			continue
 		}
-		if s := p.spots(true, func(b v1alpha1.PeakBlindSpot) bool {
+		if s := p.spots(func(b v1alpha1.PeakBlindSpot) bool {
 			return b.Peak == x.Name || b.Peak == "" && slices.ContainsFunc(b.Checks, func(c v1alpha1.PeakCheck) bool { return collect.LayerOf(c) == v1alpha1.LayerPast })
 		}); s != "" {
 			lines = append(lines, "• "+string(x.Name)+s)
@@ -223,7 +229,7 @@ func (p Publication) past() []string {
 
 // sawAll says whether the message shows no blind spot.
 func (p Publication) sawAll() bool {
-	return p.past() == nil && !slices.ContainsFunc(p.Review.Status.Verdicts, func(v v1alpha1.PeakVerdictLine) bool { return p.blind(v) != "" })
+	return p.past() == nil && p.unlisted() == nil && !slices.ContainsFunc(p.Review.Status.Verdicts, func(v v1alpha1.PeakVerdictLine) bool { return p.blind(v) != "" })
 }
 
 func (p Publication) verdicts() []string {
@@ -362,7 +368,7 @@ func (p Publication) context() string {
 // Slack, and the same content as text, which the log adapter prints.
 func (p Publication) Message() report.Message {
 	const kType, kText = "type", "text"
-	lists := [][]string{p.verdicts(), p.past(), p.note(), p.findings(), p.changes()}
+	lists := [][]string{p.verdicts(), p.past(), p.unlisted(), p.note(), p.findings(), p.changes()}
 
 	// verbatim: Slack links no address, channel name or mention that it did
 	// not get as markup (docs.slack.dev, text object).

@@ -17,6 +17,9 @@ import (
 // factPassed counts the bounds one finding passes, past the facts it holds.
 const factPassed = "boundsPassed"
 
+// factMemoryLimit is a container's memory limit, in a finding and a record.
+const factMemoryLimit = "memoryLimit"
+
 // passed gathers what one check found on one object: each bound's facts, and
 // the changes that raise it. open says that one has none: the changes of the
 // others would not close the finding, and are not proposed.
@@ -299,7 +302,7 @@ func (s *space) limitUse(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa
 	if limit == 0 || !f.reaches(limit) {
 		return nil
 	}
-	names := map[corev1.ResourceName][2]string{corev1.ResourceCPU: {"projectedCpu", "cpuLimit"}, corev1.ResourceMemory: {"projectedMemory", "memoryLimit"}}[f.r]
+	names := map[corev1.ResourceName][2]string{corev1.ResourceCPU: {"projectedCpu", "cpuLimit"}, corev1.ResourceMemory: {"projectedMemory", factMemoryLimit}}[f.r]
 	field := f.path + ".resources.limits." + string(f.r)
 	group := append([]v1alpha1.PeakFact{f.fact(names[0]), {Name: names[1], Value: written(f.r, limit), From: s.limitIn(f)}}, waiting(v, f)...)
 	if !own {
