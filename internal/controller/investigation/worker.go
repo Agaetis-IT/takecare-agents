@@ -204,6 +204,14 @@ type run struct {
 	resumed bool
 }
 
+// phase is the one the record is in when the run is taken.
+func (r run) phase() v1alpha1.RunPhase {
+	if r.resumed {
+		return v1alpha1.PhaseRunning
+	}
+	return v1alpha1.PhaseQueued
+}
+
 // admit reads the record and its Doc again and starts the run, or puts the
 // record back in the queue; it returns true when the record was put back,
 // with its Doc when that Doc is blocked, without one when the caller should
@@ -469,26 +477,35 @@ func (w *Worker) republish(ctx context.Context, inv *v1alpha1.TakeCareInvestigat
 	w.publish(ctx, inv, d, span, nil)
 }
 
+// take reads the record a run starts from. A resumed one is read from the
+// API server: resume listed the cache, which may be behind the previous
+// leader's last write. When that leader ended it, only what it left undone
+// is done, and take returns true.
+func (w *Worker) take(ctx context.Context, r run, inv *v1alpha1.TakeCareInvestigation) (bool, error) {
+	if !r.resumed {
+		return false, w.read(ctx, w.Client, r.key, inv)
+	}
+	if err := w.read(ctx, w.reader(), r.key, inv); err != nil {
+		return false, err
+	}
+	if inv.Status.Phase == v1alpha1.PhaseRunning {
+		return false, nil
+	}
+	w.sayUnaccounted(ctx, inv)
+	if unpublished(inv) {
+		w.republish(ctx, inv)
+	}
+	return true, nil
+}
+
 // drive runs one investigation to its end: start (or resume), follow,
 // retry a lost task once within the record's timeout, and record the end.
 // When ctx ends (the operator stops), it leaves the record Running for the
 // next leader to resume.
 func (w *Worker) drive(ctx context.Context, r run) error {
 	var inv v1alpha1.TakeCareInvestigation
-	from := client.Reader(w.Client)
-	if r.resumed {
-		from = w.reader() // resume listed the cache, which may be behind the previous leader's last write
-	}
-	if err := w.read(ctx, from, r.key, &inv); err != nil {
+	if ended, err := w.take(ctx, r, &inv); err != nil || ended {
 		return client.IgnoreNotFound(err)
-	}
-	if r.resumed && inv.Status.Phase != v1alpha1.PhaseRunning {
-		// The previous leader ended it: only what it left undone is done.
-		w.sayUnaccounted(ctx, &inv)
-		if unpublished(&inv) {
-			w.republish(ctx, &inv)
-		}
-		return nil
 	}
 	// Before the record is Running it is out of the queue: anything that
 	// stops the run there puts it back, or it would never run.
@@ -503,11 +520,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		return requeue(err)
 	}
 	if d == nil {
-		from := v1alpha1.PhaseQueued
-		if r.resumed {
-			from = v1alpha1.PhaseRunning
-		}
-		w.failIn(ctx, from, &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
+		w.failIn(ctx, r.phase(), &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
 		return nil
 	}
 	gatewayURL, err := w.gatewayURL(ctx)

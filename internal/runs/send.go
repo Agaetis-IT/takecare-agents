@@ -31,7 +31,7 @@ func FindTask(ctx context.Context, f TaskFinder, r engine.Run) (string, error) {
 	if err == nil {
 		return taskID, nil
 	}
-	out := &engine.ReadError{Class: "other", Err: err}
+	out := &engine.ReadError{Class: engine.ReadOther, Err: err}
 	if re, ok := errors.AsType[*engine.ReadError](err); ok {
 		out.Status, out.Class = re.Status, re.Class
 	} else if errors.Is(err, context.DeadlineExceeded) {

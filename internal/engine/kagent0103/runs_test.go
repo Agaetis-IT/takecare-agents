@@ -414,7 +414,7 @@ func TestStartRefusedAtConnectIsNotSent(t *testing.T) {
 	const otherAgent = `failed to send HTTP request: Post \"http://takecare-kine-kine.kagent:8080\": dial tcp 10.43.44.114:8080: connect: connection refused`
 	answer := func(status int, body string) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Type", asJSON)
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(body))
 		}))
@@ -543,11 +543,11 @@ func TestPollClassesAFailedRead(t *testing.T) {
 		// A body that reads like the status phrase is never read: the
 		// client's own status (503) or, for a JSON-RPC error, the class
 		// other; never the 200 in the body.
-		{http.StatusServiceUnavailable, "application/json", `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"unexpected HTTP status: 200 ` + questionMarker + `"}}`, "503|other"},
+		{http.StatusServiceUnavailable, asJSON, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"unexpected HTTP status: 200 ` + questionMarker + `"}}`, "503|other"},
 		{http.StatusUnauthorized, plain, questionMarker + " a body that must not be kept", "401"},
 		// A JSON-RPC error in an answer of 200: the class other, never the
 		// status its message names.
-		{http.StatusOK, "application/json", `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"unexpected HTTP status: 404 ` + questionMarker + `"}}`, "other"},
+		{http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"unexpected HTTP status: 404 ` + questionMarker + `"}}`, "other"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", tc.ctype)
@@ -577,6 +577,9 @@ func TestPollClassesAFailedRead(t *testing.T) {
 	}
 }
 
+// asJSON is the content type of a fake engine's answer.
+const asJSON = "application/json"
+
 // A send that fails is classed as a read is, and its text says what failed
 // without the answer's own.
 func TestStartClassesAFailedSend(t *testing.T) {
@@ -588,8 +591,8 @@ func TestStartClassesAFailedSend(t *testing.T) {
 		want        string
 	}{
 		"a status":      {http.StatusBadGateway, "text/plain", kept, 0, "HTTP 502"},
-		"an error":      {http.StatusOK, "application/json", `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"` + kept + `"}}`, 0, "the engine answered an error"},
-		"not an answer": {http.StatusOK, "application/json", kept, 0, "the answer could not be read"},
+		"an error":      {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"` + kept + `"}}`, 0, "the engine answered an error"},
+		"not an answer": {http.StatusOK, asJSON, kept, 0, "the answer could not be read"},
 		"no answer":     {http.StatusOK, "text/plain", kept, time.Second, "no answer in time"},
 	} {
 		t.Run(name, func(t *testing.T) {

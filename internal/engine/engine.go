@@ -377,9 +377,11 @@ func (e *SendError) Error() string {
 
 func (e *SendError) Unwrap() error { return e.Err }
 
-// ReadUnclear is the ReadError class of a lookup whose answer does not say
-// which task is the send's.
-const ReadUnclear = "unclear"
+// Classes of a failed read (ReadError.Class) named outside an engine.
+const (
+	ReadUnclear = "unclear" // a lookup whose answer does not say which task is the send's
+	ReadOther   = "other"
+)
 
 // ReadError is a failed read of a task, classed without its text: an
 // error's text may quote a response body (#216's rule). Status is the
@@ -401,7 +403,7 @@ func (e *ReadError) Label() string {
 		return strconv.Itoa(e.Status)
 	}
 	if e.Class == "" {
-		return "other"
+		return ReadOther
 	}
 	return e.Class
 }

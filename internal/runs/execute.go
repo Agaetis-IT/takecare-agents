@@ -188,7 +188,7 @@ func (e *Executor) Follow(ctx context.Context, r engine.Run, taskID string, dead
 		case errors.Is(err, engine.ErrTaskUnknown):
 			return e.end(Outcome{Result: res, TaskID: taskID}), nil
 		case err != nil:
-			label := "other"
+			label := engine.ReadOther
 			if re, ok := errors.AsType[*engine.ReadError](err); ok {
 				label = re.Label()
 			}
