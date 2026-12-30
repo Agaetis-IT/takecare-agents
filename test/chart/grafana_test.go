@@ -62,7 +62,7 @@ func TestDemoGrafana(t *testing.T) {
 			t.Errorf("Grafana's image %s is not pinned in hack/versions.env", img)
 		}
 	}
-	env := map[string]string{}
+	env, names := map[string]string{}, map[string]bool{}
 	containers, _, _ := unstructured.NestedSlice(deploy.Object, "spec", "template", "spec", "containers")
 	if len(containers) != len(grafanaMemory) {
 		t.Errorf("Grafana's pod has %d containers, want %d", len(containers), len(grafanaMemory))
@@ -83,14 +83,22 @@ func TestDemoGrafana(t *testing.T) {
 		list, _, _ := unstructured.NestedSlice(cm, "env")
 		for _, e := range list {
 			em := e.(map[string]any)
+			names[em["name"].(string)] = true
 			if v, ok := em["value"].(string); ok {
 				env[em["name"].(string)] = v
 			}
 		}
 	}
-	for k, want := range map[string]string{"LABEL": "grafana_dashboard", "LABEL_VALUE": "1", "RESOURCE": "configmap", "FOLDER_ANNOTATION": folderAnnotation} {
+	for k, want := range map[string]string{"LABEL": "grafana_dashboard", "LABEL_VALUE": "1", "RESOURCE": "configmap", "FOLDER_ANNOTATION": folderAnnotation, "FOLDER_ANNOTATION_RESTRICT": valueTrue} {
 		if env[k] != want {
 			t.Errorf("sidecar %s=%q, want %q", k, env[k], want)
+		}
+	}
+	// The sidecar sends REQ_USERNAME and REQ_PASSWORD to any address a
+	// watched ConfigMap names (GHSA-w924-56xw-8jfv): it is given neither.
+	for _, k := range []string{"REQ_USERNAME", "REQ_PASSWORD"} {
+		if names[k] {
+			t.Errorf("a container of Grafana's pod is given %s", k)
 		}
 	}
 	if _, set := env["NAMESPACE"]; set {
@@ -174,7 +182,14 @@ func checkGrafanaRBAC(t *testing.T, objs []*unstructured.Unstructured) {
 		t.Fatalf("no Role grafana in %s", grafanaNamespace)
 	}
 	rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
+	if len(rules) == 0 {
+		t.Error("Role grafana has no rule: the sidecar could not read the dashboards")
+	}
 	for _, r := range rules {
+		resources, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "resources")
+		if !slices.Equal(resources, []string{resConfigMaps}) {
+			t.Errorf("Role grafana reads %v, want the dashboards' configmaps only", resources)
+		}
 		verbs, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "verbs")
 		for _, v := range verbs {
 			if v != verbGet && v != verbList && v != verbWatch {

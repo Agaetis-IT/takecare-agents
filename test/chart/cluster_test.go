@@ -26,6 +26,7 @@ const (
 	wantGuard        = "refused by the read-only guard"
 	wantResourceName = "is not a resource name"
 	resConfigMaps    = "configmaps"
+	valueTrue        = "true"
 	resAgents        = "agents"
 )
 
