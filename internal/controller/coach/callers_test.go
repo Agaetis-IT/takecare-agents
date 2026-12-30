@@ -255,12 +255,14 @@ func TestCallersBeforeTools(t *testing.T) {
 		}
 	}
 	// prove leaves a review whose canaries the rule on the route refused.
-	proofs := 0
+	// Each is a second after the one before: the API keeps whole seconds, and of
+	// two proofs in one second lastProof cannot tell which came last.
+	proofs, proved := 0, time.Now()
 	prove := func(connector string) {
 		t.Helper()
 		proofs++
 		c := f.getCoach(t, coachName)
-		rv := checked(c, fmt.Sprintf("proof-%d", proofs), connector, digestOf(t, f.c, c, connector), v1alpha1.MetricsRouteProven, time.Now())
+		rv := checked(c, fmt.Sprintf("proof-%d", proofs), connector, digestOf(t, f.c, c, connector), v1alpha1.MetricsRouteProven, proved.Add(time.Duration(proofs)*time.Second))
 		done := rv.Status
 		rv.UID = ""
 		if err := f.c.Create(context.Background(), rv); err != nil {
