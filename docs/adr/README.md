@@ -47,5 +47,6 @@ One decision per file, numbered, never rewritten: a decision that changes gives 
 | [0041](0041-operator-gets-agent-deployments-by-name.md) | The operator gets its agents' Deployments by name, live, in the engine namespace, so that a role's Bib and its runs wait for the agent's rollout (amends ADR 0030's decision 7) | Accepted |
 | [0042](0042-training-ground-own-issuer.md) | The training ground's own issuer: a signing key per session, held by the command only, an issuer bound to its training cluster, no signing key in that cluster, nothing a real install can render; the planted flaw under the same rules (amends ADR 0026's decision 1 for the training ground only) | Accepted |
 | [0043](0043-nutri-opencost-optional-ration-in-resources.md) | The Nutri works without OpenCost: savings in quantities always, priced when a cost source is bound, and a Ration in resources (amends ADR 0032's decisions 5 and 6) | Accepted |
+| [0044](0044-map-at-scale-two-tiers.md) | The Map at scale: people review services, objects attach to them by a selector, and a label never decides which team gets an alert (amends ADR 0015's decisions 1 and 2) | Accepted |
 
 Format: Context, Decision, Consequences, Rejected alternatives. Statuses: Proposed, Accepted, Superseded.
