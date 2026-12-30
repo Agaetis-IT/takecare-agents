@@ -52,6 +52,7 @@ const (
 	jsonrpcVersion  = "2.0"
 	ropeExample     = "https://rope.example/rope/platform/"
 	keyJSONRPC      = "jsonrpc"
+	methodSend      = "SendMessage"
 	keyMessage      = "message"
 	keyOutcome      = "outcome"
 	keyRef          = "ref"
@@ -158,7 +159,7 @@ func (s *stubRope) rpc(w http.ResponseWriter, body []byte) {
 		writeJSON(w, map[string]any{keyJSONRPC: jsonrpcVersion, "id": req.ID, "result": result})
 	}
 	switch req.Method {
-	case "SendMessage":
+	case methodSend:
 		var p a2a.SendMessageRequest
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			http.Error(w, "bad params", http.StatusBadRequest)

@@ -35,7 +35,7 @@ func scriptedRope(t *testing.T, trusted bool, serve func(w http.ResponseWriter, 
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		serve(w, req.Method, func(task *a2a.Task) {
 			var result any = task
-			if req.Method == "SendMessage" {
+			if req.Method == methodSend {
 				result = a2a.StreamResponse{Event: task}
 			}
 			writeJSON(w, map[string]any{keyJSONRPC: jsonrpcVersion, "id": req.ID, "result": result})
@@ -78,7 +78,7 @@ func TestGuideReadsOnceMoreWhenDropped(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var sends, gets atomic.Int32
 			r, _ := scriptedRope(t, true, func(w http.ResponseWriter, method string, reply func(*a2a.Task)) {
-				if method == "SendMessage" {
+				if method == methodSend {
 					sends.Add(1)
 					reply(task(a2a.TaskStateWorking))
 					return

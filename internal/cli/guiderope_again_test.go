@@ -111,7 +111,7 @@ func (d *droppingRope) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Header.Set(bib.HeaderCallerSubject, "alice-subject")
 	rec := httptest.NewRecorder()
 	d.next.ServeHTTP(rec, r)
-	if req.Method == "SendMessage" {
+	if req.Method == methodSend {
 		d.ids, d.proto = append(d.ids, req.Params.Message.ID), r.ProtoMajor
 		d.answer(r.Context())
 		if len(d.ids) <= d.drops {
@@ -191,9 +191,10 @@ func TestGuideSendsOnceMoreWhenDropped(t *testing.T) {
 		code  int
 		sends int
 	}
-	tries := []try{{dropNoAnswer, 2, ExitError, 2}, {wholeButBad, 1, ExitError, 1}}
-	for _, how := range []string{dropNoAnswer, dropCut, dropCutOpen, dropReset, dropEmpty, dropGateway} {
-		tries = append(tries, try{how, 1, ExitOK, 2})
+	tries := []try{
+		{dropNoAnswer, 1, ExitOK, 2}, {dropCut, 1, ExitOK, 2}, {dropCutOpen, 1, ExitOK, 2},
+		{dropReset, 1, ExitOK, 2}, {dropEmpty, 1, ExitOK, 2}, {dropGateway, 1, ExitOK, 2},
+		{dropNoAnswer, 2, ExitError, 2}, {wholeButBad, 1, ExitError, 1},
 	}
 	for i := range 2 * len(tries) {
 		tc, proto := tries[i/2], 1+i%2
