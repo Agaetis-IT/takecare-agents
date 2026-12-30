@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"golang.org/x/term"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/internal/kubeview"
@@ -119,11 +120,15 @@ type app struct {
 // that is a terminal.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	quietLogs()
-	info, err := os.Stdin.Stat()
-	terminal := err == nil && info.Mode()&os.ModeCharDevice != 0
-	a := &app{stdin: os.Stdin, stdout: stdout, stderr: stderr, terminal: terminal, now: time.Now,
+	a := &app{stdin: os.Stdin, stdout: stdout, stderr: stderr, terminal: isTerminal(os.Stdin), now: time.Now,
 		cliVersion: buildInfo(debug.ReadBuildInfo).Version}
 	return a.run(ctx, args)
+}
+
+// isTerminal asks the system whether a person may type on f. The file's
+// mode does not tell: /dev/null is a character device too.
+func isTerminal(f *os.File) bool {
+	return term.IsTerminal(int(f.Fd())) //nolint:gosec // a file descriptor fits an int
 }
 
 // quietLogs gives controller-runtime a logger before any command builds
