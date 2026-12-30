@@ -196,11 +196,13 @@ var pastPeakPlays = []struct {
 		eventually(p.t, "the proof", func() (bool, string) {
 			return p.phase(replayed, v1alpha1.RunRunning, "").Status.MetricsRoute != nil, ""
 		})
+		// Stopped while the route opens on that proof, the review would find a
+		// policy not in force yet when it resumes, and read no series.
+		p.open(true)
 		p.halt()
 		if rv := p.phase(replayed, v1alpha1.RunRunning, ""); rv.Status.Record != nil || collected(&rv.Status) {
 			p.t.Errorf("a stopped operator wrote %+v", rv.Status.Record)
 		}
-		p.gw.sync(context.Background(), p.c, roleOf(p.getCoach(p.t, p.name))) // the halt cut its last look short
 		open()
 		p.start()
 		rv := p.phase(replayed, v1alpha1.RunCompleted, "")
