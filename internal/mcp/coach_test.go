@@ -111,7 +111,7 @@ func TestCoachBodyOfACall(t *testing.T) {
 			start := time.Now()
 			res, err := (&Client{HTTP: &http.Client{Timeout: wait}}).Call(t.Context(), ep, collectorList, map[string]any{kAPIVersion: "v1", kKind: "LimitRange", kNamespace: scoped})
 			switch {
-			case tc.fails != errors.Is(err, errCoachBody) || tc.fails != (err != nil):
+			case tc.fails != errors.Is(err, ErrCoachBody) || tc.fails != (err != nil):
 				t.Errorf("Call = %v, want the bound's error: %t", err, tc.fails)
 			case err == nil && len(res.Text) != tc.each:
 				t.Errorf("%d bytes, want %d", len(res.Text), tc.each)

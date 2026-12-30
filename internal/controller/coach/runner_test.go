@@ -390,7 +390,8 @@ func TestAWriteIsForOneReview(t *testing.T) {
 	s.review("r", "a", nil)
 	s.left("r", s.clock.Now())
 	w := &Runner{Client: s.op, Reader: s.live}
-	before := unitReview("r", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID = "uid-before" })
+	// Of the same attempt number: its UID alone tells it.
+	before := unitReview("r", func(rv *v1alpha1.TakeCarePeakReview) { rv.UID, rv.Status.Attempts = "uid-before", 1 })
 	if err := w.write(t.Context(), before, recordSend("c")); !errors.Is(err, errNotRunning) {
 		t.Errorf("err = %v", err)
 	}
@@ -402,6 +403,27 @@ func TestAWriteIsForOneReview(t *testing.T) {
 	s.status("r", func(st *v1alpha1.TakeCarePeakReviewStatus) { st.Attempts++ })
 	if err := w.write(t.Context(), first, recordSend("c")); !errors.Is(err, errNotRunning) {
 		t.Errorf("an earlier attempt's write: %v", err)
+	}
+}
+
+// A review that another run took up while the agent was followed is that
+// run's to end: the first one writes no outcome.
+func TestAnEndIsForOneAttempt(t *testing.T) {
+	t.Parallel()
+	s := fakeStage(t)
+	s.engine.set("")
+	s.play()
+	s.ready("a", nil)
+	s.review("r", "a", nil)
+	rv := s.following("r")
+	s.status("r", func(st *v1alpha1.TakeCarePeakReviewStatus) { st.Attempts++ })
+	s.engine.set(engine.OutcomeCompleted)
+	eventually(t, "the first run's end", func() (bool, string) { return !s.w.Holds(client.ObjectKeyFromObject(rv)), "still held" })
+	if err := s.c.Get(t.Context(), client.ObjectKeyFromObject(rv), rv); err != nil {
+		t.Fatal(err)
+	}
+	if st := rv.Status; st.Phase != v1alpha1.RunRunning || st.Attempts != 2 || st.CompletedAt != nil {
+		t.Errorf("the first run ended the second's attempt: %+v", st.RunStatus)
 	}
 }
 
@@ -455,6 +477,9 @@ func TestAReviewThatCannotStart(t *testing.T) {
 			}
 		}, nil, v1alpha1.RunFailed, failGateway},
 		{"a peak that is gone", func(*stage) {}, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Peaks = []v1alpha1.PeakName{spring} }, v1alpha1.RunFailed, failUnknownPeak},
+		{"a connector's name that is none", func(s *stage) {
+			s.update(s.t, "a", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Metrics = "prom/x" })
+		}, nil, v1alpha1.RunFailed, failConnName},
 		{"a Bib to come", func(s *stage) {
 			s.setCondition("a", v1alpha1.ConditionEngineReady, false, v1alpha1.ReasonBibPending)
 		}, nil, v1alpha1.RunQueued, v1alpha1.ReasonBibPending + ": the Coach a waits "},

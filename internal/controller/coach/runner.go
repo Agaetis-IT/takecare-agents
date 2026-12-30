@@ -769,8 +769,18 @@ func recordOutcome(out v1alpha1.TakeCarePeakReviewStatus, done metav1.Time) func
 		next.TraceID, next.Record = st.TraceID, st.Record
 		if refused := meta.FindStatusCondition(st.Conditions, recordKept); refused != nil {
 			meta.SetStatusCondition(&next.Conditions, *refused)
-			next.Reason = cut(strings.TrimPrefix(next.Reason+"; "+refused.Message, "; "), maxReason)
 		}
+		next.Reason = sayRefused(next.Reason, st.Conditions)
 		*st = next
 	})
+}
+
+// sayRefused adds to the reason of a review's end that its record was
+// refused, when its condition says so.
+func sayRefused(reason string, conditions []metav1.Condition) string {
+	refused := meta.FindStatusCondition(conditions, recordKept)
+	if refused == nil {
+		return reason
+	}
+	return cut(strings.TrimPrefix(reason+"; "+refused.Message, "; "), maxReason)
 }

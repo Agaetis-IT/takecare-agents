@@ -77,9 +77,10 @@ func TestProtocolRevisionIsPinned(t *testing.T) {
 	if diff := cmp.Diff([]string{ProtocolRevision, ProtocolRevision}, w.initialize); diff != "" {
 		t.Errorf("revisions declared by initialize (-want +got):\n%s", diff)
 	}
-	// One session per call: the handshake the client comment states, and
-	// no server/discover probe of the stateless revision.
-	want := []string{"POST initialize", "GET", "POST notifications/initialized", "POST tools/call"}
+	// One session per call: the handshake the client comment states, with no
+	// GET for a standalone stream, and no server/discover probe of the
+	// stateless revision.
+	want := []string{"POST initialize", "POST notifications/initialized", "POST tools/call"}
 	if diff := cmp.Diff(want, w.requests[len(w.requests)-len(want):]); diff != "" {
 		t.Errorf("requests of one call (-want +got):\n%s", diff)
 	}

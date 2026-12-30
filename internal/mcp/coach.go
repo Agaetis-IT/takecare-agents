@@ -49,8 +49,17 @@ type CallRule interface {
 // twice, once as escaped text.
 const maxCoachBody = 8 << 20
 
-// errCoachBody ends a call past maxCoachBody.
-var errCoachBody = errors.New("the answer is past the bound of one call")
+// ErrCoachBody ends a call past maxCoachBody.
+var ErrCoachBody = errors.New("the answer is past the bound of one call")
+
+// boundOr is ErrCoachBody when it ended ctx, rather than an error that says
+// ctx was canceled; else err.
+func boundOr(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), ErrCoachBody) {
+		return ErrCoachBody
+	}
+	return err
+}
 
 // bounded holds one call on a Coach endpoint, its handshake included, to
 // maxCoachBody: past it, the context it returns ends. done frees it.
@@ -75,7 +84,7 @@ func withBodyLimit(c *http.Client, limit int64, end context.CancelCauseFunc) *ht
 	var read atomic.Int64
 	wrapped.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodGet && read.Load() > limit {
-			return nil, errCoachBody
+			return nil, ErrCoachBody
 		}
 		res, err := base.RoundTrip(r)
 		if err == nil {
@@ -97,8 +106,8 @@ type limitedBody struct {
 func (b *limitedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if b.read.Add(int64(n)) > b.limit {
-		b.end(errCoachBody)
-		return 0, errCoachBody
+		b.end(ErrCoachBody)
+		return 0, ErrCoachBody
 	}
 	return n, err
 }

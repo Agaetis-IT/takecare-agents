@@ -105,10 +105,10 @@ func RuleGroupAllowed(name string) bool {
 // knows it.
 //
 // Known limit: each call opens its own session, so it pays the handshake
-// every time: initialize, the client's GET stream, the initialized
-// notification, then the call (four requests, a fifth to close on a
-// stateful server). Calls are rare (discovery, a publication, a survey's
-// import), so sessions are not reused per endpoint.
+// every time: initialize, the initialized notification, then the call
+// (three requests, a fourth to close on a stateful server). Calls are rare
+// (discovery, a publication, a survey's import), so sessions are not reused
+// per endpoint.
 const ProtocolRevision = "2025-11-25"
 
 // Endpoint is a connector's server as the operator reaches it.
@@ -228,7 +228,7 @@ func (c *Client) ListTools(ctx context.Context, ep Endpoint) ([]Tool, error) {
 	for {
 		res, err := session.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
 		if err != nil {
-			return nil, fmt.Errorf("tools/list on %s: %w", ep.URL, err)
+			return nil, fmt.Errorf("tools/list on %s: %w", ep.URL, boundOr(ctx, err))
 		}
 		for _, t := range res.Tools {
 			tools = append(tools, FromSDK(t))
@@ -363,10 +363,7 @@ func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[st
 	defer session.Close() //nolint:errcheck // see ListTools
 	res, err := session.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
-		if errors.Is(context.Cause(ctx), errCoachBody) {
-			err = errCoachBody // rather than that ctx was canceled
-		}
-		return Result{}, fmt.Errorf("tools/call %s on %s: %w", tool, ep.URL, err)
+		return Result{}, fmt.Errorf("tools/call %s on %s: %w", tool, ep.URL, boundOr(ctx, err))
 	}
 	out := Result{IsError: res.IsError}
 	var parts []string
@@ -400,10 +397,14 @@ func (c *Client) connect(ctx context.Context, ep Endpoint) (*sdk.ClientSession, 
 		httpClient = withBib(httpClient, c.Bib)
 	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "takecare-operator", Version: "1"}, nil)
-	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: ep.URL, HTTPClient: httpClient},
+	// No standalone stream: the operator uses no server notification, the
+	// stream is optional in MCP, and go-sdk opens it inside Connect, detached
+	// from ctx: a server that never answers that GET would hold the call past
+	// every bound (go-sdk v1.9.1, mcp/streamable.go).
+	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: ep.URL, HTTPClient: httpClient, DisableStandaloneSSE: true},
 		&sdk.ClientSessionOptions{ProtocolVersion: ProtocolRevision})
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", ep.URL, err)
+		return nil, fmt.Errorf("connect to %s: %w", ep.URL, boundOr(ctx, err))
 	}
 	return session, nil
 }

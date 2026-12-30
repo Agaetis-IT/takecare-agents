@@ -33,6 +33,9 @@ const (
 	defaultRoutePoll = time.Second
 	// probeTimeout bounds one call on the route that is opening.
 	probeTimeout = 10 * time.Second
+	// rereadTimeout bounds the second read of the policies, which the
+	// canaries' bound does not cut.
+	rereadTimeout = 10 * time.Second
 )
 
 // Canary sends the calls the rule on a metrics route must refuse:
@@ -91,7 +94,8 @@ func (w *Runner) metrics(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c
 	bound := min(maxProofWait, timeout/8)
 	// A review resumed that proved the route already: the controller may be
 	// opening it on that proof.
-	proof, err := w.proven(ctx, p, bound, rv.Status.MetricsRoute != nil)
+	was := rv.Status.MetricsRoute
+	proof, err := w.proven(ctx, p, bound, was != nil && was.Connector == name && was.Verdict == v1alpha1.MetricsRouteProven)
 	switch {
 	case err != nil:
 		logger.Error(nil, "read the metrics route's policies", "connector", name, "class", classOf(err))
@@ -161,15 +165,24 @@ func (w *Runner) inForce(ctx context.Context, p *metricsPath) (rule routes.CallR
 
 // proven is the proof of prove within bound. Where the route may be opening,
 // it waits, within the same bound, for policies that are not in force, and
-// proves again a route whose policies changed under the canaries.
+// proves again a route whose policies changed under the canaries. Nil when
+// the bound ends first there: canaries cut short say nothing against the
+// review's earlier proof, which stands.
 func (w *Runner) proven(ctx context.Context, p *metricsPath, bound time.Duration, opening bool) (*v1alpha1.MetricsRouteProof, error) {
 	deadline := w.now().Add(bound)
 	cctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
 	for {
-		proof, settled, err := w.prove(cctx, p)
-		if err != nil || settled || !opening || !w.now().Before(deadline) || !w.pause(cctx) {
+		proof, settled, err := w.prove(cctx, ctx, p)
+		if err != nil || !opening {
 			return proof, err
+		}
+		over := cctx.Err() != nil || !w.now().Before(deadline)
+		if settled && (!over || proof.Verdict != v1alpha1.MetricsRouteNotChecked) {
+			return proof, nil
+		}
+		if over || !w.pause(cctx) {
+			return nil, nil
 		}
 	}
 }
@@ -191,8 +204,10 @@ func (w *Runner) pause(ctx context.Context) bool {
 // prove sends the canaries once the route's policies are in force, and
 // reads the policies again: one that changed meanwhile, whatever the
 // canaries met, is not proven. Nil when no canary was sent. settled says
-// that the policies were in force and did not change.
-func (w *Runner) prove(ctx context.Context, p *metricsPath) (proof *v1alpha1.MetricsRouteProof, settled bool, err error) {
+// that the policies were in force and did not change. The second read is
+// under parent: the end of ctx, the canaries', does not undo what they
+// showed.
+func (w *Runner) prove(ctx, parent context.Context, p *metricsPath) (proof *v1alpha1.MetricsRouteProof, settled bool, err error) {
 	before, _, problem, err := w.inForce(ctx, p)
 	if err != nil {
 		return nil, false, err
@@ -211,7 +226,9 @@ func (w *Runner) prove(ctx context.Context, p *metricsPath) (proof *v1alpha1.Met
 	}
 	verdict := cmp.Or(verdicts[got], v1alpha1.MetricsRouteNotChecked)
 	if verdict == v1alpha1.MetricsRouteProven {
-		after, _, problem, err := w.inForce(ctx, p)
+		rctx, cancel := context.WithTimeout(parent, rereadTimeout)
+		defer cancel()
+		after, _, problem, err := w.inForce(rctx, p)
 		if err != nil || problem != "" || after.Digest != before.Digest || !slices.Equal(after.Namespaces, before.Namespaces) {
 			verdict, settled = v1alpha1.MetricsRouteNotChecked, false
 		}

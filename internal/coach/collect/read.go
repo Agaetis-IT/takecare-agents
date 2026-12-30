@@ -489,7 +489,7 @@ func (b *batch) call(ctx context.Context, caller Caller, m *meter, tool, name st
 	switch {
 	case ctx.Err() != nil && (!b.bounded || !errors.Is(ctx.Err(), context.DeadlineExceeded)):
 		return mcp.Result{}, "", ctx.Err()
-	case err != nil && (cctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)):
+	case err != nil && (cctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, mcp.ErrCoachBody)):
 		return mcp.Result{}, v1alpha1.PeakBlindAnswerCut, nil
 	case err != nil:
 		return mcp.Result{}, v1alpha1.PeakBlindConnectorNotReady, nil
