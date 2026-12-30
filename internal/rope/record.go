@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/bib"
 	"github.com/agaetis-it/takecare-agents/internal/ranger"
 )
 
@@ -60,8 +62,9 @@ func Name(guide, caller, messageID string) string {
 // returns another message's task.
 const MessageLabel = "takecare.agaetis.fr/message"
 
-// Digest is the value of a record's MessageLabel: 128 bits of the sum
-// Name keeps 32 of, in 32 hex characters (a label value holds 63).
+// Digest is the value of a record's MessageLabel and of a turn's
+// messageDigest: 128 bits of the sum Name keeps 32 of, in 32 hex
+// characters (a label value holds 63).
 func Digest(caller, messageID string) string {
 	sum := messageSum(caller, messageID)
 	return hex.EncodeToString(sum[:16])
@@ -71,10 +74,27 @@ func messageSum(caller, messageID string) [sha256.Size]byte {
 	return sha256.Sum256([]byte(caller + "\x00" + messageID))
 }
 
-// sameMessage says whether a record found under a send's name is that
-// send's own: the same Guide, caller and message digest.
-func sameMessage(c *v1alpha1.TakeCareConversation, guide, caller, digest string) bool {
-	return c.Spec.Guide == guide && c.Spec.Caller == caller && c.Labels[MessageLabel] == digest
+// callerDigest is whose token a call carries, as a record keeps it
+// (spec.callerDigest): the SHA-256 of its issuer, a zero byte and its
+// subject. It goes in the record only: no log, event, span or status
+// message holds it.
+func callerDigest(c bib.Caller) string {
+	sum := sha256.Sum256([]byte(c.Issuer.Issuer + "\x00" + c.Subject))
+	return hex.EncodeToString(sum[:])
+}
+
+// owns says whether a record is this Guide's with this caller, in this
+// mode: the approved list's entry name and the issuer and subject behind
+// it, since a list may give the name to someone else (spec 16 §3.2). A
+// record without the digest, written before the field, is nobody's.
+func owns(c *v1alpha1.TakeCareConversation, guide string, caller bib.Caller, mode v1alpha1.ConversationMode) bool {
+	return c.Spec.Guide == guide && c.Spec.Caller == caller.Name && c.Spec.CallerDigest == callerDigest(caller) && c.Spec.Mode == mode
+}
+
+// turnOf is the number, from 1, of the turn a message already has in a
+// conversation, 0 for none: the message sent again gets that turn.
+func turnOf(c *v1alpha1.TakeCareConversation, digest string) int {
+	return 1 + slices.IndexFunc(c.Status.Turns, func(t v1alpha1.ConversationTurn) bool { return t.MessageDigest == digest })
 }
 
 // Masking reads the Ranger named main and builds the record's masking
@@ -180,9 +200,10 @@ func terminal(c *v1alpha1.TakeCareConversation) bool {
 
 // turnEnded says whether a record's turn has ended: turn 0 is a
 // lead-climber call's one; a conversation's turn n has ended once a later
-// one exists or the record's last turn has.
+// one exists or the record's last turn has, or, its first turn never
+// written, once the operator ended the record.
 func turnEnded(c *v1alpha1.TakeCareConversation, n int) bool {
-	if n == 0 || len(c.Status.Turns) == n {
+	if n == 0 || len(c.Status.Turns) == n || len(c.Status.Turns) == 0 {
 		return terminal(c)
 	}
 	return len(c.Status.Turns) > n
@@ -228,15 +249,19 @@ var recordName = regexp.MustCompile(`^guide-[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 // the Guide's own refusal, is completed with the lead climber's artifact;
 // the Guide's question back is input-required, its text in the status
 // message and the artifact; a question the endpoint refused is rejected
-// with its fixed phrase; any other end is failed with a fixed phrase.
+// with its fixed phrase; any other end is failed with a fixed phrase, a
+// first turn the endpoint never wrote included.
 func TurnTask(c *v1alpha1.TakeCareConversation, g *v1alpha1.TakeCareGuide, n int) *a2a.Task {
 	t := &a2a.Task{ID: a2a.TaskID(TaskID(c.Name, n)), ContextID: c.Name}
-	if n < 1 || n > len(c.Status.Turns) {
+	if n < 1 || n > max(len(c.Status.Turns), 1) {
 		t.Status = a2a.TaskStatus{State: a2a.TaskStateUnspecified}
 		return t
 	}
-	turn := &c.Status.Turns[n-1]
-	last := n == len(c.Status.Turns)
+	turn := &v1alpha1.ConversationTurn{Time: c.CreationTimestamp}
+	if len(c.Status.Turns) > 0 {
+		turn = &c.Status.Turns[n-1]
+	}
+	last := n >= len(c.Status.Turns)
 	when := turn.Time.Time
 	if last && c.Status.CompletedAt != nil {
 		when = c.Status.CompletedAt.Time

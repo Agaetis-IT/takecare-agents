@@ -508,10 +508,11 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 		Message: guideagent.Message(question), ConversationID: c.Name, ToolResults: tools, ReadUsage: true,
 	}
 	if c.Spec.Mode == v1alpha1.ModeFull {
-		// One engine context per conversation, the record's name: kagent
-		// keeps its session, the turns before (spec 16 §6.2). The turn's
-		// message id is its task id, by which a lost send is found again.
-		run.Message, run.ContextID, run.MessageID, run.AskBack = guideagent.MessageFull(question), c.Name, rope.TaskID(c.Name, n), true
+		// One engine context per conversation, the record's UID, which no
+		// other record ever has: kagent keeps its session, the turns before
+		// (spec 16 §6.2). The turn's message id is its task id, by which a
+		// lost send is found again.
+		run.Message, run.ContextID, run.MessageID, run.AskBack = guideagent.MessageFull(question), string(c.UID), rope.TaskID(c.Name, n), true
 	}
 	timeout := time.Duration(g.Spec.Rope.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
@@ -802,8 +803,8 @@ func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e en
 // its fixed reason.
 func fail(reason string, now metav1.Time, generation int64) func(*v1alpha1.TakeCareConversationStatus) bool {
 	return func(st *v1alpha1.TakeCareConversationStatus) bool {
-		if st.Phase == v1alpha1.RunCompleted || st.Phase == v1alpha1.RunFailed {
-			return false
+		if st.Phase == v1alpha1.RunCompleted || st.Phase == v1alpha1.RunFailed || (reason == reasonUnwritten && len(st.Turns) > 0) {
+			return false // ended, or its question written meanwhile
 		}
 		st.Phase, st.CompletedAt, st.LastTurnTime, st.Outcome = v1alpha1.RunFailed, &now, &now, v1alpha1.TurnFailed
 		st.Reason = reason

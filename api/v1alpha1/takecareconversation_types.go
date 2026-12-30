@@ -80,6 +80,14 @@ type TakeCareConversationSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	Caller string `json:"caller"`
+	// Whose token opened it: the SHA-256, in hexadecimal, of the token's
+	// issuer, a zero byte and its subject. Only a call of that same issuer
+	// and subject reads the conversation or adds a turn, even once the
+	// entry's name is given to someone else. A record without it, written
+	// before the field, is served to nobody.
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
+	// +optional
+	CallerDigest string `json:"callerDigest,omitempty"`
 	// The Guide's level at creation.
 	// +optional
 	Level Level `json:"level,omitempty"`
@@ -112,6 +120,12 @@ type ConversationTurn struct {
 	// The approved list's entry name.
 	// +kubebuilder:validation:MaxLength=63
 	Author string `json:"author"`
+	// Which message asked it: 128 bits, in hexadecimal, of the SHA-256 of
+	// the caller's entry name, a zero byte and the A2A messageId its sender
+	// chose. The same message sent again gets this turn, never a second one.
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{32}$`
+	// +optional
+	MessageDigest string `json:"messageDigest,omitempty"`
 	// +kubebuilder:validation:MaxLength=4096
 	// +optional
 	Question string `json:"question,omitempty"`
