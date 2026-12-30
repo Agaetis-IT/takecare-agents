@@ -251,6 +251,32 @@ func TestMoreRoomIsNeverWorse(t *testing.T) {
 	}
 }
 
+// Nodes of one type differ by a MiB: each type keeps a size among the ten, the
+// one with the least memory. A room that pays for no node of the largest type
+// is then a proof for the pods that one holds, and still a doubt for those
+// that only the larger ones of a type hold.
+func TestNodesOfOneTypeAlmostAlike(t *testing.T) {
+	const mib = 1.0 / 1024
+	machines := append(make([]machine, 0, 25), machine{cores: 32, memory: 128, placed: 32, used: 128})
+	for i := range 12 {
+		for _, m := range []machine{{cores: 2, memory: 8}, {cores: 4, memory: 16}} {
+			m.memory += float64(i) * mib
+			m.placed, m.used = m.cores, m.memory
+			machines = append(machines, m)
+		}
+	}
+	// 104 cores, and 25 more: six nodes of 4.
+	room := pool("general", "limits: {cpu: 129, memory: 10Ti}", "resources: {cpu: '104', memory: 417Gi}, nodes: 25", "True")
+	for memory, want := range map[string]string{"1Gi": isReady, "16Gi": isReady, "16387Mi": isUnknown} {
+		in := loaded(t, 300)
+		in.Clusters[0].Endpoint.CoachNodePools = true
+		res := reviewed(t, in, asking("3500m", memory)+room, onNodes(machines, busy(3.5)))
+		if got := string(res.Verdicts[0].Verdict); got != want {
+			t.Errorf("pods of %s: %s, want %s: %q", memory, got, want, ofNodes(t, res))
+		}
+	}
+}
+
 // A pod that a vertical autoscaler makes larger is looked for a place beside
 // the one it replaces, and the review says so.
 func TestRunningPodsToReplace(t *testing.T) {
