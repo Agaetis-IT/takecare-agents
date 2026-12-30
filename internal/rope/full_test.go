@@ -256,11 +256,11 @@ func fullNothingLeaked(t *testing.T, f *fixture, name string) {
 func TestFullIdleAndLeadContext(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	idle := &v1alpha1.TakeCareConversation{Name: "guide-platform-11111111", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
-		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice, CallerDigest: digestOf(aliceSubject)}}
 	idle.Status.Phase, idle.Status.LastTurnTime = v1alpha1.RunCompleted, &metav1.Time{Time: now.Add(-25 * time.Hour)}
 	idle.Status.Turns = []v1alpha1.ConversationTurn{{Author: personAlice, Question: "q", Answer: "a", Outcome: v1alpha1.TurnAnswered}}
 	lead := &v1alpha1.TakeCareConversation{Name: "guide-platform-22222222", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
-		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeLeadClimber, Channel: v1alpha1.ChannelRope, Caller: personAlice}}
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeLeadClimber, Channel: v1alpha1.ChannelRope, Caller: personAlice, CallerDigest: digestOf(aliceSubject)}}
 	lead.Status.Phase = v1alpha1.RunCompleted
 	f := newFixture(t, idle, lead)
 	_, r := f.rpc(as("alice-subject"), "SendMessage", sendIn("still there?", "m-i", idle.Name, ""))
@@ -302,7 +302,7 @@ func (s *staleFirst) Get(ctx context.Context, key client.ObjectKey, obj client.O
 // record as written (spec 16 §6.3, one turn at a time).
 func TestFullConcurrentTurns(t *testing.T) {
 	conv := &v1alpha1.TakeCareConversation{Name: "guide-platform-33333333", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
-		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice, CallerDigest: digestOf(aliceSubject)}}
 	conv.Status.Phase = v1alpha1.RunCompleted
 	conv.Status.Turns = []v1alpha1.ConversationTurn{{Time: metav1.Now(), Author: personAlice, Question: "q", Answer: "a", Outcome: v1alpha1.TurnAnswered}}
 	f := newFixture(t, conv)
@@ -319,7 +319,7 @@ func TestFullConcurrentTurns(t *testing.T) {
 	}
 	h := &handler{s: &Server{Reader: f.c, Writer: &staleFirst{Client: f.c, name: conv.Name, stale: before}, Namespace: ns}}
 	ctx := context.WithValue(context.Background(), callKey{}, &call{guide: guideFixture(), caller: bib.Caller{Name: personAlice, Kind: v1alpha1.CallerPerson}})
-	_, err := h.next(ctx, before, "this one", "", "")
+	_, _, err := h.next(ctx, before, Digest(personAlice, "m-this"), "this one", "", "")
 	if err == nil || !strings.Contains(err.Error(), "running") {
 		t.Errorf("the second append: %v, want the turn running", err)
 	}
@@ -406,7 +406,7 @@ func TestEndedAtStoredSize(t *testing.T) {
 // answered as ended, with no turn recorded, as after maxTurns.
 func TestFullEndsAtStoredSize(t *testing.T) {
 	conv := &v1alpha1.TakeCareConversation{Name: "guide-platform-44444444", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
-		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice, CallerDigest: digestOf(aliceSubject)}}
 	conv.Status.Phase, conv.Status.LastTurnTime, conv.Status.Turns = v1alpha1.RunCompleted, new(metav1.Now()), bigTurns(30)
 	f := newFixture(t, conv)
 	var g v1alpha1.TakeCareGuide
@@ -450,7 +450,7 @@ func (r lateReader) Get(ctx context.Context, key client.ObjectKey, obj client.Ob
 // still under the bound, adds no turn to one that reached it meanwhile.
 func TestFullChecksStoredSizeUnderTheLock(t *testing.T) {
 	conv := &v1alpha1.TakeCareConversation{Name: "guide-platform-55555555", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
-		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice, CallerDigest: digestOf(aliceSubject)}}
 	conv.Status.Phase, conv.Status.LastTurnTime, conv.Status.Turns = v1alpha1.RunCompleted, new(metav1.Now()), bigTurns(30)
 	late := conv.DeepCopy()
 	late.Status.Turns = late.Status.Turns[:27]
@@ -512,7 +512,7 @@ func TestFullEndedKeepsItsCause(t *testing.T) {
 // recent turn: the rule alone would not end it.
 func endedRecord() *v1alpha1.TakeCareConversation {
 	conv := &v1alpha1.TakeCareConversation{Name: "guide-platform-55555555", Namespace: ns, Labels: map[string]string{GuideLabel: guideName},
-		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice}}
+		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeFull, Channel: v1alpha1.ChannelCLI, Caller: personAlice, CallerDigest: digestOf(aliceSubject)}}
 	conv.Status.Phase, conv.Status.LastTurnTime = v1alpha1.ConversationEnded, new(metav1.Now())
 	conv.Status.Turns = []v1alpha1.ConversationTurn{{Author: personAlice, Question: "q", Answer: "a", Outcome: v1alpha1.TurnAnswered}}
 	return conv

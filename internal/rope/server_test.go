@@ -644,7 +644,7 @@ func TestSendNameCollision(t *testing.T) {
 	// The record of another message of the same caller, under m-2's name.
 	other := &v1alpha1.TakeCareConversation{Name: name, Namespace: ns,
 		Labels: map[string]string{GuideLabel: guideName, MessageLabel: Digest(callerShop, "m-other")},
-		Spec:   v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeLeadClimber, Channel: v1alpha1.ChannelRope, Caller: callerShop}}
+		Spec:   v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeLeadClimber, Channel: v1alpha1.ChannelRope, Caller: callerShop, CallerDigest: digestOf("shop-subject")}}
 	other.Status.Phase = v1alpha1.RunCompleted
 	other.Status.Turns = []v1alpha1.ConversationTurn{{Question: "another question", Answer: "another answer", Outcome: v1alpha1.TurnAnswered}}
 	other.Status.Outcome = v1alpha1.TurnAnswered

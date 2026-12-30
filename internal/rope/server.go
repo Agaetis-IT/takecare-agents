@@ -202,7 +202,8 @@ func (s *Server) serveCard(ctx context.Context, w http.ResponseWriter, g *v1alph
 }
 
 // callers are the Guide's assistants and persons resolved in the
-// approved list: the gateway's own Allow rule, read again (spec 16 §5.1).
+// approved list: the gateway's own caller rule (one Require), read again
+// (spec 16 §5.1).
 // No list: none.
 func (s *Server) callers(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]bib.Caller, error) {
 	var list v1alpha1.TakeCareApprovedList
