@@ -4,6 +4,9 @@
 # Weekly updates, minor and patch grouped per ecosystem. No docker entry:
 # the Dockerfile's base images come from hack/versions.env through build
 # arguments, which Dependabot cannot read; they are bumped there by hand.
+# The Kubernetes modules and controller-runtime have a group of their own,
+# first because a dependency joins the first group it matches: a Kubernetes
+# minor waits for controller-runtime's release without holding the others.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -11,6 +14,9 @@ updates:
     schedule:
       interval: weekly
     groups:
+      kubernetes:
+        patterns: ["k8s.io/*", "sigs.k8s.io/controller-runtime"]
+        update-types: [minor, patch]
       gomod-minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
