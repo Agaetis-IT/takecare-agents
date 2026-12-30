@@ -24,12 +24,14 @@
 # made for: others mean that the ground was not the scenario's.
 #
 # Before the first pass it refuses a demo that is not Ready or that has a
-# Coach already. Each new Coach's agent would wake the demo's Intendant for
-# a survey, a model run of its own: every Intendant is suspended for the
-# series. On every exit the bench removes its Coach and its connector, puts
-# the demo back on the scenario it was on, healthy, and, once the Coach's
-# agent is gone, gives each Intendant its former spec.suspend. Only a kill
-# it cannot catch (SIGKILL) leaves them: see test/bench/README.md.
+# Coach already, and names each Intendant that is suspended already. Each new
+# Coach's agent would wake the demo's Intendant for a survey, a model run of
+# its own: every Intendant is suspended for the series. On every exit the
+# bench removes its Coach and its connector, puts the demo back on the
+# scenario it was on, healthy, and, once the Coach's agent is gone, gives
+# each Intendant its former spec.suspend; a second signal does not cut that.
+# Only a kill it cannot catch (SIGKILL) leaves them: see
+# test/bench/README.md.
 #
 # Writes coach-report-<date>.json to BENCH_DIR (default test/bench; ids,
 # counts, verdicts and metrics, never a text of the agent's) and prints the
@@ -101,16 +103,17 @@ die() {
 [[ -f "$KUBECONFIG" ]] || die "no demo: make demo-up first"
 WORK="$(mktemp -d)"
 FORMER=""
-# The Intendants the bench suspended, a line each: the name and its former
+# The Intendants the bench suspends, a line each: the name and its former
 # spec.suspend, null when it was not set.
 : >"$WORK/intendants"
 # resume gives the Intendants their former value once the Coach's agent is
 # gone: before that, it would be one more agent to survey.
 resume() {
-  local name was t gone=false
+  local name was t left gone=false
   [[ -s "$WORK/intendants" ]] || return 0
   for ((t = 0; t < 120; t += 5)); do
-    [[ -z "$(kubectl -n "$ENGINE_NS" get agents.kagent.dev "$AGENT" --ignore-not-found -o name)" ]] && gone=true && break
+    # A read that failed says nothing of the agent.
+    left="$(kubectl -n "$ENGINE_NS" get agents.kagent.dev "$AGENT" --ignore-not-found -o name)" && [[ -z "$left" ]] && gone=true && break
     sleep "$POLL"
   done
   while read -r name was; do
@@ -122,6 +125,8 @@ resume() {
   done <"$WORK/intendants"
 }
 finish() {
+  # A second signal does not cut the restoration.
+  trap '' INT TERM HUP
   if [[ -n "$FORMER" ]]; then
     kubectl -n "$NS" delete takecarecoach "$COACH" --ignore-not-found --timeout=120s >/dev/null || log "could not remove the Coach ${COACH}"
     kubectl -n "$NS" delete takecareconnector "$MUTE" --ignore-not-found >/dev/null || log "could not remove the connector ${MUTE}"
@@ -167,9 +172,22 @@ ended() {
   done
 }
 
-[[ "$(kubectl -n "$NS" get takecaredemo demo -o jsonpath='{.status.phase}')" == Ready ]] || die "the demo is not Ready: make demo-reset first"
+# The Intendants suspended before the bench: a person did it, or a bench that
+# was killed, which nothing tells apart. They are named, and left as they are.
+asleep="$(kubectl -n "$NS" get takecareintendants -o json | jq -r '[.items[] | select(.spec.suspend == true) | .metadata.name] | join(" ")')" || die "the Intendants cannot be read"
+for name in $asleep; do
+  log "the Intendant ${name} is suspended already and stays so: if a killed bench left it, test/bench/README.md says how to resume it"
+done
+[[ "$(kubectl -n "$NS" get takecaredemo demo -o jsonpath='{.status.phase}')" == Ready ]] ||
+  die "the demo is not Ready: make demo-reset first${asleep:+. Suspended already, maybe by a killed bench (test/bench/README.md): the Intendant ${asleep// /, the Intendant }}"
 coaches="$(kubectl -n "$NS" get takecarecoaches -o name | paste -sd ' ' -)"
-[[ -z "$coaches" ]] || die "the demo has a Coach already (${coaches}). One a killed bench left has a coming peak and calls the model for it: kubectl --kubeconfig bin/takecare-demo.kubeconfig -n ${NS} delete ${coaches}; test/bench/README.md says what else such a bench leaves"
+if [[ -n "$coaches" ]]; then
+  # The bench only ever makes the Coach of that name: the others are named,
+  # and no command to delete them is printed.
+  left=""
+  [[ " ${coaches} " != *"/${COACH} "* ]] || left=" The Coach ${COACH}, if a killed bench left it, has a coming peak and calls the model for it: kubectl --kubeconfig bin/takecare-demo.kubeconfig -n ${NS} delete takecarecoach ${COACH}; test/bench/README.md says what else such a bench leaves."
+  die "the demo has a Coach already (${coaches}).${left} The bench needs a demo without one"
+fi
 if [[ -n "${COACH_SCORER:-}" ]]; then
   scorer="$COACH_SCORER"
 else
@@ -183,8 +201,9 @@ dump_armed=true
 kubectl -n "$NS" get takecareintendants -o json >"$WORK/intendants.json" || die "the Intendants cannot be read"
 FORMER="$former"
 while read -r name was; do
-  kubectl -n "$NS" patch takecareintendant "$name" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null || die "the Intendant ${name} could not be suspended"
+  # Written first: a patch may be applied and its answer lost.
   echo "$name $was" >>"$WORK/intendants"
+  kubectl -n "$NS" patch takecareintendant "$name" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null || die "the Intendant ${name} could not be suspended"
   log "the Intendant ${name} is suspended for the series"
 done < <(jq -r '.items[] | select(.spec.suspend != true) | "\(.metadata.name) \(.spec.suspend)"' "$WORK/intendants.json")
 hack/demo.sh scenario peak-ceiling >&2 || die "the demo did not take the scenario peak-ceiling"

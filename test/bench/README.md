@@ -152,16 +152,24 @@ make demo-bench-coach N=5 BENCH_MAX_COST=0.50      # checked after every model r
 
 **The cost cap.** `BENCH_MAX_COST` is checked after every model run: the two of a pass, those of the first pass and the last one included. The bench stops, with its report, when the next run or pass could take the total past the cap (the dearest so far is the guess), when a run's cost is not measured, and when the total is past the cap, which the report says in `exceeded`. What it cannot hold is the run in progress: a cost is known once the run has ended, so the total can go past the cap by one run at most, the first of the series included. A pass cut between its two runs is not scored; the report has its first run, and its cost, in `unscored`. A survey of the Intendant already running when the bench starts is not counted.
 
-**The Intendants.** Each new Coach's agent would wake the demo's Intendant for a survey, a model run the cap does not count. So the bench sets `spec.suspend` on every Intendant of the demo for the series, and gives each its former value at the end, once the Coach's agent is gone. When the agent does not go within two minutes, it leaves them suspended and prints the command.
+**The Intendants.** Each new Coach's agent would wake the demo's Intendant for a survey, a model run the cap does not count. So the bench sets `spec.suspend` on every Intendant of the demo for the series, and gives each its former value at the end, once the Coach's agent is gone. When the agent does not go within two minutes, or cannot be read, it leaves them suspended and prints the command. An Intendant suspended before the bench stays so: the bench names it at the start, since it cannot tell whether a person or a killed bench did it.
 
-**After a kill.** Ctrl-C and an error put everything back; `SIGKILL`, or a machine that stops, does not. The Coach the bench made then stays, with a coming peak a month ahead: it calls the model for its reviews, on nobody's cap, and the next bench refuses to start. The Intendants stay suspended too. Remove the first, then put back the second:
+**After a kill.** Ctrl-C and an error put everything back, and a second signal does not cut that; `SIGKILL`, or a machine that stops, does not. What is left depends on when it came:
+
+- the Intendants stay suspended, at any time of the series. Nothing resumes them: the next bench takes them as they are and only names them;
+- the demo stays on `peak-ceiling`, maybe with its incident. The next bench refuses to start on an incident, and starts on a demo that is Ready;
+- once the first pass has begun, after the quiet window, there is a Coach too, with a coming peak a month ahead. It calls the model for its reviews, on nobody's cap, and the next bench refuses to start.
+
+Remove the Coach if there is one, put the demo back, then resume the Intendants once the Coach's agent is gone: before that, they would survey it.
 
 ```bash
 export KUBECONFIG=bin/takecare-demo.kubeconfig
-kubectl -n takecare-system delete takecarecoach coach
+kubectl -n takecare-system delete takecarecoach coach --ignore-not-found
 kubectl -n takecare-system delete takecareconnector bench-metrics-mute --ignore-not-found
-kubectl -n takecare-system patch takecareintendant intendant --type=merge -p '{"spec":{"suspend":null}}'
 make demo-scenario SCENARIO=proxy-timeout             # or the scenario the demo was on
+kubectl -n kagent get agents.kagent.dev takecare-coach-coach --ignore-not-found   # go on once it prints nothing, without an error
+kubectl -n takecare-system get takecareintendants -o custom-columns=NAME:.metadata.name,SUSPEND:.spec.suspend
+kubectl -n takecare-system patch takecareintendant intendant --type=merge -p '{"spec":{"suspend":null}}'   # each one the bench suspended
 ```
 
 **A pass is `ok`** when its review ended `Completed`, the scenario player passes it, and the checks that found something are exactly the scenery's: `P-HPA`, `H-MAX`, `R-QUO` and `D-ZERO` on `peak-ceiling`, none on `peak-ready`, `D-ZERO` on `peak-mute-metrics`. Any other finding means that the ground was not the scenario's (a busy machine, a rollout in the quiet window): the table says so, "not the scenario's". A series where no review completed fails, whatever `BENCH_MIN`.

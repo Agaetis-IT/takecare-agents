@@ -13,7 +13,8 @@
 # included, and says when it is exceeded; a window too far away is not
 # waited for; a demo that is not Ready or that has a Coach stops it before
 # any change; the demo is put back, and its Intendants once the Coach's
-# agent is gone.
+# agent is gone, which a read that failed does not say; a second signal does
+# not cut that; an Intendant suspended already is named.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -38,7 +39,8 @@ play() {
   # shellcheck disable=SC2016 # the stubs' scripts, expanded when they run
   printf '%s\n' '#!/usr/bin/env bash' 'echo "dump $*" >>"${STUB_DIR}/calls"' 'echo /tmp/dump-stub' >"$dir/repo/hack/dump.sh"
   # shellcheck disable=SC2016
-  printf '%s\n' '#!/usr/bin/env bash' 'echo "demo $*" >>"${STUB_DIR}/calls"' >"$dir/repo/hack/demo.sh"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "demo $*" >>"${STUB_DIR}/calls"' \
+    '[[ -z "${STUB_SIGNAL:-}" || "$*" != "scenario proxy-timeout" ]] || kill "-${STUB_SIGNAL}" "$PPID"' >"$dir/repo/hack/demo.sh"
   chmod +x "$dir/repo/hack/dump.sh" "$dir/repo/hack/demo.sh"
   for id in peak-ceiling peak-ready peak-mute-metrics; do
     printf 'id: %s\nversion: 1\n' "$id" >"$dir/repo/test/scenarios/${id}.yaml"
@@ -85,6 +87,7 @@ is "one incident, a new Coach at each pass, then the demo put back" "$(changes)"
 steps() { grep -E 'patch takecareintendant|get agents.kagent.dev|^demo ' <<<"$calls" | sed -E 's/^kubectl -n [a-z-]+ //; s/ --type=merge -p / /; s/get agents.*/agent?/' | paste -sd ';' -; }
 is "the Intendants are suspended before the first change, given their former value once the Coach's agent is gone; one suspended already is left" "$(steps)" \
   'patch takecareintendant intendant {"spec":{"suspend":true}};patch takecareintendant second {"spec":{"suspend":true}};demo scenario peak-ceiling;demo incident;demo scenario proxy-timeout;agent?;agent?;patch takecareintendant intendant {"spec":{"suspend":null}};patch takecareintendant second {"spec":{"suspend":false}}'
+is "an Intendant suspended already is named at the start" "$(grep -c 'the Intendant asleep is suspended already and stays so' <<<"$out" || true)" 1
 is "the agent's name is the operator's" "$(sed -n 's/^const CoachAgentPrefix = "\(.*\)"$/\1coach/p' api/v1alpha1/takecarecoach_types.go)" takecare-coach-coach
 is "the Coach's peaks: the one played, the coming one at 300 %, both on the quiet window" \
   "$(sed -n 's/^  peaks: //p' "$dir/state/last-TakeCareCoach" | jq -c '[.[] | [.name, .loadPercent, .baseline.from, .baseline.to]] + [.[0].start, .[0].end]')" \
@@ -130,15 +133,29 @@ check "a window further than the bench waits stops it, the demo put back" 1 "mor
 play "an agent that stays" 1 STUB_AGENT=stays
 check "an Intendant stays suspended while the Coach's agent is there, and the command is printed" 0 "patch takecareintendant intendant --type=merge -p '{\"spec\":{\"suspend\":null}}'"
 is "it is not resumed" "$(grep -c 'patch takecareintendant.*null' <<<"$calls" || true)" 0
+play "an agent not read" 1 STUB_AGENT=unreadable
+check "a read of the agent that fails is not its absence: the command is printed" 0 "patch takecareintendant intendant --type=merge -p '{\"spec\":{\"suspend\":null}}'"
+is "no Intendant is resumed on a read that failed" "$(grep -c 'patch takecareintendant.*null' <<<"$calls" || true)" 0
+play "a lost answer" 1 STUB_PATCH=lost
+check "an Intendant whose suspension got no answer is given its former value too" 1 "the Intendant second could not be suspended" \
+  "patch takecareintendant second --type=merge -p {\"spec\":{\"suspend\":false}}"
+for signal in INT TERM HUP; do
+  play "a second signal ${signal}" 1 STUB_PEAK_TO=2999-01-01T00:00:00Z STUB_SIGNAL="$signal"
+  check "a ${signal} during the restoration does not cut it" 1 "the Intendant second is as it was" "patch takecareintendant intendant --type=merge -p {\"spec\":{\"suspend\":null}}"
+done
 
 play "not ready" 1 STUB_DEMO=IncidentInProgress
-check "a demo that is not Ready stops the bench" 1 "the demo is not Ready"
-is "nothing was changed on a demo that is not Ready" "$(changes)" ""
-play "a Coach there" 1 STUB_COACH=takecarecoach/shop
-check "a demo with a Coach stops the bench, with the command that removes it" 1 "-n takecare-system delete takecarecoach/shop"
-is "nothing was changed on a demo that has a Coach" "$(changes)" ""
+check "a demo that is not Ready stops the bench, which names the Intendant suspended already" 1 "the demo is not Ready: make demo-reset first. Suspended already, maybe by a killed bench (test/bench/README.md): the Intendant asleep"
+is "nothing was changed on a demo that is not Ready" "$(changes)$(steps)" ""
+play "a Coach there" 1 STUB_COACH=takecarecoach.takecare.agaetis.fr/shop
+check "a demo with a Coach stops the bench, which names it" 1 "the demo has a Coach already (takecarecoach.takecare.agaetis.fr/shop)"
+is "no command deletes a Coach that is not the bench's" "$(grep -c 'delete' <<<"$out" || true)" 0
+is "nothing was changed on a demo that has a Coach" "$(changes)$(steps)" ""
+play "two Coaches there" 1 STUB_COACH=$'takecarecoach.takecare.agaetis.fr/coach\ntakecarecoach.takecare.agaetis.fr/shop\n'
+check "the command printed deletes the Coach of the bench's name" 1 "-n takecare-system delete takecarecoach coach;"
+is "and no other" "$(grep -o 'delete .*' <<<"$out" | grep -c shop || true)" 0
 play "an unknown scenario" 1 BENCH_SCENARIO=proxy-timeout
 check "a scenario that is not the Coach's is refused" 1 "BENCH_SCENARIO must be"
 
-((checked == 33)) || { echo "FAIL  ${checked} checks ran, want 33"; failed=1; }
+((checked == 43)) || { echo "FAIL  ${checked} checks ran, want 43"; failed=1; }
 exit "$failed"

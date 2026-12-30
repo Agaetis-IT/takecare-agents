@@ -9,7 +9,9 @@
 # something (peak-ceiling's by default), STUB_COST ("0.0100 USD") a run's
 # cost, STUB_COST_DECLARED that of the Coach's own review when it differs,
 # STUB_DECLARED=none a Coach that gets no review of its own, STUB_PEAK_TO the
-# played peak's end, and STUB_AGENT=stays a Coach whose agent is not removed.
+# played peak's end, STUB_AGENT=stays a Coach whose agent is not removed and
+# =unreadable a read of it that fails, and STUB_PATCH=lost a second Intendant
+# suspended by a patch whose answer is lost.
 set -euo pipefail
 echo "kubectl $*" >>"${STUB_DIR}/calls"
 args="$*"
@@ -39,9 +41,11 @@ case "$args" in
   *"get takecareintendants -o json"*)
     echo '{"items": [{"metadata": {"name": "intendant"}, "spec": {}}, {"metadata": {"name": "second"}, "spec": {"suspend": false}},
       {"metadata": {"name": "asleep"}, "spec": {"suspend": true}}]}' ;;
+  *"patch takecareintendant second "*'"suspend":true'*) [[ "${STUB_PATCH:-}" != lost ]] || exit 1 ;;
   *"patch takecareintendant "*) ;;
   # The agent goes a moment after its Coach.
   *"-n kagent get agents.kagent.dev takecare-coach-coach --ignore-not-found -o name"*)
+    [[ "${STUB_AGENT:-}" != unreadable ]] || { echo "the API server is away" >&2; exit 1; }
     if [[ "${STUB_AGENT:-}" == stays || ! -e "${STUB_DIR}/asked" ]]; then echo agent.kagent.dev/takecare-coach-coach; fi
     : >"${STUB_DIR}/asked" ;;
   *"delete takecarecoach coach"* | *"delete takecareconnector bench-metrics-mute"*) ;;
