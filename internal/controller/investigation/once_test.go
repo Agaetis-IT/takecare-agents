@@ -609,7 +609,7 @@ func TestAPublicationMadeMeanwhileStands(t *testing.T) {
 	t.Parallel()
 	elsewhere := func(s *v1alpha1.TakeCareInvestigationStatus) {
 		s.Usage = &v1alpha1.Usage{ModelCalls: 7}
-		s.Published = &v1alpha1.Publication{Connector: reportConn, Destination: "review", OK: true}
+		s.Published = &v1alpha1.Publication{Connector: reportConn, Destination: "elsewhere", OK: true}
 	}
 	for name, tc := range map[string]struct {
 		before, during, fail bool
@@ -623,7 +623,7 @@ func TestAPublicationMadeMeanwhileStands(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rec, spans := kevents.NewFakeRecorder(10), tracetest.NewSpanRecorder()
-			poster := &hookPoster{fakePoster: fakePoster{fail: tc.fail}}
+			poster := &hookPoster{fail: tc.fail}
 			duration, err := NewDurationMetric(prometheus.NewRegistry())
 			if err != nil {
 				t.Fatal(err)

@@ -583,20 +583,19 @@ const asJSON = "application/json"
 // A send that fails is classed as a read is, and its text says what failed
 // without the answer's own.
 func TestStartClassesAFailedSend(t *testing.T) {
-	const kept = questionMarker + " a body that must not be kept"
+	const kept, unread = questionMarker + " a body that must not be kept", "the answer could not be read"
 	for name, tc := range map[string]struct {
 		status      int
 		ctype, body string
 		wait        time.Duration
 		want        string
 	}{
-		"a status":      {http.StatusBadGateway, "text/plain", kept, 0, "HTTP 502"},
-		"an error":      {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"` + kept + `"}}`, 0, "the engine answered an error"},
-		"not an answer": {http.StatusOK, asJSON, kept, 0, "the answer could not be read"},
-		"no answer":     {http.StatusOK, "text/plain", kept, time.Second, "no answer in time"},
-		"a message":     {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","result":{"message":{"messageId":"m-1","role":"ROLE_AGENT","parts":[{"text":"` + kept + `"}]}}}`, 0, "the answer could not be read"},
-		"a task without its id": {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","result":{"task":{"id":"","contextId":"c-1","status":{"state":"TASK_STATE_SUBMITTED"}}}}`, 0,
-			"the answer could not be read"},
+		"a status":              {http.StatusBadGateway, "text/plain", kept, 0, "HTTP 502"},
+		"an error":              {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"` + kept + `"}}`, 0, "the engine answered an error"},
+		"not an answer":         {http.StatusOK, asJSON, kept, 0, unread},
+		"no answer":             {http.StatusOK, "text/plain", kept, time.Second, "no answer in time"},
+		"a message":             {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","result":{"message":{"messageId":"m-1","role":"ROLE_AGENT","parts":[{"text":"` + kept + `"}]}}}`, 0, unread},
+		"a task without its id": {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","result":{"task":{"id":"","contextId":"c-1","status":{"state":"TASK_STATE_SUBMITTED"}}}}`, 0, unread},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -613,9 +613,11 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		out, err = w.Executor.Execute(ctx, run, limit, w.recorder(r.key, inv.Status.Attempts))
 	}
 	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, errMoved) {
-			return nil // the next leader resumes the run, or the record moved on without it
+		if ctx.Err() != nil {
+			return nil // the next leader resumes the run
 		}
+		// A record that moved on before its task was recorded refuses this
+		// end too.
 		w.fail(ctx, &inv, span, v1alpha1.PhaseFailed, ReasonStartFailed, err.Error(), "", usageUnknown(usageNeverReachedEngine))
 		return nil
 	}

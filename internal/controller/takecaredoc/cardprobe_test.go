@@ -21,11 +21,12 @@ func TestTheCardProbeFollowsNoRedirect(t *testing.T) {
 	defer other.Close()
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
+	const found = "get the agent card: HTTP 302"
 	for name, tc := range map[string]struct{ location, want string }{
 		"a card":                    {"", ""},
-		"sent to a server":          {other.URL, "get the agent card: HTTP 302"},
-		"sent to none":              {closed.URL + "/banner?view=banner", "get the agent card: HTTP 302"},
-		"sent to what is no server": {"banner://banner", "get the agent card: HTTP 302"},
+		"sent to a server":          {other.URL, found},
+		"sent to none":              {closed.URL + "/banner?view=banner", found},
+		"sent to what is no server": {"banner://banner", found},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

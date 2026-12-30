@@ -180,7 +180,7 @@ func TestATurnEndsOnlyItself(t *testing.T) {
 			conv := personTurn("guide-platform-fresh", 1)
 			f := newRunner(t, engine.Result{}, readyGuide(), conv)
 			var stored v1alpha1.TakeCareConversation
-			f.runner.Runs = &movingEngine{turnEngine: turnEngine{result: engine.Result{Outcome: engine.OutcomeCompleted, Text: "Done."}}, move: func() {
+			f.runner.Runs = &movingEngine{result: engine.Result{Outcome: engine.OutcomeCompleted, Text: "Done."}, move: func() {
 				key := client.ObjectKeyFromObject(conv)
 				if _, err := patchConversation(t.Context(), f.c, f.c, key, func(st *v1alpha1.TakeCareConversationStatus) bool { moved(st); return true }); err != nil {
 					t.Error(err)
