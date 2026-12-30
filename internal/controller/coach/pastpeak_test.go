@@ -15,16 +15,19 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect/collecttest"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	"github.com/agaetis-it/takecare-agents/internal/routes"
 )
 
 const (
@@ -147,6 +150,80 @@ func runsOf(runs []v1alpha1.PastPeakRun) []string {
 	return out
 }
 
+// resumedAhead resumes a review stopped between the proof of its metrics
+// route and the opening of that route, which the gateway does not say yet.
+func (p *proofStage) resumedAhead() {
+	p.t.Helper()
+	p.stoppedAhead()
+	p.start()
+	// It waits for that policy.
+	eventually(p.t, "the second attempt", func() (bool, string) {
+		return p.phase(replayed, v1alpha1.RunRunning, "").Status.Attempts == 2, ""
+	})
+	time.Sleep(200 * time.Millisecond)
+	if rv := p.phase(replayed, v1alpha1.RunRunning, ""); collected(&rv.Status) {
+		p.t.Error("the review did not wait for the policy")
+	}
+}
+
+// remade deletes the route's rule, and waits for the controller to make it
+// again and for the gateway to enforce it.
+func (p *proofStage) remade() {
+	name := routes.CallsPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm)
+	old, err := p.get(routes.PolicyGVK, ns, name)
+	if err != nil {
+		p.t.Error(err)
+		return
+	}
+	if err := p.c.Delete(context.Background(), old); err != nil {
+		p.t.Error(err)
+	}
+	eventually(p.t, "the rule remade", func() (bool, string) {
+		u, err := p.get(routes.PolicyGVK, ns, name)
+		return err == nil && u.GetUID() != old.GetUID(), fmt.Sprint(err)
+	})
+	p.admits(string(shop))
+}
+
+// unproven checks a review resumed that read no series, and the verdict its
+// status holds.
+func (p *proofStage) unproven(verdict v1alpha1.MetricsRouteVerdict) {
+	p.t.Helper()
+	rv := p.phase(replayed, v1alpha1.RunCompleted, "")
+	if m := rv.Status.MetricsRoute; m == nil || m.Verdict != verdict || rv.Status.Attempts != 2 {
+		p.t.Errorf("after %d attempts, proof %+v, want %s", rv.Status.Attempts, m, verdict)
+	}
+	if !slices.ContainsFunc(rv.Status.BlindSpots, func(b v1alpha1.PeakBlindSpot) bool { return b.Reason == v1alpha1.PeakBlindMetricsRouteUnproven }) {
+		p.t.Errorf("blind spots %+v", rv.Status.BlindSpots)
+	}
+}
+
+// stoppedAhead stops the operator between the proof of the review's metrics
+// route and what follows, and has the gateway say nothing of the tool list.
+func (p *proofStage) stoppedAhead() {
+	p.t.Helper()
+	p.measured(p.over(p.name))
+	open := p.ground.close()
+	defer open()
+	p.start()
+	p.admits(string(shop))
+	p.open(false)
+	p.replays(replayed, p.name, afterBy)
+	eventually(p.t, "the proof", func() (bool, string) {
+		return p.phase(replayed, v1alpha1.RunRunning, "").Status.MetricsRoute != nil, ""
+	})
+	// Stopped while the route opens on that proof: the gateway does not
+	// say yet that it enforces the policy that opens it.
+	p.halt()
+	name := routes.MCPPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm)
+	p.unsaid(name)
+	if rv := p.phase(replayed, v1alpha1.RunRunning, ""); rv.Status.Record != nil || collected(&rv.Status) {
+		p.t.Errorf("a stopped operator wrote %+v", rv.Status.Record)
+	}
+	open()
+	p.gw.set(func(g *gateway) { g.mute = []string{name} })
+}
+
 // pastPeakPlays are what a replay leaves of its peak (spec 19 §5.1), under
 // the operator's Roles.
 var pastPeakPlays = []struct {
@@ -190,29 +267,66 @@ var pastPeakPlays = []struct {
 		}
 	}},
 	{"a restart before the record", func(p *proofStage) {
-		p.measured(p.over(p.name))
-		open := p.ground.close()
-		defer open()
-		p.start()
-		p.admits(string(shop))
-		p.open(false)
-		p.replays(replayed, p.name, afterBy)
-		eventually(p.t, "the proof", func() (bool, string) {
-			return p.phase(replayed, v1alpha1.RunRunning, "").Status.MetricsRoute != nil, ""
-		})
-		// Stopped while the route opens on that proof, the review would find a
-		// policy not in force yet when it resumes, and read no series.
-		p.open(true)
-		p.halt()
-		if rv := p.phase(replayed, v1alpha1.RunRunning, ""); rv.Status.Record != nil || collected(&rv.Status) {
-			p.t.Errorf("a stopped operator wrote %+v", rv.Status.Record)
-		}
-		open()
-		p.start()
+		p.resumedAhead()
+		p.gw.set(func(g *gateway) { g.mute = nil })
 		rv := p.phase(replayed, v1alpha1.RunCompleted, "")
 		if rec := rv.Status.Record; rec == nil || rec.ObservedLoadPercent == nil || rv.Status.Attempts != 2 {
 			p.t.Errorf("%d attempts, record %+v", rv.Status.Attempts, rec)
 		}
+	}},
+	{"a restart, and a route that never opens", func(p *proofStage) {
+		p.resumedAhead()
+		p.clock.by.Add(int64(maxProofWait))
+		rv := p.phase(replayed, v1alpha1.RunCompleted, "")
+		if rec := rv.Status.Record; rec == nil || rec.ObservedLoadPercent != nil ||
+			!slices.ContainsFunc(rv.Status.BlindSpots, func(b v1alpha1.PeakBlindSpot) bool { return b.Reason == v1alpha1.PeakBlindMetricsRouteUnproven }) {
+			p.t.Errorf("record %+v, blind spots %+v", rec, rv.Status.BlindSpots)
+		}
+	}},
+	{"a restart, and canaries cut short", func(p *proofStage) {
+		p.resumedAhead()
+		p.gw.set(func(g *gateway) {
+			g.mute, g.silent = nil, true
+			g.during = func(context.Context) { p.clock.by.Add(int64(maxProofWait)) }
+		})
+		// They say nothing: the review's earlier proof stands, and the route
+		// stays open on it.
+		p.unproven(v1alpha1.MetricsRouteProven)
+		p.open(true)
+		if got := p.said(); slices.Contains(got, saidClosed) {
+			p.t.Errorf("events %v", got)
+		}
+	}},
+	{"a restart, and canaries let through as their time ends", func(p *proofStage) {
+		p.resumedAhead()
+		p.open(true)
+		p.gw.set(func(g *gateway) {
+			g.mute, g.rule, g.stuck = nil, nil, true
+			g.during = func(context.Context) { p.clock.by.Add(int64(maxProofWait)) }
+		})
+		p.unproven(v1alpha1.MetricsRouteLetThrough)
+		p.open(false)
+	}},
+	{"a restart, and a rule remade while the canaries run", func(p *proofStage) {
+		p.resumedAhead()
+		p.gw.set(func(g *gateway) { g.mute, g.during = nil, func(context.Context) { p.remade() } })
+		// Proven again, on the rule there is now.
+		rv := p.phase(replayed, v1alpha1.RunCompleted, "")
+		p.found(rv, v1alpha1.MetricsRouteProven, true)
+		if got := digestOf(p.t, p.c, p.getCoach(p.t, p.name), connProm); rv.Status.MetricsRoute.RuleDigest != got {
+			p.t.Errorf("digest %s, want %s", rv.Status.MetricsRoute.RuleDigest, got)
+		}
+		// Once by the first attempt, then until nothing changes under them.
+		if gone, _ := p.gw.seen(); len(gone) < 3 {
+			p.t.Errorf("%d canary runs", len(gone))
+		}
+	}},
+	{"a restart after canaries that proved nothing", func(p *proofStage) {
+		p.gw.silent = true
+		p.stoppedAhead()
+		p.start()
+		// No proof opens the route: there is nothing to wait for.
+		p.unproven(v1alpha1.MetricsRouteNotChecked)
 	}},
 	{"a replay that fails after its facts", func(p *proofStage) {
 		p.measured(p.over(p.name))
@@ -561,6 +675,7 @@ func TestARefusedRecordLeavesTheFacts(t *testing.T) {
 				return
 			}
 			rv := s.phase(replayed, v1alpha1.RunCompleted, "")
+			refusedSaid(t, rv, recordRefused)
 			if st := rv.Status; st.Record != nil || !collected(&st) || len(st.Peaks) != 1 || len(st.BlindSpots) == 0 {
 				t.Errorf("after a refused record, the review holds %+v", st)
 			}
@@ -570,6 +685,59 @@ func TestARefusedRecordLeavesTheFacts(t *testing.T) {
 				t.Errorf("the log:\n%s", logs)
 			}
 		})
+	}
+}
+
+func refusedSaid(t *testing.T, rv *v1alpha1.TakeCarePeakReview, reason string) {
+	t.Helper()
+	cond := meta.FindStatusCondition(rv.Status.Conditions, recordKept)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Message != recordRefused || rv.Status.Reason != reason {
+		t.Errorf("condition %+v, reason %q, want %q", cond, rv.Status.Reason, reason)
+	}
+}
+
+// Every end of the review says that its record was refused, after a restart
+// too, and its result is the same.
+func TestARefusedRecordIsSaid(t *testing.T) {
+	refused := metav1.Condition{Type: recordKept, Status: metav1.ConditionFalse, Reason: "Refused", Message: recordRefused}
+	for _, tc := range []struct {
+		phase        v1alpha1.RunPhase
+		reason, want string
+		result       string
+	}{
+		{v1alpha1.RunCompleted, "", recordRefused, resultCompleted},
+		{v1alpha1.RunCompleted, reasonEngine, reasonEngine + "; " + recordRefused, resultFailed},
+		{v1alpha1.RunCompleted, coachagent.ErrUnreadable.Error(), coachagent.ErrUnreadable.Error() + "; " + recordRefused, resultUnreadable},
+		{v1alpha1.RunFailed, failNotFinished, failNotFinished + "; " + recordRefused, resultFailed},
+	} {
+		rv := unitReview("r", func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunRunning })
+		meta.SetStatusCondition(&rv.Status.Conditions, refused)
+		if !requeueResumed(&rv.Status) {
+			t.Fatal("not resumed")
+		}
+		rv.Status.Phase = v1alpha1.RunRunning
+		out := v1alpha1.TakeCarePeakReviewStatus{}
+		out.Phase, out.Reason = tc.phase, tc.reason
+		if !recordOutcome(out, metav1.Now())(&rv.Status) {
+			t.Fatal("not ended")
+		}
+		refusedSaid(t, rv, tc.want)
+		if got := resultOf(&rv.Status); got != tc.result {
+			t.Errorf("%s %q: result %s, want %s", tc.phase, tc.reason, got, tc.result)
+		}
+	}
+	// The backstop's end too.
+	ended := v1alpha1.ReasonAbandoned + ": " + v1alpha1.MessageEndNotRecorded + "; the operator ended it at " + instant(clock0)
+	rv := unitReview("r", func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunRunning })
+	meta.SetStatusCondition(&rv.Status.Conditions, refused)
+	if !abandon(ended, metav1.Now())(&rv.Status) {
+		t.Fatal("not abandoned")
+	}
+	refusedSaid(t, rv, ended+"; "+recordRefused)
+	for _, reason := range []string{reasonAgentNotReady, reasonSuspended, reasonCoachUnread, reasonNoTask, reasonSendUnknown, reasonQuestion, reasonEngine} {
+		if n := len(reason + "; " + recordRefused); n > maxReason {
+			t.Errorf("%q takes %d bytes with the refusal", reason, n)
+		}
 	}
 }
 

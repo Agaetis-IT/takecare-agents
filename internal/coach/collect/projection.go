@@ -313,7 +313,7 @@ func (s *space) podRequest(w *workload) int64 {
 		if q == nil {
 			q = s.filled[corev1.ResourceCPU]
 		}
-		if v := w.vpa(); q == nil && v != nil && v.sets(c, corev1.ResourceCPU) {
+		if v := w.vpa(); (q == nil || q.IsZero()) && v != nil && v.sets(c, corev1.ResourceCPU) {
 			q = v.targets[c.name].CPU
 		}
 		sum = min(sum+micro(q), maxCores*microCores)

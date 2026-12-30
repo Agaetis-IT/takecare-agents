@@ -139,12 +139,13 @@ func (m *ReviewMetrics) End(rv *v1alpha1.TakeCarePeakReview, result string) {
 
 // resultOf is the result of an outcome the runner wrote.
 func resultOf(st *v1alpha1.TakeCarePeakReviewStatus) string {
+	reason := strings.TrimSuffix(st.Reason, "; "+recordRefused)
 	switch {
 	case st.Phase != v1alpha1.RunCompleted:
 		return resultFailed
-	case st.Reason == coachagent.ErrUnreadable.Error():
+	case reason == coachagent.ErrUnreadable.Error():
 		return resultUnreadable
-	case strings.HasSuffix(st.Reason, onlyFacts) && st.Reason != reasonSuspended:
+	case strings.HasSuffix(reason, onlyFacts) && reason != reasonSuspended:
 		return resultFailed
 	}
 	return resultCompleted

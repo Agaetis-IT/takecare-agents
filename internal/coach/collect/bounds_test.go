@@ -23,10 +23,12 @@ import (
 )
 
 // crowd is a cluster of many small objects: how many of each kind, in every
-// namespace, each answer padded by its text. It counts the gets.
+// namespace, each answer padded by its text, or its namespace's own. It
+// counts the gets.
 type crowd struct {
 	kinds map[[2]string]int
 	pad   string
+	pads  map[string]string
 
 	mu   sync.Mutex
 	gets map[string]int
@@ -50,7 +52,11 @@ func (c *crowd) Call(_ context.Context, _ mcp.Endpoint, tool string, args map[st
 	c.gets[ns+"/"+kind[1]]++
 	c.mu.Unlock()
 	raw := fmt.Sprintf(`{"apiVersion":%q,"kind":%q,"metadata":{"namespace":%q,"name":%q},"spec":{"limits":[],"minAvailable":1}}`, kind[0], kind[1], ns, args["name"])
-	return mcp.Result{Text: c.pad, Structured: json.RawMessage(raw)}, nil
+	pad, own := c.pads[ns]
+	if !own {
+		pad = c.pad
+	}
+	return mcp.Result{Text: pad, Structured: json.RawMessage(raw)}, nil
 }
 
 // crowded reviews the namespaces through the crowd.
@@ -126,6 +132,67 @@ func TestBytesBound(t *testing.T) {
 	}
 	if diff := cmp.Diff(res, crowded(t, c, testNS)); diff != "" {
 		t.Errorf("a second review (-first +second):\n%s", diff)
+	}
+}
+
+// Namespaces share the byte budget as they do the objects: one of large
+// answers leaves the others theirs, and takes what they do not use.
+func TestBytesShared(t *testing.T) {
+	const objects = 80
+	large := strings.Repeat("x", 1<<20)
+	for _, tc := range []struct {
+		name       string
+		namespaces []string
+		small      map[string]string
+		kept       map[string]int
+	}{
+		// 64 MiB hold 63 answers of a little over 1 MiB, less a few small.
+		{"a large one first", []string{"a", "b", "c"}, map[string]string{"b": "", "c": ""}, map[string]int{"a": 63, "b": objects, "c": objects}},
+		{"a large one last", []string{"a", "b", "c"}, map[string]string{"a": "", "b": ""}, map[string]int{"a": objects, "b": objects, "c": 63}},
+		{"two large ones and a small", []string{"a", "b", "c"}, map[string]string{"b": ""}, map[string]int{"a": 32, "b": objects, "c": 31}},
+		{"none that is done", []string{"a", "b", "c"}, nil, map[string]int{"a": 21, "b": 21, "c": 21}},
+		// 31 fit in each half, and one more in what both leave.
+		{"what no part holds goes in order", []string{"a", "b"}, nil, map[string]int{"a": 32, "b": 31}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := crowded(t, &crowd{kinds: map[[2]string]int{kindLimitRange: objects}, pad: large, pads: tc.small}, tc.namespaces...)
+			got := map[string]int{}
+			for _, ns := range tc.namespaces {
+				got[ns] = objects
+			}
+			for _, ref := range cuts(res) {
+				ns, _, _ := strings.Cut(strings.TrimPrefix(ref, "k:"), "/")
+				got[ns]--
+			}
+			if diff := cmp.Diff(tc.kept, got); diff != "" {
+				t.Errorf("answers kept (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// A connector whose name is not a DNS name is refused before any call.
+func TestConnectorNames(t *testing.T) {
+	const prom = "prom"
+	for _, tc := range []struct {
+		metrics, cluster string
+		refused          bool
+	}{
+		{prom, "k8s.eu-1", false},
+		{"", "k", false},
+		{prom, "", true},
+		{prom, "k:shop/x", true},
+		{"prom\n", "k", true},
+		{"Prom", "k", true},
+	} {
+		c := &crowd{kinds: map[[2]string]int{kindLimitRange: 1}, gets: map[string]int{}}
+		in := Input{Now: time.Now(), Clusters: []Cluster{{Connector: "k", Namespaces: []string{testNS}}, {Connector: tc.cluster, Namespaces: []string{testNS}}}}
+		in.Spec.Connectors.Metrics = tc.metrics
+		in.Spec.Scope.Namespaces = []v1alpha1.Namespace{testNS}
+		in.Spec.Peaks = []v1alpha1.Peak{{Name: "p", Start: metav1.NewTime(in.Now.Add(time.Hour)), End: metav1.NewTime(in.Now.Add(2 * time.Hour)), LoadPercent: 200}}
+		if _, err := Collect(t.Context(), c, in); errors.Is(err, ErrConnectorName) != tc.refused || (len(c.gets) == 0) != tc.refused {
+			t.Errorf("%q, %q: err = %v after %d gets, want it refused: %t", tc.metrics, tc.cluster, err, len(c.gets), tc.refused)
+		}
 	}
 }
 

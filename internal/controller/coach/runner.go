@@ -469,6 +469,8 @@ func classOf(err error) string {
 		return "SendUnknown"
 	case errors.Is(err, collect.ErrUnknownPeak):
 		return "UnknownPeak"
+	case errors.Is(err, collect.ErrConnectorName):
+		return "ConnectorName"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "Timeout"
 	case errors.As(err, &read):
@@ -517,7 +519,7 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1
 		// text.
 		logger.Error(nil, "the peak review's run failed", "reason", out.Reason, "class", classOf(err))
 	}
-	recorded, err := w.patch(ctx, rv, recordOutcome(out, metav1.NewTime(w.now())))
+	recorded, err := w.patch(ctx, rv, ofAttempt(rv, recordOutcome(out, metav1.NewTime(w.now()))))
 	if err != nil {
 		if !apierrors.IsNotFound(err) {
 			logger.Error(err, "record the peak review's outcome")
@@ -655,10 +657,17 @@ func (w *Runner) patch(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, cha
 	})
 }
 
+// ofAttempt is a change of the attempt rv holds only: one resumed since is
+// another run's to write.
+func ofAttempt(rv *v1alpha1.TakeCarePeakReview, change func(*v1alpha1.TakeCarePeakReviewStatus) bool) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
+	attempt := rv.Status.Attempts
+	return func(st *v1alpha1.TakeCarePeakReviewStatus) bool { return st.Attempts == attempt && change(st) }
+}
+
 // write is a patch the run cannot go on without: errNotRunning when the
-// review ended meanwhile or is gone.
+// review ended meanwhile, runs again or is gone.
 func (w *Runner) write(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, change func(*v1alpha1.TakeCarePeakReviewStatus) bool) error {
-	ok, err := w.patch(ctx, rv, change)
+	ok, err := w.patch(ctx, rv, ofAttempt(rv, change))
 	if apierrors.IsNotFound(err) || err == nil && !ok {
 		return errNotRunning
 	}
@@ -750,13 +759,28 @@ func recordTask(kind, agent, taskID string) func(*v1alpha1.TakeCarePeakReviewSta
 }
 
 // recordOutcome: the runner ends a Running review, its start, attempts,
-// task, trace, metrics route's proof and past peak's record kept.
+// task, trace, metrics route's proof and past peak's record kept, or that it
+// was refused, which its reason says too.
 func recordOutcome(out v1alpha1.TakeCarePeakReviewStatus, done metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
 	return whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		next := *out.DeepCopy()
 		next.StartedAt, next.Attempts, next.CompletedAt = st.StartedAt, st.Attempts, &done
 		next.Engine, next.SendContextID, next.MetricsRoute = st.Engine, st.SendContextID, st.MetricsRoute
 		next.TraceID, next.Record = st.TraceID, st.Record
+		if refused := meta.FindStatusCondition(st.Conditions, recordKept); refused != nil {
+			meta.SetStatusCondition(&next.Conditions, *refused)
+		}
+		next.Reason = sayRefused(next.Reason, st.Conditions)
 		*st = next
 	})
+}
+
+// sayRefused adds to the reason of a review's end that its record was
+// refused, when its condition says so.
+func sayRefused(reason string, conditions []metav1.Condition) string {
+	refused := meta.FindStatusCondition(conditions, recordKept)
+	if refused == nil {
+		return reason
+	}
+	return cut(strings.TrimPrefix(reason+"; "+refused.Message, "; "), maxReason)
 }

@@ -362,14 +362,14 @@ func fail(reason string, at metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus
 }
 
 // abandon: the backstop ends a review still Running, its usage said not
-// measured; an outcome written meanwhile stands.
+// measured, and its record refused if it was; an outcome written meanwhile stands.
 func abandon(reason string, at metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
 	reason = cut(reason, maxReason)
 	return func(st *v1alpha1.TakeCarePeakReviewStatus) bool {
 		if st.Phase != v1alpha1.RunRunning {
 			return false
 		}
-		st.Phase, st.Reason, st.CompletedAt = v1alpha1.RunFailed, reason, &at
+		st.Phase, st.Reason, st.CompletedAt = v1alpha1.RunFailed, sayRefused(reason, st.Conditions), &at
 		meta.SetStatusCondition(&st.Conditions, metav1.Condition{
 			Type: v1alpha1.ConditionUsageAttributed, Status: metav1.ConditionFalse,
 			Reason: v1alpha1.ReasonNotMeasured, Message: v1alpha1.MessageEndNotRecorded,

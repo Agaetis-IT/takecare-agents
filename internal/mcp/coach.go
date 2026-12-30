@@ -4,8 +4,13 @@
 package mcp
 
 import (
+	"cmp"
+	"context"
+	"errors"
+	"io"
 	"net/http"
 	"slices"
+	"sync/atomic"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -39,27 +44,72 @@ type CallRule interface {
 	Canaries(admitted map[string]any, gone []string) ([]map[string]any, error)
 }
 
-// maxCoachBody bounds the body of one response on a Coach endpoint: an
-// object is at most etcd's 1.5 MiB, and an answer holds it twice, once as
-// escaped text.
+// maxCoachBody bounds what one call on a Coach endpoint reads, over all its
+// HTTP responses: an object is at most etcd's 1.5 MiB, and an answer holds it
+// twice, once as escaped text.
 const maxCoachBody = 8 << 20
 
-// withBodyLimit wraps the client so that reading a response past limit
-// bytes fails, and the call with it.
-func withBodyLimit(c *http.Client, limit int64) *http.Client {
+// ErrCoachBody ends a call past maxCoachBody.
+var ErrCoachBody = errors.New("the answer is past the bound of one call")
+
+// boundOr is ErrCoachBody when it ended ctx, rather than an error that says
+// ctx was canceled; else err.
+func boundOr(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), ErrCoachBody) {
+		return ErrCoachBody
+	}
+	return err
+}
+
+// bounded holds one call on a Coach endpoint, its handshake included, to
+// maxCoachBody: past it, the context it returns ends. done frees it.
+func (c *Client) bounded(ctx context.Context, ep Endpoint) (_ context.Context, _ Endpoint, done func()) {
+	if !ep.Coach {
+		return ctx, ep, func() {}
+	}
+	ctx, end := context.WithCancelCause(ctx)
+	ep.HTTP = withBodyLimit(cmp.Or(ep.HTTP, c.HTTP), maxCoachBody, end)
+	return ctx, ep, func() { end(nil) }
+}
+
+// withBodyLimit wraps the client so that its responses are read up to limit
+// bytes, all together. Past it, end is called, and no stream is asked for
+// again: go-sdk takes a failed read for a lost connection, and resumes it.
+func withBodyLimit(c *http.Client, limit int64, end context.CancelCauseFunc) *http.Client {
 	wrapped := *c
 	base := c.Transport
 	if base == nil {
 		base = http.DefaultTransport
 	}
+	var read atomic.Int64
 	wrapped.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet && read.Load() > limit {
+			return nil, ErrCoachBody
+		}
 		res, err := base.RoundTrip(r)
 		if err == nil {
-			res.Body = http.MaxBytesReader(nil, res.Body, limit)
+			res.Body = &limitedBody{ReadCloser: res.Body, read: &read, limit: limit, end: end}
 		}
 		return res, err
 	})
 	return &wrapped
+}
+
+// limitedBody is a response's body, counted with the call's others.
+type limitedBody struct {
+	io.ReadCloser
+	read  *atomic.Int64
+	limit int64
+	end   context.CancelCauseFunc
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.read.Add(int64(n)) > b.limit {
+		b.end(ErrCoachBody)
+		return 0, ErrCoachBody
+	}
+	return n, err
 }
 
 // coachAllowed is Allowed on a Coach endpoint: resources_list and

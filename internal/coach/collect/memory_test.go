@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -131,11 +132,16 @@ func (h *heavy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // through reviews what the server holds, through the operator's client.
 func through(t *testing.T, h *heavy) collect.Result {
 	t.Helper()
+	return over(t, h, http.DefaultTransport)
+}
+
+func over(t *testing.T, h *heavy, transport http.RoundTripper) collect.Result {
+	t.Helper()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	in := input(shop)
 	in.Clusters[0].Endpoint.URL = srv.URL
-	res, err := collect.Collect(t.Context(), &mcp.Client{HTTP: &http.Client{Timeout: 30 * time.Second}}, in)
+	res, err := collect.Collect(t.Context(), &mcp.Client{HTTP: &http.Client{Timeout: 30 * time.Second, Transport: transport}}, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,12 +240,72 @@ func TestSmallOnce(t *testing.T) {
 	}
 }
 
-// An answer the client refuses for its size was read all the same: it
-// counts, so that a scope of such objects ends too.
-func TestRefusedCounts(t *testing.T) {
-	want := map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindConnectorNotReady: 8, v1alpha1.PeakBlindAnswerCut: 12}
-	if diff := cmp.Diff(want, byReason(through(t, newHeavy(20, 2*entries)))); diff != "" {
-		t.Errorf("blind spots (-want +got):\n%s", diff)
+// weighed counts the bytes read of each response, at most 32 KiB at a time:
+// what one read takes past a limit does not depend on the network's buffers.
+type weighed struct {
+	mu     sync.Mutex
+	bodies []*weighedBody
+}
+
+type weighedBody struct {
+	io.ReadCloser
+	read atomic.Int64
+}
+
+func (b *weighedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p[:min(len(p), 32<<10)])
+	b.read.Add(int64(n))
+	return n, err
+}
+
+func (w *weighed) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil {
+		b := &weighedBody{ReadCloser: res.Body}
+		res.Body = b
+		w.mu.Lock()
+		w.bodies = append(w.bodies, b)
+		w.mu.Unlock()
+	}
+	return res, err
+}
+
+// Answers read alone are not read past what is left of the 64 MiB, and one
+// the client refuses for its size was read all the same: it counts, so that a
+// scope of such objects ends too.
+func TestReadAlone(t *testing.T) {
+	const (
+		budget = 64 << 20
+		// together is above what one of the calls that run at once reads, and
+		// slack what one read may take past a limit.
+		together, slack = 1 << 20, 1 << 18
+	)
+	for _, tc := range []struct {
+		name               string
+		entries, kept, all int
+	}{
+		// 58.6 MiB in eight answers, then what is left of the ninth.
+		{"answers the client reads", mostEntries, 8, 9},
+		// 8 MiB of each, and the last is not read whole either.
+		{"answers it refuses", 2 * entries, 0, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const objects = 20
+			w := &weighed{}
+			want := map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindAnswerCut: objects - tc.kept}
+			if diff := cmp.Diff(want, byReason(over(t, newHeavy(objects, tc.entries), w))); diff != "" {
+				t.Errorf("blind spots (-want +got):\n%s", diff)
+			}
+			alone, sum := 0, int64(0)
+			for _, b := range w.bodies {
+				if n := b.read.Load(); n > together {
+					alone, sum = alone+1, sum+n
+				}
+			}
+			if alone != tc.all || sum > budget+slack || sum < budget-slack {
+				t.Errorf("%d answers read alone, %d bytes; want %d, and %d bytes", alone, sum, tc.all, budget)
+			}
+		})
 	}
 }
 

@@ -51,10 +51,11 @@ func (v *vpa) moves(c container, r corev1.ResourceName) bool {
 	return v.mode != vpaOff && !c.sidecar && p.Mode != vpaOff && (p.ControlledResources == nil || slices.Contains(p.ControlledResources, r))
 }
 
-// sets says whether it does so today: without a recommendation, it moves
-// nothing.
+// sets says whether it does so today: without a recommendation, or with one
+// of zero, it gives no request.
 func (v *vpa) sets(c container, r corev1.ResourceName) bool {
-	return v.moves(c, r) && v.targets[c.name].of(r) != nil
+	target := v.targets[c.name].of(r)
+	return v.moves(c, r) && target != nil && !target.IsZero()
 }
 
 // vpa is the workload's one VPA; nil with none, or with several, whose

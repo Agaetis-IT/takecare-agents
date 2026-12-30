@@ -36,6 +36,7 @@ const (
 	failNotReady    = "the Coach is not ready to review"
 	failGateway     = "the gateway is not ready"
 	failConnectors  = "the Coach's connectors could not be read from the API server"
+	failConnName    = "the name of one of the Coach's connectors is not a DNS name"
 	failUnknownPeak = "the review names a peak its Coach no longer declares"
 	failCollector   = "the collector did not finish within half the review's timeout"
 	failNotFinished = "the review did not finish"
@@ -58,6 +59,13 @@ const (
 	reasonSendUnknown   = "the send got no answer and the engine could not say whether it took the review, which is not sent again" + onlyFacts
 	reasonQuestion      = "the agent asked a question, which no one answers during a review" + onlyFacts
 	reasonEngine        = "the engine did not finish the agent's run" + onlyFacts
+)
+
+// recordKept is the condition, False, of a review whose record of a past peak
+// the API server refused: written with the facts, it outlives a restart.
+const (
+	recordKept    = "RecordKept"
+	recordRefused = "the API server refused the record of the past peak, which is not kept"
 )
 
 // Why a review has no usage.
@@ -212,11 +220,13 @@ func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakRevi
 	switch {
 	case errors.Is(err, collect.ErrUnknownPeak):
 		return failUnknownPeak, err
+	case errors.Is(err, collect.ErrConnectorName):
+		return failConnName, err
 	case err != nil:
 		return failCollector, err
 	}
 	w.describe(ctx, res)
-	rec := w.pastPeak(ctx, c, lvl, &res)
+	rec, refused := w.pastPeak(ctx, c, lvl, &res), false
 	facts := whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		st.Peaks, st.Findings, st.Verdicts, st.BlindSpots, st.Notes = res.Peaks, res.Findings, res.Verdicts, res.BlindSpots, res.Notes
 		st.Plan = &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}
@@ -225,12 +235,19 @@ func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakRevi
 			// Once: the API server refuses a change of it.
 			st.Record = rec
 		}
+		switch {
+		case rec != nil:
+			meta.RemoveStatusCondition(&st.Conditions, recordKept)
+		case refused:
+			meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: recordKept, Status: metav1.ConditionFalse,
+				Reason: "Refused", Message: recordRefused, ObservedGeneration: rv.Generation})
+		}
 	})
 	err = w.write(ctx, rv, facts)
 	if rec != nil && (apierrors.IsInvalid(err) || tooLarge(err)) {
 		// The class only: a refusal quotes the values it refuses.
 		log.FromContext(ctx).Error(nil, "the API server refused the record of the past peak, the facts are written without it", "class", classOf(err))
-		rec = nil
+		rec, refused = nil, true
 		err = w.write(ctx, rv, facts)
 	}
 	return failNotFinished, err

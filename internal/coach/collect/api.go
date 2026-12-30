@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"time"
 
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
@@ -109,12 +111,34 @@ func LayerOf(c v1alpha1.PeakCheck) v1alpha1.PeakLayer { return rules[c].layer }
 // not declare.
 var ErrUnknownPeak = errors.New("the Coach declares no such peak")
 
+// ErrConnectorName is returned when a connector's name is not a DNS name, as
+// every TakeCareConnector's is: a result writes it as it is.
+var ErrConnectorName = errors.New("a connector's name is not a DNS name")
+
+// connectorNames checks the names a result may hold. A Coach stored before
+// the metrics connector was required has none.
+func (in Input) connectorNames() error {
+	valid := func(name string) bool { return len(validation.IsDNS1123Subdomain(name)) == 0 }
+	if name := in.Spec.Connectors.Metrics; name != "" && !valid(name) {
+		return ErrConnectorName
+	}
+	for _, c := range in.Clusters {
+		if !valid(c.Connector) {
+			return ErrConnectorName
+		}
+	}
+	return nil
+}
+
 // Collect reads the objects and the series and returns the review's facts.
-// It returns an error only when ctx ends or for ErrUnknownPeak, and then no
-// Result; what it could not read is a blind spot of the Result. The end of
-// the time while the record's objects are read is one too: the series, which
-// do not last, are read by then.
+// It returns an error only when ctx ends, for ErrUnknownPeak or for
+// ErrConnectorName, and then no Result; what it could not read is a blind
+// spot of the Result. The end of the time while the record's objects are read
+// is one too: the series, which do not last, are read by then.
 func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
+	if err := in.connectorNames(); err != nil {
+		return Result{}, err
+	}
 	rv := &review{metrics: in.Spec.Connectors.Metrics, headroom: defaultHeadroom, warmup: defaultWarmup}
 	if own := in.Spec.Readiness.HeadroomPercent; own != nil {
 		rv.headroom = int(*own)

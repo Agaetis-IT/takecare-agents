@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kevents "k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -305,6 +306,9 @@ func (p *proofStage) admits(names ...string) {
 		st, problem, err := routes.ReadCallRule(context.Background(), p.c, roleOf(c), connProm, rule.CEL())
 		return err == nil && problem == "" && slices.Equal(st.Namespaces, names), fmt.Sprint(st.Namespaces, " ", problem, err)
 	})
+	// A review sends no canary before the two other policies are in force.
+	p.inForceNow(routes.MCPPolicyName(roleOf(c), connProm))
+	p.inForceNow(routes.MCPRouteName(roleOf(c), connProm) + bib.PolicySuffix)
 }
 
 // unstuck lets the gateway follow the policies again, and waits until it
@@ -317,6 +321,19 @@ func (p *proofStage) unstuck(names ...string) {
 		defer p.gw.mu.Unlock()
 		return slices.Equal(p.gw.rule, names), fmt.Sprint(p.gw.rule)
 	})
+}
+
+// unsaid removes what the gateway said of a policy.
+func (p *proofStage) unsaid(name string) {
+	p.t.Helper()
+	u, err := p.get(routes.PolicyGVK, ns, name)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	delete(u.Object, statusField)
+	if err := p.c.Status().Update(context.Background(), u); err != nil {
+		p.t.Fatal(err)
+	}
 }
 
 func (p *proofStage) scope(names ...v1alpha1.Namespace) {
@@ -455,26 +472,20 @@ var proofs = []struct {
 		p.open(false)
 	}},
 	{"the same rule remade while the canaries run", func(p *proofStage) {
-		p.gw.during = func(context.Context) {
-			name := routes.CallsPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm)
-			old, err := p.get(routes.PolicyGVK, ns, name)
-			if err != nil {
-				p.t.Error(err)
-				return
-			}
-			if err := p.c.Delete(context.Background(), old); err != nil {
-				p.t.Error(err)
-			}
-			eventually(p.t, "the rule remade", func() (bool, string) {
-				u, err := p.get(routes.PolicyGVK, ns, name)
-				return err == nil && u.GetUID() != old.GetUID(), fmt.Sprint(err)
-			})
-			p.admits(string(shop))
-		}
+		p.gw.during = func(context.Context) { p.remade() }
 		p.start()
 		p.admits(string(shop))
 		p.found(p.reviewed("r"), v1alpha1.MetricsRouteNotChecked, false)
 		p.open(false)
+	}},
+	{"canaries that end with their time", func(p *proofStage) {
+		// The policies are read again all the same: what they showed counts.
+		p.update(p.t, p.name, func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.Timeout = &metav1.Duration{Duration: 40 * time.Second} })
+		p.gw.during = func(ctx context.Context) { <-ctx.Done() }
+		p.start()
+		p.admits(string(shop))
+		p.found(p.reviewed("r"), v1alpha1.MetricsRouteProven, true)
+		p.open(true)
 	}},
 	{"a policy detached while the canaries run", func(p *proofStage) {
 		p.gw.during = func(context.Context) {
