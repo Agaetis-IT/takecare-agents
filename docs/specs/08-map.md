@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed |
 | Date | 2026-11-05 |
-| Related decisions | ADR 0008, 0014, 0015, 0044 (Proposed, §10); specs 02, 05, 06 (§5 invariant 4, §11), 07 (§01 Intendant), 10, 13 |
+| Related decisions | ADR 0008, 0014, 0015, 0044 (Proposed, §10); specs 02, 05, 06 (§5 invariant 4, §11), 07 (§01 Intendant), 10, 13, 17, 19 |
 
 ## 1. Purpose
 
@@ -169,40 +169,62 @@ attach:
     labels: { app.kubernetes.io/instance: checkout }
 ```
 
-- `kubernetes`, required: `[<cluster>/]<namespace>`, the namespace forms of §3's `kubernetes` source.
-- `labels`, optional: one to four exact pairs, all required. Absent: every object of the five kinds in the namespace.
+- `kubernetes`, required: `[<cluster>/]<namespace>`, the namespace forms of §3's `kubernetes` source. A cluster needs its entry `environment/<cluster>`, as in a source.
+- `labels`, optional: at most four exact pairs, all required. Absent or empty: every object of the five kinds in the namespace.
 - Any other type of entry with `attach` is a fault. Only validated services attach objects.
 
-An object goes to, in order: the entry whose `sources` names it; the service whose matching selector has the most label pairs; nothing, when two services tie or none matches. An object that goes to nothing is **unattached**, and listed in the survey.
+An object goes to, in order: the entry whose `sources` names it; the service whose matching selector has the most label pairs; nothing, when two services tie or none matches. An object that goes to nothing is **unattached**, and listed in the survey. Azure entries (spec 10 §4.1) are not concerned.
 
 ### 10.2 Teams and attachments
 
-The team of an entry is its `owner`, else its single `belongsTo`. A namespace is **shared** when the validated services that name it in `attach` or `sources`, and its environment entry when it has a team, do not all have the same team; no team differs from any team.
+The team of an entry is its `owner`, else its single `belongsTo`. The entries of a namespace are the validated entries, of any type, that name it in `sources` or `attach`, and its environment entry. The namespace is **shared** when these entries show one of:
 
-- **In a namespace that is not shared**, a new object attaches; an object whose match changes follows it; an object that matches nothing any more, or ties, keeps its last service while it exists, and the survey proposes to name it in `sources`. The survey lists each of the three.
-- **In a shared namespace**, nothing attaches. The survey proposes to name each matching object in a service's `sources`.
-- At most 500 objects attach to one service. The survey counts the others.
+- two different teams;
+- two services or more, one of them without a team;
+- a service without a team beside an entry that has one.
 
-An attachment gives no right: it is no input to a connector's namespaces, a Kubernetes right, a gateway rule or an allow-list, and never the target of a tool that acts. Coverage (§7) and `ScopeOverlap` read the namespaces written in the selectors, as they read those of the sources.
+An entry of another type without a team does not count.
 
-### 10.3 Resolution
+- **In a namespace that is not shared**, a new object attaches; an object whose labels now match another service follows them; an object whose labels match nothing any more, or tie, keeps its last service, and the survey proposes to name it in `sources`. It keeps it only while the selector that attached it is in the service's file, unchanged. The survey lists each of the three.
+- **In a shared namespace**, nothing attaches. The survey proposes to name each matching object in a service's `sources`, one proposal per object.
 
-The survey records the attachments, and the Map server reads a copy as a mounted file; it still reaches no cluster. `/resolve` applies §7's rule first. On `none` only, it looks for the attached objects named after the alert's workload, else after its `service`, in the alert's cluster and namespace: one service is a hit; with several, the one whose `alertedBy` lists the alert is; otherwise `ambiguous`. The server ignores an attachment whose service, in the revision served, is not validated or has no selector on the namespace, or whose namespace is shared. A hit says its `origin`, `declared` or `derived`.
+An attachment gives no right: it is no input to a connector's namespaces, a Kubernetes right, a gateway rule or an allow-list, never the target of a tool that acts, and never moves a workload in or out of a role's review. Coverage (§7) and `ScopeOverlap` read the namespaces written in the selectors, as they read those of the sources.
+
+### 10.3 The record and resolution
+
+**The survey's record.** Each survey writes its attachments in a ConfigMap of its own, with the proposals' rules (spec 10 §7). Each item gives the object, its service, the selector that attached it and, when the object is missing, since when and for how many surveys. The same counts are kept for the entries whose objects are missing. Two things are in no file: the last service of an object that lost its label, and these counts. Losing them only makes a removal later, or an alert a miss.
+
+- A survey starts from the record of its Intendant's newest completed survey, which retention keeps (spec 10 §10). A survey that failed records nothing. What a survey could not list, a kind or a namespace, is carried over unchanged, counts included.
+- The record holds at most 900 KiB, in equal shares between the namespaces that a selector names. A namespace that needs more than its share keeps, in order, the attachments already there, the workloads, the other kinds, each by name; the survey says how many it left out of which namespace. The proposals' ConfigMap is shared out the same way, between the namespaces of its proposals; those tied to no namespace have a share too.
+
+**The Map server's copy** is the ConfigMap `takecare-map-attachments`, in the operator's namespace, owned by the connector of the chart's Map server.
+
+- It holds the attachments only, from the newest completed survey of each Intendant that binds this connector. A namespace that two Intendants survey comes from the one created first, then by name. The copy has the record's bound and shares.
+- It is replaced after each completed survey, and at the operator's start when it is missing: deleted, then created, with a precondition on its UID, since the operator has no `update`. A ConfigMap of that name with another owner is never touched, and the survey says so.
+- The server mounts it as an optional volume, never by `subPath`, which would not be refreshed. Without it, the server starts and works from its files. When it disappears, the server keeps the last one read for ten minutes, longer than the replacement and the kubelet's refresh (two minutes by default), then has no attachment.
+- The operator's rights on ConfigMaps (create, get, delete) are enough. The chart's template gains the mount.
+
+**Resolution.** `/resolve` applies §7's rule first. On `none` only, it looks in the alert's cluster and namespace for the attached **workloads** (Deployment, StatefulSet, DaemonSet, CronJob) named after the alert's workload and, when there is none, for the attached **Services** named after its `service`. No other kind is looked at. One service is a hit; with several, the one whose `alertedBy` lists the alert is; otherwise `ambiguous`. The server ignores an attachment whose service, in the revision served, is not validated or no longer has the selector that made it, or whose namespace is shared. A hit says its `origin`, `declared` or `derived`. When the intake asks several Map servers, a declared hit on any of them comes before a derived one.
 
 ### 10.4 Survey and review
 
 - The survey proposes no new entry for the five kinds. It still matches, updates and proposes to remove the existing ones.
-- A volume claim named `<template>-<statefulset>-<number>` after a listed StatefulSet goes with it.
-- A removal is proposed when three surveys in a row that could list the object did not see it, over at least two days. Before that, the review says since when it is missing, and its entry still resolves. An attached object leaves after the same delay.
-- `takecare review` shows one screen per service, one per namespace whose workloads have no usable label, and one per namespace without a service.
+- It makes one proposal per service **and namespace**, never one for several namespaces, and one per object to name in `sources`. A proposal's id then covers the namespace or the object too.
+- For a validated service without a selector, it proposes one only when an object that no file names would match it. The replacement of old workload entries by a selector is offered by `takecare review` alone, one service at a time.
+- A volume claim named `<template>-<statefulset>-<number>` after a listed StatefulSet goes to that StatefulSet's service. When the name fits StatefulSets of different services (`a-b-c-0` fits `c` and `b-c`), the claim is unattached. In a shared namespace, such a claim is listed and not proposed.
+- A removal is proposed when three surveys in a row that could list the object did not see it, the last at least two calendar days (UTC) after the first. Before that, the review says since when it is missing, and its entry still resolves. An attached object leaves the record after the same delay.
+- `takecare review` shows one screen per service, one per namespace whose workloads have no usable label, and one per namespace without a service; unattached objects are lines on their namespace's screen. On a service's screen, each namespace, and each object to name in `sources`, is accepted on its own; a namespace is shown with the teams already there. `--accept all` leaves out, and names, the proposals of a service found in several namespaces and the objects to name in `sources`: each needs its id. The screen asks for the team of a service that has none.
+- `takecare review` and `takecare validate` give the same warning when a selector names a shared namespace: the namespace, and the entries that make it shared. It is a warning: the exit code does not change. `review` also offers to name the attached objects in `sources` in the same commit.
 
 ### 10.5 Format version and relations
 
-`schemaVersion` is optional: absent, the file is version 1, the format of §4. Version 2 adds `schemaVersion` and `attach`. Every change of the format takes the next number. A server reads every version up to its own, in one Map, and refuses a revision holding a newer one, as any invalid revision (§4). Tools write the lowest version that holds the entry.
+`schemaVersion` is optional: absent, the file is version 1, the format of §4. Version 2 adds `schemaVersion` and `attach`. Every change of the format takes the next number. A server reads every version up to its own, in one Map, and refuses a revision holding a newer one, as any invalid revision (§4). Its error names the version; a server released before `schemaVersion` reports a schema fault instead. The check ships with #596. Tools write the lowest version that holds the entry.
 
 A relation is declared on the entry it starts from, and never on the other. Only `dependsOn` is transitive. The inverses, which are computed and never written, are `dependencyOf` (`dependsOn`), `runs` (`runsAs`), `answersFor` (`belongsTo`), `hosts` (`deployedIn`), `observes` (`observedBy`) and `documents` (`documentedBy`); `alertedBy` has none.
 
-An attached workload derives three facts: its service `runsAs` it, it is `deployedIn` its namespace's environment, it `belongsTo` its service's team. The other kinds are attached without a relation.
+An attached workload derives three facts: its service `runsAs` it, it is `deployedIn` its namespace's environment, it `belongsTo` its service's team. The other kinds are attached without a relation: their service already says where and whose they are.
+
+A validated service is also derived as `deployedIn` the environment entry of each namespace that its selectors or sources name, from its file alone, when no declared path (`runsAs`, then `deployedIn`) links the two. `neighbours`, `blast_radius` and `path` follow it, with `origin: derived`. So `blast_radius` on an environment reaches a service that has no workload entry.
 
 ### 10.6 Tools
 
@@ -210,22 +232,42 @@ An attached workload derives three facts: its service `runsAs` it, it is `deploy
 |---|---|
 | `entry` | on a service, `attached` (the first 50: `{source, origin, relation?, rule}`), `attachedTotal`, `attachedAsOf`; `relations` and `inbound` hold declared facts only |
 | `neighbours`, `blast_radius`, `path` | each item or step gains `origin` |
-| `map_at` | none: declared facts only, since attachments have no history |
-| `entries` (new) | input, all optional: `type`, `namespace`, `cluster`, `owner`, `sources` (100 at most), `limit` (100 by default, 200 at most), `cursor`; output `{revision, total, entries: [{key, type, status, owner, matched: [{source, origin}]}], next}`; a cursor of another revision is an error |
+| `map_at` | none: declared facts only, since attachments have no history; a replay does not find the service of an alert that an attachment resolved |
+| `entries` (new) | input below; output `{revision, total, entries: [{key, type, status, owner, matched: [{source, origin}]}], next}`, sorted by key |
 
-`entries` is `read`, not content. An attached object has no key.
+An attached object has no key. `entries` is `read`, not content: the connector then has six read tools (§5, and criterion 1 of §9). Its input fields are all optional, and an entry must pass every one given:
+
+- `type`: one of §2's types.
+- `namespace`: the entries with a `kubernetes` source or a selector on it, and its environment entry. `cluster` goes with it, absent for the unnamed cluster.
+- `owner`: a team key, compared with the entry's team (§10.2: `owner`, else its single `belongsTo`). The output's `owner` is that team.
+- `sources`: at most 100 references `[<cluster>/]<namespace>/<Kind>/<name>`. An entry matches when one of its sources is one of them (`declared`) or, for a service, when one of them is attached to it (`derived`). `matched` lists them; a reference that nothing answers for is in none.
+- `limit`: 100 by default, 200 at most. `cursor`: the `next` of the answer before; absent on the last page.
+
+These are errors that name the value, never an empty answer: an unknown type, a reference of another form, an `owner` that is no team key, `cluster` without `namespace`, a number out of bounds, and a cursor of another revision, on which the caller starts again.
+
+**Several entries for one workload.** A Coach's finding (spec 19 §4.3) uses the validated entries that `entries` matches to its workload. Its key is the service's; with several services, the first by key; without a service, the `compute` entry's, else the first by key. The dependencies read are the `dependsOn` of all of them together. `scope.entities` narrows a review with `declared` matches only. When a service of the scope has a selector, the review declares a blind spot naming it: workloads that only attach are not reviewed.
+
+**The Pisteur** (spec 17 §6.1) maps a finding's object to an entry as today, by `sources`, and the first key by name. When no entry names the object, it takes the `derived` match of `entries`, so that a finding keeps its `entity` and its owner.
 
 ### 10.7 Acceptance criteria
 
 1. Every file of the demo Map, unchanged, loads as version 1, and every alert that resolved before resolves to the same entry.
 2. An alert on a workload that only a selector reaches resolves to its service, with `origin: derived`; one on a workload of the same label in another namespace does not.
-3. In a shared namespace, a workload labelled for either team's service attaches to neither, and the survey proposes to name it.
-4. In a namespace of one team, removing a workload's label leaves its alerts on the same service, and the survey says so.
-5. An attachment record altered by hand to name another team's service, or a service without a selector on the namespace, gives a miss.
-6. An object missing from two surveys gives no removal; from three over two days, one; a survey that could not list it does not count.
-7. A server that reads version 1 keeps serving the last valid revision when a version 2 file arrives, and its error names the version.
-8. `entries` with 100 `sources` answers in one call; a cursor used after the Map has changed is an error.
+3. In a shared namespace, a workload labelled for either team's service attaches to neither, and the survey proposes to name it. The namespace is shared in each of these cases: two services of two teams; two services, one or both without a team; one service, and a data store of another team; one service without a team, and an environment entry with one.
+4. In a namespace of one team, removing a workload's label leaves its alerts on the same service, and the survey says so. Changing the selector in the file does not keep it.
+5. An attachment record altered by hand to name another team's service, or a service without that selector, gives a miss.
+6. An object missing from two surveys gives no removal; from three over two days, one; three within a day, none; a survey that could not list it does not count.
+7. A server that knows `schemaVersion` and reads version 1 keeps serving the last valid revision when a version 2 file arrives, and its error names the version.
+8. `entries` with 100 `sources` answers in one call; an invalid reference, and a cursor used after the Map has changed, are errors.
 9. On the spike's synthetic estate, the first survey gives at most 120 review screens.
+10. A ServiceAccount or a volume claim with an attached workload's name, attached to another service, does not change that workload's alerts.
+11. Thousands of labelled objects in one namespace leave every attachment of the other namespaces in the record, and the workloads already attached in that one; the survey says what it left out.
+12. A workload labelled for a service in another namespace gives a proposal of its own, and accepting the service's first namespace does not add the second. `--accept all` takes neither.
+13. `validate` and `review` print the same warning on a Map where a selector names a shared namespace.
+14. The Map server starts without the attachments' ConfigMap, and answers the same while it is being replaced. Two Intendants on one Map both see their attachments resolve. A failed survey changes nothing.
+15. On the demo, `entries` with `demo-apps/Deployment/billing-api` returns `compute/billing-api` and `service/billing-api`, and the Coach's finding takes the service's key with the dependencies of both.
+16. A label added to or removed from a workload never changes the workloads that a Coach with `scope.entities` reviews.
+17. After its workload entries are replaced by a selector, `blast_radius` on the environment still returns the service, and a Pisteur finding on the workload keeps the service as its entity.
 
 ## Open questions
 
