@@ -16,6 +16,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	sigsyaml "sigs.k8s.io/yaml"
 
+	"github.com/agaetis-it/takecare-agents/internal/demo/corpus"
 	"github.com/agaetis-it/takecare-agents/internal/demoapp"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
@@ -115,6 +116,28 @@ func TestAppDrift(t *testing.T) {
 	for _, w := range []string{`mode "` + demoapp.ModeLeaky + `"`, "image demo-app:old", "LEAK_CEILING_MB", envMode} {
 		if !strings.Contains(drift, w) {
 			t.Errorf("drift %q does not name %s", drift, w)
+		}
+	}
+}
+
+// The corpus is what its recorded time, in whole seconds, generates again:
+// otherwise the next reconcile tells a drift nobody made.
+func TestCorpusIsWhatItsRecordedTimeGives(t *testing.T) {
+	written, err := corpusConfigMaps(testDemo(), corpus.ScenarioNone, time.Date(2026, 12, 30, 8, 44, 33, 999_999_999, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded, err := time.Parse(time.RFC3339, written[0].Annotations[annotationTime])
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := corpusConfigMaps(testDemo(), corpus.ScenarioNone, recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, cm := range written {
+		if cm.Data[corpusKey] != again[i].Data[corpusKey] {
+			t.Errorf("%s is not what %s generates", cm.Name, recorded)
 		}
 	}
 }
