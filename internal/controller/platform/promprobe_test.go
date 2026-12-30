@@ -63,6 +63,7 @@ func TestProbeDetailsNameTheAddressAlone(t *testing.T) {
 			t.Errorf("%s: %q", m, got)
 		}
 	}
+	c.Timeout = 5 * time.Second
 	for url, want := range map[string]string{
 		"http://someone:hunter@a b":           "observability.metrics.prometheusURL is not a URL",
 		"http://someone:hunter@127.0.0.1:1":   "Prometheus at http://127.0.0.1:1 is unreachable: the connection was refused",

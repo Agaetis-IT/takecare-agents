@@ -32,6 +32,31 @@ func TestAddress(t *testing.T) {
 		"http://someone:12?hunter@prometheus":      "",
 		"http://someone#hunter@prometheus":         "",
 		"http://someone@12/hunter@prometheus:9090": "",
+		"HTTP://prometheus:65535":                  "http://prometheus:65535",
+		"http://10.0.0.7:9090":                     "http://10.0.0.7:9090",
+		"http://prometheus.monitoring.svc/a%20b":   "http://prometheus.monitoring.svc/a%20b",
+		// An @ escaped in the path.
+		"http://someone:12/hunter%40prometheus.monitoring:9090": "",
+		"http://prometheus:9090/a%40b":                          "",
+		// Not HTTP.
+		"ftp://prometheus:9090":       "",
+		"file://prometheus/a":         "",
+		"javascript://prometheus/%0a": "",
+		// No host, or one that can be read in two ways.
+		"http://:9090":                   "",
+		"http://someone:hunter@:9090":    "",
+		"http://:":                       "",
+		"http://someone:12:9090":         "",
+		"http://::1:9090":                "",
+		"http://[hunter]:9090":           "",
+		"http://someone;hunter:9090":     "",
+		"http://someone,prometheus:9090": "",
+		// A port that is none.
+		"http://prometheus:":       "",
+		"http://[::1]:":            "",
+		"http://prometheus:0":      "",
+		"http://prometheus:65536":  "",
+		"http://prometheus:999999": "",
 	} {
 		if got := Address(raw); got != want {
 			t.Errorf("Address(%q) = %q, want %q", raw, got, want)

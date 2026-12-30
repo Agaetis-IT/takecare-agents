@@ -9,17 +9,23 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 )
 
+// hostName is a host that can only be read as a name or an IPv4 address.
+var hostName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
 // Address is a metrics server's address for a status, a log or an error:
 // its scheme, host and path, and nothing else of it. It is empty when raw
-// is not such an address, or when an @ outside the user's place leaves a
-// doubt on where the host starts.
+// is not an HTTP address with a host and a possible port, or when an @
+// outside the user's place, escaped in the path included, leaves a doubt on
+// where the host starts.
 func Address(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !plainHost(u) || strings.Contains(u.Path, "@") {
 		return ""
 	}
 	at := 0
@@ -30,6 +36,20 @@ func Address(raw string) string {
 		return ""
 	}
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
+}
+
+// plainHost says whether u's host is a name or an address, alone or with a
+// port from 1 to 65535. Between brackets, url.Parse takes an IPv6 address
+// only.
+func plainHost(u *url.URL) bool {
+	if !strings.HasPrefix(u.Host, "[") && !hostName.MatchString(u.Hostname()) {
+		return false
+	}
+	if u.Port() == "" {
+		return !strings.HasSuffix(u.Host, ":")
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	return err == nil && port > 0
 }
 
 // At is " at <address>", for a sentence that names the server, or nothing
