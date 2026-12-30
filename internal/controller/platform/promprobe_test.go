@@ -38,6 +38,35 @@ func fakePrometheus(t *testing.T) (*httptest.Server, *atomic.Value, *atomic.Valu
 	return srv, &mode, &lastQuery
 }
 
+// A detail, shown in the platform's status and in a log, names the server
+// by its scheme, host and path alone.
+func TestProbeDetailsNameTheAddressAlone(t *testing.T) {
+	srv, mode, _ := fakePrometheus(t)
+	c := &http.Client{Timeout: 200 * time.Millisecond}
+	ask := func(url string) string {
+		_, detail := query(t.Context(), c, ProbeTarget{PrometheusURL: url, GatewayNamespace: "ns", GatewayName: "gw"})
+		return detail
+	}
+	for m, want := range map[string]string{
+		"scraped": " scrapes the gateway ns/gw", "empty": " is reachable but has no up series", "error": " answered HTTP 500", "slow": " is unreachable: no answer in time",
+	} {
+		mode.Store(m)
+		got := ask(strings.Replace(srv.URL, "://", "://someone:hunter@", 1) + "/a?view=hunter")
+		if !strings.HasPrefix(got, "Prometheus at "+srv.URL+"/a"+want) || strings.Contains(got, "hunter") || strings.Contains(got, "someone") {
+			t.Errorf("%s: %q", m, got)
+		}
+	}
+	for url, want := range map[string]string{
+		"http://someone:hunter@a b":           "observability.metrics.prometheusURL is not a URL",
+		"http://someone:hunter@127.0.0.1:1":   "Prometheus at http://127.0.0.1:1 is unreachable: the connection was refused",
+		"someone:hunter@prometheus:9090/view": "Prometheus is unreachable: the request failed",
+	} {
+		if got := ask(url); got != want {
+			t.Errorf("detail %q, want %q", got, want)
+		}
+	}
+}
+
 func TestProbeVerdicts(t *testing.T) {
 	srv, mode, lastQuery := fakePrometheus(t)
 	now := time.Now()

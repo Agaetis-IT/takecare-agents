@@ -34,6 +34,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/apply"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // Name is the one Ranger's name (the API refuses any other).
@@ -249,7 +250,7 @@ func (r *Reconciler) readAlerts(ctx context.Context, rg *v1alpha1.TakeCareRanger
 		st.set(ConditionAlertsSource, false, ReasonPrometheusUnreachable, err.Error())
 		return
 	}
-	st.set(ConditionAlertsSource, true, ReasonAlertsRead, "the gateway's counters are read from "+p.Spec.Observability.Metrics.PrometheusURL)
+	st.set(ConditionAlertsSource, true, ReasonAlertsRead, "the gateway's counters are read from Prometheus"+usage.At(p.Spec.Observability.Metrics.PrometheusURL))
 	// With a nickname, each alert is signed "nickname · Ranger" (concept
 	// C21); the event's object stays the Ranger.
 	by := ""
