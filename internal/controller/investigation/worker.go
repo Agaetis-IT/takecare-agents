@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -20,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -82,12 +84,14 @@ type Worker struct {
 	// Reader reads a record before the worker patches it, outside the
 	// cache (the manager's API reader): a cached copy may not hold the
 	// worker's own last write yet. It also reads again a Doc the cache does
-	// not hold. Client when nil.
-	Reader   client.Reader
-	Recorder recorder.EventRecorder
-	Queue    *runs.Queue
-	Executor *runs.Executor
-	Tracer   trace.Tracer
+	// not hold, and lists the records to resume. Client when nil.
+	Reader client.Reader
+	// Namespace holds the records: the operator may list them there only.
+	Namespace string
+	Recorder  recorder.EventRecorder
+	Queue     *runs.Queue
+	Executor  *runs.Executor
+	Tracer    trace.Tracer
 	// EngineKind names the engine in the records (EngineRun.Kind).
 	EngineKind      string
 	EngineNamespace string
@@ -123,6 +127,8 @@ type Worker struct {
 	// of the intake reconciles it), and a record must never run twice.
 	inFlightRecords map[types.NamespacedName]bool
 	freed           chan struct{}
+	// resumed turns true once Start's resume is done (Holds).
+	resumed atomic.Bool
 	// docOf remembers the Doc of the records put back because their Doc
 	// was blocked; the admission loop alone reads and writes it.
 	docOf map[types.NamespacedName]types.NamespacedName
@@ -154,6 +160,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	if err := w.resume(ctx); err != nil {
 		log.FromContext(ctx).Error(err, "resume the running investigations")
 	}
+	w.resumed.Store(true)
 	blocked := map[types.NamespacedName]bool{}
 	held := func(k types.NamespacedName) bool {
 		d, ok := w.docOf[k]
@@ -204,12 +211,13 @@ type run struct {
 	resumed bool
 }
 
-// phase is the one the record is in when the run is taken.
-func (r run) phase() v1alpha1.RunPhase {
+// still says whether a record is as inv, the one the run took: Running at
+// that attempt when resumed, Queued otherwise.
+func (r run) still(inv *v1alpha1.TakeCareInvestigation) func(*v1alpha1.TakeCareInvestigation) bool {
 	if r.resumed {
-		return v1alpha1.PhaseRunning
+		return runningAt(inv.Status.Attempts)
 	}
-	return v1alpha1.PhaseQueued
+	return in(v1alpha1.PhaseQueued)
 }
 
 // admit reads the record and its Doc again and starts the run, or puts the
@@ -220,7 +228,7 @@ func (w *Worker) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 	logger := log.FromContext(ctx).WithValues("investigation", key.Name)
 	delete(w.docOf, key)
 	none := types.NamespacedName{}
-	if w.recordInFlight(key) {
+	if w.InFlight(key) {
 		return none, false // already being run: the queue held a stale copy
 	}
 	var inv v1alpha1.TakeCareInvestigation
@@ -244,7 +252,7 @@ func (w *Worker) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 		return none, true
 	}
 	if d == nil {
-		w.failIn(ctx, v1alpha1.PhaseQueued, &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
+		w.failIn(ctx, in(v1alpha1.PhaseQueued), &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
 		return none, false
 	}
 	docKey := client.ObjectKeyFromObject(d)
@@ -362,16 +370,20 @@ func (w *Worker) inFlight(docKey types.NamespacedName) int {
 	return w.running[docKey]
 }
 
-// Holds says whether this worker is running the record: the reconciler's
-// backstop ends only a Running record nobody holds.
+// Holds implements Holder: the record runs here, or the leader's resume is
+// not done, in which case it says true for every record.
 func (w *Worker) Holds(key types.NamespacedName) bool {
 	if w == nil {
 		return false
 	}
-	return w.recordInFlight(key)
+	return !w.resumed.Load() || w.InFlight(key)
 }
 
-func (w *Worker) recordInFlight(key types.NamespacedName) bool {
+// InFlight implements Holder: the record runs here.
+func (w *Worker) InFlight(key types.NamespacedName) bool {
+	if w == nil {
+		return false
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.inFlightRecords[key]
@@ -408,11 +420,17 @@ func (w *Worker) startRun(ctx context.Context, r run) {
 // the task; a run without a task ID may or may not have been sent, and is
 // treated as lost. It also does what that leader left undone of the runs it
 // ended, their usage or their publication, on the records read afresh
-// (take).
+// (take). The API server lists them: the cache may still show Queued one
+// that leader ran, which nothing would take up later. The cache's list is
+// better than none when that one fails.
 func (w *Worker) resume(ctx context.Context) error {
 	var list v1alpha1.TakeCareInvestigationList
-	if err := w.Client.List(ctx, &list); err != nil {
-		return fmt.Errorf("list investigations: %w", err)
+	if err := w.reader().List(ctx, &list, client.InNamespace(w.Namespace)); err != nil {
+		log.FromContext(ctx).Error(err, "list the investigations to resume, the cache's instead")
+		list = v1alpha1.TakeCareInvestigationList{}
+		if err := w.Client.List(ctx, &list, client.InNamespace(w.Namespace)); err != nil {
+			return fmt.Errorf("list investigations: %w", err)
+		}
 	}
 	for i := range list.Items {
 		inv := &list.Items[i]
@@ -485,9 +503,9 @@ func (w *Worker) republish(ctx context.Context, inv *v1alpha1.TakeCareInvestigat
 }
 
 // take reads the record a run starts from. A resumed one is read from the
-// API server: resume listed the cache, which may be behind the previous
-// leader's last write. When that leader ended it, only what it left undone
-// is done, and take returns true.
+// API server: the previous leader may have written since resume's list. When
+// that leader ended it, only what it left undone is done, and take returns
+// true.
 func (w *Worker) take(ctx context.Context, r run, inv *v1alpha1.TakeCareInvestigation) (bool, error) {
 	if !r.resumed {
 		return false, w.read(ctx, w.Client, r.key, inv)
@@ -527,7 +545,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		return requeue(err)
 	}
 	if d == nil {
-		w.failIn(ctx, r.phase(), &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
+		w.failIn(ctx, r.still(&inv), &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
 		return nil
 	}
 	gatewayURL, err := w.gatewayURL(ctx)
@@ -576,7 +594,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	default:
 		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Executor.Interval, Clock: w.clock()}
 		if err = await.Await(ctx, run.Namespace, run.Agent, limit); err == nil {
-			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, limit, w.recorder(r.key))
+			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, limit, w.recorder(r.key, inv.Status.Attempts))
 		}
 	}
 	for err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut &&
@@ -592,11 +610,11 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 			return err
 		}
 		span.AddEvent(semconv.EventInvestigationRetried, trace.WithAttributes(attribute.Int(semconv.RunAttempt, int(inv.Status.Attempts)), attribute.String("reason", out.Reason)))
-		out, err = w.Executor.Execute(ctx, run, limit, w.recorder(r.key))
+		out, err = w.Executor.Execute(ctx, run, limit, w.recorder(r.key, inv.Status.Attempts))
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil // the next leader resumes the run
+		if ctx.Err() != nil || errors.Is(err, errMoved) {
+			return nil // the next leader resumes the run, or the record moved on without it
 		}
 		w.fail(ctx, &inv, span, v1alpha1.PhaseFailed, ReasonStartFailed, err.Error(), "", usageUnknown(usageNeverReachedEngine))
 		return nil
@@ -612,11 +630,13 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	return nil
 }
 
-// read gets the record from c, retrying a transient error until ctx ends: a
+// read gets the record from c, into an empty inv (a field the answer leaves
+// out would keep its value), retrying a transient error until ctx ends: a
 // record left unread would stay Queued out of the queue, or Running with
 // nobody following it until the next leader.
 func (w *Worker) read(ctx context.Context, c client.Reader, key types.NamespacedName, inv *v1alpha1.TakeCareInvestigation) error {
 	for {
+		*inv = v1alpha1.TakeCareInvestigation{}
 		err := c.Get(ctx, key, inv)
 		if err == nil || apierrors.IsNotFound(err) {
 			return err
@@ -630,10 +650,12 @@ func (w *Worker) read(ctx context.Context, c client.Reader, key types.Namespaced
 	}
 }
 
-// recorder writes the task ID into the record before the task is followed.
-func (w *Worker) recorder(key types.NamespacedName) runs.Recorder {
+// recorder writes the task ID into the record before the task is followed,
+// while the record is still Running at the attempt that sent it (errMoved
+// otherwise: the task is not followed).
+func (w *Worker) recorder(key types.NamespacedName, attempt int32) runs.Recorder {
 	return func(ctx context.Context, taskID string) error {
-		_, err := w.patch(ctx, key, func(i *v1alpha1.TakeCareInvestigation) {
+		_, err := w.patchIf(ctx, key, runningAt(attempt), func(i *v1alpha1.TakeCareInvestigation) {
 			if i.Status.Engine == nil {
 				i.Status.Engine = &v1alpha1.EngineRun{}
 			}
@@ -684,10 +706,10 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 		reason := ReasonTimedOut + ": " + out.Reason + " (cancellation: " + string(out.Cancel) + ")"
 		return w.fail(ctx, inv, span, v1alpha1.PhaseTimedOut, ReasonTimedOut, reason, "")
 	case out.Outcome == engine.OutcomeCompleted:
-		now := metav1.NewTime(w.clock().Now())
+		now := metav1.NewTime(w.clock().Now()).Rfc3339Copy() // as stored
 		// The confidence is measured only: publication does not depend on it.
 		confidence, capped := doc.Confidence(out.Text, inv.Spec.Alert, d.Status.BlindSpots)
-		updated, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), in(v1alpha1.PhaseRunning), func(i *v1alpha1.TakeCareInvestigation) {
+		updated, err := w.end(ctx, client.ObjectKeyFromObject(inv), runningAt(inv.Status.Attempts), func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Phase = v1alpha1.PhaseCompleted
 			i.Status.Reason = ""
 			i.Status.CompletedAt = &now
@@ -719,23 +741,23 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 	}
 }
 
-// fail ends a Running record (failIn).
+// fail ends a record still Running at the run's attempt (failIn).
 func (w *Worker) fail(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, span trace.Span, phase v1alpha1.RunPhase, token, detail, text string, also ...func(*v1alpha1.TakeCareInvestigation)) *v1alpha1.TakeCareInvestigation {
-	return w.failIn(ctx, v1alpha1.PhaseRunning, inv, span, phase, token, detail, text, also...)
+	return w.failIn(ctx, runningAt(inv.Status.Attempts), inv, span, phase, token, detail, text, also...)
 }
 
-// failIn ends in phase a record still in from, with a reason opened by its
+// failIn ends in phase a record that still is, with a reason opened by its
 // token, and a warning event: a failed run publishes nothing (spec 02 §4).
 // It returns the record as written, nil when it was not: the write failed,
 // or the record was taken or ended meanwhile, and that stands.
 // also changes the same patch: the ends that never measure the usage say so.
-func (w *Worker) failIn(ctx context.Context, from v1alpha1.RunPhase, inv *v1alpha1.TakeCareInvestigation, span trace.Span, phase v1alpha1.RunPhase, token, detail, text string, also ...func(*v1alpha1.TakeCareInvestigation)) *v1alpha1.TakeCareInvestigation {
+func (w *Worker) failIn(ctx context.Context, still func(*v1alpha1.TakeCareInvestigation) bool, inv *v1alpha1.TakeCareInvestigation, span trace.Span, phase v1alpha1.RunPhase, token, detail, text string, also ...func(*v1alpha1.TakeCareInvestigation)) *v1alpha1.TakeCareInvestigation {
 	reason := detail
 	if !strings.HasPrefix(reason, token) {
 		reason = token + ": " + detail
 	}
-	now := metav1.NewTime(w.clock().Now())
-	updated, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), in(from), func(i *v1alpha1.TakeCareInvestigation) {
+	now := metav1.NewTime(w.clock().Now()).Rfc3339Copy() // as stored
+	updated, err := w.end(ctx, client.ObjectKeyFromObject(inv), still, func(i *v1alpha1.TakeCareInvestigation) {
 		i.Status.Phase = phase
 		i.Status.Reason = reason
 		i.Status.CompletedAt = &now
@@ -762,6 +784,35 @@ func (w *Worker) failIn(ctx context.Context, from v1alpha1.RunPhase, inv *v1alph
 		w.lastInvestigation(ctx, d, &updated)
 	}
 	return &updated
+}
+
+// A run's end is written at most endTries times, endRetry apart.
+const (
+	endTries = 4
+	endRetry = 2 * time.Second
+)
+
+// end is patchIf for a run's end, tried again when it fails. A write that
+// failed may have been applied, its answer lost: a record that moved on
+// meanwhile holds this end when the change leaves it as it is.
+func (w *Worker) end(ctx context.Context, key types.NamespacedName, still func(*v1alpha1.TakeCareInvestigation) bool, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
+	for try := 1; ; try++ {
+		inv, err := w.patchIf(ctx, key, still, change)
+		if try > 1 && errors.Is(err, errMoved) {
+			again := inv.DeepCopy()
+			if change(again); equality.Semantic.DeepEqual(again.Status, inv.Status) {
+				return inv, nil
+			}
+		}
+		if err == nil || errors.Is(err, errMoved) || apierrors.IsNotFound(err) || try == endTries {
+			return inv, err
+		}
+		select {
+		case <-ctx.Done():
+			return inv, err
+		case <-w.clock().After(min(w.GateRetry, endRetry)):
+		}
+	}
 }
 
 // span opens the root span invoke_agent doc, backdated to the record's

@@ -144,6 +144,8 @@ type holdSet map[string]bool
 
 func (h holdSet) Holds(key types.NamespacedName) bool { return h[key.Name] }
 
+func (h holdSet) InFlight(key types.NamespacedName) bool { return h[key.Name] }
+
 // The backstop's bound: the engine's deadline, the scrape wait and the
 // grace. A healthy run close to its deadline, or past it while the worker
 // holds it, is never ended; past the bound with nothing held (after a

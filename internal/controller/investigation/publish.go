@@ -209,7 +209,9 @@ func (w *Worker) pricing(ctx context.Context, d *v1alpha1.TakeCareDoc) *v1alpha1
 // the server's Retry-After, within publishTimeout, which bounds how long
 // the publication holds the investigation's slot; the outcome goes to status.published, a final failure to a warning event. A
 // record kept in status only says so in status.published too, so that a
-// record without it is one the operator still has to publish (resume).
+// record without it is one the operator still has to publish (resume). One
+// published meanwhile stands: it is read again just before the post, and
+// the outcome is written, counted and said only on one still unpublished.
 func (w *Worker) publish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, d *v1alpha1.TakeCareDoc, span trace.Span, sent map[string]bool) {
 	destination, ok := doc.Destination(d, inv)
 	if !ok {
@@ -217,13 +219,18 @@ func (w *Worker) publish(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 		if inv.Spec.Silent {
 			reason = "status only: a silent investigation is never published"
 		}
-		if _, err := w.patch(ctx, client.ObjectKeyFromObject(inv), func(i *v1alpha1.TakeCareInvestigation) {
+		if _, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), unpublished, func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Published = &v1alpha1.Publication{OK: true, Reason: reason}
-		}); err != nil {
+		}); err != nil && !errors.Is(err, errMoved) {
 			log.FromContext(ctx).Error(err, "record the status-only publication", "investigation", inv.Name)
 		}
 		return
 	}
+	var cur v1alpha1.TakeCareInvestigation
+	if err := w.read(ctx, w.reader(), client.ObjectKeyFromObject(inv), &cur); err != nil || !unpublished(&cur) {
+		return // deleted or published meanwhile, or the operator stops
+	}
+	inv = &cur
 	reason := ""
 	switch c := meta.FindStatusCondition(inv.Status.Conditions, ConditionUsageAttributed); {
 	case c == nil:
@@ -247,7 +254,10 @@ func (w *Worker) publish(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 	} else {
 		result.Reason = err.Error()
 	}
-	updated, perr := w.patch(ctx, client.ObjectKeyFromObject(inv), func(i *v1alpha1.TakeCareInvestigation) { i.Status.Published = &result })
+	updated, perr := w.patchIf(ctx, client.ObjectKeyFromObject(inv), unpublished, func(i *v1alpha1.TakeCareInvestigation) { i.Status.Published = &result })
+	if errors.Is(perr, errMoved) {
+		return
+	}
 	if perr != nil {
 		log.FromContext(ctx).Error(perr, "record the publication", "investigation", inv.Name)
 		updated = *inv
