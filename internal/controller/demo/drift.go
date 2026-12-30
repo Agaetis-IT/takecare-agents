@@ -45,12 +45,12 @@ const (
 // sceneryDrift compares the app and the DBProxy with what the phase wants,
 // before they are applied again; nothing right after an action, whose
 // differences are expected.
-func (r *Reconciler) sceneryDrift(ctx context.Context, d *v1alpha1.TakeCareDemo, incident, action bool, at time.Time) ([]string, error) {
+func (r *Reconciler) sceneryDrift(ctx context.Context, d *v1alpha1.TakeCareDemo, incident, action bool, p peak) ([]string, error) {
 	if action {
 		return nil, nil
 	}
 	var drift []string
-	want := scenery(d, r.AppImage, injected(d, incident), at)
+	want := r.scenery(d, injected(d, incident), p)
 	for _, w := range deployments(want) {
 		var dep appsv1.Deployment
 		err := r.Reader.Get(ctx, client.ObjectKey{Namespace: w.Namespace, Name: w.Name}, &dep)

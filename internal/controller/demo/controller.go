@@ -146,13 +146,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 	incident := d.Status.Phase == v1alpha1.DemoIncidentInProgress
-	at, err := r.peakSince(ctx, &d, incident, action)
+	p, err := r.readPeak(ctx, &d, incident, action)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	// Drift is what moved since the last apply; right after an action the
 	// differences are the action's.
-	drift, err := r.sceneryDrift(ctx, &d, incident, action, at)
+	drift, err := r.sceneryDrift(ctx, &d, incident, action, p)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -161,7 +161,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{}, err
 		}
 	}
-	if err := r.applyScenery(ctx, &d, incident, at); err != nil {
+	if err := r.applyScenery(ctx, &d, incident, p); err != nil {
 		return ctrl.Result{}, err
 	}
 	corpusDrift, err := r.syncCorpus(ctx, &d, incident, action, r.now())
@@ -171,7 +171,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if drift = append(drift, corpusDrift...); len(drift) > 0 {
 		r.Recorder.Eventf(&d, nil, corev1.EventTypeWarning, ReasonSceneryDrift, "Reconcile", "scenery drift, written again: %s", strings.Join(drift, "; "))
 	}
-	missing, startedAt, err := r.observe(ctx, &d, incident, at)
+	missing, startedAt, err := r.observe(ctx, &d, incident, p)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -179,7 +179,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	missing = append(missing, rules...)
+	missing = append(append(p.foreign, missing...), rules...)
 	if incident && startedAt.IsZero() && d.Status.IncidentStartedAt != nil {
 		// The fault is awaited while the incident starts; once started, a
 		// fault no longer in place is missing.
@@ -243,9 +243,10 @@ func (r *Reconciler) deleteInvestigations(ctx context.Context, d *v1alpha1.TakeC
 }
 
 // applyScenery applies the workloads, their Services and configuration,
-// and the DBProxy, with the fault of the phase.
-func (r *Reconciler) applyScenery(ctx context.Context, d *v1alpha1.TakeCareDemo, incident bool, at time.Time) error {
-	for _, obj := range scenery(d, r.AppImage, injected(d, incident), at) {
+// and the DBProxy, with the fault of the phase; none of the peak's objects
+// when one of them is somebody else's.
+func (r *Reconciler) applyScenery(ctx context.Context, d *v1alpha1.TakeCareDemo, incident bool, p peak) error {
+	for _, obj := range r.scenery(d, injected(d, incident), p) {
 		if err := apply.Strict(ctx, r.Client, obj); err != nil {
 			return fmt.Errorf("apply %s %s/%s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetNamespace(), obj.GetName(), err)
 		}
@@ -259,12 +260,12 @@ func (r *Reconciler) applyScenery(ctx context.Context, d *v1alpha1.TakeCareDemo,
 // is not: Reconcile judges whether that is a transition or a missing
 // piece). Every workload the phase does not break must run an available
 // pod of its template.
-func (r *Reconciler) observe(ctx context.Context, d *v1alpha1.TakeCareDemo, incident bool, at time.Time) ([]string, time.Time, error) {
+func (r *Reconciler) observe(ctx context.Context, d *v1alpha1.TakeCareDemo, incident bool, p peak) ([]string, time.Time, error) {
 	var missing []string
 	var startedAt time.Time
 	scenario := injected(d, incident)
-	broken := deployments(scenery(d, r.AppImage, scenario, at))
-	healthy := deployments(scenery(d, r.AppImage, corpus.ScenarioNone, at))
+	broken := deployments(r.scenery(d, scenario, p))
+	healthy := deployments(r.scenery(d, corpus.ScenarioNone, p))
 	for i, want := range broken {
 		var dep appsv1.Deployment
 		err := r.Reader.Get(ctx, client.ObjectKey{Namespace: want.Namespace, Name: want.Name}, &dep)
@@ -400,10 +401,11 @@ func (r *Reconciler) patchStatus(ctx context.Context, before, d *v1alpha1.TakeCa
 
 // removeScenery deletes what ownerReferences cannot: the workloads, their
 // Services and configuration, and the DBProxy. A DBProxy kind the cluster
-// no longer serves is gone too.
+// no longer serves is gone too. The peak's objects go only when they are
+// the demo's.
 func (r *Reconciler) removeScenery(ctx context.Context, d *v1alpha1.TakeCareDemo) error {
 	errs := []error{r.removePeakScenery(ctx, d)}
-	for _, obj := range scenery(d, r.AppImage, corpus.ScenarioNone, time.Time{}) {
+	for _, obj := range groundScenery(d, r.AppImage, corpus.ScenarioNone) {
 		if err := r.Client.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) && !meta.IsNoMatchError(err) {
 			errs = append(errs, fmt.Errorf("delete %s %s/%s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetNamespace(), obj.GetName(), err))
 		}

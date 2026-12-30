@@ -35,8 +35,8 @@ import (
 // Before the incident the ground holds three times the quiet load
 // (peak-ready); the incident lowers the autoscaler's maximum and the quota,
 // lets no orders-api pod go, and plays one peak. The figures keep every
-// check of the Coach away from its edge: internal/coach/collect's bench
-// replays them.
+// check of the Coach away from its edge: TestPeakGroundsThroughTheCollector
+// gives both grounds to its collector.
 const (
 	checkoutName = "checkout-api"
 	quotaName    = "demo-apps"
@@ -126,32 +126,108 @@ func checkoutDeployment(d *v1alpha1.TakeCareDemo, image string, incident bool, a
 
 const envPeakFrom = "PEAK_FROM"
 
+// peakStartBound is how long before the incident's start, as the status
+// tells it once the new pods run, a peak still in place may have been set:
+// past the whole of it, it would be over before they ran.
+const peakStartBound = peakLead + peakLength
+
+// peak is what one reconcile knows of the peak's scenery.
+type peak struct {
+	// at is when the incident in progress started, which dates the peak.
+	at time.Time
+	// foreign says which of its objects exist and are not the demo's.
+	foreign []string
+}
+
+// readPeak reads whose the peak's objects are, and when its incident
+// started; nothing when the demo plays another scenario.
+func (r *Reconciler) readPeak(ctx context.Context, d *v1alpha1.TakeCareDemo, incident, action bool) (peak, error) {
+	if !playsPeak(d) {
+		return peak{}, nil
+	}
+	p := peak{}
+	for _, obj := range peakScenery(d, r.AppImage, false, time.Time{}) {
+		got, err := r.stored(ctx, obj)
+		if err != nil {
+			return p, err
+		}
+		if got != nil && !owned(got, d) {
+			p.foreign = append(p.foreign, fmt.Sprintf("%s %s/%s is not the demo's (no label %s=%s): it is left alone, and nothing of %s's own scenery is written until it is removed",
+				got.Kind, got.Namespace, got.Name, LabelOwner, d.Name, d.Spec.Scenario))
+		}
+	}
+	if len(p.foreign) > 0 {
+		return p, nil
+	}
+	var err error
+	p.at, err = r.peakSince(ctx, d, incident, action)
+	return p, err
+}
+
+// scenery is what the reconcile writes. One foreign object holds back all
+// of the peak's: the demo's autoscaler, budget or quota would otherwise act
+// on a workload that is not its own.
+func (r *Reconciler) scenery(d *v1alpha1.TakeCareDemo, scenario string, p peak) []client.Object {
+	if len(p.foreign) > 0 {
+		return groundScenery(d, r.AppImage, scenario)
+	}
+	return scenery(d, r.AppImage, scenario, p.at)
+}
+
+// stored reads the metadata of an object as the cluster has it, nil when
+// there is none.
+func (r *Reconciler) stored(ctx context.Context, obj client.Object) (*metav1.PartialObjectMetadata, error) {
+	gvk := obj.GetObjectKind().GroupVersionKind()
+	got := &metav1.PartialObjectMetadata{}
+	got.SetGroupVersionKind(gvk)
+	err := r.Reader.Get(ctx, client.ObjectKeyFromObject(obj), got)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s %s/%s: %w", gvk.Kind, obj.GetNamespace(), obj.GetName(), err)
+	}
+	got.SetGroupVersionKind(gvk)
+	return got, nil
+}
+
+func owned(o client.Object, d *v1alpha1.TakeCareDemo) bool {
+	return o.GetLabels()[LabelOwner] == d.Name
+}
+
 // peakSince is when the incident in progress started, as checkout-api
-// carries it: now for a new one, or when it is not there, rounded up to the
-// minute since the Coach reads whole minutes. The peak never moves during an
-// incident.
+// carries it: now for a new one, rounded up to the minute since the Coach
+// reads whole minutes. The peak never moves during an incident. An instant
+// too far from the incident's start was not written by this controller: the
+// start is taken instead, as when checkout-api is not there.
 func (r *Reconciler) peakSince(ctx context.Context, d *v1alpha1.TakeCareDemo, incident, action bool) (time.Time, error) {
-	now := r.now().UTC().Truncate(time.Minute).Add(time.Minute)
-	if !playsPeak(d) || !incident || action {
-		return now, nil
+	start := r.now()
+	if !incident || action {
+		return nextMinute(start), nil
+	}
+	if d.Status.IncidentStartedAt != nil {
+		start = d.Status.IncidentStartedAt.Time
 	}
 	var dep appsv1.Deployment
 	err := r.Reader.Get(ctx, client.ObjectKey{Namespace: string(d.Spec.AppNamespace), Name: checkoutName}, &dep)
 	if apierrors.IsNotFound(err) {
-		return now, nil
+		return nextMinute(start), nil
 	}
 	if err != nil {
-		return now, fmt.Errorf("read %s: %w", checkoutName, err)
+		return start, fmt.Errorf("read %s: %w", checkoutName, err)
 	}
 	if c := container(&dep); c != nil && dep.Spec.Template.Annotations[annotationIncident] == d.Status.LastHandled.Incident {
 		if i := slices.IndexFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == envPeakFrom }); i >= 0 {
-			if from, err := time.Parse(time.RFC3339, c.Env[i].Value); err == nil {
-				return from.Add(-peakLead), nil
+			from, err := time.Parse(time.RFC3339, c.Env[i].Value)
+			if at := from.Add(-peakLead); err == nil && !at.After(nextMinute(start)) && !at.Before(start.Add(-peakStartBound)) {
+				return at, nil
 			}
 		}
 	}
-	return now, nil
+	return nextMinute(start), nil
 }
+
+func nextMinute(t time.Time) time.Time { return t.UTC().Truncate(time.Minute).Add(time.Minute) }
 
 // removePeakScenery deletes the peak's scenery once the demo no longer
 // plays it: what carries the demo's label only, the namespace being the
@@ -159,14 +235,17 @@ func (r *Reconciler) peakSince(ctx context.Context, d *v1alpha1.TakeCareDemo, in
 func (r *Reconciler) removePeakScenery(ctx context.Context, d *v1alpha1.TakeCareDemo) error {
 	var errs []error
 	for _, obj := range peakScenery(d, r.AppImage, false, time.Time{}) {
-		kind := obj.GetObjectKind().GroupVersionKind().Kind
-		err := r.Reader.Get(ctx, client.ObjectKeyFromObject(obj), obj)
-		if err == nil && obj.GetLabels()[LabelOwner] == d.Name {
-			uid := obj.GetUID()
-			err = r.Client.Delete(ctx, obj, client.Preconditions{UID: &uid})
+		got, err := r.stored(ctx, obj)
+		if err != nil {
+			errs = append(errs, err)
+			continue
 		}
-		if client.IgnoreNotFound(err) != nil {
-			errs = append(errs, fmt.Errorf("remove %s %s/%s: %w", kind, d.Spec.AppNamespace, obj.GetName(), err))
+		if got == nil || !owned(got, d) {
+			continue
+		}
+		uid := got.GetUID()
+		if err := r.Client.Delete(ctx, got, client.Preconditions{UID: &uid}); client.IgnoreNotFound(err) != nil {
+			errs = append(errs, fmt.Errorf("remove %s %s/%s: %w", got.Kind, got.Namespace, got.Name, err))
 		}
 	}
 	return errors.Join(errs...)

@@ -16,8 +16,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/demo/corpus"
@@ -211,6 +214,106 @@ func TestPeakSceneryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.eventually("everything gone with the demo", func() bool { return len(f.peakObjects()) == 0 && f.workloadsGone() })
+}
+
+// An object of the peak's that somebody else made is theirs: it is neither
+// taken over nor deleted, and SceneryReady names it, whatever the demo does.
+// Nothing else of the peak is written beside it: the demo's autoscaler would
+// scale a checkout-api that is not the demo's.
+func TestPeakLeavesWhatIsNotTheDemos(t *testing.T) {
+	t.Parallel()
+	f := start(t, nil)
+	theirs := &corev1.ResourceQuota{Name: quotaName, Namespace: appNS}
+	theirs.Spec.Hard = corev1.ResourceList{corev1.ResourcePods: resource.MustParse("40")}
+	if err := f.c.Create(f.ctx, theirs); err != nil {
+		t.Fatal(err)
+	}
+	untouched := func(when string) {
+		t.Helper()
+		var q corev1.ResourceQuota
+		if err := f.c.Get(f.ctx, client.ObjectKeyFromObject(theirs), &q); err != nil {
+			t.Fatalf("%s, the quota that is not the demo's: %v", when, err)
+		}
+		if q.UID != theirs.UID || q.Spec.Hard.Pods().String() != "40" || len(q.Labels) != 0 || !q.DeletionTimestamp.IsZero() {
+			t.Fatalf("%s, the quota that is not the demo's changed: %+v", when, q)
+		}
+	}
+	named := func() bool {
+		c := meta.FindStatusCondition(f.demo().Status.Conditions, v1alpha1.ConditionSceneryReady)
+		return c != nil && c.Status == metav1.ConditionFalse && strings.Contains(c.Message, "ResourceQuota demo-apps/demo-apps is not the demo's")
+	}
+	if err := f.c.Create(f.ctx, testDemo()); err != nil {
+		t.Fatal(err)
+	}
+	f.rollOutHealthy(time.Now())
+	f.eventually("phase Ready", func() bool { return f.demo().Status.Phase == v1alpha1.DemoReady })
+
+	f.play(corpus.ScenarioPeakCeiling)
+	f.eventually("the quota named in SceneryReady", named)
+	f.annotate(v1alpha1.AnnotationIncident, "1")
+	f.eventually("the incident handled, the quota still named", func() bool { return f.demo().Status.LastHandled.Incident == "1" && named() })
+	untouched("under peak-ceiling")
+	if got := f.peakObjects(); len(got) != 1 {
+		t.Errorf("the peak's objects beside a quota that is not the demo's: %v, want the quota alone", got)
+	}
+
+	f.play(corpus.ScenarioProxyTimeout)
+	f.eventually("the quota no longer named", func() bool { return f.demo().Status.Scenario == corpus.ScenarioProxyTimeout && !named() })
+	untouched("under another scenario")
+
+	f.play(corpus.ScenarioPeakCeiling)
+	f.eventually("the quota named again", named)
+	if err := f.c.Delete(f.ctx, f.demo()); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("the demo gone", func() bool {
+		return apierrors.IsNotFound(f.c.Get(f.ctx, client.ObjectKey{Namespace: ns, Name: demoName}, &v1alpha1.TakeCareDemo{})) && f.workloadsGone()
+	})
+	untouched("after the demo")
+}
+
+// The peak read back from checkout-api is kept near the incident's start
+// only: a far one would have the bench wait for it.
+func TestPeakSinceIsBounded(t *testing.T) {
+	started := time.Date(2027, 1, 5, 8, 3, 20, 0, time.UTC)
+	minute := started.Truncate(time.Minute).Add(time.Minute)
+	for name, tc := range map[string]struct {
+		running bool          // the incident's start is in the status
+		after   time.Duration // now, after the start
+		from    string        // PEAK_FROM; "" without checkout-api
+		want    time.Time
+	}{
+		"kept while the new pods start":     {false, 5 * time.Minute, "2027-01-05T08:16:00Z", minute},
+		"kept hours later":                  {true, 5 * time.Hour, "2027-01-05T08:16:00Z", minute},
+		"kept after a slow rollout":         {true, time.Hour, "2027-01-05T07:55:00Z", started.Truncate(time.Minute).Add(-20 * time.Minute)},
+		"a year ahead":                      {true, time.Hour, "2028-01-05T08:16:00Z", minute},
+		"an hour ahead, no start yet":       {false, 0, "2027-01-05T09:16:00Z", minute},
+		"a day before":                      {true, time.Hour, "2027-01-04T08:16:00Z", minute},
+		"not an instant":                    {true, time.Hour, "soon", minute},
+		"checkout-api deleted, hours later": {true, 5 * time.Hour, "", minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := peakDemo()
+			if tc.running {
+				d.Status.IncidentStartedAt = &metav1.Time{Time: started}
+			}
+			b := fake.NewClientBuilder()
+			if tc.from != "" {
+				dep := checkoutDeployment(d, image, true, minute)
+				for i, e := range dep.Spec.Template.Spec.Containers[0].Env {
+					if e.Name == envPeakFrom {
+						dep.Spec.Template.Spec.Containers[0].Env[i].Value = tc.from
+					}
+				}
+				b = b.WithObjects(dep)
+			}
+			r := &Reconciler{Reader: b.Build(), Now: func() time.Time { return started.Add(tc.after) }}
+			got, err := r.peakSince(t.Context(), d, true, false)
+			if err != nil || !got.Equal(tc.want) {
+				t.Errorf("the incident started at %v (%v), want %v", got, err, tc.want)
+			}
+		})
+	}
 }
 
 func (f *fixture) play(scenario string) {

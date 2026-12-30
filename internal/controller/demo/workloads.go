@@ -176,17 +176,23 @@ func workerDeployment(d *v1alpha1.TakeCareDemo, image string, faulty bool) *apps
 // namespaces, with the fault of the scenario injected (none: healthy) by
 // the incident started at at.
 func scenery(d *v1alpha1.TakeCareDemo, image, scenario string, at time.Time) []client.Object {
-	out := []client.Object{
+	out := groundScenery(d, image, scenario)
+	if playsPeak(d) {
+		out = append(out, peakScenery(d, image, scenario == corpus.ScenarioPeakCeiling, at)...)
+	}
+	return out
+}
+
+// groundScenery is the scenery every scenario has: the three workloads and
+// what they need.
+func groundScenery(d *v1alpha1.TakeCareDemo, image, scenario string) []client.Object {
+	return []client.Object{
 		appDeployment(d, image, scenario == corpus.ScenarioProxyTimeout), appService(d),
 		dbProxy(d, scenario == corpus.ScenarioProxyTimeout),
 		ordersConfigMap(d, scenario == corpus.ScenarioBadConfigRollout),
 		ordersDeployment(d, image, scenario == corpus.ScenarioBadConfigRollout), service(d, ordersName), ordersDBService(d),
 		workerDeployment(d, image, scenario == corpus.ScenarioMissingSecretKey),
 	}
-	if playsPeak(d) {
-		out = append(out, peakScenery(d, image, scenario == corpus.ScenarioPeakCeiling, at)...)
-	}
-	return out
 }
 
 // Objects are every object the controller writes for d in its scenario's
