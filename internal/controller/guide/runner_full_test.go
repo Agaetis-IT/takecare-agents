@@ -48,7 +48,7 @@ func personTurn(name string, n int) *v1alpha1.TakeCareConversation {
 }
 
 // A full-mode turn runs in the conversation's own engine context, the
-// record's name, with the turn's task id as its message id, and keeps the
+// record's UID, with the turn's task id as its message id, and keeps the
 // Guide's question back; a lead-climber run carries none of it (spec 16
 // §6.2).
 func TestRunnerFullTurn(t *testing.T) {
@@ -60,7 +60,7 @@ func TestRunnerFullTurn(t *testing.T) {
 		t.Fatalf("%d runs", len(f.engine.asked))
 	}
 	full, lead := f.engine.asked[0], f.engine.asked[1]
-	if full.ContextID != c.Name || full.MessageID != rope.TaskID(c.Name, 2) || !full.AskBack || !strings.Contains(full.Message, "A person asks") || !strings.Contains(full.Message, "and the next step?") {
+	if c.UID == "" || full.ContextID != string(c.UID) || full.ConversationID != c.Name || full.MessageID != rope.TaskID(c.Name, 2) || !full.AskBack || !strings.Contains(full.Message, "A person asks") || !strings.Contains(full.Message, "and the next step?") {
 		t.Errorf("the full-mode run = %+v", full)
 	}
 	// A lead-climber turn opens a context of its own per send, by which a
@@ -178,7 +178,7 @@ func TestRunnerFullLostSend(t *testing.T) {
 				t.Errorf("%d lookups, want %d", len(e.finds), finds)
 			}
 			for _, r := range e.finds {
-				if r.ContextID != conv.Name || r.MessageID != rope.TaskID(conv.Name, 1) {
+				if r.ContextID != string(conv.UID) || r.MessageID != rope.TaskID(conv.Name, 1) {
 					t.Errorf("lookup %+v, want it by the context and the turn's message id", r)
 				}
 			}
@@ -193,6 +193,82 @@ func TestRunnerFullLostSend(t *testing.T) {
 				t.Errorf("engine = %+v, want task %s", c.Status.Engine, tc.taskAfter)
 			}
 		})
+	}
+}
+
+// contextEngine keeps its tasks by context and message id, as the engine
+// does, and loses the answer of its sends after the first.
+type contextEngine struct {
+	turnEngine
+	tasks map[string]string
+}
+
+func (e *contextEngine) Start(ctx context.Context, r engine.Run) (string, error) {
+	if _, err := e.turnEngine.Start(ctx, r); err != nil {
+		return "", err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.tasks) > 0 {
+		return "", errors.New("the send's answer was lost")
+	}
+	e.tasks[r.ContextID+" "+r.MessageID] = firstTask
+	return firstTask, nil
+}
+
+func (e *contextEngine) FindTask(_ context.Context, r engine.Run) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.tasks[r.ContextID+" "+r.MessageID], nil
+}
+
+// A record created under the name of one deleted before it is another
+// conversation: its turn runs in an engine context of its own, and a send
+// of it that got no answer never finds the first one's task (spec 16 §6.2).
+func TestRunnerSameNameAnotherContext(t *testing.T) {
+	const name = "guide-platform-0000000e"
+	answered := engine.Result{Outcome: engine.OutcomeCompleted, Text: "Done reading.\n\n```json\n{\"sources\":[]}\n```"}
+	f := newRunner(t, answered, readyGuide(), personTurn(name, 1))
+	e := &contextEngine{result: answered, tasks: map[string]string{}}
+	f.runner.Runs = e
+	first := f.run(t, name)
+	if first.Status.Turns[0].Outcome != v1alpha1.TurnAnswered {
+		t.Fatalf("the first conversation: %+v", first.Status)
+	}
+	if err := f.c.Delete(t.Context(), &first); err != nil {
+		t.Fatal(err)
+	}
+	again := personTurn(name, 1)
+	again.UID = "uid-of-another"
+	if err := f.c.Create(t.Context(), again); err != nil {
+		t.Fatal(err)
+	}
+	second := f.run(t, name)
+	if turn := second.Status.Turns[0]; turn.Outcome != v1alpha1.TurnFailed || turn.Answer != "" {
+		t.Errorf("the second conversation's lost send found a task: %+v", turn)
+	}
+	for i, r := range e.asked {
+		if (r.ContextID == e.asked[0].ContextID) != (i == 0) {
+			t.Errorf("send %d ran in context %q, the first conversation's %q", i, r.ContextID, e.asked[0].ContextID)
+		}
+	}
+	if len(e.asked) != 3 {
+		t.Errorf("%d sends, want the first's one and the second's two", len(e.asked))
+	}
+}
+
+// The queuer ends no record whose question was written since it read it.
+func TestUnwrittenEndsNoWrittenTurn(t *testing.T) {
+	end := fail("", reasonUnwritten, metav1.Now(), 1)
+	for _, phase := range []v1alpha1.RunPhase{v1alpha1.RunQueued, ""} {
+		st := personTurn("guide-platform-0000000f", 1).Status
+		st.Phase = phase
+		if end(&st) || st.Phase != phase {
+			t.Errorf("a written turn in phase %q was ended: %+v", phase, st)
+		}
+	}
+	if st := (v1alpha1.TakeCareConversationStatus{}); !end(&st) || st.Phase != v1alpha1.RunFailed {
+		t.Errorf("a record with no question was not ended: %+v", st)
 	}
 }
 

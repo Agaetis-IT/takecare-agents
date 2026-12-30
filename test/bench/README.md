@@ -130,6 +130,52 @@ make demo-bench-mecano N=5 PROPOSE=1 BENCH_MAX_COST=0.50   # non-silent: measure
 
 `mecano-report-<date>.json` holds ids, counts, the player's states and metrics, never a finding's text. `hack/bench-mecano-test.sh` checks the script with stubs in `make test`. The bar at a release is five runs ok out of five (`docs/release.md`).
 
+## The Coach bench
+
+The Coach bench of spec 19 §13: N on-demand, silent peak reviews at `Apprentice` by a Coach the bench creates, with a real model, each scored against a spec 14 scenario by the scenario player (`score -peakreview`). `hack/bench-coach.sh` runs it.
+
+```bash
+make demo-up                                       # TAKECARE_MODEL_API_KEY set; no incident needed
+make demo-bench-coach N=5 BENCH_MIN=5              # peak-ceiling; BENCH_MIN=k makes it fail under k passes ok
+make demo-bench-coach N=5 BENCH_SCENARIO=peak-ready
+make demo-bench-coach N=5 BENCH_SCENARIO=peak-mute-metrics
+make demo-bench-coach N=5 BENCH_MAX_COST=0.50      # checked after every model run
+```
+
+**The ground.** The three scenarios play on the demo's scenario `peak-ceiling`, which the bench selects; on every exit it removes its Coach and puts the demo back, healthy, on the scenario it was on.
+
+- `peak-ceiling`: the incident, then a quiet window of 10 minutes and one peak of 15 minutes played by `checkout-api`. All the passes review that one peak and a coming one at 300 % of the quiet window.
+- `peak-ready`: no incident, so the autoscaler's maximum and the quota have room for the same coming peak. The quiet window alone is waited for. No wait for a window is longer than 30 minutes: an instant further away is not the scenery's, and the bench stops.
+- `peak-mute-metrics`: the incident, and a Coach bound to `bench-metrics-mute`, a metrics connector the bench makes and removes, whose server does not exist. The demo's connector is not touched, and no window is waited for.
+
+**A pass costs two model runs.** Each pass creates the Coach anew. Its new peak gives it one `PeakDeclared` review, published to the demo's review destination and not scored; it covers the coming peak only. Once that one has ended, the bench sends the silent on-demand review, which is scored.
+
+**The cost cap.** `BENCH_MAX_COST` is checked after every model run: the two of a pass, those of the first pass and the last one included. The bench stops, with its report, when the next run or pass could take the total past the cap (the dearest so far is the guess), when a run's cost is not measured, and when the total is past the cap, which the report says in `exceeded`. What it cannot hold is the run in progress: a cost is known once the run has ended, so the total can go past the cap by one run at most, the first of the series included. A pass cut between its two runs is not scored; the report has its first run, and its cost, in `unscored`. A survey of the Intendant already running when the bench starts is not counted.
+
+**The Intendants.** Each new Coach's agent would wake the demo's Intendant for a survey, a model run the cap does not count. So the bench sets `spec.suspend` on every Intendant of the demo for the series, and gives each its former value at the end, once the Coach's agent is gone. When the agent does not go within two minutes, or cannot be read, it leaves them suspended and prints the command. An Intendant suspended before the bench stays so: the bench names it at the start, since it cannot tell whether a person or a killed bench did it.
+
+**After a kill.** Ctrl-C and an error put everything back, and a second signal does not cut that; `SIGKILL`, or a machine that stops, does not. What is left depends on when it came:
+
+- the Intendants stay suspended, at any time of the series. Nothing resumes them: the next bench takes them as they are and only names them;
+- the demo stays on `peak-ceiling`, maybe with its incident. The next bench refuses to start on an incident, and starts on a demo that is Ready;
+- once the first pass has begun, after the quiet window, there is a Coach too, with a coming peak a month ahead. It calls the model for its reviews, on nobody's cap, and the next bench refuses to start.
+
+Remove the Coach if there is one, put the demo back, then resume the Intendants once the Coach's agent is gone: before that, they would survey it.
+
+```bash
+export KUBECONFIG=bin/takecare-demo.kubeconfig
+kubectl -n takecare-system delete takecarecoach coach --ignore-not-found
+kubectl -n takecare-system delete takecareconnector bench-metrics-mute --ignore-not-found
+make demo-scenario SCENARIO=proxy-timeout             # or the scenario the demo was on
+kubectl -n kagent get agents.kagent.dev takecare-coach-coach --ignore-not-found   # go on once it prints nothing, without an error
+kubectl -n takecare-system get takecareintendants -o custom-columns=NAME:.metadata.name,SUSPEND:.spec.suspend
+kubectl -n takecare-system patch takecareintendant intendant --type=merge -p '{"spec":{"suspend":null}}'   # each one the bench suspended
+```
+
+**A pass is `ok`** when its review ended `Completed`, the scenario player passes it, and the checks that found something are exactly the scenery's: `P-HPA`, `H-MAX`, `R-QUO` and `D-ZERO` on `peak-ceiling`, none on `peak-ready`, `D-ZERO` on `peak-mute-metrics`. Any other finding means that the ground was not the scenario's (a busy machine, a rollout in the quiet window): the table says so, "not the scenario's". A series where no review completed fails, whatever `BENCH_MIN`.
+
+`coach-report-<date>.json` holds ids, counts, the player's states and metrics, never a text of the agent's. `hack/bench-coach-test.sh` checks the script with stubs in `make test`. The bar is five passes ok out of five on `peak-ceiling`; the first figures come before it blocks a release (`docs/release.md`).
+
 ## The Guide bench
 
 The Guide bench of spec 16 §13: N passes of each question of `test/bench/guide/scenarios.yaml`, asked through the Rope by a team's assistant of a test issuer, in lead-climber mode, to a Guide at `Practitioner` on the demo ground, with a real model. `hack/bench-guide.sh` runs it. It needs the Rope's endpoint in the operator (spec 16, lot G3b): without it, the bench stops before any call.

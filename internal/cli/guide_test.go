@@ -52,6 +52,7 @@ const (
 	jsonrpcVersion  = "2.0"
 	ropeExample     = "https://rope.example/rope/platform/"
 	keyJSONRPC      = "jsonrpc"
+	methodSend      = "SendMessage"
 	keyMessage      = "message"
 	keyOutcome      = "outcome"
 	keyRef          = "ref"
@@ -158,7 +159,7 @@ func (s *stubRope) rpc(w http.ResponseWriter, body []byte) {
 		writeJSON(w, map[string]any{keyJSONRPC: jsonrpcVersion, "id": req.ID, "result": result})
 	}
 	switch req.Method {
-	case "SendMessage":
+	case methodSend:
 		var p a2a.SendMessageRequest
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			http.Error(w, "bad params", http.StatusBadRequest)
@@ -413,6 +414,9 @@ func TestGuideAskOutcomes(t *testing.T) {
 				t.Errorf("output lacks %q:\n%s", tc.want, got)
 			}
 			noToken(t, token, out.String(), errOut.String())
+			if len(s.sends) != 1 {
+				t.Errorf("a send the Rope answered was sent %d times, want once", len(s.sends))
+			}
 			if tc.question == qSlow && s.gets < 2 {
 				t.Errorf("a turn past waitSeconds was read %d times, want 2 or more", s.gets)
 			}

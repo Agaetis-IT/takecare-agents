@@ -77,6 +77,15 @@ spec:
                 maxLength: 63
                 minLength: 1
                 type: string
+              callerDigest:
+                description: |-
+                  Whose token opened it: the SHA-256, in hexadecimal, of the token's
+                  issuer, a zero byte and its subject. Only a call of that same issuer
+                  and subject reads the conversation or adds a turn, even once the
+                  entry's name is given to someone else. A record without it, written
+                  before the field, is served to nobody.
+                pattern: ^[0-9a-f]{64}$
+                type: string
               channel:
                 description: ConversationChannel is how the question reached the Guide.
                 enum:
@@ -256,6 +265,13 @@ spec:
                     author:
                       description: The approved list's entry name.
                       maxLength: 63
+                      type: string
+                    messageDigest:
+                      description: |-
+                        Which message asked it: 128 bits, in hexadecimal, of the SHA-256 of
+                        the caller's entry name, a zero byte and the A2A messageId its sender
+                        chose. The same message sent again gets this turn, never a second one.
+                      pattern: ^[0-9a-f]{32}$
                       type: string
                     outcome:
                       description: TurnOutcome is how a turn ended (spec 16 §3.2).

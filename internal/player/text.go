@@ -63,6 +63,60 @@ func ReviewText(rv *v1alpha1.TakeCareReview) string {
 	return b.String()
 }
 
+// blindSpotLine starts a blind spot's line in PeakReviewText.
+const blindSpotLine = "blind spot "
+
+// PeakReviewText is a Coach's review as a pass's text (spec 19 §6). The
+// operator's facts and the agent's words are on lines of their own, so that
+// a matcher tells what the collector found from what the agent said of it:
+// verdict, finding, change and blind spot lines are the operator's; summary,
+// reading and reason lines are the agent's.
+func PeakReviewText(rv *v1alpha1.TakeCarePeakReview) string {
+	var b strings.Builder
+	said := func(what, id, text string) {
+		if text != "" {
+			fmt.Fprintf(&b, "%s %s: %s\n", what, id, strings.Join(strings.Fields(text), " "))
+		}
+	}
+	st := rv.Status
+	for _, v := range st.Verdicts {
+		fmt.Fprintf(&b, "verdict %s %s\n", v.Peak, v.Verdict)
+		said("summary", string(v.Peak), v.Summary)
+	}
+	for _, f := range st.Findings {
+		fmt.Fprintf(&b, "finding %s %s", f.ID, f.Severity)
+		for _, x := range f.Facts {
+			fmt.Fprintf(&b, " %s=%s", x.Name, x.Value)
+		}
+		b.WriteString("\n")
+		said("reading", f.ID, f.Text)
+	}
+	if st.Plan != nil {
+		for _, c := range st.Plan.Changes {
+			fmt.Fprintf(&b, "change %s %s", c.ID, c.Kind)
+			if t := c.Target; t != nil {
+				fmt.Fprintf(&b, " %s/%s/%s", t.Namespace, t.Kind, t.Name)
+			}
+			fmt.Fprintf(&b, " %s %s -> %s\n", c.Field, c.From, c.To)
+			said("reason", c.ID, c.Text)
+		}
+	}
+	for _, s := range st.BlindSpots {
+		line := blindSpotLine + string(s.Reason)
+		if s.Peak != "" {
+			line += " " + string(s.Peak)
+		}
+		if w := s.Workload; w != nil {
+			line += fmt.Sprintf(" %s/%s/%s", w.Namespace, w.Kind, w.Name)
+		}
+		if s.Ref != "" {
+			line += " " + s.Ref
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
 // Text prints a result as the verdict lines of make demo-verdict.
 func Text(r *Result) string {
 	var b strings.Builder

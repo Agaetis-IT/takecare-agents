@@ -60,6 +60,7 @@ type fault struct {
 	summary string
 	// window is when the first expected alert fires after the fault is in
 	// place; proxy-timeout's follows the ramp instead (alertDelay).
+	// Nil for a scenario no alert starts.
 	window func(ramp time.Duration) (from, to time.Duration)
 }
 
@@ -77,6 +78,9 @@ var faults = map[string]fault{
 	corpus.ScenarioMissingSecretKey: {
 		summary: fmt.Sprintf("notifications-worker %s rolled out, reading key %s of Secret %s", workerRelease, smtpKeyRelease, smtpSecret),
 		window:  notReadyDelay,
+	},
+	corpus.ScenarioPeakCeiling: {
+		summary: fmt.Sprintf("%s's autoscaler and the quota of %s lowered, a %s peak in %s", checkoutName, quotaName, peakLength, peakLead),
 	},
 }
 
@@ -118,7 +122,7 @@ func ordersDeployment(d *v1alpha1.TakeCareDemo, image string, faulty bool) *apps
 		version = ordersRollout
 	}
 	zero, one := intstr.FromInt32(0), intstr.FromInt32(1)
-	return workload(d, image, faulty, workloadSpec{
+	dep := workload(d, image, faulty, workloadSpec{
 		name: ordersName, mode: demoapp.ModeHealthy, memoryLimit: 256,
 		strategy: appsv1.DeploymentStrategy{
 			Type:          appsv1.RollingUpdateDeploymentStrategyType,
@@ -127,6 +131,10 @@ func ordersDeployment(d *v1alpha1.TakeCareDemo, image string, faulty bool) *apps
 		envFrom:     []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{Name: ordersConfig}}},
 		annotations: map[string]string{annotationConfig: version},
 	})
+	if playsPeak(d) {
+		dep.Spec.Replicas = new(int32(2)) // under a disruption budget
+	}
+	return dep
 }
 
 // ordersDBService is the orders database's name: a Service without
@@ -165,8 +173,19 @@ func workerDeployment(d *v1alpha1.TakeCareDemo, image string, faulty bool) *apps
 }
 
 // scenery is every object the controller writes in the app and platform
-// namespaces, with the fault of the scenario injected (none: healthy).
-func scenery(d *v1alpha1.TakeCareDemo, image, scenario string) []client.Object {
+// namespaces, with the fault of the scenario injected (none: healthy) by
+// the incident started at at.
+func scenery(d *v1alpha1.TakeCareDemo, image, scenario string, at time.Time) []client.Object {
+	out := groundScenery(d, image, scenario)
+	if playsPeak(d) {
+		out = append(out, peakScenery(d, image, scenario == corpus.ScenarioPeakCeiling, at)...)
+	}
+	return out
+}
+
+// groundScenery is the scenery every scenario has: the three workloads and
+// what they need.
+func groundScenery(d *v1alpha1.TakeCareDemo, image, scenario string) []client.Object {
 	return []client.Object{
 		appDeployment(d, image, scenario == corpus.ScenarioProxyTimeout), appService(d),
 		dbProxy(d, scenario == corpus.ScenarioProxyTimeout),
@@ -180,7 +199,7 @@ func scenery(d *v1alpha1.TakeCareDemo, image, scenario string) []client.Object {
 // incident, the corpus included, dated at: what the chart tests scan for
 // what must never ship.
 func Objects(d *v1alpha1.TakeCareDemo, image string, at time.Time) ([]client.Object, error) {
-	out := scenery(d, image, d.Spec.Scenario)
+	out := scenery(d, image, d.Spec.Scenario, at)
 	cms, err := corpusConfigMaps(d, d.Spec.Scenario, at)
 	for _, cm := range cms {
 		out = append(out, cm)
@@ -211,7 +230,7 @@ func Injection(scenario string) ([]string, error) {
 	d := &v1alpha1.TakeCareDemo{}
 	d.Spec = v1alpha1.TakeCareDemoSpec{Scenario: scenario, AppNamespace: "demo-apps", PlatformNamespace: "ack-system", RampMinutes: 4}
 	d.Status.LastHandled.Incident = "1"
-	healthy, broken := scenery(d, "image", corpus.ScenarioNone), scenery(d, "image", scenario)
+	healthy, broken := scenery(d, "image", corpus.ScenarioNone, time.Time{}), scenery(d, "image", scenario, time.Time{})
 	var out []string
 	for i, o := range broken {
 		if !reflect.DeepEqual(o, healthy[i]) {
@@ -228,6 +247,9 @@ func AlertWindow(scenario string, ramp time.Duration) (from, to time.Duration, e
 	f, ok := faults[scenario]
 	if !ok {
 		return 0, 0, fmt.Errorf("scenario %q is not injected by the TakeCareDemo controller", scenario)
+	}
+	if f.window == nil {
+		return 0, 0, fmt.Errorf("no alert starts scenario %q", scenario)
 	}
 	from, to = f.window(ramp)
 	return from, to, nil

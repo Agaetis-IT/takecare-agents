@@ -190,9 +190,12 @@ func TestDemoOperatorRoles(t *testing.T) {
 	const write = " get,create,patch,delete"
 	want := map[string]map[string][]string{ // namespace -> "resource verbs" -> names
 		demoAppsNS: {
-			"deployments" + write: {"billing-api", "orders-api", "notifications-worker"},
-			"services" + write:    {"billing-api", "orders-api", "orders-db"},
-			"configmaps" + write:  {"orders-config"},
+			"deployments" + write:              {"billing-api", ordersAPI, "notifications-worker", checkoutAPI},
+			"services" + write:                 {"billing-api", ordersAPI, "orders-db", checkoutAPI},
+			"configmaps" + write:               {"orders-config"},
+			"horizontalpodautoscalers" + write: {checkoutAPI},
+			"poddisruptionbudgets" + write:     {checkoutAPI, ordersAPI},
+			"resourcequotas" + write:           {"demo-apps"},
 		},
 		"ack-system": {"dbproxies" + write: {"billing-db-proxy"}},
 		releaseNamespace: {
@@ -334,6 +337,9 @@ func TestDemoMecano(t *testing.T) {
 		t.Error("prod renders the fake forge or the demo Mécano")
 	}
 }
+
+// Workloads the peak-ceiling scenery writes policies on.
+const checkoutAPI, ordersAPI = "checkout-api", "orders-api"
 
 // fakeForgeURL is the fake forge's base URL in the demo; forgeMode its
 // mode of the demo application (cmd/demo-app).

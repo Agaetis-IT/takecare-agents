@@ -58,7 +58,7 @@ func TestAppDeployment(t *testing.T) {
 		c := dep.Spec.Template.Spec.Containers[0]
 		e := env(c)
 		want := map[string]string{
-			"MODE": tc.mode, "SERVICE": "billing-api", "RAMP_MINUTES": "4",
+			envMode: tc.mode, envService: "billing-api", "RAMP_MINUTES": "4",
 			"LEAK_CEILING_MB": "360", "MEMORY_LIMIT_MB": "512", "DB_POOL_IDLE_TIMEOUT_SECONDS": "900",
 		}
 		for k, v := range want {
@@ -127,7 +127,7 @@ func TestCadence(t *testing.T) {
 func TestSceneryInjectsOneScenario(t *testing.T) {
 	d := testDemo()
 	d.Status.LastHandled.Incident = "7"
-	healthy := scenery(d, "demo-app:test", "")
+	healthy := scenery(d, "demo-app:test", "", time.Time{})
 	names := make([]string, 0, len(healthy))
 	for _, o := range healthy {
 		names = append(names, o.GetObjectKind().GroupVersionKind().Kind+"/"+o.GetName())
@@ -143,7 +143,7 @@ func TestSceneryInjectsOneScenario(t *testing.T) {
 		corpus.ScenarioMissingSecretKey: {"Deployment/notifications-worker"},
 	} {
 		var got []string
-		for i, o := range scenery(d, "demo-app:test", scenario) {
+		for i, o := range scenery(d, "demo-app:test", scenario, time.Time{}) {
 			if !reflect.DeepEqual(o, healthy[i]) {
 				got = append(got, names[i])
 			}
@@ -176,7 +176,7 @@ func TestOrders(t *testing.T) {
 		t.Errorf("template annotations %v", tmpl)
 	}
 	c := dep.Spec.Template.Spec.Containers[0]
-	if len(c.EnvFrom) != 1 || c.EnvFrom[0].ConfigMapRef.Name != "orders-config" || env(c)["MODE"] != demoapp.ModeHealthy {
+	if len(c.EnvFrom) != 1 || c.EnvFrom[0].ConfigMapRef.Name != "orders-config" || env(c)[envMode] != demoapp.ModeHealthy {
 		t.Errorf("container %+v", c)
 	}
 	if s := ordersDBService(d); s.Spec.Selector != nil || s.Spec.Ports[0].Port != 5432 {

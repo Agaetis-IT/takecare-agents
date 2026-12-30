@@ -85,6 +85,7 @@ spec:
                 - proxy-timeout
                 - bad-config-rollout
                 - missing-secret-key
+                - peak-ceiling
                 type: string
             type: object
           status:

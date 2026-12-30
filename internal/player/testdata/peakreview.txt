@@ -1,0 +1,15 @@
+verdict next NotReady
+summary next: checkout-api gives first, at its autoscaler's maximum; the namespace quota gives next.
+finding H-MAX/next/demo-apps/Deployment/checkout-api Gives projectedPods=6 maxReplicas=3
+reading H-MAX/next/demo-apps/Deployment/checkout-api: The declared load needs more pods than the maximum allows.
+finding R-QUO/next/demo-apps/ResourceQuota/demo-apps Gives
+reading R-QUO/next/demo-apps/ResourceQuota/demo-apps: Gives once the maximum is raised.
+finding P-HPA/played/demo-apps/HorizontalPodAutoscaler/checkout-api Gave
+finding D-ZERO/next/demo-apps/Deployment/orders-api Tight
+reading D-ZERO/next/demo-apps/Deployment/orders-api: No pod can be moved during a drain.
+change c-1 RaiseHPAMax demo-apps/HorizontalPodAutoscaler/checkout-api spec.maxReplicas 3 -> 8
+reason c-1: Raises the maximum to the need.
+change c-2 AddNodeCapacity nodes  -> 1
+blind spot NoMap
+blind spot VPANotListed kubernetes
+blind spot NoSeries next demo-apps/Deployment/billing-api

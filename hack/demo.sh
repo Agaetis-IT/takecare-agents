@@ -250,11 +250,20 @@ incident() {
   scenario="$(demo_field '{.spec.scenario}')"
   kubectl -n "$NS" annotate takecaredemo demo takecare.agaetis.fr/incident="$(date +%s)" --overwrite >/dev/null
   log "incident of ${scenario} started: waiting for its fault to be in place"
+  # peak-ceiling has no alert: its incident starts once checkout-api, which
+  # plays the peak, carries the peak's instants.
+  local placed='{.status.expectedAlertWindow.from}'
+  [[ "$scenario" == peak-ceiling ]] && placed='{.status.incidentStartedAt}'
   for _ in $(seq 36); do
-    [[ -n "$(demo_field '{.status.expectedAlertWindow.from}')" ]] && break
+    [[ -n "$(demo_field "$placed")" ]] && break
     sleep 5
   done
-  [[ -n "$(demo_field '{.status.expectedAlertWindow.from}')" ]] || die "the fault of ${scenario} is not in place after 3 minutes: kubectl -n ${APP_NS} get pods"
+  [[ -n "$(demo_field "$placed")" ]] || die "the fault of ${scenario} is not in place after 3 minutes: kubectl -n ${APP_NS} get pods"
+  if [[ "$scenario" == peak-ceiling ]]; then
+    log "no alert: checkout-api is at its peak between $(kubectl -n "$APP_NS" get deployment checkout-api \
+      -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="PEAK_FROM")].value} and {.spec.template.spec.containers[0].env[?(@.name=="PEAK_TO")].value}') (UTC)"
+    return
+  fi
   log "$(scenario_alerts "$scenario") expected between $(demo_field '{.status.expectedAlertWindow.from}') and $(demo_field '{.status.expectedAlertWindow.to}') (UTC)"
 }
 
@@ -271,7 +280,7 @@ scenario_alerts() {
 # (spec 14 §5; the enum of TakeCareDemo lists them).
 scenario() {
   local id="${1:-}"
-  [[ -n "$id" ]] || die "usage: $0 scenario ID (proxy-timeout, bad-config-rollout or missing-secret-key)"
+  [[ -n "$id" ]] || die "usage: $0 scenario ID (proxy-timeout, bad-config-rollout, missing-secret-key or peak-ceiling)"
   [[ -f "test/scenarios/${id}.yaml" ]] || die "no scenario file test/scenarios/${id}.yaml"
   kubectl -n "$NS" patch takecaredemo demo --type=merge -p "{\"spec\":{\"scenario\":\"${id}\"}}" >/dev/null ||
     die "the demo refused scenario ${id}"
@@ -502,10 +511,14 @@ screens_stop() {
 }
 
 reset() {
-  kubectl -n "$NS" annotate takecaredemo demo takecare.agaetis.fr/reset="$(date +%s)" --overwrite >/dev/null
+  local at
+  at="$(date +%s)"
+  kubectl -n "$NS" annotate takecaredemo demo takecare.agaetis.fr/reset="$at" --overwrite >/dev/null
   log "resetting: the workloads healthy, DBProxy on AWS's default, the Doc's investigations of ${APP_NS} deleted"
+  # Ready once this reset is handled: before that, the phase is the one the
+  # demo had, maybe under another scenario.
   for _ in $(seq 36); do
-    [[ "$(demo_field '{.status.phase}')" == Ready ]] && { log "the demo is Ready"; return 0; }
+    [[ "$(demo_field '{.status.lastHandled.reset} {.status.phase}')" == "$at Ready" ]] && { log "the demo is Ready"; return 0; }
     sleep 5
   done
   die "the demo is not Ready after 3 minutes (phase $(demo_field '{.status.phase}'))"

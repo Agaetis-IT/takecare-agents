@@ -17,7 +17,7 @@
 //
 // The application's settings:
 //
-//	MODE                          healthy | leaky | forge      (healthy)
+//	MODE                          healthy | leaky | load | forge (healthy)
 //	SERVICE                       service name in the metrics  (demo-api)
 //	RAMP_MINUTES                  duration of the ramp         (10)
 //	LEAK_MINUTES                  duration of the memory growth (RAMP_MINUTES)
@@ -28,6 +28,9 @@
 //	ERROR_PEAK_RATIO              504 ratio added at the peak  (0.06)
 //	DB_HOST                       database host[:port]; ready only while it resolves (none)
 //	APP_VERSION                   version, in the banner       (none)
+//	CPU_MILLICORES                CPU the process uses, mode load (0)
+//	CPU_PEAK_MILLICORES           the same from PEAK_FROM to PEAK_TO (0)
+//	PEAK_FROM, PEAK_TO            the peak's instants, RFC 3339 (none)
 //	REQUIRED_SETTINGS             comma-separated variables the app refuses to start without (none)
 //	PORT                          listening port               (8080)
 package main
@@ -40,6 +43,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -82,6 +86,14 @@ func run() error {
 		}
 	}
 	ramp, leak, ceiling, limit, idle := cfg.Ramp.Minutes(), 0.0, float64(cfg.LeakCeilingMB), float64(cfg.MemoryLimitMB), cfg.PoolIdleTimeout.Seconds()
+	var quiet, peak float64
+	at := func(name string, into *time.Time) {
+		if v := os.Getenv(name); v != "" && err == nil {
+			if *into, err = time.Parse(time.RFC3339, v); err != nil {
+				err = fmt.Errorf("%s=%q is not an instant: %w", name, v, err)
+			}
+		}
+	}
 	port := "8080"
 	str("MODE", &cfg.Mode)
 	str("SERVICE", &cfg.Service)
@@ -95,12 +107,17 @@ func run() error {
 	num("DB_POOL_IDLE_TIMEOUT_SECONDS", &idle)
 	num("ERROR_BASE_RATIO", &cfg.ErrorBase)
 	num("ERROR_PEAK_RATIO", &cfg.ErrorPeak)
+	num("CPU_MILLICORES", &quiet)
+	num("CPU_PEAK_MILLICORES", &peak)
+	at("PEAK_FROM", &cfg.Load.PeakFrom)
+	at("PEAK_TO", &cfg.Load.PeakTo)
 	if err != nil {
 		return err
 	}
-	if cfg.Mode != demoapp.ModeHealthy && cfg.Mode != demoapp.ModeLeaky {
-		return fmt.Errorf("MODE=%q: healthy or leaky", cfg.Mode)
+	if !slices.Contains([]string{demoapp.ModeHealthy, demoapp.ModeLeaky, demoapp.ModeLoad}, cfg.Mode) {
+		return fmt.Errorf("MODE=%q: healthy, leaky or load", cfg.Mode)
 	}
+	cfg.Load.Quiet, cfg.Load.Peak = quiet/1000, peak/1000
 	minutes := func(m float64) time.Duration { return time.Duration(m * float64(time.Minute)) }
 	cfg.Ramp, cfg.Leak = minutes(ramp), minutes(leak)
 	cfg.LeakCeilingMB, cfg.MemoryLimitMB = int(ceiling), int(limit)
@@ -124,6 +141,9 @@ func run() error {
 	g, ctx := errgroup.WithContext(ctx)
 	if cfg.Mode == demoapp.ModeLeaky {
 		g.Go(func() error { app.Leak(ctx); return nil })
+	}
+	if cfg.Mode == demoapp.ModeLoad {
+		g.Go(func() error { app.UseCPU(ctx, cpuTime); return nil })
 	}
 	g.Go(func() error { app.Chatter(ctx, chatterInterval); return nil })
 	g.Go(func() error {

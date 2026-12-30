@@ -41,8 +41,10 @@ func scenarioName(scenario string) string {
 
 // corpusConfigMaps is one ConfigMap per source, dated relative to at.
 // Generation is deterministic: the same scenario and time give the same
-// content, which is how drift is told.
+// content, which is how drift is told. The time is the recorded one, in
+// whole seconds.
 func corpusConfigMaps(d *v1alpha1.TakeCareDemo, scenario string, at time.Time) ([]*corev1.ConfigMap, error) {
+	at = at.Truncate(time.Second)
 	c, err := corpus.Generate(scenario, at)
 	if err != nil {
 		return nil, fmt.Errorf("generate the corpus: %w", err)
