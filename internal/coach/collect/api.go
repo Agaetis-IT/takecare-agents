@@ -52,6 +52,9 @@ type Input struct {
 	// Metrics is the bound metrics connector; nil when this review has not
 	// proven its route, and nothing is then asked of it.
 	Metrics *Metrics
+	// Record asks for what the record of the review's past peak holds beside
+	// its results.
+	Record bool
 	// Now is the review's start, the only clock the collector reads. A
 	// peak is past when its end is not after Now.
 	Now time.Time
@@ -77,6 +80,9 @@ type Result struct {
 	BlindSpots      []v1alpha1.PeakBlindSpot   `json:"blindSpots,omitempty"`
 	Notes           []v1alpha1.PeakNote        `json:"notes,omitempty"`
 	Counts          v1alpha1.PeakReviewCounts  `json:"counts"`
+	// Past is what the record of the review's past peak holds beside the
+	// lists above; nil unless Input.Record asked for it.
+	Past *Past `json:"-"`
 	// Queries are the catalog's queries asked, by id: for the trace, not
 	// the record.
 	Queries []Asked `json:"-"`
@@ -116,9 +122,16 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 	if in.Metrics != nil && !in.Metrics.NotReady {
 		m = &meters{caller: caller, endpoint: in.Metrics.Endpoint}
 	}
+	// First, so that the caller's clock at the start dates them.
+	k := rv.keeper(in)
+	if k != nil {
+		if err := k.objects(ctx, caller, in); err != nil {
+			return Result{}, fmt.Errorf("collect the record's objects: %w", err)
+		}
+	}
 	// The objects say how things stand now: nothing on a past peak.
 	if len(rv.future) > 0 {
-		spaces, err := read(ctx, caller, in, rv)
+		spaces, err := read(ctx, caller, in, mcp.CoachKinds, rv)
 		if err != nil {
 			return Result{}, fmt.Errorf("collect the scope's objects: %w", err)
 		}
@@ -148,11 +161,14 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 		}
 	}
 	if m != nil {
-		if err := m.past(ctx, rv, in.Spec.Scope.Namespaces, in.Now); err != nil {
+		if err := m.past(ctx, rv, k, in.Spec.Scope.Namespaces, in.Now); err != nil {
 			return Result{}, fmt.Errorf("read the past peaks: %w", err)
 		}
 	}
 	out := rv.result()
+	if k != nil {
+		out.Past = k.past(rv)
+	}
 	if m != nil {
 		out.Queries = m.tally
 	}

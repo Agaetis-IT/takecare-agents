@@ -237,11 +237,11 @@ type job struct {
 	alone bool
 }
 
-// read reads the scope through its clusters, and declares in rv what it
+// read reads these kinds of the scope through its clusters, and declares in rv what it
 // could not. A namespace is read by the first connector that has it: a
 // workload's reference names no cluster, so the same namespace on another
 // one is ConnectorNotReady there. An error only when ctx ended.
-func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, error) {
+func read(ctx context.Context, caller Caller, in Input, kinds [][2]string, rv *review) ([]*space, error) {
 	var spaces []*space
 	var batches []*batch
 	var lists []*job
@@ -267,7 +267,7 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 			}
 			s := &space{connector: cl.Connector, name: ns, partial: map[[2]string]bool{}}
 			spaces = append(spaces, s)
-			for _, kind := range mcp.CoachKinds {
+			for _, kind := range kinds {
 				b := &batch{cluster: cl, space: s, kind: kind}
 				batches, lists = append(batches, b), append(lists, &job{batch: b})
 			}

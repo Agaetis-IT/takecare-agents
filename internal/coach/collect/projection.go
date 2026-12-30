@@ -381,8 +381,9 @@ func (m *meters) future(ctx context.Context, rv *review, spaces []*space, now ti
 	return nil
 }
 
-// past reads the past peaks and says what gave.
-func (m *meters) past(ctx context.Context, rv *review, scope []v1alpha1.Namespace, now time.Time) error {
+// past reads the past peaks and says what gave, then, once every namespace
+// was replayed, what the record compares with the baseline.
+func (m *meters) past(ctx context.Context, rv *review, k *keeper, scope []v1alpha1.Namespace, now time.Time) error {
 	for _, sp := range rv.spans(replayed, now, false) {
 		for _, ns := range scope {
 			u, err := m.usage(ctx, rv, replayed, string(ns), sp)
@@ -395,7 +396,13 @@ func (m *meters) past(ctx context.Context, rv *review, scope []v1alpha1.Namespac
 			for _, p := range u.peaks {
 				rv.replay(string(ns), u, p)
 			}
+			if k != nil {
+				k.series(ns, u)
+			}
 		}
+	}
+	if k != nil {
+		return k.compare(ctx, m, scope, now)
 	}
 	return nil
 }
