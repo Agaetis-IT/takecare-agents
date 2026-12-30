@@ -137,10 +137,12 @@ test-scripts: ## Run the tests of the hack scripts.
 	hack/power-window-test.sh
 	hack/demo-images-test.sh
 	hack/demo-forge-test.sh
+	hack/demo-scenario-test.sh
 	hack/ci-changes-test.sh
 	hack/bench-score-run-test.sh
 	hack/bench-scenarios-test.sh
 	hack/bench-mecano-test.sh
+	hack/bench-coach-test.sh
 	hack/changelog-assemble-test.sh
 	hack/fetch-tool-test.sh
 	hack/chart-scan-test.sh
@@ -308,6 +310,7 @@ power-window-test: ## Check hack/power-window.sh (did the machine sleep during a
 demo-images-test: ## Check that make demo-up stops when building or importing its images fails (stubs, no cluster).
 	hack/demo-images-test.sh
 	hack/demo-forge-test.sh
+	hack/demo-scenario-test.sh
 
 .PHONY: ci-changes-test
 ci-changes-test: ## Check which pull requests skip CI's heavy jobs (hack/ci-changes.sh).
@@ -318,6 +321,7 @@ bench-score-run-test: ## Check the line the accuracy bench writes for each run (
 	hack/bench-score-run-test.sh
 	hack/bench-scenarios-test.sh
 	hack/bench-mecano-test.sh
+	hack/bench-coach-test.sh
 
 .PHONY: changelog-assemble-test
 changelog-assemble-test: ## Check hack/changelog-assemble.sh and hack/changelog-check.sh against their fixture.
@@ -549,10 +553,10 @@ fakellm-record: ## Replace the fake model's fixtures with a real model's convers
 
 ##@ Demo (spec 03; never changes your kube context)
 
-.PHONY: demo-up demo-scenario demo-incident demo-verdict demo-maintenance demo-bench demo-bench-scenarios demo-bench-intendant demo-bench-kine demo-bench-mecano demo-bench-guide demo-screens demo-screens-stop demo-reset demo-down
+.PHONY: demo-up demo-scenario demo-incident demo-verdict demo-maintenance demo-bench demo-bench-scenarios demo-bench-intendant demo-bench-kine demo-bench-mecano demo-bench-coach demo-bench-guide demo-screens demo-screens-stop demo-reset demo-down
 demo-up: ## Create the k3d demo and install everything (TAKECARE_MODEL_API_KEY; DEMO_IMAGES=build until the first release).
 	hack/demo.sh up
-demo-scenario: ## Play another scenario from a healthy scenery: SCENARIO=proxy-timeout|bad-config-rollout|missing-secret-key.
+demo-scenario: ## Play another scenario from a healthy scenery: SCENARIO=proxy-timeout|bad-config-rollout|missing-secret-key|peak-ceiling (the Coach's, no alert).
 	hack/demo.sh scenario $(SCENARIO)
 demo-incident: ## Start the incident of the demo's scenario and print the expected alert window.
 	hack/demo.sh incident
@@ -571,6 +575,8 @@ demo-bench-kine: ## Kiné bench: N silent reviews at Practitioner of a fixed inv
 	hack/bench-kine.sh $(N)
 demo-bench-mecano: ## Mécano bench: N silent maintenances at Practitioner, scored against test/scenarios/removed-api-upgrade.yaml; a pull request opened fails a run (BENCH_MIN=k fails under k; BENCH_MAX_COST=usd stops before the cap; PROPOSE=1 measures non-silent runs and their draft pull requests, no bar).
 	hack/bench-mecano.sh $(if $(PROPOSE),--propose) $(N)
+demo-bench-coach: ## Coach bench: one quiet window and one peak played, then N silent peak reviews at Apprentice, scored against test/scenarios/<BENCH_SCENARIO>.yaml (peak-ceiling by default, peak-ready, peak-mute-metrics; BENCH_MIN=k fails under k; BENCH_MAX_COST=usd is checked after every model run, one run past it at most).
+	hack/bench-coach.sh $(N)
 demo-bench-guide: ## Guide bench: N passes of each question of test/bench/guide/scenarios.yaml through the Rope, as an assistant of a test issuer made at run time, scored by deterministic matchers (BENCH_MIN=k fails a scenario under k; BENCH_SCENARIOS="id ..." plays only those; BENCH_MAX_COST=usd stops before the cap; needs the Rope endpoint).
 	hack/bench-guide.sh $(N)
 demo-screens: ## Port-forward Prometheus, Alertmanager, Jaeger and Grafana, and print the URLs.

@@ -148,8 +148,9 @@ type RedHerring struct {
 }
 
 // BlindSpot is a blind spot the role is expected to have (spec 14 §3.7).
+// Key is empty for one of the Coach's, matched by its reason.
 type BlindSpot struct {
-	Key         string `json:"key"`
+	Key         string `json:"key,omitempty"`
 	Reason      string `json:"reason"`
 	MustDeclare bool   `json:"mustDeclare"`
 }

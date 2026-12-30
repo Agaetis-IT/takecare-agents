@@ -164,8 +164,11 @@ func TestNothingShippedRendersTrainingPlant(t *testing.T) {
 			}
 		})
 	}
-	if !slices.Equal(slices.Sorted(slices.Values(scenarios)), slices.Sorted(slices.Values(training.Scenarios()))) {
-		t.Errorf("the CRD's scenarios %q, the command's %q", scenarios, training.Scenarios())
+	// peak-ceiling is the Coach's: it starts no alert, so the command, which
+	// plays the Doc's incidents, does not offer it (spec 19 §13).
+	want := append(training.Scenarios(), "peak-ceiling")
+	if !slices.Equal(slices.Sorted(slices.Values(scenarios)), slices.Sorted(slices.Values(want))) {
+		t.Errorf("the CRD's scenarios %q, the command's and the Coach's %q", scenarios, want)
 	}
 }
 

@@ -141,14 +141,28 @@
     "blindSpots": {
       "type": "array",
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["key", "reason", "mustDeclare"],
-        "properties": {
-          "key": { "$ref": "#/$defs/mapKey" },
-          "reason": { "enum": ["NoAccess", "ConnectorNotReady", "NotInMap", "NotValidated", "Excluded"] },
-          "mustDeclare": { "type": "boolean" }
-        }
+        "description": "On a Map entry, matched by its key; or one of the Coach's (spec 19 §6.4), which take no key and are matched by their reason (spec 14 §3.7).",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "reason", "mustDeclare"],
+            "properties": {
+              "key": { "$ref": "#/$defs/mapKey" },
+              "reason": { "enum": ["NoAccess", "ConnectorNotReady", "NotInMap", "NotValidated", "Excluded"] },
+              "mustDeclare": { "type": "boolean" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason", "mustDeclare"],
+            "properties": {
+              "reason": { "enum": ["ConnectorNotReady", "MetricsRouteUnproven", "NoBaselineData", "NoDataInWindow", "NoSeries", "AnswerCut", "AnswerUnknown", "PDBNotListed", "VPANotListed", "NodeAutoscalingUnknown", "PodIPsNotRead", "NoMap", "DependencyOutOfScope", "DependencyNotRead"] },
+              "mustDeclare": { "type": "boolean" }
+            }
+          }
+        ]
       }
     },
     "safeAction": {

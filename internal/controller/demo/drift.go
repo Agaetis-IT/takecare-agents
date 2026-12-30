@@ -45,12 +45,12 @@ const (
 // sceneryDrift compares the app and the DBProxy with what the phase wants,
 // before they are applied again; nothing right after an action, whose
 // differences are expected.
-func (r *Reconciler) sceneryDrift(ctx context.Context, d *v1alpha1.TakeCareDemo, incident, action bool) ([]string, error) {
+func (r *Reconciler) sceneryDrift(ctx context.Context, d *v1alpha1.TakeCareDemo, incident, action bool, p peak) ([]string, error) {
 	if action {
 		return nil, nil
 	}
 	var drift []string
-	want := scenery(d, r.AppImage, injected(d, incident))
+	want := r.scenery(d, injected(d, incident), p)
 	for _, w := range deployments(want) {
 		var dep appsv1.Deployment
 		err := r.Reader.Get(ctx, client.ObjectKey{Namespace: w.Namespace, Name: w.Name}, &dep)
@@ -88,7 +88,8 @@ func (r *Reconciler) sceneryDrift(ctx context.Context, d *v1alpha1.TakeCareDemo,
 			drift = append(drift, fmt.Sprintf("DBProxy %s idleClientTimeout is %d, healthy wants AWS's default (field absent)", proxyName, got))
 		}
 	}
-	return drift, nil
+	policies, err := r.policyDrift(ctx, want)
+	return append(drift, policies...), err
 }
 
 func timeoutString(v int64, set bool) string {

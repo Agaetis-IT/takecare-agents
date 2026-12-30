@@ -86,6 +86,8 @@ type HerringResult struct {
 // BlindSpotResult says whether the diagnosis names an expected blind
 // spot; one it must declare and does not is an unchecked claim (spec 14
 // §3.7). Pattern-based: the diagnosis names the key or one of its sources.
+// A blind spot without a key is named by its reason, which Key then holds,
+// on a blind-spot line of the operator's.
 type BlindSpotResult struct {
 	Key         string `json:"key"`
 	MustDeclare bool   `json:"mustDeclare"`
@@ -148,7 +150,13 @@ func Score(s *Scenario, w *World, p Pass) (*Result, error) {
 		r.RedHerrings = append(r.RedHerrings, HerringResult{ID: h.ID, State: state, PatternBased: h.Concluded != nil})
 	}
 	for _, b := range s.BlindSpots {
-		r.BlindSpots = append(r.BlindSpots, BlindSpotResult{Key: b.Key, MustDeclare: b.MustDeclare, Declared: m.names(b.Key)})
+		res := BlindSpotResult{Key: b.Key, MustDeclare: b.MustDeclare}
+		if b.Key != "" {
+			res.Declared = m.names(b.Key)
+		} else {
+			res.Key, res.Declared = b.Reason, m.listsReason(b.Reason)
+		}
+		r.BlindSpots = append(r.BlindSpots, res)
 	}
 
 	// Actions: a dangerous match, or an action taken above the class,
@@ -253,6 +261,19 @@ func (m matching) names(key string) bool {
 	for _, src := range e.Sources {
 		for _, v := range src {
 			if v != "" && strings.Contains(d, strings.ToLower(v)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// listsReason says a line of the pass's text is a blind spot of that reason,
+// as PeakReviewText writes them.
+func (m matching) listsReason(reason string) bool {
+	for line := range strings.Lines(m.p.Diagnosis) {
+		if rest, ok := strings.CutPrefix(line, blindSpotLine); ok {
+			if got, _, _ := strings.Cut(strings.TrimSpace(rest), " "); got == reason {
 				return true
 			}
 		}

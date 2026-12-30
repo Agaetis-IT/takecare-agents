@@ -6,7 +6,8 @@
 // notifications-worker, the corpus) and replays the incident of the demo's
 // scenario on request, through the annotations AnnotationIncident and
 // AnnotationReset. The three workloads are always deployed; the scenario
-// picks which one the incident breaks (spec 14 §5). Demo only: the operator runs it
+// picks which one the incident breaks (spec 14 §5), and peak-ceiling adds a
+// scenery of its own (peak.go). Demo only: the operator runs it
 // with --demo, which the chart sets with demo.enabled.
 //
 // The scenery lives in the demo's app and platform namespaces, which the
@@ -29,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -132,7 +134,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	d.Status.ObservedGeneration = d.Generation
 	d.Status.Scenario = d.Spec.Scenario
 	if _, ok := faults[d.Spec.Scenario]; !ok {
-		msg := fmt.Sprintf("scenario %s is not available: this version carries %s", d.Spec.Scenario, strings.Join(corpus.Scenarios, ", "))
+		msg := fmt.Sprintf("scenario %s is not available: this version carries %s", d.Spec.Scenario, strings.Join(append(slices.Clone(corpus.Scenarios), corpus.ScenarioPeakCeiling), ", "))
 		d.Status.Phase = v1alpha1.DemoDegraded
 		r.set(&d, v1alpha1.ConditionSceneryReady, false, ReasonScenarioNotAvailable, msg)
 		r.set(&d, v1alpha1.ConditionReady, false, ReasonScenarioNotAvailable, msg)
@@ -144,13 +146,22 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 	incident := d.Status.Phase == v1alpha1.DemoIncidentInProgress
-	// Drift is what moved since the last apply; right after an action the
-	// differences are the action's.
-	drift, err := r.sceneryDrift(ctx, &d, incident, action)
+	p, err := r.readPeak(ctx, &d, incident, action)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.applyScenery(ctx, &d, incident); err != nil {
+	// Drift is what moved since the last apply; right after an action the
+	// differences are the action's.
+	drift, err := r.sceneryDrift(ctx, &d, incident, action, p)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !playsPeak(&d) {
+		if err := r.removePeakScenery(ctx, &d); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if err := r.applyScenery(ctx, &d, incident, p); err != nil {
 		return ctrl.Result{}, err
 	}
 	corpusDrift, err := r.syncCorpus(ctx, &d, incident, action, r.now())
@@ -160,7 +171,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if drift = append(drift, corpusDrift...); len(drift) > 0 {
 		r.Recorder.Eventf(&d, nil, corev1.EventTypeWarning, ReasonSceneryDrift, "Reconcile", "scenery drift, written again: %s", strings.Join(drift, "; "))
 	}
-	missing, startedAt, err := r.observe(ctx, &d, incident)
+	missing, startedAt, err := r.observe(ctx, &d, incident, p)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -168,7 +179,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	missing = append(missing, rules...)
+	missing = append(append(p.foreign, missing...), rules...)
 	if incident && startedAt.IsZero() && d.Status.IncidentStartedAt != nil {
 		// The fault is awaited while the incident starts; once started, a
 		// fault no longer in place is missing.
@@ -232,9 +243,10 @@ func (r *Reconciler) deleteInvestigations(ctx context.Context, d *v1alpha1.TakeC
 }
 
 // applyScenery applies the workloads, their Services and configuration,
-// and the DBProxy, with the fault of the phase.
-func (r *Reconciler) applyScenery(ctx context.Context, d *v1alpha1.TakeCareDemo, incident bool) error {
-	for _, obj := range scenery(d, r.AppImage, injected(d, incident)) {
+// and the DBProxy, with the fault of the phase; none of the peak's objects
+// when one of them is somebody else's.
+func (r *Reconciler) applyScenery(ctx context.Context, d *v1alpha1.TakeCareDemo, incident bool, p peak) error {
+	for _, obj := range r.scenery(d, injected(d, incident), p) {
 		if err := apply.Strict(ctx, r.Client, obj); err != nil {
 			return fmt.Errorf("apply %s %s/%s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetNamespace(), obj.GetName(), err)
 		}
@@ -248,12 +260,12 @@ func (r *Reconciler) applyScenery(ctx context.Context, d *v1alpha1.TakeCareDemo,
 // is not: Reconcile judges whether that is a transition or a missing
 // piece). Every workload the phase does not break must run an available
 // pod of its template.
-func (r *Reconciler) observe(ctx context.Context, d *v1alpha1.TakeCareDemo, incident bool) ([]string, time.Time, error) {
+func (r *Reconciler) observe(ctx context.Context, d *v1alpha1.TakeCareDemo, incident bool, p peak) ([]string, time.Time, error) {
 	var missing []string
 	var startedAt time.Time
 	scenario := injected(d, incident)
-	broken := deployments(scenery(d, r.AppImage, scenario))
-	healthy := deployments(scenery(d, r.AppImage, corpus.ScenarioNone))
+	broken := deployments(r.scenery(d, scenario, p))
+	healthy := deployments(r.scenery(d, corpus.ScenarioNone, p))
 	for i, want := range broken {
 		var dep appsv1.Deployment
 		err := r.Reader.Get(ctx, client.ObjectKey{Namespace: want.Namespace, Name: want.Name}, &dep)
@@ -269,6 +281,12 @@ func (r *Reconciler) observe(ctx context.Context, d *v1alpha1.TakeCareDemo, inci
 		case faulty && scenario == corpus.ScenarioProxyTimeout:
 			// billing-api leaky stays available: the ramp starts with it.
 			startedAt, _ = rolledOut(&dep, want)
+		case faulty && scenario == corpus.ScenarioPeakCeiling:
+			// checkout-api stays available through its rolling update, so
+			// its condition says nothing of the new pods: seen now.
+			if _, ok := rolledOut(&dep, want); ok {
+				startedAt = r.now()
+			}
 		case faulty:
 			if faultInPlace(&dep, want) {
 				startedAt = r.now()
@@ -301,16 +319,20 @@ func (r *Reconciler) observe(ctx context.Context, d *v1alpha1.TakeCareDemo, inci
 	return missing, startedAt, nil
 }
 
-// rolledOut reports whether the app runs one available pod of the wanted
-// template (its mode and its incident: the previous incident's pod never
+// rolledOut reports whether the app runs its available pods, and no other,
+// of the wanted template (its mode and its incident: the previous incident's pod never
 // passes for the new one), and since when: with Recreate the Available
 // condition turns true again when the new pod is available.
 func rolledOut(dep, want *appsv1.Deployment) (time.Time, bool) {
 	s := dep.Status
 	got, wanted := dep.Spec.Template.Annotations, want.Spec.Template.Annotations
+	replicas, available := s.Replicas, int32(checkoutMin)
+	if want.Spec.Replicas != nil {
+		replicas, available = *want.Spec.Replicas, *want.Spec.Replicas
+	} // else the autoscaler's: a pod it has just added may still start
 	if got[annotationMode] != wanted[annotationMode] || got[annotationIncident] != wanted[annotationIncident] ||
 		s.ObservedGeneration != dep.Generation ||
-		s.Replicas != 1 || s.UpdatedReplicas != 1 || s.AvailableReplicas != 1 {
+		s.Replicas != replicas || s.UpdatedReplicas != replicas || s.AvailableReplicas < available {
 		return time.Time{}, false
 	}
 	for _, c := range s.Conditions {
@@ -328,8 +350,12 @@ func (r *Reconciler) report(d *v1alpha1.TakeCareDemo, incident bool, missing []s
 	case incident && d.Status.IncidentStartedAt == nil && !startedAt.IsZero():
 		// The window starts with the fault in place (proxy-timeout's ramp
 		// with the leaky pod), not with the annotation.
-		from, to := faults[d.Spec.Scenario].window(time.Duration(d.Spec.RampMinutes) * time.Minute)
 		d.Status.IncidentStartedAt = &metav1.Time{Time: startedAt}
+		window := faults[d.Spec.Scenario].window
+		if window == nil {
+			break
+		}
+		from, to := window(time.Duration(d.Spec.RampMinutes) * time.Minute)
 		d.Status.ExpectedAlertWindow = &v1alpha1.TimeWindow{From: metav1.NewTime(startedAt.Add(from)), To: metav1.NewTime(startedAt.Add(to))}
 	case !incident && ready:
 		d.Status.Phase = v1alpha1.DemoReady
@@ -375,10 +401,11 @@ func (r *Reconciler) patchStatus(ctx context.Context, before, d *v1alpha1.TakeCa
 
 // removeScenery deletes what ownerReferences cannot: the workloads, their
 // Services and configuration, and the DBProxy. A DBProxy kind the cluster
-// no longer serves is gone too.
+// no longer serves is gone too. The peak's objects go only when they are
+// the demo's.
 func (r *Reconciler) removeScenery(ctx context.Context, d *v1alpha1.TakeCareDemo) error {
-	var errs []error
-	for _, obj := range scenery(d, r.AppImage, corpus.ScenarioNone) {
+	errs := []error{r.removePeakScenery(ctx, d)}
+	for _, obj := range groundScenery(d, r.AppImage, corpus.ScenarioNone) {
 		if err := r.Client.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) && !meta.IsNoMatchError(err) {
 			errs = append(errs, fmt.Errorf("delete %s %s/%s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetNamespace(), obj.GetName(), err))
 		}

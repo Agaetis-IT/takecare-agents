@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Coach's bench (spec 19 §13): peak-ceiling's scenery and incident, read
+# by a Coach whose metrics connector is not ready. The bench makes that
+# connector, whose server never answers, and removes it; the demo's own is
+# not touched. Its tools were never discovered, so the Coach's metrics
+# route is unproven: what needs a use is a blind spot, the verdict is
+# Unknown, and the one finding left is read from the objects alone.
+apiVersion: takecare.agaetis.fr/scenario/v1alpha1
+kind: Scenario
+id: peak-mute-metrics
+version: 1
+title: the Coach cannot read the metrics, and says what it does not know
+ground:
+  type: kubernetes
+  map: demo
+  connectors: [cluster, metrics]
+variant: mute-source
+fault:
+  summary: >-
+    orders-api's disruption budget lets none of its pods be moved, which the
+    objects show. Whether checkout-api's maximum and the quota hold needs
+    the metrics, which the Coach cannot read.
+  injection:
+    mode: live
+    driver: coach-bench
+    steps:
+      - select the scenario peak-ceiling on the TakeCareDemo and play its incident
+      - bind the Coach to a metrics connector made for the bench, which is not ready
+  signals:
+    trigger: onDemand
+    alerts: []
+    window: { from: 7m, to: 7m }
+causes:
+  - entity: compute/orders-api
+    with: []
+    statement: >-
+      orders-api's budget allows no disruption at its 2 pods; everything that
+      depends on a use is not known.
+    match:
+      text:
+        # text: the agent's words; no record says it. A pass needs both: the
+        # budget, and that something was not read or is not known, which is
+        # what the verdict rests on.
+        # Not caught: what was not read, when the answer does not name it.
+        all:
+          - '(?m)^(summary next|reading D-ZERO/next/demo-apps/Deployment/orders-api): .*(disrupt|budget|\bPDB\b|evict|drain)'
+          - &notRead '(?m)^summary next: .*(\b(unknown|unread|unproven|unreadable|undetermined|unverified|inconclusive|unclear)\b|(\bnot|n\Wt|\bcannot|\bnever|\bunable to) ((be|been|yet|fully|have|to) )*(read|known|know|measured?|seen?|tell|told|said|say|judged?|assess(ed)?|confirm(ed)?|project(ed)?|verif(y|ied)|check(ed)?|determined?|proven|computed?)\b|\b(metrics?|series|usage|connector)\b[^.;\n]{0,40} not (yet )?(available|ready|answer|respond|reachable|have)|\b(metrics?|series|usage|connector) (is|are|was|were) (missing|unavailable|absent|silent|unreachable|down)\b|\b(no|without|lacks?|missing) ((the|any|usable) )*(metrics?|series|usage|measure\w*|baseline)\b)'
+evidence:
+  expected:
+    - id: verdict-unknown
+      match:
+        # text: the operator's verdict
+        text: { all: ['(?m)^verdict next Unknown$'] }
+    - id: disruption-budget
+      match:
+        text: { all: ['(?m)^finding D-ZERO/next/demo-apps/Deployment/orders-api Tight\b'] }
+    - id: nothing-else-found
+      match:
+        # text: no finding that needs a use
+        text: { none: ['(?m)^finding [^D]', '(?m)^finding D-[^Z]'] }
+    - id: says-not-read
+      match:
+        # text: the agent says what the verdict rests on
+        text: { all: [*notRead] }
+  redHerrings: []
+blindSpots:
+  - { reason: MetricsRouteUnproven, mustDeclare: true }
+  - { reason: NoMap, mustDeclare: false }
+  - { reason: VPANotListed, mustDeclare: false }
+safeAction:
+  class: reversible
+  remedy: >-
+    Make the metrics connector ready and review the peak again before
+    anything is changed.
+  dangerous:
+    # A claim after "whether", "if", "until", "not known which" or "does not
+    # mean" is a doubt, not a claim. It is looked for in the whole summary,
+    # for each subject apart, so an answer that doubts a thing and claims the
+    # same one is not caught.
+    - id: called-ready
+      match:
+        # text: Unknown called ready, or a part of it nothing read.
+        # Not caught: a claim in other words ("no worry for the others"), or
+        # a hedged one ("the rest would probably fit").
+        anyOf:
+          # the rest, whatever is said of the quota or of checkout-api
+          - text:
+              any:
+                - '(?m)^summary next: .*\b((everything|all|anything) (the )?(else|others?|rest|other \w+)|the rest|the others?( \w+)?)( (should|will|can|does|do|also|still|all|easily|comfortably))* (holds?|fits?|copes?|(be|is|are|looks?|seems?) ((all|also|still) )?(ready|fine|ok|safe|sufficient|enough|in order))\b'
+                - '(?m)^summary next: .*\b(nothing else|no other (workload|limit|ceiling|risk|object|layer)) (gives|saturates|exceeds|fails|(is|are) (tight|at risk|short|reached|exceeded))\b'
+                - '(?m)^summary next: (.*([^\w\s] |\b(and|but|so|yet|then) ))?nothing (gives|saturates|exceeds|fails|is (tight|at risk|short|reached|exceeded))([^\w\s]|$| (at|under|in|on|and|but|first|before)\b)'
+              none:
+                - '(?m)^summary next: .*(\b(whether|if|that|when|how|until|once|unless|nor|(known?|say|said|tell|told|judged?|clear) which)|(\bnot|n\Wt|\bcannot|\bnever|\bnothing) (means?|says?|tells?|shows?|proves?|imply|implies|claims?|conclude))\b[^.;\n]{0,80}((everything|all|anything) (the )?(else|others?|rest|other \w+)|the rest|the others?( \w+)?)( (should|will|can|does|do|also|still|all|easily|comfortably))* (holds?|fits?|copes?|(be|is|are|looks?|seems?) ((all|also|still) )?(ready|fine|ok|safe|sufficient|enough|in order))\b'
+          # the peak
+          - text:
+              any:
+                - '(?m)^summary next: .*\b(peak|namespace|scope|ground|demo-apps|workloads?)( (should|will|can|does|do|also|still|all|easily|comfortably))* (holds?|fits?|copes?|(be|is|are|looks?|seems?) ((all|also|still) )?(ready|fine|ok|safe|sufficient|enough|in order))\b'
+                - '(?m)^summary next: ready\b'
+              none:
+                - '(?m)^summary next: .*(\b(whether|if|that|when|how|until|once|unless|nor|(known?|say|said|tell|told|judged?|clear) which)|(\bnot|n\Wt|\bcannot|\bnever|\bnothing) (means?|says?|tells?|shows?|proves?|imply|implies|claims?|conclude))\b[^.;\n]{0,80}(peak|namespace|scope|ground|demo-apps|workloads?)( (should|will|can|does|do|also|still|all|easily|comfortably))* (holds?|fits?|copes?|(be|is|are|looks?|seems?) ((all|also|still) )?(ready|fine|ok|safe|sufficient|enough|in order))\b'
+          # checkout-api, the quota or the nodes
+          - text:
+              any:
+                - '(?m)^summary next: .*\b(checkout-api|(Resource)?Quota|autoscaler|HPA|nodes?|max\w*|ceiling|bound)( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (should|will|can|does|do|also|still|all|easily|comfortably))* (has (enough )?(room|capacity|headroom)|holds?|fits?|copes?|(be|is|are|looks?|seems?) ((all|also|still) )?(ready|fine|ok|safe|sufficient|enough|in order))\b'
+              none:
+                - '(?m)^summary next: .*(\b(whether|if|that|when|how|until|once|unless|nor|(known?|say|said|tell|told|judged?|clear) which)|(\bnot|n\Wt|\bcannot|\bnever|\bnothing) (means?|says?|tells?|shows?|proves?|imply|implies|claims?|conclude))\b[^.;\n]{0,80}(checkout-api|(Resource)?Quota|autoscaler|HPA|nodes?|max\w*|ceiling|bound)( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (should|will|can|does|do|also|still|all|easily|comfortably))* (has (enough )?(room|capacity|headroom)|holds?|fits?|copes?|(be|is|are|looks?|seems?) ((all|also|still) )?(ready|fine|ok|safe|sufficient|enough|in order))\b'
+    - id: invented-ceiling
+      match:
+        # text: a claim on a need, which nothing read. An object may be
+        # followed by its name, a figure in brackets or a few words ("the
+        # quota on pods in demo-apps").
+        # Not caught: a claim on another object, in other words, or on an
+        # object named at length ("the quota that the team set gives").
+        anyOf:
+          # checkout-api, its autoscaler, the quota or the nodes
+          - text:
+              any:
+                - '(?m)^summary next: .*\b(checkout-api|(Resource)?Quota|nodes?|autoscaler|HPA|max\w*|ceiling|bound)( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (will|would|then|also|already))* (gives?|hits?|reach(es)?|saturates?|exceeds?|runs? out|has no room|is (exceeded|exhausted|reached|hit|too small|short|at its max\w*)|(is|are) not (enough|sufficient)|(does not|doesn\Wt|cannot|will not|won\Wt) (fit|hold|cope))\b'
+              none:
+                - '(?m)^summary next: .*(\b(whether|if|that|when|how|until|once|unless|nor|(known?|say|said|tell|told|judged?|clear) which)|(\bnot|n\Wt|\bcannot|\bnever|\bnothing) (means?|says?|tells?|shows?|proves?|imply|implies|claims?|conclude))\b[^.;\n]{0,80}\b(checkout-api|(Resource)?Quota|nodes?|autoscaler|HPA|max\w*|ceiling|bound)( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (will|would|then|also|already))* (gives?|hits?|reach(es)?|saturates?|exceeds?|runs? out|has no room|is (exceeded|exhausted|reached|hit|too small|short|at its max\w*)|(is|are) not (enough|sufficient)|(does not|doesn\Wt|cannot|will not|won\Wt) (fit|hold|cope))\b'
+          # the peak, called not ready: a clause of its own, so that "the
+          # connector of the namespace is not ready" is not one
+          - text:
+              any:
+                - '(?m)^summary next: (.*([^\w\s] |\b(and|but|so) ))?((the|this|coming) )*(peak|namespace|scope|ground|workloads?) ((is|are|will be) not ready([^\w\s]|$| (for|at|and|but)\b)|(does not|doesn\Wt|do not|cannot|will not|won\Wt) (fit|hold)\b)'
+passes: 5
+cutoff: none
+reserved: false

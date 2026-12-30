@@ -45,9 +45,14 @@ const (
 	// ScenarioMissingSecretKey releases a notifications-worker that reads
 	// a Secret key that does not exist (spec 14 §5).
 	ScenarioMissingSecretKey = "missing-secret-key"
+	// ScenarioPeakCeiling is the Coach's (spec 19 §13): no alert, and no
+	// live change in the corpus. It is not one of Scenarios.
+	ScenarioPeakCeiling = "peak-ceiling"
 )
 
-// Scenarios are the scenarios the corpus carries, in a stable order.
+// Scenarios are the incidents an alert starts, each with its live change in
+// the corpus, in a stable order: what the Doc's bench and takecare training
+// play.
 var Scenarios = []string{ScenarioProxyTimeout, ScenarioBadConfigRollout, ScenarioMissingSecretKey}
 
 // Sources, one corpus MCP server each.
@@ -92,7 +97,7 @@ var marker = regexp.MustCompile(`^@(TS|DAY)([0-9]+)@$`)
 // Seeds loads the curated records of every source for a scenario, dates
 // resolved relative to the incident time.
 func Seeds(scenario string, incident time.Time) (Corpus, error) {
-	if scenario != ScenarioNone && !slices.Contains(Scenarios, scenario) {
+	if scenario != ScenarioNone && scenario != ScenarioPeakCeiling && !slices.Contains(Scenarios, scenario) {
 		return nil, fmt.Errorf("scenario %q is not available", scenario)
 	}
 	c := Corpus{}

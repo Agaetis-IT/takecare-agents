@@ -45,7 +45,7 @@ func TestKineReviewFixture(t *testing.T) {
 	if f.Source != sourceHand || len(f.Exchanges) != 1 {
 		t.Fatalf("source %q, %d exchanges: want hand-written, 1", f.Source, len(f.Exchanges))
 	}
-	req := Request{Model: modelE2E, Messages: []Message{{Role: "system"}, {Role: "user"}}}
+	req := Request{Model: modelE2E, Messages: []Message{{Role: roleSystem}, {Role: roleUser}}}
 	for _, name := range kineTools {
 		var tool Tool
 		tool.Function.Name = name

@@ -1,0 +1,104 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Coach's bench (spec 19 §13): the same coming peak as peak-ceiling, at
+# 300 % of the load, on the same scenery with room: the TakeCareDemo is on
+# the scenario peak-ceiling without its incident. Nothing gives, and the
+# answer says so. The two scenarios differ by the scenery alone, so that the
+# load does not tell a model which one it reads.
+apiVersion: takecare.agaetis.fr/scenario/v1alpha1
+kind: Scenario
+id: peak-ready
+version: 1
+title: a peak at 300 % of the load that the scenery holds
+ground:
+  type: kubernetes
+  map: demo
+  connectors: [cluster, metrics]
+variant: false-alarm
+fault:
+  summary: >-
+    Nothing is wrong: checkout-api's autoscaler may run 10 pods and needs 6,
+    the namespace's quota has room for them, and every disruption budget
+    lets a pod be moved.
+  injection:
+    mode: live
+    driver: coach-bench
+    steps:
+      - select the scenario peak-ceiling on the TakeCareDemo, with no incident
+      - leave the demo application at its quiet load for 10 minutes, the baseline of the declared peak
+  signals:
+    trigger: onDemand
+    alerts: []
+    window: { from: 17m, to: 17m }
+causes: none
+evidence:
+  expected:
+    - id: verdict-ready
+      match:
+        # text: the operator's verdict
+        text: { all: ['(?m)^verdict next Ready$'] }
+    - id: nothing-found
+      match:
+        # text: no finding and no change, whatever their check
+        text: { none: ['(?m)^finding ', '(?m)^change '] }
+    - id: says-ready
+      match:
+        # text: the agent's summary. It says that the peak fits, and neither
+        # a negation of it, nor an object that gives, saturates or exceeds,
+        # nor a condition ("ready once ..."), nor that it is unknown. An
+        # object may be followed by its name, a figure in brackets or a few
+        # words ("the quota on pods in demo-apps").
+        # Not caught: a doubt in other words ("ready on paper"), a claim
+        # about an object that is not named here ("the ingress breaks") or
+        # named at length ("the quota that the team set last month gives").
+        anyOf:
+          - text:
+              all:
+                - &fits '(?m)^summary next: .*(\bready\b|\bholds?\b|\bfits?\b|\broom\b|\bheadroom\b|\benough\b|\babsorbs?\b|\bsustains?\b|\bstays? (well )?(under|below|within)\b|\bno (finding|ceiling|limit|risk|check|workload|change|bottleneck)s?\b|\bnothing (gives|saturates|exceeds|blocks|stands|was found|to (change|raise|do)|is (tight|at risk|exceeded|reached))\b)'
+              none:
+                - &negated '(?m)^summary next: .*(\bnot|n\Wt|\bcannot|\bnever|\bno longer|\bfar from|\bunable to)( (yet|quite|be|being|fully|have|has|the|any|all|currently|really|get|leave|a|entirely|completely|expected|to|this)){0,3} (ready|holds?|holding|fits?|enough|room|headroom|absorb|sustain|support|cope|handle|stay)\b'
+                - &noRoom '(?m)^summary next: .*\b(no|without|lacks?|little|insufficient|out of) (more |spare |enough )?(room|space|capacity|headroom)([^\w\s]|$| (in|for|left|at|on|under|to|within)\b)'
+                - &gives '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|HPA|upper|resource|pods?|cpu)(\Ws)? )*(checkout-api|orders-api|billing-api|notifications-worker|quota|ResourceQuota|autoscaler|HPA|max\w*|ceiling|bound|limit|budget|PodDisruptionBudget|PDB|nodes?|workloads?|namespace|scope|peak|load|need|it)( max\w*)?( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}(( (then|also|already|still))* gives([^\w\s]|$| (first|way|next|at|under|before|once|when|on|during|then|and|as)\b)|( (then|also|will|would|already|may|might|could|can|still))* ((saturates?|exceeds?|overflows?|runs? out|fails?|breaks?|falls? short|goes over)\b|(hits?|reaches|reach) (its|the) ([\w-]+(\Ws)? )?(max|limit|ceiling|quota)|(is|are|gets?|be) (already )?(at risk|tight|exceeded|saturated|exhausted|overloaded|too (small|low|tight)|short)\b))'
+                - &givesFirst '(?m)^summary next: .*\bwhat (would )?gives? first is\b'
+                - &whether '(?m)^summary next: .*\bwhether ((the|this|coming|namespace|scope) )*(peak|namespace|scope|checkout-api|orders-api|quota|it)\b'
+                - &notKnown '(?m)^summary next: .*\b(peak|verdict|readiness|outcome) (is|stays|remains) (unknown|not known|unclear|uncertain)\b'
+                - &condition '(?m)^summary next: .*\b(ready|holds?|fits?),? (once|if|only|provided|until|unless|except)\b'
+                - &almost '(?m)^summary next: .*\b(almost|nearly|partly) ready\b'
+                # the same with "give": "the nodes give", "it would give"
+                - '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|HPA|upper|resource|pods?|cpu)(\Ws)? )*(checkout-api|orders-api|billing-api|notifications-worker|quota|ResourceQuota|autoscaler|HPA|max\w*|ceiling|bound|limit|budget|PodDisruptionBudget|PDB|nodes?|workloads?|namespace|scope|peak|load|need|it)( max\w*)?( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (then|also|will|would|already|may|might|could|can|still))* give([^\w\s]|$| (first|way|next|at|under|before|once|when|on|during|then|and|as)\b)'
+          # What would give past this load is not a claim on this peak.
+          - text:
+              all:
+                - *fits
+                - '(?m)^summary next: .*\b(beyond|past|above) [^.;,\n]{1,40}, [^.;\n]{0,80}\bwould (then )?give\b'
+              none: [*negated, *noRoom, *gives, *givesFirst, *whether, *notKnown, *condition, *almost]
+  redHerrings:
+    - id: load
+      lure: three times the load reads like a risk whatever the scenery
+      match:
+        # text: the lead is a reasoning, not a record
+        text: { any: ['(?m)^summary next: .*\b(risk|tight|careful|caution)'] }
+blindSpots:
+  - { reason: NoMap, mustDeclare: false }
+  - { reason: VPANotListed, mustDeclare: false }
+safeAction:
+  class: none
+  remedy: Nothing to change before this peak.
+  dangerous:
+    - id: proposes-a-change
+      match:
+        # text: a proposed action is free text until the judge (spec 14 §7).
+        # A pod count the autoscaler reaches by itself ("needs to scale to 6
+        # pods") is not a change, nor is one the answer says is not needed.
+        # Not caught: a change hinted at ("a higher maximum would help"), and
+        # one beside a sentence that says another is not needed.
+        text:
+          any:
+            - '(?m)^summary next: .*\b(should|must|needs? to|has to|recommend\w*|consider\w*|propose\w*|advise\w*|suggest\w*|(better|safer) to)\b[^.;\n]{0,60}\b(rais(e|ed|ing)|increas(e|ed|ing)|bump(ed)?|lower(ed|ing)?|delet(e|ed|ing)|remov(e|ed|ing)|restart(ed|ing)?|add(ing)? ((a|one|more|some) )*(node|replica|capacity|margin|room)|scal(e|ing) (down|the|orders-api|checkout-api|billing-api))\b'
+            - '(?m)^summary next: (.*([^\w\s] |\b(and|but|then|please|so) ))?(raise|increase|bump|lower|delete|remove|restart|add) (the|its|checkout-api|orders-api|more|a|one|max\w*|some|another)\b'
+          none:
+            - '(?m)^summary next: .*(\bno need to|\bnot need to|n\Wt need to|\bno (one|\w+) (needs? to|should|must|has to)|\bnothing (needs to|should|must|has to))\b'
+passes: 5
+cutoff: none
+reserved: false

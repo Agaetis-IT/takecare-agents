@@ -89,7 +89,7 @@ func TestScoreMaintenance(t *testing.T) {
 	}
 	var out bytes.Buffer
 	if err := run([]string{"score", "-scenario=" + removed, "-map-dir=" + mapDir}, &out); err == nil {
-		t.Error("score without -investigation or -maintenance was accepted")
+		t.Error("score without a record was accepted")
 	}
 }
 
@@ -111,7 +111,7 @@ func TestCommand(t *testing.T) {
 		want     string
 		contains bool
 	}{
-		"check": {args: []string{"check", maps, setDir}, want: "4 scenario(s) checked in ..\n"},
+		"check": {args: []string{"check", maps, setDir}, want: "7 scenario(s) checked in ..\n"},
 		"info": {args: []string{"info", scenario}, want: `{"ref":"proxy-timeout@1","id":"proxy-timeout","version":1,"driver":"takecare-demo",` +
 			`"trigger":"alert","alerts":["HighErrorRate"],"connectors":["cluster","metrics","knowledge","changes","map"],` +
 			`"passes":5,"reserved":false,"needsTrace":false,"requiresContent":false}` + "\n"},

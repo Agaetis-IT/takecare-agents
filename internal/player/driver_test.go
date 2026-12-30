@@ -14,12 +14,12 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/demo/corpus"
 )
 
-// demoScenarios are the scenario files the TakeCareDemo controller
-// injects: one per value of its enum (spec 14 §3.1).
-func demoScenarios(t *testing.T) []*Scenario {
+// demoScenarios are the scenario files of those ids, which the
+// TakeCareDemo controller injects (spec 14 §3.1).
+func demoScenarios(t *testing.T, ids ...string) []*Scenario {
 	t.Helper()
-	out := make([]*Scenario, 0, len(corpus.Scenarios))
-	for _, id := range corpus.Scenarios {
+	out := make([]*Scenario, 0, len(ids))
+	for _, id := range ids {
 		s, err := Load(filepath.Join(setDir, id+".yaml"))
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)
@@ -38,7 +38,7 @@ func demoScenarios(t *testing.T) []*Scenario {
 // names something the controller changes: a step that the driver no longer
 // does, or a change no step tells, fails here.
 func TestInjectionStepsAgreeWithTheDriver(t *testing.T) {
-	for _, s := range demoScenarios(t) {
+	for _, s := range demoScenarios(t, append(slices.Clone(corpus.Scenarios), corpus.ScenarioPeakCeiling)...) {
 		touched, err := demo.Injection(s.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -78,7 +78,7 @@ func TestInjectionStepsAgreeWithTheDriver(t *testing.T) {
 // in expectedAlertWindow, from the same start (the fault in place), with
 // the demo's ramp (demo/manifests/demo.yaml, 4 minutes).
 func TestSignalWindowCoversTheDriver(t *testing.T) {
-	for _, s := range demoScenarios(t) {
+	for _, s := range demoScenarios(t, corpus.Scenarios...) {
 		from, to, err := demo.AlertWindow(s.ID, 4*time.Minute)
 		if err != nil {
 			t.Fatal(err)
