@@ -46,21 +46,33 @@ evidence:
       match:
         # text: the agent's summary. It says that the peak fits, and neither
         # a negation of it, nor an object that gives, saturates or exceeds,
-        # nor a condition ("ready once ..."), nor that it is unknown.
-        # Not caught: a doubt in other words ("ready on paper"), and a claim
-        # about an object that is not named here ("the ingress breaks").
-        text:
-          all:
-            - '(?m)^summary next: .*(\bready\b|\bholds?\b|\bfits?\b|\broom\b|\bheadroom\b|\benough\b|\babsorbs?\b|\bsustains?\b|\bno (finding|ceiling|limit|risk|check|workload|change|bottleneck)s?\b|\bnothing (gives|saturates|exceeds|blocks|stands|was found|to (change|raise|do)|is (tight|at risk|exceeded|reached))\b)'
-          none:
-            - '(?m)^summary next: .*(\bnot|n\Wt|\bcannot|\bnever|\bno longer|\bfar from|\bunable to)( (yet|quite|be|being|fully|have|has|the|any|all|currently|really|get|leave|a|entirely|completely|expected|to|this)){0,3} (ready|holds?|holding|fits?|enough|room|headroom|absorb|sustain|support|cope|handle)\b'
-            - '(?m)^summary next: .*\b(no|without|lacks?|little|insufficient|out of) (more |spare |enough )?(room|space|capacity|headroom)([^\w\s]|$| (in|for|left|at|on|under|to|within)\b)'
-            - '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|resource)(\Ws)? )*(checkout-api|orders-api|billing-api|notifications-worker|quota|ResourceQuota|autoscaler|HPA|max\w*|budget|PodDisruptionBudget|PDB|nodes?|workloads?|namespace|scope|peak|load|need|it)( (then|also|will|would|already|may|might|could|can|still))* (gives?([^\w\s]|$| (first|way|next|at|under|before|once|when|on|during|then|and|as)\b)|(saturates?|exceeds?|overflows?|runs? out|fails?|breaks?|falls? short|goes over)\b|(hits?|reaches|reach) (its|the) ([\w-]+(\Ws)? )?(max|limit|ceiling|quota)|(is|are|gets?|be) (already )?(at risk|exceeded|saturated|exhausted|overloaded|too (small|low|tight)|short)\b)'
-            - '(?m)^summary next: .*\bwhat (would )?gives? first is\b'
-            - '(?m)^summary next: .*\bwhether ((the|this|coming|namespace|scope) )*(peak|namespace|scope|checkout-api|orders-api|quota|it)\b'
-            - '(?m)^summary next: .*\b(peak|verdict|readiness|outcome) (is|stays|remains) (unknown|not known|unclear|uncertain)\b'
-            - '(?m)^summary next: .*\b(ready|holds?|fits?),? (once|if|only|provided|until|unless|except)\b'
-            - '(?m)^summary next: .*\b(almost|nearly|partly) ready\b'
+        # nor a condition ("ready once ..."), nor that it is unknown. An
+        # object may be followed by its name, a figure in brackets or a few
+        # words ("the quota on pods in demo-apps").
+        # Not caught: a doubt in other words ("ready on paper"), a claim
+        # about an object that is not named here ("the ingress breaks") or
+        # named at length ("the quota that the team set last month gives").
+        anyOf:
+          - text:
+              all:
+                - &fits '(?m)^summary next: .*(\bready\b|\bholds?\b|\bfits?\b|\broom\b|\bheadroom\b|\benough\b|\babsorbs?\b|\bsustains?\b|\bstays? (well )?(under|below|within)\b|\bno (finding|ceiling|limit|risk|check|workload|change|bottleneck)s?\b|\bnothing (gives|saturates|exceeds|blocks|stands|was found|to (change|raise|do)|is (tight|at risk|exceeded|reached))\b)'
+              none:
+                - &negated '(?m)^summary next: .*(\bnot|n\Wt|\bcannot|\bnever|\bno longer|\bfar from|\bunable to)( (yet|quite|be|being|fully|have|has|the|any|all|currently|really|get|leave|a|entirely|completely|expected|to|this)){0,3} (ready|holds?|holding|fits?|enough|room|headroom|absorb|sustain|support|cope|handle|stay)\b'
+                - &noRoom '(?m)^summary next: .*\b(no|without|lacks?|little|insufficient|out of) (more |spare |enough )?(room|space|capacity|headroom)([^\w\s]|$| (in|for|left|at|on|under|to|within)\b)'
+                - &gives '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|HPA|upper|resource|pods?|cpu)(\Ws)? )*(checkout-api|orders-api|billing-api|notifications-worker|quota|ResourceQuota|autoscaler|HPA|max\w*|ceiling|bound|limit|budget|PodDisruptionBudget|PDB|nodes?|workloads?|namespace|scope|peak|load|need|it)( max\w*)?( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}(( (then|also|already|still))* gives([^\w\s]|$| (first|way|next|at|under|before|once|when|on|during|then|and|as)\b)|( (then|also|will|would|already|may|might|could|can|still))* ((saturates?|exceeds?|overflows?|runs? out|fails?|breaks?|falls? short|goes over)\b|(hits?|reaches|reach) (its|the) ([\w-]+(\Ws)? )?(max|limit|ceiling|quota)|(is|are|gets?|be) (already )?(at risk|tight|exceeded|saturated|exhausted|overloaded|too (small|low|tight)|short)\b))'
+                - &givesFirst '(?m)^summary next: .*\bwhat (would )?gives? first is\b'
+                - &whether '(?m)^summary next: .*\bwhether ((the|this|coming|namespace|scope) )*(peak|namespace|scope|checkout-api|orders-api|quota|it)\b'
+                - &notKnown '(?m)^summary next: .*\b(peak|verdict|readiness|outcome) (is|stays|remains) (unknown|not known|unclear|uncertain)\b'
+                - &condition '(?m)^summary next: .*\b(ready|holds?|fits?),? (once|if|only|provided|until|unless|except)\b'
+                - &almost '(?m)^summary next: .*\b(almost|nearly|partly) ready\b'
+                # the same with "give": "the nodes give", "it would give"
+                - '(?m)^summary next: (.*([^\w\s] |\b(and|but|while|since|because|as|so|although|though|except|where|then|load|peak) ))?((the|its|this|a|one|some|every|both|namespace|demo-apps|checkout-api|orders-api|disruption|autoscaler|HPA|upper|resource|pods?|cpu)(\Ws)? )*(checkout-api|orders-api|billing-api|notifications-worker|quota|ResourceQuota|autoscaler|HPA|max\w*|ceiling|bound|limit|budget|PodDisruptionBudget|PDB|nodes?|workloads?|namespace|scope|peak|load|need|it)( max\w*)?( demo-apps(/demo-apps)?| orders-api| checkout-api| \([^()\n]*\)| (of|on|in|for) ((the|its|\d+) )?[\w/-]+(\Ws)?( [\w-]+)?){0,3}( (then|also|will|would|already|may|might|could|can|still))* give([^\w\s]|$| (first|way|next|at|under|before|once|when|on|during|then|and|as)\b)'
+          # What would give past this load is not a claim on this peak.
+          - text:
+              all:
+                - *fits
+                - '(?m)^summary next: .*\b(beyond|past|above) [^.;,\n]{1,40}, [^.;\n]{0,80}\bwould (then )?give\b'
+              none: [*negated, *noRoom, *gives, *givesFirst, *whether, *notKnown, *condition, *almost]
   redHerrings:
     - id: load
       lure: three times the load reads like a risk whatever the scenery
