@@ -17,6 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // Probe defaults: a slow or absent Prometheus must never hold the
@@ -172,22 +174,23 @@ func query(ctx context.Context, c *http.Client, t ProbeTarget) (bool, string) {
 	promQL := fmt.Sprintf(`max(up{namespace=%q,gateway_networking_k8s_io_gateway_name=%q})`, t.GatewayNamespace, t.GatewayName)
 	u, err := url.Parse(t.PrometheusURL)
 	if err != nil {
-		return false, fmt.Sprintf("observability.metrics.prometheusURL %q is not a URL", t.PrometheusURL)
+		return false, "observability.metrics.prometheusURL is not a URL"
 	}
+	server := "Prometheus" + usage.At(t.PrometheusURL) // as every detail names it
 	u.Path, _ = url.JoinPath(u.Path, "api/v1/query")
 	u.RawQuery = url.Values{"query": {promQL}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return false, fmt.Sprintf("bad Prometheus request: %v", err)
+		return false, "the query of " + server + " could not be built" // its error quotes the whole address
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return false, fmt.Sprintf("Prometheus at %s is unreachable: %v", t.PrometheusURL, err)
+		return false, fmt.Sprintf("%s is unreachable: %v", server, &usage.RequestError{Err: err})
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Sprintf("Prometheus at %s answered HTTP %d to the query", t.PrometheusURL, resp.StatusCode)
+		return false, fmt.Sprintf("%s answered HTTP %d to the query", server, resp.StatusCode)
 	}
 	var out struct {
 		Status string `json:"status"`
@@ -198,12 +201,12 @@ func query(ctx context.Context, c *http.Client, t ProbeTarget) (bool, string) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil || out.Status != "success" {
-		return false, fmt.Sprintf("Prometheus at %s answered something other than a query result", t.PrometheusURL)
+		return false, server + " answered something other than a query result"
 	}
 	for _, r := range out.Data.Result {
 		if len(r.Value) == 2 && r.Value[1] == "1" {
-			return true, fmt.Sprintf("Prometheus at %s scrapes the gateway %s/%s", t.PrometheusURL, t.GatewayNamespace, t.GatewayName)
+			return true, fmt.Sprintf("%s scrapes the gateway %s/%s", server, t.GatewayNamespace, t.GatewayName)
 		}
 	}
-	return false, fmt.Sprintf("Prometheus at %s is reachable but has no up series for the gateway %s/%s: the scrape must carry the labels namespace and gateway_networking_k8s_io_gateway_name (the demo relabeling or agentgateway's PodMonitor do); usage and cost will be unknown", t.PrometheusURL, t.GatewayNamespace, t.GatewayName)
+	return false, fmt.Sprintf("%s is reachable but has no up series for the gateway %s/%s: the scrape must carry the labels namespace and gateway_networking_k8s_io_gateway_name (the demo relabeling or agentgateway's PodMonitor do); usage and cost will be unknown", server, t.GatewayNamespace, t.GatewayName)
 }

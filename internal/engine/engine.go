@@ -335,10 +335,58 @@ type Runs interface {
 	Cancel(ctx context.Context, r Run, taskID string) (CancelResult, error)
 }
 
+// Classes of a failed send (SendError.Class).
+const (
+	SendRefused  = "refused"  // the connection was refused
+	SendNetwork  = "network"  // the request got no answer: the engine is not reachable
+	SendTimeout  = "timeout"  // no answer in time
+	SendDecode   = "decode"   // an answer that cannot be read
+	SendAnswered = "answered" // the engine answered an error
+	SendOther    = "other"
+)
+
+// SendError is a failed send of a run, named by its class: its text is
+// fixed, for a log or a record, and never what the engine's server
+// answered. Status is the HTTP status when it is the failure, otherwise
+// Class says what failed. Err is the cause, for errors.Is and errors.As
+// only.
+type SendError struct {
+	Status int
+	Class  string
+	Err    error
+}
+
+func (e *SendError) Error() string {
+	what := "an error of another kind"
+	switch {
+	case e.Status > 0:
+		what = "HTTP " + strconv.Itoa(e.Status)
+	case e.Class == SendRefused:
+		what = "the connection was refused"
+	case e.Class == SendNetwork:
+		what = "the engine could not be reached"
+	case e.Class == SendTimeout:
+		what = "no answer in time"
+	case e.Class == SendDecode:
+		what = "the answer could not be read"
+	case e.Class == SendAnswered:
+		what = "the engine answered an error"
+	}
+	return "the send to the engine failed: " + what
+}
+
+func (e *SendError) Unwrap() error { return e.Err }
+
+// Classes of a failed read (ReadError.Class) named outside an engine.
+const (
+	ReadUnclear = "unclear" // a lookup whose answer does not say which task is the send's
+	ReadOther   = "other"
+)
+
 // ReadError is a failed read of a task, classed without its text: an
 // error's text may quote a response body (#216's rule). Status is the
 // HTTP status when the engine answered one, otherwise Class says what
-// failed: network, timeout, decode or other.
+// failed: network, timeout, decode, unclear (a lookup's only) or other.
 type ReadError struct {
 	Status int
 	Class  string
@@ -355,7 +403,7 @@ func (e *ReadError) Label() string {
 		return strconv.Itoa(e.Status)
 	}
 	if e.Class == "" {
-		return "other"
+		return ReadOther
 	}
 	return e.Class
 }

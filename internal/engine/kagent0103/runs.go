@@ -120,7 +120,10 @@ func (g *Runs) client(ctx context.Context, r engine.Run) (*a2aclient.Client, *at
 	// read of the task: a read that hangs fails with class timeout, so the
 	// follow never takes it for a pause (internal/runs).
 	status := new(atomic.Int32)
-	hc := &http.Client{Transport: headers{next: next, conversationID: r.ConversationID, status: status}, Timeout: base.Timeout}
+	// No redirect is followed, as in internal/mcp: it would take the run's
+	// message to another address. It fails the call with its status.
+	hc := &http.Client{Transport: headers{next: next, conversationID: r.ConversationID, status: status}, Timeout: base.Timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	c, err := a2aclient.NewFromEndpoints(ctx,
 		[]*a2a.AgentInterface{{URL: URL(r), ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version}},
 		a2aclient.WithJSONRPCTransport(hc))
@@ -132,7 +135,7 @@ func (g *Runs) client(ctx context.Context, r engine.Run) (*a2aclient.Client, *at
 
 // Start implements engine.Runs.
 func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
-	c, _, err := g.client(ctx, r)
+	c, status, err := g.client(ctx, r)
 	if err != nil {
 		return "", err
 	}
@@ -143,16 +146,27 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 	}
 	res, err := c.SendMessage(ctx, &a2a.SendMessageRequest{Message: msg, Config: &a2a.SendMessageConfig{ReturnImmediately: true}})
 	if err != nil {
-		if refusedAtConnect(err, r.Agent) {
-			return "", fmt.Errorf("send the run to %s: %w: %w", r.Agent, engine.ErrNotSent, err)
-		}
-		return "", fmt.Errorf("send the run to %s: %w", r.Agent, err)
+		return "", sendError(err, int(status.Load()), r.Agent)
 	}
 	task, ok := res.(*a2a.Task)
 	if !ok || task.ID == "" {
-		return "", fmt.Errorf("send the run to %s: the engine answered %T, not a task", r.Agent, res)
+		return "", &engine.SendError{Class: engine.SendDecode, Err: fmt.Errorf("the engine answered %T, not a task", res)}
 	}
 	return string(task.ID), nil
+}
+
+// sendError classes a failed send, as readError a failed read. A redirect
+// is an answer, whatever its text.
+func sendError(err error, status int, agent string) *engine.SendError {
+	if status/100 != 3 && refusedAtConnect(err, agent) {
+		return &engine.SendError{Class: engine.SendRefused, Err: fmt.Errorf("%w: %w", engine.ErrNotSent, err)}
+	}
+	re := readError(err, status)
+	se := &engine.SendError{Status: re.Status, Class: re.Class, Err: err}
+	if _, ok := errors.AsType[*a2a.Error](err); ok && re.Status == 0 && re.Class == engine.SendOther {
+		se.Class = engine.SendAnswered
+	}
+	return se
 }
 
 // refusedConnect is the end of Go's error for a TCP connection refused at
@@ -224,13 +238,18 @@ func (g *Runs) FindTask(ctx context.Context, r engine.Run) (string, error) {
 	}
 	switch {
 	case len(ids) != len(res.Tasks) || res.NextPageToken != "":
-		return "", fmt.Errorf("the engine's list for context %s is not that context's tasks on one page", r.ContextID)
+		return "", unclear("the engine's list for context %s is not that context's tasks on one page", r.ContextID)
 	case len(ids) > 1:
-		return "", fmt.Errorf("the engine holds %d tasks for context %s", len(ids), r.ContextID)
+		return "", unclear("the engine holds %d tasks for context %s", len(ids), r.ContextID)
 	case len(ids) == 1:
 		return ids[0], nil
 	}
 	return "", nil
+}
+
+// unclear is a lookup that was answered and does not name the send's task.
+func unclear(format string, args ...any) *engine.ReadError {
+	return &engine.ReadError{Class: engine.ReadUnclear, Err: fmt.Errorf(format, args...)}
 }
 
 // findPageSize is the page FindTask asks for: kagent 0.10.7 serves at most
@@ -241,16 +260,16 @@ const findPageSize = 100
 // byMessage finds, among a context's tasks, the one a message opened.
 func byMessage(res *a2a.ListTasksResponse, r engine.Run) (string, error) {
 	if res.NextPageToken != "" {
-		return "", fmt.Errorf("the engine's list for context %s is not on one page", r.ContextID)
+		return "", unclear("the engine's list for context %s is not on one page", r.ContextID)
 	}
 	var ids []string
 	for _, t := range res.Tasks {
 		if t == nil || t.ContextID != r.ContextID || t.ID == "" {
-			return "", fmt.Errorf("the engine's list for context %s holds another context's task", r.ContextID)
+			return "", unclear("the engine's list for context %s holds another context's task", r.ContextID)
 		}
 		if len(t.History) == 0 {
 			// A task whose history is not returned could be the send's.
-			return "", fmt.Errorf("the engine returned task %s of context %s without its history", t.ID, r.ContextID)
+			return "", unclear("the engine returned task %s of context %s without its history", t.ID, r.ContextID)
 		}
 		if slices.ContainsFunc(t.History, func(m *a2a.Message) bool {
 			return m != nil && m.ID == r.MessageID && m.Role == a2a.MessageRoleUser
@@ -264,7 +283,7 @@ func byMessage(res *a2a.ListTasksResponse, r engine.Run) (string, error) {
 	case 1:
 		return ids[0], nil
 	}
-	return "", fmt.Errorf("the engine holds %d tasks for message %s", len(ids), r.MessageID)
+	return "", unclear("the engine holds %d tasks for message %s", len(ids), r.MessageID)
 }
 
 // Poll implements engine.Runs.

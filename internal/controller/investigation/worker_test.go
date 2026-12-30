@@ -69,8 +69,11 @@ type fakeRuns struct {
 	// traces records the trace ID the engine was called under, per task.
 	traces  map[string]string
 	cancels int
+	polls   int
 	// beforeDone runs once, before the first answer that ends a task.
 	beforeDone func()
+	// onStart runs once, when a task is started and not yet recorded.
+	onStart func()
 	// startErr fails every start.
 	startErr error
 }
@@ -84,12 +87,17 @@ func (f *fakeRuns) Start(ctx context.Context, _ engine.Run) (string, error) {
 	f.starts++
 	id := fmt.Sprintf("task-%d", f.starts)
 	f.traces[id] = trace.SpanContextFromContext(ctx).TraceID().String()
+	if hook := f.onStart; hook != nil {
+		f.onStart = nil
+		hook()
+	}
 	return id, nil
 }
 
 func (f *fakeRuns) Poll(ctx context.Context, _ engine.Run, taskID string) (engine.Result, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.polls++
 	if _, ok := f.traces[taskID]; !ok {
 		f.traces[taskID] = trace.SpanContextFromContext(ctx).TraceID().String()
 	}
@@ -201,7 +209,7 @@ func startWorker(t *testing.T, scripts map[string][]poll) *workerFixture {
 		}
 		f.worker = wc
 		w := &Worker{
-			Client: wc, Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("test"), Queue: queue,
+			Client: wc, Reader: mgr.GetAPIReader(), Namespace: ns, Recorder: mgr.GetEventRecorder("test"), Queue: queue,
 			Executor:   &runs.Executor{Engine: f.engine, Role: docName, Metrics: f.runs, Interval: 5 * time.Millisecond},
 			Tracer:     tp.Tracer("test"),
 			EngineKind: engineKind, EngineNamespace: engineKind, Phases: f.phases, Confidences: f.confidences, GateRetry: 50 * time.Millisecond,
@@ -623,10 +631,12 @@ func TestRunDegraded(t *testing.T) {
 
 // A new leader follows the runs left Running again: by task ID when it was
 // recorded, the engine deciding whether the task is lost; without a task
-// ID, as lost, retried once.
+// ID, as lost, retried once. The API server lists them, under the operator's
+// own rights: the cache here lists none.
 func TestResume(t *testing.T) {
 	t.Parallel()
 	f := startWorker(t, map[string][]poll{taskLeft: {completed}, task1: {completed}})
+	f.wrap = func(c client.Client) client.Client { return oldList{Client: c} }
 	f.doc(t, true, nil)
 	started := metav1.Now()
 	traceID := "4bf92f3577b34da6a3ce929d0e0e4736"

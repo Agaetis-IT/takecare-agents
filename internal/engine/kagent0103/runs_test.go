@@ -414,7 +414,7 @@ func TestStartRefusedAtConnectIsNotSent(t *testing.T) {
 	const otherAgent = `failed to send HTTP request: Post \"http://takecare-kine-kine.kagent:8080\": dial tcp 10.43.44.114:8080: connect: connection refused`
 	answer := func(status int, body string) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Type", asJSON)
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(body))
 		}))
@@ -543,11 +543,11 @@ func TestPollClassesAFailedRead(t *testing.T) {
 		// A body that reads like the status phrase is never read: the
 		// client's own status (503) or, for a JSON-RPC error, the class
 		// other; never the 200 in the body.
-		{http.StatusServiceUnavailable, "application/json", `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"unexpected HTTP status: 200 ` + questionMarker + `"}}`, "503|other"},
+		{http.StatusServiceUnavailable, asJSON, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"unexpected HTTP status: 200 ` + questionMarker + `"}}`, "503|other"},
 		{http.StatusUnauthorized, plain, questionMarker + " a body that must not be kept", "401"},
 		// A JSON-RPC error in an answer of 200: the class other, never the
 		// status its message names.
-		{http.StatusOK, "application/json", `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"unexpected HTTP status: 404 ` + questionMarker + `"}}`, "other"},
+		{http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"unexpected HTTP status: 404 ` + questionMarker + `"}}`, "other"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", tc.ctype)
@@ -574,6 +574,110 @@ func TestPollClassesAFailedRead(t *testing.T) {
 	_, _, err := g.Poll(context.Background(), run(url), taskID)
 	if re, ok := errors.AsType[*engine.ReadError](err); !ok || re.Label() != "network" {
 		t.Errorf("no server: %v, want the network class", err)
+	}
+}
+
+// asJSON is the content type of a fake engine's answer.
+const asJSON = "application/json"
+
+// A send that fails is classed as a read is, and its text says what failed
+// without the answer's own.
+func TestStartClassesAFailedSend(t *testing.T) {
+	const kept, unread = questionMarker + " a body that must not be kept", "the answer could not be read"
+	for name, tc := range map[string]struct {
+		status      int
+		ctype, body string
+		wait        time.Duration
+		want        string
+	}{
+		"a status":              {http.StatusBadGateway, "text/plain", kept, 0, "HTTP 502"},
+		"an error":              {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"` + kept + `"}}`, 0, "the engine answered an error"},
+		"not an answer":         {http.StatusOK, asJSON, kept, 0, unread},
+		"no answer":             {http.StatusOK, "text/plain", kept, time.Second, "no answer in time"},
+		"a message":             {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","result":{"message":{"messageId":"m-1","role":"ROLE_AGENT","parts":[{"text":"` + kept + `"}]}}}`, 0, unread},
+		"a task without its id": {http.StatusOK, asJSON, `{"jsonrpc":"2.0","id":"1","result":{"task":{"id":"","contextId":"c-1","status":{"state":"TASK_STATE_SUBMITTED"}}}}`, 0, unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				select {
+				case <-r.Context().Done():
+				case <-time.After(tc.wait):
+				}
+				w.Header().Set("Content-Type", tc.ctype)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			timeout := 5 * time.Second
+			if tc.wait > 0 {
+				timeout = 200 * time.Millisecond
+			}
+			g := &Runs{HTTP: &http.Client{Timeout: timeout}}
+			_, err := g.Start(context.Background(), run(srv.URL))
+			if err == nil || !strings.HasSuffix(err.Error(), ": "+tc.want) || strings.Contains(err.Error(), questionMarker) {
+				t.Errorf("error %v, want %q alone", err, tc.want)
+			}
+			if _, ok := errors.AsType[*engine.SendError](err); !ok {
+				t.Errorf("the error is a %T, not classed at its source", err)
+			}
+			if errors.Is(err, engine.ErrNotSent) {
+				t.Errorf("%v is taken for a send that never left", err)
+			}
+		})
+	}
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+	_, err := (&Runs{HTTP: &http.Client{Timeout: 5 * time.Second}}).Start(context.Background(), run(url))
+	if !errors.Is(err, engine.ErrNotSent) || !strings.HasSuffix(err.Error(), ": the connection was refused") {
+		t.Errorf("no server: %v", err)
+	}
+}
+
+// A redirect ends the call with its status, whatever it says: the run's
+// message goes to no other address, and the send, which the engine
+// answered, is not one that never reached the agent.
+func TestARedirectIsNotFollowed(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
+	defer other.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for name, to := range map[string]string{"to a server": other.URL, "to none": closed.URL} {
+		for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+			var r engine.Run
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Location", to)
+				w.Header().Set("Content-Type", asJSON)
+				w.WriteHeader(status)
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"Post \"http://%s.kagent:8080\": dial tcp 10.0.0.1:8080: connect: connection refused"}}`, r.Agent)
+			}))
+			r = run(srv.URL)
+			g := &Runs{HTTP: &http.Client{Timeout: 5 * time.Second}}
+			_, err := g.Start(context.Background(), r)
+			if want := fmt.Sprintf(": HTTP %d", status); err == nil || !strings.HasSuffix(err.Error(), want) || errors.Is(err, engine.ErrNotSent) {
+				t.Errorf("%s, %d: error %v, want one ending in %q, not a send that never left", name, status, err, want)
+			}
+			_, _, err = g.Poll(context.Background(), r, taskID)
+			if re, ok := errors.AsType[*engine.ReadError](err); !ok || re.Status != status {
+				t.Errorf("%s, %d: read error %v, want its status", name, status, err)
+			}
+			srv.Close()
+		}
+	}
+	if n := elsewhere.Load(); n != 0 {
+		t.Errorf("%d requests followed a redirect", n)
+	}
+}
+
+// wantUnclear checks the class of a lookup's error: unclear when the
+// engine answered and its answer does not name the send's task.
+func wantUnclear(t *testing.T, err error, unclear bool) {
+	t.Helper()
+	re, ok := errors.AsType[*engine.ReadError](err)
+	if !ok || (re.Label() == engine.ReadUnclear) != unclear {
+		t.Errorf("error %v, want a read error, unclear: %t", err, unclear)
 	}
 }
 
@@ -715,6 +819,9 @@ func TestFindTaskByTheSendsContext(t *testing.T) {
 			if err != nil && strings.Contains(err.Error(), "record not found") {
 				t.Errorf("the error %q carries the engine's text", err)
 			}
+			if tc.fails {
+				wantUnclear(t, err, tc.listing != "not-found")
+			}
 		})
 	}
 	r.ContextID = ""
@@ -757,6 +864,9 @@ func TestFindTaskByTheSendsMessage(t *testing.T) {
 			got, err := g.FindTask(context.Background(), r)
 			if got != tc.want || (err != nil) != tc.fails {
 				t.Fatalf("FindTask = %q, %v; want %q, failure %v", got, err, tc.want, tc.fails)
+			}
+			if tc.fails {
+				wantUnclear(t, err, true)
 			}
 			var p struct {
 				ContextID     string `json:"contextId"`

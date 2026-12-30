@@ -60,7 +60,12 @@ type Reconciler struct {
 
 // Holder is the worker as the reconciler sees it.
 type Holder interface {
+	// Holds says whether a Running record is the worker's to end, one it
+	// may still resume included: the backstop leaves it.
 	Holds(key types.NamespacedName) bool
+	// InFlight says whether the worker is running the record: it is out of
+	// the queue on purpose.
+	InFlight(key types.NamespacedName) bool
 }
 
 const (
@@ -124,7 +129,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		return ctrl.Result{}, r.setPhase(ctx, &inv, v1alpha1.PhaseQueued, "")
 	case v1alpha1.PhaseQueued:
-		if r.holds(req.NamespacedName) {
+		if r.Runs != nil && r.Runs.InFlight(req.NamespacedName) {
 			return ctrl.Result{RequeueAfter: queuedResync}, nil // being admitted: out of the queue on purpose
 		}
 		if r.Queue.Add(req.NamespacedName, inv.CreationTimestamp.Time) {
@@ -172,10 +177,6 @@ func (r *Reconciler) pausedIn(ctx context.Context, c client.Reader, inv *v1alpha
 	return "", nil
 }
 
-func (r *Reconciler) holds(key types.NamespacedName) bool {
-	return r.Runs != nil && r.Runs.Holds(key)
-}
-
 func (r *Reconciler) now() time.Time {
 	if r.Clock == nil {
 		return runs.WallClock.Now()
@@ -209,7 +210,7 @@ func (r *Reconciler) backstop(ctx context.Context, inv *v1alpha1.TakeCareInvesti
 	if now.Before(bound) {
 		return ctrl.Result{RequeueAfter: bound.Sub(now) + time.Second}, nil
 	}
-	if r.holds(client.ObjectKeyFromObject(inv)) {
+	if r.Runs != nil && r.Runs.Holds(client.ObjectKeyFromObject(inv)) {
 		return ctrl.Result{RequeueAfter: grace}, nil
 	}
 	reason := fmt.Sprintf("%s: %s; the operator ended it at %s", v1alpha1.ReasonAbandoned, v1alpha1.MessageEndNotRecorded, now.UTC().Format(time.RFC3339))

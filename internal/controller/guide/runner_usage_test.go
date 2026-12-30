@@ -188,14 +188,14 @@ func TestAttributeUsage(t *testing.T) {
 func TestFailAttributesUsage(t *testing.T) {
 	now := metav1.Now()
 	st := &v1alpha1.TakeCareConversationStatus{Turns: make([]v1alpha1.ConversationTurn, 1)}
-	st.Usage = &v1alpha1.Usage{ModelCalls: 1}
+	st.Phase, st.Usage = v1alpha1.RunRunning, &v1alpha1.Usage{ModelCalls: 1}
 	st.Conditions = []metav1.Condition{{Type: v1alpha1.ConditionUsageAttributed, Status: metav1.ConditionTrue, Message: usageMeasured, LastTransitionTime: now}}
-	fail(reasonAbandoned, now, 3)(st)
+	fail(v1alpha1.RunRunning, reasonAbandoned, now, 3)(st)
 	if c := meta.FindStatusCondition(st.Conditions, v1alpha1.ConditionUsageAttributed); st.Usage != nil || c.Status != metav1.ConditionFalse || c.Message != "turn 1: its end was not recorded" || c.ObservedGeneration != 3 {
 		t.Errorf("abandoned: usage %+v, condition %+v", st.Usage, c)
 	}
 	st = &v1alpha1.TakeCareConversationStatus{}
-	fail(reasonUnwritten, now, 3)(st)
+	fail("", reasonUnwritten, now, 3)(st)
 	if c := meta.FindStatusCondition(st.Conditions, v1alpha1.ConditionUsageAttributed); st.Usage != nil || c.Status != metav1.ConditionFalse || c.Message != usageNotRun || c.ObservedGeneration != 3 {
 		t.Errorf("unwritten: usage %+v, condition %+v", st.Usage, c)
 	}

@@ -5,6 +5,7 @@ package ranger
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -93,10 +95,18 @@ func TestAlerts(t *testing.T) {
 		if err := h.c.Get(h.ctx, client.ObjectKey{Name: Name}, &p); err != nil {
 			return err
 		}
-		p.Spec.Observability.Metrics = &v1alpha1.MetricsSpec{PrometheusURL: srv.URL}
+		p.Spec.Observability.Metrics = &v1alpha1.MetricsSpec{PrometheusURL: strings.Replace(srv.URL, "://", "://someone:hunter-two@", 1) + "/?view=hunter-two"}
 		return h.c.Update(h.ctx, &p)
 	}))
 	h.condition(ConditionAlertsSource, metav1.ConditionTrue, ReasonAlertsRead)
+	h.eventually("the server's address alone", func() (bool, string) {
+		var rg v1alpha1.TakeCareRanger
+		if err := h.c.Get(h.ctx, client.ObjectKey{Name: Name}, &rg); err != nil {
+			return false, err.Error()
+		}
+		c := meta.FindStatusCondition(rg.Status.Conditions, ConditionAlertsSource)
+		return c != nil && c.Message == "the gateway's counters are read from Prometheus at "+srv.URL+"/", fmt.Sprintf("%+v", c)
+	})
 	time.Sleep(time.Second) // a few reads: the seed says nothing
 	for _, reason := range []string{ReasonRequestsMasked, ReasonRequestsRejected, ReasonRequestsRateLimited} {
 		if e := h.events(reason); len(e) != 0 {

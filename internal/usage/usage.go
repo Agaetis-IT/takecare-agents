@@ -122,21 +122,21 @@ func (p Prometheus) Query(ctx context.Context, promQL, label string) (map[string
 		// password in it could not be told apart.
 		return nil, errors.New("the platform's prometheusURL is not a URL")
 	}
-	at := u.Redacted() // as every error gives it: a password never shows
+	server := "Prometheus" + At(p.URL) // as every error names it
 	u.Path, _ = url.JoinPath(u.Path, "api/v1/query")
 	u.RawQuery = url.Values{"query": {promQL}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("the query of Prometheus at %s could not be built", at) // its error quotes the whole address
+		return nil, fmt.Errorf("the query of %s could not be built", server) // its error quotes the whole address
 	}
 	resp, err := p.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Prometheus at %s is unreachable: %w", at, err) //nolint:staticcheck // a proper noun
+		return nil, fmt.Errorf("%s is unreachable: %w", server, &RequestError{Err: err})
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only body
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Prometheus at %s answered HTTP %d", at, resp.StatusCode) //nolint:staticcheck // a proper noun
+		return nil, fmt.Errorf("%s answered HTTP %d", server, resp.StatusCode)
 	}
 	var out struct {
 		Status string `json:"status"`
@@ -148,7 +148,7 @@ func (p Prometheus) Query(ctx context.Context, promQL, label string) (map[string
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil || out.Status != "success" {
-		return nil, fmt.Errorf("Prometheus at %s answered something other than a query result", at) //nolint:staticcheck // a proper noun
+		return nil, fmt.Errorf("%s answered something other than a query result", server)
 	}
 	values := map[string]float64{}
 	for _, r := range out.Data.Result {
@@ -158,7 +158,7 @@ func (p Prometheus) Query(ctx context.Context, promQL, label string) (map[string
 		s, _ := r.Value[1].(string)
 		v, err := strconv.ParseFloat(s, 64)
 		if err != nil {
-			return nil, fmt.Errorf("Prometheus at %s answered a value %q that is not a number", at, s) //nolint:staticcheck // a proper noun
+			return nil, fmt.Errorf("%s answered a value %q that is not a number", server, s)
 		}
 		values[r.Metric[label]] = v
 	}

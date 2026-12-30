@@ -161,7 +161,7 @@ func EngineDeadline(start time.Time, timeout time.Duration) time.Time {
 func (e *Executor) Execute(ctx context.Context, r engine.Run, deadline time.Time, record Recorder) (Outcome, error) {
 	taskID, err := e.Engine.Start(ctx, r)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("start the run: %w", err)
+		return Outcome{}, sendError(err)
 	}
 	if err := record(ctx, taskID); err != nil {
 		res, errText := e.cancel(ctx, r, taskID)
@@ -188,7 +188,7 @@ func (e *Executor) Follow(ctx context.Context, r engine.Run, taskID string, dead
 		case errors.Is(err, engine.ErrTaskUnknown):
 			return e.end(Outcome{Result: res, TaskID: taskID}), nil
 		case err != nil:
-			label := "other"
+			label := engine.ReadOther
 			if re, ok := errors.AsType[*engine.ReadError](err); ok {
 				label = re.Label()
 			}

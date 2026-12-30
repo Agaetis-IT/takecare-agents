@@ -9,6 +9,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -227,6 +228,33 @@ func TestOperatorTokenOnTheA2ARoutes(t *testing.T) {
 	})
 	if !slices.Equal(a2aBibs, []string{"operatorBib"}) || !slices.Equal(runs, []string{"a2aBib"}) || !slices.Equal(probes, []string{"a2aBib"}) {
 		t.Errorf("A2ABib tokens %v, A2A run clients' Bib %v, card probe's %v; want [operatorBib], [a2aBib], [a2aBib]", a2aBibs, runs, probes)
+	}
+}
+
+// The investigation worker lists the records to resume from the API server,
+// where the operator may list them in its own namespace only: main names it.
+func TestTheWorkerIsGivenItsNamespace(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "..", "cmd", "operator", "main.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := ""
+	ast.Inspect(f, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		if sel, ok := lit.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Worker" && isIdent(sel.X, "investigation") {
+			for _, e := range lit.Elts {
+				if kv, ok := e.(*ast.KeyValueExpr); ok && isIdent(kv.Key, "Namespace") {
+					given = types.ExprString(kv.Value)
+				}
+			}
+		}
+		return true
+	})
+	if given != "cfg.operatorNamespace" {
+		t.Errorf("the worker's Namespace is %q, want cfg.operatorNamespace", given)
 	}
 }
 

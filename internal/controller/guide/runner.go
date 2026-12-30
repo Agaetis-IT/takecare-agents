@@ -117,7 +117,7 @@ func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 		if left > 0 {
 			return ctrl.Result{RequeueAfter: left}, nil
 		}
-		_, err := patchConversation(ctx, q.Client, q.Reader, req.NamespacedName, fail(reasonUnwritten, metav1.NewTime(q.now()), c.Generation))
+		_, err := patchConversation(ctx, q.Client, q.Reader, req.NamespacedName, fail("", reasonUnwritten, metav1.NewTime(q.now()), c.Generation))
 		return ctrl.Result{}, err
 	case v1alpha1.RunQueued:
 		q.Turns.Queue.Add(req.NamespacedName, c.CreationTimestamp.Time)
@@ -197,7 +197,7 @@ func (q *Queuer) backstop(ctx context.Context, c *v1alpha1.TakeCareConversation)
 	if q.now().Before(bound) || q.Turns.holds(client.ObjectKeyFromObject(c)) {
 		return ctrl.Result{RequeueAfter: max(bound.Sub(q.now()), 0) + backstopGrace}, nil
 	}
-	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), fail(reasonAbandoned, metav1.NewTime(q.now()), c.Generation))
+	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), fail(v1alpha1.RunRunning, reasonAbandoned, metav1.NewTime(q.now()), c.Generation))
 	if err == nil && ended {
 		q.Metrics.Turn(c.Spec.Guide, rope.ModeLabel(c), rope.ChannelLabel(c), string(v1alpha1.TurnFailed))
 	}
@@ -350,8 +350,9 @@ func (w *Runner) resume(ctx context.Context) error {
 }
 
 // admit starts a queued turn unless its Guide runs its concurrency
-// already; it returns that Guide, the turn's creation and true when the
-// turn must wait.
+// already, or the conversation is held; it returns what the turn waits for
+// (that Guide, or the conversation), its creation and true when it must
+// wait.
 func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (string, time.Time, bool) {
 	var c v1alpha1.TakeCareConversation
 	switch err := w.Reader.Get(ctx, key, &c); {
@@ -375,6 +376,12 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (string, t
 	}
 	limit := max(int(g.Spec.Rope.Concurrency), 1)
 	w.Turns.mu.Lock()
+	if _, ok := w.Turns.held[key]; ok {
+		// Being taken, or its last turn just ended: it alone waits for the
+		// next look, under a name no Guide has.
+		w.Turns.mu.Unlock()
+		return key.String(), created, true
+	}
 	n := 0
 	for _, held := range w.Turns.held {
 		if held == g.Name {
@@ -708,7 +715,7 @@ func (w *Runner) send(ctx context.Context, c *v1alpha1.TakeCareConversation, ex 
 		if finder == nil {
 			return "", errors.New("the engine cannot look a sent task up")
 		}
-		return finder.FindTask(ctx, run)
+		return runs.FindTask(ctx, finder, run)
 	}
 	if e := c.Status.Engine; e != nil && e.Agent == run.Agent {
 		// Sent before a restart, its task not recorded.
@@ -764,13 +771,14 @@ func (w *Runner) readTools(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]st
 
 // end writes the turn's end: its outcome, its masked answer and its
 // sources, never a tool's result, the instructions or the token (spec 16
-// §9); the record's reason is a fixed phrase.
+// §9); the record's reason is a fixed phrase. Only a conversation still in
+// c's phase, at its turn and attempt, is written: what moved on stands.
 func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e ending) {
 	key := client.ObjectKeyFromObject(c)
 	done := metav1.NewTime(w.now())
 	var turnUsage *v1alpha1.Usage
 	ended, err := patchConversation(ctx, w.Client, w.Reader, key, func(st *v1alpha1.TakeCareConversationStatus) bool {
-		if st.Phase != v1alpha1.RunRunning && st.Phase != v1alpha1.RunQueued {
+		if st.Phase != c.Status.Phase || len(st.Turns) != len(c.Status.Turns) || st.Attempts != c.Status.Attempts {
 			return false
 		}
 		turnUsage = attributeUsage(st, e, c.Generation)
@@ -800,11 +808,12 @@ func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e en
 }
 
 // fail ends a turn that will not run, or whose run nobody will end, with
-// its fixed reason.
-func fail(reason string, now metav1.Time, generation int64) func(*v1alpha1.TakeCareConversationStatus) bool {
+// its fixed reason, only while the record is in the phase that was decided
+// on: a turn written, taken or ended meanwhile stands.
+func fail(from v1alpha1.RunPhase, reason string, now metav1.Time, generation int64) func(*v1alpha1.TakeCareConversationStatus) bool {
 	return func(st *v1alpha1.TakeCareConversationStatus) bool {
-		if st.Phase == v1alpha1.RunCompleted || st.Phase == v1alpha1.RunFailed || (reason == reasonUnwritten && len(st.Turns) > 0) {
-			return false // ended, or its question written meanwhile
+		if st.Phase != from || (reason == reasonUnwritten && len(st.Turns) > 0) {
+			return false // moved on, or its question written meanwhile
 		}
 		st.Phase, st.CompletedAt, st.LastTurnTime, st.Outcome = v1alpha1.RunFailed, &now, &now, v1alpha1.TurnFailed
 		st.Reason = reason
