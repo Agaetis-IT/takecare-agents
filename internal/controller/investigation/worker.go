@@ -129,6 +129,12 @@ type Worker struct {
 	freed           chan struct{}
 	// resumed turns true once Start's resume is done (Holds).
 	resumed atomic.Bool
+	// finishing takes a record Finish hands over, under mu; nil unless
+	// Start runs.
+	finishing func(types.NamespacedName)
+	// posted holds, by record, the publications made whose record was not
+	// written: taken again, one is recorded and not posted again.
+	posted map[types.UID]v1alpha1.Publication
 	// docOf remembers the Doc of the records put back because their Doc
 	// was blocked; the admission loop alone reads and writes it.
 	docOf map[types.NamespacedName]types.NamespacedName
@@ -149,14 +155,26 @@ func (w *Worker) clock() runs.Clock {
 // left Running, then takes records from the queue until ctx ends, and waits
 // for its runs to stop.
 func (w *Worker) Start(ctx context.Context) error {
+	w.mu.Lock() // the reconciler may ask InFlight already
 	w.running = map[types.NamespacedName]int{}
 	w.inFlightRecords = map[types.NamespacedName]bool{}
+	w.mu.Unlock()
 	w.freed = make(chan struct{}, 1)
 	w.docOf = map[types.NamespacedName]types.NamespacedName{}
 	if w.GateRetry <= 0 {
 		w.GateRetry = defaultGateRetry
 	}
-	defer w.wg.Wait()
+	w.mu.Lock()
+	w.finishing = func(key types.NamespacedName) {
+		w.finishEndedLocked(ctx, run{key: key, resumed: true, unaccounted: v1alpha1.MessageEndNotRecorded})
+	}
+	w.mu.Unlock()
+	defer func() {
+		w.mu.Lock()
+		w.finishing = nil // nothing is added to wg once it is waited for
+		w.mu.Unlock()
+		w.wg.Wait()
+	}()
 	if err := w.resume(ctx); err != nil {
 		log.FromContext(ctx).Error(err, "resume the running investigations")
 	}
@@ -209,6 +227,8 @@ type run struct {
 	key     types.NamespacedName
 	docKey  types.NamespacedName
 	resumed bool
+	// unaccounted is why an ended record without its usage has none.
+	unaccounted string
 }
 
 // still says whether a record is as inv, the one the run took: Running at
@@ -333,11 +353,9 @@ func (w *Worker) waiting(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 	if inv.Status.Reason == why {
 		return
 	}
-	if _, err := w.patch(ctx, client.ObjectKeyFromObject(inv), func(i *v1alpha1.TakeCareInvestigation) {
-		if i.Status.Phase == v1alpha1.PhaseQueued {
-			i.Status.Reason = why
-		}
-	}); err != nil {
+	if _, err := w.patchIf(ctx, inv, in(v1alpha1.PhaseQueued), func(i *v1alpha1.TakeCareInvestigation) {
+		i.Status.Reason = why
+	}); err != nil && !errors.Is(err, errMoved) {
 		log.FromContext(ctx).Error(err, "record why the investigation waits", "investigation", inv.Name)
 	}
 }
@@ -415,6 +433,39 @@ func (w *Worker) startRun(ctx context.Context, r run) {
 	})
 }
 
+// Finish implements Holder: a completed record left unpublished, its end
+// written but the write's answer lost, is taken as at a leader's start.
+func (w *Worker) Finish(key types.NamespacedName) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.finishing != nil {
+		w.finishing(key)
+	}
+}
+
+// finishEndedLocked does what is left undone of an ended record, held meanwhile
+// so that only one does; it takes no slot of the Doc. The caller has mu.
+func (w *Worker) finishEndedLocked(ctx context.Context, r run) {
+	if w.inFlightRecords[r.key] {
+		return
+	}
+	w.inFlightRecords[r.key] = true
+	w.wg.Go(func() {
+		defer func() {
+			w.mu.Lock()
+			delete(w.inFlightRecords, r.key)
+			w.mu.Unlock()
+		}()
+		var inv v1alpha1.TakeCareInvestigation
+		if _, err := w.take(ctx, r, &inv); client.IgnoreNotFound(err) != nil && ctx.Err() == nil {
+			log.FromContext(ctx).Error(err, "finish the ended investigation", "investigation", r.key.Name)
+		}
+	})
+}
+
 // resume follows again the runs a previous leader left Running: by their
 // task ID when it was recorded, the engine telling whether it still knows
 // the task; a run without a task ID may or may not have been sent, and is
@@ -424,13 +475,9 @@ func (w *Worker) startRun(ctx context.Context, r run) {
 // that leader ran, which nothing would take up later. The cache's list is
 // better than none when that one fails.
 func (w *Worker) resume(ctx context.Context) error {
-	var list v1alpha1.TakeCareInvestigationList
-	if err := w.reader().List(ctx, &list, client.InNamespace(w.Namespace)); err != nil {
-		log.FromContext(ctx).Error(err, "list the investigations to resume, the cache's instead")
-		list = v1alpha1.TakeCareInvestigationList{}
-		if err := w.Client.List(ctx, &list, client.InNamespace(w.Namespace)); err != nil {
-			return fmt.Errorf("list investigations: %w", err)
-		}
+	list, err := runs.ListToResume[v1alpha1.TakeCareInvestigationList](ctx, w.reader(), w.Client, w.Namespace)
+	if err != nil {
+		return fmt.Errorf("list investigations: %w", err)
 	}
 	for i := range list.Items {
 		inv := &list.Items[i]
@@ -440,33 +487,34 @@ func (w *Worker) resume(ctx context.Context) error {
 		r := run{
 			key:     client.ObjectKeyFromObject(inv),
 			docKey:  types.NamespacedName{Namespace: inv.Namespace, Name: inv.Spec.RoleRef.Name},
-			resumed: true,
+			resumed: true, unaccounted: usageRestartedBeforeRead,
 		}
 		switch {
 		case inv.Status.Phase == v1alpha1.PhaseRunning:
 			w.startRun(ctx, r)
 		case endedUnaccounted(inv), unpublished(inv):
-			w.wg.Go(func() {
-				if _, err := w.take(ctx, r, inv); client.IgnoreNotFound(err) != nil && ctx.Err() == nil {
-					log.FromContext(ctx).Error(err, "finish the ended investigation", "investigation", r.key.Name)
-				}
-			})
+			w.mu.Lock()
+			w.finishEndedLocked(ctx, r)
+			w.mu.Unlock()
 		}
 	}
 	return nil
 }
 
-// sayUnaccounted says the usage unknown when the previous leader stopped
-// between a run's end and its usage: its start snapshot is gone. A usage
+// sayUnaccounted says the usage unknown, and why, when a run's end was
+// written and its usage was not: its start snapshot is gone. A usage
 // written meanwhile stands, and inv is then the record that holds it.
-func (w *Worker) sayUnaccounted(ctx context.Context, inv *v1alpha1.TakeCareInvestigation) {
+func (w *Worker) sayUnaccounted(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, why string) {
 	if !endedUnaccounted(inv) {
 		return
 	}
-	updated, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), endedUnaccounted, usageUnknown(usageRestartedBeforeRead))
+	updated, err := w.patchIf(ctx, inv, endedUnaccounted, usageUnknown(why))
 	if err != nil && !errors.Is(err, errMoved) {
 		log.FromContext(ctx).Error(err, "record the unknown usage", "investigation", inv.Name)
 		return
+	}
+	if updated.UID != inv.UID {
+		return // another record of its name
 	}
 	*inv = updated
 }
@@ -491,10 +539,12 @@ func endedUnaccounted(inv *v1alpha1.TakeCareInvestigation) bool {
 // resumed run's.
 func (w *Worker) republish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation) {
 	d, err := w.doc(ctx, inv)
-	if err != nil || d == nil {
-		if err != nil {
-			log.FromContext(ctx).Error(err, "read the Doc to publish", "investigation", inv.Name)
-		}
+	if err != nil {
+		log.FromContext(ctx).Error(err, "read the Doc to publish", "investigation", inv.Name)
+		return
+	}
+	if d == nil {
+		w.statusOnly(ctx, inv, "status only: the Doc no longer exists")
 		return
 	}
 	ctx, span := w.span(ctx, inv, d, true)
@@ -516,7 +566,7 @@ func (w *Worker) take(ctx context.Context, r run, inv *v1alpha1.TakeCareInvestig
 	if inv.Status.Phase == v1alpha1.PhaseRunning {
 		return false, nil
 	}
-	w.sayUnaccounted(ctx, inv)
+	w.sayUnaccounted(ctx, inv, r.unaccounted)
 	if unpublished(inv) {
 		w.republish(ctx, inv)
 	}
@@ -594,12 +644,12 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	default:
 		await := runs.AgentAwait{Gate: w.Agents, Wait: w.AgentWait, Interval: w.Executor.Interval, Clock: w.clock()}
 		if err = await.Await(ctx, run.Namespace, run.Agent, limit); err == nil {
-			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, limit, w.recorder(r.key, inv.Status.Attempts))
+			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, limit, w.recorder(&inv))
 		}
 	}
 	for err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut &&
 		inv.Status.Attempts < maxAttempts && w.clock().Now().Before(limit) {
-		if inv, err = w.patchIf(ctx, r.key, runningAt(inv.Status.Attempts), func(i *v1alpha1.TakeCareInvestigation) {
+		if inv, err = w.patchIf(ctx, &inv, runningAt(inv.Status.Attempts), func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Attempts++
 			if i.Status.Engine != nil {
 				i.Status.Engine.TaskID = ""
@@ -610,7 +660,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 			return err
 		}
 		span.AddEvent(semconv.EventInvestigationRetried, trace.WithAttributes(attribute.Int(semconv.RunAttempt, int(inv.Status.Attempts)), attribute.String("reason", out.Reason)))
-		out, err = w.Executor.Execute(ctx, run, limit, w.recorder(r.key, inv.Status.Attempts))
+		out, err = w.Executor.Execute(ctx, run, limit, w.recorder(&inv))
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -655,9 +705,10 @@ func (w *Worker) read(ctx context.Context, c client.Reader, key types.Namespaced
 // recorder writes the task ID into the record before the task is followed,
 // while the record is still Running at the attempt that sent it (errMoved
 // otherwise: the task is not followed).
-func (w *Worker) recorder(key types.NamespacedName, attempt int32) runs.Recorder {
+func (w *Worker) recorder(inv *v1alpha1.TakeCareInvestigation) runs.Recorder {
+	of := inv.DeepCopy() // that attempt, whatever inv becomes
 	return func(ctx context.Context, taskID string) error {
-		_, err := w.patchIf(ctx, key, runningAt(attempt), func(i *v1alpha1.TakeCareInvestigation) {
+		_, err := w.patchIf(ctx, of, runningAt(of.Status.Attempts), func(i *v1alpha1.TakeCareInvestigation) {
 			if i.Status.Engine == nil {
 				i.Status.Engine = &v1alpha1.EngineRun{}
 			}
@@ -680,7 +731,7 @@ func (w *Worker) markRunning(ctx context.Context, inv *v1alpha1.TakeCareInvestig
 		span.SetAttributes(attribute.StringSlice(semconv.DegradedConnectors, degraded.Connectors), attribute.String(semconv.DegradedReason, degraded.Reason))
 	}
 	now := metav1.NewTime(w.clock().Now())
-	updated, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), in(v1alpha1.PhaseQueued), func(i *v1alpha1.TakeCareInvestigation) {
+	updated, err := w.patchIf(ctx, inv, in(v1alpha1.PhaseQueued), func(i *v1alpha1.TakeCareInvestigation) {
 		i.Status.Phase = v1alpha1.PhaseRunning
 		i.Status.Reason = ""
 		i.Status.StartedAt = &now
@@ -711,7 +762,7 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 		now := metav1.NewTime(w.clock().Now()).Rfc3339Copy() // as stored
 		// The confidence is measured only: publication does not depend on it.
 		confidence, capped := doc.Confidence(out.Text, inv.Spec.Alert, d.Status.BlindSpots)
-		updated, err := w.end(ctx, client.ObjectKeyFromObject(inv), runningAt(inv.Status.Attempts), func(i *v1alpha1.TakeCareInvestigation) {
+		updated, err := w.end(ctx, inv, runningAt(inv.Status.Attempts), func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Phase = v1alpha1.PhaseCompleted
 			i.Status.Reason = ""
 			i.Status.CompletedAt = &now
@@ -759,7 +810,7 @@ func (w *Worker) failIn(ctx context.Context, still func(*v1alpha1.TakeCareInvest
 		reason = token + ": " + detail
 	}
 	now := metav1.NewTime(w.clock().Now()).Rfc3339Copy() // as stored
-	updated, err := w.end(ctx, client.ObjectKeyFromObject(inv), still, func(i *v1alpha1.TakeCareInvestigation) {
+	updated, err := w.end(ctx, inv, still, func(i *v1alpha1.TakeCareInvestigation) {
 		i.Status.Phase = phase
 		i.Status.Reason = reason
 		i.Status.CompletedAt = &now
@@ -797,10 +848,10 @@ const (
 // end is patchIf for a run's end, tried again when it fails. A write that
 // failed may have been applied, its answer lost: a record that moved on
 // meanwhile holds this end when the change leaves it as it is.
-func (w *Worker) end(ctx context.Context, key types.NamespacedName, still func(*v1alpha1.TakeCareInvestigation) bool, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
+func (w *Worker) end(ctx context.Context, of *v1alpha1.TakeCareInvestigation, still func(*v1alpha1.TakeCareInvestigation) bool, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
 	for try := 1; ; try++ {
-		inv, err := w.patchIf(ctx, key, still, change)
-		if try > 1 && errors.Is(err, errMoved) {
+		inv, err := w.patchIf(ctx, of, still, change)
+		if try > 1 && errors.Is(err, errMoved) && inv.UID == of.UID {
 			again := inv.DeepCopy()
 			if change(again); equality.Semantic.DeepEqual(again.Status, inv.Status) {
 				return inv, nil
@@ -891,16 +942,6 @@ func (w *Worker) degradation(ctx context.Context, d *v1alpha1.TakeCareDoc) (*v1a
 	return &v1alpha1.Degradation{Connectors: down, Reason: "not ready when the run started: " + strings.Join(down, ", ")}, nil
 }
 
-// patch applies change to the record's status, read afresh outside the
-// cache, as a merge patch of the fields it changes only (the intake folds
-// alerts in concurrently). The patch carries the resourceVersion it was
-// computed from: a write in between is a conflict, and the change is
-// applied again to a new read. A cached read could miss the worker's own
-// last write, and an increment from it would undo that write.
-func (w *Worker) patch(ctx context.Context, key types.NamespacedName, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
-	return w.patchIf(ctx, key, nil, change)
-}
-
 // errMoved: the record is no longer as a change was decided on; nothing was
 // written, and what was written meanwhile stands.
 var errMoved = errors.New("the investigation moved on meanwhile")
@@ -917,17 +958,23 @@ func runningAt(attempt int32) func(*v1alpha1.TakeCareInvestigation) bool {
 	}
 }
 
-// patchIf is patch for a change decided on a state of the record: read
-// afresh, it must still be so (whatever it is when still is nil), errMoved
-// otherwise, with the record as read.
-func (w *Worker) patchIf(ctx context.Context, key types.NamespacedName, still func(*v1alpha1.TakeCareInvestigation) bool, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
+// patchIf applies change to the status of of, the record it was decided on,
+// read afresh outside the cache: it must be that very record, not another
+// of its name, and still be so, errMoved otherwise, with the record as
+// read. It writes a merge patch of the fields it changes only (the intake
+// folds alerts in concurrently), with the resourceVersion it was computed
+// from: a write in between is a conflict, and the change is applied again
+// to a new read. A cached read could miss the worker's own last write, and
+// an increment from it would undo that write.
+func (w *Worker) patchIf(ctx context.Context, of *v1alpha1.TakeCareInvestigation, still func(*v1alpha1.TakeCareInvestigation) bool, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
+	key, uid := client.ObjectKeyFromObject(of), of.UID
 	var inv v1alpha1.TakeCareInvestigation
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		inv = v1alpha1.TakeCareInvestigation{}
 		if err := w.reader().Get(ctx, key, &inv); err != nil {
 			return fmt.Errorf("read investigation %s: %w", key.Name, err)
 		}
-		if still != nil && !still(&inv) {
+		if inv.UID != uid || !still(&inv) {
 			return errMoved
 		}
 		before := inv.DeepCopy()

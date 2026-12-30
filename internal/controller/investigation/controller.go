@@ -35,8 +35,9 @@ import (
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareinvestigations/status,verbs=patch,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecaredocs,verbs=get;list;watch,namespace=takecare-system
 
-// Reconciler admits investigations into the queue, and ends a Running
-// record nobody follows any more (the backstop).
+// Reconciler admits investigations into the queue, ends a Running record
+// nobody follows any more (the backstop), and hands the worker a Completed
+// one nobody published.
 type Reconciler struct {
 	client.Client
 	// Reader reads a Doc again outside the cache before a new record is
@@ -66,6 +67,9 @@ type Holder interface {
 	// InFlight says whether the worker is running the record: it is out of
 	// the queue on purpose.
 	InFlight(key types.NamespacedName) bool
+	// Finish publishes a Completed record nobody holds, if it still is
+	// unpublished on a fresh read.
+	Finish(key types.NamespacedName)
 }
 
 const (
@@ -146,7 +150,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return r.backstop(ctx, &inv)
 	default:
 		r.Queue.Remove(req.NamespacedName)
-		return ctrl.Result{}, nil
+		if r.Runs == nil || !unpublished(&inv) || inv.Spec.RoleRef.Kind != v1alpha1.KindTakeCareDoc {
+			return ctrl.Result{}, nil
+		}
+		// Its run ends by publishing it. Not held, that run never knew its
+		// end was written; this copy may be behind, the worker reads again.
+		if !r.Runs.Holds(req.NamespacedName) {
+			r.Runs.Finish(req.NamespacedName)
+		}
+		return ctrl.Result{RequeueAfter: queuedResync}, nil
 	}
 }
 

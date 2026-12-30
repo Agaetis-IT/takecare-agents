@@ -718,6 +718,7 @@ func TestResumeDoesOnlyWhatIsLeft(t *testing.T) {
 					write()
 				}
 				w.Reader = oldList{Client: reader, old: &old}
+				ready(w)
 				if err := w.resume(t.Context()); err != nil {
 					t.Error(err)
 				}
