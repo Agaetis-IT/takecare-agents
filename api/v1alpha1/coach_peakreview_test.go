@@ -707,19 +707,19 @@ func TestPeakReviewStatusSizeAtItsBound(t *testing.T) {
 
 // pastRecord is a record of the winter peak, one entry in each list.
 func pastRecord() *v1alpha1.PastPeakRecord {
-	facts := []v1alpha1.PeakFact{{Name: "maxReplicas", Value: "8", From: "spec.maxReplicas"}}
+	facts := []v1alpha1.PeakFact{{Name: "maxReplicas", Value: "8", From: "HorizontalPodAutoscaler/checkout: spec.maxReplicas"}}
 	wl := v1alpha1.WorkloadRef{Namespace: nsShop, Kind: v1alpha1.WorkloadDeployment, Name: wlCheckout}
 	return &v1alpha1.PastPeakRecord{
 		Coach: v1alpha1.PastPeakCoach{Namespace: testNamespace, Kind: v1alpha1.KindTakeCareCoach, Name: "coach", UID: "0b0f3c1e-1b7a-4c0e-9f0e-2f6d8a7c5b4d"},
 		Peak: v1alpha1.ReviewedPeak{Name: peakWinter, Start: at("2027-01-07T07:00:00Z"), End: at("2027-01-07T22:00:00Z"), LoadPercent: 300,
-			Baseline: "2026-12-31T07:00:00Z/2026-12-31T22:00:00Z"},
+			Baseline: "2026-12-24T07:00:00Z/2026-12-24T22:00:00Z"},
 		Namespaces: []v1alpha1.Namespace{nsShop}, Level: v1alpha1.LevelApprentice, RecordedAt: at("2027-01-08T00:01:00Z"),
 		ObservedLoadPercent: new(int32(270)), ObjectsReadAt: ptrAt("2027-01-08T00:00:00Z"),
 		Findings: []v1alpha1.PastPeakFinding{{Check: v1alpha1.CheckPastHPA, Severity: v1alpha1.PeakGave,
 			Object: v1alpha1.ObjectReference{Group: groupAutoscaling, Kind: kindHPA, Namespace: nsShop, Name: wlCheckout}, Facts: facts}},
 		BlindSpots: []v1alpha1.PeakBlindSpot{{Reason: v1alpha1.PeakBlindNoSeries, Workload: &wl, Checks: []v1alpha1.PeakCheck{v1alpha1.CheckPastThrottled}}},
 		Settings:   []v1alpha1.PastPeakSettings{{Namespace: nsShop, Workload: &wl, Values: facts}},
-		Runs:       []v1alpha1.PastPeakRun{{Kind: "TakeCareInvestigation", Name: "inv-1", StartedAt: at("2027-01-07T09:00:00Z")}},
+		Runs:       []v1alpha1.PastPeakRun{{Kind: string(v1alpha1.VerdictOnInvestigation), Name: "inv-1", StartedAt: at("2027-01-07T09:00:00Z")}},
 	}
 }
 
@@ -749,7 +749,7 @@ func longestRecord(t *testing.T) *v1alpha1.PastPeakRecord {
 	// Then runs, down to the last entry the cap admits.
 	r.Runs = nil
 	for range v1alpha1.MaxPastPeakRuns {
-		r.Runs = append(r.Runs, v1alpha1.PastPeakRun{Kind: "TakeCareInvestigation", Name: strings.Repeat("r", 253), StartedAt: r.RecordedAt})
+		r.Runs = append(r.Runs, v1alpha1.PastPeakRun{Kind: string(v1alpha1.VerdictOnInvestigation), Name: strings.Repeat("r", 253), StartedAt: r.RecordedAt})
 		if jsonSize(t, r) > v1alpha1.MaxPastPeakRecordBytes {
 			r.Runs = r.Runs[:len(r.Runs)-1]
 			break
@@ -766,9 +766,10 @@ func TestPastPeakRecordValidation(t *testing.T) {
 	write := func(t *testing.T, r *v1alpha1.TakeCarePeakReview, trigger v1alpha1.PeakReviewTrigger, rec *v1alpha1.PastPeakRecord) error {
 		t.Helper()
 		r.Spec.Trigger = trigger
-		if err := create(t, r); err != nil {
+		if err := k8sClient.Create(ctx, r); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = k8sClient.Delete(ctx, r) })
 		r.Status.Phase, r.Status.Record = v1alpha1.RunRunning, rec
 		return k8sClient.Status().Update(ctx, r)
 	}
