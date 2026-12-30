@@ -358,6 +358,28 @@ func TestTheLatestRecordsAreKept(t *testing.T) {
 	})
 }
 
+// A review that holds its record and not its facts collects them again, and
+// keeps the record: the API server would refuse the whole write.
+func TestARecordIsNotWrittenAgain(t *testing.T) {
+	s := fakeStage(t)
+	c := s.ready("coach", nil)
+	p := s.over(c.Name)
+	s.replays(replayed, c.Name, afterBy)
+	began := metav1.NewTime(s.clock.Now().Truncate(time.Second))
+	first := &v1alpha1.PastPeakRecord{
+		Coach: v1alpha1.PastPeakCoach{Namespace: ns, Kind: v1alpha1.KindTakeCareCoach, Name: c.Name, UID: c.UID}, Peak: v1alpha1.ReviewedPeak{Name: p.Name, Start: p.Start, End: p.End},
+		Namespaces: c.Spec.Scope.Namespaces, Level: v1alpha1.LevelApprentice, RecordedAt: metav1.NewTime(began.Add(-time.Minute)),
+	}
+	s.status(replayed, func(st *v1alpha1.TakeCarePeakReviewStatus) {
+		st.Phase, st.StartedAt, st.Record = v1alpha1.RunRunning, &began, first
+	})
+	s.play()
+	rv := s.phase(replayed, v1alpha1.RunCompleted, "")
+	if got := rv.Status.Record; got == nil || !got.RecordedAt.Equal(&first.RecordedAt) || len(got.Settings) != 0 || !collected(&rv.Status) {
+		t.Errorf("the record was written again: %+v", got)
+	}
+}
+
 // The agent is given the record of the last peak of the same name, of its
 // own Coach only.
 func TestTheAgentReadsTheLastRecord(t *testing.T) {
