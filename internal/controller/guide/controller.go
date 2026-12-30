@@ -112,10 +112,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	st := &status{generation: g.Generation, now: r.now()}
 	st.level = level(&g, st)
-	if len(g.Name) > v1alpha1.MaxGuideName {
+	if reason := nameRefused(g.Name); reason != "" {
 		// Stored before the API refused such names: nothing is rendered.
 		for _, c := range []string{v1alpha1.ConditionEngineReady, v1alpha1.ConditionRopeReady, v1alpha1.ConditionReady} {
-			st.set(c, false, v1alpha1.ReasonNameTooLong, v1alpha1.MessageGuideName)
+			st.set(c, false, reason, v1alpha1.MessageGuideName)
 		}
 		return ctrl.Result{}, r.writeStatus(ctx, &g, st)
 	}
@@ -133,6 +133,19 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	log.FromContext(ctx).V(1).Info("reconciled", "level", st.level, "ready", st.isTrue(v1alpha1.ConditionReady), "rope", st.isTrue(v1alpha1.ConditionRopeReady))
 	return ctrl.Result{RequeueAfter: requeue}, nil
+}
+
+// nameRefused is the reason of a name the API refuses at creation, empty
+// for a good one: too long, or holding a dot, which the engine's Service
+// name and the Rope's path cannot carry.
+func nameRefused(name string) string {
+	switch {
+	case len(name) > v1alpha1.MaxGuideName:
+		return v1alpha1.ReasonNameTooLong
+	case strings.Contains(name, "."):
+		return v1alpha1.ReasonNameInvalid
+	}
+	return ""
 }
 
 // level is the level the Guide works at: Expert is not in 1.0 and works as

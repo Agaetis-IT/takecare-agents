@@ -65,8 +65,10 @@ var dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 type Server struct {
 	// Reader reads the Guides, the approved list, the Ranger and the
 	// conversations (the manager's cache); Writer creates and updates the
-	// conversations.
+	// conversations. APIReader reads a conversation outside the cache, which
+	// may be late: before a message is refused, and under a turn's lock.
 	Reader    client.Reader
+	APIReader client.Reader
 	Writer    client.Client
 	Namespace string
 	// Host is the Rope's public host, for the card's interface URL.
@@ -202,7 +204,8 @@ func (s *Server) serveCard(ctx context.Context, w http.ResponseWriter, g *v1alph
 }
 
 // callers are the Guide's assistants and persons resolved in the
-// approved list: the gateway's own Allow rule, read again (spec 16 §5.1).
+// approved list: the gateway's own caller rule (one Require), read again
+// (spec 16 §5.1).
 // No list: none.
 func (s *Server) callers(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]bib.Caller, error) {
 	var list v1alpha1.TakeCareApprovedList

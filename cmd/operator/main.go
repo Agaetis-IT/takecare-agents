@@ -686,7 +686,7 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 		return fmt.Errorf("add the turn runner: %w", err)
 	}
 	if err := mgr.Add(&alertServer{addr: fmt.Sprintf(":%d", cfg.ropePort), pattern: rope.Prefix, name: "the Rope's endpoint", limits: httpserve.Rope, handler: &rope.Server{
-		Reader: mgr.GetClient(), Writer: mgr.GetClient(), Namespace: cfg.operatorNamespace, Host: cfg.ropeHost,
+		Reader: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Writer: mgr.GetClient(), Namespace: cfg.operatorNamespace, Host: cfg.ropeHost,
 		Metrics: metrics, Tracer: rr.tracer,
 	}}); err != nil {
 		return fmt.Errorf("add the Rope's endpoint: %w", err)
