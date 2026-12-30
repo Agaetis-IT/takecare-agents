@@ -129,7 +129,7 @@ func (k *keeper) series(namespace v1alpha1.Namespace, u *usage) {
 	for _, q := range []struct {
 		id          QueryID
 		cpu, memory string
-	}{{QueryRequests, "cpuRequest", "memoryRequest"}, {QueryLimits, "cpuLimit", "memoryLimit"}} {
+	}{{QueryRequests, "cpuRequest", "memoryRequest"}, {QueryLimits, "cpuLimit", factMemoryLimit}} {
 		for _, s := range u.answers[q.id].sorted() {
 			name := map[string]string{string(corev1.ResourceCPU): q.cpu, string(corev1.ResourceMemory): q.memory}[s.resource]
 			if name != "" {

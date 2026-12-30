@@ -23,7 +23,11 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 )
 
-const replayed = "replayed"
+const (
+	replayed = "replayed"
+	// formerPeak is a past peak no Coach declares any more.
+	formerPeak = "former"
+)
 
 // over makes the Coach's winter peak one that ended two hours ago.
 func (s *stage) over(name string) v1alpha1.Peak {
@@ -80,7 +84,7 @@ func ran(t *testing.T, c client.Client, p v1alpha1.Peak) (want []string) {
 		if err := c.Create(ctx, o); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = c.Delete(context.Background(), o) })
+		t.Cleanup(func() { _ = c.Delete(ctx, o) })
 	}
 	started := func(o client.Object, st *v1alpha1.RunStatus, at time.Time) {
 		t.Helper()
@@ -293,9 +297,9 @@ func TestRunsNotRead(t *testing.T) {
 // clock0.
 func recordOn(name string, days int, change func(*v1alpha1.TakeCarePeakReview)) *v1alpha1.TakeCarePeakReview {
 	return ended0(name, days, nil, 0, func(rv *v1alpha1.TakeCarePeakReview) {
-		rv.Spec.Trigger, rv.Spec.Peaks = afterBy, []v1alpha1.PeakName{"gone"}
+		rv.Spec.Trigger, rv.Spec.Peaks = afterBy, []v1alpha1.PeakName{formerPeak}
 		end := metav1.NewTime(clock0.Add(time.Duration(days) * day))
-		rv.Status.Record = &v1alpha1.PastPeakRecord{RecordedAt: end, Peak: v1alpha1.ReviewedPeak{Name: "gone", Start: metav1.NewTime(end.Add(-time.Hour)), End: end}}
+		rv.Status.Record = &v1alpha1.PastPeakRecord{RecordedAt: end, Peak: v1alpha1.ReviewedPeak{Name: formerPeak, Start: metav1.NewTime(end.Add(-time.Hour)), End: end}}
 		if change != nil {
 			change(rv)
 		}
@@ -362,7 +366,7 @@ func TestTheLatestRecordsAreKept(t *testing.T) {
 // keeps the record: the API server would refuse the whole write.
 func TestARecordIsNotWrittenAgain(t *testing.T) {
 	s := fakeStage(t)
-	c := s.ready("coach", nil)
+	c := s.ready(coachName, nil)
 	p := s.over(c.Name)
 	s.replays(replayed, c.Name, afterBy)
 	began := metav1.NewTime(s.clock.Now().Truncate(time.Second))
@@ -384,9 +388,9 @@ func TestARecordIsNotWrittenAgain(t *testing.T) {
 // own Coach only.
 func TestTheAgentReadsTheLastRecord(t *testing.T) {
 	s := fakeStage(t)
-	c := s.ready("coach", nil)
+	c := s.ready(coachName, nil)
 	name := c.Spec.Peaks[0].Name
-	for coach, days := range map[string]int{"coach": -300, otherCoach: -200} {
+	for coach, days := range map[string]int{coachName: -300, otherCoach: -200} {
 		x := recordOn("of-"+coach, days, func(rv *v1alpha1.TakeCarePeakReview) {
 			rv.Spec.CoachRef.Name = coach
 			rv.Status.Record.Peak.Name, rv.Status.Record.Coach.Name = name, coach
@@ -399,7 +403,7 @@ func TestTheAgentReadsTheLastRecord(t *testing.T) {
 		s.status(x.Name, func(to *v1alpha1.TakeCarePeakReviewStatus) { *to = st })
 	}
 	s.play()
-	s.review("r", "coach", nil)
+	s.review("r", coachName, nil)
 	s.phase("r", v1alpha1.RunCompleted, "")
 	sent, _ := s.engine.seen()
 	if len(sent) != 1 {
@@ -428,7 +432,7 @@ func TestTheLastRecordOfAPeak(t *testing.T) {
 	h := records{
 		now,
 		named("same-occurrence", 1, winter, nil),
-		named("another-peak", -1, "gone", nil),
+		named("another-peak", -1, formerPeak, nil),
 		named("not-ended", -2, winter, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunRunning }),
 		named("older", -370, winter, nil),
 		named("last-first-replay", -300, winter, func(rv *v1alpha1.TakeCarePeakReview) {
