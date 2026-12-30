@@ -413,6 +413,9 @@ func TestGuideAskOutcomes(t *testing.T) {
 				t.Errorf("output lacks %q:\n%s", tc.want, got)
 			}
 			noToken(t, token, out.String(), errOut.String())
+			if len(s.sends) != 1 {
+				t.Errorf("a send the Rope answered was sent %d times, want once", len(s.sends))
+			}
 			if tc.question == qSlow && s.gets < 2 {
 				t.Errorf("a turn past waitSeconds was read %d times, want 2 or more", s.gets)
 			}

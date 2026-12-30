@@ -72,6 +72,13 @@ func (e *ropeRefusal) Error() string {
 	return msg
 }
 
+// ropeDropped is a call that got no HTTP answer: the connection could not
+// be made, or it dropped. The Rope may have served the call.
+type ropeDropped struct{ err error }
+
+func (e *ropeDropped) Error() string { return e.err.Error() }
+func (e *ropeDropped) Unwrap() error { return e.err }
+
 // ropeTransport pins every request to the Rope's scheme and host and adds
 // the person's token to it, asked for before each request: a token that
 // expires during a turn is fetched again before the next read of the turn
@@ -94,7 +101,7 @@ func (t *ropeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := t.next.RoundTrip(r)
 	if err != nil {
-		return nil, err
+		return nil, &ropeDropped{err}
 	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
@@ -233,14 +240,20 @@ type ropeData struct {
 
 // ask runs one turn: a message with the conversation's contextId (none for
 // the first turn) and never a taskId, a send that blocks on the server up
-// to the Guide's waitSeconds, then reads of the task until it ends.
+// to the Guide's waitSeconds, then reads of the task until it ends. A send
+// that got no answer, or a cut one, is sent once more, as the same message:
+// the Rope gives a message it already has its own turn (spec 16 §6.3).
 func (r *rope) ask(ctx context.Context, conversation, question string) (*turnResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, ropeTurnLimit)
 	defer cancel()
 	msg := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(question))
 	msg.ContextID = conversation
 	none := 0
-	res, err := r.client.SendMessage(ctx, &a2a.SendMessageRequest{Message: msg, Config: &a2a.SendMessageConfig{HistoryLength: &none}})
+	req := &a2a.SendMessageRequest{Message: msg, Config: &a2a.SendMessageConfig{HistoryLength: &none}}
+	res, err := r.client.SendMessage(ctx, req)
+	if dropped := (*ropeDropped)(nil); (errors.As(err, &dropped) || errors.Is(err, io.ErrUnexpectedEOF)) && ctx.Err() == nil {
+		res, err = r.client.SendMessage(ctx, req)
+	}
 	if err != nil {
 		return nil, err
 	}
