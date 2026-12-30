@@ -137,6 +137,7 @@ test-scripts: ## Run the tests of the hack scripts.
 	hack/power-window-test.sh
 	hack/demo-images-test.sh
 	hack/demo-forge-test.sh
+	hack/demo-scenario-test.sh
 	hack/ci-changes-test.sh
 	hack/bench-score-run-test.sh
 	hack/bench-scenarios-test.sh
@@ -309,6 +310,7 @@ power-window-test: ## Check hack/power-window.sh (did the machine sleep during a
 demo-images-test: ## Check that make demo-up stops when building or importing its images fails (stubs, no cluster).
 	hack/demo-images-test.sh
 	hack/demo-forge-test.sh
+	hack/demo-scenario-test.sh
 
 .PHONY: ci-changes-test
 ci-changes-test: ## Check which pull requests skip CI's heavy jobs (hack/ci-changes.sh).

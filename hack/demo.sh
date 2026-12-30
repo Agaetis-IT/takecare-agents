@@ -511,10 +511,14 @@ screens_stop() {
 }
 
 reset() {
-  kubectl -n "$NS" annotate takecaredemo demo takecare.agaetis.fr/reset="$(date +%s)" --overwrite >/dev/null
+  local at
+  at="$(date +%s)"
+  kubectl -n "$NS" annotate takecaredemo demo takecare.agaetis.fr/reset="$at" --overwrite >/dev/null
   log "resetting: the workloads healthy, DBProxy on AWS's default, the Doc's investigations of ${APP_NS} deleted"
+  # Ready once this reset is handled: before that, the phase is the one the
+  # demo had, maybe under another scenario.
   for _ in $(seq 36); do
-    [[ "$(demo_field '{.status.phase}')" == Ready ]] && { log "the demo is Ready"; return 0; }
+    [[ "$(demo_field '{.status.lastHandled.reset} {.status.phase}')" == "$at Ready" ]] && { log "the demo is Ready"; return 0; }
     sleep 5
   done
   die "the demo is not Ready after 3 minutes (phase $(demo_field '{.status.phase}'))"
