@@ -33,5 +33,5 @@ dependencies:
     condition: demo.enabled
   - name: grafana
     repository: https://grafana-community.github.io/helm-charts
-    version: 14.6.1 # pin: GRAFANA_CHART_VERSION
+    version: 15.7.1 # pin: GRAFANA_CHART_VERSION
     condition: demo.enabled

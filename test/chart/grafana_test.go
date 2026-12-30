@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/yaml"
 )
 
@@ -88,7 +90,7 @@ func TestDemoGrafana(t *testing.T) {
 			}
 		}
 	}
-	for k, want := range map[string]string{"LABEL": "grafana_dashboard", "LABEL_VALUE": "1", "RESOURCE": "configmap", "FOLDER_ANNOTATION": folderAnnotation} {
+	for k, want := range map[string]string{"LABEL": "grafana_dashboard", "LABEL_VALUE": "1", "RESOURCE": "configmap", "FOLDER_ANNOTATION": folderAnnotation, "FOLDER_ANNOTATION_RESTRICT": valueTrue} {
 		if env[k] != want {
 			t.Errorf("sidecar %s=%q, want %q", k, env[k], want)
 		}
@@ -97,9 +99,67 @@ func TestDemoGrafana(t *testing.T) {
 		t.Errorf("the sidecar searches namespaces %q: the release namespace only", env["NAMESPACE"])
 	}
 
+	checkGrafanaCredentials(t, deploy)
 	checkGrafanaConfig(t, objs)
 	checkGrafanaNamespace(t, objs)
 	checkGrafanaRBAC(t, objs)
+}
+
+// checkGrafanaCredentials: Grafana's administrator credentials reach the
+// Grafana container alone. The sidecar follows addresses a watched
+// ConfigMap names (GHSA-w924-56xw-8jfv): it must hold nothing to send. No
+// other container, init containers included, reads a Secret by its
+// environment or a volume, or has a credential's variable.
+func checkGrafanaCredentials(t *testing.T, deploy *unstructured.Unstructured) {
+	t.Helper()
+	var pod corev1.PodSpec
+	spec, _, _ := unstructured.NestedMap(deploy.Object, "spec", "template", "spec")
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(spec, &pod); err != nil {
+		t.Fatal(err)
+	}
+	secretVolumes := map[string]bool{}
+	for _, v := range pod.Volumes {
+		if v.Secret != nil {
+			secretVolumes[v.Name] = true
+		}
+		if v.Projected != nil {
+			for _, s := range v.Projected.Sources {
+				secretVolumes[v.Name] = secretVolumes[v.Name] || s.Secret != nil
+			}
+		}
+	}
+	grafanaHasThem, others := false, 0
+	for _, c := range slices.Concat(pod.InitContainers, pod.Containers) {
+		if c.Name == grafanaName {
+			for _, e := range c.Env {
+				if e.Name == "GF_SECURITY_ADMIN_PASSWORD" && e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
+					grafanaHasThem = true
+				}
+			}
+			continue
+		}
+		others++
+		for _, e := range c.Env {
+			fromSecret := e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil
+			if fromSecret || strings.Contains(e.Name, "USERNAME") || strings.Contains(e.Name, "PASSWORD") || strings.HasPrefix(e.Name, "GF_SECURITY_") {
+				t.Errorf("container %s is given %s: only Grafana holds its administrator credentials", c.Name, e.Name)
+			}
+		}
+		for _, e := range c.EnvFrom {
+			if e.SecretRef != nil {
+				t.Errorf("container %s is given the Secret %s", c.Name, e.SecretRef.Name)
+			}
+		}
+		for _, m := range c.VolumeMounts {
+			if secretVolumes[m.Name] {
+				t.Errorf("container %s mounts the Secret volume %s", c.Name, m.Name)
+			}
+		}
+	}
+	// Without these, the check above would have looked at nothing.
+	if !grafanaHasThem || others == 0 {
+		t.Errorf("Grafana reads its password from a Secret: %t; other containers: %d", grafanaHasThem, others)
+	}
 }
 
 // checkGrafanaConfig: anonymous Viewer, the platform's Prometheus as the
@@ -174,7 +234,14 @@ func checkGrafanaRBAC(t *testing.T, objs []*unstructured.Unstructured) {
 		t.Fatalf("no Role grafana in %s", grafanaNamespace)
 	}
 	rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
+	if len(rules) == 0 {
+		t.Error("Role grafana has no rule: the sidecar could not read the dashboards")
+	}
 	for _, r := range rules {
+		resources, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "resources")
+		if !slices.Equal(resources, []string{resConfigMaps}) {
+			t.Errorf("Role grafana reads %v, want the dashboards' configmaps only", resources)
+		}
 		verbs, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "verbs")
 		for _, v := range verbs {
 			if v != verbGet && v != verbList && v != verbWatch {

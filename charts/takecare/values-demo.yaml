@@ -428,7 +428,7 @@ grafana:
     image:
       registry: quay.io
       repository: kiwigrid/k8s-sidecar
-      tag: 2.14.3 # pin: K8S_SIDECAR_IMAGE_TAG
+      tag: 2.20.1 # pin: K8S_SIDECAR_IMAGE_TAG
     # The sidecar is Python: importing its modules (the kubernetes client
     # 36 and the aiohttp it now pulls in) peaks at about 106 MiB of cgroup
     # memory before any watch starts, 75-78 MiB of it anonymous. At 96Mi it
@@ -445,6 +445,15 @@ grafana:
       labelValue: "1"
       resource: configmap
       folderAnnotation: grafana_folder
+      # A folder annotation may name a folder inside the dashboards' own
+      # only: the sidecar skips a ConfigMap that points elsewhere (off by
+      # default upstream, GHSA-7f29-272p-jhjh).
+      env:
+        FOLDER_ANNOTATION_RESTRICT: "true"
+      # No reload call after a change: it would take Grafana's administrator
+      # credentials in the sidecar. The dashboards are static, and Grafana
+      # reads their folder again every 30 s by itself.
+      skipReload: true
       provider:
         foldersFromFilesStructure: true
         allowUiUpdates: false

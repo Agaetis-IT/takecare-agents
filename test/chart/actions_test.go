@@ -75,14 +75,14 @@ func TestPersonActionRoles(t *testing.T) {
 						t.Errorf("%s is aggregated into Kubernetes' roles (%s): a TakeCare action is the team's explicit choice", name, k)
 					}
 				}
-				aggregated := cr.Labels[aggregateToActions] == "true"
+				aggregated := cr.Labels[aggregateToActions] == valueTrue
 				if aggregated == (name == actionsRole) {
 					t.Errorf("%s: label %s=%q", name, aggregateToActions, cr.Labels[aggregateToActions])
 				}
 			}
 			if a := got[actionsRole]; a != nil {
 				if a.AggregationRule == nil || len(a.AggregationRule.ClusterRoleSelectors) != 1 ||
-					!cmp.Equal(a.AggregationRule.ClusterRoleSelectors[0].MatchLabels, map[string]string{aggregateToActions: "true"}) || len(a.Rules) != 0 {
+					!cmp.Equal(a.AggregationRule.ClusterRoleSelectors[0].MatchLabels, map[string]string{aggregateToActions: valueTrue}) || len(a.Rules) != 0 {
 					t.Errorf("takecare-actions: aggregation %+v, rules %v", a.AggregationRule, a.Rules)
 				}
 			}
