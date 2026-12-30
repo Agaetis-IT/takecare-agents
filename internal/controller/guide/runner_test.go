@@ -69,7 +69,7 @@ func readyGuide() *v1alpha1.TakeCareGuide {
 }
 
 func queuedTurn(name, question string) *v1alpha1.TakeCareConversation {
-	c := &v1alpha1.TakeCareConversation{Name: name, Namespace: ns, Labels: map[string]string{rope.GuideLabel: guideName},
+	c := &v1alpha1.TakeCareConversation{Name: name, Namespace: ns, UID: types.UID("uid-of-" + name), Labels: map[string]string{rope.GuideLabel: guideName},
 		Spec: v1alpha1.TakeCareConversationSpec{Guide: guideName, Mode: v1alpha1.ModeLeadClimber, Channel: v1alpha1.ChannelRope, Caller: shopBot, Level: v1alpha1.LevelPractitioner}}
 	c.Status.Phase = v1alpha1.RunQueued
 	c.Status.Turns = []v1alpha1.ConversationTurn{{Time: metav1.Now(), Author: shopBot, Question: question}}

@@ -114,6 +114,10 @@ const (
 	// before the API refused it; nothing that would carry the name is
 	// rendered.
 	ReasonNameTooLong = "NameTooLong"
+	// ReasonNameInvalid (Ready=False): an object stored with a name its
+	// kind now refuses for its characters, before the API refused it;
+	// nothing that would carry the name is rendered.
+	ReasonNameInvalid = "NameInvalid"
 )
 
 // Level is the intervention level of a role.

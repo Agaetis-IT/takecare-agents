@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	wantAudience    = "the Rope serves at least one caller or one person"
-	callerShop      = "team-shop-assistant"
-	personAlice     = "alice"
-	wantUnsupported = "Unsupported value"
+	wantAudience              = "the Rope serves at least one caller or one person"
+	callerShop                = "team-shop-assistant"
+	personAlice               = "alice"
+	wantUnsupported           = "Unsupported value"
+	wantConversationImmutable = "the spec of a conversation is immutable"
 )
 
 // guideFixture is spec 16 §3.1's example.
@@ -87,6 +88,7 @@ func TestGuideValidation(t *testing.T) {
 		{caseEmptyScope, func(g *v1alpha1.TakeCareGuide) { g.Spec.Scope.Namespaces = nil }, wantSelector},
 		{caseNameAtBound, func(g *v1alpha1.TakeCareGuide) { g.Name = padded(g.Name, v1alpha1.MaxGuideName) }, ""},
 		{caseNamePastBound, func(g *v1alpha1.TakeCareGuide) { g.Name = padded(g.Name, v1alpha1.MaxGuideName+1) }, v1alpha1.MessageGuideName},
+		{"a name with a dot", func(g *v1alpha1.TakeCareGuide) { g.Name += ".v2" }, v1alpha1.MessageGuideName},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -163,6 +165,9 @@ func TestConversationValidation(t *testing.T) {
 		{"Slack before G7", func(c *v1alpha1.TakeCareConversation) { c.Spec.Channel = "Slack" }, wantUnsupported},
 		{"no caller", func(c *v1alpha1.TakeCareConversation) { c.Spec.Caller = "" }, "caller"},
 		{"a Guide's name past 48", func(c *v1alpha1.TakeCareConversation) { c.Spec.Guide = strings.Repeat("g", 49) }, "guide"},
+		{"a caller's digest", func(c *v1alpha1.TakeCareConversation) { c.Spec.CallerDigest = strings.Repeat("0a", 32) }, ""},
+		{"a caller's digest too short", func(c *v1alpha1.TakeCareConversation) { c.Spec.CallerDigest = strings.Repeat("0a", 31) }, "callerDigest"},
+		{"a subject in clear", func(c *v1alpha1.TakeCareConversation) { c.Spec.CallerDigest = "alice-subject" }, "callerDigest"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -179,7 +184,18 @@ func TestConversationImmutableAndBounded(t *testing.T) {
 	c := conversationFixture()
 	checkError(t, create(t, c), "")
 	c.Spec.Caller = "someone-else"
-	checkError(t, k8sClient.Update(ctx, c), "the spec of a conversation is immutable")
+	checkError(t, k8sClient.Update(ctx, c), wantConversationImmutable)
+	// Nobody adds a digest to a record written before the field, nor
+	// changes or removes one.
+	c.Spec.Caller, c.Spec.CallerDigest = callerShop, strings.Repeat("0a", 32)
+	checkError(t, k8sClient.Update(ctx, c), wantConversationImmutable)
+	bound := conversationFixture()
+	bound.Spec.CallerDigest = strings.Repeat("0a", 32)
+	checkError(t, create(t, bound), "")
+	for _, digest := range []string{"", strings.Repeat("0b", 32)} {
+		bound.Spec.CallerDigest = digest
+		checkError(t, k8sClient.Update(ctx, bound), wantConversationImmutable)
+	}
 	turn := v1alpha1.ConversationTurn{Time: metav1.Now(), Author: callerShop, Outcome: v1alpha1.TurnAnswered}
 	for _, tc := range []struct {
 		name string
@@ -195,6 +211,8 @@ func TestConversationImmutableAndBounded(t *testing.T) {
 				t.Sources[i] = v1alpha1.ConversationSource{Kind: "Runbook", Ref: fmt.Sprintf("r%d", i)}
 			}
 		}, "sources"},
+		{"a message's digest", func(t *v1alpha1.ConversationTurn) { t.MessageDigest = strings.Repeat("0a", 16) }, ""},
+		{"a messageId in clear", func(t *v1alpha1.ConversationTurn) { t.MessageDigest = "m-1" }, "messageDigest"},
 		{"another outcome", func(t *v1alpha1.ConversationTurn) { t.Outcome = "Escalated" }, wantUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
