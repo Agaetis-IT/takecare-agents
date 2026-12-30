@@ -16,9 +16,9 @@ const GuideAgentPrefix = "takecare-guide-"
 // TakeCareGuide states the same number; a test keeps them equal.
 const MaxGuideName = 63 - len(GuideAgentPrefix)
 
-// MessageGuideName is the refusal of a longer name, by the API server and,
-// for a Guide stored before the rule, on its status.
-const MessageGuideName = "a Guide's name is at most 48 characters: its engine agent takecare-guide-<name> is a Kubernetes service name (63)"
+// MessageGuideName is the refusal of a longer name, or of one with a dot,
+// by the API server and, for a Guide stored before the rule, on its status.
+const MessageGuideName = "a Guide's name is at most 48 characters, without a dot: its engine agent takecare-guide-<name> is a Kubernetes service name (63)"
 
 // ConditionRopeReady (TakeCareGuide) says that the Rope's route and its
 // Bib policy are accepted by the gateway and every named entry resolved in
@@ -211,7 +211,7 @@ type GuideCallerStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Rope",type=string,JSONPath=`.status.conditions[?(@.type=="RopeReady")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:validation:XValidation:rule="oldSelf.hasValue() || size(self.metadata.name) <= 48",optionalOldSelf=true,message="a Guide's name is at most 48 characters: its engine agent takecare-guide-<name> is a Kubernetes service name (63)"
+// +kubebuilder:validation:XValidation:rule="oldSelf.hasValue() || (size(self.metadata.name) <= 48 && !self.metadata.name.contains('.'))",optionalOldSelf=true,message="a Guide's name is at most 48 characters, without a dot: its engine agent takecare-guide-<name> is a Kubernetes service name (63)"
 
 // TakeCareGuide is the Guide: it answers the teams' questions on their
 // infrastructure and walks them through their runbooks, read-only.

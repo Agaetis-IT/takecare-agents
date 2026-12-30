@@ -434,10 +434,10 @@ spec:
         - spec
         type: object
         x-kubernetes-validations:
-        - message: 'a Guide''s name is at most 48 characters: its engine agent takecare-guide-<name>
-            is a Kubernetes service name (63)'
+        - message: 'a Guide''s name is at most 48 characters, without a dot: its engine
+            agent takecare-guide-<name> is a Kubernetes service name (63)'
           optionalOldSelf: true
-          rule: oldSelf.hasValue() || size(self.metadata.name) <= 48
+          rule: oldSelf.hasValue() || (size(self.metadata.name) <= 48 && !self.metadata.name.contains('.'))
     served: true
     storage: true
     subresources:
