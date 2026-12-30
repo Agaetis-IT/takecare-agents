@@ -88,17 +88,24 @@ func (h *handler) sendFull(ctx context.Context, m *a2a.Message) (a2a.SendMessage
 		}
 	}
 	conv, n, err = h.next(ctx, conv, digest, masked, reason, phrase)
+	if err != nil {
+		return h.notAdded(ctx, conv, err)
+	}
+	return h.wait(ctx, conv, n)
+}
+
+// notAdded answers a message whose turn next did not add: a conversation
+// that ended meanwhile, as it stands in conv, or next's own error.
+func (h *handler) notAdded(ctx context.Context, conv *v1alpha1.TakeCareConversation, err error) (a2a.SendMessageResult, error) {
+	g := callOf(ctx).guide
 	switch {
 	case errors.Is(err, errEnded):
 		h.s.Metrics.Refuse(g.Name, RefusedEnded)
 		return EndedTask(conv, endedReason(conv, g, h.s.now())), nil
 	case errors.Is(err, errTurnRunning):
 		h.s.Metrics.Refuse(g.Name, RefusedTurnRunning)
-		return nil, err
-	case err != nil:
-		return nil, err
 	}
-	return h.wait(ctx, conv, n)
+	return nil, err
 }
 
 // conversation reads the record a contextId names: one of the caller's
@@ -110,11 +117,11 @@ func (h *handler) conversation(ctx context.Context, contextID string) (*v1alpha1
 		h.s.Metrics.Refuse(c.guide.Name, RefusedContextUnknown)
 		return nil, errContextUnknown
 	}
-	conv, found, err := h.get(ctx, h.s.Reader, name)
+	conv, err := h.find(ctx, name, v1alpha1.ModeFull, 0)
 	if err != nil {
 		return nil, err
 	}
-	if !found || !owns(conv, c.guide.Name, c.caller, v1alpha1.ModeFull) {
+	if conv == nil {
 		h.s.Metrics.Refuse(c.guide.Name, RefusedContextUnknown)
 		return nil, errContextUnknown
 	}
@@ -141,7 +148,8 @@ func (h *handler) live(ctx context.Context, conv *v1alpha1.TakeCareConversation,
 // finds its own turn when they are the same message. It returns the record
 // as written and the message's turn, or the record as read when the
 // conversation ended meanwhile (errEnded). An opening message whose record
-// the operator ended before its turn was written adds none.
+// the operator ended before its turn was written adds none, and one whose
+// place a next message took is refused (errReused).
 func (h *handler) next(ctx context.Context, conv *v1alpha1.TakeCareConversation, digest, masked, reason, phrase string) (*v1alpha1.TakeCareConversation, int, error) {
 	c := callOf(ctx)
 	g := c.guide
@@ -168,6 +176,8 @@ func (h *handler) next(ctx context.Context, conv *v1alpha1.TakeCareConversation,
 			n = 1
 			return nil
 		case unwritten:
+		case cur.Labels[MessageLabel] == digest:
+			return errReused // a next message took its place, the first
 		case Ended(&cur, g, h.s.now()):
 			return errEnded
 		case !terminal(&cur):
@@ -182,6 +192,8 @@ func (h *handler) next(ctx context.Context, conv *v1alpha1.TakeCareConversation,
 	switch {
 	case errors.Is(err, errEnded), errors.Is(err, errTurnRunning):
 		return &cur, 0, err
+	case errors.Is(err, errReused):
+		return nil, 0, errReused
 	case apierrors.IsNotFound(err), errors.Is(err, errContextUnknown):
 		return nil, 0, errContextUnknown
 	case err != nil:

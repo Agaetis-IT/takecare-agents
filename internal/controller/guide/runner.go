@@ -117,7 +117,7 @@ func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 		if left > 0 {
 			return ctrl.Result{RequeueAfter: left}, nil
 		}
-		_, err := patchConversation(ctx, q.Client, q.Reader, req.NamespacedName, fail("", reasonUnwritten, metav1.NewTime(q.now()), c.Generation))
+		_, err := patchConversation(ctx, q.Client, q.Reader, &c, fail("", reasonUnwritten, metav1.NewTime(q.now()), c.Generation))
 		return ctrl.Result{}, err
 	case v1alpha1.RunQueued:
 		q.Turns.Queue.Add(req.NamespacedName, c.CreationTimestamp.Time)
@@ -156,7 +156,7 @@ func (q *Queuer) endConversation(ctx context.Context, c *v1alpha1.TakeCareConver
 	}
 	gone := err != nil
 	cause := rope.EndGuideGone
-	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
+	ended, err := patchConversation(ctx, q.Client, q.Reader, c, func(st *v1alpha1.TakeCareConversationStatus) bool {
 		if st.Phase != v1alpha1.RunCompleted && st.Phase != v1alpha1.RunFailed {
 			return false // a turn was added meanwhile, or it ended already
 		}
@@ -197,7 +197,7 @@ func (q *Queuer) backstop(ctx context.Context, c *v1alpha1.TakeCareConversation)
 	if q.now().Before(bound) || q.Turns.holds(client.ObjectKeyFromObject(c)) {
 		return ctrl.Result{RequeueAfter: max(bound.Sub(q.now()), 0) + backstopGrace}, nil
 	}
-	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), fail(v1alpha1.RunRunning, reasonAbandoned, metav1.NewTime(q.now()), c.Generation))
+	ended, err := patchConversation(ctx, q.Client, q.Reader, c, fail(v1alpha1.RunRunning, reasonAbandoned, metav1.NewTime(q.now()), c.Generation))
 	if err == nil && ended {
 		q.Metrics.Turn(c.Spec.Guide, rope.ModeLabel(c), rope.ChannelLabel(c), string(v1alpha1.TurnFailed))
 	}
@@ -228,8 +228,12 @@ func (q *Queuer) SetupWithManager(mgr ctrl.Manager) error {
 // oldest first: one turn is one engine run (spec 16 §5.1, §10).
 type Runner struct {
 	Client client.Client
-	// Reader reads a turn and its Guide outside the cache.
-	Reader          client.Reader
+	// Reader reads a turn and its Guide outside the cache, and lists the
+	// turns to resume.
+	Reader client.Reader
+	// Namespace holds the conversations: the operator may list them there
+	// only.
+	Namespace       string
 	Turns           *Turns
 	Runs            engine.Runs
 	EngineKind      string
@@ -324,27 +328,37 @@ func (w *Runner) Start(ctx context.Context) error {
 }
 
 // resume puts the turns left Running back in the queue, their task kept:
-// the run follows it again, to the same deadline.
+// the run follows it again, to the same deadline. The API server lists
+// them: the cache may still show Queued one a stopped leader ran. The
+// cache's list is better than none when that one fails. A record that is
+// gone, or cannot be written, does not hold the others back.
 func (w *Runner) resume(ctx context.Context) error {
 	var list v1alpha1.TakeCareConversationList
-	if err := w.Client.List(ctx, &list); err != nil {
-		return fmt.Errorf("list the conversations: %w", err)
+	if err := w.Reader.List(ctx, &list, client.InNamespace(w.Namespace)); err != nil {
+		log.FromContext(ctx).Error(err, "list the turns to resume, the cache's instead")
+		list = v1alpha1.TakeCareConversationList{}
+		if err := w.Client.List(ctx, &list, client.InNamespace(w.Namespace)); err != nil {
+			return fmt.Errorf("list the conversations: %w", err)
+		}
 	}
 	for i := range list.Items {
 		c := &list.Items[i]
 		if c.Status.Phase != v1alpha1.RunRunning {
 			continue
 		}
-		if _, err := patchConversation(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
+		back, err := patchConversation(ctx, w.Client, w.Reader, c, func(st *v1alpha1.TakeCareConversationStatus) bool {
 			if st.Phase != v1alpha1.RunRunning {
 				return false
 			}
 			st.Phase = v1alpha1.RunQueued
 			return true
-		}); err != nil {
-			return fmt.Errorf("put conversation %s back in the queue: %w", c.Name, err)
+		})
+		switch {
+		case back:
+			w.Turns.Queue.Add(client.ObjectKeyFromObject(c), c.CreationTimestamp.Time)
+		case client.IgnoreNotFound(err) != nil: // the backstop ends it
+			log.FromContext(ctx).Error(err, "put a turn back in the queue", "conversation", c.Name)
 		}
-		w.Turns.Queue.Add(client.ObjectKeyFromObject(c), c.CreationTimestamp.Time)
 	}
 	return nil
 }
@@ -443,7 +457,7 @@ func (w *Runner) run(ctx context.Context, c *v1alpha1.TakeCareConversation, g *v
 	traceID := span.SpanContext().TraceID().String()
 	logger := log.FromContext(ctx).WithValues("conversation", c.Name, "traceID", traceID)
 	started := metav1.NewTime(w.now())
-	marked, err := patchConversation(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
+	marked, err := patchConversation(ctx, w.Client, w.Reader, c, func(st *v1alpha1.TakeCareConversationStatus) bool {
 		if st.Phase != v1alpha1.RunQueued {
 			return false
 		}
@@ -462,10 +476,17 @@ func (w *Runner) run(ctx context.Context, c *v1alpha1.TakeCareConversation, g *v
 		}
 		return
 	}
-	if err := w.Reader.Get(ctx, client.ObjectKeyFromObject(c), c); err != nil {
+	var taken v1alpha1.TakeCareConversation
+	if err := w.Reader.Get(ctx, client.ObjectKeyFromObject(c), &taken); err != nil {
 		logger.Error(err, "read the turn")
 		return
 	}
+	c.Status.Attempts++ // the attempt marked above
+	if !sameTurn(c, &taken) {
+		logger.Info("the turn is not run: its conversation moved on")
+		return
+	}
+	c = &taken
 	e := w.turn(ctx, c, g)
 	if ctx.Err() != nil {
 		return // the operator is stopping: the next leader follows the task
@@ -474,8 +495,9 @@ func (w *Runner) run(ctx context.Context, c *v1alpha1.TakeCareConversation, g *v
 	if e.outcome == v1alpha1.TurnFailed {
 		span.SetStatus(codes.Error, e.phrase)
 	}
-	w.end(ctx, c, e)
-	logger.Info("the turn ended", "outcome", e.outcome)
+	if w.end(ctx, c, e) {
+		logger.Info("the turn ended", "outcome", e.outcome)
+	}
 }
 
 // recordedParent is the remote parent of a resumed turn's span: the
@@ -676,10 +698,16 @@ func (w *Runner) execute(ctx context.Context, c *v1alpha1.TakeCareConversation, 
 		}
 	}
 	record := func(ctx context.Context, taskID string) error {
-		_, err := patchConversation(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(c), func(st *v1alpha1.TakeCareConversationStatus) bool {
+		recorded, err := patchConversation(ctx, w.Client, w.Reader, c, func(st *v1alpha1.TakeCareConversationStatus) bool {
+			if st.Phase != v1alpha1.RunRunning {
+				return false
+			}
 			st.Engine = &v1alpha1.EngineRun{Kind: w.EngineKind, Agent: run.Agent, TaskID: taskID}
 			return true
 		})
+		if err == nil && !recorded {
+			return errMoved // not sent, or its task canceled (runs.Executor)
+		}
 		return err
 	}
 	var out runs.Outcome
@@ -772,13 +800,13 @@ func (w *Runner) readTools(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]st
 // end writes the turn's end: its outcome, its masked answer and its
 // sources, never a tool's result, the instructions or the token (spec 16
 // §9); the record's reason is a fixed phrase. Only a conversation still in
-// c's phase, at its turn and attempt, is written: what moved on stands.
-func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e ending) {
-	key := client.ObjectKeyFromObject(c)
+// c's phase, at its turn and attempt, is written: what moved on stands. It
+// says whether it was written.
+func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e ending) bool {
 	done := metav1.NewTime(w.now())
 	var turnUsage *v1alpha1.Usage
-	ended, err := patchConversation(ctx, w.Client, w.Reader, key, func(st *v1alpha1.TakeCareConversationStatus) bool {
-		if st.Phase != c.Status.Phase || len(st.Turns) != len(c.Status.Turns) || st.Attempts != c.Status.Attempts {
+	ended, err := patchConversation(ctx, w.Client, w.Reader, c, func(st *v1alpha1.TakeCareConversationStatus) bool {
+		if st.Phase != c.Status.Phase {
 			return false
 		}
 		turnUsage = attributeUsage(st, e, c.Generation)
@@ -798,13 +826,14 @@ func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e en
 	})
 	if err != nil {
 		log.FromContext(ctx).Error(err, "record the turn's end", "conversation", c.Name)
-		return
+		return false
 	}
 	if ended {
 		w.Metrics.Turn(c.Spec.Guide, rope.ModeLabel(c), rope.ChannelLabel(c), string(e.outcome))
 		w.Metrics.Drop(c.Spec.Guide, e.dropped)
 		w.UsageMetrics.Count(v1alpha1.KindTakeCareGuide, c.Spec.Guide, turnUsage)
 	}
+	return ended
 }
 
 // fail ends a turn that will not run, or whose run nobody will end, with
@@ -827,24 +856,35 @@ func fail(from v1alpha1.RunPhase, reason string, now metav1.Time, generation int
 	}
 }
 
+// errMoved: the conversation is no longer at the turn a write was for;
+// nothing was written, and what was written meanwhile stands.
+var errMoved = errors.New("the conversation moved on meanwhile")
+
+// sameTurn says whether two copies of a conversation are of one record, by
+// its UID, at the same turn and the same attempt of it.
+func sameTurn(a, b *v1alpha1.TakeCareConversation) bool {
+	return a.UID == b.UID && len(a.Status.Turns) == len(b.Status.Turns) && a.Status.Attempts == b.Status.Attempts
+}
+
 // patchConversation changes a conversation's status, read fresh and
-// written under an optimistic lock; it says whether the change applied.
-func patchConversation(ctx context.Context, c client.Client, r client.Reader, key types.NamespacedName, change func(*v1alpha1.TakeCareConversationStatus) bool) (bool, error) {
+// written under an optimistic lock, only while the record is still at's, at
+// its turn and attempt (sameTurn); it says whether the change applied.
+func patchConversation(ctx context.Context, c client.Client, r client.Reader, at *v1alpha1.TakeCareConversation, change func(*v1alpha1.TakeCareConversationStatus) bool) (bool, error) {
 	applied := false
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var cur v1alpha1.TakeCareConversation
-		if err := r.Get(ctx, key, &cur); err != nil {
+		if err := r.Get(ctx, client.ObjectKeyFromObject(at), &cur); err != nil {
 			return err
 		}
 		before := cur.DeepCopy()
-		if applied = change(&cur.Status); !applied {
+		if applied = sameTurn(at, &cur) && change(&cur.Status); !applied {
 			return nil
 		}
 		cur.Status.ObservedGeneration = cur.Generation
 		return c.Status().Patch(ctx, &cur, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	})
 	if err != nil {
-		return false, fmt.Errorf("update conversation %s: %w", key.Name, err)
+		return false, fmt.Errorf("update conversation %s: %w", at.Name, err)
 	}
 	return applied, nil
 }

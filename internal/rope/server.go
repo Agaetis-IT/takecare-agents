@@ -66,7 +66,8 @@ type Server struct {
 	// Reader reads the Guides, the approved list, the Ranger and the
 	// conversations (the manager's cache); Writer creates and updates the
 	// conversations. APIReader reads a conversation outside the cache, which
-	// may be late: before a message is refused, and under a turn's lock.
+	// may be late: before a message is refused or a conversation is not
+	// found, and under a turn's lock.
 	Reader    client.Reader
 	APIReader client.Reader
 	Writer    client.Client
