@@ -18,14 +18,18 @@ import (
 // hostName is a host that can only be read as a name or an IPv4 address.
 var hostName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// Address is a metrics server's address for a status, a log or an error:
-// its scheme, host and path, and nothing else of it. It is empty when raw
-// is not an HTTP address with a host and a possible port, or when an @
-// outside the user's place, escaped in the path included, leaves a doubt on
-// where the host starts.
+// disguisedAt is an @ that is not written as one: escaped, once or more, or
+// full-width, as it is or escaped.
+var disguisedAt = regexp.MustCompile(`(?i)%(25)*40|＠|%(25)*EF%(25)*BC%(25)*A0`)
+
+// Address is a server's address for a status, a log or an error: its
+// scheme, host and path, and nothing else of it. It is empty when raw is
+// not an HTTP address with a host and a possible port, or when an @ outside
+// the user's place, or one in disguise anywhere, leaves a doubt on where
+// the host starts.
 func Address(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !plainHost(u) || strings.Contains(u.Path, "@") {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !plainHost(u) || disguisedAt.MatchString(raw) {
 		return ""
 	}
 	at := 0

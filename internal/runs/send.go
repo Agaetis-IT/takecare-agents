@@ -161,7 +161,7 @@ func (s Sender) Send(ctx context.Context, run engine.Run, deadline time.Time, re
 		case taskID != "":
 			logger.Info("the send got no answer but the engine took its task: followed, not sent again", "task", taskID)
 			if rerr := record(ctx, taskID); rerr != nil {
-				return Outcome{TaskID: taskID}, fmt.Errorf("record task %s: %w", taskID, rerr)
+				return Outcome{TaskID: taskID}, fmt.Errorf("record the task: %w", rerr)
 			}
 			return s.Executor.Follow(ctx, run, taskID, deadline)
 		case sent >= MaxSends:

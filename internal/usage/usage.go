@@ -158,7 +158,7 @@ func (p Prometheus) Query(ctx context.Context, promQL, label string) (map[string
 		s, _ := r.Value[1].(string)
 		v, err := strconv.ParseFloat(s, 64)
 		if err != nil {
-			return nil, fmt.Errorf("%s answered a value %q that is not a number", server, s)
+			return nil, fmt.Errorf("%s answered a value that is not a number", server)
 		}
 		values[r.Metric[label]] = v
 	}

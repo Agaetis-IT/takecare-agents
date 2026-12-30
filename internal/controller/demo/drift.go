@@ -6,6 +6,7 @@ package demo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/demo/corpus"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // Drift is the lesson of the POC: most demo failures were outdated objects
@@ -154,20 +156,23 @@ type Rule struct {
 // RulesFunc returns the alerting rules a Prometheus has loaded.
 type RulesFunc func(ctx context.Context, prometheusURL string) ([]Rule, error)
 
-// PrometheusRules reads /api/v1/rules?type=alert.
+// PrometheusRules reads /api/v1/rules?type=alert. Its errors, which the
+// demo's status shows, name the server by its address alone (usage.At).
 func PrometheusRules(hc *http.Client) RulesFunc {
 	return func(ctx context.Context, prometheusURL string) ([]Rule, error) {
+		read := "read the loaded rules" + usage.At(prometheusURL)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(prometheusURL, "/")+"/api/v1/rules?type=alert", nil)
 		if err != nil {
-			return nil, fmt.Errorf("build the rules request: %w", err)
+			// Its error quotes the whole address.
+			return nil, errors.New("the platform's prometheusURL is not a URL")
 		}
 		resp, err := hc.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("read the loaded rules: %w", err)
+			return nil, fmt.Errorf("%s: %w", read, &usage.RequestError{Err: err})
 		}
 		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("read the loaded rules: HTTP %d", resp.StatusCode)
+			return nil, fmt.Errorf("%s: HTTP %d", read, resp.StatusCode)
 		}
 		var body struct {
 			Data struct {
@@ -181,7 +186,7 @@ func PrometheusRules(hc *http.Client) RulesFunc {
 			} `json:"data"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&body); err != nil {
-			return nil, fmt.Errorf("decode the loaded rules: %w", err)
+			return nil, fmt.Errorf("%s: the answer could not be read", read)
 		}
 		var out []Rule
 		for _, g := range body.Data.Groups {

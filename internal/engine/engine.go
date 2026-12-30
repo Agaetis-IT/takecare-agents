@@ -342,8 +342,13 @@ const (
 	SendTimeout  = "timeout"  // no answer in time
 	SendDecode   = "decode"   // an answer that cannot be read
 	SendAnswered = "answered" // the engine answered an error
-	SendOther    = "other"
+	// NotConfigured, of a send or a read: the run lacks what it takes to
+	// call the engine, which was not called.
+	NotConfigured = "not_configured"
+	SendOther     = "other"
 )
+
+const notConfigured = "the run is not configured"
 
 // SendError is a failed send of a run, named by its class: its text is
 // fixed, for a log or a record, and never what the engine's server
@@ -371,6 +376,8 @@ func (e *SendError) Error() string {
 		what = "the answer could not be read"
 	case e.Class == SendAnswered:
 		what = "the engine answered an error"
+	case e.Class == NotConfigured:
+		what = notConfigured
 	}
 	return "the send to the engine failed: " + what
 }
@@ -386,14 +393,24 @@ const (
 // ReadError is a failed read of a task, classed without its text: an
 // error's text may quote a response body (#216's rule). Status is the
 // HTTP status when the engine answered one, otherwise Class says what
-// failed: network, timeout, decode, unclear (a lookup's only) or other.
+// failed: network, timeout, decode, unclear (a lookup's only),
+// not_configured or other.
 type ReadError struct {
 	Status int
 	Class  string
 	Err    error
 }
 
-func (e *ReadError) Error() string { return "the read of the task failed (" + e.Label() + ")" }
+func (e *ReadError) Error() string {
+	what := e.Label()
+	switch what {
+	case ReadUnclear:
+		what = "the engine's answer does not say which task is the send's"
+	case NotConfigured:
+		what = notConfigured
+	}
+	return "the read of the task failed (" + what + ")"
+}
 
 func (e *ReadError) Unwrap() error { return e.Err }
 

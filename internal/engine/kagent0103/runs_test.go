@@ -378,7 +378,7 @@ func TestRunsTakeTheirA2ARoutesBib(t *testing.T) {
 	srv, g := startFake(t, f)
 	b := &routeBib{}
 	g.Bib = b
-	if _, err := g.Start(context.Background(), run(srv.URL)); err == nil || !strings.Contains(err.Error(), "names no A2A route") {
+	if _, err := g.Start(context.Background(), run(srv.URL)); err == nil || !strings.HasSuffix(err.Error(), ": the run is not configured") {
 		t.Fatalf("a run without its route: %v, want refused", err)
 	}
 	if len(f.paths) != 0 {

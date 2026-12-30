@@ -38,6 +38,16 @@ func TestAddress(t *testing.T) {
 		// An @ escaped in the path.
 		"http://someone:12/hunter%40prometheus.monitoring:9090": "",
 		"http://prometheus:9090/a%40b":                          "",
+		// Escaped elsewhere, more than once, or full-width.
+		"http://someone:hun%40ter@prometheus:9090": "",
+		"http://prometheus:9090/a?view=b%40c":      "",
+		"http://prometheus:9090/a#b%40c":           "",
+		"http://prometheus:9090/a%2540b":           "",
+		"http://prometheus:9090/a?b=%252540":       "",
+		"http://prometheus:9090/a＠b":               "",
+		"http://prometheus:9090/a?b＠c":             "",
+		"http://prometheus:9090/a%EF%BC%A0b":       "",
+		"http://prometheus:9090/a%25ef%25bc%25a0b": "",
 		// Not HTTP.
 		"ftp://prometheus:9090":       "",
 		"file://prometheus/a":         "",
