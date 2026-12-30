@@ -58,6 +58,8 @@ type Runner struct {
 	// Reader reads a review and its Coach outside the cache.
 	Reader client.Reader
 	Queue  *runs.Queue
+	// Namespace holds the records: the operator may list them there only.
+	Namespace string
 	// Caller reads the cluster connectors through the Coach's routes on
 	// the gateway: *mcp.Client itself, whose answers the collector can
 	// weigh before it holds them.
@@ -244,8 +246,8 @@ func (w *Runner) waits(key types.NamespacedName, o owned) {
 // started. One that cannot be written is left to the backstop, and holds
 // no other back. The ones it left Completed are published.
 func (w *Runner) resume(ctx context.Context) error {
-	var list v1alpha1.TakeCarePeakReviewList
-	if err := w.Client.List(ctx, &list); err != nil {
+	list, err := runs.ListToResume[v1alpha1.TakeCarePeakReviewList](ctx, w.Reader, w.Client, w.Namespace)
+	if err != nil {
 		return fmt.Errorf("list peak reviews: %w", err)
 	}
 	w.resumePublish(ctx, list.Items)
@@ -672,22 +674,6 @@ func (w *Runner) write(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, cha
 		return errNotRunning
 	}
 	return err
-}
-
-// only reads objects of one UID: any other is not found.
-type only struct {
-	client.Reader
-	uid types.UID
-}
-
-func (o only) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-	if err := o.Reader.Get(ctx, key, obj, opts...); err != nil {
-		return err
-	}
-	if obj.GetUID() != o.uid {
-		return apierrors.NewNotFound(v1alpha1.GroupVersion.WithResource("takecarepeakreviews").GroupResource(), key.Name)
-	}
-	return nil
 }
 
 // The runner's writers of a review's status, each for one phase.

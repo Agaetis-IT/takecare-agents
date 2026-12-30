@@ -160,7 +160,8 @@ func (p *proofStage) resumedAhead() {
 	eventually(p.t, "the second attempt", func() (bool, string) {
 		return p.phase(replayed, v1alpha1.RunRunning, "").Status.Attempts == 2, ""
 	})
-	time.Sleep(200 * time.Millisecond)
+	// A second look: the first found that policy not in force.
+	eventually(p.t, "the policies read again", func() (bool, string) { return p.reads.n.Load() >= 2, "" })
 	if rv := p.phase(replayed, v1alpha1.RunRunning, ""); collected(&rv.Status) {
 		p.t.Error("the review did not wait for the policy")
 	}
@@ -326,6 +327,18 @@ var pastPeakPlays = []struct {
 		p.stoppedAhead()
 		p.start()
 		// No proof opens the route: there is nothing to wait for.
+		p.unproven(v1alpha1.MetricsRouteNotChecked)
+	}},
+	{"a restart after the proof of another connector", func(p *proofStage) {
+		p.stoppedAhead()
+		rv := p.phase(replayed, v1alpha1.RunRunning, "")
+		rv.Status.MetricsRoute.Connector = "another"
+		if err := p.c.Status().Update(context.Background(), rv); err != nil {
+			p.t.Fatal(err)
+		}
+		p.gw.set(func(g *gateway) { g.mute, g.silent = nil, true })
+		p.start()
+		// It opens nothing here: the canaries' own verdict is written.
 		p.unproven(v1alpha1.MetricsRouteNotChecked)
 	}},
 	{"a replay that fails after its facts", func(p *proofStage) {

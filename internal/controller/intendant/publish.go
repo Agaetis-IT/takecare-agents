@@ -23,6 +23,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/report"
+	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
 // publishTimeout bounds one digest's publication, counted from its
@@ -98,7 +99,9 @@ func (w *Runner) publish(parent context.Context, key types.NamespacedName) {
 	// retries keeps its whole time.
 	ctx, cancel := context.WithTimeout(parent, w.publishTimeout())
 	defer cancel()
-	if err := w.Reader.Get(ctx, key, &s); err != nil || s.Status.Published != nil {
+	only := runs.Only{Reader: w.Reader, UID: s.UID}
+	s = v1alpha1.TakeCareSurvey{}
+	if err := only.Get(ctx, key, &s); err != nil || s.Status.Phase != v1alpha1.RunCompleted || s.Status.Published != nil {
 		return
 	}
 	result, last := w.post(ctx, &s)
@@ -262,11 +265,8 @@ func (w *Runner) resumePublish(ctx context.Context) {
 	if w.Poster == nil {
 		return
 	}
-	// Through the cached client, as resume does and for the same reason: the
-	// cache is scoped to the operator's namespace, where its Role may list
-	// surveys; the API reader would list at the cluster scope.
-	var list v1alpha1.TakeCareSurveyList
-	if err := w.Client.List(ctx, &list); err != nil {
+	list, err := runs.ListToResume[v1alpha1.TakeCareSurveyList](ctx, w.reader(), w.Client, w.OperatorNamespace)
+	if err != nil {
 		log.FromContext(ctx).Error(err, "list the surveys to publish")
 		return
 	}

@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
 // defaultGrace: the cancellation's bound (10 s) and a margin.
@@ -68,9 +69,9 @@ func (q *SurveyQueuer) backstop(ctx context.Context, s *v1alpha1.TakeCareSurvey)
 		return ctrl.Result{RequeueAfter: q.grace()}, nil
 	}
 	reason := fmt.Sprintf("%s: %s; the operator ended it at %s", v1alpha1.ReasonAbandoned, v1alpha1.MessageEndNotRecorded, now.UTC().Format(time.RFC3339))
-	ended, err := patchStatus(ctx, q.Client, q.reader(), key, abandon(reason, metav1.NewTime(now)))
+	ended, err := patchStatus(ctx, q.Client, runs.Only{Reader: q.reader(), UID: s.UID}, key, ofAttempt(s, abandon(reason, metav1.NewTime(now))))
 	if err != nil || !ended {
-		return ctrl.Result{}, err
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	// Only the writer whose patch ended the survey says it, and counts it.
 	q.Metrics.End(resultAbandoned)

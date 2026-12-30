@@ -99,7 +99,7 @@ func (q *ReviewQueuer) enqueue(ctx context.Context, rv *v1alpha1.TakeCareReview)
 		q.mu.Unlock()
 		return ctrl.Result{RequeueAfter: queuedResync}, nil
 	}
-	if _, err := patchStatus(ctx, q.Client, q.reader(), client.ObjectKeyFromObject(rv),
+	if _, err := patchStatus(ctx, q.Client, runs.Only{Reader: q.reader(), UID: rv.UID}, client.ObjectKeyFromObject(rv),
 		waitingFor(fmt.Sprintf("%s: the review queue is full (%d)", ReasonQueueFull, q.Queue.Cap()))); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -147,9 +147,9 @@ func (q *ReviewQueuer) backstop(ctx context.Context, rv *v1alpha1.TakeCareReview
 		return ctrl.Result{RequeueAfter: backstopGrace}, nil
 	}
 	reason := fmt.Sprintf("%s: %s; the operator ended it at %s", v1alpha1.ReasonAbandoned, v1alpha1.MessageEndNotRecorded, now.UTC().Format(time.RFC3339))
-	ended, err := patchStatus(ctx, q.Client, q.reader(), key, abandon(reason, metav1.NewTime(now)))
+	ended, err := patchStatus(ctx, q.Client, runs.Only{Reader: q.reader(), UID: rv.UID}, key, ofAttempt(rv, abandon(reason, metav1.NewTime(now))))
 	if err != nil || !ended {
-		return ctrl.Result{}, err
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	q.Metrics.End(rv, resultAbandoned)
 	if q.Recorder != nil {

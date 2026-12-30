@@ -172,7 +172,7 @@ func (q *SurveyQueuer) enqueue(ctx context.Context, s *v1alpha1.TakeCareSurvey) 
 		q.mu.Unlock()
 		return ctrl.Result{RequeueAfter: queuedResync}, nil
 	}
-	if err := waiting(ctx, q.Client, q.reader(), client.ObjectKeyFromObject(s),
+	if err := waiting(ctx, q.Client, runs.Only{Reader: q.reader(), UID: s.UID}, client.ObjectKeyFromObject(s),
 		fmt.Sprintf("%s: the survey queue is full (%d)", ReasonQueueFull, q.Queue.Cap())); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -444,13 +444,8 @@ func (w *Runner) Start(ctx context.Context) error {
 // Running, from the start: the import is a snapshot, so a re-run is safe,
 // and no half status is kept.
 func (w *Runner) resume(ctx context.Context) error {
-	// Through the cached client, as the investigation worker resumes: the
-	// cache holds surveys in the operator's namespace only (cache.ByObject in
-	// cmd/operator), where its Role may list them, and the manager fills the
-	// caches before a leader-election runnable starts. The API reader would
-	// list at the cluster scope, which those rights refuse.
-	var list v1alpha1.TakeCareSurveyList
-	if err := w.Client.List(ctx, &list); err != nil {
+	list, err := runs.ListToResume[v1alpha1.TakeCareSurveyList](ctx, w.reader(), w.Client, w.OperatorNamespace)
+	if err != nil {
 		return fmt.Errorf("list surveys: %w", err)
 	}
 	for i := range list.Items {
@@ -459,7 +454,14 @@ func (w *Runner) resume(ctx context.Context) error {
 			continue
 		}
 		if _, err := w.patch(ctx, s, requeueResumed); err != nil {
-			return fmt.Errorf("put survey %s back in the queue: %w", s.Name, err)
+			if ctx.Err() != nil {
+				return fmt.Errorf("put survey %s back in the queue: %w", s.Name, err)
+			}
+			if !apierrors.IsNotFound(err) {
+				// It stays Running, for the backstop to end.
+				log.FromContext(ctx).Error(err, "put a survey left running back in the queue", "survey", s.Name)
+			}
+			continue
 		}
 		w.Queue.Add(client.ObjectKeyFromObject(s), s.CreationTimestamp.Time)
 	}
@@ -505,7 +507,7 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 	}
 	w.mu.Unlock()
 	if held {
-		if err := waiting(ctx, w.Client, w.Reader, key, fmt.Sprintf("%s: the Intendant %s runs survey %s", ReasonIntendantBusy, owner.Name, busy.Name)); err != nil {
+		if err := waiting(ctx, w.Client, runs.Only{Reader: w.Reader, UID: s.UID}, key, fmt.Sprintf("%s: the Intendant %s runs survey %s", ReasonIntendantBusy, owner.Name, busy.Name)); err != nil {
 			log.FromContext(ctx).Error(err, "say why the survey waits", "survey", key.Name)
 		}
 	}
@@ -552,7 +554,7 @@ func (w *Runner) adopt(ctx context.Context, s *v1alpha1.TakeCareSurvey, owner ty
 	}
 	if ps := pause.Read(in.Annotations, in.Status.Pause, w.now()); ps.Honored() {
 		// It waits Queued for the pause's end (ADR 0023).
-		if err := waiting(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(s), ps.Waiting("Intendant", owner.Name)); err != nil {
+		if err := waiting(ctx, w.Client, runs.Only{Reader: w.Reader, UID: s.UID}, client.ObjectKeyFromObject(s), ps.Waiting("Intendant", owner.Name)); err != nil {
 			logger.Error(err, "say why the survey waits")
 		}
 		return adoptRetry
@@ -562,7 +564,7 @@ func (w *Runner) adopt(ctx context.Context, s *v1alpha1.TakeCareSurvey, owner ty
 	}
 	before := s.DeepCopy()
 	s.OwnerReferences = append(s.OwnerReferences, *metav1.NewControllerRef(&in, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareIntendant)))
-	if err := w.Client.Patch(ctx, s, client.MergeFrom(before)); err != nil {
+	if err := w.Client.Patch(ctx, s, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		logger.Error(err, "set the survey's owner")
 		return adoptRetry
 	}
@@ -628,7 +630,7 @@ func (w *Runner) run(ctx context.Context, s *v1alpha1.TakeCareSurvey) {
 		}
 		return
 	}
-	if err := w.Reader.Get(ctx, client.ObjectKeyFromObject(s), s); err != nil {
+	if err := (runs.Only{Reader: w.Reader, UID: s.UID}).Get(ctx, client.ObjectKeyFromObject(s), s); err != nil {
 		logger.Error(err, "read the survey")
 		return
 	}
@@ -668,7 +670,7 @@ func (w *Runner) run(ctx context.Context, s *v1alpha1.TakeCareSurvey) {
 // write is the one that ended it (an end written meanwhile stands, and was
 // counted by its own writer).
 func (w *Runner) end(ctx context.Context, s *v1alpha1.TakeCareSurvey, out v1alpha1.TakeCareSurveyStatus, done metav1.Time, traceID string) (bool, error) {
-	recorded, err := w.patch(ctx, s, recordOutcome(out, done, traceID))
+	recorded, err := w.patch(ctx, s, ofAttempt(s, recordOutcome(out, done, traceID)))
 	if err != nil || !recorded {
 		return recorded, err
 	}
@@ -1031,10 +1033,22 @@ func outcome(res discovery.Result, revision string, blind []v1alpha1.BlindSpot) 
 	return out
 }
 
-// patch changes a survey's status on a fresh read; see patchStatus.
+// patch changes that very survey's status, not another's of its name, on a
+// fresh read; see patchStatus.
 func (w *Runner) patch(ctx context.Context, s *v1alpha1.TakeCareSurvey, change func(*v1alpha1.TakeCareSurveyStatus) bool) (bool, error) {
-	return patchStatus(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(s), change)
+	return patchStatus(ctx, w.Client, runs.Only{Reader: w.Reader, UID: s.UID}, client.ObjectKeyFromObject(s), change)
 }
+
+// ofAttempt is a change of the attempt s holds only: one resumed since is
+// another run's to write.
+func ofAttempt(s *v1alpha1.TakeCareSurvey, change func(*v1alpha1.TakeCareSurveyStatus) bool) func(*v1alpha1.TakeCareSurveyStatus) bool {
+	attempt := s.Status.Attempts
+	return func(st *v1alpha1.TakeCareSurveyStatus) bool { return st.Attempts == attempt && change(st) }
+}
+
+// errNotRunning: the survey ended or was taken up again meanwhile, or is
+// gone: its task is not followed.
+var errNotRunning = errors.New("the survey no longer runs")
 
 // patchStatus is every write of a survey's status (spec 10 §2): on a fresh
 // read, under an optimistic lock, again on a conflict. change looks at the

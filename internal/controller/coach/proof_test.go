@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,6 +181,26 @@ type proofStage struct {
 	// spans are the reviews', over every operator it plays.
 	spans *tracetest.SpanRecorder
 	tp    *sdktrace.TracerProvider
+	// reads are the current runner's.
+	reads *ruleReads
+}
+
+// ruleReads is a runner's reader: it counts its looks at the metrics
+// route's rule, and answers none while broken.
+type ruleReads struct {
+	client.Reader
+	n      atomic.Int64
+	broken atomic.Bool
+}
+
+func (r *ruleReads) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if obj.GetObjectKind().GroupVersionKind() == routes.PolicyGVK && strings.HasSuffix(key.Name, "-calls") {
+		r.n.Add(1)
+		if r.broken.Load() {
+			return errors.New("no answer")
+		}
+	}
+	return r.Reader.Get(ctx, key, obj, opts...)
 }
 
 // render keeps the Coach's metrics route as the controller does, and the
@@ -207,6 +228,8 @@ func (p *proofStage) start() {
 	}
 	p.play(func(w *Runner) {
 		w.Caller, w.Canary, w.Bib, w.RoutePoll, w.Tracer = p.gw, p.gw, testBib(), 10*time.Millisecond, p.tp.Tracer("test")
+		p.reads = &ruleReads{Reader: w.Reader}
+		w.Reader = p.reads
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -502,6 +525,33 @@ var proofs = []struct {
 		p.start()
 		p.admits(string(shop))
 		p.found(p.reviewed("r"), v1alpha1.MetricsRouteNotChecked, false)
+	}},
+	{"namespaces that change under the same rule while the canaries run", func(p *proofStage) {
+		p.gw.during = func(context.Context) {
+			u, err := p.get(routes.PolicyGVK, ns, routes.CallsPolicyName(roleOf(p.getCoach(p.t, p.name)), connProm))
+			if err != nil {
+				p.t.Error(err)
+				return
+			}
+			a := u.GetAnnotations()
+			a[routes.CallNamespacesAnnotation] += ",web"
+			u.SetAnnotations(a)
+			if err := p.c.Update(context.Background(), u); err != nil {
+				p.t.Error(err)
+			}
+		}
+		p.start()
+		p.admits(string(shop))
+		// No canary was sent on that namespace.
+		p.found(p.reviewed("r"), v1alpha1.MetricsRouteNotChecked, false)
+		p.open(false)
+	}},
+	{"policies that cannot be read again", func(p *proofStage) {
+		p.gw.during = func(context.Context) { p.reads.broken.Store(true) }
+		p.start()
+		p.admits(string(shop))
+		p.found(p.reviewed("r"), v1alpha1.MetricsRouteNotChecked, false)
+		p.open(false)
 	}},
 	{"a gateway behind its status", func(p *proofStage) {
 		p.gw.late = 5

@@ -285,7 +285,7 @@ func (q *ReviewQueuer) backstop(ctx context.Context, rv *v1alpha1.TakeCarePeakRe
 		return ctrl.Result{RequeueAfter: backstopGrace}, nil
 	}
 	reason := fmt.Sprintf("%s: %s; the operator ended it at %s", v1alpha1.ReasonAbandoned, v1alpha1.MessageEndNotRecorded, instant(now))
-	done, err := patchStatus(ctx, q.Client, q.reader(), rv, abandon(reason, metav1.NewTime(now)))
+	done, err := patchStatus(ctx, q.Client, q.reader(), rv, ofAttempt(rv, abandon(reason, metav1.NewTime(now))))
 	if err != nil || !done {
 		return ctrl.Result{}, err
 	}
@@ -385,7 +385,7 @@ func patchStatus(ctx context.Context, c client.Client, r client.Reader, rv *v1al
 	applied := false
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var cur v1alpha1.TakeCarePeakReview
-		if err := (only{r, rv.UID}).Get(ctx, client.ObjectKeyFromObject(rv), &cur); err != nil {
+		if err := (runs.Only{Reader: r, UID: rv.UID}).Get(ctx, client.ObjectKeyFromObject(rv), &cur); err != nil {
 			return err
 		}
 		before := cur.DeepCopy()
