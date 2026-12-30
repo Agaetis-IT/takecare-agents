@@ -44,7 +44,7 @@ Already in `RoleCommonSpec` and to keep as is: `level`, `model` (per-role model,
 | **Upstream record** | Kiné (after a Doc investigation), Mécano (after a Kiné finding), Intendant (a connector or an agent registered) | A record of another role reaching a phase: the investigation itself for the Kiné (ADR 0022, spec 11 §3), ADR 0009's `TakeCareFinding` from the Mécano on | a watch on the upstream record kind |
 | **Conversation** | Guide | A human message in a chat (Slack, Teams) | a `chat` connector that delivers messages to the operator |
 
-Contract shared by the four: a trigger **creates a record** (§3) with a deterministic name (deduplication is the create, as spec 02 does with the fingerprint), then the role's controller runs it. The engine (`engine.Engine`, PR 4) sees a run, never a trigger. Nothing in the engine boundary may assume an alert.
+Contract shared by the four: a trigger **creates a record** (§3) with a deterministic name (deduplication is the create, as spec 02 does with the fingerprint), then the role's controller runs it. A conversation's record holds several messages: each is deduplicated by its turn, in the record (spec 16 §6.3). The engine (`engine.Engine`, PR 4) sees a run, never a trigger. Nothing in the engine boundary may assume an alert.
 
 ## 3. Records: one kind per role, one shared status
 

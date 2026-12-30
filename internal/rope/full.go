@@ -32,8 +32,10 @@ var errEnded = errors.New("the conversation ended")
 // sendFull serves a person's message (spec 16 §6.2): with no contextId, it
 // opens a conversation, whose record's name it returns as the contextId;
 // with the contextId of one of the person's open conversations of this
-// Guide, it adds a turn, once the previous one has ended. A message never
-// carries a taskId: each turn is a task of its own.
+// Guide, it adds a turn, once the previous one has ended. A message the
+// conversation already holds gets its turn's task and adds none, whatever
+// happened since (§6.3). A message never carries a taskId: each turn is a
+// task of its own.
 func (h *handler) sendFull(ctx context.Context, m *a2a.Message) (a2a.SendMessageResult, error) {
 	c := callOf(ctx)
 	g := c.guide
@@ -48,6 +50,16 @@ func (h *handler) sendFull(ctx context.Context, m *a2a.Message) (a2a.SendMessage
 	if err != nil {
 		return nil, err
 	}
+	digest := Digest(c.caller.Name, m.ID)
+	n := turnOf(conv, digest)
+	if n == 0 && (!terminal(conv) || Ended(conv, g, h.s.now())) {
+		if conv, n, err = h.live(ctx, conv, digest); err != nil {
+			return nil, err
+		}
+	}
+	if n > 0 {
+		return h.wait(ctx, conv, n)
+	}
 	switch {
 	case Ended(conv, g, h.s.now()):
 		h.s.Metrics.Refuse(g.Name, RefusedEnded)
@@ -61,11 +73,21 @@ func (h *handler) sendFull(ctx context.Context, m *a2a.Message) (a2a.SendMessage
 		return nil, err
 	}
 	if reason == "" {
-		if err := h.admit(ctx); err != nil {
+		full, err := h.full(ctx, g)
+		if err != nil {
 			return nil, err
 		}
+		if full {
+			switch conv, n, err = h.live(ctx, conv, digest); {
+			case err != nil:
+				return nil, err
+			case n > 0:
+				return h.wait(ctx, conv, n)
+			}
+			return nil, h.queueFull(ctx)
+		}
 	}
-	conv, err = h.next(ctx, conv, masked, reason, phrase)
+	conv, n, err = h.next(ctx, conv, digest, masked, reason, phrase)
 	switch {
 	case errors.Is(err, errEnded):
 		h.s.Metrics.Refuse(g.Name, RefusedEnded)
@@ -75,10 +97,6 @@ func (h *handler) sendFull(ctx context.Context, m *a2a.Message) (a2a.SendMessage
 		return nil, err
 	case err != nil:
 		return nil, err
-	}
-	n := len(conv.Status.Turns)
-	if reason != "" {
-		return TurnTask(conv, g, n), nil
 	}
 	return h.wait(ctx, conv, n)
 }
@@ -92,53 +110,83 @@ func (h *handler) conversation(ctx context.Context, contextID string) (*v1alpha1
 		h.s.Metrics.Refuse(c.guide.Name, RefusedContextUnknown)
 		return nil, errContextUnknown
 	}
-	conv, found, err := h.get(ctx, name)
+	conv, found, err := h.get(ctx, h.s.Reader, name)
 	if err != nil {
 		return nil, err
 	}
-	if !found || conv.Spec.Guide != c.guide.Name || conv.Spec.Caller != c.caller.Name || conv.Spec.Mode != v1alpha1.ModeFull {
+	if !found || !owns(conv, c.guide.Name, c.caller, v1alpha1.ModeFull) {
 		h.s.Metrics.Refuse(c.guide.Name, RefusedContextUnknown)
 		return nil, errContextUnknown
 	}
 	return conv, nil
 }
 
-// next appends the conversation's next turn under an optimistic lock,
-// read fresh at each try: of two messages sent at once, one adds its turn
-// and the other finds that turn running (spec 16 §6.3, one turn at a
-// time). It returns the record as written, or as read when the
-// conversation ended meanwhile (errEnded).
-func (h *handler) next(ctx context.Context, conv *v1alpha1.TakeCareConversation, masked, reason, phrase string) (*v1alpha1.TakeCareConversation, error) {
+// live reads a conversation again outside the cache, with the turn a
+// message has in it: the cache may be late, and does not decide a refusal.
+func (h *handler) live(ctx context.Context, conv *v1alpha1.TakeCareConversation, digest string) (*v1alpha1.TakeCareConversation, int, error) {
+	cur, found, err := h.get(ctx, h.s.APIReader, conv.Name)
+	switch {
+	case err != nil:
+		return nil, 0, err
+	case !found || cur.UID != conv.UID:
+		return nil, 0, errContextUnknown
+	}
+	return cur, turnOf(cur, digest), nil
+}
+
+// next appends the conversation's next turn, or the first turn of the
+// record a message opened, under an optimistic lock, read outside the
+// cache at each try: of two messages sent at once, one adds its turn and
+// the other finds that turn running (spec 16 §6.3, one turn at a time), or
+// finds its own turn when they are the same message. It returns the record
+// as written and the message's turn, or the record as read when the
+// conversation ended meanwhile (errEnded). An opening message whose record
+// the operator ended before its turn was written adds none.
+func (h *handler) next(ctx context.Context, conv *v1alpha1.TakeCareConversation, digest, masked, reason, phrase string) (*v1alpha1.TakeCareConversation, int, error) {
 	c := callOf(ctx)
 	g := c.guide
 	key := client.ObjectKeyFromObject(conv)
-	r := h.refusal(ctx, conv, reason, phrase)
-	var cur v1alpha1.TakeCareConversation
+	var (
+		cur v1alpha1.TakeCareConversation
+		r   *refusal
+		n   int
+	)
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		cur = v1alpha1.TakeCareConversation{}
-		// The lock is checked by the API server: a read the cache served
-		// late fails it and is read again.
-		if err := h.s.Writer.Get(ctx, key, &cur); err != nil {
+		cur, r = v1alpha1.TakeCareConversation{}, nil
+		if err := h.s.APIReader.Get(ctx, key, &cur); err != nil {
 			return err
 		}
+		if cur.UID != conv.UID {
+			return errContextUnknown
+		}
+		if n = turnOf(&cur, digest); n > 0 {
+			return nil
+		}
+		unwritten := len(cur.Status.Turns) == 0 && cur.Labels[MessageLabel] == digest
 		switch {
+		case unwritten && terminal(&cur):
+			n = 1
+			return nil
+		case unwritten:
 		case Ended(&cur, g, h.s.now()):
 			return errEnded
 		case !terminal(&cur):
 			return errTurnRunning
 		}
 		before := cur.DeepCopy()
-		addTurn(&cur.Status, c.caller.Name, metav1.NewTime(h.s.now()), masked, r)
+		r = h.refusal(ctx, &cur, reason, phrase)
+		addTurn(&cur.Status, c.caller.Name, digest, metav1.NewTime(h.s.now()), masked, r)
+		n = len(cur.Status.Turns)
 		return h.s.Writer.Status().Patch(ctx, &cur, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	})
 	switch {
 	case errors.Is(err, errEnded), errors.Is(err, errTurnRunning):
-		return &cur, err
-	case apierrors.IsNotFound(err):
-		return nil, errContextUnknown
+		return &cur, 0, err
+	case apierrors.IsNotFound(err), errors.Is(err, errContextUnknown):
+		return nil, 0, errContextUnknown
 	case err != nil:
-		return nil, internal(ctx, err, "record the question")
+		return nil, 0, internal(ctx, err, "record the question")
 	}
 	h.refused(ctx, &cur, r)
-	return &cur, nil
+	return &cur, n, nil
 }
