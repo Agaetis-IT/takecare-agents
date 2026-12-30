@@ -13,11 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
@@ -467,6 +470,60 @@ func TestRunnerResumesTheTask(t *testing.T) {
 	}
 	if starts, polled, _, _ := er.seen(); starts != 0 || len(polled) == 0 || polled[0] != resumedTask {
 		t.Errorf("%d starts, polled %v", starts, polled)
+	}
+}
+
+// failsFor is a client whose status writes on some reviews fail.
+type failsFor struct {
+	client.Client
+	errs map[string]error
+}
+
+func (c failsFor) Status() client.SubResourceWriter {
+	return failingStatus{c.Client.Status(), c.errs}
+}
+
+type failingStatus struct {
+	client.SubResourceWriter
+	errs map[string]error
+}
+
+func (s failingStatus) Patch(ctx context.Context, obj client.Object, p client.Patch, opts ...client.SubResourcePatchOption) error {
+	if err := s.errs[obj.GetName()]; err != nil {
+		return err
+	}
+	return s.SubResourceWriter.Patch(ctx, obj, p, opts...)
+}
+
+// A review that cannot be put back in the queue holds no other back: one
+// deleted meanwhile is skipped, a failed write is logged, and the reviews
+// after them resume (spec 11 §6).
+func TestResumeGoesOnPastAFailedWrite(t *testing.T) {
+	gone, refused, last := unitReview("review-1", v1alpha1.RunRunning), unitReview("review-2", v1alpha1.RunRunning), unitReview("review-3", v1alpha1.RunRunning)
+	api := fakeAPI(t, gone, refused, last)
+	var logs []string
+	ctx := log.IntoContext(t.Context(), funcr.New(func(prefix, args string) { logs = append(logs, prefix+args) }, funcr.Options{}))
+	w := newRunner(failsFor{api, map[string]error{
+		gone.Name:    apierrors.NewNotFound(v1alpha1.GroupVersion.WithResource("takecarereviews").GroupResource(), gone.Name),
+		refused.Name: errors.New("the API server does not answer"),
+	}}, api, newRuns(modeHold, ""))
+	reviews, err := w.resume(ctx)
+	if err != nil || len(reviews) != 3 {
+		t.Fatalf("%d reviews, error %v", len(reviews), err)
+	}
+	if w.Queue.Len() != 1 || !w.Queue.Contains(client.ObjectKeyFromObject(last)) {
+		t.Errorf("%d reviews queued, want %s alone", w.Queue.Len(), last.Name)
+	}
+	if p := getReview(t, api, last.Name).Status.Phase; p != v1alpha1.RunQueued {
+		t.Errorf("%s is %s", last.Name, p)
+	}
+	if len(logs) != 1 || !strings.Contains(logs[0], refused.Name) {
+		t.Errorf("logs %q, want %s alone", logs, refused.Name)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := w.resume(stopped); err == nil {
+		t.Error("a stopped operator's resume says nothing")
 	}
 }
 

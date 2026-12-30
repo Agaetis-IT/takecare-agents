@@ -207,7 +207,14 @@ func (w *Runner) resume(ctx context.Context) ([]v1alpha1.TakeCareReview, error) 
 			continue
 		}
 		if _, err := w.patch(ctx, rv, requeueResumed); err != nil {
-			return nil, fmt.Errorf("put review %s back in the queue: %w", rv.Name, err)
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("put review %s back in the queue: %w", rv.Name, err)
+			}
+			if !apierrors.IsNotFound(err) {
+				// It stays Running, for the backstop to end.
+				log.FromContext(ctx).Error(err, "put a review left running back in the queue", "review", rv.Name)
+			}
+			continue
 		}
 		w.Queue.Add(client.ObjectKeyFromObject(rv), rv.CreationTimestamp.Time)
 	}
