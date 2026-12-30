@@ -26,6 +26,8 @@ Notes on the projections:
 {"reason":"BaselineSaturated","peak":"winter-sales","workload":{"namespace":"shop","kind":"Deployment","name":"checkout"}}
 Previous review of each peak:
 {"peak":"winter-sales","review":"coach-9f8e7d6c5b","started":"2026-12-28T09:00:00Z","verdict":"AtRisk","findings":["H-MAX/winter-sales/shop/HorizontalPodAutoscaler/checkout"]}
+Record of the last peak of the same name:
+{"coach":{"namespace":"takecare-system","kind":"TakeCareCoach","name":"coach","uid":"0a1b"},"peak":{"name":"winter-sales","start":"2026-01-09T09:00:00Z","end":"2026-01-11T09:00:00Z","loadPercent":300,"baseline":"2026-01-02T09:00:00Z/2026-01-04T09:00:00Z"},"namespaces":["shop"],"level":"Apprentice","recordedAt":"2026-01-11T11:00:00Z","observedLoadPercent":340,"objectsReadAt":"2026-01-11T11:00:00Z","findings":[{"check":"P-HPA","severity":"Gave","object":{"group":"autoscaling","kind":"HorizontalPodAutoscaler","namespace":"shop","name":"checkout"},"facts":[{"name":"minutesAtMaximum","value":"60","from":"Q-HPA-MAX"}]}],"blindSpots":[{"reason":"NoSeries","peak":"winter-sales","workload":{"namespace":"shop","kind":"Deployment","name":"checkout"}}],"settings":[{"namespace":"shop","workload":{"namespace":"shop","kind":"Deployment","name":"checkout"},"values":[{"name":"maxReplicas","value":"10","from":"HorizontalPodAutoscaler/checkout: spec.maxReplicas"}]}],"runs":[{"kind":"TakeCareInvestigation","name":"doc-1a2b","startedAt":"2026-01-09T12:00:00Z"}],"omitted":{"settings":2}}
 </facts>
 
 How the needs are projected: CPU and pods follow the declared load; memory per container follows it on a fixed workload and stays as measured when pods are added; a vertical autoscaler raises a request toward the projected use plus its default 15 % margin, within its bounds; node autoscaling counts up to the bounds the cluster shows; pod addresses are counted from each node's pod range, which some network plugins do not use; a review without the node layer says the nodes were not checked; a saturated baseline under-states the need; not modeled: memory that grows with the load inside a pod, pods' and nodes' start time, the HPA's 10 % tolerance, the vertical autoscaler's lag, its memory bump after an out-of-memory kill, its recommender-wide caps and a margin set other than the default, the cloud's capacity, quotas and pod addresses, and dependencies outside the scope.
@@ -34,6 +36,7 @@ Your task:
 - order the findings by what gives first at the declared load, and say why in each one's text;
 - read what changed since the last peak and the past incidents with your tools, when you have them, and use them where they explain a finding;
 - say what is new since the previous review of a peak, when there is one;
+- say what the record of the last peak of the same name teaches for this one, when there is one, and what that record did not see;
 - give each change one reason.
 
 You work as an Apprentice: propose nothing beyond the changes above. Answer as your instructions say: one fenced JSON block, no question.

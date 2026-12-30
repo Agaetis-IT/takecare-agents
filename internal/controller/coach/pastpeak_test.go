@@ -358,6 +358,37 @@ func TestTheLatestRecordsAreKept(t *testing.T) {
 	})
 }
 
+// The agent is given the record of the last peak of the same name, of its
+// own Coach only.
+func TestTheAgentReadsTheLastRecord(t *testing.T) {
+	s := fakeStage(t)
+	c := s.ready("coach", nil)
+	name := c.Spec.Peaks[0].Name
+	for coach, days := range map[string]int{"coach": -300, otherCoach: -200} {
+		x := recordOn("of-"+coach, days, func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Spec.CoachRef.Name = coach
+			rv.Status.Record.Peak.Name, rv.Status.Record.Coach.Name = name, coach
+			rv.OwnerReferences = []metav1.OwnerReference{*ownerRef(c)}
+		})
+		st := x.Status
+		if err := s.c.Create(t.Context(), x); err != nil {
+			t.Fatal(err)
+		}
+		s.status(x.Name, func(to *v1alpha1.TakeCarePeakReviewStatus) { *to = st })
+	}
+	s.play()
+	s.review("r", "coach", nil)
+	s.phase("r", v1alpha1.RunCompleted, "")
+	sent, _ := s.engine.seen()
+	if len(sent) != 1 {
+		t.Fatalf("%d messages", len(sent))
+	}
+	_, facts, _ := strings.Cut(sent[0].Message, "\nRecord of the last peak of the same name:\n")
+	if line, rest, _ := strings.Cut(facts, "\n"); !strings.HasPrefix(line, `{"coach":{`) || !strings.Contains(line, `"name":"coach"`) || !strings.HasPrefix(rest, "</facts>") {
+		t.Errorf("the records of the message:\n%s", facts)
+	}
+}
+
 // The record a review's message carries is the one of the last peak of the
 // same name, over when this one starts (spec 19 §9).
 func TestTheLastRecordOfAPeak(t *testing.T) {

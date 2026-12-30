@@ -110,7 +110,7 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 		// The message says less, and the usage is not claimed exact.
 		log.FromContext(ctx).Error(err, "read the Coach's earlier reviews")
 	}
-	msg, err := coachagent.Message(coachagent.Request{Review: rv, Level: lvl, Previous: previous(h, rv)})
+	msg, err := coachagent.Message(coachagent.Request{Review: rv, Level: lvl, Previous: previous(h, rv), Records: lastRecords(h, rv)})
 	if err != nil {
 		out.Reason = reasonEngine
 		return out, err
