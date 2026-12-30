@@ -15,6 +15,7 @@ import (
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -175,25 +176,27 @@ func TestPeakSceneryLifecycle(t *testing.T) {
 		t.Errorf("the peak starts at %q, in %s", from, lead)
 	}
 
-	var hpa autoscalingv2.HorizontalPodAutoscaler
-	if err := f.c.Get(f.ctx, client.ObjectKey{Namespace: appNS, Name: checkoutName}, &hpa); err != nil {
-		t.Fatal(err)
-	}
-	hpa.Spec.MaxReplicas = 9
-	if err := f.c.Update(f.ctx, &hpa); err != nil {
-		t.Fatal(err)
-	}
-	f.poke()
-	f.eventually("the autoscaler written again", func() bool {
-		return f.c.Get(f.ctx, client.ObjectKeyFromObject(&hpa), &hpa) == nil && hpa.Spec.MaxReplicas == 3
+	// Moved again until it is told: a reconcile in progress may write it
+	// back after its comparison.
+	f.eventually("the autoscaler's drift told", func() bool {
+		var hpa autoscalingv2.HorizontalPodAutoscaler
+		if err := f.c.Get(f.ctx, client.ObjectKey{Namespace: appNS, Name: checkoutName}, &hpa); err != nil {
+			t.Fatal(err)
+		}
+		if hpa.Spec.MaxReplicas == 3 && len(f.driftEvents()) == 0 {
+			hpa.Spec.MaxReplicas = 9
+			if err := f.c.Update(f.ctx, &hpa); client.IgnoreNotFound(err) != nil && !apierrors.IsConflict(err) {
+				t.Fatal(err)
+			}
+			f.poke()
+		}
+		return hpa.Spec.MaxReplicas == 3 && len(f.driftEvents()) > 0
 	})
-	f.poke()
-	f.eventually("the drift told, and that one alone", func() bool {
-		drift := f.driftEvents()
-		return len(drift) > 0 && !slices.ContainsFunc(drift, func(m string) bool {
-			return !strings.HasSuffix(m, ": HorizontalPodAutoscaler checkout-api differs from what the phase writes")
-		})
-	})
+	for _, m := range f.driftEvents() {
+		if !strings.HasSuffix(m, ": HorizontalPodAutoscaler checkout-api differs from what the phase writes") {
+			t.Errorf("another drift told: %s", m)
+		}
+	}
 	if got := env(f.deployment(checkoutName).Spec.Template.Spec.Containers[0])[envPeakFrom]; got != from {
 		t.Errorf("the peak moved from %s to %s during the incident", from, got)
 	}
