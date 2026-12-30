@@ -3,7 +3,10 @@
 
 package v1alpha1
 
-import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
 
 // MaxPeakReviewName is the longest name a peak review can have (spec 19
 // §3.3). The CEL rule on TakeCarePeakReview states the same bound; a test
@@ -33,6 +36,19 @@ const (
 	MaxPeakBlindSpots = 200
 	// MaxPeakNotes bounds status.notes.
 	MaxPeakNotes = 100
+	// MaxPastPeakFindings bounds status.record.findings.
+	MaxPastPeakFindings = 100
+	// MaxPastPeakBlindSpots bounds status.record.blindSpots.
+	MaxPastPeakBlindSpots = 100
+	// MaxPastPeakSettings bounds status.record.settings.
+	MaxPastPeakSettings = 300
+	// MaxPastPeakRuns bounds status.record.runs.
+	MaxPastPeakRuns = 100
+	// MaxPastPeakRecordBytes bounds the serialized status.record, beside
+	// MaxReviewFloorBytes and MaxReviewResultBytes: with the three at their
+	// bounds, the stored review stays under 1.25 MiB. What gave is kept
+	// first, then the blind spots, the runs and the settings.
+	MaxPastPeakRecordBytes = 1 << 17
 )
 
 // PeakReviewTrigger says what started a peak review (spec 19 §7).
@@ -453,7 +469,149 @@ type MetricsRouteProof struct {
 	CheckedAt metav1.Time `json:"checkedAt"`
 }
 
+// PastPeakRecord is what the operator read of a past peak, kept with the
+// review that replayed it: the series and the settings it was read from do
+// not last. It says by itself which peak of which Coach it is about and
+// what gave, so that it can be copied elsewhere without the review. Written
+// once, before the agent runs, never by it.
+type PastPeakRecord struct {
+	Coach PastPeakCoach `json:"coach"`
+
+	// The peak as the review read it: its window, the load expected and the
+	// baseline. With the Coach, it names the occurrence.
+	Peak ReviewedPeak `json:"peak"`
+
+	// The Coach's scope at the replay, which the figures cover.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	Namespaces []Namespace `json:"namespaces"`
+
+	// The level the Coach ran the review at.
+	Level Level `json:"level"`
+
+	// When the record was made.
+	RecordedAt metav1.Time `json:"recordedAt"`
+
+	// The scope's CPU over the peak's window, in percent of its baseline's:
+	// the sums of each workload's highest use. Unset when either was not
+	// read.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=1000000
+	// +optional
+	ObservedLoadPercent *int32 `json:"observedLoadPercent,omitempty"`
+
+	// When the settings that come from objects were read: they are those
+	// of that time, not of the peak's. Unset when no object was read.
+	// +optional
+	ObjectsReadAt *metav1.Time `json:"objectsReadAt,omitempty"`
+
+	// What gave, or came within the margin.
+	// +kubebuilder:validation:MaxItems=100
+	// +listType=atomic
+	// +optional
+	Findings []PastPeakFinding `json:"findings,omitempty"`
+
+	// What the replay could not see: with one, more may have given than the
+	// findings say.
+	// +kubebuilder:validation:MaxItems=100
+	// +listType=atomic
+	// +optional
+	BlindSpots []PeakBlindSpot `json:"blindSpots,omitempty"`
+
+	// The settings in force, by workload; a namespace's quotas have none.
+	// +kubebuilder:validation:MaxItems=300
+	// +listType=atomic
+	// +optional
+	Settings []PastPeakSettings `json:"settings,omitempty"`
+
+	// TakeCare's own runs that started in the window, on a namespace of the
+	// scope, the oldest first.
+	// +kubebuilder:validation:MaxItems=100
+	// +listType=atomic
+	// +optional
+	Runs []PastPeakRun `json:"runs,omitempty"`
+
+	// What each list held past the record's bounds.
+	// +optional
+	Omitted *PastPeakOmitted `json:"omitted,omitempty"`
+}
+
+// PastPeakCoach names the Coach of a record in full, for a copy kept
+// elsewhere. It says whose peak it was and resolves nothing (ADR 0036).
+type PastPeakCoach struct {
+	Namespace Namespace `json:"namespace"`
+	// +kubebuilder:validation:Enum=TakeCareCoach
+	Kind string `json:"kind"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+	// It tells the Coach from a later one of the same name.
+	UID types.UID `json:"uid"`
+}
+
+// PastPeakFinding is what one check of the past peak found: the review's
+// finding without the agent's text.
+// +kubebuilder:validation:XValidation:rule="self.check.startsWith('P-')",message="a past peak's finding comes from a check of the past peaks"
+// +kubebuilder:validation:XValidation:rule="self.severity in ['Gave', 'WouldHaveGiven']",message="a past peak's finding is Gave or WouldHaveGiven"
+type PastPeakFinding struct {
+	Check    PeakCheck    `json:"check"`
+	Severity PeakSeverity `json:"severity"`
+	// The Map key; empty without a Map.
+	// +optional
+	Entity EntityKey `json:"entity,omitempty"`
+	// The object that gave.
+	Object ObjectReference `json:"object"`
+	// The numbers the check compared, each with where it was read.
+	// +kubebuilder:validation:MaxItems=20
+	// +listType=atomic
+	// +optional
+	Facts []PeakFact `json:"facts,omitempty"`
+}
+
+// PastPeakSettings are the settings of one workload, or of a namespace.
+type PastPeakSettings struct {
+	Namespace Namespace `json:"namespace"`
+	// +optional
+	Workload *WorkloadRef `json:"workload,omitempty"`
+	// Each with the catalogue's query or the object's field it was read
+	// from: a query gives the peak's own value, a field the value at
+	// objectsReadAt.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=20
+	// +listType=atomic
+	Values []PeakFact `json:"values"`
+}
+
+// PastPeakRun names a run of another role, in the Coach's namespace. The
+// run's own record may be deleted before this one.
+type PastPeakRun struct {
+	// +kubebuilder:validation:Enum=TakeCareInvestigation;TakeCareReview;TakeCareMaintenance
+	Kind string `json:"kind"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name      string      `json:"name"`
+	StartedAt metav1.Time `json:"startedAt"`
+}
+
+// PastPeakOmitted counts what a record leaves out, list by list.
+type PastPeakOmitted struct {
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Findings int32 `json:"findings,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	BlindSpots int32 `json:"blindSpots,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Settings int32 `json:"settings,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Runs int32 `json:"runs,omitempty"`
+}
+
 // TakeCarePeakReviewStatus is a review's run and its Plan.
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.record) || (has(self.record) && self.record == oldSelf.record)",message="the record of a past peak is written once"
 // +kubebuilder:validation:XValidation:rule="!has(self.phase) || self.phase in ['Queued', 'Running', 'Completed', 'Failed', 'Dropped']",message="phase must be Queued, Running, Completed, Failed or Dropped"
 type TakeCarePeakReviewStatus struct {
 	RunStatus `json:",inline"`
@@ -472,6 +630,10 @@ type TakeCarePeakReviewStatus struct {
 	// Unset when the review sent no canary.
 	// +optional
 	MetricsRoute *MetricsRouteProof `json:"metricsRoute,omitempty"`
+
+	// The durable record of the past peak: on an AfterPeak review only.
+	// +optional
+	Record *PastPeakRecord `json:"record,omitempty"`
 
 	// The peaks as the review read them when it started.
 	// +kubebuilder:validation:MaxItems=32
@@ -531,6 +693,7 @@ type TakeCarePeakReviewStatus struct {
 // +kubebuilder:printcolumn:name="Published",type=boolean,JSONPath=`.status.published.ok`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule="oldSelf.hasValue() || size(self.metadata.name) <= 63",optionalOldSelf=true,message="a peak review's name is at most 63 characters"
+// +kubebuilder:validation:XValidation:rule="!has(self.status) || !has(self.status.record) || self.spec.trigger == 'AfterPeak'",message="only an AfterPeak review carries a record"
 
 // TakeCarePeakReview is one review by the Coach: what gave at the past
 // peaks, what would give at the next ones, and the Plan.

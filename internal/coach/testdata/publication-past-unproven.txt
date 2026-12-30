@@ -1,6 +1,7 @@
 Coach · after autumn-sales
 Apprentice: review only, nothing was changed or proposed.
 Past peaks the review did not see in full:
-• autumn-sales (blind spots: AnswerCut, MetricsRouteUnproven, 2 more not listed)
+• autumn-sales (blind spots: AnswerCut, MetricsRouteUnproven)
+The review has 2 more blind spots, not listed: they may be on any of its peaks.
 No finding that the review could see.
 peak review coach-0a1b2c3d4e · 5 model calls · 32,650 tokens · 0.0241 USD · trace 4bf92f3577b34da6a3ce929d0e0e4736

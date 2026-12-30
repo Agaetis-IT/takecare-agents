@@ -197,7 +197,8 @@ func fakeServer(t *testing.T) client.Client {
 		t.Fatal(err)
 	}
 	return fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(
-		&v1alpha1.TakeCareCoach{}, &v1alpha1.TakeCarePeakReview{}, &v1alpha1.TakeCareConnector{}, &v1alpha1.TakeCarePlatform{}).Build()
+		&v1alpha1.TakeCareCoach{}, &v1alpha1.TakeCarePeakReview{}, &v1alpha1.TakeCareConnector{}, &v1alpha1.TakeCarePlatform{},
+		&v1alpha1.TakeCareInvestigation{}, &v1alpha1.TakeCareReview{}, &v1alpha1.TakeCareMaintenance{}).Build()
 }
 
 // realServer is an API server, and the operator's own connection to it:

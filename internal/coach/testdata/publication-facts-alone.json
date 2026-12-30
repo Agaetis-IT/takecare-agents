@@ -18,7 +18,7 @@
   },
   {
     "text": {
-      "text": "Verdict per peak, computed by the operator:\n• winter-sales: Unknown (blind spots: VPANotListed, NoSeries, 3 more not listed) · starts 2027-01-09T09:00:00Z · load 400 %\n• spring: Ready (blind spots: VPANotListed, 3 more not listed) · starts 2027-03-04T09:00:00Z · load 150 %\nComputed with a linear model: CPU and pods follow the declared load.",
+      "text": "Verdict per peak, computed by the operator:\n• winter-sales: Unknown (blind spots: VPANotListed, NoSeries) · starts 2027-01-09T09:00:00Z · load 400 %\n• spring: Ready (blind spots: VPANotListed) · starts 2027-03-04T09:00:00Z · load 150 %\nComputed with a linear model: CPU and pods follow the declared load.",
       "type": "mrkdwn",
       "verbatim": true
     },
@@ -26,7 +26,7 @@
   },
   {
     "text": {
-      "text": "Past peaks the review did not see in full:\n• autumn-sales (blind spots: 3 more not listed)",
+      "text": "The review has 3 more blind spots, not listed: they may be on any of its peaks.",
       "type": "mrkdwn",
       "verbatim": true
     },

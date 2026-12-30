@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -632,11 +633,27 @@ func TestPeakReviewStatusSizeAtItsBound(t *testing.T) {
 			st.Plan.Changes = next
 		}
 	}
+	// A replay under the longest spec, with its record at the cap. The floor
+	// is filled too, which a real replay never has.
+	longestReplay := func(t *testing.T, r *v1alpha1.TakeCarePeakReview) {
+		longestReviewSpec(t, r)
+		r.Annotations = nil
+		r.Spec.Trigger, r.Spec.Peaks = v1alpha1.PeakReviewTriggerAfter, r.Spec.Peaks[:1]
+		lastApplied(t, r)
+	}
+	recorded := func(fill func(*testing.T, *v1alpha1.TakeCarePeakReviewStatus)) func(*testing.T, *v1alpha1.TakeCarePeakReviewStatus) {
+		return func(t *testing.T, st *v1alpha1.TakeCarePeakReviewStatus) {
+			fill(t, st)
+			st.Record = longestRecord(t)
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		spec func(*testing.T, *v1alpha1.TakeCarePeakReview)
 		fill func(*testing.T, *v1alpha1.TakeCarePeakReviewStatus)
 	}{
+		{"every byte cap at the longest findings, the record's included", longestReplay, recorded(longestFindings)},
+		{"every byte cap at the longest closes, the record's included", longestReplay, recorded(longestCloses)},
 		{"1,000 realistic lines and full lists", func(*testing.T, *v1alpha1.TakeCarePeakReview) {}, realistic},
 		{"the byte caps at the longest findings, under the longest spec", longestReviewSpec, longestFindings},
 		{"the byte caps at the longest closes, under the longest spec", longestReviewSpec, longestCloses},
@@ -651,7 +668,11 @@ func TestPeakReviewStatusSizeAtItsBound(t *testing.T) {
 			r.Status.MetricsRoute = &v1alpha1.MetricsRouteProof{Connector: strings.Repeat("c", 253), RuleDigest: "sha256:" + strings.Repeat("a", 64),
 				Verdict: v1alpha1.MetricsRouteToolListRefused, CheckedAt: win.From}
 			floor := jsonSize(t, r.Status.Plan.Floor) + jsonSize(t, r.Status.Plan.FloorIncomplete)
-			results := jsonSize(t, r.Status) - floor
+			record := 0
+			if r.Status.Record != nil {
+				record = jsonSize(t, r.Status.Record)
+			}
+			results := jsonSize(t, r.Status) - floor - record
 			// The collector's cap counts the result lists' values. What is
 			// left of the status beside them is the slack: the keys "peaks",
 			// "findings", "verdicts", "plan" with its "changes", "floor" and
@@ -674,8 +695,8 @@ func TestPeakReviewStatusSizeAtItsBound(t *testing.T) {
 				t.Fatal(err)
 			}
 			size := jsonSize(t, &stored)
-			t.Logf("%d floor lines (%d bytes), %d findings, %d changes (results %d bytes), spec %d bytes, annotations %d bytes, managedFields %d bytes: %d bytes stored",
-				len(stored.Status.Plan.Floor), floor, len(stored.Status.Findings), len(stored.Status.Plan.Changes), results,
+			t.Logf("record %d bytes, %d floor lines (%d bytes), %d findings, %d changes (results %d bytes), spec %d bytes, annotations %d bytes, managedFields %d bytes: %d bytes stored",
+				record, len(stored.Status.Plan.Floor), floor, len(stored.Status.Findings), len(stored.Status.Plan.Changes), results,
 				jsonSize(t, stored.Spec), jsonSize(t, stored.Annotations), jsonSize(t, stored.ManagedFields), size)
 			if size >= maxStoredBytes {
 				t.Errorf("the stored review is %d bytes, want under %d", size, maxStoredBytes)
@@ -683,6 +704,140 @@ func TestPeakReviewStatusSizeAtItsBound(t *testing.T) {
 		})
 	}
 }
+
+// pastRecord is a record of the winter peak, one entry in each list.
+func pastRecord() *v1alpha1.PastPeakRecord {
+	facts := []v1alpha1.PeakFact{{Name: "maxReplicas", Value: "8", From: "HorizontalPodAutoscaler/checkout: spec.maxReplicas"}}
+	wl := v1alpha1.WorkloadRef{Namespace: nsShop, Kind: v1alpha1.WorkloadDeployment, Name: wlCheckout}
+	return &v1alpha1.PastPeakRecord{
+		Coach: v1alpha1.PastPeakCoach{Namespace: testNamespace, Kind: v1alpha1.KindTakeCareCoach, Name: "coach", UID: "0b0f3c1e-1b7a-4c0e-9f0e-2f6d8a7c5b4d"},
+		Peak: v1alpha1.ReviewedPeak{Name: peakWinter, Start: at("2027-01-07T07:00:00Z"), End: at("2027-01-07T22:00:00Z"), LoadPercent: 300,
+			Baseline: "2026-12-24T07:00:00Z/2026-12-24T22:00:00Z"},
+		Namespaces: []v1alpha1.Namespace{nsShop}, Level: v1alpha1.LevelApprentice, RecordedAt: at("2027-01-08T00:01:00Z"),
+		ObservedLoadPercent: new(int32(270)), ObjectsReadAt: ptrAt("2027-01-08T00:00:00Z"),
+		Findings: []v1alpha1.PastPeakFinding{{Check: v1alpha1.CheckPastHPA, Severity: v1alpha1.PeakGave,
+			Object: v1alpha1.ObjectReference{Group: groupAutoscaling, Kind: kindHPA, Namespace: nsShop, Name: wlCheckout}, Facts: facts}},
+		BlindSpots: []v1alpha1.PeakBlindSpot{{Reason: v1alpha1.PeakBlindNoSeries, Workload: &wl, Checks: []v1alpha1.PeakCheck{v1alpha1.CheckPastThrottled}}},
+		Settings:   []v1alpha1.PastPeakSettings{{Namespace: nsShop, Workload: &wl, Values: facts}},
+		Runs:       []v1alpha1.PastPeakRun{{Kind: string(v1alpha1.VerdictOnInvestigation), Name: "inv-1", StartedAt: at("2027-01-07T09:00:00Z")}},
+	}
+}
+
+// longestRecord is a record at its longest values, filled up to its cap.
+func longestRecord(t *testing.T) *v1alpha1.PastPeakRecord {
+	t.Helper()
+	r := pastRecord()
+	r.Coach.Namespace, r.Coach.Name = v1alpha1.Namespace(strings.Repeat("n", 63)), padded("coach", 253)
+	r.Peak.Name, r.Level = v1alpha1.PeakName(strings.Repeat("p", 40)), v1alpha1.LevelPractitioner
+	r.Namespaces = nil
+	for i := range 64 {
+		r.Namespaces = append(r.Namespaces, v1alpha1.Namespace(padded(fmt.Sprintf("n%02d", i), 63)))
+	}
+	r.Omitted = &v1alpha1.PastPeakOmitted{Findings: 1 << 30, BlindSpots: 1 << 30, Settings: 1 << 30, Runs: 1 << 30}
+	facts := make([]v1alpha1.PeakFact, 20)
+	for i := range facts {
+		facts[i] = v1alpha1.PeakFact{Name: strings.Repeat("f", 63), Value: strings.Repeat(costliest, 253), From: strings.Repeat("q", 253)}
+	}
+	r.Settings = []v1alpha1.PastPeakSettings{{Namespace: r.Namespaces[0], Values: facts}}
+	for range v1alpha1.MaxPastPeakSettings - 1 {
+		r.Settings = append(r.Settings, r.Settings[0])
+		if jsonSize(t, r) > v1alpha1.MaxPastPeakRecordBytes {
+			r.Settings = r.Settings[:len(r.Settings)-1]
+			break
+		}
+	}
+	// Then runs, down to the last entry the cap admits.
+	r.Runs = nil
+	for range v1alpha1.MaxPastPeakRuns {
+		r.Runs = append(r.Runs, v1alpha1.PastPeakRun{Kind: string(v1alpha1.VerdictOnInvestigation), Name: strings.Repeat("r", 253), StartedAt: r.RecordedAt})
+		if jsonSize(t, r) > v1alpha1.MaxPastPeakRecordBytes {
+			r.Runs = r.Runs[:len(r.Runs)-1]
+			break
+		}
+	}
+	return r
+}
+
+// The record of a past peak (spec 19 §5.1): on an AfterPeak review only,
+// written once, within its lists' bounds.
+func TestPastPeakRecordValidation(t *testing.T) {
+	ctx := context.Background()
+	const wantAfter, wantOnce = "only an AfterPeak review carries a record", "the record of a past peak is written once"
+	write := func(t *testing.T, r *v1alpha1.TakeCarePeakReview, trigger v1alpha1.PeakReviewTrigger, rec *v1alpha1.PastPeakRecord) error {
+		t.Helper()
+		r.Spec.Trigger = trigger
+		if err := k8sClient.Create(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = k8sClient.Delete(ctx, r) })
+		r.Status.Phase, r.Status.Record = v1alpha1.RunRunning, rec
+		return k8sClient.Status().Update(ctx, r)
+	}
+	for _, tc := range []struct {
+		trigger v1alpha1.PeakReviewTrigger
+		want    string
+	}{
+		{v1alpha1.PeakReviewTriggerAfter, ""},
+		{v1alpha1.PeakReviewTriggerBefore, wantAfter},
+		{v1alpha1.PeakReviewTriggerDeclared, wantAfter},
+		{v1alpha1.PeakReviewTriggerOnDemand, wantAfter},
+	} {
+		t.Run(string(tc.trigger), func(t *testing.T) {
+			checkError(t, write(t, peakReviewFixture(), tc.trigger, pastRecord()), tc.want)
+			// Without a record, every trigger takes a status.
+			checkError(t, write(t, peakReviewFixture(), tc.trigger, nil), "")
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*v1alpha1.PastPeakRecord)
+		want   string
+	}{
+		{"every list at its bound", func(r *v1alpha1.PastPeakRecord) {
+			r.Findings = repeated(r.Findings[0], v1alpha1.MaxPastPeakFindings)
+			r.BlindSpots = repeated(r.BlindSpots[0], v1alpha1.MaxPastPeakBlindSpots)
+			r.Settings = repeated(r.Settings[0], v1alpha1.MaxPastPeakSettings)
+			r.Runs = repeated(r.Runs[0], v1alpha1.MaxPastPeakRuns)
+		}, ""},
+		{"a finding too many", func(r *v1alpha1.PastPeakRecord) {
+			r.Findings = repeated(r.Findings[0], v1alpha1.MaxPastPeakFindings+1)
+		}, "status.record.findings"},
+		{"a blind spot too many", func(r *v1alpha1.PastPeakRecord) {
+			r.BlindSpots = repeated(r.BlindSpots[0], v1alpha1.MaxPastPeakBlindSpots+1)
+		}, "status.record.blindSpots"},
+		{"a setting too many", func(r *v1alpha1.PastPeakRecord) {
+			r.Settings = repeated(r.Settings[0], v1alpha1.MaxPastPeakSettings+1)
+		}, "status.record.settings"},
+		{"a run too many", func(r *v1alpha1.PastPeakRecord) { r.Runs = repeated(r.Runs[0], v1alpha1.MaxPastPeakRuns+1) }, "status.record.runs"},
+		{"a future peak's check", func(r *v1alpha1.PastPeakRecord) { r.Findings[0].Check = v1alpha1.CheckHPAMax }, "comes from a check of the past peaks"},
+		{"a future peak's severity", func(r *v1alpha1.PastPeakRecord) { r.Findings[0].Severity = v1alpha1.PeakGives }, "is Gave or WouldHaveGiven"},
+		{"another role", func(r *v1alpha1.PastPeakRecord) { r.Coach.Kind = v1alpha1.KindTakeCareMecano }, "status.record.coach.kind"},
+		{"no scope", func(r *v1alpha1.PastPeakRecord) { r.Namespaces = []v1alpha1.Namespace{} }, "status.record.namespaces"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := pastRecord()
+			tc.change(rec)
+			checkError(t, write(t, peakReviewFixture(), v1alpha1.PeakReviewTriggerAfter, rec), tc.want)
+		})
+	}
+	t.Run("written once", func(t *testing.T) {
+		r := peakReviewFixture()
+		checkError(t, write(t, r, v1alpha1.PeakReviewTriggerAfter, nil), "")
+		r.Status.Record = pastRecord()
+		checkError(t, k8sClient.Status().Update(ctx, r), "")
+		r.Status.Phase = v1alpha1.RunFailed
+		checkError(t, k8sClient.Status().Update(ctx, r), "")
+		changed := r.DeepCopy()
+		changed.Status.Record.ObservedLoadPercent = new(int32(100))
+		checkError(t, k8sClient.Status().Update(ctx, changed), wantOnce)
+		gone := r.DeepCopy()
+		gone.Status.Record = nil
+		checkError(t, k8sClient.Status().Update(ctx, gone), wantOnce)
+	})
+}
+
+// repeated is n times x.
+func repeated[T any](x T, n int) []T { return slices.Repeat([]T{x}, n) }
 
 // maxStoredBytes is what a stored Coach or review stays under, 1.25 MiB:
 // etcd refuses a request past 1.5 MiB by default.

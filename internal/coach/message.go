@@ -48,16 +48,22 @@ const (
 	// they are context for the agent, which writes nothing of them, and a
 	// wide scope has a thousand lines.
 	maxFloorBytes = 64 << 10
+	// maxRecordsBytes is what the records of the last peaks take together,
+	// each an equal share: one alone may hold MaxPastPeakRecordBytes, half
+	// the message.
+	maxRecordsBytes = 64 << 10
 )
 
 // Previous is the last completed review of a peak: its verdict and its
 // findings' ids, read from the operator's own records, never its texts.
+// LeftOut counts the findings on a namespace the scope no longer has.
 type Previous struct {
 	Peak     v1alpha1.PeakName    `json:"peak"`
 	Review   string               `json:"review"`
 	Started  *metav1.Time         `json:"started,omitempty"`
 	Verdict  v1alpha1.PeakVerdict `json:"verdict,omitempty"`
 	Findings []string             `json:"findings"`
+	LeftOut  int                  `json:"findingsLeftOut,omitempty"`
 }
 
 // Request is what one review asks the agent.
@@ -67,7 +73,26 @@ type Request struct {
 	// Level is the level the review runs at.
 	Level    v1alpha1.Level
 	Previous []Previous
+	// Records are what the operator kept of the last peak of each one's
+	// name, none for a peak without one.
+	Records []v1alpha1.PastPeakRecord
+	// RecordsLeftOut are the peaks whose last record covers a namespace the
+	// scope no longer has: the message says so, without its name.
+	RecordsLeftOut []v1alpha1.PeakName
 }
+
+// scopeChanged is why a record is left out, in the agent's message.
+const scopeChanged = "a record exists and is not given: the Coach's scope changed since"
+
+// leftOut stands for a record that is not given.
+type leftOut struct {
+	Peak v1alpha1.PeakName `json:"peak"`
+	Why  string            `json:"recordLeftOut"`
+}
+
+// leftOutBytes is the most a leftOut takes with its newline: a peak's name
+// has at most 40 characters.
+const leftOutBytes = 160
 
 // section is one list of facts, a JSON object per line; Left counts those
 // not shown.
@@ -88,6 +113,7 @@ var titles = [...]string{
 	"Blind spots, what was not read",
 	"Notes on the projections",
 	"Previous review of each peak",
+	"Record of the last peak of the same name",
 }
 
 // facts writes a list, up to most bytes of facts and, with their newlines,
@@ -110,11 +136,27 @@ func facts[T any](list []T, most, room int) (section, error) {
 	return s, nil
 }
 
+// shared are the peaks whose record is left out, then the records, each
+// within an equal share of the room left and its newline. They hold names and
+// values read from the clusters: facts writes them as it does the others.
+func shared(peaks []v1alpha1.PeakName, records []v1alpha1.PastPeakRecord, room int) []any {
+	out := make([]any, 0, len(peaks)+len(records))
+	for _, p := range peaks {
+		out = append(out, leftOut{Peak: p, Why: scopeChanged})
+	}
+	room -= len(peaks) * leftOutBytes
+	for _, rec := range records {
+		out = append(out, collect.Capped(rec, room/len(records)-1))
+	}
+	return out
+}
+
 // Message renders the review's request to the agent (spec 19 §9), within
 // MaxMessageBytes. The lists take their room in the order of what the agent
-// needs most, not in the message's: the previous reviews are cut first,
-// then the floor, then the notes, the blind spots, the changes and the
-// findings; each says how many of its lines are not shown.
+// needs most, not in the message's: the records of the last peaks are cut
+// first, then the previous reviews, the floor, the notes, the blind spots,
+// the changes and the findings; each says how many of its lines are not
+// shown, and a record how much of its own lists.
 func Message(r Request) (string, error) {
 	st := &r.Review.Status
 	plan := st.Plan
@@ -146,6 +188,7 @@ func Message(r Request) (string, error) {
 	put(4)(facts(plan.Floor, maxFloorBytes, room))
 	put(5)(facts(plan.FloorIncomplete, maxFloorBytes, room))
 	put(8)(facts(r.Previous, room, room))
+	put(9)(facts(shared(r.RecordsLeftOut, r.Records, min(maxRecordsBytes, room)), maxRecordsBytes, room))
 	if failed != nil {
 		return "", failed
 	}

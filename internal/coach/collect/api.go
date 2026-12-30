@@ -52,9 +52,18 @@ type Input struct {
 	// Metrics is the bound metrics connector; nil when this review has not
 	// proven its route, and nothing is then asked of it.
 	Metrics *Metrics
-	// Now is the review's start, the only clock the collector reads. A
-	// peak is past when its end is not after Now.
+	// Record asks for what the record of the review's past peak holds beside
+	// its results.
+	Record bool
+	// ObjectsWithin bounds the reading of the record's objects, which comes
+	// last; zero leaves it what ctx has left.
+	ObjectsWithin time.Duration
+	// Now is the review's start, by which everything is decided. A peak is
+	// past when its end is not after Now.
 	Now time.Time
+	// Clock dates the reading of the record's objects, and nothing else;
+	// without one it is dated Now.
+	Clock func() time.Time
 }
 
 // Result is what one review found: sorted, bounded and ready for the
@@ -77,6 +86,9 @@ type Result struct {
 	BlindSpots      []v1alpha1.PeakBlindSpot   `json:"blindSpots,omitempty"`
 	Notes           []v1alpha1.PeakNote        `json:"notes,omitempty"`
 	Counts          v1alpha1.PeakReviewCounts  `json:"counts"`
+	// Past is what the record of the review's past peak holds beside the
+	// lists above; nil unless Input.Record asked for it.
+	Past *Past `json:"-"`
 	// Queries are the catalog's queries asked, by id: for the trace, not
 	// the record.
 	Queries []Asked `json:"-"`
@@ -99,7 +111,9 @@ var ErrUnknownPeak = errors.New("the Coach declares no such peak")
 
 // Collect reads the objects and the series and returns the review's facts.
 // It returns an error only when ctx ends or for ErrUnknownPeak, and then no
-// Result; what it could not read is a blind spot of the Result.
+// Result; what it could not read is a blind spot of the Result. The end of
+// the time while the record's objects are read is one too: the series, which
+// do not last, are read by then.
 func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 	rv := &review{metrics: in.Spec.Connectors.Metrics, headroom: defaultHeadroom, warmup: defaultWarmup}
 	if own := in.Spec.Readiness.HeadroomPercent; own != nil {
@@ -116,9 +130,10 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 	if in.Metrics != nil && !in.Metrics.NotReady {
 		m = &meters{caller: caller, endpoint: in.Metrics.Endpoint}
 	}
+	k := rv.keeper(in)
 	// The objects say how things stand now: nothing on a past peak.
 	if len(rv.future) > 0 {
-		spaces, err := read(ctx, caller, in, rv)
+		spaces, err := read(ctx, caller, in, mcp.CoachKinds, rv)
 		if err != nil {
 			return Result{}, fmt.Errorf("collect the scope's objects: %w", err)
 		}
@@ -148,11 +163,19 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 		}
 	}
 	if m != nil {
-		if err := m.past(ctx, rv, in.Spec.Scope.Namespaces, in.Now); err != nil {
+		if err := m.past(ctx, rv, k, in.Spec.Scope.Namespaces, in.Now); err != nil {
 			return Result{}, fmt.Errorf("read the past peaks: %w", err)
 		}
 	}
+	if k != nil {
+		if err := k.objects(ctx, caller, in); err != nil {
+			return Result{}, fmt.Errorf("collect the record's objects: %w", err)
+		}
+	}
 	out := rv.result()
+	if k != nil {
+		out.Past = k.past(rv)
+	}
 	if m != nil {
 		out.Queries = m.tally
 	}
