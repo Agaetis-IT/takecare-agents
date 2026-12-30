@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# go for hack/bench-intendant-test.sh: "go build -o FILE" writes the stub
+# scorer, next to this file.
+set -euo pipefail
+echo "go $*" >>"${STUB_DIR}/calls"
+[[ "$1 $2" == "build -o" ]] || { echo "go stub: unexpected call: $*" >&2; exit 1; }
+cp "$(dirname "$0")/score" "$3"

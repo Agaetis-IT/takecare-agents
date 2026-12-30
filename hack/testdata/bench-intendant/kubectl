@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# kubectl for hack/bench-intendant-test.sh: the demo Intendant, its Map and
+# its surveys, from files in STUB_DIR. STUB_READY (True) is the Intendant's
+# condition, False for its first STUB_READY_AFTER reads (0); its
+# lastMapRevision is empty for its first STUB_REVISION_AFTER reads (0);
+# STUB_ABSENT says that there is no Intendant.
+# STUB_COSTS (space-separated amounts, the last one repeated; "none"
+# for a run whose usage was not read) are the surveys' estimated costs, in
+# order. The Intendant sees a new revision at each kubectl replace of its
+# Map.
+set -euo pipefail
+echo "kubectl $*" >>"${STUB_DIR}/calls"
+args="$*"
+case "$args" in
+  *"get takecareintendant intendant -o jsonpath={.metadata.name}"*)
+    [[ -z "${STUB_ABSENT:-}" ]] || { echo "Error from server (NotFound)" >&2; exit 1; }
+    printf intendant ;;
+  *"get takecareintendant intendant -o jsonpath="*'type=="Ready"'*)
+    reads="$(grep -c 'type=="Ready"' "${STUB_DIR}/calls")"
+    if ((reads <= ${STUB_READY_AFTER:-0})); then printf False; else printf '%s' "${STUB_READY:-True}"; fi ;;
+  *"get takecareintendant intendant -o jsonpath={.status.lastMapRevision}"*)
+    reads="$(grep -c 'jsonpath={.status.lastMapRevision}' "${STUB_DIR}/calls")"
+    ((reads <= ${STUB_REVISION_AFTER:-0})) || printf 'rev-%s' "$(grep -c '^map ' "${STUB_DIR}/calls" || true)" ;;
+  *"get takecareintendant intendant -o jsonpath={.spec.model.name}"*) printf default ;;
+  *"get takecaresurveys -o jsonpath="*) ;;
+  *"get configmap takecare-demo-map -o json"*)
+    jq -n '{metadata: {name: "takecare-demo-map", resourceVersion: "7"},
+      data: {"map__service__billing-api.yaml": "kind: service\nspec:\n  documentedBy: [runbook/proxy-timeout]\n"}}' ;;
+  "replace -f "*)
+    if grep -q documentedBy "$3"; then echo "map demo" >>"${STUB_DIR}/calls"; else echo "map bench" >>"${STUB_DIR}/calls"; fi ;;
+  "apply -f -")
+    sed -n 's/^metadata: {name: \([^,]*\),.*/survey \1/p' >>"${STUB_DIR}/calls" ;;
+  *"get takecaresurvey "*" -o jsonpath={.status.phase}"*) printf Completed ;;
+  *"get takecaresurvey "*" -o json"*)
+    read -r -a costs <<<"${STUB_COSTS:-0.0100}"
+    run=$(($(grep -c '^survey ' "${STUB_DIR}/calls") - 1))
+    ((run < ${#costs[@]})) || run=$((${#costs[@]} - 1))
+    jq -n --arg c "${costs[$run]}" '{status: ({phase: "Completed"}
+      + if $c == "none" then {} else {usage: {estimatedCost: ($c + " USD")}} end)}' ;;
+  *"get takecareplatform -o json"*) echo '{"items": [{"spec": {"models": [{"name": "default", "model": "stub-model"}]}}]}' ;;
+  *) echo "kubectl stub: unexpected call: $args" >&2; exit 1 ;;
+esac
