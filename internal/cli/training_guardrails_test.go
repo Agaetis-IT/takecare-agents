@@ -186,6 +186,17 @@ func TestTrainingPlant(t *testing.T) {
 	if out, errOut := text(); code != ExitOK || strings.Contains(out, "stays planted") || !strings.HasSuffix(out, "no flaw is planted\n") {
 		t.Errorf("healed elsewhere: exit %d\n%s\n%s", code, out, errOut)
 	}
+	// Another command's flaw is there once the sweep ended: the Pisteur
+	// missed nothing, and what is planted is left to that command.
+	f = &fakeFlaw{}
+	p.Status.Findings = nil
+	f.healer = func() { f.flaw = &training.Planted{Check: "SUP-01", Since: testNow, Namespace: demoApps} }
+	a, text = guardrailTraining(t, "", terminal, p, nil, f)
+	code = a.run(t.Context(), []string{cmdTraining, trainPisteur, flagPlant, plantMCP03})
+	if out, errOut := text(); code != ExitError || f.healed != 0 || strings.Contains(errOut, "missed") || !strings.Contains(errOut, "the sweep is not judged") ||
+		strings.Contains(out, "[Y/n]") || !strings.HasSuffix(out, "the flaw for SUP-01 stays planted in demo-apps: takecare training pisteur --heal deletes it\n") {
+		t.Errorf("replaced elsewhere: exit %d, healed %d\n%s\n%s", code, f.healed, out, errOut)
+	}
 }
 
 // interrupting is a terminal where the person types Ctrl-C at the first
@@ -420,6 +431,15 @@ func TestTrainingRanger(t *testing.T) {
 	}
 	if out, _ := text(); !strings.Contains(out, "level Apprentice\nenforced: no (AuditOnly: the guards audit)\nMarkers: 0\ncaps: none\nmasks: none\nfilters: none\n") {
 		t.Errorf("an Apprentice:\n%s", out)
+	}
+	// One the operator has not looked at yet has no count.
+	rg.Status = v1alpha1.TakeCareRangerStatus{}
+	a, text = guardrailTraining(t, "", false, demoPisteur(), rangerView{rg, nil, &training.RangerCounts{}, nil}, &fakeFlaw{})
+	if code := a.run(t.Context(), []string{cmdTraining, trainRanger}); code != ExitOK {
+		t.Errorf("exit %d", code)
+	}
+	if out, _ := text(); !strings.Contains(out, "\nMarkers: not known yet: it has no status\n") || strings.Contains(out, "Markers: 0") {
+		t.Errorf("no status yet:\n%s", out)
 	}
 }
 

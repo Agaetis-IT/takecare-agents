@@ -1,0 +1,4 @@
+Fixed
+
+- A `takecare` command whose standard input is `/dev/null`, as under cron or in a CI job, no longer takes it for a person at a terminal. It asks no question: it says which flag gives the answer, as with any other input that is no terminal, and `takecare training pisteur --plant` deletes its flaw without asking.
+- `takecare training pisteur --plant` no longer says that the Pisteur missed a finding when another terminal deleted or replaced the flaw during the wait, and leaves that terminal's flaw alone. `--heal` and `training reset` wait for a `--plant` that is creating its flaw, so that they never delete half of it. Before the Pisteur's first completed sweep, `--heal` says that the findings are not known, and `training ranger` no longer shows `Markers: 0` for a Ranger that has no status yet.
