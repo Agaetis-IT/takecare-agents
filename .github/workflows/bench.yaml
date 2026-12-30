@@ -211,8 +211,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - env:
+          ATTEMPT: ${{ github.run_attempt }}
           PLAN: ${{ needs.plan.result }}
           SERIES: ${{ needs.series.result }}
+        # A re-run plays no series: it is never a pass.
         run: |
-          echo "plan: ${PLAN}, series: ${SERIES}" | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$PLAN" = success && test "$SERIES" = success
+          echo "attempt: ${ATTEMPT}, plan: ${PLAN}, series: ${SERIES}" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$ATTEMPT" = 1 && test "$PLAN" = success && test "$SERIES" = success
