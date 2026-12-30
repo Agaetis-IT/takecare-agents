@@ -147,6 +147,9 @@ func (s *space) request(w *workload, c container, r corev1.ResourceName) (has, s
 	if v := w.vpa(); v != nil && v.sets(c, r) {
 		return true, true
 	}
+	// A zero is one that is set: Kubernetes fills only what is absent, from
+	// the limit (defaults.go, SetDefaults_Pod) or a LimitRange (admission.go,
+	// mergeContainerResources), at 1.36 and 1.37 alike.
 	if own := c.resources.request(r); own != nil {
 		return true, !own.IsZero()
 	}

@@ -216,6 +216,8 @@ var errNoBib = errors.New("the operator's Bib token source is not set")
 // sorted by name. A name the server sends twice is returned twice: the
 // tool-set digest refuses it (spec 18 §3.2).
 func (c *Client) ListTools(ctx context.Context, ep Endpoint) ([]Tool, error) {
+	ctx, ep, done := c.bounded(ctx, ep)
+	defer done()
 	session, err := c.connect(ctx, ep)
 	if err != nil {
 		return nil, err
@@ -352,6 +354,8 @@ func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[st
 	if !ep.Allowed(tool, args) {
 		return Result{}, fmt.Errorf("%w: %s on a connector of types %v", ErrCallForbidden, tool, ep.Types)
 	}
+	ctx, ep, done := c.bounded(ctx, ep)
+	defer done()
 	session, err := c.connect(ctx, ep)
 	if err != nil {
 		return Result{}, err
@@ -359,6 +363,9 @@ func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[st
 	defer session.Close() //nolint:errcheck // see ListTools
 	res, err := session.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
+		if errors.Is(context.Cause(ctx), errCoachBody) {
+			err = errCoachBody // rather than that ctx was canceled
+		}
 		return Result{}, fmt.Errorf("tools/call %s on %s: %w", tool, ep.URL, err)
 	}
 	out := Result{IsError: res.IsError}
@@ -383,9 +390,6 @@ func (c *Client) connect(ctx context.Context, ep Endpoint) (*sdk.ClientSession, 
 		httpClient = ep.HTTP
 	}
 	httpClient = noRedirect(httpClient)
-	if ep.Coach {
-		httpClient = withBodyLimit(httpClient, maxCoachBody)
-	}
 	if len(ep.Headers) > 0 {
 		httpClient = withHeaders(httpClient, ep.Headers)
 	}

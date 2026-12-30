@@ -237,7 +237,8 @@ func TestSmallOnce(t *testing.T) {
 // An answer the client refuses for its size was read all the same: it
 // counts, so that a scope of such objects ends too.
 func TestRefusedCounts(t *testing.T) {
-	want := map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindConnectorNotReady: 8, v1alpha1.PeakBlindAnswerCut: 12}
+	// The 8th is not read past what is left of the 64 MiB: it is cut.
+	want := map[v1alpha1.PeakBlindSpotReason]int{v1alpha1.PeakBlindConnectorNotReady: 7, v1alpha1.PeakBlindAnswerCut: 13}
 	if diff := cmp.Diff(want, byReason(through(t, newHeavy(20, 2*entries)))); diff != "" {
 		t.Errorf("blind spots (-want +got):\n%s", diff)
 	}

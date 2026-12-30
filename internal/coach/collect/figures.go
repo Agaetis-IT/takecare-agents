@@ -152,7 +152,7 @@ func (s *space) figures(w *workload, u *usage, load int32, pods, headroom int) [
 			if f.moved = v != nil && v.sets(c, r); f.moved {
 				f.follows = v.mode != vpaInitial
 				f.vague = s.torn(c.resources, r, false) || s.torn(c.resources, r, true)
-				if f.given = f.asked == nil; f.given {
+				if f.given = f.asked == nil || f.asked.IsZero(); f.asked == nil {
 					f.asked = v.targets[c.name].of(r)
 				}
 			}

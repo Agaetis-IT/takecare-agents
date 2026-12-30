@@ -269,6 +269,9 @@ func (w *workload) raisable(f *figure) bool { return f.name == "" || !w.leveled(
 // request the scheduler counts, the pod's own when it has one.
 func (s *space) requestUse(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa, f *figure, found *passed) {
 	asked := units(f.r, f.asked)
+	if f.given {
+		asked = units(f.r, v.targets[f.name].of(f.r))
+	}
 	if f.r != corev1.ResourceCPU || f.follows || f.name != "" && w.pod.request(f.r) != nil || 2*f.need <= 3*asked {
 		return
 	}

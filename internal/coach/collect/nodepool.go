@@ -295,7 +295,7 @@ func (m *meters) autoscaling(ctx context.Context, rv *review, in Input, scaler *
 	b := &batch{cluster: cl, space: &space{connector: cl.Connector}, kind: mcp.CoachNodePool}
 	list := &job{batch: b}
 	r := &reader{caller: m.caller, left: maxPools * maxBytes / maxGets}
-	if err := r.run(ctx, []*job{list}); err != nil {
+	if err := r.run(ctx, []*job{list}, false); err != nil {
 		return nil, err
 	}
 	if len(list.names) > maxPools {
@@ -304,7 +304,7 @@ func (m *meters) autoscaling(ctx context.Context, rv *review, in Input, scaler *
 	for _, name := range list.names {
 		b.gets = append(b.gets, &job{batch: b, name: name})
 	}
-	if err := r.run(ctx, b.gets); err != nil {
+	if err := r.run(ctx, b.gets, false); err != nil {
 		return nil, err
 	}
 	for _, j := range append([]*job{list}, b.gets...) {

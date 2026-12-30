@@ -319,6 +319,19 @@ func (p *proofStage) unstuck(names ...string) {
 	})
 }
 
+// unsaid removes what the gateway said of a policy.
+func (p *proofStage) unsaid(name string) {
+	p.t.Helper()
+	u, err := p.get(routes.PolicyGVK, ns, name)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	delete(u.Object, statusField)
+	if err := p.c.Status().Update(context.Background(), u); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
 func (p *proofStage) scope(names ...v1alpha1.Namespace) {
 	p.t.Helper()
 	p.update(p.t, p.name, func(c *v1alpha1.TakeCareCoach) { c.Spec.Scope.Namespaces = names })

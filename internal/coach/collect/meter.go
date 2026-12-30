@@ -17,9 +17,9 @@ import (
 // errLarge ends the reading of an answer past its call's limit.
 var errLarge = errors.New("the answer is large")
 
-// meter counts the bytes one call reads, as they arrive. Past limit, when
-// there is one, it ends the call: decoding an answer takes many times its
-// size, so what is not read is what keeps the memory bounded.
+// meter counts the bytes one call reads, as they arrive. Past limit it ends
+// the call: decoding an answer takes many times its size, so what is not read
+// is what keeps the memory bounded.
 type meter struct {
 	limit int64
 	read  atomic.Int64
@@ -27,7 +27,7 @@ type meter struct {
 }
 
 // over says whether the call was ended for its size.
-func (m *meter) over() bool { return m.limit > 0 && m.read.Load() > m.limit }
+func (m *meter) over() bool { return m.read.Load() > m.limit }
 
 // endpoint is the endpoint with its responses read through the meter.
 func (m *meter) endpoint(c *mcp.Client, ep mcp.Endpoint) mcp.Endpoint {

@@ -4,10 +4,15 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,6 +46,81 @@ func TestCoachBody(t *testing.T) {
 			}
 			if err == nil && (len(res.Text) != tc.size || res.Texts != 1) {
 				t.Errorf("%d bytes in %d texts, want %d in one", len(res.Text), res.Texts, tc.size)
+			}
+		})
+	}
+}
+
+// The bound holds for a whole call, over the responses its answer comes in,
+// and ends it at once: nothing is asked for again.
+func TestCoachBodyOfACall(t *testing.T) {
+	const wait = 20 * time.Second
+	for _, tc := range []struct {
+		name string
+		// each is the size of one response; the answer comes in the last.
+		each, responses int
+		coach, fails    bool
+		resumed         int64
+	}{
+		{"one response past it", maxCoachBody + 1, 1, true, true, 0},
+		{"three responses past it together", maxCoachBody*2/5 + 1, 3, true, true, 2},
+		{"three on another endpoint", maxCoachBody*2/5 + 1, 3, false, false, 2},
+		{"three within it", maxCoachBody / 4, 3, true, false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var resumed atomic.Int64
+			var id atomic.Value
+			// One response is an event stream: where it resumes, then a
+			// notification or the answer.
+			respond := func(w http.ResponseWriter, n int) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				text := strings.Repeat("x", tc.each)
+				_, _ = fmt.Fprintf(w, "id: %d_0\nretry: 1\ndata: \n\n", n)
+				if n < tc.responses {
+					_, _ = fmt.Fprintf(w, "id: %d_1\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":%q}}\n\n", n, text)
+					return
+				}
+				_, _ = fmt.Fprintf(w, "id: %d_1\ndata: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":%q}]}}\n\n", n, id.Load(), text)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				switch {
+				case r.Method == http.MethodGet && r.Header.Get("Last-Event-ID") != "":
+					respond(w, int(resumed.Add(1))+1)
+				case r.Method != http.MethodPost:
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				case json.NewDecoder(r.Body).Decode(&req) != nil || len(req.ID) == 0:
+					w.WriteHeader(http.StatusAccepted)
+				case req.Method == "tools/call":
+					id.Store(string(req.ID))
+					respond(w, 1)
+				default:
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(req.ID)+`,"result":{"protocolVersion":"`+ProtocolRevision+`","capabilities":{"tools":{}},"serverInfo":{"name":"s","version":"1"}}}`)
+				}
+			}))
+			defer srv.Close()
+			ep := Endpoint{
+				URL: srv.URL, Coach: tc.coach, Namespaces: []string{scoped}, StateTools: map[string]bool{collectorList: true},
+				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster, v1alpha1.ConnectorReport},
+			}
+			start := time.Now()
+			res, err := (&Client{HTTP: &http.Client{Timeout: wait}}).Call(t.Context(), ep, collectorList, map[string]any{kAPIVersion: "v1", kKind: "LimitRange", kNamespace: scoped})
+			switch {
+			case tc.fails != errors.Is(err, errCoachBody) || tc.fails != (err != nil):
+				t.Errorf("Call = %v, want the bound's error: %t", err, tc.fails)
+			case err == nil && len(res.Text) != tc.each:
+				t.Errorf("%d bytes, want %d", len(res.Text), tc.each)
+			}
+			if n := resumed.Load(); n != tc.resumed {
+				t.Errorf("resumed %d times, want %d", n, tc.resumed)
+			}
+			if took := time.Since(start); took > wait/2 {
+				t.Errorf("the call took %v", took)
 			}
 		})
 	}

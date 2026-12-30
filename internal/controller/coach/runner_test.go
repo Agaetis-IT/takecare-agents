@@ -397,6 +397,12 @@ func TestAWriteIsForOneReview(t *testing.T) {
 	if rv := s.phase("r", v1alpha1.RunRunning, ""); rv.Status.SendContextID != "" {
 		t.Error("another review's send is recorded")
 	}
+	// Nor is another attempt of the same one.
+	first := s.phase("r", v1alpha1.RunRunning, "").DeepCopy()
+	s.status("r", func(st *v1alpha1.TakeCarePeakReviewStatus) { st.Attempts++ })
+	if err := w.write(t.Context(), first, recordSend("c")); !errors.Is(err, errNotRunning) {
+		t.Errorf("an earlier attempt's write: %v", err)
+	}
 }
 
 // A collector that hangs is stopped at half the timeout, and gives its

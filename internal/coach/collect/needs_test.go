@@ -108,6 +108,7 @@ func TestNeeds(t *testing.T) {
 		{"none where a VPA follows the use", appWith(half), vpa("v", "", "", recommended), ureq, 200, 20, cpu("5"), nil},
 		{"under Initial, today's pods", appWith(half), vpa("v", "Initial", "", recommended), ureq, 200, 20, cpu("0.8"), []string{"Deployment/api: projectedCpu=0.8 cpuRequest=0.5"}},
 		{"whose request only the VPA gives", appWith(""), vpa("v", "Initial", "", recommended), ureq, 200, 20, cpu("0.8"), []string{"Deployment/api: projectedCpu=0.8 cpuRequest=0.3 verticalPodAutoscaler=v"}},
+		{"in the place of a zero", appWith("requests: {cpu: 0}"), vpa("v", "Initial", "", recommended), ureq, 200, 20, cpu("0.8"), []string{"Deployment/api: projectedCpu=0.8 cpuRequest=0.3 verticalPodAutoscaler=v"}},
 		{"a VPA with no recommendation moves nothing", appWith(half), vpa("v", "", "", "{}"), ureq, 200, 20, cpu("0.8"),
 			[]string{"Deployment/api: projectedCpu=0.8 cpuRequest=0.5 verticalPodAutoscaler=v", ownRequest + "500m -> 960m"}},
 

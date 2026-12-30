@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -284,7 +285,9 @@ func read(ctx context.Context, caller Caller, in Input, kinds [][2]string, rv *r
 		}
 	}
 	r := &reader{caller: caller, left: maxBytes}
-	if err := r.run(ctx, lists); err != nil {
+	// The gets are still to come: what a namespace's lists leave of its part
+	// is not another's yet.
+	if err := r.run(ctx, lists, false); err != nil {
 		return nil, err
 	}
 	for _, j := range lists {
@@ -298,7 +301,7 @@ func read(ctx context.Context, caller Caller, in Input, kinds [][2]string, rv *r
 		}
 		gets = append(gets, b.gets...)
 	}
-	if err := r.run(ctx, gets); err != nil {
+	if err := r.run(ctx, gets, true); err != nil {
 		return nil, err
 	}
 	for _, b := range batches {
@@ -340,47 +343,100 @@ func budgetGets(batches []*batch, limit int) {
 }
 
 // reader runs a review's calls. left is how many bytes of answers it may
-// still read.
+// still keep, and used how many each namespace took.
 type reader struct {
 	caller Caller
 	left   int
+	used   map[*space]int
 }
 
-// run runs the calls, some at once, and those with a large answer one at a
-// time, each charged before the next. Past the byte budget the rest is cut:
-// not called, or dropped when it was. Only the operator's own client says
-// how much a call reads: through any other caller, each is alone.
-func (r *reader) run(ctx context.Context, jobs []*job) error {
-	_, measured := r.caller.(*mcp.Client)
-	for wave := range slices.Chunk(jobs, readWave) {
-		g, gctx := errgroup.WithContext(ctx)
-		g.SetLimit(readConcurrency)
-		for _, j := range wave {
-			if j.alone = !measured; measured && r.left >= 0 {
-				g.Go(func() error { return j.do(gctx, r.caller, maxTogether) })
-			}
+// run runs the calls within the byte budget, which the namespaces share as
+// they do the objects (budgetGets): each may use an equal part, and with
+// share, what those that are done leave goes to the others, call by call in
+// their order. What does not fit is cut.
+func (r *reader) run(ctx context.Context, jobs []*job, share bool) error {
+	if r.used == nil {
+		r.used = map[*space]int{}
+	}
+	for n := len(spacesOf(jobs)); n > 0; {
+		part := r.left
+		for s := range spacesOf(jobs) {
+			part += r.used[s]
 		}
-		if err := g.Wait(); err != nil {
+		over, err := r.round(ctx, jobs, part/n)
+		if err != nil {
 			return err
 		}
-		for _, j := range wave {
-			if j.alone && r.left >= 0 {
-				if err := j.do(ctx, r.caller, 0); err != nil {
-					return err
-				}
-			}
-			if r.left -= j.size; r.left < 0 && j.why == "" {
-				j.names, j.object, j.why = nil, nil, v1alpha1.PeakBlindAnswerCut
+		left := len(spacesOf(over))
+		if share && n > 1 && left == n {
+			// None is done: each had its part, and the rest goes in order.
+			if over, err = r.round(ctx, over, math.MaxInt); err != nil {
+				return err
 			}
 		}
+		if !share || left == n {
+			for _, j := range over {
+				j.why = v1alpha1.PeakBlindAnswerCut
+			}
+			return nil
+		}
+		jobs, n = over, left
 	}
 	return nil
 }
 
-// do calls and parses, so that no answer outlives its call. Past limit,
-// when there is one, the job is left to run alone.
+func spacesOf(jobs []*job) map[*space]bool {
+	out := map[*space]bool{}
+	for _, j := range jobs {
+		out[j.batch.space] = true
+	}
+	return out
+}
+
+// round runs the calls, some at once, and those with a large answer one at a
+// time, each charged before the next. It returns those of each namespace from
+// the first that would take it past its part: not called, or dropped when it
+// was. Only the operator's own client says how much a call reads: through any
+// other caller, each is alone.
+func (r *reader) round(ctx context.Context, jobs []*job, part int) ([]*job, error) {
+	_, measured := r.caller.(*mcp.Client)
+	full := map[*space]bool{}
+	var over []*job
+	for wave := range slices.Chunk(jobs, readWave) {
+		g, gctx := errgroup.WithContext(ctx)
+		g.SetLimit(readConcurrency)
+		for _, j := range wave {
+			if j.alone = !measured; measured && !full[j.batch.space] {
+				g.Go(func() error { return j.do(gctx, r.caller, maxTogether) })
+			}
+		}
+		if err := g.Wait(); err != nil {
+			return nil, err
+		}
+		for _, j := range wave {
+			s := j.batch.space
+			room := min(part-r.used[s], r.left)
+			if full[s] = full[s] || room <= 0; j.alone && !full[s] {
+				if err := j.do(ctx, r.caller, int64(room)); err != nil {
+					return nil, err
+				}
+			}
+			if full[s] = full[s] || j.alone || j.size > room; full[s] {
+				*j = job{batch: j.batch, name: j.name}
+				over = append(over, j)
+				continue
+			}
+			r.used[s] += j.size
+			r.left -= j.size
+		}
+	}
+	return over, nil
+}
+
+// do calls and parses, so that no answer outlives its call. Past limit the
+// answer is not read, and the job is left to run alone.
 func (j *job) do(ctx context.Context, caller Caller, limit int64) error {
-	b, tool := j.batch, toolList
+	b, tool, alone := j.batch, toolList, j.alone
 	if j.name != "" {
 		tool = toolGet
 	}
@@ -390,7 +446,7 @@ func (j *job) do(ctx context.Context, caller Caller, limit int64) error {
 		return err
 	}
 	j.size, j.why = len(res.Text)+len(res.Structured), why
-	if limit == 0 {
+	if alone {
 		// A refused answer was read too.
 		j.size = max(j.size, int(m.read.Load()))
 	}

@@ -89,7 +89,9 @@ func (w *Runner) metrics(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c
 		return nil, nil
 	}
 	bound := min(maxProofWait, timeout/8)
-	proof, err := w.prove(ctx, p, bound)
+	// A review resumed that proved the route already: the controller may be
+	// opening it on that proof.
+	proof, err := w.proven(ctx, p, bound, rv.Status.MetricsRoute != nil)
 	switch {
 	case err != nil:
 		logger.Error(nil, "read the metrics route's policies", "connector", name, "class", classOf(err))
@@ -157,23 +159,52 @@ func (w *Runner) inForce(ctx context.Context, p *metricsPath) (rule routes.CallR
 	return rule, open, problem, err
 }
 
+// proven is the proof of prove within bound. Where the route may be opening,
+// it waits, within the same bound, for policies that are not in force, and
+// proves again a route whose policies changed under the canaries.
+func (w *Runner) proven(ctx context.Context, p *metricsPath, bound time.Duration, opening bool) (*v1alpha1.MetricsRouteProof, error) {
+	deadline := w.now().Add(bound)
+	cctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	for {
+		proof, settled, err := w.prove(cctx, p)
+		if err != nil || settled || !opening || !w.now().Before(deadline) || !w.pause(cctx) {
+			return proof, err
+		}
+	}
+}
+
+// pause waits between two looks at the route, and says whether ctx goes on.
+func (w *Runner) pause(ctx context.Context) bool {
+	clock := w.Clock
+	if clock == nil {
+		clock = runs.WallClock
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-clock.After(cmp.Or(w.RoutePoll, defaultRoutePoll)):
+		return true
+	}
+}
+
 // prove sends the canaries once the route's policies are in force, and
 // reads the policies again: one that changed meanwhile, whatever the
-// canaries met, is not proven. Nil when no canary was sent.
-func (w *Runner) prove(ctx context.Context, p *metricsPath, bound time.Duration) (*v1alpha1.MetricsRouteProof, error) {
+// canaries met, is not proven. Nil when no canary was sent. settled says
+// that the policies were in force and did not change.
+func (w *Runner) prove(ctx context.Context, p *metricsPath) (proof *v1alpha1.MetricsRouteProof, settled bool, err error) {
 	before, _, problem, err := w.inForce(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if problem != "" {
 		log.FromContext(ctx).Info("the metrics route is not proven: a policy is not in force", "connector", p.connector, "problem", problem)
-		return nil, nil
+		return nil, false, nil
 	}
-	cctx, cancel := context.WithTimeout(ctx, bound)
-	defer cancel()
-	cctx, span := w.tracer().Start(cctx, spanCanary, trace.WithAttributes(attribute.String(semconv.PeakReviewConnector, p.connector)))
+	settled = true
+	ctx, span := w.tracer().Start(ctx, spanCanary, trace.WithAttributes(attribute.String(semconv.PeakReviewConnector, p.connector)))
 	defer span.End()
-	got, code := w.Canary.QueryCanaries(cctx, p.ep, p.admitted, goneFrom(p.scope, before.Namespaces))
+	got, code := w.Canary.QueryCanaries(ctx, p.ep, p.admitted, goneFrom(p.scope, before.Namespaces))
 	span.SetAttributes(attribute.String(semconv.CallRuleVerdict, string(got)))
 	if code != 0 {
 		span.SetAttributes(attribute.Int(semconv.HTTPResponseStatusCode, code))
@@ -182,36 +213,27 @@ func (w *Runner) prove(ctx context.Context, p *metricsPath, bound time.Duration)
 	if verdict == v1alpha1.MetricsRouteProven {
 		after, _, problem, err := w.inForce(ctx, p)
 		if err != nil || problem != "" || after.Digest != before.Digest || !slices.Equal(after.Namespaces, before.Namespaces) {
-			verdict = v1alpha1.MetricsRouteNotChecked
+			verdict, settled = v1alpha1.MetricsRouteNotChecked, false
 		}
 	}
 	if verdict != v1alpha1.MetricsRouteProven {
 		spanFailed(span, "the rule was not proven")
 	}
-	return &v1alpha1.MetricsRouteProof{Connector: p.connector, RuleDigest: before.Digest, Verdict: verdict, CheckedAt: metav1.NewTime(w.now())}, nil
+	return &v1alpha1.MetricsRouteProof{Connector: p.connector, RuleDigest: before.Digest, Verdict: verdict, CheckedAt: metav1.NewTime(w.now())}, settled, nil
 }
 
 // opened waits, at most bound, until the route admits the query tool under
 // the rule that was proven, and until the gateway lets one admitted call
 // through: its status may be ahead of what it enforces.
 func (w *Runner) opened(ctx context.Context, p *metricsPath, digest string, bound time.Duration) bool {
-	clock := w.Clock
-	if clock == nil {
-		clock = runs.WallClock
-	}
 	deadline := w.now().Add(bound)
 	for {
 		rule, open, problem, err := w.inForce(ctx, p)
 		if err == nil && problem == "" && open && rule.Digest == digest && w.answers(ctx, p) {
 			return true
 		}
-		if !w.now().Before(deadline) {
+		if !w.now().Before(deadline) || !w.pause(ctx) {
 			return false
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-clock.After(cmp.Or(w.RoutePoll, defaultRoutePoll)):
 		}
 	}
 }

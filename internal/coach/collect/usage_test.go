@@ -210,6 +210,7 @@ func TestProjection(t *testing.T) {
 			answers(is(collect.QueryCPUByContainer, appRow+" 0.01, "+apiRow+"/proxy 0"), is(collect.QueryMemory, appRow+" 1, "+apiRow+"/proxy 1")),
 			[]string{hfix + "projectedPods=4 replicas=2"}, []string{by}},
 		{"one in Initial leaves the running ones", fixed + vpa("v", "Initial", "", recommended), 200, 20, cpu("0.6"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
+		{"or gives in the place of a zero", workload("api", appWith("requests: {cpu: 0}")) + vpa("v", "Initial", "", recommended) + pdb("api", "api", fine), 200, 20, cpu("0.31"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
 		{"a request only a VPA gives", workload("api", bare) + vpa("v", "Initial", "", recommended) + pdb("api", "api", fine), 200, 20, cpu("0.31"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
 		{"an autoscaler's CPU under a VPA: by replicas", scaled + vpa("v", "", "", recommended), 300, 20, running("3"),
 			[]string{hmax + "projectedPods=9 maxReplicas=8", "V-HPA/winter-sales/shop/Deployment/api Tight VerticalPodAutoscaler/v: sharedCpuMetrics=1"}, []string{by}},
