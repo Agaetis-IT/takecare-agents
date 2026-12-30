@@ -66,11 +66,11 @@ func TestAServerThatNeverAnswersAGet(t *testing.T) {
 	}
 }
 
-// The list of tools and the canaries of a Coach endpoint are held to the
-// bound of one call too, and the list says so.
+// Every list of tools is held to the bound of one call, and says so; of the
+// canaries, a Coach endpoint's alone.
 func TestCoachBodyOfAListAndACanary(t *testing.T) {
 	const wait = 30 * time.Second
-	large := strings.Repeat("x", maxCoachBody+1)
+	large := strings.Repeat("x", maxBody+1)
 	server := sdk.NewServer(&sdk.Implementation{Name: "large", Version: "0"}, nil)
 	server.AddTool(&sdk.Tool{Name: toolPodsList, Description: large, InputSchema: objectSchema()}, nil)
 	lists := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true}))
@@ -79,7 +79,7 @@ func TestCoachBodyOfAListAndACanary(t *testing.T) {
 	c := &Client{HTTP: &http.Client{Timeout: wait}}
 	for _, coach := range []bool{true, false} {
 		tools, err := c.ListTools(t.Context(), Endpoint{URL: lists.URL, Coach: coach})
-		if errors.Is(err, ErrCoachBody) != coach || (err == nil) == coach || (len(tools) == 1) == coach {
+		if !errors.Is(err, ErrCoachBody) || tools != nil {
 			t.Errorf("Coach %t: %d tools, %v", coach, len(tools), err)
 		}
 		want := CanaryLetThrough

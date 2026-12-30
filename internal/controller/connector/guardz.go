@@ -6,6 +6,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // Reasons of a remote cluster's guard and name (ADR 0016 §3-4).
@@ -43,7 +45,7 @@ type guardz struct {
 func (r *Reconciler) remoteGuard(ctx context.Context, c *v1alpha1.TakeCareConnector, hc *http.Client, st *status) {
 	g, err := fetchGuardz(ctx, hc, c.Spec.MCP.URL)
 	if err != nil {
-		st.set(ConditionReadOnlyGuard, false, ReasonGuardUnavailable, fmt.Sprintf("the front's /guardz gave no verdict: %v", err))
+		st.set(ConditionReadOnlyGuard, false, ReasonGuardUnavailable, "the front's /guardz gave no verdict: "+external(err.Error()))
 		return
 	}
 	declared := make([]string, 0, len(c.Spec.Kubernetes.Namespaces))
@@ -64,30 +66,33 @@ func (r *Reconciler) remoteGuard(ctx context.Context, c *v1alpha1.TakeCareConnec
 	}
 }
 
-// fetchGuardz GETs /guardz on the MCP URL's origin.
+// fetchGuardz GETs /guardz on the MCP URL's origin, and follows no redirect,
+// as the MCP client. Its error names no address.
 func fetchGuardz(ctx context.Context, hc *http.Client, mcpURL string) (*guardz, error) {
 	u, err := url.Parse(mcpURL)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("the connector's url is not a URL")
 	}
 	ctx, cancel := context.WithTimeout(ctx, guardzTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/guardz"}).String(), nil)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("the request could not be built")
 	}
-	resp, err := hc.Do(req)
+	direct := *hc
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := direct.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, &usage.RequestError{Err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var g guardz
 	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&g)
 	switch {
 	case resp.StatusCode != http.StatusOK && g.Error != "":
-		return nil, fmt.Errorf("%s: %s", resp.Status, g.Error)
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, g.Error)
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("%s", resp.Status)
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	case decodeErr != nil:
 		return nil, fmt.Errorf("the body is not the guard's verdict: %w", decodeErr)
 	}

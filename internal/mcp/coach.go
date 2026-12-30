@@ -44,32 +44,28 @@ type CallRule interface {
 	Canaries(admitted map[string]any, gone []string) ([]map[string]any, error)
 }
 
-// maxCoachBody bounds what one call on a Coach endpoint reads, over all its
-// HTTP responses: an object is at most etcd's 1.5 MiB, and an answer holds it
-// twice, once as escaped text.
-const maxCoachBody = 8 << 20
+// maxBody bounds what one tools/list, or one call on a Coach endpoint,
+// reads over all its HTTP responses: an object is at most etcd's 1.5 MiB,
+// and an answer holds it twice, once as escaped text.
+const maxBody = 8 << 20
 
-// ErrCoachBody ends a call past maxCoachBody.
+// ErrCoachBody ends a call past maxBody.
 var ErrCoachBody = errors.New("the answer is past the bound of one call")
 
-// boundOr is ErrCoachBody when it ended ctx, rather than an error that says
-// ctx was canceled; else err.
-func boundOr(ctx context.Context, err error) error {
-	if errors.Is(context.Cause(ctx), ErrCoachBody) {
-		return ErrCoachBody
-	}
-	return err
+// bounded holds one call, its handshake included, to maxBody: past it, the
+// context it returns ends. done frees it.
+func (c *Client) bounded(ctx context.Context, ep Endpoint) (_ context.Context, _ Endpoint, done func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	ep.HTTP = withBodyLimit(cmp.Or(ep.HTTP, c.HTTP), maxBody, end)
+	return ctx, ep, func() { end(nil) }
 }
 
-// bounded holds one call on a Coach endpoint, its handshake included, to
-// maxCoachBody: past it, the context it returns ends. done frees it.
-func (c *Client) bounded(ctx context.Context, ep Endpoint) (_ context.Context, _ Endpoint, done func()) {
+// boundedCoach is bounded on a Coach endpoint, and no bound on another.
+func (c *Client) boundedCoach(ctx context.Context, ep Endpoint) (_ context.Context, _ Endpoint, done func()) {
 	if !ep.Coach {
 		return ctx, ep, func() {}
 	}
-	ctx, end := context.WithCancelCause(ctx)
-	ep.HTTP = withBodyLimit(cmp.Or(ep.HTTP, c.HTTP), maxCoachBody, end)
-	return ctx, ep, func() { end(nil) }
+	return c.bounded(ctx, ep)
 }
 
 // withBodyLimit wraps the client so that its responses are read up to limit

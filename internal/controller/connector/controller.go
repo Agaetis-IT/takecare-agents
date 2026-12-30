@@ -49,6 +49,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/guard"
 	"github.com/agaetis-it/takecare-agents/internal/kubeview"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // Discovery cadence (spec 05) and the minimum delay between two restarts of
@@ -540,7 +541,7 @@ func (r *Reconciler) discover(ctx context.Context, c *v1alpha1.TakeCareConnector
 		st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "tools/list failed")
 		return
 	}
-	st.set(v1alpha1.ConditionReachable, true, ReasonReady, fmt.Sprintf("tools/list succeeded on %s", ep.URL))
+	st.set(v1alpha1.ConditionReachable, true, ReasonReady, "tools/list succeeded"+usage.At(ep.URL))
 	r.pin(ctx, st, ep, tools)
 	if slices.Contains(c.Spec.Types, v1alpha1.ConnectorReport) {
 		// Never classified, never given to agents: the operator calls them.

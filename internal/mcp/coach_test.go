@@ -29,9 +29,9 @@ func TestCoachBody(t *testing.T) {
 		size         int
 		coach, fails bool
 	}{
-		{"past the bound", maxCoachBody + 1, true, true},
-		{"past it on another endpoint", maxCoachBody + 1, false, false},
-		{"half of it", maxCoachBody / 2, true, false},
+		{"past the bound", maxBody + 1, true, true},
+		{"past it on another endpoint", maxBody + 1, false, false},
+		{"half of it", maxBody / 2, true, false},
 		{"an empty text", 0, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,10 +62,10 @@ func TestCoachBodyOfACall(t *testing.T) {
 		coach, fails    bool
 		resumed         int64
 	}{
-		{"one response past it", maxCoachBody + 1, 1, true, true, 0},
-		{"three responses past it together", maxCoachBody*2/5 + 1, 3, true, true, 2},
-		{"three on another endpoint", maxCoachBody*2/5 + 1, 3, false, false, 2},
-		{"three within it", maxCoachBody / 4, 3, true, false, 2},
+		{"one response past it", maxBody + 1, 1, true, true, 0},
+		{"three responses past it together", maxBody*2/5 + 1, 3, true, true, 2},
+		{"three on another endpoint", maxBody*2/5 + 1, 3, false, false, 2},
+		{"three within it", maxBody / 4, 3, true, false, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
