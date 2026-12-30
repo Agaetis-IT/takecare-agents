@@ -140,6 +140,7 @@ test-scripts: ## Run the tests of the hack scripts.
 	hack/demo-scenario-test.sh
 	hack/ci-changes-test.sh
 	hack/bench-score-run-test.sh
+	hack/bench-intendant-test.sh
 	hack/bench-scenarios-test.sh
 	hack/bench-mecano-test.sh
 	hack/bench-coach-test.sh
@@ -317,8 +318,9 @@ ci-changes-test: ## Check which pull requests skip CI's heavy jobs (hack/ci-chan
 	hack/ci-changes-test.sh
 
 .PHONY: bench-score-run-test
-bench-score-run-test: ## Check the line the accuracy bench writes for each run (hack/bench-score-run.sh), stdin closed as when unattended.
+bench-score-run-test: ## Check the benches' scripts with stubs: the scored line, the cost caps, the plan of the bench workflow (no cluster, no model).
 	hack/bench-score-run-test.sh
+	hack/bench-intendant-test.sh
 	hack/bench-scenarios-test.sh
 	hack/bench-mecano-test.sh
 	hack/bench-coach-test.sh
@@ -569,7 +571,7 @@ demo-bench: ## Accuracy bench: N silent investigations of the ongoing incident, 
 	hack/bench.sh $(N)
 demo-bench-scenarios: ## Multi-scenario bench: N passes of each of SCENARIOS, a report each and a run summary (BENCH_BARS="id=k/5 ..." judged per scenario, never pooled; BENCH_MAX_COST=usd caps the run).
 	hack/bench-scenarios.sh $(N)
-demo-bench-intendant: ## Intendant bench: N surveys of the demo against the bench's Map, scored against test/bench/intendant/expected.yaml (BENCH_MIN=k fails under k).
+demo-bench-intendant: ## Intendant bench: N surveys of the demo against the bench's Map, scored against test/bench/intendant/expected.yaml (BENCH_MIN=k fails under k; BENCH_MAX_COST=usd stops before the cap).
 	hack/bench-intendant.sh $(N)
 demo-bench-kine: ## Kiné bench: N silent reviews at Practitioner of a fixed investigation, scored against test/bench/kine/expected.yaml (BENCH_MIN=k fails under k; BENCH_CHAIN=1 reviews live Doc runs, not counted; BENCH_MAX_COST=usd stops before the cap).
 	hack/bench-kine.sh $(N)

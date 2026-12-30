@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Intendant's scorer for hack/bench-intendant-test.sh: STUB_OK (true) is
+# the run's score; its cost is the survey's, left out when it has none, as
+# test/bench/intendant does.
+set -euo pipefail
+[[ "$3" == -survey ]] || { echo "score stub: unexpected call: $*" >&2; exit 1; }
+jq -c --argjson ok "${STUB_OK:-true}" '{phase: .status.phase, seen: 2, dropped: {}, matched: ["a", "b"], allowed: [],
+  forbidden: [], other: [], recall: 1, precision: 1, ok: $ok, durationSeconds: 60, modelCalls: 5, inputTokens: 1000, outputTokens: 200}
+  + (.status.usage.estimatedCost | if . then {cost: .} else {} end)' "$4"

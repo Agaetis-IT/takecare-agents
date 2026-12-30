@@ -13,7 +13,11 @@
 # when it changes; each change is a new Map revision, so it triggers one
 # survey (spec 10 §3), which the bench waits for and does not score.
 # One survey at a time, as the Intendant runs them anyway: the usage is
-# exact only without overlap.
+# exact only without overlap. BENCH_MAX_COST=<USD> stops the bench, with its
+# report, when the next run could take the total past it (the dearest run
+# so far as the guess), or when a run's cost is not measured. The surveys
+# the Map's two new revisions start (the bench's Map, then the restore) are
+# not runs: neither the total nor the cap counts them.
 #
 # Writes intendant-report-<date>.json to BENCH_DIR (default test/bench;
 # keys, counts and metrics, never an entry or its evidence) and prints the
@@ -40,6 +44,8 @@ EXPECTED=test/bench/intendant/expected.yaml
 ENDED='^(Completed|Failed|Dropped)$'
 SETTLE="${BENCH_SETTLE_SECONDS:-900}"
 [[ "$SETTLE" =~ ^[0-9]+$ ]] || { echo "BENCH_SETTLE_SECONDS must be a number of seconds" >&2; exit 1; }
+MAX_COST="${BENCH_MAX_COST:-}"
+[[ -z "$MAX_COST" || "$MAX_COST" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "BENCH_MAX_COST must be an amount in USD" >&2; exit 1; }
 export KUBECONFIG="${PWD}/bin/takecare-demo.kubeconfig"
 
 log() { printf '\033[1;34m==>\033[0m %s %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
@@ -93,6 +99,9 @@ idle() {
   return 1
 }
 
+# usd COST: the amount of an estimated cost ("0.0321 USD"), empty when none.
+usd() { [[ "$1" =~ ^([0-9.]+)\ USD$ ]] && echo "${BASH_REMATCH[1]}" || true; }
+
 intendant_status() {
   kubectl -n "$NS" get takecareintendant "$INTENDANT" -o jsonpath="$1"
 }
@@ -130,6 +139,9 @@ guards_before="$(hack/guardrail-counts.sh)" || die "the gateway's guardrail coun
 
 stamp="$(date -u +%s)"
 : >"$WORK/runs.jsonl"
+total=0
+dearest=0
+stopped=""
 for i in $(seq "$N"); do
   name="bench-${stamp}-${i}"
   kubectl apply -f - >/dev/null <<EOF
@@ -155,7 +167,18 @@ EOF
   fi
   "$WORK/score" -expected "$EXPECTED" -survey "$WORK/survey.json" -proposals "$WORK/proposals.json" -map "$WORK/map-bench.json" |
     jq -c --arg i "$i" '{run: ($i | tonumber)} + .' >>"$WORK/runs.jsonl"
-  log "run ${i}/${N}: $(tail -1 "$WORK/runs.jsonl" | jq -r '"\(.phase), recall \(.recall), precision \(.precision), forbidden \(.forbidden | length), \(.durationSeconds // "-") s"')"
+  log "run ${i}/${N}: $(tail -1 "$WORK/runs.jsonl" | jq -r '"\(.phase), recall \(.recall), precision \(.precision), forbidden \(.forbidden | length), \(.durationSeconds // "-") s, \(.cost // "no cost")"')"
+  cost="$(usd "$(tail -1 "$WORK/runs.jsonl" | jq -r '.cost // ""')")"
+  if [[ -n "$MAX_COST" && -z "$cost" ]]; then
+    stopped="run ${i}'s cost was not measured: the cap ${MAX_COST} USD cannot be held"
+    break
+  fi
+  total="$(jq -n --arg t "$total" --arg r "${cost:-0}" '($t | tonumber) + ($r | tonumber)')"
+  dearest="$(jq -n --arg d "$dearest" --arg r "${cost:-0}" '[($d | tonumber), ($r | tonumber)] | max')"
+  if [[ -n "$MAX_COST" ]] && ((i < N)) && jq -en --arg t "$total" --arg d "$dearest" --arg m "$MAX_COST" '($t | tonumber) + ($d | tonumber) > ($m | tonumber)' >/dev/null; then
+    stopped="stopped after run ${i}: ${total} USD spent, the next run could pass the cap ${MAX_COST} USD"
+    break
+  fi
 done
 
 model="$(kubectl get takecareplatform -o json | jq -r --arg m "$(kubectl -n "$NS" get takecareintendant "$INTENDANT" -o jsonpath='{.spec.model.name}')" '
@@ -165,31 +188,39 @@ mkdir -p "${BENCH_DIR:=test/bench}"
 report="${BENCH_DIR}/intendant-report-$(date -u +%Y-%m-%dT%H%MZ).json"
 jq -s --arg model "$model" --arg commit "$(git rev-parse HEAD)" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg scenario "$(sed -n 's/^scenario: *//p' "$EXPECTED")" \
-  --argjson before "$guards_before" --argjson after "$guards_after" '
+  --argjson planned "$N" --arg stopped "$stopped" --arg cap "$MAX_COST" --argjson before "$guards_before" --argjson after "$guards_after" '
   def median: map(select(. != null)) | sort | if length == 0 then null
     elif length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end;
   def cost: if . then (split(" ")[0] | tonumber) else null end;
-  {bench: "intendant", scenario: $scenario, date: $date, commit: $commit, model: $model, n: length,
+  {bench: "intendant", scenario: $scenario, date: $date, commit: $commit, model: $model, planned: $planned, n: length,
    ok: map(select(.ok)) | length,
    median: {recall: map(.recall) | median, precision: map(.precision) | median,
      durationSeconds: map(.durationSeconds) | median, modelCalls: map(.modelCalls) | median,
      inputTokens: map(.inputTokens) | median, outputTokens: map(.outputTokens) | median,
      cost: map(.cost | if . == "" then null else . end | cost) | median},
+   totalCost: (map(.cost | if . == "" then null else . end | cost // 0) | add | . * 10000 | round / 10000),
    dropped: (map(.dropped | to_entries[]) | group_by(.key) | map({key: .[0].key, value: map(.value) | add}) | from_entries),
    guardrails: {before: $before, after: $after},
-   runs: .}' "$WORK/runs.jsonl" >"$report"
+   runs: .}
+  + (if $cap == "" then {} else {maxCost: ($cap | tonumber)} end)
+  + (if $stopped == "" then {} else {stopped: $stopped} end)' "$WORK/runs.jsonl" >"$report"
 
 # The table, in Markdown.
 jq -r '
   "Bench \(.bench) (\(.scenario)), model \(.model), commit \(.commit[0:7]), \(.date)\n",
   "| run | phase | ok | recall | precision | seen / dropped | matched | allowed | forbidden | other | duration (s) | model calls | tokens in / out | cost |",
   "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-  (.runs[] | "| \(.run) | \(.phase) | \(.ok) | \(.recall) | \(.precision * 100 | round / 100) | \(.seen) / \([.dropped[]] | add // 0) | \(.matched | length) | \(.allowed | length) | \(.forbidden | join(", ")) | \(.other | join(", ")) | \(.durationSeconds // "-") | \(.modelCalls // "-") | \(.inputTokens // "-") / \(.outputTokens // "-") | \(if .cost == "" then "-" else .cost end) |"),
+  (.runs[] | "| \(.run) | \(.phase) | \(.ok) | \(.recall) | \(.precision * 100 | round / 100) | \(.seen) / \([.dropped[]] | add // 0) | \(.matched | length) | \(.allowed | length) | \(.forbidden | join(", ")) | \(.other | join(", ")) | \(.durationSeconds // "-") | \(.modelCalls // "-") | \(.inputTokens // "-") / \(.outputTokens // "-") | \(if (.cost // "") == "" then "-" else .cost end) |"),
   "",
-  "OK: \(.ok)/\(.n) · median recall \(.median.recall) · median precision \(.median.precision) · dropped by the merge: \(.dropped | to_entries | map("\(.key) \(.value)") | join(", ") | if . == "" then "none" else . end) · median duration \(.median.durationSeconds // "-") s · median cost \(.median.cost // "-")",
+  "OK: \(.ok)/\(.n)\(if .n < .planned then " (of \(.planned) planned)" else "" end) · median recall \(.median.recall) · median precision \(.median.precision) · dropped by the merge: \(.dropped | to_entries | map("\(.key) \(.value)") | join(", ") | if . == "" then "none" else . end) · median duration \(.median.durationSeconds // "-") s · median cost \(.median.cost // "-") · total cost \(.totalCost) USD\(if .maxCost then " (cap \(.maxCost))" else "" end)",
+  (if .stopped then "\nSTOPPED: \(.stopped)" else empty end),
   "",
   "Guardrail counters (phase/action: before → after): \([.guardrails.after[] as $a | "\($a.phase)/\($a.action) \((.guardrails.before[] | select(.phase == $a.phase and .action == $a.action) | .n) // 0) → \($a.n)"] | join(", "))"' "$report"
 log "report: ${report}"
+if [[ -n "$stopped" ]]; then
+  printf '\033[1;31merror:\033[0m %s\n' "$stopped" >&2
+  exit 1
+fi
 if [[ -n "${BENCH_MIN:-}" ]] && (( $(jq .ok "$report") < BENCH_MIN )); then
   die "$(jq .ok "$report")/${N} ok, under BENCH_MIN=${BENCH_MIN}"
 fi
