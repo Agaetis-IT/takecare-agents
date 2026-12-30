@@ -289,6 +289,14 @@ func TestTheRecordIsCapped(t *testing.T) {
 			}
 		})
 	}
+	// The record a replay leaves is capped, not only one given to Capped.
+	past := collect.Result{Peaks: []v1alpha1.ReviewedPeak{{Name: pastPeak}}, Past: &collect.Past{Settings: slices.Repeat(
+		[]v1alpha1.PastPeakSettings{{Namespace: shop, Values: slices.Repeat([]v1alpha1.PeakFact{fact}, 20)}}, 100)}}
+	stored := past.Record(header())
+	if raw, err := json.Marshal(stored); err != nil || len(raw) > v1alpha1.MaxPastPeakRecordBytes || stored.Omitted == nil || len(stored.Settings) == 0 ||
+		len(stored.Settings)+int(stored.Omitted.Settings) != 100 {
+		t.Errorf("a replay's record of %d bytes, %d settings, %+v omitted, %v", len(raw), len(stored.Settings), stored.Omitted, err)
+	}
 	small := header()
 	if got := collect.Capped(small, v1alpha1.MaxPastPeakRecordBytes); got.Omitted != nil {
 		t.Errorf("nothing left out, and omitted %+v", got.Omitted)
