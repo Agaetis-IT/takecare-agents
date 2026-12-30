@@ -236,7 +236,7 @@ func (w *Worker) admit(ctx context.Context, key types.NamespacedName) (types.Nam
 		return none, true
 	}
 	if d == nil {
-		w.fail(ctx, &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
+		w.failIn(ctx, v1alpha1.PhaseQueued, &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
 		return none, false
 	}
 	docKey := client.ObjectKeyFromObject(d)
@@ -410,14 +410,8 @@ func (w *Worker) resume(ctx context.Context) error {
 		if inv.Spec.RoleRef.Kind != v1alpha1.KindTakeCareDoc {
 			continue
 		}
-		if endedUnaccounted(inv) {
-			// The previous leader stopped between the end and the usage:
-			// its start snapshot is gone, the usage is said unknown.
-			if _, err := w.patch(ctx, client.ObjectKeyFromObject(inv), usageUnknown(usageRestartedBeforeRead)); err != nil {
-				log.FromContext(ctx).Error(err, "record the unknown usage", "investigation", inv.Name)
-			}
-		}
-		if inv.Status.Phase == v1alpha1.PhaseCompleted && inv.Status.Published == nil {
+		w.sayUnaccounted(ctx, inv)
+		if unpublished(inv) {
 			w.wg.Go(func() { w.republish(ctx, inv) })
 			continue
 		}
@@ -431,6 +425,22 @@ func (w *Worker) resume(ctx context.Context) error {
 		})
 	}
 	return nil
+}
+
+// sayUnaccounted says the usage unknown when the previous leader stopped
+// between a run's end and its usage: its start snapshot is gone.
+func (w *Worker) sayUnaccounted(ctx context.Context, inv *v1alpha1.TakeCareInvestigation) {
+	if !endedUnaccounted(inv) {
+		return
+	}
+	if _, err := w.patch(ctx, client.ObjectKeyFromObject(inv), usageUnknown(usageRestartedBeforeRead)); err != nil {
+		log.FromContext(ctx).Error(err, "record the unknown usage", "investigation", inv.Name)
+	}
+}
+
+// unpublished: a completed run whose publication was not recorded.
+func unpublished(inv *v1alpha1.TakeCareInvestigation) bool {
+	return inv.Status.Phase == v1alpha1.PhaseCompleted && inv.Status.Published == nil
 }
 
 // endedUnaccounted: a run's end without the usage condition.
@@ -465,8 +475,20 @@ func (w *Worker) republish(ctx context.Context, inv *v1alpha1.TakeCareInvestigat
 // next leader to resume.
 func (w *Worker) drive(ctx context.Context, r run) error {
 	var inv v1alpha1.TakeCareInvestigation
-	if err := w.read(ctx, r.key, &inv); err != nil {
+	from := client.Reader(w.Client)
+	if r.resumed {
+		from = w.reader() // resume listed the cache, which may be behind the previous leader's last write
+	}
+	if err := w.read(ctx, from, r.key, &inv); err != nil {
 		return client.IgnoreNotFound(err)
+	}
+	if r.resumed && inv.Status.Phase != v1alpha1.PhaseRunning {
+		// The previous leader ended it: only what it left undone is done.
+		w.sayUnaccounted(ctx, &inv)
+		if unpublished(&inv) {
+			w.republish(ctx, &inv)
+		}
+		return nil
 	}
 	// Before the record is Running it is out of the queue: anything that
 	// stops the run there puts it back, or it would never run.
@@ -481,7 +503,11 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		return requeue(err)
 	}
 	if d == nil {
-		w.fail(ctx, &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
+		from := v1alpha1.PhaseQueued
+		if r.resumed {
+			from = v1alpha1.PhaseRunning
+		}
+		w.failIn(ctx, from, &inv, nil, v1alpha1.PhaseFailed, ReasonDocMissing, "the Doc "+inv.Spec.RoleRef.Name+" no longer exists", "", usageUnknown(usageNeverReachedEngine))
 		return nil
 	}
 	gatewayURL, err := w.gatewayURL(ctx)
@@ -489,13 +515,18 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		return requeue(err)
 	}
 	ctx, span := w.span(ctx, &inv, d, r.resumed)
-	defer span.End()
-
 	if !r.resumed {
-		if err := w.markRunning(ctx, &inv, d, span); err != nil {
+		switch err := w.markRunning(ctx, &inv, d, span); {
+		case errors.Is(err, errPhaseMoved):
+			// Taken or ended since it was queued: nothing runs here, and
+			// the span, never ended, is not exported.
+			return nil
+		case err != nil:
+			span.End()
 			return requeue(err)
 		}
 	}
+	defer span.End()
 	// The usage's start snapshot, and the grouped alerts the run's message
 	// carries (unknown for a resumed run).
 	m := w.startMeter(ctx, d, r.resumed)
@@ -530,12 +561,14 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	}
 	for err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut &&
 		inv.Status.Attempts < maxAttempts && w.clock().Now().Before(limit) {
-		if inv, err = w.patch(ctx, r.key, func(i *v1alpha1.TakeCareInvestigation) {
+		if inv, err = w.patchIn(ctx, r.key, v1alpha1.PhaseRunning, func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Attempts++
 			if i.Status.Engine != nil {
 				i.Status.Engine.TaskID = ""
 			}
-		}); err != nil {
+		}); errors.Is(err, errPhaseMoved) {
+			return nil // ended meanwhile: not started again
+		} else if err != nil {
 			return err
 		}
 		span.AddEvent(semconv.EventInvestigationRetried, trace.WithAttributes(attribute.Int(semconv.RunAttempt, int(inv.Status.Attempts)), attribute.String("reason", out.Reason)))
@@ -559,12 +592,12 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	return nil
 }
 
-// read gets the record, retrying a transient error until ctx ends: a
+// read gets the record from c, retrying a transient error until ctx ends: a
 // record left unread would stay Queued out of the queue, or Running with
 // nobody following it until the next leader.
-func (w *Worker) read(ctx context.Context, key types.NamespacedName, inv *v1alpha1.TakeCareInvestigation) error {
+func (w *Worker) read(ctx context.Context, c client.Reader, key types.NamespacedName, inv *v1alpha1.TakeCareInvestigation) error {
 	for {
-		err := w.Client.Get(ctx, key, inv)
+		err := c.Get(ctx, key, inv)
 		if err == nil || apierrors.IsNotFound(err) {
 			return err
 		}
@@ -591,7 +624,9 @@ func (w *Worker) recorder(key types.NamespacedName) runs.Recorder {
 }
 
 // markRunning writes the start of the run in one patch: phase, start,
-// attempt, engine, trace and degradation.
+// attempt, engine, trace and degradation. Only a Queued record starts
+// (errPhaseMoved otherwise): a resumed run, already Running, is not marked
+// again.
 func (w *Worker) markRunning(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, d *v1alpha1.TakeCareDoc, span trace.Span) error {
 	degraded, err := w.degradation(ctx, d)
 	if err != nil {
@@ -601,7 +636,7 @@ func (w *Worker) markRunning(ctx context.Context, inv *v1alpha1.TakeCareInvestig
 		span.SetAttributes(attribute.StringSlice(semconv.DegradedConnectors, degraded.Connectors), attribute.String(semconv.DegradedReason, degraded.Reason))
 	}
 	now := metav1.NewTime(w.clock().Now())
-	updated, err := w.patch(ctx, client.ObjectKeyFromObject(inv), func(i *v1alpha1.TakeCareInvestigation) {
+	updated, err := w.patchIn(ctx, client.ObjectKeyFromObject(inv), v1alpha1.PhaseQueued, func(i *v1alpha1.TakeCareInvestigation) {
 		i.Status.Phase = v1alpha1.PhaseRunning
 		i.Status.Reason = ""
 		i.Status.StartedAt = &now
@@ -632,7 +667,7 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 		now := metav1.NewTime(w.clock().Now())
 		// The confidence is measured only: publication does not depend on it.
 		confidence, capped := doc.Confidence(out.Text, inv.Spec.Alert, d.Status.BlindSpots)
-		updated, err := w.patch(ctx, client.ObjectKeyFromObject(inv), func(i *v1alpha1.TakeCareInvestigation) {
+		updated, err := w.patchIn(ctx, client.ObjectKeyFromObject(inv), v1alpha1.PhaseRunning, func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Phase = v1alpha1.PhaseCompleted
 			i.Status.Reason = ""
 			i.Status.CompletedAt = &now
@@ -641,7 +676,9 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 			i.Status.ConfidenceCapped = capped
 		})
 		if err != nil {
-			log.FromContext(ctx).Error(err, "record the completed investigation", "investigation", inv.Name)
+			if !errors.Is(err, errPhaseMoved) { // an end written meanwhile stands
+				log.FromContext(ctx).Error(err, "record the completed investigation", "investigation", inv.Name)
+			}
 			return nil
 		}
 		w.count(&updated, v1alpha1.PhaseCompleted)
@@ -662,17 +699,23 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 	}
 }
 
-// fail ends the record in phase, with a reason opened by its token, and a
-// warning event: a failed run publishes nothing (spec 02 §4). It returns
-// the record as written, nil when it could not be written.
-// also changes the same patch: the ends that never measure the usage say so.
+// fail ends a Running record (failIn).
 func (w *Worker) fail(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, span trace.Span, phase v1alpha1.RunPhase, token, detail, text string, also ...func(*v1alpha1.TakeCareInvestigation)) *v1alpha1.TakeCareInvestigation {
+	return w.failIn(ctx, v1alpha1.PhaseRunning, inv, span, phase, token, detail, text, also...)
+}
+
+// failIn ends in phase a record still in from, with a reason opened by its
+// token, and a warning event: a failed run publishes nothing (spec 02 §4).
+// It returns the record as written, nil when it was not: the write failed,
+// or the record was taken or ended meanwhile, and that stands.
+// also changes the same patch: the ends that never measure the usage say so.
+func (w *Worker) failIn(ctx context.Context, from v1alpha1.RunPhase, inv *v1alpha1.TakeCareInvestigation, span trace.Span, phase v1alpha1.RunPhase, token, detail, text string, also ...func(*v1alpha1.TakeCareInvestigation)) *v1alpha1.TakeCareInvestigation {
 	reason := detail
 	if !strings.HasPrefix(reason, token) {
 		reason = token + ": " + detail
 	}
 	now := metav1.NewTime(w.clock().Now())
-	updated, err := w.patch(ctx, client.ObjectKeyFromObject(inv), func(i *v1alpha1.TakeCareInvestigation) {
+	updated, err := w.patchIn(ctx, client.ObjectKeyFromObject(inv), from, func(i *v1alpha1.TakeCareInvestigation) {
 		i.Status.Phase = phase
 		i.Status.Reason = reason
 		i.Status.CompletedAt = &now
@@ -684,7 +727,9 @@ func (w *Worker) fail(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, 
 		}
 	})
 	if err != nil {
-		log.FromContext(ctx).Error(err, "record the failed investigation", "investigation", inv.Name)
+		if !errors.Is(err, errPhaseMoved) {
+			log.FromContext(ctx).Error(err, "record the failed investigation", "investigation", inv.Name)
+		}
 		return nil
 	}
 	w.count(&updated, phase)
@@ -780,11 +825,24 @@ func (w *Worker) degradation(ctx context.Context, d *v1alpha1.TakeCareDoc) (*v1a
 // applied again to a new read. A cached read could miss the worker's own
 // last write, and an increment from it would undo that write.
 func (w *Worker) patch(ctx context.Context, key types.NamespacedName, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
+	return w.patchIn(ctx, key, "", change)
+}
+
+// errPhaseMoved: the record is no longer in the phase a change was decided
+// on; nothing was written, and what was written meanwhile stands.
+var errPhaseMoved = errors.New("the investigation's phase changed meanwhile")
+
+// patchIn is patch for a change decided on a phase: the record read afresh
+// must still be in it (any phase when empty), errPhaseMoved otherwise.
+func (w *Worker) patchIn(ctx context.Context, key types.NamespacedName, phase v1alpha1.RunPhase, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
 	var inv v1alpha1.TakeCareInvestigation
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		inv = v1alpha1.TakeCareInvestigation{}
 		if err := w.reader().Get(ctx, key, &inv); err != nil {
 			return fmt.Errorf("read investigation %s: %w", key.Name, err)
+		}
+		if phase != "" && inv.Status.Phase != phase {
+			return errPhaseMoved
 		}
 		before := inv.DeepCopy()
 		change(&inv)

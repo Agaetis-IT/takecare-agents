@@ -47,6 +47,43 @@ func (r *guideReads) Get(ctx context.Context, key client.ObjectKey, obj client.O
 	return r.Reader.Get(ctx, key, obj, opts...)
 }
 
+// A turn is ended by the queuer only in the phase it decided on: what the
+// endpoint or a runner wrote since the cache's copy stands.
+func TestATurnThatMovedOnIsNotFailed(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct{ cached, live v1alpha1.RunPhase }{
+		"written since":                 {"", v1alpha1.RunQueued},
+		"taken since":                   {"", v1alpha1.RunRunning},
+		"the next turn queued since":    {v1alpha1.RunRunning, v1alpha1.RunQueued},
+		"ended, and its conversation":   {v1alpha1.RunRunning, v1alpha1.ConversationEnded},
+		"ended, answered by its runner": {v1alpha1.RunRunning, v1alpha1.RunCompleted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cached, live := queuedTurn("guide-platform-fresh", "q"), queuedTurn("guide-platform-fresh", "q")
+			for c, phase := range map[*v1alpha1.TakeCareConversation]v1alpha1.RunPhase{cached: tc.cached, live: tc.live} {
+				c.CreationTimestamp, c.Status.Phase = metav1.NewTime(now.Add(-time.Hour)), phase
+			}
+			f := newRunner(t, engine.Result{}, readyGuide(), live)
+			f.runner.Turns.resumed = true
+			cache := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(readyGuide(), cached).Build()
+			q := &Queuer{Client: behind{Client: f.c, cache: cache}, Reader: f.c, Turns: f.runner.Turns, Metrics: f.metrics, Now: func() time.Time { return now }}
+			key := client.ObjectKeyFromObject(live)
+			if _, err := q.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
+				t.Fatal(err)
+			}
+			var got v1alpha1.TakeCareConversation
+			if err := f.c.Get(t.Context(), key, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Status.Phase != tc.live || got.Status.Reason != "" || got.Status.CompletedAt != nil {
+				t.Errorf("status %+v, want it still %s", got.Status.RunStatus, tc.live)
+			}
+		})
+	}
+}
+
 // A conversation's end is final: it is decided on the API server's copy of
 // the Guide, its bounds and its absence, never on a cached one that may be
 // behind. A read that fails ends nothing, and is retried.

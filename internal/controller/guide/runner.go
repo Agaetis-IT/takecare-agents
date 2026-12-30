@@ -117,7 +117,7 @@ func (q *Queuer) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 		if left > 0 {
 			return ctrl.Result{RequeueAfter: left}, nil
 		}
-		_, err := patchConversation(ctx, q.Client, q.Reader, req.NamespacedName, fail(reasonUnwritten, metav1.NewTime(q.now()), c.Generation))
+		_, err := patchConversation(ctx, q.Client, q.Reader, req.NamespacedName, fail("", reasonUnwritten, metav1.NewTime(q.now()), c.Generation))
 		return ctrl.Result{}, err
 	case v1alpha1.RunQueued:
 		q.Turns.Queue.Add(req.NamespacedName, c.CreationTimestamp.Time)
@@ -197,7 +197,7 @@ func (q *Queuer) backstop(ctx context.Context, c *v1alpha1.TakeCareConversation)
 	if q.now().Before(bound) || q.Turns.holds(client.ObjectKeyFromObject(c)) {
 		return ctrl.Result{RequeueAfter: max(bound.Sub(q.now()), 0) + backstopGrace}, nil
 	}
-	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), fail(reasonAbandoned, metav1.NewTime(q.now()), c.Generation))
+	ended, err := patchConversation(ctx, q.Client, q.Reader, client.ObjectKeyFromObject(c), fail(v1alpha1.RunRunning, reasonAbandoned, metav1.NewTime(q.now()), c.Generation))
 	if err == nil && ended {
 		q.Metrics.Turn(c.Spec.Guide, rope.ModeLabel(c), rope.ChannelLabel(c), string(v1alpha1.TurnFailed))
 	}
@@ -799,10 +799,11 @@ func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e en
 }
 
 // fail ends a turn that will not run, or whose run nobody will end, with
-// its fixed reason.
-func fail(reason string, now metav1.Time, generation int64) func(*v1alpha1.TakeCareConversationStatus) bool {
+// its fixed reason, only while the record is in the phase that was decided
+// on: a turn written, taken or ended meanwhile stands.
+func fail(from v1alpha1.RunPhase, reason string, now metav1.Time, generation int64) func(*v1alpha1.TakeCareConversationStatus) bool {
 	return func(st *v1alpha1.TakeCareConversationStatus) bool {
-		if st.Phase == v1alpha1.RunCompleted || st.Phase == v1alpha1.RunFailed {
+		if st.Phase != from {
 			return false
 		}
 		st.Phase, st.CompletedAt, st.LastTurnTime, st.Outcome = v1alpha1.RunFailed, &now, &now, v1alpha1.TurnFailed
