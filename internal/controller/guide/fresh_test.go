@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -121,6 +123,81 @@ func TestATurnThatMovedOnIsNotFailed(t *testing.T) {
 			}
 			if got.Status.Phase != tc.live || got.Status.Reason != "" || got.Status.CompletedAt != nil {
 				t.Errorf("status %+v, want it still %s", got.Status.RunStatus, tc.live)
+			}
+		})
+	}
+}
+
+// A conversation a runner holds is not admitted again, whatever its Guide's
+// concurrency: its next turn waits, alone, and stays held by the first.
+func TestAHeldConversationIsNotAdmittedAgain(t *testing.T) {
+	t.Parallel()
+	g := readyGuide()
+	g.Spec.Rope.Concurrency = 3
+	conv := queuedTurn("guide-platform-fresh", "q")
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "Done."}, g, conv)
+	key := client.ObjectKeyFromObject(conv)
+	f.runner.Turns.held[key] = guideName
+	on, _, wait := f.runner.admit(t.Context(), key)
+	f.runner.wg.Wait()
+	if !wait || on == guideName || len(f.engine.asked) != 0 || f.runner.Turns.held[key] != guideName {
+		t.Errorf("waits %t on %q, %d sends, held %v; want it to wait on itself, not sent and still held", wait, on, len(f.engine.asked), f.runner.Turns.held)
+	}
+	f.runner.release(key)
+	if c := f.run(t, conv.Name); c.Status.Phase != v1alpha1.RunCompleted || len(f.engine.asked) != 1 {
+		t.Errorf("once released: phase %s after %d sends", c.Status.Phase, len(f.engine.asked))
+	}
+}
+
+// movingEngine moves the conversation on just before its turn's answer.
+type movingEngine struct {
+	turnEngine
+	move func()
+}
+
+func (e *movingEngine) Poll(ctx context.Context, r engine.Run, taskID string) (engine.Result, bool, error) {
+	e.move()
+	return e.turnEngine.Poll(ctx, r, taskID)
+}
+
+// A turn's end is written only while the conversation is still Running at
+// that turn: the next turn, or the same one taken again, is not ended by it.
+func TestATurnEndsOnlyItself(t *testing.T) {
+	t.Parallel()
+	next := func(phase v1alpha1.RunPhase) func(*v1alpha1.TakeCareConversationStatus) {
+		return func(st *v1alpha1.TakeCareConversationStatus) {
+			st.Phase, st.Turns = phase, append(st.Turns, v1alpha1.ConversationTurn{Time: metav1.NewTime(time.Unix(1796500000, 0)), Author: alice, Question: "and then?"})
+		}
+	}
+	for name, moved := range map[string]func(*v1alpha1.TakeCareConversationStatus){
+		"the next turn queued":  next(v1alpha1.RunQueued),
+		"the next turn running": next(v1alpha1.RunRunning),
+		"put back in the queue": func(st *v1alpha1.TakeCareConversationStatus) { st.Phase = v1alpha1.RunQueued },
+		"taken again":           func(st *v1alpha1.TakeCareConversationStatus) { st.Attempts++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			conv := personTurn("guide-platform-fresh", 1)
+			f := newRunner(t, engine.Result{}, readyGuide(), conv)
+			var stored v1alpha1.TakeCareConversation
+			f.runner.Runs = &movingEngine{turnEngine: turnEngine{result: engine.Result{Outcome: engine.OutcomeCompleted, Text: "Done."}}, move: func() {
+				key := client.ObjectKeyFromObject(conv)
+				if _, err := patchConversation(t.Context(), f.c, f.c, key, func(st *v1alpha1.TakeCareConversationStatus) bool { moved(st); return true }); err != nil {
+					t.Error(err)
+				}
+				if err := f.c.Get(t.Context(), key, &stored); err != nil {
+					t.Error(err)
+				}
+			}}
+			got := f.run(t, conv.Name)
+			if stored.Name == "" {
+				t.Fatal("the conversation never moved: its task was not read")
+			}
+			if diff := cmp.Diff(stored.Status, got.Status); diff != "" {
+				t.Errorf("the conversation changed (-stored +got):\n%s", diff)
+			}
+			if n := testutil.CollectAndCount(f.metrics.Turns); n != 0 {
+				t.Errorf("%d turns counted, want none", n)
 			}
 		})
 	}

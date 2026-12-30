@@ -350,8 +350,9 @@ func (w *Runner) resume(ctx context.Context) error {
 }
 
 // admit starts a queued turn unless its Guide runs its concurrency
-// already; it returns that Guide, the turn's creation and true when the
-// turn must wait.
+// already, or the conversation is held; it returns what the turn waits for
+// (that Guide, or the conversation), its creation and true when it must
+// wait.
 func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (string, time.Time, bool) {
 	var c v1alpha1.TakeCareConversation
 	switch err := w.Reader.Get(ctx, key, &c); {
@@ -375,6 +376,12 @@ func (w *Runner) admit(ctx context.Context, key types.NamespacedName) (string, t
 	}
 	limit := max(int(g.Spec.Rope.Concurrency), 1)
 	w.Turns.mu.Lock()
+	if _, ok := w.Turns.held[key]; ok {
+		// Being taken, or its last turn just ended: it alone waits for the
+		// next look, under a name no Guide has.
+		w.Turns.mu.Unlock()
+		return key.String(), created, true
+	}
 	n := 0
 	for _, held := range w.Turns.held {
 		if held == g.Name {
@@ -763,13 +770,14 @@ func (w *Runner) readTools(ctx context.Context, g *v1alpha1.TakeCareGuide) ([]st
 
 // end writes the turn's end: its outcome, its masked answer and its
 // sources, never a tool's result, the instructions or the token (spec 16
-// §9); the record's reason is a fixed phrase.
+// §9); the record's reason is a fixed phrase. Only a conversation still in
+// c's phase, at its turn and attempt, is written: what moved on stands.
 func (w *Runner) end(ctx context.Context, c *v1alpha1.TakeCareConversation, e ending) {
 	key := client.ObjectKeyFromObject(c)
 	done := metav1.NewTime(w.now())
 	var turnUsage *v1alpha1.Usage
 	ended, err := patchConversation(ctx, w.Client, w.Reader, key, func(st *v1alpha1.TakeCareConversationStatus) bool {
-		if st.Phase != v1alpha1.RunRunning && st.Phase != v1alpha1.RunQueued {
+		if st.Phase != c.Status.Phase || len(st.Turns) != len(c.Status.Turns) || st.Attempts != c.Status.Attempts {
 			return false
 		}
 		turnUsage = attributeUsage(st, e, c.Generation)
