@@ -316,7 +316,31 @@ func TestAskVerdictOnAPeakReview(t *testing.T) {
 // line.
 func TestActionsKeepEachTextOnItsLine(t *testing.T) {
 	const texts = "first\nsecond"
-	quoted := strings.ReplaceAll(texts, "\n", `\n`)
+	path := actionsAPI(t, strings.ReplaceAll(texts, "\n", `\n`))
+	for _, tc := range []struct {
+		args  []string
+		lines int
+		texts int
+	}{
+		{[]string{cmdVerdict, invRef, valRight}, 2, 3},
+		{[]string{cmdResume, docRef}, 1, 1},
+	} {
+		var out, errOut bytes.Buffer
+		a := &app{stdout: &out, stderr: &errOut, now: time.Now}
+		if code := a.run(t.Context(), append(tc.args, flagKubecfg, path)); code != ExitOK {
+			t.Fatalf("%v: exit %d, stderr %q", tc.args, code, errOut.String())
+		}
+		if got := out.String(); strings.Count(got, "\n") != tc.lines || strings.Count(got, "first second") != tc.texts {
+			t.Errorf("%v prints %q", tc.args, got)
+		}
+	}
+}
+
+// actionsAPI is the kubeconfig of a server that knows the Doc and takes a
+// verdict; quoted, within a JSON string, is every text it answers with, the
+// Doc's paused-until included.
+func actionsAPI(t *testing.T, quoted string) string {
+	t.Helper()
 	base := "/apis/" + v1alpha1.GroupVersion.String()
 	answers := map[string]string{
 		"/apis": `{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`,
@@ -347,23 +371,7 @@ func TestActionsKeepEachTextOnItsLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		args  []string
-		lines int
-		texts int
-	}{
-		{[]string{cmdVerdict, invRef, valRight}, 2, 3},
-		{[]string{cmdResume, docRef}, 1, 1},
-	} {
-		var out, errOut bytes.Buffer
-		a := &app{stdout: &out, stderr: &errOut, now: time.Now}
-		if code := a.run(t.Context(), append(tc.args, flagKubecfg, path)); code != ExitOK {
-			t.Fatalf("%v: exit %d, stderr %q", tc.args, code, errOut.String())
-		}
-		if got := out.String(); strings.Count(got, "\n") != tc.lines || strings.Count(got, "first second") != tc.texts {
-			t.Errorf("%v prints %q", tc.args, got)
-		}
-	}
+	return path
 }
 
 // What the commands refuse before they load a kubeconfig: the missing

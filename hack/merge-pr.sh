@@ -16,10 +16,11 @@
 #
 # and prints the squash commit. --admin bypasses the review requirement
 # only: use the script only after an approving review. --body-file sets the
-# squash commit's body (for example its "Closes #N" lines). --dry-run runs
-# every check, works on a merged pull request too, and prints the commands
-# instead of running them. The repository defaults to gh's
-# (gh repo view). Every failed step stops the script with an error.
+# squash commit's body (for example its "Closes #N" lines) from a regular
+# file, as it is read twice. --dry-run runs every check, works on a merged
+# pull request too, and prints the commands instead of running them. The
+# repository defaults to gh's (gh repo view). Every failed step stops the
+# script with an error.
 #
 # The pull request's body names its issues (Dependabot's own is exempt):
 # "Closes #N"; or "Refs #N" with a line "Remaining on #N: <what is left>";
@@ -44,7 +45,7 @@ while (($#)); do
     -R | --repo) (($# >= 2)) || die "$1 needs a value"; repo="$2"; shift 2 ;;
     --body-file) (($# >= 2)) || die "$1 needs a value"; body_file="$2"; shift 2 ;;
     --dry-run) dry_run=true; shift ;;
-    -h | --help) sed -n '5,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '5,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) args+=("$1"); shift ;;
   esac
@@ -53,7 +54,8 @@ done
 pr="${args[0]}" sha="${args[1]}"
 [[ "$pr" =~ ^[1-9][0-9]*$ ]] || die "PR is not a pull request number: $pr"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "SHA is not a full commit sha (40 lower-case hex): $sha"
-[[ -z "$body_file" || -r "$body_file" ]] || die "cannot read the body file $body_file"
+# A pipe would be empty for gh, once the check below has read it.
+[[ -z "$body_file" || ( -f "$body_file" && -r "$body_file" ) ]] || die "the body file $body_file is not a regular file that can be read"
 
 if [[ -z "$repo" ]]; then
   repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || die "gh repo view failed: pass -R OWNER/REPO"

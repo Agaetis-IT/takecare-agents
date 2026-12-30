@@ -676,7 +676,7 @@ func setupGuide(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRun
 		return fmt.Errorf("set up the turn queue: %w", err)
 	}
 	if err := mgr.Add(&guide.Runner{
-		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Turns: turns,
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: cfg.operatorNamespace, Turns: turns,
 		Runs: rr.a2a, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
 		RunMetrics: rr.metrics, Metrics: metrics, Tracer: rr.tracer, UsageMetrics: rr.counted,
 		// A turn's send waits for the agent's current rendering, read from

@@ -93,7 +93,11 @@ func rangerText(r *training.Ranged, now time.Time) string {
 	}
 	l.add("%s: level %s", rg.Spec.DisplayName.Byline("Ranger"), cmp.Or(rg.Spec.Level, v1alpha1.LevelApprentice))
 	l.add("enforced: %s", enforcing)
-	l.add("Markers: %d", len(rg.Status.Markers))
+	if len(rg.Status.Conditions) == 0 && len(rg.Status.Markers) == 0 {
+		l.add("Markers: not known yet: it has no status")
+	} else {
+		l.add("Markers: %d", len(rg.Status.Markers))
+	}
 	for _, m := range rg.Status.Markers {
 		l.add("  %s  %s  on %s, by the policy %s", m.Name, cmp.Or(m.Action, "no action"), cmp.Or(m.Target, "no target"), cmp.Or(m.Policy, "none"))
 	}
@@ -222,12 +226,8 @@ func pisteurText(p *v1alpha1.TakeCarePisteur, now time.Time) string {
 	} else {
 		l.add("last sweep: %s, started %s ago, at %s", s.Outcome, duration.HumanDuration(now.Sub(s.StartedAt.Time)), s.StartedAt.UTC().Format(time.RFC3339))
 	}
-	// A sweep that failed leaves the status as the last completed one wrote
-	// it, the findings ConfigMap's name included.
-	completed := st.FindingsConfigMap != ""
-	if s := st.LastSweep; s != nil && s.Outcome == v1alpha1.SweepCompleted {
-		completed = true
-	} else if s != nil {
+	completed := training.SweptOnce(p)
+	if s := st.LastSweep; s != nil && s.Outcome != v1alpha1.SweepCompleted {
 		if c := apimeta.FindStatusCondition(st.Conditions, "Swept"); c != nil && c.Status != metav1.ConditionTrue {
 			l.add("  %s: %s", c.Reason, c.Message)
 		}
@@ -316,8 +316,17 @@ func (a *app) trainingPlant(ctx context.Context, t *training.Trainer, o *plantOp
 		if _, err := fmt.Fprint(a.stdout, text); err != nil {
 			code = a.fail("%s: %v", name, err)
 		}
-		if !ok {
+		switch {
+		case ok:
+		case swept.Replaced:
+			code = a.fail("%s: another command deleted or replaced the flaw meanwhile: the sweep is not judged", name)
+		default:
 			code = a.fail("%s: the sweep missed a finding it should give: %s", name, strings.Join(swept.Missing(), ", "))
+		}
+		if swept.Replaced {
+			// What is planted now, if anything, is another command's to heal.
+			t.SayPlanted(ctx)
+			return code
 		}
 	}
 	heal, err := a.healNow(ctx, o)
@@ -335,8 +344,8 @@ func (a *app) trainingPlant(ctx context.Context, t *training.Trainer, o *plantOp
 }
 
 // healNow says whether to heal now. On a terminal it asks, yes by default,
-// which an input that ended takes too: /dev/null passes for a terminal.
-// Ctrl-C leaves the flaw, and is an error.
+// which an input that ended (Ctrl-D) takes too. Ctrl-C leaves the flaw, and
+// is an error.
 func (a *app) healNow(ctx context.Context, o *plantOpts) (bool, error) {
 	switch {
 	case o.keep:

@@ -72,7 +72,8 @@ func (s *Sweeper) Start(ctx context.Context) error {
 // Sweep deletes, once, the conversations whose last turn is older than the
 // retention, then, per Guide, the oldest beyond the count; it returns how
 // many it deleted. A Queued or Running conversation is never deleted, and
-// counts toward its Guide's cap.
+// counts toward its Guide's cap; one written since it was listed, a turn
+// added for one, is left to the next sweep.
 func (s *Sweeper) Sweep(ctx context.Context) (int, error) {
 	retention := cmp.Or(s.Retention, DefaultConversationRetention)
 	maxKept := cmp.Or(s.MaxKept, DefaultConversationMaxKept)
@@ -94,7 +95,7 @@ func (s *Sweeper) Sweep(ctx context.Context) (int, error) {
 			if running(c) || (i < maxKept && now.Sub(lastTurn(c)) < retention) {
 				continue
 			}
-			err := s.Client.Delete(ctx, c, client.Preconditions{UID: &c.UID})
+			err := s.Client.Delete(ctx, c, client.Preconditions{UID: &c.UID, ResourceVersion: &c.ResourceVersion})
 			if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
 				continue
 			}
