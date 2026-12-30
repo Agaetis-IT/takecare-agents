@@ -221,6 +221,8 @@ type batch struct {
 	why     v1alpha1.PeakBlindSpotReason
 	names   []string
 	gets    []*job
+	// bounded is the review's.
+	bounded bool
 }
 
 // job is one call of a batch: its list when it has no name, else the get
@@ -237,11 +239,13 @@ type job struct {
 	alone bool
 }
 
-// read reads the scope through its clusters, and declares in rv what it
+// read reads these kinds of the scope through its clusters, and declares in rv what it
 // could not. A namespace is read by the first connector that has it: a
 // workload's reference names no cluster, so the same namespace on another
-// one is ConnectorNotReady there. An error only when ctx ended.
-func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, error) {
+// one is ConnectorNotReady there. An error only when ctx ended, and for a
+// bounded review only when it was canceled: past its deadline, each call left
+// is cut.
+func read(ctx context.Context, caller Caller, in Input, kinds [][2]string, rv *review) ([]*space, error) {
 	var spaces []*space
 	var batches []*batch
 	var lists []*job
@@ -267,8 +271,8 @@ func read(ctx context.Context, caller Caller, in Input, rv *review) ([]*space, e
 			}
 			s := &space{connector: cl.Connector, name: ns, partial: map[[2]string]bool{}}
 			spaces = append(spaces, s)
-			for _, kind := range mcp.CoachKinds {
-				b := &batch{cluster: cl, space: s, kind: kind}
+			for _, kind := range kinds {
+				b := &batch{cluster: cl, space: s, kind: kind, bounded: rv.bounded}
 				batches, lists = append(batches, b), append(lists, &job{batch: b})
 			}
 		}
@@ -408,7 +412,8 @@ func (j *job) do(ctx context.Context, caller Caller, limit int64) error {
 }
 
 // call runs a tool and says why it gave nothing, if so. Neither the call's
-// error nor the server's text goes further. An error only when ctx ended.
+// error nor the server's text goes further. An error only when ctx ended, as
+// read says.
 func (b *batch) call(ctx context.Context, caller Caller, m *meter, tool, name string) (mcp.Result, v1alpha1.PeakBlindSpotReason, error) {
 	args := map[string]any{"apiVersion": b.kind[0], "kind": b.kind[1]}
 	if b.space.name != "" {
@@ -426,7 +431,7 @@ func (b *batch) call(ctx context.Context, caller Caller, m *meter, tool, name st
 	}
 	res, err := caller.Call(cctx, ep, tool, args)
 	switch {
-	case ctx.Err() != nil:
+	case ctx.Err() != nil && (!b.bounded || !errors.Is(ctx.Err(), context.DeadlineExceeded)):
 		return mcp.Result{}, "", ctx.Err()
 	case err != nil && (cctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)):
 		return mcp.Result{}, v1alpha1.PeakBlindAnswerCut, nil

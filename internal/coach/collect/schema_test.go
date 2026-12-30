@@ -25,9 +25,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 )
 
-// admitted checks a result as the API server checks the status that holds
-// it: against the CRD the chart ships, lists' keys included.
-func admitted(t *testing.T, res collect.Result) {
+// admittedStatus checks a status as the API server does: against the CRD the
+// chart ships, lists' keys included.
+func admittedStatus(t *testing.T, st v1alpha1.TakeCarePeakReviewStatus) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "crd", "takecare.agaetis.fr_takecarepeakreviews.yaml"))
 	if err != nil {
@@ -49,8 +49,7 @@ func admitted(t *testing.T, res collect.Result) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := v1alpha1.TakeCarePeakReview{Status: v1alpha1.TakeCarePeakReviewStatus{Peaks: res.Peaks, Findings: res.Findings, Verdicts: res.Verdicts,
-		Plan: &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}, BlindSpots: res.BlindSpots, Notes: res.Notes, Counts: &res.Counts}}
+	r := v1alpha1.TakeCarePeakReview{Status: st}
 	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&r)
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +66,14 @@ func admitted(t *testing.T, res collect.Result) {
 			}
 		}
 	}
+}
+
+// admitted checks that the API server takes the status that holds a result,
+// and its bounds.
+func admitted(t *testing.T, res collect.Result) {
+	t.Helper()
+	admittedStatus(t, v1alpha1.TakeCarePeakReviewStatus{Peaks: res.Peaks, Findings: res.Findings, Verdicts: res.Verdicts,
+		Plan: &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}, BlindSpots: res.BlindSpots, Notes: res.Notes, Counts: &res.Counts})
 	// The floor has a bound of its own.
 	if raw, err := json.Marshal([]any{res.Floor, res.FloorIncomplete}); err != nil || len(raw) > v1alpha1.MaxReviewFloorBytes {
 		t.Errorf("a floor of %d bytes, %v", len(raw), err)

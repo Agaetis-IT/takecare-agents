@@ -18,7 +18,15 @@
   },
   {
     "text": {
-      "text": "Past peaks the review did not see in full:\n• autumn-sales (blind spots: AnswerCut, MetricsRouteUnproven, 2 more not listed)",
+      "text": "Past peaks the review did not see in full:\n• autumn-sales (blind spots: AnswerCut, MetricsRouteUnproven)",
+      "type": "mrkdwn",
+      "verbatim": true
+    },
+    "type": "section"
+  },
+  {
+    "text": {
+      "text": "The review has 2 more blind spots, not listed: they may be on any of its peaks.",
       "type": "mrkdwn",
       "verbatim": true
     },

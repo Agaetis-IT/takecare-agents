@@ -998,6 +998,473 @@ spec:
                   Why the run is in its phase: for Failed, TimedOut and Dropped, why it
                   ended; for Queued, why it waits (DocNotRunnable, WaitingForSlot).
                 type: string
+              record:
+                description: 'The durable record of the past peak: on an AfterPeak
+                  review only.'
+                properties:
+                  blindSpots:
+                    description: |-
+                      What the replay could not see: with one, more may have given than the
+                      findings say.
+                    items:
+                      description: PeakBlindSpot is what a review could not see.
+                      properties:
+                        checks:
+                          description: The checks it blinds.
+                          items:
+                            description: PeakCheck is a check of the readiness model
+                              (spec 19 §5).
+                            enum:
+                            - P-HPA
+                            - P-QUO
+                            - P-PEND
+                            - P-THR
+                            - P-OOM
+                            - P-MEM
+                            - H-MAX
+                            - H-HEAD
+                            - H-REQ
+                            - H-ACT
+                            - H-FIX
+                            - R-QUO
+                            - R-HEAD
+                            - R-LIM
+                            - D-ZERO
+                            - D-NONE
+                            - D-OVER
+                            - N-CAP
+                            - N-HEAD
+                            - N-AUTO
+                            - N-ADDR
+                            - N-FIT
+                            - U-REQ
+                            - U-LIM
+                            - V-MAX
+                            - V-HPA
+                            - V-MULTI
+                            type: string
+                          maxItems: 27
+                          type: array
+                          x-kubernetes-list-type: set
+                        peak:
+                          description: 'Empty: every peak of the review.'
+                          maxLength: 40
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        reason:
+                          description: |-
+                            PeakBlindSpotReason says why a check could not be computed: a closed
+                            list (spec 19 §6.4).
+                          enum:
+                          - ConnectorNotReady
+                          - MetricsRouteUnproven
+                          - NoBaselineData
+                          - NoDataInWindow
+                          - NoSeries
+                          - AnswerCut
+                          - AnswerUnknown
+                          - PDBNotListed
+                          - VPANotListed
+                          - NodeAutoscalingUnknown
+                          - PodIPsNotRead
+                          - NoMap
+                          - DependencyOutOfScope
+                          - DependencyNotRead
+                          - UnknownFindingId
+                          type: string
+                        ref:
+                          description: |-
+                            What was not read, when it is not a workload: a connector, a Map
+                            entry, a node.
+                          maxLength: 253
+                          type: string
+                        workload:
+                          description: WorkloadRef names a workload of the Coach's
+                            scope.
+                          properties:
+                            kind:
+                              description: PeakWorkloadKind is a kind of workload
+                                the Coach projects (spec 19 §4.1).
+                              enum:
+                              - Deployment
+                              - StatefulSet
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            namespace:
+                              description: Namespace is a Kubernetes namespace name.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          - namespace
+                          type: object
+                      required:
+                      - reason
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  coach:
+                    description: |-
+                      PastPeakCoach names the Coach of a record in full, for a copy kept
+                      elsewhere. It says whose peak it was and resolves nothing (ADR 0036).
+                    properties:
+                      kind:
+                        enum:
+                        - TakeCareCoach
+                        type: string
+                      name:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: Namespace is a Kubernetes namespace name.
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      uid:
+                        description: It tells the Coach from a later one of the same
+                          name.
+                        type: string
+                    required:
+                    - kind
+                    - name
+                    - namespace
+                    - uid
+                    type: object
+                  findings:
+                    description: What gave, or came within the margin.
+                    items:
+                      description: |-
+                        PastPeakFinding is what one check of the past peak found: the review's
+                        finding without the agent's text.
+                      properties:
+                        check:
+                          description: PeakCheck is a check of the readiness model
+                            (spec 19 §5).
+                          enum:
+                          - P-HPA
+                          - P-QUO
+                          - P-PEND
+                          - P-THR
+                          - P-OOM
+                          - P-MEM
+                          - H-MAX
+                          - H-HEAD
+                          - H-REQ
+                          - H-ACT
+                          - H-FIX
+                          - R-QUO
+                          - R-HEAD
+                          - R-LIM
+                          - D-ZERO
+                          - D-NONE
+                          - D-OVER
+                          - N-CAP
+                          - N-HEAD
+                          - N-AUTO
+                          - N-ADDR
+                          - N-FIT
+                          - U-REQ
+                          - U-LIM
+                          - V-MAX
+                          - V-HPA
+                          - V-MULTI
+                          type: string
+                        entity:
+                          description: The Map key; empty without a Map.
+                          maxLength: 253
+                          pattern: ^(service|compute|datastore|storage|network|identity|external|team|environment|observability|runbook)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                          type: string
+                        facts:
+                          description: The numbers the check compared, each with where
+                            it was read.
+                          items:
+                            description: PeakFact is one figure of a finding.
+                            properties:
+                              from:
+                                description: The catalogue's query or the object's
+                                  field it was read from.
+                                maxLength: 253
+                                type: string
+                              name:
+                                maxLength: 63
+                                pattern: ^[a-z][A-Za-z0-9]*$
+                                type: string
+                              value:
+                                description: 'In canonical units: cores, bytes, pods,
+                                  seconds.'
+                                maxLength: 253
+                                type: string
+                            required:
+                            - from
+                            - name
+                            - value
+                            type: object
+                          maxItems: 20
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        object:
+                          description: The object that gave.
+                          properties:
+                            group:
+                              maxLength: 253
+                              type: string
+                            kind:
+                              maxLength: 63
+                              type: string
+                            name:
+                              maxLength: 253
+                              type: string
+                            namespace:
+                              maxLength: 63
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        severity:
+                          description: |-
+                            PeakSeverity is what a finding means for its peak: the first three for a
+                            future peak, the last two for a past one.
+                          enum:
+                          - Gives
+                          - Tight
+                          - Watch
+                          - Gave
+                          - WouldHaveGiven
+                          type: string
+                      required:
+                      - check
+                      - object
+                      - severity
+                      type: object
+                      x-kubernetes-validations:
+                      - message: a past peak's finding comes from a check of the past
+                          peaks
+                        rule: self.check.startsWith('P-')
+                      - message: a past peak's finding is Gave or WouldHaveGiven
+                        rule: self.severity in ['Gave', 'WouldHaveGiven']
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  level:
+                    description: The level the Coach ran the review at.
+                    enum:
+                    - Apprentice
+                    - Practitioner
+                    - Expert
+                    type: string
+                  namespaces:
+                    description: The Coach's scope at the replay, which the figures
+                      cover.
+                    items:
+                      description: Namespace is a Kubernetes namespace name.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  objectsReadAt:
+                    description: |-
+                      When the settings that come from objects were read: they are those
+                      of that time, not of the peak's. Unset when no object was read.
+                    format: date-time
+                    type: string
+                  observedLoadPercent:
+                    description: |-
+                      The scope's CPU over the peak's window, in percent of its baseline's:
+                      the sums of each workload's highest use. Unset when either was not
+                      read.
+                    format: int32
+                    maximum: 1000000
+                    minimum: 0
+                    type: integer
+                  omitted:
+                    description: What each list held past the record's bounds.
+                    properties:
+                      blindSpots:
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      findings:
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      runs:
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      settings:
+                        format: int32
+                        minimum: 0
+                        type: integer
+                    type: object
+                  peak:
+                    description: |-
+                      The peak as the review read it: its window, the load expected and the
+                      baseline. With the Coach, it names the occurrence.
+                    properties:
+                      baseline:
+                        description: 'The baseline window used, resolved: <from>/<to>,
+                          in UTC.'
+                        maxLength: 41
+                        pattern: ^[0-9TZ:-]{20}/[0-9TZ:-]{20}$
+                        type: string
+                      end:
+                        format: date-time
+                        type: string
+                      loadPercent:
+                        format: int32
+                        maximum: 2000
+                        minimum: 100
+                        type: integer
+                      name:
+                        description: 'PeakName names a peak: a DNS label of at most
+                          40 characters.'
+                        maxLength: 40
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      start:
+                        format: date-time
+                        type: string
+                    required:
+                    - baseline
+                    - end
+                    - loadPercent
+                    - name
+                    - start
+                    type: object
+                  recordedAt:
+                    description: When the record was made.
+                    format: date-time
+                    type: string
+                  runs:
+                    description: |-
+                      TakeCare's own runs that started in the window, on a namespace of the
+                      scope, the oldest first.
+                    items:
+                      description: |-
+                        PastPeakRun names a run of another role, in the Coach's namespace. The
+                        run's own record may be deleted before this one.
+                      properties:
+                        kind:
+                          enum:
+                          - TakeCareInvestigation
+                          - TakeCareReview
+                          - TakeCareMaintenance
+                          type: string
+                        name:
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        startedAt:
+                          format: date-time
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      - startedAt
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  settings:
+                    description: The settings in force, by workload; a namespace's
+                      quotas have none.
+                    items:
+                      description: PastPeakSettings are the settings of one workload,
+                        or of a namespace.
+                      properties:
+                        namespace:
+                          description: Namespace is a Kubernetes namespace name.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        values:
+                          description: |-
+                            Each with the catalogue's query or the object's field it was read
+                            from: a query gives the peak's own value, a field the value at
+                            objectsReadAt.
+                          items:
+                            description: PeakFact is one figure of a finding.
+                            properties:
+                              from:
+                                description: The catalogue's query or the object's
+                                  field it was read from.
+                                maxLength: 253
+                                type: string
+                              name:
+                                maxLength: 63
+                                pattern: ^[a-z][A-Za-z0-9]*$
+                                type: string
+                              value:
+                                description: 'In canonical units: cores, bytes, pods,
+                                  seconds.'
+                                maxLength: 253
+                                type: string
+                            required:
+                            - from
+                            - name
+                            - value
+                            type: object
+                          maxItems: 20
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        workload:
+                          description: WorkloadRef names a workload of the Coach's
+                            scope.
+                          properties:
+                            kind:
+                              description: PeakWorkloadKind is a kind of workload
+                                the Coach projects (spec 19 §4.1).
+                              enum:
+                              - Deployment
+                              - StatefulSet
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            namespace:
+                              description: Namespace is a Kubernetes namespace name.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          - namespace
+                          type: object
+                      required:
+                      - namespace
+                      - values
+                      type: object
+                    maxItems: 300
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - coach
+                - level
+                - namespaces
+                - peak
+                - recordedAt
+                type: object
               sendContextID:
                 description: |-
                   The context ID of the review's last send to the engine, written
@@ -1077,6 +1544,8 @@ spec:
                 x-kubernetes-list-type: map
             type: object
             x-kubernetes-validations:
+            - message: the record of a past peak is written once
+              rule: '!has(oldSelf.record) || (has(self.record) && self.record == oldSelf.record)'
             - message: phase must be Queued, Running, Completed, Failed or Dropped
               rule: '!has(self.phase) || self.phase in [''Queued'', ''Running'', ''Completed'',
                 ''Failed'', ''Dropped'']'
@@ -1087,6 +1556,9 @@ spec:
         - message: a peak review's name is at most 63 characters
           optionalOldSelf: true
           rule: oldSelf.hasValue() || size(self.metadata.name) <= 63
+        - message: only an AfterPeak review carries a record
+          rule: '!has(self.status) || !has(self.status.record) || self.spec.trigger
+            == ''AfterPeak'''
     served: true
     storage: true
     subresources:

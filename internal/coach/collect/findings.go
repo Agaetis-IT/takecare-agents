@@ -102,6 +102,9 @@ type review struct {
 	// workloads are not even named.
 	floors   map[v1alpha1.PeakName]*ledger
 	unlisted bool
+	// bounded says that the end of the time for its objects cuts those left,
+	// where it otherwise ends the review.
+	bounded bool
 	// demands are what each peak asks of the nodes.
 	demands map[v1alpha1.PeakName]*demand
 }
