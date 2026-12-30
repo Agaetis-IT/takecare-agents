@@ -25,9 +25,9 @@ Blind spots, what was not read:
 Notes on the projections:
 {"reason":"BaselineSaturated","peak":"winter-sales","workload":{"namespace":"shop","kind":"Deployment","name":"checkout"}}
 Previous review of each peak:
-none
+{"peak":"winter-sales","review":"coach-earlier","findings":["H-MAX/winter-sales/shop/HorizontalPodAutoscaler/checkout"],"findingsLeftOut":2}
 Record of the last peak of the same name:
-none
+{"peak":"winter-sales","recordLeftOut":"a record exists and is not given: the Coach's scope changed since"}
 </facts>
 
 How the needs are projected: CPU and pods follow the declared load; memory per container follows it on a fixed workload and stays as measured when pods are added; a vertical autoscaler raises a request toward the projected use plus its default 15 % margin, within its bounds; node autoscaling counts up to the bounds the cluster shows; pod addresses are counted from each node's pod range, which some network plugins do not use; a review without the node layer says the nodes were not checked; a saturated baseline under-states the need; not modeled: memory that grows with the load inside a pod, pods' and nodes' start time, the HPA's 10 % tolerance, the vertical autoscaler's lag, its memory bump after an out-of-memory kill, its recommender-wide caps and a margin set other than the default, the cloud's capacity, quotas and pod addresses, and dependencies outside the scope.

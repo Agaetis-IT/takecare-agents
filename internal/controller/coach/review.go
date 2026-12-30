@@ -12,6 +12,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -39,6 +40,11 @@ const (
 	failCollector   = "the collector did not finish within half the review's timeout"
 	failNotFinished = "the review did not finish"
 )
+
+// objectsShare is the part of a review's timeout, a quarter of the
+// collector's half, that the objects of a past peak's record may take once
+// its series are read.
+const objectsShare = 8
 
 // Why a completed review holds the collector's facts alone: the engine
 // gave no answer, and the facts never depend on the model (spec 19 §9).
@@ -110,7 +116,8 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 		// The message says less, and the usage is not claimed exact.
 		log.FromContext(ctx).Error(err, "read the Coach's earlier reviews")
 	}
-	msg, err := coachagent.Message(coachagent.Request{Review: rv, Level: lvl, Previous: previous(h, rv), Records: lastRecords(h, rv)})
+	kept, leftOut := lastRecords(h, rv, c.Spec.Scope.Namespaces)
+	msg, err := coachagent.Message(coachagent.Request{Review: rv, Level: lvl, Previous: previous(h, rv, c.Spec.Scope.Namespaces), Records: kept, RecordsLeftOut: leftOut})
 	if err != nil {
 		out.Reason = reasonEngine
 		return out, err
@@ -171,7 +178,8 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 // collect reads the facts, within half the review's timeout from its start
 // (a review resumed gets no new half), and writes them in its status: the
 // agent is asked once they are safe, and no restart collects them again. The
-// record of a past peak goes in the same write.
+// record of a past peak goes in the same write, unless the API server refuses
+// it: the facts are then written without it.
 // With an error it gives the reason of the review's failure.
 func (w *Runner) collect(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, lvl v1alpha1.Level, timeout time.Duration) (string, error) {
 	ctx, span := w.tracer().Start(ctx, spanCollect)
@@ -185,7 +193,8 @@ func (w *Runner) collect(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c
 
 func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, lvl v1alpha1.Level, timeout time.Duration) (string, error) {
 	start := startedAt(rv)
-	in := collect.Input{Spec: c.Spec, Peaks: rv.Spec.Peaks, Now: start, Record: rv.Spec.Trigger == v1alpha1.PeakReviewTriggerAfter}
+	in := collect.Input{Spec: c.Spec, Peaks: rv.Spec.Peaks, Now: start, Clock: w.now,
+		Record: rv.Spec.Trigger == v1alpha1.PeakReviewTriggerAfter, ObjectsWithin: timeout / objectsShare}
 	var err error
 	if in.Clusters, err = w.clusters(ctx, c, p.Status.GatewayURL); err != nil {
 		return failConnectors, err
@@ -207,8 +216,8 @@ func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakRevi
 		return failCollector, err
 	}
 	w.describe(ctx, res)
-	rec := w.pastPeak(ctx, c, lvl, &res, began)
-	return failNotFinished, w.write(ctx, rv, whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
+	rec := w.pastPeak(ctx, c, lvl, &res)
+	facts := whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		st.Peaks, st.Findings, st.Verdicts, st.BlindSpots, st.Notes = res.Peaks, res.Findings, res.Verdicts, res.BlindSpots, res.Notes
 		st.Plan = &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}
 		st.Counts = &res.Counts
@@ -216,7 +225,15 @@ func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakRevi
 			// Once: the API server refuses a change of it.
 			st.Record = rec
 		}
-	}))
+	})
+	err = w.write(ctx, rv, facts)
+	if rec != nil && (apierrors.IsInvalid(err) || tooLarge(err)) {
+		// The class only: a refusal quotes the values it refuses.
+		log.FromContext(ctx).Error(nil, "the API server refused the record of the past peak, the facts are written without it", "class", classOf(err))
+		rec = nil
+		err = w.write(ctx, rv, facts)
+	}
+	return failNotFinished, err
 }
 
 // clusters binds the collector to the Coach's cluster connectors, in the
@@ -265,8 +282,9 @@ func (w *Runner) bibOn(ctx context.Context, c *v1alpha1.TakeCareCoach, name stri
 
 // previous is, for each peak of the review, the newest completed,
 // non-silent review before it that says something of the peak: a verdict,
-// or findings.
-func previous(h records, rv *v1alpha1.TakeCarePeakReview) []coachagent.Previous {
+// or findings. A finding on a namespace the scope no longer has is counted,
+// and its id is not given.
+func previous(h records, rv *v1alpha1.TakeCarePeakReview, scope []v1alpha1.Namespace) []coachagent.Previous {
 	var out []coachagent.Previous
 	for _, p := range rv.Status.Peaks {
 		for _, x := range h {
@@ -280,17 +298,31 @@ func previous(h records, rv *v1alpha1.TakeCarePeakReview) []coachagent.Previous 
 				}
 			}
 			for _, f := range x.Status.Findings {
-				if f.Peak == p.Name {
+				switch {
+				case f.Peak != p.Name:
+				case within(f, scope):
 					prev.Findings = append(prev.Findings, f.ID)
+				default:
+					prev.LeftOut++
 				}
 			}
-			if prev.Verdict != "" || len(prev.Findings) > 0 {
+			if prev.Verdict != "" || len(prev.Findings)+prev.LeftOut > 0 {
 				out = append(out, prev)
 				break
 			}
 		}
 	}
 	return out
+}
+
+// within says whether a finding names no namespace but the scope's, in its
+// id (<check>/<peak>/<namespace>/<kind>/<name>) or its object. One on the
+// nodes names none.
+func within(f v1alpha1.PeakFinding, scope []v1alpha1.Namespace) bool {
+	if id := strings.Split(f.ID, "/"); len(id) > 2 && !slices.Contains(scope, v1alpha1.Namespace(id[2])) {
+		return false
+	}
+	return f.Object == nil || f.Object.Namespace == "" || slices.Contains(scope, v1alpha1.Namespace(f.Object.Namespace))
 }
 
 // unfinished says whether the Coach's last ended review did not finish:

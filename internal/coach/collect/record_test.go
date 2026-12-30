@@ -4,17 +4,22 @@
 package collect_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect/collecttest"
+	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
 
 const (
@@ -44,7 +49,7 @@ func replayOf(t *testing.T) collect.Input {
 func header() v1alpha1.PastPeakRecord {
 	return v1alpha1.PastPeakRecord{
 		Coach:      v1alpha1.PastPeakCoach{Namespace: "takecare-system", Kind: v1alpha1.KindTakeCareCoach, Name: "coach", UID: "u"},
-		Namespaces: []v1alpha1.Namespace{shop}, Level: v1alpha1.LevelApprentice, RecordedAt: at("2026-12-26T09:01:00Z"), ObjectsReadAt: new(at("2026-12-26T09:00:00Z")),
+		Namespaces: []v1alpha1.Namespace{shop}, Level: v1alpha1.LevelApprentice, RecordedAt: at("2026-12-26T09:01:00Z"),
 	}
 }
 
@@ -122,8 +127,8 @@ func TestTheRecordOfAPastPeak(t *testing.T) {
 		return name + "=2.5" + from + "requests.cpu]), " + name + "=8589934592" + from + "limits.memory]), " + name + "=40" + from + "pods])"
 	}
 	expect(t, "settings", settings(rec), []string{
-		"shop/Deployment/web: " + scale("web") + ", highestRunningPods=0 (Q-REP)",
-		"shop/Deployment/api: " + scale("api") + ", cpuRequest=0.5 (Q-REQ[app]), cpuLimit=1 (Q-LIM[app]), memoryLimit=536870912 (Q-LIM[app]), highestRunningPods=6 (Q-REP)",
+		"shop/Deployment/web: highestRunningPods=0 (Q-REP), " + scale("web"),
+		"shop/Deployment/api: cpuRequest=0.5 (Q-REQ[app]), cpuLimit=1 (Q-LIM[app]), memoryLimit=536870912 (Q-LIM[app]), highestRunningPods=6 (Q-REP), " + scale("api"),
 		"shop: " + hard("batch", "scopedQuotaHard") + ", " + hard("team", "quotaHard"),
 	})
 	want := header()
@@ -204,6 +209,127 @@ func TestTheRecordSaysNothingItDidNotSee(t *testing.T) {
 		}
 		expect(t, "blind spots", missed(rec), []string{"MetricsRouteUnproven prometheus: " + pastAll})
 	})
+}
+
+// A series' value is written in thousandths of a core, bytes or pods, so its
+// text is short whatever it is; one under a unit is a blind spot, never a
+// zero, and a zero is one.
+func TestTheRecordsValuesAreBounded(t *testing.T) {
+	const (
+		from, unread = "shop/Deployment/api: ", "AnswerUnknown Deployment/api: []"
+		tiny, huge   = "1e-300", "1e15"
+	)
+	for _, tc := range []struct {
+		name, cpu, memory, pods string
+		want, blind             []string
+	}{
+		{"the least that may be written", tiny, tiny, tiny, nil, []string{unread}},
+		{"under a unit", "0.0009", "0.9", "0.9", nil, []string{unread}},
+		{"one of them only", tiny, "1024", "2", []string{from + "memoryRequest=1024 (Q-REQ[app]), highestRunningPods=2 (Q-REP)"}, []string{unread}},
+		{"a unit", "0.001", "1", "1", []string{from + "cpuRequest=0.001 (Q-REQ[app]), memoryRequest=1 (Q-REQ[app]), highestRunningPods=1 (Q-REP)"}, nil},
+		{"zero", "0", "0", "0", []string{from + "cpuRequest=0 (Q-REQ[app]), memoryRequest=0 (Q-REQ[app]), highestRunningPods=0 (Q-REP)"}, nil},
+		{"digits past a unit", "0.30000000000000004", "1024.4", "2", []string{from + "cpuRequest=0.3 (Q-REQ[app]), memoryRequest=1024 (Q-REQ[app]), highestRunningPods=2 (Q-REP)"}, nil},
+		{"the largest", huge, huge, huge, []string{from +
+			"cpuRequest=1000000000000000 (Q-REQ[app]), memoryRequest=1000000000000000 (Q-REQ[app]), highestRunningPods=1000000000000000 (Q-REP)"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := reviewed(t, replayOf(t), "", answers(is(collect.QueryRequests, appRow+"/cpu "+tc.cpu+", "+appRow+"/memory "+tc.memory),
+				is(collect.QueryReplicas, apiRow+" "+tc.pods), is(collect.QueryLimits, "")))
+			rec := recorded(t, res)
+			if len(tc.want) == 0 {
+				tc.want = []string{}
+			}
+			expect(t, "settings", settings(rec), tc.want)
+			expect(t, "blind spots of the record", missed(rec), slices.Concat(unmeasured(t, res), tc.blind))
+		})
+	}
+}
+
+// slowCluster answers the queries, and leaves every call on an object
+// without an answer until its context ends.
+type slowCluster struct {
+	collect.Caller
+	// hung runs at each call on an object.
+	hung func()
+	mu   sync.Mutex
+	// asked are the tools, in their order.
+	asked []string
+}
+
+func (s *slowCluster) Call(ctx context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
+	s.mu.Lock()
+	s.asked = append(s.asked, tool)
+	s.mu.Unlock()
+	if tool == collect.QueryTool {
+		return s.Caller.Call(ctx, ep, tool, args)
+	}
+	s.hung()
+	<-ctx.Done()
+	return mcp.Result{}, ctx.Err()
+}
+
+// The objects are read after the series, within a time of their own, and
+// dated then: a connector that hangs leaves the series and two blind spots.
+// So does the end of the review's time; only a review that is stopped has no
+// result.
+func TestTheRecordsObjectsComeLast(t *testing.T) {
+	stop := func(cancel context.CancelFunc) func() { return cancel }
+	for _, tc := range []struct {
+		name string
+		// within is the objects' own time, and whole the review's.
+		within, whole time.Duration
+		hung          func(context.CancelFunc) func()
+		stopped       bool
+	}{
+		{"their own time", 50 * time.Millisecond, time.Minute, nil, false},
+		{"the review's time", 0, time.Second, nil, false},
+		{"stopped", time.Minute, time.Minute, stop, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			replay, err := collecttest.NewReplay(nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replay, err = replay.With(answers(during(is(collect.QueryCPU, apiRow+" 0.35"), baseFrom, baseTo))); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), tc.whole)
+			defer cancel()
+			slow := &slowCluster{Caller: replay, hung: func() {}}
+			if tc.hung != nil {
+				slow.hung = tc.hung(cancel)
+			}
+			in := replayOf(t)
+			in.ObjectsWithin = tc.within
+			res, err := collect.Collect(ctx, slow, in)
+			if tc.stopped {
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("a stopped review gives %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := recorded(t, res)
+			if percentOf(rec) != "200" || len(rec.Settings) != 1 || len(rec.Settings[0].Values) != 4 || rec.ObjectsReadAt != nil {
+				t.Errorf("load %s, settings %v, objects at %v", percentOf(rec), settings(rec), rec.ObjectsReadAt)
+			}
+			expect(t, "blind spots", missed(rec), slices.Concat(unmeasured(t, res),
+				[]string{"AnswerCut kubernetes:shop/HorizontalPodAutoscaler: []", "AnswerCut kubernetes:shop/ResourceQuota: []"}))
+			if first := slices.IndexFunc(slow.asked, func(tool string) bool { return tool != collect.QueryTool }); first < 0 || slices.Contains(slow.asked[first:], collect.QueryTool) {
+				t.Errorf("a series is asked for after an object: %v", slow.asked)
+			}
+		})
+	}
+
+	// The clock is read once the series are, not at the review's start.
+	in, late := replayOf(t), now.Add(3*time.Minute)
+	in.Clock = func() time.Time { return late }
+	rec := recorded(t, reviewed(t, in, hpa("api", "api", cpuTarget, healthy), answers()))
+	if rec.ObjectsReadAt == nil || !rec.ObjectsReadAt.Time.Equal(late) {
+		t.Errorf("objects read at %v, want %v", rec.ObjectsReadAt, late)
+	}
 }
 
 // An object not read, or that scales what the record cannot name, is a

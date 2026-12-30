@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -21,6 +24,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect/collecttest"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
+	"github.com/agaetis-it/takecare-agents/internal/mcp"
 )
 
 const (
@@ -442,7 +446,160 @@ func TestTheLastRecordOfAPeak(t *testing.T) {
 		}),
 		named("last", -300, winter, func(rv *v1alpha1.TakeCarePeakReview) { rv.Status.Phase = v1alpha1.RunFailed }),
 	}
-	if got := lastRecords(h, now); len(got) != 1 || got[0].Coach.Name != "last" {
-		t.Errorf("records %+v", got)
+	for i := range h[1:] {
+		h[i+1].Status.Record.Namespaces = []v1alpha1.Namespace{shop}
+	}
+	scope := []v1alpha1.Namespace{shop}
+	if got, left := lastRecords(h, now, scope); len(got) != 1 || got[0].Coach.Name != "last" || len(left) != 0 {
+		t.Errorf("records %+v, left out %v", got, left)
+	}
+	// Made when the scope had one namespace more, it is left out, and no older
+	// one stands for it; it is given again once the scope has them all, and
+	// more. The stored one is whole.
+	last := h[len(h)-1].Status.Record
+	last.Namespaces = []v1alpha1.Namespace{shop, billing}
+	before := last.DeepCopy()
+	if got, left := lastRecords(h, now, scope); len(got) != 0 || !slices.Equal(left, []v1alpha1.PeakName{winter}) {
+		t.Errorf("a narrower scope: records %+v, left out %v", got, left)
+	}
+	if got, left := lastRecords(h, now, []v1alpha1.Namespace{ns, billing, shop}); len(got) != 1 || got[0].Coach.Name != "last" || len(left) != 0 {
+		t.Errorf("a wider scope: records %+v, left out %v", got, left)
+	}
+	if d := cmp.Diff(before, last); d != "" {
+		t.Errorf("the stored record changed:\n%s", d)
+	}
+}
+
+// What the agent is told of the last peak is of the Coach's scope today: a
+// record that covers more is left out, the ids of the previous review one by
+// one, and no name of what left the scope is in the message.
+func TestTheMessageFollowsTheScope(t *testing.T) {
+	const gone = "payroll"
+	for _, tc := range []struct {
+		name  string
+		scope []v1alpha1.Namespace
+		given bool
+	}{
+		{"narrower", []v1alpha1.Namespace{shop}, false},
+		{"wider", []v1alpha1.Namespace{shop, gone, billing}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fakeStage(t)
+			c := s.ready(coachName, func(c *v1alpha1.TakeCareCoach) { c.Spec.Scope.Namespaces = tc.scope })
+			name := c.Spec.Peaks[0].Name
+			before := func(name string, change func(*v1alpha1.TakeCarePeakReview)) {
+				t.Helper()
+				x := recordOn(name, -300, func(rv *v1alpha1.TakeCarePeakReview) {
+					rv.OwnerReferences = []metav1.OwnerReference{*ownerRef(c)}
+					change(rv)
+				})
+				st := x.Status
+				if err := s.c.Create(t.Context(), x); err != nil {
+					t.Fatal(err)
+				}
+				s.status(name, func(to *v1alpha1.TakeCarePeakReviewStatus) { *to = st })
+			}
+			before("recorded", func(rv *v1alpha1.TakeCarePeakReview) {
+				rv.Status.Record.Peak.Name, rv.Status.Record.Namespaces = name, []v1alpha1.Namespace{shop, gone}
+				rv.Status.Record.Settings = []v1alpha1.PastPeakSettings{{Namespace: gone, Values: []v1alpha1.PeakFact{{Name: "quotaHard", Value: "4", From: "x"}}}}
+			})
+			before("earlier", func(rv *v1alpha1.TakeCarePeakReview) {
+				rv.Status.Record = nil
+				rv.Status.Findings = []v1alpha1.PeakFinding{{ID: "H-MAX/" + string(name) + "/" + gone + "/Deployment/ledger", Peak: name}, {ID: hReq, Peak: name}}
+			})
+			s.play()
+			s.review("r", coachName, nil)
+			s.phase("r", v1alpha1.RunCompleted, "")
+			sent, _ := s.engine.seen()
+			if len(sent) != 1 {
+				t.Fatalf("%d messages", len(sent))
+			}
+			_, earlier, _ := strings.Cut(sent[0].Message, "\nPrevious review of each peak:\n")
+			earlier, kept, _ := strings.Cut(earlier, "\nRecord of the last peak of the same name:\n")
+			if strings.Contains(earlier, gone) != tc.given || !strings.Contains(earlier, hReq) || strings.Contains(earlier, `"findingsLeftOut":1`) == tc.given {
+				t.Errorf("the previous review:\n%s", earlier)
+			}
+			if strings.Contains(kept, `"namespaces":["shop","`+gone+`"]`) != tc.given || strings.Contains(kept, "the Coach's scope changed since") == tc.given {
+				t.Errorf("the records:\n%s", kept)
+			}
+			if !tc.given && strings.Contains(kept, gone) {
+				t.Errorf("the message names what left the scope:\n%s", kept)
+			}
+		})
+	}
+}
+
+// A record the API server refuses does not take the review's facts with it,
+// for its values as for its size; any other failure of the write does fail
+// the review, and nothing of the refusal is logged but its class.
+func TestARefusedRecordLeavesTheFacts(t *testing.T) {
+	const quoted = "a value it quotes"
+	for _, tc := range []struct {
+		name    string
+		refusal error
+		kept    bool
+	}{
+		{"invalid", apierrors.NewInvalid(v1alpha1.GroupVersion.WithKind("TakeCarePeakReview").GroupKind(), replayed,
+			field.ErrorList{field.TooLong(field.NewPath("status", "record"), quoted, 253)}), true},
+		{"too large", apierrors.NewInternalError(errors.New("etcdserver: request is too large")), true},
+		{"forbidden", apierrors.NewForbidden(v1alpha1.GroupVersion.WithResource("takecarepeakreviews").GroupResource(), replayed, errors.New(quoted)), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fakeStage(t)
+			c := s.ready(coachName, nil)
+			s.over(c.Name)
+			s.op = interceptor.NewClient(s.op.(client.WithWatch), interceptor.Funcs{SubResourcePatch: func(ctx context.Context, c client.Client, sub string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+				if rv, ok := obj.(*v1alpha1.TakeCarePeakReview); ok && rv.Status.Record != nil {
+					return tc.refusal
+				}
+				return c.SubResource(sub).Patch(ctx, obj, patch, opts...)
+			}})
+			s.play()
+			s.replays(replayed, c.Name, afterBy)
+			if !tc.kept {
+				s.nothing(s.phase(replayed, v1alpha1.RunFailed, failNotFinished))
+				return
+			}
+			rv := s.phase(replayed, v1alpha1.RunCompleted, "")
+			if st := rv.Status; st.Record != nil || !collected(&st) || len(st.Peaks) != 1 || len(st.BlindSpots) == 0 {
+				t.Errorf("after a refused record, the review holds %+v", st)
+			}
+			s.halt()
+			logs := strings.Join(s.logs, "\n")
+			if !strings.Contains(logs, "refused the record of the past peak") || strings.Contains(logs, quoted) {
+				t.Errorf("the log:\n%s", logs)
+			}
+		})
+	}
+}
+
+// deadlines are the times left to the calls on the record's objects.
+type deadlines struct {
+	collect.Caller
+	mu   sync.Mutex
+	left []time.Duration
+}
+
+func (d *deadlines) Call(ctx context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
+	if by, ok := ctx.Deadline(); ok && tool != collect.QueryTool {
+		d.mu.Lock()
+		d.left = append(d.left, time.Until(by))
+		d.mu.Unlock()
+	}
+	return d.Caller.Call(ctx, ep, tool, args)
+}
+
+// The objects of a record have an eighth of the review's timeout.
+func TestTheRecordsObjectsHaveTheirShare(t *testing.T) {
+	s := fakeStage(t)
+	c := s.ready(coachName, func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.Timeout = &metav1.Duration{Duration: 80 * time.Second} })
+	s.over(c.Name)
+	calls := &deadlines{Caller: s.ground}
+	s.play(func(w *Runner) { w.Caller = calls })
+	s.replays(replayed, c.Name, afterBy)
+	s.phase(replayed, v1alpha1.RunCompleted, "")
+	s.halt()
+	if len(calls.left) == 0 || slices.Max(calls.left) > 10*time.Second || slices.Max(calls.left) < time.Second {
+		t.Errorf("the calls on the objects had %v", calls.left)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -26,14 +25,14 @@ const (
 )
 
 // pastPeak is the record of the peak a review replayed (spec 19 §5.1), nil
-// when it replayed none; objectsAt is when its objects were read.
-func (w *Runner) pastPeak(ctx context.Context, c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, res *collect.Result, objectsAt time.Time) *v1alpha1.PastPeakRecord {
+// when it replayed none.
+func (w *Runner) pastPeak(ctx context.Context, c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, res *collect.Result) *v1alpha1.PastPeakRecord {
 	if res.Past == nil {
 		return nil
 	}
 	rec := v1alpha1.PastPeakRecord{
 		Coach:      v1alpha1.PastPeakCoach{Namespace: v1alpha1.Namespace(c.Namespace), Kind: v1alpha1.KindTakeCareCoach, Name: c.Name, UID: c.UID},
-		Namespaces: c.Spec.Scope.Namespaces, Level: lvl, RecordedAt: metav1.NewTime(w.now()), ObjectsReadAt: new(metav1.NewTime(objectsAt)),
+		Namespaces: c.Spec.Scope.Namespaces, Level: lvl, RecordedAt: metav1.NewTime(w.now()),
 	}
 	rec.Runs, rec.BlindSpots = w.runsDuring(ctx, c, res.Peaks[0])
 	return res.Record(rec)
@@ -136,18 +135,23 @@ func (h records) pastPeaks() records {
 }
 
 // lastRecords are, for each peak of the review, the record of the last one
-// of its name that was over when it starts.
-func lastRecords(h records, rv *v1alpha1.TakeCarePeakReview) []v1alpha1.PastPeakRecord {
+// of its name that was over when it starts. One that covers a namespace the
+// scope no longer has is not given, nor an older one in its place: its peak
+// is among the left out.
+func lastRecords(h records, rv *v1alpha1.TakeCarePeakReview, scope []v1alpha1.Namespace) (out []v1alpha1.PastPeakRecord, leftOut []v1alpha1.PeakName) {
 	past := h.pastPeaks()
-	var out []v1alpha1.PastPeakRecord
 	for _, p := range rv.Status.Peaks {
 		i := slices.IndexFunc(past, func(x *v1alpha1.TakeCarePeakReview) bool {
 			rec := x.Status.Record
 			return x.UID != rv.UID && rec.Peak.Name == p.Name && !rec.Peak.End.After(p.Start.Time)
 		})
-		if i >= 0 {
+		switch {
+		case i < 0:
+		case slices.ContainsFunc(past[i].Status.Record.Namespaces, func(ns v1alpha1.Namespace) bool { return !slices.Contains(scope, ns) }):
+			leftOut = append(leftOut, p.Name)
+		default:
 			out = append(out, *past[i].Status.Record)
 		}
 	}
-	return out
+	return out, leftOut
 }

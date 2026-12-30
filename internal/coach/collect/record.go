@@ -9,10 +9,10 @@ import (
 	"math"
 	"reflect"
 	"slices"
-	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
@@ -35,8 +35,9 @@ type Past struct {
 	// ObservedLoadPercent is unset when no workload's CPU was read on both
 	// windows, or when it gives no ratio the API holds.
 	ObservedLoadPercent *int32
-	// ObjectsRead says that a setting was read from an object.
-	ObjectsRead bool
+	// ObjectsReadAt is when the objects were read; unset when no setting
+	// comes from one.
+	ObjectsReadAt *metav1.Time
 	// Settings are by workload, then by namespace for the quotas; what gave
 	// comes first.
 	Settings []v1alpha1.PastPeakSettings
@@ -57,9 +58,9 @@ type keeper struct {
 	// with neither kind nor name.
 	values map[v1alpha1.WorkloadRef][]v1alpha1.PeakFact
 	// scaled is the workload each autoscaler scales.
-	scaled      map[[2]string]v1alpha1.WorkloadRef
-	objectsRead bool
-	load        *int32
+	scaled        map[[2]string]v1alpha1.WorkloadRef
+	objectsReadAt *metav1.Time
+	load          *int32
 }
 
 // keeper starts the record of the review's one peak, nil when it is not a
@@ -72,14 +73,24 @@ func (rv *review) keeper(in Input) *keeper {
 	i := slices.IndexFunc(in.Spec.Peaks, func(x v1alpha1.Peak) bool { return x.Name == p.Name })
 	from, to := Baseline(in.Spec.Peaks[i], in.Now)
 	return &keeper{
-		own:  &review{metrics: rv.metrics, peaks: rv.peaks, windows: map[v1alpha1.PeakName][2]time.Time{p.Name: {from, to}}},
+		own:  &review{metrics: rv.metrics, peaks: rv.peaks, bounded: true, windows: map[v1alpha1.PeakName][2]time.Time{p.Name: {from, to}}},
 		peak: p.Name, used: map[v1alpha1.Namespace]*usage{}, values: map[v1alpha1.WorkloadRef][]v1alpha1.PeakFact{},
 		scaled: map[[2]string]v1alpha1.WorkloadRef{},
 	}
 }
 
-// objects reads the autoscalers' bounds and the quotas, as they are now.
+// objects reads the autoscalers' bounds and the quotas, as they are now. The
+// end of its time cuts what is left of them; only a canceled ctx is an error.
 func (k *keeper) objects(ctx context.Context, caller Caller, in Input) error {
+	at := in.Now
+	if in.Clock != nil {
+		at = in.Clock()
+	}
+	if in.ObjectsWithin > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, in.ObjectsWithin)
+		defer cancel()
+	}
 	spaces, err := read(ctx, caller, in, recordKinds, k.own)
 	if err != nil {
 		return err
@@ -95,7 +106,7 @@ func (k *keeper) objects(ctx context.Context, caller Caller, in Input) error {
 			from := kindHPA[1] + "/" + h.name + ": spec."
 			k.scaled[[2]string{s.name, h.name}] = *target
 			k.keep(*target, count("minReplicas", h.least, shorten(from+"minReplicas")), count("maxReplicas", h.most, shorten(from+"maxReplicas")))
-			k.objectsRead = true
+			k.objectsReadAt = new(metav1.NewTime(at))
 		}
 		for _, q := range s.quotas {
 			name := "quotaHard"
@@ -107,7 +118,7 @@ func (k *keeper) objects(ctx context.Context, caller Caller, in Input) error {
 				if hard := q.hard[string(a.name)]; hard != nil {
 					k.keep(v1alpha1.WorkloadRef{Namespace: v1alpha1.Namespace(s.name)}, v1alpha1.PeakFact{Name: name, Value: written(a.r, units(a.r, hard)),
 						From: shorten(kindQuota[1] + "/" + q.name + ": status.hard[" + string(a.name) + "]")})
-					k.objectsRead = true
+					k.objectsReadAt = new(metav1.NewTime(at))
 				}
 			}
 		}
@@ -117,6 +128,16 @@ func (k *keeper) objects(ctx context.Context, caller Caller, in Input) error {
 
 func (k *keeper) keep(of v1alpha1.WorkloadRef, values ...v1alpha1.PeakFact) {
 	k.values[of] = append(k.values[of], values...)
+}
+
+// inUnits is a series' value in thousandths of a core, in bytes or in pods,
+// to the nearest. One above zero and under a unit is none of them: it is not
+// taken as read.
+func inUnits(r corev1.ResourceName, v float64) (n int64, read bool) {
+	if r == corev1.ResourceCPU {
+		v *= 1000
+	}
+	return int64(math.Round(v)), v == 0 || v >= 1-noise
 }
 
 // series keeps what a namespace's series say of the peak: the requests and
@@ -131,14 +152,26 @@ func (k *keeper) series(namespace v1alpha1.Namespace, u *usage) {
 		cpu, memory string
 	}{{QueryRequests, "cpuRequest", "memoryRequest"}, {QueryLimits, "cpuLimit", factMemoryLimit}} {
 		for _, s := range u.answers[q.id].sorted() {
-			name := map[string]string{string(corev1.ResourceCPU): q.cpu, string(corev1.ResourceMemory): q.memory}[s.resource]
-			if name != "" {
-				k.keep(of(s), v1alpha1.PeakFact{Name: name, Value: strconv.FormatFloat(u.answers[q.id][s], 'f', -1, 64), From: string(q.id) + "[" + s.container + "]"})
+			r := corev1.ResourceName(s.resource)
+			name := map[corev1.ResourceName]string{corev1.ResourceCPU: q.cpu, corev1.ResourceMemory: q.memory}[r]
+			if name == "" {
+				continue
 			}
+			n, read := inUnits(r, u.answers[q.id][s])
+			if !read {
+				k.own.blindWorkload(k.peak, v1alpha1.PeakBlindAnswerUnknown, of(s), nil)
+				continue
+			}
+			k.keep(of(s), v1alpha1.PeakFact{Name: name, Value: written(r, n), From: string(q.id) + "[" + s.container + "]"})
 		}
 	}
 	for _, s := range u.answers[QueryReplicas].sorted() {
-		k.keep(of(s), count("highestRunningPods", int(u.answers[QueryReplicas][s]), string(QueryReplicas)))
+		n, read := inUnits("", u.answers[QueryReplicas][s])
+		if !read {
+			k.own.blindWorkload(k.peak, v1alpha1.PeakBlindAnswerUnknown, of(s), nil)
+			continue
+		}
+		k.keep(of(s), count("highestRunningPods", int(n), string(QueryReplicas)))
 	}
 	if u.whole && u.read(QueryCPU) {
 		// The CPU alone: the rest is not held to the review's end.
@@ -212,7 +245,7 @@ func (k *keeper) past(rv *review) *Past {
 		order = append(order, of)
 	}
 	slices.SortFunc(order, func(a, b v1alpha1.WorkloadRef) int { return cmp.Or(rank(a)-rank(b), byWorkload(a, b)) })
-	out := &Past{ObservedLoadPercent: k.load, ObjectsRead: k.objectsRead}
+	out := &Past{ObservedLoadPercent: k.load, ObjectsReadAt: k.objectsReadAt}
 	for _, of := range order {
 		for values := range slices.Chunk(k.values[of], maxSettingValues) {
 			entry := v1alpha1.PastPeakSettings{Namespace: of.Namespace, Values: values}
@@ -234,16 +267,14 @@ func (k *keeper) past(rv *review) *Past {
 }
 
 // Record completes the record of the review's past peak, within the API's
-// bounds; nil when it replayed none. The caller gives who, where and when,
+// bounds; nil when it replayed none. The caller gives who, where, its date,
 // TakeCare's runs, and the blind spots of its own reads.
 func (r *Result) Record(rec v1alpha1.PastPeakRecord) *v1alpha1.PastPeakRecord {
 	if r.Past == nil {
 		return nil
 	}
 	rec.Peak, rec.ObservedLoadPercent, rec.Settings = r.Peaks[0], r.Past.ObservedLoadPercent, r.Past.Settings
-	if !r.Past.ObjectsRead {
-		rec.ObjectsReadAt = nil
-	}
+	rec.ObjectsReadAt = r.Past.ObjectsReadAt
 	rec.BlindSpots = slices.Concat(rec.BlindSpots, r.BlindSpots, r.Past.BlindSpots)
 	rec.Findings = nil
 	for _, f := range r.Findings {
