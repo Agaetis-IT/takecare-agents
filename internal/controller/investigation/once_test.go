@@ -5,6 +5,7 @@ package investigation
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
@@ -23,6 +25,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/engine"
 )
 
 // movedOn makes the worker's cache keep the record as it is, while the API
@@ -165,5 +168,230 @@ func TestTheDefaultReaderIsTheAPIServers(t *testing.T) {
 		if r.Reader != tc.want {
 			t.Errorf("%s: the reader is %T", name, r.Reader)
 		}
+	}
+}
+
+// onRead calls then once, after the first read of a record (or of a Doc,
+// with doc) it lets through: what is written there is written between the
+// worker's read and what it decides on it.
+type onRead struct {
+	client.Client
+	doc  bool
+	then func()
+}
+
+func (c *onRead) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := c.Client.Get(ctx, key, obj, opts...)
+	if _, isDoc := obj.(*v1alpha1.TakeCareDoc); isDoc == c.doc && c.then != nil {
+		then := c.then
+		c.then = nil
+		then()
+	}
+	return err
+}
+
+// rewrite changes the only record's status in api, and returns it as
+// stored.
+func rewrite(t *testing.T, api client.Client, change func(*v1alpha1.TakeCareInvestigationStatus)) v1alpha1.TakeCareInvestigation {
+	t.Helper()
+	var list v1alpha1.TakeCareInvestigationList
+	if err := api.List(t.Context(), &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("%d records, error %v", len(list.Items), err)
+	}
+	inv := &list.Items[0]
+	change(&inv.Status)
+	if err := api.Status().Update(t.Context(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Get(t.Context(), client.ObjectKeyFromObject(inv), inv); err != nil {
+		t.Fatal(err)
+	}
+	return *inv
+}
+
+func timedOut(s *v1alpha1.TakeCareInvestigationStatus) {
+	at := metav1.NewTime(time.Now().Truncate(time.Second))
+	s.Phase, s.Reason, s.CompletedAt = v1alpha1.PhaseTimedOut, "ended meanwhile", &at
+}
+
+// What is written on a record while its task runs stands, whatever the task
+// then answers: a record ended, or tried again, is not sent again, ended
+// again, counted, said by an event or published.
+func TestARecordThatMovedDuringItsRunStands(t *testing.T) {
+	t.Parallel()
+	failed := poll{res: engine.Result{Outcome: engine.OutcomeFailed, Reason: "boom"}, done: true}
+	triedAgain := func(s *v1alpha1.TakeCareInvestigationStatus) { s.Attempts++ }
+	for name, tc := range map[string]struct {
+		answer poll
+		moved  func(*v1alpha1.TakeCareInvestigationStatus)
+	}{
+		"ended, then lost":       {lost, timedOut},
+		"ended, then completed":  {completed, timedOut},
+		"ended, then failed":     {failed, timedOut},
+		"tried again, then lost": {lost, triedAgain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var w *Worker
+			var stored v1alpha1.TakeCareInvestigation
+			er := &fakeRuns{scripts: map[string][]poll{task1: {tc.answer}, task2: {completed}}, traces: map[string]string{}}
+			rec := kevents.NewFakeRecorder(10)
+			got := runOne(t, er, func(worker *Worker) {
+				w = worker
+				var err error
+				if w.Phases, err = NewPhaseMetric(prometheus.NewRegistry()); err != nil {
+					t.Fatal(err)
+				}
+				w.Recorder = rec
+				api := w.Client
+				er.beforeDone = func() { stored = rewrite(t, api, tc.moved) }
+			})
+			if stored.Name == "" {
+				t.Fatal("the record never moved: the task was not read")
+			}
+			if diff := cmp.Diff(stored.Status, got.Status); diff != "" {
+				t.Errorf("the record changed (-stored +got):\n%s", diff)
+			}
+			// The start alone is counted.
+			if n := testutil.CollectAndCount(w.Phases); n != 1 || testutil.ToFloat64(w.Phases.WithLabelValues(v1alpha1.KindTakeCareDoc, string(v1alpha1.PhaseRunning))) != 1 {
+				t.Errorf("%d phases counted, want Running once", n)
+			}
+			if er.starts != 1 || len(rec.Events) != 0 {
+				t.Errorf("%d sends and %d events, want 1 and none", er.starts, len(rec.Events))
+			}
+		})
+	}
+}
+
+// A run whose Doc is gone ends its record in the phase the run took it in:
+// Running when resumed, Queued otherwise. One that moved since stands.
+func TestARunWithoutItsDocEndsWhatItTook(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		resumed, moved bool
+	}{
+		"resumed": {resumed: true}, "resumed, ended meanwhile": {resumed: true, moved: true},
+		"queued": {}, "queued, ended meanwhile": {moved: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			er := &fakeRuns{traces: map[string]string{}}
+			rec := kevents.NewFakeRecorder(10)
+			var stored v1alpha1.TakeCareInvestigation
+			got := runOne(t, er, func(w *Worker) {
+				api := w.Client
+				if err := api.Delete(t.Context(), &v1alpha1.TakeCareDoc{Namespace: ns, Name: docName}); err != nil {
+					t.Fatal(err)
+				}
+				r := run{docKey: client.ObjectKey{Namespace: ns, Name: docName}, resumed: tc.resumed}
+				stored = rewrite(t, api, func(s *v1alpha1.TakeCareInvestigationStatus) { s.Phase = r.phase() })
+				r.key = client.ObjectKeyFromObject(&stored)
+				c := &onRead{Client: api, doc: true}
+				if tc.moved {
+					c.then = func() { stored = rewrite(t, api, timedOut) }
+				}
+				w.Client, w.Reader, w.Recorder = c, api, rec
+				if err := w.drive(t.Context(), r); err != nil {
+					t.Error(err)
+				}
+			})
+			if er.starts != 0 {
+				t.Errorf("%d sends, want none", er.starts)
+			}
+			if tc.moved {
+				if diff := cmp.Diff(stored.Status, got.Status); diff != "" || len(rec.Events) != 0 {
+					t.Errorf("%d events; the record changed (-stored +got):\n%s", len(rec.Events), diff)
+				}
+				return
+			}
+			if got.Status.Phase != v1alpha1.PhaseFailed || !strings.HasPrefix(got.Status.Reason, ReasonDocMissing) || len(rec.Events) != 1 {
+				t.Errorf("phase %q, reason %q, %d events; want Failed, %s, 1", got.Status.Phase, got.Status.Reason, len(rec.Events), ReasonDocMissing)
+			}
+		})
+	}
+}
+
+// oldList is a client whose cache lists an old copy of the records.
+type oldList struct {
+	client.Client
+	old v1alpha1.TakeCareInvestigation
+}
+
+func (c oldList) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if l, ok := list.(*v1alpha1.TakeCareInvestigationList); ok {
+		l.Items = []v1alpha1.TakeCareInvestigation{*c.old.DeepCopy()}
+		return nil
+	}
+	return c.Client.List(ctx, list, opts...)
+}
+
+// The resume lists a completed record without its publication, or its usage:
+// it does only what the API server's copy still lacks, whether the rest was
+// written before the resume read it or right after.
+func TestResumeDoesOnlyWhatIsLeft(t *testing.T) {
+	t.Parallel()
+	usageRead := func(s *v1alpha1.TakeCareInvestigationStatus) {
+		s.Usage = &v1alpha1.Usage{ModelCalls: 7}
+		meta.SetStatusCondition(&s.Conditions, metav1.Condition{Type: ConditionUsageAttributed, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonMeasured})
+	}
+	published := func(s *v1alpha1.TakeCareInvestigationStatus) {
+		usageRead(s)
+		s.Published = &v1alpha1.Publication{Connector: reportConn, Destination: onCall, OK: true}
+	}
+	nothing := func(*v1alpha1.TakeCareInvestigationStatus) {}
+	for name, tc := range map[string]struct {
+		listed, written  func(*v1alpha1.TakeCareInvestigationStatus)
+		after            bool // written after the resume's first read
+		publishes, usage bool // what the resume writes
+	}{
+		"nothing written":         {nothing, nothing, false, true, true},
+		"usage written":           {nothing, usageRead, false, true, false},
+		"published":               {nothing, published, false, false, false},
+		"published, usage listed": {usageRead, published, false, false, false},
+		"usage written meanwhile": {nothing, usageRead, true, true, false},
+		"published meanwhile":     {nothing, published, true, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var stored v1alpha1.TakeCareInvestigation
+			got := runOne(t, &fakeRuns{traces: map[string]string{}}, func(w *Worker) {
+				api := w.Client
+				old := rewrite(t, api, func(s *v1alpha1.TakeCareInvestigationStatus) {
+					at := metav1.NewTime(time.Now().Truncate(time.Second))
+					s.Phase, s.CompletedAt, s.Diagnosis = v1alpha1.PhaseCompleted, &at, diagnosis
+					tc.listed(s)
+				})
+				reader := &onRead{Client: api}
+				write := func() { stored = rewrite(t, api, tc.written) }
+				if tc.after {
+					reader.then = write
+				} else {
+					write()
+				}
+				w.Client, w.Reader = oldList{Client: api, old: old}, reader
+				if err := w.resume(t.Context()); err != nil {
+					t.Error(err)
+				}
+				w.wg.Wait()
+			})
+			if stored.Name == "" {
+				t.Fatal("nothing was written: the resume did not read the record")
+			}
+			if tc.publishes {
+				if got.Status.Published == nil {
+					t.Error("not published")
+				}
+				got.Status.Published = nil
+			}
+			if tc.usage {
+				if c := meta.FindStatusCondition(got.Status.Conditions, ConditionUsageAttributed); c == nil || c.Message != usageRestartedBeforeRead {
+					t.Errorf("UsageAttributed %+v, want %q", c, usageRestartedBeforeRead)
+				}
+				got.Status.Conditions = nil
+			}
+			if diff := cmp.Diff(stored.Status, got.Status); diff != "" {
+				t.Errorf("the record changed (-stored +got):\n%s", diff)
+			}
+		})
 	}
 }

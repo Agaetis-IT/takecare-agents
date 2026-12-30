@@ -406,8 +406,9 @@ func (w *Worker) startRun(ctx context.Context, r run) {
 // resume follows again the runs a previous leader left Running: by their
 // task ID when it was recorded, the engine telling whether it still knows
 // the task; a run without a task ID may or may not have been sent, and is
-// treated as lost. It also publishes the records left Completed without a
-// publication: the previous leader stopped between the two steps.
+// treated as lost. It also does what that leader left undone of the runs it
+// ended, their usage or their publication, on the records read afresh
+// (take).
 func (w *Worker) resume(ctx context.Context) error {
 	var list v1alpha1.TakeCareInvestigationList
 	if err := w.Client.List(ctx, &list); err != nil {
@@ -418,32 +419,38 @@ func (w *Worker) resume(ctx context.Context) error {
 		if inv.Spec.RoleRef.Kind != v1alpha1.KindTakeCareDoc {
 			continue
 		}
-		w.sayUnaccounted(ctx, inv)
-		if unpublished(inv) {
-			w.wg.Go(func() { w.republish(ctx, inv) })
-			continue
-		}
-		if inv.Status.Phase != v1alpha1.PhaseRunning {
-			continue
-		}
-		w.startRun(ctx, run{
+		r := run{
 			key:     client.ObjectKeyFromObject(inv),
 			docKey:  types.NamespacedName{Namespace: inv.Namespace, Name: inv.Spec.RoleRef.Name},
 			resumed: true,
-		})
+		}
+		switch {
+		case inv.Status.Phase == v1alpha1.PhaseRunning:
+			w.startRun(ctx, r)
+		case endedUnaccounted(inv), unpublished(inv):
+			w.wg.Go(func() {
+				if _, err := w.take(ctx, r, inv); client.IgnoreNotFound(err) != nil && ctx.Err() == nil {
+					log.FromContext(ctx).Error(err, "finish the ended investigation", "investigation", r.key.Name)
+				}
+			})
+		}
 	}
 	return nil
 }
 
 // sayUnaccounted says the usage unknown when the previous leader stopped
-// between a run's end and its usage: its start snapshot is gone.
+// between a run's end and its usage: its start snapshot is gone. A usage
+// written meanwhile stands, and inv is then the record that holds it.
 func (w *Worker) sayUnaccounted(ctx context.Context, inv *v1alpha1.TakeCareInvestigation) {
 	if !endedUnaccounted(inv) {
 		return
 	}
-	if _, err := w.patch(ctx, client.ObjectKeyFromObject(inv), usageUnknown(usageRestartedBeforeRead)); err != nil {
+	updated, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), endedUnaccounted, usageUnknown(usageRestartedBeforeRead))
+	if err != nil && !errors.Is(err, errMoved) {
 		log.FromContext(ctx).Error(err, "record the unknown usage", "investigation", inv.Name)
+		return
 	}
+	*inv = updated
 }
 
 // unpublished: a completed run whose publication was not recorded.
@@ -530,7 +537,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	ctx, span := w.span(ctx, &inv, d, r.resumed)
 	if !r.resumed {
 		switch err := w.markRunning(ctx, &inv, d, span); {
-		case errors.Is(err, errPhaseMoved):
+		case errors.Is(err, errMoved):
 			// Taken or ended since it was queued: nothing runs here, and
 			// the span, never ended, is not exported.
 			return nil
@@ -574,13 +581,13 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	}
 	for err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut &&
 		inv.Status.Attempts < maxAttempts && w.clock().Now().Before(limit) {
-		if inv, err = w.patchIn(ctx, r.key, v1alpha1.PhaseRunning, func(i *v1alpha1.TakeCareInvestigation) {
+		if inv, err = w.patchIf(ctx, r.key, runningAt(inv.Status.Attempts), func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Attempts++
 			if i.Status.Engine != nil {
 				i.Status.Engine.TaskID = ""
 			}
-		}); errors.Is(err, errPhaseMoved) {
-			return nil // ended meanwhile: not started again
+		}); errors.Is(err, errMoved) {
+			return nil // ended or retried meanwhile: not started again
 		} else if err != nil {
 			return err
 		}
@@ -638,7 +645,7 @@ func (w *Worker) recorder(key types.NamespacedName) runs.Recorder {
 
 // markRunning writes the start of the run in one patch: phase, start,
 // attempt, engine, trace and degradation. Only a Queued record starts
-// (errPhaseMoved otherwise): a resumed run, already Running, is not marked
+// (errMoved otherwise): a resumed run, already Running, is not marked
 // again.
 func (w *Worker) markRunning(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, d *v1alpha1.TakeCareDoc, span trace.Span) error {
 	degraded, err := w.degradation(ctx, d)
@@ -649,7 +656,7 @@ func (w *Worker) markRunning(ctx context.Context, inv *v1alpha1.TakeCareInvestig
 		span.SetAttributes(attribute.StringSlice(semconv.DegradedConnectors, degraded.Connectors), attribute.String(semconv.DegradedReason, degraded.Reason))
 	}
 	now := metav1.NewTime(w.clock().Now())
-	updated, err := w.patchIn(ctx, client.ObjectKeyFromObject(inv), v1alpha1.PhaseQueued, func(i *v1alpha1.TakeCareInvestigation) {
+	updated, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), in(v1alpha1.PhaseQueued), func(i *v1alpha1.TakeCareInvestigation) {
 		i.Status.Phase = v1alpha1.PhaseRunning
 		i.Status.Reason = ""
 		i.Status.StartedAt = &now
@@ -680,7 +687,7 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 		now := metav1.NewTime(w.clock().Now())
 		// The confidence is measured only: publication does not depend on it.
 		confidence, capped := doc.Confidence(out.Text, inv.Spec.Alert, d.Status.BlindSpots)
-		updated, err := w.patchIn(ctx, client.ObjectKeyFromObject(inv), v1alpha1.PhaseRunning, func(i *v1alpha1.TakeCareInvestigation) {
+		updated, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), in(v1alpha1.PhaseRunning), func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Phase = v1alpha1.PhaseCompleted
 			i.Status.Reason = ""
 			i.Status.CompletedAt = &now
@@ -689,7 +696,7 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 			i.Status.ConfidenceCapped = capped
 		})
 		if err != nil {
-			if !errors.Is(err, errPhaseMoved) { // an end written meanwhile stands
+			if !errors.Is(err, errMoved) { // an end written meanwhile stands
 				log.FromContext(ctx).Error(err, "record the completed investigation", "investigation", inv.Name)
 			}
 			return nil
@@ -728,7 +735,7 @@ func (w *Worker) failIn(ctx context.Context, from v1alpha1.RunPhase, inv *v1alph
 		reason = token + ": " + detail
 	}
 	now := metav1.NewTime(w.clock().Now())
-	updated, err := w.patchIn(ctx, client.ObjectKeyFromObject(inv), from, func(i *v1alpha1.TakeCareInvestigation) {
+	updated, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), in(from), func(i *v1alpha1.TakeCareInvestigation) {
 		i.Status.Phase = phase
 		i.Status.Reason = reason
 		i.Status.CompletedAt = &now
@@ -740,7 +747,7 @@ func (w *Worker) failIn(ctx context.Context, from v1alpha1.RunPhase, inv *v1alph
 		}
 	})
 	if err != nil {
-		if !errors.Is(err, errPhaseMoved) {
+		if !errors.Is(err, errMoved) {
 			log.FromContext(ctx).Error(err, "record the failed investigation", "investigation", inv.Name)
 		}
 		return nil
@@ -838,24 +845,37 @@ func (w *Worker) degradation(ctx context.Context, d *v1alpha1.TakeCareDoc) (*v1a
 // applied again to a new read. A cached read could miss the worker's own
 // last write, and an increment from it would undo that write.
 func (w *Worker) patch(ctx context.Context, key types.NamespacedName, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
-	return w.patchIn(ctx, key, "", change)
+	return w.patchIf(ctx, key, nil, change)
 }
 
-// errPhaseMoved: the record is no longer in the phase a change was decided
-// on; nothing was written, and what was written meanwhile stands.
-var errPhaseMoved = errors.New("the investigation's phase changed meanwhile")
+// errMoved: the record is no longer as a change was decided on; nothing was
+// written, and what was written meanwhile stands.
+var errMoved = errors.New("the investigation moved on meanwhile")
 
-// patchIn is patch for a change decided on a phase: the record read afresh
-// must still be in it (any phase when empty), errPhaseMoved otherwise.
-func (w *Worker) patchIn(ctx context.Context, key types.NamespacedName, phase v1alpha1.RunPhase, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
+// in says whether a record is in phase.
+func in(phase v1alpha1.RunPhase) func(*v1alpha1.TakeCareInvestigation) bool {
+	return func(i *v1alpha1.TakeCareInvestigation) bool { return i.Status.Phase == phase }
+}
+
+// runningAt says whether a record is Running at that attempt.
+func runningAt(attempt int32) func(*v1alpha1.TakeCareInvestigation) bool {
+	return func(i *v1alpha1.TakeCareInvestigation) bool {
+		return i.Status.Phase == v1alpha1.PhaseRunning && i.Status.Attempts == attempt
+	}
+}
+
+// patchIf is patch for a change decided on a state of the record: read
+// afresh, it must still be so (whatever it is when still is nil), errMoved
+// otherwise, with the record as read.
+func (w *Worker) patchIf(ctx context.Context, key types.NamespacedName, still func(*v1alpha1.TakeCareInvestigation) bool, change func(*v1alpha1.TakeCareInvestigation)) (v1alpha1.TakeCareInvestigation, error) {
 	var inv v1alpha1.TakeCareInvestigation
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		inv = v1alpha1.TakeCareInvestigation{}
 		if err := w.reader().Get(ctx, key, &inv); err != nil {
 			return fmt.Errorf("read investigation %s: %w", key.Name, err)
 		}
-		if phase != "" && inv.Status.Phase != phase {
-			return errPhaseMoved
+		if still != nil && !still(&inv) {
+			return errMoved
 		}
 		before := inv.DeepCopy()
 		change(&inv)
