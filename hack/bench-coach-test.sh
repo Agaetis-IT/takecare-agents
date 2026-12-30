@@ -9,8 +9,11 @@
 # agent's; each scenario's scenery, Coach and expected checks; a pass whose
 # findings are not the scenery's, one the player fails and one that did not
 # complete are not ok; a Coach that gets no review of its own stops the
-# bench; the cost cap counts both runs of a pass; a demo that is not Ready
-# or that has a Coach stops it before any change; the demo is put back.
+# bench; the cost cap is checked after every run, the first and the last
+# included, and says when it is exceeded; a window too far away is not
+# waited for; a demo that is not Ready or that has a Coach stops it before
+# any change; the demo is put back, and its Intendants once the Coach's
+# agent is gone.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -78,6 +81,11 @@ is "the report: the scenario, the counts and the cost of both runs of each pass"
 is "no text of the agent's is in the report" "$(grep -c 'a text of the agent' "$dir"/reports/coach-report-*.json || true)" 0
 is "one incident, a new Coach at each pass, then the demo put back" "$(changes)" \
   "demo scenario peak-ceiling;demo incident;delete takecarecoach coach;apply TakeCareCoach;apply TakeCarePeakReview;delete takecarecoach coach;apply TakeCareCoach;apply TakeCarePeakReview;delete takecarecoach coach;delete takecareconnector bench-metrics-mute;demo scenario proxy-timeout"
+# steps: the Intendants' patches, and what must be around them.
+steps() { grep -E 'patch takecareintendant|get agents.kagent.dev|^demo ' <<<"$calls" | sed -E 's/^kubectl -n [a-z-]+ //; s/ --type=merge -p / /; s/get agents.*/agent?/' | paste -sd ';' -; }
+is "the Intendants are suspended before the first change, given their former value once the Coach's agent is gone; one suspended already is left" "$(steps)" \
+  'patch takecareintendant intendant {"spec":{"suspend":true}};patch takecareintendant second {"spec":{"suspend":true}};demo scenario peak-ceiling;demo incident;demo scenario proxy-timeout;agent?;agent?;patch takecareintendant intendant {"spec":{"suspend":null}};patch takecareintendant second {"spec":{"suspend":false}}'
+is "the agent's name is the operator's" "$(sed -n 's/^const CoachAgentPrefix = "\(.*\)"$/\1coach/p' api/v1alpha1/takecarecoach_types.go)" takecare-coach-coach
 is "the Coach's peaks: the one played, the coming one at 300 %, both on the quiet window" \
   "$(sed -n 's/^  peaks: //p' "$dir/state/last-TakeCareCoach" | jq -c '[.[] | [.name, .loadPercent, .baseline.from, .baseline.to]] + [.[0].start, .[0].end]')" \
   '[["played",200,"2026-12-29T09:05:00Z","2026-12-29T09:15:00Z"],["next",300,"2026-12-29T09:05:00Z","2026-12-29T09:15:00Z"],"2026-12-29T09:15:00Z","2026-12-29T09:30:00Z"]'
@@ -103,18 +111,34 @@ play "no review of its own" 1 STUB_DECLARED=none
 check "a Coach without its PeakDeclared review stops the bench with a dump, the demo put back" 1 "got no PeakDeclared review" "dump bench-coach"
 is "no scored review was sent" "$(grep -c '^apply TakeCarePeakReview' <<<"$calls" || true)" 0
 play "the cap" 3 BENCH_MAX_COST=0.05
-check "the cap counts both runs of a pass: 0.02 USD each, the third would pass 0.05" 1 "stopped after pass 2: 0.04 USD spent"
+check "the cap counts both runs of a pass: 0.02 USD each, the third would pass 0.05" 1 "stopped before pass 3: 0.04 USD spent"
+play "the cap in the first run" 1 BENCH_MAX_COST=0.05 STUB_COST_DECLARED="0.0600 USD"
+check "the cap is checked after the first run of the first pass" 1 "the cap 0.05 USD is exceeded: 0.06 USD spent after the first run of pass 1"
+is "the scored run was not sent, and the report holds the cost and says exceeded" \
+  "$(grep -c '^apply TakeCarePeakReview' <<<"$calls" || true) $(report '[.n, .totalCost, .exceeded, .unscored.run, .unmeasured]')" '0 [0,0.06,true,1,0]'
+play "the cap in the last run" 1 BENCH_MAX_COST=0.05 STUB_COST_DECLARED="0.0100 USD" STUB_COST="0.0500 USD" BENCH_MIN=1
+check "the cap is checked after the last run" 1 "the cap 0.05 USD is exceeded: 0.06 USD spent after the scored run of pass 1"
+is "the report of the last run over the cap says exceeded" "$(report '[.n, .ok, .totalCost, .exceeded]')" '[1,1,0.06,true]'
+play "the cap inside a pass" 1 BENCH_MAX_COST=0.05 STUB_COST="0.0300 USD"
+check "the scored run is not sent when it could go past the cap" 1 "stopped before the scored run of pass 1: 0.03 USD spent"
+is "a series that stopped in time is not exceeded" "$(report .exceeded)" false
 play "a cost not measured" 2 BENCH_MAX_COST=1 STUB_COST=
 check "a cost that was not measured stops a capped series" 1 "the cap 1 USD cannot be held"
+
+play "a far window" 1 STUB_PEAK_TO=2999-01-01T00:00:00Z
+check "a window further than the bench waits stops it, the demo put back" 1 "more than the 1800 s the bench waits" "demo scenario proxy-timeout"
+play "an agent that stays" 1 STUB_AGENT=stays
+check "an Intendant stays suspended while the Coach's agent is there, and the command is printed" 0 "patch takecareintendant intendant --type=merge -p '{\"spec\":{\"suspend\":null}}'"
+is "it is not resumed" "$(grep -c 'patch takecareintendant.*null' <<<"$calls" || true)" 0
 
 play "not ready" 1 STUB_DEMO=IncidentInProgress
 check "a demo that is not Ready stops the bench" 1 "the demo is not Ready"
 is "nothing was changed on a demo that is not Ready" "$(changes)" ""
 play "a Coach there" 1 STUB_COACH=takecarecoach/shop
-check "a demo with a Coach stops the bench" 1 "has a Coach already"
+check "a demo with a Coach stops the bench, with the command that removes it" 1 "-n takecare-system delete takecarecoach/shop"
 is "nothing was changed on a demo that has a Coach" "$(changes)" ""
 play "an unknown scenario" 1 BENCH_SCENARIO=proxy-timeout
 check "a scenario that is not the Coach's is refused" 1 "BENCH_SCENARIO must be"
 
-((checked == 22)) || { echo "FAIL  ${checked} checks ran, want 22"; failed=1; }
+((checked == 33)) || { echo "FAIL  ${checked} checks ran, want 33"; failed=1; }
 exit "$failed"

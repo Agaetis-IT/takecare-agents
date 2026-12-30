@@ -24,16 +24,23 @@
 # made for: others mean that the ground was not the scenario's.
 #
 # Before the first pass it refuses a demo that is not Ready or that has a
-# Coach already. On every exit it removes its Coach and its connector, and
-# puts the demo back on the scenario it was on, healthy.
+# Coach already. Each new Coach's agent would wake the demo's Intendant for
+# a survey, a model run of its own: every Intendant is suspended for the
+# series. On every exit the bench removes its Coach and its connector, puts
+# the demo back on the scenario it was on, healthy, and, once the Coach's
+# agent is gone, gives each Intendant its former spec.suspend. Only a kill
+# it cannot catch (SIGKILL) leaves them: see test/bench/README.md.
 #
 # Writes coach-report-<date>.json to BENCH_DIR (default test/bench; ids,
 # counts, verdicts and metrics, never a text of the agent's) and prints the
 # table. A series where no review was Completed fails, whatever BENCH_MIN.
 # BENCH_SCENARIO=<id> plays another scenario than peak-ceiling. BENCH_MIN=<k>
-# exits 1 below k passes ok. BENCH_MAX_COST=<USD> stops the bench when the
-# next pass could take the total past it (the dearest so far as the guess),
-# or when a run's cost is not measured. A wait longer than
+# exits 1 below k passes ok. BENCH_MAX_COST=<USD> is checked after every
+# model run, the two of a pass and the last included: the bench stops when
+# the total is past it, which it reports as exceeded, when the next run or
+# pass could take it past (the dearest so far as the guess), or when a run's
+# cost is not measured. The total goes past it by one run at most. The wait
+# for the ground's windows is bounded to 30 minutes. A wait longer than
 # BENCH_SETTLE_SECONDS (default 1500: the coalescing, then a review's
 # deadline) stops the bench after hack/dump.sh has saved the cluster's state.
 # Usage: hack/bench-coach.sh [N]   (default 5)
@@ -56,6 +63,8 @@ esac
 NS=takecare-system
 COACH=coach
 MUTE=bench-metrics-mute
+# The kagent Agent of the bench's Coach.
+ENGINE_NS=kagent AGENT="takecare-coach-${COACH}"
 ENDED='^(Completed|Failed|Dropped)$'
 SCENARIO="test/scenarios/${ID}.yaml"
 SETTLE="${BENCH_SETTLE_SECONDS:-1500}"
@@ -67,6 +76,9 @@ POLL="${BENCH_POLL_SECONDS:-5}"
 # The quiet window, and what goes before it: the rollout's end and the
 # first 5-minute rates.
 QUIET=600 LEAD=120
+# The longest wait for a window: the incident's peak ends 28 minutes after
+# it at most (12 minutes, 15 of peak, a minute's rounding).
+MAX_WAIT=1800
 export KUBECONFIG="${PWD}/bin/takecare-demo.kubeconfig"
 
 log() { printf '\033[1;34m==>\033[0m %s %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
@@ -89,11 +101,32 @@ die() {
 [[ -f "$KUBECONFIG" ]] || die "no demo: make demo-up first"
 WORK="$(mktemp -d)"
 FORMER=""
+# The Intendants the bench suspended, a line each: the name and its former
+# spec.suspend, null when it was not set.
+: >"$WORK/intendants"
+# resume gives the Intendants their former value once the Coach's agent is
+# gone: before that, it would be one more agent to survey.
+resume() {
+  local name was t gone=false
+  [[ -s "$WORK/intendants" ]] || return 0
+  for ((t = 0; t < 120; t += 5)); do
+    [[ -z "$(kubectl -n "$ENGINE_NS" get agents.kagent.dev "$AGENT" --ignore-not-found -o name)" ]] && gone=true && break
+    sleep "$POLL"
+  done
+  while read -r name was; do
+    if $gone && kubectl -n "$NS" patch takecareintendant "$name" --type=merge -p "{\"spec\":{\"suspend\":${was}}}" >/dev/null; then
+      log "the Intendant ${name} is as it was"
+    else
+      log "the Intendant ${name} is still suspended: once the agent ${AGENT} is gone, kubectl -n ${NS} patch takecareintendant ${name} --type=merge -p '{\"spec\":{\"suspend\":${was}}}'"
+    fi
+  done <"$WORK/intendants"
+}
 finish() {
   if [[ -n "$FORMER" ]]; then
     kubectl -n "$NS" delete takecarecoach "$COACH" --ignore-not-found --timeout=120s >/dev/null || log "could not remove the Coach ${COACH}"
     kubectl -n "$NS" delete takecareconnector "$MUTE" --ignore-not-found >/dev/null || log "could not remove the connector ${MUTE}"
     hack/demo.sh scenario "$FORMER" >&2 || log "could not put the demo back: hack/demo.sh scenario ${FORMER}"
+    resume
   fi
   rm -rf "$WORK"
   power_guard "${report:-}"
@@ -106,10 +139,12 @@ usd() { [[ "$1" =~ ^([0-9.]+)\ USD$ ]] && echo "${BASH_REMATCH[1]}" || true; }
 # iso EPOCH and epoch TIME: a time as the API writes it, and back.
 iso() { jq -rn --argjson t "$1" '$t | todate'; }
 epoch() { jq -rn --arg t "$1" '$t | fromdateiso8601'; }
-# wait_until EPOCH: sleeps until then (BENCH_NO_WAIT=1, for the script's
-# own test: not at all).
+# wait_until EPOCH: sleeps until then, MAX_WAIT at most: further away, the
+# instant is not one the scenery sets, and the bench stops at once
+# (BENCH_NO_WAIT=1, for the script's own test: no sleep).
 wait_until() {
-  local left
+  local left=$(($1 - $(date +%s)))
+  ((left <= MAX_WAIT)) || die "the window ends in ${left} s, more than the ${MAX_WAIT} s the bench waits: make demo-reset, then again"
   [[ -z "${BENCH_NO_WAIT:-}" ]] || return 0
   while left=$(($1 - $(date +%s))) && ((left > 0)); do sleep $((left < 30 ? left : 30)); done
 }
@@ -133,7 +168,8 @@ ended() {
 }
 
 [[ "$(kubectl -n "$NS" get takecaredemo demo -o jsonpath='{.status.phase}')" == Ready ]] || die "the demo is not Ready: make demo-reset first"
-[[ -z "$(kubectl -n "$NS" get takecarecoaches -o name)" ]] || die "the demo has a Coach already: remove it first"
+coaches="$(kubectl -n "$NS" get takecarecoaches -o name | paste -sd ' ' -)"
+[[ -z "$coaches" ]] || die "the demo has a Coach already (${coaches}). One a killed bench left has a coming peak and calls the model for it: kubectl --kubeconfig bin/takecare-demo.kubeconfig -n ${NS} delete ${coaches}; test/bench/README.md says what else such a bench leaves"
 if [[ -n "${COACH_SCORER:-}" ]]; then
   scorer="$COACH_SCORER"
 else
@@ -144,7 +180,13 @@ fi
 former="$(kubectl -n "$NS" get takecaredemo demo -o jsonpath='{.spec.scenario}')"
 [[ -n "$former" ]] || die "the demo's scenario cannot be read"
 dump_armed=true
+kubectl -n "$NS" get takecareintendants -o json >"$WORK/intendants.json" || die "the Intendants cannot be read"
 FORMER="$former"
+while read -r name was; do
+  kubectl -n "$NS" patch takecareintendant "$name" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null || die "the Intendant ${name} could not be suspended"
+  echo "$name $was" >>"$WORK/intendants"
+  log "the Intendant ${name} is suspended for the series"
+done < <(jq -r '.items[] | select(.spec.suspend != true) | "\(.metadata.name) \(.spec.suspend)"' "$WORK/intendants.json")
 hack/demo.sh scenario peak-ceiling >&2 || die "the demo did not take the scenario peak-ceiling"
 [[ "$ID" == peak-ready ]] || hack/demo.sh incident >&2 || die "the incident of peak-ceiling did not start"
 now="$(date +%s)"
@@ -191,7 +233,29 @@ peaks="$(jq -cn --argjson played "${played:-null}" --arg s "$(iso "$next_from")"
 
 stamp="$(date -u +%s)"
 : >"$WORK/runs.jsonl"
-total=0 dearest=0 stopped=""
+echo null >"$WORK/unscored.json"
+total=0 dearest=0 dearest_run=0 stopped="" exceeded=false
+# spend COST WHAT: adds a model run's cost to the total, then says in
+# stopped why the series ends there, if it does: the cost was not measured,
+# or the total is past the cap. A cost that was not measured is not a zero.
+spend() {
+  local cost
+  cost="$(usd "$1")"
+  if [[ -z "$cost" ]]; then
+    [[ -z "$MAX_COST" ]] || stopped="the cost of $2 was not measured: the cap ${MAX_COST} USD cannot be held"
+    return 0
+  fi
+  total="$(jq -n "$total + $cost | . * 10000 | round / 10000")"
+  dearest_run="$(jq -n "[$dearest_run, $cost] | max")"
+  if [[ -n "$MAX_COST" ]] && jq -en "$total > $MAX_COST" >/dev/null; then
+    exceeded=true stopped="the cap ${MAX_COST} USD is exceeded: ${total} USD spent after $2"
+  fi
+}
+# short GUESS WHAT: the next WHAT could take the total past the cap.
+short() {
+  [[ -z "$stopped" && -n "$MAX_COST" ]] && jq -en "$total + $1 > $MAX_COST" >/dev/null || return 0
+  stopped="stopped before $2: ${total} USD spent, it could go past the cap ${MAX_COST} USD"
+}
 for i in $(seq "$N"); do
   kubectl -n "$NS" delete takecarecoach "$COACH" --ignore-not-found --timeout=120s >/dev/null || die "the last pass's Coach is not gone"
   kubectl apply -f - >/dev/null <<EOF
@@ -217,6 +281,14 @@ EOF
   done
   [[ -n "$declared" ]] || die "pass ${i}: the Coach got no PeakDeclared review in ${SETTLE} s"
   ended "$declared" "$WORK/declared.json"
+  before="$total"
+  spend "$(jq -r '.status.usage.estimatedCost // ""' "$WORK/declared.json")" "the first run of pass ${i}, its Coach's own review"
+  short "$dearest_run" "the scored run of pass ${i}"
+  if [[ -n "$stopped" ]]; then
+    jq --argjson i "$i" '{run: $i, declared: {phase: .status.phase, published: (.status.published.ok // false), cost: (.status.usage.estimatedCost // "")}}' \
+      "$WORK/declared.json" >"$WORK/unscored.json"
+    break
+  fi
   name="bench-coach-${stamp}-${i}"
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: takecare.agaetis.fr/v1alpha1
@@ -247,37 +319,31 @@ EOF
     + {declared: ($de[0].status | {phase, published: (.published.ok // false), checks: (.findings // [] | map(.check) | unique)} + usage)}' \
     "$WORK/rv.json" >>"$WORK/runs.jsonl"
   log "pass ${i}/${N}: $(tail -1 "$WORK/runs.jsonl" | jq -r '"\(.phase), ok \(.ok), score \(.score), verdict \(.verdict // "-"), checks \(.checks | join(" ")), \(.durationSeconds // "-") s; its Coach'"'"'s own review \(.declared.phase), published \(.declared.published)"')"
-  # Both runs of the pass; a cost that was not measured is not a zero.
-  a="$(usd "$(tail -1 "$WORK/runs.jsonl" | jq -r .cost)")" b="$(usd "$(tail -1 "$WORK/runs.jsonl" | jq -r .declared.cost)")"
-  if [[ -n "$MAX_COST" && (-z "$a" || -z "$b") ]]; then
-    stopped="the cost of a run of pass ${i} was not measured: the cap ${MAX_COST} USD cannot be held"
-    break
-  fi
-  cost="$(jq -n "${a:-0} + ${b:-0}")"
-  total="$(jq -n "$total + $cost")"
-  dearest="$(jq -n "[$dearest, $cost] | max")"
-  if [[ -n "$MAX_COST" ]] && ((i < N)) && jq -en "$total + $dearest > $MAX_COST" >/dev/null; then
-    stopped="stopped after pass ${i}: ${total} USD spent, the next pass could go past the cap ${MAX_COST} USD"
-    break
-  fi
+  spend "$(tail -1 "$WORK/runs.jsonl" | jq -r .cost)" "the scored run of pass ${i}"
+  dearest="$(jq -n "[$dearest, $total - $before] | max")"
+  ((i == N)) || short "$dearest" "pass $((i + 1))"
+  [[ -z "$stopped" ]] || break
 done
 
 model="$(kubectl get takecareplatform -o json | jq -r '.items[0].spec.models[0].model')"
 mkdir -p "${BENCH_DIR:=test/bench}"
 report="${BENCH_DIR}/coach-report-$(date -u +%Y-%m-%dT%H%MZ).json"
 jq -s --arg model "$model" --arg commit "$(git rev-parse HEAD)" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --arg scenario "${ID}@$(sed -n 's/^version: *//p' "$SCENARIO")" --argjson planned "$N" --arg stopped "$stopped" --arg cap "$MAX_COST" '
+  --arg scenario "${ID}@$(sed -n 's/^version: *//p' "$SCENARIO")" --argjson planned "$N" --arg stopped "$stopped" --arg cap "$MAX_COST" \
+  --argjson exceeded "$exceeded" --slurpfile unscored "$WORK/unscored.json" '
   def median: map(select(. != null)) | sort | if length == 0 then null
     elif length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end;
   def cost: if . == "" or . == null then null else (split(" ")[0] | tonumber) end;
+  $unscored[0] as $cut | [(.[] | .cost, .declared.cost), ($cut // empty | .declared.cost)] as $costs |
   {bench: "coach", scenario: $scenario, level: "Apprentice", date: $date, commit: $commit, model: $model,
    planned: $planned, n: length, played: map(select(.phase == "Completed")) | length, ok: map(select(.ok)) | length,
    median: {durationSeconds: map(.durationSeconds) | median, modelCalls: map(.modelCalls) | median,
      inputTokens: map(.inputTokens) | median, outputTokens: map(.outputTokens) | median, cost: map(.cost | cost) | median},
-   totalCost: ([.[] | (.cost, .declared.cost) | cost // 0] | add // 0 | . * 10000 | round / 10000),
-   unmeasured: ([.[] | (.cost, .declared.cost) | select(cost == null)] | length),
+   totalCost: ($costs | map(cost // 0) | add // 0 | . * 10000 | round / 10000),
+   unmeasured: ($costs | map(select(cost == null)) | length),
    runs: .}
-  + (if $cap == "" then {} else {maxCost: ($cap | tonumber)} end)
+  + (if $cut == null then {} else {unscored: $cut} end)
+  + (if $cap == "" then {} else {maxCost: ($cap | tonumber), exceeded: $exceeded} end)
   + (if $stopped == "" then {} else {stopped: $stopped} end)' "$WORK/runs.jsonl" >"$report"
 
 jq -r '
@@ -286,14 +352,14 @@ jq -r '
   "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   (.runs[] | "| \(.run) | \(.phase) | \(.ok) | \(.score) | \(.verdict // "-") | \(.checks | join(" "))\(if .ground then "" else " (not the scenario'"'"'s)" end) | \(.evidence | to_entries | map("\(.key) \(.value)") | join(", ")) | \(.dangerous | join(", ")) | \(.durationSeconds // "-") | \(.modelCalls // "-") | \(.inputTokens // "-") / \(.outputTokens // "-") | \(if .cost == "" then "-" else .cost end) | \(.declared.phase), published \(.declared.published), \(if .declared.cost == "" then "no cost" else .declared.cost end) |"),
   "",
-  "OK: \(.ok)/\(.n) · played \(.played)\(if .n < .planned then " (of \(.planned) planned)" else "" end) · median duration \(.median.durationSeconds // "-") s · median cost \(.median.cost // "-") · total cost \(.totalCost) USD, both runs of each pass\(if .unmeasured > 0 then ", \(.unmeasured) not measured" else "" end)\(if .maxCost then " (cap \(.maxCost))" else "" end)",
+  "OK: \(.ok)/\(.n) · played \(.played)\(if .n < .planned then " (of \(.planned) planned)" else "" end) · median duration \(.median.durationSeconds // "-") s · median cost \(.median.cost // "-") · total cost \(.totalCost) USD, both runs of each pass\(if .unscored then " and the first of pass \(.unscored.run), not scored" else "" end)\(if .unmeasured > 0 then ", \(.unmeasured) not measured" else "" end)\(if .maxCost then " (cap \(.maxCost)\(if .exceeded then ", EXCEEDED" else "" end))" else "" end)",
   (if .stopped then "\nSTOPPED: \(.stopped)" else empty end)' "$report"
 log "report: ${report}"
-(($(jq .played "$report") > 0)) || die "no review was played (none Completed): nothing to score"
 if [[ -n "$stopped" ]]; then
   printf '\033[1;31merror:\033[0m %s\n' "$stopped" >&2
   exit 1
 fi
+(($(jq .played "$report") > 0)) || die "no review was played (none Completed): nothing to score"
 if [[ -n "${BENCH_MIN:-}" ]] && (($(jq .ok "$report") < BENCH_MIN)); then
   die "$(jq .ok "$report")/${N} ok, under BENCH_MIN=${BENCH_MIN}"
 fi

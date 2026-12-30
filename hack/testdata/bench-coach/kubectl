@@ -7,14 +7,18 @@
 # the demo's phase, STUB_COACH (none) a Coach there already, STUB_PHASE
 # (Completed) the scored review's phase, STUB_CHECKS the checks that found
 # something (peak-ceiling's by default), STUB_COST ("0.0100 USD") a run's
-# cost, and STUB_DECLARED=none a Coach that gets no review of its own.
+# cost, STUB_COST_DECLARED that of the Coach's own review when it differs,
+# STUB_DECLARED=none a Coach that gets no review of its own, STUB_PEAK_TO the
+# played peak's end, and STUB_AGENT=stays a Coach whose agent is not removed.
 set -euo pipefail
 echo "kubectl $*" >>"${STUB_DIR}/calls"
 args="$*"
 uid="$(cat "${STUB_DIR}/uid" 2>/dev/null || echo 0)"
 # review NAME TRIGGER CHECKS PHASE
 review() {
-  jq -n --arg n "$1" --arg t "$2" --arg c "$3" --arg p "$4" --arg u "uid-${uid}" --arg cost "${STUB_COST-0.0100 USD}" '
+  local cost="${STUB_COST-0.0100 USD}"
+  [[ "$2" != PeakDeclared ]] || cost="${STUB_COST_DECLARED-$cost}"
+  jq -n --arg n "$1" --arg t "$2" --arg c "$3" --arg p "$4" --arg u "uid-${uid}" --arg cost "$cost" '
     {metadata: {name: $n, ownerReferences: [{uid: $u}]}, spec: {trigger: $t}, status: {phase: $p,
       startedAt: "2026-12-29T10:00:00Z", completedAt: "2026-12-29T10:00:40.5Z",
       counts: {verdict: "NotReady"}, metricsRoute: {verdict: "Proven"},
@@ -31,7 +35,15 @@ case "$args" in
   *"get takecarecoaches -o name"*) echo -n "${STUB_COACH:-}" ;;
   *"get deployment checkout-api -o json"*)
     echo '{"spec": {"template": {"spec": {"containers": [{"env": [{"name": "MODE", "value": "load"},
-      {"name": "PEAK_FROM", "value": "2026-12-29T09:15:00Z"}, {"name": "PEAK_TO", "value": "2026-12-29T09:30:00Z"}]}]}}}}' ;;
+      {"name": "PEAK_FROM", "value": "2026-12-29T09:15:00Z"}, {"name": "PEAK_TO", "value": "'"${STUB_PEAK_TO:-2026-12-29T09:30:00Z}"'"}]}]}}}}' ;;
+  *"get takecareintendants -o json"*)
+    echo '{"items": [{"metadata": {"name": "intendant"}, "spec": {}}, {"metadata": {"name": "second"}, "spec": {"suspend": false}},
+      {"metadata": {"name": "asleep"}, "spec": {"suspend": true}}]}' ;;
+  *"patch takecareintendant "*) ;;
+  # The agent goes a moment after its Coach.
+  *"-n kagent get agents.kagent.dev takecare-coach-coach --ignore-not-found -o name"*)
+    if [[ "${STUB_AGENT:-}" == stays || ! -e "${STUB_DIR}/asked" ]]; then echo agent.kagent.dev/takecare-coach-coach; fi
+    : >"${STUB_DIR}/asked" ;;
   *"delete takecarecoach coach"* | *"delete takecareconnector bench-metrics-mute"*) ;;
   "apply -f -")
     body="$(cat)"
