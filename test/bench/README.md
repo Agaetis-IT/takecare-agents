@@ -76,6 +76,8 @@ make demo-bench-intendant N=5    # BENCH_MIN=k makes it fail under k runs ok
 make demo-bench-intendant N=5 BENCH_MAX_COST=0.40   # stops, with its report, before 0.40 USD
 ```
 
+The bench first waits, at most `BENCH_SETTLE_SECONDS` (default 900), for the Intendant to be Ready and to have surveyed a revision of the Map: `make demo-up` waits for neither.
+
 **The bench's Map.** The demo Map already holds what the scenery shows, so the bench surveys against the demo Map without `service/billing-api`'s `documentedBy`. That variant is written into the Map's ConfigMap (`takecare-demo-map`) for the bench's duration and restored on every exit, a failure or an interruption included. If the script was killed without its trap (`kill -9`, a closed terminal), `make demo-up` again puts the demo Map back. The chart, the default demo and the end-to-end test do not change. Each change of the Map is a new revision, which starts one survey (spec 10 §3). The map connector reads the Map's revision at each discovery, every 10 minutes, so the bench waits up to 12 minutes for the new revision to reach the Intendant, then waits for its survey without scoring it. The restore's revision takes as long to arrive and starts one more survey after the bench, at the cost of one more pass: a second bench waits for it before it starts (its first step waits for every survey to end), but only once that survey exists, so leave about 12 minutes between two benches.
 
 **The expected set.** Only the agent's proposals are scored; the import is deterministic and the end-to-end test covers it.

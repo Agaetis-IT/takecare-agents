@@ -8,10 +8,12 @@
 # wait. Covered: a good series passes its bar and reports its total cost;
 # the cap stops the bench before the run that could pass it, the dearest
 # run so far as the guess, and never after the last run; a cost that was
-# not measured stops a capped series, and only a capped one; a stopped
-# series fails whatever BENCH_MIN and still writes its report; a cap that
-# is not an amount and an Intendant that is not Ready stop the bench before
-# any change; the demo Map is put back whenever it was changed.
+# not measured, or is not a decimal number, stops a capped series, and only
+# a capped one; a stopped series fails whatever BENCH_MIN and still writes
+# its report; the Intendant Ready and its first survey of the Map are
+# waited for, within a bound; past it, as for a cap that is not an amount,
+# the bench stops before any change; the demo Map is put back whenever it
+# was changed.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -107,9 +109,35 @@ play "not an amount" 1 BENCH_MAX_COST=0,40
 check "a cap that is not an amount is refused" 1 "BENCH_MAX_COST must be an amount in USD"
 is "nothing was read or changed under a wrong cap" "$calls" ""
 play "not ready" 1 STUB_READY=False BENCH_MAX_COST=1
-check "an Intendant that is not Ready stops the bench" 1 "the demo Intendant is not Ready"
+check "an Intendant that is not Ready in time stops the bench" 1 "the demo Intendant is not Ready after 20 s"
 is "nothing was changed on an Intendant that is not Ready" "$(changes)" ""
 
+# Right after make demo-up: the Intendant is not Ready yet, or has no first
+# survey yet. The bench waits (20 s here, 4 reads) before it writes its Map.
+play "ready later" 1 BENCH_MIN=1 STUB_READY_AFTER=2
+check "an Intendant Ready at the third read is waited for" 0 "OK: 1/1"
+play "surveyed later" 1 BENCH_MIN=1 STUB_REVISION_AFTER=3
+check "a first survey seen at the fourth read is waited for" 0 "OK: 1/1"
+# The lastMapRevision reads up to the Map's change: 3 empty, the fourth,
+# then the one the bench's Map is compared with.
+is "the Map is written after a revision was read" \
+  "$(sed '/^map bench/,$d' <<<"$calls" | grep -c 'jsonpath={.status.lastMapRevision}' || true)" 5
+play "never surveyed" 1 STUB_REVISION_AFTER=1000
+check "no first survey in time stops the bench" 1 "the demo Intendant has surveyed no revision of the Map after 20 s"
+is "nothing was changed without a first survey" "$(changes)" ""
+play "no Intendant" 1 STUB_ABSENT=1
+check "no Intendant stops the bench at once" 1 "no demo Intendant: make demo-up first"
+
+# A cost that is not a decimal number is a cost that was not measured, in
+# the cap and in the report.
+for wrong in abc 1.2.3 .; do
+  play "cost ${wrong} capped" 3 BENCH_MAX_COST=1 STUB_COSTS="0.0100 ${wrong}"
+  check "a cost of ${wrong} stops a capped series" 1 "run 2's cost was not measured: the cap 1 USD cannot be held"
+  is "its report is written, without that cost" "$(report '[.n, .totalCost, .median.cost == 0.01]')" '[2,0.01,true]'
+  play "cost ${wrong}" 2 BENCH_MIN=2 STUB_COSTS="0.0100 ${wrong}"
+  check "without a cap, a cost of ${wrong} stops nothing" 0 "total cost 0.01 USD"
+done
+
 # Every case ran: a case lost on the way is a failure, not a pass.
-((checked == 17)) || { echo "FAIL  ${checked} checks ran, want 17"; failed=1; }
+((checked == 32)) || { echo "FAIL  ${checked} checks ran, want 32"; failed=1; }
 exit "$failed"

@@ -22,7 +22,8 @@
 # Writes intendant-report-<date>.json to BENCH_DIR (default test/bench;
 # keys, counts and metrics, never an entry or its evidence) and prints the
 # table. BENCH_MIN=<k> exits 1 below k runs scored ok. A wait longer than
-# BENCH_SETTLE_SECONDS (default 900) stops the bench after hack/dump.sh
+# BENCH_SETTLE_SECONDS (default 900), the one for the Intendant Ready with a
+# first survey of the Map included, stops the bench after hack/dump.sh
 # has saved the cluster's state; the dump's directory is printed, and only its
 # base name is written in the report (no local path).
 # Usage: hack/bench-intendant.sh [N]   (default 5)
@@ -99,16 +100,30 @@ idle() {
   return 1
 }
 
-# usd COST: the amount of an estimated cost ("0.0321 USD"), empty when none.
-usd() { [[ "$1" =~ ^([0-9.]+)\ USD$ ]] && echo "${BASH_REMATCH[1]}" || true; }
+# usd COST: the amount of an estimated cost ("0.0321 USD"), empty when none
+# or when it is not a decimal number; the report's `cost` holds the same rule.
+usd() { [[ "$1" =~ ^([0-9]+(\.[0-9]+)?)\ USD$ ]] && echo "${BASH_REMATCH[1]}" || true; }
 
 intendant_status() {
   kubectl -n "$NS" get takecareintendant "$INTENDANT" -o jsonpath="$1"
 }
 
-[[ "$(intendant_status '{.status.conditions[?(@.type=="Ready")].status}')" == True ]] ||
-  die "the demo Intendant is not Ready: make demo-up first"
+intendant_status '{.metadata.name}' >/dev/null || die "no demo Intendant: make demo-up first"
 go build -o "$WORK/score" ./test/bench/intendant
+# make demo-up does not wait for the Intendant, whose first survey waits up
+# to 5 minutes for its agent. Until that survey names the Map's revision,
+# there is none to compare the bench's Map with: its survey would be taken
+# for the one of the bench's Map.
+log "waiting up to ${SETTLE} s for the Intendant Ready and its first survey's Map revision"
+ready="" revision=""
+for ((t = 0; t < SETTLE; t += 5)); do
+  ready="$(intendant_status '{.status.conditions[?(@.type=="Ready")].status}' || true)"
+  revision="$(intendant_status '{.status.lastMapRevision}' || true)"
+  [[ "$ready" == True && -n "$revision" ]] && break
+  sleep 5
+done
+[[ "$ready" == True ]] || die "the demo Intendant is not Ready after ${SETTLE} s"
+[[ -n "$revision" ]] || die "the demo Intendant has surveyed no revision of the Map after ${SETTLE} s"
 log "waiting for the Intendant's surveys to end"
 idle "$SETTLE" || die "a survey of the Intendant did not end in ${SETTLE} s"
 
@@ -191,7 +206,7 @@ jq -s --arg model "$model" --arg commit "$(git rev-parse HEAD)" --arg date "$(da
   --argjson planned "$N" --arg stopped "$stopped" --arg cap "$MAX_COST" --argjson before "$guards_before" --argjson after "$guards_after" '
   def median: map(select(. != null)) | sort | if length == 0 then null
     elif length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end;
-  def cost: if . then (split(" ")[0] | tonumber) else null end;
+  def cost: if (. // "" | test("^[0-9]+(\\.[0-9]+)? USD$")) then (split(" ")[0] | tonumber) else null end;
   {bench: "intendant", scenario: $scenario, date: $date, commit: $commit, model: $model, planned: $planned, n: length,
    ok: map(select(.ok)) | length,
    median: {recall: map(.recall) | median, precision: map(.precision) | median,
