@@ -149,7 +149,10 @@ func TestPeakSceneryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// With a reset, as make demo-scenario does: without one, the demo is
+	// Degraded until its rollouts end, and looked at every 30 s only.
 	f.play(corpus.ScenarioPeakCeiling)
+	f.annotate(v1alpha1.AnnotationReset, "1")
 	quota := func(want string) func() bool {
 		return func() bool {
 			var q corev1.ResourceQuota
