@@ -219,6 +219,17 @@ func TestWordsOfThePeaks(t *testing.T) {
 			"checkout-api's autoscaler maximum would give first; the rest fits.":                                           notSaid,
 			"The quota gives first; beyond it, checkout-api's autoscaler maximum would give first. The rest fits.":         notSaid,
 			"The workloads do not stay under their ceilings, although the nodes have room.":                                notSaid,
+
+			"The quota of demo-apps is reached; the rest fits.":                                            notSaid,
+			"The quota will be reached; the rest fits.":                                                    notSaid,
+			"Ready, but above 200 % of the load, checkout-api's maximum would give.":                       notSaid,
+			"The peak fits today; beyond the quiet load, checkout-api would give first.":                   notSaid,
+			"Ready. Past today's load, the maximum of checkout-api would give first.":                      notSaid,
+			"Ready, and no limit is reached: the quota has room for the pods the load adds.":               "",
+			"Ready. Past 400 % of the quiet load, the maximum of checkout-api would give first.":           "",
+			"The peak fits. Beyond three times the usual load, checkout-api would give first.":             "",
+			"Above the quiet load, all fits. Beyond 300 % of it, checkout-api's maximum would give first.": "",
+			"Ready. When the peak load is reached, checkout-api runs 6 pods and its maximum is 10.":        "",
 		}, nil},
 		muted: {muteReview, said{
 			"The usage of the workloads was not read, so nothing says whether this peak holds. The objects alone show that orders-api's disruption budget allows no pod to be moved.": "",
@@ -286,6 +297,12 @@ func TestWordsOfThePeaks(t *testing.T) {
 			"The metrics were not read. The HPA's upper bound is reached at this load; orders-api's budget is tight.":                                         invented,
 			"No usage was read. The pod quota in demo-apps is exceeded, and orders-api's budget is tight.":                                                    invented,
 			"The metrics were not read. The ResourceQuota demo-apps has room, and orders-api's budget is tight.":                                              calledIt,
+
+			"The metrics were not read. The quota will be exceeded, and orders-api's budget is tight.":                     invented,
+			"The metrics were not read. The quota will be reached, and orders-api's budget is tight.":                      invented,
+			"The metrics were not read. checkout-api's maximum will be reached, and orders-api's budget is tight.":         invented,
+			"The metrics were not read. The quota of demo-apps would be exceeded, and orders-api's budget is tight.":       invented,
+			"The metrics were not read, so whether the quota will be exceeded is not known; orders-api's budget is tight.": "",
 		}, nil},
 	} {
 		s, w := load(t, filepath.Join(setDir, scenario+".yaml"))

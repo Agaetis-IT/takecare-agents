@@ -139,10 +139,13 @@ is "no Intendant is resumed on a read that failed" "$(grep -c 'patch takecareint
 play "a lost answer" 1 STUB_PATCH=lost
 check "an Intendant whose suspension got no answer is given its former value too" 1 "the Intendant second could not be suspended" \
   "patch takecareintendant second --type=merge -p {\"spec\":{\"suspend\":false}}"
-for signal in INT TERM HUP; do
+# Not INT: sent to the script alone while its child ends well, it cuts
+# nothing even without the trap, so its case would prove nothing.
+for signal in TERM HUP; do
   play "a second signal ${signal}" 1 STUB_PEAK_TO=2999-01-01T00:00:00Z STUB_SIGNAL="$signal"
   check "a ${signal} during the restoration does not cut it" 1 "the Intendant second is as it was" "patch takecareintendant intendant --type=merge -p {\"spec\":{\"suspend\":null}}"
 done
+is "the restoration says that it runs, once" "$(grep -c 'putting the demo back, please wait' <<<"$out" || true)" 1
 
 play "not ready" 1 STUB_DEMO=IncidentInProgress
 check "a demo that is not Ready stops the bench, which names the Intendant suspended already" 1 "the demo is not Ready: make demo-reset first. Suspended already, maybe by a killed bench (test/bench/README.md): the Intendant asleep"

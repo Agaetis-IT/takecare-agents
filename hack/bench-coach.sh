@@ -128,6 +128,7 @@ finish() {
   # A second signal does not cut the restoration.
   trap '' INT TERM HUP
   if [[ -n "$FORMER" ]]; then
+    log "putting the demo back, please wait: Ctrl-C does not cut it, and it can take minutes"
     kubectl -n "$NS" delete takecarecoach "$COACH" --ignore-not-found --timeout=120s >/dev/null || log "could not remove the Coach ${COACH}"
     kubectl -n "$NS" delete takecareconnector "$MUTE" --ignore-not-found >/dev/null || log "could not remove the connector ${MUTE}"
     hack/demo.sh scenario "$FORMER" >&2 || log "could not put the demo back: hack/demo.sh scenario ${FORMER}"
