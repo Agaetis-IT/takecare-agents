@@ -1,68 +1,116 @@
 # SPDX-FileCopyrightText: 2026 Agaetis
 # SPDX-License-Identifier: Apache-2.0
 
-# The accuracy bench (spec 04, spec 14 §5) with a real model: the demo on
-# k3d, then, for each scenario asked, its incident and N silent
-# investigations scored by hack/bench.sh, through hack/bench-scenarios.sh.
-# Each scenario is judged against its own bar, never pooled. Manual only;
-# the model key is the repository secret TAKECARE_MODEL_API_KEY. No Slack
-# token: the demo reports to its log. The reports and the table are
-# uploaded as artifacts, never committed.
+# The benches on a real model (docs/release.md, step 1): the Doc's three
+# scenarios, the Intendant, the Kiné, the Mécano and the Guide, each on a
+# runner and a demo cluster of its own, judged against its own bar.
+#
+# Started by hand only, never by a push, a tag or a schedule:
+#   gh workflow run bench.yaml --ref vx.y.z-rc.n -f max_cost=4
+# max_cost has no default, on purpose. Then nothing is spent before the
+# approval that the environment `bench` asks for: the model key is a secret
+# of that environment, never of the repository, and only the job that plays
+# a series names it. The job `plan` runs before, without the key, and prints
+# what is about to be approved.
+#
+# Each series stops at its own cap, given out by hack/bench-plan.sh, and
+# their sum is at most max_cost. The cap is the bench's own count, made
+# after each run; the credit limit set on the key itself, at the provider,
+# is the hard one.
+#
+# On a tag, the demo pulls the images that tag published; on a branch, it
+# builds them from the tree. No Slack token: the demo reports to its log.
+# The reports are artifacts, never committed from here.
 name: bench
 
 on:
   workflow_dispatch:
     inputs:
-      n:
-        description: Number of investigations per scenario
-        default: "5"
+      max_cost:
+        description: The most this whole run may spend, in USD (the five series are capped at 3.60 in all, for n up to 5)
+        type: string
         required: true
-      scenarios:
-        description: Scenarios to play, space-separated (proxy-timeout, bad-config-rollout, missing-secret-key)
-        default: proxy-timeout bad-config-rollout missing-secret-key
+      series:
+        description: Series to play, space-separated (doc, intendant, kine, mecano, guide)
+        type: string
+        default: doc intendant kine mecano guide
+        required: true
+      n:
+        description: Runs per series (per scenario for the Doc, per question for the Guide), 1 to 10; a release needs 5
+        type: string
+        default: "5"
         required: true
 
 permissions:
   contents: read
 
+# One run at a time, whatever the ref; a running one is never cancelled.
 concurrency:
   group: bench
   cancel-in-progress: false
 
 jobs:
-  bench:
-    name: accuracy bench on k3d (real model)
+  plan:
+    name: plan (no key, nothing spent)
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 5
+    outputs:
+      series: ${{ steps.plan.outputs.series }}
+      images: ${{ steps.plan.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          SERIES: ${{ inputs.series }}
+          N: ${{ inputs.n }}
+          MAX_COST: ${{ inputs.max_cost }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: hack/bench-plan.sh >>"$GITHUB_OUTPUT"
+
+  series:
+    name: bench (${{ matrix.series.id }})
+    needs: plan
+    # The key's environment: its required reviewer approves before the job
+    # starts, once for all the series that wait.
+    environment:
+      name: bench
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.series.minutes }}
+    strategy:
+      # A series under its bar does not stop the others: all are needed.
+      fail-fast: false
+      matrix:
+        series: ${{ fromJSON(needs.plan.outputs.series) }}
     steps:
       - name: check the model key
         env:
           TAKECARE_MODEL_API_KEY: ${{ secrets.TAKECARE_MODEL_API_KEY }}
-          N: ${{ inputs.n }}
-          SCENARIOS: ${{ inputs.scenarios }}
         run: |
           if [ -z "$TAKECARE_MODEL_API_KEY" ]; then
-            echo "the repository secret TAKECARE_MODEL_API_KEY is not set: the bench needs a real model" >&2
-            exit 1
-          fi
-          if ! [[ "$N" =~ ^[1-9][0-9]?$ ]]; then
-            echo "n must be an integer from 1 to 99" >&2
-            exit 1
-          fi
-          if ! [[ "$SCENARIOS" =~ ^(proxy-timeout|bad-config-rollout|missing-secret-key)( (proxy-timeout|bad-config-rollout|missing-secret-key))*$ ]]; then
-            echo "scenarios must be a space-separated list of proxy-timeout, bad-config-rollout, missing-secret-key" >&2
+            echo "the environment bench has no secret TAKECARE_MODEL_API_KEY: the benches need a real model" >&2
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # The pinned chart archives, restored when the pins are the same (spec
-      # 04): make chart-deps then downloads only what is missing.
+      # The pinned chart archives and the Docker Hub images of the demo
+      # profile, restored when the pins are the same: the e2e's two caches,
+      # under the same keys (spec 04, hack/preload-images.sh).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: charts/*/charts
           key: chart-deps-${{ hashFiles('hack/versions.env', 'charts/*/Chart.lock') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bin/preload
+          key: preload-images-${{ hashFiles('hack/versions.env', 'charts/*/Chart.lock', 'hack/preload-images.sh') }}
       - name: install k3d (version and checksum from hack/versions.env)
         run: |
           set -euo pipefail
@@ -70,49 +118,101 @@ jobs:
           curl -fsSL -o /tmp/k3d "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
           echo "${K3D_SHA256_LINUX_AMD64}  /tmp/k3d" | sha256sum -c -
           sudo install -m 0755 /tmp/k3d /usr/local/bin/k3d
+      # The e2e's rule: remove only when the room is short.
       - name: free the runner's disk
         run: |
           set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
-          free_gb=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
-          if [ "$free_gb" -lt 20 ]; then
-            echo "only ${free_gb} GB free: the demo needs about 20 GB (images, the agent's included)" >&2
+          free_gb() { df --output=avail -BG / | tail -1 | tr -dc '0-9'; }
+          if [ "$(free_gb)" -lt 20 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "$(free_gb) GB free: nothing removed"
+          fi
+          free=$(free_gb)
+          if [ "$free" -lt 20 ]; then
+            echo "only ${free} GB free: the demo needs about 20 GB (images, the agent's included)" >&2
             exit 1
           fi
+      - name: cluster, with the Docker Hub images imported
+        run: |
+          set -euo pipefail
+          hack/demo.sh cluster
+          hack/preload-images.sh pull
+          hack/preload-images.sh import takecare-demo
       - name: demo up
         env:
           TAKECARE_MODEL_API_KEY: ${{ secrets.TAKECARE_MODEL_API_KEY }}
-          DEMO_IMAGES: build
+          # pull on a tag (the images it published), build on a branch.
+          DEMO_IMAGES: ${{ needs.plan.outputs.images }}
           DEMO_NO_DOTENV: "1"
         run: make demo-up
-      # Each scenario's bar, set by the product owner, scaled to N by the
-      # runner (ceil(k*N/5)) and never pooled: proxy-timeout 5/5, the two
-      # scenarios ported from spike 001 4/5.
+      # The bars are the product owner's (docs/release.md). The Doc's are per
+      # scenario and scaled to N by its script, never pooled; the Guide has
+      # none yet: its report is read, it does not fail the job.
       - name: bench
         env:
+          SERIES: ${{ matrix.series.id }}
           N: ${{ inputs.n }}
-          SCENARIOS: ${{ inputs.scenarios }}
-          BENCH_BARS: proxy-timeout=5/5 bad-config-rollout=4/5 missing-secret-key=4/5
+          BENCH_MAX_COST: ${{ matrix.series.cap }}
           BENCH_DIR: bin/bench
           # A run that does not settle is dumped here before the bench stops.
           DUMP_DIR: ${{ runner.temp }}/takecare-dump
         run: |
           set -euo pipefail
-          hack/bench-scenarios.sh "$N" | tee bin/bench-table.md
+          case "$SERIES" in
+            doc)
+              export BENCH_BARS="proxy-timeout=5/5 bad-config-rollout=4/5 missing-secret-key=4/5"
+              target=demo-bench-scenarios
+              ;;
+            intendant | kine | mecano)
+              export BENCH_MIN="$N"
+              target="demo-bench-${SERIES}"
+              ;;
+            guide) target=demo-bench-guide ;;
+            *) echo "no bench for ${SERIES}" >&2; exit 1 ;;
+          esac
+          mkdir -p "$BENCH_DIR"
+          make -s "$target" N="$N" | tee "$BENCH_DIR/table-${SERIES}.md"
       - name: table in the run's summary
         if: always()
-        run: cat bin/bench-table.md >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        env:
+          SERIES: ${{ matrix.series.id }}
+        run: cat "bin/bench/table-${SERIES}.md" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: bench-report
-          path: |
-            bin/bench/report-*.json
-            bin/bench/run-*.json
-            bin/bench-table.md
-            ${{ runner.temp }}/takecare-dump
-          if-no-files-found: warn
+          name: bench-${{ matrix.series.id }}
+          path: bin/bench
+          if-no-files-found: error
+          retention-days: 90
+      # The state of a run that did not settle (hack/dump.sh): no Secret, no
+      # message content.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: dump-${{ matrix.series.id }}
+          path: ${{ runner.temp }}/takecare-dump
+          if-no-files-found: ignore
+          retention-days: 90
       - name: cluster state on failure
         if: failure()
         run: hack/e2e.sh status || true
+
+  # Green only when every series asked was played, at its bar where it has
+  # one: a series missing, refused or cancelled is not a pass.
+  result:
+    name: bench result
+    needs: [plan, series]
+    if: always()
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          PLAN: ${{ needs.plan.result }}
+          SERIES: ${{ needs.series.result }}
+        run: |
+          echo "plan: ${PLAN}, series: ${SERIES}" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$PLAN" = success && test "$SERIES" = success

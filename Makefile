@@ -141,6 +141,7 @@ test-scripts: ## Run the tests of the hack scripts.
 	hack/ci-changes-test.sh
 	hack/bench-score-run-test.sh
 	hack/bench-intendant-test.sh
+	hack/bench-plan-test.sh
 	hack/bench-scenarios-test.sh
 	hack/bench-mecano-test.sh
 	hack/bench-coach-test.sh
@@ -321,6 +322,7 @@ ci-changes-test: ## Check which pull requests skip CI's heavy jobs (hack/ci-chan
 bench-score-run-test: ## Check the benches' scripts with stubs: the scored line, the cost caps, the plan of the bench workflow (no cluster, no model).
 	hack/bench-score-run-test.sh
 	hack/bench-intendant-test.sh
+	hack/bench-plan-test.sh
 	hack/bench-scenarios-test.sh
 	hack/bench-mecano-test.sh
 	hack/bench-coach-test.sh
