@@ -190,9 +190,12 @@ func TestDemoOperatorRoles(t *testing.T) {
 	const write = " get,create,patch,delete"
 	want := map[string]map[string][]string{ // namespace -> "resource verbs" -> names
 		demoAppsNS: {
-			"deployments" + write: {"billing-api", "orders-api", "notifications-worker"},
-			"services" + write:    {"billing-api", "orders-api", "orders-db"},
-			"configmaps" + write:  {"orders-config"},
+			"deployments" + write:              {"billing-api", "orders-api", "notifications-worker", "checkout-api"},
+			"services" + write:                 {"billing-api", "orders-api", "orders-db", "checkout-api"},
+			"configmaps" + write:               {"orders-config"},
+			"horizontalpodautoscalers" + write: {"checkout-api"},
+			"poddisruptionbudgets" + write:     {"checkout-api", "orders-api"},
+			"resourcequotas" + write:           {"demo-apps"},
 		},
 		"ack-system": {"dbproxies" + write: {"billing-db-proxy"}},
 		releaseNamespace: {

@@ -29,6 +29,8 @@ addons:
       - group: rds.services.k8s.aws
         resource: dbproxies
       - resource: configmaps
+      - group: policy
+        resource: poddisruptionbudgets
       - group: kagent.dev
         resource: agents
   # The fake forge's three repositories (spec 12 §17): its GitHub and
