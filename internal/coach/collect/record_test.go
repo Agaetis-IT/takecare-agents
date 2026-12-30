@@ -252,8 +252,27 @@ type slowCluster struct {
 	// hung runs at each call on an object.
 	hung func()
 	mu   sync.Mutex
-	// asked are the tools, in their order.
+	// asked are the tools, in their order, and left the most time a call on
+	// an object had.
 	asked []string
+	left  time.Duration
+}
+
+// deadlined is a context whose time ends when the test says so.
+type deadlined struct {
+	context.Context
+	done chan struct{}
+}
+
+func (d deadlined) Done() <-chan struct{} { return d.done }
+
+func (d deadlined) Err() error {
+	select {
+	case <-d.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
 }
 
 func (s *slowCluster) Call(ctx context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
@@ -262,6 +281,11 @@ func (s *slowCluster) Call(ctx context.Context, ep mcp.Endpoint, tool string, ar
 	s.mu.Unlock()
 	if tool == collect.QueryTool {
 		return s.Caller.Call(ctx, ep, tool, args)
+	}
+	if by, ok := ctx.Deadline(); ok {
+		s.mu.Lock()
+		s.left = max(s.left, time.Until(by))
+		s.mu.Unlock()
 	}
 	s.hung()
 	<-ctx.Done()
@@ -273,17 +297,17 @@ func (s *slowCluster) Call(ctx context.Context, ep mcp.Endpoint, tool string, ar
 // So does the end of the review's time; only a review that is stopped has no
 // result.
 func TestTheRecordsObjectsComeLast(t *testing.T) {
-	stop := func(cancel context.CancelFunc) func() { return cancel }
 	for _, tc := range []struct {
 		name string
-		// within is the objects' own time, and whole the review's.
-		within, whole time.Duration
-		hung          func(context.CancelFunc) func()
-		stopped       bool
+		// within is the objects' own time.
+		within time.Duration
+		// ends says that the review's time ends at the first of their calls,
+		// and stopped that the review is stopped then.
+		ends, stopped bool
 	}{
-		{"their own time", 50 * time.Millisecond, time.Minute, nil, false},
-		{"the review's time", 0, time.Second, nil, false},
-		{"stopped", time.Minute, time.Minute, stop, true},
+		{"their own time", 50 * time.Millisecond, false, false},
+		{"the review's time", 0, true, false},
+		{"stopped", time.Minute, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			replay, err := collecttest.NewReplay(nil, nil)
@@ -293,11 +317,15 @@ func TestTheRecordsObjectsComeLast(t *testing.T) {
 			if replay, err = replay.With(answers(during(is(collect.QueryCPU, apiRow+" 0.35"), baseFrom, baseTo))); err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), tc.whole)
+			whole := deadlined{t.Context(), make(chan struct{})}
+			ctx, cancel := context.WithCancel(whole)
 			defer cancel()
 			slow := &slowCluster{Caller: replay, hung: func() {}}
-			if tc.hung != nil {
-				slow.hung = tc.hung(cancel)
+			switch {
+			case tc.ends:
+				slow.hung = sync.OnceFunc(func() { close(whole.done) })
+			case tc.stopped:
+				slow.hung = cancel
 			}
 			in := replayOf(t)
 			in.ObjectsWithin = tc.within
@@ -317,6 +345,9 @@ func TestTheRecordsObjectsComeLast(t *testing.T) {
 			}
 			expect(t, "blind spots", missed(rec), slices.Concat(unmeasured(t, res),
 				[]string{"AnswerCut kubernetes:shop/HorizontalPodAutoscaler: []", "AnswerCut kubernetes:shop/ResourceQuota: []"}))
+			if tc.within > 0 && slow.left > tc.within {
+				t.Errorf("a call on an object had %v, past %v", slow.left, tc.within)
+			}
 			if first := slices.IndexFunc(slow.asked, func(tool string) bool { return tool != collect.QueryTool }); first < 0 || slices.Contains(slow.asked[first:], collect.QueryTool) {
 				t.Errorf("a series is asked for after an object: %v", slow.asked)
 			}
