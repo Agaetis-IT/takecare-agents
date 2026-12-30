@@ -120,7 +120,10 @@ func (g *Runs) client(ctx context.Context, r engine.Run) (*a2aclient.Client, *at
 	// read of the task: a read that hangs fails with class timeout, so the
 	// follow never takes it for a pause (internal/runs).
 	status := new(atomic.Int32)
-	hc := &http.Client{Transport: headers{next: next, conversationID: r.ConversationID, status: status}, Timeout: base.Timeout}
+	// No redirect is followed, as in internal/mcp: it would take the run's
+	// message to another address. It fails the call with its status.
+	hc := &http.Client{Transport: headers{next: next, conversationID: r.ConversationID, status: status}, Timeout: base.Timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	c, err := a2aclient.NewFromEndpoints(ctx,
 		[]*a2a.AgentInterface{{URL: URL(r), ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version}},
 		a2aclient.WithJSONRPCTransport(hc))
@@ -152,9 +155,10 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 	return string(task.ID), nil
 }
 
-// sendError classes a failed send, as readError a failed read.
+// sendError classes a failed send, as readError a failed read. A redirect
+// is an answer, whatever its text.
 func sendError(err error, status int, agent string) *engine.SendError {
-	if refusedAtConnect(err, agent) {
+	if status/100 != 3 && refusedAtConnect(err, agent) {
 		return &engine.SendError{Class: engine.SendRefused, Err: fmt.Errorf("%w: %w", engine.ErrNotSent, err)}
 	}
 	re := readError(err, status)

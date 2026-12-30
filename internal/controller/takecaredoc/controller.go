@@ -52,6 +52,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // Finalizer removes the Doc's objects in the engine namespace, which cannot
@@ -219,24 +220,24 @@ func (r *Reconciler) unsay(d *v1alpha1.TakeCareDoc) {
 // HTTPCardProbe probes with a shared client; the caller bounds the time.
 // With a2a set, the probe carries the operator's own token on the Doc's
 // A2A route once its Bib policy is in force (roleagent.A2ABib), as the
-// Doc's runs do.
+// Doc's runs do. It follows no redirect, and names a request that got no
+// answer by its class: the client's error quotes the address.
 func HTTPCardProbe(c *http.Client, a2a *roleagent.A2ABib) CardProbe {
 	return func(ctx context.Context, url string, route types.NamespacedName) error {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
-			return fmt.Errorf("build request: %w", err)
+			return fmt.Errorf("build request: %w", &usage.RequestError{Err: err})
 		}
-		hc := c
+		hc := *c
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		if a2a != nil {
-			wrapped := *c
-			wrapped.Transport = a2a.Transport(c.Transport, route)
-			hc = &wrapped
+			hc.Transport = a2a.Transport(c.Transport, route)
 		}
 		resp, err := hc.Do(req)
 		if err != nil {
-			return fmt.Errorf("get the agent card: %w", err)
+			return fmt.Errorf("get the agent card: %w", &usage.RequestError{Err: err})
 		}
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
