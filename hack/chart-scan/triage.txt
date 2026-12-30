@@ -124,16 +124,17 @@ KSV-0049 Role/takecare-system/takecare-operator-demo                  accepted: 
 KSV-0056 ClusterRole/agentgateway-takecare-system-deployer            accepted: the agentgateway chart's own RBAC, its controller deploys and configures the gateway proxies (ADR 0001, ADR 0002)
 KSV-0056 Role/demo-apps/takecare-operator-demo                        accepted: the scenery's objects, each named in resourceNames (spec 03) (demo profile only)
 KSV-01010 ConfigMap/kagent/kagent-controller                          accepted: false positive, OTEL_EXPORTER_OTLP_TRACES_TIMEOUT is a timeout, not a secret
+KSV-01010 ConfigMap/takecare-grafana/grafana-sidecar-reload           accepted: false positive, the grafana chart's reload script names a USERNAME variable it reads from its environment, no value (demo profile only)
 KSV-01010 ConfigMap/takecare-system/takecare-demo-map                 accepted: false positive, key names a Map file in the ConfigMap's items, not a secret (demo profile only)
 KSV-0104 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
 KSV-0104 Deployment/takecare-system/prometheus-server                 later: set the container's securityContext in values-demo.yaml (demo profile only)
 KSV-0104 Deployment/takecare-system/takecare-agentgateway             later: set the pod's and container's securityContext through the agentgateway chart's values
 KSV-0106 Deployment/takecare-system/otel-collector                    later: set the container's securityContext in values-demo.yaml (demo profile only)
 KSV-0106 Deployment/takecare-system/prometheus-server                 later: set the container's securityContext in values-demo.yaml (demo profile only)
+KSV-0109 ConfigMap/takecare-grafana/grafana-sidecar-reload            accepted: false positive, the grafana chart's reload script names a PASSWORD variable it reads from its environment, no value (demo profile only)
 KSV-0112 Role/kagent/kagent-getter-role                               accepted: the kagent chart's own Role on its kagent.dev resources in its namespace (ADR 0007)
 KSV-0112 Role/kagent/kagent-writer-role                               accepted: the kagent chart's own Role on its kagent.dev resources in its namespace (ADR 0007)
 KSV-0113 Role/kagent/takecare-operator                                accepted: get on one named Secret, the engine's dummy model key (ADR 0004)
-KSV-0113 Role/takecare-grafana/grafana                                accepted: the grafana chart's dashboards sidecar reads its own namespace (demo profile only)
 KSV-0113 Role/takecare-system/agentgateway-takecare-system-local      accepted: the agentgateway chart's own RBAC, its controller deploys and configures the gateway proxies (ADR 0001, ADR 0002)
 KSV-0113 Role/takecare-system/takecare-operator                       accepted: reads the connectors' credential Secrets in its own namespace (get, list, watch; no write)
 KSV-0117 Deployment/takecare-system/takecare-fake-forge               accepted: the fake forge listens on 443 like a real forge's URL, non-root through the unprivileged-port sysctl (demo profile only)
