@@ -36,10 +36,11 @@ The `bench` workflow plays these benches on GitHub's runners, one job, one demo 
 ```bash
 gh workflow run bench.yaml --ref vx.y.z-rc.n -f max_cost=4                        # doc, intendant, kine, mecano, guide
 gh workflow run bench.yaml --ref main -f max_cost=0.40 -f series=kine -f n=1       # one series, one run
+gh workflow run bench.yaml --ref main -f max_cost=1 -f series=coach                # the Coach, only when named: about 72 minutes
 gh run download <run id>                                                          # its reports, tables and dumps
 ```
 
-`hack/bench-plan.sh` holds each series' cap and refuses the run when they add up to more than `max_cost`. The caps hold for N up to 5 and double above. The other jobs wait for the product owner's approval before they can read the model key. `docs/release.md` (step 1) says who approves, what stops the spending and what no script counts. The reports are public artifacts, kept 90 days: they hold no secret, no question and no answer. `hack/bench-plan-test.sh` checks the plan in `make test`.
+`hack/bench-plan.sh` holds each series' cap and refuses the run when they add up to more than `max_cost`. The caps hold for N up to 5 and double above. The Coach's bench is not in the default series; named, it plays `peak-ceiling`, its other two scenarios staying on a machine, and its cap is a guess until its first report. The other jobs wait for the product owner's approval before they can read the model key. `docs/release.md` (step 1) says who approves, what stops the spending and what no script counts. The reports are public artifacts, kept 90 days: they hold no secret, no question and no answer. `hack/bench-plan-test.sh` checks the plan in `make test`.
 
 ## Scoring
 

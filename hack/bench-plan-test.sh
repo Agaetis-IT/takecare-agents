@@ -8,8 +8,9 @@
 # Covered: each refusal (series, n, max_cost, a script without the cap, a
 # tag whose charts or images do not follow), which prints no plan at all;
 # the caps' sum, accepted at the cent; caps and time limits doubled above
-# five runs; a branch builds its images and a tag pulls its own; and the
-# workflow's own default series, whose sum its max_cost description gives.
+# five runs; the Coach, planned only when named; a branch builds its images
+# and a tag pulls its own; and the workflow's own default series, whose sum
+# its max_cost description gives.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -89,6 +90,12 @@ planned "above five runs, caps and time limits double" \
   "doc:2.4:180 intendant:0.8:120 kine:0.8:90 mecano:0.8:90 guide:2.4:150" build "| in all | 7.2 (accepted: 7.2) | |"
 plan N=10 MAX_COST=7.19
 refused "ten runs under the doubled sum" "capped at 7.2 USD in all"
+plan SERIES=coach MAX_COST=1
+planned "the Coach, played when named" "coach:1:130" build "| coach | 1 | 130 |"
+plan SERIES="$five coach" MAX_COST=4.60
+planned "the Coach beside the five series adds its cap" "$all coach:1:130" build "| in all | 4.6 (accepted: 4.60) | |"
+plan SERIES="$five coach"
+refused "the Coach beside the five series, over their sum" "capped at 4.6 USD in all, over the 4 USD given"
 
 for n in "" 0 11 05 -1 5.0 "5; id"; do
   plan N="$n"
@@ -140,5 +147,5 @@ plan SERIES="$(sed -n 's/^        default: \([a-z].*\)$/\1/p' "$workflow")" MAX_
 planned "the workflow's default series fit the sum its max_cost description gives" "$all" build "| in all | 3.6 (accepted: 3.60) | |"
 
 # Every case ran: a case lost on the way is a failure, not a pass.
-((checked == 33)) || { echo "FAIL  ${checked} checks ran, want 33"; failed=1; }
+((checked == 36)) || { echo "FAIL  ${checked} checks ran, want 36"; failed=1; }
 exit "$failed"

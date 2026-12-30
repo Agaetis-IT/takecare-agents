@@ -21,7 +21,8 @@
 #     not published (IMAGES_CHECK=0 skips the registry, for the test).
 #
 # A series' cap holds for N up to 5, and doubles above: about twice the
-# dearest series of the committed reports (test/bench).
+# dearest series of the committed reports (test/bench); the Coach has none
+# yet, its cap is a guess.
 #
 # Environment: SERIES (space-separated), N, MAX_COST, REF_TYPE and REF_NAME
 # (github.ref_type, github.ref_name).
@@ -41,20 +42,21 @@ row() {
     kine) echo "0.40 45 hack/bench-kine.sh" ;;
     mecano) echo "0.40 45 hack/bench-mecano.sh" ;;
     guide) echo "1.20 75 hack/bench-guide.sh" ;;
+    coach) echo "1.00 130 hack/bench-coach.sh" ;;
     *) return 1 ;;
   esac
 }
 
 [[ "${N:-}" =~ ^([1-9]|10)$ ]] || die "n must be an integer from 1 to 10"
 [[ "${MAX_COST:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "max_cost must be an amount in USD, for example 4"
-[[ "${SERIES:-}" =~ ^[a-z\ ]+$ ]] || die "series must be a space-separated list of doc, intendant, kine, mecano, guide"
+[[ "${SERIES:-}" =~ ^[a-z\ ]+$ ]] || die "series must be a space-separated list of doc, intendant, kine, mecano, guide, coach"
 read -r -a ids <<<"$SERIES"
 ((${#ids[@]} > 0)) || die "no series named"
 
 times=$(((N + 4) / 5))
 plan='[]'
 for id in "${ids[@]}"; do
-  found="$(row "$id")" || die "unknown series '${id}': doc, intendant, kine, mecano, guide"
+  found="$(row "$id")" || die "unknown series '${id}': doc, intendant, kine, mecano, guide, coach"
   read -r cap minutes script <<<"$found"
   jq -e --arg id "$id" 'all(.[]; .id != $id)' <<<"$plan" >/dev/null || die "series '${id}' named twice"
   # shellcheck disable=SC2016 # the script's own text, not an expansion

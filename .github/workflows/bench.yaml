@@ -3,7 +3,8 @@
 
 # The benches on a real model (docs/release.md, step 1): the Doc's three
 # scenarios, the Intendant, the Kiné, the Mécano and the Guide, each on a
-# runner and a demo cluster of its own, judged against its own bar.
+# runner and a demo cluster of its own, judged against its own bar. The
+# Coach's is played when named (series), about 72 minutes for n = 5.
 #
 # Started by hand only, never by a push, a tag or a schedule:
 #   gh workflow run bench.yaml --ref vx.y.z-rc.n -f max_cost=4
@@ -31,7 +32,7 @@ on:
         type: string
         required: true
       series:
-        description: Series to play, space-separated (doc, intendant, kine, mecano, guide)
+        description: Series to play, space-separated (doc, intendant, kine, mecano, guide, coach)
         type: string
         default: doc intendant kine mecano guide
         required: true
@@ -166,7 +167,7 @@ jobs:
               export BENCH_BARS="proxy-timeout=5/5 bad-config-rollout=4/5 missing-secret-key=4/5"
               target=demo-bench-scenarios
               ;;
-            intendant | kine | mecano)
+            intendant | kine | mecano | coach)
               export BENCH_MIN="$N"
               target="demo-bench-${SERIES}"
               ;;
