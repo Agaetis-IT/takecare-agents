@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed |
 | Date | 2026-11-05 |
-| Related decisions | ADR 0008, 0014, 0015, 0044 (Proposed, §10); specs 02, 05, 06 (§5 invariant 4, §11), 07 (§01 Intendant), 10, 13, 17, 19 |
+| Related decisions | ADR 0008, 0014, 0015, 0044 (§10); specs 02, 05, 06 (§5 invariant 4, §11), 07 (§01 Intendant), 10, 13, 17, 19 |
 
 ## 1. Purpose
 
@@ -149,7 +149,7 @@ Runtime metrics, logs and secrets (they stay in their sources); automatic writes
 
 ## 10. The Map at scale (amendment, ADR 0044)
 
-Proposed with ADR 0044, which gives the reasons. **Not built yet**: §1 to §9 describe what runs until issue #428, except `entries` (§10.6), which comes with issue #596. Where this section differs from §1 to §9, it replaces them once built.
+Accepted with ADR 0044, which gives the reasons. **Not built yet**: §1 to §9 describe what runs until issue #428, except `entries` (§10.6), which comes with issue #596. Where this section differs from §1 to §9, it replaces them once built.
 
 ### 10.1 Entries and attached objects
 
@@ -195,16 +195,16 @@ An attachment gives no right: it is no input to a connector's namespaces, a Kube
 
 ### 10.3 The record and resolution
 
-**The survey's record.** Each survey writes its attachments in a ConfigMap of its own, with the proposals' rules (spec 10 §7). For each namespace, it gives the time of the last survey that listed it whole, every kind; under it, each service and its selector, written once; under the selector, the objects it attached, each with, when it is missing, since when and for how many surveys. The same counts are kept for the entries whose objects are missing. Two things are in no file: the last service of an object that lost its label, and these counts. Losing them only makes a removal later, or an alert a miss.
+**The survey's record.** Each survey writes its attachments in a ConfigMap of its own, with the proposals' rules (spec 10 §7). For each namespace, it gives the time of the last survey that listed it whole, every kind (one that the cluster does not serve, such as HTTPRoute without the Gateway API, does not count against it, and its entries are not counted as missing); under it, each service and its selector, written once; under the selector, the objects it attached, each with, when it is missing, since when and for how many surveys. The same counts are kept for the entries whose objects are missing. Two things are in no file: the last service of an object that lost its label, and these counts. Losing them only makes a removal later, or an alert a miss.
 
 - A survey starts from the record of its Intendant's newest completed survey, which retention keeps (spec 10 §10). A survey that failed records nothing.
-- What a survey tried to list and could not, a kind or a namespace, is carried over unchanged, its counts and its time included. **A namespace that the survey no longer has to list leaves the record at once**: out of the Intendant's scope, dropped from the connector, or on the list of ignored namespaces. No removal is proposed for its entries on that account. A namespace deleted from the cluster is another case: its objects are missing (§10.4).
+- What a survey tried to list and could not, a kind or a namespace, is carried over unchanged, its counts and its time included. **A namespace that the survey no longer has to list leaves the record at once**: out of the Intendant's scope, dropped from the connector, or on the list of ignored namespaces. No removal is proposed for its entries on that account. A namespace deleted from the cluster is another case: its objects are missing (§10.4), and their counts are kept, in scope or not.
 - The record holds at most 900 KiB, shared between the namespaces it speaks of: each may use an equal part, and what the smaller ones leave goes to the larger ones (spec 19 §4.1's rule). A namespace that needs more than its part keeps, in order: the workloads already there, the new workloads, the Services, the other kinds, the counts of missing entries; each by name. The survey says how many it left out of which namespace. The proposals' ConfigMap is shared out the same way, between the namespaces of its proposals; those tied to no namespace count as one more.
 - An object takes about 40 bytes, 80 when it is missing: `{"object":"Deployment/checkout-worker"},` is 40, and the same with `"missingSince":"2026-12-28","missed":2` is 79. A namespace with one service adds about 200. With 100 namespaces that all need their whole part (9 KiB), each then keeps about 200 objects, or about 110 if all were missing.
 
 **The Map server's copy** is the ConfigMap `takecare-map-attachments`, in the operator's namespace, owned by the connector that the chart installs for its Map server.
 
-- It holds the attachments only. Each namespace comes whole from one record: among the newest completed survey of each Intendant that binds this connector, the one that listed the namespace whole last. What is carried over keeps its older time, so it never hides a fresh listing. The copy has the record's bound and shares.
+- It holds the attachments only. Each namespace comes whole from one record: among the newest completed survey of each Intendant that binds this connector, the one that listed the namespace whole last. A namespace that no survey listed whole is still taken, as the oldest; between two such, from the newest survey. What is carried over keeps its older time, so it never hides a fresh listing. The copy has the record's bound and shares.
 - The operator's leader alone writes it, after each completed survey, and at its start when the copy is missing: deleted, then created, with a precondition on its UID, since the operator has no `update`. A survey that finds the copy changed or created meanwhile reads the records again and starts its replacement again, a few times; so does one whose creation fails. After that it says so, and the next survey replaces the copy. A ConfigMap of that name with another owner is never touched, and the survey says so.
 - It carries the two labels that the chart's admission policy `takecare-operator-configmaps` asks of a survey's ConfigMap: `app.kubernetes.io/managed-by: takecare-operator`, and `takecare.agaetis.fr/survey` with the name of the survey it was made after, as its proposals carry it. So neither that policy nor the operator's rights (create, get and delete on ConfigMaps, `update` on the connectors' finalizers for the owner reference) change.
 - Retention does not remove it: it deletes surveys, whose ConfigMaps go by their owner reference, and nothing selects a ConfigMap by the `survey` label. A later clean-up by that label must leave out what no survey owns.
@@ -220,7 +220,7 @@ An attachment gives no right: it is no input to a connector's namespaces, a Kube
 | `fallback` | it comes from anything else | the attached Services named after `service` alone |
 | absent (an older intake) | | as `fallback` when `workload` equals `service`, as `label` otherwise |
 
-An older server ignores the parameter. No other kind is looked at. One service is a hit; with several, the one whose `alertedBy` lists the alert is; otherwise `ambiguous`. A hit says its `origin`, `declared` or `derived`. When the intake asks several Map servers, a declared hit on any of them comes before a derived one.
+A CronJob is reached by the `pod` label, whose suffixes are removed: `job_name` carries the Job's own name (`backup-28391234`), which is not the CronJob's, a miss as today. An older server ignores the parameter. No other kind is looked at. One service is a hit; with several, the one whose `alertedBy` lists the alert is; otherwise `ambiguous`. A hit says its `origin`, `declared` or `derived`. When the intake asks several Map servers, a declared hit on any of them comes before a derived one.
 
 ### 10.4 Survey and review
 
@@ -237,7 +237,7 @@ An older server ignores the parameter. No other kind is looked at. One service i
   - the objects to name in `sources`;
   - what would make a namespace shared where a selector names it, judged with all the proposals together: two new services without a team in one namespace are both left out.
 - `takecare review` and `takecare validate` give the same warning when a selector names a shared namespace: the namespace, and the entries that make it shared. It is a warning: the exit code does not change. `review` also offers to name the attached objects in `sources` in the same commit.
-- **Replacing old entries** is offered by `takecare review` alone, one service at a time: it adds the selector and deletes, in one commit, the entries of all five attached kinds whose objects the selector attaches to the service, not the workloads' alone. A declared entry still comes first in `/resolve`, whatever its kind: `identity/checkout-worker`, left behind, would take the alerts of the attached Deployment `checkout-worker`. So `review` names each entry left of another kind that has the name of a workload attached in its namespace. `validate` reads files alone and does not know the attached names: for each namespace that a selector names, it lists the entries of the other kinds that name an object there. Both are warnings.
+- **Replacing old entries** is offered by `takecare review` alone, one service at a time: it adds the selector and deletes, in one commit, the entries of all five attached kinds whose objects the selector would attach to the service once those entries are gone, not the workloads' alone. It shows what a replaced entry declares and the selector does not, such as its relations. After a replacement or a change of selector, the objects concerned are not attached until the next survey, which the Map's new revision starts; `review` says so. A declared entry still comes first in `/resolve`, whatever its kind: `identity/checkout-worker`, left behind, would take the alerts of the attached Deployment `checkout-worker`. So `review` names each entry left of another kind that has the name of a workload attached in its namespace. `validate` reads files alone and does not know the attached names: for each namespace that a selector names, it lists the entries of the other kinds that name an object there. Both are warnings.
 
 ### 10.5 Format version and relations
 
@@ -292,7 +292,7 @@ These are errors that name the value, never an empty answer: an unknown type, an
 10. A ServiceAccount or a volume claim with an attached workload's name, attached to another service, does not change that workload's alerts.
 11. Thousands of labelled objects in one namespace leave every attachment of the other namespaces in the record, and the workloads already attached in that one; the survey says what it left out. When they are ServiceAccounts, a Deployment created after them is still attached. One namespace of 1,000 objects beside 99 small ones keeps them all.
 12. A workload labelled for a service in another namespace gives a proposal of its own; accepting the service's first namespace does not add the second, and accepting both keeps both in the file. `--accept all` takes neither, even when the Map already has the first, nor two new services without a team in one namespace.
-13. `validate` and `review` print the same warning on a Map where a selector names a shared namespace. After a replacement, no entry of the five kinds is left for the objects that the selector attaches; one left by hand, of another kind and with an attached workload's name, is named by `review`.
+13. `validate` and `review` print the same warning on a Map where a selector names a shared namespace. After a replacement, no entry of the five kinds is left for the objects that the selector would attach to the service once those entries are gone; one left by hand, of another kind and with an attached workload's name, is named by `review`.
 14. The Map server starts without the attachments' ConfigMap, and answers the same while it is being replaced. Two Intendants on one Map both see their attachments resolve; when both survey one namespace, the newest listing is used. A failed survey changes nothing. The operator writes the copy with the admission policy in force, and retention leaves it.
 15. On the demo, `entries` with `demo-apps/Deployment/billing-api` returns `compute/billing-api` and `service/billing-api`, and the Coach's finding takes the service's key with the dependencies of both.
 16. A label added to or removed from a workload never changes the workloads that a Coach with `scope.entities` reviews.

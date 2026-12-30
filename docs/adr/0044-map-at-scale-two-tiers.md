@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (by the product owner) |
 | Date | 2026-12-30 |
 | Amends | ADR 0015 (decision 1: a sixth read tool; decision 2: the Map server also serves a copy of the attachments held in the cluster, which holds two things the files do not, and a replay does not find an alert's service through an attachment; see decisions 3 and 9) |
 | Relates to | ADR 0014, 0016, 0021, 0029; specs 08, 10, 13, 17, 19; spike 003; issues #427, #428, #596, #496 |
@@ -109,7 +109,7 @@ An object keeps its last service only while the selector that attached it is sti
 
 **The record.** Each survey writes its attachments in a ConfigMap of its own, like its proposals. **It holds two things the files do not**: the last service of an object that lost its label, and the counts of surveys that missed an object. ADR 0015's decision 2 says "No Map data lives only in the cluster"; this ADR adds "**except these two, whose loss only makes things later or gives a miss**": a removal is proposed later, an alert goes by namespace and workload name.
 
-The Map server mounts **one copy**. Without it, the server works from its files alone. For each namespace, the copy takes the newest completed survey that listed it, so two Intendants each bring their part, and a failed survey changes nothing. **No right and no admission rule changes**: the copy carries the labels of a survey's ConfigMap, which the operator may already write. Spec 08 §10.3 has the details.
+The Map server mounts **one copy**. Without it, the server works from its files alone. For each namespace, the copy takes, among each Intendant's newest completed survey, the one that listed it last, so two Intendants each bring their part, and a failed survey changes nothing. **No right and no admission rule changes**: the copy carries the labels of a survey's ConfigMap, which the operator may already write. Spec 08 §10.3 has the details.
 
 **A flood harms its own namespace only.** Each namespace may use an equal part of the record's 900 KiB, and what the small ones leave goes to the larger ones. With 100 namespaces that all need it, that is about 200 objects each, where the spike's estates average 4 to 18. In it, workloads come first, those already there before the new ones, then Services, then the other kinds: a flood of ServiceAccounts cannot push out a Deployment. The survey says what it left out. The proposals' ConfigMap is shared out the same way.
 
@@ -213,6 +213,7 @@ A role asks for what its scope needs, then reads `neighbours` on the keys it got
 - **#596** builds `entries` for declared entries, `schemaVersion` and its check, and the upgrade note, and amends spec 19 §4.3. #428 adds version 2 and the derived matches.
 - **Needing the product owner's go when built**: in the API, the list of ignored namespaces, the survey's status field that names its attachments, the shape of several proposals for one service, and the reason of the Coach's blind spot; the new tool in the operator's MCP client; the mount in the Map server's chart template.
 - Without an Intendant, or while it is suspended, no attachment is computed or refreshed; the files work as today. Between two surveys, up to a day by default, a new workload is not attached.
+- After a replacement of old entries or a change of selector, the objects concerned are not attached until the next survey, which the Map's new revision starts: meanwhile their alerts are a miss, never another team's. `review` says so.
 
 ## Rejected alternatives
 
