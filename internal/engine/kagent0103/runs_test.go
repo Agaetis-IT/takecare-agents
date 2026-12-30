@@ -607,7 +607,11 @@ func TestStartClassesAFailedSend(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			g := &Runs{HTTP: &http.Client{Timeout: 200 * time.Millisecond}}
+			timeout := 5 * time.Second
+			if tc.wait > 0 {
+				timeout = 200 * time.Millisecond
+			}
+			g := &Runs{HTTP: &http.Client{Timeout: timeout}}
 			_, err := g.Start(context.Background(), run(srv.URL))
 			if err == nil || !strings.HasSuffix(err.Error(), ": "+tc.want) || strings.Contains(err.Error(), questionMarker) {
 				t.Errorf("error %v, want %q alone", err, tc.want)

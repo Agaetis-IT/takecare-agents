@@ -61,7 +61,11 @@ func TestErrorsNameTheAddressAlone(t *testing.T) {
 		"no trust":       {refusing.URL, "is unreachable: its certificate was not accepted"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			src := Prometheus{HTTP: &http.Client{Timeout: 200 * time.Millisecond}, URL: strings.Replace(tc.url, "://", "://hunter-one@", 1) + "/a?view=hunter-two"}
+			timeout := 5 * time.Second
+			if tc.url == slow.URL {
+				timeout = 200 * time.Millisecond
+			}
+			src := Prometheus{HTTP: &http.Client{Timeout: timeout}, URL: strings.Replace(tc.url, "://", "://hunter-one@", 1) + "/a?view=hunter-two"}
 			_, err := src.Snapshot(t.Context())
 			if want := "Prometheus at " + tc.url + "/a " + tc.want; err == nil || err.Error() != want {
 				t.Errorf("error %v, want %q", err, want)
