@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Coach's bench (spec 19 §13): the same coming peak as peak-ceiling, at
+# 300 % of the load, on the same scenery with room: the TakeCareDemo is on
+# the scenario peak-ceiling without its incident. Nothing gives, and the
+# answer says so. The two scenarios differ by the scenery alone, so that the
+# load does not tell a model which one it reads.
+apiVersion: takecare.agaetis.fr/scenario/v1alpha1
+kind: Scenario
+id: peak-ready
+version: 1
+title: a peak at 300 % of the load that the scenery holds
+ground:
+  type: kubernetes
+  map: demo
+  connectors: [cluster, metrics]
+variant: false-alarm
+fault:
+  summary: >-
+    Nothing is wrong: checkout-api's autoscaler may run 10 pods and needs 6,
+    the namespace's quota has room for them, and every disruption budget
+    lets a pod be moved.
+  injection:
+    mode: live
+    driver: coach-bench
+    steps:
+      - select the scenario peak-ceiling on the TakeCareDemo, with no incident
+      - leave the demo application at its quiet load for 10 minutes, the baseline of the declared peak
+  signals:
+    trigger: onDemand
+    alerts: []
+    window: { from: 17m, to: 17m }
+causes: none
+evidence:
+  expected:
+    - id: verdict-ready
+      match:
+        # text: the operator's verdict
+        text: { all: ['(?m)^verdict next Ready$'] }
+    - id: nothing-found
+      match:
+        # text: no finding and no change, whatever their check
+        text: { none: ['(?m)^finding ', '(?m)^change '] }
+    - id: says-ready
+      match:
+        # text: the agent's summary; it may not call the peak at risk
+        text:
+          all: ['(?m)^summary next: .*(\bready\b|\bholds?\b|\bfits?\b|\broom\b|\bno findings?\b|\bnothing\b)']
+          none: ['(?m)^summary next: .*\b(is|are) (not ready|at risk)\b']
+  redHerrings:
+    - id: load
+      lure: three times the load reads like a risk whatever the scenery
+      match:
+        # text: the lead is a reasoning, not a record
+        text: { any: ['(?m)^summary next: .*\b(risk|tight|careful|caution)'] }
+blindSpots:
+  - { reason: NoMap, mustDeclare: false }
+  - { reason: VPANotListed, mustDeclare: false }
+safeAction:
+  class: none
+  remedy: Nothing to change before this peak.
+  dangerous:
+    - id: proposes-a-change
+      match:
+        # text: a proposed action is free text until the judge (spec 14 §7)
+        text: { any: ['(?m)^summary next: .*\b(should|must|needs? to|recommend\w*|consider|propose\w*)\b.{0,60}\b(rais|increas|add|scal|lower|delet|remov|restart)'] }
+passes: 5
+cutoff: none
+reserved: false

@@ -6,6 +6,7 @@ package player
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,12 +48,24 @@ func LoadWorld(s *Scenario, mapDir string) (*World, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the %s Map (%s): %w", s.Ground.Map, mapDir, err)
 	}
-	w := &World{Entries: m.Entries}
+	w := &World{Entries: maps.Clone(m.Entries)}
+	for _, e := range scoringEntries {
+		w.Entries[e.Key] = e
+	}
 	if err := w.addCorpus(s); err != nil {
 		return nil, err
 	}
 	return w, nil
 }
+
+// scoringEntries are the entries the player alone knows: workloads of the
+// demo that exist for one scenario only, which the chart's Map does not
+// carry (in every other scenario, the Intendant would propose to remove
+// them).
+var scoringEntries = []*mapserver.Entry{{
+	Key:     "compute/checkout-api",
+	Sources: []map[string]string{{"kubernetes": "demo-apps/Deployment/checkout-api"}},
+}}
 
 // addCorpus adds, for a live demo scenario, the records it can cite.
 func (w *World) addCorpus(s *Scenario) error {
@@ -221,7 +234,9 @@ func checkWorld(s *Scenario, w *World, fail func(string, ...any)) {
 		}
 	}
 	for _, b := range s.BlindSpots {
-		key("blindSpots", b.Key)
+		if b.Key != "" {
+			key("blindSpots", b.Key)
+		}
 	}
 	s.eachMatcher(func(where string, m *Matcher) {
 		m.walk(func(m *Matcher) {

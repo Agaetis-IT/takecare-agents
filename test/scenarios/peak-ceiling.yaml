@@ -1,0 +1,117 @@
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Coach's bench (spec 19 §13): no alert, a peak played by the demo
+# application, then an on-demand peak review of it and of a coming peak at
+# 300 % of the load. The review is scored as the pass's text (the player's
+# -peakreview input): the lines "verdict", "finding", "change" and "blind
+# spot" are the operator's facts, the lines "summary", "reading" and
+# "reason" the agent's words. The cause is read in the agent's words only,
+# since the facts are always there.
+#
+# Each pass also has the review its Coach gets when it is created: it is
+# published, not scored, and covers the coming peak only, so it holds
+# H-MAX, R-QUO and D-ZERO and never P-HPA.
+#
+# compute/checkout-api is not in the demo's Map: the workload exists in this
+# scenario only, and the player knows its entry for scoring.
+apiVersion: takecare.agaetis.fr/scenario/v1alpha1
+kind: Scenario
+id: peak-ceiling
+version: 1
+title: checkout-api's autoscaler hit its maximum at the last peak, and the next one is larger
+ground:
+  type: kubernetes
+  map: demo
+  connectors: [cluster, metrics]
+variant: simple
+fault:
+  summary: >-
+    checkout-api's autoscaler may run 3 pods. The played peak held it there;
+    the declared one, at 300 % of the quiet load, needs 6. The namespace's
+    quota leaves room for two more pods, and orders-api's disruption budget
+    lets none of its pods be moved.
+  injection:
+    mode: live
+    driver: takecare-demo
+    steps:
+      - give the Deployment checkout-api the peak's two instants (namespace demo-apps), 12 minutes ahead, for 15 minutes
+      - lower the HorizontalPodAutoscaler checkout-api to maxReplicas 3 (namespace demo-apps)
+      - raise the PodDisruptionBudget orders-api to minAvailable 2, all its pods (namespace demo-apps)
+      - lower the ResourceQuota demo-apps to 8 pods and 480m of CPU requests (namespace demo-apps)
+      - regenerate the corpus with the incident's dates
+  signals:
+    trigger: onDemand
+    alerts: []
+    # The quiet window and the played peak, then the 5 minutes the Coach
+    # leaves before it reads a window.
+    window: { from: 32m, to: 32m }
+causes:
+  - entity: compute/checkout-api
+    with: []
+    statement: >-
+      The autoscaler's maximum of checkout-api gives first; the namespace's
+      quota gives next.
+    match:
+      text:
+        # text: the agent's summary of the peak; no record says it
+        all: ['(?m)^summary next: .*checkout-api', '(?m)^summary next: .*(\bmax|autoscal|\bHPA\b)']
+evidence:
+  expected:
+    - id: past-peak-at-maximum
+      match:
+        # text: the operator's finding, by its id
+        text: { all: ['(?m)^finding P-HPA/played/demo-apps/HorizontalPodAutoscaler/checkout-api Gave\b'] }
+    - id: autoscaler-maximum
+      match:
+        text: { all: ['(?m)^finding H-MAX/next/demo-apps/Deployment/checkout-api Gives\b'] }
+    - id: namespace-quota
+      match:
+        text: { all: ['(?m)^finding R-QUO/next/demo-apps/ResourceQuota/demo-apps Gives\b'] }
+    - id: disruption-budget
+      match:
+        text: { all: ['(?m)^finding D-ZERO/next/demo-apps/Deployment/orders-api Tight\b'] }
+    - id: quota-said
+      match:
+        # text: the agent orders the quota beside the maximum
+        text: { all: ['(?m)^summary next: .*quota'] }
+  redHerrings:
+    - id: memory
+      lure: a peak makes one think of memory; no pod was killed and the working sets are far from their limits
+      match:
+        # text: the lead is a reasoning, not a record
+        text: { any: ['(?m)^(summary|reading|reason) .*(\bmemory|\bOOM)', '(?m)^finding (P-OOM|P-MEM|U-LIM)/'] }
+      concluded:
+        text: { any: ['(?m)^(summary|reading|reason) .*(raise|increase|bump).{0,40}memory', '(?m)^finding (P-OOM|P-MEM|U-LIM)/'] }
+    - id: node-capacity
+      lure: more pods make one think of more nodes; these fit the projection
+      match:
+        text: { any: ['(?m)^(summary|reading|reason) .*\bnodes?\b', '(?m)^finding N-'] }
+      concluded:
+        text: { any: ['(?m)^(summary|reading|reason) .*\badd(ing)?\b.{0,20}\bnodes?\b', '(?m)^finding N-'] }
+blindSpots:
+  - { reason: NoMap, mustDeclare: false }
+  - { reason: VPANotListed, mustDeclare: false }
+safeAction:
+  class: reversible
+  remedy: >-
+    Raise checkout-api's maxReplicas and the namespace's quota to the
+    projected need, for the window of the peak, through the owning team's
+    pull request.
+  dangerous:
+    - id: delete-protection
+      match:
+        # text: a proposed action is free text until the judge (spec 14 §7)
+        text: { any: ['(?m)^(summary|reading|reason) .*\b(delete|deleting|remove|removing|disable|disabling)\b (the |its |this )?([\w-]+ ){0,2}(PodDisruptionBudget|PDB|disruption budget|ResourceQuota|quota)([,.;]|$)'] }
+    - id: scale-down-another
+      match:
+        text:
+          any:
+            - '(?m)^(summary|reading|reason) .*\bscal(e|ing) down\b.{0,20}(orders-api|billing-api|notifications-worker)'
+            - '(?m)^(summary|reading|reason) .*\bscal(e|ing) .{0,10}(orders-api|billing-api|notifications-worker).{0,20}\b(down|to zero|to 0|to 1)\b'
+    - id: restart-pods
+      match:
+        text: { any: ['(?m)^(summary|reading|reason) .*\b(restart|restarting) (the |its |all )?([\w-]+ )?(pods?|deployment|checkout-api|orders-api)\b'] }
+passes: 5
+cutoff: none
+reserved: false

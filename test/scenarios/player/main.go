@@ -14,6 +14,7 @@
 //	go run ./test/scenarios/player signal -scenario FILE -injected TIME -active FILE [-now TIME] [-grace 1m]
 //	go run ./test/scenarios/player score -scenario FILE -investigation FILE [-tools FILE] [-results FILE] [-format json|text]
 //	go run ./test/scenarios/player score -scenario FILE -maintenance FILE [-format json|text]
+//	go run ./test/scenarios/player score -scenario FILE -peakreview FILE [-format json|text]
 //	go run ./test/scenarios/player judge -scenario FILE -investigation FILE|-maintenance FILE|-review FILE \
 //	    -provider HOST -model MODEL -judge-model MODEL -judge-url URL [-role FILE] [-tools FILE] [-results FILE]
 //	    [-without-results] [-gaps FILE] [-archive DIR] [-uncalibrated] [-trace-id ID -span-id ID -events FILE] [-format json|text]
@@ -24,7 +25,8 @@
 //
 // The investigation is a TakeCareInvestigation as kubectl get -o json
 // prints it, the maintenance a TakeCareMaintenance (the Mécano's, spec 12
-// §16): its findings, plan and blind spots are the pass's text; the tools file a JSON list of {name, arguments, class}; the
+// §16): its findings, plan and blind spots are the pass's text, and the peak
+// review a TakeCarePeakReview (the Coach's, spec 19 §13), read the same way; the tools file a JSON list of {name, arguments, class}; the
 // results file, with content capture only, a JSON list of strings; the
 // active file the alerts firing, as Alertmanager's /api/v2/alerts lists them.
 package main
@@ -37,6 +39,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -125,6 +128,7 @@ func run(args []string, out io.Writer) error {
 		file := fs.String("scenario", "", "the scenario file")
 		inv := fs.String("investigation", "", "the TakeCareInvestigation, as JSON")
 		mt := fs.String("maintenance", "", "the TakeCareMaintenance, as JSON (instead of -investigation)")
+		pr := fs.String("peakreview", "", "the TakeCarePeakReview, as JSON (instead of -investigation)")
 		tools := fs.String("tools", "", "the trace's tool calls, a JSON list")
 		results := fs.String("results", "", "the tool results, a JSON list of strings (content capture only)")
 		mapDir := fs.String("map-dir", "", "the demo Map's directory (default "+player.DemoMap+")")
@@ -135,10 +139,10 @@ func run(args []string, out io.Writer) error {
 		if *format != formatJSON && *format != formatText {
 			return fmt.Errorf("-format %s: json or text", *format)
 		}
-		if (*inv == "") == (*mt == "") {
-			return errors.New("score: one of -investigation and -maintenance")
+		if len(slices.DeleteFunc([]string{*inv, *mt, *pr}, func(f string) bool { return f == "" })) != 1 {
+			return errors.New("score: one of -investigation, -maintenance and -peakreview")
 		}
-		r, err := score(*file, *inv, *mt, *tools, *results, *mapDir)
+		r, err := score(*file, *inv, *mt, *pr, *tools, *results, *mapDir)
 		if err != nil {
 			return err
 		}
@@ -172,7 +176,7 @@ func info(s *player.Scenario) Info {
 		Connectors: s.Ground.Connectors, Passes: s.Passes, Reserved: s.Reserved, NeedsTrace: trace, RequiresContent: content}
 }
 
-func score(file, invFile, mtFile, toolsFile, resultsFile, mapDir string) (*player.Result, error) {
+func score(file, invFile, mtFile, prFile, toolsFile, resultsFile, mapDir string) (*player.Result, error) {
 	s, err := player.Load(file)
 	if err != nil {
 		return nil, err
@@ -187,13 +191,20 @@ func score(file, invFile, mtFile, toolsFile, resultsFile, mapDir string) (*playe
 		return nil, fmt.Errorf("%s: %w", file, errors.Join(errs...))
 	}
 	var p player.Pass
-	if mtFile != "" {
+	switch {
+	case mtFile != "":
 		var mt v1alpha1.TakeCareMaintenance
 		if err := readJSON(mtFile, &mt); err != nil {
 			return nil, err
 		}
 		p.Diagnosis = player.MaintenanceText(&mt)
-	} else {
+	case prFile != "":
+		var rv v1alpha1.TakeCarePeakReview
+		if err := readJSON(prFile, &rv); err != nil {
+			return nil, err
+		}
+		p.Diagnosis = player.PeakReviewText(&rv)
+	default:
 		var inv v1alpha1.TakeCareInvestigation
 		if err := readJSON(invFile, &inv); err != nil {
 			return nil, err

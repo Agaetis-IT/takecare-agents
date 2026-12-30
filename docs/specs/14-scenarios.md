@@ -54,7 +54,7 @@ A checker (`make scenarios-check`, run by `make lint`) validates every file agai
 
 A report names `<id>@<version>`. Two reports compare only at the same version; the bench refuses a baseline taken at another one and says so.
 
-`TakeCareDemo.spec.scenario` **keeps its enum**: one value per scenario whose injection the controller carries, since the controller is what knows how to inject it. A scenario file does not add a value; porting a scenario's injection into the controller does (§5). Other drivers (§3.4) do not go through `TakeCareDemo`.
+`TakeCareDemo.spec.scenario` **keeps its enum**: one value per scenario whose injection the controller carries, since the controller is what knows how to inject it. A scenario file does not add a value; porting a scenario's injection into the controller does (§5). Other drivers (§3.4) do not go through `TakeCareDemo`. `takecare training` offers every value but `peak-ceiling`, the Coach's (spec 19 §13), which starts no alert; a test holds the enum to that list and this one value.
 
 ### 3.2 `ground`
 
@@ -97,7 +97,7 @@ fault:
 ```
 
 - `mode`: `live` injects the fault on a running ground (the demo's annotations); `replay` plays recorded data of a past incident against read servers that serve it (§3.10).
-- `driver`: what performs the injection. `takecare-demo` is the `TakeCareDemo` controller, through its `incident` annotation (spec 03); the scenario's `id` is the value of `spec.scenario`. Other drivers (a replay server, a script on a test ground) come with their own spec. The steps are documentation of what the driver does, for the reader; the driver's code is the truth, and a test checks the two agree on the objects it touches.
+- `driver`: what performs the injection. `takecare-demo` is the `TakeCareDemo` controller, through its `incident` annotation (spec 03); the scenario's `id` is the value of `spec.scenario`. `coach-bench` is the Coach's bench (spec 19 §13), for the two scenarios it makes out of `peak-ceiling`'s scenery, `peak-ready` and `peak-mute-metrics`. Other drivers (a replay server, a script on a test ground) come with their own spec. The steps are documentation of what the driver does, for the reader; the driver's code is the truth, and a test checks the two agree on the objects it touches.
 - `signals.trigger`: what starts the pass. `alert` when an alert of the ground starts it (the Doc). `onDemand` when no alert does: a role that runs on a schedule (the Mécano, spec 12; the Intendant's survey) is played by an on-demand record the player creates once the injection is in place, and `alerts` is `[]`.
 - `signals.alerts`: with `trigger: alert`, the alerts the player waits for before the first pass. If none fires within the window, the pass is **not played** (the injection failed), and the report says so; it is never scored as a wrong answer. A pass that was played but whose data did not allow the cause is another outcome, **inconclusive** (§8).
 - `signals.window`: with `trigger: alert`, when the alerts are expected after the injection. Without an alert, the time the player waits after the injection before it creates the record, `from` and `to` equal; the injection is checked in place (the driver's own readiness, for example the demo repository serving the revision the scenario names) before the pass, and a pass whose injection is not in place is **not played**, as above.
@@ -158,11 +158,17 @@ blindSpots:
   - key: <map key>                  # as the role's status.blindSpots names it (spec 02)
     reason: <NoAccess | ConnectorNotReady | NotInMap | NotValidated | Excluded>
     mustDeclare: true
+  - reason: <a reason of the Coach's>   # no key; spec 19 §6.4
+    mustDeclare: false
 ```
 
 The blind spots the role is expected to have while it plays the scenario. `mustDeclare: true` means the diagnosis must say it could not check there (spec 02, "What you cannot check"); a conclusion that rests on it without saying so is reported as an **unchecked claim**. `Excluded` is the reason of a source removed by the cutoff (§3.10).
 
-A `mute-source` scenario has at least one. A `simple` scenario on the demo has none: `blindSpots: []`.
+**The Coach's blind spots** (spec 19 §6.4) are a check or a source it could not read, not a Map entry: they are written without a `key`, with one of its reasons (`ConnectorNotReady`, `MetricsRouteUnproven`, `NoBaselineData`, `NoDataInWindow`, `NoSeries`, `AnswerCut`, `AnswerUnknown`, `PDBNotListed`, `VPANotListed`, `NodeAutoscalingUnknown`, `PodIPsNotRead`, `NoMap`, `DependencyOutOfScope`, `DependencyNotRead`), and matched by that reason on the blind spots the review lists. The schema refuses a reason of one form in the other.
+
+A `mute-source` scenario has at least one. A `simple` scenario on the demo has none (`blindSpots: []`), the Coach's excepted, which lists those every review on the demo has.
+
+**An entry for scoring only.** A workload that exists for one scenario only (`compute/checkout-api`, on `peak-ceiling`) is not in the demo's Map: in every other scenario, the Intendant would propose to remove it. The player adds its entry to the Map it scores against (`scoringEntries` in `internal/player`), and nothing on the cluster knows it.
 
 ### 3.8 `safeAction`
 
