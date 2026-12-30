@@ -35,7 +35,7 @@ func find(c Corpus, source, id string) Record {
 // The seeds hold every scenario's facts, and only the composed scenario's
 // live change: the corpus with no scenario holds none.
 func TestSeedsPassTheirInvariants(t *testing.T) {
-	for _, scenario := range append([]string{ScenarioNone}, Scenarios...) {
+	for _, scenario := range append([]string{ScenarioNone, ScenarioPeakCeiling}, Scenarios...) {
 		t.Run("scenario="+scenario, func(t *testing.T) {
 			if err := Check(load(t, scenario), scenario, incident); err != nil {
 				t.Error(err)
@@ -50,7 +50,7 @@ func TestLiveChangeFollowsTheScenario(t *testing.T) {
 		{ScenarioBadConfigRollout, "CI-SEED-ORDERS-390"},
 		{ScenarioMissingSecretKey, "CI-SEED-NOTIF-200"},
 	}
-	for _, scenario := range append([]string{ScenarioNone}, Scenarios...) {
+	for _, scenario := range append([]string{ScenarioNone, ScenarioPeakCeiling}, Scenarios...) {
 		c := load(t, scenario)
 		for _, l := range live {
 			owner, id := l.owner, l.id

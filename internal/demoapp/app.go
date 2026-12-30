@@ -24,6 +24,10 @@
 // without them (missing-secret-key leaves one out, and the pod restarts in
 // a loop). It logs what it observes, never why.
 //
+// It plays checkout-api too, in mode load: healthy, its CPU use held at a
+// target that rises between two instants, the peak of peak-ceiling (spec 19
+// §13).
+//
 // Prometheus scrapes in real time and cannot invent history: the curve builds
 // up scrape after scrape.
 package demoapp
@@ -45,6 +49,8 @@ import (
 const (
 	ModeHealthy = "healthy"
 	ModeLeaky   = "leaky"
+	// ModeLoad is healthy, with the CPU use of Config.Load.
+	ModeLoad = "load"
 )
 
 // Levels of the metrics, healthy then degraded, as in the spike.
@@ -82,6 +88,8 @@ type Config struct {
 	DBHost string
 	// Version is the application's version, for the banner.
 	Version string
+	// Load is the CPU the process uses (load).
+	Load Load
 }
 
 // DefaultConfig is the spike's.

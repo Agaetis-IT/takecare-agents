@@ -112,7 +112,7 @@ func TestAppDrift(t *testing.T) {
 	got := appDeployment(testDemo(), "demo-app:old", true)
 	got.Spec.Template.Spec.Containers[0].Env[3].Value = "180" // LEAK_CEILING_MB
 	drift := strings.Join(appDrift(got, want), "; ")
-	for _, w := range []string{`mode "` + demoapp.ModeLeaky + `"`, "image demo-app:old", "LEAK_CEILING_MB", "MODE"} {
+	for _, w := range []string{`mode "` + demoapp.ModeLeaky + `"`, "image demo-app:old", "LEAK_CEILING_MB", envMode} {
 		if !strings.Contains(drift, w) {
 			t.Errorf("drift %q does not name %s", drift, w)
 		}
