@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -112,8 +113,8 @@ func TestGuideReadsOnceMoreWhenDropped(t *testing.T) {
 	}
 }
 
-// A person who stopped waiting, or a certificate that is not trusted:
-// the message is not sent once more.
+// A person who stopped waiting, a certificate that is not trusted, or a
+// refusal of the gateway: the message is not sent once more.
 func TestGuideSendsNoMoreAfter(t *testing.T) {
 	t.Run("the person stopped waiting", func(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
@@ -125,6 +126,24 @@ func TestGuideSendsNoMoreAfter(t *testing.T) {
 			t.Errorf("%v after %d calls, want an error after 1", err, calls.Load())
 		}
 	})
+	t.Run("the person stopped in the pause", func(t *testing.T) {
+		r, calls := scriptedRope(t, true, func(http.ResponseWriter, string, func(*a2a.Task)) { panic(http.ErrAbortHandler) })
+		r.poll = time.Hour // the pause
+		ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer stop()
+		if _, err := r.ask(ctx, "", "how do I restart?"); err == nil || calls.Load() != 1 {
+			t.Errorf("%v after %d calls, want an error after 1", err, calls.Load())
+		}
+	})
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests} {
+		t.Run(fmt.Sprintf("a refusal, HTTP %d", status), func(t *testing.T) {
+			r, calls := scriptedRope(t, true, func(w http.ResponseWriter, _ string, _ func(*a2a.Task)) { http.Error(w, "refused", status) })
+			_, err := r.ask(t.Context(), "", "how do I restart?")
+			if refusal, ok := errors.AsType[*ropeRefusal](err); !ok || refusal.status != status || calls.Load() != 1 {
+				t.Errorf("%v after %d calls, want the refusal after 1", err, calls.Load())
+			}
+		})
+	}
 	t.Run("an untrusted certificate", func(t *testing.T) {
 		r, calls := scriptedRope(t, false, func(http.ResponseWriter, string, func(*a2a.Task)) { t.Error("the Rope was reached") })
 		if _, err := r.ask(t.Context(), "", "how do I restart?"); err == nil || calls.Load() != 1 {
