@@ -104,8 +104,12 @@ func (h *handler) open(ctx context.Context, m *a2a.Message, mode v1alpha1.Conver
 		}
 	}
 	if len(conv.Status.Turns) == 0 {
-		if conv, _, err = h.next(wctx, conv, digest, masked, reason, phrase); err != nil {
-			return nil, err
+		var n int
+		if conv, n, err = h.next(wctx, conv, digest, masked, reason, phrase); err != nil {
+			return h.notAdded(ctx, conv, err)
+		}
+		if mode == v1alpha1.ModeFull {
+			turn = n
 		}
 	}
 	return h.wait(ctx, conv, turn)
@@ -338,6 +342,29 @@ func (h *handler) get(ctx context.Context, r client.Reader, name string) (*v1alp
 	return &conv, true, nil
 }
 
+// find reads one of the caller's records of this Guide, at turn at least,
+// nil when there is none. The cache may be late, and does not decide that:
+// the API server is asked once before, whatever the cache lacks, so that a
+// record of someone else's costs what an unknown name does. A name the
+// Guide gives no record is not looked for there. A call makes one such read
+// at most, and the gateway bounds each caller's calls.
+func (h *handler) find(ctx context.Context, name string, mode v1alpha1.ConversationMode, turn int) (*v1alpha1.TakeCareConversation, error) {
+	c := callOf(ctx)
+	for _, r := range []client.Reader{h.s.Reader, h.s.APIReader} {
+		conv, found, err := h.get(ctx, r, name)
+		if err != nil {
+			return nil, err
+		}
+		if found && owns(conv, c.guide.Name, c.caller, mode) && turn <= max(len(conv.Status.Turns), 1) {
+			return conv, nil
+		}
+		if !named(name, c.guide.Name) {
+			break
+		}
+	}
+	return nil, nil
+}
+
 // GetTask returns the caller's own task of this Guide, a lead-climber
 // call's or a turn of its conversation; any other is not found (A2A 1.0
 // §3.3.2: never reveal what the caller may not see).
@@ -355,11 +382,11 @@ func (h *handler) GetTask(ctx context.Context, req *a2a.GetTaskRequest) (*a2a.Ta
 	if (turn > 0) != (mode == v1alpha1.ModeFull) {
 		return nil, a2a.ErrTaskNotFound
 	}
-	conv, found, err := h.get(ctx, h.s.Reader, name)
+	conv, err := h.find(ctx, name, mode, turn)
 	if err != nil {
 		return nil, err
 	}
-	if !found || !owns(conv, c.guide.Name, c.caller, mode) || turn > max(len(conv.Status.Turns), 1) {
+	if conv == nil {
 		return nil, a2a.ErrTaskNotFound
 	}
 	return taskOf(conv, c.guide, turn), nil

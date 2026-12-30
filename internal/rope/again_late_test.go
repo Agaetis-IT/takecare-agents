@@ -166,6 +166,127 @@ func TestFirstTurnNeverWritten(t *testing.T) {
 	})
 }
 
+// The opening message sent again on a cache that still shows its record
+// with no turn, once a next message took the first one: it is refused as
+// used, adds no turn and is not given the other's, the conversation ended
+// or not. A record that is not its own any more is answered as ended.
+func TestFirstTurnTakenOnALateCache(t *testing.T) {
+	for what, tc := range map[string]struct {
+		phase     v1alpha1.RunPhase
+		unlabeled bool
+	}{
+		"the other's turn ended": {phase: v1alpha1.RunCompleted},
+		"it runs":                {phase: v1alpha1.RunRunning},
+		"the conversation ended": {phase: v1alpha1.ConversationEnded},
+		"ended, without a label": {phase: v1alpha1.ConversationEnded, unlabeled: true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newFixture(t)
+			name := unwritten(f)
+			was := f.record(name)
+			c := was.DeepCopy()
+			if tc.unlabeled {
+				delete(c.Labels, MessageLabel)
+				if err := f.c.Update(t.Context(), c); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.Status.Phase, c.Status.LastTurnTime = tc.phase, new(metav1.Now())
+			c.Status.Turns = []v1alpha1.ConversationTurn{{Time: metav1.Now(), Author: personAlice, MessageDigest: Digest(personAlice, "m-2"), Question: "another", Answer: "the other answer", Outcome: v1alpha1.TurnAnswered}}
+			if err := f.c.Status().Update(t.Context(), c); err != nil {
+				t.Fatal(err)
+			}
+			h, ctx := restarted(f, lateCache{Reader: f.c, name: name, was: &was}, f.c)
+			res, err := h.SendMessage(ctx, send("first", "m-1"))
+			if tc.unlabeled {
+				if err != nil {
+					t.Fatalf("%v, want the ended answer", err)
+				}
+				checkEndedAnswer(t, res.(*a2a.Task), "")
+				if n := refusals(f, RefusedEnded); n != 1 {
+					t.Errorf("%v ended refusals, want 1", n)
+				}
+			} else if !errors.Is(err, errReused) {
+				t.Errorf("%+v, %v, want the message refused as already used", res, err)
+			}
+			if n := len(f.record(name).Status.Turns); n != 1 {
+				t.Errorf("%d turns, want the other's one", n)
+			}
+		})
+	}
+}
+
+// liveReads counts the reads of a conversation outside the cache.
+type liveReads struct {
+	client.Client
+	n int
+}
+
+func (l *liveReads) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*v1alpha1.TakeCareConversation); ok {
+		l.n++
+	}
+	return l.Client.Get(ctx, key, obj, opts...)
+}
+
+// A conversation, or a turn, that the cache does not show yet is found:
+// the API server is asked once before "not found", for someone else's
+// record as for an unknown one, never for a name the Guide gives no record.
+func TestLateCacheFindsTheConversation(t *testing.T) {
+	conv := endedRecord()
+	conv.Status.Phase, conv.Status.LastTurnTime = v1alpha1.RunCompleted, new(metav1.Now())
+	conv.Status.Turns = append(conv.Status.Turns, v1alpha1.ConversationTurn{Author: personAlice, Question: "q2", Answer: "a2", Outcome: v1alpha1.TurnAnswered})
+	one := conv.DeepCopy()
+	one.Status.Turns = one.Status.Turns[:1]
+	theirs := endedRecord()
+	theirs.Name, theirs.Spec.CallerDigest = "guide-platform-66666666", digestOf("someone-else")
+	get := func(id string) func(*handler, context.Context) error {
+		return func(h *handler, ctx context.Context) error {
+			task, err := h.GetTask(ctx, &a2a.GetTaskRequest{ID: a2a.TaskID(id)})
+			if err == nil && (string(task.ID) != id || task.Status.State != a2a.TaskStateCompleted) {
+				t.Errorf("task %s %s, want %s completed", task.ID, task.Status.State, id)
+			}
+			return err
+		}
+	}
+	next := func(contextID string) func(*handler, context.Context) error {
+		return func(h *handler, ctx context.Context) error {
+			_, err := h.SendMessage(ctx, sendIn("go on", "m-3", contextID, ""))
+			return err
+		}
+	}
+	for what, tc := range map[string]struct {
+		was   *v1alpha1.TakeCareConversation
+		call  func(*handler, context.Context) error
+		found bool
+		reads int
+	}{
+		"a read, no record yet":         {call: get(TaskID(conv.Name, 2)), found: true, reads: 1},
+		"a read, no turn yet":           {was: one, call: get(TaskID(conv.Name, 2)), found: true, reads: 1},
+		"a read, all there":             {was: conv, call: get(TaskID(conv.Name, 2)), found: true},
+		"a next message, no record yet": {call: next(conv.Name), found: true, reads: 2}, // and the write's own
+		"a turn there is not":           {was: conv, call: get(TaskID(conv.Name, 3)), reads: 1},
+		"an unknown conversation":       {call: next("guide-platform-77777777"), reads: 1},
+		"someone else's":                {call: next(theirs.Name), reads: 1},
+		"another Guide's name":          {call: next("guide-other-55555555")},
+		"a name of no record":           {call: next("guide-platform-x")},
+		"no name at all":                {call: get("../secrets")},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newFixture(t, conv.DeepCopy(), theirs.DeepCopy())
+			live := &liveReads{Client: f.c}
+			h, ctx := restarted(f, lateCache{Reader: f.c, name: conv.Name, was: tc.was}, live)
+			err := tc.call(h, ctx)
+			if tc.found && err != nil || !tc.found && !errors.Is(err, a2a.ErrTaskNotFound) {
+				t.Errorf("%v, want found %t", err, tc.found)
+			}
+			if live.n != tc.reads {
+				t.Errorf("%d reads outside the cache, want %d", live.n, tc.reads)
+			}
+		})
+	}
+}
+
 // lateCache serves one conversation as it was, for as long as it is read,
 // or as not there when it was not.
 type lateCache struct {
