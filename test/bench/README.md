@@ -130,6 +130,30 @@ make demo-bench-mecano N=5 PROPOSE=1 BENCH_MAX_COST=0.50   # non-silent: measure
 
 `mecano-report-<date>.json` holds ids, counts, the player's states and metrics, never a finding's text. `hack/bench-mecano-test.sh` checks the script with stubs in `make test`. The bar at a release is five runs ok out of five (`docs/release.md`).
 
+## The Coach bench
+
+The Coach bench of spec 19 §13: N on-demand, silent peak reviews at `Apprentice` by a Coach the bench creates, with a real model, each scored against a spec 14 scenario by the scenario player (`score -peakreview`). `hack/bench-coach.sh` runs it.
+
+```bash
+make demo-up                                       # TAKECARE_MODEL_API_KEY set; no incident needed
+make demo-bench-coach N=5 BENCH_MIN=5              # peak-ceiling; BENCH_MIN=k makes it fail under k passes ok
+make demo-bench-coach N=5 BENCH_SCENARIO=peak-ready
+make demo-bench-coach N=5 BENCH_SCENARIO=peak-mute-metrics
+make demo-bench-coach N=5 BENCH_MAX_COST=0.50      # stops, with its report, before 0.50 USD
+```
+
+**The ground.** The three scenarios play on the demo's scenario `peak-ceiling`, which the bench selects; on every exit it removes its Coach and puts the demo back, healthy, on the scenario it was on.
+
+- `peak-ceiling`: the incident, then a quiet window of 10 minutes and one peak of 15 minutes played by `checkout-api`. All the passes review that one peak and a coming one at 300 % of the quiet window.
+- `peak-ready`: no incident, so the autoscaler's maximum and the quota have room for the same coming peak. The quiet window alone is waited for.
+- `peak-mute-metrics`: the incident, and a Coach bound to `bench-metrics-mute`, a metrics connector the bench makes and removes, whose server does not exist. The demo's connector is not touched, and no window is waited for.
+
+**A pass costs two model runs.** Each pass creates the Coach anew. Its new peak gives it one `PeakDeclared` review, published to the demo's review destination and not scored; it covers the coming peak only. Once that one has ended, the bench sends the silent on-demand review, which is scored. `BENCH_MAX_COST` counts both.
+
+**A pass is `ok`** when its review ended `Completed`, the scenario player passes it, and the checks that found something are exactly the scenery's: `P-HPA`, `H-MAX`, `R-QUO` and `D-ZERO` on `peak-ceiling`, none on `peak-ready`, `D-ZERO` on `peak-mute-metrics`. Any other finding means that the ground was not the scenario's (a busy machine, a rollout in the quiet window): the table says so, "not the scenario's". A series where no review completed fails, whatever `BENCH_MIN`.
+
+`coach-report-<date>.json` holds ids, counts, the player's states and metrics, never a text of the agent's. `hack/bench-coach-test.sh` checks the script with stubs in `make test`. The bar is five passes ok out of five on `peak-ceiling`; the first figures come before it blocks a release (`docs/release.md`).
+
 ## The Guide bench
 
 The Guide bench of spec 16 §13: N passes of each question of `test/bench/guide/scenarios.yaml`, asked through the Rope by a team's assistant of a test issuer, in lead-climber mode, to a Guide at `Practitioner` on the demo ground, with a real model. `hack/bench-guide.sh` runs it. It needs the Rope's endpoint in the operator (spec 16, lot G3b): without it, the bench stops before any call.

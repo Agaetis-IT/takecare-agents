@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# Checks hack/bench-coach.sh, the Coach bench, with stubs of kubectl, the
+# scenario player, hack/demo.sh and hack/dump.sh
+# (hack/testdata/bench-coach/): no cluster, no model, no wait. Covered: a
+# good series passes its bar and writes a report without a text of the
+# agent's; each scenario's scenery, Coach and expected checks; a pass whose
+# findings are not the scenery's, one the player fails and one that did not
+# complete are not ok; a Coach that gets no review of its own stops the
+# bench; the cost cap counts both runs of a pass; a demo that is not Ready
+# or that has a Coach stops it before any change; the demo is put back.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+fixtures="${PWD}/hack/testdata/bench-coach"
+script="${PWD}/hack/bench-coach.sh"
+failed=0
+checked=0
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+# play NAME N [VAR=value...]: runs the bench in a scratch repository; sets
+# rc, out (stdout and stderr), calls (the stubs' log) and dir.
+play() {
+  local n="$2" id
+  dir="${tmp}/${1// /-}"
+  shift 2
+  mkdir -p "$dir/repo/hack" "$dir/repo/bin" "$dir/repo/test/scenarios" "$dir/stub" "$dir/state"
+  cp "$script" "$dir/repo/hack/bench-coach.sh"
+  cp "$fixtures/kubectl" "$dir/stub/"
+  cp "$fixtures/player" "$dir/player"
+  printf '%s\n' 'power_guard() { :; }' >"$dir/repo/hack/run-window.sh"
+  # shellcheck disable=SC2016 # the stubs' scripts, expanded when they run
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "dump $*" >>"${STUB_DIR}/calls"' 'echo /tmp/dump-stub' >"$dir/repo/hack/dump.sh"
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "demo $*" >>"${STUB_DIR}/calls"' >"$dir/repo/hack/demo.sh"
+  chmod +x "$dir/repo/hack/dump.sh" "$dir/repo/hack/demo.sh"
+  for id in peak-ceiling peak-ready peak-mute-metrics; do
+    printf 'id: %s\nversion: 1\n' "$id" >"$dir/repo/test/scenarios/${id}.yaml"
+  done
+  : >"$dir/repo/bin/takecare-demo.kubeconfig"
+  : >"$dir/state/calls"
+  git -C "$dir/repo" init -q
+  git -C "$dir/repo" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty --no-verify -m fixture
+  rc=0
+  out="$(cd "$dir/repo" && env PATH="$dir/stub:$PATH" STUB_DIR="$dir/state" COACH_SCORER="$dir/player" BENCH_DIR="$dir/reports" \
+    BENCH_POLL_SECONDS=0 BENCH_NO_WAIT=1 BENCH_SETTLE_SECONDS=20 BENCH_SCENARIO="" BENCH_MIN="" BENCH_MAX_COST="" "$@" \
+    hack/bench-coach.sh "$n" </dev/null 2>&1)" || rc=$?
+  calls="$(cat "$dir/state/calls")"
+}
+
+# check NAME WANT_RC WANT_IN_OUTPUT [WANT_IN_CALLS]
+check() {
+  checked=$((checked + 1))
+  local why=""
+  [[ "$rc" == "$2" ]] || why="exit ${rc}, want $2"
+  grep -qF -- "$3" <<<"$out" || why="${why:+$why; }the output lacks: $3"
+  [[ -z "${4:-}" ]] || grep -qF -- "$4" <<<"$calls" || why="${why:+$why; }the calls lack: $4"
+  if [[ -z "$why" ]]; then echo "PASS  $1"; else printf 'FAIL  %s: %s\n%s\n--- calls\n%s\n' "$1" "$why" "$out" "$calls"; failed=1; fi
+}
+# is NAME GOT WANT
+is() {
+  checked=$((checked + 1))
+  if [[ "$2" == "$3" ]]; then echo "PASS  $1"; else printf 'FAIL  %s: got %s, want %s\n' "$1" "$2" "$3"; failed=1; fi
+}
+report() { jq -c "$1" "$dir"/reports/coach-report-*.json 2>&1 || true; }
+# changes: what the bench changed on the demo, in order.
+changes() { grep -E '^(demo |apply |kubectl .*delete )' <<<"$calls" | sed -E 's/^kubectl -n takecare-system //; s/ --.*//' | paste -sd ';' -; }
+
+play "a good series" 2 BENCH_MIN=2
+check "a good series passes BENCH_MIN=2" 0 "OK: 2/2 · played 2"
+is "the report: the scenario, the counts and the cost of both runs of each pass" \
+  "$(report '[.bench, .scenario, .n, .ok, .played, .totalCost, .median.durationSeconds, .runs[0].checks, .runs[0].declared.published]')" \
+  '["coach","peak-ceiling@1",2,2,2,0.04,40,["D-ZERO","H-MAX","P-HPA","R-QUO"],true]'
+is "no text of the agent's is in the report" "$(grep -c 'a text of the agent' "$dir"/reports/coach-report-*.json || true)" 0
+is "one incident, a new Coach at each pass, then the demo put back" "$(changes)" \
+  "demo scenario peak-ceiling;demo incident;delete takecarecoach coach;apply TakeCareCoach;apply TakeCarePeakReview;delete takecarecoach coach;apply TakeCareCoach;apply TakeCarePeakReview;delete takecarecoach coach;delete takecareconnector bench-metrics-mute;demo scenario proxy-timeout"
+is "the Coach's peaks: the one played, the coming one at 300 %, both on the quiet window" \
+  "$(sed -n 's/^  peaks: //p' "$dir/state/last-TakeCareCoach" | jq -c '[.[] | [.name, .loadPercent, .baseline.from, .baseline.to]] + [.[0].start, .[0].end]')" \
+  '[["played",200,"2026-12-29T09:05:00Z","2026-12-29T09:15:00Z"],["next",300,"2026-12-29T09:05:00Z","2026-12-29T09:15:00Z"],"2026-12-29T09:15:00Z","2026-12-29T09:30:00Z"]'
+is "the scored review is silent, on demand, on both peaks" \
+  "$(grep -E '^  (trigger|peaks|silent):' "$dir/state/last-TakeCarePeakReview" | tr -d ' ' | paste -sd ' ' -)" \
+  'trigger:OnDemand peaks:["played","next"] silent:true'
+
+play "ready" 1 BENCH_SCENARIO=peak-ready STUB_CHECKS="" BENCH_MIN=1
+check "peak-ready is ok when nothing is found" 0 "OK: 1/1"
+is "peak-ready plays no incident and declares no past peak" \
+  "$(grep -c '^demo incident' <<<"$calls" || true) $(sed -n 's/^  peaks: //p' "$dir/state/last-TakeCareCoach" | jq -c 'map(.name)')" '0 ["next"]'
+play "mute" 1 BENCH_SCENARIO=peak-mute-metrics STUB_CHECKS="D-ZERO" BENCH_MIN=1
+check "peak-mute-metrics binds the Coach to a connector of the bench's own, then removes it" 0 "OK: 1/1" "delete takecareconnector bench-metrics-mute"
+is "its Coach reads that connector" "$(grep -c 'metrics: bench-metrics-mute,' "$dir/state/last-TakeCareCoach" || true)" 1
+
+play "another finding" 1 STUB_CHECKS="D-ZERO H-MAX N-CAP P-HPA R-QUO" BENCH_MIN=1
+check "a pass with a finding the scenery is not made for is not ok" 1 "0/1 ok, under BENCH_MIN=1"
+play "a score that fails" 1 STUB_SCORE=false BENCH_MIN=1
+check "a pass the player fails is not ok" 1 "0/1 ok, under BENCH_MIN=1"
+play "nothing played" 2 STUB_PHASE=Failed BENCH_MIN=0
+check "no review Completed fails even under BENCH_MIN=0" 1 "no review was played" "demo scenario proxy-timeout"
+play "no review of its own" 1 STUB_DECLARED=none
+check "a Coach without its PeakDeclared review stops the bench with a dump, the demo put back" 1 "got no PeakDeclared review" "dump bench-coach"
+is "no scored review was sent" "$(grep -c '^apply TakeCarePeakReview' <<<"$calls" || true)" 0
+play "the cap" 3 BENCH_MAX_COST=0.05
+check "the cap counts both runs of a pass: 0.02 USD each, the third would pass 0.05" 1 "stopped after pass 2: 0.04 USD spent"
+play "a cost not measured" 2 BENCH_MAX_COST=1 STUB_COST=
+check "a cost that was not measured stops a capped series" 1 "the cap 1 USD cannot be held"
+
+play "not ready" 1 STUB_DEMO=IncidentInProgress
+check "a demo that is not Ready stops the bench" 1 "the demo is not Ready"
+is "nothing was changed on a demo that is not Ready" "$(changes)" ""
+play "a Coach there" 1 STUB_COACH=takecarecoach/shop
+check "a demo with a Coach stops the bench" 1 "has a Coach already"
+is "nothing was changed on a demo that has a Coach" "$(changes)" ""
+play "an unknown scenario" 1 BENCH_SCENARIO=proxy-timeout
+check "a scenario that is not the Coach's is refused" 1 "BENCH_SCENARIO must be"
+
+((checked == 22)) || { echo "FAIL  ${checked} checks ran, want 22"; failed=1; }
+exit "$failed"

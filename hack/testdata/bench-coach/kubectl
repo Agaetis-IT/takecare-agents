@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Agaetis
+# SPDX-License-Identifier: Apache-2.0
+#
+# kubectl for hack/bench-coach-test.sh: the TakeCareDemo, checkout-api, the
+# Coach and its peak reviews, from files in STUB_DIR. STUB_DEMO (Ready) is
+# the demo's phase, STUB_COACH (none) a Coach there already, STUB_PHASE
+# (Completed) the scored review's phase, STUB_CHECKS the checks that found
+# something (peak-ceiling's by default), STUB_COST ("0.0100 USD") a run's
+# cost, and STUB_DECLARED=none a Coach that gets no review of its own.
+set -euo pipefail
+echo "kubectl $*" >>"${STUB_DIR}/calls"
+args="$*"
+uid="$(cat "${STUB_DIR}/uid" 2>/dev/null || echo 0)"
+# review NAME TRIGGER CHECKS PHASE
+review() {
+  jq -n --arg n "$1" --arg t "$2" --arg c "$3" --arg p "$4" --arg u "uid-${uid}" --arg cost "${STUB_COST-0.0100 USD}" '
+    {metadata: {name: $n, ownerReferences: [{uid: $u}]}, spec: {trigger: $t}, status: {phase: $p,
+      startedAt: "2026-12-29T10:00:00Z", completedAt: "2026-12-29T10:00:40.5Z",
+      counts: {verdict: "NotReady"}, metricsRoute: {verdict: "Proven"},
+      verdicts: [{peak: "next", verdict: "NotReady", summary: "a text of the agent"}],
+      findings: ($c | split(" ") | map(select(. != "") | {check: ., text: "a text of the agent"})),
+      blindSpots: [{reason: "NoMap"}, {reason: "VPANotListed"}],
+      published: (if $t == "PeakDeclared" then {ok: true} else null end),
+      usage: {modelCalls: 2, inputTokens: 3000, outputTokens: 400, estimatedCost: $cost},
+      conditions: [{type: "UsageAttributed", status: "True"}]}}'
+}
+case "$args" in
+  *"get takecaredemo demo -o jsonpath={.status.phase}"*) echo -n "${STUB_DEMO:-Ready}" ;;
+  *"get takecaredemo demo -o jsonpath={.spec.scenario}"*) echo -n proxy-timeout ;;
+  *"get takecarecoaches -o name"*) echo -n "${STUB_COACH:-}" ;;
+  *"get deployment checkout-api -o json"*)
+    echo '{"spec": {"template": {"spec": {"containers": [{"env": [{"name": "MODE", "value": "load"},
+      {"name": "PEAK_FROM", "value": "2026-12-29T09:15:00Z"}, {"name": "PEAK_TO", "value": "2026-12-29T09:30:00Z"}]}]}}}}' ;;
+  *"delete takecarecoach coach"* | *"delete takecareconnector bench-metrics-mute"*) ;;
+  "apply -f -")
+    body="$(cat)"
+    kind="$(sed -n 's/^kind: //p' <<<"$body")"
+    echo "apply ${kind}" >>"${STUB_DIR}/calls"
+    printf '%s\n' "$body" >"${STUB_DIR}/last-${kind}"
+    [[ "$kind" != TakeCareCoach ]] || echo $((uid + 1)) >"${STUB_DIR}/uid" ;;
+  *"get takecarecoach coach -o jsonpath={.metadata.uid}"*) echo -n "uid-${uid}" ;;
+  *"get takecarepeakreviews -o json"*)
+    # The reviews of the Coaches before this one may still be listed.
+    if [[ "${STUB_DECLARED:-}" == none ]]; then
+      echo '{"items": [{"metadata": {"name": "peakdecl-old", "ownerReferences": [{"uid": "uid-0"}]}, "spec": {"trigger": "PeakDeclared"}}]}'
+    else
+      review "peakdecl-${uid}" PeakDeclared "H-MAX" Completed | jq '{items: [{metadata: {name: "peakdecl-old", ownerReferences: [{uid: "uid-0"}]}, spec: {trigger: "PeakDeclared"}}, .]}'
+    fi ;;
+  *"get takecarepeakreview peakdecl-"*" -o json"*) review "peakdecl-${uid}" PeakDeclared "D-ZERO H-MAX R-QUO" Completed ;;
+  *"get takecarepeakreview bench-coach-"*" -o json"*)
+    name="$(awk '{for (i = 1; i <= NF; i++) if ($i == "takecarepeakreview") print $(i + 1)}' <<<"$args")"
+    review "$name" OnDemand "${STUB_CHECKS-R-QUO D-ZERO P-HPA H-MAX R-QUO}" "${STUB_PHASE:-Completed}" ;;
+  *"get takecareplatform -o json"*) echo '{"items": [{"spec": {"models": [{"name": "default", "model": "stub-model"}]}}]}' ;;
+  *) echo "kubectl stub: unexpected call: $args" >&2; exit 1 ;;
+esac
