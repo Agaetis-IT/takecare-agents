@@ -5,6 +5,7 @@ package guide
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -45,6 +46,47 @@ func (r *guideReads) Get(ctx context.Context, key client.ObjectKey, obj client.O
 		}
 	}
 	return r.Reader.Get(ctx, key, obj, opts...)
+}
+
+// decoded reads as a real client does: the answer is decoded over the
+// object given, and a field it leaves out keeps what the object held.
+type decoded struct{ client.Reader }
+
+func (r decoded) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	answer := obj.DeepCopyObject().(client.Object)
+	if err := r.Reader.Get(ctx, key, answer, opts...); err != nil {
+		return err
+	}
+	b, err := json.Marshal(answer)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, obj)
+}
+
+// A bound the cached Guide sets and the API server's does not is not kept
+// from one read to the other: the conversation stays open on the defaults.
+func TestTheSecondReadStartsFromAnEmptyGuide(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	for name, bounds := range map[string]v1alpha1.GuideConversation{"maxTurns": {MaxTurns: 3}, "idleHours": {IdleHours: 1}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := personTurn("guide-platform-fresh", 3)
+			c.Status.Phase, c.Status.LastTurnTime = v1alpha1.RunCompleted, &metav1.Time{Time: now.Add(-2 * time.Hour)}
+			cached := readyGuide()
+			cached.Spec.Rope.Conversation = bounds
+			live := readyGuide()
+			live.Spec.Rope.Conversation = v1alpha1.GuideConversation{}
+			f := newRunner(t, engine.Result{}, live, c)
+			cache := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(cached, c).Build()
+			q := &Queuer{Client: behind{Client: f.c, cache: cache}, Reader: decoded{f.c}, Turns: f.runner.Turns, Metrics: f.metrics, Now: func() time.Time { return now }}
+			res, err := q.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(c)})
+			if err != nil || res.RequeueAfter != 22*time.Hour {
+				t.Errorf("read again in %s, error %v; want the default idle end, 22h", res.RequeueAfter, err)
+			}
+		})
+	}
 }
 
 // A turn is ended by the queuer only in the phase it decided on: what the

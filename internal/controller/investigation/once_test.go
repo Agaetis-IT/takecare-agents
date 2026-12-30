@@ -14,8 +14,13 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
 	kevents "k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/config"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
@@ -135,3 +140,30 @@ func TestAResumedRecordThatEndedStands(t *testing.T) {
 	}
 }
 
+// The reads that decide a final end are the API server's unless the caller
+// gives a reader of its own.
+func TestTheDefaultReaderIsTheAPIServers(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	skip := true
+	mgr, err := ctrl.NewManager(&rest.Config{Host: "http://127.0.0.1:1"}, ctrl.Options{
+		Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, Controller: config.Controller{SkipNameValidation: &skip},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := fakeAPI(t)
+	for name, tc := range map[string]struct{ given, want client.Reader }{
+		"none given": {nil, mgr.GetAPIReader()}, "one given": {own, own},
+	} {
+		r := &Reconciler{Client: mgr.GetClient(), Reader: tc.given}
+		if err := r.SetupWithManager(mgr); err != nil {
+			t.Fatal(err)
+		}
+		if r.Reader != tc.want {
+			t.Errorf("%s: the reader is %T", name, r.Reader)
+		}
+	}
+}
