@@ -152,10 +152,10 @@ func TestRunnerFullLostSend(t *testing.T) {
 	}{
 		{"the answer lost, the task found", true, false, "task-9", nil, 1, v1alpha1.TurnAnswered, "task-9"},
 		{"the answer lost, no task: sent once more", true, false, "", nil, 2, v1alpha1.TurnFailed, ""},
-		{"the answer lost, the lookup failed", true, false, "", errors.New("down"), 1, v1alpha1.TurnFailed, ""},
+		{"the answer lost, the lookup failed", true, false, "", errors.New("the engine's text"), 1, v1alpha1.TurnFailed, ""},
 		{"sent before a restart, the task found", false, true, "task-7", nil, 0, v1alpha1.TurnAnswered, "task-7"},
 		{"sent before a restart, no task", false, true, "", nil, 1, v1alpha1.TurnAnswered, firstTask},
-		{"sent before a restart, the lookup failed", false, true, "", errors.New("down"), 0, v1alpha1.TurnFailed, ""},
+		{"sent before a restart, the lookup failed", false, true, "", errors.New("the engine's text"), 0, v1alpha1.TurnFailed, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -184,6 +184,10 @@ func TestRunnerFullLostSend(t *testing.T) {
 			}
 			if c.Status.Turns[0].Outcome != tc.outcome {
 				t.Errorf("outcome %s, want %s (%s)", c.Status.Turns[0].Outcome, tc.outcome, c.Status.Reason)
+			}
+			logged := f.logged()
+			if strings.Contains(logged, "the engine's text") || strings.Contains(logged, "answer was lost") || (tc.outcome == v1alpha1.TurnFailed && !strings.Contains(logged, "the run failed")) {
+				t.Errorf("logs %q, want a failure named by its class", logged)
 			}
 			if tc.taskAfter != "" && (c.Status.Engine == nil || c.Status.Engine.TaskID != tc.taskAfter) {
 				t.Errorf("engine = %+v, want task %s", c.Status.Engine, tc.taskAfter)

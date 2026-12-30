@@ -23,6 +23,40 @@ type TaskFinder interface {
 	FindTask(ctx context.Context, r engine.Run) (string, error)
 }
 
+// FindTask is f's lookup, its error named by its class: an error of the
+// engine may quote what its server answered, and this one goes to a log or
+// a record.
+func FindTask(ctx context.Context, f TaskFinder, r engine.Run) (string, error) {
+	taskID, err := f.FindTask(ctx, r)
+	if err == nil {
+		return taskID, nil
+	}
+	out := &engine.ReadError{Class: "other", Err: err}
+	if re, ok := errors.AsType[*engine.ReadError](err); ok {
+		out.Status, out.Class = re.Status, re.Class
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		out.Class = "timeout"
+	}
+	return "", out
+}
+
+// sendError names an engine's failed send by its class, whatever the
+// engine's own error says: it goes to the roles' logs and records.
+func sendError(err error) error {
+	out := &engine.SendError{Class: engine.SendOther, Err: err}
+	if se, ok := errors.AsType[*engine.SendError](err); ok {
+		out.Status, out.Class = se.Status, se.Class
+		return out
+	}
+	switch {
+	case errors.Is(err, engine.ErrNotSent):
+		out.Class = engine.SendRefused
+	case errors.Is(err, context.DeadlineExceeded):
+		out.Class = engine.SendTimeout
+	}
+	return out
+}
+
 // DefaultSendRetryWait is the wait before a send that got no answer is
 // looked up, and before the one new send of a run the engine took no task
 // for: the old pod of a rollout still terminating can be routed to after
@@ -68,9 +102,10 @@ type Sender struct {
 	Record func(ctx context.Context, contextID string) error
 }
 
-// Send runs the sends. A run without a context gets one of its own per
-// send; a run with one (the Guide's conversation) keeps it, its message
-// id telling its task apart.
+// Send runs the sends. Its error names a failed call of the engine by its
+// class, never by the engine's own text. A run without a context gets one
+// of its own per send; a run with one (the Guide's conversation) keeps it,
+// its message id telling its task apart.
 func (s Sender) Send(ctx context.Context, run engine.Run, deadline time.Time, record Recorder) (Outcome, error) {
 	logger := log.FromContext(ctx)
 	clock := s.Executor.clock()
@@ -116,7 +151,7 @@ func (s Sender) Send(ctx context.Context, run engine.Run, deadline time.Time, re
 		var taskID string
 		var ferr error
 		if !notSent {
-			taskID, ferr = finder.FindTask(ctx, run)
+			taskID, ferr = FindTask(ctx, finder, run)
 		}
 		switch {
 		case ctx.Err() != nil:

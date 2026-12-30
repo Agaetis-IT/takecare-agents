@@ -572,7 +572,7 @@ func (w *Runner) resumeSend(ctx context.Context, mt *v1alpha1.TakeCareMaintenanc
 		return "", false, fmt.Errorf("%w: the engine cannot look the resumed send's task up", errSendUnknown)
 	}
 	run.ContextID = mt.Status.SendContextID
-	taskID, err := finder.FindTask(ctx, run)
+	taskID, err := runs.FindTask(ctx, finder, run)
 	switch {
 	case ctx.Err() != nil:
 		return "", false, ctx.Err()

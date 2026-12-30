@@ -577,6 +577,52 @@ func TestPollClassesAFailedRead(t *testing.T) {
 	}
 }
 
+// A send that fails is classed as a read is, and its text says what failed
+// without the answer's own.
+func TestStartClassesAFailedSend(t *testing.T) {
+	const kept = questionMarker + " a body that must not be kept"
+	for name, tc := range map[string]struct {
+		status      int
+		ctype, body string
+		wait        time.Duration
+		want        string
+	}{
+		"a status":      {http.StatusBadGateway, "text/plain", kept, 0, "HTTP 502"},
+		"an error":      {http.StatusOK, "application/json", `{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"` + kept + `"}}`, 0, "the engine answered an error"},
+		"not an answer": {http.StatusOK, "application/json", kept, 0, "the answer could not be read"},
+		"no answer":     {http.StatusOK, "text/plain", kept, time.Second, "no answer in time"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				select {
+				case <-r.Context().Done():
+				case <-time.After(tc.wait):
+				}
+				w.Header().Set("Content-Type", tc.ctype)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			g := &Runs{HTTP: &http.Client{Timeout: 200 * time.Millisecond}}
+			_, err := g.Start(context.Background(), run(srv.URL))
+			if err == nil || !strings.HasSuffix(err.Error(), ": "+tc.want) || strings.Contains(err.Error(), questionMarker) {
+				t.Errorf("error %v, want %q alone", err, tc.want)
+			}
+			if errors.Is(err, engine.ErrNotSent) {
+				t.Errorf("%v is taken for a send that never left", err)
+			}
+		})
+	}
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+	_, err := (&Runs{HTTP: &http.Client{Timeout: 5 * time.Second}}).Start(context.Background(), run(url))
+	if !errors.Is(err, engine.ErrNotSent) || !strings.HasSuffix(err.Error(), ": the connection was refused") {
+		t.Errorf("no server: %v", err)
+	}
+}
+
 // classOther is the class of a read with no status.
 const classOther = "other"
 

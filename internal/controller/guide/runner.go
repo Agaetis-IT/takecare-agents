@@ -707,7 +707,7 @@ func (w *Runner) send(ctx context.Context, c *v1alpha1.TakeCareConversation, ex 
 		if finder == nil {
 			return "", errors.New("the engine cannot look a sent task up")
 		}
-		return finder.FindTask(ctx, run)
+		return runs.FindTask(ctx, finder, run)
 	}
 	if e := c.Status.Engine; e != nil && e.Agent == run.Agent {
 		// Sent before a restart, its task not recorded.

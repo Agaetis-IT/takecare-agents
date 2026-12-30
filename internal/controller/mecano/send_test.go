@@ -390,6 +390,16 @@ func TestRunnerResumesASendWithoutItsTask(t *testing.T) {
 	}
 }
 
+// A failed lookup of the resumed send, logged, is named by its class.
+func TestAResumedSendsErrorHoldsNoEngineText(t *testing.T) {
+	mt := unitMaintenance(mtName, v1alpha1.RunRunning, func(mt *v1alpha1.TakeCareMaintenance) { mt.Status.SendContextID = "context" })
+	w := &Runner{Runs: &fakeRuns{findErr: errors.New("the engine's text")}}
+	_, _, err := w.resumeSend(t.Context(), mt, engine.Run{}, nil)
+	if !errors.Is(err, errSendUnknown) || strings.Contains(err.Error(), "the engine's text") || !strings.Contains(err.Error(), "the read of the task failed (other)") {
+		t.Errorf("error %v", err)
+	}
+}
+
 // The context is in the maintenance's status before the engine sees the
 // send: a restart at any point after it finds the send.
 func TestRunnerRecordsTheContextBeforeTheSend(t *testing.T) {
