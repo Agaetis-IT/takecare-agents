@@ -750,13 +750,13 @@ func recordTask(kind, agent, taskID string) func(*v1alpha1.TakeCarePeakReviewSta
 }
 
 // recordOutcome: the runner ends a Running review, its start, attempts,
-// task, trace and metrics route's proof kept.
+// task, trace, metrics route's proof and past peak's record kept.
 func recordOutcome(out v1alpha1.TakeCarePeakReviewStatus, done metav1.Time) func(*v1alpha1.TakeCarePeakReviewStatus) bool {
 	return whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		next := *out.DeepCopy()
 		next.StartedAt, next.Attempts, next.CompletedAt = st.StartedAt, st.Attempts, &done
 		next.Engine, next.SendContextID, next.MetricsRoute = st.Engine, st.SendContextID, st.MetricsRoute
-		next.TraceID = st.TraceID
+		next.TraceID, next.Record = st.TraceID, st.Record
 		*st = next
 	})
 }

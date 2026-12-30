@@ -688,7 +688,7 @@ func TestMetricsProof(t *testing.T) {
 	first := newStage(t, admin, operator, live)
 	first.build()
 	first.connector(t, connProm, v1alpha1.ConnectorMetrics, tools([]string{collect.QueryTool}), true)
-	for i, tc := range proofs {
+	for i, tc := range slices.Concat(proofs, pastPeakPlays) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newStage(t, admin, operator, live)
 			p := &proofStage{stage: s, gw: &gateway{next: s.ground}, rec: kevents.NewFakeRecorder(100), name: fmt.Sprintf("c%d", i)}

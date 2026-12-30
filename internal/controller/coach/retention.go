@@ -28,6 +28,9 @@ const (
 	// ended before it started, so it only says why, no Coach's bound counts
 	// it, and anyone who may create reviews can make many.
 	refusedRetention = 7 * 24 * time.Hour
+	// maxRecords is how many records of past peaks each Coach keeps, however
+	// old: as many as the peaks it may declare.
+	maxRecords = 32
 )
 
 // Sweeper deletes the peak reviews past their retention, and a Coach's
@@ -37,8 +40,9 @@ const (
 // peak still in its spec, the newest ended review of that peak and the one
 // its floor comes from. Where that newest one failed, was dropped or is
 // silent, the newest completed, non-silent one is kept beside it; so is
-// the one that checked the Coach's metrics route last. A Queued or Running
-// review is never deleted.
+// the one that checked the Coach's metrics route last, and so are the ones
+// that carry the records of its latest maxRecords past peaks. A Queued or
+// Running review is never deleted.
 type Sweeper struct {
 	Client    client.Client
 	Namespace string
@@ -188,5 +192,6 @@ func kept(c *v1alpha1.TakeCareCoach, h records) records {
 	// What its canaries found stands until the next ones': without it an
 	// older proof would count again.
 	add(h.lastProof(c, c.Spec.Connectors.Metrics))
-	return out
+	past := h.pastPeaks()
+	return append(out, past[:min(len(past), maxRecords)]...)
 }

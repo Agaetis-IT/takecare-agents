@@ -88,7 +88,7 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 		if !gateway {
 			return failed(failGateway), perr
 		}
-		if reason, err := w.collect(ctx, rv, c, p, timeout); err != nil {
+		if reason, err := w.collect(ctx, rv, c, p, lvl, timeout); err != nil {
 			return failed(reason), err
 		}
 	}
@@ -170,21 +170,22 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 
 // collect reads the facts, within half the review's timeout from its start
 // (a review resumed gets no new half), and writes them in its status: the
-// agent is asked once they are safe, and no restart collects them again.
+// agent is asked once they are safe, and no restart collects them again. The
+// record of a past peak goes in the same write.
 // With an error it gives the reason of the review's failure.
-func (w *Runner) collect(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, timeout time.Duration) (string, error) {
+func (w *Runner) collect(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, lvl v1alpha1.Level, timeout time.Duration) (string, error) {
 	ctx, span := w.tracer().Start(ctx, spanCollect)
 	defer span.End()
-	reason, err := w.collectFacts(ctx, rv, c, p, timeout)
+	reason, err := w.collectFacts(ctx, rv, c, p, lvl, timeout)
 	if err != nil {
 		spanFailed(span, reason)
 	}
 	return reason, err
 }
 
-func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, timeout time.Duration) (string, error) {
+func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach, p *v1alpha1.TakeCarePlatform, lvl v1alpha1.Level, timeout time.Duration) (string, error) {
 	start := startedAt(rv)
-	in := collect.Input{Spec: c.Spec, Peaks: rv.Spec.Peaks, Now: start}
+	in := collect.Input{Spec: c.Spec, Peaks: rv.Spec.Peaks, Now: start, Record: rv.Spec.Trigger == v1alpha1.PeakReviewTriggerAfter}
 	var err error
 	if in.Clusters, err = w.clusters(ctx, c, p.Status.GatewayURL); err != nil {
 		return failConnectors, err
@@ -206,10 +207,15 @@ func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakRevi
 		return failCollector, err
 	}
 	w.describe(ctx, res)
+	rec := w.pastPeak(ctx, c, lvl, &res, began)
 	return failNotFinished, w.write(ctx, rv, whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		st.Peaks, st.Findings, st.Verdicts, st.BlindSpots, st.Notes = res.Peaks, res.Findings, res.Verdicts, res.BlindSpots, res.Notes
 		st.Plan = &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}
 		st.Counts = &res.Counts
+		if st.Record == nil {
+			// Once: the API server refuses a change of it.
+			st.Record = rec
+		}
 	}))
 }
 
