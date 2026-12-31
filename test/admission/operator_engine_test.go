@@ -410,7 +410,13 @@ func changes(t *testing.T) []change {
 			s[keyHeaders] = map[string]any{keyConnection: valueClose, "x-user-id": "x"}
 		}),
 		model("connection in lower case", msgHeaders, func(s map[string]any) { s[keyHeaders] = map[string]any{"connection": valueClose} }),
-		model("empty default headers", msgHeaders, func(s map[string]any) { s[keyHeaders] = map[string]any{} }),
+		// On a ModelConfig not stored yet: over the operator's own header,
+		// the merge leaves null, which the CRD refuses before the policy.
+		{
+			name: "empty default headers", gvk: modelConfigGVK, object: bibAgentName, policy: policyModels, msg: msgHeaders,
+			edit: func(s map[string]any) { s[keyHeaders] = map[string]any{} },
+			meta: func(obj *unstructured.Unstructured) { obj.SetName("takecare-doc-not-stored") },
+		},
 		model("TLS settings", msgModelKeys, func(s map[string]any) { s["tls"] = map[string]any{"disableVerify": true} }),
 		model("another key Secret", msgProvider, func(s map[string]any) { s["apiKeySecret"] = "kagent-openai" }),
 		model("another key of the Secret", msgProvider, func(s map[string]any) { s["apiKeySecretKey"] = other }),
