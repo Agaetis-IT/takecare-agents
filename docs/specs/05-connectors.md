@@ -82,15 +82,17 @@ spec:
 
 | Bound | Value | Why |
 |---|---|---|
-| Bytes, over all the responses | 512 KiB | Twenty times the largest list shipped. A discovery round holds two lists: at this bound, its peak was 170 MiB with the schema that takes the most memory of those tried, for a memory limit of 512 MiB |
+| Bytes, over all the responses | 512 KiB | Twenty times the largest list shipped. A discovery round reads two lists and holds one at a time: at this bound, over four successive rounds, the process held up to 157 MiB with the schema that takes the most memory of those tried, for a memory limit of 512 MiB. Rounds do not overlap: the controller has one worker |
 | Tools | 512 | Ten times the 46 above; the status holds an entry for each, well under etcd's 1.5 MiB for an object |
 | A tool's name | 128 bytes | The length the MCP specification sets |
 | Pages | 100 | MCP sets no limit |
 | Time | 1 minute | The two lists of a round then end well before the next one |
 
-When the API server still refuses the connector's status for its size, the operator writes a short one instead of leaving the last: no tool, no digest, and `Ready`, `ToolsDiscovered` and `ToolsPinned` False with the reason `StatusTooLarge`.
+A list that names a tool twice is not used either: the status then holds no tool and no digest, and `ToolsDiscovered` and `ToolsPinned` are False with the reason `DuplicateToolName`.
 
-A `tools/call` of the operator, and a canary, is bounded too: 256 KiB for a `report` connector, whose answer is a short text and its outcome, 8 MiB for the others, which read objects, lists of them, rules or the Map's index, and one minute when the caller sets no deadline of its own. What the report server writes in a refusal is kept on one line, cut at 512 bytes.
+When the API server still refuses the connector's status, for its size or as invalid, the operator writes a short one instead of leaving the last: no tool, no digest, and `Ready`, `ToolsDiscovered` and `ToolsPinned` False with the reason `StatusRefused`. The message says what to repair. While it lasts, these conditions keep the time they turned False, and the warning of rule 3 is not repeated for an unchanged spec.
+
+A `tools/call` of the operator, and a canary, is bounded too: 256 KiB for a post, whose answer is a short text and its outcome, and for one entry of the Map, 8 MiB for the others, which read objects, lists of them, rules or the Map's index, and one minute when the caller sets no deadline of its own. What the report server writes in a refusal is kept on one line, cut at 512 bytes.
 
 Tools that appear later are classified the same way; a new `act` tool is never usable until a role lists it explicitly (Expert level only).
 
