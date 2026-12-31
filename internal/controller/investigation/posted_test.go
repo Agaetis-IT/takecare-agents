@@ -6,6 +6,7 @@ package investigation
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -174,11 +175,22 @@ func TestAPublicationTooLargeIsNotTriedForEver(t *testing.T) {
 				return apierrors.NewInternalError(errors.New(tc.refusal))
 			}
 			left(t, poster, refuse, func(w *Worker, _ client.Client, r *Reconciler, key types.NamespacedName) {
+				rec := kevents.NewFakeRecorder(16)
+				w.Recorder = rec
 				for range 4 {
 					if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
 						t.Error(err)
 					}
 					eventually(t, "the record let go", func() bool { return !w.InFlight(key) })
+				}
+				said := 0
+				for len(rec.Events) > 0 {
+					if e := <-rec.Events; strings.HasPrefix(e, "Warning PublicationNotRecorded ") && strings.Contains(e, "posted again after a restart") {
+						said++
+					}
+				}
+				if want := map[bool]int{true: 1}[tc.writes == 1]; said != want {
+					t.Errorf("said %d times, want %d", said, want)
 				}
 			})
 			if writes.Load() != tc.writes || len(poster.calls) != 1 {

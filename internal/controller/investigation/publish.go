@@ -294,6 +294,10 @@ func (w *Worker) statusOnly(ctx context.Context, inv *v1alpha1.TakeCareInvestiga
 // write failed: what was posted is not posted again.
 func (w *Worker) recordPublication(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, result v1alpha1.Publication) (v1alpha1.TakeCareInvestigation, error) {
 	updated, err := w.patchIf(ctx, inv, unpublished, func(i *v1alpha1.TakeCareInvestigation) { i.Status.Published = &result })
+	if apply.TooLarge(err) {
+		w.Recorder.Eventf(inv, nil, corev1.EventTypeWarning, "PublicationNotRecorded", "Publish",
+			"the API server refuses this record for its size: the outcome of its publication is not written, and a message already posted is posted again after a restart of the operator")
+	}
 	key := client.ObjectKeyFromObject(inv)
 	w.mu.Lock()
 	defer w.mu.Unlock()
