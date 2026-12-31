@@ -290,8 +290,8 @@ func (r *Reconciler) exposed(ctx context.Context, c *v1alpha1.TakeCareConnector,
 	}
 	err = r.applyBackend(ctx, c, st)
 	if refusedForGood(err) {
-		log.FromContext(ctx).Error(err, "the gateway backend was refused")
-		why := "the API server refused the gateway backend: " + External(err.Error())
+		why := "the API server refused the gateway backend: " + refusedFields(err)
+		log.FromContext(ctx).Error(nil, why) // never err: it quotes the values
 		st.set(ConditionBackendAccepted, false, ReasonBackendRefused, why)
 		st.set(v1alpha1.ConditionReachable, false, ReasonBackendRefused, "not evaluated: "+why)
 		return nil, nil
@@ -307,6 +307,25 @@ func (r *Reconciler) exposed(ctx context.Context, c *v1alpha1.TakeCareConnector,
 // one: it is granted without a change of the connector.
 func refusedForGood(err error) bool {
 	return apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) || apply.TooLarge(err)
+}
+
+// refusedFields names the fields the API server refused, and how, never their
+// values: the backend's come from the connector's url, which may hold a
+// credential, and the refusal's own text quotes them.
+func refusedFields(err error) string {
+	var refusal apierrors.APIStatus
+	var fields []string
+	if errors.As(err, &refusal) && refusal.Status().Details != nil {
+		for _, cause := range refusal.Status().Details.Causes {
+			if cause.Field != "" {
+				fields = append(fields, fmt.Sprintf("%s (%s)", cause.Field, cause.Type))
+			}
+		}
+	}
+	if len(fields) == 0 {
+		return "it named no field; check the connector's spec.mcp and spec.cluster"
+	}
+	return External(strings.Join(fields, ", "))
 }
 
 // nextRound is the delay before the connector's next discovery round: 30 s

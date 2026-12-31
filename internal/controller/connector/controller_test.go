@@ -634,6 +634,23 @@ func TestOnlyTheKubernetesAddonIsRestarted(t *testing.T) {
 	}
 }
 
+// refusesBackendsByField: the API server itself refuses a url's backend, by the
+// gateway CRD's own rule, and the status names the field, not the credential.
+func (h *harness) refusesBackendsByField(t *testing.T) {
+	for name, address := range credentialURLs {
+		t.Run("a url the gateway backend cannot hold: "+name, func(t *testing.T) {
+			h.connector(name, v1alpha1.TakeCareConnectorSpec{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets}, MCP: v1alpha1.MCPSpec{URL: address}})
+			cond := h.waitCondition(name, ConditionBackendAccepted, metav1.ConditionFalse, ReasonBackendRefused)
+			if !strings.Contains(cond.Message, sniField+" (FieldValueInvalid)") {
+				t.Errorf("message %q", cond.Message)
+			}
+			if got := fmt.Sprintf("%+v", h.get(name).Status); strings.Contains(got, "TOKEN") {
+				t.Errorf("the status shows the credential: %s", got)
+			}
+		})
+	}
+}
+
 func TestConnectorsThatCannotWork(t *testing.T) {
 	t.Parallel()
 	srv := mcptest.Start(t, mcptest.ToolSpec{Name: "search", ReadOnly: true})
@@ -809,6 +826,7 @@ func TestConnectorsThatCannotWork(t *testing.T) {
 		rename(ticketsKey)
 		accepted()
 	})
+	h.refusesBackendsByField(t)
 	t.Run("a server that goes away", func(t *testing.T) {
 		srv.Close()
 		h.must(h.c.Patch(h.ctx, h.get("tickets"), client.RawPatch(types.MergePatchType, []byte(`{"spec":{"description":"down"}}`))))

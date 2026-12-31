@@ -214,15 +214,18 @@ func podSecrets(spec *corev1.PodSpec) []string {
 	return out
 }
 
-// secretNameProblem says why no Secret can have this name, or "". It is
-// asked before the read: the client refuses some of these names itself, with
-// an error of no type, which nothing tells from a failed read; the API server
-// answers the others with a plain "not found".
+// secretNameProblem says what a Secret's name breaks, to follow the field that
+// holds it, or "". It never quotes the name, which may be a credential pasted
+// in its place, so it is asked before the name is printed. It is asked before
+// the read too: the client refuses some of these names itself, with an error
+// of no type, which nothing tells from a failed read; the API server answers
+// the others with a plain "not found".
 func secretNameProblem(name string) string {
-	if len(validation.IsDNS1123Subdomain(name)) == 0 {
+	broken := validation.IsDNS1123Subdomain(name)
+	if len(broken) == 0 {
 		return ""
 	}
-	return External(name) + ", which is not a valid Secret name (lower case letters, digits, '-' and '.', 253 characters at most)"
+	return " holds no valid Secret name: " + strings.Join(broken, "; ")
 }
 
 // headerValues reads a url connector's headers from their Secrets (ADR
@@ -247,11 +250,11 @@ func headerValues(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareC
 	var headers http.Header
 	for _, h := range conn.Spec.MCP.HeadersFrom {
 		name := h.SecretKeyRef.Name
+		if problem := secretNameProblem(name); problem != "" {
+			return nil, ReasonSecretMissing, "header " + h.Name + ": secretKeyRef" + problem, nil
+		}
 		if what, ok := denied[name]; ok {
 			return nil, ReasonSecretNotAllowed, fmt.Sprintf("header %s: Secret %s/%s is %s, never sent as a connector's header", h.Name, conn.Namespace, name, what), nil
-		}
-		if problem := secretNameProblem(name); problem != "" {
-			return nil, ReasonSecretMissing, fmt.Sprintf("header %s: secretKeyRef names %s", h.Name, problem), nil
 		}
 		var secret corev1.Secret
 		if err := c.Get(ctx, client.ObjectKey{Namespace: conn.Namespace, Name: name}, &secret); err != nil {
@@ -352,13 +355,13 @@ func AlertTokens(ctx context.Context, c client.Reader, ns, intakeSecret string) 
 	for _, conn := range items {
 		t := AlertToken{Connector: conn.Name, Cluster: conn.Spec.Cluster.Name}
 		name := conn.Spec.Cluster.AlertTokenSecretRef.Name
-		if what, ok := denied[name]; ok {
-			t.Refused = fmt.Sprintf("alertTokenSecretRef names %s, %s: give the cluster a token of its own", name, what)
+		if problem := secretNameProblem(name); problem != "" {
+			t.Refused = "alertTokenSecretRef" + problem + ": the cluster has no alert token until it names an existing Secret"
 			out = append(out, t)
 			continue
 		}
-		if problem := secretNameProblem(name); problem != "" {
-			t.Refused = fmt.Sprintf("alertTokenSecretRef names %s: the cluster has no alert token until it names an existing Secret", problem)
+		if what, ok := denied[name]; ok {
+			t.Refused = fmt.Sprintf("alertTokenSecretRef names %s, %s: give the cluster a token of its own", name, what)
 			out = append(out, t)
 			continue
 		}

@@ -271,12 +271,13 @@ func TestAlertTokensNameNoSecretCanHave(t *testing.T) {
 			clusterWithToken(eastName, name, t0),
 			clusterWithToken("west", "west-alerts", t0.Add(time.Hour)),
 			clusterWithToken("north", "north-alerts", t0.Add(2*time.Hour)),
+			urlConnector("crm", name), // the name is also one of the deny set's
 		)
 		own, tokens, err := AlertTokens(t.Context(), c, credNS, "")
 		if err != nil || string(own) != "intake" || len(tokens) != 3 {
 			t.Fatalf("%.20s: own %q, %+v, %v", name, own, tokens, err)
 		}
-		if east := tokens[0]; east.Connector != eastName || east.Token != nil || !strings.Contains(east.Refused, "alertTokenSecretRef names "+name+", which is not a valid Secret name") {
+		if east := tokens[0]; east.Connector != eastName || east.Token != nil || !strings.Contains(east.Refused, "alertTokenSecretRef holds no valid Secret name: ") || strings.Contains(east.Refused, name) {
 			t.Errorf("%.20s: %+v", name, east)
 		}
 		if west := tokens[1]; west.Refused != "" || string(west.Token) != "west" {
@@ -284,6 +285,31 @@ func TestAlertTokensNameNoSecretCanHave(t *testing.T) {
 		}
 		if north := tokens[2]; north.Token != nil || !strings.Contains(north.Refused, "the same as connector west's") {
 			t.Errorf("%.20s: north %+v", name, north)
+		}
+	}
+}
+
+// A Secret's name may hold dots: its token is taken.
+func TestAlertTokensDottedName(t *testing.T) {
+	const dotted = "east.alerts"
+	c := fakeReader(t, secret(dotted, "", eastName), clusterWithToken(eastName, dotted, time.Time{}))
+	_, tokens, err := AlertTokens(t.Context(), c, credNS, "")
+	if err != nil || len(tokens) != 1 || tokens[0].Refused != "" || string(tokens[0].Token) != eastName {
+		t.Errorf("%+v, %v", tokens, err)
+	}
+}
+
+// A header Secret's name that no Secret can have is not shown, even when
+// another connector names it too: it may be the credential itself.
+func TestHeaderSecretNameIsNotShown(t *testing.T) {
+	const pasted = "Pasted_TOKEN"
+	for name, others := range map[string][]client.Object{
+		"alone":           nil,
+		"in the deny set": {clusterWithToken(eastName, pasted, time.Time{})},
+	} {
+		_, reason, problem, err := headerValues(t.Context(), fakeReader(t, others...), urlConnector(connTickets, pasted))
+		if err != nil || reason != ReasonSecretMissing || !strings.Contains(problem, "header "+headerAuth+": secretKeyRef holds no valid Secret name: ") || strings.Contains(problem, pasted) {
+			t.Errorf("%s: %s, %q, %v", name, reason, problem, err)
 		}
 	}
 }

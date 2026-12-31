@@ -160,7 +160,7 @@ func TestRemoteClusterConnector(t *testing.T) {
 	t.Run("an alert token's name no Secret can have is said, with the rest of the status", func(t *testing.T) {
 		respec(`{"alertTokenSecretRef":{"name":"a/b"}}`)
 		cond := h.waitCondition(eastName, v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonAlertTokenNotAllowed)
-		if !strings.Contains(cond.Message, "alertTokenSecretRef names a/b, which is not a valid Secret name") {
+		if !strings.Contains(cond.Message, "alertTokenSecretRef holds no valid Secret name") || strings.Contains(cond.Message, "a/b") {
 			t.Errorf("message %q", cond.Message)
 		}
 		h.waitCondition(eastName, v1alpha1.ConditionReachable, metav1.ConditionTrue, "")
@@ -172,7 +172,10 @@ func TestRemoteClusterConnector(t *testing.T) {
 			t.Fatal("no tool set accepted before")
 		}
 		respec(`{"tls":{"caSecretRef":{"name":"a/b"}}}`)
-		h.waitCondition(eastName, v1alpha1.ConditionReachable, metav1.ConditionFalse, ReasonTLSMaterialMissing)
+		cond := h.waitCondition(eastName, v1alpha1.ConditionReachable, metav1.ConditionFalse, ReasonTLSMaterialMissing)
+		if !strings.Contains(cond.Message, "cluster.tls.caSecretRef holds no valid Secret name") || strings.Contains(cond.Message, "a/b") {
+			t.Errorf("message %q", cond.Message)
+		}
 		if d := h.get(eastName).Status.ToolsDigest; d != "" {
 			t.Errorf("the last tool set stands: %s", d)
 		}

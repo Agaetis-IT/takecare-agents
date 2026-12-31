@@ -6,20 +6,24 @@ package connector
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	kevents "k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
@@ -217,5 +221,69 @@ func TestABackendRefusedKeepsNoToolSet(t *testing.T) {
 				t.Errorf("Ready: %+v", cond)
 			}
 		})
+	}
+}
+
+// credentialURLs hold a credential where the gateway backend's host is read
+// from, which its CRD then refuses, and the refusal quotes.
+var credentialURLs = map[string]string{
+	"with-user":  "https://TOKEN@mcp.example.com/mcp",
+	"with-query": "https://mcp.example.com?key=TOKEN",
+}
+
+const sniField = "spec.mcp.targets[0].static.policies.tls.sni"
+
+// A refused backend is said by its fields, never by their values, in the
+// status, the event and the log.
+func TestABackendRefusedQuotesNoValue(t *testing.T) {
+	kind := backendGVK.GroupKind()
+	for name, address := range credentialURLs {
+		host, _, _, _ := splitURL(address)
+		if !strings.Contains(host, "TOKEN") {
+			t.Fatalf("%s: the host %q holds no credential", name, host)
+		}
+		for refusal, tc := range map[string]struct {
+			err  error
+			want string
+		}{
+			"with a field": {apierrors.NewInvalid(kind, "mcp-tickets", field.ErrorList{field.Invalid(field.NewPath(sniField), host, "should match")}), sniField + " (FieldValueInvalid)"},
+			"with none":    {apierrors.NewBadRequest("cannot read " + host), "it named no field"},
+			"of no status": {fmt.Errorf("%s: trying to send message larger than max", host), "it named no field"},
+		} {
+			t.Run(name+", "+refusal, func(t *testing.T) {
+				conn := reportConnector("one")
+				f := newRefusing(t, conn)
+				rec := kevents.NewFakeRecorder(16)
+				r := &Reconciler{Client: f, Recorder: rec, OperatorNamespace: operatorNS}
+				_, c := f.round(t, r, conn, "Posts a message.")
+				if !meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady) {
+					t.Fatalf("not Ready, the refusal would give no event: %+v", c.Status)
+				}
+				<-rec.Events
+				c.Spec = v1alpha1.TakeCareConnectorSpec{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets}, MCP: v1alpha1.MCPSpec{URL: address}}
+				if err := f.Update(t.Context(), c); err != nil {
+					t.Fatal(err)
+				}
+				r.Client = failingPatch{f, fmt.Errorf("apply: %w", tc.err)}
+				var logged strings.Builder
+				logger := funcr.New(func(_, args string) { logged.WriteString(args + "\n") }, funcr.Options{Verbosity: 1})
+				if _, err := r.Reconcile(ctrllog.IntoContext(t.Context(), logger), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(conn)}); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Get(t.Context(), client.ObjectKeyFromObject(conn), c); err != nil {
+					t.Fatal(err)
+				}
+				event := ""
+				select {
+				case event = <-rec.Events:
+				default:
+				}
+				for where, said := range map[string]string{"the status": fmt.Sprintf("%+v", c.Status), "the event": event, "the log": logged.String()} {
+					if !strings.Contains(said, "refused the gateway backend: "+tc.want) || strings.Contains(said, "TOKEN") {
+						t.Errorf("%s: %s", where, said)
+					}
+				}
+			})
+		}
 	}
 }
