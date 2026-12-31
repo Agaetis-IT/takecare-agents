@@ -4,8 +4,10 @@
 package usage
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/url"
@@ -73,7 +75,7 @@ type RequestError struct{ Err error }
 func (e *RequestError) Error() string {
 	var timeout net.Error
 	var name *net.DNSError
-	var certificate *tls.CertificateVerificationError
+	var remote *net.OpError
 	switch {
 	case errors.Is(e.Err, context.Canceled):
 		return "the request was canceled"
@@ -83,10 +85,33 @@ func (e *RequestError) Error() string {
 		return "the connection was refused"
 	case errors.As(e.Err, &name):
 		return "its host name was not resolved"
-	case errors.As(e.Err, &certificate):
+	case errors.As(e.Err, &remote) && remote.Op == "remote error": // crypto/tls: an alert the server sent
+		if strings.Contains(remote.Err.Error(), "certificate") {
+			return "it refused the client certificate, or none was given"
+		}
+		return "it refused the TLS session"
+	}
+	return cmp.Or(certificateRefused(e.Err), "the request failed")
+}
+
+// certificateRefused says why the server's certificate was not accepted, as
+// what is to be repaired, or "" when that is not the failure.
+func certificateRefused(err error) string {
+	var certificate *tls.CertificateVerificationError
+	var authority x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	var name x509.HostnameError
+	switch {
+	case errors.As(err, &authority):
+		return "its certificate is signed by an authority that is not trusted"
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired: // both ends of its validity
+		return "its certificate has expired or is not valid yet"
+	case errors.As(err, &name):
+		return "its certificate is not for this server name"
+	case errors.As(err, &certificate):
 		return "its certificate was not accepted"
 	}
-	return "the request failed"
+	return ""
 }
 
 func (e *RequestError) Unwrap() error { return e.Err }
