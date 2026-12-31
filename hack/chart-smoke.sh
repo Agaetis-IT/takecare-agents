@@ -1895,6 +1895,8 @@ EOF
     wait_condition_long takecarekine smoke-kine ConnectorsReady True 120
   check "the Kiné reaches Ready=True, its agent running in kagent" \
     wait_condition_long takecarekine smoke-kine Ready True 300
+  check "every ModelConfig the operator renders, the Doc's and the Kiné's here, closes its model connection after each answer" \
+    bash -c "kubectl -n kagent get modelconfigs -l takecare.agaetis.fr/owner -o json | jq -e '[.items[].metadata.name] as \$n | (\$n | index(\"takecare-doc-smoke-doc\") != null and index(\"takecare-kine-smoke-kine\") != null) and all(.items[]; .spec.defaultHeaders == {\"Connection\": \"close\"})' >/dev/null"
   check "the allow-list on the Kiné's history route is Accepted and Attached" \
     bash -c "for _ in \$(seq 30); do s=\$(kubectl -n ${NS} get agentgatewaypolicy role-kine-10-smoke-kine-mcp-7-history -o jsonpath='{.status.ancestors[*].conditions[?(@.type==\"Accepted\")].status} {.status.ancestors[*].conditions[?(@.type==\"Attached\")].status}' 2>/dev/null); [[ \$s == 'True True' ]] && exit 0; sleep 2; done; exit 1"
   local kcap=ranger-cap-role-kine-10-smoke-kine-model-7-default
@@ -3335,7 +3337,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=371 CHECKS_UPGRADE=371 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
+CHECKS_INSTALL=372 CHECKS_UPGRADE=372 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))

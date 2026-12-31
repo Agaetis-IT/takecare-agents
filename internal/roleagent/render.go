@@ -148,7 +148,8 @@ func (b *Bib) Declare(ctx context.Context, c client.Client, agents engine.Agents
 	return state, err
 }
 
-// requeuePending is how soon a role looks again while its Bib is pending.
+// requeuePending is how soon a role looks again while its Bib is pending,
+// or its model configuration refused.
 const requeuePending = 10 * time.Second
 
 // Requeue is when a role looks again, given its EngineReady's reason: wait
@@ -157,6 +158,18 @@ const requeuePending = 10 * time.Second
 // Agent stays Ready through it.
 func Requeue(engineReason string, wait time.Duration) time.Duration {
 	if engineReason != v1alpha1.ReasonBibPending || (wait > 0 && wait < requeuePending) {
+		return wait
+	}
+	return requeuePending
+}
+
+// RequeueModel is when a role looks again, given its model configuration's
+// readiness: wait (zero for never), and at most requeuePending while the
+// operator's own admission policies refuse that write. Nothing else wakes
+// a role whose agent is Ready once they admit it: at an upgrade, the
+// operator may write before the new release's policies are in force.
+func RequeueModel(model engine.Readiness, wait time.Duration) time.Duration {
+	if model.Reason != engine.ReasonObjectDrifted || (wait > 0 && wait < requeuePending) {
 		return wait
 	}
 	return requeuePending

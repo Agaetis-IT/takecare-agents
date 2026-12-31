@@ -99,6 +99,7 @@ func (r *Reconciler) renderAgent(ctx context.Context, k *v1alpha1.TakeCareKine, 
 	}
 	if !readiness.Ready {
 		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
+		wait = roleagent.RequeueModel(readiness, wait)
 	}
 	if r.Bib != nil {
 		// The Kiné's model and MCP routes are its agent's alone: the
