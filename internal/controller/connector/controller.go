@@ -764,6 +764,11 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 		return nil
 	}
 	ep.ReadTools = st.readTools()
+	// Said, not returned: the rest of the status is still written.
+	unreadable := func(res v1alpha1.ResourceRef, err error) {
+		log.FromContext(ctx).Error(err, "declared resource not confirmed", "resource", resourceName(res))
+		st.set(ConditionResourcesListable, false, ReasonProbeFailed, fmt.Sprintf("the API discovery of %s could not be read", resourceName(res)))
+	}
 	var notInstalled, notSeen, notListed []string
 	for _, res := range declared {
 		// The real kind and version come from the API server's discovery
@@ -775,7 +780,8 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 				notInstalled = append(notInstalled, resourceName(res))
 				continue
 			}
-			return fmt.Errorf("resolve kind of %s: %w", resourceName(res), err)
+			unreadable(res, fmt.Errorf("resolve kind of %s: %w", resourceName(res), err))
+			return nil
 		}
 		args := map[string]any{"apiVersion": gvk.GroupVersion().String(), keyKind: gvk.Kind}
 		if res != nodePools { // cluster-scoped
@@ -792,9 +798,7 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 		served, err := r.stillServed(res)
 		switch {
 		case err != nil:
-			// Said, not returned: the rest of the status is still written.
-			log.FromContext(ctx).Error(err, "declared resource not confirmed", "resource", resourceName(res))
-			st.set(ConditionResourcesListable, false, ReasonProbeFailed, fmt.Sprintf("the API discovery of %s could not be read", resourceName(res)))
+			unreadable(res, err)
 			return nil
 		case !served:
 			notInstalled = append(notInstalled, resourceName(res))

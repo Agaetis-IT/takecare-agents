@@ -470,18 +470,26 @@ func TestResourceNoLongerListable(t *testing.T) {
 	}
 }
 
-// unconfirmed is the operator's client when the API server's discovery gives
-// a kind, then fails when it is read again.
-type unconfirmed struct{ client.Client }
+// unconfirmed is the operator's client when the API server's discovery fails
+// for one resource name.
+type unconfirmed struct {
+	client.Client
+	name string
+}
 
-func (u unconfirmed) RESTMapper() meta.RESTMapper { return readOnce{u.Client.RESTMapper()} }
+func (u unconfirmed) RESTMapper() meta.RESTMapper {
+	return failingMapper{u.Client.RESTMapper(), u.name}
+}
 
-type readOnce struct{ meta.RESTMapper }
+type failingMapper struct {
+	meta.RESTMapper
+	name string
+}
 
 const outage = "the backend of the group is down"
 
-func (m readOnce) KindFor(gvr schema.GroupVersionResource) (schema.GroupVersionKind, error) {
-	if gvr.Resource == "-" { // the name stillServed asks for first
+func (m failingMapper) KindFor(gvr schema.GroupVersionResource) (schema.GroupVersionKind, error) {
+	if gvr.Resource == m.name {
 		return schema.GroupVersionKind{}, errors.New(outage)
 	}
 	return m.RESTMapper.KindFor(gvr)
@@ -489,10 +497,22 @@ func (m readOnce) KindFor(gvr schema.GroupVersionResource) (schema.GroupVersionK
 
 // A resource that the API server cannot confirm is not listable, and that is
 // all: nothing restarts, and what the read-only guard finds is still said.
-func TestDiscoveryNotReadAgain(t *testing.T) {
+func TestDiscoveryNotRead(t *testing.T) {
 	t.Parallel()
+	t.Run("before the probe", func(t *testing.T) {
+		t.Parallel()
+		discoveryNotRead(t, resDBProxies)
+	})
+	t.Run("after the probe", func(t *testing.T) {
+		t.Parallel()
+		discoveryNotRead(t, "-") // the name stillServed asks for first
+	})
+}
+
+func discoveryNotRead(t *testing.T, name string) {
+	t.Helper()
 	srv := mcptest.Start(t, mcptest.ToolSpec{Name: mcp.ProbeTool, ReadOnly: true})
-	h := start(t, srv, requeueSoon, func(r *Reconciler) { r.Client = unconfirmed{r.Client} })
+	h := start(t, srv, requeueSoon, func(r *Reconciler) { r.Client = unconfirmed{r.Client, name} })
 	h.addon()
 	h.must(h.c.Create(h.ctx, dbProxyCRD()))
 	h.lister.probeIsError, h.lister.probeReply = true, `no matches for kind "DBProxy" in version "rds.services.k8s.aws/v1alpha1"`
