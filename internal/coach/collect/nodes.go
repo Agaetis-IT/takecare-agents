@@ -392,8 +392,10 @@ func (c *capacity) lacking(pods []alike) (out [3]bool) {
 
 // sizes are the distinct sizes of the nodes, no more than maxSizes: those
 // that no other passes in all three resources, then the smallest, which a
-// small room may still pay for. A size left out is one proof less, never a
-// wrong one.
+// small room may still pay for. Nodes of one type often differ by a few bytes:
+// of the sizes with the same cores and pods, the one with the least memory
+// goes before all the others. A size left out is one proof less, never a wrong
+// one.
 func (c *capacity) sizes() [][3]int64 {
 	var all, largest, others [][3]int64
 	for _, n := range c.nodes {
@@ -411,7 +413,16 @@ func (c *capacity) sizes() [][3]int64 {
 		}
 	}
 	slices.SortFunc(others, func(a, b [3]int64) int { return slices.Compare(a[:], b[:]) })
-	out := append(largest, others...)
+	var least, rest [][3]int64
+	for _, a := range others {
+		// Sorted, the first of them has the least memory.
+		if slices.ContainsFunc(least, func(b [3]int64) bool { return a[ofCPU] == b[ofCPU] && a[ofPods] == b[ofPods] }) {
+			rest = append(rest, a)
+		} else {
+			least = append(least, a)
+		}
+	}
+	out := slices.Concat(largest, least, rest)
 	return out[:min(len(out), maxSizes)]
 }
 
@@ -516,6 +527,7 @@ func (m *meters) nodes(ctx context.Context, rv *review, in Input, spaces []*spac
 		blind(v1alpha1.PeakBlindPodIPsNotRead, rv.metrics+":nodes/"+named(c.rangeless), []v1alpha1.PeakCheck{v1alpha1.CheckPodAddresses})
 	}
 	var a *autoscaling
+	search := ctx
 	for _, p := range rv.future {
 		d := rv.demand(p)
 		d.uncounted = d.uncounted || rv.unlisted || d.spaces < projectable(spaces)
@@ -524,10 +536,23 @@ func (m *meters) nodes(ctx context.Context, rv *review, in Input, spaces []*spac
 			if a, err = m.autoscaling(ctx, rv, in, scaler); err != nil {
 				return err
 			}
+			var done context.CancelFunc
+			search, done = searching(ctx)
+			defer done()
 		}
-		rv.placed(p, c, d, a)
+		rv.placed(search, p, c, d, a)
 	}
 	return nil
+}
+
+// searching bounds the search on the nodes that may come, over all the peaks:
+// half of the time ctx has left, so that the review ends when it does not.
+func searching(ctx context.Context) (context.Context, context.CancelFunc) {
+	end, bounded := ctx.Deadline()
+	if !bounded {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(end)/2)
 }
 
 // projectable counts the namespaces that may hold a workload.
@@ -620,7 +645,7 @@ type outcome struct {
 
 // compare compares the sums, then the nodes one by one. a is nil when no
 // peak so far lacks anything, by either.
-func (c *capacity) compare(d *demand, a *autoscaling) *outcome {
+func (c *capacity) compare(ctx context.Context, d *demand, a *autoscaling) *outcome {
 	o := &outcome{found: map[v1alpha1.PeakCheck][]v1alpha1.PeakFact{}}
 	add := func(check v1alpha1.PeakCheck, i, margin int, s shortage) {
 		o.found[check] = append(o.found[check], a.facts(d, i, margin, s)...)
@@ -668,7 +693,7 @@ func (c *capacity) compare(d *demand, a *autoscaling) *outcome {
 		}
 	}
 	if a != nil {
-		c.oneByOne(d, a, o)
+		c.oneByOne(ctx, d, a, o)
 	}
 	return o
 }
@@ -704,12 +729,12 @@ func (rv *review) nodeSpots(peak v1alpha1.PeakName, c *capacity, o *outcome, a *
 
 // placed runs N-FIT, N-CAP, N-HEAD, N-AUTO and N-ADDR at a peak. a is nil
 // when no peak so far lacks anything.
-func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *autoscaling) {
+func (rv *review) placed(ctx context.Context, peak v1alpha1.PeakName, c *capacity, d *demand, a *autoscaling) {
 	tooLarge := rv.fit(peak, c, d)
 	if d.uncounted {
 		rv.blindAt(peak, v1alpha1.PeakBlindAnswerUnknown, refNodes+": workloads not counted", nodeChecks)
 	}
-	o := c.compare(d, a)
+	o := c.compare(ctx, d, a)
 	rv.nodeSpots(peak, c, o, a, tooLarge)
 	// A change that adds room is proposed only where the shortfall is sure.
 	sure := !d.uncounted && !o.waits && !o.untold && !o.shut
@@ -732,7 +757,7 @@ func (rv *review) placed(peak v1alpha1.PeakName, c *capacity, d *demand, a *auto
 // oneByOne looks for a place for each pod on the nodes that take ordinary
 // ones, then on those that may come, where the sums did not already say that
 // some have none.
-func (c *capacity) oneByOne(d *demand, a *autoscaling, o *outcome) {
+func (c *capacity) oneByOne(ctx context.Context, d *demand, a *autoscaling, o *outcome) {
 	open, shut := c.open(), false
 	for i := range nodeResources {
 		s := open.lacks(i, d, 1, 0)
@@ -754,7 +779,7 @@ func (c *capacity) oneByOne(d *demand, a *autoscaling, o *outcome) {
 		}
 		o.short = true
 		lacking := open.lacking(pods)
-		covered, unsure := a.holds(left, lacking, open.sizes())
+		covered, unsure := a.holds(ctx, left, lacking, open.sizes())
 		if !covered {
 			if o.shut = shut || len(c.pack(pods)) == 0; !o.shut {
 				o.scattered = scattered(d, margin, sum(pods)[ofPods], sum(left)[ofPods])

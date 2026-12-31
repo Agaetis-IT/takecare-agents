@@ -182,8 +182,9 @@ func (a *autoscaling) covers(i int, short int64) (covered, unsure bool) {
 // place ask for, and whether it is unsure that each finds one there. It is
 // sure when the nodes that may come, all of the size of one there is and
 // empty, hold them all: a new node may be of another size, so too few of
-// them, or too small, are no proof that they do not.
-func (a *autoscaling) holds(left []alike, lacking [3]bool, sizes [][3]int64) (covered, unsure bool) {
+// them, or too small, are no proof that they do not. It is unsure too when
+// ctx ends before the search does.
+func (a *autoscaling) holds(ctx context.Context, left []alike, lacking [3]bool, sizes [][3]int64) (covered, unsure bool) {
 	asked := sum(left)
 	for i := range resources {
 		if !a.adds || !a.unbounded[i] && asked[i] > a.room[i] {
@@ -191,8 +192,20 @@ func (a *autoscaling) holds(left []alike, lacking [3]bool, sizes [][3]int64) (co
 		}
 	}
 	return true, !slices.ContainsFunc(sizes, func(size [3]int64) bool {
+		// A pod too large for an empty node finds a place on none of them.
+		if slices.ContainsFunc(left, func(p alike) bool {
+			return p.asks[ofCPU] > size[ofCPU] || p.asks[ofMemory] > size[ofMemory] || p.asks[ofPods] > size[ofPods]
+		}) {
+			return false
+		}
 		still := left
 		for _, o := range a.offers {
+			if len(still) == 0 {
+				break
+			}
+			if ctx.Err() != nil {
+				return false
+			}
 			if o.bounds(lacking) {
 				still = o.hold(still, size)
 			}

@@ -4,11 +4,13 @@
 package collect_test
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect/collecttest"
@@ -248,6 +250,56 @@ func TestMoreRoomIsNeverWorse(t *testing.T) {
 		if seen[v] == 0 {
 			t.Errorf("no cluster of the table is %s: it proves nothing of it", v)
 		}
+	}
+}
+
+// Nodes of one type differ by a MiB: each type keeps a size among the ten, the
+// one with the least memory. A room that pays for no node of the largest type
+// is then a proof for the pods that one holds, and still a doubt for those
+// that only the larger ones of a type hold.
+func TestNodesOfOneTypeAlmostAlike(t *testing.T) {
+	const mib = 1.0 / 1024
+	machines := append(make([]machine, 0, 25), machine{cores: 32, memory: 128, placed: 32, used: 128})
+	for i := range 12 {
+		for _, m := range []machine{{cores: 2, memory: 8}, {cores: 4, memory: 16}} {
+			m.memory += float64(i) * mib
+			m.placed, m.used = m.cores, m.memory
+			machines = append(machines, m)
+		}
+	}
+	// 104 cores, and 25 more: six nodes of 4.
+	room := pool("general", "limits: {cpu: 129, memory: 10Ti}", "resources: {cpu: '104', memory: 417Gi}, nodes: 25", "True")
+	for memory, want := range map[string]string{"1Gi": isReady, "16Gi": isReady, "16387Mi": isUnknown} {
+		in := loaded(t, 300)
+		in.Clusters[0].Endpoint.CoachNodePools = true
+		res := reviewed(t, in, asking("3500m", memory)+room, onNodes(machines, busy(3.5)))
+		if got := string(res.Verdicts[0].Verdict); got != want {
+			t.Errorf("pods of %s: %s, want %s: %q", memory, got, want, ofNodes(t, res))
+		}
+	}
+}
+
+// atItsEnd is a review's context whose end is always now, and never passed:
+// half of the time it has left is none.
+type atItsEnd struct{ context.Context }
+
+func (atItsEnd) Deadline() (time.Time, bool) { return time.Now(), true }
+
+// When the time to search the nodes that may come is over, the review still
+// ends, and the peak says that their room is not known.
+func TestReviewEndsWithoutTheSearch(t *testing.T) {
+	nodes := append(times(4, machine{cores: 4, memory: 16, placed: 3.5}), times(10, machine{cores: 4, memory: 16, placed: 3.6})...)
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want []string
+	}{
+		{"time to search", t.Context(), []string{isReady}},
+		{"no time to search", atItsEnd{t.Context()}, []string{"N-AUTO Watch: podsWithoutPlace=2 podsToPlaceWithMargin=6 cpuWithoutPlace=1 cpuRoom=992 memoryWithoutPlace=536870912 memoryRoom=unbounded", unknownRoom, isUnknown}},
+	} {
+		in := loaded(t, 300)
+		in.Clusters[0].Endpoint.CoachNodePools = true
+		expect(t, tc.name, ofNodes(t, reviewedIn(tc.ctx, t, in, ready+pool("general", "limits: {cpu: 1000}", used, "True"), onNodes(nodes))), tc.want)
 	}
 }
 
