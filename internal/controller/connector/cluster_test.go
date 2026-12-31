@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -151,6 +153,32 @@ func TestRemoteClusterConnector(t *testing.T) {
 		})
 	}
 	guard.Store(guardAnswer{http.StatusOK, cleanGuard})
+
+	respec := func(cluster string) {
+		h.must(h.c.Patch(h.ctx, h.get(eastName), client.RawPatch(types.MergePatchType, []byte(`{"spec":{"cluster":`+cluster+`}}`))))
+	}
+	t.Run("an alert token's name no Secret can have is said, with the rest of the status", func(t *testing.T) {
+		respec(`{"alertTokenSecretRef":{"name":"a/b"}}`)
+		cond := h.waitCondition(eastName, v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonAlertTokenNotAllowed)
+		if !strings.Contains(cond.Message, "alertTokenSecretRef names a/b, which is not a valid Secret name") {
+			t.Errorf("message %q", cond.Message)
+		}
+		h.waitCondition(eastName, v1alpha1.ConditionReachable, metav1.ConditionTrue, "")
+		respec(`{"alertTokenSecretRef":null}`)
+		h.waitCondition(eastName, v1alpha1.ConditionReady, metav1.ConditionTrue, "")
+	})
+	t.Run("a TLS Secret's name no Secret can have leaves no tool set accepted", func(t *testing.T) {
+		if h.get(eastName).Status.ToolsDigest == "" {
+			t.Fatal("no tool set accepted before")
+		}
+		respec(`{"tls":{"caSecretRef":{"name":"a/b"}}}`)
+		h.waitCondition(eastName, v1alpha1.ConditionReachable, metav1.ConditionFalse, ReasonTLSMaterialMissing)
+		if d := h.get(eastName).Status.ToolsDigest; d != "" {
+			t.Errorf("the last tool set stands: %s", d)
+		}
+		respec(`{"tls":{"caSecretRef":{"name":"` + eastCA + `"}}}`)
+		h.waitCondition(eastName, v1alpha1.ConditionReady, metav1.ConditionTrue, "")
+	})
 
 	t.Run("a second connector with the same cluster name is ClusterNameTaken", func(t *testing.T) {
 		h.connector("east-again", spec)

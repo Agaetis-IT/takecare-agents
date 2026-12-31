@@ -795,6 +795,20 @@ func TestConnectorsThatCannotWork(t *testing.T) {
 		h.lister.twice.Store(false)
 		accepted()
 	})
+	t.Run("a header Secret's name no Secret can have, after an accepted round", func(t *testing.T) {
+		accepted()
+		rename := func(name string) {
+			h.must(h.c.Patch(h.ctx, h.get("tickets"), client.RawPatch(types.MergePatchType, fmt.Appendf(nil,
+				`{"spec":{"mcp":{"headersFrom":[{"name":"Authorization","secretKeyRef":{"name":%q,"key":"token"}}]}}}`, name))))
+		}
+		rename("a/b")
+		h.waitCondition("tickets", v1alpha1.ConditionReachable, metav1.ConditionFalse, ReasonSecretMissing)
+		if c := h.get("tickets"); c.Status.ToolsDigest != "" {
+			t.Errorf("the last tool set stands: %s", c.Status.ToolsDigest)
+		}
+		rename(ticketsKey)
+		accepted()
+	})
 	t.Run("a server that goes away", func(t *testing.T) {
 		srv.Close()
 		h.must(h.c.Patch(h.ctx, h.get("tickets"), client.RawPatch(types.MergePatchType, []byte(`{"spec":{"description":"down"}}`))))

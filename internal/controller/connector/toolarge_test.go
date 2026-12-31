@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	kevents "k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -156,5 +157,65 @@ func TestAStatusRefusedForLongSaysItOnce(t *testing.T) {
 	f.round(t, r, conn, "Lists tickets.")
 	if n := relaxed(); n != 1 {
 		t.Errorf("said %d times for a changed spec", n)
+	}
+}
+
+// failingPatch is an API whose applies fail with err.
+type failingPatch struct {
+	client.Client
+	err error
+}
+
+func (f failingPatch) Patch(context.Context, client.Object, client.Patch, ...client.PatchOption) error {
+	return f.err
+}
+
+// A gateway backend the API server refuses for what it holds leaves no tool
+// set accepted; an error that may pass leaves the last status, to be retried.
+func TestABackendRefusedKeepsNoToolSet(t *testing.T) {
+	kind := backendGVK.GroupKind()
+	for name, tc := range map[string]struct {
+		err  error
+		good bool // refused for good
+	}{
+		"invalid":     {apierrors.NewInvalid(kind, "mcp-tickets", nil), true},
+		"malformed":   {apierrors.NewBadRequest("unknown field"), true},
+		"too large":   {apierrors.NewRequestEntityTooLargeError("limit is 3145728"), true},
+		"unavailable": {apierrors.NewServiceUnavailable("starting"), false},
+		"forbidden":   {apierrors.NewForbidden(schema.GroupResource{Group: kind.Group}, "mcp-tickets", errors.New("no role")), false},
+		"no type":     {errors.New("connection refused"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn := &v1alpha1.TakeCareConnector{Name: "tickets", Namespace: operatorNS, UID: "one", Generation: 1, Spec: metricsSpec()}
+			f := newRefusing(t, conn)
+			r := &Reconciler{Client: f, Recorder: kevents.NewFakeRecorder(16), OperatorNamespace: operatorNS}
+			_, c := f.round(t, r, conn, "Lists tickets.")
+			digest := c.Status.ToolsDigest
+			if digest == "" {
+				t.Fatalf("the first round: %+v", c.Status)
+			}
+			r.Client = failingPatch{f, tc.err}
+			res, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(conn)})
+			if gerr := f.Get(t.Context(), client.ObjectKeyFromObject(conn), c); gerr != nil {
+				t.Fatal(gerr)
+			}
+			if !tc.good {
+				if !errors.Is(err, tc.err) || c.Status.ToolsDigest != digest {
+					t.Errorf("digest %q, %v", c.Status.ToolsDigest, err)
+				}
+				return
+			}
+			if err != nil || c.Status.ToolsDigest != "" || res.RequeueAfter != requeueNotReady {
+				t.Errorf("digest %q, read again after %v, %v", c.Status.ToolsDigest, res.RequeueAfter, err)
+			}
+			for _, kind := range []string{v1alpha1.ConditionReachable, ConditionBackendAccepted} {
+				if cond := meta.FindStatusCondition(c.Status.Conditions, kind); cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != ReasonBackendRefused {
+					t.Errorf("%s: %+v", kind, cond)
+				}
+			}
+			if cond := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionReady); cond.Status != metav1.ConditionFalse || !strings.Contains(cond.Message, "refused the gateway backend") {
+				t.Errorf("Ready: %+v", cond)
+			}
+		})
 	}
 }

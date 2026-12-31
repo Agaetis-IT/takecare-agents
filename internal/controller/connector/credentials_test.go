@@ -5,18 +5,21 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
@@ -24,6 +27,7 @@ import (
 const (
 	credNS      = "takecare-system"
 	connTickets = "tickets"
+	eastAlerts  = "east-alerts"
 	ticketsKey  = "tickets-token"
 	ropeTLS     = "the TLS material of the Gateway takecare-rope"
 )
@@ -93,7 +97,7 @@ func TestHeaderValues(t *testing.T) {
 			Spec: v1alpha1.TakeCareConnectorSpec{
 				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster},
 				MCP:   v1alpha1.MCPSpec{URL: "https://east.example.com/mcp"},
-				Cluster: &v1alpha1.ClusterSpec{Name: eastName, AlertTokenSecretRef: &v1alpha1.SecretRef{Name: "east-alerts"}, TLS: v1alpha1.ClusterTLS{
+				Cluster: &v1alpha1.ClusterSpec{Name: eastName, AlertTokenSecretRef: &v1alpha1.SecretRef{Name: eastAlerts}, TLS: v1alpha1.ClusterTLS{
 					CASecretRef: v1alpha1.SecretRef{Name: "east-ca"}, ClientCertSecretRef: v1alpha1.SecretRef{Name: "east-client"},
 				}},
 			},
@@ -136,7 +140,7 @@ func TestHeaderValues(t *testing.T) {
 		{"an add-on's token, with the label", "slack-bot", connTickets, "", "", ReasonSecretNotAllowed, "the Deployment takecare-addon-report-slack uses"},
 		{"a mounted CA bundle, with the label", corpCA, connTickets, "", "", ReasonSecretNotAllowed, "the Deployment takecare-operator uses"},
 		{"a cluster's TLS material, with the label", "east-client", connTickets, "", "", ReasonSecretNotAllowed, "the TLS material of connector east"},
-		{"a cluster's alert token, with the label", "east-alerts", connTickets, "", "", ReasonSecretNotAllowed, "the alert token of connector east"},
+		{"a cluster's alert token, with the label", eastAlerts, connTickets, "", "", ReasonSecretNotAllowed, "the alert token of connector east"},
 		{"a Gateway listener's certificate, with the label", "rope-tls", connTickets, "", "", ReasonSecretNotAllowed, ropeTLS},
 		{"a Gateway listener's certificate named with its kind and namespace", "rope-tls-2", connTickets, "", "", ReasonSecretNotAllowed, ropeTLS},
 		{"a Gateway's backend client certificate, with the label", "gateway-client", connTickets, "", "", ReasonSecretNotAllowed, ropeTLS},
@@ -200,11 +204,11 @@ func TestAlertTokens(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	objs := []client.Object{
 		secret(DefaultAlertsTokenSecret, "", "intake"),
-		secret("east-alerts", "", eastName),
+		secret(eastAlerts, "", eastName),
 		secret("west-alerts", "", eastName),  // the same value as east's, newer
 		secret("north-alerts", "", "intake"), // the intake's value
 		clusterWithToken("west", "west-alerts", t0.Add(time.Hour)),
-		clusterWithToken(eastName, "east-alerts", t0),
+		clusterWithToken(eastName, eastAlerts, t0),
 		clusterWithToken("north", "north-alerts", t0),
 		clusterWithToken("south", DefaultAlertsTokenSecret, t0),
 		clusterWithToken("ring", "east-client", t0), // another connector's TLS material
@@ -250,5 +254,67 @@ func TestAlertTokens(t *testing.T) {
 	}
 	if tokens[0].Connector != eastName {
 		t.Errorf("not in age order: %s first", tokens[0].Connector)
+	}
+}
+
+// A name no Secret can have refuses its own connector's token and says so;
+// the others keep theirs. The refused connector holds no value: a newer one
+// with the value it had is taken, as with a missing Secret, while the older
+// one's status names the fault.
+func TestAlertTokensNameNoSecretCanHave(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, name := range []string{"a/b", "..", "a%b", "East_Alerts", strings.Repeat("a", 254)} {
+		c := fakeReader(t,
+			secret(DefaultAlertsTokenSecret, "", "intake"),
+			secret("west-alerts", "", "west"),
+			secret("north-alerts", "", "west"),
+			clusterWithToken(eastName, name, t0),
+			clusterWithToken("west", "west-alerts", t0.Add(time.Hour)),
+			clusterWithToken("north", "north-alerts", t0.Add(2*time.Hour)),
+		)
+		own, tokens, err := AlertTokens(t.Context(), c, credNS, "")
+		if err != nil || string(own) != "intake" || len(tokens) != 3 {
+			t.Fatalf("%.20s: own %q, %+v, %v", name, own, tokens, err)
+		}
+		if east := tokens[0]; east.Connector != eastName || east.Token != nil || !strings.Contains(east.Refused, "alertTokenSecretRef names "+name+", which is not a valid Secret name") {
+			t.Errorf("%.20s: %+v", name, east)
+		}
+		if west := tokens[1]; west.Refused != "" || string(west.Token) != "west" {
+			t.Errorf("%.20s: west %+v", name, west)
+		}
+		if north := tokens[2]; north.Token != nil || !strings.Contains(north.Refused, "the same as connector west's") {
+			t.Errorf("%.20s: north %+v", name, north)
+		}
+	}
+}
+
+// A read that may succeed later refuses nobody and gives no token at all:
+// a newer connector with the unread value does not take it meanwhile.
+func TestAlertTokensReadLater(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	secrets := corev1.Resource("secrets")
+	for name, failure := range map[string]error{
+		"timeout":     apierrors.NewTimeoutError("slow", 1),
+		"unavailable": apierrors.NewServiceUnavailable("starting"),
+		"forbidden":   apierrors.NewForbidden(secrets, eastAlerts, errors.New("no role")),
+		"no type":     errors.New("connection refused"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := fakeReader(t,
+				secret(eastAlerts, "", "shared"),
+				secret("west-alerts", "", "shared"),
+				clusterWithToken(eastName, eastAlerts, t0),
+				clusterWithToken("west", "west-alerts", t0.Add(time.Hour)),
+			).(client.WithWatch)
+			c := interceptor.NewClient(base, interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if key.Name == eastAlerts {
+					return failure
+				}
+				return c.Get(ctx, key, obj, opts...)
+			}})
+			if _, tokens, err := AlertTokens(t.Context(), c, credNS, ""); !errors.Is(err, failure) || tokens != nil {
+				t.Errorf("tokens %+v, %v", tokens, err)
+			}
+		})
 	}
 }

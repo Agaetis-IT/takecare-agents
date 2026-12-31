@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -213,6 +214,17 @@ func podSecrets(spec *corev1.PodSpec) []string {
 	return out
 }
 
+// secretNameProblem says why no Secret can have this name, or "". It is
+// asked before the read: the client refuses some of these names itself, with
+// an error of no type, which nothing tells from a failed read; the API server
+// answers the others with a plain "not found".
+func secretNameProblem(name string) string {
+	if len(validation.IsDNS1123Subdomain(name)) == 0 {
+		return ""
+	}
+	return External(name) + ", which is not a valid Secret name (lower case letters, digits, '-' and '.', 253 characters at most)"
+}
+
 // headerValues reads a url connector's headers from their Secrets (ADR
 // 0037): the url must be https, and each Secret must be bound to the
 // connector by its label, be of type Opaque and not be one of the
@@ -237,6 +249,9 @@ func headerValues(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareC
 		name := h.SecretKeyRef.Name
 		if what, ok := denied[name]; ok {
 			return nil, ReasonSecretNotAllowed, fmt.Sprintf("header %s: Secret %s/%s is %s, never sent as a connector's header", h.Name, conn.Namespace, name, what), nil
+		}
+		if problem := secretNameProblem(name); problem != "" {
+			return nil, ReasonSecretMissing, fmt.Sprintf("header %s: secretKeyRef names %s", h.Name, problem), nil
 		}
 		var secret corev1.Secret
 		if err := c.Get(ctx, client.ObjectKey{Namespace: conn.Namespace, Name: name}, &secret); err != nil {
@@ -287,6 +302,12 @@ type AlertToken struct {
 // intake's or an
 // older connector's (by creation time, then name): the first one keeps
 // it, so a newer connector never takes an existing cluster's alerts away.
+// A name no Secret can have is that connector's own fault, which no retry
+// repairs: its token alone is refused. It then holds no value, as with a
+// missing Secret, and says so in its status. Any other failed read (a
+// timeout, an unavailable API server, a missing right) fails the whole call,
+// to be tried again: going on without a value that may exist would give it
+// to a newer connector.
 // intakeSecret names the intake's token Secret; empty:
 // DefaultAlertsTokenSecret.
 func AlertTokens(ctx context.Context, c client.Reader, ns, intakeSecret string) ([]byte, []AlertToken, error) {
@@ -333,6 +354,11 @@ func AlertTokens(ctx context.Context, c client.Reader, ns, intakeSecret string) 
 		name := conn.Spec.Cluster.AlertTokenSecretRef.Name
 		if what, ok := denied[name]; ok {
 			t.Refused = fmt.Sprintf("alertTokenSecretRef names %s, %s: give the cluster a token of its own", name, what)
+			out = append(out, t)
+			continue
+		}
+		if problem := secretNameProblem(name); problem != "" {
+			t.Refused = fmt.Sprintf("alertTokenSecretRef names %s: the cluster has no alert token until it names an existing Secret", problem)
 			out = append(out, t)
 			continue
 		}

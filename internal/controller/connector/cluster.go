@@ -88,6 +88,9 @@ type cachedClient struct {
 // secretKeys reads a Secret that must hold the keys; its absence, or a
 // key's, is a problem named for the status.
 func (r *Reconciler) secretKeys(ctx context.Context, namespace, name string, keys ...string) (*corev1.Secret, string, error) {
+	if problem := secretNameProblem(name); problem != "" {
+		return nil, "cluster.tls names " + problem, nil
+	}
 	var s corev1.Secret
 	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &s); err != nil {
 		if apierrors.IsNotFound(err) {
