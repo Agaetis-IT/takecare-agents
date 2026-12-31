@@ -72,4 +72,11 @@ func TestRulesCallCELTable(t *testing.T) {
 	if !admits(map[string]any{}) || !admits(toolCall("get_targets", map[string]any{})) {
 		t.Error("the rule refuses a request that is not a get_rules call")
 	}
+	// The one other call it refuses, whatever its arguments: the canary that
+	// tells the gateway's 403 from a server's.
+	for _, tt := range cases {
+		if admits(toolCall(mcp.CanaryTool, tt.Args)) {
+			t.Errorf("the rule admits the canary's tool with %v", tt.Args)
+		}
+	}
 }

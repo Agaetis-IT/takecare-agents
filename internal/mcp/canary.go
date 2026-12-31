@@ -42,14 +42,15 @@ func canaryArgs() map[string]any {
 	return map[string]any{"type": "alert", "exclude_alerts": true, "takecare_canary": true}
 }
 
-// CallRuleCanary sends the one call the gateway's argument rule on a
-// metrics route must refuse (spec 10 §8) and says what the gateway did,
-// from the HTTP status of the tools/call: the SDK reports a 403 as text
-// only. It is one of the three canaries, the only calls that skip Allowed;
-// its tool and arguments are fixed. The answer, if any, is dropped unread. The status
-// is 0 when no tools/call response came back.
+// CallRuleCanary sends the calls the gateway's argument rule on a metrics
+// route must refuse (spec 10 §8), to CanaryTool then to get_rules, and says
+// the worst of what the gateway did, from the HTTP status of each
+// tools/call: the SDK reports a 403 as text only. It is one of the three
+// proofs, the only calls that skip Allowed; their tools and arguments are
+// fixed. The answers, if any, are dropped unread. The status is that
+// verdict's, 0 when no tools/call response came back.
 func (c *Client) CallRuleCanary(ctx context.Context, ep Endpoint) (CanaryVerdict, int) {
-	return c.canary(ctx, ep, RulesTool, canaryArgs())
+	return c.canaries(ctx, ep, canaryCall{CanaryTool, canaryArgs()}, canaryCall{RulesTool, canaryArgs()})
 }
 
 // ProposeCanaryRepository is the repository the propose canary names: no
@@ -72,18 +73,21 @@ func proposeCanaryArgs() map[string]any {
 	}
 }
 
-// ProposeCanary sends the one call the gateway's argument rule on a
-// Mécano's propose route must refuse (spec 12 §6.4) and says what the
-// gateway did, as CallRuleCanary does: only CanaryRefused (a 403) proves
-// the rule. Let through, the propose server refuses the unlisted
-// repository before any forge call. It skips Allowed; its tool and
-// arguments are fixed.
+// ProposeCanary sends the calls the gateway's argument rule on a Mécano's
+// propose route must refuse (spec 12 §6.4), to CanaryTool then to
+// propose_change, and says what the gateway did, as CallRuleCanary does:
+// only CanaryRefused (a 403 to both) proves the rule. Let through, the
+// propose server refuses the unlisted repository before any forge call.
+// They skip Allowed; their tools and arguments are fixed.
 func (c *Client) ProposeCanary(ctx context.Context, ep Endpoint) (CanaryVerdict, int) {
-	return c.canary(ctx, ep, ProposeTool, proposeCanaryArgs())
+	return c.canaries(ctx, ep, canaryCall{CanaryTool, proposeCanaryArgs()}, canaryCall{ProposeTool, proposeCanaryArgs()})
 }
 
-// noTool is a tool of ours that no server has and no route lists.
-const noTool = "takecare_canary"
+// CanaryTool is a tool of ours that no server has and no route lists. Each
+// rule refuses it, so that its 403 is the gateway's and not the server's:
+// without the rule, the route's tool list refuses the call (CanaryClosed)
+// and the server never sees it.
+const CanaryTool = "takecare_canary"
 
 // QueryCanaries sends the calls the rule on a Coach's metrics route must
 // refuse, and says the worst of what the gateway did with them: only a
@@ -103,9 +107,24 @@ func (c *Client) QueryCanaries(ctx context.Context, ep Endpoint, admitted map[st
 	if err != nil {
 		return CanaryPending, 0
 	}
-	worst, code := c.canary(ctx, ep, noTool, admitted)
+	all := []canaryCall{{CanaryTool, admitted}}
 	for _, args := range calls {
-		if v, status := c.canary(ctx, ep, ep.CoachQueries.Tool(), args); slices.Index(bySeverity, v) > slices.Index(bySeverity, worst) {
+		all = append(all, canaryCall{ep.CoachQueries.Tool(), args})
+	}
+	return c.canaries(ctx, ep, all...)
+}
+
+// canaryCall is one call a rule must refuse.
+type canaryCall struct {
+	tool string
+	args map[string]any
+}
+
+// canaries sends the calls in order and says the worst of the verdicts,
+// the first of two alike, with its status.
+func (c *Client) canaries(ctx context.Context, ep Endpoint, calls ...canaryCall) (worst CanaryVerdict, code int) {
+	for i, call := range calls {
+		if v, status := c.canary(ctx, ep, call.tool, call.args); i == 0 || slices.Index(bySeverity, v) > slices.Index(bySeverity, worst) {
 			worst, code = v, status
 		}
 	}

@@ -1606,6 +1606,8 @@ EOF
     check "get_rules with ${bad} is refused by the gateway's argument rule (403)" \
       mcp_forbidden kagent smoke-a2a "${iroute}/prometheus" get_rules "$bad"
   done
+  check "the canary's tool, which no server has, is refused by the argument rule on the metrics route (403)" \
+    mcp_forbidden kagent smoke-a2a "${iroute}/prometheus" takecare_canary '{"type":"alert","exclude_alerts":true,"takecare_canary":true}'
   # The table the operator's client check and the rule's CEL test read
   # (internal/mcp/testdata/rules-args.json), against the pinned gateway: a
   # value of the wrong type is an evaluation error, which must refuse.
@@ -3335,7 +3337,7 @@ down() {
 # parallel jobs: job-a (install, then the check list) and job-b (install,
 # the fixtures, the upgrade, the check list again, the customer connector
 # and the front). Together they run every check of all.
-CHECKS_INSTALL=371 CHECKS_UPGRADE=371 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
+CHECKS_INSTALL=372 CHECKS_UPGRADE=372 CHECKS_URL=7 CHECKS_CLUSTER=5 CHECKS_ROPE=39
 CHECKS_JOB_A=$CHECKS_INSTALL
 CHECKS_JOB_B=$((CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
 CHECKS_ALL=$((CHECKS_INSTALL + CHECKS_UPGRADE + CHECKS_URL + CHECKS_CLUSTER + CHECKS_ROPE))
