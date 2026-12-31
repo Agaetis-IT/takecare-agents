@@ -4,7 +4,7 @@
 |---|---|
 | Status | Accepted; amended for the vulnerability watch with ADR 0040 (Accepted): the sections of the watch (§5.8, the watch's parts of §6.1, §6.3 and §7, §6.5, §8.1, §13, lots AV1 to AV6 of §14) |
 | Date | 2026-12-05; amended 2026-12-14 |
-| Release | `Apprentice` from 0.8.0, whole (lots PT1 to PT3: the 15 checks, its Markers proposed in its status): it was planned for 1.0 and shipped earlier, and the product owner's decisions quoted below keep their words; the watch of the agent platform (ADV-01, §5.8) in 1.0, lots AV1 to AV5 in 0.14.0 and AV6 (mirrors) in 0.15.0 (§14); `Practitioner` aimed at 1.1, after the engine comparison (§10), with the Markers' pull request; `Expert` later |
+| Release | `Apprentice` from 0.8.0, whole (lots PT1 to PT3: the 15 checks, its Markers proposed in its status): it was planned for 1.0 and shipped earlier, and the product owner's decisions quoted below keep their words; the watch of the agent platform (ADV-01, §5.8) from 0.14.0 (lots AV1 to AV5), its mirrors in 0.15.0 (lot AV6, §14); `Practitioner` aimed at 1.1, after the engine comparison (§10), with the Markers' pull request; `Expert` later |
 | Related decisions | ADR 0004, 0006, 0008, 0013, 0014, 0015, 0019, 0020, 0026, 0029; the Pisteur's role ADR (0028), accepted with this spec; ADR 0040 (vulnerability management, amends ADR 0028); specs 04, 05, 06 (§5, §11), 07, 08, 09, 10 (§7, §8), 12 (§4, §6, §7.1), 15, 16 (§17, lot G6), 18 (§3, §6) |
 
 ## 1. Purpose
@@ -111,7 +111,7 @@ A sweep also runs, debounced by 60 seconds, when an object the operator already 
 
 | Level | What the Pisteur does | Output | Model |
 |---|---|---|---|
-| `Apprentice` (from 0.8.0) | Model-free, read-only checks of the agent platform (§5); in 1.0, the watch: its inventory crossed with the advisories, version ranges matched by code (§5.8) | findings, their routes and proposed Markers in its status and its ConfigMap (§6) | none |
+| `Apprentice` (from 0.8.0) | Model-free, read-only checks of the agent platform (§5); from 0.14.0, the watch: its inventory crossed with the advisories, version ranges matched by code (§5.8) | findings, their routes and proposed Markers in its status and its ConfigMap (§6) | none |
 | `Practitioner` (aimed at 1.1) | Attacks a copy of an agent with the fixed, versioned corpus (§11), then, later, with variants a model generates through the gateway; after 1.0, a model judges whether an advisory applies to how the component is configured and used, and may only lower a finding's priority, with its reason recorded, never remove it | an attack campaign's record; the Markers proposed by pull request, on a path of its own designed before any code (§6.4) | none, then the variant generator's and the applicability judge's, through the gateway (ADR 0004) |
 | `Expert` | Replays its attacks on a copy at every change of an agent, its model, a tool or a Marker, and says what the change opened or closed | the same, per change | the same |
 
@@ -382,8 +382,8 @@ Each finding's `routeTo` is written by the operator, in code, from the component
 
 | Component | Routed to | What the role does with it | When |
 |---|---|---|---|
-| agent platform (an equipment list's MCP server, a TakeCare shipped component) | the Intendant | proposes the fixed version as an update of the equipment list entry, by its usual proposal (spec 18 §6, spec 10 §7; lot AV5) | 1.0 |
-| agent platform | the Ranger | its status counts the open advisories on gateway components: agentgateway itself and the MCP servers behind the gateway's routes (the equipment list's servers, `kubernetes-mcp-server` in §6.1's example); no proposed Marker (below) | 1.0 |
+| agent platform (an equipment list's MCP server, a TakeCare shipped component) | the Intendant | proposes the fixed version as an update of the equipment list entry, by its usual proposal (spec 18 §6, spec 10 §7; lot AV5) | 0.14.0 |
+| agent platform | the Ranger | its status counts the open advisories on gateway components: agentgateway itself and the MCP servers behind the gateway's routes (the equipment list's servers, `kubernetes-mcp-server` in §6.1's example); no proposed Marker (below) | 0.14.0 |
 | infrastructure | the platform Team's Mécano | applies the fix through its own levels and write path (spec 12 §6) | after 1.0 |
 | application | the owning Team's Mécano | the same | after 1.0 |
 
@@ -630,7 +630,7 @@ PT1 is opened as one pull request with PT1a and PT1b as separate commits; it is 
 
 `Practitioner` (aimed at 1.1), not estimated here: **PT4** the engine comparison and its ADR (§10); **PT5** the copy (§9); **PT6** the corpus's first slice and the runner; **PT7** the campaign record; the Markers' pull request once its own design is accepted (§6.4); then the other families and the MCP attacks. Each waits for lot G6 and for the engine ADR.
 
-**The watch of the agent platform (ADR 0040)**, in 1.0: about 2,840 lines of code and 3,080 of tests, in six code lots after AV0, each one pull request under about 1,500 lines of code. Sizes are estimates; a lot heading past its bound is split at a seam proposed before it is written.
+**The watch of the agent platform (ADR 0040)**, in 0.14.0 and 0.15.0: about 2,840 lines of code and 3,080 of tests, in six code lots after AV0, each one pull request under about 1,500 lines of code. Sizes are estimates; a lot heading past its bound is split at a seam proposed before it is written.
 
 | Lot | Milestone | Content | Size (code / tests) | Needs at its build | Depends on |
 |---|---|---|---|---|---|

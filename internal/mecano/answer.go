@@ -542,8 +542,8 @@ func cut(s string, n int) string {
 }
 
 // FindingIDs is the set of a maintenance's finding ids, sorted: the
-// Service log is the set of these ids across a Mécano's maintenances
-// (spec 12 §2).
+// Service schedule is the set of these ids across a Mécano's
+// maintenances (spec 12 §2).
 func FindingIDs(findings []v1alpha1.MaintenanceFinding) []string {
 	ids := make([]string, 0, len(findings))
 	for _, f := range findings {

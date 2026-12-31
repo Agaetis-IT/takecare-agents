@@ -100,7 +100,7 @@ The ten roles, their natures and their steps are in the concept → build mappin
 | Guardrail | a `TakeCare<Role>` kind embedding `GuardrailCommonSpec` | A role that configures a control around the agents, with no agent of its own (Ranger, Psy); the Pisteur, the third guardrail, embeds `RoleCommonSpec` instead (ADR 0028); spec 06 |
 | Exercise | no kind | What the roles practise with (Bootcamp, Stress Test, Handover): a scenery, scenarios, scripts and reports, run with the customer's teams on a copy or without touching anything; tooling only; spec 06 |
 | Pillar | no kind | A grouping of roles: Govern, Prepare, Heal |
-| Equipment | no kind | Names for things the product already has (Map, Bib, Markers, Logbook, Bag, Topo, First-aid kit, Rehab, Service log, Plan, Ration); spec 06 §11 |
+| Equipment | no kind | Names for things the product already has (Map, Bib, Markers, Logbook, Bag, Topo, First-aid kit, Rehab, Service schedule, Plan, Ration); spec 06 §11 |
 | Place | no kind | Base camp: `TakeCarePlatform` and what the customer's Git holds (ADR 0019); no agent registry is installed. Training ground: the replay and simulation bench, of which the demo mode is the first version; spec 06 §11 |
 | Run status | `RunStatus` | The status every agent role's record shares: phase, times, engine, usage, trace, conditions; spec 06 §3 |
 
