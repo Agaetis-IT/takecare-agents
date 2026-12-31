@@ -273,7 +273,7 @@ func (s *stage) play(changes ...func(*Runner)) {
 	s.t.Helper()
 	queue := runs.NewQueue(8)
 	s.w = &Runner{
-		Client: s.op, Reader: s.live, Queue: queue, Caller: s.ground, Runs: s.engine, EngineKind: "kagent", EngineNamespace: engineNS,
+		Client: s.op, Reader: s.live, Namespace: ns, Queue: queue, Caller: s.ground, Runs: s.engine, EngineKind: "kagent", EngineNamespace: engineNS,
 		Interval: 10 * time.Millisecond, GateRetry: 20 * time.Millisecond, SendRetryWait: 10 * time.Millisecond, Clock: s.clock, Now: s.clock.Now,
 	}
 	for _, change := range changes {

@@ -160,6 +160,12 @@ func (p *proofStage) resumedAhead() {
 	eventually(p.t, "the second attempt", func() (bool, string) {
 		return p.phase(replayed, v1alpha1.RunRunning, "").Status.Attempts == 2, ""
 	})
+	// Listed under the operator's own rights.
+	p.logged.Lock()
+	if slices.ContainsFunc(p.logs, func(l string) bool { return strings.Contains(l, "list the records to resume") }) {
+		p.t.Errorf("logs %q", p.logs)
+	}
+	p.logged.Unlock()
 	// A second look: the first found that policy not in force.
 	eventually(p.t, "the policies read again", func() (bool, string) { return p.reads.n.Load() >= 2, "" })
 	if rv := p.phase(replayed, v1alpha1.RunRunning, ""); collected(&rv.Status) {
