@@ -154,6 +154,74 @@ func TestARunWritesOnItsOwnTurnOnly(t *testing.T) {
 	}
 }
 
+// A task this run's send opened, but that it may not record, is canceled,
+// unless the record already holds it: the next leader took the turn again,
+// found that task and follows it. The run writes nothing either way.
+func TestARefusedTaskIsCanceledUnlessFollowed(t *testing.T) {
+	t.Parallel()
+	const name = "guide-platform-leaders"
+	holds := func(taskID string) *v1alpha1.EngineRun {
+		return &v1alpha1.EngineRun{Kind: engineKagent, Agent: "another-rendering", TaskID: taskID}
+	}
+	for what, tc := range map[string]struct {
+		again    bool // another record of the name
+		change   func(*v1alpha1.TakeCareConversationStatus)
+		canceled []string
+	}{
+		"taken again, its task recorded":      {change: func(st *v1alpha1.TakeCareConversationStatus) { st.Attempts++; st.Engine = holds(firstTask) }},
+		"taken again, no task recorded yet":   {change: func(st *v1alpha1.TakeCareConversationStatus) { st.Attempts++ }, canceled: []string{firstTask}},
+		"taken again, another task recorded":  {change: func(st *v1alpha1.TakeCareConversationStatus) { st.Attempts++; st.Engine = holds("task-other") }, canceled: []string{firstTask}},
+		"another record that names its task":  {again: true, change: func(st *v1alpha1.TakeCareConversationStatus) { st.Engine = holds(firstTask) }, canceled: []string{firstTask}},
+		"the same attempt, failed meanwhile":  {change: func(st *v1alpha1.TakeCareConversationStatus) { st.Phase = v1alpha1.RunFailed }, canceled: []string{firstTask}},
+		"the same attempt, back in the queue": {change: func(st *v1alpha1.TakeCareConversationStatus) { st.Phase = v1alpha1.RunQueued }, canceled: []string{firstTask}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			f := newRunner(t, engine.Result{}, readyGuide(), personTurn(name, 1))
+			key := client.ObjectKey{Namespace: ns, Name: name}
+			var stored v1alpha1.TakeCareConversation
+			e := &hookedEngine{result: engine.Result{Outcome: engine.OutcomeCompleted, Text: done}}
+			e.start = func() {
+				if tc.again {
+					if err := createAgain(t.Context(), f.c, name); err != nil {
+						t.Error(err)
+					}
+				}
+				if err := errors.Join(moveOn(t.Context(), f.c, key, tc.change), f.c.Get(t.Context(), key, &stored)); err != nil {
+					t.Error(err)
+				}
+			}
+			f.runner.Runs = e
+			got := f.run(t, name)
+			if len(e.asked) != 1 || !slices.Equal(e.canceled, tc.canceled) {
+				t.Errorf("%d sends, canceled %q, want 1 and %q", len(e.asked), e.canceled, tc.canceled)
+			}
+			if diff := cmp.Diff(stored, got); diff != "" {
+				t.Errorf("the run wrote on what is not its turn (-stored +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// A turn taken again before this run recorded its send is not sent, though
+// the record already holds the next leader's own send, no task known yet.
+func TestATurnTakenAgainIsNotSent(t *testing.T) {
+	t.Parallel()
+	const name = "guide-platform-taken"
+	f := newRunner(t, engine.Result{}, readyGuide(), personTurn(name, 1))
+	f.runner.Reader = &atRead{Reader: f.c, n: 4, hook: func() {
+		if err := moveOn(t.Context(), f.c, client.ObjectKey{Namespace: ns, Name: name}, func(st *v1alpha1.TakeCareConversationStatus) {
+			st.Attempts++
+			st.Engine = &v1alpha1.EngineRun{Kind: engineKagent, Agent: "another-rendering"}
+		}); err != nil {
+			t.Error(err)
+		}
+	}}
+	if got := f.run(t, name); got.Status.Attempts != 2 || len(f.engine.asked) != 0 {
+		t.Errorf("attempt %d, %d sends, want the attempt 2 and none", got.Status.Attempts, len(f.engine.asked))
+	}
+}
+
 // The queuer fails an abandoned turn only as it read it: the next turn,
 // the same one taken again or another record, Running too, stand.
 func TestTheBackstopFailsOnlyTheTurnItRead(t *testing.T) {

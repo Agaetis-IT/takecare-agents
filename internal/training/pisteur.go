@@ -112,38 +112,38 @@ func (s *Swept) Missing() []string {
 
 // Plant puts the flaw of check in the demo's app namespace, in place of
 // the one there, then waits for the next completed sweep and returns what
-// it gave on it. There may be a flaw to heal as soon as made is true, an
-// error or not. The guard comes first, so that every later refusal can
-// remind of the flaw that is there.
-func (t *Trainer) Plant(ctx context.Context, check string) (swept *Swept, made bool, err error) {
+// it gave on it. There may be a flaw to heal as soon as it returns made,
+// what HealMade takes, an error or not. The guard comes first, so that
+// every later refusal can remind of the flaw that is there.
+func (t *Trainer) Plant(ctx context.Context, check string) (swept *Swept, made *Planted, err error) {
 	c, err := t.Guard(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	p, err := plantOf(check)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	v, err := t.NewPisteurView(c)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	pisteur, err := readPisteur(ctx, v)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	ns, err := c.plantNamespace()
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	// A flaw no sweep would find is not planted.
 	switch {
 	case pisteur.Spec.Suspend:
-		return nil, false, errors.New("the demo's Pisteur is suspended: nothing planted")
+		return nil, nil, errors.New("the demo's Pisteur is suspended: nothing planted")
 	case !slices.Contains(pisteur.Spec.Scope.Namespaces, v1alpha1.Namespace(ns)):
-		return nil, false, fmt.Errorf("the demo's Pisteur does not check %s: nothing planted", ns)
+		return nil, nil, fmt.Errorf("the demo's Pisteur does not check %s: nothing planted", ns)
 	}
-	created, made, err := t.replacePlanted(ctx, c, check)
+	made, err = t.replacePlanted(ctx, c, check)
 	if err != nil {
 		return nil, made, err
 	}
@@ -158,7 +158,7 @@ func (t *Trainer) Plant(ctx context.Context, check string) (swept *Swept, made b
 		s := pisteur.Status.LastSweep
 		// Both times are the cluster's, to the second: a sweep started in
 		// the very second of the creation may have read before it.
-		if s == nil || s.Outcome != v1alpha1.SweepCompleted || s.CompletedAt == nil || !s.StartedAt.After(created) {
+		if s == nil || s.Outcome != v1alpha1.SweepCompleted || s.CompletedAt == nil || !s.StartedAt.After(made.Since) {
 			return false, "no sweep completed since the flaw was planted" + sweepText(s), nil
 		}
 		swept.At = s.CompletedAt.Time
@@ -166,36 +166,48 @@ func (t *Trainer) Plant(ctx context.Context, check string) (swept *Swept, made b
 		return true, "", nil
 	})
 	if err != nil {
-		return nil, true, fmt.Errorf("wait for the sweep: %w", err)
+		return nil, made, fmt.Errorf("wait for the sweep: %w", err)
 	}
 	// Read after the sweep: a flaw still there was there during all of it.
 	pl, err := t.planted(ctx, c)
 	if err != nil {
-		return nil, true, fmt.Errorf("read what is planted after the sweep: %w", err)
+		return nil, made, fmt.Errorf("read what is planted after the sweep: %w", err)
 	}
-	swept.Replaced = pl == nil || pl.Check != check || pl.Since.After(created)
-	return swept, true, nil
+	swept.Replaced = pl == nil || pl.replaced(made)
+	return swept, made, nil
 }
 
 // replacePlanted heals what is planted and plants check's flaw, under one
 // lock (runs.lock), so that two terminals never leave two flaws. The lock
 // is released before the wait for a sweep and before any question. It
-// returns when the flaw was created, and whether there may be one.
-func (t *Trainer) replacePlanted(ctx context.Context, c *Cluster, check string) (created time.Time, made bool, err error) {
+// returns the flaw it made, Since its last creation, nil when there is none.
+func (t *Trainer) replacePlanted(ctx context.Context, c *Cluster, check string) (*Planted, error) {
 	lock, err := t.lockRuns(ctx)
 	if err != nil {
-		return created, false, err
+		return nil, fmt.Errorf("nothing was deleted: %w", err)
 	}
 	defer func() { _ = lock.Close() }()
-	if _, err := t.healPlanted(ctx, c); err != nil {
-		return created, false, err
+	if _, err := t.healPlanted(ctx, c, nil); err != nil {
+		return nil, err
 	}
 	pl, err := t.NewPlanter(c, check)
 	if err != nil {
-		return created, false, err
+		return nil, err
 	}
-	created, err = pl.Plant(ctx)
-	return created, true, err
+	made := &Planted{Check: check}
+	made.Since, err = pl.Plant(ctx)
+	if err != nil && made.Since.IsZero() {
+		// The first creation got no answer, but may have been made.
+		if left, lerr := t.planted(ctx, c); lerr == nil && left != nil {
+			made.Since = left.Since
+		}
+	}
+	return made, err
+}
+
+// replaced tells whether p, read on the cluster, is another flaw than made.
+func (p *Planted) replaced(made *Planted) bool {
+	return p.Check != made.Check || p.Since.After(made.Since)
 }
 
 func sweepText(s *v1alpha1.PisteurSweep) string {
@@ -216,14 +228,31 @@ func findingsOn(p *v1alpha1.TakeCarePisteur, namespace string, services []string
 	return out
 }
 
-// Heal deletes the planted flaw, then waits for the sweep that resolves
-// its findings.
-func (t *Trainer) Heal(ctx context.Context) error {
+// Heal deletes the planted flaw, whoever planted it, then waits for the
+// sweep that resolves its findings.
+func (t *Trainer) Heal(ctx context.Context) error { return t.heal(ctx, nil) }
+
+// HealMade is Heal for the flaw Plant made only: one that another command
+// planted in its place stays, and is said.
+func (t *Trainer) HealMade(ctx context.Context, made *Planted) error {
+	err := t.heal(ctx, made)
+	if errors.Is(err, errReplaced) {
+		t.linef("%v: nothing deleted", err)
+		t.SayPlanted(ctx)
+		return nil
+	}
+	return err
+}
+
+// errReplaced: what is planted is not what the command made.
+var errReplaced = errors.New("another command replaced the flaw meanwhile")
+
+func (t *Trainer) heal(ctx context.Context, only *Planted) error {
 	c, err := t.Guard(ctx)
 	if err != nil {
 		return err
 	}
-	pl, err := t.healLocked(ctx, c)
+	pl, err := t.healLocked(ctx, c, only)
 	if err != nil {
 		return err
 	}
@@ -274,19 +303,20 @@ func SweptOnce(p *v1alpha1.TakeCarePisteur) bool {
 // healLocked is healPlanted under runs.lock, so that it never deletes half
 // of what another terminal is planting. The lock is released before any
 // wait for a sweep.
-func (t *Trainer) healLocked(ctx context.Context, c *Cluster) (*Planted, error) {
+func (t *Trainer) healLocked(ctx context.Context, c *Cluster, only *Planted) (*Planted, error) {
 	lock, err := t.lockRuns(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("nothing was deleted: %w", err)
 	}
 	defer func() { _ = lock.Close() }()
-	return t.healPlanted(ctx, c)
+	return t.healPlanted(ctx, c, only)
 }
 
 // healPlanted deletes what is planted, if anything, waits for it to be
-// gone and returns it. It opens the client that deletes only when there is
-// something to. Its caller holds runs.lock.
-func (t *Trainer) healPlanted(ctx context.Context, c *Cluster) (*Planted, error) {
+// gone and returns it; given only, it leaves any other flaw (errReplaced).
+// It opens the client that deletes only when there is something to. Its
+// caller holds runs.lock.
+func (t *Trainer) healPlanted(ctx context.Context, c *Cluster, only *Planted) (*Planted, error) {
 	r, err := t.NewPlants(c)
 	if errors.Is(err, errNoPlantNamespace) {
 		return nil, nil
@@ -297,6 +327,9 @@ func (t *Trainer) healPlanted(ctx context.Context, c *Cluster) (*Planted, error)
 	pl, err := r.Planted(ctx)
 	if err != nil || pl == nil {
 		return nil, err
+	}
+	if only != nil && pl.replaced(only) {
+		return nil, errReplaced
 	}
 	h, err := t.NewHealer(c)
 	if err != nil {

@@ -306,7 +306,7 @@ func (a *app) trainingPlant(ctx context.Context, t *training.Trainer, o *plantOp
 	if err != nil {
 		code = a.fail("%s: %v", name, err)
 	}
-	if !made {
+	if made == nil {
 		// The flaw planted before, if any, is still there.
 		t.RemindPlanted(ctx)
 		return code
@@ -316,11 +316,13 @@ func (a *app) trainingPlant(ctx context.Context, t *training.Trainer, o *plantOp
 		if _, err := fmt.Fprint(a.stdout, text); err != nil {
 			code = a.fail("%s: %v", name, err)
 		}
+		const replaced = "another command deleted or replaced the flaw meanwhile"
 		switch {
-		case ok:
+		case swept.Replaced && ok:
+			_, _ = fmt.Fprintln(a.stdout, replaced)
 		case swept.Replaced:
-			code = a.fail("%s: another command deleted or replaced the flaw meanwhile: the sweep is not judged", name)
-		default:
+			code = a.fail("%s: %s: the sweep is not judged", name, replaced)
+		case !ok:
 			code = a.fail("%s: the sweep missed a finding it should give: %s", name, strings.Join(swept.Missing(), ", "))
 		}
 		if swept.Replaced {
@@ -337,7 +339,7 @@ func (a *app) trainingPlant(ctx context.Context, t *training.Trainer, o *plantOp
 		t.SayPlanted(ctx)
 		return code
 	}
-	if err := t.Heal(ctx); err != nil {
+	if err := t.HealMade(ctx, made); err != nil {
 		return a.fail("%s: %v", name, err)
 	}
 	return code

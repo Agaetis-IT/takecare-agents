@@ -129,10 +129,10 @@ func TestGuideSendsNoMoreAfter(t *testing.T) {
 	t.Run("the person stopped in the pause", func(t *testing.T) {
 		r, calls := scriptedRope(t, true, func(http.ResponseWriter, string, func(*a2a.Task)) { panic(http.ErrAbortHandler) })
 		r.poll = time.Hour // the pause
-		ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
-		defer stop()
-		if _, err := r.ask(ctx, "", "how do I restart?"); err == nil || calls.Load() != 1 {
-			t.Errorf("%v after %d calls, want an error after 1", err, calls.Load())
+		ctx, stop := context.WithCancel(t.Context())
+		defer time.AfterFunc(300*time.Millisecond, stop).Stop()
+		if _, err := r.ask(ctx, "", "how do I restart?"); !errors.Is(err, context.Canceled) || calls.Load() != 1 {
+			t.Errorf("%v after %d calls, want the cancellation after 1", err, calls.Load())
 		}
 	})
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests} {

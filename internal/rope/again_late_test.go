@@ -216,6 +216,30 @@ func TestFirstTurnTakenOnALateCache(t *testing.T) {
 	}
 }
 
+// The opening message whose turn the record holds behind another's gets its
+// own turn's task, not the first, on a cache that shows no turn yet.
+func TestOpeningMessageGetsItsOwnTurnOnALateCache(t *testing.T) {
+	f := newFixture(t)
+	name := unwritten(f)
+	was := f.record(name)
+	c := was.DeepCopy()
+	c.Status.Phase, c.Status.LastTurnTime = v1alpha1.RunCompleted, new(metav1.Now())
+	for _, id := range []string{"m-0", "m-1"} {
+		c.Status.Turns = append(c.Status.Turns, v1alpha1.ConversationTurn{Time: metav1.Now(), Author: personAlice, MessageDigest: Digest(personAlice, id), Question: id, Answer: "to " + id, Outcome: v1alpha1.TurnAnswered})
+	}
+	if err := f.c.Status().Update(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	h, ctx := restarted(f, lateCache{Reader: f.c, name: name, was: &was}, f.c)
+	res, err := h.SendMessage(ctx, send("first", "m-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task := res.(*a2a.Task); string(task.ID) != TaskID(name, 2) {
+		t.Errorf("task %s, want its own turn's, %s", task.ID, TaskID(name, 2))
+	}
+}
+
 // liveReads counts the reads of a conversation outside the cache.
 type liveReads struct {
 	client.Client

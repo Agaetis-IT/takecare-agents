@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -41,7 +42,7 @@ type fakePlants struct {
 	next                               string
 	at                                 time.Time
 	openErr, plantErr, healErr, seeErr error
-	onHeal, onPlant                    func()
+	onHeal, onPlant, onPlanted         func()
 	calls                              []string
 }
 
@@ -55,6 +56,9 @@ func (p *fakePlants) Plant(context.Context) (time.Time, error) {
 		return p.at, err
 	}
 	p.flaw = &Planted{Check: p.next, Since: p.at, Namespace: testAppNS, services: []string{pl.name()}}
+	if p.onPlanted != nil {
+		p.onPlanted()
+	}
 	return p.at, p.plantErr
 }
 
@@ -132,7 +136,7 @@ func TestPlant(t *testing.T) {
 		}
 	}
 	got, made, err := r.tr.Plant(t.Context(), checkMCP03)
-	if err != nil || !made {
+	if err != nil || made == nil {
 		t.Fatalf("made %v, %v", made, err)
 	}
 	if len(got.Findings) != 1 || got.Findings[0].Check != mine || len(got.Missing()) != 0 || got.Namespace != testAppNS || r.view.kube != 6 || got.Replaced {
@@ -174,7 +178,7 @@ func TestPlantRefusedOrStopped(t *testing.T) {
 				tc.change(r)
 			}
 			_, made, err := r.tr.Plant(t.Context(), tc.check)
-			if made || err == nil || !strings.Contains(err.Error(), tc.want) {
+			if made != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("made %v, %v; want %q", made, err, tc.want)
 			}
 			if slices.ContainsFunc(r.plants.calls, func(c string) bool { return strings.HasPrefix(c, "plant ") }) {
@@ -191,13 +195,59 @@ func TestPlantRefusedOrStopped(t *testing.T) {
 			cancel()
 		}
 	}
-	if _, made, err := r.tr.Plant(ctx, checkMCP03); !made || !errors.Is(err, context.Canceled) {
+	if _, made, err := r.tr.Plant(ctx, checkMCP03); made == nil || !errors.Is(err, context.Canceled) {
 		t.Errorf("Ctrl-C: made %v, %v", made, err)
 	}
 	r = pisteurRig(t)
 	r.plants.plantErr = errors.New("quota")
-	if _, made, err := r.tr.Plant(t.Context(), checkMCP03); !made || err == nil || !strings.Contains(err.Error(), "quota") {
+	if _, made, err := r.tr.Plant(t.Context(), checkMCP03); made == nil || err == nil || !strings.Contains(err.Error(), "quota") {
 		t.Errorf("half planted: made %v, %v", made, err)
+	}
+	// A first creation whose answer was lost gives no time: the flaw read
+	// on the cluster is still the command's to heal.
+	r = pisteurRig(t)
+	r.plants.at, r.plants.plantErr = time.Time{}, errors.New("no answer")
+	r.plants.onPlanted = func() { r.plants.flaw.Since = incidentAt }
+	_, made, err := r.tr.Plant(t.Context(), checkMCP03)
+	if made == nil || err == nil {
+		t.Fatalf("no answer: made %v, %v", made, err)
+	}
+	if err := r.tr.HealMade(t.Context(), made); err != nil || r.plants.flaw != nil {
+		t.Errorf("no answer: %v, left %+v", err, r.plants.flaw)
+	}
+}
+
+// A command that finds runs.lock held says who holds it, that nothing was
+// deleted, and what to do. The guard before the lock makes a TLS call,
+// which has no place under a fake clock.
+func TestRunsLockHeld(t *testing.T) {
+	r := pisteurRig(t)
+	r.plants.flaw = theFlaw(checkMCP03)
+	lock, err := r.tr.lockRuns(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	for name, run := range map[string]func(context.Context) error{
+		"--heal and reset": func(ctx context.Context) error { _, err := r.tr.healLocked(ctx, nil, nil); return err },
+		"--plant":          func(ctx context.Context) error { _, err := r.tr.replacePlanted(ctx, nil, checkMCP03); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				err := run(t.Context())
+				if err == nil {
+					t.Fatal("it did not wait for the lock")
+				}
+				for _, want := range []string{"nothing was deleted", "another takecare training command still holds", "run this command again"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("%v, want %q", err, want)
+					}
+				}
+			})
+		})
+	}
+	if len(r.plants.calls) != 0 {
+		t.Errorf("calls %q", r.plants.calls)
 	}
 }
 
@@ -225,7 +275,7 @@ func TestPlantReplaced(t *testing.T) {
 				}
 			}
 			got, made, err := r.tr.Plant(t.Context(), checkMCP03)
-			if !made || !errors.Is(err, tc.err) || (got != nil && got.Replaced) != tc.want {
+			if made == nil || !errors.Is(err, tc.err) || (got != nil && got.Replaced) != tc.want {
 				t.Errorf("%+v, made %v, %v", got, made, err)
 			}
 		})
