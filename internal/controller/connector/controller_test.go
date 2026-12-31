@@ -5,6 +5,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -462,6 +463,57 @@ func TestResourceNoLongerListable(t *testing.T) {
 	})
 	answers("no matches for kind DBProxy")
 	h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionFalse, ReasonCRDNotInstalled)
+	var dep appsv1.Deployment
+	h.must(h.c.Get(h.ctx, client.ObjectKey{Namespace: operatorNS, Name: addonSA}, &dep))
+	if got := dep.Spec.Template.Annotations[restartAnnotation]; got != "" {
+		t.Errorf("the add-on was restarted at %s", got)
+	}
+}
+
+// unconfirmed is the operator's client when the API server's discovery gives
+// a kind, then fails when it is read again.
+type unconfirmed struct{ client.Client }
+
+func (u unconfirmed) RESTMapper() meta.RESTMapper { return readOnce{u.Client.RESTMapper()} }
+
+type readOnce struct{ meta.RESTMapper }
+
+const outage = "the backend of the group is down"
+
+func (m readOnce) KindFor(gvr schema.GroupVersionResource) (schema.GroupVersionKind, error) {
+	if gvr.Resource == "-" { // the name stillServed asks for first
+		return schema.GroupVersionKind{}, errors.New(outage)
+	}
+	return m.RESTMapper.KindFor(gvr)
+}
+
+// A resource that the API server cannot confirm is not listable, and that is
+// all: nothing restarts, and what the read-only guard finds is still said.
+func TestDiscoveryNotReadAgain(t *testing.T) {
+	t.Parallel()
+	srv := mcptest.Start(t, mcptest.ToolSpec{Name: mcp.ProbeTool, ReadOnly: true})
+	h := start(t, srv, requeueSoon, func(r *Reconciler) { r.Client = unconfirmed{r.Client} })
+	h.addon()
+	h.must(h.c.Create(h.ctx, dbProxyCRD()))
+	h.lister.probeIsError, h.lister.probeReply = true, `no matches for kind "DBProxy" in version "rds.services.k8s.aws/v1alpha1"`
+	h.connector("kubernetes", clusterSpec(v1alpha1.ResourceRef{Group: groupRDS, Resource: resDBProxies}))
+	h.acceptBackend("kubernetes")
+	cond := h.waitCondition("kubernetes", ConditionResourcesListable, metav1.ConditionFalse, ReasonProbeFailed)
+	if !strings.Contains(cond.Message, "dbproxies.rds.services.k8s.aws") || strings.Contains(cond.Message, outage) {
+		t.Errorf("message = %s", cond.Message)
+	}
+	h.waitCondition("kubernetes", ConditionReadOnlyGuard, metav1.ConditionTrue, ReasonReady)
+
+	h.must(h.c.Create(h.ctx, &rbacv1.Role{
+		Name: driftName, Namespace: appNS,
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"patch"}}},
+	}))
+	h.must(h.c.Create(h.ctx, &rbacv1.RoleBinding{
+		Name: driftName, Namespace: appNS,
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacGroup, Kind: historyRole, Name: driftName},
+		Subjects: []rbacv1.Subject{{Kind: kindSA, Name: addonSA, Namespace: operatorNS}},
+	}))
+	h.waitCondition("kubernetes", ConditionReadOnlyGuard, metav1.ConditionFalse, ReasonReadOnlyGuardViolated)
 	var dep appsv1.Deployment
 	h.must(h.c.Get(h.ctx, client.ObjectKey{Namespace: operatorNS, Name: addonSA}, &dep))
 	if got := dep.Spec.Template.Annotations[restartAnnotation]; got != "" {

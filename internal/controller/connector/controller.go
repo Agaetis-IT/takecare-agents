@@ -792,7 +792,10 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 		served, err := r.stillServed(res)
 		switch {
 		case err != nil:
-			return err
+			// Said, not returned: the rest of the status is still written.
+			log.FromContext(ctx).Error(err, "declared resource not confirmed", "resource", resourceName(res))
+			st.set(ConditionResourcesListable, false, ReasonProbeFailed, fmt.Sprintf("the API discovery of %s could not be read", resourceName(res)))
+			return nil
 		case !served:
 			notInstalled = append(notInstalled, resourceName(res))
 		case strings.Contains(result.Text, "no matches for kind"):
@@ -823,7 +826,7 @@ func (r *Reconciler) resourcesListable(ctx context.Context, c *v1alpha1.TakeCare
 	case len(notListed) > 0:
 		// Fixed words: the server's text is not ours to show.
 		st.set(ConditionResourcesListable, false, ReasonNotListable, fmt.Sprintf(
-			"the server answers with an error when it lists %s: check that the add-on's ServiceAccount may list it", strings.Join(notListed, ", ")))
+			"the server answers with an error when it lists %s: check that the add-on's ServiceAccount may list it, or see the add-on's logs", strings.Join(notListed, ", ")))
 	default:
 		st.set(ConditionResourcesListable, true, ReasonReady, fmt.Sprintf("%d extra resource(s) listable through the server", len(declared)))
 	}
