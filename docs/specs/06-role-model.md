@@ -52,6 +52,8 @@ Each agent role produces a durable record of each run, as the Doc produces a `Ta
 
 What is shared is extracted from today's `TakeCareInvestigationStatus` into a **`RunStatus`** embedded by every record: `phase` (`Queued`, `Running`, `Completed`, `Failed`, `Dropped`, plus role-specific phases), `startedAt`, `completedAt`, `engine` (`kind`, `agent`, `taskID`, free strings per ADR 0007), `usage`, `traceID`, conditions, and `reason` (why the run ended, or, while `Queued`, why it waits). Every ended record says its usage with the condition `UsageAttributed` (`Measured`, or `NotMeasured` with why, spec 02 §5): a survey's pass as an investigation. This is the second shared type, next to `RoleCommonSpec`. **To do in PR 4**: build `TakeCareInvestigation` on `RunStatus` from the start, so the extraction is not a refactor later.
 
+**Write access to a record's status is the right to run and to publish.** The operator acts on what a record's status says: a `Queued` record is run, a `Running` one is followed or ended at the attempt it holds, and a `Completed` one that is not `published` is posted through the `report` connector, with the text its status holds. So give nobody `patch` or `update` on these records' `/status`: the charts grant it to the operator alone. The operator's own writes are each of one record (its UID) and, for a run's task, end and publication, of the state and attempt they were decided on; that keeps two of its writers apart, it does not judge what someone else wrote.
+
 | Role | Record kind | Spec (what was asked) | Output (status) |
 |---|---|---|---|
 | Doc | `TakeCareInvestigation` (exists) | alert, level, silent | diagnosis, publication |
