@@ -44,28 +44,44 @@ type CallRule interface {
 	Canaries(admitted map[string]any, gone []string) ([]map[string]any, error)
 }
 
-// maxBody bounds what one tools/list, or one call on a Coach endpoint,
-// reads over all its HTTP responses: an object is at most etcd's 1.5 MiB,
-// and an answer holds it twice, once as escaped text.
-const maxBody = 8 << 20
+// Bounds of what one call reads over all its HTTP responses.
+const (
+	// maxBody is for objects, lists of them, rules and the Map's index: an
+	// object is at most etcd's 1.5 MiB, and an answer holds it twice, once
+	// as escaped text.
+	maxBody = 8 << 20
+	// maxReportBody is for a post, answered by a short text and its outcome.
+	maxReportBody = 256 << 10
+)
 
-// ErrCoachBody ends a call past maxBody.
+// callBody is the bound of a call on ep.
+func callBody(ep Endpoint) int64 {
+	if slices.Equal(ep.Types, []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}) {
+		return maxReportBody
+	}
+	return maxBody
+}
+
+// ErrCoachBody ends a call, on a Coach endpoint or another, past its bound.
 var ErrCoachBody = errors.New("the answer is past the bound of one call")
 
-// bounded holds one call, its handshake included, to maxBody: past it, the
-// context it returns ends. done frees it.
-func (c *Client) bounded(ctx context.Context, ep Endpoint) (_ context.Context, _ Endpoint, done func()) {
+// bounded holds one call, its handshake included, to limit bytes: past it,
+// the context it returns ends. done frees it.
+func (c *Client) bounded(ctx context.Context, ep Endpoint, limit int64) (_ context.Context, _ Endpoint, done func()) {
 	ctx, end := context.WithCancelCause(ctx)
-	ep.HTTP = withBodyLimit(cmp.Or(ep.HTTP, c.HTTP), maxBody, end)
+	ep.HTTP = withBodyLimit(cmp.Or(ep.HTTP, c.HTTP), limit, end)
 	return ctx, ep, func() { end(nil) }
 }
 
-// boundedCoach is bounded on a Coach endpoint, and no bound on another.
-func (c *Client) boundedCoach(ctx context.Context, ep Endpoint) (_ context.Context, _ Endpoint, done func()) {
-	if !ep.Coach {
-		return ctx, ep, func() {}
+// boundedCall is bounded, and within Timeout when the caller set no
+// deadline: a server may end each stream with one more to resume, for ever.
+func (c *Client) boundedCall(ctx context.Context, ep Endpoint, limit int64) (_ context.Context, _ Endpoint, done func()) {
+	cancel := func() {}
+	if _, set := ctx.Deadline(); !set {
+		ctx, cancel = context.WithTimeout(ctx, c.timeout())
 	}
-	return c.bounded(ctx, ep)
+	ctx, ep, end := c.bounded(ctx, ep, limit)
+	return ctx, ep, func() { end(); cancel() }
 }
 
 // withBodyLimit wraps the client so that its responses are read up to limit

@@ -16,6 +16,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -203,9 +204,9 @@ type Client struct {
 	// Bib sets the operator's own token on each request to a Bib endpoint
 	// (bib.TokenSource). Without it, a Bib endpoint is never called.
 	Bib Authorizer
-	// ListTimeout bounds one ListTools, every page included
-	// (defaultListTimeout when zero).
-	ListTimeout time.Duration
+	// Timeout bounds one ListTools, every page included, and a Call or a
+	// canary whose caller set no deadline (defaultTimeout when zero).
+	Timeout time.Duration
 }
 
 // Authorizer returns a copy of a request carrying the operator's token,
@@ -218,29 +219,34 @@ type Authorizer interface {
 // source.
 var errNoBib = errors.New("the operator's Bib token source is not set")
 
-// Bounds of one ListTools, next to maxBody: MCP lets a server give one more
-// page for ever, or never end a page.
+// Bounds of one ListTools (spec 05, discovery): MCP lets a server give one
+// more page for ever, or never end a page. A decoded schema takes up to some
+// 170 times its bytes, and a discovery round holds two lists; the status
+// holds an entry for each tool, under etcd's request limit.
 const (
-	maxListPages       = 100
-	defaultListTimeout = time.Minute
+	maxListBody    = 512 << 10
+	maxListPages   = 100
+	maxTools       = 512
+	maxToolName    = 128
+	defaultTimeout = time.Minute
 )
 
-// errListPages ends a list past maxListPages: a list cut short would be
+// A list past its bounds ends with one of these: cut short, it would be
 // taken for the server's tool set.
-var errListPages = fmt.Errorf("the tool list is past %d pages", maxListPages)
+var (
+	errListPages = fmt.Errorf("the tool list is past %d pages", maxListPages)
+	errListTools = fmt.Errorf("the tool list is past %d tools", maxTools)
+	errToolName  = fmt.Errorf("a tool's name is past %d bytes", maxToolName)
+)
 
 // ListTools returns every tool the server advertises, every page followed,
-// sorted by name, or an error past maxListPages, maxBody or ListTimeout: a
+// sorted by name, or an error past one of the bounds above or Timeout: a
 // part of the list is never returned. A name the server sends twice is
 // returned twice: the tool-set digest refuses it (spec 18 §3.2).
 func (c *Client) ListTools(ctx context.Context, ep Endpoint) ([]Tool, error) {
-	limit := c.ListTimeout
-	if limit <= 0 {
-		limit = defaultListTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
-	ctx, ep, done := c.bounded(ctx, ep)
+	ctx, ep, done := c.bounded(ctx, ep, maxListBody)
 	defer done()
 	session, status, err := c.connect(ctx, ep)
 	if err != nil {
@@ -257,7 +263,13 @@ func (c *Client) ListTools(ctx context.Context, ep Endpoint) ([]Tool, error) {
 		if err != nil {
 			return nil, callFailed(ctx, "tools/list", ep, int(status.Load()), err)
 		}
+		if len(tools)+len(res.Tools) > maxTools {
+			return nil, fmt.Errorf("tools/list%s: %w", usage.At(ep.URL), errListTools)
+		}
 		for _, t := range res.Tools {
+			if len(t.Name) > maxToolName {
+				return nil, fmt.Errorf("tools/list%s: %w", usage.At(ep.URL), errToolName)
+			}
 			tools = append(tools, FromSDK(t))
 		}
 		if res.NextCursor == "" {
@@ -376,12 +388,16 @@ type Result struct {
 	Structured json.RawMessage
 }
 
-// Call runs a tool, if Allowed permits it.
+// timeout is Timeout or its default.
+func (c *Client) timeout() time.Duration { return cmp.Or(max(c.Timeout, 0), defaultTimeout) }
+
+// Call runs a tool, if Allowed permits it, within the bounds of one call
+// (boundedCall).
 func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[string]any) (Result, error) {
 	if !ep.Allowed(tool, args) {
 		return Result{}, fmt.Errorf("%w: %s on a connector of types %v", ErrCallForbidden, tool, ep.Types)
 	}
-	ctx, ep, done := c.boundedCoach(ctx, ep)
+	ctx, ep, done := c.boundedCall(ctx, ep, callBody(ep))
 	defer done()
 	session, status, err := c.connect(ctx, ep)
 	if err != nil {

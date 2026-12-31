@@ -117,7 +117,7 @@ func TestAListOfToolsEnds(t *testing.T) {
 	if !errors.Is(err, errListPages) || tools != nil || asked.Load() != maxListPages || strings.Contains(err.Error(), "hunter") {
 		t.Errorf("%d tools after %d pages, error %v", len(tools), asked.Load(), err)
 	}
-	c.ListTimeout = 300 * time.Millisecond
+	c.Timeout = 300 * time.Millisecond
 	tools, err = c.ListTools(ctx, Endpoint{URL: pages(t, 50*time.Millisecond, &asked)})
 	if !errors.Is(err, context.DeadlineExceeded) || tools != nil || !strings.HasSuffix(err.Error(), ": no answer in time") {
 		t.Errorf("%d tools, error %v", len(tools), err)
