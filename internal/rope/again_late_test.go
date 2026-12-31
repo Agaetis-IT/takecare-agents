@@ -224,7 +224,7 @@ func TestOpeningMessageGetsItsOwnTurnOnALateCache(t *testing.T) {
 	was := f.record(name)
 	c := was.DeepCopy()
 	c.Status.Phase, c.Status.LastTurnTime = v1alpha1.RunCompleted, new(metav1.Now())
-	for _, id := range []string{"m-2", "m-1"} {
+	for _, id := range []string{"m-0", "m-1"} {
 		c.Status.Turns = append(c.Status.Turns, v1alpha1.ConversationTurn{Time: metav1.Now(), Author: personAlice, MessageDigest: Digest(personAlice, id), Question: id, Answer: "to " + id, Outcome: v1alpha1.TurnAnswered})
 	}
 	if err := f.c.Status().Update(t.Context(), c); err != nil {
