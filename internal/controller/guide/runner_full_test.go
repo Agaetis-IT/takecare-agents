@@ -506,6 +506,8 @@ func TestRunnerSaysWhenNothingWasRead(t *testing.T) {
 		{"one call succeeded", engine.Result{Calls: []engine.ToolCall{refused, read}}, ""},
 		{"unread", engine.Result{CallsUnread: "boom"}, unchecked},
 		{"a call may be missing", engine.Result{Calls: []engine.ToolCall{refused}, CallsPartial: true}, unchecked},
+		{"a call without a result", engine.Result{Calls: []engine.ToolCall{{Name: read.Name, Unanswered: true}}}, nothing},
+		{"a call of a tool not listed", engine.Result{CallsUnlisted: true}, unchecked},
 		{"a long answer", engine.Result{Text: long}, nothing},
 		{"its refusal", engine.Result{Text: "No.\n\n```json\n{\"sources\":[],\"refused\":true}\n```"}, ""},
 	} {

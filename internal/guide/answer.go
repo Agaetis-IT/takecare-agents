@@ -147,7 +147,7 @@ func read(s v1alpha1.ConversationSource, calls []engine.ToolCall) bool {
 		parts = f[1:] // the namespace and the name, or the name
 	}
 	for _, c := range calls {
-		if c.IsError {
+		if c.IsError || c.Unanswered {
 			continue
 		}
 		if !slices.ContainsFunc(parts, func(p string) bool { return !holds(c, p) }) {
@@ -223,12 +223,13 @@ const (
 
 // ReadsLine is the operator's line under a run's answer: none when a call
 // of its connectors' tools succeeded, that nothing was read when none did,
-// or that it could not be checked when a call may be missing.
+// or that it could not be checked when a call may be missing, or was of a
+// tool not listed as theirs (their lists can change during the run).
 func ReadsLine(res engine.Result) string {
 	switch {
-	case slices.ContainsFunc(res.Calls, func(c engine.ToolCall) bool { return !c.IsError }):
+	case slices.ContainsFunc(res.Calls, func(c engine.ToolCall) bool { return !c.IsError && !c.Unanswered }):
 		return ""
-	case res.CallsUnread != "" || res.CallsPartial:
+	case res.CallsUnread != "" || res.CallsPartial || res.CallsUnlisted:
 		return LineReadsUnchecked
 	}
 	return LineNothingRead

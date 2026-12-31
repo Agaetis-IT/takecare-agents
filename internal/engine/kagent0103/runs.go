@@ -28,6 +28,15 @@ import (
 // the gateway (ADR 0006); kagent's agents forward it to their tools.
 const conversationHeader = "x-conversation-id"
 
+// maxAnswer bounds one answer of the engine, decompressed; a longer one
+// fails its call as an unreadable one. Only a whole history can come near
+// it: what a run read must fit its model's context, some 4 MiB of text for
+// a million tokens, and kagent 0.10.7 keeps a tool's text twice (content
+// and structuredContent), which JSON's escapes and the messages' metadata
+// can double again. Decoding takes about five times the body, measured at
+// 32 MiB, of the operator's 512 MiB.
+const maxAnswer = 16 << 20
+
 // cancelUnsupported is how kagent 0.10.7's python runtime answers a
 // cancellation (JSON-RPC -32603): python/packages/kagent-adk/src/kagent/adk/
 // _agent_executor.py, A2aAgentExecutor.cancel raises
@@ -73,8 +82,8 @@ type RouteTransport interface {
 var _ engine.Runs = (*Runs)(nil)
 
 // headers adds the conversation ID and the caller's trace context to every
-// A2A request of a run, and keeps the HTTP status of the last response:
-// readError classes a failed call by it.
+// A2A request of a run, bounds the answer (maxAnswer), and keeps the HTTP
+// status of the last response: readError classes a failed call by it.
 type headers struct {
 	next           http.RoundTripper
 	conversationID string
@@ -89,6 +98,7 @@ func (h headers) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := h.next.RoundTrip(out)
 	if resp != nil {
 		h.status.Store(int32(resp.StatusCode)) //nolint:gosec // an HTTP status fits
+		resp.Body = http.MaxBytesReader(nil, resp.Body, maxAnswer)
 	}
 	return resp, err
 }
@@ -328,7 +338,7 @@ func (g *Runs) Poll(ctx context.Context, r engine.Run, taskID string) (engine.Re
 		return res, true, nil
 	}
 	if wantCalls {
-		res.Calls = calls(full, r.ToolResults)
+		res.Calls, res.CallsUnlisted = calls(full, r.ToolResults)
 		whole, called := toolUse(full)
 		res.CallsPartial = !whole || len(res.Calls) >= engine.MaxCalls
 		res.NoToolCall = whole && !called

@@ -267,6 +267,9 @@ type Result struct {
 	// CallsPartial is set when the engine's record of the run was read and
 	// may lack a call: it is not whole, or it holds more than MaxCalls.
 	CallsPartial bool
+	// CallsUnlisted is set when the run called a tool Run.ToolResults does
+	// not name, the engine's own left out: Calls does not hold it.
+	CallsUnlisted bool
 	// NoToolCall is set only when the whole record was read and holds no
 	// call, failed ones included, but the engine's own (a question to the
 	// person). Unset says nothing: see CallsUnread and CallsPartial.
@@ -298,6 +301,9 @@ type ToolCall struct {
 	// error.
 	Text    string
 	IsError bool
+	// Unanswered is set when the engine's record holds no result for it:
+	// no success either.
+	Unanswered bool
 }
 
 // Bounds of the calls a run returns.

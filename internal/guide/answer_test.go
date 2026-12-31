@@ -60,6 +60,7 @@ func TestCheckKeepsOnlyWhatACallRead(t *testing.T) {
 		{Name: "entry", Arguments: map[string]string{"key": mapKey}},
 		{Name: "resources_get", Arguments: map[string]string{"namespace": "shop", "name": "cart"}, Text: "kind: Deployment"},
 		{Name: "runbooks_get", Arguments: map[string]string{"id": "rb-failed"}, IsError: true},
+		{Name: runbooksGet, Arguments: map[string]string{"id": "rb-unanswered"}, Unanswered: true},
 	}
 	src := []v1alpha1.ConversationSource{
 		{Kind: kindRunbook, Ref: runbookRestart},
@@ -67,14 +68,15 @@ func TestCheckKeepsOnlyWhatACallRead(t *testing.T) {
 		{Kind: kindObject, Ref: "Deployment/shop/cart"},
 		{Kind: kindRunbook, Ref: runbookRestart},            // twice: one kept
 		{Kind: kindRunbook, Ref: "rb-failed"},               // the call failed
+		{Kind: kindRunbook, Ref: "rb-unanswered"},           // the call had no result
 		{Kind: kindRunbook, Ref: "rb-made-up"},              // no call read it
 		{Kind: kindObject, Ref: "Deployment/payments/cart"}, // the name read, not in that namespace
 		{Kind: kindObject, Ref: "cart"},                     // no kind
 	}
 	kept, dropped := Check(src, calls, "")
 	want := src[:3]
-	if d := cmp.Diff(want, kept); d != "" || dropped != 5 {
-		t.Errorf("Check kept (-want +got):\n%s, dropped %d, want 5", d, dropped)
+	if d := cmp.Diff(want, kept); d != "" || dropped != 6 {
+		t.Errorf("Check kept (-want +got):\n%s, dropped %d, want 6", d, dropped)
 	}
 	if kept, dropped := Check(src[:2], calls, "the calls could not be read"); len(kept) != 0 || dropped != 2 {
 		t.Errorf("with the calls unread: kept %v, dropped %d", kept, dropped)
