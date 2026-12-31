@@ -139,7 +139,7 @@ func TestARecordInFlightIsNotForgotten(t *testing.T) {
 	t.Parallel()
 	inv := freshRecord(v1alpha1.PhaseCompleted)
 	inv.Status.Published = &v1alpha1.Publication{OK: true}
-	for name, objs := range map[string][]client.Object{"published": {inv}, "gone": nil} {
+	for name, objs := range map[string][]client.Object{"its publication written": {inv}, "gone": nil} {
 		h := &handed{holdSet: holdSet{inv.Name: true}}
 		r := &Reconciler{Client: fakeAPI(t, objs...), Queue: runs.NewQueue(0), Runs: h}
 		req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(inv)}

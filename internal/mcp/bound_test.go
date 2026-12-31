@@ -24,6 +24,9 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
 )
 
+// methodInitialize is MCP's first request.
+const methodInitialize = "initialize"
+
 // A server that never answers a GET holds no call: the client opens no
 // standalone stream, which go-sdk waits for, detached from the call's
 // context.
@@ -203,7 +206,7 @@ func TestACallHasADeadline(t *testing.T) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		switch {
-		case req.Method == "initialize":
+		case req.Method == methodInitialize:
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":%q,"capabilities":{"tools":{}},"serverInfo":{"name":"s","version":"0"}}}`, req.ID, ProtocolRevision)
 		case r.Method == http.MethodGet || req.Method == "tools/call":
@@ -244,7 +247,7 @@ func TestAConnectPastTheBound(t *testing.T) {
 			Method string
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		if req.Method != "initialize" {
+		if req.Method != methodInitialize {
 			after.Add(1)
 			w.WriteHeader(http.StatusAccepted)
 			return
