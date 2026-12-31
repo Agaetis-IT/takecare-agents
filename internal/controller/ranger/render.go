@@ -43,6 +43,7 @@ const (
 	keyTargetRefs = "targetRefs"
 	keyRegex      = "regex"
 	keyName       = "name"
+	keyExpression = "expression"
 	keyKind       = "kind"
 	keyScope      = "scope"
 	keyAction     = "action"
@@ -84,7 +85,7 @@ type modelRoute struct {
 // place (spec 09 §7).
 func journal() map[string]any {
 	return map[string]any{"attributes": map[string]any{"add": []any{
-		map[string]any{keyName: semconv.Journal, "expression": `"ranger"`},
+		map[string]any{keyName: semconv.Journal, keyExpression: `"ranger"`},
 	}}}
 }
 
@@ -94,7 +95,14 @@ func journal() map[string]any {
 // only knows the token: the approved list's entry name is in the record
 // and on the turn's trace, under takecare.caller (spec 16 §7, §12). A line without a verified token
 // (a refused call) has no jwt, so the attribute is left out of it.
-func ropeJournal() map[string]any { return callerJournal() }
+// agentgateway v1.8.1 logs http.path with its query, before any token is
+// checked: here it is replaced by the path alone (spec 16 §11).
+func ropeJournal() map[string]any {
+	j := callerJournal()
+	add, _ := j["attributes"].(map[string]any)
+	add["add"] = append(add["add"].([]any), map[string]any{keyName: "http.path", keyExpression: "request.path"})
+	return j
+}
 
 // callerJournal is the journal with the caller's identity on each line:
 // on the Rope Gateway the Guide's callers, on the platform's Gateway each
@@ -103,7 +111,7 @@ func ropeJournal() map[string]any { return callerJournal() }
 func callerJournal() map[string]any {
 	j := journal()
 	add, _ := j["attributes"].(map[string]any)
-	add["add"] = append(add["add"].([]any), map[string]any{keyName: semconv.CallerIdentity, "expression": callerKey})
+	add["add"] = append(add["add"].([]any), map[string]any{keyName: semconv.CallerIdentity, keyExpression: callerKey})
 	return j
 }
 
