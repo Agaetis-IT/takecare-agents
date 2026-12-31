@@ -4,11 +4,13 @@
 package collect_test
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/coach/collect/collecttest"
@@ -274,6 +276,30 @@ func TestNodesOfOneTypeAlmostAlike(t *testing.T) {
 		if got := string(res.Verdicts[0].Verdict); got != want {
 			t.Errorf("pods of %s: %s, want %s: %q", memory, got, want, ofNodes(t, res))
 		}
+	}
+}
+
+// atItsEnd is a review's context whose end is always now, and never passed:
+// half of the time it has left is none.
+type atItsEnd struct{ context.Context }
+
+func (atItsEnd) Deadline() (time.Time, bool) { return time.Now(), true }
+
+// When the time to search the nodes that may come is over, the review still
+// ends, and the peak says that their room is not known.
+func TestReviewEndsWithoutTheSearch(t *testing.T) {
+	nodes := append(times(4, machine{cores: 4, memory: 16, placed: 3.5}), times(10, machine{cores: 4, memory: 16, placed: 3.6})...)
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want []string
+	}{
+		{"time to search", t.Context(), []string{isReady}},
+		{"no time to search", atItsEnd{t.Context()}, []string{"N-AUTO Watch: podsWithoutPlace=2 podsToPlaceWithMargin=6 cpuWithoutPlace=1 cpuRoom=992 memoryWithoutPlace=536870912 memoryRoom=unbounded", unknownRoom, isUnknown}},
+	} {
+		in := loaded(t, 300)
+		in.Clusters[0].Endpoint.CoachNodePools = true
+		expect(t, tc.name, ofNodes(t, reviewedIn(tc.ctx, t, in, ready+pool("general", "limits: {cpu: 1000}", used, "True"), onNodes(nodes))), tc.want)
 	}
 }
 
