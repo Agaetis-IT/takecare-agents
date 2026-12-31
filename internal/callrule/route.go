@@ -30,9 +30,9 @@ const (
 	// NotChecked is its line when the canary got neither a refusal nor an
 	// answer: the rule is unproven, never read as enforced.
 	NotChecked = "the gateway's argument rule on the metrics route could not be checked"
-	// CanaryClosed is its line when the canary passed the argument rule and
-	// the route's tool list refused it: the rule is not enforced, and the
-	// route no longer admits the tool.
+	// CanaryClosed is its line when a canary passed the argument rule and
+	// the route's tool list refused it: the rule is not enforced. It says
+	// nothing of the role's own tool: no route lists the canary's.
 	CanaryClosed = "the gateway's argument rule on the metrics route is not enforced; the route's tool list refused the canary"
 )
 

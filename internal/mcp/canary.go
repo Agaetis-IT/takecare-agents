@@ -23,10 +23,12 @@ const (
 	// CanaryLetThrough means the call reached the server: the rule is not
 	// enforced.
 	CanaryLetThrough CanaryVerdict = "let-through"
-	// CanaryClosed means the route's tool list refused get_rules (HTTP 400,
-	// JSON-RPC -32602): the rule is not enforced, but the route does not
-	// admit the tool. The gateway checks the route rule before the tool
-	// list, so an enforced rule answers 403 whatever the list says.
+	// CanaryClosed means the route's tool list refused a canary (HTTP 400,
+	// JSON-RPC -32602): the rule is not enforced. CanaryTool gets it on an
+	// open route too, since no route lists it; the role's own tool only
+	// where the route does not admit it. The gateway checks the route rule
+	// before the tool list, so an enforced rule answers 403 whatever the
+	// list says.
 	CanaryClosed CanaryVerdict = "closed"
 	// CanaryPending means anything else (a timeout, a transport error, 5xx,
 	// 429, another status): unproven, never read as enforced.
