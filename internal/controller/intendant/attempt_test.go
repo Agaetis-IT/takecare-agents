@@ -56,6 +56,36 @@ func TestAWriteIsOfItsAttempt(t *testing.T) {
 	}
 }
 
+// The owner is set on the very survey that was read, not on another of its
+// name made since.
+func TestAnOwnerIsOfItsRecord(t *testing.T) {
+	s := phased("survey-a", "keeper", v1alpha1.RunQueued, testStart)
+	in := &v1alpha1.TakeCareIntendant{Name: "keeper", Namespace: ns, UID: "uid-keeper"}
+	c := fakeClient(t, interceptor.Funcs{}, in, s)
+	key := client.ObjectKeyFromObject(s)
+	var read, got v1alpha1.TakeCareSurvey
+	if err := c.Get(t.Context(), key, &read); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(t.Context(), read.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	again := phased("survey-a", "keeper", v1alpha1.RunQueued, testStart)
+	again.UID = "uid-again"
+	if err := c.Create(t.Context(), again); err != nil {
+		t.Fatal(err)
+	}
+	// Its version is another one, as every write's on an API server.
+	again.Labels = map[string]string{"again": "true"}
+	if err := c.Update(t.Context(), again); err != nil {
+		t.Fatal(err)
+	}
+	how := (&Runner{Client: c, Reader: c}).adopt(t.Context(), &read, client.ObjectKeyFromObject(in))
+	if err := c.Get(t.Context(), key, &got); err != nil || how != adoptRetry || len(got.OwnerReferences) != 0 {
+		t.Errorf("adoption %v, owners %+v (%v)", how, got.OwnerReferences, err)
+	}
+}
+
 // A survey that cannot be put back in the queue holds no other back: one
 // deleted meanwhile is skipped, a failed write is logged, and those after
 // them resume. They are the API server's, whatever the cache shows.

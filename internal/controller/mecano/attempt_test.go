@@ -77,6 +77,34 @@ func TestAWriteIsOfItsAttempt(t *testing.T) {
 	}
 }
 
+// The owner is set on the very maintenance that was read, not on another of
+// its name made since.
+func TestAnOwnerIsOfItsRecord(t *testing.T) {
+	mt := unitMaintenance(mtName, v1alpha1.RunQueued, nil)
+	c := fakeAPI(t, unitMecano(v1alpha1.LevelApprentice, nil), mt)
+	key := client.ObjectKeyFromObject(mt)
+	var read, got v1alpha1.TakeCareMaintenance
+	if err := c.Get(t.Context(), key, &read); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(t.Context(), read.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	again := unitMaintenance(mtName, v1alpha1.RunQueued, func(mt *v1alpha1.TakeCareMaintenance) { mt.UID = "uid-again" })
+	if err := c.Create(t.Context(), again); err != nil {
+		t.Fatal(err)
+	}
+	// Its version is another one, as every write's on an API server.
+	again.Labels = map[string]string{"again": "true"}
+	if err := c.Update(t.Context(), again); err != nil {
+		t.Fatal(err)
+	}
+	_, ok, retry := (&Runner{Client: c, Reader: c}).adopt(t.Context(), &read, client.ObjectKey{Namespace: ns, Name: mecanoName})
+	if err := c.Get(t.Context(), key, &got); err != nil || ok || !retry || len(got.OwnerReferences) != 0 {
+		t.Errorf("adopted %t, tried again %t, owners %+v (%v)", ok, retry, got.OwnerReferences, err)
+	}
+}
+
 // A maintenance taken up again while its task is followed is the other
 // run's to end.
 func TestAnEndIsOfItsAttempt(t *testing.T) {

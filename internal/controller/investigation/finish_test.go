@@ -332,13 +332,16 @@ func TestAFailedPublicationDoesNotShowTheAddress(t *testing.T) {
 func TestInFlightWhileTheWorkerStarts(t *testing.T) {
 	t.Parallel()
 	w := &Worker{Client: fakeAPI(t), Queue: runs.NewQueue(0)}
-	asked := make(chan struct{})
+	asking, asked := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(asked)
+		_ = w.InFlight(types.NamespacedName{Name: "doc-any"})
+		close(asking)
 		for !w.resumed.Load() {
 			_ = w.InFlight(types.NamespacedName{Name: "doc-any"})
 		}
 	}()
+	<-asking // or the worker may be started before the first question
 	stop := started(t, w)
 	<-asked
 	stop()

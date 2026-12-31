@@ -682,6 +682,9 @@ func wantUnclear(t *testing.T, err error, unclear bool) {
 	if !ok || (re.Label() == engine.ReadUnclear) != unclear {
 		t.Errorf("error %v, want a read error, unclear: %t", err, unclear)
 	}
+	if want := "the read of the task failed (the engine's answer does not say which task is the send's)"; ok && unclear && re.Error() != want {
+		t.Errorf("error %q, want %q", re, want)
+	}
 }
 
 // classOther is the class of a read with no status.

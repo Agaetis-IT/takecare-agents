@@ -60,6 +60,31 @@ func TestAWriteIsOfItsAttempt(t *testing.T) {
 	}
 }
 
+// The owner is set on the very review that was read, not on another of its
+// name made since.
+func TestAnOwnerIsOfItsRecord(t *testing.T) {
+	rv := unitReview("review-a", v1alpha1.RunQueued)
+	c := fakeAPI(t, readyUnitKine(kineName), rv)
+	read := getReview(t, c, rv.Name)
+	if err := c.Delete(t.Context(), read.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	again := unitReview(rv.Name, v1alpha1.RunQueued)
+	again.UID = "uid-again"
+	if err := c.Create(t.Context(), again); err != nil {
+		t.Fatal(err)
+	}
+	// Its version is another one, as every write's on an API server.
+	again.Labels = map[string]string{"again": "true"}
+	if err := c.Update(t.Context(), again); err != nil {
+		t.Fatal(err)
+	}
+	_, ok, retry := newRunner(c, c, newRuns(modeHold, "")).adopt(t.Context(), read, client.ObjectKey{Namespace: ns, Name: kineName})
+	if owners := getReview(t, c, rv.Name).OwnerReferences; ok || !retry || len(owners) != 0 {
+		t.Errorf("adopted %t, tried again %t, owners %+v", ok, retry, owners)
+	}
+}
+
 // A review taken up again while its task is followed is the other run's to
 // end.
 func TestAnEndIsOfItsAttempt(t *testing.T) {

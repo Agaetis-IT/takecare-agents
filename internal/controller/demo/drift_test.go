@@ -183,7 +183,7 @@ func TestPrometheusRulesNamesTheAddressAlone(t *testing.T) {
 		"a status":       {secretive(failing), "read the loaded rules at " + failing + "/prom: HTTP 502"},
 		"unread":         {secretive(other), "read the loaded rules at " + other + "/prom: the answer could not be read"},
 		"no URL":         {"http://someone:" + kept + "@a b", "the platform's prometheusURL is not a URL"},
-		"not told apart": {"http://someone:12/" + kept + "%40127.0.0.1:1", "read the loaded rules: "},
+		"not told apart": {down + "/" + kept + "%40prometheus", "read the loaded rules: the connection was refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rules, err := PrometheusRules(&http.Client{Timeout: 5 * time.Second})(t.Context(), tc.address)

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -189,8 +190,11 @@ func TestRatio(t *testing.T) {
 		}
 	}
 	bad := New(httpclient.Config{})
-	if err := bad.Apply(context.Background(), v1alpha1.ObservabilitySpec{OTLP: &v1alpha1.OTLPSpec{Endpoint: "not a url"}}); err == nil {
-		t.Error("an endpoint without a host must be refused")
+	for _, endpoint := range []string{"not a url", "https://someone:hunter@a b/", "https:///v1?key=hunter"} {
+		err := bad.Apply(context.Background(), v1alpha1.ObservabilitySpec{OTLP: &v1alpha1.OTLPSpec{Endpoint: endpoint}})
+		if err == nil || strings.Contains(err.Error(), endpoint) || strings.Contains(err.Error(), "hunter") {
+			t.Errorf("an endpoint without a host must be refused, and not repeated: %v", err)
+		}
 	}
 }
 
