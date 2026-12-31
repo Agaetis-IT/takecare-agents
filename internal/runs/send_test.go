@@ -160,3 +160,14 @@ func TestTheRetryLogsNoServerText(t *testing.T) {
 		})
 	}
 }
+
+// The error of a task found but not recorded does not repeat its ID.
+func TestAFoundTaskNotRecorded(t *testing.T) {
+	se := &sendEngine{failures: 1, find: func(engine.Run) (string, error) { return testTask, nil }}
+	clock := &stepClock{now: time.Now()}
+	s := Sender{Executor: &Executor{Engine: finderEngine{se}, Interval: time.Millisecond, Clock: clock}, RetryWait: time.Second}
+	out, err := s.Send(t.Context(), engine.Run{}, clock.Now().Add(time.Minute), func(context.Context, string) error { return errors.New("conflict") })
+	if err == nil || err.Error() != "record the task: conflict" || out.TaskID != testTask {
+		t.Errorf("outcome %+v, error %v", out, err)
+	}
+}

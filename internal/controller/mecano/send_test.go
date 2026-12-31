@@ -398,6 +398,12 @@ func TestAResumedSendsErrorHoldsNoEngineText(t *testing.T) {
 	if !errors.Is(err, errSendUnknown) || strings.Contains(err.Error(), "the engine's text") || !strings.Contains(err.Error(), "the read of the task failed (other)") {
 		t.Errorf("error %v", err)
 	}
+	// Found and not recorded: the task's ID is not repeated.
+	w.Runs = &fakeRuns{tasks: map[string]string{"context": "the engine's text"}}
+	_, _, err = w.resumeSend(t.Context(), mt, engine.Run{}, func(context.Context, string) error { return errNotRunning })
+	if !errors.Is(err, errNotRunning) || err.Error() != "record the task: "+errNotRunning.Error() {
+		t.Errorf("error %v", err)
+	}
 }
 
 // The context is in the maintenance's status before the engine sees the

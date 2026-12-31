@@ -4,7 +4,9 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -89,5 +91,54 @@ func TestCoachBodyOfAListAndACanary(t *testing.T) {
 		if v, code := c.canary(t.Context(), Endpoint{URL: answers.URL, Coach: coach}, toolPodsList, map[string]any{}); v != want || code != http.StatusOK {
 			t.Errorf("Coach %t: the canary is %s (%d), want %s", coach, v, code, want)
 		}
+	}
+}
+
+// The bound holds from the handshake on: a call whose connect passes it ends
+// there, at once, and says so with the server's address and nothing the
+// server answered. A call on another endpoint has no such bound.
+func TestAConnectPastTheBound(t *testing.T) {
+	const wait = 30 * time.Second
+	var after atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Method != "initialize" {
+			after.Add(1)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":%q,"capabilities":{"tools":{}},"serverInfo":{"name":"hunter%s","version":"0"}}}`,
+			req.ID, ProtocolRevision, strings.Repeat("x", maxBody))
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: &http.Client{Timeout: wait}}
+	ep := Endpoint{URL: secretive(srv.URL), Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}}
+	coach := Endpoint{
+		URL: ep.URL, Coach: true, Namespaces: []string{scoped}, StateTools: map[string]bool{collectorList: true},
+		Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster},
+	}
+	start := time.Now()
+	_, listed := c.ListTools(t.Context(), ep)
+	_, called := c.Call(t.Context(), coach, collectorList, map[string]any{kAPIVersion: "v1", kKind: "LimitRange", kNamespace: scoped})
+	for step, err := range map[string]error{"ListTools": listed, "a Coach's call": called} {
+		if want := "connect at " + srv.URL + "/mcp: " + ErrCoachBody.Error(); !errors.Is(err, ErrCoachBody) || err.Error() != want {
+			t.Errorf("%s: error %v, want %q", step, err, want)
+		}
+	}
+	if n := after.Load(); n != 0 {
+		t.Errorf("%d requests after the connect", n)
+	}
+	if took := time.Since(start); took > wait/2 {
+		t.Errorf("the two calls took %v", took)
+	}
+	// Unbounded, the same handshake is read whole: the next request is sent.
+	_, _ = c.Call(t.Context(), ep, toolPost, nil)
+	if after.Load() == 0 {
+		t.Error("another endpoint's connect was held to the bound")
 	}
 }

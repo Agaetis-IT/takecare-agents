@@ -160,3 +160,36 @@ func TestWorkerDriftNamesTheSecretKey(t *testing.T) {
 		t.Errorf("drift %q", drift)
 	}
 }
+
+// A failed read of the rules, which the demo's status shows, names
+// Prometheus by its scheme, host and path, and says what failed in fixed
+// words.
+func TestPrometheusRulesNamesTheAddressAlone(t *testing.T) {
+	const kept = "hunter"
+	serve := func(status int) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(kept))
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	down, failing, other := "http://127.0.0.1:1", serve(http.StatusBadGateway), serve(http.StatusOK)
+	secretive := func(address string) string {
+		return strings.Replace(address, "://", "://someone:"+kept+"@", 1) + "/prom?key=" + kept
+	}
+	for name, tc := range map[string]struct{ address, want string }{
+		"refused":        {secretive(down), "read the loaded rules at " + down + "/prom: the connection was refused"},
+		"a status":       {secretive(failing), "read the loaded rules at " + failing + "/prom: HTTP 502"},
+		"unread":         {secretive(other), "read the loaded rules at " + other + "/prom: the answer could not be read"},
+		"no URL":         {"http://someone:" + kept + "@a b", "the platform's prometheusURL is not a URL"},
+		"not told apart": {"http://someone:12/" + kept + "%40127.0.0.1:1", "read the loaded rules: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rules, err := PrometheusRules(&http.Client{Timeout: 5 * time.Second})(t.Context(), tc.address)
+			if rules != nil || err == nil || !strings.HasPrefix(err.Error(), tc.want) || strings.Contains(err.Error(), kept) {
+				t.Errorf("%d rules, error %v, want %q", len(rules), err, tc.want)
+			}
+		})
+	}
+}
