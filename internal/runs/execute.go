@@ -209,7 +209,7 @@ func (e *Executor) Follow(ctx context.Context, r engine.Run, taskID string, dead
 		}
 		select {
 		case <-ctx.Done():
-			return Outcome{TaskID: taskID}, fmt.Errorf("follow task %s: %w", taskID, ctx.Err())
+			return Outcome{TaskID: taskID}, fmt.Errorf("follow the task: %w", ctx.Err())
 		case <-e.clock().After(wait):
 		}
 	}

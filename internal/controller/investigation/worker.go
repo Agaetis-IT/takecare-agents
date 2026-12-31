@@ -132,9 +132,9 @@ type Worker struct {
 	// finishing takes a record Finish hands over, under mu; nil unless
 	// Start runs.
 	finishing func(types.NamespacedName)
-	// posted holds, by record, the publications made whose record was not
-	// written: taken again, one is recorded and not posted again.
-	posted map[types.UID]v1alpha1.Publication
+	// posted holds the publications made whose record was not written: taken
+	// again, one is recorded and not posted again. Forget removes one.
+	posted map[types.NamespacedName]posting
 	// docOf remembers the Doc of the records put back because their Doc
 	// was blocked; the admission loop alone reads and writes it.
 	docOf map[types.NamespacedName]types.NamespacedName
@@ -413,6 +413,7 @@ func (w *Worker) startRun(ctx context.Context, r run) {
 		w.mu.Unlock()
 		return
 	}
+	delete(w.posted, r.key) // of an earlier record of its name
 	w.inFlightRecords[r.key] = true
 	w.running[r.docKey]++
 	w.mu.Unlock()
@@ -434,14 +435,15 @@ func (w *Worker) startRun(ctx context.Context, r run) {
 }
 
 // Finish implements Holder: a completed record left unpublished, its end
-// written but the write's answer lost, is taken as at a leader's start.
+// written but the write's answer lost, is taken as at a leader's start. One
+// whose publication is refused for its size is left as it is.
 func (w *Worker) Finish(key types.NamespacedName) {
 	if w == nil {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.finishing != nil {
+	if w.finishing != nil && !w.posted[key].full {
 		w.finishing(key)
 	}
 }

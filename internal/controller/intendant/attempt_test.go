@@ -14,6 +14,7 @@ import (
 	"github.com/go-logr/logr/funcr"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -39,6 +40,9 @@ func TestAWriteIsOfItsAttempt(t *testing.T) {
 	for name, s := range map[string]*v1alpha1.TakeCareSurvey{"another attempt": first, "another survey": before} {
 		if _, err := w.passRun(t.Context(), s, passRecord{in: in, started: time.Now()}, discovery.Result{}); err != nil {
 			t.Errorf("%s: %v", name, err)
+		}
+		if ok, _ := w.end(t.Context(), s, v1alpha1.TakeCareSurveyStatus{Phase: v1alpha1.RunCompleted}, metav1.NewTime(testStart), ""); ok {
+			t.Errorf("%s: its end was written", name)
 		}
 		q, rec := backstopQueuer(c, heldSet{}, testStart.Add(24*time.Hour))
 		if _, err := q.backstop(t.Context(), s); err != nil || len(rec.Events) != 0 {

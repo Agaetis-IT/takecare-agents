@@ -157,13 +157,15 @@ func TestALeftEndIsPublishedOnce(t *testing.T) {
 	}
 }
 
-// handed counts the records handed to the worker.
+// handed counts the records handed to the worker, and those it is to forget.
 type handed struct {
 	holdSet
-	n int
+	n, forgotten int
 }
 
 func (h *handed) Finish(types.NamespacedName) { h.n++ }
+
+func (h *handed) Forget(types.NamespacedName) { h.forgotten++ }
 
 // Only a Doc's completed record, unpublished and not held, is handed over.
 func TestOnlyALeftEndIsHandedOver(t *testing.T) {

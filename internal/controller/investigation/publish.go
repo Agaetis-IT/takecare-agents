@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/apply"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/report"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
@@ -233,7 +234,7 @@ func (w *Worker) publish(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 		return // deleted or published meanwhile, or the operator stops
 	}
 	inv = &cur
-	if done, ok := w.postedAs(inv.UID); ok {
+	if done, ok := w.postedAs(inv); ok {
 		// Posted already, its record alone was not written.
 		if _, err := w.recordPublication(ctx, inv, done); err != nil && !errors.Is(err, errMoved) {
 			log.FromContext(ctx).Error(err, "record the publication", "investigation", inv.Name)
@@ -293,24 +294,43 @@ func (w *Worker) statusOnly(ctx context.Context, inv *v1alpha1.TakeCareInvestiga
 // write failed: what was posted is not posted again.
 func (w *Worker) recordPublication(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, result v1alpha1.Publication) (v1alpha1.TakeCareInvestigation, error) {
 	updated, err := w.patchIf(ctx, inv, unpublished, func(i *v1alpha1.TakeCareInvestigation) { i.Status.Published = &result })
+	key := client.ObjectKeyFromObject(inv)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err == nil || errors.Is(err, errMoved) || apierrors.IsNotFound(err) {
-		delete(w.posted, inv.UID)
+		delete(w.posted, key)
 		return updated, err
 	}
 	if w.posted == nil {
-		w.posted = map[types.UID]v1alpha1.Publication{}
+		w.posted = map[types.NamespacedName]posting{}
 	}
-	w.posted[inv.UID] = result
+	w.posted[key] = posting{uid: inv.UID, result: result, full: apply.TooLarge(err)}
 	return updated, err
 }
 
-func (w *Worker) postedAs(uid types.UID) (v1alpha1.Publication, bool) {
+// posting is a publication made, of the record uid, whose record was not
+// written. full: it was refused for its size, and is not tried again.
+type posting struct {
+	uid    types.UID
+	result v1alpha1.Publication
+	full   bool
+}
+
+func (w *Worker) postedAs(inv *v1alpha1.TakeCareInvestigation) (v1alpha1.Publication, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	p, ok := w.posted[uid]
-	return p, ok
+	p, ok := w.posted[client.ObjectKeyFromObject(inv)]
+	return p.result, ok && p.uid == inv.UID
+}
+
+// Forget implements Holder.
+func (w *Worker) Forget(key types.NamespacedName) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.posted, key)
 }
 
 // publishTimeout bounds one diagnosis' publication, and so how long it
