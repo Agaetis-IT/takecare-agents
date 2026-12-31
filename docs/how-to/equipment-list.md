@@ -104,7 +104,7 @@ To change a server without un-equipping anyone, list its new digest beside the o
 
 ## 5. Upgrade TakeCare under Enforce
 
-Each release may change the instruction sets' digests and the add-ons' tool sets. Before upgrading, add the new release's digests from its `config/equipment/digests.yaml` to the list, beside the old ones. Then upgrade, then remove the old digests. Upgrading first holds every role whose instruction set changed, and leaves out every add-on whose tool set changed, until the list is updated.
+Each release may change the instruction sets' digests and the add-ons' tool sets. Upgrade `takecare-crds` first: the older CRD refuses a list naming a role it does not know. Then, before upgrading `takecare`, add the new release's digests from its `config/equipment/digests.yaml` to the list, beside the old ones. Then upgrade `takecare`, then remove the old digests. Upgrading `takecare` first holds every role whose instruction set changed, and leaves out every add-on whose tool set changed, until the list is updated.
 
 The add-on digests of `digests.yaml` hold only for the demo profile. An install whose add-on values differ takes them from a staging cluster with the same values. Otherwise, it opens an Audit window: set `enforcement: Audit`, upgrade, list the digests the roles' `Equipped` conditions name, then set `Enforce` again.
 

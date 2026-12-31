@@ -44,11 +44,11 @@ const clusterTimeout = 30 * time.Second
 // never a value.
 func (r *Reconciler) clusterClient(ctx context.Context, c *v1alpha1.TakeCareConnector) (*http.Client, string, error) {
 	tlsSpec := c.Spec.Cluster.TLS
-	ca, problem, err := r.secretKeys(ctx, c.Namespace, tlsSpec.CASecretRef.Name, keyCA)
+	ca, problem, err := r.secretKeys(ctx, "cluster.tls.caSecretRef", c.Namespace, tlsSpec.CASecretRef.Name, keyCA)
 	if problem != "" || err != nil {
 		return nil, problem, err
 	}
-	cert, problem, err := r.secretKeys(ctx, c.Namespace, tlsSpec.ClientCertSecretRef.Name, keyCert, keyKey)
+	cert, problem, err := r.secretKeys(ctx, "cluster.tls.clientCertSecretRef", c.Namespace, tlsSpec.ClientCertSecretRef.Name, keyCert, keyKey)
 	if problem != "" || err != nil {
 		return nil, problem, err
 	}
@@ -85,9 +85,12 @@ type cachedClient struct {
 	client *http.Client
 }
 
-// secretKeys reads a Secret that must hold the keys; its absence, or a
-// key's, is a problem named for the status.
-func (r *Reconciler) secretKeys(ctx context.Context, namespace, name string, keys ...string) (*corev1.Secret, string, error) {
+// secretKeys reads the Secret a field names, which must hold the keys; its
+// absence, or a key's, is a problem named for the status.
+func (r *Reconciler) secretKeys(ctx context.Context, field, namespace, name string, keys ...string) (*corev1.Secret, string, error) {
+	if problem := secretNameProblem(name); problem != "" {
+		return nil, field + problem, nil
+	}
 	var s corev1.Secret
 	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &s); err != nil {
 		if apierrors.IsNotFound(err) {

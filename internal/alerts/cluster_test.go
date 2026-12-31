@@ -7,10 +7,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
@@ -105,5 +108,36 @@ func TestSharedAlertTokenStaysWithTheFirst(t *testing.T) {
 	}
 	if code := f.post("unknown-token", alert(alertNotReady, "b9b9b9b9b9b9b9b9", "billing-api-1", time.Now(), nil)); code != http.StatusUnauthorized {
 		t.Errorf("unknown token: %d, want 401", code)
+	}
+}
+
+// One connector's alert token named as no Secret can be stops no other
+// cluster's alerts, nor the operator's own. The names fail in two ways on a
+// real API server: the client refuses the first ones with an error of no
+// type, the API server answers the others with "not found".
+func TestOneBadAlertTokenNameStopsNoOtherCluster(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+	f.clusterConnector("north", "north-alerts", "north-token")
+	f.clusterConnector(east, "east-alerts", eastToken)
+	for name, clientRefuses := range map[string]bool{"a/b": true, "..": true, "a%b": true, "East_Alerts": false, strings.Repeat("a", 254): false} {
+		err := f.c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &corev1.Secret{})
+		if err == nil || apierrors.IsNotFound(err) == clientRefuses || (clientRefuses && apierrors.ReasonForError(err) != "") {
+			t.Errorf("%.20s: read as %T: %v", name, err, err)
+		}
+		var north v1alpha1.TakeCareConnector
+		if err := f.c.Get(ctx, client.ObjectKey{Namespace: ns, Name: "north"}, &north); err != nil {
+			t.Fatal(err)
+		}
+		north.Spec.Cluster.AlertTokenSecretRef.Name = name
+		if err := f.c.Update(ctx, &north); err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(TokenTTL)
+		for tok, want := range map[string]int{token: http.StatusAccepted, eastToken: http.StatusAccepted, "north-token": http.StatusUnauthorized} {
+			if code := f.post(tok); code != want {
+				t.Errorf("%.20s, token %s: %d, want %d", name, tok, code, want)
+			}
+		}
 	}
 }

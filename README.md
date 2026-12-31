@@ -43,13 +43,20 @@ helm install takecare-crds oci://ghcr.io/agaetis-it/charts/takecare-crds -n take
 helm install takecare      oci://ghcr.io/agaetis-it/charts/takecare      -n takecare-system -f my-values.yaml
 ```
 
+Upgrade in the same order, with your own values file again. With an equipment list in `Enforce`, list the new digests between the two commands:
+
+```bash
+helm upgrade takecare-crds oci://ghcr.io/agaetis-it/charts/takecare-crds -n takecare-system
+helm upgrade takecare      oci://ghcr.io/agaetis-it/charts/takecare      -n takecare-system -f my-values.yaml
+```
+
 From 0.7.0, the Guide's Rope, the only entry exposed outside the cluster, is off by default (`rope.enabled`); it needs the chart's NetworkPolicies and the bundled agentgateway, and an upgrade from 0.6.x upgrades `takecare-crds` first for its kinds ([the Guide](docs/how-to/guide.md), [CHANGELOG](CHANGELOG.md)).
 
 From 0.8.0, an upgrade from 0.7.x upgrades `takecare-crds` first for the `TakeCarePisteur` kind; the engine's agent pods get an egress NetworkPolicy that lets them reach only DNS, the gateway, kagent's controller and your collector (named in `networkPolicies.engineAgentsEgress.otlp` if kagent exports traces); and the released charts name the images by digest, so a mirror copies each image's index as is.
 
 From 0.9.0, an upgrade from 0.8.x upgrades `takecare-crds` first for the `TakeCareEquipmentList` kind. Before it, label the Secrets your url connectors send as headers, and list the files the Mécano may change in each repository of `addons.codePropose`; the upgrade rolls every role's agent, whose pod gains the Bib's sidecar, an image a mirror must hold. Read the upgrade notes in the [CHANGELOG](CHANGELOG.md) before upgrading.
 
-From 0.10.0, an upgrade from 0.9.x upgrades `takecare-crds` first, for the Coach's kinds, `TakeCareCoach` and `TakeCarePeakReview`, and for the new fields of `TakeCareConversation`, without which the Guide answers no new question. Before it, with an equipment list in `Enforce`, list the new digests, the Prometheus add-on's among them ([how-to](docs/how-to/equipment-list.md#5-upgrade-takecare-under-enforce)), and move any object of yours named `takecare-coach-*` in the engine namespace out of your GitOps sources: these names become the operator's. Read the [CHANGELOG](CHANGELOG.md) before upgrading, its upgrade notes first.
+From 0.10.0, an upgrade from 0.9.x upgrades `takecare-crds` first, for the Coach's kinds, `TakeCareCoach` and `TakeCarePeakReview`, and for the new fields of `TakeCareConversation`, without which the Guide answers no new question. Before it, move any object of yours named `takecare-coach-*` in the engine namespace out of your GitOps sources: these names become the operator's. After it and before `takecare`, with an equipment list in `Enforce`, list the new digests, the Prometheus add-on's and the Coach's among them ([how-to](docs/how-to/equipment-list.md#5-upgrade-takecare-under-enforce)). Read the [CHANGELOG](CHANGELOG.md) before upgrading, its upgrade notes first.
 
 From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest, with cosign v3 (or v2.6+ with `--new-bundle-format`), against the exact identity of the version you install: the release workflow at its tag (each release page shows the commands for its version):
 
