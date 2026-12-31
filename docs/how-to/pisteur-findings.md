@@ -4,6 +4,8 @@ The Pisteur ([spec 17](../specs/17-pisteur.md)) checks the agent platform the wa
 
 This release carries the whole catalog: the MCP checks MCP-01 to MCP-04, the agent checks AGT-01 to AGT-04, the Kubernetes rights checks K8S-01 to K8S-03, the gateway checks GW-01 and GW-02, SUP-01 and TRC-01. It reads TakeCare's two namespaces (the operator's and the engine's) itself, and your namespaces, the ClusterRoles and the ClusterRoleBindings through a `kubernetes` connector ([below](#reading-your-namespaces)). What it cannot read is a blind spot, never a pass. `K8S-04` (escalation rights) is a known gap, planned for 1.1.
 
+**It checks one cluster: the one TakeCare runs in.** The agents and the MCP servers of the workload clusters an administration cluster supervises ([ADR 0016](../adr/0016-workload-cluster-front-and-registration.md)) are not checked yet ([#613](https://github.com/Agaetis-IT/takecare-agents/issues/613)): no finding about them does not mean they are sound.
+
 ## Running it
 
 There is one Pisteur, cluster-scoped, named `main`:
@@ -86,6 +88,8 @@ With `connectors.map`, each finding's `entity` names the Map entry whose `kubern
 `scope.entities` is accepted and narrows nothing in this version: the findings cover every object of the namespaces read, whatever it lists. To look at one entity, read its findings by their `entity`.
 
 The Pisteur checks Kubernetes NetworkPolicies as objects. It cannot tell whether your CNI enforces them, as the platform cannot. It does not see a pod on the host's network (`hostNetwork: true`), which NetworkPolicies do not apply to, nor a CNI's own policy kinds (Cilium's or Calico's, for example).
+
+Nor does it see the first moments of a pod. Depending on the cluster's network plugin, a starting pod may reach out for a short moment before its policies apply: Kubernetes says that a pod created before the plugin has handled a policy "may be started unprotected", and that the API does not tell when the handling is done ([Network Policies, "Pod lifecycle"](https://kubernetes.io/docs/concepts/services-networking/network-policies/#pod-lifecycle)). Ask your plugin's documentation what it guarantees at a pod's start.
 
 ## What counts as an MCP server
 
