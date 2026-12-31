@@ -705,10 +705,17 @@ func (w *Runner) execute(ctx context.Context, c *v1alpha1.TakeCareConversation, 
 			st.Engine = &v1alpha1.EngineRun{Kind: w.EngineKind, Agent: run.Agent, TaskID: taskID}
 			return true
 		})
-		if err == nil && !recorded {
-			return errMoved // not sent, or its task canceled (runs.Executor)
+		if err != nil || recorded {
+			return err
 		}
-		return err
+		if w.followed(ctx, c, taskID) {
+			log.FromContext(ctx).Info("another run of the turn follows its task: not canceled", "conversation", c.Name, "task", taskID)
+			return nil
+		}
+		// Not sent, or its task canceled when the send answered with it
+		// (runs.Executor). One found by a lookup is not canceled: it runs
+		// to its end, unused.
+		return errMoved
 	}
 	var out runs.Outcome
 	var err error
@@ -725,6 +732,18 @@ func (w *Runner) execute(ctx context.Context, c *v1alpha1.TakeCareConversation, 
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, out.TaskID), attribute.String(semconv.RunOutcome, out.Label()))
 	return out, err
+}
+
+// followed says whether c's record, read fresh, already holds taskID: the
+// next leader resumed the turn and found the task this run's send opened.
+// Following it too writes nothing (sameTurn); canceling it would fail the
+// turn of that leader.
+func (w *Runner) followed(ctx context.Context, c *v1alpha1.TakeCareConversation, taskID string) bool {
+	var cur v1alpha1.TakeCareConversation
+	if taskID == "" || w.Reader.Get(ctx, client.ObjectKeyFromObject(c), &cur) != nil {
+		return false
+	}
+	return cur.UID == c.UID && cur.Status.Engine != nil && cur.Status.Engine.TaskID == taskID
 }
 
 // TaskFinder looks up the task a send opened (runs.TaskFinder).

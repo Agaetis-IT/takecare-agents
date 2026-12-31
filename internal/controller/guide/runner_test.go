@@ -38,11 +38,12 @@ import (
 const engineKagent = "kagent"
 
 // turnEngine answers every run with one result, and keeps the runs it
-// was asked.
+// was asked and the tasks it was told to cancel.
 type turnEngine struct {
-	mu     sync.Mutex
-	result engine.Result
-	asked  []engine.Run
+	mu       sync.Mutex
+	result   engine.Result
+	asked    []engine.Run
+	canceled []string
 }
 
 func (e *turnEngine) Start(_ context.Context, r engine.Run) (string, error) {
@@ -56,7 +57,10 @@ func (e *turnEngine) Poll(context.Context, engine.Run, string) (engine.Result, b
 	return e.result, true, nil
 }
 
-func (e *turnEngine) Cancel(context.Context, engine.Run, string) (engine.CancelResult, error) {
+func (e *turnEngine) Cancel(_ context.Context, _ engine.Run, taskID string) (engine.CancelResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.canceled = append(e.canceled, taskID)
 	return engine.CancelUnsupported, nil
 }
 

@@ -38,9 +38,16 @@ type fakeFlaw struct {
 	made, healed  int
 	swept, healer func()
 	err, healErr  error
+	seeErr        error // of the next read of what is planted
 }
 
-func (f *fakeFlaw) Planted(context.Context) (*training.Planted, error) { return f.flaw, nil }
+func (f *fakeFlaw) Planted(context.Context) (*training.Planted, error) {
+	if err := f.seeErr; err != nil {
+		f.seeErr = nil
+		return nil, err
+	}
+	return f.flaw, nil
+}
 
 func (f *fakeFlaw) Plant(context.Context) (time.Time, error) {
 	f.made++
@@ -197,6 +204,61 @@ func TestTrainingPlant(t *testing.T) {
 		strings.Contains(out, "[Y/n]") || !strings.HasSuffix(out, "the flaw for SUP-01 stays planted in demo-apps: takecare training pisteur --heal deletes it\n") {
 		t.Errorf("replaced elsewhere: exit %d, healed %d\n%s\n%s", code, f.healed, out, errOut)
 	}
+}
+
+// --plant heals the flaw it planted, never one that another command planted
+// in its place: after a wait that failed, and at the question. It says that
+// the flaw was replaced, when the sweep gave what it should too.
+func TestTrainingPlantHealsItsOwnOnly(t *testing.T) {
+	const said = "another command replaced the flaw meanwhile: nothing deleted\n"
+	stays := func(check string) string {
+		return "the flaw for " + check + " stays planted in demo-apps: takecare training pisteur --heal deletes it\n"
+	}
+	other := &training.Planted{Check: "SUP-01", Since: testNow, Namespace: demoApps}
+	again := &training.Planted{Check: plantMCP03, Since: testNow.Add(time.Second), Namespace: demoApps}
+	plant := func(t *testing.T, terminal bool, setup func(*app, *fakeFlaw)) (int, *fakeFlaw, string, string) {
+		p := demoPisteur()
+		p.Status.Findings = []v1alpha1.PisteurFinding{finding(v1alpha1.CheckMCP03, v1alpha1.SeverityMedium, plantService)}
+		f := &fakeFlaw{}
+		a, text := guardrailTraining(t, "", terminal, p, nil, f)
+		setup(a, f)
+		code := a.run(t.Context(), []string{cmdTraining, trainPisteur, flagPlant, plantMCP03})
+		out, errOut := text()
+		return code, f, out, errOut
+	}
+	for name, now := range map[string]*training.Planted{"another check's": other, "the same check's": again} {
+		// No result, like a sweep that never came: what is planted could not
+		// be read after it.
+		t.Run("a failed wait, "+name, func(t *testing.T) {
+			code, f, out, errOut := plant(t, false, func(_ *app, f *fakeFlaw) {
+				f.healer = func() { f.flaw, f.seeErr = now, errors.New("no answer") }
+			})
+			if code != ExitError || f.healed != 0 || !strings.Contains(errOut, "after the sweep: no answer") || !strings.HasSuffix(out, said+stays(now.Check)) {
+				t.Errorf("exit %d, healed %d\n%s\n%s", code, f.healed, out, errOut)
+			}
+		})
+		t.Run("at the question, "+name, func(t *testing.T) {
+			code, f, out, errOut := plant(t, true, func(a *app, f *fakeFlaw) { a.stdin = answering(func() { f.flaw = now }) })
+			if code != ExitOK || f.healed != 0 || !strings.HasSuffix(out, "[Y/n] "+said+stays(now.Check)) {
+				t.Errorf("exit %d, healed %d\n%s\n%s", code, f.healed, out, errOut)
+			}
+		})
+		t.Run("the findings all there, "+name, func(t *testing.T) {
+			code, f, out, errOut := plant(t, true, func(_ *app, f *fakeFlaw) { f.healer = func() { f.flaw = now } })
+			if code != ExitOK || f.healed != 0 || !strings.HasSuffix(out, "another command deleted or replaced the flaw meanwhile\n"+stays(now.Check)) {
+				t.Errorf("exit %d, healed %d\n%s\n%s", code, f.healed, out, errOut)
+			}
+		})
+	}
+}
+
+// answering is a terminal where the person types Enter, once it has been
+// called.
+type answering func()
+
+func (a answering) Read(b []byte) (int, error) {
+	a()
+	return copy(b, "\n"), nil
 }
 
 // interrupting is a terminal where the person types Ctrl-C at the first

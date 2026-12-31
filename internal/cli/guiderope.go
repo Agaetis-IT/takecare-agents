@@ -100,7 +100,8 @@ func (b *ropeBody) Read(p []byte) (int, error) {
 
 // twice makes a call once more, and only once, when it was dropped and the
 // person still waits after a pause, which lets a Rope that restarts come
-// back: a read, or the same message (spec 16 §6.3).
+// back: a read, or the same message (spec 16 §6.3). A person who stopped
+// gets the cancellation, not the drop.
 func twice[T any](ctx context.Context, pause time.Duration, call func() (T, error)) (T, error) {
 	v, err := call()
 	if _, dropped := errors.AsType[*ropeDropped](err); !dropped {
@@ -108,11 +109,10 @@ func twice[T any](ctx context.Context, pause time.Duration, call func() (T, erro
 	}
 	select {
 	case <-ctx.Done():
-		return v, err
 	case <-time.After(pause):
 	}
-	if ctx.Err() != nil {
-		return v, err // both were ready
+	if ctx.Err() != nil { // when both are ready too
+		return v, ctx.Err()
 	}
 	return call()
 }
