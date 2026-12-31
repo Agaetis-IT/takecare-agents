@@ -596,3 +596,28 @@ func TestRemove(t *testing.T) {
 		t.Error("the Rope's route is left")
 	}
 }
+
+// refusedModel is the fake engine whose model configuration's write the
+// operator's own admission policies refuse.
+type refusedModel struct{ *fakeEngine }
+
+func (refusedModel) ModelReadiness(context.Context, string, string) (engine.Readiness, error) {
+	return engine.Readiness{Reason: engine.ReasonObjectDrifted}, nil
+}
+
+// A Guide whose agent is Ready looks again when its model configuration's
+// write was refused: nothing wakes it soon once the policy admits it.
+func TestModelRefusedLooksAgain(t *testing.T) {
+	f := start(t, guideFixture())
+	f.r.Models = refusedModel{f.eng}
+	st := &status{level: v1alpha1.LevelPractitioner}
+	b := binding{routes: []routes.MCP{{Connector: connRunbook, Tools: []string{"search_runbooks"}}}}
+	g := guideFixture()
+	wait, err := f.r.renderAgent(context.Background(), g, platformFixture(), roleOf(g), b, "default", st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.isTrue(v1alpha1.ConditionEngineReady) || wait <= 0 || wait > requeueNotReady {
+		t.Errorf("EngineReady %t, looks again after %s; want the agent Ready and a wait of at most %s", st.isTrue(v1alpha1.ConditionEngineReady), wait, requeueNotReady)
+	}
+}

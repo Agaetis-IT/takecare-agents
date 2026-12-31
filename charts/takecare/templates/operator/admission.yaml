@@ -326,8 +326,12 @@ spec:
     - name: openAI
       expression: "dyn(object.spec).?openAI.orValue({})"
   validations:
-    - expression: "dyn(object.spec).all(k, k in ['provider', 'model', 'apiKeySecret', 'apiKeySecretKey', 'openAI'])"
-      message: "a ModelConfig the operator writes holds only provider, model, apiKeySecret, apiKeySecretKey and openAI"
+    - expression: "dyn(object.spec).all(k, k in ['provider', 'model', 'apiKeySecret', 'apiKeySecretKey', 'openAI', 'defaultHeaders'])"
+      message: "a ModelConfig the operator writes holds only provider, model, apiKeySecret, apiKeySecretKey, openAI and defaultHeaders"
+      reason: Forbidden
+    # Absent, as releases before 0.10.0 render it: a rollback is admitted.
+    - expression: "dyn(object.spec).?defaultHeaders.orValue({'Connection': 'close'}) == {'Connection': 'close'}"
+      message: "a ModelConfig the operator writes sets no other default header than Connection, with the value close"
       reason: Forbidden
     - expression: >-
         object.spec.?provider.orValue('') == 'OpenAI' &&
