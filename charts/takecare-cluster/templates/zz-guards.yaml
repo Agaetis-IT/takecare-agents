@@ -3,6 +3,7 @@ Every REQUIRED value is checked here, so that the failure names the value.
 Helm renders templates in reverse path order: this file comes first.
 */ -}}
 {{- with .Values.cluster }}
+{{- include "takecare.kubernetes.optIns" (dict "cluster.readNodes" .readNodes "cluster.readNodePools" .readNodePools "cluster.readRBAC" .readRBAC) }}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" .name) }}
 {{- fail (printf "cluster.name is REQUIRED, a DNS label: the name the administration cluster registers this cluster under (got %q)" .name) }}
 {{- end }}

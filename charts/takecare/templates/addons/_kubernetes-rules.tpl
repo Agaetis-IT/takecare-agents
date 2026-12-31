@@ -97,6 +97,21 @@ like the rules above.
 {{- end -}}
 
 {{/*
+The opt-ins that grant rights, given by name (a dict of each value's path
+and the value), are booleans: a template takes "false" or 1 for true, and
+Helm leaves on a subchart whose condition is not a boolean. An absent one
+(null, or an upgrade with the values of an older release) is off. The value
+is not repeated. Shared by both charts like the rules above.
+*/}}
+{{- define "takecare.kubernetes.optIns" -}}
+{{- range $path, $value := . }}
+{{- if not (or (kindIs "bool" $value) (kindIs "invalid" $value)) }}
+{{- fail (printf "%s must be true or false, without quotes (got a %s): it grants rights" $path (kindOf $value)) }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/*
 The kubernetes-mcp-server's own locks (v0.0.67, docs/configuration.md),
 whatever a caller sends (spec 05): kubeconfig always uses the server's own
 account, never a caller's Authorization or kubernetes-authorization bearer;
