@@ -231,6 +231,20 @@ func (p *proofStage) stoppedAhead() {
 	p.gw.set(func(g *gateway) { g.mute = []string{name} })
 }
 
+// settled keeps the route without a runner until it is closed and the
+// gateway enforces its policies: a runner that has no proof of its own to
+// wait on looks at them once.
+func (p *proofStage) settled() {
+	p.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	wg.Go(func() { p.render(ctx) })
+	p.open(false)
+	p.admits(string(shop))
+}
+
 // pastPeakPlays are what a replay leaves of its peak (spec 19 §5.1), under
 // the operator's Roles.
 var pastPeakPlays = []struct {
@@ -342,9 +356,13 @@ var pastPeakPlays = []struct {
 		if err := p.c.Status().Update(context.Background(), rv); err != nil {
 			p.t.Fatal(err)
 		}
-		p.gw.set(func(g *gateway) { g.mute, g.silent = nil, true })
+		p.gw.set(func(g *gateway) {
+			g.mute, g.silent = nil, true
+			g.during = func(context.Context) { p.clock.by.Add(int64(maxProofWait)) }
+		})
+		p.settled()
 		p.start()
-		// It opens nothing here: the canaries' own verdict is written.
+		// It opens nothing here: canaries cut short replace it all the same.
 		p.unproven(v1alpha1.MetricsRouteNotChecked)
 	}},
 	{"a replay that fails after its facts", func(p *proofStage) {
