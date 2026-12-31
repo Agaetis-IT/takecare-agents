@@ -987,6 +987,9 @@ func (w *Worker) degradation(ctx context.Context, d *v1alpha1.TakeCareDoc) (*v1a
 func (w *Worker) givenTools(ctx context.Context, d *v1alpha1.TakeCareDoc) bool {
 	c := d.Spec.Connectors
 	names := slices.Concat(c.Cluster, c.Metrics, c.Knowledge, c.Changes, c.Tickets, c.Cloud, c.Map)
+	if len(names) == 0 {
+		return false
+	}
 	res, err := equipment.Equip(ctx, w.Client, v1alpha1.EquipmentRoleDoc, "", d.Namespace, names)
 	for i := 0; err == nil && i < len(names); i++ {
 		var conn v1alpha1.TakeCareConnector
