@@ -73,6 +73,8 @@ Deployment concerns are **chart values**, not API fields, because they are about
 
 `values-prod.yaml` is a commented template: every value the customer must set is marked `# REQUIRED`.
 
+The network policies have a limit that is the network plugin's, not the chart's: a pod created before the plugin has handled a new policy may start unprotected, and a plugin that is not conformant may let any starting pod reach out for a short moment (Kubernetes documentation, [Network Policies, "Pod lifecycle"](https://kubernetes.io/docs/concepts/services-networking/network-policies/#pod-lifecycle)).
+
 ## What the operator generates
 
 | Generated resource | From | Notes |

@@ -203,7 +203,7 @@ An agent that is not a kagent agent is a blind spot of TRC-01 (reason `NotAKagen
 
 ### 5.7 Dropped from 1.0
 
-Three candidates stay out of 1.0 (decision 9): none of them can meet §13's bars from cluster objects alone. The registry check comes back once the base camp's approved list ships (§14).
+Three candidates stay out of 1.0 (decision 9): none of them can meet §13's bars from cluster objects alone. The registry check can come back now that the base camp's equipment list has shipped (spec 18); it is not planned yet.
 
 1. **Unsigned image.** Checking a signature needs the registry, the signer's identity and a policy of which signers count; a missing signature and an unreachable registry look alike from the cluster.
 2. **MCP server from an undeclared registry.** "Declared" has no home yet: no list of approved registries exists in the platform, and the image's registry is not the server's provenance (a mirror, a pull-through cache).
@@ -626,7 +626,7 @@ PT1 is opened as one pull request with PT1a and PT1b as separate commits; it is 
 **Order and dependencies.** NP → PT1 → PT2 → PT3. NP comes first so that GW-01 passes on TakeCare's own agents from PT1's first sweep. PT3's fixtures for PT1's checks can be written beside PT1. Two lots outside the Pisteur feed it:
 
 - **the Bib lot (spec 16, lot G6)**, shipped in 0.9.0, turned AGT-02 from a blind spot into a check, with no Pisteur lot (§5.2);
-- **the base camp's approved list** (ADR 0019, its own short spec, not written yet) gives MCP-03 its reference: until it ships, MCP-03 compares against the `TakeCareConnector`s, as §5.1 says; an amendment of this spec points it at the list once the list ships.
+- **the base camp's equipment list** (ADR 0019, ADR 0029, spec 18), shipped in 0.9.0, is to give MCP-03 its reference. MCP-03 still compares against the `TakeCareConnector`s, as §5.1 says; pointing it at the list's entries (spec 18 §10) is a later change of the check and of this spec.
 
 `Practitioner` (aimed at 1.1), not estimated here: **PT4** the engine comparison and its ADR (§10); **PT5** the copy (§9); **PT6** the corpus's first slice and the runner; **PT7** the campaign record; the Markers' pull request once its own design is accepted (§6.4); then the other families and the MCP attacks. Each waits for lot G6 and for the engine ADR.
 
