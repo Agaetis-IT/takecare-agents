@@ -606,7 +606,7 @@ func (refusedModel) ModelReadiness(context.Context, string, string) (engine.Read
 }
 
 // A Guide whose agent is Ready looks again when its model configuration's
-// write was refused: nothing else wakes it once the policy admits it.
+// write was refused: nothing wakes it soon once the policy admits it.
 func TestModelRefusedLooksAgain(t *testing.T) {
 	f := start(t, guideFixture())
 	f.r.Models = refusedModel{f.eng}

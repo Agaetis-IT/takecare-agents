@@ -49,7 +49,7 @@ func fakeClient(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) cl
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithStatusSubresource(&v1alpha1.TakeCareSurvey{}).
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithStatusSubresource(&v1alpha1.TakeCareSurvey{}, &v1alpha1.TakeCareIntendant{}).
 		WithIndex(&v1alpha1.TakeCareSurvey{}, indexIntendant, intendantOf).WithInterceptorFuncs(funcs).Build()
 }
 

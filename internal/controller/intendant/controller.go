@@ -206,6 +206,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	// The pause's end wakes the reconcile, unless something sooner does.
 	wait := roleagent.Requeue(st.reason(v1alpha1.ConditionEngineReady), r.requeueAfter(st, requeue, next, t, now))
+	// Ready does not read ModelResolved, which holds the model
+	// configuration's reason while its write is refused.
+	wait = roleagent.RequeueModel(engine.Readiness{Reason: st.reason(v1alpha1.ConditionModelResolved)}, wait)
 	return ctrl.Result{RequeueAfter: pause.Earliest(wait, st.pause.Wake(now))}, nil
 }
 

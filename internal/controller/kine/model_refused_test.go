@@ -30,7 +30,7 @@ func (refusedModel) ModelReadiness(context.Context, string, string) (engine.Read
 }
 
 // A Kiné whose agent is Ready looks again when its model configuration's
-// write was refused: nothing else wakes it once the policy admits it.
+// write was refused: nothing wakes it soon once the policy admits it.
 func TestModelRefusedLooksAgain(t *testing.T) {
 	o := readyUnitKine(kineName)
 	r := &Reconciler{Client: fakeAPI(t, o), OperatorNamespace: ns, EngineNamespace: engineNS, Engine: refusedModel{}, Models: refusedModel{}}

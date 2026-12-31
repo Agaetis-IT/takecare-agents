@@ -165,7 +165,7 @@ func Requeue(engineReason string, wait time.Duration) time.Duration {
 
 // RequeueModel is when a role looks again, given its model configuration's
 // readiness: wait (zero for never), and at most requeuePending while the
-// operator's own admission policies refuse that write. Nothing else wakes
+// operator's own admission policies refuse that write. Nothing wakes soon
 // a role whose agent is Ready once they admit it: at an upgrade, the
 // operator may write before the new release's policies are in force.
 func RequeueModel(model engine.Readiness, wait time.Duration) time.Duration {

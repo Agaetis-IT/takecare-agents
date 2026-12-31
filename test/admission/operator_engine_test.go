@@ -67,6 +67,7 @@ const (
 	keyValueFrom  = "valueFrom"
 	keyHeaders    = "defaultHeaders"
 	keyConnection = "Connection"
+	valueClose    = "close"
 	byoImage      = "example.invalid/agent:1"
 )
 
@@ -406,8 +407,10 @@ func changes(t *testing.T) []change {
 		model("another default header", msgHeaders, func(s map[string]any) { s[keyHeaders] = map[string]any{"x": "y"} }),
 		model("another value of Connection", msgHeaders, func(s map[string]any) { s[keyHeaders] = map[string]any{keyConnection: "keep-alive"} }),
 		model("a second header beside Connection", msgHeaders, func(s map[string]any) {
-			s[keyHeaders] = map[string]any{keyConnection: "close", "x-user-id": "x"}
+			s[keyHeaders] = map[string]any{keyConnection: valueClose, "x-user-id": "x"}
 		}),
+		model("connection in lower case", msgHeaders, func(s map[string]any) { s[keyHeaders] = map[string]any{"connection": valueClose} }),
+		model("empty default headers", msgHeaders, func(s map[string]any) { s[keyHeaders] = map[string]any{} }),
 		model("TLS settings", msgModelKeys, func(s map[string]any) { s["tls"] = map[string]any{"disableVerify": true} }),
 		model("another key Secret", msgProvider, func(s map[string]any) { s["apiKeySecret"] = "kagent-openai" }),
 		model("another key of the Secret", msgProvider, func(s map[string]any) { s["apiKeySecretKey"] = other }),
@@ -464,7 +467,7 @@ func TestOperatorEngineObjects(t *testing.T) {
 	// The ModelConfig as rendered, then as 0.9.0 renders it, which a
 	// rollback applies again.
 	model := stored(t, f, modelConfigGVK, bibAgentName)
-	if d := cmp.Diff(any(map[string]any{keyConnection: "close"}), at(model.Object, "spec")[keyHeaders]); d != "" {
+	if d := cmp.Diff(any(map[string]any{keyConnection: valueClose}), at(model.Object, "spec")[keyHeaders]); d != "" {
 		t.Errorf("the default headers rendered (-want +got):\n%s", d)
 	}
 	if err := dryApply(f.operator, model); err != nil {
