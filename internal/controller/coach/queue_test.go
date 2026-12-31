@@ -134,12 +134,13 @@ func TestAReviewThatGoesStopsItsRun(t *testing.T) {
 func TestTheBackstopEndsItsOwnAttempt(t *testing.T) {
 	d := newDesk(t, ahead(winter, 60))
 	start := metav1.NewTime(clock0)
-	d.add("late", func(rv *v1alpha1.TakeCarePeakReview) {
+	const name = "taken-up-again"
+	d.add(name, func(rv *v1alpha1.TakeCarePeakReview) {
 		rv.Status.Phase, rv.Status.Attempts, rv.Status.StartedAt = v1alpha1.RunRunning, 2, &start
 	})
 	q := d.queuer(holder(false))
 	q.Now = func() time.Time { return clock0.Add(24 * time.Hour) }
-	key := client.ObjectKey{Namespace: ns, Name: "late"}
+	key := client.ObjectKey{Namespace: ns, Name: name}
 	// In this order: the attempt before, then the review's own.
 	for i, want := range []v1alpha1.RunPhase{v1alpha1.RunRunning, v1alpha1.RunFailed} {
 		var seen, rv v1alpha1.TakeCarePeakReview

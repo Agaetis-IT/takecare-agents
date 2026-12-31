@@ -20,10 +20,12 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
 )
 
+const kindLimits = "LimitRange"
+
 // A response past the bound fails the call on a Coach endpoint only; one
 // under it is read, its texts counted.
 func TestCoachBody(t *testing.T) {
-	args := map[string]any{kAPIVersion: "v1", kKind: "LimitRange", kNamespace: scoped}
+	args := map[string]any{kAPIVersion: "v1", kKind: kindLimits, kNamespace: scoped}
 	for _, tc := range []struct {
 		name         string
 		size         int
@@ -109,7 +111,7 @@ func TestCoachBodyOfACall(t *testing.T) {
 				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster, v1alpha1.ConnectorReport},
 			}
 			start := time.Now()
-			res, err := (&Client{HTTP: &http.Client{Timeout: wait}}).Call(t.Context(), ep, collectorList, map[string]any{kAPIVersion: "v1", kKind: "LimitRange", kNamespace: scoped})
+			res, err := (&Client{HTTP: &http.Client{Timeout: wait}}).Call(t.Context(), ep, collectorList, map[string]any{kAPIVersion: "v1", kKind: kindLimits, kNamespace: scoped})
 			switch {
 			case tc.fails != errors.Is(err, ErrCoachBody) || tc.fails != (err != nil):
 				t.Errorf("Call = %v, want the bound's error: %t", err, tc.fails)

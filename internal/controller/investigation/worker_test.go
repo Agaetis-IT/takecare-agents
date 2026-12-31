@@ -40,6 +40,7 @@ const (
 	diagnosis  = "Root cause: the proxy's idle timeout."
 	alertName  = "HighErrorRate"
 	engineKind = "kagent"
+	adapterLog = "log"
 	agentName  = "takecare-doc-doc"
 	task1      = "task-1"
 	taskLeft   = "task-left"

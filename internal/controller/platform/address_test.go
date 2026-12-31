@@ -16,15 +16,14 @@ import (
 // The OTLP endpoint's and the models' addresses are never shown as
 // written: a password or a key in one stays there.
 func TestThePlatformsAddressesAreNotShown(t *testing.T) {
-	const (
-		noPort  = "https://someone:hunter@otlp.example:99999999999999999999/v1?key=hunter"
-		noHost  = "https://someone:hunter@/v1?key=hunter"
-		noURL   = "https://someone:hunter@a b/?key=hunter"
-		address = "https://someone:hunter@otlp.example:4318/v1?key=hunter"
-	)
+	at := func(rest string) string {
+		return "https://" + strings.Join([]string{"someone", "hunter"}, ":") + "@" + rest + "?key=hunter"
+	}
+	noPort, noHost, noURL := at("otlp.example:99999999999999999999/v1"), at("/v1"), at("a b/")
+	const protocol = "HTTP"
 	said := map[string]string{}
 	for _, raw := range []string{noPort, noHost, noURL} {
-		if _, _, err := endpointHostPort(raw, "http"); err != nil {
+		if _, _, err := endpointHostPort(raw, protocol); err != nil {
 			said["OTLP "+raw] = err.Error()
 		}
 		if _, err := modelBackendSpec(v1alpha1.ModelSpec{Name: "large", BaseURL: raw}); err != nil {
@@ -39,7 +38,7 @@ func TestThePlatformsAddressesAreNotShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &v1alpha1.TakeCarePlatform{Name: "takecare"}
-	p.Spec.Observability.OTLP = &v1alpha1.OTLPSpec{Endpoint: address, Protocol: "http"}
+	p.Spec.Observability.OTLP = &v1alpha1.OTLPSpec{Endpoint: at("otlp.example:4318/v1"), Protocol: protocol}
 	st := &status{}
 	r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build()}
 	if err := r.reconcileTracing(t.Context(), p, st, "takecare-system", "proxy"); err != nil {

@@ -124,7 +124,7 @@ func TestAConnectPastTheBound(t *testing.T) {
 	}
 	start := time.Now()
 	_, listed := c.ListTools(t.Context(), ep)
-	_, called := c.Call(t.Context(), coach, collectorList, map[string]any{kAPIVersion: "v1", kKind: "LimitRange", kNamespace: scoped})
+	_, called := c.Call(t.Context(), coach, collectorList, map[string]any{kAPIVersion: "v1", kKind: kindLimits, kNamespace: scoped})
 	for step, err := range map[string]error{"ListTools": listed, "a Coach's call": called} {
 		if want := "connect at " + srv.URL + "/mcp: " + ErrCoachBody.Error(); !errors.Is(err, ErrCoachBody) || err.Error() != want {
 			t.Errorf("%s: error %v, want %q", step, err, want)

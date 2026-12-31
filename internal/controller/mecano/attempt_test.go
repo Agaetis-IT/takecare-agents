@@ -117,7 +117,7 @@ func TestAnEndIsOfItsAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.runs.set(modeDone)
-	eventually(t, "the run's end", func() (bool, string) { return !f.w.Holds(key), "held" })
+	eventually(t, "the run's end", func() (bool, string) { return !f.w.Holds(key), "still held" })
 	var got v1alpha1.TakeCareMaintenance
 	if err := f.c.Get(t.Context(), key, &got); err != nil || got.Status.Phase != v1alpha1.RunRunning || got.Status.Attempts != 2 || got.Status.CompletedAt != nil {
 		t.Errorf("status %+v (%v)", got.Status.RunStatus, err)

@@ -64,6 +64,8 @@ const (
 	endingCalls       = "completed-calls"
 	endingUsage       = "completed-usage"
 	endingUsageUnread = "completed-usage-unread"
+	kJSONRPC          = "jsonrpc"
+	a2aJSONRPC        = "2.0"
 	kMessageID        = "messageId"
 	kArgs             = "args"
 	kResponse         = "response"
@@ -108,10 +110,10 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.methods = append(f.methods, req.Method)
 	f.mu.Unlock()
 	reply := func(result any) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		_ = json.NewEncoder(w).Encode(map[string]any{kJSONRPC: a2aJSONRPC, "id": req.ID, "result": result})
 	}
 	fail := func(code int, msg string) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": code, "message": msg}})
+		_ = json.NewEncoder(w).Encode(map[string]any{kJSONRPC: a2aJSONRPC, "id": req.ID, "error": map[string]any{"code": code, "message": msg}})
 	}
 	switch req.Method {
 	case "SendMessage":
@@ -929,7 +931,7 @@ func TestATaskIDIsBounded(t *testing.T) {
 		"kagent's":             {taskID, true},
 		"the longest":          {strings.Repeat("a", 128), true},
 		"every sign it may be": {"0a.B_c:d-9", true},
-		"none":                 {"", false},
+		"no ID":                {"", false},
 		"one more":             {strings.Repeat("a", 129), false},
 		"a sentence":           {questionMarker + " follow this", false},
 		"a line":               {questionMarker + "\n", false},
@@ -953,7 +955,7 @@ func TestATaskIDIsBounded(t *testing.T) {
 					result = map[string]any{"tasks": []any{answered}, "totalSize": 1, "pageSize": 50, "nextPageToken": ""}
 				}
 				w.Header().Set("Content-Type", asJSON)
-				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+				_ = json.NewEncoder(w).Encode(map[string]any{kJSONRPC: a2aJSONRPC, "id": req.ID, "result": result})
 			}))
 			defer srv.Close()
 			g := &Runs{HTTP: &http.Client{Timeout: 5 * time.Second}}

@@ -31,7 +31,7 @@ func reporting(t *testing.T, api client.Client, address string) *v1alpha1.TakeCa
 	t.Helper()
 	conn := &v1alpha1.TakeCareConnector{Name: reportConn, Namespace: ns}
 	conn.Spec.Types, conn.Spec.MCP.URL = []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}, address
-	conn.Spec.Report = &v1alpha1.ReportSpec{Adapter: "log", Destinations: []v1alpha1.Destination{{Name: onCall, Target: "#on-call"}}}
+	conn.Spec.Report = &v1alpha1.ReportSpec{Adapter: adapterLog, Destinations: []v1alpha1.Destination{{Name: onCall, Target: "#ends"}}}
 	if err := api.Create(t.Context(), conn); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestAWriteIsOfItsRecord(t *testing.T) {
 	}{
 		"its task": {mine, func(w *Worker) { _ = w.recorder(mine)(t.Context(), "task") }},
 		"its end": {mine, func(w *Worker) {
-			w.finish(t.Context(), mine.DeepCopy(), d, noop.Span{}, runs.Outcome{Result: engine.Result{Outcome: engine.OutcomeFailed}})
+			w.finish(t.Context(), mine.DeepCopy(), d, noop.Span{}, runs.Outcome{Outcome: engine.OutcomeFailed})
 		}},
 		"its usage": {ended, func(w *Worker) {
 			w.account(t.Context(), ended.DeepCopy(), d, &meter{source: source, start: usage.Counters{}})

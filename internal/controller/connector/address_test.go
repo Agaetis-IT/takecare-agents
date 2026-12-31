@@ -25,7 +25,7 @@ func secretive(address string) string {
 // said is every condition's message, which must hold no part of secretive.
 func said(t *testing.T, st *status) string {
 	t.Helper()
-	var all []string
+	all := make([]string, 0, len(st.conditions))
 	for _, c := range st.conditions {
 		all = append(all, c.Type+": "+c.Message)
 	}

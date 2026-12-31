@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,7 +50,7 @@ func TestAWriteIsOfItsAttempt(t *testing.T) {
 			t.Errorf("%s: the backstop: %v", name, err)
 		}
 	}
-	if starts, _, cancels, _ := er.seen(); starts != 2 || !slices.Equal(slices.Compact(cancels), []string{"t-1", "t-2"}) {
+	if starts, _, cancels, _ := er.seen(); starts != 2 || strings.Join(slices.Compact(cancels), " ") != "t-1 t-2" {
 		t.Errorf("%d starts, canceled %v", starts, cancels)
 	}
 	if _, err := w.patch(t.Context(), before, requeueResumed); !apierrors.IsNotFound(err) {
