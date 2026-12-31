@@ -239,7 +239,7 @@ func TestRunnerSameNameAnotherContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := personTurn(name, 1)
-	again.UID = "uid-of-another"
+	again.UID = anotherUID
 	if err := f.c.Create(t.Context(), again); err != nil {
 		t.Fatal(err)
 	}

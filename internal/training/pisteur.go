@@ -94,6 +94,9 @@ type Swept struct {
 	Expected []v1alpha1.PisteurCheck
 	Findings []v1alpha1.PisteurFinding
 	At       time.Time
+	// Replaced: once the sweep ended, the flaw was not there anymore, or
+	// another command had planted one in its place.
+	Replaced bool
 }
 
 // Missing are the expected checks the sweep gave no finding of.
@@ -165,6 +168,12 @@ func (t *Trainer) Plant(ctx context.Context, check string) (swept *Swept, made b
 	if err != nil {
 		return nil, true, fmt.Errorf("wait for the sweep: %w", err)
 	}
+	// Read after the sweep: a flaw still there was there during all of it.
+	pl, err := t.planted(ctx, c)
+	if err != nil {
+		return nil, true, fmt.Errorf("read what is planted after the sweep: %w", err)
+	}
+	swept.Replaced = pl == nil || pl.Check != check || pl.Since.After(created)
 	return swept, true, nil
 }
 
@@ -178,7 +187,7 @@ func (t *Trainer) replacePlanted(ctx context.Context, c *Cluster, check string) 
 		return created, false, err
 	}
 	defer func() { _ = lock.Close() }()
-	if err := t.healPlanted(ctx, c); err != nil {
+	if _, err := t.healPlanted(ctx, c); err != nil {
 		return created, false, err
 	}
 	pl, err := t.NewPlanter(c, check)
@@ -214,11 +223,7 @@ func (t *Trainer) Heal(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r, err := t.NewPlants(c)
-	if err != nil {
-		return err
-	}
-	pl, err := r.Planted(ctx)
+	pl, err := t.healLocked(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -226,19 +231,17 @@ func (t *Trainer) Heal(ctx context.Context) error {
 		t.linef("no planted flaw: nothing deleted")
 		return nil
 	}
-	if err := t.healPlanted(ctx, c); err != nil {
-		return err
-	}
 	v, err := t.NewPisteurView(c)
 	if err != nil {
 		return err
 	}
-	waiting := false
+	waiting, known := false, false
 	err = poll(ctx, sweepWait, func() (bool, string, error) {
 		p, err := readPisteur(ctx, v)
 		if err != nil {
 			return false, "", err
 		}
+		known = SweptOnce(p)
 		// A finding on a planted object goes only with a sweep that no
 		// longer read it.
 		open := len(findingsOn(p, pl.Namespace, pl.services))
@@ -251,40 +254,66 @@ func (t *Trainer) Heal(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("the flaw is deleted; wait for its findings to be resolved: %w", err)
 	}
+	if !known {
+		t.linef("whether a finding on it is open is not known: the Pisteur has completed no sweep yet")
+		return nil
+	}
 	t.linef("no finding on it is open")
 	return nil
 }
 
-// healPlanted deletes what is planted, if anything, and waits for it to be
-// gone. It opens the client that deletes only when there is something to.
-func (t *Trainer) healPlanted(ctx context.Context, c *Cluster) error {
+// SweptOnce tells whether the Pisteur has completed a sweep, without which
+// a status with no finding says nothing. A sweep that failed leaves the
+// status as the last completed one wrote it, the findings ConfigMap's name
+// included.
+func SweptOnce(p *v1alpha1.TakeCarePisteur) bool {
+	s := p.Status.LastSweep
+	return p.Status.FindingsConfigMap != "" || s != nil && s.Outcome == v1alpha1.SweepCompleted
+}
+
+// healLocked is healPlanted under runs.lock, so that it never deletes half
+// of what another terminal is planting. The lock is released before any
+// wait for a sweep.
+func (t *Trainer) healLocked(ctx context.Context, c *Cluster) (*Planted, error) {
+	lock, err := t.lockRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lock.Close() }()
+	return t.healPlanted(ctx, c)
+}
+
+// healPlanted deletes what is planted, if anything, waits for it to be
+// gone and returns it. It opens the client that deletes only when there is
+// something to. Its caller holds runs.lock.
+func (t *Trainer) healPlanted(ctx context.Context, c *Cluster) (*Planted, error) {
 	r, err := t.NewPlants(c)
 	if errors.Is(err, errNoPlantNamespace) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pl, err := r.Planted(ctx)
 	if err != nil || pl == nil {
-		return err
+		return nil, err
 	}
 	h, err := t.NewHealer(c)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := h.Heal(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	err = poll(ctx, goneWait, func() (bool, string, error) {
 		left, err := r.Planted(ctx)
 		return left == nil, "its objects are still there", err
 	})
 	if err != nil {
-		return fmt.Errorf("delete the flaw planted for %s: %w", kubeview.Line(pl.Check), err)
+		return nil, fmt.Errorf("delete the flaw planted for %s: %w", kubeview.Line(pl.Check), err)
 	}
 	t.linef("deleted the flaw planted for %s in %s", pl.Check, pl.Namespace)
-	return nil
+	return pl, nil
 }
 
 // RemindPlanted ends a command with the flaw still planted, if one is, and

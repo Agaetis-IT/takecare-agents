@@ -11,8 +11,9 @@
 # check_not only counting, and with every command that reaches a cluster,
 # Docker or the network replaced by a stub. The phases' PATH is one folder:
 # the stubs, and links to the text tools they need. The real PATH is never
-# behind it, so nothing real is found, even once that folder is gone. A
-# command that is neither a stub nor a linked tool is recorded, and its phase
+# behind it, so nothing real is found, even once that folder is gone, except
+# by an absolute path, "command -p" or a login shell, which these scripts must
+# not use. A command that is neither a stub nor a linked tool is recorded, and its phase
 # is refused by the command's name: no number is taken from it. The phases
 # are stopped before anything is removed, when the script is killed too.
 #
@@ -23,7 +24,9 @@
 # What this cannot see: a check that runs or not depending on what the
 # cluster answers. The real runs keep their exact totals for that. A check
 # inside a "for i in $(seq N)" is refused, not unseen: seq gives one turn here,
-# so that a right total does not match; loop over a written list instead.
+# so that a right total does not match; loop over a written list instead. A
+# command this machine lacks is not refused when xargs starts it or the
+# script's top level calls it, and "command -v" is never recorded.
 # Usage: hack/check-count.sh [TREE]   (default: this repository; TREE is the
 # root of a git work tree, its uncommitted files are counted too)
 # CHECK_COUNT_TIMEOUT is each phase's limit in seconds (default 120).

@@ -231,30 +231,33 @@ func TestOperatorTokenOnTheA2ARoutes(t *testing.T) {
 	}
 }
 
-// The investigation worker lists the records to resume from the API server,
-// where the operator may list them in its own namespace only: main names it.
-func TestTheWorkerIsGivenItsNamespace(t *testing.T) {
+// The investigation worker and the Guide's runner list the records to
+// resume from the API server, where the operator may list them in its own
+// namespace only: main names it.
+func TestTheWorkersAreGivenTheirNamespace(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "..", "cmd", "operator", "main.go"), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	given := ""
+	given := map[string]string{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
 		if !ok {
 			return true
 		}
-		if sel, ok := lit.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Worker" && isIdent(sel.X, "investigation") {
+		if sel, ok := lit.Type.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Worker" && isIdent(sel.X, "investigation") || sel.Sel.Name == "Runner" && isIdent(sel.X, "guide")) {
 			for _, e := range lit.Elts {
 				if kv, ok := e.(*ast.KeyValueExpr); ok && isIdent(kv.Key, "Namespace") {
-					given = types.ExprString(kv.Value)
+					given[types.ExprString(sel)] = types.ExprString(kv.Value)
 				}
 			}
 		}
 		return true
 	})
-	if given != "cfg.operatorNamespace" {
-		t.Errorf("the worker's Namespace is %q, want cfg.operatorNamespace", given)
+	for _, worker := range []string{"investigation.Worker", "guide.Runner"} {
+		if given[worker] != "cfg.operatorNamespace" {
+			t.Errorf("%s's Namespace is %q, want cfg.operatorNamespace", worker, given[worker])
+		}
 	}
 }
 

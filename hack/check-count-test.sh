@@ -61,6 +61,10 @@ printf '#!/bin/sh\ndocker run x\necho ran >>"%s/called.tools"\n' "$tmp" >"$tmp/t
 chmod +x "$tmp/tools/hack/demo.sh"
 mini nothing '  :'
 mini hangs '  check a true; x="$(tail -f /dev/null)"'
+# The stubs' folder removed: what the phases' PATH finds then. Nothing else is
+# ever removed, whatever that PATH is.
+mini closed "  check a true; case \"\${PATH%%:*}\" in */check-count.*/stubs) rm -rf \"\${PATH%%:*}\"; hash -r; : >\"$tmp/closed.done\" ;; esac
+  docker ps 2>/dev/null; k3d cluster list 2>/dev/null; :"
 mini orphan '  check a true' ' CHECKS_OTHER=3'
 # A phase whose loop depends on a command that is not known, errors hidden.
 mini unknown '  for x in $(newtool 2>/dev/null || echo a); do check a true; done'
@@ -91,9 +95,11 @@ stopped() {
     sleep 0.1
   done
   ls "$tmp/$run.tmp" >"$tmp/$run.before"
+  SECONDS=0
   kill -"$1" "$pid"
   i=0
   wait "$pid" || i=$?
+  echo "$SECONDS" >"$tmp/$run.took"
   echo "$i" >"$tmp/$run.rc"
   alive "$run" >"$tmp/$run.alive"
   sleep 1 # what a phase still alive would call
@@ -116,6 +122,7 @@ count tools PATH="$tmp/bin:$PATH" RUN=tools &
 count nothing &
 count hangs CHECK_COUNT_TIMEOUT=3 &
 count orphan &
+count closed PATH="$tmp/bin:$PATH" RUN=closed &
 wait
 
 check "real scripts with faults: refused" rc_is real 1
@@ -140,11 +147,15 @@ for s in TERM:143 HUP:129; do
   run="stop-${s%:*}"
   check "${s%:*} to the script alone: its phase had started" test "$(wc -l <"$tmp/$run.pids")" -eq 2 -a -s "$tmp/$run.scratch"
   check "${s%:*} to the script alone: exit ${s#*:}" rc_is "$run" "${s#*:}"
+  # Its phase, left alone, would run until its limit of 60 s.
+  check "${s%:*} to the script alone: it ended within 30 s" test "$(cat "$tmp/$run.took")" -le 30
   check "${s%:*} to the script alone: no real tool was called" test ! -e "$tmp/called.$run"
   check "${s%:*} to the script alone: no process of the phase is alive" test ! -s "$tmp/$run.alive"
   check "${s%:*} to the script alone: its folder was there, and is gone" test -s "$tmp/$run.before" -a ! -s "$tmp/$run.after"
   check "${s%:*} to the script alone: the phase's own mktemp folder is gone" test ! -e "$(cat "$tmp/$run.scratch")"
 done
+check "without the stubs' folder: the phase removed it" test -e "$tmp/closed.done"
+check "without the stubs' folder: no real tool was called" test ! -e "$tmp/called.closed"
 check "an unknown command: refused" rc_is unknown 1
 check "an unknown command: named, with no number" says unknown "phase install: nothing was counted, it calls what is neither a stub nor a linked tool of hack/check-count.sh: newtool"
 check "an unknown command: not run" test ! -e "$tmp/called.unknown"

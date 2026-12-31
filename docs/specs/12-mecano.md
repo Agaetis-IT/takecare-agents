@@ -9,7 +9,7 @@
 
 ## 1. Purpose
 
-The Mécano (lifecycle management) keeps the fleet's parts in service before wear stops them. Its equipment is the Service log: versions, end of support and planned upgrades, component by component (spec 06 §11).
+The Mécano (lifecycle management) keeps the fleet's parts in service before wear stops them. Its equipment is the Service schedule: versions, end of support and planned upgrades, component by component (spec 06 §11).
 
 It looks at two things and compares them:
 
@@ -97,7 +97,7 @@ Status, besides `RunStatus`:
 
 The model's text is kept in `findings[].text` and `plan.steps[].text`, at most 512 characters each, under the Doc's rule: the status holds the agent's answer, and `captureContent` (ADR 0006) still governs spans and logs. What exceeds a bound is cut and counted, never kept elsewhere.
 
-**Finding ids** are stable across maintenances: `<kind>/<component>` (for a removed API, `RemovedAPI/<apiVersion>/<kind>`), so that the Service log is the set of finding ids across a Mécano's maintenances, and "changed since the last one" (§11) is a comparison of sets.
+**Finding ids** are stable across maintenances: `<kind>/<component>` (for a removed API, `RemovedAPI/<apiVersion>/<kind>`), so that the Service schedule is the set of finding ids across a Mécano's maintenances, and "changed since the last one" (§11) is a comparison of sets.
 
 Printer columns: `PHASE`, `TRIGGER`, `FINDINGS`, `NOW`, `PR`, `PUBLISHED`, `AGE`. They read `status.counts` (`findings`, `now`, `pullRequests`), which the operator writes with the findings and the plan; the findings past their bound are counted in `findingsOmitted`, and a plan `tested: OnCopy` carries the copy's evidence in `plan.evidence`.
 
@@ -114,7 +114,7 @@ Two triggers, each creating a record with a deterministic name, so that the crea
 
 **The Kiné's reviews are read, not watched.** When a `history` connector is bound, each maintenance reads the Kiné's reviews of its period (`reviews_list`, then `review_get` when listed in `contentTools`), and the agent weighs an action that names a component (an upgrade the Kiné asked for) as a finding's evidence. No upstream-record trigger in 0.6.0: the Kiné's actions have no kind that says "upgrade this component", and a second direct watch needs its own ADR (ADR 0022). `TakeCareFinding` is specified with its ADR when the chain incident → cause → upgrade is built; a dated note on ADR 0022 §4 says so.
 
-The history add-on's Role gains `get`, `list` and `watch` on `takecaremaintenances`, so that the Kiné and later roles read the Service log through `history`: two tools, `maintenances_list` (state) and `maintenance_get` (content), with the rules of spec 11 §4.
+The history add-on's Role gains `get`, `list` and `watch` on `takecaremaintenances`, so that the Kiné and later roles read the Service schedule through `history`: two tools, `maintenances_list` (state) and `maintenance_get` (content), with the rules of spec 11 §4.
 
 ## 4. The collector
 

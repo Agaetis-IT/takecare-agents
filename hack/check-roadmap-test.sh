@@ -31,10 +31,12 @@ page() { # CONNECTION NODES [TOTAL] [HAS_NEXT]
   jq -n --arg c "$1" --argjson n "$2" --argjson t "${3:-null}" --argjson more "${4:-false}" \
     '{data: {repository: {($c): {totalCount: ($t // ($n | length)), pageInfo: {hasNextPage: $more}, nodes: $n}}}}' >"$tmp/$1"
 }
+# OTHER is the status of a card on another project, listed first.
 issue() { # NUMBER STATE STATUS|none|off [MILESTONE] [MILESTONE_STATE] [CARDS]
-  jq -nc --argjson n "$1" --arg s "$2" --arg b "$3" --arg m "${4-0.2.0}" --arg ms "${5:-OPEN}" --argjson t "${6:-null}" '{
+  jq -nc --argjson n "$1" --arg s "$2" --arg b "$3" --arg m "${4-0.2.0}" --arg ms "${5:-OPEN}" --argjson t "${6:-null}" --arg o "${OTHER:-}" '{
     number: $n, state: $s, milestone: (if $m == "" then null else {title: $m, state: $ms} end),
-    projectItems: ((if $b == "off" then [] else
+    projectItems: ([{project: {id: "OTHER"}, fieldValueByName: {name: $o}} | select($o != "")]
+        + (if $b == "off" then [] else
         [{project: {id: "P"}, fieldValueByName: (if $b == "none" then null else {name: $b} end)}] end)
       | {totalCount: ($t // length), nodes: .})}'
 }
@@ -65,6 +67,8 @@ check "no drift" 0 "check-roadmap: no drift"
 issues "$(issue 1 OPEN Done)"; check "open but Done" 1 "drift: issue #1 is open but Done"
 issues "$(issue 1 CLOSED Todo)"; check "closed but not Done" 1 "drift: issue #1 is closed but Todo"
 issues "$(issue 1 OPEN off)"; check "open and off the board" 1 "drift: issue #1 is open and not on the board"
+issues "$(OTHER=Done issue 1 OPEN Todo)"; check "a card on another project is not read" 0 "no drift"
+issues "$(OTHER=Todo issue 1 OPEN off)"; check "a card on another project only" 1 "drift: issue #1 is open and not on the board"
 issues "$(issue 1 OPEN Todo "")"; check "open without a milestone" 1 "drift: issue #1 is open and has no milestone"
 issues "$(issue 1 OPEN none)"; check "open with no status" 1 "drift: issue #1 is open and has no status on the board"
 issues "$(issue 1 OPEN "In Progress" 0.1.0 CLOSED)"; check "open in a closed milestone" 1 "drift: issue #1 is open but its milestone 0.1.0 is closed"
@@ -76,6 +80,8 @@ issues "$(issue 505 OPEN Todo)"; pull 563 'Refs #505'; check "an exception is pr
 issues "$(issue 505 OPEN Todo)"; pull 564 'Refs #505'; check "an exception covers its pull request only" 1 "drift: issue #505"
 page releases '[{"tagName":"v0.2.0","isDraft":false,"isPrerelease":false}]'
 check "open milestone of a released version" 1 "drift: milestone 0.2.0 is open"
+page releases '[{"tagName":"v0.2.0","isDraft":true,"isPrerelease":false}]'
+check "a draft is no final release" 0 "no drift"
 
 for c in issues pullRequests milestones releases; do
   page "$c" '[]'; check "reads no $c" 2 "nothing read, or not all of it"

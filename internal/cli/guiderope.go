@@ -33,7 +33,8 @@ const (
 	// ropeRequestTimeout bounds one call: a send blocks on the server for
 	// at most the Guide's waitSeconds, 120 at most.
 	ropeRequestTimeout = 150 * time.Second
-	// ropePoll is the pause between two reads of a turn still running.
+	// ropePoll is the pause between two reads of a turn still running, and
+	// before a dropped call is made once more.
 	ropePoll = 2 * time.Second
 	// ropeTurnLimit bounds how long the command waits for one turn: a
 	// run's timeoutSeconds is 600 at most, plus the queue.
@@ -98,13 +99,22 @@ func (b *ropeBody) Read(p []byte) (int, error) {
 }
 
 // twice makes a call once more, and only once, when it was dropped and the
-// person still waits: a read, or the same message (spec 16 §6.3).
-func twice[T any](ctx context.Context, call func() (T, error)) (T, error) {
+// person still waits after a pause, which lets a Rope that restarts come
+// back: a read, or the same message (spec 16 §6.3).
+func twice[T any](ctx context.Context, pause time.Duration, call func() (T, error)) (T, error) {
 	v, err := call()
-	if _, dropped := errors.AsType[*ropeDropped](err); dropped && ctx.Err() == nil {
-		return call()
+	if _, dropped := errors.AsType[*ropeDropped](err); !dropped {
+		return v, err
 	}
-	return v, err
+	select {
+	case <-ctx.Done():
+		return v, err
+	case <-time.After(pause):
+	}
+	if ctx.Err() != nil {
+		return v, err // both were ready
+	}
+	return call()
 }
 
 // ropeTurnError is a turn's reads that failed, in the conversation that
@@ -298,7 +308,7 @@ func (r *rope) ask(ctx context.Context, conversation, question string) (*turnRes
 	msg.ContextID = conversation
 	none := 0
 	req := &a2a.SendMessageRequest{Message: msg, Config: &a2a.SendMessageConfig{HistoryLength: &none}}
-	res, err := twice(ctx, func() (a2a.SendMessageResult, error) { return r.client.SendMessage(ctx, req) })
+	res, err := twice(ctx, r.poll, func() (a2a.SendMessageResult, error) { return r.client.SendMessage(ctx, req) })
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +323,7 @@ func (r *rope) ask(ctx context.Context, conversation, question string) (*turnRes
 			return nil, &ropeTurnError{held, ctx.Err()}
 		case <-time.After(r.poll):
 		}
-		if task, err = twice(ctx, func() (*a2a.Task, error) { return r.client.GetTask(ctx, get) }); err != nil {
+		if task, err = twice(ctx, r.poll, func() (*a2a.Task, error) { return r.client.GetTask(ctx, get) }); err != nil {
 			return nil, &ropeTurnError{held, err}
 		}
 	}

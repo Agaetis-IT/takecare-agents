@@ -56,6 +56,14 @@ func Name(guide, caller, messageID string) string {
 	return "guide-" + guide + "-" + hex.EncodeToString(sum[:4])
 }
 
+// named says whether a name has the shape Name gives a Guide's records.
+func named(name, guide string) bool {
+	sum, ok := strings.CutPrefix(name, "guide-"+guide+"-")
+	return ok && recordSum.MatchString(sum)
+}
+
+var recordSum = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
 // MessageLabel holds, on a lead-climber record, a longer digest of its
 // caller and message id (Digest), set at create: two messages whose names
 // collide on Name's 32 bits are told apart by it, so that a send never

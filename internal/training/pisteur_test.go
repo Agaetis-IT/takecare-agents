@@ -135,13 +135,13 @@ func TestPlant(t *testing.T) {
 	if err != nil || !made {
 		t.Fatalf("made %v, %v", made, err)
 	}
-	if len(got.Findings) != 1 || got.Findings[0].Check != mine || len(got.Missing()) != 0 || got.Namespace != testAppNS || r.view.kube != 6 {
+	if len(got.Findings) != 1 || got.Findings[0].Check != mine || len(got.Missing()) != 0 || got.Namespace != testAppNS || r.view.kube != 6 || got.Replaced {
 		t.Errorf("after %d reads: %+v, missing %q", r.view.kube, got, got.Missing())
 	}
 	if d := cmp.Diff([]string{"heal", "plant MCP-03"}, r.plants.calls); d != "" {
 		t.Errorf("calls (-want +got):\n%s", d)
 	}
-	if d := cmp.Diff([]string{openPisteur, openPlants, openHealer, "planter of MCP-03"}, r.opened); d != "" {
+	if d := cmp.Diff([]string{openPisteur, openPlants, openHealer, "planter of MCP-03", openPlants}, r.opened); d != "" {
 		t.Errorf("opened (-want +got):\n%s", d)
 	}
 	if out := r.out.String(); !strings.Contains(out, "deleted the flaw planted for SUP-01 in demo-apps\nplanted a flaw for MCP-03 in demo-apps") {
@@ -201,26 +201,117 @@ func TestPlantRefusedOrStopped(t *testing.T) {
 	}
 }
 
+// A flaw another command deleted, or replaced, for another check or for the
+// same one, is said once the sweep ended.
+func TestPlantReplaced(t *testing.T) {
+	again := theFlaw(checkMCP03)
+	again.Since = incidentAt.Add(time.Second)
+	for name, tc := range map[string]struct {
+		flaw *Planted
+		err  error
+		want bool
+	}{
+		"deleted":               {nil, nil, true},
+		"another check's":       {theFlaw("SUP-01"), nil, true},
+		"the same check's":      {again, nil, true},
+		"not readable any more": {nil, errors.New("unreadable"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := pisteurRig(t)
+			r.view.onRead = func(n int) {
+				if n == 2 {
+					r.plants.flaw, r.plants.seeErr = tc.flaw, tc.err
+					r.view.put(sweptPisteur(incidentAt.Add(time.Minute), v1alpha1.SweepCompleted, demoService))
+				}
+			}
+			got, made, err := r.tr.Plant(t.Context(), checkMCP03)
+			if !made || !errors.Is(err, tc.err) || (got != nil && got.Replaced) != tc.want {
+				t.Errorf("%+v, made %v, %v", got, made, err)
+			}
+		})
+	}
+}
+
+// lockFree tells whether another command could take runs.lock now.
+func lockFree(t *testing.T, r *rig) bool {
+	t.Helper()
+	other, err := openLock(r.tr.runsLockPath(), false)
+	if err != nil {
+		t.Error(err)
+		return false
+	}
+	defer func() { _ = other.Close() }()
+	ok, err := tryLock(other)
+	if err != nil {
+		t.Error(err)
+	}
+	return ok
+}
+
+// --heal and reset delete under the lock --plant creates under, and hold
+// it neither while they wait for a sweep nor while the demo is reset.
+func TestHealAndResetHoldTheLock(t *testing.T) {
+	for name, run := range map[string]func(*rig) error{
+		"--heal": func(r *rig) error { return r.tr.Heal(t.Context()) },
+		"reset":  func(r *rig) error { return r.tr.Reset(t.Context()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := pisteurRig(t)
+			lock, err := r.tr.lockRuns(t.Context()) // makes the file
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = lock.Close()
+			r.plants.flaw = theFlaw(checkMCP03)
+			healed := false
+			r.plants.onHeal = func() {
+				if healed = true; lockFree(t, r) {
+					t.Error("runs.lock is free at the healing")
+				}
+			}
+			r.view.onRead = func(int) {
+				if !lockFree(t, r) {
+					t.Error("runs.lock is held while the command waits for a sweep")
+				}
+			}
+			if err := run(r); err != nil || !healed || !lockFree(t, r) {
+				t.Errorf("healed %v, %v, or runs.lock is still held", healed, err)
+			}
+		})
+	}
+}
+
+// Before any completed sweep, --heal does not say that no finding is open.
+func TestHealBeforeAnySweep(t *testing.T) {
+	const notKnown = "whether a finding on it is open is not known: the Pisteur has completed no sweep yet\n"
+	kept := sweptPisteur(incidentAt, v1alpha1.SweepFailed, "")
+	kept.Status.FindingsConfigMap = v1alpha1.PisteurFindingsConfigMap
+	for name, tc := range map[string]struct {
+		p    *v1alpha1.TakeCarePisteur
+		want string
+	}{
+		"no sweep":                       {sweptPisteur(time.Time{}, "", ""), notKnown},
+		"a failed one":                   {sweptPisteur(incidentAt, v1alpha1.SweepFailed, ""), notKnown},
+		"a failed one, after a complete": {kept, "no finding on it is open\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := pisteurRig(t)
+			r.plants.flaw = theFlaw(checkMCP03)
+			r.view.put(tc.p)
+			if err := r.tr.Heal(t.Context()); err != nil || !strings.HasSuffix(r.out.String(), "in demo-apps\n"+tc.want) {
+				t.Errorf("%v, out:\n%s", err, r.out)
+			}
+		})
+	}
+}
+
 // Two --plant at once: one lock is held from before the healing until the
 // flaw is created, and released before the wait for a sweep, so that the
 // other terminal finds the whole flaw and replaces it.
 func TestPlantHoldsTheLock(t *testing.T) {
 	r := pisteurRig(t)
 	r.plants.flaw = theFlaw("SUP-01")
-	free := func() bool {
-		t.Helper()
-		other, err := openLock(r.tr.runsLockPath(), false)
-		if err != nil {
-			t.Error(err)
-			return false
-		}
-		defer func() { _ = other.Close() }()
-		ok, err := tryLock(other)
-		if err != nil {
-			t.Error(err)
-		}
-		return ok
-	}
+	free := func() bool { return lockFree(t, r) }
 	at := func(what string) func() {
 		return func() {
 			if free() {

@@ -135,7 +135,7 @@ func TestAHeldConversationIsNotAdmittedAgain(t *testing.T) {
 	g := readyGuide()
 	g.Spec.Rope.Concurrency = 3
 	conv := queuedTurn("guide-platform-fresh", "q")
-	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "Done."}, g, conv)
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: done}, g, conv)
 	key := client.ObjectKeyFromObject(conv)
 	f.runner.Turns.held[key] = guideName
 	on, _, wait := f.runner.admit(t.Context(), key)
@@ -147,17 +147,6 @@ func TestAHeldConversationIsNotAdmittedAgain(t *testing.T) {
 	if c := f.run(t, conv.Name); c.Status.Phase != v1alpha1.RunCompleted || len(f.engine.asked) != 1 {
 		t.Errorf("once released: phase %s after %d sends", c.Status.Phase, len(f.engine.asked))
 	}
-}
-
-// movingEngine moves the conversation on just before its turn's answer.
-type movingEngine struct {
-	turnEngine
-	move func()
-}
-
-func (e *movingEngine) Poll(ctx context.Context, r engine.Run, taskID string) (engine.Result, bool, error) {
-	e.move()
-	return e.turnEngine.Poll(ctx, r, taskID)
 }
 
 // A turn's end is written only while the conversation is still Running at
@@ -180,9 +169,9 @@ func TestATurnEndsOnlyItself(t *testing.T) {
 			conv := personTurn("guide-platform-fresh", 1)
 			f := newRunner(t, engine.Result{}, readyGuide(), conv)
 			var stored v1alpha1.TakeCareConversation
-			f.runner.Runs = &movingEngine{result: engine.Result{Outcome: engine.OutcomeCompleted, Text: "Done."}, move: func() {
+			f.runner.Runs = &hookedEngine{result: engine.Result{Outcome: engine.OutcomeCompleted, Text: done}, poll: func() {
 				key := client.ObjectKeyFromObject(conv)
-				if _, err := patchConversation(t.Context(), f.c, f.c, key, func(st *v1alpha1.TakeCareConversationStatus) bool { moved(st); return true }); err != nil {
+				if err := moveOn(t.Context(), f.c, key, moved); err != nil {
 					t.Error(err)
 				}
 				if err := f.c.Get(t.Context(), key, &stored); err != nil {

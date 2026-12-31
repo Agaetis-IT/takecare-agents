@@ -55,9 +55,16 @@ const (
 	dropCutOpen  = "an answer of no given length cut"
 	dropReset    = "a connection reset during the answer"
 	dropEmpty    = "an empty answer of no given length"
-	dropGateway  = "the gateway without the Rope"
+	drop502      = "the gateway without the Rope, HTTP 502"
+	drop503      = "the gateway without the Rope, HTTP 503"
+	drop504      = "the gateway without the Rope, HTTP 504"
 	wholeButBad  = "a whole answer that is not JSON-RPC"
 )
+
+// gatewayStatus is the status of an answer the gateway gives itself.
+var gatewayStatus = map[string]int{
+	drop502: http.StatusBadGateway, drop503: http.StatusServiceUnavailable, drop504: http.StatusGatewayTimeout,
+}
 
 // connKey is a request's TCP connection in its context.
 type connKey struct{}
@@ -68,8 +75,8 @@ func (d *droppingRope) fail(w http.ResponseWriter, r *http.Request, answer []byt
 	w.Header().Set("Content-Type", "application/json")
 	flush := func() { _ = http.NewResponseController(w).Flush() }
 	switch d.how {
-	case dropGateway:
-		http.Error(w, "upstream connect error", http.StatusServiceUnavailable)
+	case drop502, drop503, drop504:
+		http.Error(w, "upstream connect error", gatewayStatus[d.how])
 		return
 	case dropEmpty:
 		flush()
@@ -193,7 +200,8 @@ func TestGuideSendsOnceMoreWhenDropped(t *testing.T) {
 	}
 	tries := []try{
 		{dropNoAnswer, 1, ExitOK, 2}, {dropCut, 1, ExitOK, 2}, {dropCutOpen, 1, ExitOK, 2},
-		{dropReset, 1, ExitOK, 2}, {dropEmpty, 1, ExitOK, 2}, {dropGateway, 1, ExitOK, 2},
+		{dropReset, 1, ExitOK, 2}, {dropEmpty, 1, ExitOK, 2}, {drop502, 1, ExitOK, 2},
+		{drop503, 1, ExitOK, 2}, {drop504, 1, ExitOK, 2},
 		{dropNoAnswer, 2, ExitError, 2}, {wholeButBad, 1, ExitError, 1},
 	}
 	for i := range 2 * len(tries) {

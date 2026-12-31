@@ -51,7 +51,7 @@ The script also refuses a pull request whose description does not name its issue
 - `Refs #N` with a line `Remaining on #N: <what is left>`, when it delivers a part of it; when nothing is left, write `Closes #N`;
 - `No issue: <reason>`.
 
-A full URL or `OWNER/REPO#N` is not read. The squash commit's message closes issues too, so the script also refuses a closing keyword for an issue the description does not close, in the title, in a commit message, or in the `--body-file` that replaces the commit messages.
+These forms are not read, so do not use them: a full URL, `OWNER/REPO#N`, `GH-N`, a keyword at the end of a line with its `#N` on the next one, and a second issue after `/` (`Closes #1 / #2`). A keyword in an indented or `~~~` code block is read as text. The squash commit's message closes issues too, so the script also refuses a closing keyword for an issue the description does not close, in the title, in a commit message, or in the `--body-file` that replaces the commit messages.
 
 After the merge, it moves a referred issue from Todo to In Progress on the roadmap board, and waits about a minute at most for a closed one to be Done there. If that part fails, the pull request is merged all the same: the script has printed the squash commit, warns, and exits 3. `hack/check-roadmap.sh` lists what the issues, the milestones and the board disagree on; it only reads.
 

@@ -37,8 +37,8 @@ case "$1 $2" in
   "pr checks") [[ -z "$GH_CHECKS" ]] || printf '%s\n' $GH_CHECKS; exit "${GH_CHECKS_RC:-0}" ;;
   "api --paginate") # two pages of commits, the head on the second
     [[ "$3" == repos/[ox]/[ry]/pulls/7/commits\?per_page=100 ]] || exit 2
-    jq -n --arg h "${GH_LAST:-$GH_HEAD}" --arg m "${GH_MESSAGE-feat: a commit}" \
-      '[{sha: ("d" * 40), commit: {message: "test: another"}}], [{sha: $h, commit: {message: $m}}]' ;;
+    jq -n --arg h "${GH_LAST:-$GH_HEAD}" --arg m "${GH_MESSAGE-feat: a commit}" --arg f "${GH_FIRST:-test: another}" \
+      '[{sha: ("d" * 40), commit: {message: $f}}], [{sha: $h, commit: {message: $m}}]' ;;
   "pr ready") ;;
   "pr merge") touch "$GH_MERGED" ;;
   "api graphql")
@@ -125,6 +125,7 @@ refuses "Refs with another issue's remainder" $'Refs #5\nRemaining on #55: the d
 refuses "an empty remainder" $'Refs #5\r\nRemaining on #5: \r\n' "nothing remains on #5"
 refuses "a remainder of none" $'Refs #5\nRemaining on #5: None.' "nothing remains on #5"
 refuses "a remainder of nothing" $'Refs #5\nRemaining on #5: *nothing*' "nothing remains on #5"
+refuses "words that end as a keyword" "prefix #5, auto-close #5, xref #5, cross-ref #5" "the body has none of"
 refuses "one bad issue among several" $'Closes #4\nRefs #5, #6\nRemaining on #5: the docs' "Refs #6 needs a line"
 refuses "a second issue without its keyword" "Closes #4, #5" "write Closes #5"
 expect "refuses an issue that does not exist" "exit 1" "$(run GH_BODY="Closes #4" GH_ISSUE=missing -- 7 "$head_sha")"
@@ -146,6 +147,12 @@ stray "a commit that closes one issue too many" "commit ${head_sha:0:12} closes 
   GH_BODY="Closes #4" GH_MESSAGE=$'feat: a\n\ncloses #4, fixes #6' -- 7 "$head_sha"
 stray "a body file that closes a referred issue" "--body-file closes #5, which" \
   GH_BODY="$refs" -- --body-file "$tmp/stray" 7 "$head_sha"
+stray "a commit of the first page that closes a referred issue" "commit dddddddddddd closes #5, which" \
+  GH_BODY="$refs" GH_FIRST="fix #5" -- 7 "$head_sha"
+stray "a commit of Dependabot's that closes an issue of ours" "commit ${head_sha:0:12} closes #6, which" \
+  GH_AUTHOR=app/dependabot GH_BODY="closes #4" GH_MESSAGE="fixes #6" -- 7 "$head_sha"
+stray "a body file that is a pipe" "/dev/stdin is not a regular file" \
+  GH_BODY="Closes #4" -- --body-file /dev/stdin 7 "$head_sha" < <(printf 'Closes #4\n')
 stray "a title that closes a referred issue" "the title closes #5, which" \
   GH_BODY="$refs" GH_TITLE="fix: resolve #5" -- 7 "$head_sha"
 stray "a stray keyword in a dry run" "closes #5, which" GH_BODY="$refs" GH_MESSAGE="fix #5" -- --dry-run 7 "$head_sha"
@@ -154,6 +161,9 @@ expect "a commit may close what the body closes" "exit 0" \
   "$(run GH_BODY="Closes #4" GH_MESSAGE="fix: a, closes #4" GH_AFTER="CLOSED|Done" -- 7 "$head_sha" | head -n 1)"
 expect "a body file replaces the commits' messages" "exit 0" \
   "$(run GH_BODY="Closes #4" GH_MESSAGE="fixes #6" GH_AFTER="CLOSED|Done" -- --body-file "$tmp/clean" 7 "$head_sha" | head -n 1)"
+
+expect "a word that ends as a keyword closes nothing" "exit 0" \
+  "$(run GH_BODY="$refs" GH_MESSAGE="prefix #6, auto-close #7" -- 7 "$head_sha" | head -n 1)"
 
 canary="Closes #4 \$(touch $tmp/pwned) \`touch $tmp/pwned\`"
 run GH_DRAFT=false GH_BODY="$canary" GH_AFTER="CLOSED|Done" -- 7 "$head_sha" >/dev/null
