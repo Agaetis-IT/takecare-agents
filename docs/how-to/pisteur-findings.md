@@ -89,7 +89,7 @@ With `connectors.map`, each finding's `entity` names the Map entry whose `kubern
 
 The Pisteur checks Kubernetes NetworkPolicies as objects. It cannot tell whether your CNI enforces them, as the platform cannot. It does not see a pod on the host's network (`hostNetwork: true`), which NetworkPolicies do not apply to, nor a CNI's own policy kinds (Cilium's or Calico's, for example).
 
-Nor does it see the first moments of a pod. Depending on the cluster's network plugin, a starting pod may reach out for a short moment before its policies apply: Kubernetes says that a pod created before the plugin has handled a policy "may be started unprotected", and that the API does not tell when the handling is done ([Network Policies, "Pod lifecycle"](https://kubernetes.io/docs/concepts/services-networking/network-policies/#pod-lifecycle)). Ask your plugin's documentation what it guarantees at a pod's start.
+Nor does it see the first moments of a pod. Kubernetes says that a pod created before the network plugin has handled a new policy "may be started unprotected", and that its API does not tell when the handling is done. Once the policy is handled, a conformant plugin must isolate each new pod before it starts ([Network Policies, "Pod lifecycle"](https://kubernetes.io/docs/concepts/services-networking/network-policies/#pod-lifecycle)). A plugin that does not keep to this may let a starting pod reach out for a short moment: ask your plugin's documentation what it guarantees.
 
 ## What counts as an MCP server
 
