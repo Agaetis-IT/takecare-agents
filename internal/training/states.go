@@ -325,7 +325,7 @@ func (t *Trainer) Reset(ctx context.Context) error {
 		return err
 	}
 	// First, so that a reset that fails leaves no planted flaw either.
-	if _, err := t.healLocked(ctx, c); err != nil {
+	if _, err := t.healLocked(ctx, c, nil); err != nil {
 		return err
 	}
 	g, err := t.NewGround(c)

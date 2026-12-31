@@ -252,7 +252,7 @@ func waitLock(ctx context.Context, f *os.File) error {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s is still locked after %s", f.Name(), runsLockWait)
+			return fmt.Errorf("another takecare training command still holds %s after %s: run this command again once it is done", f.Name(), runsLockWait)
 		}
 		select {
 		case <-ctx.Done():
