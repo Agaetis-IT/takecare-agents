@@ -65,6 +65,7 @@ const (
 	endingCalls       = "completed-calls"
 	endingUsage       = "completed-usage"
 	endingNoCall      = "completed-no-call"
+	endingManyCalls   = "completed-many-calls"
 	endingUsageUnread = "completed-usage-unread"
 	kJSONRPC          = "jsonrpc"
 	a2aJSONRPC        = "2.0"
@@ -175,7 +176,7 @@ func (f *fakeA2A) getTask(w http.ResponseWriter, params json.RawMessage, reply f
 	switch f.ending {
 	case endingCompleted:
 		reply(task("TASK_STATE_COMPLETED", []string{"Root cause: the proxy's idle timeout is shorter than the pool's."}, ""))
-	case endingCalls, endingNoCall:
+	case endingCalls, endingNoCall, endingManyCalls:
 		var p struct {
 			HistoryLength *int `json:"historyLength"`
 		}
@@ -185,6 +186,11 @@ func (f *fakeA2A) getTask(w http.ResponseWriter, params json.RawMessage, reply f
 			t["history"] = callHistory()
 			if f.ending == endingNoCall {
 				t["history"] = []any{callHistory()[0], callHistory()[4]}
+			}
+			for range engine.MaxCalls {
+				if f.ending == endingManyCalls {
+					t["history"] = append(t["history"].([]any), callHistory()[3])
+				}
 			}
 		}
 		reply(t)
@@ -1117,7 +1123,13 @@ func TestPollSaysNoToolCall(t *testing.T) {
 			t.Errorf("%s: %+v, error %v; want %+v", tc.ending, res, err, tc)
 		}
 	}
-	srv, g := startFake(t, &fakeA2A{ending: endingNoCall})
+	srv, g := startFake(t, &fakeA2A{ending: endingManyCalls})
+	many := run(srv.URL)
+	many.ToolResults = []string{toolPropose}
+	if res, err := pollUntilDone(t, g, many); err != nil || len(res.Calls) != engine.MaxCalls || !res.CallsPartial || res.NoToolCall {
+		t.Errorf("more calls than are returned: %d calls, partial %v, error %v", len(res.Calls), res.CallsPartial, err)
+	}
+	srv, g = startFake(t, &fakeA2A{ending: endingNoCall})
 	if res, err := pollUntilDone(t, g, run(srv.URL)); err != nil || res.NoToolCall {
 		t.Errorf("not asked: %+v, error %v", res, err)
 	}
