@@ -312,6 +312,38 @@ func TestInvestigationGet(t *testing.T) {
 	}
 }
 
+// The text of an investigation that did not complete was never published:
+// it is not handed on, only that it is withheld and why, by the reason's
+// name alone (spec 02 §2). A record without a text has nothing withheld.
+func TestInvestigationGetWithholdsAnUnpublishedText(t *testing.T) {
+	const note = "the agent's answer was withheld, not published: it is no diagnosis"
+	for _, tc := range []struct {
+		name, reason, text, want string
+		phase                    v1alpha1.RunPhase
+	}{
+		{"no tool called", "NoToolCalled: MODEL-TEXT", diagnosisText, "NoToolCalled: " + note, v1alpha1.PhaseFailed},
+		{"failed after an answer", "EngineFailedAfterAnswer: MODEL-TEXT", diagnosisText, "EngineFailedAfterAnswer: " + note, v1alpha1.PhaseFailed},
+		{"timed out", "TimedOut: MODEL-TEXT", diagnosisText, "TimedOut: " + note, v1alpha1.PhaseTimedOut},
+		{"a reason without a name", "MODEL-TEXT reason", diagnosisText, note, v1alpha1.PhaseFailed},
+		{"no text", "TaskLost: MODEL-TEXT", "", "", v1alpha1.PhaseFailed},
+		{"running", "", "", "", v1alpha1.PhaseRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := start(t, investigation(invA, 2, func(i *v1alpha1.TakeCareInvestigation) {
+				i.Status.Phase, i.Status.Reason, i.Status.Diagnosis, i.Status.Published = tc.phase, tc.reason, tc.text, nil
+			}))
+			text, isErr := call(t, s, ToolInvestigationGet, map[string]any{argName: invA})
+			var got Investigation
+			if err := json.Unmarshal([]byte(text), &got); err != nil || isErr {
+				t.Fatalf("%v: %s", err, text)
+			}
+			if strings.Contains(text, "MODEL-TEXT") || got.Diagnosis != "" || got.Withheld != tc.want || got.Phase != string(tc.phase) {
+				t.Errorf("investigation_get = %s, want withheld %q and no text", text, tc.want)
+			}
+		})
+	}
+}
+
 func TestReviewsList(t *testing.T) {
 	s, _, _ := start(t,
 		review("review-a", 2),

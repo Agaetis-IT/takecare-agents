@@ -133,7 +133,7 @@ Tools, all `read`, none taking a free text argument:
 | Tool | Arguments | Returns | Class |
 |---|---|---|---|
 | `investigations_list` | `since`, `until`, and optional `namespace`, `entity`, `alertname`, `incident`, `limit` (at most 100) | per investigation: name, alert name, namespace, cluster, entity, incident key, phase, `firedAt`, `completedAt`, `resolvedAt`, whether it was published; newest first. **Never the diagnosis** | read, state |
-| `investigation_get` | `name` | the same, plus the diagnosis and the grouped alerts' names | read, **content** |
+| `investigation_get` | `name` | the same, plus the grouped alerts' names and the diagnosis of a `Completed` investigation; the text any other one keeps (spec 02 §2) is not returned, `withheld` says so with the reason's name | read, **content** |
 | `reviews_list` | `since`, `until`, optional `kine`, `limit` (at most 100) | per review: name, Kiné, trigger, incident, phase, the action ids and their states | read, state |
 | `review_get` | `name` | the review's problem, actions and post-mortem | read, **content** |
 | `maintenances_list` | `since`, `until`, optional `mecano`, `limit` (at most 100) | per maintenance (spec 12 §2): name, Mécano, trigger, phase, the ids and severities of its findings, its counts, whether it was published; newest first. **Never the findings' text nor the plan** | read, state |

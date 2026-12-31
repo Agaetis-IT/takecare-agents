@@ -26,7 +26,9 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -262,9 +264,18 @@ type InvestigationSummary struct {
 // Investigation is investigation_get's answer.
 type Investigation struct {
 	InvestigationSummary
-	Diagnosis string   `json:"diagnosis,omitempty"`
-	Alerts    []string `json:"alerts,omitempty"`
+	Diagnosis string `json:"diagnosis,omitempty"`
+	// Withheld says that the record keeps a text that was never published,
+	// and why: the text itself is not returned.
+	Withheld string   `json:"withheld,omitempty"`
+	Alerts   []string `json:"alerts,omitempty"`
 }
+
+// withheldNote follows the reason's token in Investigation.Withheld.
+const withheldNote = "the agent's answer was withheld, not published: it is no diagnosis"
+
+// reasonToken is what a record's reason opens with, its only part returned.
+var reasonToken = regexp.MustCompile(`^[A-Z][A-Za-z]{0,63}$`)
 
 // firedAt is when an investigation's alert fired, its creation when the
 // alert carries no time.
@@ -339,7 +350,8 @@ func (s *Server) investigationsList(ctx context.Context, raw json.RawMessage) (a
 	return map[string]any{"investigations": out, keyOmitted: len(kept) - len(out)}, nil
 }
 
-// investigationGet is one investigation with its diagnosis, silent or not.
+// investigationGet is one investigation, silent or not, with its diagnosis
+// when it is Completed: the text another end keeps is withheld (spec 02 §2).
 func (s *Server) investigationGet(ctx context.Context, raw json.RawMessage) (any, error) {
 	name, err := nameArg(raw)
 	if err != nil {
@@ -352,7 +364,15 @@ func (s *Server) investigationGet(ctx context.Context, raw json.RawMessage) (any
 		}
 		return nil, fmt.Errorf("get the investigation %s: %w", name, err)
 	}
-	out := Investigation{InvestigationSummary: summarizeInvestigation(&inv), Diagnosis: inv.Status.Diagnosis}
+	out := Investigation{InvestigationSummary: summarizeInvestigation(&inv)}
+	switch token, _, _ := strings.Cut(inv.Status.Reason, ":"); {
+	case inv.Status.Phase == v1alpha1.PhaseCompleted:
+		out.Diagnosis = inv.Status.Diagnosis
+	case inv.Status.Diagnosis != "" && reasonToken.MatchString(token):
+		out.Withheld = token + ": " + withheldNote
+	case inv.Status.Diagnosis != "":
+		out.Withheld = withheldNote
+	}
 	for _, a := range inv.Status.Alerts {
 		out.Alerts = append(out.Alerts, a.Name)
 	}
