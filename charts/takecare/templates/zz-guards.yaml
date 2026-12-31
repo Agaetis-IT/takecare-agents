@@ -58,10 +58,16 @@ and each third-party chart names a condition <subchart>.enabled.
 {{- if not .Values.addons.prometheus.url }}
 {{- fail "addons.prometheus.url is REQUIRED: the Prometheus the connector queries" }}
 {{- end }}
-{{- /* What mcp-prometheus 0.17.0 exits on at its start. The URL is never printed: it may hold a password. */}}
+{{- /*
+What mcp-prometheus 0.17.0 exits on at its start, and any $, since
+Kubernetes expands $(NAME) in the variable that carries the URL. An IPv6
+address has 8 groups, or 7 at most around "::". The URL is never printed:
+it may hold a password.
+*/}}
 {{- $url := toString .Values.addons.prometheus.url }}
-{{- if or (not (regexMatch `^(?i:https?)://([^\s/?#@%\\:\[\]]+|\[[0-9A-Fa-f:.]+\])(:[0-9]*)?(/[^?#%\\[:cntrl:]]*)?\??#?$` $url)) (regexMatch `/\.\.?(/|\??#?$)` $url) }}
-{{- fail "addons.prometheus.url (not shown here) must be http:// or https://, a host, and optionally a port and a path: no user or password, no query, no fragment, and no %, backslash, . or .. segment in the path. The add-on's server does not start on any other URL" }}
+{{- $v6 := regexFind `^\w+://\[[^\]]*::[^\]]*` $url }}
+{{- if or (not (regexMatch `^(?i:https?)://([A-Za-z0-9._-]+|\[([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){7}|([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*)?::([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*)?)\])(:[0-9]*)?(/[^?#%$\\[:cntrl:]]*)?\??#?$` $url)) (gt (len (regexFindAll `[0-9A-Fa-f]+` $v6 -1)) 7) (regexMatch `/\.\.?(/|\??#?$)` $url) }}
+{{- fail "addons.prometheus.url (not shown here) must be http:// or https://, a host (letters, digits, ., _ and -, or an IPv6 address in brackets), and optionally a port and a path: no user or password, no query, no fragment, no $, and no %, backslash, . or .. segment in the path. On most other URLs the add-on's server does not start" }}
 {{- end }}
 {{- if and .Values.networkPolicies.enabled (not .Values.addons.prometheus.egress.podSelector) }}
 {{- fail "addons.prometheus.egress.podSelector is REQUIRED with NetworkPolicies: the pods of that Prometheus, the only egress the connector gets" }}
