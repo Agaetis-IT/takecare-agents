@@ -24,6 +24,7 @@ A review that could not prove it runs without the series, names the checks it co
 - `ToolListRefused`: the gateway does not enforce the rule. Read the status of the `AgentgatewayPolicy` whose name ends with `-calls`.
 - `NotChecked`: the gateway did not answer in time, or a policy changed meanwhile. The next review tries again.
 - No `status.metricsRoute`: a policy of the route is not accepted and attached yet, so no canary was sent.
+- A `status.metricsRoute` whose `connector` is not the Coach's current one: it comes from an earlier attempt of the review. Read it as none.
 
 Give nobody `patch` or `update` on `takecarepeakreviews/status`: the route opens on the proof written there. The charts grant it to the operator alone.
 

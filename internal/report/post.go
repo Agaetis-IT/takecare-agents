@@ -114,10 +114,11 @@ func Post(ctx context.Context, c client.Reader, p Poster, after func(time.Durati
 			last, wait = err, 0
 		case res.IsError:
 			o, known := outcome(res)
+			why := connector.External(res.Text) // it goes to a status and an event
 			if known && !o.Retry {
-				return &PermanentError{Destination: destination, Reason: res.Text}
+				return &PermanentError{Destination: destination, Reason: why}
 			}
-			last = fmt.Errorf("the report server refused the message: %s", res.Text)
+			last = fmt.Errorf("the report server refused the message: %s", why)
 			wait = min(time.Duration(o.RetryAfterSeconds)*time.Second, maxWait)
 		default:
 			return nil

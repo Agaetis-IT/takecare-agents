@@ -137,7 +137,7 @@ func (g *Runs) client(ctx context.Context, r engine.Run) (*a2aclient.Client, *at
 func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 	c, status, err := g.client(ctx, r)
 	if err != nil {
-		return "", err
+		return "", &engine.SendError{Class: engine.NotConfigured, Err: err}
 	}
 	msg := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(r.Message))
 	msg.ContextID = r.ContextID
@@ -149,11 +149,15 @@ func (g *Runs) Start(ctx context.Context, r engine.Run) (string, error) {
 		return "", sendError(err, int(status.Load()), r.Agent)
 	}
 	task, ok := res.(*a2a.Task)
-	if !ok || task.ID == "" {
-		return "", &engine.SendError{Class: engine.SendDecode, Err: fmt.Errorf("the engine answered %T, not a task", res)}
+	if !ok || !taskIDShape.MatchString(string(task.ID)) {
+		return "", &engine.SendError{Class: engine.SendDecode, Err: fmt.Errorf("the engine answered %T, not a task with an ID", res)}
 	}
 	return string(task.ID), nil
 }
+
+// taskIDShape is what is taken for a task's ID, which goes to a record, a log
+// and the next calls: kagent 0.10.7's are UUIDs.
+var taskIDShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // sendError classes a failed send, as readError a failed read. A redirect
 // is an answer, whatever its text.
@@ -216,7 +220,7 @@ func (g *Runs) FindTask(ctx context.Context, r engine.Run) (string, error) {
 	}
 	c, status, err := g.client(ctx, r)
 	if err != nil {
-		return "", err
+		return "", &engine.ReadError{Class: engine.NotConfigured, Err: err}
 	}
 	none := 0
 	req := &a2a.ListTasksRequest{ContextID: r.ContextID, HistoryLength: &none}
@@ -232,7 +236,7 @@ func (g *Runs) FindTask(ctx context.Context, r engine.Run) (string, error) {
 	}
 	var ids []string
 	for _, t := range res.Tasks {
-		if t != nil && t.ContextID == r.ContextID && t.ID != "" {
+		if t != nil && t.ContextID == r.ContextID && taskIDShape.MatchString(string(t.ID)) {
 			ids = append(ids, string(t.ID))
 		}
 	}
@@ -264,12 +268,12 @@ func byMessage(res *a2a.ListTasksResponse, r engine.Run) (string, error) {
 	}
 	var ids []string
 	for _, t := range res.Tasks {
-		if t == nil || t.ContextID != r.ContextID || t.ID == "" {
-			return "", unclear("the engine's list for context %s holds another context's task", r.ContextID)
+		if t == nil || t.ContextID != r.ContextID || !taskIDShape.MatchString(string(t.ID)) {
+			return "", unclear("the engine's list for context %s holds something other than its tasks", r.ContextID)
 		}
 		if len(t.History) == 0 {
 			// A task whose history is not returned could be the send's.
-			return "", unclear("the engine returned task %s of context %s without its history", t.ID, r.ContextID)
+			return "", unclear("the engine returned a task of context %s without its history", r.ContextID)
 		}
 		if slices.ContainsFunc(t.History, func(m *a2a.Message) bool {
 			return m != nil && m.ID == r.MessageID && m.Role == a2a.MessageRoleUser
@@ -290,13 +294,13 @@ func byMessage(res *a2a.ListTasksResponse, r engine.Run) (string, error) {
 func (g *Runs) Poll(ctx context.Context, r engine.Run, taskID string) (engine.Result, bool, error) {
 	c, status, err := g.client(ctx, r)
 	if err != nil {
-		return engine.Result{}, false, err
+		return engine.Result{}, false, &engine.ReadError{Class: engine.NotConfigured, Err: err}
 	}
 	none := 0
 	task, err := c.GetTask(ctx, &a2a.GetTaskRequest{ID: a2a.TaskID(taskID), HistoryLength: &none})
 	switch {
 	case errors.Is(err, a2a.ErrTaskNotFound):
-		return engine.Result{Outcome: engine.OutcomeLost, Reason: "the engine does not know task " + taskID}, true, engine.ErrTaskUnknown
+		return engine.Result{Outcome: engine.OutcomeLost, Reason: engine.ErrTaskUnknown.Error()}, true, engine.ErrTaskUnknown
 	case err != nil:
 		return engine.Result{}, false, readError(err, int(status.Load()))
 	}
@@ -531,7 +535,7 @@ func partsText(parts []*a2a.Part) string {
 func (g *Runs) Cancel(ctx context.Context, r engine.Run, taskID string) (engine.CancelResult, error) {
 	c, status, err := g.client(ctx, r)
 	if err != nil {
-		return "", err
+		return "", &engine.ReadError{Class: engine.NotConfigured, Err: err}
 	}
 	_, err = c.CancelTask(ctx, &a2a.CancelTaskRequest{ID: a2a.TaskID(taskID)})
 	switch {

@@ -120,7 +120,7 @@ func (r *fakeRuns) seen() (int, []string, []string, []string) {
 // newRunner is the runner of the tests: fast reads, fast retries.
 func newRunner(c client.Client, r client.Reader, er engine.Runs) *Runner {
 	return &Runner{
-		Client: c, Reader: r, Queue: runs.NewQueue(8), Runs: er, EngineKind: engineKind, EngineNamespace: engineNS,
+		Client: c, Reader: r, Namespace: ns, Queue: runs.NewQueue(8), Runs: er, EngineKind: engineKind, EngineNamespace: engineNS,
 		Interval: 20 * time.Millisecond, GateRetry: 50 * time.Millisecond,
 	}
 }

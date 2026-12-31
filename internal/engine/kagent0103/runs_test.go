@@ -64,6 +64,8 @@ const (
 	endingCalls       = "completed-calls"
 	endingUsage       = "completed-usage"
 	endingUsageUnread = "completed-usage-unread"
+	kJSONRPC          = "jsonrpc"
+	a2aJSONRPC        = "2.0"
 	kMessageID        = "messageId"
 	kArgs             = "args"
 	kResponse         = "response"
@@ -108,10 +110,10 @@ func (f *fakeA2A) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.methods = append(f.methods, req.Method)
 	f.mu.Unlock()
 	reply := func(result any) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		_ = json.NewEncoder(w).Encode(map[string]any{kJSONRPC: a2aJSONRPC, "id": req.ID, "result": result})
 	}
 	fail := func(code int, msg string) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": code, "message": msg}})
+		_ = json.NewEncoder(w).Encode(map[string]any{kJSONRPC: a2aJSONRPC, "id": req.ID, "error": map[string]any{"code": code, "message": msg}})
 	}
 	switch req.Method {
 	case "SendMessage":
@@ -378,7 +380,7 @@ func TestRunsTakeTheirA2ARoutesBib(t *testing.T) {
 	srv, g := startFake(t, f)
 	b := &routeBib{}
 	g.Bib = b
-	if _, err := g.Start(context.Background(), run(srv.URL)); err == nil || !strings.Contains(err.Error(), "names no A2A route") {
+	if _, err := g.Start(context.Background(), run(srv.URL)); err == nil || !strings.HasSuffix(err.Error(), ": the run is not configured") {
 		t.Fatalf("a run without its route: %v, want refused", err)
 	}
 	if len(f.paths) != 0 {
@@ -472,7 +474,7 @@ func TestPollEndings(t *testing.T) {
 		{ending: "failed-code", want: engine.OutcomeFailed, reason: "the task failed (MAX_TOKENS)"},
 		{ending: "failed-code-text", want: engine.OutcomeFailed, reason: "the task failed"},
 		{ending: "canceled", want: engine.OutcomeFailed, reason: "the task stopped in state TASK_STATE_CANCELED"},
-		{ending: endingLost, want: engine.OutcomeLost, unknown: true},
+		{ending: endingLost, want: engine.OutcomeLost, unknown: true, reason: "the engine does not know the task"},
 		// A question the agent asked is the agent's text: the state only.
 		{ending: endingInputRequired, want: engine.OutcomeFailed, reason: "the agent asked a question (input-required); the question is not kept"},
 		{ending: endingAuthRequired, want: engine.OutcomeFailed, reason: "the agent asked for an authorization (auth-required); the request is not kept"},
@@ -488,6 +490,9 @@ func TestPollEndings(t *testing.T) {
 			}
 			if strings.Contains(res.Reason, questionMarker) || strings.Contains(res.Text, questionMarker) {
 				t.Errorf("the agent's question reached the result: %+v", res)
+			}
+			if strings.Contains(res.Reason, taskID) {
+				t.Errorf("the reason repeats the task's ID: %q", res.Reason)
 			}
 		})
 	}
@@ -678,6 +683,9 @@ func wantUnclear(t *testing.T, err error, unclear bool) {
 	re, ok := errors.AsType[*engine.ReadError](err)
 	if !ok || (re.Label() == engine.ReadUnclear) != unclear {
 		t.Errorf("error %v, want a read error, unclear: %t", err, unclear)
+	}
+	if want := "the read of the task failed (the engine's answer does not say which task is the send's)"; ok && unclear && re.Error() != want {
+		t.Errorf("error %q, want %q", re, want)
 	}
 }
 
@@ -908,5 +916,121 @@ func TestPollAskBack(t *testing.T) {
 	r.AskBack = true
 	if res, _ := pollUntilDone(t, g, r); res.Outcome != engine.OutcomeFailed || strings.Contains(res.Text+res.Reason, questionMarker) {
 		t.Errorf("auth-required with AskBack: %+v, want a failure with no text", res)
+	}
+}
+
+// A task's ID goes to a record, a log and the next calls: what is not
+// shaped as one is taken neither from a send's answer nor from a lookup's,
+// and no error repeats it.
+func TestATaskIDIsBounded(t *testing.T) {
+	const ctxID = "context-1"
+	for name, tc := range map[string]struct {
+		id   string
+		take bool
+	}{
+		"kagent's":             {taskID, true},
+		"the longest":          {strings.Repeat("a", 128), true},
+		"every sign it may be": {"0a.B_c:d-9", true},
+		"no ID":                {"", false},
+		"one more":             {strings.Repeat("a", 129), false},
+		"a sentence":           {questionMarker + " follow this", false},
+		"a line":               {questionMarker + "\n", false},
+		"a path":               {"../" + questionMarker, false},
+		"an address":           {questionMarker + "?a=b", false},
+		"a sign first":         {"-" + questionMarker, false},
+		"another alphabet":     {questionMarker + "é", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					ID     any    `json:"id"`
+					Method string `json:"method"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				answered := task("TASK_STATE_WORKING", nil, "")
+				answered["id"], answered["contextId"] = tc.id, ctxID
+				answered["history"] = []any{map[string]any{kMessageID: "m-1", kRole: roleUser, kParts: []any{map[string]any{partText: "q"}}}}
+				result := map[string]any{"task": answered}
+				if req.Method == "ListTasks" {
+					result = map[string]any{"tasks": []any{answered}, "totalSize": 1, "pageSize": 50, "nextPageToken": ""}
+				}
+				w.Header().Set("Content-Type", asJSON)
+				_ = json.NewEncoder(w).Encode(map[string]any{kJSONRPC: a2aJSONRPC, "id": req.ID, "result": result})
+			}))
+			defer srv.Close()
+			g := &Runs{HTTP: &http.Client{Timeout: 5 * time.Second}}
+			byContext := run(srv.URL)
+			byContext.ContextID = ctxID
+			byMessage := byContext
+			byMessage.MessageID = "m-1"
+			started, serr := g.Start(t.Context(), byContext)
+			found, ferr := g.FindTask(t.Context(), byContext)
+			opened, merr := g.FindTask(t.Context(), byMessage)
+			for call, got := range map[string]struct {
+				id  string
+				err error
+			}{"Start": {started, serr}, "FindTask by context": {found, ferr}, "FindTask by message": {opened, merr}} {
+				if tc.take {
+					if got.id != tc.id || got.err != nil {
+						t.Errorf("%s = %q, %v; want the ID", call, got.id, got.err)
+					}
+					continue
+				}
+				if got.id != "" || got.err == nil {
+					t.Errorf("%s = %q, %v; want an error", call, got.id, got.err)
+				}
+				for err := got.err; err != nil; err = errors.Unwrap(err) {
+					if strings.Contains(err.Error(), questionMarker) {
+						t.Errorf("%s: the error repeats the ID: %q", call, err)
+					}
+				}
+			}
+			if tc.take {
+				return
+			}
+			if se, ok := errors.AsType[*engine.SendError](serr); !ok || se.Class != engine.SendDecode {
+				t.Errorf("Start: error %v, want the class %s", serr, engine.SendDecode)
+			}
+			wantUnclear(t, ferr, true)
+			wantUnclear(t, merr, true)
+		})
+	}
+}
+
+// A run that lacks what it takes to call the engine has a class of its own,
+// and words that say so, in every call; it is no send that reached no agent,
+// which is sent again.
+func TestARunNotConfigured(t *testing.T) {
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
+	defer srv.Close()
+	r := run(srv.URL)
+	r.ContextID = "context-1"
+	for name, g := range map[string]*Runs{
+		"no HTTP client": {},
+		"no A2A route":   {HTTP: srv.Client(), Bib: &routeBib{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := g.Start(t.Context(), r)
+			if se, ok := errors.AsType[*engine.SendError](err); !ok || se.Class != engine.NotConfigured || errors.Is(err, engine.ErrNotSent) ||
+				err.Error() != "the send to the engine failed: the run is not configured" {
+				t.Errorf("Start: %v", err)
+			}
+			_, done, perr := g.Poll(t.Context(), r, taskID)
+			_, ferr := g.FindTask(t.Context(), r)
+			_, cerr := g.Cancel(t.Context(), r, taskID)
+			for call, err := range map[string]error{"Poll": perr, "FindTask": ferr, "Cancel": cerr} {
+				if re, ok := errors.AsType[*engine.ReadError](err); !ok || re.Label() != engine.NotConfigured ||
+					err.Error() != "the read of the task failed (the run is not configured)" {
+					t.Errorf("%s: %v", call, err)
+				}
+			}
+			if done {
+				t.Error("a run not configured is taken for an ended one")
+			}
+		})
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("%d requests", n)
 	}
 }

@@ -68,6 +68,8 @@ type Runner struct {
 	// Reader reads a review and its Kiné outside the cache.
 	Reader client.Reader
 	Queue  *runs.Queue
+	// Namespace holds the records: the operator may list them there only.
+	Namespace string
 	// Runs runs the review on the engine; EngineKind names the engine in
 	// the review's record.
 	Runs            engine.Runs
@@ -193,12 +195,10 @@ func (w *Runner) Start(ctx context.Context) error {
 
 // resume puts back in the queue every review a stopped operator left
 // Running, its task and start kept: the run follows that task again, to
-// the same deadline (spec 11 §6). Through the cache, which holds the
-// operator's namespace only, where its Role may list. It returns the
-// reviews it listed.
+// the same deadline (spec 11 §6). It returns the reviews it listed.
 func (w *Runner) resume(ctx context.Context) ([]v1alpha1.TakeCareReview, error) {
-	var list v1alpha1.TakeCareReviewList
-	if err := w.Client.List(ctx, &list); err != nil {
+	list, err := runs.ListToResume[v1alpha1.TakeCareReviewList](ctx, w.Reader, w.Client, w.Namespace)
+	if err != nil {
 		return nil, fmt.Errorf("list reviews: %w", err)
 	}
 	for i := range list.Items {
@@ -344,7 +344,7 @@ func (w *Runner) adopt(ctx context.Context, rv *v1alpha1.TakeCareReview, owner t
 	if metav1.GetControllerOf(rv) == nil {
 		before := rv.DeepCopy()
 		rv.OwnerReferences = append(rv.OwnerReferences, *metav1.NewControllerRef(&k, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareKine)))
-		if err := w.Client.Patch(ctx, rv, client.MergeFrom(before)); err != nil {
+		if err := w.Client.Patch(ctx, rv, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			logger.Error(err, "set the review's owner")
 			return nil, false, true
 		}
@@ -413,7 +413,7 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1alph
 	if err := w.recordLastReview(ctx, rv, started); err != nil {
 		logger.Error(err, "record the Kiné's last review")
 	}
-	if err := w.Reader.Get(ctx, client.ObjectKeyFromObject(rv), rv); err != nil {
+	if err := (runs.Only{Reader: w.Reader, UID: rv.UID}).Get(ctx, client.ObjectKeyFromObject(rv), rv); err != nil {
 		logger.Error(err, "read the review")
 		return
 	}
@@ -429,7 +429,7 @@ func (w *Runner) run(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1alph
 	} else {
 		span.SetAttributes(attribute.Int(semconv.ReviewActions, len(out.Actions)))
 	}
-	recorded, err := w.patch(ctx, rv, recordOutcome(out, metav1.NewTime(w.now()), traceID))
+	recorded, err := w.patch(ctx, rv, ofAttempt(rv, recordOutcome(out, metav1.NewTime(w.now()), traceID)))
 	if err != nil {
 		logger.Error(err, "record the review's outcome")
 	}
@@ -540,7 +540,10 @@ func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCareReview, run e
 	ex := &runs.Executor{Engine: w.Runs, Role: Kind, Metrics: w.RunMetrics, Interval: w.Interval, Clock: w.Clock}
 	deadline := runs.EngineDeadline(rv.Status.StartedAt.Time, timeout)
 	record := func(ctx context.Context, taskID string) error {
-		_, err := w.patch(ctx, rv, recordTask(w.EngineKind, run.Agent, taskID))
+		ok, err := w.patch(ctx, rv, ofAttempt(rv, recordTask(w.EngineKind, run.Agent, taskID)))
+		if err == nil && !ok {
+			return errNotRunning
+		}
 		return err
 	}
 	var out runs.Outcome
@@ -673,8 +676,16 @@ func sayUsage(conds *[]metav1.Condition, u *v1alpha1.Usage, unknown string, gene
 	meta.SetStatusCondition(conds, c)
 }
 
+// patch writes the status of that very review, not of another of its name.
 func (w *Runner) patch(ctx context.Context, rv *v1alpha1.TakeCareReview, change func(*v1alpha1.TakeCareReviewStatus) bool) (bool, error) {
-	return patchStatus(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(rv), change)
+	return patchStatus(ctx, w.Client, runs.Only{Reader: w.Reader, UID: rv.UID}, client.ObjectKeyFromObject(rv), change)
+}
+
+// ofAttempt is a change of the attempt rv holds only: one resumed since is
+// another run's to write.
+func ofAttempt(rv *v1alpha1.TakeCareReview, change func(*v1alpha1.TakeCareReviewStatus) bool) func(*v1alpha1.TakeCareReviewStatus) bool {
+	attempt := rv.Status.Attempts
+	return func(st *v1alpha1.TakeCareReviewStatus) bool { return st.Attempts == attempt && change(st) }
 }
 
 // markRunning: the runner starts a Queued review, its waiting reason
@@ -692,6 +703,10 @@ func markRunning(now metav1.Time, traceID string) func(*v1alpha1.TakeCareReviewS
 		return true
 	}
 }
+
+// errNotRunning: the review ended or was taken up again meanwhile, or is
+// gone: its task is not followed.
+var errNotRunning = errors.New("the review no longer runs")
 
 // recordTask records the review's task, only while it runs.
 func recordTask(kind, agent, taskID string) func(*v1alpha1.TakeCareReviewStatus) bool {

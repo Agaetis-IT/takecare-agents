@@ -28,7 +28,7 @@ func withMaintenances(er *fakeRuns, clock *atomic.Int64) func(ctrl.Manager, *Rec
 		r.Now = func() time.Time { return time.Now().Add(time.Duration(clock.Load())) }
 		queue := runs.NewQueue(4)
 		w := &Runner{
-			Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: queue, Runs: er, EngineKind: engineKind, EngineNamespace: engineNS,
+			Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: ns, Queue: queue, Runs: er, EngineKind: engineKind, EngineNamespace: engineNS,
 			Interval: 20 * time.Millisecond, GateRetry: 50 * time.Millisecond,
 			Caller: &fakeCaller{}, Canary: &fakeCanary{verdict: mcp.CanaryRefused}, Recorder: mgr.GetEventRecorder("test"),
 		}

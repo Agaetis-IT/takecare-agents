@@ -16,6 +16,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,10 +25,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // ErrCallForbidden is returned by Call for a tool the operator must never run.
@@ -44,6 +48,10 @@ const ProbeTool = "resources_list"
 // role's scope.entities (ADR 0014 §1, spec 08 §7), on any map connector,
 // an add-on or a customer's server, when discovery classed it read.
 const MapEntryTool = "entry"
+
+// PostTool is the report connector's tool the operator publishes with
+// (reportslack.ToolName).
+const PostTool = "post_message"
 
 // MapListTool is the Map server's tool that lists the Map's entries (key,
 // type, status) at a date: the Intendant's survey reads the Map's index
@@ -200,6 +208,9 @@ type Client struct {
 	// Bib sets the operator's own token on each request to a Bib endpoint
 	// (bib.TokenSource). Without it, a Bib endpoint is never called.
 	Bib Authorizer
+	// Timeout bounds one ListTools, every page included, and a Call or a
+	// canary whose caller set no deadline (defaultTimeout when zero).
+	Timeout time.Duration
 }
 
 // Authorizer returns a copy of a request carrying the operator's token,
@@ -212,25 +223,57 @@ type Authorizer interface {
 // source.
 var errNoBib = errors.New("the operator's Bib token source is not set")
 
+// Bounds of one ListTools (spec 05, discovery): MCP lets a server give one
+// more page for ever, or never end a page. A decoded schema takes up to some
+// 170 times its bytes, and a discovery round reads two lists, one after the
+// other; the status holds an entry for each tool, under etcd's request limit.
+const (
+	maxListBody    = 512 << 10
+	maxListPages   = 100
+	maxTools       = 512
+	maxToolName    = 128
+	defaultTimeout = time.Minute
+)
+
+// A list past its bounds ends with one of these: cut short, it would be
+// taken for the server's tool set.
+var (
+	errListPages = fmt.Errorf("the tool list is past %d pages", maxListPages)
+	errListTools = fmt.Errorf("the tool list is past %d tools", maxTools)
+	errToolName  = fmt.Errorf("a tool's name is past %d bytes", maxToolName)
+)
+
 // ListTools returns every tool the server advertises, every page followed,
-// sorted by name. A name the server sends twice is returned twice: the
-// tool-set digest refuses it (spec 18 §3.2).
+// sorted by name, or an error past one of the bounds above or Timeout: a
+// part of the list is never returned. A name the server sends twice is
+// returned twice: the tool-set digest refuses it (spec 18 §3.2).
 func (c *Client) ListTools(ctx context.Context, ep Endpoint) ([]Tool, error) {
-	ctx, ep, done := c.bounded(ctx, ep)
+	ctx, cancel := context.WithTimeout(ctx, c.timeout())
+	defer cancel()
+	ctx, ep, done := c.bounded(ctx, ep, maxListBody)
 	defer done()
-	session, err := c.connect(ctx, ep)
+	session, status, err := c.connect(ctx, ep)
 	if err != nil {
 		return nil, err
 	}
 	defer session.Close() //nolint:errcheck // a failed close of a finished session changes nothing
 	var tools []Tool
 	var cursor string
-	for {
+	for page := 1; ; page++ {
+		if page > maxListPages {
+			return nil, fmt.Errorf("tools/list%s: %w", usage.At(ep.URL), errListPages)
+		}
 		res, err := session.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
 		if err != nil {
-			return nil, fmt.Errorf("tools/list on %s: %w", ep.URL, boundOr(ctx, err))
+			return nil, callFailed(ctx, "tools/list", ep, int(status.Load()), err)
+		}
+		if len(tools)+len(res.Tools) > maxTools {
+			return nil, fmt.Errorf("tools/list%s: %w", usage.At(ep.URL), errListTools)
 		}
 		for _, t := range res.Tools {
+			if len(t.Name) > maxToolName {
+				return nil, fmt.Errorf("tools/list%s: %w", usage.At(ep.URL), errToolName)
+			}
 			tools = append(tools, FromSDK(t))
 		}
 		if res.NextCursor == "" {
@@ -349,21 +392,25 @@ type Result struct {
 	Structured json.RawMessage
 }
 
-// Call runs a tool, if Allowed permits it.
+// timeout is Timeout or its default.
+func (c *Client) timeout() time.Duration { return cmp.Or(max(c.Timeout, 0), defaultTimeout) }
+
+// Call runs a tool, if Allowed permits it, within the bounds of one call
+// (boundedCall).
 func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[string]any) (Result, error) {
 	if !ep.Allowed(tool, args) {
 		return Result{}, fmt.Errorf("%w: %s on a connector of types %v", ErrCallForbidden, tool, ep.Types)
 	}
-	ctx, ep, done := c.bounded(ctx, ep)
+	ctx, ep, done := c.boundedCall(ctx, ep, callBody(tool))
 	defer done()
-	session, err := c.connect(ctx, ep)
+	session, status, err := c.connect(ctx, ep)
 	if err != nil {
 		return Result{}, err
 	}
 	defer session.Close() //nolint:errcheck // see ListTools
 	res, err := session.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
-		return Result{}, fmt.Errorf("tools/call %s on %s: %w", tool, ep.URL, boundOr(ctx, err))
+		return Result{}, callFailed(ctx, "tools/call "+tool, ep, int(status.Load()), err)
 	}
 	out := Result{IsError: res.IsError}
 	var parts []string
@@ -375,24 +422,26 @@ func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[st
 	out.Text, out.Texts = strings.Join(parts, "\n"), len(parts)
 	if res.StructuredContent != nil {
 		if out.Structured, err = json.Marshal(res.StructuredContent); err != nil {
-			return Result{}, fmt.Errorf("tools/call %s on %s: structured content: %w", tool, ep.URL, err)
+			return Result{}, fmt.Errorf("tools/call %s%s: structured content: %w", tool, usage.At(ep.URL), err)
 		}
 	}
 	return out, nil
 }
 
-func (c *Client) connect(ctx context.Context, ep Endpoint) (*sdk.ClientSession, error) {
+// connect opens a session, and gives the HTTP status of its last response.
+func (c *Client) connect(ctx context.Context, ep Endpoint) (*sdk.ClientSession, *atomic.Int64, error) {
 	httpClient := c.HTTP
 	if ep.HTTP != nil {
 		httpClient = ep.HTTP
 	}
-	httpClient = noRedirect(httpClient)
+	status := new(atomic.Int64)
+	httpClient = withStatus(noRedirect(httpClient), status)
 	if len(ep.Headers) > 0 {
 		httpClient = withHeaders(httpClient, ep.Headers)
 	}
 	if ep.Bib {
 		if c.Bib == nil {
-			return nil, fmt.Errorf("connect to %s: %w", ep.URL, errNoBib)
+			return nil, nil, callFailed(ctx, "connect", ep, 0, tokenError{errNoBib})
 		}
 		httpClient = withBib(httpClient, c.Bib)
 	}
@@ -404,9 +453,9 @@ func (c *Client) connect(ctx context.Context, ep Endpoint) (*sdk.ClientSession, 
 	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: ep.URL, HTTPClient: httpClient, DisableStandaloneSSE: true},
 		&sdk.ClientSessionOptions{ProtocolVersion: ProtocolRevision})
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", ep.URL, boundOr(ctx, err))
+		return nil, nil, callFailed(ctx, "connect", ep, int(status.Load()), err)
 	}
-	return session, nil
+	return session, status, nil
 }
 
 // noRedirect copies the client so that it follows no redirect: the
@@ -455,7 +504,7 @@ func withBib(c *http.Client, bib Authorizer) *http.Client {
 			if r.Body != nil {
 				_ = r.Body.Close() // RoundTrip closes the body, even on error
 			}
-			return nil, err
+			return nil, tokenError{err}
 		}
 		return base.RoundTrip(authorized)
 	})

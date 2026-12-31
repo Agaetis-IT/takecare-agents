@@ -38,6 +38,13 @@ const (
 	runKey      = "investigation/" + ns + "/disk-full"
 )
 
+// The tool a post calls is the one the MCP client bounds as a post.
+func TestThePostsToolIsTheClients(t *testing.T) {
+	if mcp.PostTool != reportslack.ToolName {
+		t.Errorf("the client bounds %s, a post calls %s", mcp.PostTool, reportslack.ToolName)
+	}
+}
+
 // reader holds the report connector, an add-on.
 func reader(t *testing.T) client.Reader {
 	t.Helper()
@@ -227,4 +234,25 @@ type withEndpoint struct {
 func (w *withEndpoint) Call(ctx context.Context, _ mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
 	w.attempts.Add(1)
 	return w.c.Call(ctx, w.ep, tool, args)
+}
+
+// What the report server wrote is kept in an error, and so in a status, on
+// one line, without control sequences and cut, retried or not.
+func TestTheServersTextIsCut(t *testing.T) {
+	text := refusedText + "\x1b[2J\r\nnext " + strings.Repeat("é", 1<<20)
+	now := func(time.Duration) <-chan time.Time {
+		ch := make(chan time.Time, 1)
+		ch <- time.Time{}
+		return ch
+	}
+	again := mcp.Result{IsError: true, Text: text}
+	for name, results := range map[string][]mcp.Result{
+		"retried": {again, again, again, again},
+		"not":     {refusal(reportslack.Outcome{Error: "channel_not_found"}, text)},
+	} {
+		err := report.Post(t.Context(), reader(t), &scripted{results: results}, now, 0, ns, "report", onCall, report.Message{Text: "x"})
+		if err == nil || !strings.Contains(err.Error(), refusedText) || len(err.Error()) > 700 || strings.ContainsAny(err.Error(), "\x1b\r\n") {
+			t.Errorf("%s: an error of %d bytes: %.120q", name, len(fmt.Sprint(err)), fmt.Sprint(err))
+		}
+	}
 }

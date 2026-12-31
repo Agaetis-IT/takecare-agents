@@ -253,7 +253,10 @@ func (w *Runner) passRun(ctx context.Context, s *v1alpha1.TakeCareSurvey, rec pa
 	ex := &runs.Executor{Engine: w.Runs, Role: Kind, Metrics: w.RunMetrics, Interval: w.PassInterval, Clock: w.PassClock}
 	deadline := runs.EngineDeadline(rec.started, w.passTimeout())
 	record := func(ctx context.Context, taskID string) error {
-		_, err := w.patch(ctx, s, recordTask(w.EngineKind, run.Agent, taskID))
+		ok, err := w.patch(ctx, s, ofAttempt(s, recordTask(w.EngineKind, run.Agent, taskID)))
+		if err == nil && !ok {
+			return errNotRunning
+		}
 		return err
 	}
 	var out runs.Outcome

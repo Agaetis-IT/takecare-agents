@@ -117,7 +117,7 @@ func publishingThrough(t *testing.T, conn string, source *fakeUsage, poster *fak
 	c := &v1alpha1.TakeCareConnector{Name: conn, Namespace: ns}
 	c.Spec.Types = []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}
 	c.Spec.MCP.URL = reportURL
-	c.Spec.Report = &v1alpha1.ReportSpec{Adapter: "log", Destinations: []v1alpha1.Destination{{Name: onCall, Target: "#on-call"}, {Name: "review", Target: "#review"}}}
+	c.Spec.Report = &v1alpha1.ReportSpec{Adapter: adapterLog, Destinations: []v1alpha1.Destination{{Name: onCall, Target: "#on-call"}, {Name: "review", Target: "#review"}}}
 	if err := f.c.Create(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}

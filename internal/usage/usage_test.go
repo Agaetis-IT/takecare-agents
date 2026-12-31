@@ -91,8 +91,8 @@ func TestErrorsHoldNoPassword(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			src := Prometheus{HTTP: &http.Client{}, URL: "http://user:" + password + "@" + tc.host}
 			m, why := StartMeter(t.Context(), src, nil, false)
-			if m != nil || !strings.Contains(why, tc.want) || strings.Contains(why, password) {
-				t.Errorf("reason %q, want %q and no password", why, tc.want)
+			if m != nil || !strings.Contains(why, tc.want) || strings.Contains(why, password) || strings.Contains(why, said) {
+				t.Errorf("reason %q, want %q, no password and nothing the server said", why, tc.want)
 			}
 			if phrase, ok := Phrase(why); !ok || phrase != "the metrics server could not be read" {
 				t.Errorf("phrase %q, %t", phrase, ok)

@@ -160,7 +160,14 @@ func (p *proofStage) resumedAhead() {
 	eventually(p.t, "the second attempt", func() (bool, string) {
 		return p.phase(replayed, v1alpha1.RunRunning, "").Status.Attempts == 2, ""
 	})
-	time.Sleep(200 * time.Millisecond)
+	// Listed under the operator's own rights.
+	p.logged.Lock()
+	if slices.ContainsFunc(p.logs, func(l string) bool { return strings.Contains(l, "list the records to resume") }) {
+		p.t.Errorf("logs %q", p.logs)
+	}
+	p.logged.Unlock()
+	// A second look: the first found that policy not in force.
+	eventually(p.t, "the policies read again", func() (bool, string) { return p.reads.n.Load() >= 2, "" })
 	if rv := p.phase(replayed, v1alpha1.RunRunning, ""); collected(&rv.Status) {
 		p.t.Error("the review did not wait for the policy")
 	}
@@ -222,6 +229,20 @@ func (p *proofStage) stoppedAhead() {
 	}
 	open()
 	p.gw.set(func(g *gateway) { g.mute = []string{name} })
+}
+
+// settled keeps the route without a runner until it is closed and the
+// gateway enforces its policies: a runner that has no proof of its own to
+// wait on looks at them once.
+func (p *proofStage) settled() {
+	p.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	wg.Go(func() { p.render(ctx) })
+	p.open(false)
+	p.admits(string(shop))
 }
 
 // pastPeakPlays are what a replay leaves of its peak (spec 19 §5.1), under
@@ -326,6 +347,22 @@ var pastPeakPlays = []struct {
 		p.stoppedAhead()
 		p.start()
 		// No proof opens the route: there is nothing to wait for.
+		p.unproven(v1alpha1.MetricsRouteNotChecked)
+	}},
+	{"a restart after the proof of another connector", func(p *proofStage) {
+		p.stoppedAhead()
+		rv := p.phase(replayed, v1alpha1.RunRunning, "")
+		rv.Status.MetricsRoute.Connector = "another"
+		if err := p.c.Status().Update(context.Background(), rv); err != nil {
+			p.t.Fatal(err)
+		}
+		p.gw.set(func(g *gateway) {
+			g.mute, g.silent = nil, true
+			g.during = func(context.Context) { p.clock.by.Add(int64(maxProofWait)) }
+		})
+		p.settled()
+		p.start()
+		// It opens nothing here: canaries cut short replace it all the same.
 		p.unproven(v1alpha1.MetricsRouteNotChecked)
 	}},
 	{"a replay that fails after its facts", func(p *proofStage) {

@@ -10,6 +10,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -164,7 +165,7 @@ func settingsKey(spec v1alpha1.ObservabilitySpec) string {
 func (p *Provider) exporter(ctx context.Context, otlp *v1alpha1.OTLPSpec) (sdktrace.SpanExporter, error) {
 	u, err := url.Parse(otlp.Endpoint)
 	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("otlp endpoint %q is not a URL with a host", otlp.Endpoint)
+		return nil, errors.New("the otlp endpoint is not a URL with a host")
 	}
 	secure := u.Scheme == "https"
 	if strings.EqualFold(otlp.Protocol, "http") {

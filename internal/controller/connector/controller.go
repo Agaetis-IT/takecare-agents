@@ -49,6 +49,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/guard"
 	"github.com/agaetis-it/takecare-agents/internal/kubeview"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // Discovery cadence (spec 05) and the minimum delay between two restarts of
@@ -86,6 +87,7 @@ const (
 	ReasonProbeFailed           = "ProbeFailed"
 	ReasonNotListable           = "NotListable"
 	ReasonToolClassChanged      = "ToolClassChanged"
+	ReasonStatusRefused         = "StatusRefused"
 )
 
 // Labels and names the chart and the controller agree on.
@@ -185,7 +187,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	st := &status{uid: c.UID, generation: c.Generation, conditions: c.Status.Conditions}
+	st := &status{uid: c.UID, generation: c.Generation, conditions: c.Status.Conditions, before: slices.Clone(c.Status.Conditions)}
 	mapBefore := meta.FindStatusCondition(c.Status.Conditions, ConditionMapCurrent).DeepCopy()
 	// Read before st.set, which updates the conditions in place.
 	wasReady := meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady)
@@ -261,6 +263,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.writeStatus(ctx, &c, st); err != nil {
 		return ctrl.Result{}, err
 	}
+	ready = ready && st.allTrue(v1alpha1.ConditionReady) // not when only a short status was accepted
 	// A refused Secret is said once, even on a connector never Ready.
 	refusal := st.readyReason() == ReasonSecretNotAllowed || st.readyReason() == ReasonAlertTokenNotAllowed
 	if ready != wasReady || (refusal && st.readyReason() != reasonBefore) {
@@ -522,7 +525,7 @@ func (r *Reconciler) applyBackend(ctx context.Context, c *v1alpha1.TakeCareConne
 		}
 		reason, _ := cond["reason"].(string)
 		message, _ := cond["message"].(string)
-		st.set(ConditionBackendAccepted, cond["status"] == "True", reason, "gateway backend "+obj.GetName()+": "+external(message))
+		st.set(ConditionBackendAccepted, cond["status"] == "True", reason, "gateway backend "+obj.GetName()+": "+External(message))
 		return nil
 	}
 	st.set(ConditionBackendAccepted, false, ReasonBackendPending, fmt.Sprintf("gateway backend %s has no Accepted condition yet", obj.GetName()))
@@ -536,18 +539,20 @@ func (r *Reconciler) applyBackend(ctx context.Context, c *v1alpha1.TakeCareConne
 func (r *Reconciler) discover(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status, ep mcp.Endpoint) {
 	tools, err := r.MCP.ListTools(ctx, ep)
 	if err != nil {
-		st.set(v1alpha1.ConditionReachable, false, ReasonUnreachable, external(err.Error()))
+		st.set(v1alpha1.ConditionReachable, false, ReasonUnreachable, External(err.Error()))
 		st.set(v1alpha1.ConditionToolsDiscovered, false, ReasonUnreachable, "tools/list failed")
 		st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "tools/list failed")
 		return
 	}
-	st.set(v1alpha1.ConditionReachable, true, ReasonReady, fmt.Sprintf("tools/list succeeded on %s", ep.URL))
-	r.pin(ctx, st, ep, tools)
+	st.set(v1alpha1.ConditionReachable, true, ReasonReady, "tools/list succeeded"+usage.At(ep.URL))
+	count := len(tools)
+	digest, err := equipment.ToolSetDigest(tools)
 	if slices.Contains(c.Spec.Types, v1alpha1.ConnectorReport) {
 		// Never classified, never given to agents: the operator calls them.
 		st.tools = nil
 		st.discovered = true
-		st.set(v1alpha1.ConditionToolsDiscovered, true, ReasonDiscovered, fmt.Sprintf("%d tool(s) listed; report tools are not classified", len(tools)))
+		st.set(v1alpha1.ConditionToolsDiscovered, true, ReasonDiscovered, fmt.Sprintf("%d tool(s) listed; report tools are not classified", count))
+		r.pin(ctx, st, ep, digest, err)
 		return
 	}
 	overrides := map[string]v1alpha1.ToolOverride{}
@@ -586,8 +591,20 @@ func (r *Reconciler) discover(ctx context.Context, c *v1alpha1.TakeCareConnector
 		}
 		statuses = append(statuses, ts)
 	}
+	// From here on the first list is not used: a round holds one at a time.
+	r.pin(ctx, st, ep, digest, err)
+	if p, _ := st.get(v1alpha1.ConditionToolsPinned); p.Reason == v1alpha1.ReasonDuplicateToolName {
+		// The API server refuses a status that names a tool twice, and which
+		// of the two an agent would get is unknown: no tool is accepted.
+		st.tools, st.overrides, st.discovered = nil, nil, true
+		st.set(v1alpha1.ConditionToolsDiscovered, false, p.Reason, p.Message)
+		return
+	}
+	// A short status holds no override to compare with: its round said them.
+	last := meta.FindStatusCondition(st.before, v1alpha1.ConditionToolsDiscovered)
+	said := last != nil && last.Reason == ReasonStatusRefused && last.ObservedGeneration == c.Generation
 	for _, ch := range changes {
-		if rank(ch.To) < rank(ch.From) {
+		if !said && rank(ch.To) < rank(ch.From) {
 			// Relaxing a class is allowed but must be seen (spec 05).
 			if !slices.ContainsFunc(c.Status.Overrides, func(o v1alpha1.ToolClassChange) bool { return o == ch }) {
 				r.Recorder.Eventf(c, nil, corev1.EventTypeWarning, "ToolClassRelaxed", "Discover", "tool %s reclassified from %s to %s by spec.tools", ch.Name, ch.From, ch.To)
@@ -600,17 +617,17 @@ func (r *Reconciler) discover(ctx context.Context, c *v1alpha1.TakeCareConnector
 }
 
 // pin computes the tool set's digest (ADR 0029, spec 18 §3.2) from the
-// round's first answer and a second, in a session of its own: the same
-// digest twice pins the server; two digests, or a name twice, leave it with
-// no digest. A server that changed since the last round but answers the
-// same twice gets its new digest.
-func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, first []mcp.Tool) {
+// round's first answer, given by its digest or why it has none, and a
+// second, in a session of its own: the same digest twice pins the server;
+// two digests, or a name twice, leave it with no digest. A server that
+// changed since the last round but answers the same twice gets its new
+// digest.
+func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, digest string, err error) {
 	st.toolsDigest = ""
-	digest, err := equipment.ToolSetDigest(first)
 	if err == nil {
 		var second []mcp.Tool
 		if second, err = r.MCP.ListTools(ctx, ep); err != nil {
-			st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "the second session's tools/list failed: "+external(err.Error()))
+			st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "the second session's tools/list failed: "+External(err.Error()))
 			return
 		}
 		var again string
@@ -622,9 +639,9 @@ func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, first
 	}
 	switch {
 	case errors.Is(err, equipment.ErrDuplicateToolName):
-		st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonDuplicateToolName, external(err.Error())+": the server is not pinnable")
+		st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonDuplicateToolName, External(err.Error())+": the server is not pinnable")
 	case err != nil:
-		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "the tool set has no digest: "+external(err.Error()))
+		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "the tool set has no digest: "+External(err.Error()))
 	default:
 		st.toolsDigest = digest
 		st.set(v1alpha1.ConditionToolsPinned, true, v1alpha1.ReasonToolsPinned, "the same tool set in both sessions of the discovery round: "+digest)
@@ -929,15 +946,44 @@ func (r *Reconciler) writeStatus(ctx context.Context, c *v1alpha1.TakeCareConnec
 	if st.mapRevision != "" {
 		c.Status.MapRevision = st.mapRevision
 	}
-	if err := r.Status().Update(ctx, c); err != nil {
+	err := r.Status().Update(ctx, c)
+	if apply.TooLarge(err) || apierrors.IsInvalid(err) {
+		// Left in place, the last status would keep the last tool set
+		// accepted: a short one replaces it, with no tool and no digest.
+		log.FromContext(ctx).Info("the connector's status was refused, a short one is written", "connector", c.Name, "invalid", apierrors.IsInvalid(err))
+		st.tools, st.overrides, st.toolsDigest = nil, nil, ""
+		for i := range st.conditions {
+			st.conditions[i].Message = External(st.conditions[i].Message)
+		}
+		for _, t := range []string{v1alpha1.ConditionToolsDiscovered, v1alpha1.ConditionToolsPinned, v1alpha1.ConditionReady} {
+			st.set(t, false, ReasonStatusRefused, statusRefused)
+		}
+		// This round set some True, then False: they are as they were.
+		for i := range st.conditions {
+			now := &st.conditions[i]
+			if was := meta.FindStatusCondition(st.before, now.Type); was != nil && was.Status == now.Status {
+				now.LastTransitionTime = was.LastTransitionTime
+			}
+		}
+		c.Status.Tools, c.Status.Overrides, c.Status.ToolCount, c.Status.ToolsDigest = nil, nil, 0, ""
+		c.Status.Conditions = st.conditions
+		err = r.Status().Update(ctx, c)
+	}
+	if err != nil {
 		return fmt.Errorf("update status of connector %s: %w", c.Name, err)
 	}
 	return nil
 }
 
+// statusRefused is what a short status says.
+const statusRefused = "the API server refused the connector's status, too large or invalid, so no tool is accepted: " +
+	"make the server list fewer tools, or shorten spec.tools; the operator's log says which"
+
 // status collects one reconcile's outcome before it is written.
 type status struct {
 	conditions []metav1.Condition
+	// before are the conditions the round found.
+	before     []metav1.Condition
 	tools      []v1alpha1.ToolStatus
 	overrides  []v1alpha1.ToolClassChange
 	discovered bool
@@ -953,9 +999,9 @@ type status struct {
 // gateway's condition) before it goes into a condition.
 const maxExternal = 512
 
-// external is a text another server wrote, as a condition shows it: on one
+// External is a text another server wrote, as a condition shows it: on one
 // line, without control sequences, cut at maxExternal bytes.
-func external(s string) string {
+func External(s string) string {
 	s = kubeview.Line(s)
 	if len(s) <= maxExternal {
 		return s

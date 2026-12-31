@@ -129,6 +129,34 @@ func TestAReviewThatGoesStopsItsRun(t *testing.T) {
 	}
 }
 
+// The backstop ends the attempt it looked at: a review taken up again since
+// stays the other run's.
+func TestTheBackstopEndsItsOwnAttempt(t *testing.T) {
+	d := newDesk(t, ahead(winter, 60))
+	start := metav1.NewTime(clock0)
+	const name = "taken-up-again"
+	d.add(name, func(rv *v1alpha1.TakeCarePeakReview) {
+		rv.Status.Phase, rv.Status.Attempts, rv.Status.StartedAt = v1alpha1.RunRunning, 2, &start
+	})
+	q := d.queuer(holder(false))
+	q.Now = func() time.Time { return clock0.Add(24 * time.Hour) }
+	key := client.ObjectKey{Namespace: ns, Name: name}
+	// In this order: the attempt before, then the review's own.
+	for i, want := range []v1alpha1.RunPhase{v1alpha1.RunRunning, v1alpha1.RunFailed} {
+		var seen, rv v1alpha1.TakeCarePeakReview
+		if err := d.c.Get(t.Context(), key, &seen); err != nil {
+			t.Fatal(err)
+		}
+		seen.Status.Attempts = int32(i + 1)
+		if _, err := q.backstop(t.Context(), &seen); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.c.Get(t.Context(), key, &rv); err != nil || rv.Status.Phase != want {
+			t.Errorf("seen at attempt %d: phase %s, want %s (%v)", i+1, rv.Status.Phase, want, err)
+		}
+	}
+}
+
 // A review enters the queue; one whose Coach runs another
 // says CoachBusy; the full queue says QueueFull, once on the Coach, and
 // the review stays Queued.

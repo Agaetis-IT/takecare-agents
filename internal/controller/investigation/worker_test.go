@@ -40,6 +40,7 @@ const (
 	diagnosis  = "Root cause: the proxy's idle timeout."
 	alertName  = "HighErrorRate"
 	engineKind = "kagent"
+	adapterLog = "log"
 	agentName  = "takecare-doc-doc"
 	task1      = "task-1"
 	taskLeft   = "task-left"
@@ -747,6 +748,8 @@ func (r *staleReader) Get(ctx context.Context, key client.ObjectKey, obj client.
 	return r.Reader.Get(ctx, key, obj, opts...)
 }
 
+func anyState(*v1alpha1.TakeCareInvestigation) bool { return true }
+
 // A patch computed from a read that misses the worker's last write must not
 // undo it: the retry's increment of attempts lands on the attempt that
 // markRunning wrote, not on the stale zero (TestRunEndings' flake).
@@ -765,13 +768,13 @@ func TestPatchDoesNotUndoAWriteItDidNotSee(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &Worker{Client: c}
-	if _, err := w.patch(ctx, key, func(i *v1alpha1.TakeCareInvestigation) { i.Status.Attempts = 1 }); err != nil {
+	if _, err := w.patchIf(ctx, inv, anyState, func(i *v1alpha1.TakeCareInvestigation) { i.Status.Attempts = 1 }); err != nil {
 		t.Fatal(err)
 	}
 
 	r := &staleReader{Reader: c, stale: &stale}
 	w.Reader = r
-	got, err := w.patch(ctx, key, func(i *v1alpha1.TakeCareInvestigation) { i.Status.Attempts++ })
+	got, err := w.patchIf(ctx, inv, anyState, func(i *v1alpha1.TakeCareInvestigation) { i.Status.Attempts++ })
 	if err != nil {
 		t.Fatal(err)
 	}

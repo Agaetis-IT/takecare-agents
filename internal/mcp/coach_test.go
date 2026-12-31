@@ -20,18 +20,21 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
 )
 
-// A response past the bound fails the call on a Coach endpoint only; one
-// under it is read, its texts counted.
+const kindLimits = "LimitRange"
+
+// A response past the bound fails the call, on a Coach endpoint or another;
+// one under it is read, its texts counted.
 func TestCoachBody(t *testing.T) {
-	args := map[string]any{kAPIVersion: "v1", kKind: "LimitRange", kNamespace: scoped}
+	args := map[string]any{kAPIVersion: "v1", kKind: kindLimits, kNamespace: scoped}
 	for _, tc := range []struct {
 		name         string
 		size         int
 		coach, fails bool
 	}{
-		{"past the bound", maxCoachBody + 1, true, true},
-		{"past it on another endpoint", maxCoachBody + 1, false, false},
-		{"half of it", maxCoachBody / 2, true, false},
+		{"past the bound", maxBody + 1, true, true},
+		{"past it on another endpoint", maxBody + 1, false, true},
+		{"half of it on another endpoint", maxBody / 2, false, false},
+		{"half of it", maxBody / 2, true, false},
 		{"an empty text", 0, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,10 +65,10 @@ func TestCoachBodyOfACall(t *testing.T) {
 		coach, fails    bool
 		resumed         int64
 	}{
-		{"one response past it", maxCoachBody + 1, 1, true, true, 0},
-		{"three responses past it together", maxCoachBody*2/5 + 1, 3, true, true, 2},
-		{"three on another endpoint", maxCoachBody*2/5 + 1, 3, false, false, 2},
-		{"three within it", maxCoachBody / 4, 3, true, false, 2},
+		{"one response past it", maxBody + 1, 1, true, true, 0},
+		{"three responses past it together", maxBody*2/5 + 1, 3, true, true, 2},
+		{"three on another endpoint", maxBody*2/5 + 1, 3, false, true, 2},
+		{"three within it", maxBody / 4, 3, true, false, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -109,7 +112,7 @@ func TestCoachBodyOfACall(t *testing.T) {
 				Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster, v1alpha1.ConnectorReport},
 			}
 			start := time.Now()
-			res, err := (&Client{HTTP: &http.Client{Timeout: wait}}).Call(t.Context(), ep, collectorList, map[string]any{kAPIVersion: "v1", kKind: "LimitRange", kNamespace: scoped})
+			res, err := (&Client{HTTP: &http.Client{Timeout: wait}}).Call(t.Context(), ep, collectorList, map[string]any{kAPIVersion: "v1", kKind: kindLimits, kNamespace: scoped})
 			switch {
 			case tc.fails != errors.Is(err, ErrCoachBody) || tc.fails != (err != nil):
 				t.Errorf("Call = %v, want the bound's error: %t", err, tc.fails)

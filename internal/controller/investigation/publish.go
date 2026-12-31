@@ -13,12 +13,15 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/apply"
 	"github.com/agaetis-it/takecare-agents/internal/doc"
 	"github.com/agaetis-it/takecare-agents/internal/report"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
@@ -164,7 +167,8 @@ func (w *Worker) account(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 	// first: this write records the usage, none was there; a record that
 	// already holds one (an earlier write) is never counted again.
 	first := false
-	updated, err := w.patch(ctx, client.ObjectKeyFromObject(inv), func(i *v1alpha1.TakeCareInvestigation) {
+	ended := in(inv.Status.Phase) // the end this usage is of
+	updated, err := w.patchIf(ctx, inv, ended, func(i *v1alpha1.TakeCareInvestigation) {
 		first = i.Status.Usage == nil && rec != nil
 		i.Status.Usage = rec
 		c := metav1.Condition{Type: ConditionUsageAttributed, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonMeasured, Message: "usage from the gateway's metrics", ObservedGeneration: i.Generation}
@@ -175,6 +179,9 @@ func (w *Worker) account(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 		}
 		meta.SetStatusCondition(&i.Status.Conditions, c)
 	})
+	if errors.Is(err, errMoved) {
+		return inv
+	}
 	if err != nil {
 		log.FromContext(ctx).Error(err, "record the usage", "investigation", inv.Name)
 		return inv
@@ -219,18 +226,21 @@ func (w *Worker) publish(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 		if inv.Spec.Silent {
 			reason = "status only: a silent investigation is never published"
 		}
-		if _, err := w.patchIf(ctx, client.ObjectKeyFromObject(inv), unpublished, func(i *v1alpha1.TakeCareInvestigation) {
-			i.Status.Published = &v1alpha1.Publication{OK: true, Reason: reason}
-		}); err != nil && !errors.Is(err, errMoved) {
-			log.FromContext(ctx).Error(err, "record the status-only publication", "investigation", inv.Name)
-		}
+		w.statusOnly(ctx, inv, reason)
 		return
 	}
 	var cur v1alpha1.TakeCareInvestigation
-	if err := w.read(ctx, w.reader(), client.ObjectKeyFromObject(inv), &cur); err != nil || !unpublished(&cur) {
+	if err := w.read(ctx, w.reader(), client.ObjectKeyFromObject(inv), &cur); err != nil || cur.UID != inv.UID || !unpublished(&cur) {
 		return // deleted or published meanwhile, or the operator stops
 	}
 	inv = &cur
+	if done, ok := w.postedAs(inv); ok {
+		// Posted already, its record alone was not written.
+		if _, err := w.recordPublication(ctx, inv, done); err != nil && !errors.Is(err, errMoved) {
+			log.FromContext(ctx).Error(err, "record the publication", "investigation", inv.Name)
+		}
+		return
+	}
 	reason := ""
 	switch c := meta.FindStatusCondition(inv.Status.Conditions, ConditionUsageAttributed); {
 	case c == nil:
@@ -254,7 +264,7 @@ func (w *Worker) publish(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 	} else {
 		result.Reason = err.Error()
 	}
-	updated, perr := w.patchIf(ctx, client.ObjectKeyFromObject(inv), unpublished, func(i *v1alpha1.TakeCareInvestigation) { i.Status.Published = &result })
+	updated, perr := w.recordPublication(ctx, inv, result)
 	if errors.Is(perr, errMoved) {
 		return
 	}
@@ -270,6 +280,61 @@ func (w *Worker) publish(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 	if w.Accounting.Duration != nil {
 		w.Accounting.Duration.WithLabelValues(doc.Kind).Observe(w.clock().Now().Sub(inv.CreationTimestamp.Time).Seconds())
 	}
+}
+
+// statusOnly records that a completed record is published nowhere else.
+func (w *Worker) statusOnly(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, reason string) {
+	if _, err := w.recordPublication(ctx, inv, v1alpha1.Publication{OK: true, Reason: reason}); err != nil && !errors.Is(err, errMoved) {
+		log.FromContext(ctx).Error(err, "record the status-only publication", "investigation", inv.Name)
+	}
+}
+
+// recordPublication writes a publication's outcome on a record still
+// unpublished (errMoved otherwise), and keeps it for the next take when the
+// write failed: what was posted is not posted again.
+func (w *Worker) recordPublication(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, result v1alpha1.Publication) (v1alpha1.TakeCareInvestigation, error) {
+	updated, err := w.patchIf(ctx, inv, unpublished, func(i *v1alpha1.TakeCareInvestigation) { i.Status.Published = &result })
+	if apply.TooLarge(err) {
+		w.Recorder.Eventf(inv, nil, corev1.EventTypeWarning, "PublicationNotRecorded", "Publish",
+			"the API server refuses this record for its size: the outcome of its publication is not written, and a message already posted is posted again after a restart of the operator")
+	}
+	key := client.ObjectKeyFromObject(inv)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err == nil || errors.Is(err, errMoved) || apierrors.IsNotFound(err) {
+		delete(w.posted, key)
+		return updated, err
+	}
+	if w.posted == nil {
+		w.posted = map[types.NamespacedName]posting{}
+	}
+	w.posted[key] = posting{uid: inv.UID, result: result, full: apply.TooLarge(err)}
+	return updated, err
+}
+
+// posting is a publication made, of the record uid, whose record was not
+// written. full: it was refused for its size, and is not tried again.
+type posting struct {
+	uid    types.UID
+	result v1alpha1.Publication
+	full   bool
+}
+
+func (w *Worker) postedAs(inv *v1alpha1.TakeCareInvestigation) (v1alpha1.Publication, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p, ok := w.posted[client.ObjectKeyFromObject(inv)]
+	return p.result, ok && p.uid == inv.UID
+}
+
+// Forget implements Holder.
+func (w *Worker) Forget(key types.NamespacedName) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.posted, key)
 }
 
 // publishTimeout bounds one diagnosis' publication, and so how long it

@@ -35,8 +35,9 @@ import (
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecareinvestigations/status,verbs=patch,namespace=takecare-system
 // +kubebuilder:rbac:groups=takecare.agaetis.fr,resources=takecaredocs,verbs=get;list;watch,namespace=takecare-system
 
-// Reconciler admits investigations into the queue, and ends a Running
-// record nobody follows any more (the backstop).
+// Reconciler admits investigations into the queue, ends a Running record
+// nobody follows any more (the backstop), and hands the worker a Completed
+// one nobody published.
 type Reconciler struct {
 	client.Client
 	// Reader reads a Doc again outside the cache before a new record is
@@ -66,6 +67,12 @@ type Holder interface {
 	// InFlight says whether the worker is running the record: it is out of
 	// the queue on purpose.
 	InFlight(key types.NamespacedName) bool
+	// Finish publishes a Completed record nobody holds, if it still is
+	// unpublished on a fresh read.
+	Finish(key types.NamespacedName)
+	// Forget drops what is kept of a record not in flight, once it is gone
+	// or its publication is written.
+	Forget(key types.NamespacedName)
 }
 
 const (
@@ -114,7 +121,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var inv v1alpha1.TakeCareInvestigation
 	if err := r.Get(ctx, req.NamespacedName, &inv); err != nil {
 		r.Queue.Remove(req.NamespacedName)
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		if apierrors.IsNotFound(err) {
+			return r.settled(req.NamespacedName), nil
+		}
+		return ctrl.Result{}, err
 	}
 	switch inv.Status.Phase {
 	case "":
@@ -146,8 +156,33 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return r.backstop(ctx, &inv)
 	default:
 		r.Queue.Remove(req.NamespacedName)
-		return ctrl.Result{}, nil
+		if !unpublished(&inv) || inv.Spec.RoleRef.Kind != v1alpha1.KindTakeCareDoc {
+			return r.settled(req.NamespacedName), nil
+		}
+		if r.Runs == nil {
+			return ctrl.Result{}, nil
+		}
+		// Its run ends by publishing it. Not held, that run never knew its
+		// end was written; this copy may be behind, the worker reads again.
+		if !r.Runs.Holds(req.NamespacedName) {
+			r.Runs.Finish(req.NamespacedName)
+		}
+		return ctrl.Result{RequeueAfter: queuedResync}, nil
 	}
+}
+
+// settled has the worker forget a record that is gone or needs no
+// publication; one still in flight, whose write may yet fail, is looked at
+// again.
+func (r *Reconciler) settled(key types.NamespacedName) ctrl.Result {
+	switch {
+	case r.Runs == nil:
+	case r.Runs.InFlight(key):
+		return ctrl.Result{RequeueAfter: queuedResync}
+	default:
+		r.Runs.Forget(key)
+	}
+	return ctrl.Result{}
 }
 
 // paused says why a new record of a paused Doc is dropped, empty when its

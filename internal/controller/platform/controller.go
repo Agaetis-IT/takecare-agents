@@ -11,6 +11,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -44,6 +45,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
+	"github.com/agaetis-it/takecare-agents/internal/usage"
 )
 
 // Names fixed by the charts: the platform singleton (ADR 0003) and the
@@ -507,7 +509,7 @@ func (r *Reconciler) applyModelBackend(ctx context.Context, m v1alpha1.ModelSpec
 func modelBackendSpec(m v1alpha1.ModelSpec) (map[string]any, error) {
 	u, err := url.Parse(m.BaseURL)
 	if err != nil || u.Hostname() == "" {
-		return nil, fmt.Errorf("model %s: baseURL %q is not a URL", m.Name, m.BaseURL)
+		return nil, fmt.Errorf("model %s: baseURL is not a URL with a host", m.Name)
 	}
 	port := int64(80)
 	if u.Scheme == "https" {
@@ -515,7 +517,7 @@ func modelBackendSpec(m v1alpha1.ModelSpec) (map[string]any, error) {
 	}
 	if p := u.Port(); p != "" {
 		if port, err = strconv.ParseInt(p, 10, 32); err != nil {
-			return nil, fmt.Errorf("model %s: baseURL port %q: %w", m.Name, p, err)
+			return nil, fmt.Errorf("model %s: baseURL's port is not one", m.Name)
 		}
 	}
 	policies := map[string]any{"auth": map[string]any{"secretRef": map[string]any{
@@ -616,7 +618,7 @@ func (r *Reconciler) reconcileTracing(ctx context.Context, p *v1alpha1.TakeCareP
 	if err := apply.Strict(ctx, r.Client, policy); err != nil {
 		return err
 	}
-	st.set(v1alpha1.ConditionObservability, true, ReasonTracingConfigured, fmt.Sprintf("gateway traces exported to %s over %s", otlp.Endpoint, protocol))
+	st.set(v1alpha1.ConditionObservability, true, ReasonTracingConfigured, "gateway traces exported over "+protocol+usage.At(otlp.Endpoint))
 	return nil
 }
 
@@ -624,7 +626,7 @@ func (r *Reconciler) reconcileTracing(ctx context.Context, p *v1alpha1.TakeCareP
 func endpointHostPort(endpoint, protocol string) (string, int64, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Hostname() == "" {
-		return "", 0, fmt.Errorf("observability.otlp.endpoint %q is not a URL with a host", endpoint)
+		return "", 0, errors.New("observability.otlp.endpoint is not a URL with a host")
 	}
 	port := int64(4317)
 	if strings.EqualFold(protocol, "http") {
@@ -633,7 +635,7 @@ func endpointHostPort(endpoint, protocol string) (string, int64, error) {
 	if u.Port() != "" {
 		p, err := strconv.ParseInt(u.Port(), 10, 32)
 		if err != nil {
-			return "", 0, fmt.Errorf("observability.otlp.endpoint %q: bad port", endpoint)
+			return "", 0, errors.New("observability.otlp.endpoint has a bad port")
 		}
 		port = p
 	}

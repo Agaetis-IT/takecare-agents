@@ -86,7 +86,7 @@ type Metrics struct {
 	Cancels  *prometheus.CounterVec
 	// Reads counts the reads of a followed task by result, from a closed
 	// set: ok_working, ok_terminal, error_<HTTP status>, error_network,
-	// error_timeout, error_decode, error_other.
+	// error_timeout, error_decode, error_not_configured, error_other.
 	Reads *prometheus.CounterVec
 }
 
@@ -106,7 +106,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		return nil, err
 	}
 	reads, err := register(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "takecare_run_reads_total", Help: "Reads of a followed task by result (ok_working, ok_terminal, error_<HTTP status>, error_network, error_timeout, error_decode, error_other).",
+		Name: "takecare_run_reads_total", Help: "Reads of a followed task by result (ok_working, ok_terminal, error_<HTTP status>, error_network, error_timeout, error_decode, error_not_configured, error_other).",
 	}, []string{labelRole, "result"}))
 	if err != nil {
 		return nil, err
@@ -165,7 +165,7 @@ func (e *Executor) Execute(ctx context.Context, r engine.Run, deadline time.Time
 	}
 	if err := record(ctx, taskID); err != nil {
 		res, errText := e.cancel(ctx, r, taskID)
-		return Outcome{TaskID: taskID, Cancel: res, CancelErr: errText}, fmt.Errorf("record task %s (cancellation: %s): %w", taskID, res, err)
+		return Outcome{TaskID: taskID, Cancel: res, CancelErr: errText}, fmt.Errorf("record the task (cancellation: %s): %w", res, err)
 	}
 	return e.Follow(ctx, r, taskID, deadline)
 }
@@ -209,7 +209,7 @@ func (e *Executor) Follow(ctx context.Context, r engine.Run, taskID string, dead
 		}
 		select {
 		case <-ctx.Done():
-			return Outcome{TaskID: taskID}, fmt.Errorf("follow task %s: %w", taskID, ctx.Err())
+			return Outcome{TaskID: taskID}, fmt.Errorf("follow the task: %w", ctx.Err())
 		case <-e.clock().After(wait):
 		}
 	}

@@ -633,7 +633,7 @@ func TestAPublicationMadeMeanwhileStands(t *testing.T) {
 				api := w.Client
 				conn := &v1alpha1.TakeCareConnector{Name: reportConn, Namespace: ns}
 				conn.Spec.Types, conn.Spec.MCP.URL = []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}, reportURL
-				conn.Spec.Report = &v1alpha1.ReportSpec{Adapter: "log", Destinations: []v1alpha1.Destination{{Name: onCall, Target: "#on-call"}}}
+				conn.Spec.Report = &v1alpha1.ReportSpec{Adapter: adapterLog, Destinations: []v1alpha1.Destination{{Name: onCall, Target: "#on-call"}}}
 				if err := api.Create(t.Context(), conn); err != nil {
 					t.Fatal(err)
 				}
@@ -718,6 +718,7 @@ func TestResumeDoesOnlyWhatIsLeft(t *testing.T) {
 					write()
 				}
 				w.Reader = oldList{Client: reader, old: &old}
+				ready(w)
 				if err := w.resume(t.Context()); err != nil {
 					t.Error(err)
 				}

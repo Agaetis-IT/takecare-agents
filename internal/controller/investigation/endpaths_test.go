@@ -146,6 +146,10 @@ func (h holdSet) Holds(key types.NamespacedName) bool { return h[key.Name] }
 
 func (h holdSet) InFlight(key types.NamespacedName) bool { return h[key.Name] }
 
+func (h holdSet) Finish(types.NamespacedName) {}
+
+func (h holdSet) Forget(types.NamespacedName) {}
+
 // The backstop's bound: the engine's deadline, the scrape wait and the
 // grace. A healthy run close to its deadline, or past it while the worker
 // holds it, is never ended; past the bound with nothing held (after a

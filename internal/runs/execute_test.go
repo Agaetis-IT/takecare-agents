@@ -134,15 +134,16 @@ func TestEngineDeadline(t *testing.T) {
 	}
 }
 
-// A task whose ID cannot be recorded is canceled, never left orphaned.
+// A task whose ID cannot be recorded is canceled, never left orphaned, and
+// the error does not repeat the engine's ID.
 func TestUnrecordedTaskIsCanceled(t *testing.T) {
 	f := &fakeEngine{cancel: engine.CancelUnsupported}
 	e, m := executor(t, f)
 	out, err := e.Execute(context.Background(), engine.Run{}, EngineDeadline(time.Now(), time.Second), func(context.Context, string) error {
 		return errors.New("conflict writing the status")
 	})
-	if err == nil || !strings.Contains(err.Error(), "conflict writing the status") {
-		t.Fatalf("err = %v", err)
+	if want := "record the task (cancellation: unsupported): conflict writing the status"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 	if calls := strings.Join(f.calls, " "); calls != "start cancel" {
 		t.Errorf("calls = %s, want start then cancel and no follow", calls)

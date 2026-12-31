@@ -108,6 +108,8 @@ func TestMapCurrent(t *testing.T) {
 	}
 	step(statusBad, metav1.ConditionFalse, ReasonInvalidRevision, "does not validate: map/runbook/broken.yaml")
 	step(statusBad, metav1.ConditionFalse, ReasonInvalidRevision, "serving the last valid revision "+revGood)
+	// Longer than a condition's message may be.
+	step(strings.Replace(statusBad, "does not", strings.Repeat("x", 40000)+" does not", 1), metav1.ConditionFalse, ReasonInvalidRevision, "…; serving the last valid revision "+revGood)
 	h.saidOnce(EventMapRevisionInvalid)
 	step(statusGood, metav1.ConditionTrue, ReasonReady, revGood)
 	h.saidOnce(EventMapRevisionRestored)

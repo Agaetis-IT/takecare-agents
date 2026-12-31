@@ -405,7 +405,7 @@ func setupKine(mgr ctrl.Manager, cfg config, mcpClient *http.Client, rr roleRuns
 	}
 	reviews := runs.NewQueue(16)
 	runner := &kine.Runner{
-		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: reviews,
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: cfg.operatorNamespace, Queue: reviews,
 		Runs: rr.a2a, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
 		RunMetrics: rr.metrics, Tracer: rr.tracer, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait, UsageMetrics: rr.counted,
 		Retention: cfg.investigationRetention,
@@ -451,7 +451,7 @@ func setupCoach(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cli
 	}
 	reviews := runs.NewQueue(16)
 	runner := &coach.Runner{
-		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: reviews,
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: cfg.operatorNamespace, Queue: reviews,
 		Caller: &mcp.Client{HTTP: mcpClient, Bib: operatorBib},
 		// Each review proves its metrics route before it queries (spec 19
 		// §11).
@@ -527,7 +527,7 @@ func setupMecano(mgr ctrl.Manager, cfg config, mcpClient, gatewayClient *http.Cl
 	}
 	maintenances := runs.NewQueue(16)
 	runner := &mecano.Runner{
-		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Queue: maintenances,
+		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: cfg.operatorNamespace, Queue: maintenances,
 		Runs: rr.a2a, EngineKind: kagent0103.Kind, EngineNamespace: cfg.engineNamespace,
 		RunMetrics: rr.metrics, Tracer: rr.tracer, Usage: rr.usage, ScrapeWait: cfg.usageScrapeWait, UsageMetrics: rr.counted,
 		Caller: &mcp.Client{HTTP: mcpClient, Bib: operatorBib}, Canary: &mcp.Client{HTTP: gatewayClient, Bib: operatorBib},

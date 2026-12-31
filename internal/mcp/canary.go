@@ -139,9 +139,9 @@ func (c *Client) canary(ctx context.Context, ep Endpoint, tool string, args map[
 		return resp, err
 	})
 	ep.HTTP = &recorded
-	ctx, ep, done := c.bounded(ctx, ep)
+	ctx, ep, done := c.boundedCall(ctx, ep, maxBody)
 	defer done()
-	session, err := c.connect(ctx, ep)
+	session, _, err := c.connect(ctx, ep)
 	if err != nil {
 		return CanaryPending, 0
 	}

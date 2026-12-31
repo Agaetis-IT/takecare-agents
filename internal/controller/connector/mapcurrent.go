@@ -72,7 +72,7 @@ func (r *Reconciler) mapCurrent(ctx context.Context, c *v1alpha1.TakeCareConnect
 	}
 	switch {
 	case err != nil:
-		st.set(ConditionMapCurrent, false, ReasonStatusUnavailable, err.Error())
+		st.set(ConditionMapCurrent, false, ReasonStatusUnavailable, External(err.Error()))
 	case ms.LastError != nil:
 		msg := ms.LastError.Error
 		if ms.Revision != "" {
@@ -116,6 +116,12 @@ func (r *Reconciler) statusz(ctx context.Context, url string) (*mapStatus, error
 	var ms mapStatus
 	if err := json.NewDecoder(io.LimitReader(resp.Body, statuszLimit)).Decode(&ms); err != nil {
 		return nil, fmt.Errorf("read /statusz: not JSON: %w", err)
+	}
+	ms.Revision = External(ms.Revision)
+	for _, e := range []*statuszError{ms.LastError, ms.FetchError} {
+		if e != nil {
+			e.Error = External(e.Error)
+		}
 	}
 	return &ms, nil
 }

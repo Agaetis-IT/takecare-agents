@@ -124,6 +124,8 @@ status:
       route: model-default        # the model's backend; each role routes to it
 ```
 
+**Addresses in a status.** A condition, an event or a log names a server (the metrics server, the OTLP endpoint, a connector's MCP server) by its scheme, host and path. A user, a password, a query and a fragment are never shown, and an address that can be read in two ways is not shown at all. The path is shown as it is: put no credential in the path of `prometheusURL`, of the OTLP endpoint or of a connector's `url`.
+
 ### `ProductionReady`
 
 `Ready` says the platform works. `ProductionReady` says what is missing for a real production, without blocking anything. The operator never knows whether it runs a demo; it only reports gaps. Checks in milestone 1:

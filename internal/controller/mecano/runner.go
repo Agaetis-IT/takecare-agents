@@ -69,6 +69,8 @@ type Runner struct {
 	// Reader reads a maintenance and its Mécano outside the cache.
 	Reader client.Reader
 	Queue  *runs.Queue
+	// Namespace holds the records: the operator may list them there only.
+	Namespace string
 	// Runs runs the maintenance on the engine; EngineKind names the engine
 	// in the maintenance's record.
 	Runs            engine.Runs
@@ -207,8 +209,8 @@ func (w *Runner) Start(ctx context.Context) error {
 // Running, its task and start kept: the run follows that task again, to
 // the same deadline. It returns the maintenances it listed.
 func (w *Runner) resume(ctx context.Context) ([]v1alpha1.TakeCareMaintenance, error) {
-	var list v1alpha1.TakeCareMaintenanceList
-	if err := w.Client.List(ctx, &list); err != nil {
+	list, err := runs.ListToResume[v1alpha1.TakeCareMaintenanceList](ctx, w.Reader, w.Client, w.Namespace)
+	if err != nil {
 		return nil, fmt.Errorf("list maintenances: %w", err)
 	}
 	for i := range list.Items {
@@ -217,7 +219,14 @@ func (w *Runner) resume(ctx context.Context) ([]v1alpha1.TakeCareMaintenance, er
 			continue
 		}
 		if _, err := w.patch(ctx, mt, requeueResumed); err != nil {
-			return nil, fmt.Errorf("put maintenance %s back in the queue: %w", mt.Name, err)
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("put maintenance %s back in the queue: %w", mt.Name, err)
+			}
+			if !apierrors.IsNotFound(err) {
+				// It stays Running, for the backstop to end.
+				log.FromContext(ctx).Error(err, "put a maintenance left running back in the queue", "maintenance", mt.Name)
+			}
+			continue
 		}
 		w.Queue.Add(client.ObjectKeyFromObject(mt), mt.CreationTimestamp.Time)
 	}
@@ -324,7 +333,7 @@ func (w *Runner) adopt(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, ow
 	if metav1.GetControllerOf(mt) == nil {
 		before := mt.DeepCopy()
 		mt.OwnerReferences = append(mt.OwnerReferences, *metav1.NewControllerRef(&m, v1alpha1.GroupVersion.WithKind(v1alpha1.KindTakeCareMecano)))
-		if err := w.Client.Patch(ctx, mt, client.MergeFrom(before)); err != nil {
+		if err := w.Client.Patch(ctx, mt, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			logger.Error(err, "set the maintenance's owner")
 			return nil, false, true
 		}
@@ -391,7 +400,7 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 	if err := w.recordLast(ctx, mt, started); err != nil {
 		logger.Error(err, "record the Mécano's last maintenance")
 	}
-	if err := w.Reader.Get(ctx, client.ObjectKeyFromObject(mt), mt); err != nil {
+	if err := (runs.Only{Reader: w.Reader, UID: mt.UID}).Get(ctx, client.ObjectKeyFromObject(mt), mt); err != nil {
 		logger.Error(err, "read the maintenance")
 		return
 	}
@@ -409,7 +418,7 @@ func (w *Runner) run(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, m *v
 		span.SetAttributes(attribute.Int(semconv.MaintenanceFindings, int(out.Counts.Findings)),
 			attribute.Int(semconv.MaintenancePullRequests, int(out.Counts.PullRequests)))
 	}
-	recorded, err := w.patch(ctx, mt, recordOutcome(out, metav1.NewTime(w.now()), traceID))
+	recorded, err := w.patch(ctx, mt, ofAttempt(mt, recordOutcome(out, metav1.NewTime(w.now()), traceID)))
 	if err != nil {
 		logger.Error(err, "record the maintenance's outcome")
 	}
@@ -524,7 +533,10 @@ func (w *Runner) execute(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, 
 	ex := &runs.Executor{Engine: w.Runs, Role: Kind, Metrics: w.RunMetrics, Interval: w.Interval, Clock: w.Clock}
 	deadline := runs.EngineDeadline(mt.Status.StartedAt.Time, timeout)
 	record := func(ctx context.Context, taskID string) error {
-		_, err := w.patch(ctx, mt, recordTask(w.EngineKind, run.Agent, taskID))
+		ok, err := w.patch(ctx, mt, ofAttempt(mt, recordTask(w.EngineKind, run.Agent, taskID)))
+		if err == nil && !ok {
+			return errNotRunning
+		}
 		return err
 	}
 	var out runs.Outcome
@@ -583,7 +595,7 @@ func (w *Runner) resumeSend(ctx context.Context, mt *v1alpha1.TakeCareMaintenanc
 	}
 	log.FromContext(ctx).Info("the send before the restart opened a task: followed, not sent again", "maintenance", mt.Name, "task", taskID)
 	if err := record(ctx, taskID); err != nil {
-		return "", false, fmt.Errorf("record task %s: %w", taskID, err)
+		return "", false, fmt.Errorf("record the task: %w", err)
 	}
 	return taskID, true, nil
 }
@@ -624,8 +636,16 @@ func sayUsage(conds *[]metav1.Condition, u *v1alpha1.Usage, unknown string, gene
 	meta.SetStatusCondition(conds, c)
 }
 
+// patch writes the status of that very maintenance, not of another of its name.
 func (w *Runner) patch(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, change func(*v1alpha1.TakeCareMaintenanceStatus) bool) (bool, error) {
-	return patchStatus(ctx, w.Client, w.Reader, client.ObjectKeyFromObject(mt), change)
+	return patchStatus(ctx, w.Client, runs.Only{Reader: w.Reader, UID: mt.UID}, client.ObjectKeyFromObject(mt), change)
+}
+
+// ofAttempt is a change of the attempt mt holds only: one resumed since is
+// another run's to write.
+func ofAttempt(mt *v1alpha1.TakeCareMaintenance, change func(*v1alpha1.TakeCareMaintenanceStatus) bool) func(*v1alpha1.TakeCareMaintenanceStatus) bool {
+	attempt := mt.Status.Attempts
+	return func(st *v1alpha1.TakeCareMaintenanceStatus) bool { return st.Attempts == attempt && change(st) }
 }
 
 // markRunning: the runner starts a Queued maintenance, its waiting reason
@@ -650,14 +670,14 @@ func resumed(st *v1alpha1.TakeCareMaintenanceStatus) bool {
 	return st.Engine != nil && st.Engine.TaskID != "" || st.SendContextID != ""
 }
 
-// errNotRunning: the maintenance ended meanwhile (the backstop): nothing
-// is sent for it.
+// errNotRunning: the maintenance ended meanwhile (the backstop), or was
+// taken up again: nothing is sent for it, and its task is not followed.
 var errNotRunning = errors.New("the maintenance no longer runs")
 
 // recordSend writes the context of the send about to be made; no send
 // without it.
 func (w *Runner) recordSend(ctx context.Context, mt *v1alpha1.TakeCareMaintenance, contextID string) error {
-	ok, err := w.patch(ctx, mt, recordSend(contextID))
+	ok, err := w.patch(ctx, mt, ofAttempt(mt, recordSend(contextID)))
 	switch {
 	case err != nil:
 		return fmt.Errorf("record the send's context: %w", err)
