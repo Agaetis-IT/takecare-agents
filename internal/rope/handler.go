@@ -345,7 +345,7 @@ func (h *handler) get(ctx context.Context, r client.Reader, name string) (*v1alp
 // find reads one of the caller's records of this Guide, at turn at least,
 // nil when there is none. The cache may be late, and does not decide that:
 // the API server is asked once before, whatever the cache lacks, so that a
-// record of someone else's costs what an unknown name does. A name the
+// record of someone else's takes as many reads as an unknown name. A name the
 // Guide gives no record is not looked for there. A call makes one such read
 // at most, and the gateway bounds each caller's calls.
 func (h *handler) find(ctx context.Context, name string, mode v1alpha1.ConversationMode, turn int) (*v1alpha1.TakeCareConversation, error) {
