@@ -52,15 +52,16 @@ func chartBase(chart string, extra ...string) []string {
 	return append(profileArgs(profileDemo), extra...)
 }
 
-// The subcharts' conditions have no safe absence:
+// The subcharts' conditions and the NetworkPolicies have no safe absence:
 // Helm leaves on a subchart whose condition is null, kagent-tools with
 // every right on the cluster. Any value but true and false is refused,
 // null and a missing parent map included.
 func TestConditionsNeedABoolean(t *testing.T) {
 	for chart, paths := range map[string][]string{
+		clusterChart: {"networkPolicies.enabled"},
 		releaseName: {
 			"demo.enabled", "agentgateway.enabled", "kagent.enabled",
-			"kagent.kagent-tools.enabled", "kagent.kmcp.enabled",
+			"kagent.kagent-tools.enabled", "kagent.kmcp.enabled", "networkPolicies.enabled",
 		},
 	} {
 		for _, p := range paths {
@@ -126,7 +127,6 @@ func TestOptInsAreBooleans(t *testing.T) {
 
 // notGuarded are the switches the guard leaves out, each with its reason.
 var notGuarded = map[string]string{
-	"networkPolicies.enabled":                    "on by default, and a quoted value keeps the policies on",
 	"dashboards.enabled":                         "ConfigMaps of dashboards: no right, server, credential or exposure",
 	"operator.metrics.serviceMonitor.enabled":    "a ServiceMonitor: no right, server, credential or exposure",
 	"kagent.otel.tracing.enabled":                "where the engine sends its spans: no right, server, credential or exposure",
@@ -328,5 +328,22 @@ func TestEverySwitchIsGuarded(t *testing.T) {
 		if !seen[s] {
 			t.Errorf("notGuarded names %s, which no template reads", s)
 		}
+	}
+}
+
+// Without a namespace, kagent's chart gives its controller ClusterRoles
+// (ADR 0007): the list is never empty while kagent is installed.
+func TestKagentKeepsToItsNamespaces(t *testing.T) {
+	const list = "kagent.rbac.namespaces"
+	for _, v := range []string{isNull, "=[]", `=""`} {
+		t.Run(v, func(t *testing.T) {
+			t.Parallel()
+			if got := renderError(t, releaseName, chartBase(releaseName, flagSetJSON, list+v)...); !strings.Contains(got, list+" must list at least one namespace") {
+				t.Errorf("not refused: %q", got)
+			}
+		})
+	}
+	if got := renderError(t, releaseName, chartBase(releaseName, flagSetJSON, "kagent.enabled=false", flagSetJSON, list+"=[]")...); got != "" {
+		t.Errorf("without kagent the list does not matter: %s", got)
 	}
 }

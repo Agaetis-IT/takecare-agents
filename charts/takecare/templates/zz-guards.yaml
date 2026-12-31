@@ -12,7 +12,7 @@ Every subchart Helm installed must have been asked for: a condition that is
 null, missing or quoted leaves it on. .Subcharts holds the installed ones,
 and each third-party chart names a condition <subchart>.enabled.
 */}}
-{{- $required := list "demo.enabled" "agentgateway.enabled" "kagent.enabled" }}
+{{- $required := list "demo.enabled" "agentgateway.enabled" "kagent.enabled" "networkPolicies.enabled" }}
 {{- range $chart, $c := .Subcharts }}
 {{- range $sub, $s := $c.Subcharts }}
 {{- $required = append $required (printf "%s.%s.enabled" $chart $sub) }}
@@ -29,6 +29,9 @@ and each third-party chart names a condition <subchart>.enabled.
   "kagent.controller.substrate.enabled" "kagent.database.postgres.bundled.enabled")) }}
 {{- if and .Values.kagent.enabled (ne .Values.platform.engine.namespace .Values.kagent.namespaceOverride) }}
 {{- fail (printf "platform.engine.namespace (%q) must equal kagent.namespaceOverride (%q): the operator writes the engine's objects where the platform says, and its Roles are rendered where kagent runs" .Values.platform.engine.namespace .Values.kagent.namespaceOverride) }}
+{{- end }}
+{{- if and .Values.kagent.enabled (not (and (kindIs "slice" .Values.kagent.rbac.namespaces) .Values.kagent.rbac.namespaces)) }}
+{{- fail "kagent.rbac.namespaces must list at least one namespace: without one, kagent's rights cover the whole cluster" }}
 {{- end }}
 {{- if .Values.platform.create }}
 {{- if not .Values.platform.models }}
