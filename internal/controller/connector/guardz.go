@@ -45,7 +45,7 @@ type guardz struct {
 func (r *Reconciler) remoteGuard(ctx context.Context, c *v1alpha1.TakeCareConnector, hc *http.Client, st *status) {
 	g, err := fetchGuardz(ctx, hc, c.Spec.MCP.URL)
 	if err != nil {
-		st.set(ConditionReadOnlyGuard, false, ReasonGuardUnavailable, "the front's /guardz gave no verdict: "+external(err.Error()))
+		st.set(ConditionReadOnlyGuard, false, ReasonGuardUnavailable, "the front's /guardz gave no verdict: "+External(err.Error()))
 		return
 	}
 	declared := make([]string, 0, len(c.Spec.Kubernetes.Namespaces))

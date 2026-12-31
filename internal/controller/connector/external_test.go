@@ -17,12 +17,12 @@ func TestExternal(t *testing.T) {
 		{"plain text untouched", `Post "https://mcp.example/mcp": connection refused`, `Post "https://mcp.example/mcp": connection refused`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := external(tc.in); got != tc.want {
+			if got := External(tc.in); got != tc.want {
 				t.Errorf("external(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}
-	long := external(strings.Repeat("é", maxExternal))
+	long := External(strings.Repeat("é", maxExternal))
 	if len(long) > maxExternal+len("…") || !utf8.ValidString(long) || !strings.HasSuffix(long, "…") {
 		t.Errorf("a long text: %d bytes, valid %v, %q…", len(long), utf8.ValidString(long), long[:16])
 	}

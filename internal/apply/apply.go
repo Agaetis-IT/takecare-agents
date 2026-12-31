@@ -11,7 +11,9 @@ package apply
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -31,4 +33,13 @@ func Strict(ctx context.Context, c client.Client, obj client.Object) error {
 		return fmt.Errorf("apply %s %s/%s: %w", gvk.Kind, obj.GetNamespace(), obj.GetName(), err)
 	}
 	return nil
+}
+
+// TooLarge says whether a write was refused for the object's size, which
+// the same write again does not change: by the API server (413), or by etcd,
+// whose refusal the API server passes on as an internal error, by its text.
+func TooLarge(err error) bool {
+	return err != nil && (apierrors.IsRequestEntityTooLargeError(err) ||
+		strings.Contains(err.Error(), "etcdserver: request is too large") ||
+		strings.Contains(err.Error(), "trying to send message larger than max"))
 }

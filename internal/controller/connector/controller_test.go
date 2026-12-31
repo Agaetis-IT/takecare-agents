@@ -747,6 +747,21 @@ func TestConnectorsThatCannotWork(t *testing.T) {
 			t.Error("a report connector got a gateway backend")
 		}
 	})
+	// The API server itself refuses the size: its words are the ones known.
+	t.Run("a status too large for the API server", func(t *testing.T) {
+		c := h.get("tickets")
+		if c.Status.ToolsDigest == "" {
+			t.Fatal("no digest to replace")
+		}
+		st := &status{uid: c.UID, generation: c.Generation, conditions: c.Status.Conditions, discovered: true, toolsDigest: c.Status.ToolsDigest}
+		for i := range 20000 {
+			st.tools = append(st.tools, v1alpha1.ToolStatus{Name: fmt.Sprintf("tool_%0100d", i), Class: v1alpha1.ToolAct, Source: v1alpha1.ToolSourceUntrusted})
+		}
+		h.must(h.r.writeStatus(h.ctx, c, st))
+		if got := h.get("tickets"); got.Status.ToolsDigest != "" || len(got.Status.Tools) != 0 || !meta.IsStatusConditionFalse(got.Status.Conditions, v1alpha1.ConditionToolsPinned) {
+			t.Errorf("digest %q, %d tools", got.Status.ToolsDigest, len(got.Status.Tools))
+		}
+	})
 	t.Run("a server that goes away", func(t *testing.T) {
 		srv.Close()
 		h.must(h.c.Patch(h.ctx, h.get("tickets"), client.RawPatch(types.MergePatchType, []byte(`{"spec":{"description":"down"}}`))))

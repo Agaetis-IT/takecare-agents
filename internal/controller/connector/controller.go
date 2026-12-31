@@ -87,6 +87,7 @@ const (
 	ReasonProbeFailed           = "ProbeFailed"
 	ReasonNotListable           = "NotListable"
 	ReasonToolClassChanged      = "ToolClassChanged"
+	ReasonStatusTooLarge        = "StatusTooLarge"
 )
 
 // Labels and names the chart and the controller agree on.
@@ -262,6 +263,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.writeStatus(ctx, &c, st); err != nil {
 		return ctrl.Result{}, err
 	}
+	ready = ready && st.allTrue(v1alpha1.ConditionReady) // not when only a short status was accepted
 	// A refused Secret is said once, even on a connector never Ready.
 	refusal := st.readyReason() == ReasonSecretNotAllowed || st.readyReason() == ReasonAlertTokenNotAllowed
 	if ready != wasReady || (refusal && st.readyReason() != reasonBefore) {
@@ -523,7 +525,7 @@ func (r *Reconciler) applyBackend(ctx context.Context, c *v1alpha1.TakeCareConne
 		}
 		reason, _ := cond["reason"].(string)
 		message, _ := cond["message"].(string)
-		st.set(ConditionBackendAccepted, cond["status"] == "True", reason, "gateway backend "+obj.GetName()+": "+external(message))
+		st.set(ConditionBackendAccepted, cond["status"] == "True", reason, "gateway backend "+obj.GetName()+": "+External(message))
 		return nil
 	}
 	st.set(ConditionBackendAccepted, false, ReasonBackendPending, fmt.Sprintf("gateway backend %s has no Accepted condition yet", obj.GetName()))
@@ -537,7 +539,7 @@ func (r *Reconciler) applyBackend(ctx context.Context, c *v1alpha1.TakeCareConne
 func (r *Reconciler) discover(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status, ep mcp.Endpoint) {
 	tools, err := r.MCP.ListTools(ctx, ep)
 	if err != nil {
-		st.set(v1alpha1.ConditionReachable, false, ReasonUnreachable, external(err.Error()))
+		st.set(v1alpha1.ConditionReachable, false, ReasonUnreachable, External(err.Error()))
 		st.set(v1alpha1.ConditionToolsDiscovered, false, ReasonUnreachable, "tools/list failed")
 		st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "tools/list failed")
 		return
@@ -611,7 +613,7 @@ func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, first
 	if err == nil {
 		var second []mcp.Tool
 		if second, err = r.MCP.ListTools(ctx, ep); err != nil {
-			st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "the second session's tools/list failed: "+external(err.Error()))
+			st.set(v1alpha1.ConditionToolsPinned, false, ReasonUnreachable, "the second session's tools/list failed: "+External(err.Error()))
 			return
 		}
 		var again string
@@ -623,9 +625,9 @@ func (r *Reconciler) pin(ctx context.Context, st *status, ep mcp.Endpoint, first
 	}
 	switch {
 	case errors.Is(err, equipment.ErrDuplicateToolName):
-		st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonDuplicateToolName, external(err.Error())+": the server is not pinnable")
+		st.set(v1alpha1.ConditionToolsPinned, false, v1alpha1.ReasonDuplicateToolName, External(err.Error())+": the server is not pinnable")
 	case err != nil:
-		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "the tool set has no digest: "+external(err.Error()))
+		st.set(v1alpha1.ConditionToolsPinned, false, ReasonNotReady, "the tool set has no digest: "+External(err.Error()))
 	default:
 		st.toolsDigest = digest
 		st.set(v1alpha1.ConditionToolsPinned, true, v1alpha1.ReasonToolsPinned, "the same tool set in both sessions of the discovery round: "+digest)
@@ -930,7 +932,23 @@ func (r *Reconciler) writeStatus(ctx context.Context, c *v1alpha1.TakeCareConnec
 	if st.mapRevision != "" {
 		c.Status.MapRevision = st.mapRevision
 	}
-	if err := r.Status().Update(ctx, c); err != nil {
+	err := r.Status().Update(ctx, c)
+	if apply.TooLarge(err) {
+		// Left in place, the last status would keep the last tool set
+		// accepted: a short one replaces it, with no tool and no digest.
+		st.tools, st.overrides, st.toolsDigest = nil, nil, ""
+		for i := range st.conditions {
+			st.conditions[i].Message = External(st.conditions[i].Message)
+		}
+		const why = "the connector's status is too large to be recorded with its tools"
+		for _, t := range []string{v1alpha1.ConditionToolsDiscovered, v1alpha1.ConditionToolsPinned, v1alpha1.ConditionReady} {
+			st.set(t, false, ReasonStatusTooLarge, why)
+		}
+		c.Status.Tools, c.Status.Overrides, c.Status.ToolCount, c.Status.ToolsDigest = nil, nil, 0, ""
+		c.Status.Conditions = st.conditions
+		err = r.Status().Update(ctx, c)
+	}
+	if err != nil {
 		return fmt.Errorf("update status of connector %s: %w", c.Name, err)
 	}
 	return nil
@@ -954,9 +972,9 @@ type status struct {
 // gateway's condition) before it goes into a condition.
 const maxExternal = 512
 
-// external is a text another server wrote, as a condition shows it: on one
+// External is a text another server wrote, as a condition shows it: on one
 // line, without control sequences, cut at maxExternal bytes.
-func external(s string) string {
+func External(s string) string {
 	s = kubeview.Line(s)
 	if len(s) <= maxExternal {
 		return s
