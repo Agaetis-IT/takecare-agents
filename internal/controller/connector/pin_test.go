@@ -66,7 +66,8 @@ func TestPinMessageIsBounded(t *testing.T) {
 			st := &status{generation: 1}
 			// discover made the first session's call.
 			tc.lister.n = 1
-			r.pin(context.Background(), st, mcp.Endpoint{}, tc.lister.answers[0])
+			digest, err := equipment.ToolSetDigest(tc.lister.answers[0])
+			r.pin(context.Background(), st, mcp.Endpoint{}, digest, err)
 			c := meta.FindStatusCondition(st.conditions, v1alpha1.ConditionToolsPinned)
 			if c == nil || c.Reason != tc.wantReason {
 				t.Fatalf("ToolsPinned %+v, want reason %s", c, tc.wantReason)
@@ -113,7 +114,8 @@ func TestPinTwoSessions(t *testing.T) {
 			st := &status{generation: 1, toolsDigest: "sha256:stale"}
 			// discover made the first session's call.
 			tc.lister.n = 1
-			r.pin(context.Background(), st, mcp.Endpoint{}, tc.lister.answers[0])
+			digest, err := equipment.ToolSetDigest(tc.lister.answers[0])
+			r.pin(context.Background(), st, mcp.Endpoint{}, digest, err)
 			if st.toolsDigest != tc.wantDigest {
 				t.Errorf("digest %q, want %q", st.toolsDigest, tc.wantDigest)
 			}

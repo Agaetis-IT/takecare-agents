@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,12 +71,18 @@ type fakeLister struct {
 	probeIsError bool
 	probeCalls   int
 	probeArgs    map[string]any
+	// twice lists each tool twice, which mcptest's server cannot.
+	twice atomic.Bool
 }
 
 func (f *fakeLister) ListTools(ctx context.Context, ep mcp.Endpoint) ([]mcp.Tool, error) {
 	f.lastEndpoint = ep
 	ep.URL = f.url
-	return f.client.ListTools(ctx, ep)
+	tools, err := f.client.ListTools(ctx, ep)
+	if f.twice.Load() {
+		tools = append(tools, tools...)
+	}
+	return tools, err
 }
 
 func (f *fakeLister) Call(_ context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
@@ -747,20 +754,46 @@ func TestConnectorsThatCannotWork(t *testing.T) {
 			t.Error("a report connector got a gateway backend")
 		}
 	})
-	// The API server itself refuses the size: its words are the ones known.
-	t.Run("a status too large for the API server", func(t *testing.T) {
-		c := h.get("tickets")
-		if c.Status.ToolsDigest == "" {
-			t.Fatal("no digest to replace")
+	accepted := func() (c *v1alpha1.TakeCareConnector) {
+		h.eventually("a tool set accepted", func() bool { c = h.get("tickets"); return c.Status.ToolsDigest != "" })
+		return c
+	}
+	// The API server itself refuses the status, for its size or as invalid.
+	for name, spoil := range map[string]func(st *status){
+		"too large": func(st *status) {
+			for i := range 20000 {
+				st.tools = append(st.tools, v1alpha1.ToolStatus{Name: fmt.Sprintf("tool_%0100d", i), Class: v1alpha1.ToolAct, Source: v1alpha1.ToolSourceUntrusted})
+			}
+		},
+		"with a tool twice": func(st *status) {
+			one := v1alpha1.ToolStatus{Name: "search", Class: v1alpha1.ToolAct, Source: v1alpha1.ToolSourceUntrusted}
+			st.tools = []v1alpha1.ToolStatus{one, one}
+		},
+		"with too long a message": func(st *status) {
+			st.set(ConditionReadOnlyGuard, false, ReasonReadOnlyGuardViolated, strings.Repeat("x", 40000))
+		},
+	} {
+		t.Run("a status "+name+" for the API server", func(t *testing.T) {
+			c := accepted()
+			st := &status{uid: c.UID, generation: c.Generation, conditions: c.Status.Conditions, discovered: true, toolsDigest: c.Status.ToolsDigest}
+			spoil(st)
+			h.must(h.r.writeStatus(h.ctx, c, st)) // c is then what the API server holds
+			if cond := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionToolsPinned); c.Status.ToolsDigest != "" || len(c.Status.Tools) != 0 || cond.Reason != ReasonStatusRefused {
+				t.Errorf("digest %q, %d tools, %+v", c.Status.ToolsDigest, len(c.Status.Tools), cond)
+			}
+		})
+	}
+	t.Run("a tool listed twice after an accepted round", func(t *testing.T) {
+		accepted()
+		h.lister.twice.Store(true)
+		h.waitCondition("tickets", v1alpha1.ConditionToolsPinned, metav1.ConditionFalse, v1alpha1.ReasonDuplicateToolName)
+		h.waitCondition("tickets", v1alpha1.ConditionToolsDiscovered, metav1.ConditionFalse, v1alpha1.ReasonDuplicateToolName)
+		h.waitCondition("tickets", v1alpha1.ConditionReady, metav1.ConditionFalse, ReasonNotReady)
+		if c := h.get("tickets"); c.Status.ToolsDigest != "" || len(c.Status.Tools) != 0 || c.Status.ToolCount != 0 {
+			t.Errorf("digest %q, %d tools", c.Status.ToolsDigest, len(c.Status.Tools))
 		}
-		st := &status{uid: c.UID, generation: c.Generation, conditions: c.Status.Conditions, discovered: true, toolsDigest: c.Status.ToolsDigest}
-		for i := range 20000 {
-			st.tools = append(st.tools, v1alpha1.ToolStatus{Name: fmt.Sprintf("tool_%0100d", i), Class: v1alpha1.ToolAct, Source: v1alpha1.ToolSourceUntrusted})
-		}
-		h.must(h.r.writeStatus(h.ctx, c, st))
-		if got := h.get("tickets"); got.Status.ToolsDigest != "" || len(got.Status.Tools) != 0 || !meta.IsStatusConditionFalse(got.Status.Conditions, v1alpha1.ConditionToolsPinned) {
-			t.Errorf("digest %q, %d tools", got.Status.ToolsDigest, len(got.Status.Tools))
-		}
+		h.lister.twice.Store(false)
+		accepted()
 	})
 	t.Run("a server that goes away", func(t *testing.T) {
 		srv.Close()
