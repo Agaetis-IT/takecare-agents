@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -47,6 +48,7 @@ const (
 	msgSidecar     = "runs one extra container at most"
 	msgConfig      = "the Bib sidecar runs with the configuration"
 	msgModelKeys   = "holds only provider, model"
+	msgHeaders     = "sets no other default header"
 	msgProvider    = "uses the OpenAI provider"
 	msgOpenAIKeys  = "sets only baseUrl and apiFormat"
 	msgModelURL    = "reaches the model through the gateway"
@@ -63,6 +65,8 @@ const (
 	kindSecret    = "Secret"
 	other         = "other"
 	keyValueFrom  = "valueFrom"
+	keyHeaders    = "defaultHeaders"
+	keyConnection = "Connection"
 	byoImage      = "example.invalid/agent:1"
 )
 
@@ -399,7 +403,11 @@ func changes(t *testing.T) []change {
 		}),
 		agentChange("another first argument", msgConfig, func(s map[string]any) { sidecar(s)["args"].([]any)[0] = "--file" }),
 		// ModelConfigs.
-		model("default headers", msgModelKeys, func(s map[string]any) { s["defaultHeaders"] = map[string]any{"x": "y"} }),
+		model("another default header", msgHeaders, func(s map[string]any) { s[keyHeaders] = map[string]any{"x": "y"} }),
+		model("another value of Connection", msgHeaders, func(s map[string]any) { s[keyHeaders] = map[string]any{keyConnection: "keep-alive"} }),
+		model("a second header beside Connection", msgHeaders, func(s map[string]any) {
+			s[keyHeaders] = map[string]any{keyConnection: "close", "x-user-id": "x"}
+		}),
 		model("TLS settings", msgModelKeys, func(s map[string]any) { s["tls"] = map[string]any{"disableVerify": true} }),
 		model("another key Secret", msgProvider, func(s map[string]any) { s["apiKeySecret"] = "kagent-openai" }),
 		model("another key of the Secret", msgProvider, func(s map[string]any) { s["apiKeySecretKey"] = other }),
@@ -452,6 +460,20 @@ func TestOperatorEngineObjects(t *testing.T) {
 	renderOwn(t, f, "takecare-doc-direct", false)
 	if err := apply.Strict(ctx, f.operator, stored(t, f, agentGVK, bibAgentName)); err != nil {
 		t.Errorf("the agent applied again: %v", err)
+	}
+	// The ModelConfig as rendered, then as 0.9.0 renders it, which a
+	// rollback applies again.
+	model := stored(t, f, modelConfigGVK, bibAgentName)
+	if d := cmp.Diff(any(map[string]any{keyConnection: "close"}), at(model.Object, "spec")[keyHeaders]); d != "" {
+		t.Errorf("the default headers rendered (-want +got):\n%s", d)
+	}
+	if err := dryApply(f.operator, model); err != nil {
+		t.Errorf("the ModelConfig applied again: %v", err)
+	}
+	without := stored(t, f, modelConfigGVK, bibAgentName)
+	delete(without.Object["spec"].(map[string]any), keyHeaders)
+	if err := dryApply(f.operator, without); err != nil {
+		t.Errorf("the ModelConfig without default headers: %v", err)
 	}
 	// A person's objects: the policies match the operator only.
 	persons := byoAgent("persons-byo")
@@ -569,8 +591,8 @@ func TestOperatorEnginePolicyMutants(t *testing.T) {
 			eventually(t, "the policy restored", func() error { return refusedWith(try(own[0]), policy, own[0].msg) })
 		}
 	}
-	if mutants != 17 {
-		t.Errorf("%d mutants tried, want 17: one per validation of the three policies", mutants)
+	if mutants != 18 {
+		t.Errorf("%d mutants tried, want 18: one per validation of the three policies", mutants)
 	}
 }
 

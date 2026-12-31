@@ -79,6 +79,13 @@ func (m *Models) EnsureModel(ctx context.Context, model engine.Model) error {
 			"baseUrl":   model.GatewayURL,
 			"apiFormat": "chatCompletions",
 		},
+		// kagent 0.10.7's Python runtime leaves one model connection open
+		// per turn and closes it late, a second time: that close can fall
+		// on another connection and lose the turn's tools
+		// (python/cpython#130141). Closed after each answer, none is left.
+		// Remove it, here and in the operator's admission policy, once
+		// kagent's runtime closes its model client or runs a fixed Python.
+		"defaultHeaders": map[string]any{"Connection": "close"},
 	}
 	// A refusal by the operator's own admission policies is no error: the
 	// ModelConfig holds what the operator does not render, which the
