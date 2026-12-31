@@ -4,6 +4,7 @@
 package collect_test
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -82,6 +83,12 @@ func during(s collecttest.Series, from, to string) collecttest.Series {
 // and what the cluster's does otherwise than from the objects.
 func reviewed(t *testing.T, in collect.Input, objects string, series []collecttest.Series, others ...collecttest.Answer) collect.Result {
 	t.Helper()
+	return reviewedIn(t.Context(), t, in, objects, series, others...)
+}
+
+// reviewedIn is reviewed in a context of the test's own.
+func reviewedIn(ctx context.Context, t *testing.T, in collect.Input, objects string, series []collecttest.Series, others ...collecttest.Answer) collect.Result {
+	t.Helper()
 	parsed, err := collecttest.Objects([]byte(objects))
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +103,7 @@ func reviewed(t *testing.T, in collect.Input, objects string, series []collectte
 	if replay, err = replay.With(series); err != nil {
 		t.Fatal(err)
 	}
-	res, err := collect.Collect(t.Context(), replay, in)
+	res, err := collect.Collect(ctx, replay, in)
 	if err != nil {
 		t.Fatal(err)
 	}
