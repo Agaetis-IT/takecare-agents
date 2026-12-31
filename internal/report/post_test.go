@@ -38,6 +38,13 @@ const (
 	runKey      = "investigation/" + ns + "/disk-full"
 )
 
+// The tool a post calls is the one the MCP client bounds as a post.
+func TestThePostsToolIsTheClients(t *testing.T) {
+	if mcp.PostTool != reportslack.ToolName {
+		t.Errorf("the client bounds %s, a post calls %s", mcp.PostTool, reportslack.ToolName)
+	}
+}
+
 // reader holds the report connector, an add-on.
 func reader(t *testing.T) client.Reader {
 	t.Helper()

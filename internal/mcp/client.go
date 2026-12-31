@@ -49,6 +49,10 @@ const ProbeTool = "resources_list"
 // an add-on or a customer's server, when discovery classed it read.
 const MapEntryTool = "entry"
 
+// PostTool is the report connector's tool the operator publishes with
+// (reportslack.ToolName).
+const PostTool = "post_message"
+
 // MapListTool is the Map server's tool that lists the Map's entries (key,
 // type, status) at a date: the Intendant's survey reads the Map's index
 // with it, then each entry with MapEntryTool (spec 10 §4).
@@ -221,8 +225,8 @@ var errNoBib = errors.New("the operator's Bib token source is not set")
 
 // Bounds of one ListTools (spec 05, discovery): MCP lets a server give one
 // more page for ever, or never end a page. A decoded schema takes up to some
-// 170 times its bytes, and a discovery round holds two lists; the status
-// holds an entry for each tool, under etcd's request limit.
+// 170 times its bytes, and a discovery round reads two lists, one after the
+// other; the status holds an entry for each tool, under etcd's request limit.
 const (
 	maxListBody    = 512 << 10
 	maxListPages   = 100
@@ -397,7 +401,7 @@ func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[st
 	if !ep.Allowed(tool, args) {
 		return Result{}, fmt.Errorf("%w: %s on a connector of types %v", ErrCallForbidden, tool, ep.Types)
 	}
-	ctx, ep, done := c.boundedCall(ctx, ep, callBody(ep))
+	ctx, ep, done := c.boundedCall(ctx, ep, callBody(tool))
 	defer done()
 	session, status, err := c.connect(ctx, ep)
 	if err != nil {

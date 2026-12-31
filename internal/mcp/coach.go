@@ -50,14 +50,15 @@ const (
 	// object is at most etcd's 1.5 MiB, and an answer holds it twice, once
 	// as escaped text.
 	maxBody = 8 << 20
-	// maxReportBody is for a post, answered by a short text and its outcome.
-	maxReportBody = 256 << 10
+	// maxShortBody is for a post, answered by a short text and its outcome,
+	// and for one entry of the Map.
+	maxShortBody = 256 << 10
 )
 
-// callBody is the bound of a call on ep.
-func callBody(ep Endpoint) int64 {
-	if slices.Equal(ep.Types, []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}) {
-		return maxReportBody
+// callBody is the bound of a call of tool, whatever its connector's types.
+func callBody(tool string) int64 {
+	if tool == PostTool || tool == MapEntryTool {
+		return maxShortBody
 	}
 	return maxBody
 }

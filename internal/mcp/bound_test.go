@@ -167,22 +167,27 @@ func TestAListOfToolsIsBounded(t *testing.T) {
 	}
 }
 
-// Every call is held to a bound: a short one for a post, that of an object
-// for the others.
+// Every call is held to a bound: a short one for a post and for one entry of
+// the Map, whatever else the connector is, that of an object for the others.
 func TestEveryCallIsBounded(t *testing.T) {
 	c := &Client{HTTP: &http.Client{Timeout: 30 * time.Second}}
 	report := Endpoint{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}}
-	entries := Endpoint{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMap}, ReadTools: map[string]bool{MapEntryTool: true}}
+	both := Endpoint{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorReport, v1alpha1.ConnectorTickets}}
+	theMap := Endpoint{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMap}, ReadTools: map[string]bool{MapEntryTool: true, MapListTool: true}}
 	for name, tc := range map[string]struct {
 		ep   Endpoint
 		tool string
 		size int
 		past bool
 	}{
-		"a post":                   {report, toolPost, maxReportBody / 2, false},
-		"a post past its bound":    {report, toolPost, maxReportBody, true},
-		"an object":                {entries, MapEntryTool, maxBody / 2, false},
-		"an object past the bound": {entries, MapEntryTool, maxBody, true},
+		"a post":                              {report, toolPost, maxShortBody / 2, false},
+		"a post past its bound":               {report, toolPost, maxShortBody, true},
+		"a post of a connector of two types":  {both, toolPost, maxShortBody / 2, false},
+		"one past its bound":                  {both, toolPost, maxShortBody, true},
+		"an entry of the Map":                 {theMap, MapEntryTool, maxShortBody / 2, false},
+		"an entry past its bound":             {theMap, MapEntryTool, maxShortBody, true},
+		"the Map's index":                     {theMap, MapListTool, maxBody / 2, false},
+		"the Map's index past the long bound": {theMap, MapListTool, maxBody, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.ep.URL = mcptest.Start(t, mcptest.ToolSpec{Name: tc.tool, ReadOnly: true, Reply: strings.Repeat("x", tc.size)}).URL
