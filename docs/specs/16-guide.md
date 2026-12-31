@@ -150,6 +150,8 @@ A completed task with one artifact, and nothing else:
 
 The operator keeps only the sources a tool call of the run actually read: the answer block (`internal/answerblock`) lists them, the run's tool calls are read back (`engine.Run.ToolResults`), and a source no call read is dropped and counted (`takecare_guide_sources_dropped_total`). The sources kept and the runbook step's name then pass the Ranger's masking (§9): a source whose ref the masking changes is dropped and counted the same way, and a runbook step whose name it changes is dropped, so that nothing a tool returned reaches the record or the artifact unmasked. The caller never receives the Map's or the Topo's tools, a raw tool result, the Guide's instructions, another caller's record, or the model's name.
 
+When a turn ends `Answered` and none of its calls to a connector's tools succeeded, the operator writes its own line under the answer, in both modes: `TakeCare: no connector was read for this answer.` When the calls could not be read, or one of them may be missing, the line is `TakeCare: the reads behind this answer could not be checked.` It is written after the masking and the cut, is never cut itself, and counts in the answer's 16 KiB. The record, the artifact and the command show it with the answer; the agent never sees it, since its next turn goes on from the engine's own session (§6.2). Nothing is tried again and the turn does not fail: a greeting or a follow-up can rightly need no read. The line says that nothing was read for this turn, not that an answer with reads is right. A question back (`Asked`) and a refusal (`Refused`) carry none.
+
 Ends a caller can see:
 
 | End | When | The caller receives |

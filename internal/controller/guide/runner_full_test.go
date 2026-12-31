@@ -486,3 +486,54 @@ func TestRunnerFullEarlierSources(t *testing.T) {
 		t.Errorf("%d runs, turn 1's sources %+v", len(f.engine.asked), got.Status.Turns[0].Sources)
 	}
 }
+
+// Under an answer whose run read no connector, the operator writes its own
+// line, in both modes; another when it could not check. It is written after
+// the masking and the cut, inside the record's bound, shown by the Rope's
+// artifact, and never sent to the agent in a later turn (spec 16 §5.4).
+func TestRunnerSaysWhenNothingWasRead(t *testing.T) {
+	const nothing = "\n\nTakeCare: no connector was read for this answer."
+	const unchecked = "\n\nTakeCare: the reads behind this answer could not be checked."
+	read, refused := engine.ToolCall{Name: "get_runbook"}, engine.ToolCall{Name: "get_runbook", IsError: true}
+	long := strings.Repeat("é", v1alpha1.MaxAnswerBytes)
+	for i, tc := range []struct {
+		name string
+		res  engine.Result
+		line string
+	}{
+		{"no call", engine.Result{NoToolCall: true}, nothing},
+		{"every call failed", engine.Result{Calls: []engine.ToolCall{refused, refused}}, nothing},
+		{"one call succeeded", engine.Result{Calls: []engine.ToolCall{refused, read}}, ""},
+		{"unread", engine.Result{CallsUnread: "boom"}, unchecked},
+		{"a call may be missing", engine.Result{Calls: []engine.ToolCall{refused}, CallsPartial: true}, unchecked},
+		{"a long answer", engine.Result{Text: long}, nothing},
+		{"its refusal", engine.Result{Text: "No.\n\n```json\n{\"sources\":[],\"refused\":true}\n```"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.res.Outcome = engine.OutcomeCompleted
+			if tc.res.Text == "" {
+				tc.res.Text = "Restart it."
+			}
+			lead, full := fmt.Sprintf("guide-platform-000000c%d", i), fmt.Sprintf("guide-platform-000000d%d", i)
+			f := newRunner(t, tc.res, readyGuide(), queuedTurn(lead, "q"), personTurn(full, 1))
+			for _, name := range []string{lead, full} {
+				c := f.run(t, name)
+				got := c.Status.Turns[0].Answer
+				if tc.line != "" && !strings.HasSuffix(got, tc.line) || tc.line == "" && strings.Contains(got, "TakeCare:") || len(got) > v1alpha1.MaxAnswerBytes {
+					t.Errorf("%s: %d bytes ending %q, want the line %q", name, len(got), got[max(0, len(got)-90):], tc.line)
+				}
+				if a := rope.Task(&c, readyGuide()).Artifacts; len(a) != 1 || a[0].Parts[0].Text() != got {
+					t.Errorf("%s: the artifact does not show the answer as recorded", name)
+				}
+			}
+		})
+	}
+	// The next turn's message carries nothing of the line.
+	next := personTurn("guide-platform-000000e0", 2)
+	next.Status.Turns[0].Answer += nothing
+	f := newRunner(t, engine.Result{Outcome: engine.OutcomeCompleted, Text: "Then watch."}, readyGuide(), next)
+	f.run(t, next.Name)
+	if m := f.engine.asked[0].Message; strings.Contains(m, "TakeCare: no connector") {
+		t.Errorf("the next turn's message carries the operator's line: %q", m)
+	}
+}

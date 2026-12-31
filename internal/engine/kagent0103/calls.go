@@ -81,6 +81,37 @@ func calls(t *a2a.Task, names []string) []engine.ToolCall {
 	return out
 }
 
+// ownCalls are kagent's own calls, which read nothing: ask_user, and the
+// confirmation it opens (kagent-adk 0.10.7, tools/ask_user_tool.py).
+var ownCalls = []string{"ask_user", "adk_request_confirmation"}
+
+// toolUse reads whether the run called a tool, kagent's own left out, and
+// whether the history is whole: it opens with the user's message (kagent
+// 0.10.7 cuts a history from its start, go/core/internal/a2a/
+// task_query_store.go, truncateHistory), holds one of the agent's, and no
+// data of a kind not known here, which could be a call.
+func toolUse(t *a2a.Task) (whole, called bool) {
+	opened, answered, known := false, false, true
+	for _, m := range t.History {
+		if m == nil || (m.TaskID != "" && m.TaskID != t.ID) {
+			continue // another task's message: an earlier turn of the context
+		}
+		opened = opened || (!answered && m.Role == a2a.MessageRoleUser)
+		answered = answered || m.Role == a2a.MessageRoleAgent
+		for _, p := range m.Parts {
+			if p == nil || p.Data() == nil {
+				continue
+			}
+			kind, _ := p.Metadata[metaType].(string)
+			data, _ := p.Data().(map[string]any)
+			name, _ := data["name"].(string)
+			known = known && (kind == typeCall || kind == typeResponse) && name != ""
+			called = called || !slices.Contains(ownCalls, name)
+		}
+	}
+	return opened && answered && known, called
+}
+
 // stringArgs keeps a call's string arguments, each bounded.
 func stringArgs(v any) map[string]string {
 	args, _ := v.(map[string]any)

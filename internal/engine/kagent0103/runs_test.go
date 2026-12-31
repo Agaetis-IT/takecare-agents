@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -63,6 +64,7 @@ const (
 	endingNever       = "never"
 	endingCalls       = "completed-calls"
 	endingUsage       = "completed-usage"
+	endingNoCall      = "completed-no-call"
 	endingUsageUnread = "completed-usage-unread"
 	kJSONRPC          = "jsonrpc"
 	a2aJSONRPC        = "2.0"
@@ -173,7 +175,7 @@ func (f *fakeA2A) getTask(w http.ResponseWriter, params json.RawMessage, reply f
 	switch f.ending {
 	case endingCompleted:
 		reply(task("TASK_STATE_COMPLETED", []string{"Root cause: the proxy's idle timeout is shorter than the pool's."}, ""))
-	case endingCalls:
+	case endingCalls, endingNoCall:
 		var p struct {
 			HistoryLength *int `json:"historyLength"`
 		}
@@ -181,6 +183,9 @@ func (f *fakeA2A) getTask(w http.ResponseWriter, params json.RawMessage, reply f
 		t := task("TASK_STATE_COMPLETED", []string{"{}"}, "")
 		if p.HistoryLength == nil {
 			t["history"] = callHistory()
+			if f.ending == endingNoCall {
+				t["history"] = []any{callHistory()[0], callHistory()[4]}
+			}
 		}
 		reply(t)
 	case endingUsage, endingUsageUnread:
@@ -1032,5 +1037,88 @@ func TestARunNotConfigured(t *testing.T) {
 	}
 	if n := asked.Load(); n != 0 {
 		t.Errorf("%d requests", n)
+	}
+}
+
+// toolUse says that a run called nothing only on its whole history. The
+// two histories under testdata/history are the pinned engine's own (the
+// app image of kagent 0.10.7, a model that calls no tool, then one).
+func TestToolUse(t *testing.T) {
+	read := func(name string) *a2a.Task {
+		raw, err := os.ReadFile("testdata/history/" + name + ".json") //nolint:gosec // a fixture of this test
+		if err != nil {
+			t.Fatal(err)
+		}
+		var task a2a.Task
+		if err := json.Unmarshal(raw, &task); err != nil {
+			t.Fatal(err)
+		}
+		return &task
+	}
+	with := func(kind, name string) *a2a.Task {
+		task := read("no-call")
+		p := a2a.NewDataPart(map[string]any{keyName: name})
+		p.Metadata = map[string]any{metaType: kind}
+		answer := task.History[len(task.History)-1]
+		answer.Parts = append(answer.Parts, p)
+		return task
+	}
+	last := func(task *a2a.Task, n int) *a2a.Task {
+		task.History = task.History[len(task.History)-n:]
+		return task
+	}
+	earlier := read("one-call")
+	for _, m := range earlier.History[1:] {
+		m.TaskID = "an-earlier-turn"
+	}
+	earlier.History = append(earlier.History, read("no-call").History...)
+	for _, m := range earlier.History[len(earlier.History)-3:] {
+		m.TaskID = earlier.ID
+	}
+	for _, tc := range []struct {
+		name          string
+		task          *a2a.Task
+		whole, called bool
+	}{
+		{"no call", read("no-call"), true, false},
+		{"one call", read("one-call"), true, true},
+		{"a failed call of an unknown tool", with(typeResponse, "made_up"), true, true},
+		{"the engine's question only", with(typeCall, "ask_user"), true, false},
+		{"its confirmation only", with(typeCall, "adk_request_confirmation"), true, false},
+		{"another task's call", earlier, true, false},
+		{"cut to its last message", last(read("one-call"), 1), false, false},
+		{"no history", &a2a.Task{}, false, false},
+		{"the question alone", &a2a.Task{History: read("no-call").History[:1]}, false, false},
+		{"data of an unknown kind", with("tool_use", "pods_list"), false, true},
+	} {
+		if whole, called := toolUse(tc.task); whole != tc.whole || called != tc.called {
+			t.Errorf("%s: whole %v, called %v; want %v, %v", tc.name, whole, called, tc.whole, tc.called)
+		}
+	}
+}
+
+// A run with ToolUse says that no tool was called, on a whole history
+// only: one that is unread or not returned leaves it unsaid, with why.
+func TestPollSaysNoToolCall(t *testing.T) {
+	for _, tc := range []struct {
+		ending                  string
+		noCall, partial, unread bool
+	}{
+		{endingNoCall, true, false, false},
+		{endingCalls, false, false, false},
+		{endingCompleted, false, true, false}, // answered without its history
+		{endingUsageUnread, false, false, true},
+	} {
+		srv, g := startFake(t, &fakeA2A{ending: tc.ending})
+		r := run(srv.URL)
+		r.ToolUse = true
+		res, err := pollUntilDone(t, g, r)
+		if err != nil || res.Outcome != engine.OutcomeCompleted || res.NoToolCall != tc.noCall || res.CallsPartial != tc.partial || (res.CallsUnread != "") != tc.unread {
+			t.Errorf("%s: %+v, error %v; want %+v", tc.ending, res, err, tc)
+		}
+	}
+	srv, g := startFake(t, &fakeA2A{ending: endingNoCall})
+	if res, err := pollUntilDone(t, g, run(srv.URL)); err != nil || res.NoToolCall {
+		t.Errorf("not asked: %+v, error %v", res, err)
 	}
 }

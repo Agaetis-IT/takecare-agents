@@ -369,6 +369,8 @@ It calls the Guide's Rope with your own token and reaches no other address ([spe
 
 **The token.** `TAKECARE_GUIDE_TOKEN_COMMAND` names the command that prints your token on its standard output. It is read from the process environment only, never from a settings file (spec 13 §3.7). Its value is split on spaces into a program and its arguments, with no shell, quoting or expansion; the program is found on `PATH` when it has no `/`, and its standard error goes to your terminal. It runs again before a turn when the token expires within a minute. The token is held in memory only: never written, logged or printed. Unset or empty, the command stops with exit 2 naming the setting.
 
+An answer for which no connector was read ends with the line `TakeCare: no connector was read for this answer.`, and one whose reads could not be checked says that instead: the operator writes it, not the Guide ([spec 16](../specs/16-guide.md) §5.4).
+
 In a conversation, a line is a question; `/exit`, the end of input or Ctrl-C between turns ends it; Ctrl-C during a turn stops waiting for it, and the turn ends on the server as it would without the command. `--output json` needs `--ask`.
 
 | Code | Meaning for `guide` |

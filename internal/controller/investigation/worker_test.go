@@ -95,7 +95,7 @@ func (f *fakeRuns) Start(ctx context.Context, _ engine.Run) (string, error) {
 	return id, nil
 }
 
-func (f *fakeRuns) Poll(ctx context.Context, _ engine.Run, taskID string) (engine.Result, bool, error) {
+func (f *fakeRuns) Poll(ctx context.Context, r engine.Run, taskID string) (engine.Result, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.polls++
@@ -117,6 +117,7 @@ func (f *fakeRuns) Poll(ctx context.Context, _ engine.Run, taskID string) (engin
 		hook()
 		f.mu.Lock()
 	}
+	p.res.NoToolCall = p.res.NoToolCall && r.ToolUse // said only when asked
 	return p.res, p.done, p.err
 }
 

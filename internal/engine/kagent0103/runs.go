@@ -311,7 +311,7 @@ func (g *Runs) Poll(ctx context.Context, r engine.Run, taskID string) (engine.Re
 	if r.AskBack && task.Status.State == a2a.TaskStateInputRequired {
 		res = asked(task)
 	}
-	wantCalls := res.Outcome == engine.OutcomeCompleted && len(r.ToolResults) > 0
+	wantCalls := res.Outcome == engine.OutcomeCompleted && (len(r.ToolResults) > 0 || r.ToolUse)
 	if !wantCalls && !r.ReadUsage {
 		return res, true, nil
 	}
@@ -329,6 +329,9 @@ func (g *Runs) Poll(ctx context.Context, r engine.Run, taskID string) (engine.Re
 	}
 	if wantCalls {
 		res.Calls = calls(full, r.ToolResults)
+		whole, called := toolUse(full)
+		res.CallsPartial = !whole || len(res.Calls) >= engine.MaxCalls
+		res.NoToolCall = whole && !called
 	}
 	if r.ReadUsage {
 		res.Usage, res.UsageUnread = taskUsage(full)

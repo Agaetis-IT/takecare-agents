@@ -200,13 +200,36 @@ func MaskCited(sources []v1alpha1.ConversationSource, runbook *v1alpha1.RunbookS
 
 // Cut bounds an answer at the record's 16 KiB, on a character's boundary,
 // with CutNote when it cut.
-func Cut(text string) string {
-	if len(text) <= v1alpha1.MaxAnswerBytes {
-		return text
+func Cut(text string) string { return CutWith(text, "") }
+
+// CutWith is Cut for an answer the operator's own line ends (ReadsLine):
+// the bound counts the line, which is never cut.
+func CutWith(text, line string) string {
+	if len(text)+len(line) <= v1alpha1.MaxAnswerBytes {
+		return text + line
 	}
-	n := v1alpha1.MaxAnswerBytes - len(CutNote)
+	n := v1alpha1.MaxAnswerBytes - len(CutNote) - len(line)
 	for n > 0 && !utf8.RuneStart(text[n]) {
 		n--
 	}
-	return text[:n] + CutNote
+	return text[:n] + CutNote + line
+}
+
+// The operator's own lines under an answer (spec 16 §5.4).
+const (
+	LineNothingRead    = "\n\nTakeCare: no connector was read for this answer."
+	LineReadsUnchecked = "\n\nTakeCare: the reads behind this answer could not be checked."
+)
+
+// ReadsLine is the operator's line under a run's answer: none when a call
+// of its connectors' tools succeeded, that nothing was read when none did,
+// or that it could not be checked when a call may be missing.
+func ReadsLine(res engine.Result) string {
+	switch {
+	case slices.ContainsFunc(res.Calls, func(c engine.ToolCall) bool { return !c.IsError }):
+		return ""
+	case res.CallsUnread != "" || res.CallsPartial:
+		return LineReadsUnchecked
+	}
+	return LineNothingRead
 }
