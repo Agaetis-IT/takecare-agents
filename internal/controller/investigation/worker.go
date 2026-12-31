@@ -638,7 +638,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	if err != nil {
 		return err
 	}
-	run.ToolUse = w.givenTools(ctx, d)
+	run.ToolUse = w.givenTools(ctx, d, inv.Status.Degraded)
 	var out runs.Outcome
 	taskID := ""
 	if inv.Status.Engine != nil {
@@ -959,7 +959,7 @@ func recordedParent(traceID string) (trace.SpanContext, bool) {
 func (w *Worker) degradation(ctx context.Context, d *v1alpha1.TakeCareDoc) (*v1alpha1.Degradation, error) {
 	c := d.Spec.Connectors
 	var down []string
-	for _, name := range slices.Concat(c.Cluster, c.Metrics, c.Knowledge, c.Changes, c.Tickets, c.Cloud) {
+	for _, name := range slices.Concat(c.Cluster, c.Metrics, c.Knowledge, c.Changes, c.Tickets, c.Cloud, c.Map) {
 		if slices.Contains(down, name) {
 			continue
 		}
@@ -982,11 +982,16 @@ func (w *Worker) degradation(ctx context.Context, d *v1alpha1.TakeCareDoc) (*v1a
 }
 
 // givenTools says whether the Doc's agent is given a tool, as the Doc's
-// controller renders it; false, which turns the check of its calls off,
-// when that cannot be read.
-func (w *Worker) givenTools(ctx context.Context, d *v1alpha1.TakeCareDoc) bool {
+// controller renders it, by a connector that was Ready when the run
+// started (degraded is what the record says of it, and the publication's
+// "Degraded" line); false, which turns the check of its calls off, when
+// that cannot be read.
+func (w *Worker) givenTools(ctx context.Context, d *v1alpha1.TakeCareDoc, degraded *v1alpha1.Degradation) bool {
 	c := d.Spec.Connectors
 	names := slices.Concat(c.Cluster, c.Metrics, c.Knowledge, c.Changes, c.Tickets, c.Cloud, c.Map)
+	if degraded != nil {
+		names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(degraded.Connectors, n) })
+	}
 	if len(names) == 0 {
 		return false
 	}

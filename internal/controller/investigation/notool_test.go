@@ -5,6 +5,7 @@ package investigation
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -34,23 +35,26 @@ func TestARunThatCalledNoTool(t *testing.T) {
 		reason   string
 		attempts int32
 		posts    int
-		toolless bool
+		// ready is each connector given to the Doc, Ready or not; down is
+		// what the record and the publication then say it went without.
+		ready []bool
+		down  string
 	}{
-		{"twice", map[string][]poll{task1: {noTool}, task2: {noTool}, task3: {completed}}, v1alpha1.PhaseFailed, noToolCalled, 2, 0, false},
-		{"once", map[string][]poll{task1: {noTool}, task2: {completed}}, v1alpha1.PhaseCompleted, "", 2, 1, false},
-		{"after a lost task", map[string][]poll{task1: {lost}, task2: {noTool}, task3: {completed}}, v1alpha1.PhaseFailed, noToolCalled, 2, 0, false},
-		{"unread", map[string][]poll{task1: {unread}}, v1alpha1.PhaseCompleted, "", 1, 1, false},
-		{"an agent given no tool", map[string][]poll{task1: {noTool}}, v1alpha1.PhaseCompleted, "", 1, 1, true},
-		{"partial", map[string][]poll{task1: {partial}}, v1alpha1.PhaseCompleted, "", 1, 1, false},
+		{"twice", map[string][]poll{task1: {noTool}, task2: {noTool}, task3: {completed}}, v1alpha1.PhaseFailed, noToolCalled, 2, 0, []bool{true}, ""},
+		{"once", map[string][]poll{task1: {noTool}, task2: {completed}}, v1alpha1.PhaseCompleted, "", 2, 1, []bool{true}, ""},
+		{"after a lost task", map[string][]poll{task1: {lost}, task2: {noTool}, task3: {completed}}, v1alpha1.PhaseFailed, noToolCalled, 2, 0, []bool{true}, ""},
+		{"unread", map[string][]poll{task1: {unread}}, v1alpha1.PhaseCompleted, "", 1, 1, []bool{true}, ""},
+		{"an agent given no tool", map[string][]poll{task1: {noTool}}, v1alpha1.PhaseCompleted, "", 1, 1, nil, ""},
+		{"partial", map[string][]poll{task1: {partial}}, v1alpha1.PhaseCompleted, "", 1, 1, []bool{true}, ""},
+		{"every source down", map[string][]poll{task1: {noTool}}, v1alpha1.PhaseCompleted, "", 1, 1, []bool{false, false}, k8sConn + ", " + promConn},
+		{"one source left", map[string][]poll{task1: {noTool}, task2: {noTool}}, v1alpha1.PhaseFailed, noToolCalled, 2, 0, []bool{false, true}, k8sConn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			poster := &fakePoster{}
 			f, _ := publishing(t, &fakeUsage{}, poster, v1alpha1.ReportDestinations{Practitioner: onCall})
 			f.engine.scripts = tc.scripts
-			if !tc.toolless {
-				f.giveTool(t)
-			}
+			f.giveTool(t, tc.ready...)
 			f.start()
 			f.investigation(t, "doc-no-tool", nil)
 			inv := f.waitPhase(t, "doc-no-tool", tc.phase)
@@ -67,27 +71,46 @@ func TestARunThatCalledNoTool(t *testing.T) {
 			if f.engine.starts != int(tc.attempts) {
 				t.Errorf("%d sends for %d attempts", f.engine.starts, tc.attempts)
 			}
+			down := ""
+			if inv.Status.Degraded != nil {
+				down = strings.Join(inv.Status.Degraded.Connectors, ", ")
+			}
+			if down != tc.down {
+				t.Errorf("degraded without %q, want %q", down, tc.down)
+			}
+			if tc.posts > 0 && down != "" && !strings.Contains(fmt.Sprint(poster.calls), "Degraded: investigated without "+down+".") {
+				t.Errorf("published without its Degraded line: %v", poster.calls)
+			}
 		})
 	}
 }
 
-// giveTool binds a connector with a read tool to the Doc.
-func (f *workerFixture) giveTool(t *testing.T) {
+// giveTool binds to the Doc a connector with a read tool per ready, Ready
+// or not.
+func (f *workerFixture) giveTool(t *testing.T, ready ...bool) {
 	t.Helper()
-	c := &v1alpha1.TakeCareConnector{Name: k8sConn, Namespace: ns}
-	c.Spec.Types, c.Spec.MCP.Addon = []v1alpha1.ConnectorType{v1alpha1.ConnectorKnowledge}, k8sConn
-	if err := f.c.Create(t.Context(), c); err != nil {
-		t.Fatal(err)
-	}
-	c.Status.Tools = []v1alpha1.ToolStatus{{Name: "pods_list", Class: v1alpha1.ToolRead, Source: v1alpha1.ToolSourceAnnotation}}
-	if err := f.c.Status().Update(t.Context(), c); err != nil {
-		t.Fatal(err)
+	names := []string{k8sConn, promConn}[:len(ready)]
+	for i, name := range names {
+		c := &v1alpha1.TakeCareConnector{Name: name, Namespace: ns}
+		c.Spec.Types, c.Spec.MCP.Addon = []v1alpha1.ConnectorType{v1alpha1.ConnectorKnowledge}, name
+		if err := f.c.Create(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		c.Status.Tools = []v1alpha1.ToolStatus{{Name: "pods_list", Class: v1alpha1.ToolRead, Source: v1alpha1.ToolSourceAnnotation}}
+		status := metav1.ConditionFalse
+		if ready[i] {
+			status = metav1.ConditionTrue
+		}
+		meta.SetStatusCondition(&c.Status.Conditions, metav1.Condition{Type: v1alpha1.ConditionReady, Status: status, Reason: testReason})
+		if err := f.c.Status().Update(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var d v1alpha1.TakeCareDoc
 	if err := f.c.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: docName}, &d); err != nil {
 		t.Fatal(err)
 	}
-	d.Spec.Connectors.Knowledge = []string{k8sConn}
+	d.Spec.Connectors.Knowledge = names
 	if err := f.c.Update(t.Context(), &d); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +130,7 @@ func TestASecondAttemptNotSentIsMeasured(t *testing.T) {
 	t.Parallel()
 	f, _ := publishing(t, &fakeUsage{}, &fakePoster{}, v1alpha1.ReportDestinations{Practitioner: onCall})
 	f.engine.scripts = map[string][]poll{task1: {noTool}}
-	f.giveTool(t)
+	f.giveTool(t, true)
 	f.engine.beforeDone = func() {
 		f.engine.mu.Lock()
 		defer f.engine.mu.Unlock()
@@ -128,7 +151,7 @@ func TestAResumedRunThatCalledNoTool(t *testing.T) {
 	t.Parallel()
 	f := startWorker(t, map[string][]poll{taskLeft: {noTool}, "task-second": {noTool}, task1: {completed}})
 	f.doc(t, true, nil)
-	f.giveTool(t)
+	f.giveTool(t, true)
 	started := metav1.Now()
 	left := func(attempts int32, task string) *v1alpha1.TakeCareInvestigationStatus {
 		return &v1alpha1.TakeCareInvestigationStatus{Phase: v1alpha1.PhaseRunning, StartedAt: &started, Attempts: attempts,
@@ -180,9 +203,21 @@ func TestGivenTools(t *testing.T) {
 			d := &v1alpha1.TakeCareDoc{Name: docName, Namespace: ns}
 			d.Spec.Connectors.Map, d.Spec.ContentTools = []string{k8sConn}, tc.content
 			w := &Worker{Client: fakeAPI(t, tc.objs...)}
-			if got := w.givenTools(t.Context(), d); got != tc.want {
+			if got := w.givenTools(t.Context(), d, nil); got != tc.want {
 				t.Errorf("givenTools = %v, want %v", got, tc.want)
 			}
 		})
+	}
+	// Its only source is down, the Map here: the run is degraded, and the
+	// same reading turns the check off.
+	d := &v1alpha1.TakeCareDoc{Name: docName, Namespace: ns}
+	d.Spec.Connectors.Map = []string{k8sConn}
+	w := &Worker{Client: fakeAPI(t, conn(read))}
+	degraded, err := w.degradation(t.Context(), d)
+	if err != nil || degraded == nil || len(degraded.Connectors) != 1 {
+		t.Fatalf("degraded = %+v, error %v; want the Map", degraded, err)
+	}
+	if w.givenTools(t.Context(), d, degraded) {
+		t.Error("the check is on for a Doc whose only source is down")
 	}
 }
