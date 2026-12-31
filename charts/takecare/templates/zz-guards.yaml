@@ -11,8 +11,14 @@ reverse path order, so this file, last by name, is evaluated first.
 Every subchart Helm installed must have been asked for: a condition that is
 null, missing or quoted leaves it on. .Subcharts holds the installed ones,
 and each third-party chart names a condition <subchart>.enabled.
+A protection that is on by default goes only with a value written for it.
 */}}
-{{- $required := list "demo.enabled" "agentgateway.enabled" "kagent.enabled" "networkPolicies.enabled" }}
+{{- $required := list "demo.enabled" "agentgateway.enabled" "kagent.enabled" "networkPolicies.enabled"
+  "networkPolicies.engineAgentsEgress.enabled" "ranger.create" }}
+{{- if .Values.kagent.enabled }}
+{{- $required = concat $required (list "kagent.podSecurityContext.runAsNonRoot"
+  "kagent.securityContext.readOnlyRootFilesystem" "kagent.securityContext.allowPrivilegeEscalation") }}
+{{- end }}
 {{- range $chart, $c := .Subcharts }}
 {{- range $sub, $s := $c.Subcharts }}
 {{- $required = append $required (printf "%s.%s.enabled" $chart $sub) }}
@@ -32,6 +38,9 @@ and each third-party chart names a condition <subchart>.enabled.
 {{- end }}
 {{- if and .Values.kagent.enabled (not (and (kindIs "slice" .Values.kagent.rbac.namespaces) .Values.kagent.rbac.namespaces)) }}
 {{- fail "kagent.rbac.namespaces must list at least one namespace: without one, kagent's rights cover the whole cluster" }}
+{{- end }}
+{{- if and .Values.agentgateway.enabled (not (and (kindIs "slice" .Values.agentgateway.rbac.gatewayNamespaces) .Values.agentgateway.rbac.gatewayNamespaces)) }}
+{{- fail "agentgateway.rbac.gatewayNamespaces must list at least one namespace: without one, agentgateway's rights to write what it deploys cover the whole cluster" }}
 {{- end }}
 {{- if .Values.platform.create }}
 {{- if not .Values.platform.models }}

@@ -127,10 +127,9 @@ func TestOptInsAreBooleans(t *testing.T) {
 
 // notGuarded are the switches the guard leaves out, each with its reason.
 var notGuarded = map[string]string{
-	"dashboards.enabled":                         "ConfigMaps of dashboards: no right, server, credential or exposure",
-	"operator.metrics.serviceMonitor.enabled":    "a ServiceMonitor: no right, server, credential or exposure",
-	"kagent.otel.tracing.enabled":                "where the engine sends its spans: no right, server, credential or exposure",
-	"networkPolicies.engineAgentsEgress.enabled": "on by default, and a quoted value keeps the policy on",
+	"dashboards.enabled":                      "ConfigMaps of dashboards: no right, server, credential or exposure",
+	"operator.metrics.serviceMonitor.enabled": "a ServiceMonitor: no right, server, credential or exposure",
+	"kagent.otel.tracing.enabled":             "where the engine sends its spans: no right, server, credential or exposure",
 }
 
 // refusedElsewhere are the paths whose quoted value a deeper template,
@@ -332,18 +331,51 @@ func TestEverySwitchIsGuarded(t *testing.T) {
 }
 
 // Without a namespace, kagent's chart gives its controller ClusterRoles
-// (ADR 0007): the list is never empty while kagent is installed.
-func TestKagentKeepsToItsNamespaces(t *testing.T) {
-	const list = "kagent.rbac.namespaces"
-	for _, v := range []string{isNull, "=[]", `=""`} {
-		t.Run(v, func(t *testing.T) {
+// (ADR 0007) and agentgateway's binds its deployer rights cluster-wide
+// (ADR 0038): each list is never empty while its chart is installed.
+func TestSubchartsKeepToTheirNamespaces(t *testing.T) {
+	for list, condition := range map[string]string{
+		"kagent.rbac.namespaces":              "kagent.enabled",
+		"agentgateway.rbac.gatewayNamespaces": "agentgateway.enabled",
+	} {
+		for _, v := range []string{isNull, "=[]", `=""`} {
+			t.Run(list+v, func(t *testing.T) {
+				t.Parallel()
+				if got := renderError(t, releaseName, chartBase(releaseName, flagSetJSON, list+v)...); !strings.Contains(got, list+" must list at least one namespace") {
+					t.Errorf("not refused: %q", got)
+				}
+			})
+		}
+		t.Run(list+" without its chart", func(t *testing.T) {
 			t.Parallel()
-			if got := renderError(t, releaseName, chartBase(releaseName, flagSetJSON, list+v)...); !strings.Contains(got, list+" must list at least one namespace") {
-				t.Errorf("not refused: %q", got)
+			if got := renderError(t, releaseName, chartBase(releaseName, flagSetJSON, condition+"=false", flagSetJSON, list+"=[]")...); got != "" {
+				t.Errorf("the list does not matter: %s", got)
 			}
 		})
 	}
-	if got := renderError(t, releaseName, chartBase(releaseName, flagSetJSON, "kagent.enabled=false", flagSetJSON, list+"=[]")...); got != "" {
-		t.Errorf("without kagent the list does not matter: %s", got)
+}
+
+// A protection that is on by default does not go when its value is
+// emptied: only a written boolean turns it off.
+func TestProtectionsNeedABoolean(t *testing.T) {
+	for _, p := range []string{
+		"networkPolicies.engineAgentsEgress.enabled", "ranger.create",
+		"kagent.podSecurityContext.runAsNonRoot", "kagent.securityContext.readOnlyRootFilesystem",
+		"kagent.securityContext.allowPrivilegeEscalation",
+	} {
+		for _, v := range []string{isNull, quotedFalse} {
+			t.Run(p+v, func(t *testing.T) {
+				t.Parallel()
+				if got := renderError(t, releaseName, chartBase(releaseName, flagSetJSON, p+v)...); !strings.Contains(got, p+notBoolean) {
+					t.Errorf("not refused by its name: %q", got)
+				}
+			})
+		}
+		t.Run(p+"=false", func(t *testing.T) {
+			t.Parallel()
+			if got := renderError(t, releaseName, chartBase(releaseName, flagSetJSON, p+"=false")...); got != "" {
+				t.Errorf("a written false is the customer's choice: %s", got)
+			}
+		})
 	}
 }
