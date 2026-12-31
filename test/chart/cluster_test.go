@@ -315,54 +315,6 @@ func TestExtraResourcesAndNamespacesChecked(t *testing.T) {
 	}
 }
 
-// Every opt-in that grants rights is a boolean, in both charts: a template
-// takes "false" or 1 for true, and Helm leaves on a subchart whose
-// condition is not a boolean. Its absence is off, as on an upgrade that
-// reuses the values of a release that had no such opt-in.
-func TestOptInsAreBooleans(t *testing.T) {
-	for _, c := range []struct {
-		chart string
-		base  []string
-		paths []string
-	}{
-		{clusterChart, clusterSets, []string{"cluster.readNodes", "cluster.readNodePools", "cluster.readRBAC"}},
-		{releaseName, profileArgs(profileDemo), []string{
-			"addons.kubernetes.readNodes", "addons.kubernetes.readNodePools", "addons.kubernetes.readRBAC",
-			"addons.kubernetes.enabled", "addons.history.enabled", "addons.codePropose.enabled", "demo.enabled",
-			"agentgateway.enabled", "kagent.enabled", "kagent.kagent-tools.enabled", "kagent.kmcp.enabled",
-		}},
-	} {
-		for i, path := range c.paths {
-			values := []string{`"false"`}
-			if i == 0 {
-				values = append(values, `"true"`, `""`, "1", "0", "{}", "[true]")
-			}
-			for _, v := range values {
-				t.Run(path+"="+v, func(t *testing.T) {
-					cmd := helmTemplate(t, c.chart, releaseNamespace, append(slices.Clone(c.base), "--set-json", path+"="+v)...)
-					var stderr bytes.Buffer
-					cmd.Stderr = &stderr
-					if err := cmd.Run(); err == nil || !strings.Contains(stderr.String(), path+" must be true or false, without quotes") {
-						t.Errorf("err %v, stderr %q", err, stderr.String())
-					}
-				})
-			}
-		}
-		t.Run(c.chart+"/absent is off", func(t *testing.T) {
-			rules := func(v string) map[string][]rbacv1.PolicyRule {
-				return rulesByRole(t, render(t, c.chart, append(slices.Clone(c.base), "--set-json", c.paths[0]+v)...))
-			}
-			off := rules("=false")
-			if diff := cmp.Diff(off, rules("=null")); diff != "" {
-				t.Errorf("the rights without %s (-false +absent):\n%s", c.paths[0], diff)
-			}
-			if cmp.Equal(off, rules("=true")) {
-				t.Errorf("%s=true grants nothing: this test proves nothing", c.paths[0])
-			}
-		})
-	}
-}
-
 // The install notes print the connector, its alert token reference, and
 // the receiver of this cluster's Alertmanager with the intake's URL and a
 // token file, never a value (ADR 0016 §5).

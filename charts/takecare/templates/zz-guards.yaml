@@ -7,18 +7,10 @@ reverse path order, so this file, last by name, is evaluated first.
 {{- if ne .Release.Namespace "takecare-system" }}
 {{- fail (printf "the takecare chart must be installed in the namespace takecare-system (got %q): the kagent values and the gateway URL it carries name that namespace" .Release.Namespace) }}
 {{- end }}
-{{- include "takecare.kubernetes.optIns" (dict
-  "addons.kubernetes.enabled" .Values.addons.kubernetes.enabled
-  "addons.kubernetes.readNodes" .Values.addons.kubernetes.readNodes
-  "addons.kubernetes.readNodePools" .Values.addons.kubernetes.readNodePools
-  "addons.kubernetes.readRBAC" .Values.addons.kubernetes.readRBAC
-  "addons.history.enabled" .Values.addons.history.enabled
-  "addons.codePropose.enabled" .Values.addons.codePropose.enabled
-  "demo.enabled" .Values.demo.enabled
-  "agentgateway.enabled" .Values.agentgateway.enabled
-  "kagent.enabled" .Values.kagent.enabled
-  "kagent.kagent-tools.enabled" (dig "kagent-tools" "enabled" nil .Values.kagent)
-  "kagent.kmcp.enabled" (dig "kmcp" "enabled" nil .Values.kagent)) }}
+{{- include "takecare.kubernetes.booleans" (dict "values" .Values
+  "required" (list "demo.enabled" "agentgateway.enabled" "kagent.enabled" "kagent.kagent-tools.enabled" "kagent.kmcp.enabled")
+  "optIns" (list "addons.kubernetes.enabled" "addons.kubernetes.readNodes" "addons.kubernetes.readNodePools"
+  "addons.kubernetes.readRBAC" "addons.history.enabled" "addons.codePropose.enabled")) }}
 {{- if and .Values.kagent.enabled (ne .Values.platform.engine.namespace .Values.kagent.namespaceOverride) }}
 {{- fail (printf "platform.engine.namespace (%q) must equal kagent.namespaceOverride (%q): the operator writes the engine's objects where the platform says, and its Roles are rendered where kagent runs" .Values.platform.engine.namespace .Values.kagent.namespaceOverride) }}
 {{- end }}
