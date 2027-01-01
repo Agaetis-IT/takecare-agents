@@ -42,42 +42,42 @@ const clusterTimeout = 30 * time.Second
 // CA only, the connector's client certificate, the server name. One per
 // connector, built again when a Secret changes (the cache is keyed by their
 // resourceVersions). A missing Secret or key is a problem to report, named,
-// never a value.
-func (r *Reconciler) clusterClient(ctx context.Context, c *v1alpha1.TakeCareConnector) (*http.Client, string, error) {
+// never a value; missing tells it from material that is there and unusable.
+func (r *Reconciler) clusterClient(ctx context.Context, c *v1alpha1.TakeCareConnector) (_ *http.Client, problem string, missing bool, _ error) {
 	tlsSpec := c.Spec.Cluster.TLS
 	ca, problem, err := r.secretKeys(ctx, "cluster.tls.caSecretRef", c.Namespace, tlsSpec.CASecretRef.Name, keyCA)
 	if problem != "" || err != nil {
-		return nil, problem, err
+		return nil, problem, problem != "", err
 	}
 	cert, problem, err := r.secretKeys(ctx, "cluster.tls.clientCertSecretRef", c.Namespace, tlsSpec.ClientCertSecretRef.Name, keyCert, keyKey)
 	if problem != "" || err != nil {
-		return nil, problem, err
+		return nil, problem, problem != "", err
 	}
 	key := fmt.Sprintf("%s|%s|%s|%s", c.UID, ca.ResourceVersion, cert.ResourceVersion, tlsSpec.ServerName)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if hc, ok := r.clients[client.ObjectKeyFromObject(c)]; ok && hc.key == key {
-		return hc.client, "", nil
+		return hc.client, "", false, nil
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca.Data[keyCA]) {
-		return nil, fmt.Sprintf("Secret %s/%s: %s holds no PEM certificate", c.Namespace, ca.Name, keyCA), nil
+		return nil, fmt.Sprintf("Secret %s/%s: %s holds no PEM certificate", c.Namespace, ca.Name, keyCA), false, nil
 	}
 	pair, err := tls.X509KeyPair(cert.Data[keyCert], cert.Data[keyKey])
 	if err != nil {
-		return nil, fmt.Sprintf("Secret %s/%s: %s and %s are not a certificate and its key", c.Namespace, cert.Name, keyCert, keyKey), nil
+		return nil, fmt.Sprintf("Secret %s/%s: %s and %s are not a certificate and its key", c.Namespace, cert.Name, keyCert, keyKey), false, nil
 	}
 	cfg := httpclient.FromEnv(clusterTimeout)
 	cfg.RootCAs, cfg.ClientCertificate, cfg.ServerName = pool, &pair, tlsSpec.ServerName
 	hc, err := cfg.New()
 	if err != nil {
-		return nil, "", fmt.Errorf("client of connector %s: %w", c.Name, err)
+		return nil, "", false, fmt.Errorf("client of connector %s: %w", c.Name, err)
 	}
 	if r.clients == nil {
 		r.clients = map[types.NamespacedName]cachedClient{}
 	}
 	r.clients[client.ObjectKeyFromObject(c)] = cachedClient{key: key, client: hc}
-	return hc, "", nil
+	return hc, "", false, nil
 }
 
 // cachedClient is a remote cluster's client and what it was built from.

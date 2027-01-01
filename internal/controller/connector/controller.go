@@ -418,20 +418,21 @@ func (r *Reconciler) endpoint(ctx context.Context, c *v1alpha1.TakeCareConnector
 		if err != nil {
 			return nil, err
 		}
-		if reason == ReasonSecretNotAllowed {
-			// The gateway reads a backend's header Secrets itself: a refused
-			// one must leave no backend naming it (ADR 0037).
-			return nil, r.withoutBackend(ctx, c, st, reason, problem)
-		}
 		if problem != "" {
-			st.set(v1alpha1.ConditionReachable, false, reason, problem)
-			return nil, nil
+			// The gateway reads a backend's Secrets itself, and may hold what
+			// it read: a Secret refused (ADR 0037), or one the API server says
+			// is not there, leaves no backend naming it. A read that failed is
+			// the error above: it removes nothing.
+			return nil, r.withoutBackend(ctx, c, st, reason, problem)
 		}
 		ep.Headers = headers
 		if c.Spec.Cluster != nil {
-			hc, problem, err := r.clusterClient(ctx, c)
+			hc, problem, missing, err := r.clusterClient(ctx, c)
 			if err != nil {
 				return nil, err
+			}
+			if missing {
+				return nil, r.withoutBackend(ctx, c, st, ReasonTLSMaterialMissing, problem)
 			}
 			if problem != "" {
 				st.set(v1alpha1.ConditionReachable, false, ReasonTLSMaterialMissing, problem)

@@ -59,6 +59,10 @@ A rotated header Secret reaches the gateway without a restart. agentgateway 1.6'
 
 The operator needs no right for this: the gateway's controller reads the Secrets it is pointed at. A `cluster` connector keeps its own backend TLS (ADR 0016) and no credential: its front strips them.
 
+**A connector's backend goes with its Secret.** When the API server answers that a header's Secret, or one of a cluster's TLS Secrets, does not exist, or when the Secret no longer holds the key, the connector's gateway backend is deleted, and `Reachable` and `BackendAccepted` are False with the reason `SecretMissing` or `TLSMaterialMissing`. Any other answer (a timeout, an API server that starts, a missing right) says nothing of the Secret: the backend and the last status stay, and the check is tried again. The operator reads each Secret from the API server, never from a cache, so its restart removes nothing. TLS material that is there but is not a certificate or its key gives `Reachable=False` and keeps the backend.
+
+Meanwhile the agents have the connector's tools in their list and every call to one fails: the gateway has no backend behind the route. The roles report a connector that is not `Ready`, and an investigation started then is marked degraded. Secrets are not watched, so a Ready connector sees the change at its next check, 10 minutes later at most, and one that lost its Secret is checked every 30 seconds: the backend comes back by itself once the Secret does. A Secret that a rotation deletes and creates again is seen missing only if a check falls between the two; the connector is then back after about 30 seconds. To rotate without that gap, update the Secret in place.
+
 A `report` connector also declares its **adapter** and **destinations**:
 
 ```yaml
@@ -96,7 +100,7 @@ When the API server still refuses the connector's status, for its size or as inv
 
 A connector whose spec can never work as written keeps no accepted tool set either: when a `headersFrom` or `cluster.tls` entry names what no Secret can be named (`Reachable` False, `SecretMissing` or `TLSMaterialMissing`), or when the API server refuses the connector's gateway backend as invalid, malformed or too large (`Reachable` and `BackendAccepted` False, `BackendRefused`), the status is written with no digest. Its message names the field and what is wrong with it, never the value, which may hold a credential. An error that may pass, a missing right included, is tried again and leaves the last status.
 
-A `tools/call` of the operator, and a canary, is bounded too: 256 KiB for a post, whose answer is a short text and its outcome, and for one entry of the Map, 8 MiB for the others, which read objects, lists of them, rules or the Map's index, and one minute when the caller sets no deadline of its own. What the report server writes in a refusal is kept on one line, cut at 512 bytes.
+A `tools/call` of the operator, and a canary, is bounded too: 256 KiB for a post, whose answer is a short text and its outcome, and for one entry of the Map, at a date or not, 8 MiB for the others, which read objects, lists of them, rules or the Map's index, and one minute when the caller sets no deadline of its own. What the report server writes in a refusal is kept on one line, cut at 512 bytes.
 
 Tools that appear later are classified the same way; a new `act` tool is never usable until a role lists it explicitly (Expert level only).
 
@@ -173,7 +177,7 @@ spec:
     namespaces: [apps, billing]
 ```
 
-- **The material**: the two Secrets live in the connector's namespace and are read by name at each check, never watched (spec 02 §3): a change is taken at the next one, 30 seconds while the connector is not Ready, its discovery interval otherwise; a missing Secret or key, or a name no Secret can have, gives `Reachable=False`, reason `TLSMaterialMissing`, naming the Secret and the key, never a value.
+- **The material**: the two Secrets live in the connector's namespace and are read by name at each check, never watched (spec 02 §3): a change is taken at the next one, 30 seconds while the connector is not Ready, its discovery interval otherwise; a missing Secret or key, or a name no Secret can have, gives `Reachable=False`, reason `TLSMaterialMissing`, naming the Secret and the key, never a value, and removes the connector's backend until it is back ("A connector's backend goes with its Secret", above).
 - **The operator** calls the front (discovery, the read probe) with one client per connector: the connector's CA as its only trust, its client certificate, the server name; the client is built again when a Secret changes.
 - **The gateway** gets the same material on the connector's `AgentgatewayBackend`: `spec.policies.tls` with `mtlsCertificateRef` (the client Secret), `caCertificateRefs` (the CA Secret), `sni` and `verifySubjectAltNames` (the server name). The agentgateway controller reads them with the Secret rights its chart already grants. Agents reach the cluster only through the gateway and their routes; the tool allow-list stays enforced there (ADR 0008).
 - **The guard** is read from the front's `/guardz` on the URL's origin, with the connector's client, 5 s (ADR 0016 §4): a verdict with violations is `ReadOnlyGuard=False`, `ReadOnlyGuardViolated`; namespaces where pods cannot be listed, or a set of checked namespaces that differs from `spec.kubernetes.namespaces` (drift between the chart and the connector), `RBACMissing`; a clean verdict `ReadOnlyGuard=True`. A `503`, a body that is not a verdict or no answer is `GuardUnavailable`. `ReadOnlyGuard` is part of `Ready`: without the proof, the cluster is not read.

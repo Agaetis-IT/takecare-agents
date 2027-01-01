@@ -668,6 +668,7 @@ func TestConnectorsThatCannotWork(t *testing.T) {
 			MCP:   v1alpha1.MCPSpec{URL: "https://mcp.example.com/mcp", HeadersFrom: []v1alpha1.HeaderFrom{{Name: "Authorization", SecretKeyRef: v1alpha1.SecretKeyRef{Name: "tickets-token", Key: "token"}}}},
 		})
 		h.waitCondition("tickets", v1alpha1.ConditionReachable, metav1.ConditionFalse, ReasonSecretMissing)
+		h.waitCondition("tickets", ConditionBackendAccepted, metav1.ConditionFalse, ReasonSecretMissing)
 		secret := &corev1.Secret{Name: ticketsKey, Namespace: operatorNS, StringData: map[string]string{"token": bearer}}
 		h.must(h.c.Create(h.ctx, secret))
 		// Not bound, then bound to another connector: refused, no backend,
