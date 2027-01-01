@@ -113,7 +113,7 @@ func (r *Reconciler) secretKeys(ctx context.Context, field, namespace, name stri
 // The gateway's API takes no IPv6 address as a server name to send: it is
 // then left out, and verified all the same.
 func backendTLS(c *v1alpha1.TakeCareConnector, at address) map[string]any {
-	name := cmp.Or(c.Spec.Cluster.TLS.ServerName, at.host)
+	name := cmp.Or(c.Spec.Cluster.TLS.ServerName, at.serverName())
 	out := map[string]any{
 		"mtlsCertificateRef":    []any{map[string]any{keyName: c.Spec.Cluster.TLS.ClientCertSecretRef.Name}},
 		"caCertificateRefs":     []any{map[string]any{keyKind: kindSecret, keyName: c.Spec.Cluster.TLS.CASecretRef.Name}},

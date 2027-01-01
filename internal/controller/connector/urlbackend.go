@@ -68,7 +68,7 @@ func (r *Reconciler) urlPolicies(c *v1alpha1.TakeCareConnector, at address) map[
 	if at.tls {
 		t := map[string]any{}
 		if !at.ip() {
-			t["sni"] = at.host
+			t["sni"] = at.serverName()
 		}
 		if r.CABundle.Name != "" {
 			t["caCertificateRefs"] = []any{map[string]any{keyKind: r.CABundle.Kind, keyName: r.CABundle.Name, "key": r.CABundle.Key}}

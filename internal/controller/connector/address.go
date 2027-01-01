@@ -39,8 +39,9 @@ var (
 type address struct {
 	// host is a name or an IP address, an IPv6 one without its brackets:
 	// the gateway's API takes "Hostname or IP address" (agentgateway 1.8.1,
-	// McpTarget.host). It is in lower case and without a final dot, as the
-	// gateway's API wants the server name of an https address.
+	// McpTarget.host). It is in lower case, as the gateway's API wants the
+	// server name of an https address, and keeps its final dot: without it,
+	// a resolver may try its search domains first.
 	host string
 	port int64
 	// path is the one the operator's HTTP client asks for, still escaped.
@@ -50,6 +51,10 @@ type address struct {
 
 // ip says whether the host is an IP address, which has no SNI.
 func (a address) ip() bool { return net.ParseIP(a.host) != nil }
+
+// serverName is the host as TLS sends it and compares it with a certificate:
+// without its final dot.
+func (a address) serverName() string { return strings.TrimSuffix(a.host, ".") }
 
 // url is the address as the operator calls it: the gateway's host, port and
 // path.
@@ -87,8 +92,7 @@ func parseAddress(raw string) (address, bool) {
 		}
 	case a.ip():
 	default:
-		a.host = strings.TrimSuffix(a.host, ".")
-		if len(a.host) > maxHostName || !hostName.MatchString(a.host) || numericEnd.MatchString(a.host) {
+		if name := a.serverName(); len(name) > maxHostName || !hostName.MatchString(name) || numericEnd.MatchString(name) {
 			return address{}, false
 		}
 	}

@@ -641,7 +641,7 @@ func (h *harness) refusesBackendsByField(t *testing.T) {
 	for name, address := range credentialURLs {
 		t.Run("a url the gateway backend cannot hold: "+name, func(t *testing.T) {
 			h.connector(name, v1alpha1.TakeCareConnectorSpec{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets}, MCP: v1alpha1.MCPSpec{URL: "https://MCP.Example.com./mcp"}})
-			h.acceptBackend(name) // the API takes the host in lower case, with no final dot
+			h.acceptBackend(name) // the API takes the host in lower case, with its final dot
 			h.waitCondition(name, v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
 			h.must(h.c.Patch(h.ctx, h.get(name), client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"spec":{"mcp":{"url":%q}}}`, address))))
 			cond := h.waitCondition(name, ConditionBackendAccepted, metav1.ConditionFalse, ReasonBackendRefused)

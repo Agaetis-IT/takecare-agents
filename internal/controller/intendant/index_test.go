@@ -14,6 +14,10 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
 	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
@@ -108,6 +112,27 @@ func TestReadMapBounds(t *testing.T) {
 				t.Errorf("%d entries, %v; want %q", len(idx.entries), err, tc.class)
 			}
 		})
+	}
+}
+
+// A survey that fails on an entry of the longest key names the whole key in
+// its status.
+func TestSurveyNamesTheLongestKey(t *testing.T) {
+	longest := "service/" + strings.Repeat("a", v1alpha1.EntityKeyMaxLength-len("service/"))
+	in := newIntendant("keeper", nil)
+	p := &v1alpha1.TakeCarePlatform{Name: "platform", Namespace: ns}
+	p.Status.GatewayURL = "http://gateway.test"
+	conn := &v1alpha1.TakeCareConnector{Name: connMap, Namespace: ns}
+	conn.Spec.Types = []v1alpha1.ConnectorType{v1alpha1.ConnectorMap}
+	conn.Status.Tools = []v1alpha1.ToolStatus{{Name: mcp.MapListTool, Class: v1alpha1.ToolRead}}
+	conn.Status.Conditions = []metav1.Condition{{Type: v1alpha1.ConditionReady, Status: metav1.ConditionTrue}}
+	s := phased("survey", in.Name, v1alpha1.RunQueued, testStart)
+	c := fakeClient(t, interceptor.Funcs{}, in, p, conn, s)
+	caller := &aMap{keys: []string{longest}, entry: func(context.Context) (mcp.Result, error) { return mcp.Result{}, mcp.ErrCoachBody }}
+	w := &Runner{Client: c, Reader: c, Caller: caller, Now: func() time.Time { return testStart }}
+	w.run(t.Context(), s)
+	if got := survey(t, c, client.ObjectKeyFromObject(s)); got.Phase != v1alpha1.RunFailed || got.Reason != failMapEntry+longest {
+		t.Errorf("%s: %q", got.Phase, got.Reason)
 	}
 }
 

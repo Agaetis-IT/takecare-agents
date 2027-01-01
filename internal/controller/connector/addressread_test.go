@@ -40,8 +40,8 @@ var takenAddresses = map[string]address{
 	"https://mcp.example.com/%C3%A9t/mcp": {urlHost, 443, "/%C3%A9t/mcp", true},
 	"https://mcp.example.com/ét/mcp":      {urlHost, 443, "/%C3%A9t/mcp", true},
 	"https://MCP.Example.com/Mcp":         {urlHost, 443, "/Mcp", true},
-	"https://mcp.example.com./mcp":        {urlHost, 443, addonPath, true},
-	"http://MCP.example.com.:8080/mcp":    {urlHost, 8080, addonPath, false},
+	"https://mcp.example.com./mcp":        {urlHost + ".", 443, addonPath, true},
+	"http://MCP.example.com.:8080/mcp":    {urlHost + ".", 8080, addonPath, false},
 	"https://mcp.example.com:443/mcp":     {urlHost, 443, addonPath, true},
 	"https://[FD00::1]/mcp":               {ipv6Host, 443, addonPath, true},
 }
@@ -84,8 +84,8 @@ var refusedAddresses = map[string]string{ //nolint:gosec // the word TOKEN, no c
 }
 
 // The gateway is told the host, the port and the path that the operator's own
-// HTTP client asks for; the host is the declared one, in lower case and
-// without its final dot.
+// HTTP client asks for; the host is the declared one, in lower case, with its
+// final dot if any, which the name TLS compares has not.
 func TestParseAddress(t *testing.T) {
 	for raw, want := range takenAddresses {
 		got, ok := parseAddress(raw)
@@ -96,8 +96,11 @@ func TestParseAddress(t *testing.T) {
 			t.Errorf("%s: the operator calls %s, read as %+v", raw, got.url(), again)
 		}
 		declared, err := url.Parse(raw)
-		if err != nil || declared.RequestURI() != got.path || strings.ToLower(strings.TrimSuffix(declared.Hostname(), ".")) != got.host {
+		if err != nil || declared.RequestURI() != got.path || strings.ToLower(declared.Hostname()) != got.host {
 			t.Errorf("%s: read as %+v, %v", raw, got, err)
+		}
+		if name := got.serverName(); name != strings.TrimSuffix(want.host, ".") {
+			t.Errorf("%s: TLS compares %q", raw, name)
 		}
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, got.url(), nil)
 		if err != nil {
@@ -188,9 +191,10 @@ func TestARefusedAddress(t *testing.T) {
 }
 
 // The operator calls a server at the address the gateway is given, in
-// discovery and outside it.
+// discovery and outside it, a final dot included; the names TLS sends and
+// compares have none.
 func TestTheOperatorCallsTheGatewaysAddress(t *testing.T) {
-	const declared, want = "https://MCP.Example.com./mcp", urlHTTPS
+	const declared, want = "https://MCP.Example.com./mcp", "https://" + urlHost + "./mcp"
 	conn := reportConnector("one")
 	conn.Spec.MCP = v1alpha1.MCPSpec{URL: declared}
 	if ep, err := ReportEndpoint(t.Context(), fakeReader(t), conn); err != nil || ep.URL != want {
@@ -199,6 +203,17 @@ func TestTheOperatorCallsTheGatewaysAddress(t *testing.T) {
 	r := &Reconciler{Client: fakeReader(t), OperatorNamespace: operatorNS}
 	if ep, err := r.endpoint(t.Context(), conn, &status{}); err != nil || ep == nil || ep.URL != want {
 		t.Errorf("discovery goes to %+v, %v", ep, err)
+	}
+	at, ok := r.addressOf(conn)
+	if !ok || at.host != urlHost+"." {
+		t.Errorf("the gateway goes to %+v", at)
+	}
+	if diff := cmp.Diff(map[string]any{fieldTLS: tlsTo()}, r.urlPolicies(conn, at)); diff != "" {
+		t.Errorf("a url connector's policies (-want +got):\n%s", diff)
+	}
+	conn.Spec.Cluster = &v1alpha1.ClusterSpec{}
+	if got := backendTLS(conn, at); got["sni"] != urlHost || cmp.Diff([]any{urlHost}, got["verifySubjectAltNames"]) != "" {
+		t.Errorf("a cluster connector's TLS: %v", got)
 	}
 }
 
