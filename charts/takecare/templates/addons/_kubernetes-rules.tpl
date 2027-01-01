@@ -97,6 +97,29 @@ like the rules above.
 {{- end -}}
 
 {{/*
+The values that turn something on or off, by their path, are booleans: a
+template takes "false" or 1 for true, and Helm leaves on a subchart whose
+condition is not a boolean. "optIns" are read by our templates alone: an
+absent one (null, or an upgrade with the values of an older release) is
+off. "required" have no safe absence: a subchart's condition, which Helm
+then takes as on, and what is on by default. The value is not repeated.
+Shared by both charts like the rules above.
+*/}}
+{{- define "takecare.kubernetes.booleans" -}}
+{{- $root := . }}
+{{- range $path := concat .optIns .required }}
+{{- $value := $root.values }}
+{{- range $key := splitList "." $path }}
+{{- $value = index ($value | default dict) $key }}
+{{- end }}
+{{- $absent := kindIs "invalid" $value }}
+{{- if not (or (kindIs "bool" $value) (and $absent (not (has $path $root.required)))) }}
+{{- fail (printf "%s must be true or false, without quotes (got %s): Helm can read any other value as the opposite" $path ($absent | ternary "no value" (printf "a %s" (kindOf $value)))) }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/*
 The kubernetes-mcp-server's own locks (v0.0.67, docs/configuration.md),
 whatever a caller sends (spec 05): kubeconfig always uses the server's own
 account, never a caller's Authorization or kubernetes-authorization bearer;
