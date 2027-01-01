@@ -43,28 +43,20 @@ func readMap(run context.Context, caller discovery.Caller, ep mcp.Endpoint, now,
 	if err == nil {
 		return idx, nil
 	}
-	class := failMap
-	switch {
-	case run.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
-		class = failMapTime
-	case errors.Is(err, errMapSize), errors.Is(err, mcp.ErrCoachBody):
-		class = failMapSize
-	case errors.Is(err, errMapKey):
-		class = failMapKey
+	if run.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return mapIndex{}, fail(failMapTime, err)
 	}
-	return mapIndex{}, fail(class, err)
+	if _, classed := errors.AsType[failed](err); classed {
+		return mapIndex{}, err
+	}
+	return mapIndex{}, fail(failMap, err)
 }
-
-// What of the Map's list is refused before any entry is read.
-var (
-	errMapSize = errors.New("too many entries")
-	errMapKey  = errors.New("not an entry's key")
-)
 
 // readEntries reads the Map through the Intendant's map route, at one date:
 // the list of keys (map_at without a key), then each entry (map_at with its
 // key), so that every entry comes from the same revision. N entries cost
-// N+1 calls, entryConcurrency at a time.
+// N+1 calls, entryConcurrency at a time. A bound that is passed is classed
+// here.
 func readEntries(ctx context.Context, caller discovery.Caller, ep mcp.Endpoint, now time.Time) (mapIndex, error) {
 	date := now.UTC().Format(time.DateOnly)
 	var list struct {
@@ -74,14 +66,18 @@ func readEntries(ctx context.Context, caller discovery.Caller, ep mcp.Endpoint, 
 		} `json:"entries"`
 	}
 	if err := callJSON(ctx, caller, ep, map[string]any{"date": date}, &list); err != nil {
-		return mapIndex{}, fmt.Errorf("list the Map: %w", err)
+		err = fmt.Errorf("list the Map: %w", err)
+		if errors.Is(err, mcp.ErrCoachBody) {
+			err = fail(failMapSize, err)
+		}
+		return mapIndex{}, err
 	}
 	if n := len(list.Entries); n > maxMapEntries {
-		return mapIndex{}, fmt.Errorf("list the Map: %w: %d, %d at most", errMapSize, n, maxMapEntries)
+		return mapIndex{}, fail(failMapSize, fmt.Errorf("list the Map: %d entries", n))
 	}
 	for i, it := range list.Entries {
 		if !v1alpha1.EntityKey(it.Key).Valid() {
-			return mapIndex{}, fmt.Errorf("list the Map: entry %d of %d: %w", i+1, len(list.Entries), errMapKey)
+			return mapIndex{}, fail(failMapKey, fmt.Errorf("list the Map: entry %d of %d", i+1, len(list.Entries)))
 		}
 	}
 	idx := mapIndex{revision: list.Revision, entries: make([]mapserver.Entry, len(list.Entries))}
@@ -94,7 +90,11 @@ func readEntries(ctx context.Context, caller discovery.Caller, ep mcp.Endpoint, 
 				Revision string `json:"revision"`
 			}
 			if err := callJSON(gctx, caller, ep, map[string]any{"key": it.Key, "date": date}, &e); err != nil {
-				return fmt.Errorf("read %s: %w", it.Key, err)
+				err = fmt.Errorf("read %s: %w", it.Key, err)
+				if errors.Is(err, mcp.ErrCoachBody) {
+					err = fail(failMapEntry+it.Key, err) // the key is checked above
+				}
+				return err
 			}
 			if e.Revision != list.Revision {
 				return fmt.Errorf("read %s: revision %s, not the listed %s", it.Key, e.Revision, list.Revision)

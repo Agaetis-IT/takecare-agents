@@ -167,8 +167,9 @@ func TestAListOfToolsIsBounded(t *testing.T) {
 	}
 }
 
-// Every call is held to a bound: a short one for a post and for one entry of
-// the Map, whatever else the connector is, that of an object for the others.
+// Every call is held to a bound: a short one for a post, whatever else the
+// connector is, and for one entry of the Map, a longer one for an entry at a
+// date, that of an object for the others.
 func TestEveryCallIsBounded(t *testing.T) {
 	c := &Client{HTTP: &http.Client{Timeout: 30 * time.Second}}
 	report := Endpoint{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}}
@@ -187,8 +188,8 @@ func TestEveryCallIsBounded(t *testing.T) {
 		"one past its bound":                  {both, toolPost, nil, maxShortBody, true},
 		"an entry of the Map":                 {theMap, MapEntryTool, nil, maxShortBody / 2, false},
 		"an entry past its bound":             {theMap, MapEntryTool, nil, maxShortBody, true},
-		"an entry at a date":                  {theMap, MapListTool, map[string]any{"key": "service/a"}, maxShortBody / 2, false},
-		"an entry at a date past its bound":   {theMap, MapListTool, map[string]any{"key": "service/a"}, maxShortBody, true},
+		"an entry at a date":                  {theMap, MapListTool, map[string]any{"key": "service/a"}, maxEntryBody - 4<<10, false},
+		"an entry at a date past its bound":   {theMap, MapListTool, map[string]any{"key": "service/a"}, maxEntryBody, true},
 		"the Map's index":                     {theMap, MapListTool, map[string]any{"date": "2026-12-31"}, maxBody / 2, false},
 		"the Map's index past the long bound": {theMap, MapListTool, map[string]any{"date": "2026-12-31"}, maxBody, true},
 	} {

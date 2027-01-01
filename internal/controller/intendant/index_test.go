@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,12 +16,14 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
+	"github.com/agaetis-it/takecare-agents/internal/mcp/mcptest"
 )
 
-// aMap answers map_at with keys, and counts the entries read. entry, when
-// set, answers for an entry instead.
+// aMap answers map_at with keys, and counts the entries read. entry and
+// list, when set, answer for an entry and for the list instead.
 type aMap struct {
 	keys  []string
+	list  func(ctx context.Context) (mcp.Result, error)
 	entry func(ctx context.Context) (mcp.Result, error)
 	reads atomic.Int32
 }
@@ -32,6 +35,9 @@ func (m *aMap) Call(ctx context.Context, _ mcp.Endpoint, _ string, args map[stri
 			return m.entry(ctx)
 		}
 		return mcp.Result{Text: fmt.Sprintf(`{"key":%q,"revision":"r1"}`, key)}, nil
+	}
+	if m.list != nil {
+		return m.list(ctx)
 	}
 	entries := make([]map[string]string, len(m.keys))
 	for i, k := range m.keys {
@@ -52,12 +58,13 @@ func services(n int) []string {
 // The Map is read whole up to its bounds, and not at all past one: the
 // failure says which, and no entry is read when the list shows it.
 func TestReadMapBounds(t *testing.T) {
-	if !strings.Contains(failMapSize, fmt.Sprintf("%d entries", maxMapEntries)) {
+	if !strings.Contains(failMapSize, fmt.Sprintf("%d at most", maxMapEntries)) {
 		t.Errorf("%q does not say %d", failMapSize, maxMapEntries)
 	}
 	tooLong := func(context.Context) (mcp.Result, error) {
 		return mcp.Result{}, fmt.Errorf("tools/call: %w", mcp.ErrCoachBody)
 	}
+	longest := "service/" + strings.Repeat("a", v1alpha1.EntityKeyMaxLength-len("service/"))
 	hung := func(ctx context.Context) (mcp.Result, error) {
 		<-ctx.Done()
 		return mcp.Result{}, ctx.Err()
@@ -76,7 +83,9 @@ func TestReadMapBounds(t *testing.T) {
 		"a key with a path":             {t.Context(), &aMap{keys: []string{"service/../b"}}, failMapKey, false},
 		"an empty key":                  {t.Context(), &aMap{keys: []string{""}}, failMapKey, false},
 		"a key too long":                {t.Context(), &aMap{keys: []string{"service/" + strings.Repeat("a", v1alpha1.EntityKeyMaxLength)}}, failMapKey, false},
-		"an entry past its bound":       {t.Context(), &aMap{keys: services(1), entry: tooLong}, failMapSize, true},
+		"an entry past its bound":       {t.Context(), &aMap{keys: services(1), entry: tooLong}, failMapEntry + "service/s-0", true},
+		"one with the longest key":      {t.Context(), &aMap{keys: []string{longest}, entry: tooLong}, failMapEntry + longest, true},
+		"a list past its bound":         {t.Context(), &aMap{list: tooLong}, failMapSize, false},
 		"an entry that never answers":   {t.Context(), &aMap{keys: services(1), entry: hung}, failMapTime, true},
 		"the operator stopping instead": {stopped, &aMap{keys: services(1), entry: hung}, failMap, true},
 	} {
@@ -97,6 +106,46 @@ func TestReadMapBounds(t *testing.T) {
 			}
 			if f, ok := errors.AsType[failed](err); !ok || f.class != tc.class || len(idx.entries) != 0 {
 				t.Errorf("%d entries, %v; want %q", len(idx.entries), err, tc.class)
+			}
+		})
+	}
+}
+
+// An entry that every other one of a Map at its bound points to, by keys of
+// the longest, is read through the operator's own client; one past the bound
+// of an entry fails the survey, which names it.
+func TestReadMapHub(t *testing.T) {
+	const hub = "environment/prod"
+	inbound := make([]string, maxMapEntries-1)
+	for i := range inbound {
+		inbound[i] = fmt.Sprintf("compute/%0*d", v1alpha1.EntityKeyMaxLength-len("compute/"), i)
+	}
+	for name, tc := range map[string]struct {
+		entry map[string]any
+		want  string // the failure's start, "" for none
+	}{
+		"as many as the Map's bound": {map[string]any{"inbound": map[string]any{"deployedIn": inbound}}, ""},
+		"past an entry's bound":      {map[string]any{"lastSeen": strings.Repeat("x", 4<<20)}, failMapEntry + hub + ": "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.entry["key"], tc.entry["revision"] = hub, "r1"
+			raw, err := json.Marshal(tc.entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := mcptest.Start(t, mcptest.ToolSpec{Name: mcp.MapListTool, ReadOnly: true, Handle: func(args map[string]any) (string, any, bool) {
+				if _, one := args["key"]; one {
+					return string(raw), nil, false
+				}
+				return fmt.Sprintf(`{"revision":"r1","entries":[{"key":%q}]}`, hub), nil, false
+			}})
+			ep := mcp.Endpoint{URL: srv.URL, Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorMap}, ReadTools: map[string]bool{mcp.MapListTool: true}}
+			idx, err := readMap(t.Context(), &mcp.Client{HTTP: &http.Client{Timeout: time.Minute}}, ep, testStart, time.Now().Add(time.Minute))
+			if tc.want == "" && (err != nil || len(idx.entries) != 1 || idx.entries[0].Key != hub) {
+				t.Errorf("%d bytes: %d entries, %v", len(raw), len(idx.entries), err)
+			}
+			if tc.want != "" && (err == nil || !strings.HasPrefix(err.Error(), tc.want)) {
+				t.Errorf("%d bytes: %v, want %q", len(raw), err, tc.want)
 			}
 		})
 	}

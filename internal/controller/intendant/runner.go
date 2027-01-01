@@ -57,11 +57,14 @@ const (
 
 // Why a survey failed, in status.reason: a fixed phrase per class, never a
 // server's or a tool's text (the import's rule); the full error is logged.
+// failMapEntry alone is followed by an entry's key, checked against the
+// keys' pattern.
 const (
 	failMap = "the Map could not be read"
 	// The Map past a bound of its reading (spec 10 §4): 10000 is
 	// maxMapEntries, the sizes are the MCP client's.
-	failMapSize   = "the Map is past what a survey reads: 10000 entries, 256 KiB for one, 8 MiB for their list"
+	failMapSize   = "the Map has too many entries for a survey: 10000 at most, and 8 MiB for their list"
+	failMapEntry  = "one entry of the Map is too large for a survey, 4 MiB at most: " // and its key
 	failMapKey    = "the Map's list holds a key that is not an entry's"
 	failMapTime   = "the Map was not read within half the pass timeout"
 	failIntendant = "the Intendant could not be read"
@@ -653,7 +656,7 @@ func (w *Runner) run(ctx context.Context, s *v1alpha1.TakeCareSurvey) {
 		}
 		logger.Error(err, "the survey failed", "intendant", s.Spec.IntendantRef.Name)
 		span.SetStatus(codes.Error, reason)
-		out = v1alpha1.TakeCareSurveyStatus{Phase: v1alpha1.RunFailed, Reason: reason[:min(len(reason), maxReason)]}
+		out = v1alpha1.TakeCareSurveyStatus{Phase: v1alpha1.RunFailed, Reason: reason} // a phrase of ours, and a key at most
 	} else {
 		out.Phase = v1alpha1.RunCompleted
 		span.SetAttributes(attribute.Int(semconv.SurveyProposals, len(res.Proposals)))
