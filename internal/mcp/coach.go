@@ -56,8 +56,10 @@ const (
 )
 
 // callBody is the bound of a call of tool, whatever its connector's types.
-func callBody(tool string) int64 {
-	if tool == PostTool || tool == MapEntryTool {
+// map_at with a key answers one entry, as entry does.
+func callBody(tool string, args map[string]any) int64 {
+	_, oneEntry := args["key"]
+	if tool == PostTool || tool == MapEntryTool || (tool == MapListTool && oneEntry) {
 		return maxShortBody
 	}
 	return maxBody

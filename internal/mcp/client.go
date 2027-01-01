@@ -401,7 +401,7 @@ func (c *Client) Call(ctx context.Context, ep Endpoint, tool string, args map[st
 	if !ep.Allowed(tool, args) {
 		return Result{}, fmt.Errorf("%w: %s on a connector of types %v", ErrCallForbidden, tool, ep.Types)
 	}
-	ctx, ep, done := c.boundedCall(ctx, ep, callBody(tool))
+	ctx, ep, done := c.boundedCall(ctx, ep, callBody(tool, args))
 	defer done()
 	session, status, err := c.connect(ctx, ep)
 	if err != nil {

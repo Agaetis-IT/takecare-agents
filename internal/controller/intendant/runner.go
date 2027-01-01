@@ -58,7 +58,12 @@ const (
 // Why a survey failed, in status.reason: a fixed phrase per class, never a
 // server's or a tool's text (the import's rule); the full error is logged.
 const (
-	failMap       = "the Map could not be read"
+	failMap = "the Map could not be read"
+	// The Map past a bound of its reading (spec 10 §4): 10000 is
+	// maxMapEntries, the sizes are the MCP client's.
+	failMapSize   = "the Map is past what a survey reads: 10000 entries, 256 KiB for one, 8 MiB for their list"
+	failMapKey    = "the Map's list holds a key that is not an entry's"
+	failMapTime   = "the Map was not read within half the pass timeout"
 	failIntendant = "the Intendant could not be read"
 	failGateway   = "the gateway is not ready"
 	failImport    = "the import failed"
@@ -688,8 +693,8 @@ func (w *Runner) survey(ctx context.Context, s *v1alpha1.TakeCareSurvey) (v1alph
 	var out v1alpha1.TakeCareSurveyStatus
 	var none discovery.Result
 	// The import's own deadline (spec 10 §4): half the pass timeout from
-	// this run's take-up. It cuts the import's calls; the Map's read and
-	// the canary run under ctx and only count against it. Not from
+	// this run's take-up. It cuts the Map's read and the import's calls;
+	// the canary runs under ctx and only counts against it. Not from
 	// status.startedAt: a resumed survey keeps its first start, and its
 	// import runs again.
 	importBy := time.Now().Add(w.importShare())
@@ -720,11 +725,11 @@ func (w *Runner) survey(ctx context.Context, s *v1alpha1.TakeCareSurvey) (v1alph
 		return out, none, fail(failMap, fmt.Errorf("the map connector cannot be used: %w", err))
 	}
 	mctx, mspan := w.tracer().Start(ctx, "read map")
-	idx, err := readMap(mctx, w.Caller, mapEP.ep, w.now())
+	idx, err := readMap(mctx, w.Caller, mapEP.ep, w.now(), importBy)
 	mspan.SetAttributes(attribute.Int(semconv.SurveyEntries, len(idx.entries)))
 	mspan.End()
 	if err != nil {
-		return out, none, fail(failMap, err)
+		return out, none, err // classed by readMap
 	}
 	grounds, blind, err := w.grounds(ctx, &in, idx, route)
 	if err != nil {

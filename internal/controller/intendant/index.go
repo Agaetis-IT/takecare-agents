@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/discovery"
 	"github.com/agaetis-it/takecare-agents/internal/mapserver"
 	"github.com/agaetis-it/takecare-agents/internal/mcp"
@@ -26,11 +27,45 @@ type mapIndex struct {
 	entries  []mapserver.Entry
 }
 
-// readMap reads the Map through the Intendant's map route, at one date: the
-// list of keys (map_at without a key), then each entry (map_at with its
+// maxMapEntries bounds the entries a survey reads, one call each. The largest
+// estate measured (spike 003, ADR 0044) gives 775 entries per 100
+// applications: this is over 1,200 applications, as the import's own bound of
+// one list.
+const maxMapEntries = 10000
+
+// readMap reads the Map by a deadline, and classes its failure. Past a bound
+// it fails: a part of the Map is never taken for the whole, which would
+// propose again what it left out.
+func readMap(run context.Context, caller discovery.Caller, ep mcp.Endpoint, now, by time.Time) (mapIndex, error) {
+	ctx, cancel := context.WithDeadline(run, by)
+	defer cancel()
+	idx, err := readEntries(ctx, caller, ep, now)
+	if err == nil {
+		return idx, nil
+	}
+	class := failMap
+	switch {
+	case run.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+		class = failMapTime
+	case errors.Is(err, errMapSize), errors.Is(err, mcp.ErrCoachBody):
+		class = failMapSize
+	case errors.Is(err, errMapKey):
+		class = failMapKey
+	}
+	return mapIndex{}, fail(class, err)
+}
+
+// What of the Map's list is refused before any entry is read.
+var (
+	errMapSize = errors.New("too many entries")
+	errMapKey  = errors.New("not an entry's key")
+)
+
+// readEntries reads the Map through the Intendant's map route, at one date:
+// the list of keys (map_at without a key), then each entry (map_at with its
 // key), so that every entry comes from the same revision. N entries cost
 // N+1 calls, entryConcurrency at a time.
-func readMap(ctx context.Context, caller discovery.Caller, ep mcp.Endpoint, now time.Time) (mapIndex, error) {
+func readEntries(ctx context.Context, caller discovery.Caller, ep mcp.Endpoint, now time.Time) (mapIndex, error) {
 	date := now.UTC().Format(time.DateOnly)
 	var list struct {
 		Revision string `json:"revision"`
@@ -40,6 +75,14 @@ func readMap(ctx context.Context, caller discovery.Caller, ep mcp.Endpoint, now 
 	}
 	if err := callJSON(ctx, caller, ep, map[string]any{"date": date}, &list); err != nil {
 		return mapIndex{}, fmt.Errorf("list the Map: %w", err)
+	}
+	if n := len(list.Entries); n > maxMapEntries {
+		return mapIndex{}, fmt.Errorf("list the Map: %w: %d, %d at most", errMapSize, n, maxMapEntries)
+	}
+	for i, it := range list.Entries {
+		if !v1alpha1.EntityKey(it.Key).Valid() {
+			return mapIndex{}, fmt.Errorf("list the Map: entry %d of %d: %w", i+1, len(list.Entries), errMapKey)
+		}
 	}
 	idx := mapIndex{revision: list.Revision, entries: make([]mapserver.Entry, len(list.Entries))}
 	g, gctx := errgroup.WithContext(ctx)
