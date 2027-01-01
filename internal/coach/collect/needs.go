@@ -184,9 +184,13 @@ func (s *space) weigh(rv *review, peak v1alpha1.PeakName, w *workload, u *usage,
 	if slices.ContainsFunc(figures, func(f figure) bool { return f.lost }) {
 		rv.blindWorkload(peak, v1alpha1.PeakBlindNoBaselineData, w.ref, boxChecks)
 	}
-	if row := (series{kind: string(w.ref.Kind), name: w.ref.Name}); u.answers[QueryReplicas].has(row) && slices.ContainsFunc(figures, func(f figure) bool { return f.low }) {
-		// Without the count, the blind spot is the query's.
-		rv.blindWorkload(peak, v1alpha1.PeakBlindNoBaselineData, w.ref, memoryChecks)
+	if u.read(QueryReplicas) && slices.ContainsFunc(figures, func(f figure) bool { return f.low }) {
+		// Without the answer, the blind spot is the query's.
+		why := v1alpha1.PeakBlindNoBaselineData
+		if !u.answers[QueryReplicas].has(series{kind: string(w.ref.Kind), name: w.ref.Name}) {
+			why = v1alpha1.PeakBlindNoSeries
+		}
+		rv.blindWorkload(peak, why, w.ref, memoryChecks)
 	}
 	if w.leveled() && slices.ContainsFunc(figures, func(f figure) bool { return f.moved }) {
 		// VPA 1.8.1 bounds a container's request without the pod's own.
