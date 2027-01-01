@@ -36,6 +36,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
+	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/runs"
 	"github.com/agaetis-it/takecare-agents/internal/telemetry/semconv"
 )
@@ -46,6 +47,7 @@ const (
 	ReasonEngineFailed            = "EngineFailed"
 	ReasonEngineFailedAfterAnswer = "EngineFailedAfterAnswer"
 	ReasonTaskLost                = "TaskLost"
+	ReasonNoToolCalled            = "NoToolCalled"
 	ReasonTimedOut                = "TimedOut"
 	ReasonStartFailed             = "StartFailed"
 	ReasonDocMissing              = "DocMissing"
@@ -54,8 +56,11 @@ const (
 // Defaults of the Doc's investigation settings (CRD defaults).
 const (
 	defaultTimeout = 300 * time.Second
-	// maxAttempts: a lost task is started again once (spec 02 §2).
+	// maxAttempts: a lost task, or one whose agent called no tool, is
+	// started again once (spec 02 §2).
 	maxAttempts = 2
+	// noToolCalled is why such a run fails.
+	noToolCalled = ReasonNoToolCalled + ": the agent answered without calling any tool"
 	// defaultGateRetry is how long a record waits when its Doc cannot run.
 	defaultGateRetry = 10 * time.Second
 )
@@ -633,6 +638,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 	if err != nil {
 		return err
 	}
+	run.ToolUse = w.givenTools(ctx, d, inv.Status.Degraded)
 	var out runs.Outcome
 	taskID := ""
 	if inv.Status.Engine != nil {
@@ -649,7 +655,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, limit, w.recorder(&inv))
 		}
 	}
-	for err == nil && out.Outcome == engine.OutcomeLost && !out.TimedOut &&
+	for err == nil && startsAgain(out) != "" &&
 		inv.Status.Attempts < maxAttempts && w.clock().Now().Before(limit) {
 		if inv, err = w.patchIf(ctx, &inv, runningAt(inv.Status.Attempts), func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Attempts++
@@ -661,7 +667,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		} else if err != nil {
 			return err
 		}
-		span.AddEvent(semconv.EventInvestigationRetried, trace.WithAttributes(attribute.Int(semconv.RunAttempt, int(inv.Status.Attempts)), attribute.String("reason", out.Reason)))
+		span.AddEvent(semconv.EventInvestigationRetried, trace.WithAttributes(attribute.Int(semconv.RunAttempt, int(inv.Status.Attempts)), attribute.String("reason", startsAgain(out))))
 		out, err = w.Executor.Execute(ctx, run, limit, w.recorder(&inv))
 	}
 	if err != nil {
@@ -670,7 +676,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		}
 		// A record that moved on before its task was recorded refuses this
 		// end too.
-		w.fail(ctx, &inv, span, v1alpha1.PhaseFailed, ReasonStartFailed, err.Error(), "", usageUnknown(usageNeverReachedEngine))
+		w.notStarted(ctx, &inv, d, span, m, err)
 		return nil
 	}
 	ended := w.finish(ctx, &inv, d, span, out)
@@ -682,6 +688,32 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		w.publish(ctx, ended, d, span, sent)
 	}
 	return nil
+}
+
+// startsAgain is why a run that ended so is started again, "" when it is
+// not: its task was lost, or its agent called no tool.
+func startsAgain(out runs.Outcome) string {
+	switch {
+	case out.TimedOut:
+		return ""
+	case out.NoToolCall:
+		return noToolCalled
+	case out.Outcome == engine.OutcomeLost:
+		return ReasonTaskLost + ": " + out.Reason
+	}
+	return ""
+}
+
+// notStarted ends a run whose send failed. Its usage is measured when an
+// earlier attempt may have used the model; otherwise there is none.
+func (w *Worker) notStarted(ctx context.Context, inv *v1alpha1.TakeCareInvestigation, d *v1alpha1.TakeCareDoc, span trace.Span, m *meter, err error) {
+	if inv.Status.Attempts < 2 {
+		w.fail(ctx, inv, span, v1alpha1.PhaseFailed, ReasonStartFailed, err.Error(), "", usageUnknown(usageNeverReachedEngine))
+		return
+	}
+	if ended := w.fail(ctx, inv, span, v1alpha1.PhaseFailed, ReasonStartFailed, err.Error(), ""); ended != nil {
+		w.account(ctx, ended, d, m)
+	}
 }
 
 // read gets the record from c, into an empty inv (a field the answer leaves
@@ -760,7 +792,12 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 	case out.TimedOut:
 		reason := ReasonTimedOut + ": " + out.Reason + " (cancellation: " + string(out.Cancel) + ")"
 		return w.fail(ctx, inv, span, v1alpha1.PhaseTimedOut, ReasonTimedOut, reason, "")
+	case out.NoToolCall:
+		return w.fail(ctx, inv, span, v1alpha1.PhaseFailed, ReasonNoToolCalled, noToolCalled, out.Text)
 	case out.Outcome == engine.OutcomeCompleted:
+		if out.CallsUnread != "" || out.CallsPartial {
+			log.FromContext(ctx).Info("whether the agent called a tool could not be checked: its answer is taken as it is", "investigation", inv.Name, "task", out.TaskID)
+		}
 		now := metav1.NewTime(w.clock().Now()).Rfc3339Copy() // as stored
 		// The confidence is measured only: publication does not depend on it.
 		confidence, capped := doc.Confidence(out.Text, inv.Spec.Alert, d.Status.BlindSpots)
@@ -922,7 +959,7 @@ func recordedParent(traceID string) (trace.SpanContext, bool) {
 func (w *Worker) degradation(ctx context.Context, d *v1alpha1.TakeCareDoc) (*v1alpha1.Degradation, error) {
 	c := d.Spec.Connectors
 	var down []string
-	for _, name := range slices.Concat(c.Cluster, c.Metrics, c.Knowledge, c.Changes, c.Tickets, c.Cloud) {
+	for _, name := range slices.Concat(c.Cluster, c.Metrics, c.Knowledge, c.Changes, c.Tickets, c.Cloud, c.Map) {
 		if slices.Contains(down, name) {
 			continue
 		}
@@ -942,6 +979,34 @@ func (w *Worker) degradation(ctx context.Context, d *v1alpha1.TakeCareDoc) (*v1a
 	}
 	slices.Sort(down)
 	return &v1alpha1.Degradation{Connectors: down, Reason: "not ready when the run started: " + strings.Join(down, ", ")}, nil
+}
+
+// givenTools says whether the Doc's agent is given a tool, as the Doc's
+// controller renders it, by a connector that was Ready when the run
+// started (degraded is what the record says of it, and the publication's
+// "Degraded" line); false, which turns the check of its calls off, when
+// that cannot be read.
+func (w *Worker) givenTools(ctx context.Context, d *v1alpha1.TakeCareDoc, degraded *v1alpha1.Degradation) bool {
+	c := d.Spec.Connectors
+	names := slices.Concat(c.Cluster, c.Metrics, c.Knowledge, c.Changes, c.Tickets, c.Cloud, c.Map)
+	if degraded != nil {
+		names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(degraded.Connectors, n) })
+	}
+	if len(names) == 0 {
+		return false
+	}
+	res, err := equipment.Equip(ctx, w.Client, v1alpha1.EquipmentRoleDoc, "", d.Namespace, names)
+	for i := 0; err == nil && i < len(names); i++ {
+		var conn v1alpha1.TakeCareConnector
+		err = client.IgnoreNotFound(w.Client.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: names[i]}, &conn))
+		if read, _ := roleagent.Tools(&conn, d.Spec.ContentTools); len(read) > 0 && !res.LeftOut(names[i]) {
+			return true
+		}
+	}
+	if err != nil {
+		log.FromContext(ctx).Error(err, "read the Doc's tools: whether its agent calls one is not checked", "doc", d.Name)
+	}
+	return false
 }
 
 // errMoved: the record is no longer as a change was decided on; nothing was

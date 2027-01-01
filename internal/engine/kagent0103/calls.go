@@ -34,13 +34,13 @@ const (
 // calls reads the calls of the named tools from a task's history, pairing
 // each response with its call by id (by order when an id is missing).
 // Nothing in the history is followed: names, arguments and texts are
-// copied, bounded, as data.
-func calls(t *a2a.Task, names []string) []engine.ToolCall {
-	var out []engine.ToolCall
+// copied, bounded, as data. unlisted: it holds a call of another tool,
+// kagent's own left out.
+func calls(t *a2a.Task, names []string) (out []engine.ToolCall, unlisted bool) {
 	open := map[string]int{} // call id → index in out
 	var pending []int        // calls without a response yet, in order
 	for _, m := range t.History {
-		if m == nil {
+		if !ofTask(t, m) {
 			continue
 		}
 		for _, p := range m.Parts {
@@ -50,7 +50,11 @@ func calls(t *a2a.Task, names []string) []engine.ToolCall {
 			kind, _ := p.Metadata[metaType].(string)
 			data, _ := p.Data().(map[string]any)
 			name, _ := data["name"].(string)
-			if data == nil || !slices.Contains(names, name) {
+			if data == nil {
+				continue
+			}
+			if !slices.Contains(names, name) {
+				unlisted = unlisted || !slices.Contains(ownCalls, name)
 				continue
 			}
 			id, _ := data["id"].(string)
@@ -59,7 +63,7 @@ func calls(t *a2a.Task, names []string) []engine.ToolCall {
 				if len(out) >= engine.MaxCalls {
 					continue
 				}
-				out = append(out, engine.ToolCall{Name: name, Arguments: stringArgs(data["args"])})
+				out = append(out, engine.ToolCall{Name: name, Arguments: stringArgs(data["args"]), Unanswered: true})
 				if id != "" {
 					open[id] = len(out) - 1
 				}
@@ -75,10 +79,48 @@ func calls(t *a2a.Task, names []string) []engine.ToolCall {
 				pending = slices.DeleteFunc(pending, func(j int) bool { return j == i })
 				delete(open, id)
 				out[i].Text, out[i].IsError = responseText(data["response"])
+				out[i].Unanswered = false
 			}
 		}
 	}
-	return out
+	return out, unlisted
+}
+
+// ofTask says whether a message of t's history is t's own: one of another
+// task is an earlier turn of the context.
+func ofTask(t *a2a.Task, m *a2a.Message) bool {
+	return m != nil && (m.TaskID == "" || m.TaskID == t.ID)
+}
+
+// ownCalls are kagent's own calls, which read nothing: ask_user, and the
+// confirmation it opens (kagent-adk 0.10.7, tools/ask_user_tool.py).
+var ownCalls = []string{"ask_user", "adk_request_confirmation"}
+
+// toolUse reads whether the run called a tool, kagent's own left out, and
+// whether the history is whole: it opens with the user's message (kagent
+// 0.10.7 cuts a history from its start, go/core/internal/a2a/
+// task_query_store.go, truncateHistory), holds one of the agent's, and no
+// data of a kind not known here, which could be a call.
+func toolUse(t *a2a.Task) (whole, called bool) {
+	opened, answered, known := false, false, true
+	for _, m := range t.History {
+		if !ofTask(t, m) {
+			continue
+		}
+		opened = opened || (!answered && m.Role == a2a.MessageRoleUser)
+		answered = answered || m.Role == a2a.MessageRoleAgent
+		for _, p := range m.Parts {
+			if p == nil || p.Data() == nil {
+				continue
+			}
+			kind, _ := p.Metadata[metaType].(string)
+			data, _ := p.Data().(map[string]any)
+			name, _ := data["name"].(string)
+			known = known && (kind == typeCall || kind == typeResponse) && name != ""
+			called = called || !slices.Contains(ownCalls, name)
+		}
+	}
+	return opened && answered && known, called
 }
 
 // stringArgs keeps a call's string arguments, each bounded.

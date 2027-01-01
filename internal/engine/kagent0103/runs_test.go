@@ -4,6 +4,7 @@
 package kagent0103
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -63,6 +65,8 @@ const (
 	endingNever       = "never"
 	endingCalls       = "completed-calls"
 	endingUsage       = "completed-usage"
+	endingNoCall      = "completed-no-call"
+	endingManyCalls   = "completed-many-calls"
 	endingUsageUnread = "completed-usage-unread"
 	kJSONRPC          = "jsonrpc"
 	a2aJSONRPC        = "2.0"
@@ -173,7 +177,7 @@ func (f *fakeA2A) getTask(w http.ResponseWriter, params json.RawMessage, reply f
 	switch f.ending {
 	case endingCompleted:
 		reply(task("TASK_STATE_COMPLETED", []string{"Root cause: the proxy's idle timeout is shorter than the pool's."}, ""))
-	case endingCalls:
+	case endingCalls, endingNoCall, endingManyCalls:
 		var p struct {
 			HistoryLength *int `json:"historyLength"`
 		}
@@ -181,6 +185,14 @@ func (f *fakeA2A) getTask(w http.ResponseWriter, params json.RawMessage, reply f
 		t := task("TASK_STATE_COMPLETED", []string{"{}"}, "")
 		if p.HistoryLength == nil {
 			t["history"] = callHistory()
+			if f.ending == endingNoCall {
+				t["history"] = []any{callHistory()[0], callHistory()[4]}
+			}
+			for range engine.MaxCalls {
+				if f.ending == endingManyCalls {
+					t["history"] = append(t["history"].([]any), callHistory()[3])
+				}
+			}
 		}
 		reply(t)
 	case endingUsage, endingUsageUnread:
@@ -760,8 +772,8 @@ func TestPollReturnsTheNamedCalls(t *testing.T) {
 	r := run(srv.URL)
 	r.ToolResults = []string{toolPropose}
 	res, err := pollUntilDone(t, g, r)
-	if err != nil || res.Outcome != engine.OutcomeCompleted || res.CallsUnread != "" {
-		t.Fatalf("result %+v, error %v", res, err)
+	if err != nil || res.Outcome != engine.OutcomeCompleted || res.CallsUnread != "" || !res.CallsUnlisted {
+		t.Fatalf("result %+v, error %v; want the other tool's call said", res, err)
 	}
 	want := []engine.ToolCall{
 		{Name: toolPropose, Arguments: map[string]string{kRepository: "acme/shop", "branch": "takecare/mecano/m-1"},
@@ -1032,5 +1044,186 @@ func TestARunNotConfigured(t *testing.T) {
 	}
 	if n := asked.Load(); n != 0 {
 		t.Errorf("%d requests", n)
+	}
+}
+
+// readHistory reads a task of testdata/history: the pinned engine's own
+// (the app image of kagent 0.10.7, a model that calls no tool, then one).
+func readHistory(t *testing.T, name string) *a2a.Task {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/history/" + name + ".json") //nolint:gosec // a fixture of this test
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task a2a.Task
+	if err := json.Unmarshal(raw, &task); err != nil {
+		t.Fatal(err)
+	}
+	return &task
+}
+
+// The calls a run returns are its own, an earlier turn's left out; one the
+// history holds no result for is no success, and one of a tool not named
+// is said, the engine's own question left out.
+func TestCallsAreTheRunsOwn(t *testing.T) {
+	const tool = "read_thing" // the fixture's
+	earlier, unanswered, question := readHistory(t, "one-call"), readHistory(t, "one-call"), readHistory(t, "one-call")
+	for _, m := range earlier.History {
+		m.TaskID = "an-earlier-turn"
+	}
+	unanswered.History = slices.Delete(unanswered.History, 3, 4) // the response's message
+	for _, m := range question.History[2:4] {
+		m.Parts[0].Data().(map[string]any)[keyName] = "ask_user"
+	}
+	for _, tc := range []struct {
+		name                 string
+		task                 *a2a.Task
+		names                []string
+		calls                int
+		unanswered, unlisted bool
+	}{
+		{"its own", readHistory(t, "one-call"), []string{tool}, 1, false, false},
+		{"an earlier turn's", earlier, []string{tool}, 0, false, false},
+		{"without a result", unanswered, []string{tool}, 1, true, false},
+		{"of a tool not listed", readHistory(t, "one-call"), []string{"another"}, 0, false, true},
+		{"an earlier turn's, not listed", earlier, []string{"another"}, 0, false, false},
+		{"the engine's question", question, []string{tool}, 0, false, false},
+	} {
+		got, unlisted := calls(tc.task, tc.names)
+		if len(got) != tc.calls || unlisted != tc.unlisted || (len(got) == 1 && got[0].Unanswered != tc.unanswered) {
+			t.Errorf("%s: calls %+v, unlisted %v; want %d, unanswered %v, unlisted %v", tc.name, got, unlisted, tc.calls, tc.unanswered, tc.unlisted)
+		}
+	}
+}
+
+// An answer of the engine is read up to maxAnswer: a longer history leaves
+// the calls and the usage unread, the run's end and its text as they are;
+// a run that needs no history never asks for it.
+func TestPollBoundsTheHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		size        int
+		history     bool
+		unread      bool
+		wantHistory int32
+	}{
+		{"at the bound", maxAnswer, true, false, 1},
+		{"one byte over", maxAnswer + 1, true, true, 1},
+		{"over, not asked for", maxAnswer + 1, false, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var histories atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					ID     any `json:"id"`
+					Params struct {
+						HistoryLength *int `json:"historyLength"`
+					} `json:"params"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				done := task("TASK_STATE_COMPLETED", []string{"The answer."}, "")
+				if req.Params.HistoryLength == nil {
+					histories.Add(1)
+					done["history"] = callHistory()
+				}
+				body, _ := json.Marshal(struct {
+					JSONRPC string `json:"jsonrpc"`
+					ID      any    `json:"id"`
+					Result  any    `json:"result"`
+				}{a2aJSONRPC, req.ID, done})
+				if req.Params.HistoryLength == nil {
+					// Spaces inside the document pad it to the size.
+					body = slices.Concat(body[:len(body)-1], bytes.Repeat([]byte(" "), tc.size-len(body)), body[len(body)-1:])
+				}
+				_, _ = w.Write(body)
+			}))
+			defer srv.Close()
+			r := run(srv.URL)
+			r.ToolUse, r.ReadUsage = tc.history, tc.history
+			res, done, err := (&Runs{HTTP: srv.Client()}).Poll(t.Context(), r, taskID)
+			if err != nil || !done || res.Outcome != engine.OutcomeCompleted || res.Text != "The answer." {
+				t.Fatalf("result %+v, done %v, error %v", res, done, err)
+			}
+			if (res.CallsUnread != "") != tc.unread || (tc.unread && res.UsageUnread != usageUnreadMsg) || res.NoToolCall || histories.Load() != tc.wantHistory {
+				t.Errorf("result %+v, %d reads of the history; want unread %v and %d", res, histories.Load(), tc.unread, tc.wantHistory)
+			}
+		})
+	}
+}
+
+// toolUse says that a run called nothing only on its whole history.
+func TestToolUse(t *testing.T) {
+	read := func(name string) *a2a.Task { return readHistory(t, name) }
+	with := func(kind, name string) *a2a.Task {
+		task := read("no-call")
+		p := a2a.NewDataPart(map[string]any{keyName: name})
+		p.Metadata = map[string]any{metaType: kind}
+		answer := task.History[len(task.History)-1]
+		answer.Parts = append(answer.Parts, p)
+		return task
+	}
+	last := func(task *a2a.Task, n int) *a2a.Task {
+		task.History = task.History[len(task.History)-n:]
+		return task
+	}
+	earlier := read("one-call")
+	for _, m := range earlier.History[1:] {
+		m.TaskID = "an-earlier-turn"
+	}
+	earlier.History = append(earlier.History, read("no-call").History...)
+	for _, m := range earlier.History[len(earlier.History)-3:] {
+		m.TaskID = earlier.ID
+	}
+	for _, tc := range []struct {
+		name          string
+		task          *a2a.Task
+		whole, called bool
+	}{
+		{"no call", read("no-call"), true, false},
+		{"one call", read("one-call"), true, true},
+		{"a failed call of an unknown tool", with(typeResponse, "made_up"), true, true},
+		{"the engine's question only", with(typeCall, "ask_user"), true, false},
+		{"its confirmation only", with(typeCall, "adk_request_confirmation"), true, false},
+		{"another task's call", earlier, true, false},
+		{"cut to its last message", last(read("one-call"), 1), false, false},
+		{"no history", &a2a.Task{}, false, false},
+		{"the question alone", &a2a.Task{History: read("no-call").History[:1]}, false, false},
+		{"data of an unknown kind", with("tool_use", "pods_list"), false, true},
+	} {
+		if whole, called := toolUse(tc.task); whole != tc.whole || called != tc.called {
+			t.Errorf("%s: whole %v, called %v; want %v, %v", tc.name, whole, called, tc.whole, tc.called)
+		}
+	}
+}
+
+// A run with ToolUse says that no tool was called, on a whole history
+// only: one that is unread or not returned leaves it unsaid, with why.
+func TestPollSaysNoToolCall(t *testing.T) {
+	for _, tc := range []struct {
+		ending                  string
+		noCall, partial, unread bool
+	}{
+		{endingNoCall, true, false, false},
+		{endingCalls, false, false, false},
+		{endingCompleted, false, true, false}, // answered without its history
+		{endingUsageUnread, false, false, true},
+	} {
+		srv, g := startFake(t, &fakeA2A{ending: tc.ending})
+		r := run(srv.URL)
+		r.ToolUse = true
+		res, err := pollUntilDone(t, g, r)
+		if err != nil || res.Outcome != engine.OutcomeCompleted || res.NoToolCall != tc.noCall || res.CallsPartial != tc.partial || (res.CallsUnread != "") != tc.unread {
+			t.Errorf("%s: %+v, error %v; want %+v", tc.ending, res, err, tc)
+		}
+	}
+	srv, g := startFake(t, &fakeA2A{ending: endingManyCalls})
+	many := run(srv.URL)
+	many.ToolResults = []string{toolPropose}
+	if res, err := pollUntilDone(t, g, many); err != nil || len(res.Calls) != engine.MaxCalls || !res.CallsPartial || res.NoToolCall {
+		t.Errorf("more calls than are returned: %d calls, partial %v, error %v", len(res.Calls), res.CallsPartial, err)
+	}
+	srv, g = startFake(t, &fakeA2A{ending: endingNoCall})
+	if res, err := pollUntilDone(t, g, run(srv.URL)); err != nil || res.NoToolCall {
+		t.Errorf("not asked: %+v, error %v", res, err)
 	}
 }

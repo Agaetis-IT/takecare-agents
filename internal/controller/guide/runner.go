@@ -599,11 +599,11 @@ func (w *Runner) turn(ctx context.Context, c *v1alpha1.TakeCareConversation, g *
 	if err != nil {
 		return failed(rope.PhraseFailed) // nothing is cited that could not be masked
 	}
-	outcome := v1alpha1.TurnAnswered
+	outcome, line := v1alpha1.TurnAnswered, guideagent.ReadsLine(out.Result)
 	if a.Refused {
-		outcome = v1alpha1.TurnRefused // the Guide's own refusal: a completed turn
+		outcome, line = v1alpha1.TurnRefused, "" // the Guide's own refusal: a completed turn
 	}
-	return ending{outcome: outcome, answer: guideagent.Cut(answer), sources: sources, runbook: runbook, edge: a.Edge, dropped: dropped + masked}
+	return ending{outcome: outcome, answer: guideagent.CutWith(answer, line), sources: sources, runbook: runbook, edge: a.Edge, dropped: dropped + masked}
 }
 
 // runUsage is a run's usage as the engine's task reported it, or why it
