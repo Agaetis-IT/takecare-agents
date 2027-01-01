@@ -48,6 +48,6 @@ The shape, with made-up names that are not on your ground:
 
 - `findings`: the findings by what gives first, each its `id` and a `text`, why it matters at this peak, in at most 512 characters.
 - `changes`: each change its `id` and a `text`, one reason, in at most 512 characters.
-- `summaries`: one per peak that has a verdict, in at most 1,024 characters. An empty list when no peak has one.
+- `summaries`: one per peak that has a verdict, in at most 1,024 characters. Each says what gives first, then what gives next, when something does. An empty list when no peak has one.
 
 The texts are plain, in English, with no Markdown. No other field.
