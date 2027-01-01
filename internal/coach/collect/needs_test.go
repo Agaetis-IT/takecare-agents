@@ -362,8 +362,8 @@ func TestNeedsBlind(t *testing.T) {
 // A fixed workload whose baseline ran more pods than will share the peak: how
 // much memory each then needs is not known. Nothing is taken as enough, no
 // value is proposed and the floor has no line; what gives at the least still
-// gives. Up to what a rolling update runs for a moment, the pods are as many
-// (spec 19 §5).
+// gives. Up to what a Deployment's rolling update runs for a moment, the pods
+// are as many; a StatefulSet's runs no extra pod (spec 19 §5).
 func TestFewerPodsThanTheBaseline(t *testing.T) {
 	const (
 		boundMemory = "requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 512Mi}"
@@ -385,6 +385,16 @@ func TestFewerPodsThanTheBaseline(t *testing.T) {
 	}
 	fixed := workload("api", appWith(boundMemory)) + pdb("api", "api", fine)
 	today := func(pods string) string { return strings.ReplaceAll(fixed, "replicas: 2", "replicas: "+pods) }
+	stateful := func(text string) string { return strings.ReplaceAll(text, "Deployment", "StatefulSet") }
+	statefulSeries := func(pods string) []collecttest.Series {
+		out := series(pods)
+		for _, s := range out {
+			for i, row := range s.Rows {
+				s.Rows[i] = stateful(row)
+			}
+		}
+		return out
+	}
 	for _, tc := range []struct {
 		name, objects string
 		series        []collecttest.Series
@@ -400,6 +410,8 @@ func TestFewerPodsThanTheBaseline(t *testing.T) {
 		{"one, and three then", today("1"), series("3"), []string{memoryBlind}, []string{noLine}, nil, isUnknown},
 		{"six, and eight in an update", today("6"), series("8"), nil, []string{line}, nil, isReady},
 		{"six, and nine then", today("6"), series("9"), []string{memoryBlind}, []string{noLine}, nil, isUnknown},
+		{"a StatefulSet of two, and three then", stateful(fixed), statefulSeries("3"), []string{stateful(memoryBlind)}, []string{stateful(noLine)}, nil, isUnknown},
+		{"a StatefulSet of two, as many", stateful(fixed), statefulSeries("2"), nil, []string{stateful(line)}, nil, isReady},
 		{"six at the baseline", fixed, series("6"), []string{memoryBlind}, []string{noLine}, nil, isUnknown},
 		{"which gives at the least", workload("api", appWith("requests: {cpu: 500m}, limits: {memory: 300Mi}")) + pdb("api", "api", fine), series("6"),
 			[]string{memoryBlind}, []string{noLine}, []string{"Deployment/api: projectedMemory=314572800 memoryLimit=314572800"}, isNotReady},
