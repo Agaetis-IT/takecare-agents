@@ -1,3 +1,0 @@
-Added
-
-- The Coach, at the Apprentice level (spec 19, ADR 0031), with two kinds. `TakeCareCoach` (short name `tccoach`) declares the peaks a team expects, each a window in UTC and a load in percent of a baseline, with the margin, the preparation time and when to review. `TakeCarePeakReview` is one review: what gave at the past peaks, what would give at the next ones, a verdict and a summary per peak, the changes a person may apply in Git, and the floor, the capacity that must stay in place. The fields that name a role accept the Coach: the Ranger's models, a verdict's target and the equipment list's instructions.

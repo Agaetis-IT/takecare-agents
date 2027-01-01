@@ -1,3 +1,0 @@
-Added
-
-- The Coach keeps a durable record of each past peak (spec 19 §5.1): the review made after a peak holds in `status.record` the load observed against the baseline, what gave, what could not be seen, the settings in force and TakeCare's own runs during the peak. The operator writes it once, before the agent runs, and the API server refuses to change it afterwards; a record it refuses to store is said in the review's condition `RecordKept`. Each Coach keeps the records of its 32 latest past peaks, however old, and the next review of a peak of the same name gives its last record to the agent, as data.
