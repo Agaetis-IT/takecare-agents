@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -410,6 +409,10 @@ func (r *Reconciler) endpoint(ctx context.Context, c *v1alpha1.TakeCareConnector
 		}
 		ep.URL = AddonURL(c.Spec.MCP.Addon, r.OperatorNamespace, addonPath)
 	default:
+		// Before any call, and any backend: both read the address the same way.
+		if _, ok := parseAddress(c.Spec.MCP.URL); !ok {
+			return nil, r.withoutBackend(ctx, c, st, ReasonAddressNotValid, addressNotValid)
+		}
 		ep.URL = c.Spec.MCP.URL
 		headers, reason, problem, err := headerValues(ctx, r.Client, c)
 		if err != nil {
@@ -418,10 +421,7 @@ func (r *Reconciler) endpoint(ctx context.Context, c *v1alpha1.TakeCareConnector
 		if reason == ReasonSecretNotAllowed {
 			// The gateway reads a backend's header Secrets itself: a refused
 			// one must leave no backend naming it (ADR 0037).
-			if err := r.deleteBackend(ctx, c); err != nil {
-				return nil, err
-			}
-			st.set(ConditionBackendAccepted, false, reason, "no backend: "+problem)
+			return nil, r.withoutBackend(ctx, c, st, reason, problem)
 		}
 		if problem != "" {
 			st.set(v1alpha1.ConditionReachable, false, reason, problem)
@@ -483,6 +483,17 @@ func (r *Reconciler) alertTokenRefused(ctx context.Context, c *v1alpha1.TakeCare
 	return "", nil
 }
 
+// withoutBackend says why a connector cannot be used as it is, once its
+// gateway backend is removed: no agent reaches its server.
+func (r *Reconciler) withoutBackend(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status, reason, problem string) error {
+	if err := r.deleteBackend(ctx, c); err != nil {
+		return err
+	}
+	st.set(ConditionBackendAccepted, false, reason, "no backend: "+problem)
+	st.set(v1alpha1.ConditionReachable, false, reason, problem)
+	return nil
+}
+
 // deleteBackend removes the connector's gateway backend, if any.
 func (r *Reconciler) deleteBackend(ctx context.Context, c *v1alpha1.TakeCareConnector) error {
 	obj := &unstructured.Unstructured{}
@@ -526,15 +537,18 @@ func (r *Reconciler) applyBackend(ctx context.Context, c *v1alpha1.TakeCareConne
 		"takecare.agaetis.fr/connector": c.Name,
 	})
 	obj.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(c, v1alpha1.GroupVersion.WithKind("TakeCareConnector"))})
-	target := map[string]any{keyName: c.Name}
+	spec, target := map[string]any{}, map[string]any{keyName: c.Name}
 	if c.Spec.MCP.Addon != "" {
 		target["static"] = map[string]any{
 			"host": fmt.Sprintf("%s%s.%s.svc.cluster.local", addonNamePrefix, c.Spec.MCP.Addon, r.OperatorNamespace),
 			"port": int64(addonPort), "path": addonPath, "protocol": "StreamableHTTP",
 		}
 	} else {
-		host, port, path, tls := splitURL(c.Spec.MCP.URL)
-		static := map[string]any{"host": host, "port": port, "path": path, "protocol": "StreamableHTTP"}
+		at, ok := parseAddress(c.Spec.MCP.URL)
+		if !ok { // endpoint has refused it already
+			return r.withoutBackend(ctx, c, st, ReasonAddressNotValid, addressNotValid)
+		}
+		static := map[string]any{"host": at.host, "port": at.port, "path": at.path, "protocol": "StreamableHTTP"}
 		// A cluster connector keeps its own backend TLS (ADR 0016): its
 		// front strips any credential.
 		if c.Spec.Cluster == nil {
@@ -545,16 +559,17 @@ func (r *Reconciler) applyBackend(ctx context.Context, c *v1alpha1.TakeCareConne
 				st.set(ConditionBackendAccepted, false, ReasonHeadersUnsupported, problem)
 				return nil
 			}
-			if policies := r.urlPolicies(c, host, tls); policies != nil {
+			if policies := r.urlPolicies(c, at); policies != nil {
 				static["policies"] = policies
 			}
 		}
 		target["static"] = static
+		if c.Spec.Cluster != nil {
+			spec["policies"] = map[string]any{"tls": backendTLS(c, at)}
+		}
 	}
-	obj.Object["spec"] = map[string]any{"mcp": map[string]any{"targets": []any{target}}}
-	if c.Spec.Cluster != nil {
-		obj.Object["spec"].(map[string]any)["policies"] = map[string]any{"tls": backendTLS(c)}
-	}
+	spec["mcp"] = map[string]any{"targets": []any{target}}
+	obj.Object["spec"] = spec
 	if err := apply.Strict(ctx, r.Client, obj); err != nil {
 		return err
 	}
@@ -957,27 +972,6 @@ func resourceName(res v1alpha1.ResourceRef) string {
 	return res.Resource + "." + res.Group
 }
 
-func splitURL(raw string) (host string, port int64, path string, tls bool) {
-	rest := raw
-	if strings.HasPrefix(rest, "https://") {
-		tls, port = true, 443
-		rest = strings.TrimPrefix(rest, "https://")
-	} else {
-		port = 80
-		rest = strings.TrimPrefix(rest, "http://")
-	}
-	hostPort, p, _ := strings.Cut(rest, "/")
-	path = "/" + p
-	host = hostPort
-	if h, portStr, ok := strings.Cut(hostPort, ":"); ok {
-		host = h
-		if p, err := strconv.ParseInt(portStr, 10, 32); err == nil {
-			port = p
-		}
-	}
-	return host, port, path, tls
-}
-
 func (r *Reconciler) writeStatus(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status) error {
 	c.Status.ObservedGeneration = c.Generation
 	if st.discovered {
@@ -1240,6 +1234,9 @@ func callEndpoint(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareC
 	if conn.Spec.MCP.Addon != "" {
 		ep.URL = AddonURL(conn.Spec.MCP.Addon, conn.Namespace, addonPath)
 		return ep, nil
+	}
+	if _, ok := parseAddress(conn.Spec.MCP.URL); !ok {
+		return ep, fmt.Errorf("connector %s: %s", conn.Name, addressNotValid)
 	}
 	ep.URL = conn.Spec.MCP.URL
 	headers, _, problem, err := headerValues(ctx, c, conn)

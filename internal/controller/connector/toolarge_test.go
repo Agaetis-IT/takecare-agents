@@ -224,11 +224,10 @@ func TestABackendRefusedKeepsNoToolSet(t *testing.T) {
 	}
 }
 
-// credentialURLs hold a credential where the gateway backend's host is read
-// from, which its CRD then refuses, and the refusal quotes.
+// credentialURLs hold a credential in a host the operator takes and the
+// gateway backend's CRD refuses, for its capitals, and the refusal quotes.
 var credentialURLs = map[string]string{
-	"with-user":  "https://TOKEN@mcp.example.com/mcp",
-	"with-query": "https://mcp.example.com?key=TOKEN",
+	"in-the-host": "https://TOKEN.example.com/mcp",
 }
 
 const sniField = "spec.mcp.targets[0].static.policies.tls.sni"
@@ -238,7 +237,8 @@ const sniField = "spec.mcp.targets[0].static.policies.tls.sni"
 func TestABackendRefusedQuotesNoValue(t *testing.T) {
 	kind := backendGVK.GroupKind()
 	for name, address := range credentialURLs {
-		host, _, _, _ := splitURL(address)
+		at, _ := parseAddress(address)
+		host := at.host
 		if !strings.Contains(host, "TOKEN") {
 			t.Fatalf("%s: the host %q holds no credential", name, host)
 		}

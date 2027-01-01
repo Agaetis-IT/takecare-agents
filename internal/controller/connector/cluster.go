@@ -4,12 +4,13 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"net/http"
-	"net/url"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -109,19 +110,19 @@ func (r *Reconciler) secretKeys(ctx context.Context, field, namespace, name stri
 // backendTLS is the gateway's TLS to a remote cluster's front: the client
 // certificate and the CA from the connector's Secrets, the server name sent
 // and verified (the URL's host by default).
-func backendTLS(c *v1alpha1.TakeCareConnector) map[string]any {
-	name := c.Spec.Cluster.TLS.ServerName
-	if name == "" {
-		if u, err := url.Parse(c.Spec.MCP.URL); err == nil {
-			name = u.Hostname()
-		}
-	}
-	return map[string]any{
+// The gateway's API takes no IPv6 address as a server name to send: it is
+// then left out, and verified all the same.
+func backendTLS(c *v1alpha1.TakeCareConnector, at address) map[string]any {
+	name := cmp.Or(c.Spec.Cluster.TLS.ServerName, at.host)
+	out := map[string]any{
 		"mtlsCertificateRef":    []any{map[string]any{keyName: c.Spec.Cluster.TLS.ClientCertSecretRef.Name}},
 		"caCertificateRefs":     []any{map[string]any{keyKind: kindSecret, keyName: c.Spec.Cluster.TLS.CASecretRef.Name}},
-		"sni":                   name,
 		"verifySubjectAltNames": []any{name},
 	}
+	if !strings.Contains(name, ":") {
+		out["sni"] = name
+	}
+	return out
 }
 
 // ClusterOf is the cluster a connector reads (ADR 0016 §5): its
