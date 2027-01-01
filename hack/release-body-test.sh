@@ -5,8 +5,8 @@
 # Checks hack/release-body.sh: the body's parts in their order (what's
 # new without its front matter, the CHANGELOG section, the artifacts,
 # the verification), a body without a what's new, a refusal of empty
-# notes and of a what's new without front matter, and the tag the
-# generated notes start from.
+# notes, of a what's new without front matter and of a body over the
+# limit, and the tag the generated notes start from.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -54,6 +54,27 @@ expect "without a what's new, the body opens with the changelog" '## Changelog' 
 fails "empty notes fail" hack/release-body.sh body 0.6.0 ghcr.io/example "$tmp/empty.md" "$tmp/wn.md"
 printf '## Highlights\n\n- One.\n' >"$tmp/bare.md"
 fails "a what's new without front matter fails" hack/release-body.sh body 0.6.0 ghcr.io/example "$tmp/notes.md" "$tmp/bare.md"
+
+# The limit, at the character: NOTES padded with a two-byte letter, so that
+# a count of bytes would refuse the body that just fits.
+limit="$(sed -n 's/^max_body=//p' hack/release-body.sh)"
+chars() { LC_ALL=C tr -d '\200-\277' <"$1" | wc -c | tr -d ' '; }
+pad() { # COUNT
+  cat "$tmp/notes.md"
+  awk -v n="$1" 'BEGIN { for (i = 0; i < n; i++) printf "é"; print "" }'
+}
+pad 0 >"$tmp/long.md"
+hack/release-body.sh body 0.6.0 ghcr.io/example "$tmp/long.md" >"$tmp/out.md"
+room=$((limit - $(chars "$tmp/out.md")))
+pad "$room" >"$tmp/long.md"
+rc=0
+hack/release-body.sh body 0.6.0 ghcr.io/example "$tmp/long.md" >"$tmp/out.md" 2>"$tmp/err" || rc=$?
+expect "a body at the limit passes" "0 ${limit}" "${rc} $(chars "$tmp/out.md")"
+pad "$((room + 1))" >"$tmp/long.md"
+rc=0
+hack/release-body.sh body 0.6.0 ghcr.io/example "$tmp/long.md" >"$tmp/out.md" 2>"$tmp/err" || rc=$?
+expect "a body one character over the limit fails and prints nothing" "1 0" "${rc} $(chars "$tmp/out.md")"
+expect "the refusal gives the size and the limit" 1 "$(grep -c "is $((limit + 1)) characters, over the limit of ${limit}:" "$tmp/err")"
 
 expect "the identity of a final" "$id" "$(hack/release-body.sh identity 0.6.0)"
 expect "the identity of a release candidate" "${id}-rc.1" "$(hack/release-body.sh identity 0.6.0-rc.1)"

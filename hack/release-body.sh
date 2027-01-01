@@ -11,6 +11,7 @@
 #       section NOTES (hack/release-notes.sh), the artifacts and how to
 #       verify them. GitHub's generated notes come after it: gh release
 #       create --generate-notes appends them to the body it is given.
+#       Fails, printing no body, when it is over max_body characters.
 #   hack/release-body.sh previous-final VERSION
 #       reads tags (v<SemVer>) on stdin and prints the newest final tag
 #       before VERSION's final version: v0.5.0 for 0.6.0 and 0.6.0-rc.1.
@@ -29,6 +30,11 @@ set -euo pipefail
 images=(operator mcp-report-slack demo-app mcp-corpus mcp-map mcp-front mcp-history mcp-code mcp-releases)
 charts=(takecare-crds takecare takecare-cluster)
 workflow=https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml
+# The longest body accepted, in characters. GitHub refuses a body over
+# 65,536 characters in an issue, a pull request or a comment; it does not
+# document the limit of a Discussion, which a final release opens with this
+# same body. Its generated notes come on top of these characters.
+max_body=60000
 
 identity() {
   local version="$1"
@@ -109,6 +115,19 @@ cosign verify --certificate-identity '${id}' \\
 EOF
 }
 
+# bounded_body prints the body, or fails with its size when it is too long.
+bounded_body() {
+  local text size
+  text="$(set -e; body "$@")" || return 1
+  # Characters in any locale: the bytes that do not continue a UTF-8 one.
+  size="$(printf '%s\n' "$text" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')"
+  if ((size > max_body)); then
+    echo "release-body: the body is ${size} characters, over the limit of ${max_body}: shorten the version's CHANGELOG section (docs/release.md step 2)" >&2
+    return 1
+  fi
+  printf '%s\n' "$text"
+}
+
 previous_final() {
   local final="${1%%-*}" prev
   prev="$(grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
@@ -122,7 +141,7 @@ previous_final() {
 
 case "${1:-}" in
   body)
-    body "${2:?usage: $0 body VERSION REGISTRY NOTES [WHATS_NEW]}" "${3:?registry}" "${4:?notes}" "${5:-}"
+    bounded_body "${2:?usage: $0 body VERSION REGISTRY NOTES [WHATS_NEW]}" "${3:?registry}" "${4:?notes}" "${5:-}"
     ;;
   previous-final)
     previous_final "${2:?usage: $0 previous-final VERSION <tags}"
