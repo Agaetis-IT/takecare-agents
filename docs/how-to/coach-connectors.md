@@ -63,6 +63,10 @@ To declare the next one earlier, add it beside the past one, under another name;
 
 The Coach reads VerticalPodAutoscalers only where the connector lists them. On a cluster that uses them, add `{group: autoscaling.k8s.io, resource: verticalpodautoscalers}` to its `extraResources`; without it, a review cannot tell whether a request moves at the peak, and says so (`VPANotListed`). On a cluster without their CRD, leave them out: the connector would not be `Ready`.
 
+## A workload that runs fewer replicas than at its baseline
+
+For a workload without an autoscaler, the Coach takes the memory a pod used during the baseline and multiplies it by the load. When more pods ran then than will at the peak, each one will carry more than that, and the Coach does not guess how much: the review says `NoBaselineData` on the workload, the peak is `Unknown` unless something gives, and the floor has no line for it. A rolling update during the baseline does the same, since it runs one more pod for a moment. Give the peak an explicit `baseline` of a time when the workload ran as many replicas as now, without a deployment, or set the replicas back before the peak.
+
 ## How many peaks to declare
 
 The floor holds one line per future peak and workload, about 1,000 at most in all: keep the future peaks under 1,000 divided by the workloads of the scope, 10 peaks for 100 workloads. A peak that does not fit has no line, and `status.floorIncomplete` says so for the whole scope (`FloorTooLarge`). A peak that is not valid (`PeaksValid` is `False`) is not reviewed, and stays there as `NotReviewed`, for the whole scope too.

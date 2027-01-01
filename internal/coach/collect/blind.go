@@ -44,9 +44,10 @@ var (
 	// nodeChecks are a layer a review may be without (spec 19 §5.5).
 	nodeChecks = []v1alpha1.PeakCheck{v1alpha1.CheckNodeCapacity, v1alpha1.CheckNodeHeadroom, v1alpha1.CheckNodeAutoscaling, v1alpha1.CheckPodAddresses, v1alpha1.CheckNodeFit}
 	// needChecks compare the projected need with a bound, and boxChecks are
-	// those that need each container's.
-	needChecks = without(usageChecks, nodeChecks...)
-	boxChecks  = []v1alpha1.PeakCheck{v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom, v1alpha1.CheckLimitRange, v1alpha1.CheckRequestUse, v1alpha1.CheckLimitUse, v1alpha1.CheckVPAMax}
+	// those that need each container's; memoryChecks need its memory.
+	needChecks   = without(usageChecks, nodeChecks...)
+	boxChecks    = []v1alpha1.PeakCheck{v1alpha1.CheckQuota, v1alpha1.CheckQuotaHeadroom, v1alpha1.CheckLimitRange, v1alpha1.CheckRequestUse, v1alpha1.CheckLimitUse, v1alpha1.CheckVPAMax}
+	memoryChecks = without(boxChecks, v1alpha1.CheckRequestUse)
 )
 
 // blinds are the checks each kind feeds: what is blind when it is not

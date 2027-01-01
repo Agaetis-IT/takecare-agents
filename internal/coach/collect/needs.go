@@ -184,6 +184,10 @@ func (s *space) weigh(rv *review, peak v1alpha1.PeakName, w *workload, u *usage,
 	if slices.ContainsFunc(figures, func(f figure) bool { return f.lost }) {
 		rv.blindWorkload(peak, v1alpha1.PeakBlindNoBaselineData, w.ref, boxChecks)
 	}
+	if row := (series{kind: string(w.ref.Kind), name: w.ref.Name}); u.answers[QueryReplicas].has(row) && slices.ContainsFunc(figures, func(f figure) bool { return f.low }) {
+		// Without the count, the blind spot is the query's.
+		rv.blindWorkload(peak, v1alpha1.PeakBlindNoBaselineData, w.ref, memoryChecks)
+	}
 	if w.leveled() && slices.ContainsFunc(figures, func(f figure) bool { return f.moved }) {
 		// VPA 1.8.1 bounds a container's request without the pod's own.
 		rv.blindWorkload(peak, v1alpha1.PeakBlindAnswerUnknown, w.ref, boxChecks)
@@ -312,13 +316,13 @@ func (s *space) limitUse(rv *review, peak v1alpha1.PeakName, w *workload, v *vpa
 		// The VPA sets the limit too: its maximum is what may rise, for the
 		// pods it changes, unless the LimitRange stops it first.
 		var raise []v1alpha1.PeakChange
-		if created && (f.cap == 0 || f.enough(rv.headroom) <= f.cap) {
+		if created && !f.low && (f.cap == 0 || f.enough(rv.headroom) <= f.cap) {
 			raise = s.raiseVPA(rv, peak, v, f)
 		}
 		found.add(times(f.need, limit), raise, append(group, v.fact("spec.resourcePolicy"))...)
 		return nil
 	}
-	if !w.raisable(f) {
+	if f.low || !w.raisable(f) {
 		found.add(times(f.need, limit), nil, group...)
 		return nil
 	}
@@ -368,7 +372,7 @@ func (s *space) vpaMax(rv *review, peak v1alpha1.PeakName, v *vpa, f *figure, fo
 			v1alpha1.PeakFact{Name: "requestAtRangeMax", Value: written(f.r, ranged), From: f.path + ".resources"})
 	}
 	var raise []v1alpha1.PeakChange
-	if !overRange {
+	if !overRange && !f.low {
 		raise = s.raiseVPA(rv, peak, v, f)
 	}
 	least := ranged

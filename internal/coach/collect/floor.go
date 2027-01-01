@@ -31,7 +31,7 @@ func (s *space) capacity(rv *review, peak v1alpha1.PeakName, w *workload, u *usa
 	switch {
 	case s.byReplicas(w):
 		return room{why: v1alpha1.FloorProjectionByReplicas}
-	case rv.partly, s.hpaUnread, figures == nil, slices.ContainsFunc(w.hpas, (*autoscaler).stopped), slices.ContainsFunc(figures, func(f figure) bool { return f.r == corev1.ResourceMemory && !f.known }):
+	case rv.partly, s.hpaUnread, figures == nil, slices.ContainsFunc(w.hpas, (*autoscaler).stopped), slices.ContainsFunc(figures, func(f figure) bool { return f.r == corev1.ResourceMemory && (!f.known || f.low) }):
 		return room{why: v1alpha1.FloorProjectionBlind}
 	case len(w.containers) > v1alpha1.MaxFloorContainers:
 		return room{why: v1alpha1.FloorTooLarge}

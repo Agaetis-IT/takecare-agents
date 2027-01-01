@@ -221,7 +221,7 @@ func TestProjection(t *testing.T) {
 		{"a request only a VPA gives", workload("api", bare) + vpa("v", "Initial", "", recommended) + pdb("api", "api", fine), 200, 20, cpu("0.31"), []string{hfix + "projectedPods=3 replicas=2"}, nil},
 		{"an autoscaler's CPU under a VPA: by replicas", scaled + vpa("v", "", "", recommended), 300, 20, running("3"),
 			[]string{hmax + "projectedPods=9 maxReplicas=8", "V-HPA/winter-sales/shop/Deployment/api Tight VerticalPodAutoscaler/v: sharedCpuMetrics=1"}, []string{by}},
-		{"scaled to zero today, in use then", strings.Replace(fixed, "replicas: 2", "replicas: 0", 1), 100, 20, cpu("0.5"), []string{hfix + "projectedPods=1 replicas=0"}, nil},
+		{"scaled to zero today, in use then", strings.Replace(fixed, "replicas: 2", "replicas: 0", 1), 100, 20, answers(is(collect.QueryCPU, apiRow+" 0.5"), is(collect.QueryReplicas, apiRow+" 1")), []string{hfix + "projectedPods=1 replicas=0"}, nil},
 
 		{"one pod today, two at the peak, no budget", one(workload("api", limitless) + hpa("api", "api", cpuTarget, healthy)), 200, 20, cpu("0.3"), []string{dnone + "pods=2"}, nil},
 		{"needed past the maximum: one pod alone", strings.Replace(one(workload("api", limitless)+hpa("api", "api", cpuTarget, healthy)), "maxReplicas: 8", "maxReplicas: 1", 1), 200, 20, cpu("0.3"),

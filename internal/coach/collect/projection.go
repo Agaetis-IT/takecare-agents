@@ -39,7 +39,7 @@ var baselines = reading{empty: v1alpha1.PeakBlindNoBaselineData, feeds: []feed{
 	{QueryPending, needChecks},
 	// Only this one says whether QueryCPU's total is whole.
 	{QueryCPUByContainer, needChecks},
-	{QueryMemory, without(boxChecks, v1alpha1.CheckRequestUse)},
+	{QueryMemory, memoryChecks},
 }}
 
 // pods is a count of them, and what says so.

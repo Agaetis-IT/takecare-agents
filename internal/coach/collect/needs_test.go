@@ -359,6 +359,69 @@ func TestNeedsBlind(t *testing.T) {
 	}
 }
 
+// A fixed workload whose baseline ran more pods than will share the peak: how
+// much memory each then needs is not known. Nothing is taken as enough, no
+// value is proposed and the floor has no line; what gives at the least still
+// gives (spec 19 §5).
+func TestFewerPodsThanTheBaseline(t *testing.T) {
+	const (
+		boundMemory = "requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 512Mi}"
+		memoryBlind = "NoBaselineData Deployment/api: [R-QUO R-HEAD R-LIM U-LIM V-MAX]"
+		line        = "winter-sales Deployment/api 1 300m 300m app=300Mi"
+	)
+	// The audit's own: 200 MiB a pod, 150 % of the load.
+	series := func(pods string) []collecttest.Series {
+		return answers(is(collect.QueryCPU, apiRow+" 0.2"), is(collect.QueryMemory, appRow+" 209715200"), is(collect.QueryReplicas, apiRow+" "+pods))
+	}
+	ready := func(t *testing.T, objects string, in []collecttest.Series) collect.Result {
+		t.Helper()
+		res := reviewed(t, loaded(t, 150), objects, in)
+		admitted(t, res)
+		return res
+	}
+	fixed := workload("api", appWith(boundMemory)) + pdb("api", "api", fine)
+	for _, tc := range []struct {
+		name, objects string
+		series        []collecttest.Series
+		blind, floor  []string
+		ulim          []string
+	}{
+		{"as many", fixed, series("2"), nil, []string{line}, nil},
+		{"fewer at the baseline", fixed, series("1"), nil, []string{line}, nil},
+		{"one more at the baseline", fixed, series("3"), []string{memoryBlind}, []string{noLine}, nil},
+		{"six at the baseline", fixed, series("6"), []string{memoryBlind}, []string{noLine}, nil},
+		{"which gives at the least", workload("api", appWith("requests: {cpu: 500m}, limits: {memory: 300Mi}")) + pdb("api", "api", fine), series("6"),
+			[]string{memoryBlind}, []string{noLine}, []string{"Deployment/api: projectedMemory=314572800 memoryLimit=314572800"}},
+		{"against the pod's own limit", workload("api", "resources: {limits: {memory: 300Mi}}, "+appWith("requests: {cpu: 500m}")) + pdb("api", "api", fine), series("6"),
+			[]string{memoryBlind}, []string{noLine}, []string{"Deployment/api: projectedMemory=314572800 memoryLimit=314572800"}},
+		{"none today, two then, one needed", strings.Replace(fixed, "replicas: 2", "replicas: 0", 1), series("2"), []string{memoryBlind}, []string{noLine}, nil},
+		{"the count not read", fixed, answers(is(collect.QueryReplicas, "")), []string{"NoSeries Deployment/api: " + projected}, []string{noLine}, nil},
+		{"an autoscaler adds pods", fixed + hpa("api", "api", cpuTarget, healthy), series("6"), nil, []string{"winter-sales Deployment/api - 429m 54m app=200Mi"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := ready(t, tc.objects, tc.series)
+			expect(t, "blind spots", unmeasured(t, res), tc.blind)
+			expect(t, "floor", floor(res), tc.floor)
+			expect(t, "U-LIM", only(res, v1alpha1.CheckLimitUse), tc.ulim)
+			if v := res.Verdicts[0].Verdict; len(tc.blind) > 0 && v == v1alpha1.PeakReady {
+				t.Errorf("verdict %s on a need that is too low", v)
+			}
+		})
+	}
+
+	// A VPA's own bound and the quota it weighs on are judged on the least.
+	moved := workload("api", appWith("requests: {cpu: 500m, memory: 256Mi}")) + pdb("api", "api", fine) +
+		vpa("v", "", "{containerName: app, maxAllowed: {memory: 280Mi}}", "{containerRecommendations: [{containerName: app, target: {cpu: 300m, memory: 260Mi}}]}") +
+		quota("", "requests.memory: 513Mi", "requests.memory: 512Mi")
+	most, added := "VerticalPodAutoscaler/v: projectedMemory=314572800 maxAllowed=293601280", "ResourceQuota/team: quotaHard=537919488 quotaUsed=536870912 projectedAdded=50331648"
+	res := ready(t, moved, series("2"))
+	expect(t, "V-MAX", only(res, v1alpha1.CheckVPAMax), []string{most, vpaBound + "memory: 280Mi -> 360Mi"})
+	expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), []string{added, quotaValue + "[requests.memory]: 513Mi -> 560Mi"})
+	res = ready(t, moved, series("6"))
+	expect(t, "V-MAX", only(res, v1alpha1.CheckVPAMax), []string{most})
+	expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), []string{added})
+}
+
 // A baseline that does not hold the whole use shows what gives, and no
 // value: one read from it would be too low.
 func TestNoValueFromAPart(t *testing.T) {
