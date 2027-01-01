@@ -396,6 +396,9 @@ func (t *Trainer) plantedNow(ctx context.Context) (*Planted, error) {
 // HealCommand is the command that deletes the planted flaw.
 func (t *Trainer) HealCommand() string { return t.command("pisteur --heal") }
 
+// ReviewCommand is the command that judges the Kiné's review alone.
+func (t *Trainer) ReviewCommand() string { return t.command("verdict --review") }
+
 // planted is what is planted on c, nil when nothing is.
 func (t *Trainer) planted(ctx context.Context, c *Cluster) (*Planted, error) {
 	r, err := t.NewPlants(c)

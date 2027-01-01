@@ -72,10 +72,10 @@ func (t *Trainer) Up(ctx context.Context, modelKey []byte) error {
 	}
 	_, _ = fmt.Fprintf(t.Out, "the training ground %s is ready (%s). Its kubeconfig: %s\n"+
 		"  takecare status --kubeconfig %s   shows it\n"+
-		"  takecare training incident         starts the incident of the demo's scenario\n"+
-		"  takecare training reset            brings the demo back to its healthy state\n"+
-		"  takecare training down             deletes it\n",
-		t.Name, t.Version, t.Kubeconfig(), shellQuote(t.Kubeconfig()))
+		"  %s   starts the incident of the demo's scenario\n"+
+		"  %s      brings the demo back to its healthy state\n"+
+		"  %s       deletes it\n",
+		t.Name, t.Version, t.Kubeconfig(), shellQuote(t.Kubeconfig()), t.command("incident"), t.command("reset"), t.command("down"))
 	return nil
 }
 
@@ -402,7 +402,7 @@ func (t *Trainer) Down(ctx context.Context, confirm func(what string) bool) erro
 	}
 	_, _ = fmt.Fprintf(t.Out, "deleted %s\n", what)
 	if left {
-		_, _ = fmt.Fprintf(t.Out, "the state directory stays: another takecare training up made it again meanwhile\n")
+		_, _ = fmt.Fprintf(t.Out, "the state directory stays: another %s made it again meanwhile\n", t.command("up"))
 	}
 	return nil
 }

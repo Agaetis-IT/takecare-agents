@@ -241,7 +241,7 @@ func (t *Trainer) Review(ctx context.Context, inv *v1alpha1.TakeCareInvestigatio
 		return nil, err
 	}
 	if inv == nil {
-		d, since, err := incident(ctx, v)
+		d, since, err := t.incident(ctx, v)
 		if err != nil {
 			return nil, err
 		}

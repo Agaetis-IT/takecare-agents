@@ -326,16 +326,17 @@ func (c *Cluster) releaseStatus(ctx context.Context, release string) string {
 // progress. A release never installed is uninstalled; one that was is
 // rolled back to its last revision.
 func (t *Trainer) wayOut(release, status string) (string, bool) {
-	kube := " -n " + Namespace + " --kubeconfig " + shellQuote(t.Kubeconfig())
+	verb := ""
 	switch status {
 	case "pending-install":
-		return "Once no takecare training up runs, clear it with:\n  helm uninstall " + release + kube +
-			"\nthen run takecare training up again (or takecare training down, then up).", true
+		verb = "uninstall"
 	case "pending-upgrade", "pending-rollback":
-		return "Once no takecare training up runs, clear it with:\n  helm rollback " + release + kube +
-			"\nthen run takecare training up again (or takecare training down, then up).", true
+		verb = "rollback"
+	default:
+		return "", false
 	}
-	return "", false
+	return fmt.Sprintf("Once no %[1]s runs, clear it with:\n  helm %[2]s %[3]s -n %[4]s --kubeconfig %[5]s\nthen run %[1]s again (or %[6]s, then %[1]s).",
+		t.command("up"), verb, release, Namespace, shellQuote(t.Kubeconfig()), t.command("down")), true
 }
 
 // shellQuote quotes a path for a command the user is told to run: the
