@@ -35,7 +35,14 @@
 #
 # Writes coach-report-<date>.json to BENCH_DIR (default test/bench; ids,
 # counts, verdicts and metrics, never a text of the agent's) and prints the
-# table. A series where no review was Completed fails, whatever BENCH_MIN.
+# table. When a pass is not ok, coach-words-<date>.txt beside it holds the
+# agent's own words that the player scored in that pass (the lines summary,
+# reading and reason; 8 KiB a pass at most), so that its failure can be
+# explained once the cluster is gone; a series that stops early leaves it
+# too. Nothing for a pass that is ok, no file when all are. This is for the
+# demo's own scenery alone, whose names and figures are made up, and that
+# file is never committed.
+# A series where no review was Completed fails, whatever BENCH_MIN.
 # BENCH_SCENARIO=<id> plays another scenario than peak-ceiling. BENCH_MIN=<k>
 # exits 1 below k passes ok. BENCH_MAX_COST=<USD> is checked after every
 # model run, the two of a pass and the last included: the bench stops when
@@ -85,7 +92,7 @@ export KUBECONFIG="${PWD}/bin/takecare-demo.kubeconfig"
 
 log() { printf '\033[1;34m==>\033[0m %s %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 dump_armed=false
-report=""
+report="" minute=""
 die() {
   printf '\033[1;31merror:\033[0m %s\n' "$*" >&2
   if $dump_armed; then
@@ -124,9 +131,30 @@ resume() {
     fi
   done <"$WORK/intendants"
 }
+# keep_words FILE: adds the agent's words of a scored pass to the series',
+# under the pass's number and its review's name. WORDS_MAX bytes a pass, the
+# heading and the note of a cut included; a line is kept whole or not at all.
+WORDS_MAX=8192
+keep_words() {
+  "$scorer" words -peakreview "$1" >"$WORK/said.txt" || return 1
+  LC_ALL=C awk -v head="## pass ${i}: $(jq -r .metadata.name "$1")" -v max="$WORDS_MAX" '
+    BEGIN { note = "(the rest is cut)"; print head; size = length(head) + 1 + length(note) + 1 }
+    { size += length($0) + 1 }
+    size > max { print note; exit }
+    { print }
+    END { if (NR == 0) print "(no words of the agent)" }' "$WORK/said.txt" >>"$WORK/words.txt"
+}
 finish() {
   # A second signal does not cut the restoration.
   trap '' INT TERM HUP
+  if [[ -s "$WORK/words.txt" ]]; then
+    local words="${BENCH_DIR:-test/bench}/coach-words-${minute:-$(date -u +%Y-%m-%dT%H%MZ)}.txt"
+    if mkdir -p "$(dirname "$words")" && cp "$WORK/words.txt" "$words"; then
+      log "the agent's words of the passes not ok, never to be committed: ${words}"
+    else
+      log "could not write ${words}"
+    fi
+  fi
   if [[ -n "$FORMER" ]]; then
     log "putting the demo back, please wait: Ctrl-C does not cut it, and it can take minutes"
     kubectl -n "$NS" delete takecarecoach "$COACH" --ignore-not-found --timeout=120s >/dev/null || log "could not remove the Coach ${COACH}"
@@ -339,6 +367,9 @@ EOF
     + {declared: ($de[0].status | {phase, published: (.published.ok // false), checks: (.findings // [] | map(.check) | unique)} + usage)}' \
     "$WORK/rv.json" >>"$WORK/runs.jsonl"
   log "pass ${i}/${N}: $(tail -1 "$WORK/runs.jsonl" | jq -r '"\(.phase), ok \(.ok), score \(.score), verdict \(.verdict // "-"), checks \(.checks | join(" ")), \(.durationSeconds // "-") s; its Coach'"'"'s own review \(.declared.phase), published \(.declared.published)"')"
+  if [[ "$(tail -1 "$WORK/runs.jsonl" | jq .ok)" != true ]]; then
+    keep_words "$WORK/rv.json" || log "the agent's words of pass ${i} could not be kept"
+  fi
   spend "$(tail -1 "$WORK/runs.jsonl" | jq -r .cost)" "the scored run of pass ${i}"
   dearest="$(jq -n "[$dearest, $total - $before] | max")"
   ((i == N)) || short "$dearest" "pass $((i + 1))"
@@ -347,7 +378,8 @@ done
 
 model="$(kubectl get takecareplatform -o json | jq -r '.items[0].spec.models[0].model')"
 mkdir -p "${BENCH_DIR:=test/bench}"
-report="${BENCH_DIR}/coach-report-$(date -u +%Y-%m-%dT%H%MZ).json"
+minute="$(date -u +%Y-%m-%dT%H%MZ)"
+report="${BENCH_DIR}/coach-report-${minute}.json"
 jq -s --arg model "$model" --arg commit "$(git rev-parse HEAD)" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg scenario "${ID}@$(sed -n 's/^version: *//p' "$SCENARIO")" --argjson planned "$N" --arg stopped "$stopped" --arg cap "$MAX_COST" \
   --argjson exceeded "$exceeded" --slurpfile unscored "$WORK/unscored.json" '

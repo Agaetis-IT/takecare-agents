@@ -6,12 +6,13 @@
 # scenario player, hack/demo.sh and hack/dump.sh
 # (hack/testdata/bench-coach/): no cluster, no model, no wait. Covered: a
 # good series passes its bar and writes a report without a text of the
-# agent's; each scenario's scenery, Coach and expected checks; a pass whose
-# findings are not the scenery's, one the player fails and one that did not
-# complete are not ok; a Coach that gets no review of its own stops the
-# bench; the cost cap is checked after every run, the first and the last
-# included, and says when it is exceeded; a window too far away is not
-# waited for; a demo that is not Ready or that has a Coach stops it before
+# agent's; a pass that is not ok, and it alone, has the agent's words in a
+# file beside the report, bounded, also when the series stops early; each
+# scenario's scenery, Coach and expected checks; a pass whose findings are
+# not the scenery's, one the player fails and one that did not complete are
+# not ok; a Coach that gets no review of its own stops the bench; the cost
+# cap is checked after every run, the first and the last included, and says
+# when it is exceeded; a window too far away is not waited for; a demo that is not Ready or that has a Coach stops it before
 # any change; the demo is put back, and its Intendants once the Coach's
 # agent is gone, which a read that failed does not say; a second signal does
 # not cut that; an Intendant suspended already is named.
@@ -72,6 +73,8 @@ is() {
   if [[ "$2" == "$3" ]]; then echo "PASS  $1"; else printf 'FAIL  %s: got %s, want %s\n' "$1" "$2" "$3"; failed=1; fi
 }
 report() { jq -c "$1" "$dir"/reports/coach-report-*.json 2>&1 || true; }
+# words: the files of the agent's words, one a line.
+words() { find "$dir/reports" -name 'coach-words-*' 2>/dev/null; }
 # changes: what the bench changed on the demo, in order.
 changes() { grep -E '^(demo |apply |kubectl .*delete )' <<<"$calls" | sed -E 's/^kubectl -n takecare-system //; s/ --.*//' | paste -sd ';' -; }
 
@@ -81,6 +84,7 @@ is "the report: the scenario, the counts and the cost of both runs of each pass"
   "$(report '[.bench, .scenario, .n, .ok, .played, .totalCost, .median.durationSeconds, .runs[0].checks, .runs[0].declared.published]')" \
   '["coach","peak-ceiling@1",2,2,2,0.04,40,["D-ZERO","H-MAX","P-HPA","R-QUO"],true]'
 is "no text of the agent's is in the report" "$(grep -c 'a text of the agent' "$dir"/reports/coach-report-*.json || true)" 0
+is "no file of words when every pass is ok, and none asked for" "$(words | wc -l | tr -d ' ') $(grep -c '^player words' <<<"$calls" || true)" "0 0"
 is "one incident, a new Coach at each pass, then the demo put back" "$(changes)" \
   "demo scenario peak-ceiling;demo incident;delete takecarecoach coach;apply TakeCareCoach;apply TakeCarePeakReview;delete takecarecoach coach;apply TakeCareCoach;apply TakeCarePeakReview;delete takecarecoach coach;delete takecareconnector bench-metrics-mute;demo scenario proxy-timeout"
 # steps: the Intendants' patches, and what must be around them.
@@ -108,6 +112,25 @@ play "another finding" 1 STUB_CHECKS="D-ZERO H-MAX N-CAP P-HPA R-QUO" BENCH_MIN=
 check "a pass with a finding the scenery is not made for is not ok" 1 "0/1 ok, under BENCH_MIN=1"
 play "a score that fails" 1 STUB_SCORE=false BENCH_MIN=1
 check "a pass the player fails is not ok" 1 "0/1 ok, under BENCH_MIN=1"
+is "its words are kept under its number and its review's name" \
+  "$(sed -E 's/bench-coach-[0-9]+-/bench-coach-T-/; s/, é0+$//' "$(words)" | paste -sd '|' -)" "## pass 1: bench-coach-T-1|summary next: a text of the agent, line 1"
+is "beside the report, of the same date" "$(basename "$(words)" .txt | sed 's/words/report/').json" "$(basename "$dir"/reports/coach-report-*.json)"
+is "neither the report nor the output holds them" "$(cat "$dir"/reports/coach-report-*.json - <<<"$out" | grep -c 'a text of the agent' || true)" 0
+play "one pass of three" 3 STUB_SCORE=false:2
+check "a pass that is not ok does not stop the series" 0 "OK: 2/3"
+is "only the pass that is not ok has its words kept" "$(grep '^## ' "$(words)" | sed -E 's/: .*//' | paste -sd '|' -)" "## pass 2"
+play "many words" 2 STUB_SCORE=false STUB_WORDS=100
+awk -v to="$dir/pass" '/^## pass /{n++} {print > (to n)}' "$(words)"
+is "the words are cut at 8 KiB a pass, after a whole line, and the file says so" \
+  "$(for f in "$dir"/pass?; do
+    size="$(wc -c <"$f")"
+    echo "$((size > 7900 && size <= 8192)) $(tail -1 "$f") $(grep -cvE '^(## pass |\(the rest|summary next: .*0{200}$)' "$f" || true)"
+  done | paste -sd '|' -)" "1 (the rest is cut) 0|1 (the rest is cut) 0"
+play "no words" 1 STUB_SCORE=false STUB_WORDS=0
+is "a pass without words says so" "$(tail -1 "$(words)")" "(no words of the agent)"
+play "a stop after a pass not ok" 2 STUB_SCORE=false STUB_DECLARED=first
+check "a series that stops before its report" 1 "pass 2: the Coach got no PeakDeclared review"
+is "leaves the words of the passes before" "$(grep -c '^## pass 1: ' "$(words)") $(find "$dir/reports" -name '*.json' | wc -l | tr -d ' ')" "1 0"
 play "nothing played" 2 STUB_PHASE=Failed BENCH_MIN=0
 check "no review Completed fails even under BENCH_MIN=0" 1 "no review was played" "demo scenario proxy-timeout"
 play "no review of its own" 1 STUB_DECLARED=none
@@ -160,5 +183,5 @@ is "and no other" "$(grep -o 'delete .*' <<<"$out" | grep -c shop || true)" 0
 play "an unknown scenario" 1 BENCH_SCENARIO=proxy-timeout
 check "a scenario that is not the Coach's is refused" 1 "BENCH_SCENARIO must be"
 
-((checked == 43)) || { echo "FAIL  ${checked} checks ran, want 43"; failed=1; }
+((checked == 53)) || { echo "FAIL  ${checked} checks ran, want 53"; failed=1; }
 exit "$failed"

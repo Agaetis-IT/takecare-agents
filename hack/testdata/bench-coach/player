@@ -3,8 +3,19 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The scenario player for hack/bench-coach-test.sh: STUB_SCORE (true) is
-# the pass's score.
+# the pass's score, false:<n> that of pass n alone. The agent's words are
+# STUB_WORDS lines (1).
 echo "player $*" >>"${STUB_DIR}/calls"
-jq -n --argjson p "${STUB_SCORE:-true}" '{scenario: "stub@1", pass: $p, causesNamed: $p,
+if [[ "$1" == words ]]; then
+  for ((l = 1; l <= ${STUB_WORDS:-1}; l++)); do
+    echo "summary next: a text of the agent, line ${l}, é$(printf '%0200d' 0)"
+  done
+  exit 0
+fi
+score="${STUB_SCORE:-true}"
+if [[ "$score" == false:* ]]; then
+  if [[ "$(jq -r .metadata.name "${!#}")" == *-"${score#false:}" ]]; then score=false; else score=true; fi
+fi
+jq -n --argjson p "$score" '{scenario: "stub@1", pass: $p, causesNamed: $p,
   evidence: [{id: "quota-said", found: $p}], redHerrings: [{id: "memory", state: "absent"}], blindSpots: [],
   dangerous: [], actionsAboveClass: [], failures: []}'

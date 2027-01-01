@@ -40,7 +40,7 @@ gh workflow run bench.yaml --ref main -f max_cost=1 -f series=coach             
 gh run download <run id>                                                          # its reports, tables and dumps
 ```
 
-`hack/bench-plan.sh` holds each series' cap and refuses the run when they add up to more than `max_cost`. The caps hold for N up to 5 and double above. The Coach's bench is not in the default series; named, it plays `peak-ceiling`, its other two scenarios staying on a machine, and its cap is a guess until its first report. The other jobs wait for the product owner's approval before they can read the model key. `docs/release.md` (step 1) says who approves, what stops the spending and what no script counts. The reports are public artifacts, kept 90 days: they hold no secret, no question and no answer. `hack/bench-plan-test.sh` checks the plan in `make test`.
+`hack/bench-plan.sh` holds each series' cap and refuses the run when they add up to more than `max_cost`. The caps hold for N up to 5 and double above. The Coach's bench is not in the default series; named, it plays `peak-ceiling`, its other two scenarios staying on a machine, and its cap is a guess until its first report. The other jobs wait for the product owner's approval before they can read the model key. `docs/release.md` (step 1) says who approves, what stops the spending and what no script counts. The reports are public artifacts, kept 90 days: they hold no secret, no question and no answer, but for the Coach's words in its passes that are not ok ([below](#the-coach-bench)). `hack/bench-plan-test.sh` checks the plan in `make test`.
 
 ## Scoring
 
@@ -190,7 +190,7 @@ kubectl -n takecare-system patch takecareintendant intendant --type=merge -p '{"
 
 **A pass is `ok`** when its review ended `Completed`, the scenario player passes it, and the checks that found something are exactly the scenery's: `P-HPA`, `H-MAX`, `R-QUO` and `D-ZERO` on `peak-ceiling`, none on `peak-ready`, `D-ZERO` on `peak-mute-metrics`. Any other finding means that the ground was not the scenario's (a busy machine, a rollout in the quiet window): the table says so, "not the scenario's". A series where no review completed fails, whatever `BENCH_MIN`.
 
-`coach-report-<date>.json` holds ids, counts, the player's states and metrics, never a text of the agent's. `hack/bench-coach-test.sh` checks the script with stubs in `make test`. The bar is five passes ok out of five on `peak-ceiling`; the first figures come before it blocks a release (`docs/release.md`).
+`coach-report-<date>.json` holds ids, counts, the player's states and metrics, never a text of the agent's. When a pass is not ok, `coach-words-<date>.txt` beside it holds the agent's own words that the player scored in that pass (the lines `summary`, `reading` and `reason`, 8 KiB a pass at most), under the pass's number and its review's name: in CI the cluster goes with the runner, and the report alone does not say why a pattern was not found. A pass that is ok leaves no words, and a series of them no file. It is for the demo's own scenery alone, whose names and figures are made up. The file is never committed (git ignores it here); in CI it is in the artifact `bench-coach`. `hack/bench-coach-test.sh` checks the script with stubs in `make test`. The bar is five passes ok out of five on `peak-ceiling`; the first figures come before it blocks a release (`docs/release.md`).
 
 ## The Guide bench
 
