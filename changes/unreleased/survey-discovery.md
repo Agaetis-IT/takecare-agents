@@ -1,5 +1,0 @@
-Fixed
-
-- The Intendant's survey proposes a service for a workload that has neither the `app.kubernetes.io/part-of` nor the `app.kubernetes.io/name` label, named after the workload, so that an alert on it can resolve to a service once a person validates it and lists the alert in its `alertedBy`; before, it got a compute entry and no service, and nothing said so. A name already taken is qualified by the namespace (and cluster), then by the kind; a workload left with no free name is a not-seen line (#426).
-- The survey proposes removing the Map's validated entries whose namespace was deleted from its cluster, with the evidence "its namespace no longer exists"; before, only the namespace's environment entry was proposed. A removal now comes before an update of the same entry. A person still decides each removal in `takecare review` (#426).
-- The survey no longer proposes removing an entry that has a source of another kind (`azure`, `aws`, `url`…), which it does not read, because its Kubernetes namespace is gone. A `namespaces_list` answer with no row never makes a namespace count as deleted (#426).

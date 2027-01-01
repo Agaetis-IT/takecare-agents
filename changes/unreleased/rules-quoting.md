@@ -1,3 +1,0 @@
-Fixed
-
-- The Intendant's survey reads the metrics connector's alerting rules whatever their names, durations and annotations (spec 10 §4). One alert named with a dash, a space or an accent, one `for` of half a second or an annotation that looks like a rule made the whole answer unrecognized, and no alert was proposed; the text of an annotation can no longer pass for a rule either. A rule on a service or a workload of the Map whose alert name the Map does not admit (letters, digits and underscores, first a letter) is not proposed, and is counted in a `notSeen` line. An answer cut inside a rule is reported as not recognized, never read as a shorter list. The server prints names, file paths and evaluation errors unquoted, so a rule spelled out in one of them is still read.

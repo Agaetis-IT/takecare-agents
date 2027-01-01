@@ -1,3 +1,0 @@
-Added
-
-- A `TakeCareCoach` reaches `Ready` with at least one usable `cluster` connector (`ClusterConnectorMissing` otherwise) and a bound `metrics` connector (`MetricsConnectorMissing`); a `metrics` connector that is not ready only degrades the reviews. Of two Coaches whose scopes overlap, the later one is `ScopeOverlap` and renders nothing. `PeaksValid` is False for a peak that starts more than 400 days ahead or ended more than 400 days ago, or a baseline not in the past. The equipment list gates the connectors the agent is given, never the `metrics` connector. A person may pause a Coach as the other roles (`takecare pause coach/<name>`).

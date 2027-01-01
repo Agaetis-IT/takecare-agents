@@ -1,3 +1,0 @@
-Fixed
-
-- The operator no longer makes a final decision on an older copy of an object: it reads it again from the API server first (ADR 0023). A verdict given right after a run's end always counts, where it could stay `TargetNotEnded` or `TargetNotFound`; an alert that arrives right after a Doc's pause is lifted is investigated, where it could be dropped for good; an investigation already `Running` no longer goes back to `Queued` or `Dropped`, nor fails `DocMissing` for a Doc just created; and a conversation with the Guide no longer ends `GuideGone`, `MaxTurns` or `Idle` when the Guide was just created or its limits just raised.

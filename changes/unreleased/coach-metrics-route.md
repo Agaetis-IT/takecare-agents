@@ -1,3 +1,0 @@
-Added
-
-- The Coach's metrics are read through a route of their own on the gateway (spec 19 §11), which only the operator may call, never the Coach's agent. An argument rule lets through the Coach's own catalogue of instant queries on the namespaces of its scope that its `cluster` connectors declare, and refuses anything else. Each review proves at its start that the gateway enforces the rule, writes the proof in `status.metricsRoute`, and reads the series once the route has opened on it; a review that proves nothing runs without the series and says so (`MetricsRouteUnproven`). A connector bound both as `metrics` and in another slot serves the metrics route only: declare a second `TakeCareConnector` for the other slot.

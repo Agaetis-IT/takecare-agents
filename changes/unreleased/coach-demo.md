@@ -1,4 +1,0 @@
-Added
-
-- The demo plays a peak for the Coach (spec 19 §13): `make demo-scenario SCENARIO=peak-ceiling`, then `make demo-incident`. While that scenario is selected, the demo's namespace also holds `checkout-api` with its autoscaler, two disruption budgets and a quota; the incident lowers the autoscaler's maximum and the quota, and `checkout-api` plays a peak of 15 minutes. An object of the same name that is not the demo's is left alone, and `SceneryReady` names it. `takecare training` does not offer this scenario. The demo's Kubernetes connector now also reads PodDisruptionBudgets.
-- `make demo-bench-coach N=5` scores the Coach's peak reviews with a real model on `peak-ceiling`, or, with `BENCH_SCENARIO`, on `peak-ready` or `peak-mute-metrics`. A pass costs two model runs; `BENCH_MAX_COST` caps the series.

@@ -1,4 +1,0 @@
-Added
-
-- The Coach checks the nodes at each future peak (spec 19 §5.5): whether they hold the CPU, the memory and the pods the peak adds, whether each pod finds a place, what the peak relies on node autoscaling for, and whether the nodes' pod ranges have addresses enough. What it cannot read or prove is a blind spot, and the peak's verdict is then `Unknown`, never `Ready`. Anti-affinity, node selectors, topology spread, host ports and volume zones are not modelled. It covers a Coach with one cluster connector, and at most 166 nodes.
-- `addons.kubernetes.readNodePools` in the `takecare` chart, `cluster.readNodePools` in `takecare-cluster`: off by default, it lets the Kubernetes connector read Karpenter's NodePools (`get`, `list` and `watch` on `nodepools` of `karpenter.sh`, nothing else), for the Coach's node checks. Turn it on only where Karpenter is installed: without its CRD, the connector is not `Ready` (`CRDNotInstalled`).

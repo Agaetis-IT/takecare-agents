@@ -1,4 +1,0 @@
-Fixed
-
-- A role's agent whose objects in the engine differ from what the operator renders (the `Agent`'s spec, labels or annotations, its instructions, a tool server changed or deleted) is applied again at once; before, a deleted tool server was not written again until the next render change. A difference that apply cannot undo, or an apply the admission policies refuse, sets the role's `EngineReady` to `False` with the reason `EngineObjectDrifted`, naming the object (on `ModelResolved` for a `ModelConfig`).
-- An engine object is trusted as a role's only when its name and its owner's namespace match the role's. The Pisteur holds an agent that wears a role's labels without that match to `Apprentice` for AGT-04, and a sweep no longer fails on one whose labels name another namespace; the Intendant's attestation of the Bib leaves such an agent out, and the Doc, the Guide, the Kiné and the Mécano no longer retry a request made from one at every backoff.
