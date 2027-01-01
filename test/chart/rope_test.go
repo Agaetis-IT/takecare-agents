@@ -127,10 +127,12 @@ func TestRopeGateway(t *testing.T) {
 				t.Errorf("Service type %q, want LoadBalancer by default", typ)
 			}
 			// The callers' tokens are the customer's: the gateway's log and
-			// spans name the subject, never the email or a group (spec 16 §11).
+			// spans name the subject, never the email, a group or the session a
+			// caller names in a header (spec 16 §11).
 			attrs, _, _ := unstructured.NestedStringMap(params.Object, "spec", "rawConfig", "config", "standardAttributes")
-			if !maps.Equal(attrs, map[string]string{"user": "jwt.sub", "group": "null"}) {
-				t.Errorf("standardAttributes %v, want the subject and no group", attrs)
+			const none = "null" // the CEL literal
+			if !maps.Equal(attrs, map[string]string{"user": "jwt.sub", "group": none, "session": none}) {
+				t.Errorf("standardAttributes %v, want the subject, no group and no session", attrs)
 			}
 			if !slices.Contains(operatorArgs(t, objs), "--rope-gateway="+ropeName) {
 				t.Errorf("the operator is not told of the Rope Gateway: %v", operatorArgs(t, objs))

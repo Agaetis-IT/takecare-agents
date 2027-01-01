@@ -7,8 +7,40 @@ reverse path order, so this file, last by name, is evaluated first.
 {{- if ne .Release.Namespace "takecare-system" }}
 {{- fail (printf "the takecare chart must be installed in the namespace takecare-system (got %q): the kagent values and the gateway URL it carries name that namespace" .Release.Namespace) }}
 {{- end }}
+{{- /*
+Every subchart Helm installed must have been asked for: a condition that is
+null, missing or quoted leaves it on. .Subcharts holds the installed ones,
+and each third-party chart names a condition <subchart>.enabled.
+A protection that is on by default goes only with a value written for it.
+*/}}
+{{- $required := list "demo.enabled" "agentgateway.enabled" "kagent.enabled" "networkPolicies.enabled"
+  "networkPolicies.engineAgentsEgress.enabled" "ranger.create" }}
+{{- if .Values.kagent.enabled }}
+{{- $required = concat $required (list "kagent.podSecurityContext.runAsNonRoot"
+  "kagent.securityContext.readOnlyRootFilesystem" "kagent.securityContext.allowPrivilegeEscalation") }}
+{{- end }}
+{{- range $chart, $c := .Subcharts }}
+{{- range $sub, $s := $c.Subcharts }}
+{{- $required = append $required (printf "%s.%s.enabled" $chart $sub) }}
+{{- range $name, $_ := $s.Subcharts }}
+{{- $required = append $required (printf "%s.%s.%s.enabled" $chart $sub $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- include "takecare.kubernetes.booleans" (dict "values" .Values "required" $required "optIns" (list
+  "addons.kubernetes.enabled" "addons.kubernetes.readNodes" "addons.kubernetes.readNodePools" "addons.kubernetes.readRBAC"
+  "addons.prometheus.enabled" "addons.reportSlack.enabled" "addons.reportLog.enabled" "addons.demoCorpus.enabled"
+  "addons.map.enabled" "addons.map.demo" "addons.history.enabled" "addons.code.enabled" "addons.codePropose.enabled"
+  "addons.releases.enabled" "rope.enabled" "demo.mecano.enabled"
+  "kagent.controller.substrate.enabled" "kagent.database.postgres.bundled.enabled")) }}
 {{- if and .Values.kagent.enabled (ne .Values.platform.engine.namespace .Values.kagent.namespaceOverride) }}
 {{- fail (printf "platform.engine.namespace (%q) must equal kagent.namespaceOverride (%q): the operator writes the engine's objects where the platform says, and its Roles are rendered where kagent runs" .Values.platform.engine.namespace .Values.kagent.namespaceOverride) }}
+{{- end }}
+{{- if and .Values.kagent.enabled (not (and (kindIs "slice" .Values.kagent.rbac.namespaces) .Values.kagent.rbac.namespaces)) }}
+{{- fail "kagent.rbac.namespaces must list at least one namespace: without one, kagent's rights cover the whole cluster" }}
+{{- end }}
+{{- if and .Values.agentgateway.enabled (not (and (kindIs "slice" .Values.agentgateway.rbac.gatewayNamespaces) .Values.agentgateway.rbac.gatewayNamespaces)) }}
+{{- fail "agentgateway.rbac.gatewayNamespaces must list at least one namespace: without one, agentgateway's rights to write what it deploys cover the whole cluster" }}
 {{- end }}
 {{- if .Values.platform.create }}
 {{- if not .Values.platform.models }}
@@ -34,6 +66,17 @@ reverse path order, so this file, last by name, is evaluated first.
 {{- if .Values.addons.prometheus.enabled }}
 {{- if not .Values.addons.prometheus.url }}
 {{- fail "addons.prometheus.url is REQUIRED: the Prometheus the connector queries" }}
+{{- end }}
+{{- /*
+What mcp-prometheus 0.17.0 exits on at its start, and any $, since
+Kubernetes expands $(NAME) in the variable that carries the URL. An IPv6
+address has 8 groups, or 7 at most around "::". The URL is never printed:
+it may hold a password.
+*/}}
+{{- $url := toString .Values.addons.prometheus.url }}
+{{- $v6 := regexFind `^\w+://\[[^\]]*::[^\]]*` $url }}
+{{- if or (not (regexMatch `^(?i:https?)://([A-Za-z0-9._-]+|\[([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){7}|([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*)?::([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*)?)\])(:[0-9]*)?(/[^?#%$\\[:cntrl:]]*)?\??#?$` $url)) (gt (len (regexFindAll `[0-9A-Fa-f]+` $v6 -1)) 7) (regexMatch `/\.\.?(/|\??#?$)` $url) }}
+{{- fail "addons.prometheus.url (not shown here) must be http:// or https://, a host (letters, digits, ., _ and -, or an IPv6 address in brackets), and optionally a port and a path: no user or password, no query, no fragment, no $, and no %, backslash, . or .. segment in the path. On most other URLs the add-on's server does not start" }}
 {{- end }}
 {{- if and .Values.networkPolicies.enabled (not .Values.addons.prometheus.egress.podSelector) }}
 {{- fail "addons.prometheus.egress.podSelector is REQUIRED with NetworkPolicies: the pods of that Prometheus, the only egress the connector gets" }}
