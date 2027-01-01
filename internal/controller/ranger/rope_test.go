@@ -65,8 +65,13 @@ func TestRopeJournalCallerKey(t *testing.T) {
 			if expr, ok := keys[semconv.Caller]; ok {
 				t.Errorf("the journal sets %s = %q: that key is the approved list's entry name", semconv.Caller, expr)
 			}
-			if len(keys) != 2 || keys[semconv.Journal] == "" {
-				t.Errorf("journal attributes %v, want the mark and the caller's identity only", keys)
+			// The gateway's own http.path carries the query, which the caller
+			// writes before any token is checked (spec 16 §11).
+			if keys["http.path"] != "request.path" {
+				t.Errorf("http.path = %q, want the path without its query", keys["http.path"])
+			}
+			if len(keys) != 3 || keys[semconv.Journal] == "" {
+				t.Errorf("journal attributes %v, want the mark, the caller's identity and the path only", keys)
 			}
 		})
 	}

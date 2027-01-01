@@ -96,6 +96,63 @@ func TestCallRuleCanary(t *testing.T) {
 	}
 }
 
+// Without the rule, a server that answers 403 itself, as text or in the
+// protocol, proves nothing: the canary to a tool no route lists is refused
+// by the gateway's tool list, which the server never sees.
+func TestCanaryServerForbids(t *testing.T) {
+	answer := func(w http.ResponseWriter, code int, body string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(body))
+	}
+	const denied = `{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"denied"}}`
+	const unlisted = `{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"unknown resource"}}`
+	c := &mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}
+	for tool, send := range map[string]func(ep mcp.Endpoint) (mcp.CanaryVerdict, int){
+		mcp.RulesTool:   func(ep mcp.Endpoint) (mcp.CanaryVerdict, int) { return c.CallRuleCanary(t.Context(), ep) },
+		mcp.ProposeTool: func(ep mcp.Endpoint) (mcp.CanaryVerdict, int) { return c.ProposeCanary(t.Context(), ep) },
+	} {
+		for _, tc := range []struct {
+			name, body string
+			rule       bool
+			want       mcp.CanaryVerdict
+			status     int
+		}{
+			{"no rule, the server's text", "denied", false, mcp.CanaryClosed, http.StatusBadRequest},
+			{"no rule, the server's protocol", denied, false, mcp.CanaryClosed, http.StatusBadRequest},
+			{"the rule", "authorization failed", true, mcp.CanaryRefused, http.StatusForbidden},
+		} {
+			t.Run(tool+"/"+tc.name, func(t *testing.T) {
+				srv := mcptest.Start(t, mcptest.ToolSpec{Name: tool, ReadOnly: true})
+				var called []string
+				gate := gatewayOf(t, srv.URL, func(w http.ResponseWriter, body []byte) bool {
+					var sent struct {
+						Params struct {
+							Name string `json:"name"`
+						} `json:"params"`
+					}
+					if err := json.Unmarshal(body, &sent); err != nil {
+						t.Error(err)
+					}
+					called = append(called, sent.Params.Name)
+					if sent.Params.Name != tool && !tc.rule {
+						answer(w, http.StatusBadRequest, unlisted)
+					} else {
+						answer(w, http.StatusForbidden, tc.body)
+					}
+					return true
+				})
+				if v, status := send(mcp.Endpoint{URL: gate}); v != tc.want || status != tc.status {
+					t.Errorf("verdict %s (%d), want %s (%d)", v, status, tc.want, tc.status)
+				}
+				if want := []string{mcp.CanaryTool, tool}; !slices.Equal(called, want) {
+					t.Errorf("the tools called are %v, want %v", called, want)
+				}
+			})
+		}
+	}
+}
+
 // The canary never reaches a server unseen: through an open route the
 // server gets the call, and only the canary's fixed arguments.
 func TestCallRuleCanaryArguments(t *testing.T) {

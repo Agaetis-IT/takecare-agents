@@ -13,6 +13,8 @@ spec:
           name: takecare.journal
         - expression: jwt.iss + " " + jwt.sub
           name: takecare.caller_identity
+        - expression: request.path
+          name: http.path
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: Gateway
