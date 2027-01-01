@@ -719,7 +719,7 @@ function oldHome(){
       <p class="lead">TakeCare Agents fait tourner un staff d'exploitation en agents IA dans votre cluster : dix rôles, chacun son métier. Chaque agent commence Apprenti, en lecture seule, et gagne son autonomie palier par palier. Et tous vos agents passent par les mêmes règles, ceux des éditeurs compris.</p>
       <div class="acts"><a class="btn pri" href="${REPO}" target="_blank" rel="noopener">Voir le dépôt GitHub ↗</a><a class="btn" href="#deck">Ouvrir le deck</a></div>
       <div class="badges">
-        <span class="badge"><span>version</span><b class="m">v0.9.0 · le Doc, le Ranger, l'Intendant, le Kiné, le Mécano, le Guide et le Pisteur</b></span>
+        <span class="badge"><span>version</span><b class="m">v0.10.0-rc.1 · le Doc, le Ranger, l'Intendant, le Kiné, le Mécano, le Guide, le Pisteur et le Coach</b></span>
         <span class="badge"><span>moteur</span><b class="o">kagent</b></span>
         <span class="badge"><span>passerelle</span><b class="o">agentgateway</b></span>
         <span class="badge"><span>licence</span><b class="y">Apache-2.0</b></span>
@@ -1156,7 +1156,7 @@ status:
       reason: Accepted
   issuers: 1
   callers: 2`},
- {kind:"TakeCareEquipmentList", card:"campdebase", sub:"La liste d'équipement, une seule, nommée main : les serveurs MCP admis, chacun par son add-on ou son URL avec les empreintes des jeux d'outils relus, et les empreintes des instructions de chaque rôle. Appliquée par votre GitOps, l'opérateur ne fait que la lire ; en Audit, par défaut, il dit ce que Enforce refuserait. En Enforce, un rôle n'est équipé que de ce que la liste contient, et sa condition Equipped nomme ce qui a été laissé de côté.", spec:"18-base-camp-list.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+ {kind:"TakeCareEquipmentList", card:"campdebase", sub:"La liste du matériel, une seule, nommée main : les serveurs MCP admis, chacun par son add-on ou son URL avec les empreintes des jeux d'outils relus, et les empreintes des instructions de chaque rôle. Appliquée par votre GitOps, l'opérateur ne fait que la lire ; en Audit, par défaut, il dit ce que Enforce refuserait. En Enforce, un rôle n'est équipé que de ce que la liste contient, et sa condition Equipped nomme ce qui a été laissé de côté.", spec:"18-base-camp-list.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareEquipmentList
 metadata:
   name: main  # the only name accepted
@@ -1257,7 +1257,7 @@ status:
   findings:
     - { id: f-33a511fd, check: GW-01, severity: High, family: gateway }
   findingsConfigMap: takecare-pisteur-findings`},
- {kind:"TakeCareIntendant", card:"intendant", sub:"L'Intendant : son niveau, son périmètre, ses connecteurs. Il relève le terrain par les connecteurs de cluster, recense les agents et les connecteurs en circulation, et propose les entrées de la Carte ; au Compagnon, un résumé des propositions part vers la relecture.", spec:"10-intendant.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+ {kind:"TakeCareIntendant", card:"intendant", sub:"L'Intendant : son niveau, son périmètre, ses connecteurs. Il relève le terrain par les connecteurs de cluster, recense les agents et les connecteurs en circulation, et propose les entrées de la Carte et de la liste du matériel ; au Compagnon, un résumé des propositions part vers la relecture.", spec:"10-intendant.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareIntendant
 metadata:
   name: intendant
@@ -1275,7 +1275,7 @@ spec:
     report: report
   report:
     practitioner: review`},
- {kind:"TakeCareSurvey", card:"intendant", sub:"Un relevé de l'Intendant, à la demande ou sur un déclencheur : son statut porte les propositions d'entrées de la Carte et l'inventaire des agents et des connecteurs.", spec:"10-intendant.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+ {kind:"TakeCareSurvey", card:"intendant", sub:"Un relevé de l'Intendant, à la demande ou sur un déclencheur : son statut porte les entrées proposées pour la Carte et la liste du matériel, et l'inventaire des agents et des connecteurs.", spec:"10-intendant.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareSurvey
 metadata:
   name: survey-by-hand

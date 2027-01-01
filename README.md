@@ -14,7 +14,7 @@
 
 TakeCare Agents is a collection of specialised roles (AI agents and guardrails) that take care of your production alongside your teams: Kubernetes and the managed cloud services around it. They govern every AI agent, prepare for the peaks and heal incidents down to their cause. It installs at the customer's site as a **Kubernetes operator**, on an open source stack (agentgateway for every model, tool and agent call, kagent to run the agents, MCP servers as connectors), with the model of their choice. A built-in **demo mode** runs the same product on a local cluster, with a scenery and replayable incidents.
 
-> **Status: 0.9.0.** Seven roles ship, and the Coach joins them from 0.10.0: five go up to `Practitioner`, the Ranger up to `Expert` in part (a budget per agent and your own Markers; an identity for your own agents after 1.0), the Pisteur and the Coach stay at `Apprentice`:
+> **Status: 0.10.0-rc.1**, the release candidate of 0.10.0. Eight roles ship: five up to `Practitioner`, the Ranger up to `Expert` in part (a budget per agent and your own Markers; an identity for your own agents after 1.0), the Pisteur and the Coach stay at `Apprentice`:
 >
 > - the **Doc** (incident diagnosis): an alert in, a sourced diagnosis published, with its trace and its cost;
 > - the **Ranger** (AI agent governance): the same rules on every agent at the gateway: a journal, masking, filtering, caps and allowed models, and at `Expert`, in part, a budget per agent from 0.9.0 and your own Markers;
@@ -56,15 +56,15 @@ From 0.8.0, an upgrade from 0.7.x upgrades `takecare-crds` first for the `TakeCa
 
 From 0.9.0, an upgrade from 0.8.x upgrades `takecare-crds` first for the `TakeCareEquipmentList` kind. Before it, label the Secrets your url connectors send as headers, and list the files the Mécano may change in each repository of `addons.codePropose`; the upgrade rolls every role's agent, whose pod gains the Bib's sidecar, an image a mirror must hold. Read the upgrade notes in the [CHANGELOG](CHANGELOG.md) before upgrading.
 
-From 0.10.0, an upgrade from 0.9.x upgrades `takecare-crds` first, for every install: the operator watches the Coach's kinds, `TakeCareCoach` and `TakeCarePeakReview`, from its start, and the Guide answers no new question without the new fields of `TakeCareConversation`. Before it, move any agent object of yours that uses a role's name in the engine namespace out of your GitOps sources (`takecare-coach-*` included): these names are the operator's. After it and before `takecare`, with an equipment list in `Enforce`, list the new digests, the Prometheus add-on's and the Coach's ([how-to](docs/how-to/equipment-list.md#5-upgrade-takecare-under-enforce)). The upgrade restarts every role's agent, maybe several times in a row, and changes the names of its tool servers. Read the [CHANGELOG](CHANGELOG.md) before upgrading, its upgrade notes first.
+From 0.10.0, an upgrade from 0.9.x upgrades `takecare-crds` first, for every install: the operator watches the Coach's kinds, `TakeCareCoach` and `TakeCarePeakReview`, from its start, and the Guide answers no new question without the new fields of `TakeCareConversation`. Before it, move any agent object of yours that uses a role's name in the engine namespace out of your GitOps sources (`takecare-coach-*` included): these names are the operator's. Check `addons.prometheus.url` and the charts' switches too, which the charts now refuse when they are not what they expect, and pass your own values file rather than `--reuse-values`. After it and before `takecare`, with an equipment list in `Enforce`, list the new digests, the Prometheus add-on's and the Coach's ([how-to](docs/how-to/equipment-list.md#5-upgrade-takecare-under-enforce)). The upgrade restarts every role's agent, maybe several times in a row, and changes the names of its tool servers. Read the [CHANGELOG](CHANGELOG.md) before upgrading, its upgrade notes first.
 
 From 0.6.0, the release workflow signs the images and the charts keyless with [cosign](https://docs.sigstore.dev/cosign/verifying/verify/), through GitHub's OIDC token: no key to fetch, the signature names the workflow and the tag that built it. Check one before you install it, by tag or by digest, with cosign v3 (or v2.6+ with `--new-bundle-format`), against the exact identity of the version you install: the release workflow at its tag (each release page shows the commands for its version):
 
 ```bash
-cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.9.0' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.9.0
-cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.9.0' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.9.0
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.10.0-rc.1' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/charts/takecare:0.10.0-rc.1
+cosign verify --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.10.0-rc.1' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/agaetis-it/takecare-agents-operator:0.10.0-rc.1
 ```
 
 To accept any release of this repository without naming the version, replace `--certificate-identity '…'` with `--certificate-identity-regexp '^https://github\.com/Agaetis-IT/takecare-agents/\.github/workflows/release\.yaml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'`: it matches the release workflow at a version tag, and nothing else.
@@ -84,30 +84,30 @@ The formula installs the release's own binary, for Apple silicon or Intel, and c
 
 From 0.7.0 on, the formula also installs the shell completions for zsh, bash and fish; elsewhere, `takecare completion zsh|bash|fish` prints the script ([how to load it](docs/how-to/takecare-command.md#shell-completion)).
 
-On Linux and Windows, each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command on `amd64` and `arm64`: archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt` (the macOS archives are attached too, for the formula). Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.9.0 on Linux amd64:
+On Linux and Windows, each [release](https://github.com/Agaetis-IT/takecare-agents/releases) attaches the command on `amd64` and `arm64`: archives (`.tar.gz`, `.zip` for Windows), one SBOM per binary and `takecare-<version>-checksums.txt` (the macOS archives are attached too, for the formula). Check the archive against the checksums file before you unpack it, then put the binary on your `PATH`; for example, version 0.10.0-rc.1 on Linux amd64:
 
 ```bash
-gh release download v0.9.0 --repo Agaetis-IT/takecare-agents -p 'takecare-0.9.0-linux-amd64.tar.gz' -p 'takecare-0.9.0-checksums.txt'
-sha256sum -c --ignore-missing takecare-0.9.0-checksums.txt
-tar -xzf takecare-0.9.0-linux-amd64.tar.gz
-install -m 0755 takecare-0.9.0-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
+gh release download v0.10.0-rc.1 --repo Agaetis-IT/takecare-agents -p 'takecare-0.10.0-rc.1-linux-amd64.tar.gz' -p 'takecare-0.10.0-rc.1-checksums.txt'
+sha256sum -c --ignore-missing takecare-0.10.0-rc.1-checksums.txt
+tar -xzf takecare-0.10.0-rc.1-linux-amd64.tar.gz
+install -m 0755 takecare-0.10.0-rc.1-linux-amd64/takecare ~/.local/bin/takecare   # any directory on your PATH
 takecare version
 ```
 
 From 0.6.0, the checksums file is signed too, keyless with cosign, and its signature is attached as `takecare-<version>-checksums.txt.sigstore.json`. Download it with the checksums file, check the signature with cosign v3 (or v2.6+ with `--new-bundle-format`), then the archive against the checksums file:
 
 ```bash
-cosign verify-blob --bundle takecare-0.9.0-checksums.txt.sigstore.json \
-  --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.9.0' \
+cosign verify-blob --bundle takecare-0.10.0-rc.1-checksums.txt.sigstore.json \
+  --certificate-identity 'https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release.yaml@refs/tags/v0.10.0-rc.1' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  takecare-0.9.0-checksums.txt
-sha256sum -c --ignore-missing takecare-0.9.0-checksums.txt
+  takecare-0.10.0-rc.1-checksums.txt
+sha256sum -c --ignore-missing takecare-0.10.0-rc.1-checksums.txt
 ```
 
 On any system, Go builds it from source (the module path is lower case):
 
 ```bash
-go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.9.0
+go install github.com/agaetis-it/takecare-agents/cmd/takecare@v0.10.0-rc.1
 ```
 
 Its settings, the model key of `takecare training` among them, come from the environment, a file named with `--env-file`, or your user file `~/.config/takecare/env` (`~/Library/Application Support/takecare/env` on macOS), kept at mode `0600`; a `.env` in the current directory is not read ([settings](docs/how-to/takecare-command.md#settings-and-the-model-key)).
