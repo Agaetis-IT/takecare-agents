@@ -586,8 +586,8 @@ Each run of `training guide` is one **session**, from its start to its end, norm
 
 The action commands make the writes of ADR 0023 with the person's own identity, from their kubeconfig, as `kubectl create` or `kubectl annotate` would.
 
-- **`takecare verdict <kind>/<name> right|partly|wrong [--note <text>] [--item <id>=<value> ...]`**: creates a `TakeCareVerdict` on an investigation, a review or a maintenance. With a terminal and without a value, it shows the run's result (the diagnosis, the review's actions, the plan's steps) and asks. The note is checked for credential shapes as an answer is (§4.2) and refused without being echoed.
-- **`takecare pause <role-kind>/<name> --for <duration>`**: computes the end (now + duration, in UTC, RFC 3339) and sets it as the role's `takecare.agaetis.fr/paused-until` annotation. A duration over 24h, or a kind other than `TakeCareDoc`, `TakeCareIntendant`, `TakeCareKine` or `TakeCareMecano` (the Ranger's and the Pisteur's included), is refused by the command before the API refuses it. A role already paused shows its current end and asks before it replaces it (`--yes` without a terminal). It prints the end, and that the role runs again by itself then. A pause is not `suspend`: `suspend` is the lasting stop, changed in the role's configuration through a pull request, and the command never touches it.
+- **`takecare verdict <kind>/<name> right|partly|wrong [--note <text>] [--item <id>=<value> ...]`**: creates a `TakeCareVerdict` on an investigation, a review, a maintenance or a Coach's peak review (`peakreview`, spec 19 §7). With a terminal and without a value, it shows the run's result (the diagnosis, the review's actions, the plan's steps, the peak review's proposed changes) and asks. The note is checked for credential shapes as an answer is (§4.2) and refused without being echoed.
+- **`takecare pause <role-kind>/<name> --for <duration>`**: computes the end (now + duration, in UTC, RFC 3339) and sets it as the role's `takecare.agaetis.fr/paused-until` annotation. A duration over 24h, or a kind other than `TakeCareDoc`, `TakeCareIntendant`, `TakeCareKine`, `TakeCareMecano` or `TakeCareCoach` (spec 19 §7) (the Ranger's and the Pisteur's included), is refused by the command before the API refuses it. A role already paused shows its current end and asks before it replaces it (`--yes` without a terminal). It prints the end, and that the role runs again by itself then. A pause is not `suspend`: `suspend` is the lasting stop, changed in the role's configuration through a pull request, and the command never touches it.
 - **`takecare resume <role-kind>/<name>`**: removes the annotation, after showing its value; a role without one is reported, nothing is written (exit 0).
 - **`takecare rerun`** (the Doc's re-run of an investigation): 0.7.0, with its record.
 - A verdict's actor is the API's answer to a `SelfSubjectReview` (what `kubectl auth whoami` reads), written into `spec.actor`; the admission policy checks it (ADR 0023). A pause carries no actor: who set it is in the cluster's API audit log only.
@@ -595,9 +595,11 @@ The action commands make the writes of ADR 0023 with the person's own identity, 
 
 **The write scope, all of it.** Outside its own training cluster (§13), the command may:
 
-- create `TakeCareVerdict`;
-- patch the `takecare.agaetis.fr/paused-until` annotation, and only that key, on a `TakeCareDoc`, `TakeCareIntendant`, `TakeCareKine` or `TakeCareMecano`: a JSON merge patch whose body sets or removes that one key, built by the client and never from the user's input but the duration;
+- create `TakeCareVerdict`, on an investigation, a review, a maintenance or a peak review;
+- patch the `takecare.agaetis.fr/paused-until` annotation, and only that key, on a `TakeCareDoc`, `TakeCareIntendant`, `TakeCareKine`, `TakeCareMecano` or `TakeCareCoach`: a JSON merge patch whose body sets or removes that one key, built by the client and never from the user's input but the duration;
 - create `SelfSubjectReview`, which the API does not store.
+
+ADR 0023 was accepted before the Coach and names the first four kinds; spec 19 §7 gives the Coach the same pause and its peak review the same verdict, through the same operations.
 
 It holds no other write, on no other kind, in any cluster. The write client is a wrapper that exposes these three operations only; a test over its method set proves it, and an impersonated envtest runs each action command as a user holding only the person ClusterRoles of ADR 0023 and checks that nothing else is attempted. The read-only client of §6 is unchanged.
 
