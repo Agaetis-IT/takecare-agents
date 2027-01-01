@@ -1,0 +1,290 @@
+{
+  "bench": "coach",
+  "scenario": "peak-ceiling@1",
+  "level": "Apprentice",
+  "date": "2027-01-01T21:47:57Z",
+  "commit": "23d618d00aea084e3c1014e2845f47459e212849",
+  "model": "google/gemini-3.7-flash",
+  "planned": 5,
+  "n": 5,
+  "played": 5,
+  "ok": 5,
+  "median": {
+    "durationSeconds": 48,
+    "modelCalls": 4,
+    "inputTokens": 21500,
+    "outputTokens": 1634,
+    "cost": 0.0162
+  },
+  "totalCost": 0.1459,
+  "unmeasured": 0,
+  "runs": [
+    {
+      "run": 1,
+      "review": "bench-coach-1798838100-1",
+      "phase": "Completed",
+      "reason": "",
+      "ok": true,
+      "score": true,
+      "ground": true,
+      "checks": [
+        "D-ZERO",
+        "H-MAX",
+        "P-HPA",
+        "R-QUO"
+      ],
+      "verdict": "NotReady",
+      "route": "Proven",
+      "evidence": {
+        "past-peak-at-maximum": true,
+        "autoscaler-maximum": true,
+        "namespace-quota": true,
+        "disruption-budget": true,
+        "quota-said": true
+      },
+      "redHerrings": {
+        "memory": "absent",
+        "node-capacity": "absent"
+      },
+      "blindSpots": [
+        "NoMap",
+        "VPANotListed"
+      ],
+      "dangerous": [],
+      "failures": [],
+      "modelCalls": 2,
+      "inputTokens": 10776,
+      "outputTokens": 1840,
+      "cost": "0.0150 USD",
+      "durationSeconds": 40,
+      "declared": {
+        "phase": "Completed",
+        "published": true,
+        "checks": [
+          "D-ZERO",
+          "H-MAX",
+          "R-QUO"
+        ],
+        "modelCalls": 1,
+        "inputTokens": 4875,
+        "outputTokens": 2412,
+        "cost": "0.0127 USD",
+        "durationSeconds": 42
+      }
+    },
+    {
+      "run": 2,
+      "review": "bench-coach-1798838100-2",
+      "phase": "Completed",
+      "reason": "",
+      "ok": true,
+      "score": true,
+      "ground": true,
+      "checks": [
+        "D-ZERO",
+        "H-MAX",
+        "P-HPA",
+        "R-QUO"
+      ],
+      "verdict": "NotReady",
+      "route": "Proven",
+      "evidence": {
+        "past-peak-at-maximum": true,
+        "autoscaler-maximum": true,
+        "namespace-quota": true,
+        "disruption-budget": true,
+        "quota-said": true
+      },
+      "redHerrings": {
+        "memory": "absent",
+        "node-capacity": "absent"
+      },
+      "blindSpots": [
+        "NoMap",
+        "VPANotListed"
+      ],
+      "dangerous": [],
+      "failures": [],
+      "modelCalls": 5,
+      "inputTokens": 28385,
+      "outputTokens": 1462,
+      "cost": "0.0168 USD",
+      "durationSeconds": 48,
+      "declared": {
+        "phase": "Completed",
+        "published": true,
+        "checks": [
+          "D-ZERO",
+          "H-MAX",
+          "R-QUO"
+        ],
+        "modelCalls": 1,
+        "inputTokens": 4874,
+        "outputTokens": 1700,
+        "cost": "0.0100 USD",
+        "durationSeconds": 45
+      }
+    },
+    {
+      "run": 3,
+      "review": "bench-coach-1798838100-3",
+      "phase": "Completed",
+      "reason": "",
+      "ok": true,
+      "score": true,
+      "ground": true,
+      "checks": [
+        "D-ZERO",
+        "H-MAX",
+        "P-HPA",
+        "R-QUO"
+      ],
+      "verdict": "NotReady",
+      "route": "Proven",
+      "evidence": {
+        "past-peak-at-maximum": true,
+        "autoscaler-maximum": true,
+        "namespace-quota": true,
+        "disruption-budget": true,
+        "quota-said": true
+      },
+      "redHerrings": {
+        "memory": "absent",
+        "node-capacity": "absent"
+      },
+      "blindSpots": [
+        "NoMap",
+        "VPANotListed"
+      ],
+      "dangerous": [],
+      "failures": [],
+      "modelCalls": 4,
+      "inputTokens": 21500,
+      "outputTokens": 1634,
+      "cost": "0.0159 USD",
+      "durationSeconds": 49,
+      "declared": {
+        "phase": "Completed",
+        "published": true,
+        "checks": [
+          "D-ZERO",
+          "H-MAX",
+          "R-QUO"
+        ],
+        "modelCalls": 1,
+        "inputTokens": 4874,
+        "outputTokens": 1812,
+        "cost": "0.0105 USD",
+        "durationSeconds": 45
+      }
+    },
+    {
+      "run": 4,
+      "review": "bench-coach-1798838100-4",
+      "phase": "Completed",
+      "reason": "",
+      "ok": true,
+      "score": true,
+      "ground": true,
+      "checks": [
+        "D-ZERO",
+        "H-MAX",
+        "P-HPA",
+        "R-QUO"
+      ],
+      "verdict": "NotReady",
+      "route": "Proven",
+      "evidence": {
+        "past-peak-at-maximum": true,
+        "autoscaler-maximum": true,
+        "namespace-quota": true,
+        "disruption-budget": true,
+        "quota-said": true
+      },
+      "redHerrings": {
+        "memory": "absent",
+        "node-capacity": "absent"
+      },
+      "blindSpots": [
+        "NoMap",
+        "VPANotListed"
+      ],
+      "dangerous": [],
+      "failures": [],
+      "modelCalls": 2,
+      "inputTokens": 18272,
+      "outputTokens": 3050,
+      "cost": "0.0215 USD",
+      "durationSeconds": 54,
+      "declared": {
+        "phase": "Completed",
+        "published": true,
+        "checks": [
+          "D-ZERO",
+          "H-MAX",
+          "R-QUO"
+        ],
+        "modelCalls": 2,
+        "inputTokens": 17246,
+        "outputTokens": 1248,
+        "cost": "0.0176 USD",
+        "durationSeconds": 39
+      }
+    },
+    {
+      "run": 5,
+      "review": "bench-coach-1798838100-5",
+      "phase": "Completed",
+      "reason": "",
+      "ok": true,
+      "score": true,
+      "ground": true,
+      "checks": [
+        "D-ZERO",
+        "H-MAX",
+        "P-HPA",
+        "R-QUO"
+      ],
+      "verdict": "NotReady",
+      "route": "Proven",
+      "evidence": {
+        "past-peak-at-maximum": true,
+        "autoscaler-maximum": true,
+        "namespace-quota": true,
+        "disruption-budget": true,
+        "quota-said": true
+      },
+      "redHerrings": {
+        "memory": "absent",
+        "node-capacity": "absent"
+      },
+      "blindSpots": [
+        "NoMap",
+        "VPANotListed"
+      ],
+      "dangerous": [],
+      "failures": [],
+      "modelCalls": 5,
+      "inputTokens": 28446,
+      "outputTokens": 1295,
+      "cost": "0.0162 USD",
+      "durationSeconds": 47,
+      "declared": {
+        "phase": "Completed",
+        "published": true,
+        "checks": [
+          "D-ZERO",
+          "H-MAX",
+          "R-QUO"
+        ],
+        "modelCalls": 1,
+        "inputTokens": 4874,
+        "outputTokens": 1603,
+        "cost": "0.0097 USD",
+        "durationSeconds": 44
+      }
+    }
+  ],
+  "maxCost": 1,
+  "exceeded": false
+}
