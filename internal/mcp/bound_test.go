@@ -167,8 +167,9 @@ func TestAListOfToolsIsBounded(t *testing.T) {
 	}
 }
 
-// Every call is held to a bound: a short one for a post and for one entry of
-// the Map, whatever else the connector is, that of an object for the others.
+// Every call is held to a bound: a short one for a post, whatever else the
+// connector is, and for one entry of the Map, a longer one for an entry at a
+// date, that of an object for the others.
 func TestEveryCallIsBounded(t *testing.T) {
 	c := &Client{HTTP: &http.Client{Timeout: 30 * time.Second}}
 	report := Endpoint{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorReport}}
@@ -177,21 +178,24 @@ func TestEveryCallIsBounded(t *testing.T) {
 	for name, tc := range map[string]struct {
 		ep   Endpoint
 		tool string
+		args map[string]any
 		size int
 		past bool
 	}{
-		"a post":                              {report, toolPost, maxShortBody / 2, false},
-		"a post past its bound":               {report, toolPost, maxShortBody, true},
-		"a post of a connector of two types":  {both, toolPost, maxShortBody / 2, false},
-		"one past its bound":                  {both, toolPost, maxShortBody, true},
-		"an entry of the Map":                 {theMap, MapEntryTool, maxShortBody / 2, false},
-		"an entry past its bound":             {theMap, MapEntryTool, maxShortBody, true},
-		"the Map's index":                     {theMap, MapListTool, maxBody / 2, false},
-		"the Map's index past the long bound": {theMap, MapListTool, maxBody, true},
+		"a post":                              {report, toolPost, nil, maxShortBody / 2, false},
+		"a post past its bound":               {report, toolPost, nil, maxShortBody, true},
+		"a post of a connector of two types":  {both, toolPost, nil, maxShortBody / 2, false},
+		"one past its bound":                  {both, toolPost, nil, maxShortBody, true},
+		"an entry of the Map":                 {theMap, MapEntryTool, nil, maxShortBody / 2, false},
+		"an entry past its bound":             {theMap, MapEntryTool, nil, maxShortBody, true},
+		"an entry at a date":                  {theMap, MapListTool, map[string]any{"key": "service/a"}, maxEntryBody - 4<<10, false},
+		"an entry at a date past its bound":   {theMap, MapListTool, map[string]any{"key": "service/a"}, maxEntryBody, true},
+		"the Map's index":                     {theMap, MapListTool, map[string]any{"date": "2026-12-31"}, maxBody / 2, false},
+		"the Map's index past the long bound": {theMap, MapListTool, map[string]any{"date": "2026-12-31"}, maxBody, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.ep.URL = mcptest.Start(t, mcptest.ToolSpec{Name: tc.tool, ReadOnly: true, Reply: strings.Repeat("x", tc.size)}).URL
-			res, err := c.Call(t.Context(), tc.ep, tc.tool, map[string]any{})
+			res, err := c.Call(t.Context(), tc.ep, tc.tool, tc.args)
 			if errors.Is(err, ErrCoachBody) != tc.past || (!tc.past && (err != nil || len(res.Text) != tc.size)) {
 				t.Errorf("%d bytes read, error %v, want it past the bound: %t", len(res.Text), err, tc.past)
 			}

@@ -43,7 +43,11 @@ type guardz struct {
 // made where the data is. 200 carries the verdict; anything else, or no
 // answer, is GuardUnavailable, and the connector is not Ready.
 func (r *Reconciler) remoteGuard(ctx context.Context, c *v1alpha1.TakeCareConnector, hc *http.Client, st *status) {
-	g, err := fetchGuardz(ctx, hc, c.Spec.MCP.URL)
+	front := c.Spec.MCP.URL
+	if at, ok := parseAddress(front); ok {
+		front = at.url()
+	}
+	g, err := fetchGuardz(ctx, hc, front)
 	if err != nil {
 		st.set(ConditionReadOnlyGuard, false, ReasonGuardUnavailable, "the front's /guardz gave no verdict: "+External(err.Error()))
 		return

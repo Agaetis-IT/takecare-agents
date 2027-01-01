@@ -164,18 +164,29 @@ func TestAStatusRefusedForLongSaysItOnce(t *testing.T) {
 	}
 }
 
-// failingPatch is an API whose applies fail with err.
+// failingPatch is an API whose applies fail with err, and whose deletes fail
+// with deleteErr when it is set.
 type failingPatch struct {
 	client.Client
-	err error
+	err       error
+	deleteErr error
+}
+
+func (f failingPatch) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	return f.Client.Delete(ctx, obj, opts...)
 }
 
 func (f failingPatch) Patch(context.Context, client.Object, client.Patch, ...client.PatchOption) error {
 	return f.err
 }
 
-// A gateway backend the API server refuses for what it holds leaves no tool
-// set accepted; an error that may pass leaves the last status, to be retried.
+// A gateway backend the API server refuses for what it holds, on a connector
+// that was Ready on another address, leaves no tool set accepted and no
+// backend; an error that may pass, that of the delete included, leaves the
+// last status and backend, to be retried.
 func TestABackendRefusedKeepsNoToolSet(t *testing.T) {
 	kind := backendGVK.GroupKind()
 	for name, tc := range map[string]struct {
@@ -198,16 +209,37 @@ func TestABackendRefusedKeepsNoToolSet(t *testing.T) {
 			if digest == "" {
 				t.Fatalf("the first round: %+v", c.Status)
 			}
-			r.Client = failingPatch{f, tc.err}
+			if f.backendOf(t, conn.Name) == nil {
+				t.Fatal("no backend after the first round")
+			}
+			c.Spec.MCP = v1alpha1.MCPSpec{URL: "https://other.example.com/mcp"}
+			if err := f.Update(t.Context(), c); err != nil {
+				t.Fatal(err)
+			}
+			if tc.good {
+				busy := apierrors.NewServiceUnavailable("busy")
+				r.Client = failingPatch{f, tc.err, busy}
+				_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(conn)})
+				if gerr := f.Get(t.Context(), client.ObjectKeyFromObject(conn), c); gerr != nil {
+					t.Fatal(gerr)
+				}
+				if !errors.Is(err, busy) || c.Status.ToolsDigest != digest {
+					t.Errorf("a delete that failed: %v, digest %q", err, c.Status.ToolsDigest)
+				}
+			}
+			r.Client = failingPatch{f, tc.err, nil}
 			res, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(conn)})
 			if gerr := f.Get(t.Context(), client.ObjectKeyFromObject(conn), c); gerr != nil {
 				t.Fatal(gerr)
 			}
 			if !tc.good {
-				if !errors.Is(err, tc.err) || c.Status.ToolsDigest != digest {
+				if !errors.Is(err, tc.err) || c.Status.ToolsDigest != digest || f.backendOf(t, conn.Name) == nil {
 					t.Errorf("digest %q, %v", c.Status.ToolsDigest, err)
 				}
 				return
+			}
+			if f.backendOf(t, conn.Name) != nil {
+				t.Error("the backend of the address before is kept")
 			}
 			if err != nil || c.Status.ToolsDigest != "" || res.RequeueAfter != requeueNotReady {
 				t.Errorf("digest %q, read again after %v, %v", c.Status.ToolsDigest, res.RequeueAfter, err)
@@ -224,12 +256,14 @@ func TestABackendRefusedKeepsNoToolSet(t *testing.T) {
 	}
 }
 
-// credentialURLs hold a credential where the gateway backend's host is read
-// from, which its CRD then refuses, and the refusal quotes.
+// credentialURLs hold a credential in a host the operator takes and the
+// gateway backend's CRD refuses, for its underscore, and the refusal quotes.
 var credentialURLs = map[string]string{
-	"with-user":  "https://TOKEN@mcp.example.com/mcp",
-	"with-query": "https://mcp.example.com?key=TOKEN",
+	"in-the-host": "https://pasted_value.example.com/mcp",
 }
+
+// inHost is the credential in credentialURLs.
+const inHost = "pasted_value"
 
 const sniField = "spec.mcp.targets[0].static.policies.tls.sni"
 
@@ -238,8 +272,9 @@ const sniField = "spec.mcp.targets[0].static.policies.tls.sni"
 func TestABackendRefusedQuotesNoValue(t *testing.T) {
 	kind := backendGVK.GroupKind()
 	for name, address := range credentialURLs {
-		host, _, _, _ := splitURL(address)
-		if !strings.Contains(host, "TOKEN") {
+		at, _ := parseAddress(address)
+		host := at.host
+		if !strings.Contains(host, inHost) {
 			t.Fatalf("%s: the host %q holds no credential", name, host)
 		}
 		for refusal, tc := range map[string]struct {
@@ -264,7 +299,7 @@ func TestABackendRefusedQuotesNoValue(t *testing.T) {
 				if err := f.Update(t.Context(), c); err != nil {
 					t.Fatal(err)
 				}
-				r.Client = failingPatch{f, fmt.Errorf("apply: %w", tc.err)}
+				r.Client = failingPatch{f, fmt.Errorf("apply: %w", tc.err), nil}
 				var logged strings.Builder
 				logger := funcr.New(func(_, args string) { logged.WriteString(args + "\n") }, funcr.Options{Verbosity: 1})
 				if _, err := r.Reconcile(ctrllog.IntoContext(t.Context(), logger), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(conn)}); err != nil {
@@ -279,7 +314,7 @@ func TestABackendRefusedQuotesNoValue(t *testing.T) {
 				default:
 				}
 				for where, said := range map[string]string{"the status": fmt.Sprintf("%+v", c.Status), "the event": event, "the log": logged.String()} {
-					if !strings.Contains(said, "refused the gateway backend: "+tc.want) || strings.Contains(said, "TOKEN") {
+					if !strings.Contains(said, "refused the gateway backend: "+tc.want) || strings.Contains(said, inHost) {
 						t.Errorf("%s: %s", where, said)
 					}
 				}

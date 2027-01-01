@@ -5,7 +5,6 @@ package connector
 
 import (
 	"fmt"
-	"net"
 	"regexp"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
@@ -54,7 +53,7 @@ func headersUnsupported(headers []v1alpha1.HeaderFrom) string {
 // Secret, by reference only (the gateway reads the Secret in the backend's
 // namespace, the connector's), and TLS for an https URL. Nil when there is
 // neither.
-func (r *Reconciler) urlPolicies(c *v1alpha1.TakeCareConnector, host string, tls bool) map[string]any {
+func (r *Reconciler) urlPolicies(c *v1alpha1.TakeCareConnector, at address) map[string]any {
 	policies := map[string]any{}
 	if headers := c.Spec.MCP.HeadersFrom; len(headers) > 0 {
 		credentials := make([]any, 0, len(headers))
@@ -66,10 +65,10 @@ func (r *Reconciler) urlPolicies(c *v1alpha1.TakeCareConnector, host string, tls
 		}
 		policies["auth"] = map[string]any{"credentials": credentials}
 	}
-	if tls {
+	if at.tls {
 		t := map[string]any{}
-		if net.ParseIP(host) == nil {
-			t["sni"] = host
+		if !at.ip() {
+			t["sni"] = at.serverName()
 		}
 		if r.CABundle.Name != "" {
 			t["caCertificateRefs"] = []any{map[string]any{keyKind: r.CABundle.Kind, keyName: r.CABundle.Name, "key": r.CABundle.Key}}

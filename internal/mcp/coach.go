@@ -50,15 +50,24 @@ const (
 	// object is at most etcd's 1.5 MiB, and an answer holds it twice, once
 	// as escaped text.
 	maxBody = 8 << 20
+	// maxEntryBody is for one entry of the Map at a date: the answer holds
+	// the key of each entry that points to it, and 10,000 keys of the
+	// longest take under 3 MiB.
+	maxEntryBody = 4 << 20
 	// maxShortBody is for a post, answered by a short text and its outcome,
-	// and for one entry of the Map.
+	// and for one entry of the Map as it is now.
 	maxShortBody = 256 << 10
 )
 
 // callBody is the bound of a call of tool, whatever its connector's types.
-func callBody(tool string) int64 {
-	if tool == PostTool || tool == MapEntryTool {
+// map_at with a key answers one entry, without one the whole index.
+func callBody(tool string, args map[string]any) int64 {
+	_, oneEntry := args["key"]
+	switch {
+	case tool == PostTool, tool == MapEntryTool:
 		return maxShortBody
+	case tool == MapListTool && oneEntry:
+		return maxEntryBody
 	}
 	return maxBody
 }

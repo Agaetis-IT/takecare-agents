@@ -635,16 +635,23 @@ func TestOnlyTheKubernetesAddonIsRestarted(t *testing.T) {
 }
 
 // refusesBackendsByField: the API server itself refuses a url's backend, by the
-// gateway CRD's own rule, and the status names the field, not the credential.
+// gateway CRD's own rule, the status names the field, not the credential, and
+// the backend of the address before is gone.
 func (h *harness) refusesBackendsByField(t *testing.T) {
 	for name, address := range credentialURLs {
 		t.Run("a url the gateway backend cannot hold: "+name, func(t *testing.T) {
-			h.connector(name, v1alpha1.TakeCareConnectorSpec{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets}, MCP: v1alpha1.MCPSpec{URL: address}})
+			h.connector(name, v1alpha1.TakeCareConnectorSpec{Types: []v1alpha1.ConnectorType{v1alpha1.ConnectorTickets}, MCP: v1alpha1.MCPSpec{URL: "https://MCP.Example.com./mcp"}})
+			h.acceptBackend(name) // the API takes the host in lower case, with its final dot
+			h.waitCondition(name, v1alpha1.ConditionReady, metav1.ConditionTrue, ReasonReady)
+			h.must(h.c.Patch(h.ctx, h.get(name), client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"spec":{"mcp":{"url":%q}}}`, address))))
 			cond := h.waitCondition(name, ConditionBackendAccepted, metav1.ConditionFalse, ReasonBackendRefused)
 			if !strings.Contains(cond.Message, sniField+" (FieldValueInvalid)") {
 				t.Errorf("message %q", cond.Message)
 			}
-			if got := fmt.Sprintf("%+v", h.get(name).Status); strings.Contains(got, "TOKEN") {
+			if !h.noBackend(name) {
+				t.Error("the backend of the address before is kept")
+			}
+			if got := fmt.Sprintf("%+v", h.get(name).Status); strings.Contains(got, inHost) {
 				t.Errorf("the status shows the credential: %s", got)
 			}
 		})
@@ -668,6 +675,7 @@ func TestConnectorsThatCannotWork(t *testing.T) {
 			MCP:   v1alpha1.MCPSpec{URL: "https://mcp.example.com/mcp", HeadersFrom: []v1alpha1.HeaderFrom{{Name: "Authorization", SecretKeyRef: v1alpha1.SecretKeyRef{Name: "tickets-token", Key: "token"}}}},
 		})
 		h.waitCondition("tickets", v1alpha1.ConditionReachable, metav1.ConditionFalse, ReasonSecretMissing)
+		h.waitCondition("tickets", ConditionBackendAccepted, metav1.ConditionFalse, ReasonSecretMissing)
 		secret := &corev1.Secret{Name: ticketsKey, Namespace: operatorNS, StringData: map[string]string{"token": bearer}}
 		h.must(h.c.Create(h.ctx, secret))
 		// Not bound, then bound to another connector: refused, no backend,
