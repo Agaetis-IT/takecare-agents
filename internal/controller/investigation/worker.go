@@ -46,8 +46,8 @@ import (
 const (
 	ReasonEngineFailed            = "EngineFailed"
 	ReasonEngineFailedAfterAnswer = "EngineFailedAfterAnswer"
-	ReasonTaskLost                = "TaskLost"
-	ReasonNoToolCalled            = "NoToolCalled"
+	ReasonTaskLost                = runs.ReasonTaskLost
+	ReasonNoToolCalled            = runs.ReasonNoToolCalled
 	ReasonTimedOut                = "TimedOut"
 	ReasonStartFailed             = "StartFailed"
 	ReasonDocMissing              = "DocMissing"
@@ -59,8 +59,6 @@ const (
 	// maxAttempts: a lost task, or one whose agent called no tool, is
 	// started again once (spec 02 §2).
 	maxAttempts = 2
-	// noToolCalled is why such a run fails.
-	noToolCalled = ReasonNoToolCalled + ": the agent answered without calling any tool"
 	// defaultGateRetry is how long a record waits when its Doc cannot run.
 	defaultGateRetry = 10 * time.Second
 )
@@ -655,7 +653,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 			out, err = runs.Sender{Executor: w.Executor, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, limit, w.recorder(&inv))
 		}
 	}
-	for err == nil && startsAgain(out) != "" &&
+	for err == nil && out.StartsAgain() != "" &&
 		inv.Status.Attempts < maxAttempts && w.clock().Now().Before(limit) {
 		if inv, err = w.patchIf(ctx, &inv, runningAt(inv.Status.Attempts), func(i *v1alpha1.TakeCareInvestigation) {
 			i.Status.Attempts++
@@ -667,7 +665,7 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		} else if err != nil {
 			return err
 		}
-		span.AddEvent(semconv.EventInvestigationRetried, trace.WithAttributes(attribute.Int(semconv.RunAttempt, int(inv.Status.Attempts)), attribute.String("reason", startsAgain(out))))
+		span.AddEvent(semconv.EventInvestigationRetried, trace.WithAttributes(attribute.Int(semconv.RunAttempt, int(inv.Status.Attempts)), attribute.String("reason", out.StartsAgain())))
 		out, err = w.Executor.Execute(ctx, run, limit, w.recorder(&inv))
 	}
 	if err != nil {
@@ -688,20 +686,6 @@ func (w *Worker) drive(ctx context.Context, r run) error {
 		w.publish(ctx, ended, d, span, sent)
 	}
 	return nil
-}
-
-// startsAgain is why a run that ended so is started again, "" when it is
-// not: its task was lost, or its agent called no tool.
-func startsAgain(out runs.Outcome) string {
-	switch {
-	case out.TimedOut:
-		return ""
-	case out.NoToolCall:
-		return noToolCalled
-	case out.Outcome == engine.OutcomeLost:
-		return ReasonTaskLost + ": " + out.Reason
-	}
-	return ""
 }
 
 // notStarted ends a run whose send failed. Its usage is measured when an
@@ -793,7 +777,7 @@ func (w *Worker) finish(ctx context.Context, inv *v1alpha1.TakeCareInvestigation
 		reason := ReasonTimedOut + ": " + out.Reason + " (cancellation: " + string(out.Cancel) + ")"
 		return w.fail(ctx, inv, span, v1alpha1.PhaseTimedOut, ReasonTimedOut, reason, "")
 	case out.NoToolCall:
-		return w.fail(ctx, inv, span, v1alpha1.PhaseFailed, ReasonNoToolCalled, noToolCalled, out.Text)
+		return w.fail(ctx, inv, span, v1alpha1.PhaseFailed, ReasonNoToolCalled, runs.NoToolCalled, out.Text)
 	case out.Outcome == engine.OutcomeCompleted:
 		if out.CallsUnread != "" || out.CallsPartial {
 			log.FromContext(ctx).Info("whether the agent called a tool could not be checked: its answer is taken as it is", "investigation", inv.Name, "task", out.TaskID)
@@ -992,21 +976,11 @@ func (w *Worker) givenTools(ctx context.Context, d *v1alpha1.TakeCareDoc, degrad
 	if degraded != nil {
 		names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(degraded.Connectors, n) })
 	}
-	if len(names) == 0 {
-		return false
-	}
-	res, err := equipment.Equip(ctx, w.Client, v1alpha1.EquipmentRoleDoc, "", d.Namespace, names)
-	for i := 0; err == nil && i < len(names); i++ {
-		var conn v1alpha1.TakeCareConnector
-		err = client.IgnoreNotFound(w.Client.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: names[i]}, &conn))
-		if read, _ := roleagent.Tools(&conn, d.Spec.ContentTools); len(read) > 0 && !res.LeftOut(names[i]) {
-			return true
-		}
-	}
+	given, err := roleagent.GivenTool(ctx, w.Client, v1alpha1.EquipmentRoleDoc, d.Namespace, names, d.Spec.ContentTools)
 	if err != nil {
 		log.FromContext(ctx).Error(err, "read the Doc's tools: whether its agent calls one is not checked", "doc", d.Name)
 	}
-	return false
+	return given
 }
 
 // errMoved: the record is no longer as a change was decided on; nothing was

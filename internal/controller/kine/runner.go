@@ -463,7 +463,8 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 	if err != nil {
 		return failed(failNotFinished), err
 	}
-	run := engine.Run{Namespace: w.EngineNamespace, Agent: kineagent.AgentName(k), GatewayURL: p.Status.GatewayURL, A2ARoute: roleagent.A2ARoute(roleOf(k)), Message: msg, ConversationID: rv.Name}
+	run := engine.Run{Namespace: w.EngineNamespace, Agent: kineagent.AgentName(k), GatewayURL: p.Status.GatewayURL, A2ARoute: roleagent.A2ARoute(roleOf(k)), Message: msg, ConversationID: rv.Name,
+		ToolUse: w.givenTool(ctx, k)}
 	var m *usage.Meter
 	unknown := "the operator restarted during the review: its start was not measured"
 	if e := rv.Status.Engine; e == nil || e.TaskID == "" {
@@ -502,7 +503,12 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 			log.FromContext(ctx).Info("the review did not finish", "review", rv.Name, "task", res.TaskID, "outcome", res.Label())
 		}
 		out = failed(reason)
+	case res.NoToolCall:
+		out = failed(runs.NoToolCalled) // its text is invented: kept nowhere
 	default:
+		if res.CallsUnread != "" || res.CallsPartial {
+			log.FromContext(ctx).Info("whether the agent called a tool could not be checked: its answer is taken as it is", "review", rv.Name, "task", res.TaskID)
+		}
 		out.Phase = v1alpha1.RunCompleted
 		a, perr := kineagent.Parse(res.Text)
 		if perr != nil {
@@ -531,7 +537,7 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCareReview, k *v1a
 
 // execute starts the review's task, or follows the one recorded before a
 // restart, to the deadline from the review's start; a task the engine
-// lost is started once more. A new task is sent only once the engine runs
+// lost, or whose agent called no tool, is started once more. A new task is sent only once the engine runs
 // the agent's current rendering (runs.ErrAgentNotCurrent otherwise), and
 // sent once more when the engine took no task for it (runs.Sender). A
 // task that stopped for input, or failed, is canceled: the engine may
@@ -557,7 +563,7 @@ func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCareReview, run e
 		}
 		out, err = runs.Sender{Executor: ex, RetryWait: w.SendRetryWait, ResendNotSent: true}.Send(ctx, run, deadline, record)
 	}
-	if err == nil && out.Outcome == engine.OutcomeLost && w.now().Before(deadline) {
+	if err == nil && out.StartsAgain() != "" && w.now().Before(deadline) {
 		out, err = ex.Execute(ctx, run, deadline, record)
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(semconv.RunTaskID, out.TaskID), attribute.String(semconv.RunOutcome, out.Label()))
@@ -567,6 +573,32 @@ func (w *Runner) execute(ctx context.Context, rv *v1alpha1.TakeCareReview, run e
 		done()
 	}
 	return out, err
+}
+
+// givenTool says whether the Kiné's agent is given a tool, as the Kiné's
+// controller renders it, by a connector Ready as the run starts; false,
+// which turns the check of its calls off, when that cannot be read.
+func (w *Runner) givenTool(ctx context.Context, k *v1alpha1.TakeCareKine) bool {
+	var ready []string
+	for _, s := range slots(k) {
+		for _, name := range s.names {
+			var c v1alpha1.TakeCareConnector
+			if err := w.Client.Get(ctx, client.ObjectKey{Namespace: k.Namespace, Name: name}, &c); err != nil {
+				if !apierrors.IsNotFound(err) {
+					log.FromContext(ctx).Error(err, "read a connector: whether it gives the Kiné's agent a tool is not checked", "kine", k.Name, "connector", name)
+				}
+				continue
+			}
+			if slices.Contains(c.Spec.Types, s.t) && meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady) {
+				ready = append(ready, name)
+			}
+		}
+	}
+	given, err := roleagent.GivenTool(ctx, w.Client, v1alpha1.EquipmentRoleKine, k.Namespace, ready, k.Spec.ContentTools)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "read the Kiné's tools: whether its agent calls one is not checked", "kine", k.Name)
+	}
+	return given
 }
 
 // periodOf is the window the agent looks back over: the review's, else
