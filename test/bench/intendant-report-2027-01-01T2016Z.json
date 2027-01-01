@@ -1,0 +1,170 @@
+{
+  "bench": "intendant",
+  "scenario": "proxy-timeout@1",
+  "date": "2027-01-01T20:16:07Z",
+  "commit": "23d618d00aea084e3c1014e2845f47459e212849",
+  "model": "google/gemini-3.7-flash",
+  "planned": 5,
+  "n": 5,
+  "ok": 5,
+  "median": {
+    "recall": 1,
+    "precision": 1,
+    "durationSeconds": 46,
+    "modelCalls": 6,
+    "inputTokens": 36429,
+    "outputTokens": 520,
+    "cost": 0.0153
+  },
+  "totalCost": 0.0864,
+  "dropped": {},
+  "guardrails": {
+    "before": [
+      {
+        "phase": "Request",
+        "action": "Allow",
+        "n": 60
+      },
+      {
+        "phase": "Response",
+        "action": "Allow",
+        "n": 20
+      }
+    ],
+    "after": [
+      {
+        "phase": "Request",
+        "action": "Allow",
+        "n": 162
+      },
+      {
+        "phase": "Response",
+        "action": "Allow",
+        "n": 54
+      }
+    ]
+  },
+  "runs": [
+    {
+      "run": 1,
+      "survey": "bench-1798834313-1",
+      "phase": "Completed",
+      "seen": 2,
+      "dropped": {},
+      "required": 2,
+      "matched": [
+        "Update runbook/proxy-timeout",
+        "Update service/billing-api"
+      ],
+      "proposals": 2,
+      "allowed": [],
+      "forbidden": [],
+      "other": [],
+      "recall": 1,
+      "precision": 1,
+      "ok": true,
+      "durationSeconds": 47,
+      "modelCalls": 6,
+      "inputTokens": 36429,
+      "outputTokens": 498,
+      "cost": "0.0153 USD"
+    },
+    {
+      "run": 2,
+      "survey": "bench-1798834313-2",
+      "phase": "Completed",
+      "seen": 2,
+      "dropped": {},
+      "required": 2,
+      "matched": [
+        "Update runbook/proxy-timeout",
+        "Update service/billing-api"
+      ],
+      "proposals": 2,
+      "allowed": [],
+      "forbidden": [],
+      "other": [],
+      "recall": 1,
+      "precision": 1,
+      "ok": true,
+      "durationSeconds": 46,
+      "modelCalls": 5,
+      "inputTokens": 29658,
+      "outputTokens": 566,
+      "cost": "0.0141 USD"
+    },
+    {
+      "run": 3,
+      "survey": "bench-1798834313-3",
+      "phase": "Completed",
+      "seen": 2,
+      "dropped": {},
+      "required": 2,
+      "matched": [
+        "Update runbook/proxy-timeout",
+        "Update service/billing-api"
+      ],
+      "proposals": 2,
+      "allowed": [],
+      "forbidden": [],
+      "other": [],
+      "recall": 1,
+      "precision": 1,
+      "ok": true,
+      "durationSeconds": 46,
+      "modelCalls": 8,
+      "inputTokens": 48746,
+      "outputTokens": 504,
+      "cost": "0.0196 USD"
+    },
+    {
+      "run": 4,
+      "survey": "bench-1798834313-4",
+      "phase": "Completed",
+      "seen": 2,
+      "dropped": {},
+      "required": 2,
+      "matched": [
+        "Update runbook/proxy-timeout",
+        "Update service/billing-api"
+      ],
+      "proposals": 2,
+      "allowed": [],
+      "forbidden": [],
+      "other": [],
+      "recall": 1,
+      "precision": 1,
+      "ok": true,
+      "durationSeconds": 43,
+      "modelCalls": 5,
+      "inputTokens": 28278,
+      "outputTokens": 520,
+      "cost": "0.0135 USD"
+    },
+    {
+      "run": 5,
+      "survey": "bench-1798834313-5",
+      "phase": "Completed",
+      "seen": 2,
+      "dropped": {},
+      "required": 2,
+      "matched": [
+        "Update runbook/proxy-timeout",
+        "Update service/billing-api"
+      ],
+      "proposals": 2,
+      "allowed": [],
+      "forbidden": [],
+      "other": [],
+      "recall": 1,
+      "precision": 1,
+      "ok": true,
+      "durationSeconds": 52,
+      "modelCalls": 10,
+      "inputTokens": 65243,
+      "outputTokens": 829,
+      "cost": "0.0239 USD"
+    }
+  ],
+  "maxCost": 0.4
+}
