@@ -1712,15 +1712,25 @@ EOF
   # the rule. The gateway checks the rule before the tool list, so on the
   # closed route a call the rule lets through is refused by the list, and
   # any other by the rule's 403. The scope is the table's, whose namespaces
-  # need not exist. The Coach is deleted before the next section.
+  # need not exist: a connector that answers nobody declares them, since the
+  # rule holds those a cluster connector declares. Both are deleted before
+  # the next section.
   log "the Coach's metrics route (spec 19 §11)"
   kubectl -n "$NS" apply -f - >/dev/null <<EOF
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareConnector
+metadata: { name: smoke-places, namespace: ${NS} }
+spec:
+  types: [cluster]
+  kubernetes: { namespaces: [shop, payments] }
+  mcp: { url: http://smoke-places.${NS}.svc:8080/mcp }
+---
 apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareCoach
 metadata: { name: smoke-coach, namespace: ${NS} }
 spec:
   scope: { namespaces: [shop, payments] }
-  connectors: { cluster: [kubernetes], metrics: prometheus }
+  connectors: { cluster: [kubernetes, smoke-places], metrics: prometheus }
 EOF
   local cagent=takecare-coach-smoke-coach ctoken croute="${gw}/mcp/${NS}/coach.smoke-coach/prometheus"
   # Its cluster route admits its agent and the operator, whose collector
@@ -1745,6 +1755,7 @@ EOF
   check "the Coach's rule lets a session's stream (GET) and close (DELETE) through" \
     mcp_stream_and_close kagent smoke-a2a "$croute"
   kubectl -n "$NS" delete takecarecoach smoke-coach --wait=true --timeout=60s >/dev/null
+  kubectl -n "$NS" delete takecareconnector smoke-places --wait=true --timeout=60s >/dev/null
   check "deleting the Coach removed its routes, its policies and its agent" \
     bash -c "for _ in \$(seq 30); do o=\$(kubectl -n ${NS} get httproutes,agentgatewaypolicies -l takecare.agaetis.fr/role-instance=coach.smoke-coach -o name) && a=\$(kubectl -n kagent get agents -o name) && [[ -z \$o && -n \$a && \$a != *${cagent}* ]] && exit 0; sleep 2; done; exit 1"
   # Two roles of different kinds and one name (spec 05): an MCP path holds

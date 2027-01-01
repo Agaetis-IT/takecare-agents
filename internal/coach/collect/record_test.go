@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -139,6 +140,80 @@ func TestTheRecordOfAPastPeak(t *testing.T) {
 		t.Errorf("findings %+v", rec.Findings)
 	}
 	expect(t, "blind spots", missed(rec), unmeasured(t, res))
+}
+
+// The past peaks are read for the namespaces the connectors declare, one
+// that is not Ready included; another of the scope is a blind spot, once, and
+// no query names it.
+func TestThePastIsReadForTheCoveredNamespaces(t *testing.T) {
+	const stock = "stock"
+	in := replayOf(t)
+	in.Spec.Scope.Namespaces = []v1alpha1.Namespace{stock, shop, payments}
+	in.Clusters = []collect.Cluster{{Connector: "down", Namespaces: []string{shop, elsewhere}, NotReady: true}, {Connector: "other", Namespaces: []string{payments}, NotReady: true}}
+	ep, err := collecttest.MetricsEndpoint([]string{shop, payments, stock, elsewhere})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Metrics = &collect.Metrics{Endpoint: ep}
+	series := answers(is(collect.QueryAtMaximum, "api 10"))
+	for _, ns := range []string{payments, stock, elsewhere} {
+		for _, s := range answers(is(collect.QueryAtMaximum, "api 10")) {
+			if s.Namespace != "" {
+				s.Namespace = ns
+				series = append(series, s)
+			}
+		}
+	}
+	replay, err := collecttest.NewReplay(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay, err = replay.With(series); err != nil {
+		t.Fatal(err)
+	}
+	asked := &namespacesAsked{Caller: replay}
+	res, err := collect.Collect(t.Context(), asked, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "namespaces asked", slices.Sorted(maps.Keys(asked.of)), []string{payments, shop})
+	gave := make([]string, 0, len(res.Findings))
+	for _, f := range res.Findings {
+		gave = append(gave, fmt.Sprintf("%s %s", f.Check, f.Object.Namespace))
+	}
+	slices.Sort(gave)
+	expect(t, "findings", gave, []string{"P-HPA payments", "P-HPA shop"})
+	rec := recorded(t, res)
+	for what, spots := range map[string][]v1alpha1.PeakBlindSpot{"the review's": res.BlindSpots, "the record's": rec.BlindSpots} {
+		var of []string
+		for _, b := range spots {
+			if b.Reason == v1alpha1.PeakBlindConnectorNotReady && b.Ref == stock {
+				of = append(of, fmt.Sprint(b.Checks))
+			}
+		}
+		expect(t, what+" blind spots on stock", of, []string{"[P-HPA P-QUO P-PEND P-THR P-OOM P-MEM]"})
+	}
+}
+
+// namespacesAsked keeps the namespaces the queries name.
+type namespacesAsked struct {
+	collect.Caller
+	mu sync.Mutex
+	of map[string]bool
+}
+
+func (n *namespacesAsked) Call(ctx context.Context, ep mcp.Endpoint, tool string, args map[string]any) (mcp.Result, error) {
+	if tool == collect.QueryTool {
+		if _, ns, _, _, err := collecttest.Asked(args); err == nil {
+			n.mu.Lock()
+			if n.of == nil {
+				n.of = map[string]bool{}
+			}
+			n.of[ns] = true
+			n.mu.Unlock()
+		}
+	}
+	return n.Caller.Call(ctx, ep, tool, args)
 }
 
 // What was not read is not in the record, and is among its blind spots;

@@ -25,9 +25,10 @@ const (
 
 // metricsRoute is the Coach's route to its metrics connector (spec 19
 // §11): the collector's alone, never the agent's. It always carries the
-// argument rule of the Coach's scope, and admits the one query tool only
-// while the gateway enforces that rule, a review's canaries have proven
-// that very one, and the gateway admits the operator alone on the route.
+// argument rule of the namespaces covered of the Coach's scope, and admits
+// the one query tool only while the gateway enforces that rule, a review's
+// canaries have proven that very one, and the gateway admits the operator
+// alone on the route.
 // It returns no route when the connector's tools give none, and the
 // route's state, whose problem says why the collector cannot query.
 func (r *Reconciler) metricsRoute(ctx context.Context, c *v1alpha1.TakeCareCoach, conn *v1alpha1.TakeCareConnector) (*routes.MCP, callrule.Route, error) {
@@ -37,7 +38,13 @@ func (r *Reconciler) metricsRoute(ctx context.Context, c *v1alpha1.TakeCareCoach
 	case !queryable(conn):
 		return nil, callrule.Route{Problem: fmt.Sprintf("has no read tool %s that returns no content", collect.QueryTool)}, nil
 	}
-	scope := scopeOf(c)
+	scope, err := covered(ctx, r.Client, c)
+	if err != nil {
+		return nil, callrule.Route{}, err
+	}
+	if len(scope) == 0 {
+		return nil, callrule.Route{Problem: "gets no route: no cluster connector of the Coach declares a namespace of its scope"}, nil
+	}
 	rule, err := collect.CallRule(scope)
 	if err != nil {
 		return nil, callrule.Route{Problem: "gets no route: " + err.Error()}, nil
@@ -86,17 +93,7 @@ func queryable(conn *v1alpha1.TakeCareConnector) bool {
 	})
 }
 
-// scopeOf are the names of the Coach's namespaces, sorted.
-func scopeOf(c *v1alpha1.TakeCareCoach) []string {
-	scope := make([]string, 0, len(c.Spec.Scope.Namespaces))
-	for _, ns := range c.Spec.Scope.Namespaces {
-		scope = append(scope, string(ns))
-	}
-	slices.Sort(scope)
-	return slices.Compact(scope)
-}
-
-// admittedSince are the scope's namespaces, then the others the route has
+// admittedSince are the namespaces covered of the scope, then the others the route has
 // admitted since its last proof, those of the newest scope first. Past
 // what the canaries can try, the oldest are dropped.
 func admittedSince(scope, before []string) []string {

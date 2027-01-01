@@ -210,7 +210,7 @@ func (f *fixture) connector(t *testing.T, name string, typ v1alpha1.ConnectorTyp
 	c.Spec.Types = []v1alpha1.ConnectorType{typ}
 	c.Spec.MCP.Addon = name
 	if typ == v1alpha1.ConnectorCluster {
-		c.Spec.Kubernetes = &v1alpha1.KubernetesSpec{Namespaces: []v1alpha1.Namespace{shop, billing}}
+		c.Spec.Kubernetes = &v1alpha1.KubernetesSpec{Namespaces: []v1alpha1.Namespace{shop, billing, "web"}}
 	}
 	if typ == v1alpha1.ConnectorReport {
 		c.Spec.Report = &v1alpha1.ReportSpec{Adapter: "log", Destinations: []v1alpha1.Destination{{Name: "peaks", Target: "#peaks"}}}

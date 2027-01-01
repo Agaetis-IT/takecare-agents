@@ -238,7 +238,7 @@ func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakRevi
 		return failCollector, err
 	}
 	w.describe(ctx, res)
-	rec, refused := w.pastPeak(ctx, c, lvl, &res), false
+	rec, refused := w.pastPeak(ctx, c, lvl, &res, in.Clusters), false
 	facts := whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		st.Peaks, st.Findings, st.Verdicts, st.BlindSpots, st.Notes = res.Peaks, res.Findings, res.Verdicts, res.BlindSpots, res.Notes
 		st.Plan = &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}
@@ -274,20 +274,12 @@ func (w *Runner) clusters(ctx context.Context, c *v1alpha1.TakeCareCoach, gatewa
 	role := roleOf(c)
 	route := func(name string) string { return gateway + routes.MCPPath(role, name) }
 	var out []collect.Cluster
-	for _, name := range c.Spec.Connectors.Cluster {
-		conn, err := readConnector(ctx, w.Client, c.Namespace, name)
-		if err != nil {
-			return nil, err
-		}
-		if conn == nil || conn.Spec.Kubernetes == nil || !slices.Contains(conn.Spec.Types, v1alpha1.ConnectorCluster) {
-			continue
-		}
-		var namespaces []string
-		for _, ns := range conn.Spec.Kubernetes.Namespaces {
-			if slices.Contains(c.Spec.Scope.Namespaces, ns) {
-				namespaces = append(namespaces, string(ns))
-			}
-		}
+	conns, err := clusterConnectors(ctx, w.Client, c)
+	if err != nil {
+		return nil, err
+	}
+	for _, conn := range conns {
+		name, namespaces := conn.Name, placesOf(c, conn)
 		onBib, err := w.bibOn(ctx, c, name)
 		if err != nil {
 			return nil, err

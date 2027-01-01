@@ -165,6 +165,7 @@ type queryCase struct {
 
 const (
 	payments    = "payments"
+	elsewhere   = "elsewhere"
 	rangeTool   = "execute_range_query"
 	anotherTool = "another tool"
 	toolsCall   = "tools/call"

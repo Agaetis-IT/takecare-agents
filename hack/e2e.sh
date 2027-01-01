@@ -1437,7 +1437,8 @@ coach_canaries() {
 # the exact list), the agent's words, the floor, one post. A silent one
 # posts nothing. Then the argument rule of a scope that moved: 63 names
 # beside demo-apps, replaced four times, leave the 192 namespaces a proof
-# tries at most. The next review sends 195 canaries, one on each of them
+# tries at most. A connector that answers nobody declares these names: the
+# rule holds those a cluster connector declares. The next review sends 195 canaries, one on each of them
 # and three fixed; Proven says that the gateway refused every one with the
 # rule's 403, in the minute they have. How long they took is printed.
 coach_reviews() {
@@ -1482,6 +1483,17 @@ coach_reviews() {
   check "a silent review by hand is Completed on every coming peak and posts nothing (spec 19 §3.3)" \
     bash -c "[[ \$(kubectl -n $NS get takecarepeakreview e2e-peaks -o jsonpath='{.status.phase} {.status.peaks[*].name}') == 'Completed next' && \$(jq '${posts} | length' bin/demo/slack-coach-silent.json) == 1 ]]"
   log "the Coach's scope: 63 names beside demo-apps, replaced four times"
+  names="$(jq -cn '[range(0; 5) as $r | range(1; 64) | "e2e-gone-\($r)-\(.)"]')"
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareConnector
+metadata: {name: e2e-places, namespace: $NS}
+spec:
+  types: [cluster]
+  kubernetes: {namespaces: ${names}}
+  mcp: {url: http://e2e-places.${NS}.svc:8080/mcp}
+YAML
+  kubectl -n "$NS" patch takecarecoach coach --type=merge -p '{"spec":{"connectors":{"cluster":["kubernetes","e2e-places"]}}}' >/dev/null
   for round in 0 1 2 3 4; do
     names="$(jq -cn --arg r "$round" '["demo-apps"] + [range(1; 64) | "e2e-gone-\($r)-\(.)"]')"
     kubectl -n "$NS" patch takecarecoach coach --type=merge -p "{\"spec\":{\"scope\":{\"namespaces\":${names}}}}" >/dev/null
@@ -1503,6 +1515,7 @@ coach_reviews() {
     test "${ms:-60000}" -lt 60000
   check "the operator's log has no forbidden line after the Coach's reviews" operator_not_forbidden
   kubectl -n "$NS" delete takecarecoach coach --timeout=60s >/dev/null || true
+  kubectl -n "$NS" delete takecareconnector e2e-places --timeout=60s >/dev/null || true
   [[ "$failed" -eq "$before" ]] && return
   echo "--- the Coach's reviews (no text of the agent's)"
   kubectl -n "$NS" get takecarepeakreviews -o json | jq -c '.items[] | {name: .metadata.name, trigger: .spec.trigger, phase: .status.phase, reason: .status.reason,
