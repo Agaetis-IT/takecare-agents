@@ -36,8 +36,9 @@ const (
 	// ReasonConnectorMissing: the report connector is misconfigured.
 	ReasonConnectorMissing = "ConnectorMissing"
 	// ReasonConnectorsDegraded: an optional connector, or the metrics one,
-	// cannot be read; each review names it in its blind spots, and the
-	// Coach still runs.
+	// cannot be read, and the Coach still runs. A review's blind spots say
+	// what a cluster or the metrics connector does not give, and do not name
+	// the others.
 	ReasonConnectorsDegraded = "ConnectorsDegraded"
 	// ReasonContentToolUnknown: spec.contentTools lists a content tool no
 	// bound connector exposes (the Doc's warning, spec 02).
@@ -167,7 +168,7 @@ func (r *Reconciler) connectors(ctx context.Context, c *v1alpha1.TakeCareCoach, 
 		st.set(v1alpha1.ConditionConnectorsReady, false, ReasonConnectorMissing, strings.Join(slices.Concat(b.problems, b.unavailable, unknown), "; "))
 	case len(b.unavailable) > 0:
 		st.set(v1alpha1.ConditionConnectorsReady, false, ReasonConnectorsDegraded,
-			strings.Join(slices.Concat(b.unavailable, []string{"each review names them in its blind spots"}, unknown), "; "))
+			strings.Join(slices.Concat(b.unavailable, []string{"what a cluster or metrics connector does not give is a blind spot of each review; the reviews do not name the others"}, unknown), "; "))
 	default:
 		st.set(v1alpha1.ConditionConnectorsReady, true, ReasonReady,
 			strings.Join(slices.Concat([]string{fmt.Sprintf("%d connector(s) routed on the gateway", len(b.all()))}, unknown), "; "))

@@ -606,7 +606,7 @@ func TestConnectors(t *testing.T) {
 			strings.Contains(x.Message, "connector deployments was never discovered"), describe(c)
 	})
 	msg := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionConnectorsReady).Message
-	if !strings.Contains(msg, "connector deployments was never discovered") || !strings.Contains(msg, "metrics connector metrics is not Ready") || strings.Contains(msg, "logs_get") {
+	if !strings.Contains(msg, "connector deployments was never discovered") || !strings.Contains(msg, "metrics connector metrics is not Ready") || !strings.Contains(msg, "the reviews do not name the others") || strings.Contains(msg, "logs_get") {
 		t.Errorf("ConnectorsReady message = %q", msg)
 	}
 	if x := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionReady); strings.HasPrefix(x.Message, "ConnectorsReady: ") {
