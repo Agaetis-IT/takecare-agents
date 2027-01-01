@@ -27,7 +27,8 @@ import (
 // A connector's backend goes with its Secret, or the key it needs, and comes
 // back with it. A read that failed says nothing of the Secret: the backend
 // and the status stay, and the round is tried again. So does the backend
-// whose TLS material is there and unusable.
+// whose TLS material is there and unusable, while it holds the spec's
+// address.
 func TestABackendGoesWithItsSecret(t *testing.T) {
 	m := certtest.MutualTLS(t)
 	tickets := urlConnector(connTickets, ticketsKey)
@@ -135,6 +136,16 @@ func TestABackendGoesWithItsSecret(t *testing.T) {
 				if c, err := round(); err != nil || f.backendOf(t, conn.Name) == nil || meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReachable) {
 					t.Errorf("unusable material: %v, backend %v, %+v", err, f.backendOf(t, conn.Name), c.Status.Conditions)
 				}
+				// The address changed while the material is unusable: the
+				// backend would still lead to the one before.
+				for _, moved := range []string{"https://127.0.0.2:1/mcp", "https://127.0.0.1:2/mcp", "https://127.0.0.1:1/other"} {
+					f.move(t, conn, moved)
+					gone("unusable material, moved to " + moved)
+					f.move(t, conn, tc.conn.Spec.MCP.URL)
+					put(tc.secret.Data)
+					works("the address back")
+					put(bad)
+				}
 				put(tc.secret.Data)
 				works("the material back")
 			}
@@ -148,5 +159,50 @@ func TestABackendGoesWithItsSecret(t *testing.T) {
 			}
 			works("created again")
 		})
+	}
+}
+
+// move gives the connector another url.
+func (f *refusing) move(t *testing.T, conn *v1alpha1.TakeCareConnector, url string) {
+	t.Helper()
+	var c v1alpha1.TakeCareConnector
+	if err := f.Get(t.Context(), client.ObjectKeyFromObject(conn), &c); err != nil {
+		t.Fatal(err)
+	}
+	c.Spec.MCP.URL = url
+	if err := f.Update(t.Context(), &c); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A connector moved to an add-on that is not deployed keeps no backend to the
+// server it has left; one whose add-on is gone for a while keeps its own.
+func TestAFormerServersBackend(t *testing.T) {
+	conn := urlConnector(connTickets, "")
+	conn.Namespace, conn.UID, conn.Generation = operatorNS, "moved", 1
+	conn.Spec.MCP.HeadersFrom = nil
+	f := newRefusing(t, conn)
+	r := &Reconciler{Client: f, OperatorNamespace: operatorNS}
+	if err := r.applyBackend(t.Context(), conn, &status{}); err != nil || f.backendOf(t, conn.Name) == nil {
+		t.Fatalf("no backend: %v", err)
+	}
+	conn.Spec.MCP = v1alpha1.MCPSpec{Addon: connTickets}
+	missing := func() *status {
+		st := &status{}
+		st.set(v1alpha1.ConditionReachable, false, ReasonAddonMissing, "not deployed")
+		return st
+	}
+	st := missing()
+	if err := r.withoutFormerBackend(t.Context(), conn, st); err != nil || f.backendOf(t, conn.Name) != nil {
+		t.Errorf("the former server's backend is kept: %v", err)
+	}
+	if cond, ok := st.get(ConditionBackendAccepted); !ok || cond.Status != metav1.ConditionFalse || cond.Reason != ReasonAddonMissing {
+		t.Errorf("BackendAccepted: %+v", cond)
+	}
+	if err := r.applyBackend(t.Context(), conn, &status{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.withoutFormerBackend(t.Context(), conn, missing()); err != nil || f.backendOf(t, conn.Name) == nil {
+		t.Errorf("the add-on's own backend is gone: %v", err)
 	}
 }

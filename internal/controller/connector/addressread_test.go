@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -38,6 +39,11 @@ var takenAddresses = map[string]address{
 	"https://mcp.example.com/a:b@c/mcp":   {urlHost, 443, "/a:b@c/mcp", true},
 	"https://mcp.example.com/%C3%A9t/mcp": {urlHost, 443, "/%C3%A9t/mcp", true},
 	"https://mcp.example.com/ét/mcp":      {urlHost, 443, "/%C3%A9t/mcp", true},
+	"https://MCP.Example.com/Mcp":         {urlHost, 443, "/Mcp", true},
+	"https://mcp.example.com./mcp":        {urlHost, 443, addonPath, true},
+	"http://MCP.example.com.:8080/mcp":    {urlHost, 8080, addonPath, false},
+	"https://mcp.example.com:443/mcp":     {urlHost, 443, addonPath, true},
+	"https://[FD00::1]/mcp":               {ipv6Host, 443, addonPath, true},
 }
 
 // refusedAddresses each hold TOKEN where nothing may repeat it, or a host or
@@ -63,6 +69,9 @@ var refusedAddresses = map[string]string{ //nolint:gosec // the word TOKEN, no c
 	"a short IPv4 host":         "http://127.1/mcp",
 	"a host that is a number":   "http://2130706433/mcp",
 	"a hexadecimal host":        "http://0x7f.0x1/mcp",
+	"an IPv4 host and a dot":    "http://10.0.0.1./mcp",
+	"two final dots":            "https://mcp.example.com../mcp",
+	"a letter that lowers to k": "https://\u212aube.example.com/mcp",
 	"an empty label":            "https://mcp..example.com/mcp",
 	"a host of dots":            "https://../mcp",
 	"a label ending in a dash":  "https://mcp-.example.com/mcp",
@@ -75,14 +84,22 @@ var refusedAddresses = map[string]string{ //nolint:gosec // the word TOKEN, no c
 }
 
 // The gateway is told the host, the port and the path that the operator's own
-// HTTP client asks for.
+// HTTP client asks for; the host is the declared one, in lower case and
+// without its final dot.
 func TestParseAddress(t *testing.T) {
 	for raw, want := range takenAddresses {
 		got, ok := parseAddress(raw)
 		if diff := cmp.Diff(want, got, cmp.AllowUnexported(address{})); !ok || diff != "" {
 			t.Errorf("%s: taken %t (-want +got):\n%s", raw, ok, diff)
 		}
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, raw, nil)
+		if again, ok := parseAddress(got.url()); !ok || again != got {
+			t.Errorf("%s: the operator calls %s, read as %+v", raw, got.url(), again)
+		}
+		declared, err := url.Parse(raw)
+		if err != nil || declared.RequestURI() != got.path || strings.ToLower(strings.TrimSuffix(declared.Hostname(), ".")) != got.host {
+			t.Errorf("%s: read as %+v, %v", raw, got, err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, got.url(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,6 +184,21 @@ func TestARefusedAddress(t *testing.T) {
 				t.Errorf("the status repeats the address: %s", said)
 			}
 		})
+	}
+}
+
+// The operator calls a server at the address the gateway is given, in
+// discovery and outside it.
+func TestTheOperatorCallsTheGatewaysAddress(t *testing.T) {
+	const declared, want = "https://MCP.Example.com./mcp", urlHTTPS
+	conn := reportConnector("one")
+	conn.Spec.MCP = v1alpha1.MCPSpec{URL: declared}
+	if ep, err := ReportEndpoint(t.Context(), fakeReader(t), conn); err != nil || ep.URL != want {
+		t.Errorf("a report goes to %q, %v", ep.URL, err)
+	}
+	r := &Reconciler{Client: fakeReader(t), OperatorNamespace: operatorNS}
+	if ep, err := r.endpoint(t.Context(), conn, &status{}); err != nil || ep == nil || ep.URL != want {
+		t.Errorf("discovery goes to %+v, %v", ep, err)
 	}
 }
 

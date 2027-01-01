@@ -284,11 +284,18 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 // one that may pass: returned, it leaves the last status until the retry.
 func (r *Reconciler) exposed(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status) (*mcp.Endpoint, error) {
 	ep, err := r.endpoint(ctx, c, st)
-	if err != nil || ep == nil {
+	if err != nil {
 		return nil, err
+	}
+	if ep == nil {
+		return nil, r.withoutFormerBackend(ctx, c, st)
 	}
 	err = r.applyBackend(ctx, c, st)
 	if refusedForGood(err) {
+		// The last backend may hold another address, which the spec has left.
+		if err := r.deleteBackend(ctx, c); err != nil {
+			return nil, err
+		}
 		why := "the API server refused the gateway backend: " + refusedFields(err)
 		log.FromContext(ctx).Error(nil, why) // never err: it quotes the values
 		st.set(ConditionBackendAccepted, false, ReasonBackendRefused, why)
@@ -410,10 +417,11 @@ func (r *Reconciler) endpoint(ctx context.Context, c *v1alpha1.TakeCareConnector
 		ep.URL = AddonURL(c.Spec.MCP.Addon, r.OperatorNamespace, addonPath)
 	default:
 		// Before any call, and any backend: both read the address the same way.
-		if _, ok := parseAddress(c.Spec.MCP.URL); !ok {
+		at, ok := parseAddress(c.Spec.MCP.URL)
+		if !ok {
 			return nil, r.withoutBackend(ctx, c, st, ReasonAddressNotValid, addressNotValid)
 		}
-		ep.URL = c.Spec.MCP.URL
+		ep.URL = at.url()
 		headers, reason, problem, err := headerValues(ctx, r.Client, c)
 		if err != nil {
 			return nil, err
@@ -495,6 +503,45 @@ func (r *Reconciler) withoutBackend(ctx context.Context, c *v1alpha1.TakeCareCon
 	return nil
 }
 
+// withoutFormerBackend removes the gateway backend of a connector that
+// cannot be called for now, when it does not hold the spec's address: the
+// agents would still reach a server the spec has left. One that holds it
+// stays.
+func (r *Reconciler) withoutFormerBackend(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status) error {
+	got := &unstructured.Unstructured{}
+	got.SetGroupVersionKind(backendGVK)
+	if err := r.Get(ctx, client.ObjectKey{Namespace: r.OperatorNamespace, Name: "mcp-" + c.Name}, got); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("get backend of connector %s: %w", c.Name, err)
+	}
+	if at, ok := r.addressOf(c); ok {
+		targets, _, _ := unstructured.NestedSlice(got.Object, "spec", "mcp", "targets")
+		if len(targets) == 1 {
+			target, _ := targets[0].(map[string]any)
+			static, _ := target["static"].(map[string]any)
+			if static["host"] == at.host && static["port"] == at.port && static["path"] == at.path {
+				return nil
+			}
+		}
+	}
+	why, _ := st.get(v1alpha1.ConditionReachable) // set by endpoint
+	return r.withoutBackend(ctx, c, st, why.Reason, why.Message)
+}
+
+// addressOf is where the gateway reaches the connector's server: the add-on's
+// Service, or the declared url; false for a url that is not valid.
+func (r *Reconciler) addressOf(c *v1alpha1.TakeCareConnector) (address, bool) {
+	if c.Spec.MCP.Addon != "" {
+		return address{
+			host: fmt.Sprintf("%s%s.%s.svc.cluster.local", addonNamePrefix, c.Spec.MCP.Addon, r.OperatorNamespace),
+			port: int64(addonPort), path: addonPath,
+		}, true
+	}
+	return parseAddress(c.Spec.MCP.URL)
+}
+
 // deleteBackend removes the connector's gateway backend, if any.
 func (r *Reconciler) deleteBackend(ctx context.Context, c *v1alpha1.TakeCareConnector) error {
 	obj := &unstructured.Unstructured{}
@@ -538,37 +585,31 @@ func (r *Reconciler) applyBackend(ctx context.Context, c *v1alpha1.TakeCareConne
 		"takecare.agaetis.fr/connector": c.Name,
 	})
 	obj.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(c, v1alpha1.GroupVersion.WithKind("TakeCareConnector"))})
-	spec, target := map[string]any{}, map[string]any{keyName: c.Name}
-	if c.Spec.MCP.Addon != "" {
-		target["static"] = map[string]any{
-			"host": fmt.Sprintf("%s%s.%s.svc.cluster.local", addonNamePrefix, c.Spec.MCP.Addon, r.OperatorNamespace),
-			"port": int64(addonPort), "path": addonPath, "protocol": "StreamableHTTP",
-		}
-	} else {
-		at, ok := parseAddress(c.Spec.MCP.URL)
-		if !ok { // endpoint has refused it already
-			return r.withoutBackend(ctx, c, st, ReasonAddressNotValid, addressNotValid)
-		}
-		static := map[string]any{"host": at.host, "port": at.port, "path": at.path, "protocol": "StreamableHTTP"}
+	at, ok := r.addressOf(c)
+	if !ok { // endpoint has refused it already
+		return r.withoutBackend(ctx, c, st, ReasonAddressNotValid, addressNotValid)
+	}
+	spec := map[string]any{}
+	static := map[string]any{"host": at.host, "port": at.port, "path": at.path, "protocol": "StreamableHTTP"}
+	switch {
+	case c.Spec.MCP.Addon != "":
+	case c.Spec.Cluster != nil:
 		// A cluster connector keeps its own backend TLS (ADR 0016): its
 		// front strips any credential.
-		if c.Spec.Cluster == nil {
-			if problem := headersUnsupported(c.Spec.MCP.HeadersFrom); problem != "" {
-				if err := r.Delete(ctx, obj); client.IgnoreNotFound(err) != nil {
-					return fmt.Errorf("delete backend of connector %s: %w", c.Name, err)
-				}
-				st.set(ConditionBackendAccepted, false, ReasonHeadersUnsupported, problem)
-				return nil
+		spec["policies"] = map[string]any{"tls": backendTLS(c, at)}
+	default:
+		if problem := headersUnsupported(c.Spec.MCP.HeadersFrom); problem != "" {
+			if err := r.Delete(ctx, obj); client.IgnoreNotFound(err) != nil {
+				return fmt.Errorf("delete backend of connector %s: %w", c.Name, err)
 			}
-			if policies := r.urlPolicies(c, at); policies != nil {
-				static["policies"] = policies
-			}
+			st.set(ConditionBackendAccepted, false, ReasonHeadersUnsupported, problem)
+			return nil
 		}
-		target["static"] = static
-		if c.Spec.Cluster != nil {
-			spec["policies"] = map[string]any{"tls": backendTLS(c, at)}
+		if policies := r.urlPolicies(c, at); policies != nil {
+			static["policies"] = policies
 		}
 	}
+	target := map[string]any{keyName: c.Name, "static": static}
 	spec["mcp"] = map[string]any{"targets": []any{target}}
 	obj.Object["spec"] = spec
 	if err := apply.Strict(ctx, r.Client, obj); err != nil {
@@ -1236,10 +1277,11 @@ func callEndpoint(ctx context.Context, c client.Reader, conn *v1alpha1.TakeCareC
 		ep.URL = AddonURL(conn.Spec.MCP.Addon, conn.Namespace, addonPath)
 		return ep, nil
 	}
-	if _, ok := parseAddress(conn.Spec.MCP.URL); !ok {
+	at, ok := parseAddress(conn.Spec.MCP.URL)
+	if !ok {
 		return ep, fmt.Errorf("connector %s: %s", conn.Name, addressNotValid)
 	}
-	ep.URL = conn.Spec.MCP.URL
+	ep.URL = at.url()
 	headers, _, problem, err := headerValues(ctx, c, conn)
 	if err != nil {
 		return ep, fmt.Errorf("connector %s: %w", conn.Name, err)

@@ -20,15 +20,18 @@ const ReasonAddressNotValid = "AddressNotValid"
 // may hold a credential.
 const addressNotValid = "mcp.url is not an address TakeCare takes: give http:// or https://, a host name or an IP address, a port from 1 to 65535 if any, and a path, with no user, password, query or fragment"
 
+const schemeHTTPS = "https"
+
 // maxHostName is the longest DNS name.
 const maxHostName = 253
 
 var (
-	// hostName is a DNS name; an underscore is taken, as resolvers do.
-	hostName = regexp.MustCompile(`^[A-Za-z0-9_]([-A-Za-z0-9_]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([-A-Za-z0-9_]{0,61}[A-Za-z0-9_])?)*\.?$`)
+	// hostName is a DNS name without its final dot; an underscore is taken,
+	// as resolvers do.
+	hostName = regexp.MustCompile(`^[A-Za-z0-9_]([-A-Za-z0-9_]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([-A-Za-z0-9_]{0,61}[A-Za-z0-9_])?)*$`)
 	// numericEnd is a name whose last label is a number: some resolvers read
 	// it as a short or hexadecimal IPv4 address, others as a name.
-	numericEnd = regexp.MustCompile(`(^|\.)([0-9]+|0[xX][0-9A-Fa-f]*)\.?$`)
+	numericEnd = regexp.MustCompile(`(^|\.)([0-9]+|0[xX][0-9A-Fa-f]*)$`)
 )
 
 // address is a url connector's address, read once for the operator's own
@@ -36,7 +39,8 @@ var (
 type address struct {
 	// host is a name or an IP address, an IPv6 one without its brackets:
 	// the gateway's API takes "Hostname or IP address" (agentgateway 1.8.1,
-	// McpTarget.host).
+	// McpTarget.host). It is in lower case and without a final dot, as the
+	// gateway's API wants the server name of an https address.
 	host string
 	port int64
 	// path is the one the operator's HTTP client asks for, still escaped.
@@ -47,15 +51,32 @@ type address struct {
 // ip says whether the host is an IP address, which has no SNI.
 func (a address) ip() bool { return net.ParseIP(a.host) != nil }
 
-// parseAddress reads a connector's url with net/url, as the operator's HTTP
-// client does. It gives false for an address with a user, a password, a
-// query or a fragment, even empty, or whose host or port is not valid.
+// url is the address as the operator calls it: the gateway's host, port and
+// path.
+func (a address) url() string {
+	u := url.URL{Scheme: "http", Host: a.host}
+	usual := int64(80)
+	if a.tls {
+		u.Scheme, usual = schemeHTTPS, 443
+	}
+	switch {
+	case a.port != usual:
+		u.Host = net.JoinHostPort(a.host, strconv.FormatInt(a.port, 10))
+	case strings.Contains(a.host, ":"):
+		u.Host = "[" + a.host + "]"
+	}
+	return u.String() + a.path // already escaped
+}
+
+// parseAddress reads a connector's url with net/url. It gives false for an
+// address with a user, a password, a query or a fragment, even empty, or
+// whose host or port is not valid.
 func parseAddress(raw string) (address, bool) {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || strings.ContainsAny(raw, "?#") {
+	if err != nil || (u.Scheme != "http" && u.Scheme != schemeHTTPS) || u.User != nil || strings.ContainsAny(raw, "?#") {
 		return address{}, false
 	}
-	a := address{host: u.Hostname(), port: 80, path: u.RequestURI(), tls: u.Scheme == "https"}
+	a := address{host: u.Hostname(), port: 80, path: u.RequestURI(), tls: u.Scheme == schemeHTTPS}
 	if a.tls {
 		a.port = 443
 	}
@@ -65,9 +86,13 @@ func parseAddress(raw string) (address, bool) {
 			return address{}, false
 		}
 	case a.ip():
-	case len(strings.TrimSuffix(a.host, ".")) > maxHostName || !hostName.MatchString(a.host) || numericEnd.MatchString(a.host):
-		return address{}, false
+	default:
+		a.host = strings.TrimSuffix(a.host, ".")
+		if len(a.host) > maxHostName || !hostName.MatchString(a.host) || numericEnd.MatchString(a.host) {
+			return address{}, false
+		}
 	}
+	a.host = strings.ToLower(a.host) // ASCII by now
 	if port := u.Port(); port != "" {
 		n, err := strconv.ParseUint(port, 10, 16)
 		if err != nil || n == 0 {
