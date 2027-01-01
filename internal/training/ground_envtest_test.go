@@ -20,6 +20,7 @@ import (
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/demo/manifests"
+	"github.com/agaetis-it/takecare-agents/internal/demo/corpus"
 	"github.com/agaetis-it/takecare-agents/internal/testenv"
 )
 
@@ -164,6 +165,18 @@ func checkIncident(t *testing.T, g Ground, admin client.Client, now time.Time) {
 	// A second incident gets a value of its own, handled again.
 	if _, err := g.StartIncident(ctx, now.Add(2*time.Minute), 10*time.Second); err != nil {
 		t.Errorf("second incident: %v", err)
+	}
+	// up again during that incident: the scenario and the incident stay.
+	before, err := g.Demo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyAll(ctx, g); err != nil {
+		t.Fatalf("apply the demo's manifests again: %v", err)
+	}
+	if d, err := g.Demo(ctx); err != nil || d.Spec != before.Spec || d.Spec.Scenario != corpus.ScenarioBadConfigRollout ||
+		d.Annotations[v1alpha1.AnnotationIncident] != before.Annotations[v1alpha1.AnnotationIncident] {
+		t.Errorf("up again: %+v, %v; want %+v", d, err, before.Spec)
 	}
 }
 

@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/agaetis-it/takecare-agents/demo/manifests"
 )
 
 // up and down, state by state (the table of spec 13 §13.6.1): the only
@@ -98,13 +96,9 @@ func (t *Trainer) installDemo(ctx context.Context, c *Cluster, rec *Record, s *s
 	if err := t.install(ctx, c, rec, dir, "takecare-crds", s, t.crdsValues(s)); err != nil {
 		return err
 	}
-	demo, err := manifests.FS.ReadFile(manifests.Demo)
-	if err != nil {
-		return err
-	}
 	// The TakeCareDemo before the operator: its controller writes the
 	// corpora the corpus servers need to be ready.
-	if err := g.Apply(ctx, demo); err != nil {
+	if err := applyDemo(ctx, g); err != nil {
 		return err
 	}
 	if err := t.install(ctx, c, rec, dir, "takecare", s, t.takecareValues(dir, s)); err != nil {
