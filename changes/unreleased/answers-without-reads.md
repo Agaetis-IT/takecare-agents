@@ -1,0 +1,4 @@
+Added
+
+- An investigation whose agent answered without calling any tool is no longer published. The operator starts the run once more, within the same timeout; when the second answer rests on no call either, the investigation ends `Failed` with the reason `NoToolCalled`, its text kept in the record. A run whose calls could not be read, or whose history is over 16 MiB, is published as before, with a line in the operator's log; so is one whose every source was down when it started, with its "Degraded" line, which now names a Map connector that is not `Ready` too. The history add-on's `investigation_get` returns the diagnosis of a `Completed` investigation only: for another one, it says that the text was withheld and why.
+- The Guide's answer says when nothing was read for it: `TakeCare: no connector was read for this answer.`, or `TakeCare: the reads behind this answer could not be checked.` The operator writes the line, for a person and for a team's assistant alike.

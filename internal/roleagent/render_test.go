@@ -261,3 +261,25 @@ func TestCarryEngineReady(t *testing.T) {
 		}
 	}
 }
+
+// A role looks again soon while its model configuration's write is
+// refused, and never later than it would have; any other readiness of the
+// model changes nothing.
+func TestRequeueModel(t *testing.T) {
+	refused := engine.Readiness{Reason: engine.ReasonObjectDrifted}
+	for _, tt := range []struct {
+		name       string
+		model      engine.Readiness
+		wait, want time.Duration
+	}{
+		{"refused, nothing else to wait for", refused, 0, requeuePending},
+		{"refused, a later wait", refused, time.Hour, requeuePending},
+		{"refused, a sooner wait", refused, time.Second, time.Second},
+		{"ready", engine.Readiness{Ready: true}, 0, 0},
+		{"not accepted by the engine yet", engine.Readiness{Reason: "ModelConfigPending"}, time.Hour, time.Hour},
+	} {
+		if got := RequeueModel(tt.model, tt.wait); got != tt.want {
+			t.Errorf("%s: %s, want %s", tt.name, got, tt.want)
+		}
+	}
+}

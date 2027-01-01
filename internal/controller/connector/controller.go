@@ -76,6 +76,7 @@ const (
 	ReasonDiscovered            = "Discovered"
 	ReasonNotApplicable         = "NotApplicable"
 	ReasonBackendPending        = "BackendPending"
+	ReasonBackendRefused        = "BackendRefused"
 	ReasonAddonMissing          = "AddonMissing"
 	ReasonNoReadyEndpoint       = "NoReadyEndpoint"
 	ReasonSecretMissing         = "SecretMissing"
@@ -196,14 +197,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		reasonBefore = before.Reason
 	}
 
-	ep, err := r.endpoint(ctx, &c, st)
+	ep, err := r.exposed(ctx, &c, st)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	if ep != nil {
-		if err := r.applyBackend(ctx, &c, st); err != nil {
-			return ctrl.Result{}, err
-		}
 		r.discover(ctx, &c, st, *ep)
 		switch {
 		case slices.Contains(c.Spec.Types, v1alpha1.ConnectorCluster):
@@ -280,6 +278,54 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		next = r.Requeue
 	}
 	return ctrl.Result{RequeueAfter: next}, nil
+}
+
+// exposed is the connector's endpoint once its gateway backend is applied;
+// nil, said in st, when either cannot be as the spec is written. An error is
+// one that may pass: returned, it leaves the last status until the retry.
+func (r *Reconciler) exposed(ctx context.Context, c *v1alpha1.TakeCareConnector, st *status) (*mcp.Endpoint, error) {
+	ep, err := r.endpoint(ctx, c, st)
+	if err != nil || ep == nil {
+		return nil, err
+	}
+	err = r.applyBackend(ctx, c, st)
+	if refusedForGood(err) {
+		why := "the API server refused the gateway backend: " + refusedFields(err)
+		log.FromContext(ctx).Error(nil, why) // never err: it quotes the values
+		st.set(ConditionBackendAccepted, false, ReasonBackendRefused, why)
+		st.set(v1alpha1.ConditionReachable, false, ReasonBackendRefused, "not evaluated: "+why)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ep, nil
+}
+
+// refusedForGood says whether the API server refused an object for what it
+// holds, which the same write again does not change. A missing right is not
+// one: it is granted without a change of the connector.
+func refusedForGood(err error) bool {
+	return apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) || apply.TooLarge(err)
+}
+
+// refusedFields names the fields the API server refused, and how, never their
+// values: the backend's come from the connector's url, which may hold a
+// credential, and the refusal's own text quotes them.
+func refusedFields(err error) string {
+	var refusal apierrors.APIStatus
+	var fields []string
+	if errors.As(err, &refusal) && refusal.Status().Details != nil {
+		for _, cause := range refusal.Status().Details.Causes {
+			if cause.Field != "" {
+				fields = append(fields, fmt.Sprintf("%s (%s)", cause.Field, cause.Type))
+			}
+		}
+	}
+	if len(fields) == 0 {
+		return "it named no field; check the connector's spec.mcp and spec.cluster"
+	}
+	return External(strings.Join(fields, ", "))
 }
 
 // nextRound is the delay before the connector's next discovery round: 30 s

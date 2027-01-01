@@ -95,6 +95,7 @@ func (r *Reconciler) renderAgent(ctx context.Context, m *v1alpha1.TakeCareMecano
 	}
 	if !readiness.Ready {
 		st.set(v1alpha1.ConditionModelResolved, false, readiness.Reason, fmt.Sprintf("model %s: the engine's configuration %s: %s", model, name, readiness.Message))
+		wait = roleagent.RequeueModel(readiness, wait)
 	}
 	if r.Bib != nil {
 		state, err := r.Bib.Declare(ctx, r.Client, r.Engine, role, desired, bibRoutes(role, b, model, roleagent.AgentSubject(desired), r.Bib.Operator))

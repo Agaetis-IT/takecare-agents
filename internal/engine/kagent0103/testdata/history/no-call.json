@@ -1,0 +1,79 @@
+{
+  "id": "48fcd097-6408-45df-8088-a98a975c09b8",
+  "artifacts": [
+    {
+      "artifactId": "97cce871-6430-499f-8843-11cae6347fe2",
+      "parts": [
+        {
+          "text": "The answer."
+        }
+      ]
+    }
+  ],
+  "contextId": "37b22514-45cb-4673-9e00-9eb6f14f9833",
+  "history": [
+    {
+      "messageId": "cebd6521-5289-4597-a40a-99ba3d86fe53",
+      "contextId": "37b22514-45cb-4673-9e00-9eb6f14f9833",
+      "parts": [
+        {
+          "text": "calls=0 size=0"
+        }
+      ],
+      "role": "ROLE_USER",
+      "taskId": "48fcd097-6408-45df-8088-a98a975c09b8"
+    },
+    {
+      "messageId": "cebd6521-5289-4597-a40a-99ba3d86fe53",
+      "contextId": "37b22514-45cb-4673-9e00-9eb6f14f9833",
+      "parts": [
+        {
+          "text": "calls=0 size=0"
+        }
+      ],
+      "role": "ROLE_USER",
+      "taskId": "48fcd097-6408-45df-8088-a98a975c09b8"
+    },
+    {
+      "messageId": "bd8d3869-48d1-4031-9373-e37b0939847f",
+      "contextId": "37b22514-45cb-4673-9e00-9eb6f14f9833",
+      "metadata": {
+        "kagent_adk_partial": null,
+        "kagent_app_name": "n__NS__a",
+        "kagent_author": "a",
+        "kagent_invocation_id": "e-8a98f783-067b-409f-a4c9-7dd024d09e46",
+        "kagent_session_id": "37b22514-45cb-4673-9e00-9eb6f14f9833",
+        "kagent_usage_metadata": {
+          "candidatesTokenCount": 1,
+          "promptTokenCount": 10,
+          "totalTokenCount": 11
+        },
+        "kagent_user_id": "A2A_USER_37b22514-45cb-4673-9e00-9eb6f14f9833"
+      },
+      "parts": [
+        {
+          "text": "The answer."
+        }
+      ],
+      "role": "ROLE_AGENT",
+      "taskId": "48fcd097-6408-45df-8088-a98a975c09b8"
+    }
+  ],
+  "metadata": {
+    "kagent_adk_partial": null,
+    "kagent_app_name": "n__NS__a",
+    "kagent_author": "a",
+    "kagent_invocation_id": "e-8a98f783-067b-409f-a4c9-7dd024d09e46",
+    "kagent_session_id": "37b22514-45cb-4673-9e00-9eb6f14f9833",
+    "kagent_usage_metadata": {
+      "candidatesTokenCount": 1,
+      "promptTokenCount": 10,
+      "totalTokenCount": 11
+    },
+    "kagent_user_id": "A2A_USER_37b22514-45cb-4673-9e00-9eb6f14f9833"
+  },
+  "status": {
+    "state": "TASK_STATE_COMPLETED",
+    "timestamp": "2026-12-31T21:59:02.756808Z"
+  }
+}

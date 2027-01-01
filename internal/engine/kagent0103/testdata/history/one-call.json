@@ -1,0 +1,150 @@
+{
+  "id": "5d1c9857-bf31-49fb-80af-a740636345da",
+  "artifacts": [
+    {
+      "artifactId": "07abf2b9-f7ec-44c6-bd9d-b0b1ea26f8be",
+      "parts": [
+        {
+          "text": "The answer."
+        }
+      ]
+    }
+  ],
+  "contextId": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+  "history": [
+    {
+      "messageId": "767fc25d-8651-4f42-b4df-bc9e7203d85c",
+      "contextId": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+      "parts": [
+        {
+          "text": "calls=1 size=10"
+        }
+      ],
+      "role": "ROLE_USER",
+      "taskId": "5d1c9857-bf31-49fb-80af-a740636345da"
+    },
+    {
+      "messageId": "767fc25d-8651-4f42-b4df-bc9e7203d85c",
+      "contextId": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+      "parts": [
+        {
+          "text": "calls=1 size=10"
+        }
+      ],
+      "role": "ROLE_USER",
+      "taskId": "5d1c9857-bf31-49fb-80af-a740636345da"
+    },
+    {
+      "messageId": "457b4d3e-3673-460a-a9c6-c83f73a79d6f",
+      "contextId": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+      "metadata": {
+        "kagent_adk_partial": null,
+        "kagent_app_name": "n__NS__a",
+        "kagent_author": "a",
+        "kagent_invocation_id": "e-306d9da6-5e27-41ba-9b71-c83c89820ec5",
+        "kagent_session_id": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+        "kagent_usage_metadata": {
+          "candidatesTokenCount": 1,
+          "promptTokenCount": 10,
+          "totalTokenCount": 11
+        },
+        "kagent_user_id": "A2A_USER_36d898d4-29bc-4856-b7ea-53a8ffb8edbc"
+      },
+      "parts": [
+        {
+          "data": {
+            "args": {
+              "n": 1,
+              "size": 10
+            },
+            "id": "c1",
+            "name": "read_thing"
+          },
+          "metadata": {
+            "kagent_type": "function_call"
+          }
+        }
+      ],
+      "role": "ROLE_AGENT",
+      "taskId": "5d1c9857-bf31-49fb-80af-a740636345da"
+    },
+    {
+      "messageId": "acd1bb84-44c6-4cc4-99ef-93324ab015af",
+      "contextId": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+      "metadata": {
+        "kagent_adk_partial": null,
+        "kagent_app_name": "n__NS__a",
+        "kagent_author": "a",
+        "kagent_invocation_id": "e-306d9da6-5e27-41ba-9b71-c83c89820ec5",
+        "kagent_session_id": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+        "kagent_user_id": "A2A_USER_36d898d4-29bc-4856-b7ea-53a8ffb8edbc"
+      },
+      "parts": [
+        {
+          "data": {
+            "id": "c1",
+            "name": "read_thing",
+            "response": {
+              "content": [
+                {
+                  "text": "thing 1 xxxxxxxxxx",
+                  "type": "text"
+                }
+              ],
+              "isError": false,
+              "structuredContent": {
+                "result": "thing 1 xxxxxxxxxx"
+              }
+            }
+          },
+          "metadata": {
+            "kagent_type": "function_response"
+          }
+        }
+      ],
+      "role": "ROLE_AGENT",
+      "taskId": "5d1c9857-bf31-49fb-80af-a740636345da"
+    },
+    {
+      "messageId": "4cf923de-6b7f-46f1-a09a-01857c7060b7",
+      "contextId": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+      "metadata": {
+        "kagent_adk_partial": null,
+        "kagent_app_name": "n__NS__a",
+        "kagent_author": "a",
+        "kagent_invocation_id": "e-306d9da6-5e27-41ba-9b71-c83c89820ec5",
+        "kagent_session_id": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+        "kagent_usage_metadata": {
+          "candidatesTokenCount": 1,
+          "promptTokenCount": 10,
+          "totalTokenCount": 11
+        },
+        "kagent_user_id": "A2A_USER_36d898d4-29bc-4856-b7ea-53a8ffb8edbc"
+      },
+      "parts": [
+        {
+          "text": "The answer."
+        }
+      ],
+      "role": "ROLE_AGENT",
+      "taskId": "5d1c9857-bf31-49fb-80af-a740636345da"
+    }
+  ],
+  "metadata": {
+    "kagent_adk_partial": null,
+    "kagent_app_name": "n__NS__a",
+    "kagent_author": "a",
+    "kagent_invocation_id": "e-306d9da6-5e27-41ba-9b71-c83c89820ec5",
+    "kagent_session_id": "36d898d4-29bc-4856-b7ea-53a8ffb8edbc",
+    "kagent_usage_metadata": {
+      "candidatesTokenCount": 1,
+      "promptTokenCount": 10,
+      "totalTokenCount": 11
+    },
+    "kagent_user_id": "A2A_USER_36d898d4-29bc-4856-b7ea-53a8ffb8edbc"
+  },
+  "status": {
+    "state": "TASK_STATE_COMPLETED",
+    "timestamp": "2026-12-31T21:59:03.100871Z"
+  }
+}

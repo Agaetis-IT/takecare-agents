@@ -49,7 +49,7 @@ func TestOperatorAdmission(t *testing.T) {
 		configMapsPolicy:                       1,
 		"takecare-operator-restart-only":       1,
 		"takecare-operator-declarative-agents": 11,
-		"takecare-operator-model-configs":      4,
+		"takecare-operator-model-configs":      5,
 		"takecare-operator-mcp-servers":        2,
 		"takecare-engine-reserved-names":       1,
 	}

@@ -217,6 +217,9 @@ type Run struct {
 	// Result.Calls, read from the engine's record of the run; none: no
 	// call is read.
 	ToolResults []string
+	// ToolUse asks whether a completed run called any tool at all
+	// (Result.NoToolCall): the Doc's, whose diagnosis rests on what it read.
+	ToolUse bool
 	// ReadUsage asks for the run's usage as the engine's task reports it,
 	// read once the task is over (Result.Usage): the Guide's turns, whose
 	// runs overlap on one model route (spec 16 §12).
@@ -261,6 +264,16 @@ type Result struct {
 	// CallsUnread says why the calls could not be read, empty when they
 	// were: an unread record is never taken for "no call".
 	CallsUnread string
+	// CallsPartial is set when the engine's record of the run was read and
+	// may lack a call: it is not whole, or it holds more than MaxCalls.
+	CallsPartial bool
+	// CallsUnlisted is set when the run called a tool Run.ToolResults does
+	// not name, the engine's own left out: Calls does not hold it.
+	CallsUnlisted bool
+	// NoToolCall is set only when the whole record was read and holds no
+	// call, failed ones included, but the engine's own (a question to the
+	// person). Unset says nothing: see CallsUnread and CallsPartial.
+	NoToolCall bool
 	// Usage is what the run's model calls used, as the engine's task
 	// reports them, on a run with ReadUsage; nil when the engine reported
 	// none, UsageUnread then saying why. Never a guess: an unread or
@@ -288,6 +301,9 @@ type ToolCall struct {
 	// error.
 	Text    string
 	IsError bool
+	// Unanswered is set when the engine's record holds no result for it:
+	// no success either.
+	Unanswered bool
 }
 
 // Bounds of the calls a run returns.

@@ -64,6 +64,7 @@ func TestEnsureModelWritesExactlyTheSpikeFields(t *testing.T) {
 		"apiKeySecret":    "takecare-engine-dummy-key",
 		"apiKeySecretKey": "apiKey",
 		"openAI":          map[string]any{"baseUrl": "http://agentgateway-proxy.takecare-system.svc/v1", "apiFormat": "chatCompletions"},
+		"defaultHeaders":  map[string]any{"Connection": "close"},
 	}
 	if diff := cmp.Diff(want, got.Object["spec"]); diff != "" {
 		t.Errorf("ModelConfig spec as stored (-want +got):\n%s", diff)
