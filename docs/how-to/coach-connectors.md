@@ -36,7 +36,7 @@ In the message, the verdicts, figures and changes are computed by the operator; 
 
 ## What stays of a past peak
 
-The metrics server forgets, and settings change. So the review the operator makes after a peak (`reviews.after`, 2 hours after its end by default) keeps in `status.record` what it read of it. A review on demand keeps none. To read it:
+The metrics server forgets, and settings change. So the review the operator makes after a peak (`reviews.after`, 2 hours after its end by default, 5 minutes at the least) keeps in `status.record` what it read of it. A review on demand keeps none. To read it:
 
 ```bash
 kubectl get takecarepeakreviews -n takecare-system \

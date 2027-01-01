@@ -242,7 +242,7 @@ func TestAnAPIServerBehindMakesNoReviewTwice(t *testing.T) {
 // time due within a second is met by a review stamped at its start.
 func TestTimesAreComparedToTheSecond(t *testing.T) {
 	c := unitCoach(ahead(winter, 10))
-	c.Spec.Reviews.Before, c.Spec.Reviews.After = nil, "1500ms"
+	c.Spec.Reviews.Before, c.Spec.Reviews.After = nil, "301500ms"
 	replay := offsets(c, clock0)[0]
 	if replay.trigger != afterBy || replay.at.Equal(replay.at.Truncate(time.Second)) {
 		t.Fatalf("due at %v", replay.at)

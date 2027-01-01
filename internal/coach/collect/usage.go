@@ -26,9 +26,9 @@ type Metrics struct {
 }
 
 const (
-	// settle is how long after its end a window is read: the last scrapes
+	// Settle is how long after its end a window is read: the last scrapes
 	// and the 5-minute rates over them are in by then.
-	settle = 5 * time.Minute
+	Settle = 5 * time.Minute
 	// maxSlices is how many parts of a window are each asked for samples,
 	// so that one held in part is not read as whole; leastSlice is the
 	// shortest part, several scrapes long.
@@ -363,7 +363,7 @@ type span struct {
 
 // spans are the windows to read of the peaks to come, or of the past ones,
 // each once: two peaks may have one baseline. A window that ends less than
-// settle before the review, or after it, is not read: its last samples are
+// Settle before the review, or after it, is not read: its last samples are
 // not there. Nor is one longer than a query reads.
 func (rv *review) spans(r reading, now time.Time, future bool) []span {
 	var out []span
@@ -373,7 +373,7 @@ func (rv *review) spans(r reading, now time.Time, future bool) []span {
 		}
 		from, to := rv.windows[p.Name][0], rv.windows[p.Name][1]
 		in := aligned(from, to)
-		if to.Add(settle).After(now) || to.Sub(from) > maxWindow {
+		if to.Add(Settle).After(now) || to.Sub(from) > maxWindow {
 			rv.blindAt(p.Name, r.empty, rv.metrics+":"+in.String(), r.all())
 			continue
 		}

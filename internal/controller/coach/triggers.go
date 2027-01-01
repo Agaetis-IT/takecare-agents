@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
@@ -405,7 +406,9 @@ func (h records) replayed(c *v1alpha1.TakeCareCoach, d due) bool {
 	})
 }
 
-// replayAfter is reviews.after, false for none.
+// replayAfter is how long after a peak's end its replay is due: reviews.after,
+// and no less than what its last samples take to be there, since the replay
+// is made once. False for none.
 func replayAfter(c *v1alpha1.TakeCareCoach) (time.Duration, bool) {
 	switch c.Spec.Reviews.After {
 	case v1alpha1.ReviewAfterNone:
@@ -414,7 +417,7 @@ func replayAfter(c *v1alpha1.TakeCareCoach) (time.Duration, bool) {
 		return defaultAfter, true
 	}
 	d, err := time.ParseDuration(c.Spec.Reviews.After)
-	return d, err == nil
+	return max(d, collect.Settle), err == nil
 }
 
 func sortDue(ds []due) {

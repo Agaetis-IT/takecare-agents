@@ -649,6 +649,21 @@ func TestAPeakDeclaredTooLateHasNoReplay(t *testing.T) {
 	d.want("half a day later", "PeakDeclared [winter], BeforePeak [winter], AfterPeak [recent]")
 }
 
+// A replay is never due before its last samples are there, as the collector
+// counts it: it is made once, and would see nothing (spec 19 §7).
+func TestAReplayWaitsForItsLastSamples(t *testing.T) {
+	c := unitCoach(ahead(winter, 10))
+	end := c.Spec.Peaks[0].End.Time
+	c.Spec.Reviews.Before = nil
+	for after, want := range map[string]time.Duration{"": 2 * time.Hour, "0s": collect.Settle, "4m59s": collect.Settle, "5m": collect.Settle, "5m1s": collect.Settle + time.Second, "3h": 3 * time.Hour} {
+		c.Spec.Reviews.After = after
+		got := offsets(c, clock0)
+		if len(got) != 1 || got[0].trigger != afterBy || !got[0].at.Equal(end.Add(want)) {
+			t.Errorf("after %q: %+v, want %v after the end", after, got, want)
+		}
+	}
+}
+
 // A past peak moved or removed before its replay was made loses it: an event
 // says so, once. A change that keeps a replay, or comes when none is owed,
 // says nothing (spec 19 §5.1).
