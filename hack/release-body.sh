@@ -33,8 +33,9 @@ workflow=https://github.com/Agaetis-IT/takecare-agents/.github/workflows/release
 # The longest body accepted, in characters. GitHub refuses a body over
 # 65,536 characters in an issue, a pull request or a comment; it does not
 # document the limit of a Discussion, which a final release opens with this
-# same body. Its generated notes come on top of these characters.
-max_body=60000
+# same body. The notes GitHub generates come on top of these characters:
+# about 8,300 for 0.10.0, which 57,000 leaves under 65,536.
+max_body=57000
 
 identity() {
   local version="$1"
