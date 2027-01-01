@@ -31,6 +31,10 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
+
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/demo/manifests"
 )
@@ -213,6 +217,34 @@ func (h *host) prerequisites(ctx context.Context, tools []toolBounds) error {
 	return nil
 }
 
+// applyDemo applies the TakeCareDemo's manifest. One already there keeps
+// the scenario it is on, which incident --scenario chose: put back to the
+// manifest's, a running incident would change under the person, and its
+// verdict be scored against another scenario.
+func applyDemo(ctx context.Context, g Ground) error {
+	manifest, err := manifests.FS.ReadFile(manifests.Demo)
+	if err != nil {
+		return err
+	}
+	d, err := g.Demo(ctx)
+	if client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	if err == nil && d.Spec.Scenario != "" {
+		var u unstructured.Unstructured
+		if err := yaml.Unmarshal(manifest, &u.Object); err != nil {
+			return err
+		}
+		if err := unstructured.SetNestedField(u.Object, d.Spec.Scenario, "spec", "scenario"); err != nil {
+			return err
+		}
+		if manifest, err = yaml.Marshal(u.Object); err != nil {
+			return err
+		}
+	}
+	return g.Apply(ctx, manifest)
+}
+
 // applyAll applies every manifest of the demo, in file order.
 func applyAll(ctx context.Context, g Ground) error {
 	entries, err := manifests.FS.ReadDir(".")
@@ -220,6 +252,12 @@ func applyAll(ctx context.Context, g Ground) error {
 		return err
 	}
 	for _, e := range entries {
+		if e.Name() == manifests.Demo {
+			if err := applyDemo(ctx, g); err != nil {
+				return fmt.Errorf("apply %s: %w", e.Name(), err)
+			}
+			continue
+		}
 		b, err := manifests.FS.ReadFile(e.Name())
 		if err != nil {
 			return err
@@ -288,16 +326,17 @@ func (c *Cluster) releaseStatus(ctx context.Context, release string) string {
 // progress. A release never installed is uninstalled; one that was is
 // rolled back to its last revision.
 func (t *Trainer) wayOut(release, status string) (string, bool) {
-	kube := " -n " + Namespace + " --kubeconfig " + shellQuote(t.Kubeconfig())
+	verb := ""
 	switch status {
 	case "pending-install":
-		return "Once no takecare training up runs, clear it with:\n  helm uninstall " + release + kube +
-			"\nthen run takecare training up again (or takecare training down, then up).", true
+		verb = "uninstall"
 	case "pending-upgrade", "pending-rollback":
-		return "Once no takecare training up runs, clear it with:\n  helm rollback " + release + kube +
-			"\nthen run takecare training up again (or takecare training down, then up).", true
+		verb = "rollback"
+	default:
+		return "", false
 	}
-	return "", false
+	return fmt.Sprintf("Once no %[1]s runs, clear it with:\n  helm %[2]s %[3]s -n %[4]s --kubeconfig %[5]s\nthen run %[1]s again (or %[6]s, then %[1]s).",
+		t.command("up"), verb, release, Namespace, shellQuote(t.Kubeconfig()), t.command("down")), true
 }
 
 // shellQuote quotes a path for a command the user is told to run: the

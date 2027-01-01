@@ -9,9 +9,12 @@
 package roleagent
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/controller/platform"
@@ -83,6 +86,29 @@ func Tools(c *v1alpha1.TakeCareConnector, contentTools []string) (read, withheld
 	slices.Sort(read)
 	slices.Sort(withheld)
 	return read, withheld
+}
+
+// GivenTool says whether one of the connectors of namespace named gives
+// the agent of role a tool: one of Tools, unless the equipment list leaves
+// the connector out. A connector that does not exist gives none.
+func GivenTool(ctx context.Context, c client.Client, role v1alpha1.EquipmentRole, namespace string, names, contentTools []string) (bool, error) {
+	if len(names) == 0 {
+		return false, nil // the list is not read for nothing
+	}
+	res, err := equipment.Equip(ctx, c, role, "", namespace, names)
+	if err != nil {
+		return false, err
+	}
+	for _, name := range names {
+		var conn v1alpha1.TakeCareConnector
+		if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &conn); client.IgnoreNotFound(err) != nil {
+			return false, fmt.Errorf("get connector %s: %w", name, err)
+		}
+		if read, _ := Tools(&conn, contentTools); len(read) > 0 && !res.LeftOut(name) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // The scope's sentences the roles' renderings share: in the instructions,

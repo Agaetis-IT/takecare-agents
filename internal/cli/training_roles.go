@@ -182,7 +182,7 @@ func (a *app) reviewVerdict(ctx context.Context, t *training.Trainer, r *trainin
 	if !r.Ended() {
 		s := r.State() + ": no verdict recorded on it"
 		if r.Never == "" {
-			s += "; once it has ended, takecare training verdict --review judges it alone"
+			s += "; once it has ended, " + t.ReviewCommand() + " judges it alone"
 		}
 		if o.value != "" || o.alone {
 			return errors.New(s)

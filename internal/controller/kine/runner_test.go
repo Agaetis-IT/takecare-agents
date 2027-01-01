@@ -56,7 +56,9 @@ type fakeRuns struct {
 	answer    string
 	lostFirst bool
 	// noTask fails the first sends with no answer and no task.
-	noTask   int
+	noTask int
+	// noTool are the tasks whose agent answers without calling a tool.
+	noTool   []string
 	starts   int
 	polled   []string
 	cancels  []string
@@ -85,7 +87,7 @@ func (r *fakeRuns) Start(_ context.Context, run engine.Run) (string, error) {
 // FindTask implements runs.TaskFinder: a send that failed opened no task.
 func (r *fakeRuns) FindTask(context.Context, engine.Run) (string, error) { return "", nil }
 
-func (r *fakeRuns) Poll(_ context.Context, _ engine.Run, taskID string) (engine.Result, bool, error) {
+func (r *fakeRuns) Poll(_ context.Context, run engine.Run, taskID string) (engine.Result, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.polled = append(r.polled, taskID)
@@ -93,7 +95,8 @@ func (r *fakeRuns) Poll(_ context.Context, _ engine.Run, taskID string) (engine.
 	case r.lostFirst && taskID == firstTask:
 		return engine.Result{Outcome: engine.OutcomeLost}, true, engine.ErrTaskUnknown
 	case r.mode == modeComplete:
-		return engine.Result{Outcome: engine.OutcomeCompleted, Text: r.answer}, true, nil
+		// Said only when asked, as the engine does.
+		return engine.Result{Outcome: engine.OutcomeCompleted, Text: r.answer, NoToolCall: run.ToolUse && slices.Contains(r.noTool, taskID)}, true, nil
 	case r.mode == modeQuestion:
 		return engine.Result{Outcome: engine.OutcomeFailed, Text: r.answer, Reason: engine.ReasonQuestionAsked}, true, nil
 	case r.mode == modeFail:

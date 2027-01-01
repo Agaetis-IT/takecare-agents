@@ -38,6 +38,29 @@ type Outcome struct {
 	CancelErr string
 }
 
+// Why a run is started again, or failed: each opens a record's reason.
+const (
+	ReasonTaskLost     = "TaskLost"
+	ReasonNoToolCalled = "NoToolCalled"
+	// NoToolCalled is the whole reason of a run whose agent called no tool.
+	NoToolCalled = ReasonNoToolCalled + ": the agent answered without calling any tool"
+)
+
+// StartsAgain is why a run that ended so is started again, within its
+// attempts and its deadline, "" when it is not: its task was lost, or its
+// agent called no tool.
+func (o Outcome) StartsAgain() string {
+	switch {
+	case o.TimedOut:
+		return ""
+	case o.NoToolCall:
+		return NoToolCalled
+	case o.Outcome == engine.OutcomeLost:
+		return ReasonTaskLost + ": " + o.Reason
+	}
+	return ""
+}
+
 // CancelFailed is the cancellation result when the request itself failed.
 const CancelFailed engine.CancelResult = "error"
 

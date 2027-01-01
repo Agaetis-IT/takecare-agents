@@ -58,10 +58,10 @@ func (t *Trainer) lockSession(create bool) (*session, error) {
 	case !ok:
 		who := s.holder()
 		s.release()
-		return nil, fmt.Errorf("another takecare training up, down or guide runs on %s: %s holds %s%s: nothing done", t.Name, who, path, sinceStale)
+		return nil, fmt.Errorf("another takecare training command (up, down or guide) runs on %s: %s holds %s%s: nothing done", t.Name, who, path, sinceStale)
 	case !samePath(f, path):
 		s.release()
-		return nil, fmt.Errorf("the session lock %s was replaced while this command took it (a takecare training down ended meanwhile): nothing done, run the command again", path)
+		return nil, fmt.Errorf("the session lock %s was replaced while this command took it (a %s ended meanwhile): nothing done, run the command again", path, t.command("down"))
 	case linked(f):
 		// This command writes the file in place: under its other name too.
 		s.release()

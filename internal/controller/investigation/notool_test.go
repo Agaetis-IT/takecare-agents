@@ -16,6 +16,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/engine"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
+	"github.com/agaetis-it/takecare-agents/internal/runs"
 )
 
 // noTool is an answer whose whole history holds no call.
@@ -40,14 +41,14 @@ func TestARunThatCalledNoTool(t *testing.T) {
 		ready []bool
 		down  string
 	}{
-		{"twice", map[string][]poll{task1: {noTool}, task2: {noTool}, task3: {completed}}, v1alpha1.PhaseFailed, noToolCalled, 2, 0, []bool{true}, ""},
+		{"twice", map[string][]poll{task1: {noTool}, task2: {noTool}, task3: {completed}}, v1alpha1.PhaseFailed, runs.NoToolCalled, 2, 0, []bool{true}, ""},
 		{"once", map[string][]poll{task1: {noTool}, task2: {completed}}, v1alpha1.PhaseCompleted, "", 2, 1, []bool{true}, ""},
-		{"after a lost task", map[string][]poll{task1: {lost}, task2: {noTool}, task3: {completed}}, v1alpha1.PhaseFailed, noToolCalled, 2, 0, []bool{true}, ""},
+		{"after a lost task", map[string][]poll{task1: {lost}, task2: {noTool}, task3: {completed}}, v1alpha1.PhaseFailed, runs.NoToolCalled, 2, 0, []bool{true}, ""},
 		{"unread", map[string][]poll{task1: {unread}}, v1alpha1.PhaseCompleted, "", 1, 1, []bool{true}, ""},
 		{"an agent given no tool", map[string][]poll{task1: {noTool}}, v1alpha1.PhaseCompleted, "", 1, 1, nil, ""},
 		{"partial", map[string][]poll{task1: {partial}}, v1alpha1.PhaseCompleted, "", 1, 1, []bool{true}, ""},
 		{"every source down", map[string][]poll{task1: {noTool}}, v1alpha1.PhaseCompleted, "", 1, 1, []bool{false, false}, k8sConn + ", " + promConn},
-		{"one source left", map[string][]poll{task1: {noTool}, task2: {noTool}}, v1alpha1.PhaseFailed, noToolCalled, 2, 0, []bool{false, true}, k8sConn},
+		{"one source left", map[string][]poll{task1: {noTool}, task2: {noTool}}, v1alpha1.PhaseFailed, runs.NoToolCalled, 2, 0, []bool{false, true}, k8sConn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -163,7 +164,7 @@ func TestAResumedRunThatCalledNoTool(t *testing.T) {
 	if inv := f.waitPhase(t, "doc-left-first", v1alpha1.PhaseCompleted); inv.Status.Attempts != 2 || inv.Status.Engine.TaskID != task1 {
 		t.Errorf("left at the first: attempts %d, task %q", inv.Status.Attempts, inv.Status.Engine.TaskID)
 	}
-	if inv := f.waitPhase(t, "doc-left-second", v1alpha1.PhaseFailed); inv.Status.Reason != noToolCalled || inv.Status.Attempts != 2 || inv.Status.Diagnosis != diagnosis {
+	if inv := f.waitPhase(t, "doc-left-second", v1alpha1.PhaseFailed); inv.Status.Reason != runs.NoToolCalled || inv.Status.Attempts != 2 || inv.Status.Diagnosis != diagnosis {
 		t.Errorf("left at the second: %+v", inv.Status)
 	}
 	if f.engine.starts != 1 {
