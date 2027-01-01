@@ -671,6 +671,7 @@ func TestAPeakMovedBeforeItsReplay(t *testing.T) {
 	// The peak ends at 10 days and 8 hours, its replay is 2 hours later.
 	const end = 10*day + 8*time.Hour
 	move := func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = []v1alpha1.Peak{ahead(winter, 375)} }
+	rename := func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks[0].Name = "winter-again" }
 	edit := func(change func(*v1alpha1.TakeCareCoach)) func(*desk) { return func(d *desk) { d.edit(change) } }
 	for _, tc := range []struct {
 		name string
@@ -694,6 +695,20 @@ func TestAPeakMovedBeforeItsReplay(t *testing.T) {
 			c.Spec.Peaks[0].End = metav1.NewTime(clock0.Add(end - 30*time.Minute))
 		}), false},
 		{"its end corrected, its replay's time past", end + time.Hour, edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks[0].End = metav1.NewTime(clock0.Add(end - 3*time.Hour)) }), true},
+		{"the event runs over, replayed later", end + 5*time.Minute, edit(func(c *v1alpha1.TakeCareCoach) {
+			c.Spec.Peaks[0].End = metav1.NewTime(clock0.Add(end + 90*time.Minute))
+		}), false},
+		{"moved to start at its old end", end + 5*time.Minute, edit(func(c *v1alpha1.TakeCareCoach) {
+			c.Spec.Peaks[0].Start, c.Spec.Peaks[0].End = c.Spec.Peaks[0].End, metav1.NewTime(clock0.Add(end+90*time.Minute))
+		}), true},
+		{"renamed, replayed under the new name", end + 5*time.Minute, edit(rename), false},
+		{"renamed and moved", end + 5*time.Minute, edit(func(c *v1alpha1.TakeCareCoach) { move(c); rename(c) }), true},
+		{"renamed, its replay's time past", end + 3*time.Hour, func(d *desk) {
+			d.add("by-hand", runningSince(d.now))
+			d.at(end + 2*time.Hour)
+			d.now = clock0.Add(end + 3*time.Hour)
+			d.edit(rename)
+		}, true},
 		{"no replay asked for", end + time.Hour, edit(func(c *v1alpha1.TakeCareCoach) { move(c); c.Spec.Reviews.After = v1alpha1.ReviewAfterNone }), false},
 		{"its replay skipped by a pause", end + 4*time.Hour, func(d *desk) {
 			d.paused = true
@@ -701,6 +716,16 @@ func TestAPeakMovedBeforeItsReplay(t *testing.T) {
 			d.paused = false
 			d.edit(move)
 		}, false},
+		{"its replay skipped by a pause, another peak to come", end + 4*time.Hour, func(d *desk) {
+			d.paused = true
+			d.edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = append(c.Spec.Peaks, ahead(spring, 90)) })
+			if c := d.at(end + 3*time.Hour); c.Status.NextReviewTime == nil {
+				d.t.Error("nothing is planned for the other peak")
+			}
+			d.paused = false
+			d.edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks[0] = ahead(winter, 375) })
+		}, false},
+		{"moved while the Coach is suspended", end + time.Hour, edit(func(c *v1alpha1.TakeCareCoach) { move(c); c.Spec.Suspend = true }), false},
 		{"another operator since", end + time.Hour, func(d *desk) { d.r = &Reconciler{Client: d.c, Recorder: d.rec, OperatorNamespace: ns}; d.edit(move) }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

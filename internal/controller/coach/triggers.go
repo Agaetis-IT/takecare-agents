@@ -356,9 +356,11 @@ func replayOf(p v1alpha1.Peak, after time.Duration) due {
 
 // lostReplays are the replays still owed at the last reconcile, of peaks that
 // had ended, which the spec's change since leaves out: the peak was moved or
-// removed, and no replay under its name takes the place of that one. It reads
-// what this operator last saw, so it says nothing of a change made while no
-// operator ran.
+// removed, and no replay takes the place of that one. One still to come does,
+// of the same name for a window that is over or overlaps the old one (an end
+// corrected, or an event that runs over), or of another name for the same
+// window (a peak renamed). It reads what this operator last saw, so it says
+// nothing of a change made while no operator ran.
 func (r *Reconciler) lostReplays(ctx context.Context, c *v1alpha1.TakeCareCoach, h records, now time.Time) ([]due, error) {
 	r.mu.Lock()
 	last := r.peaks[c.UID]
@@ -372,7 +374,16 @@ func (r *Reconciler) lostReplays(ctx context.Context, c *v1alpha1.TakeCareCoach,
 	for _, p := range last.peaks {
 		d := replayOf(p, after)
 		kept := slices.ContainsFunc(c.Spec.Peaks, func(x v1alpha1.Peak) bool {
-			return x.Name == p.Name && (definition(x) == definition(p) || !x.End.After(now) && !x.End.Add(after).Before(now))
+			if x.Name == p.Name && definition(x) == definition(p) {
+				return true
+			}
+			if x.End.Add(after).Before(now) {
+				return false
+			}
+			if x.Name != p.Name {
+				return x.Start.Equal(&p.Start) && x.End.Equal(&p.End)
+			}
+			return !x.End.After(now) || x.Start.Before(&p.End) && p.Start.Before(&x.End)
 		})
 		// The same rules as schedule's for one that is not owed.
 		owed := !p.End.After(now) && !d.at.Before(from.Time) && !d.at.Before(last.at[definition(p)]) && len(faults(p, now)) == 0
