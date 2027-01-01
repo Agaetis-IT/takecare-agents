@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -676,24 +677,38 @@ func TestWakesAreBounded(t *testing.T) {
 	}
 }
 
-// A Coach whose name is too long has no floor, so its status says that it
-// is not known: no observedGeneration.
-func TestATooLongNameHasNoKnownFloor(t *testing.T) {
-	d := newDesk(t)
-	c := unitCoach(ahead(winter, 60))
-	c.Name, c.UID = strings.Repeat("c", v1alpha1.MaxCoachName+1), "uid-long"
-	if err := d.c.Create(context.Background(), c); err != nil {
-		t.Fatal(err)
-	}
-	key := client.ObjectKeyFromObject(c)
-	if _, err := d.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.c.Get(context.Background(), key, c); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.Status.Conditions) == 0 || c.Status.ObservedGeneration != 0 {
-		t.Errorf("status %+v", c.Status)
+// A Coach stored with a name the API now refuses, too long or with a dot:
+// its conditions say why with the rule's sentence, and nothing is done for
+// it. It has no floor, so its status says that it is not known: no
+// observedGeneration.
+func TestARefusedNameHasNoKnownFloor(t *testing.T) {
+	for name, reason := range map[string]string{
+		strings.Repeat("c", v1alpha1.MaxCoachName+1): v1alpha1.ReasonNameTooLong,
+		"team.shop": v1alpha1.ReasonNameInvalid,
+	} {
+		t.Run(reason, func(t *testing.T) {
+			d := newDesk(t)
+			c := unitCoach(ahead(winter, 60))
+			c.Name, c.UID = name, "uid-refused"
+			if err := d.c.Create(context.Background(), c); err != nil {
+				t.Fatal(err)
+			}
+			key := client.ObjectKeyFromObject(c)
+			if res, err := d.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil || res.RequeueAfter != 0 {
+				t.Fatalf("%+v, %v", res, err)
+			}
+			if err := d.c.Get(context.Background(), key, c); err != nil {
+				t.Fatal(err)
+			}
+			for _, typ := range []string{v1alpha1.ConditionEngineReady, v1alpha1.ConditionReady} {
+				if got := meta.FindStatusCondition(c.Status.Conditions, typ); got == nil || got.Status != metav1.ConditionFalse || got.Reason != reason || got.Message != v1alpha1.MessageCoachName {
+					t.Errorf("%s %+v, want False %s", typ, got, reason)
+				}
+			}
+			if len(c.Finalizers) != 0 || c.Status.ObservedGeneration != 0 {
+				t.Errorf("finalizers %v, status %+v", c.Finalizers, c.Status)
+			}
+		})
 	}
 }
 

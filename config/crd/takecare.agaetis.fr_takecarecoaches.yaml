@@ -764,10 +764,10 @@ spec:
         - spec
         type: object
         x-kubernetes-validations:
-        - message: 'a Coach''s name is at most 47 characters: its engine agent takecare-coach-<name>
-            is a Kubernetes service name (63)'
+        - message: 'a Coach''s name is at most 47 characters, without a dot: its engine
+            agent takecare-coach-<name> is a Kubernetes service name (63)'
           optionalOldSelf: true
-          rule: oldSelf.hasValue() || size(self.metadata.name) <= 47
+          rule: oldSelf.hasValue() || (size(self.metadata.name) <= 47 && !self.metadata.name.contains('.'))
     served: true
     storage: true
     subresources:

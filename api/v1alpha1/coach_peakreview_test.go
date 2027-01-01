@@ -136,6 +136,7 @@ func TestCoachValidation(t *testing.T) {
 		{caseUnknownLevel, func(c *v1alpha1.TakeCareCoach) { c.Spec.Level = badLevel }, wantLevel},
 		{caseNameAtBound, func(c *v1alpha1.TakeCareCoach) { c.Name = padded(c.Name, v1alpha1.MaxCoachName) }, ""},
 		{caseNamePastBound, func(c *v1alpha1.TakeCareCoach) { c.Name = padded(c.Name, v1alpha1.MaxCoachName+1) }, v1alpha1.MessageCoachName},
+		{"a name with a dot", func(c *v1alpha1.TakeCareCoach) { c.Name += ".shop" }, v1alpha1.MessageCoachName},
 		{"32 peaks", func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = peaks(32) }, ""},
 		{"33 peaks", func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = peaks(33) }, "spec.peaks"},
 		{"a peak twice", func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks[1].Name = peakWinter }, wantDuplicate},
