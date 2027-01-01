@@ -106,6 +106,14 @@ To change a server without un-equipping anyone, list its new digest beside the o
 
 Each release may change the instruction sets' digests and the add-ons' tool sets. Upgrade `takecare-crds` first: the older CRD refuses a list naming a role it does not know. Then, before upgrading `takecare`, add the new release's digests from its `config/equipment/digests.yaml` to the list, beside the old ones. Then upgrade `takecare`, then remove the old digests. Upgrading `takecare` first holds every role whose instruction set changed, and leaves out every add-on whose tool set changed, until the list is updated.
 
+The instructions of a role kind that is new in the release go in after `takecare`, once the new operator runs, and before you create that role: no install has one yet, so nothing needs the digest earlier. Listed before, they leave the other roles as they are, but the operator still running does not know that role kind and shows the list `Ready` False, reason `Invalid`, until the new one takes over. From 0.9.x to 0.10.0, that gives this order:
+
+1. Upgrade `takecare-crds`.
+2. Add the `prometheus` add-on's new digest to the list, beside the old one.
+3. Upgrade `takecare`, and wait for the new operator to run.
+4. Add the Coach's digest (role `Coach`), then create your Coach, if you want one. Added at step 2, it makes the 0.9.x operator say "instructions Coach: not a role kind of the list".
+5. Remove the `prometheus` add-on's old digest.
+
 The add-on digests of `digests.yaml` hold only for the demo profile. An install whose add-on values differ takes them from a staging cluster with the same values. Otherwise, it opens an Audit window: set `enforcement: Audit`, upgrade, list the digests the roles' `Equipped` conditions name, then set `Enforce` again.
 
 ## 6. Stop filtering
