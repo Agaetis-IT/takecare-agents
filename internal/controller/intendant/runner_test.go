@@ -297,6 +297,21 @@ func TestSurveyMapFailure(t *testing.T) {
 	}
 }
 
+// The Map's read has the import's deadline (spec 10 §4): a Map server that
+// never answers fails the survey with a phrase of its own, long before the
+// client's own timeout (one minute here) would.
+func TestSurveyMapDeadline(t *testing.T) {
+	t.Parallel()
+	f := startRunner(t)
+	f.grounded(t)
+	begin := time.Now()
+	f.surveyed(t, "hungmap", mapServer(t, newGate()), nil)
+	s := f.waitPhase(t, "hungmap", 1, v1alpha1.RunFailed)[0]
+	if took := time.Since(begin); s.Status.Reason != failMapTime || took >= time.Minute {
+		t.Errorf("failed after %s: %+v", took, s.Status.RunStatus)
+	}
+}
+
 // A survey a stopped operator left Running is run again from the start:
 // no half status is kept.
 func TestSurveyResumed(t *testing.T) {

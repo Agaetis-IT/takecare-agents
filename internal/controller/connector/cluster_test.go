@@ -179,7 +179,12 @@ func TestRemoteClusterConnector(t *testing.T) {
 		if d := h.get(eastName).Status.ToolsDigest; d != "" {
 			t.Errorf("the last tool set stands: %s", d)
 		}
+		h.waitCondition(eastName, ConditionBackendAccepted, metav1.ConditionFalse, ReasonTLSMaterialMissing)
+		if !h.noBackend(eastName) {
+			t.Error("the backend is kept")
+		}
 		respec(`{"tls":{"caSecretRef":{"name":"` + eastCA + `"}}}`)
+		h.acceptBackend(eastName)
 		h.waitCondition(eastName, v1alpha1.ConditionReady, metav1.ConditionTrue, "")
 	})
 
