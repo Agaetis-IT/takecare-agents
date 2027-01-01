@@ -498,7 +498,7 @@ func TestClusters(t *testing.T) {
 	in := input(shop, payments, "stock")
 	in.Clusters = []collect.Cluster{
 		{Connector: "down", Namespaces: []string{payments}, NotReady: true},
-		{Connector: conn, Namespaces: []string{shop, "elsewhere"}, Endpoint: collecttest.Endpoint(conn, []string{shop, "elsewhere"})},
+		{Connector: conn, Namespaces: []string{shop, elsewhere}, Endpoint: collecttest.Endpoint(conn, []string{shop, elsewhere})},
 		{Connector: "second", Namespaces: []string{shop}, Endpoint: collecttest.Endpoint("second", []string{shop})},
 	}
 	api := workload("api", requested)

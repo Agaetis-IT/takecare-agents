@@ -18,7 +18,7 @@
   },
   {
     "text": {
-      "text": "Verdict per peak, computed by the operator:\n• winter-sales: Unknown (blind spots: VPANotListed, NoSeries) · starts 2027-01-09T09:00:00Z · load 400 %\n• spring: Ready (blind spots: VPANotListed) · starts 2027-03-04T09:00:00Z · load 150 %\nComputed with a linear model: CPU and pods follow the declared load.",
+      "text": "Verdict per peak, computed by the operator:\n• winter-sales: Unknown (blind spots: VPANotListed, NoSeries) (lower bound: BaselineSaturated on 1 workload) · starts 2027-01-09T09:00:00Z · load 400 %\n• spring: Ready (blind spots: VPANotListed) · starts 2027-03-04T09:00:00Z · load 150 %\nComputed with a linear model: CPU and pods follow the declared load.",
       "type": "mrkdwn",
       "verbatim": true
     },

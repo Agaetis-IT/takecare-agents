@@ -39,7 +39,7 @@ var baselines = reading{empty: v1alpha1.PeakBlindNoBaselineData, feeds: []feed{
 	{QueryPending, needChecks},
 	// Only this one says whether QueryCPU's total is whole.
 	{QueryCPUByContainer, needChecks},
-	{QueryMemory, without(boxChecks, v1alpha1.CheckRequestUse)},
+	{QueryMemory, memoryChecks},
 }}
 
 // pods is a count of them, and what says so.
@@ -383,9 +383,16 @@ func (m *meters) future(ctx context.Context, rv *review, spaces []*space, now ti
 
 // past reads the past peaks and says what gave, then, once every namespace
 // was replayed, what the record compares with the baseline.
-func (m *meters) past(ctx context.Context, rv *review, k *keeper, scope []v1alpha1.Namespace, now time.Time) error {
-	for _, sp := range rv.spans(replayed, now, false) {
-		for _, ns := range scope {
+func (m *meters) past(ctx context.Context, rv *review, k *keeper, in Input) error {
+	covered := Covered(in.Spec.Scope.Namespaces, in.Clusters)
+	spans := rv.spans(replayed, in.Now, false)
+	for _, ns := range in.Spec.Scope.Namespaces {
+		if len(spans) > 0 && !slices.Contains(covered, ns) {
+			rv.blind(v1alpha1.PeakBlindConnectorNotReady, string(ns), pastChecks)
+		}
+	}
+	for _, sp := range spans {
+		for _, ns := range covered {
 			u, err := m.usage(ctx, rv, replayed, string(ns), sp)
 			if err != nil {
 				return err
@@ -402,7 +409,7 @@ func (m *meters) past(ctx context.Context, rv *review, k *keeper, scope []v1alph
 		}
 	}
 	if k != nil {
-		return k.compare(ctx, m, scope, now)
+		return k.compare(ctx, m, covered, in.Now)
 	}
 	return nil
 }

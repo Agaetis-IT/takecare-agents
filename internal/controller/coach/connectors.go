@@ -18,6 +18,7 @@ import (
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/internal/callrule"
 	coachagent "github.com/agaetis-it/takecare-agents/internal/coach"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/equipment"
 	"github.com/agaetis-it/takecare-agents/internal/roleagent"
 	"github.com/agaetis-it/takecare-agents/internal/routes"
@@ -35,8 +36,9 @@ const (
 	// ReasonConnectorMissing: the report connector is misconfigured.
 	ReasonConnectorMissing = "ConnectorMissing"
 	// ReasonConnectorsDegraded: an optional connector, or the metrics one,
-	// cannot be read; each review names it in its blind spots, and the
-	// Coach still runs.
+	// cannot be read, and the Coach still runs. A review's blind spots say
+	// what a cluster or the metrics connector does not give, and do not name
+	// the others.
 	ReasonConnectorsDegraded = "ConnectorsDegraded"
 	// ReasonContentToolUnknown: spec.contentTools lists a content tool no
 	// bound connector exposes (the Doc's warning, spec 02).
@@ -166,7 +168,7 @@ func (r *Reconciler) connectors(ctx context.Context, c *v1alpha1.TakeCareCoach, 
 		st.set(v1alpha1.ConditionConnectorsReady, false, ReasonConnectorMissing, strings.Join(slices.Concat(b.problems, b.unavailable, unknown), "; "))
 	case len(b.unavailable) > 0:
 		st.set(v1alpha1.ConditionConnectorsReady, false, ReasonConnectorsDegraded,
-			strings.Join(slices.Concat(b.unavailable, []string{"each review names them in its blind spots"}, unknown), "; "))
+			strings.Join(slices.Concat(b.unavailable, []string{"what a cluster or metrics connector does not give is a blind spot of each review; the reviews do not name the others"}, unknown), "; "))
 	default:
 		st.set(v1alpha1.ConditionConnectorsReady, true, ReasonReady,
 			strings.Join(slices.Concat([]string{fmt.Sprintf("%d connector(s) routed on the gateway", len(b.all()))}, unknown), "; "))
@@ -323,6 +325,53 @@ func (r *Reconciler) contentToolsUnknown(c *v1alpha1.TakeCareCoach, b binding) [
 // is none.
 func (r *Reconciler) connector(ctx context.Context, namespace, name string) (*v1alpha1.TakeCareConnector, error) {
 	return readConnector(ctx, r.Client, namespace, name)
+}
+
+// clusterConnectors are the Coach's cluster connectors that exist, in the
+// spec's order, Ready or not.
+func clusterConnectors(ctx context.Context, r client.Reader, c *v1alpha1.TakeCareCoach) ([]*v1alpha1.TakeCareConnector, error) {
+	var out []*v1alpha1.TakeCareConnector
+	for _, name := range c.Spec.Connectors.Cluster {
+		conn, err := readConnector(ctx, r, c.Namespace, name)
+		if err != nil {
+			return nil, err
+		}
+		if conn != nil && conn.Spec.Kubernetes != nil && slices.Contains(conn.Spec.Types, v1alpha1.ConnectorCluster) {
+			out = append(out, conn)
+		}
+	}
+	return out, nil
+}
+
+// placesOf are the namespaces of the Coach's scope that a cluster connector
+// declares in its spec, one reached by URL as any other.
+func placesOf(c *v1alpha1.TakeCareCoach, conn *v1alpha1.TakeCareConnector) []string {
+	var out []string
+	for _, ns := range conn.Spec.Kubernetes.Namespaces {
+		if slices.Contains(c.Spec.Scope.Namespaces, ns) {
+			out = append(out, string(ns))
+		}
+	}
+	return out
+}
+
+// covered are the namespaces the metrics route admits, sorted: those of the
+// Coach's scope its cluster connectors declare (collect.Covered).
+func covered(ctx context.Context, r client.Reader, c *v1alpha1.TakeCareCoach) ([]string, error) {
+	conns, err := clusterConnectors(ctx, r, c)
+	if err != nil {
+		return nil, err
+	}
+	clusters := make([]collect.Cluster, 0, len(conns))
+	for _, conn := range conns {
+		clusters = append(clusters, collect.Cluster{Namespaces: placesOf(c, conn)})
+	}
+	var out []string
+	for _, ns := range collect.Covered(c.Spec.Scope.Namespaces, clusters) {
+		out = append(out, string(ns))
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 func readConnector(ctx context.Context, r client.Reader, namespace, name string) (*v1alpha1.TakeCareConnector, error) {

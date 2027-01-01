@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
+	"github.com/agaetis-it/takecare-agents/internal/coach/collect"
 	"github.com/agaetis-it/takecare-agents/internal/pause"
 )
 
@@ -49,6 +50,10 @@ const (
 // ReasonReviewNameTaken is the event of a review whose name another object
 // has.
 const ReasonReviewNameTaken = "ReviewNameTaken"
+
+// ReasonReplayLost is the event of a past peak moved or removed before its
+// replay was made.
+const ReasonReplayLost = "ReplayLost"
 
 var errNamesTaken = errors.New("every name of the review is taken")
 
@@ -134,6 +139,10 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 	for _, p := range futurePeaks(c, st.now) {
 		out.wakeAt(st.now, p.End.Time)
 	}
+	lost, err := r.lostReplays(ctx, c, h, st.now)
+	if err != nil {
+		return nil, err
+	}
 	seen := r.seen(c, st.now)
 	stored := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionReady)
 	why := st.reason(v1alpha1.ConditionReady)
@@ -144,6 +153,7 @@ func (r *Reconciler) plan(ctx context.Context, c *v1alpha1.TakeCareCoach, st *st
 	if c.Spec.Suspend || why == v1alpha1.ReasonScopeOverlap {
 		return out, nil
 	}
+	r.sayLost(c, lost)
 	immediate := unreviewed(c, h, st.level, seen, st.now)
 	out.change = coalesce(c, immediate, st.now)
 	waiting, given := out.schedule(c, h, st.level, immediate, seen, st.now)
@@ -329,17 +339,87 @@ func offsets(c *v1alpha1.TakeCareCoach, now time.Time) []due {
 			}
 		}
 		if replay {
-			out = append(out, due{
-				trigger: v1alpha1.PeakReviewTriggerAfter, peaks: []v1alpha1.Peak{p}, at: p.End.Add(after),
-				prefix: "peak", parts: []string{string(p.Name), instant(p.End.Time), "after"},
-			})
+			out = append(out, replayOf(p, after))
 		}
 	}
 	sortDue(out)
 	return out
 }
 
-// replayAfter is reviews.after, false for none.
+// replayOf is the replay of a peak, this long after its end.
+func replayOf(p v1alpha1.Peak, after time.Duration) due {
+	return due{
+		trigger: v1alpha1.PeakReviewTriggerAfter, peaks: []v1alpha1.Peak{p}, at: p.End.Add(after),
+		prefix: "peak", parts: []string{string(p.Name), instant(p.End.Time), "after"},
+	}
+}
+
+// lostReplays are the replays still owed at the last reconcile, of peaks that
+// had ended, which the spec's change since leaves out: the peak was moved or
+// removed, and no replay takes the place of that one. One still to come does,
+// of the same name for a window that is over or overlaps the old one (an end
+// corrected, or an event that runs over), or of another name for the same
+// window (a peak renamed). It reads what this operator last saw, so it says
+// nothing of a change made while no operator ran.
+func (r *Reconciler) lostReplays(ctx context.Context, c *v1alpha1.TakeCareCoach, h records, now time.Time) ([]due, error) {
+	r.mu.Lock()
+	last := r.peaks[c.UID]
+	r.mu.Unlock()
+	after, replay := replayAfter(c)
+	from := c.Status.NextReviewTime
+	if !replay || from == nil {
+		return nil, nil
+	}
+	var out []due
+	for _, p := range last.peaks {
+		d := replayOf(p, after)
+		kept := slices.ContainsFunc(c.Spec.Peaks, func(x v1alpha1.Peak) bool {
+			if x.Name == p.Name && definition(x) == definition(p) {
+				return true
+			}
+			if x.End.Add(after).Before(now) {
+				return false
+			}
+			if x.Name != p.Name {
+				return x.Start.Equal(&p.Start) && x.End.Equal(&p.End)
+			}
+			return !x.End.After(now) || x.Start.Before(&p.End) && p.Start.Before(&x.End)
+		})
+		// The same rules as schedule's for one that is not owed.
+		owed := !p.End.After(now) && !d.at.Before(from.Time) && !d.at.Before(last.at[definition(p)]) && len(faults(p, now)) == 0
+		if owed && !kept && !h.replayed(c, d) {
+			out = append(out, d)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	// The cache may not hold the replay created a moment ago.
+	live, err := reviewsOf(ctx, r.reader(), c)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(out, func(d due) bool { return live.replayed(c, d) }), nil
+}
+
+// sayLost says each replay that is lost, in an event.
+func (r *Reconciler) sayLost(c *v1alpha1.TakeCareCoach, lost []due) {
+	for _, d := range lost {
+		r.Recorder.Eventf(c, nil, corev1.EventTypeWarning, ReasonReplayLost, "Review",
+			"the peak %s, which ended at %s, was moved or removed before its replay was made: no replay of it is planned any more", d.peaks[0].Name, instant(d.peaks[0].End.Time))
+	}
+}
+
+// replayed says whether the records hold the replay d, whatever became of it.
+func (h records) replayed(c *v1alpha1.TakeCareCoach, d due) bool {
+	return slices.ContainsFunc(h, func(rv *v1alpha1.TakeCarePeakReview) bool {
+		return rv.Spec.Trigger == d.trigger && d.names(c.UID, rv.Name)
+	})
+}
+
+// replayAfter is how long after a peak's end its replay is due: reviews.after,
+// and no less than what its last samples take to be there, since the replay
+// is made once. False for none.
 func replayAfter(c *v1alpha1.TakeCareCoach) (time.Duration, bool) {
 	switch c.Spec.Reviews.After {
 	case v1alpha1.ReviewAfterNone:
@@ -348,7 +428,7 @@ func replayAfter(c *v1alpha1.TakeCareCoach) (time.Duration, bool) {
 		return defaultAfter, true
 	}
 	d, err := time.ParseDuration(c.Spec.Reviews.After)
-	return d, err == nil
+	return max(d, collect.Settle), err == nil
 }
 
 func sortDue(ds []due) {
@@ -442,6 +522,8 @@ type sights struct {
 	// reconcile, zero for none: which of the peaks it is about is not
 	// known.
 	change time.Time
+	// peaks are those of the last reconcile.
+	peaks []v1alpha1.Peak
 }
 
 // since is when the peak was declared as it is now, as far as this
@@ -458,7 +540,7 @@ func (r *Reconciler) seen(c *v1alpha1.TakeCareCoach, now time.Time) sights {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	last, known := r.peaks[c.UID]
-	out := sights{at: make(map[string]time.Time, len(c.Spec.Peaks)), change: last.change}
+	out := sights{at: make(map[string]time.Time, len(c.Spec.Peaks)), change: last.change, peaks: slices.Clone(c.Spec.Peaks)}
 	if ch := c.Status.PeaksChange; !known && ch != nil {
 		// One ahead of now counts as now (coalesce).
 		if out.change = ch.First.Time; out.change.After(now) {

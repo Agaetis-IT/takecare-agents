@@ -4,8 +4,11 @@
 package kubeview
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
 // The screens print what the cluster holds without its control and
@@ -55,5 +58,29 @@ func TestLine(t *testing.T) {
 				t.Errorf("Line(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// A verdict says on how many workloads of its peak the baseline was held
+// back, in a few words whatever their number (spec 19 §3.2).
+func TestHeldBack(t *testing.T) {
+	note := func(peak v1alpha1.PeakName, why v1alpha1.PeakNoteReason, n int) []v1alpha1.PeakNote {
+		return slices.Repeat([]v1alpha1.PeakNote{{Peak: peak, Reason: why}}, n)
+	}
+	for _, tc := range []struct {
+		name    string
+		notes   []v1alpha1.PeakNote
+		omitted int32
+		want    string
+	}{
+		{"none", nil, 0, ""},
+		{"another peak's, another note", slices.Concat(note("spring", v1alpha1.NoteBaselineSaturated, 2), note("winter", v1alpha1.NoteProjectionByReplicas, 1)), 0, ""},
+		{"one", note("winter", v1alpha1.NoteBaselineSaturated, 1), 0, " (lower bound: BaselineSaturated on 1 workload)"},
+		{"as many as a review lists", note("winter", v1alpha1.NoteBaselineSaturated, 100), 7, " (lower bound: BaselineSaturated on at least 100 workloads)"},
+	} {
+		st := v1alpha1.TakeCarePeakReviewStatus{Notes: tc.notes, Counts: &v1alpha1.PeakReviewCounts{NotesOmitted: tc.omitted}}
+		if got := HeldBack(&st, "winter"); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

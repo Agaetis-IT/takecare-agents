@@ -70,7 +70,7 @@ func (s *space) charge(rv *review, peak v1alpha1.PeakName, t *toll, w *workload,
 		t.uncounted = true
 		return
 	}
-	if slices.ContainsFunc(figures, func(f figure) bool { return f.vague }) || s.lifted(figures) {
+	if slices.ContainsFunc(figures, func(f figure) bool { return f.vague || f.moved && f.low }) || s.lifted(figures) {
 		// weigh said it.
 		t.uncounted = true
 	}

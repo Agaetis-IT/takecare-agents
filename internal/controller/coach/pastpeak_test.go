@@ -434,8 +434,10 @@ func TestRunsNotRead(t *testing.T) {
 				return c.List(ctx, list, opts...)
 			}})
 			c := unitCoach(p)
-			c.Spec.Scope.Namespaces = []v1alpha1.Namespace{shop}
-			runs, blind := (&Runner{Client: broken}).runsDuring(t.Context(), c, v1alpha1.ReviewedPeak{Name: winter, Start: p.Start, End: p.End})
+			// No connector covers billing: its runs are not listed.
+			c.Spec.Scope.Namespaces = []v1alpha1.Namespace{billing, shop}
+			covered := collect.Covered(c.Spec.Scope.Namespaces, []collect.Cluster{{Namespaces: []string{string(shop)}, NotReady: true}})
+			runs, blind := (&Runner{Client: broken}).runsDuring(t.Context(), c, covered, v1alpha1.ReviewedPeak{Name: winter, Start: p.Start, End: p.End})
 			var names []string
 			for _, b := range blind {
 				names = append(names, b.Ref)

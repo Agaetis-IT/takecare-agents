@@ -649,6 +649,139 @@ func TestAPeakDeclaredTooLateHasNoReplay(t *testing.T) {
 	d.want("half a day later", "PeakDeclared [winter], BeforePeak [winter], AfterPeak [recent]")
 }
 
+// A replay is never due before its last samples are there, as the collector
+// counts it: it is made once, and would see nothing (spec 19 §7).
+func TestAReplayWaitsForItsLastSamples(t *testing.T) {
+	c := unitCoach(ahead(winter, 10))
+	end := c.Spec.Peaks[0].End.Time
+	c.Spec.Reviews.Before = nil
+	for after, want := range map[string]time.Duration{"": 2 * time.Hour, "0s": collect.Settle, "4m59s": collect.Settle, "5m": collect.Settle, "5m1s": collect.Settle + time.Second, "3h": 3 * time.Hour} {
+		c.Spec.Reviews.After = after
+		got := offsets(c, clock0)
+		if len(got) != 1 || got[0].trigger != afterBy || !got[0].at.Equal(end.Add(want)) {
+			t.Errorf("after %q: %+v, want %v after the end", after, got, want)
+		}
+	}
+}
+
+// A past peak moved or removed before its replay was made loses it: an event
+// says so, once. A change that keeps a replay, or comes when none is owed,
+// says nothing (spec 19 §5.1).
+func TestAPeakMovedBeforeItsReplay(t *testing.T) {
+	// The peak ends at 10 days and 8 hours, its replay is 2 hours later.
+	const end = 10*day + 8*time.Hour
+	move := func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = []v1alpha1.Peak{ahead(winter, 375)} }
+	rename := func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks[0].Name = "winter-again" }
+	edit := func(change func(*v1alpha1.TakeCareCoach)) func(*desk) { return func(d *desk) { d.edit(change) } }
+	for _, tc := range []struct {
+		name string
+		at   time.Duration
+		do   func(*desk)
+		lost bool
+	}{
+		{"moved an hour after its end", end + time.Hour, edit(move), true},
+		{"removed", end + time.Hour, edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = []v1alpha1.Peak{ahead(spring, 90)} }), true},
+		{"moved while its replay waits for another review", end + 3*time.Hour, func(d *desk) {
+			d.add("by-hand", runningSince(d.now))
+			d.at(end + 2*time.Hour)
+			d.now = clock0.Add(end + 3*time.Hour)
+			d.edit(move)
+		}, true},
+		{"nothing changed", end + time.Hour, func(*desk) {}, false},
+		{"moved before its end", end - time.Hour, edit(move), false},
+		{"moved once replayed", end + 3*time.Hour, func(d *desk) { d.at(end + 2*time.Hour); d.edit(move) }, false},
+		{"the next one declared beside it", end + time.Hour, edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = append(c.Spec.Peaks, ahead("next-winter", 375)) }), false},
+		{"its end corrected, replayed still", end + time.Hour, edit(func(c *v1alpha1.TakeCareCoach) {
+			c.Spec.Peaks[0].End = metav1.NewTime(clock0.Add(end - 30*time.Minute))
+		}), false},
+		{"its end corrected, its replay's time past", end + time.Hour, edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks[0].End = metav1.NewTime(clock0.Add(end - 3*time.Hour)) }), true},
+		{"the event runs over, replayed later", end + 5*time.Minute, edit(func(c *v1alpha1.TakeCareCoach) {
+			c.Spec.Peaks[0].End = metav1.NewTime(clock0.Add(end + 90*time.Minute))
+		}), false},
+		{"moved to start at its old end", end + 5*time.Minute, edit(func(c *v1alpha1.TakeCareCoach) {
+			c.Spec.Peaks[0].Start, c.Spec.Peaks[0].End = c.Spec.Peaks[0].End, metav1.NewTime(clock0.Add(end+90*time.Minute))
+		}), true},
+		{"renamed, replayed under the new name", end + 5*time.Minute, edit(rename), false},
+		{"renamed and moved", end + 5*time.Minute, edit(func(c *v1alpha1.TakeCareCoach) { move(c); rename(c) }), true},
+		{"renamed, its replay's time past", end + 3*time.Hour, func(d *desk) {
+			d.add("by-hand", runningSince(d.now))
+			d.at(end + 2*time.Hour)
+			d.now = clock0.Add(end + 3*time.Hour)
+			d.edit(rename)
+		}, true},
+		{"no replay asked for", end + time.Hour, edit(func(c *v1alpha1.TakeCareCoach) { move(c); c.Spec.Reviews.After = v1alpha1.ReviewAfterNone }), false},
+		{"its replay skipped by a pause", end + 4*time.Hour, func(d *desk) {
+			d.paused = true
+			d.at(end + 3*time.Hour)
+			d.paused = false
+			d.edit(move)
+		}, false},
+		{"its replay skipped by a pause, another peak to come", end + 4*time.Hour, func(d *desk) {
+			d.paused = true
+			d.edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = append(c.Spec.Peaks, ahead(spring, 90)) })
+			if c := d.at(end + 3*time.Hour); c.Status.NextReviewTime == nil {
+				d.t.Error("nothing is planned for the other peak")
+			}
+			d.paused = false
+			d.edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks[0] = ahead(winter, 375) })
+		}, false},
+		{"moved while the Coach is suspended", end + time.Hour, edit(func(c *v1alpha1.TakeCareCoach) { move(c); c.Spec.Suspend = true }), false},
+		{"another operator since", end + time.Hour, func(d *desk) { d.r = &Reconciler{Client: d.c, Recorder: d.rec, OperatorNamespace: ns}; d.edit(move) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDesk(t, ahead(winter, 10))
+			d.edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Reviews.Before = []metav1.Duration{{Duration: day}} })
+			d.at(0)
+			d.at(coalesceLast)
+			d.end(v1alpha1.RunCompleted)
+			d.at(9 * day)
+			d.end(v1alpha1.RunCompleted)
+			d.at(end - 2*time.Hour)
+			if tc.at > end {
+				d.at(end + time.Minute)
+			}
+			d.events()
+			d.now = clock0.Add(tc.at)
+			tc.do(d)
+			d.at(tc.at)
+			d.at(tc.at + time.Second)
+			var said []string
+			for _, e := range d.events() {
+				if strings.Contains(e, ReasonReplayLost) {
+					said = append(said, e)
+				}
+			}
+			if want := map[bool]int{true: 1}[tc.lost]; len(said) != want || tc.lost && !strings.Contains(said[0], "the peak winter, which ended at "+instant(clock0.Add(end))) {
+				t.Errorf("events %q", said)
+			}
+		})
+	}
+}
+
+// A replay the cache does not show yet was made: no event says it is lost.
+func TestAReplayTheCacheMissesIsNotLost(t *testing.T) {
+	const end = 10*day + 8*time.Hour
+	d := newDesk(t, ahead(winter, 10))
+	d.at(0)
+	d.at(coalesceLast)
+	d.end(v1alpha1.RunCompleted)
+	d.at(end + time.Minute)
+	d.end(v1alpha1.RunCompleted)
+	before := d.coach().Status
+	d.at(end + 2*time.Hour)
+	if !strings.Contains(d.said(), "AfterPeak [winter]") {
+		t.Fatalf("reviews %q", d.said())
+	}
+	d.edit(func(c *v1alpha1.TakeCareCoach) { c.Spec.Peaks = []v1alpha1.Peak{ahead(winter, 375)} })
+	c := d.coach()
+	c.Status = before
+	d.r.Reader = d.c
+	d.r.Client = interceptor.NewClient(d.c, interceptor.Funcs{List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error { return nil }})
+	if lost, err := d.r.lostReplays(context.Background(), c, nil, d.now); err != nil || len(lost) != 0 {
+		t.Errorf("lost %v, %v", lost, err)
+	}
+}
+
 // A change of a peak while a person's pause is honored is not lost: its
 // immediate review starts at the pause's end, not before.
 func TestAChangeWaitsForThePauseToEnd(t *testing.T) {

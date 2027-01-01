@@ -239,7 +239,7 @@ func (p Publication) verdicts() []string {
 	}
 	lines := []string{"Verdict per peak, computed by the operator:"}
 	for _, v := range st.Verdicts {
-		line := fmt.Sprintf("• %s: %s%s", v.Peak, v.Verdict, p.blind(v))
+		line := fmt.Sprintf("• %s: %s%s%s", v.Peak, v.Verdict, p.blind(v), kubeview.HeldBack(st, v.Peak))
 		if i := slices.IndexFunc(st.Peaks, func(x v1alpha1.ReviewedPeak) bool { return x.Name == v.Peak }); i >= 0 {
 			line += fmt.Sprintf(" · starts %s · load %d %%", st.Peaks[i].Start.UTC().Format(time.RFC3339), st.Peaks[i].LoadPercent)
 		}

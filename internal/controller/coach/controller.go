@@ -169,6 +169,19 @@ func (r *Reconciler) now() time.Time {
 	return time.Now()
 }
 
+// nameRefused is the reason of a name the API refuses at creation, empty
+// for a good one: too long, or holding a dot, which the engine's Service
+// name cannot carry.
+func nameRefused(name string) string {
+	switch {
+	case len(name) > v1alpha1.MaxCoachName:
+		return v1alpha1.ReasonNameTooLong
+	case strings.Contains(name, "."):
+		return v1alpha1.ReasonNameInvalid
+	}
+	return ""
+}
+
 // Reconcile computes the Coach's state from its spec and what it depends
 // on, applies it and reports it.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -189,12 +202,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	now := r.now()
 	st := &status{generation: c.Generation, now: now}
 	st.level = level(&c, st)
-	if len(c.Name) > v1alpha1.MaxCoachName {
+	if reason := nameRefused(c.Name); reason != "" {
 		// Stored before the API refused such names: its agent could never
 		// be deployed, so nothing is rendered and no write fails in a loop.
 		// Its name never changes: no requeue.
 		for _, t := range []string{v1alpha1.ConditionEngineReady, v1alpha1.ConditionReady} {
-			st.set(t, false, v1alpha1.ReasonNameTooLong, v1alpha1.MessageCoachName)
+			st.set(t, false, reason, v1alpha1.MessageCoachName)
 		}
 		return ctrl.Result{}, r.writeStatus(ctx, &c, st)
 	}

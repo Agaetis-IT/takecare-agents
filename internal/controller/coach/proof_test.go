@@ -321,7 +321,7 @@ func (p *proofStage) inForceNow(name string) {
 func (p *proofStage) admits(names ...string) {
 	p.t.Helper()
 	c := p.getCoach(p.t, p.name)
-	rule, err := collect.CallRule(scopeOf(c))
+	rule, err := collect.CallRule(sortedScope(c))
 	if err != nil {
 		p.t.Fatal(err)
 	}

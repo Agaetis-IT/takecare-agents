@@ -118,8 +118,11 @@ func (w *Runner) metrics(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c
 }
 
 func (w *Runner) metricsPath(ctx context.Context, c *v1alpha1.TakeCareCoach, name, gateway string) (*metricsPath, error) {
-	p := &metricsPath{coach: c, connector: name, scope: scopeOf(c)}
-	var err error
+	scope, err := covered(ctx, w.Client, c)
+	if err != nil {
+		return nil, err
+	}
+	p := &metricsPath{coach: c, connector: name, scope: scope}
 	if p.rule, err = collect.CallRule(p.scope); err != nil {
 		return nil, err
 	}

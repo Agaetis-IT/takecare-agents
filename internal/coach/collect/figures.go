@@ -25,6 +25,12 @@ const (
 	vpaMargin = 115
 	// mebibyte is what a proposed amount of memory is rounded up to.
 	mebibyte = 1 << 20
+	// surgePercent is what a default rolling update runs beside a
+	// Deployment's pods, in percent of them, rounded up (its maxSurge). A
+	// baseline's highest count holds any update made in it, for a moment: up
+	// to there it is not taken for a larger workload. A StatefulSet's update
+	// runs no extra pod (spec 19 §5).
+	surgePercent = 25
 )
 
 // ratio is a × b / d, rounded up or down, at most largest. a and b are not
@@ -79,6 +85,10 @@ type figure struct {
 	need        int64
 	from        string
 	known, lost bool
+	// low says that the need may be higher: more pods carried the
+	// baseline's load than will carry the peak's, or nothing says how many
+	// did. What it finds holds, and no value is proposed from it.
+	low bool
 	// asked and limit are what a pod created today would have, a LimitRange's
 	// default included; nil without one. given says that the request is the
 	// VPA's, for want of any other.
@@ -114,7 +124,9 @@ func (f *figure) fact(name string) v1alpha1.PeakFact {
 // A container's CPU per pod is the larger of its part of the workload's
 // projected CPU over the pods, and of its own highest use, which grows with
 // the load when no pod is added. Its memory is its highest working set, which
-// grows the same way (spec 19 §5).
+// grows the same way; on a workload without an autoscaler whose baseline ran
+// more pods than will share the peak, the surge of a Deployment's rolling
+// update aside, that is the least it needs (spec 19 §5).
 func (s *space) figures(w *workload, u *usage, load int32, pods, headroom int) []figure {
 	alone := int64(100)
 	if len(w.hpas) == 0 {
@@ -129,6 +141,12 @@ func (s *space) figures(w *workload, u *usage, load int32, pods, headroom int) [
 		sum += micros(u.answers[QueryCPUByContainer][in(c)])
 		parted = parted && u.answers[QueryCPUByContainer].has(in(c))
 	}
+	then := u.answers[QueryReplicas]
+	updating := int64(pods)
+	if w.ref.Kind != v1alpha1.WorkloadStatefulSet {
+		updating = plus(updating, ratio(updating, surgePercent, 100, true))
+	}
+	fewer := len(w.hpas) == 0 && (!then.has(row) || int64(math.Ceil(then[row]-noise)) > updating)
 	v := w.vpa()
 	out := make([]figure, 0, len(w.containers)*len(resources))
 	for _, c := range w.containers {
@@ -140,7 +158,7 @@ func (s *space) figures(w *workload, u *usage, load int32, pods, headroom int) [
 			switch used := u.answers[id][in(c)]; {
 			case !f.known:
 			case r == corev1.ResourceMemory:
-				f.need = ratio(int64(math.Ceil(used)), alone, 100, true)
+				f.need, f.low = ratio(int64(math.Ceil(used)), alone, 100, true), fewer
 			default:
 				own := micros(used)
 				f.need = ratio(own, alone, 100*1000, true)
@@ -333,6 +351,7 @@ func (s *space) whole(w *workload, figures []figure, r corev1.ResourceName) figu
 	for i := range figures {
 		if c := &figures[i]; c.r == r {
 			f.need, f.known, f.from = plus(f.need, c.need), f.known && c.known, c.from[:len(c.from)-len(c.name)-2]
+			f.low = f.low || c.low
 		}
 	}
 	return f

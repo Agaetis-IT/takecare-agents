@@ -38,6 +38,7 @@ const (
 	failConnectors  = "the Coach's connectors could not be read from the API server"
 	failConnName    = "the name of one of the Coach's connectors is not a DNS name"
 	failUnknownPeak = "the review names a peak its Coach no longer declares"
+	failPeakMoved   = "the peak to replay is no longer a past one: it was moved before its replay was made"
 	failCollector   = "the collector did not finish within half the review's timeout"
 	failNotFinished = "the review did not finish"
 )
@@ -98,6 +99,9 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 		}
 		if c.Spec.Suspend || !meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady) {
 			return failed(failNotReady), nil
+		}
+		if movedSince(rv, c) {
+			return failed(failPeakMoved), nil
 		}
 		if !gateway {
 			return failed(failGateway), perr
@@ -183,6 +187,14 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 	return out, err
 }
 
+// movedSince says whether the peak a replay is for has not ended, as its Coach
+// declares it now: the collector would look at it as a coming one.
+func movedSince(rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) bool {
+	return rv.Spec.Trigger == v1alpha1.PeakReviewTriggerAfter && slices.ContainsFunc(c.Spec.Peaks, func(p v1alpha1.Peak) bool {
+		return slices.Contains(rv.Spec.Peaks, p.Name) && p.End.After(startedAt(rv))
+	})
+}
+
 // collect reads the facts, within half the review's timeout from its start
 // (a review resumed gets no new half), and writes them in its status: the
 // agent is asked once they are safe, and no restart collects them again. The
@@ -226,7 +238,7 @@ func (w *Runner) collectFacts(ctx context.Context, rv *v1alpha1.TakeCarePeakRevi
 		return failCollector, err
 	}
 	w.describe(ctx, res)
-	rec, refused := w.pastPeak(ctx, c, lvl, &res), false
+	rec, refused := w.pastPeak(ctx, c, lvl, &res, in.Clusters), false
 	facts := whileRunning(func(st *v1alpha1.TakeCarePeakReviewStatus) {
 		st.Peaks, st.Findings, st.Verdicts, st.BlindSpots, st.Notes = res.Peaks, res.Findings, res.Verdicts, res.BlindSpots, res.Notes
 		st.Plan = &v1alpha1.PeakPlan{Changes: res.Changes, Floor: res.Floor, FloorIncomplete: res.FloorIncomplete}
@@ -262,20 +274,12 @@ func (w *Runner) clusters(ctx context.Context, c *v1alpha1.TakeCareCoach, gatewa
 	role := roleOf(c)
 	route := func(name string) string { return gateway + routes.MCPPath(role, name) }
 	var out []collect.Cluster
-	for _, name := range c.Spec.Connectors.Cluster {
-		conn, err := readConnector(ctx, w.Client, c.Namespace, name)
-		if err != nil {
-			return nil, err
-		}
-		if conn == nil || conn.Spec.Kubernetes == nil || !slices.Contains(conn.Spec.Types, v1alpha1.ConnectorCluster) {
-			continue
-		}
-		var namespaces []string
-		for _, ns := range conn.Spec.Kubernetes.Namespaces {
-			if slices.Contains(c.Spec.Scope.Namespaces, ns) {
-				namespaces = append(namespaces, string(ns))
-			}
-		}
+	conns, err := clusterConnectors(ctx, w.Client, c)
+	if err != nil {
+		return nil, err
+	}
+	for _, conn := range conns {
+		name, namespaces := conn.Name, placesOf(c, conn)
 		onBib, err := w.bibOn(ctx, c, name)
 		if err != nil {
 			return nil, err

@@ -78,6 +78,47 @@ func TestNamespacesAdmittedSinceTheProof(t *testing.T) {
 	}
 }
 
+// The metrics route admits the namespaces of the scope that the cluster
+// connectors declare, Ready or not, and no other; with none, there is no
+// route (spec 19 §11).
+func TestTheMetricsRouteAdmitsTheCoveredNamespaces(t *testing.T) {
+	for name, tc := range map[string]struct {
+		declared []v1alpha1.Namespace
+		want     []string
+	}{
+		"all of the scope, and more": {[]v1alpha1.Namespace{elsewhere, shop, billing}, []string{string(billing), string(shop)}},
+		"a part of it":               {[]v1alpha1.Namespace{shop, elsewhere}, []string{string(shop)}},
+		"none of it":                 {[]v1alpha1.Namespace{elsewhere}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &v1alpha1.TakeCareCoach{Name: coachName, Namespace: ns}
+			c.Spec.Scope.Namespaces = []v1alpha1.Namespace{shop, billing}
+			places := reads(c, tc.declared...)
+			c.Spec.Connectors.Cluster = append(c.Spec.Connectors.Cluster, "missing", connProm)
+			conn := &v1alpha1.TakeCareConnector{Name: connProm, Namespace: ns}
+			conn.Status.Tools = tools([]string{collect.QueryTool})
+			r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(policyScheme(t)).WithObjects(operatorAlone(c), places, conn.DeepCopy()).Build(), Bib: testBib()}
+			m, state, err := r.metricsRoute(t.Context(), c, conn)
+			switch {
+			case err != nil:
+				t.Fatal(err)
+			case tc.want == nil:
+				if m != nil || !strings.Contains(state.Problem, "no cluster connector of the Coach declares a namespace of its scope") {
+					t.Errorf("route %+v, problem %q", m, state.Problem)
+				}
+				return
+			}
+			rule, err := collect.CallRule(tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m == nil || m.CallRule != rule.CEL() || !slices.Equal(m.CallNamespaces, tc.want) {
+				t.Errorf("route %+v, want the rule of %v", m, tc.want)
+			}
+		})
+	}
+}
+
 // The metrics route always carries the rule of the Coach's scope, and
 // admits the query tool only while the gateway enforces that very rule and
 // a review has proven it (spec 19 §11).
@@ -85,6 +126,7 @@ func TestMetricsRoute(t *testing.T) {
 	const review = "review r"
 	c := &v1alpha1.TakeCareCoach{Name: coachName, Namespace: ns}
 	c.Spec.Scope.Namespaces = []v1alpha1.Namespace{shop, billing}
+	places := reads(c, billing, shop)
 	rule, err := collect.CallRule([]string{string(billing), string(shop)})
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +199,7 @@ func TestMetricsRoute(t *testing.T) {
 		{"a query tool classed act", []v1alpha1.ToolStatus{{Name: collect.QueryTool, Class: v1alpha1.ToolAct}}, good, proven, false, noTool},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := fake.NewClientBuilder().WithScheme(policyScheme(t)).WithObjects(operatorAlone(c))
+			b := fake.NewClientBuilder().WithScheme(policyScheme(t)).WithObjects(operatorAlone(c), places.DeepCopy())
 			if tc.policy != nil {
 				b = b.WithObjects(tc.policy.DeepCopy())
 			}

@@ -18,7 +18,7 @@
   },
   {
     "text": {
-      "text": "Verdict per peak, computed by the operator:\n• winter-sales: AtRisk · starts 2027-01-09T09:00:00Z · load 400 %\nComputed with a linear model: CPU and pods follow the declared load.",
+      "text": "Verdict per peak, computed by the operator:\n• winter-sales: AtRisk (lower bound: BaselineSaturated on 1 workload) · starts 2027-01-09T09:00:00Z · load 400 %\nComputed with a linear model: CPU and pods follow the declared load.",
       "type": "mrkdwn",
       "verbatim": true
     },

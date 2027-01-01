@@ -359,6 +359,101 @@ func TestNeedsBlind(t *testing.T) {
 	}
 }
 
+// A fixed workload whose baseline ran more pods than will share the peak: how
+// much memory each then needs is not known. Nothing is taken as enough, no
+// value is proposed and the floor has no line; what gives at the least still
+// gives. Up to what a Deployment's rolling update runs for a moment, the pods
+// are as many; a StatefulSet's runs no extra pod (spec 19 §5).
+func TestFewerPodsThanTheBaseline(t *testing.T) {
+	const (
+		boundMemory = "requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 512Mi}"
+		memoryBlind = "NoBaselineData Deployment/api: [R-QUO R-HEAD R-LIM U-LIM V-MAX]"
+		line        = "winter-sales Deployment/api 1 300m 300m app=300Mi"
+	)
+	// The audit's own: 200 MiB a pod, 150 % of the load.
+	series := func(pods string) []collecttest.Series {
+		return placed("3", is(collect.QueryCPU, apiRow+" 0.2"), is(collect.QueryMemory, appRow+" 209715200"), is(collect.QueryReplicas, apiRow+" "+pods))
+	}
+	untold := func(throttled string) []collecttest.Series {
+		return placed("3", is(collect.QueryCPU, apiRow+" 0.2"), is(collect.QueryMemory, appRow+" 209715200"), is(collect.QueryReplicas, ""), is(collect.QueryThrottled, appRow+" "+throttled))
+	}
+	ready := func(t *testing.T, objects string, in []collecttest.Series) collect.Result {
+		t.Helper()
+		res := reviewed(t, loaded(t, 150), objects, in)
+		admitted(t, res)
+		return res
+	}
+	fixed := workload("api", appWith(boundMemory)) + pdb("api", "api", fine)
+	today := func(pods string) string { return strings.ReplaceAll(fixed, "replicas: 2", "replicas: "+pods) }
+	stateful := func(text string) string { return strings.ReplaceAll(text, "Deployment", "StatefulSet") }
+	statefulSeries := func(pods string) []collecttest.Series {
+		out := series(pods)
+		for _, s := range out {
+			for i, row := range s.Rows {
+				s.Rows[i] = stateful(row)
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name, objects string
+		series        []collecttest.Series
+		blind, floor  []string
+		ulim          []string
+		verdict       string
+	}{
+		{"as many", fixed, series("2"), nil, []string{line}, nil, isReady},
+		{"fewer at the baseline", fixed, series("1"), nil, []string{line}, nil, isReady},
+		{"two, and three in an update", fixed, series("3"), nil, []string{line}, nil, isReady},
+		{"two, and four then", fixed, series("4"), []string{memoryBlind}, []string{noLine}, nil, isUnknown},
+		{"one, and two in an update", today("1"), series("2"), nil, []string{line}, nil, isReady},
+		{"one, and three then", today("1"), series("3"), []string{memoryBlind}, []string{noLine}, nil, isUnknown},
+		{"six, and eight in an update", today("6"), series("8"), nil, []string{line}, nil, isReady},
+		{"six, and nine then", today("6"), series("9"), []string{memoryBlind}, []string{noLine}, nil, isUnknown},
+		{"a StatefulSet of two, and three then", stateful(fixed), statefulSeries("3"), []string{stateful(memoryBlind)}, []string{stateful(noLine)}, nil, isUnknown},
+		{"a StatefulSet of two, as many", stateful(fixed), statefulSeries("2"), nil, []string{stateful(line)}, nil, isReady},
+		{"six at the baseline", fixed, series("6"), []string{memoryBlind}, []string{noLine}, nil, isUnknown},
+		{"which gives at the least", workload("api", appWith("requests: {cpu: 500m}, limits: {memory: 300Mi}")) + pdb("api", "api", fine), series("6"),
+			[]string{memoryBlind}, []string{noLine}, []string{"Deployment/api: projectedMemory=314572800 memoryLimit=314572800"}, isNotReady},
+		{"against the pod's own limit", workload("api", "resources: {limits: {memory: 300Mi}}, "+appWith("requests: {cpu: 500m}")) + pdb("api", "api", fine), series("6"),
+			[]string{memoryBlind}, []string{noLine}, []string{"Deployment/api: projectedMemory=314572800 memoryLimit=314572800"}, isNotReady},
+		{"none today, one needed, two in an update", today("0"), series("2"), nil, []string{line}, nil, isAtRisk},
+		{"none today, one needed, three then", today("0"), series("3"), []string{memoryBlind}, []string{noLine}, nil, isUnknown},
+		{"no count in the answer", fixed, untold("0"), []string{uncounted, "NoSeries Deployment/api: " + projected}, []string{noLine}, nil, isUnknown},
+		{"no count, on a baseline held back", fixed, untold("0.6"), []string{"NoSeries Deployment/api: [R-QUO R-HEAD R-LIM U-LIM V-MAX]"}, []string{noLine}, nil, isUnknown},
+		{"an autoscaler adds pods", fixed + hpa("api", "api", cpuTarget, healthy), series("6"), nil, []string{"winter-sales Deployment/api - 429m 54m app=200Mi"}, nil, isReady},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := ready(t, tc.objects, tc.series)
+			expect(t, "blind spots", unmeasured(t, res), tc.blind)
+			expect(t, "floor", floor(res), tc.floor)
+			expect(t, "U-LIM", only(res, v1alpha1.CheckLimitUse), tc.ulim)
+			if v := string(res.Verdicts[0].Verdict); v != tc.verdict {
+				t.Errorf("verdict %s, want %s", v, tc.verdict)
+			}
+		})
+	}
+
+	// A VPA's own bound and the quota it weighs on are judged on the least.
+	moved := workload("api", appWith("requests: {cpu: 500m, memory: 256Mi}")) + pdb("api", "api", fine) +
+		vpa("v", "", "{containerName: app, maxAllowed: {memory: 280Mi}}", "{containerRecommendations: [{containerName: app, target: {cpu: 300m, memory: 260Mi}}]}") +
+		quota("", "requests.memory: 513Mi", "requests.memory: 512Mi")
+	most, added := "VerticalPodAutoscaler/v: projectedMemory=314572800 maxAllowed=293601280", "ResourceQuota/team: quotaHard=537919488 quotaUsed=536870912 projectedAdded=50331648"
+	res := ready(t, moved, series("2"))
+	expect(t, "V-MAX", only(res, v1alpha1.CheckVPAMax), []string{most, vpaBound + "memory: 280Mi -> 360Mi"})
+	expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), []string{added, quotaValue + "[requests.memory]: 513Mi -> 560Mi"})
+	res = ready(t, moved, series("6"))
+	expect(t, "V-MAX", only(res, v1alpha1.CheckVPAMax), []string{most})
+	expect(t, "R-QUO", only(res, v1alpha1.CheckQuota), []string{added})
+
+	// The limit a VPA keeps in proportion gives too, without its maximum.
+	followed := workload("api", appWith("requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 256Mi}")) + pdb("api", "api", fine) +
+		vpa("v", "", "{containerName: app, maxAllowed: {memory: 280Mi}}", "{containerRecommendations: [{containerName: app, target: {cpu: 300m, memory: 260Mi}}]}")
+	over := "Deployment/api: projectedMemory=314572800 memoryLimit=293601280 verticalPodAutoscaler=v"
+	expect(t, "U-LIM", only(ready(t, followed, series("2")), v1alpha1.CheckLimitUse), []string{over, vpaBound + "memory: 280Mi -> 360Mi"})
+	expect(t, "U-LIM", only(ready(t, followed, series("6")), v1alpha1.CheckLimitUse), []string{over})
+}
+
 // A baseline that does not hold the whole use shows what gives, and no
 // value: one read from it would be too low.
 func TestNoValueFromAPart(t *testing.T) {

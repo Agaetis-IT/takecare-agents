@@ -182,10 +182,10 @@ func (k *keeper) series(namespace v1alpha1.Namespace, u *usage) {
 // compare reads the baseline of the namespaces read over the whole peak,
 // and compares the CPU of the workloads that both windows show throughout.
 // What it leaves out is a blind spot: the peak's own are the replay's.
-func (k *keeper) compare(ctx context.Context, m *meters, scope []v1alpha1.Namespace, now time.Time) error {
+func (k *keeper) compare(ctx context.Context, m *meters, covered []v1alpha1.Namespace, now time.Time) error {
 	var before, then int64
 	for _, sp := range k.own.spans(compared, now, false) {
-		for _, ns := range scope {
+		for _, ns := range covered {
 			peak := k.used[ns]
 			if peak == nil {
 				continue
@@ -259,6 +259,10 @@ func (k *keeper) past(rv *review) *Past {
 	for i := range k.own.unseen {
 		k.own.unseen[i].Peak, k.own.unseen[i].Checks = k.peak, nil
 	}
+	// A namespace no connector covers is the replay's already.
+	k.own.unseen = slices.DeleteFunc(k.own.unseen, func(u unseen) bool {
+		return u.Reason == v1alpha1.PeakBlindConnectorNotReady && slices.ContainsFunc(rv.unseen, func(x unseen) bool { return x.Reason == u.Reason && x.Ref == u.Ref })
+	})
 	out.BlindSpots = k.own.spots()
 	for _, v := range []any{&out.Settings, &out.BlindSpots} {
 		scrub(reflect.ValueOf(v))

@@ -26,7 +26,7 @@ const (
 
 // pastPeak is the record of the peak a review replayed (spec 19 §5.1), nil
 // when it replayed none.
-func (w *Runner) pastPeak(ctx context.Context, c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, res *collect.Result) *v1alpha1.PastPeakRecord {
+func (w *Runner) pastPeak(ctx context.Context, c *v1alpha1.TakeCareCoach, lvl v1alpha1.Level, res *collect.Result, clusters []collect.Cluster) *v1alpha1.PastPeakRecord {
 	if res.Past == nil {
 		return nil
 	}
@@ -34,17 +34,17 @@ func (w *Runner) pastPeak(ctx context.Context, c *v1alpha1.TakeCareCoach, lvl v1
 		Coach:      v1alpha1.PastPeakCoach{Namespace: v1alpha1.Namespace(c.Namespace), Kind: v1alpha1.KindTakeCareCoach, Name: c.Name, UID: c.UID},
 		Namespaces: c.Spec.Scope.Namespaces, Level: lvl, RecordedAt: metav1.NewTime(w.now()),
 	}
-	rec.Runs, rec.BlindSpots = w.runsDuring(ctx, c, res.Peaks[0])
+	rec.Runs, rec.BlindSpots = w.runsDuring(ctx, c, collect.Covered(c.Spec.Scope.Namespaces, clusters), res.Peaks[0])
 	return res.Record(rec)
 }
 
 // runsDuring are TakeCare's own runs that started during the peak on the
-// Coach's scope, the oldest first: an investigation on a namespace of the
-// scope, a Kiné's review of one of those, and a review that names none, or a
-// maintenance, of a role whose scope shares a namespace with the Coach's.
+// namespaces covered of the Coach's scope, the oldest first: an
+// investigation on one of them, a Kiné's review of one of those, and a review
+// that names none, or a maintenance, of a role whose scope has one of them.
 // These last two name no namespace of their own, so one may not have touched
 // the peak's workloads. A kind that could not be read is a blind spot.
-func (w *Runner) runsDuring(ctx context.Context, c *v1alpha1.TakeCareCoach, peak v1alpha1.ReviewedPeak) ([]v1alpha1.PastPeakRun, []v1alpha1.PeakBlindSpot) {
+func (w *Runner) runsDuring(ctx context.Context, c *v1alpha1.TakeCareCoach, covered []v1alpha1.Namespace, peak v1alpha1.ReviewedPeak) ([]v1alpha1.PastPeakRun, []v1alpha1.PeakBlindSpot) {
 	var out []v1alpha1.PastPeakRun
 	var blind []v1alpha1.PeakBlindSpot
 	// read says whether every list of a kind's runs was read. They are the
@@ -65,7 +65,7 @@ func (w *Runner) runsDuring(ctx context.Context, c *v1alpha1.TakeCareCoach, peak
 		}
 	}
 	shares := func(s v1alpha1.Scope) bool {
-		return slices.ContainsFunc(s.Namespaces, func(ns v1alpha1.Namespace) bool { return slices.Contains(c.Spec.Scope.Namespaces, ns) })
+		return slices.ContainsFunc(s.Namespaces, func(ns v1alpha1.Namespace) bool { return slices.Contains(covered, ns) })
 	}
 
 	var investigations v1alpha1.TakeCareInvestigationList
@@ -73,7 +73,7 @@ func (w *Runner) runsDuring(ctx context.Context, c *v1alpha1.TakeCareCoach, peak
 	known := read(kindInvestigation, &investigations)
 	for i := range investigations.Items {
 		x := &investigations.Items[i]
-		if slices.Contains(c.Spec.Scope.Namespaces, v1alpha1.Namespace(x.Spec.Alert.Namespace)) {
+		if slices.Contains(covered, v1alpha1.Namespace(x.Spec.Alert.Namespace)) {
 			touching[x.Name] = true
 			add(kindInvestigation, x.Name, x.Status.StartedAt)
 		}

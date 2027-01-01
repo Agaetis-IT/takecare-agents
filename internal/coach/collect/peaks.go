@@ -25,7 +25,7 @@ func Baseline(p v1alpha1.Peak, now time.Time) (from, to time.Time) {
 		return b.From.Time, b.To.Time
 	}
 	from, to = p.Start.Add(-week), p.End.Add(-week)
-	for to.Add(settle).After(now) {
+	for to.Add(Settle).After(now) {
 		from, to = from.Add(-week), to.Add(-week)
 	}
 	return from, to

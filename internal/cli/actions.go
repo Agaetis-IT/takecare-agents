@@ -330,7 +330,8 @@ func (a *app) askVerdict(ctx context.Context, r getLister, ns string, kind v1alp
 		}
 		fmt.Fprintf(&b, "%s/%s by %s: %s\n\n", kind, name, a.roleByline(ctx, r, ns, v1alpha1.RoleRef(x.Spec.CoachRef)), runText(x.Status.RunStatus))
 		for _, v := range x.Status.Verdicts {
-			fmt.Fprintf(&b, "Peak %s, computed by the operator: %s%s%s\n", kubeview.Line(string(v.Peak)), kubeview.Line(string(v.Verdict)), blindText(&x.Status, v.Peak), agentText(v.Summary))
+			fmt.Fprintf(&b, "Peak %s, computed by the operator: %s%s%s%s\n", kubeview.Line(string(v.Peak)), kubeview.Line(string(v.Verdict)),
+				blindText(&x.Status, v.Peak), kubeview.HeldBack(&x.Status, v.Peak), agentText(v.Summary))
 		}
 		b.WriteString("Changes (--item <id>=right|partly|wrong):\n")
 		if x.Status.Plan != nil {

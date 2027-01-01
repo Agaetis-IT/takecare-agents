@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -36,11 +37,22 @@ type Cluster struct {
 	// Connector is the TakeCareConnector's name, in blind spots.
 	Connector string
 	Endpoint  mcp.Endpoint
-	// Namespaces are those of the Coach's scope this connector reads.
+	// Namespaces are those of the Coach's scope this connector declares.
 	Namespaces []string
 	// NotReady: the connector is bound but not Ready. It is not called:
 	// what it would have given is a blind spot ConnectorNotReady.
 	NotReady bool
+}
+
+// Covered are the scope's namespaces that a cluster connector declares, in
+// the scope's order, whether the connector is Ready or not: the record of a
+// past peak is written once, and a connector down for a minute must not cost
+// it a namespace. The past peaks are read for these, and the metrics route
+// admits no other (spec 19 §5.1, §11).
+func Covered(scope []v1alpha1.Namespace, clusters []Cluster) []v1alpha1.Namespace {
+	return slices.DeleteFunc(slices.Clone(scope), func(ns v1alpha1.Namespace) bool {
+		return !slices.ContainsFunc(clusters, func(c Cluster) bool { return slices.Contains(c.Namespaces, string(ns)) })
+	})
 }
 
 // Input is what one review reads.
@@ -187,7 +199,7 @@ func Collect(ctx context.Context, caller Caller, in Input) (Result, error) {
 		}
 	}
 	if m != nil {
-		if err := m.past(ctx, rv, k, in.Spec.Scope.Namespaces, in.Now); err != nil {
+		if err := m.past(ctx, rv, k, in); err != nil {
 			return Result{}, fmt.Errorf("read the past peaks: %w", err)
 		}
 	}

@@ -59,10 +59,30 @@ func callsPolicy(c *v1alpha1.TakeCareCoach, rule string) *unstructured.Unstructu
 	return p
 }
 
+// sortedScope are the names of the Coach's namespaces, sorted.
+func sortedScope(c *v1alpha1.TakeCareCoach) []string {
+	out := make([]string, 0, len(c.Spec.Scope.Namespaces))
+	for _, ns := range c.Spec.Scope.Namespaces {
+		out = append(out, string(ns))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// reads binds a cluster connector to the Coach, which declares these
+// namespaces and was never Ready.
+func reads(c *v1alpha1.TakeCareCoach, namespaces ...v1alpha1.Namespace) *v1alpha1.TakeCareConnector {
+	c.Spec.Connectors.Cluster = []string{connK8s}
+	conn := &v1alpha1.TakeCareConnector{Name: connK8s, Namespace: ns}
+	conn.Spec.Types = []v1alpha1.ConnectorType{v1alpha1.ConnectorCluster}
+	conn.Spec.Kubernetes = &v1alpha1.KubernetesSpec{Namespaces: namespaces}
+	return conn
+}
+
 // digestOf is the digest of the rule on the Coach's metrics route.
 func digestOf(t *testing.T, r client.Reader, c *v1alpha1.TakeCareCoach, connector string) string {
 	t.Helper()
-	rule, err := collect.CallRule(scopeOf(c))
+	rule, err := collect.CallRule(sortedScope(c))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +151,7 @@ func operatorAlone(c *v1alpha1.TakeCareCoach) *unstructured.Unstructured {
 func TestMetricsRouteCallers(t *testing.T) {
 	c := &v1alpha1.TakeCareCoach{Name: coachName, Namespace: ns}
 	c.Spec.Scope.Namespaces = []v1alpha1.Namespace{shop}
+	places := reads(c, shop)
 	rule, err := collect.CallRule([]string{string(shop)})
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +212,7 @@ func TestMetricsRouteCallers(t *testing.T) {
 		"an operator that has no subject": {nobody, with(operator, yes, conditionAccepted, yes, 2), notChecked},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b := fake.NewClientBuilder().WithScheme(policyScheme(t)).WithObjects(calls.DeepCopy())
+			b := fake.NewClientBuilder().WithScheme(policyScheme(t)).WithObjects(calls.DeepCopy(), places.DeepCopy())
 			if tc.policy != nil {
 				b = b.WithObjects(tc.policy)
 			}

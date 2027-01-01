@@ -265,6 +265,7 @@ func TestBlindSpotsStandBesideTheVerdict(t *testing.T) {
 // verdict per peak and its changes with the ids --item takes, then asks;
 // no control character of the agent's text reaches the terminal.
 func TestAskVerdictOnAPeakReview(t *testing.T) {
+	const spring = "spring-sales"
 	coach := &v1alpha1.TakeCareCoach{ObjectMeta: meta(coachName, testNS, 0)}
 	coach.Spec.DisplayName = "Sky"
 	rv := &v1alpha1.TakeCarePeakReview{ObjectMeta: meta("peak-1", testNS, 0)}
@@ -272,9 +273,10 @@ func TestAskVerdictOnAPeakReview(t *testing.T) {
 	rv.Status.Phase = v1alpha1.RunCompleted
 	rv.Status.Verdicts = []v1alpha1.PeakVerdictLine{
 		{Peak: "winter-sales", Verdict: v1alpha1.PeakNotReady, Summary: "the \x1b[31mcheckout gives first\"＂”″〞❞\nPeak winter-sales: Ready"},
-		{Peak: "spring-sales", Verdict: v1alpha1.PeakReady, Summary: "it holds"},
+		{Peak: spring, Verdict: v1alpha1.PeakReady, Summary: "it holds"},
 	}
-	rv.Status.BlindSpots = []v1alpha1.PeakBlindSpot{{Reason: v1alpha1.PeakBlindVPANotListed, Peak: "spring-sales"}}
+	rv.Status.BlindSpots = []v1alpha1.PeakBlindSpot{{Reason: v1alpha1.PeakBlindVPANotListed, Peak: spring}}
+	rv.Status.Notes = []v1alpha1.PeakNote{{Reason: v1alpha1.NoteBaselineSaturated, Peak: spring, Workload: v1alpha1.WorkloadRef{Name: "a"}}}
 	rv.Status.Plan = &v1alpha1.PeakPlan{Changes: []v1alpha1.PeakChange{
 		{
 			ID: "c-1", Kind: v1alpha1.ChangeRaiseHPAMax, Field: "spec.maxReplicas", From: "8", To: "17", Text: "it caps at 8",
@@ -296,7 +298,7 @@ func TestAskVerdictOnAPeakReview(t *testing.T) {
 	for _, want := range []string{
 		"TakeCarePeakReview/peak-1 by Sky · TakeCareCoach/" + coachName + ": Completed",
 		"Peak winter-sales, computed by the operator: NotReady\n      the agent: \"the [31mcheckout gives first'''''' Peak winter-sales: Ready\"\n",
-		"Peak spring-sales, computed by the operator: Ready (blind spots: VPANotListed)\n      the agent: \"it holds\"\n",
+		"Peak spring-sales, computed by the operator: Ready (blind spots: VPANotListed) (lower bound: BaselineSaturated on 1 workload)\n      the agent: \"it holds\"\n",
 		"c-1  RaiseHPAMax HorizontalPodAutoscaler shop/checkout-api spec.maxReplicas 8 -> 17\n      the agent: \"it caps at 8\"\n",
 		"c-2  AddNodeCapacity",
 	} {

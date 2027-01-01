@@ -23,9 +23,9 @@ const CoachAgentPrefix = "takecare-coach-"
 // holds at creation only (a name never changes).
 const MaxCoachName = 47
 
-// MessageCoachName is the refusal of a longer name, by the API server and,
-// for a Coach stored before the rule, on its status.
-const MessageCoachName = "a Coach's name is at most 47 characters: its engine agent takecare-coach-<name> is a Kubernetes service name (63)"
+// MessageCoachName is the refusal of a longer name, or of one with a dot,
+// by the API server and, for a Coach stored before the rule, on its status.
+const MessageCoachName = "a Coach's name is at most 47 characters, without a dot: its engine agent takecare-coach-<name> is a Kubernetes service name (63)"
 
 // Bounds of a Coach (spec 19 §3.1, §6.3). The markers below state the same
 // numbers; a test keeps them equal.
@@ -419,7 +419,7 @@ type TakeCareCoachStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Last review",type=string,JSONPath=`.status.lastReview`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:validation:XValidation:rule="oldSelf.hasValue() || size(self.metadata.name) <= 47",optionalOldSelf=true,message="a Coach's name is at most 47 characters: its engine agent takecare-coach-<name> is a Kubernetes service name (63)"
+// +kubebuilder:validation:XValidation:rule="oldSelf.hasValue() || (size(self.metadata.name) <= 47 && !self.metadata.name.contains('.'))",optionalOldSelf=true,message="a Coach's name is at most 47 characters, without a dot: its engine agent takecare-coach-<name> is a Kubernetes service name (63)"
 
 // TakeCareCoach is the Coach: it checks what will hold at the next peak of
 // activity and prepares the fixes, read-only.

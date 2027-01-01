@@ -36,7 +36,7 @@ In the message, the verdicts, figures and changes are computed by the operator; 
 
 ## What stays of a past peak
 
-The metrics server forgets, and settings change. So the review the operator makes after a peak (`reviews.after`, 2 hours after its end by default) keeps in `status.record` what it read of it. A review on demand keeps none. To read it:
+The metrics server forgets, and settings change. So the review the operator makes after a peak (`reviews.after`, 2 hours after its end by default, 5 minutes at the least) keeps in `status.record` what it read of it. A review on demand keeps none. To read it:
 
 ```bash
 kubectl get takecarepeakreviews -n takecare-system \
@@ -47,13 +47,26 @@ kubectl get takecarepeakreview <name> -n takecare-system -o jsonpath='{.status.r
 - `observedLoadPercent` is the scope's CPU in percent of the baseline's, to compare with the `peak.loadPercent` you declared. It adds up each workload's highest use, so it may be above the highest total of any one moment. It covers the workloads seen in both windows: one that disappeared since the baseline, or appeared since, is in neither sum.
 - **A value that is not there is not zero.** A load was not read. A request or a limit was not set, or not read: the blind spots say when it was not read. Read `blindSpots` beside `findings`: with one, more may have given than the findings say. `omitted` counts what each list left out for the record's size.
 - `settings` says where each value was read. A query's (`Q-REQ`, `Q-LIM`, `Q-REP`) is the peak's own; an object's field (an autoscaler's bounds, a quota) is the one of `objectsReadAt`, after the peak.
-- `runs` names what TakeCare started during the peak. A periodic review or a maintenance there may not have touched the peak's workloads, and a run may have been deleted since.
+- A past peak is read for the namespaces of the scope that a `cluster` connector of the Coach declares in its `kubernetes.namespaces`, Ready or not. Another one is a blind spot `ConnectorNotReady` with its name: declare it on a connector before the peak's replay.
+- `runs` names what TakeCare started during the peak, in those namespaces. A periodic review or a maintenance there may not have touched the peak's workloads, and a run may have been deleted since.
 
-The operator writes the record once, and the API server refuses any later change of it while the review keeps a status. Each Coach keeps the ones of its 32 latest past peaks, however old, and its later reviews give the last one of the same peak name to the agent: keep a peak's name from one year to the next. A record that covers a namespace you have since taken out of `scope.namespaces` is no longer given to the agent, which is told only that one exists; the record itself stays whole. Deleting the Coach deletes them.
+The operator writes the record once, and the API server refuses any later change of it while the review keeps a status. Each Coach keeps the ones of its 32 latest past peaks, however old, and its later reviews give the last one of the same peak name to the agent: keep a peak's name from one year to the next, and move the peak to its next date only once its replay is made (below). A record that covers a namespace you have since taken out of `scope.namespaces` is no longer given to the agent, which is told only that one exists; the record itself stays whole. Deleting the Coach deletes them.
+
+**Move a peak only once its replay is made, or declare the next one beside it.** The operator finds the peak to replay by its name. One that you move to next year, or remove, between its end and its replay is not replayed, and nothing of it is kept: the Coach gets a `ReplayLost` event, or, when the replay already waited, that review ends `Failed` and says that the peak was moved or is no longer declared. Correcting its end, extending it because the event runs over, or renaming the peak with the same start and end keeps a replay, as long as the time of that replay is still to come. Before you move a peak, look for its review with the trigger `AfterPeak`, `Completed`:
+
+```bash
+kubectl get takecarepeakreviews -n takecare-system
+```
+
+To declare the next one earlier, add it beside the past one, under another name; the past record then is not given to its reviews, which look for their own peak's name.
 
 ## What the `cluster` connector must list
 
 The Coach reads VerticalPodAutoscalers only where the connector lists them. On a cluster that uses them, add `{group: autoscaling.k8s.io, resource: verticalpodautoscalers}` to its `extraResources`; without it, a review cannot tell whether a request moves at the peak, and says so (`VPANotListed`). On a cluster without their CRD, leave them out: the connector would not be `Ready`.
+
+## A workload that runs fewer replicas than at its baseline
+
+For a workload without an autoscaler, the Coach takes the memory a pod used during the baseline and multiplies it by the load. When more pods ran then than will at the peak, each one will carry more than that, and the Coach does not guess how much: the review says `NoBaselineData` on the workload, the peak is `Unknown` unless something gives, and the floor has no line for it. A rolling update of a Deployment during the baseline does not count as more pods: the Coach allows for what a default one adds for a moment, a quarter of the replicas, rounded up (3 pods for 2 replicas, 8 for 6). So it takes a real reduction of a Deployment by that size, one pod out of three for instance, for an update, and under-estimates the memory by at most that part: a third here, half from two pods to one. An update of a Deployment with a larger `maxSurge`, or whose pods are slow to stop, counts as more pods: a pod that is stopping still counts as running. A StatefulSet's update runs no extra pod, so the Coach allows for none there. Give the peak an explicit `baseline` of a time when the workload ran as many replicas as now, or set the replicas back before the peak.
 
 ## How many peaks to declare
 

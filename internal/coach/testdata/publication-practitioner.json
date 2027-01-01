@@ -8,7 +8,7 @@
   },
   {
     "text": {
-      "text": "Verdict per peak, computed by the operator:\n• winter-sales: NotReady · starts 2027-01-09T09:00:00Z · load 400 %\n   the agent: “Checkout reaches its ten pods an hour after the peak opens.”\nComputed with a linear model: CPU and pods follow the declared load.",
+      "text": "Verdict per peak, computed by the operator:\n• winter-sales: NotReady (lower bound: BaselineSaturated on 1 workload) · starts 2027-01-09T09:00:00Z · load 400 %\n   the agent: “Checkout reaches its ten pods an hour after the peak opens.”\nComputed with a linear model: CPU and pods follow the declared load.",
       "type": "mrkdwn",
       "verbatim": true
     },

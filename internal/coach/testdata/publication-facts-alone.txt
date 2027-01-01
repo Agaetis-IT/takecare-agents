@@ -1,7 +1,7 @@
 Coach payments · winter-sales in 5 days and 1 more
 Apprentice: review only, nothing was changed or proposed.
 Verdict per peak, computed by the operator:
-• winter-sales: Unknown (blind spots: VPANotListed, NoSeries) · starts 2027-01-09T09:00:00Z · load 400 %
+• winter-sales: Unknown (blind spots: VPANotListed, NoSeries) (lower bound: BaselineSaturated on 1 workload) · starts 2027-01-09T09:00:00Z · load 400 %
 • spring: Ready (blind spots: VPANotListed) · starts 2027-03-04T09:00:00Z · load 150 %
 Computed with a linear model: CPU and pods follow the declared load.
 The review has 3 more blind spots, not listed: they may be on any of its peaks.
