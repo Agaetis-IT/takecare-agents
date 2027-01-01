@@ -68,7 +68,7 @@ takecare review --accept <id,...> --equipment-file base-camp/equipment.yaml
 
 ```bash
 kubectl get takecareplatform main -o jsonpath='{.status.conditions[?(@.type=="EquipmentList")]}'
-kubectl -n takecare-system get takecaredocs,takecarekines,takecaremecanos,takecareguides,takecareintendants \
+kubectl -n takecare-system get takecaredocs,takecarekines,takecaremecanos,takecarecoaches,takecareguides,takecareintendants \
   -o jsonpath='{range .items[*]}{.kind}/{.metadata.name}: {.status.conditions[?(@.type=="Equipped")].reason} {.status.conditions[?(@.type=="Equipped")].message}{"\n"}{end}'
 ```
 
@@ -88,8 +88,8 @@ Each role also emits one Warning event when it becomes refused and one `Equipmen
 
 Once nothing would be refused, set `enforcement: Enforce` in a pull request. Under `Enforce`:
 
-- **A connector left out is treated as not bound.** Its tools are not given to the agent, and the role's own MCP route and call policies to it are pruned, as for an unbound connector. No other object is removed. A route the operator's own code also reads (the Intendant's import, the Mécano's collection) stays, with only the operator's tools on its allow-list.
-- **Instructions left out hold the role.** Its agent is not rendered again, and `Ready` (for the Guide and the Intendant, `EngineReady`) goes False with reason `InstructionsNotListed`. The Doc's, Kiné's and Mécano's runs wait `Queued`, a Guide turn fails with "the Guide is not ready to answer", and the Intendant's survey runs its import without the agent pass. Listing the digest resumes the role with no restart.
+- **A connector left out is treated as not bound.** Its tools are not given to the agent, and the role's own MCP route and call policies to it are pruned, as for an unbound connector. No other object is removed. A route the operator's own code also reads (the Intendant's import, the Mécano's collection) stays, with only the operator's tools on its allow-list. The Coach's `metrics` connector, which the operator alone reads, is never left out; its reviews name a `cluster` connector left out among their blind spots, any other one is named only in the Coach's `ConnectorsReady` and `Equipped` conditions, and a Coach left without any `cluster` connector is not `Ready`.
+- **Instructions left out hold the role.** Its agent is not rendered again, and `Ready` (for the Guide and the Intendant, `EngineReady`) goes False with reason `InstructionsNotListed`. The Doc's, Kiné's and Mécano's runs wait `Queued`. The Coach creates no planned review meanwhile: `status.pendingTrigger` says that one is due, and one planned before a peak is lost once the peak has ended. A review already created, or asked on demand, waits `Queued`. So list the Coach's digest before its next peak. A Guide turn fails with "the Guide is not ready to answer", and the Intendant's survey runs its import without the agent pass. Listing the digest resumes the role with no restart.
 
 ## 4. What un-equips a role under Enforce
 
