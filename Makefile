@@ -145,6 +145,7 @@ test-scripts: ## Run the tests of the hack scripts.
 	hack/bench-scenarios-test.sh
 	hack/bench-mecano-test.sh
 	hack/bench-coach-test.sh
+	hack/dump-test.sh
 	hack/changelog-assemble-test.sh
 	hack/fetch-tool-test.sh
 	hack/chart-scan-test.sh

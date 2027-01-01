@@ -4,8 +4,10 @@
 #
 # dump.sh saves the state of the demo cluster when a bench or the e2e
 # stops on a run that did not end as it should, before anything is deleted:
-# the investigations and surveys (their run status, never a diagnosis, an
-# alert's text, a proposal or its evidence), the roles' conditions, the
+# the investigations, surveys and peak reviews (their run status, never a
+# diagnosis, an alert's text, a proposal or its evidence; of a peak review,
+# also what the collector found, never the agent's summary or its texts),
+# the roles' conditions, the
 # pods and their restarts, the events of the four namespaces (the demo's
 # Grafana's included), the operator's log, the agents' logs through a
 # filter, the engine's tasks as kagent reports them (state only) and the
@@ -60,7 +62,13 @@ RECORD='{kind, name: .metadata.name, created: .metadata.creationTimestamp,
   status: (.status // {} | {observedGeneration, phase, reason, conditions, startedAt, completedAt, attempts,
     engine, degraded, usage, traceID, renderPendingSince,
     published: (.published // null | if . then {connector, ok} else null end),
-    proposalCounts})}'
+    proposalCounts})}
+  + (if .kind == "TakeCarePeakReview" then {coachRef: .spec.coachRef, peaks: .spec.peaks, silent: (.spec.silent // false),
+    facts: (.status // {} | {counts, metricsRoute: .metricsRoute.verdict,
+      verdicts: [.verdicts[]? | {peak, verdict}],
+      findings: [.findings[]? | {id, severity}],
+      changes: [.plan.changes[]? | {id, kind, closes, from, to}],
+      blindSpots: [.blindSpots[]? | {reason, peak, ref, checks}]})} else {} end)'
 
 {
   echo "# TakeCare dump: ${WHY}"
@@ -79,7 +87,7 @@ get() {
     jq -n --arg error "$out" '{error: $error}' >"$dir/$1"
   fi
 }
-get records.json "[.items[] | ${RECORD}] | sort_by(.created)" takecareinvestigations,takecaresurveys
+get records.json "[.items[] | ${RECORD}] | sort_by(.created)" takecareinvestigations,takecaresurveys,takecarepeakreviews
 get roles.json '[.items[] | {kind, name: .metadata.name, generation: .metadata.generation,
   investigation: (.spec.investigation // null | if . then {cooldown, timeout, maxConcurrent} else null end),
   status: (.status // {} | {observedGeneration, conditions, renderPendingSince, pendingTrigger})}]' takecaredocs,takecareintendants
