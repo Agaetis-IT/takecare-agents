@@ -362,7 +362,8 @@ func TestNeedsBlind(t *testing.T) {
 // A fixed workload whose baseline ran more pods than will share the peak: how
 // much memory each then needs is not known. Nothing is taken as enough, no
 // value is proposed and the floor has no line; what gives at the least still
-// gives (spec 19 §5).
+// gives. Up to what a rolling update runs for a moment, the pods are as many
+// (spec 19 §5).
 func TestFewerPodsThanTheBaseline(t *testing.T) {
 	const (
 		boundMemory = "requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 512Mi}"
@@ -380,6 +381,7 @@ func TestFewerPodsThanTheBaseline(t *testing.T) {
 		return res
 	}
 	fixed := workload("api", appWith(boundMemory)) + pdb("api", "api", fine)
+	today := func(pods string) string { return strings.ReplaceAll(fixed, "replicas: 2", "replicas: "+pods) }
 	for _, tc := range []struct {
 		name, objects string
 		series        []collecttest.Series
@@ -388,13 +390,19 @@ func TestFewerPodsThanTheBaseline(t *testing.T) {
 	}{
 		{"as many", fixed, series("2"), nil, []string{line}, nil},
 		{"fewer at the baseline", fixed, series("1"), nil, []string{line}, nil},
-		{"one more at the baseline", fixed, series("3"), []string{memoryBlind}, []string{noLine}, nil},
+		{"two, and three in an update", fixed, series("3"), nil, []string{line}, nil},
+		{"two, and four then", fixed, series("4"), []string{memoryBlind}, []string{noLine}, nil},
+		{"one, and two in an update", today("1"), series("2"), nil, []string{line}, nil},
+		{"one, and three then", today("1"), series("3"), []string{memoryBlind}, []string{noLine}, nil},
+		{"six, and eight in an update", today("6"), series("8"), nil, []string{line}, nil},
+		{"six, and nine then", today("6"), series("9"), []string{memoryBlind}, []string{noLine}, nil},
 		{"six at the baseline", fixed, series("6"), []string{memoryBlind}, []string{noLine}, nil},
 		{"which gives at the least", workload("api", appWith("requests: {cpu: 500m}, limits: {memory: 300Mi}")) + pdb("api", "api", fine), series("6"),
 			[]string{memoryBlind}, []string{noLine}, []string{"Deployment/api: projectedMemory=314572800 memoryLimit=314572800"}},
 		{"against the pod's own limit", workload("api", "resources: {limits: {memory: 300Mi}}, "+appWith("requests: {cpu: 500m}")) + pdb("api", "api", fine), series("6"),
 			[]string{memoryBlind}, []string{noLine}, []string{"Deployment/api: projectedMemory=314572800 memoryLimit=314572800"}},
-		{"none today, two then, one needed", strings.Replace(fixed, "replicas: 2", "replicas: 0", 1), series("2"), []string{memoryBlind}, []string{noLine}, nil},
+		{"none today, one needed, two in an update", today("0"), series("2"), nil, []string{line}, nil},
+		{"none today, one needed, three then", today("0"), series("3"), []string{memoryBlind}, []string{noLine}, nil},
 		{"the count not read", fixed, answers(is(collect.QueryReplicas, "")), []string{"NoSeries Deployment/api: " + projected}, []string{noLine}, nil},
 		{"an autoscaler adds pods", fixed + hpa("api", "api", cpuTarget, healthy), series("6"), nil, []string{"winter-sales Deployment/api - 429m 54m app=200Mi"}, nil},
 	} {

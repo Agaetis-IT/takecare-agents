@@ -25,6 +25,11 @@ const (
 	vpaMargin = 115
 	// mebibyte is what a proposed amount of memory is rounded up to.
 	mebibyte = 1 << 20
+	// surgePercent is what a default rolling update runs beside a workload's
+	// pods, in percent of them, rounded up (a Deployment's maxSurge). A
+	// baseline's highest count holds any update made in it, for a moment: up
+	// to there it is not taken for a larger workload (spec 19 §5).
+	surgePercent = 25
 )
 
 // ratio is a × b / d, rounded up or down, at most largest. a and b are not
@@ -119,7 +124,8 @@ func (f *figure) fact(name string) v1alpha1.PeakFact {
 // projected CPU over the pods, and of its own highest use, which grows with
 // the load when no pod is added. Its memory is its highest working set, which
 // grows the same way; on a workload without an autoscaler whose baseline ran
-// more pods than will share the peak, that is the least it needs (spec 19 §5).
+// more pods than will share the peak, a rolling update's surge aside, that is
+// the least it needs (spec 19 §5).
 func (s *space) figures(w *workload, u *usage, load int32, pods, headroom int) []figure {
 	alone := int64(100)
 	if len(w.hpas) == 0 {
@@ -135,7 +141,8 @@ func (s *space) figures(w *workload, u *usage, load int32, pods, headroom int) [
 		parted = parted && u.answers[QueryCPUByContainer].has(in(c))
 	}
 	then := u.answers[QueryReplicas]
-	fewer := len(w.hpas) == 0 && (!then.has(row) || int(math.Ceil(then[row]-noise)) > pods)
+	updating := plus(int64(pods), ratio(int64(pods), surgePercent, 100, true))
+	fewer := len(w.hpas) == 0 && (!then.has(row) || int64(math.Ceil(then[row]-noise)) > updating)
 	v := w.vpa()
 	out := make([]figure, 0, len(w.containers)*len(resources))
 	for _, c := range w.containers {
