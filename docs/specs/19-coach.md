@@ -120,7 +120,7 @@ What `loadPercent` multiplies, per workload:
 
 A baseline window with no samples for a workload (outside the Prometheus' retention, a scrape gap, a workload that did not exist) gives no projection for it: a blind spot with reason `NoBaselineData`, never "ready". So does **one absent from a part of its baseline** (`Q-CPU` has no value for it in a part of the window that has samples, §4.2): it is still projected from the rest, whose findings hold, but no silence of its checks is taken as enough. The default baseline needs a week of retention, plus the peak's own length: a Prometheus that keeps less (the demo keeps 12 hours) needs an explicit window. A default baseline of a peak at most a week long is never more than two weeks old at its start.
 
-**A saturated baseline.** A baseline window in which the workload was itself held back (its HPA at `maxReplicas`, its containers throttled, or its pods `Pending`: the checks P-HPA, P-THR and P-PEND of §5.1, evaluated on the baseline window) under-measures the demand, so a projection from it under-states the need. The workload gets the note `BaselineSaturated` (§6.4), its findings stay, and the review says that its projected need is a lower bound. When nothing says it was held back and a series that would is missing (`Q-HPA` of one of its autoscalers, `Q-THR` of a container with a CPU limit, or its pods' phases, `Q-REP`), whether it was is not known: a blind spot `NoSeries` on that workload, beside what the projection finds.
+**A saturated baseline.** A baseline window in which the workload was itself held back (its HPA at `maxReplicas`, its containers throttled, or its pods `Pending`: the checks P-HPA, P-THR and P-PEND of §5.1, evaluated on the baseline window) under-measures the demand, so a projection from it under-states the need. The workload gets the note `BaselineSaturated` (§6.4), its findings stay, and the review says that its projected need is a lower bound: in the published message and in `takecare verdict peakreview`, beside the peak's verdict, which it does not change, `(lower bound: BaselineSaturated on <n> workloads)`, `at least <n>` when the review left notes out for its size. When nothing says it was held back and a series that would is missing (`Q-HPA` of one of its autoscalers, `Q-THR` of a container with a CPU limit, or its pods' phases, `Q-REP`), whether it was is not known: a blind spot `NoSeries` on that workload, beside what the projection finds.
 
 ### 3.3 `TakeCarePeakReview`
 
@@ -774,7 +774,7 @@ The level and destination rule is the Kiné's (spec 11 §8): at `Apprentice`, `s
 The message, in English, golden-tested:
 
 - header: `Coach · <peak> in <time to start>` or `Coach · after <peak>`, with the Coach's name unless it is `coach`, and a `displayName` in its place (spec 06 §1);
-- the verdict per peak, then the findings, `Gives` first, at most 10, then how many more;
+- the verdict per peak, with the number of workloads whose baseline was held back beside it (§3.2), then the findings, `Gives` first, at most 10, then how many more;
 - the changes, at most 10, as `<kind> <target> <field> <from> → <to>`, under a title that says a person makes them, at every level;
 - the blind spots that make a verdict `Unknown`, by name, and `VPANotListed` and `PodIPsNotRead` when declared (§6.2);
 - the blind spots of each past peak reviewed, which has no verdict to stand beside, by name: its own, and those of every peak that blind a `P-*` check; then, once for the review, how many it left out for its size, since they may be on any of its peaks;

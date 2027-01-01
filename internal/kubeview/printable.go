@@ -4,8 +4,11 @@
 package kubeview
 
 import (
+	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 )
 
 // Printable drops, before a terminal prints a text the cluster holds, its
@@ -55,4 +58,27 @@ func Line(s string) string {
 		spaced = false
 		return r
 	}, s)
+}
+
+// HeldBack says, beside a peak's verdict, on how many workloads the baseline
+// was held back: the need projected from it is then a lower bound (spec 19
+// §3.2). Empty when there is none.
+func HeldBack(st *v1alpha1.TakeCarePeakReviewStatus, peak v1alpha1.PeakName) string {
+	n := 0
+	for _, note := range st.Notes {
+		if note.Reason == v1alpha1.NoteBaselineSaturated && note.Peak == peak {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	count := fmt.Sprintf("%d workload", n)
+	if n > 1 {
+		count += "s"
+	}
+	if st.Counts != nil && st.Counts.NotesOmitted > 0 {
+		count = "at least " + count
+	}
+	return fmt.Sprintf(" (lower bound: %s on %s)", v1alpha1.NoteBaselineSaturated, count)
 }

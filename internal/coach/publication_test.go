@@ -100,6 +100,12 @@ func TestPublicationGolden(t *testing.T) {
 	seen.Status.Peaks, seen.Status.Verdicts = seen.Status.Peaks[:1], nil
 	seen.Status.Findings, seen.Status.Plan, seen.Status.Counts = nil, nil, &v1alpha1.PeakReviewCounts{}
 
+	// Ready on a baseline that was held back.
+	held := completed(v1alpha1.PeakReviewTriggerBefore)
+	held.Status.Findings, held.Status.Plan, held.Status.Counts = nil, nil, &v1alpha1.PeakReviewCounts{}
+	held.Status.Verdicts = []v1alpha1.PeakVerdictLine{{Peak: winter, Verdict: v1alpha1.PeakReady}}
+	held.Status.BlindSpots = []v1alpha1.PeakBlindSpot{{Reason: v1alpha1.PeakBlindNoMap}}
+
 	const apprentice, practitioner = v1alpha1.LevelApprentice, v1alpha1.LevelPractitioner
 	for _, tc := range []struct {
 		golden string
@@ -113,6 +119,7 @@ func TestPublicationGolden(t *testing.T) {
 		{"publication-past-unproven", NewPublication(unproven, apprentice, nil, "")},
 		{"publication-past-beside", NewPublication(beside, apprentice, nil, "")},
 		{"publication-past-seen", NewPublication(seen, apprentice, nil, "")},
+		{"publication-held-back", NewPublication(held, apprentice, nil, "")},
 		{"publication-no-peak", NewPublication(none, apprentice, nil, "the review's agent did not run")},
 	} {
 		t.Run(tc.golden, func(t *testing.T) {
