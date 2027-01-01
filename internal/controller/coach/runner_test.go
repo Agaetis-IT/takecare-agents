@@ -477,6 +477,9 @@ func TestAReviewThatCannotStart(t *testing.T) {
 			}
 		}, nil, v1alpha1.RunFailed, failGateway},
 		{"a peak that is gone", func(*stage) {}, func(rv *v1alpha1.TakeCarePeakReview) { rv.Spec.Peaks = []v1alpha1.PeakName{spring} }, v1alpha1.RunFailed, failUnknownPeak},
+		{"a replay whose peak was moved ahead", func(*stage) {}, func(rv *v1alpha1.TakeCarePeakReview) {
+			rv.Spec.Trigger, rv.Spec.Peaks = afterBy, []v1alpha1.PeakName{winter}
+		}, v1alpha1.RunFailed, failPeakMoved},
 		{"a connector's name that is none", func(s *stage) {
 			s.update(s.t, "a", func(c *v1alpha1.TakeCareCoach) { c.Spec.Connectors.Metrics = "prom/x" })
 		}, nil, v1alpha1.RunFailed, failConnName},
@@ -490,9 +493,16 @@ func TestAReviewThatCannotStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := fakeStage(t)
-			s.ready("a", nil)
+			c := s.ready("a", nil)
 			tc.prepare(s)
-			s.review("r", "a", tc.review)
+			s.review("r", "a", func(rv *v1alpha1.TakeCarePeakReview) {
+				if tc.review != nil {
+					tc.review(rv)
+				}
+				if rv.Spec.Trigger == afterBy {
+					rv.OwnerReferences = []metav1.OwnerReference{*ownerRef(c)}
+				}
+			})
 			s.play()
 			rv := s.phase("r", tc.phase, tc.reason)
 			if tc.phase == v1alpha1.RunFailed {

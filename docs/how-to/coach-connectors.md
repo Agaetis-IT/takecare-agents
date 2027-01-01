@@ -49,7 +49,15 @@ kubectl get takecarepeakreview <name> -n takecare-system -o jsonpath='{.status.r
 - `settings` says where each value was read. A query's (`Q-REQ`, `Q-LIM`, `Q-REP`) is the peak's own; an object's field (an autoscaler's bounds, a quota) is the one of `objectsReadAt`, after the peak.
 - `runs` names what TakeCare started during the peak. A periodic review or a maintenance there may not have touched the peak's workloads, and a run may have been deleted since.
 
-The operator writes the record once, and the API server refuses any later change of it while the review keeps a status. Each Coach keeps the ones of its 32 latest past peaks, however old, and its later reviews give the last one of the same peak name to the agent: keep a peak's name from one year to the next. A record that covers a namespace you have since taken out of `scope.namespaces` is no longer given to the agent, which is told only that one exists; the record itself stays whole. Deleting the Coach deletes them.
+The operator writes the record once, and the API server refuses any later change of it while the review keeps a status. Each Coach keeps the ones of its 32 latest past peaks, however old, and its later reviews give the last one of the same peak name to the agent: keep a peak's name from one year to the next, and move the peak to its next date only once its replay is made (below). A record that covers a namespace you have since taken out of `scope.namespaces` is no longer given to the agent, which is told only that one exists; the record itself stays whole. Deleting the Coach deletes them.
+
+**Move a peak only once its replay is made, or declare the next one beside it.** The operator finds the peak to replay by its name. One that you move to next year, or remove, between its end and its replay is not replayed, and nothing of it is kept: the Coach gets a `ReplayLost` event, or, when the replay already waited, that review ends `Failed` and says that the peak was moved or is no longer declared. Before you move a peak, look for its review with the trigger `AfterPeak`, `Completed`:
+
+```bash
+kubectl get takecarepeakreviews -n takecare-system
+```
+
+To declare the next one earlier, add it beside the past one, under another name; the past record then is not given to its reviews, which look for their own peak's name.
 
 ## What the `cluster` connector must list
 

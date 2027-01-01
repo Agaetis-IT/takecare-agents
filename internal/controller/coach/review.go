@@ -38,6 +38,7 @@ const (
 	failConnectors  = "the Coach's connectors could not be read from the API server"
 	failConnName    = "the name of one of the Coach's connectors is not a DNS name"
 	failUnknownPeak = "the review names a peak its Coach no longer declares"
+	failPeakMoved   = "the peak to replay is no longer a past one: it was moved before its replay was made"
 	failCollector   = "the collector did not finish within half the review's timeout"
 	failNotFinished = "the review did not finish"
 )
@@ -98,6 +99,9 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 		}
 		if c.Spec.Suspend || !meta.IsStatusConditionTrue(c.Status.Conditions, v1alpha1.ConditionReady) {
 			return failed(failNotReady), nil
+		}
+		if movedSince(rv, c) {
+			return failed(failPeakMoved), nil
 		}
 		if !gateway {
 			return failed(failGateway), perr
@@ -181,6 +185,14 @@ func (w *Runner) review(ctx context.Context, rv *v1alpha1.TakeCarePeakReview, c 
 		out.Reason = coachagent.Record(answer, &out)
 	}
 	return out, err
+}
+
+// movedSince says whether the peak a replay is for has not ended, as its Coach
+// declares it now: the collector would look at it as a coming one.
+func movedSince(rv *v1alpha1.TakeCarePeakReview, c *v1alpha1.TakeCareCoach) bool {
+	return rv.Spec.Trigger == v1alpha1.PeakReviewTriggerAfter && slices.ContainsFunc(c.Spec.Peaks, func(p v1alpha1.Peak) bool {
+		return slices.Contains(rv.Spec.Peaks, p.Name) && p.End.After(startedAt(rv))
+	})
 }
 
 // collect reads the facts, within half the review's timeout from its start
