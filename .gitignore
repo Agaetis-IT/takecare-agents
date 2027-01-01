@@ -46,6 +46,8 @@ kubeconfig
 
 # --- Bench: committed reports are test/bench/report-*.json; scratch runs are not ---
 /test/bench/tmp/
+# The agent's words of a Coach's pass that is not ok: never committed.
+/test/bench/coach-words-*.txt
 
 # --- Spikes: throwaway outputs ---
 /spikes/**/out/

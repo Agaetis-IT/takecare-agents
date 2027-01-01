@@ -4,7 +4,8 @@
 // Command player reads the scenario files of spec 14 for the demo and the
 // benches: it checks them, says what a scenario needs, decides whether a
 // pass can be played, and scores a pass. It prints ids, states and fixed
-// phrases, never a diagnosis. A test tool, run from the repository's root,
+// phrases, never a diagnosis, but for words, which prints an agent's own
+// (the demo's scenery only). A test tool, run from the repository's root,
 // never released.
 //
 // Usage:
@@ -15,9 +16,14 @@
 //	go run ./test/scenarios/player score -scenario FILE -investigation FILE [-tools FILE] [-results FILE] [-format json|text]
 //	go run ./test/scenarios/player score -scenario FILE -maintenance FILE [-format json|text]
 //	go run ./test/scenarios/player score -scenario FILE -peakreview FILE [-format json|text]
+//	go run ./test/scenarios/player words -peakreview FILE
 //	go run ./test/scenarios/player judge -scenario FILE -investigation FILE|-maintenance FILE|-review FILE \
 //	    -provider HOST -model MODEL -judge-model MODEL -judge-url URL [-role FILE] [-tools FILE] [-results FILE]
 //	    [-without-results] [-gaps FILE] [-archive DIR] [-uncalibrated] [-trace-id ID -span-id ID -events FILE] [-format json|text]
+//
+// words prints the lines score reads in a peak review that are the agent's
+// words (summary, reading, reason): the Coach's bench keeps those of a pass
+// that is not ok.
 //
 // judge is the Psy's bench-side judge (spec 15, ADR 0024): it scores the
 // pass on its role's grid through the judge's gateway route, after the
@@ -58,7 +64,7 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("a command: check, info, signal, score or judge")
+		return errors.New("a command: check, info, signal, score, words or judge")
 	}
 	cmd, args := args[0], args[1:]
 	if cmd == "judge" {
@@ -151,8 +157,19 @@ func run(args []string, out io.Writer) error {
 			return err
 		}
 		return json.NewEncoder(out).Encode(r)
+	case "words":
+		pr := fs.String("peakreview", "", "the TakeCarePeakReview, as JSON")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		var rv v1alpha1.TakeCarePeakReview
+		if err := readJSON(*pr, &rv); err != nil {
+			return err
+		}
+		_, err := io.WriteString(out, player.PeakReviewWords(&rv))
+		return err
 	}
-	return fmt.Errorf("unknown command %s: check, info, signal, score or judge", cmd)
+	return fmt.Errorf("unknown command %s: check, info, signal, score, words or judge", cmd)
 }
 
 // Info is what a player needs to know before it plays a scenario.

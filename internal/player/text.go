@@ -117,6 +117,20 @@ func PeakReviewText(rv *v1alpha1.TakeCarePeakReview) string {
 	return b.String()
 }
 
+// PeakReviewWords is the lines of PeakReviewText that are the agent's words:
+// summary, reading and reason. Empty when the agent said nothing.
+func PeakReviewWords(rv *v1alpha1.TakeCarePeakReview) string {
+	var b strings.Builder
+	for line := range strings.Lines(PeakReviewText(rv)) {
+		for _, said := range []string{"summary ", "reading ", "reason "} {
+			if strings.HasPrefix(line, said) {
+				b.WriteString(line)
+			}
+		}
+	}
+	return b.String()
+}
+
 // Text prints a result as the verdict lines of make demo-verdict.
 func Text(r *Result) string {
 	var b strings.Builder

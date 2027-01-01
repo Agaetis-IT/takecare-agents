@@ -8,10 +8,11 @@
 # (Completed) the scored review's phase, STUB_CHECKS the checks that found
 # something (peak-ceiling's by default), STUB_COST ("0.0100 USD") a run's
 # cost, STUB_COST_DECLARED that of the Coach's own review when it differs,
-# STUB_DECLARED=none a Coach that gets no review of its own, STUB_PEAK_TO the
-# played peak's end, STUB_AGENT=stays a Coach whose agent is not removed and
-# =unreadable a read of it that fails, and STUB_PATCH=lost a second Intendant
-# suspended by a patch whose answer is lost.
+# STUB_DECLARED=none a Coach that gets no review of its own (=first: only the
+# first Coach gets one), STUB_PEAK_TO the played peak's end,
+# STUB_AGENT=stays a Coach whose agent is not removed and =unreadable a read
+# of it that fails, and STUB_PATCH=lost a second Intendant suspended by a
+# patch whose answer is lost.
 set -euo pipefail
 echo "kubectl $*" >>"${STUB_DIR}/calls"
 args="$*"
@@ -58,7 +59,7 @@ case "$args" in
   *"get takecarecoach coach -o jsonpath={.metadata.uid}"*) echo -n "uid-${uid}" ;;
   *"get takecarepeakreviews -o json"*)
     # The reviews of the Coaches before this one may still be listed.
-    if [[ "${STUB_DECLARED:-}" == none ]]; then
+    if [[ "${STUB_DECLARED:-}" == none || ("${STUB_DECLARED:-}" == first && "$uid" != 1) ]]; then
       echo '{"items": [{"metadata": {"name": "peakdecl-old", "ownerReferences": [{"uid": "uid-0"}]}, "spec": {"trigger": "PeakDeclared"}}]}'
     else
       review "peakdecl-${uid}" PeakDeclared "H-MAX" Completed | jq '{items: [{metadata: {name: "peakdecl-old", ownerReferences: [{uid: "uid-0"}]}, spec: {trigger: "PeakDeclared"}}, .]}'

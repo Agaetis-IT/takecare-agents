@@ -80,6 +80,23 @@ func TestPeakReviewText(t *testing.T) {
 	}
 }
 
+// The agent's words are its lines of the scored text, no fact of the
+// operator's; an agent that said nothing has none.
+func TestPeakReviewWords(t *testing.T) {
+	want := `summary next: checkout-api gives first, at its autoscaler's maximum; the namespace quota gives next.
+reading ` + hmax + `: The declared load needs more pods than the maximum allows.
+reading ` + rquo + `: Gives once the maximum is raised.
+reading ` + dzero + `: No pod can be moved during a drain.
+reason c-1: Raises the maximum to the need.
+`
+	if got := PeakReviewWords(ceilingReview()); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if got := PeakReviewWords(&v1alpha1.TakeCarePeakReview{}); got != "" {
+		t.Errorf("a review without words: %q", got)
+	}
+}
+
 // Each of the Coach's scenarios passes on a right answer over the facts its
 // scenery gives, and fails for the reason named.
 func TestScoreThePeaks(t *testing.T) {
