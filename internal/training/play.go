@@ -6,7 +6,6 @@ package training
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -108,9 +107,9 @@ func (t *Trainer) Incident(ctx context.Context, scenario string) error {
 	switch d.Status.Phase {
 	case v1alpha1.DemoReady:
 	case v1alpha1.DemoIncidentInProgress, v1alpha1.DemoResetting:
-		return fmt.Errorf("the demo is %s: takecare training reset first", d.Status.Phase)
+		return fmt.Errorf("the demo is %s: %s first", d.Status.Phase, t.command("reset"))
 	default:
-		return fmt.Errorf("the demo is not Ready (phase %q): takecare training up", d.Status.Phase)
+		return fmt.Errorf("the demo is not Ready (phase %q): %s", d.Status.Phase, t.command("up"))
 	}
 	scenario = cmp.Or(scenario, d.Spec.Scenario)
 	_, _ = fmt.Fprintf(t.Out, "starting the incident of %s: waiting for its fault to be in place\n", scenario)
@@ -120,9 +119,9 @@ func (t *Trainer) Incident(ctx context.Context, scenario string) error {
 	}
 	w := d.Status.ExpectedAlertWindow
 	_, _ = fmt.Fprintf(t.Out, "%s expected between %s and %s (UTC)\n"+
-		"  takecare training follow    shows the alert, the investigation, its diagnosis and its publication\n"+
-		"  takecare training verdict   scores the diagnosis and records your verdict\n",
-		alertsOf(scenario), w.From.UTC().Format(time.TimeOnly), w.To.UTC().Format(time.TimeOnly))
+		"  %s    shows the alert, the investigation, its diagnosis and its publication\n"+
+		"  %s   scores the diagnosis and records your verdict\n",
+		alertsOf(scenario), w.From.UTC().Format(time.TimeOnly), w.To.UTC().Format(time.TimeOnly), t.command("follow"), t.command("verdict"))
 	return nil
 }
 
@@ -136,13 +135,13 @@ func alertsOf(id string) string {
 }
 
 // incident reads the demo and the time its incident started.
-func incident(ctx context.Context, v View) (*v1alpha1.TakeCareDemo, time.Time, error) {
+func (t *Trainer) incident(ctx context.Context, v View) (*v1alpha1.TakeCareDemo, time.Time, error) {
 	d, err := v.Demo(ctx)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
 	if d.Status.IncidentStartedAt == nil {
-		return nil, time.Time{}, errors.New("no incident in progress: takecare training incident starts one")
+		return nil, time.Time{}, fmt.Errorf("no incident in progress: %s starts one", t.command("incident"))
 	}
 	return d, d.Status.IncidentStartedAt.Time, nil
 }
@@ -182,7 +181,7 @@ func (t *Trainer) Follow(ctx context.Context, review bool) error {
 	if err != nil {
 		return err
 	}
-	d, since, err := incident(ctx, v)
+	d, since, err := t.incident(ctx, v)
 	if err != nil {
 		return err
 	}
@@ -285,7 +284,7 @@ func (f *follower) step(ctx context.Context, appNamespace string) (bool, error) 
 	default:
 		f.printf("not published %s after its end\n", publicationWait)
 	}
-	f.printf("the investigation %s has ended: takecare training verdict scores it and records your verdict\n", f.name)
+	f.printf("the investigation %s has ended: %s scores it and records your verdict\n", f.name, f.t.command("verdict"))
 	return true, nil
 }
 
@@ -323,7 +322,7 @@ func (t *Trainer) Score(ctx context.Context) (*Scored, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, since, err := incident(ctx, v)
+	d, since, err := t.incident(ctx, v)
 	if err != nil {
 		return nil, err
 	}

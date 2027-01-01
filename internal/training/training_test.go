@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/agaetis-it/takecare-agents/api/v1alpha1"
 	"github.com/agaetis-it/takecare-agents/demo/manifests"
@@ -64,10 +66,17 @@ type fakeGround struct {
 	// fault in place unless incidentErr is set.
 	demo        v1alpha1.TakeCareDemo
 	incidentErr error
+	// demoErr is the read of the TakeCareDemo that fails; scenarios are
+	// those the TakeCareDemo was applied with.
+	demoErr   error
+	scenarios []string
 }
 
 func (g *fakeGround) Demo(context.Context) (*v1alpha1.TakeCareDemo, error) {
 	g.calls = append(g.calls, demoName)
+	if g.demoErr != nil {
+		return nil, fmt.Errorf("read the TakeCareDemo: %w", g.demoErr)
+	}
 	d := g.demo
 	return &d, nil
 }
@@ -97,6 +106,13 @@ func (g *fakeGround) Secrets(_ context.Context, key []byte, _ time.Time) error {
 }
 
 func (g *fakeGround) Apply(_ context.Context, m []byte) error {
+	var d v1alpha1.TakeCareDemo
+	if err := yaml.Unmarshal(m, &d); err != nil {
+		return err
+	}
+	if d.Kind == "TakeCareDemo" {
+		g.scenarios = append(g.scenarios, d.Spec.Scenario)
+	}
 	first, _, _ := strings.Cut(string(bytes.TrimSpace(m)), "\n")
 	g.applied = append(g.applied, first)
 	g.calls = append(g.calls, "apply")
@@ -326,7 +342,7 @@ func TestUpFromNothing(t *testing.T) {
 		t.Error("the model key did not reach the Secret's request")
 	}
 	entries, _ := manifests.FS.ReadDir(".")
-	if want := []string{"secrets", "apply"}; !slices.Equal(r.ground.calls[:2], want) || r.ground.calls[len(r.ground.calls)-1] != "wait" ||
+	if want := []string{"secrets", demoName, "apply"}; !slices.Equal(r.ground.calls[:3], want) || r.ground.calls[len(r.ground.calls)-1] != "wait" ||
 		len(r.ground.applied) != 1+len(entries) {
 		t.Errorf("ground calls %q, applied %d manifests", r.ground.calls, len(r.ground.applied))
 	}

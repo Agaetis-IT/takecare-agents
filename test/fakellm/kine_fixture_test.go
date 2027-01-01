@@ -28,9 +28,9 @@ var kineTools = []string{
 	toolAskUser,
 }
 
-// The hand-written e2e fixture of the Kiné's review (spec 11 §13): its one
-// exchange is the first call of the Kiné's conversation, its offered hash
-// is kineTools', and its answer is read by the Kiné's own parser and
+// The hand-written e2e fixture of the Kiné's review (spec 11 §13): its
+// fingerprints are the Kiné's two calls, offered kineTools, the first of
+// which reads a tool, and its answer is read by the Kiné's own parser and
 // recorded at Practitioner with the recurrence, the earlier undone
 // follow-up, a new action and a post-mortem the e2e's golden shows.
 func TestKineReviewFixture(t *testing.T) {
@@ -42,8 +42,8 @@ func TestKineReviewFixture(t *testing.T) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	if f.Source != sourceHand || len(f.Exchanges) != 1 {
-		t.Fatalf("source %q, %d exchanges: want hand-written, 1", f.Source, len(f.Exchanges))
+	if f.Source != sourceHand || len(f.Exchanges) != 2 {
+		t.Fatalf("source %q, %d exchanges: want hand-written, 2", f.Source, len(f.Exchanges))
 	}
 	req := Request{Model: modelE2E, Messages: []Message{{Role: roleSystem}, {Role: roleUser}}}
 	for _, name := range kineTools {
@@ -51,8 +51,23 @@ func TestKineReviewFixture(t *testing.T) {
 		tool.Function.Name = name
 		req.Tools = append(req.Tools, tool)
 	}
-	if got, want := f.Exchanges[0].Fingerprint.Key(), Of(&req).Key(); got != want {
-		t.Errorf("fingerprint %s, want %s (the Kiné's first call)", got, want)
+	// The second call follows the tool call the first answer makes.
+	var first struct {
+		Choices []struct {
+			Message struct {
+				ToolCalls []ToolCall `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(f.Exchanges[0].Response, &first); err != nil || len(first.Choices) != 1 || len(first.Choices[0].Message.ToolCalls) != 1 {
+		t.Fatalf("the first call: %v, %+v; want one tool call, or the review is never published", err, first)
+	}
+	then := req
+	then.Messages = append(slices.Clone(req.Messages), Message{Role: roleAssistant, ToolCalls: first.Choices[0].Message.ToolCalls}, Message{Role: "tool"})
+	for i, r := range []*Request{&req, &then} {
+		if got, want := f.Exchanges[i].Fingerprint.Key(), Of(r).Key(); got != want {
+			t.Errorf("exchange %d: fingerprint %s, want %s", i+1, got, want)
+		}
 	}
 	var resp struct {
 		Choices []struct {
@@ -62,7 +77,7 @@ func TestKineReviewFixture(t *testing.T) {
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := json.Unmarshal(f.Exchanges[0].Response, &resp); err != nil {
+	if err := json.Unmarshal(f.Exchanges[1].Response, &resp); err != nil {
 		t.Fatal(err)
 	}
 	if len(resp.Choices) != 1 || resp.Choices[0].FinishReason != "stop" {

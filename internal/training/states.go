@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/agaetis-it/takecare-agents/demo/manifests"
 )
 
 // up and down, state by state (the table of spec 13 §13.6.1): the only
@@ -74,10 +72,10 @@ func (t *Trainer) Up(ctx context.Context, modelKey []byte) error {
 	}
 	_, _ = fmt.Fprintf(t.Out, "the training ground %s is ready (%s). Its kubeconfig: %s\n"+
 		"  takecare status --kubeconfig %s   shows it\n"+
-		"  takecare training incident         starts the incident of the demo's scenario\n"+
-		"  takecare training reset            brings the demo back to its healthy state\n"+
-		"  takecare training down             deletes it\n",
-		t.Name, t.Version, t.Kubeconfig(), shellQuote(t.Kubeconfig()))
+		"  %s   starts the incident of the demo's scenario\n"+
+		"  %s      brings the demo back to its healthy state\n"+
+		"  %s       deletes it\n",
+		t.Name, t.Version, t.Kubeconfig(), shellQuote(t.Kubeconfig()), t.command("incident"), t.command("reset"), t.command("down"))
 	return nil
 }
 
@@ -98,13 +96,9 @@ func (t *Trainer) installDemo(ctx context.Context, c *Cluster, rec *Record, s *s
 	if err := t.install(ctx, c, rec, dir, "takecare-crds", s, t.crdsValues(s)); err != nil {
 		return err
 	}
-	demo, err := manifests.FS.ReadFile(manifests.Demo)
-	if err != nil {
-		return err
-	}
 	// The TakeCareDemo before the operator: its controller writes the
 	// corpora the corpus servers need to be ready.
-	if err := g.Apply(ctx, demo); err != nil {
+	if err := applyDemo(ctx, g); err != nil {
 		return err
 	}
 	if err := t.install(ctx, c, rec, dir, "takecare", s, t.takecareValues(dir, s)); err != nil {
@@ -408,7 +402,7 @@ func (t *Trainer) Down(ctx context.Context, confirm func(what string) bool) erro
 	}
 	_, _ = fmt.Fprintf(t.Out, "deleted %s\n", what)
 	if left {
-		_, _ = fmt.Fprintf(t.Out, "the state directory stays: another takecare training up made it again meanwhile\n")
+		_, _ = fmt.Fprintf(t.Out, "the state directory stays: another %s made it again meanwhile\n", t.command("up"))
 	}
 	return nil
 }

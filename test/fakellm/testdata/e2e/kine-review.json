@@ -1,7 +1,7 @@
 {
   "source": "hand-written",
   "date": "2026-11-26",
-  "description": "The demo Kiné's review of the e2e's investigation at Practitioner (spec 11 §13): the answer at the first call, no tool call. offered is the hash of the Kiné's 17 tools: the corpus's incidents, runbooks, support and deployments tools, the history's two lists and two content gets, and kagent's ask_user.",
+  "description": "The demo Kiné's review of the e2e's investigation at Practitioner (spec 11 §13): the first call reads the earlier incident INC-2024-0312, the second answers (a review that rests on no tool call is never published). offered is the hash of the Kiné's 18 tools: the corpus's incidents, runbooks, support and deployments tools, the history's three lists and two content gets, and kagent's ask_user.",
   "exchanges": [
     {
       "fingerprint": {
@@ -17,6 +17,52 @@
         "id": "e2e-kine-1",
         "object": "chat.completion",
         "created": 1795680000,
+        "model": "e2e-doc",
+        "choices": [
+          {
+            "index": 0,
+            "finish_reason": "tool_calls",
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "call_1_1",
+                  "type": "function",
+                  "function": {
+                    "name": "incidents_get",
+                    "arguments": "{\"id\": \"INC-2024-0312\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 3600,
+          "completion_tokens": 40,
+          "total_tokens": 3640
+        }
+      }
+    },
+    {
+      "fingerprint": {
+        "model": "e2e-doc",
+        "roles": [
+          "system",
+          "user",
+          "assistant",
+          "tool"
+        ],
+        "called": [
+          "incidents_get"
+        ],
+        "offered": "f2ee47aae67f4bd8"
+      },
+      "response": {
+        "id": "e2e-kine-2",
+        "object": "chat.completion",
+        "created": 1795680001,
         "model": "e2e-doc",
         "choices": [
           {

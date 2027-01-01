@@ -218,7 +218,8 @@ type Run struct {
 	// call is read.
 	ToolResults []string
 	// ToolUse asks whether a completed run called any tool at all
-	// (Result.NoToolCall): the Doc's, whose diagnosis rests on what it read.
+	// (Result.NoToolCall): the Doc's and the
+	// Kiné's, whose answers rest on what they read.
 	ToolUse bool
 	// ReadUsage asks for the run's usage as the engine's task reports it,
 	// read once the task is over (Result.Usage): the Guide's turns, whose
