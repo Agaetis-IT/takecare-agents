@@ -312,20 +312,26 @@ func TestAPublicationIsDecidedOnAFreshRead(t *testing.T) {
 // connector's address as written.
 func TestAFailedPublicationDoesNotShowTheAddress(t *testing.T) {
 	t.Parallel()
-	rec := kevents.NewFakeRecorder(10)
-	got := runOne(t, &fakeRuns{traces: map[string]string{}}, func(w *Worker) {
-		d := reporting(t, w.Client, "http://someone:hunter@127.0.0.1:1/mcp?key=hunter")
-		inv := rewrite(t, w.Client, completedUnpublished)
-		w.Recorder = rec
-		w.Accounting = Accounting{Poster: &mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}, Backoff: time.Millisecond}
-		w.publish(t.Context(), &inv, d, noop.Span{}, nil)
-	})
-	const want = "connect at http://127.0.0.1:1/mcp: the connection was refused"
-	if p := got.Status.Published; p == nil || p.OK || !strings.HasSuffix(p.Reason, want) || strings.Contains(p.Reason, "hunter") {
-		t.Errorf("publication %+v, want %q", p, want)
-	}
-	if e := <-rec.Events; !strings.Contains(e, "PublicationFailed") || !strings.Contains(e, want) || strings.Contains(e, "hunter") {
-		t.Errorf("event %q", e)
+	for name, tc := range map[string]struct{ address, want string }{
+		"a server not reached": {"http://127.0.0.1:1/mcp", "connect at http://127.0.0.1:1/mcp: the connection was refused"},
+		"a refused address":    {"http://someone:hunter@127.0.0.1:1/mcp?key=hunter", "with no user, password, query or fragment"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := kevents.NewFakeRecorder(10)
+			got := runOne(t, &fakeRuns{traces: map[string]string{}}, func(w *Worker) {
+				d := reporting(t, w.Client, tc.address)
+				inv := rewrite(t, w.Client, completedUnpublished)
+				w.Recorder = rec
+				w.Accounting = Accounting{Poster: &mcp.Client{HTTP: &http.Client{Timeout: 5 * time.Second}}, Backoff: time.Millisecond}
+				w.publish(t.Context(), &inv, d, noop.Span{}, nil)
+			})
+			if p := got.Status.Published; p == nil || p.OK || !strings.HasSuffix(p.Reason, tc.want) || strings.Contains(p.Reason, "hunter") {
+				t.Errorf("publication %+v, want %q", p, tc.want)
+			}
+			if e := <-rec.Events; !strings.Contains(e, "PublicationFailed") || !strings.Contains(e, tc.want) || strings.Contains(e, "hunter") {
+				t.Errorf("event %q", e)
+			}
+		})
 	}
 }
 
