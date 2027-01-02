@@ -133,16 +133,16 @@ The picture predates the Pisteur: it shows the nine other roles.
 
 | Pillar | Role | Job name | The question it answers |
 |---|---|---|---|
+| **Heal**<br><sub>Assisted operations</sub> | **Doc** | Incident diagnosis | An incident in the middle of the night? |
+| | **Kiné** | Problem management | A pain that comes back with every incident? |
+| | **Mécano** | Lifecycle management | A version upgrade everyone keeps postponing? |
+| **Prepare**<br><sub>Incident anticipation</sub> | **Coach** | Peak readiness | A peak of activity ahead? |
+| | **Nutri** | FinOps | A cloud bill that climbs without warning? |
+| | **Guide** | Team upskilling | Your team needs to level up? |
 | **Govern**<br><sub>The agentic foundation</sub> | **Intendant** | Infra inventory and mapping | Agents and tools coming from everywhere? |
 | | **Ranger** | AI agent governance | Your agents tempted to go off-piste? |
 | | **Psy** | AI agent quality control | Agents that make up paths or go round in circles? |
 | | **Pisteur** | Vulnerability management | Your agents facing an attack? |
-| **Prepare**<br><sub>Incident anticipation</sub> | **Coach** | Peak readiness | A peak of activity ahead? |
-| | **Nutri** | FinOps | A cloud bill that climbs without warning? |
-| | **Guide** | Team upskilling | Your team needs to level up? |
-| **Heal**<br><sub>Assisted operations</sub> | **Doc** | Incident diagnosis | An incident in the middle of the night? |
-| | **Kiné** | Problem management | A pain that comes back with every incident? |
-| | **Mécano** | Lifecycle management | A version upgrade everyone keeps postponing? |
 
 Agents: Doc, Kiné, Mécano, Coach, Nutri, Guide, Intendant. Guardrails, which are not agents and apply to every agent, vendors' agents included: Ranger, Psy and Pisteur.
 
