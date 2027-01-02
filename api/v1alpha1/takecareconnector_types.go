@@ -16,7 +16,7 @@ const MaxConnectorName = 63
 const MessageConnectorName = "a connector's name is at most 63 characters unless its only type is report: its gateway backend carries the name as a label"
 
 // ConnectorType says what a connector gives access to (ADR 0008).
-// +kubebuilder:validation:Enum=cluster;metrics;logs;knowledge;changes;tickets;report;map;history;cloud;code;releases
+// +kubebuilder:validation:Enum=cluster;metrics;logs;knowledge;changes;tickets;report;map;history;cloud;code;releases;cost
 type ConnectorType string
 
 // Connector types.
@@ -43,6 +43,10 @@ const (
 	// ConnectorReleases reads what versions exist and when release cycles
 	// end (spec 12 §7.1): the Mécano's collector reads it, never an agent.
 	ConnectorReleases ConnectorType = "releases"
+	// ConnectorCost reads what namespaces and workloads cost, from an
+	// OpenCost (spec 20 §3.1): the Nutri's collector reads it, never an
+	// agent.
+	ConnectorCost ConnectorType = "cost"
 )
 
 // ToolClass classifies an MCP tool.

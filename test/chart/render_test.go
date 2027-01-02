@@ -1261,8 +1261,8 @@ func TestCRDChart(t *testing.T) {
 		}
 	}
 	wantCRDs := []string{
-		"takecareapprovedlists", "takecarecoaches", "takecareconnectors", "takecareconversations", "takecaredemos", "takecaredocs", "takecareequipmentlists", "takecareguides", "takecareintendants",
-		"takecareinvestigations", "takecarekines", "takecaremaintenances", "takecaremecanos",
+		"takecareapprovedlists", "takecarecoaches", "takecareconnectors", "takecareconversations", "takecarecostreviews", "takecaredemos", "takecaredocs", "takecareequipmentlists", "takecareguides", "takecareintendants",
+		"takecareinvestigations", "takecarekines", "takecaremaintenances", "takecaremecanos", "takecarenutris",
 		"takecarepeakreviews", "takecarepisteurs", "takecareplatforms", "takecarerangers", "takecarereviews", "takecaresurveys",
 		"takecareverdicts",
 	}

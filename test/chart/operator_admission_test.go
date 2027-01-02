@@ -133,6 +133,8 @@ func TestOperatorAdmission(t *testing.T) {
 // open question, never a default for a new kind.
 var notPausedYet = map[string]string{
 	"takecareguides": "the Guide answers people on request; ADR 0023 predates it",
+	// Lot NU1a2, the Nutri's controller, grants the pause and takes this out.
+	"takecarenutris": "only its API ships: no controller reads a Nutri's pause yet",
 }
 
 // plural is a kind's resource name, as controller-gen derives it.

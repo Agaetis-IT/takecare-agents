@@ -69,6 +69,8 @@ func TestNameBoundsAgree(t *testing.T) {
 		{"takecareguides", fmt.Sprintf("oldSelf.hasValue() || (size(self.metadata.name) <= %d && !self.metadata.name.contains('.'))", v1alpha1.MaxGuideName), v1alpha1.MessageGuideName, v1alpha1.MaxGuideName},
 		{"takecarecoaches", fmt.Sprintf("oldSelf.hasValue() || (size(self.metadata.name) <= %d && !self.metadata.name.contains('.'))", v1alpha1.MaxCoachName), v1alpha1.MessageCoachName, v1alpha1.MaxCoachName},
 		{"takecarepeakreviews", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxPeakReviewName), v1alpha1.MessagePeakReviewName, v1alpha1.MaxPeakReviewName},
+		{"takecarenutris", fmt.Sprintf("oldSelf.hasValue() || (size(self.metadata.name) <= %d && !self.metadata.name.contains('.'))", v1alpha1.MaxNutriName), v1alpha1.MessageNutriName, v1alpha1.MaxNutriName},
+		{"takecarecostreviews", fmt.Sprintf("oldSelf.hasValue() || size(self.metadata.name) <= %d", v1alpha1.MaxCostReviewName), v1alpha1.MessageCostReviewName, v1alpha1.MaxCostReviewName},
 		{"takecaremaintenances", fmt.Sprintf("oldSelf.hasValue() || (size(self.metadata.name) <= %d && !self.metadata.name.contains('.'))", v1alpha1.MaxMaintenanceName), v1alpha1.MessageMaintenanceName, v1alpha1.MaxMaintenanceName},
 	} {
 		t.Run(tc.plural, func(t *testing.T) {
@@ -83,7 +85,7 @@ func TestNameBoundsAgree(t *testing.T) {
 			}
 		})
 	}
-	for _, plural := range []string{"takecareintendants", "takecarekines", "takecaremecanos"} {
+	for _, plural := range []string{"takecareintendants", "takecarekines", "takecaremecanos", "takecarenutris"} {
 		if !crdSays(t, plural)[v1alpha1.MessageScheduleUTC] {
 			t.Errorf("the %s CRD does not say %q", plural, v1alpha1.MessageScheduleUTC)
 		}
@@ -96,6 +98,11 @@ func TestNameBoundsAgree(t *testing.T) {
 	// The Guide's engine agent, takecare-guide-<name>, at its bound.
 	if n := len(v1alpha1.GuideAgentPrefix) + v1alpha1.MaxGuideName; n != 63 || !strings.Contains(v1alpha1.MessageGuideName, v1alpha1.GuideAgentPrefix) {
 		t.Errorf("Guide at its bound: agent name of %d characters, want 63", n)
+	}
+	// The Nutri's engine agent, takecare-nutri-<name>, at its bound: 62
+	// characters (its prefix constant comes with the agent's renderer).
+	if n := len("takecare-nutri-") + v1alpha1.MaxNutriName; n > 63 || !strings.Contains(v1alpha1.MessageNutriName, "takecare-nutri-") {
+		t.Errorf("Nutri at its bound: agent name of %d characters, want 63 at most", n)
 	}
 	// The Mécano's engine agent, takecare-mecano-<name>, at its bound: 63
 	// characters (the agent's renderer comes with lot M2).
