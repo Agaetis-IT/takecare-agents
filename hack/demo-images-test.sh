@@ -125,8 +125,9 @@ expect "an import that works runs once, without a word" \
 
 import_with "hang ok"
 expect "an import that hangs is stopped and runs again" test "$rc/$(cat "$STUB_LOG")" = "0/${call}"$'\n'"${call}"
+# Never "after 1 s": the 1 s limit would then not have passed in full.
 expect "the hang is told with its attempt, its time and its command" \
-  grep -qE "attempt 1 of 2 hung, stopped after [1-3] s \(limit 1 s\): ${call}\$" "${work}/err"
+  grep -qE "attempt 1 of 2 hung, stopped after [2-9] s \(limit 1 s\): ${call}\$" "${work}/err"
 expect "the hung k3d and its child are gone, SIGTERM ignored or not" ended 1
 
 import_with "hang hang ok"
@@ -152,10 +153,35 @@ wait "$pid" || rc=$?
 expect "a stopped script stops its import, and does not run it again" test "$rc/$(grep -c '' "$STUB_LOG")" = "143/1"
 expect "a stopped script leaves no process" ended 1
 
-# No other script calls k3d image import itself. The list of its callers
+# Ctrl-C reaches a calling script and k3d-import.sh, and must stop both: the
+# caller only stops if k3d-import.sh died of SIGINT itself. perl gives them a
+# process group of their own, as a terminal does, and SIGINT's default: a
+# background job ignores it, which bash cannot undo, and would test nothing.
+cat >"${work}/caller" <<'EOF'
+#!/usr/bin/env bash
+trap 'echo "exit trap"' EXIT
+"$1" -c demo image:1 || echo "went on after exit $?"
+echo "next step"
+EOF
+chmod +x "${work}/caller"
+: >"$STUB_LOG"
+: >"$STUB_PIDS"
+PLAN="hang" PATH="${stubs}:${PATH}" K3D_IMPORT_TIMEOUT=15 K3D_IMPORT_GRACE=1 \
+  perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die "exec: $!"' "${work}/caller" "$import" >"${work}/out" 2>"${work}/err" &
+pid=$!
+for _ in $(seq 100); do [[ -s "$STUB_PIDS" ]] && break; sleep 0.1; done
+kill -INT -- "-$pid"
+rc=0
+wait "$pid" 2>/dev/null || rc=$?
+rc="${rc}, caller: $(cat "${work}/out")"
+expect "Ctrl-C stops the calling script too, its exit trap run" test "$rc/$(grep -c '' "$STUB_LOG")" = "130, caller: exit trap/1"
+expect "Ctrl-C leaves no process" ended 1
+
+# No other script calls k3d image import itself, with a flag or an image
+# first; "k3d image import failed" is a message. The list of its callers
 # must not be empty: a search that found nothing checked nothing.
 callers="$(cd "$root" && grep -lE '^[^#]*hack/k3d-import\.sh -c ' hack/*.sh | grep -v -- '-test\.sh$' || true)"
-direct="$(cd "$root" && grep -nE '^[^#]*k3d image import -' hack/*.sh | grep -vE '^hack/(k3d-import|[^:]*-test)\.sh:' || true)"
+direct="$(cd "$root" && grep -nE '^[^#]*k3d image import ["$-]' hack/*.sh | grep -vE '^hack/(k3d-import|[^:]*-test)\.sh:' || true)"
 rc="callers: ${callers:-none}; direct calls: ${direct:-none}"
 expect "every script imports its images through hack/k3d-import.sh" test -n "$callers" -a -z "$direct"
 

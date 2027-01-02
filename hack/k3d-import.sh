@@ -59,9 +59,12 @@ stop_group() {
   ! kill -0 -- "-$pid" 2>/dev/null
 }
 # The group does not get the terminal's Ctrl-C: pass every stop on to it.
+# On SIGINT, end by SIGINT: a calling bash that got the Ctrl-C too stops only
+# if its child died of it, and goes on after a plain exit 130. SIGHUP and
+# SIGTERM need no such care: they end the calling bash whatever its child does.
 trap 'stop_group || true' EXIT
 trap 'exit 129' HUP
-trap 'exit 130' INT
+trap 'stop_group || true; trap - INT EXIT; kill -INT $$' INT
 trap 'exit 143' TERM
 
 command=(k3d image import --mode direct "$@")
@@ -75,7 +78,9 @@ for attempt in 1 2; do
   set +m
   hung=""
   while kill -0 "$pid" 2>/dev/null; do
-    if ((SECONDS - start >= limit)); then
+    # SECONDS counts clock ticks, the first maybe milliseconds after the
+    # start: only one more than the limit means that it has passed in full.
+    if ((SECONDS - start > limit)); then
       hung=1
       break
     fi
