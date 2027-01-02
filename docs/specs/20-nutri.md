@@ -85,7 +85,7 @@ spec:
     practitioner: team-costs              # a team channel, never a paging one
   schedule: "0 6 * * 1"                   # cron in UTC, weekly by default, or none
   review:
-    window: 7d                            # 30m to 30d; the usage read, the costs read, and the period of the agents' cost
+    window: 168h                          # 30m to 720h (30 days); the usage read, the costs read, and the period of the agents' cost
     timeout: 15m
     headroom: 20                          # percent kept above usage in every recommendation, 0 to 100
     thresholds:
@@ -107,8 +107,8 @@ CEL rules:
 - `connectors.metrics` is exactly one name; `connectors.cluster` holds one to sixteen; `connectors.cost` is optional and holds zero to four entries, each with a `connector` and a `clusterId` (1 to 63 characters of `[A-Za-z0-9._-]`); at most one entry has no `namespaces`; no namespace appears in two entries' `namespaces`; every entry names the same `clusterId` (one cluster per Nutri, below).
 - A cost entry's `namespaces` that names a namespace outside the **resolved** scope is ignored, with a Warning event `CostNamespaceOutOfScope` naming the entry and the namespace, emitted by each review that meets it, and the review's `costSources` lists it under that entry's `ignored`. It is not refused: the scope resolves at review time, and an entity of the Map can move a namespace out of it without any change of the Nutri; refusing would stop the pricing of the whole scope for a stale name, while ignoring it changes no figure (the partition below is over the scope's namespaces only). The Warning keeps the stale entry visible until the team removes it.
 - `currency` is three upper-case letters, `USD` by default; `ration.monthly` is a decimal string with at most six decimals, as the platform's model `pricing` (spec 01), and above zero: the pattern admits no sign, and a CEL rule refuses a value whose digits are all `0` (`!self.matches('^0*(\\.0*)?$')`).
-- `ration` holds `resources`, `monthly` or both, at least one. `ration.resources` holds `cpu`, `memory` or `storage`, at least one, each a string holding a Kubernetes quantity **above zero**, checked with the Kubernetes CEL quantity library: `isQuantity(self) && quantity(self).sign() > 0`. A string, not a `resource.Quantity` field, because a `resource.Quantity` is int-or-string in the schema and CEL would then have to branch on its type. Every line is above zero, the money line included, because a line's `used` percent divides its total by it (§7), and a Ration of zero says nothing a team could hold: a scope that may reserve nothing has no Nutri to run. `ration.monthly` is refused when `connectors.cost` is absent or empty: a Ration in money with no price to compare it with would be `Unknown` forever, a mistake CEL can name at once (`ration.monthly needs connectors.cost`). `ration.resources` needs nothing besides the metrics connector. Why both forms may stand together, not exactly one: §7 and open question 13.
-- `review.window` is a duration of 30 minutes to 30 days; the bench uses 30 minutes (§15), a team a week or more.
+- `ration` holds `resources`, `monthly` or both, at least one. `ration.resources` holds `cpu`, `memory` or `storage`, at least one, each a string holding a Kubernetes quantity **above zero**, checked with the Kubernetes CEL quantity library: `isQuantity(self) && quantity(self).isGreaterThan(quantity('0'))` (the library's `sign` is a function, not a method: `quantity(self).sign()` does not compile). A string, not a `resource.Quantity` field, because a `resource.Quantity` is int-or-string in the schema and CEL would then have to branch on its type. Every line is above zero, the money line included, because a line's `used` percent divides its total by it (§7), and a Ration of zero says nothing a team could hold: a scope that may reserve nothing has no Nutri to run. `ration.monthly` is refused when `connectors.cost` is absent or empty: a Ration in money with no price to compare it with would be `Unknown` forever, a mistake CEL can name at once (`ration.monthly needs connectors.cost`). `ration.resources` needs nothing besides the metrics connector. Why both forms may stand together, not exactly one: §7 and open question 13.
+- `review.window` is a duration of 30 minutes to 30 days, `168h` by default, written in hours, minutes and seconds: Kubernetes durations have no day, so `7d` is refused and the message says so; the bench uses 30 minutes (§15), a team a week or more.
 - `contentTools` is refused when not empty: no tool the Nutri needs carries payload.
 - A schedule with a time zone is refused and `none` plans no review, as for the Kiné and the Mécano (spec 11 §2, spec 12 §2).
 
@@ -182,6 +182,7 @@ status:
   agents:                                                 # TakeCare's own agents over the window (§9)
     - { role: TakeCareDoc, name: ops, tokens: 1840000, cost: "4.12", currency: USD }
   findings: [ ... ]                                       # §5.1, the first 100 by saving
+  findingsTotal: 3                                        # every finding, those omitted included: the FINDINGS column
   findingsOmitted: 0
   ignored: 2                                              # objects with the opt-out label (§5.5)
   summary: "..."                                          # the agent's text, at most 2,048 characters (§10)
@@ -189,7 +190,7 @@ status:
   published: { ... }                                      # as the investigation's (spec 02)
 ```
 
-Figures are decimal strings, computed by the operator, never by the model. A month is 730 hours; a cost read over the window is projected to a month by `× 730 / the window's hours`. `used` is the window's 95th percentile for CPU and its maximum for memory (§5.2).
+Figures are decimal strings of at most six decimals, computed by the operator, never by the model. The `other` line may be below zero: OpenCost's `totalCost` carries adjustments its CPU, memory and volume costs do not (`core/pkg/opencost/allocation.go` at v1.121.5). A month is 730 hours; a cost read over the window is projected to a month by `× 730 / the window's hours`. `used` is the window's 95th percentile for CPU and its maximum for memory (§5.2).
 
 **Quantities always, money when priced.** A review is **priced** when at least one namespace of its scope got a price from a bound source. `status.pricing` says which of three states the review is in, and each state fixes what the record, the column, the metric and the report hold:
 
@@ -238,8 +239,8 @@ Each check is deterministic: the same metrics, objects and costs give the same f
       replicas: 4                              # the window's mean, rounded up
       requested: { cpu: "2" }                  # per replica
       used: { cpu: "0.21" }                    # the window's 95th percentile, per replica (§5.2)
-      recommended: { cpu: "300m" }             # used × (1 + headroom), above every floor (§5.2, §8)
-      unitPrice: { cpuCoreHour: "0.0316" }     # from OpenCost, for this workload (§6.2); priced only
+      recommended: { cpu: "300m" }             # used × (1 + headroom), above every floor (§5.2, §8); `replicas` for NUT-08
+      unitPrice: { cpuCoreHour: "0.0316" }     # and memoryGiBHour: from OpenCost, for this workload (§6.2); priced only
       saving: { quantity: { cpu: "6.8" }, monthly: "155.24", currency: USD }   # quantity always; monthly and currency priced only
       floor: none                              # none, Coach or Minimum: what set the recommendation (§8)
       firstSeen: "..."
@@ -707,7 +708,7 @@ Each with a recommended answer. Question 8 is settled, accepted by the product o
 
 ## Upstream documentation read
 
-- Kubernetes documentation (kubernetes.io), "Common Expression Language in Kubernetes", section "Kubernetes quantity library", read on 2026-12-17 for ADR 0043's `ration.resources`: added in Kubernetes 1.28; `isQuantity(string)` and `quantity(string)` parse a quantity string as `resource.Quantity` does; a Quantity's `sign()` returns 1, 0 or -1, and `compareTo`, `isGreaterThan` and `isLessThan` compare two quantities. The page's own advice for int-or-string fields is to branch on `type(self)`, which a plain string field avoids.
+- Kubernetes documentation (kubernetes.io), "Common Expression Language in Kubernetes", section "Kubernetes quantity library", read on 2026-12-17 for ADR 0043's `ration.resources`: added in Kubernetes 1.28; `isQuantity(string)` and `quantity(string)` parse a quantity string as `resource.Quantity` does; `sign(quantity)` returns 1, 0 or -1 (a function in the library's source, where the page reads as a method), and `compareTo`, `isGreaterThan` and `isLessThan` compare two quantities. The page's own advice for int-or-string fields is to branch on `type(self)`, which a plain string field avoids.
 
 - OpenCost v1.121.5, the current release (github.com/opencost/opencost, released 2026-11-25), and its Helm chart 2.5.35 (github.com/opencost/opencost-helm-chart, appVersion 1.121.5), read on 2026-12-06:
   - opencost.io "Installation": OpenCost requires Prometheus for scraping metrics and data storage; Helm is the recommended install; it runs in its own namespace (`opencost`).
