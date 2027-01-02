@@ -1416,6 +1416,32 @@ spec:
   coachRef: { kind: TakeCareCoach, name: coach }
   trigger: OnDemand  # PeakDeclared | BeforePeak | AfterPeak | OnDemand
   peaks: [winter-sales]`},
+ {kind:"TakeCareNutri", card:"nutri", sub:"Le Nutri : son périmètre, ses connecteurs (le cluster et les métriques d'abord, OpenCost si vous l'avez) et la Ration que votre équipe a validée. Pour l'instant, seule l'API est là : son contrôleur arrive ensuite, et d'ici là aucune revue ne tourne.", spec:"20-nutri.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareNutri
+metadata:
+  name: nutri
+  namespace: takecare-system
+spec:
+  level: Apprentice
+  scope:
+    namespaces: [shop]
+  connectors:
+    metrics: prometheus
+    cluster: [kubernetes]
+    cost:
+      - { connector: opencost, clusterId: default-cluster }
+  ration:
+    resources: { cpu: "40", memory: 160Gi }
+    monthly: "4000"`},
+ {kind:"TakeCareCostReview", card:"pesee", sub:"Une pesée du Nutri : ce que son périmètre réserve sans l'utiliser, ce que le récupérer ferait gagner, et où il en est de sa Ration. Pour l'instant, seule l'API est là : le contrôleur qui lance les revues arrive ensuite.", spec:"20-nutri.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareCostReview
+metadata:
+  name: weighing-by-hand
+  namespace: takecare-system
+spec:
+  nutriRef: { kind: TakeCareNutri, name: nutri }
+  trigger: OnDemand  # Schedule | OnDemand
+  window: 168h`},
  {kind:"TakeCareDemo", card:"terrain", sub:"Le Terrain d'entraînement de la démo : le décor billing-api et l'incident à rejouer.", spec:"03-demo.md", yaml:`apiVersion: takecare.agaetis.fr/v1alpha1
 kind: TakeCareDemo
 metadata:

@@ -478,6 +478,7 @@ spec:
                   - cloud
                   - code
                   - releases
+                  - cost
                   type: string
                 minItems: 1
                 type: array

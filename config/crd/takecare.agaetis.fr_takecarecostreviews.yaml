@@ -1,0 +1,1029 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+    helm.sh/resource-policy: keep
+  name: takecarecostreviews.takecare.agaetis.fr
+spec:
+  group: takecare.agaetis.fr
+  names:
+    categories:
+    - takecare
+    kind: TakeCareCostReview
+    listKind: TakeCareCostReviewList
+    plural: takecarecostreviews
+    singular: takecarecostreview
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.trigger
+      name: Trigger
+      type: string
+    - jsonPath: .status.findingsTotal
+      name: Findings
+      type: integer
+    - jsonPath: .status.savings.label
+      name: Savings
+      type: string
+    - jsonPath: .status.ration.label
+      name: Ration
+      type: string
+    - jsonPath: .status.published.ok
+      name: Published
+      type: boolean
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TakeCareCostReview is one review by the Nutri: what its scope reserves
+          and does not use, what that would win back, and where it stands against
+          the Ration.
+
+          Only the API is here so far. The controller that runs the reviews comes
+          next: until then, a TakeCareCostReview is checked and stored, and never
+          runs.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              TakeCareCostReviewSpec records what a review answers. The operator, or a
+              person for an on-demand review, writes it once; it never changes.
+            properties:
+              level:
+                description: |-
+                  The Nutri's effective level when the review was created. Empty on a
+                  review made by hand: the Nutri's effective level when it starts.
+                enum:
+                - Apprentice
+                - Practitioner
+                - Expert
+                type: string
+              nutriRef:
+                description: NutriRef names the Nutri of a cost review, in the review's
+                  namespace.
+                properties:
+                  kind:
+                    enum:
+                    - TakeCareNutri
+                    type: string
+                  name:
+                    maxLength: 47
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              silent:
+                description: Silent reviews are never published (status only), for
+                  the bench.
+                type: boolean
+              trigger:
+                default: OnDemand
+                description: CostReviewTrigger says what started a cost review (spec
+                  20 §4).
+                enum:
+                - Schedule
+                - OnDemand
+                type: string
+              window:
+                description: |-
+                  The time the review looks back over. Empty on a review made by hand:
+                  the Nutri's review.window when it starts.
+                maxLength: 32
+                type: string
+                x-kubernetes-validations:
+                - message: 'a review''s window is between 30m and 720h (30 days),
+                    in hours, minutes and seconds: a week is 168h, not 7d'
+                  rule: self.matches('^([0-9]+[hms])+$') && duration(self) >= duration('30m')
+                    && duration(self) <= duration('720h')
+            required:
+            - nutriRef
+            type: object
+            x-kubernetes-validations:
+            - message: the spec of a cost review is immutable
+              rule: self == oldSelf
+          status:
+            description: |-
+              TakeCareCostReviewStatus is a review's run and what it weighed. Every
+              figure is the operator's, never the model's. A money field that is not
+              known is absent, never zero.
+            properties:
+              agents:
+                description: TakeCare's own agents over the window, as the platform
+                  measured them.
+                items:
+                  description: CostAgent is what one of TakeCare's own agents used
+                    over the window.
+                  properties:
+                    cost:
+                      description: Unset when its model has no pricing.
+                      maxLength: 32
+                      pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                      type: string
+                    currency:
+                      description: CostCurrency is an ISO 4217 code.
+                      maxLength: 3
+                      pattern: ^[A-Z]{3}$
+                      type: string
+                    name:
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    role:
+                      description: Its role's kind.
+                      maxLength: 63
+                      pattern: ^TakeCare[A-Za-z]+$
+                      type: string
+                    tokens:
+                      format: int64
+                      minimum: 0
+                      type: integer
+                  required:
+                  - name
+                  - role
+                  - tokens
+                  type: object
+                maxItems: 100
+                type: array
+                x-kubernetes-list-type: atomic
+              agentsOmitted:
+                description: The agents past the first 100.
+                format: int32
+                minimum: 0
+                type: integer
+              attempts:
+                description: |-
+                  How many times the run was started: a task lost to a restart is
+                  retried once, then the run fails with the reason.
+                format: int32
+                minimum: 0
+                type: integer
+              blindSpots:
+                description: What the review could not weigh or price, with the reason.
+                items:
+                  description: CostBlindSpot is what a review could not weigh or price.
+                  properties:
+                    family:
+                      description: |-
+                        What was asked and not had, as the catalog names it. Empty: all
+                        that the reason touches.
+                      maxLength: 63
+                      pattern: ^[A-Za-z0-9_-]+$
+                      type: string
+                    namespace:
+                      description: 'Empty: the whole scope.'
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    reason:
+                      description: |-
+                        CostBlindSpotReason says why something was not weighed or priced: a
+                        closed list (spec 20 §5.7).
+                      enum:
+                      - ConnectorMissing
+                      - ConnectorNotReady
+                      - MetricsRouteUnproven
+                      - KubeStateMetricsMissing
+                      - ContainerMetricsMissing
+                      - NetworkMetricsMissing
+                      - AnswerCut
+                      - SeriesBound
+                      - PartialWindow
+                      - CostRouteUnproven
+                      - CostSourceUnreachable
+                      - CostClusterUnknown
+                      - CostNoAllocation
+                      - CostAnswerTooLarge
+                      - CostWindowShort
+                      - CostNamespaceUnpriced
+                      - UsageNotScraped
+                      type: string
+                  required:
+                  - reason
+                  type: object
+                maxItems: 1000
+                type: array
+                x-kubernetes-list-type: atomic
+              blindSpotsOmitted:
+                description: The blind spots past the first 1,000.
+                format: int32
+                minimum: 0
+                type: integer
+              completedAt:
+                format: date-time
+                type: string
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              costRoutes:
+                description: |-
+                  What the review's canaries found on the argument rule of each of its
+                  Nutri's cost routes, by connector, written before any price is read.
+                  A route the review sent no canary to has no entry.
+                items:
+                  description: |-
+                    CostRouteProof is what a review's canaries found on the argument rule of
+                    one cost route (spec 20 §6.4). It holds for the rule of that digest on
+                    that connector, and for no other.
+                  properties:
+                    checkedAt:
+                      description: When the last canary was answered.
+                      format: date-time
+                      type: string
+                    connector:
+                      description: The cost connector the route leads to.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    ruleDigest:
+                      description: |-
+                        The digest of the rule the canaries met: its policy's UID and
+                        generation, and its expression.
+                      maxLength: 71
+                      pattern: ^sha256:[a-f0-9]{64}$
+                      type: string
+                    verdict:
+                      description: MetricsRouteVerdict is what the gateway did with
+                        the canaries of a review.
+                      enum:
+                      - Proven
+                      - LetThrough
+                      - ToolListRefused
+                      - NotChecked
+                      type: string
+                  required:
+                  - checkedAt
+                  - connector
+                  - ruleDigest
+                  - verdict
+                  type: object
+                maxItems: 4
+                type: array
+                x-kubernetes-list-map-keys:
+                - connector
+                x-kubernetes-list-type: map
+              costSources:
+                description: |-
+                  Which source was asked for which namespaces; empty without a cost
+                  source.
+                items:
+                  description: CostSourceUse is what a review took from one cost source.
+                  properties:
+                    clusterId:
+                      description: CostClusterID is the name an OpenCost gives a cluster
+                        (its CLUSTER_ID).
+                      maxLength: 63
+                      pattern: ^[A-Za-z0-9._-]+$
+                      type: string
+                    connector:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    ignored:
+                      description: The namespaces its entry names outside the scope.
+                      items:
+                        description: Namespace is a Kubernetes namespace name.
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      maxItems: 64
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    namespaces:
+                      description: The namespaces of the scope it was asked to price.
+                      items:
+                        description: Namespace is a Kubernetes namespace name.
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      maxItems: 64
+                      type: array
+                      x-kubernetes-list-type: atomic
+                  required:
+                  - clusterId
+                  - connector
+                  type: object
+                maxItems: 4
+                type: array
+                x-kubernetes-list-map-keys:
+                - connector
+                x-kubernetes-list-type: map
+              degraded:
+                description: |-
+                  Set when the run went on without some of its sources (a connector
+                  down): the output says so, the run is not failed for it.
+                properties:
+                  connectors:
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                  reason:
+                    type: string
+                type: object
+              engine:
+                description: |-
+                  Which engine ran it. Free strings: the engine is not an API concept,
+                  only something the operator records (ADR 0007).
+                properties:
+                  agent:
+                    type: string
+                  kind:
+                    type: string
+                  taskID:
+                    type: string
+                type: object
+              evaluatedAt:
+                description: When the figures were read.
+                format: date-time
+                type: string
+              findings:
+                description: The first 100, the largest saving first.
+                items:
+                  description: |-
+                    CostFinding is one check's result, built by the collector; only its text
+                    is the agent's. It carries keys, names and quantities.
+                  properties:
+                    check:
+                      description: |-
+                        CostCheck is a check of the catalog (spec 20 §5). NUT-06 and NUT-07 are
+                        kept for later.
+                      enum:
+                      - NUT-01
+                      - NUT-02
+                      - NUT-03
+                      - NUT-04
+                      - NUT-05
+                      - NUT-08
+                      type: string
+                    container:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    firstSeen:
+                      format: date-time
+                      type: string
+                    floor:
+                      description: CostFloor says what set a recommendation.
+                      enum:
+                      - none
+                      - Coach
+                      - Minimum
+                      type: string
+                    floorReason:
+                      description: |-
+                        Why nothing is recommended when the Coach's floor is not known: the
+                        Coach's own reason, or CoachNotReconciled when its status is behind
+                        its spec.
+                      enum:
+                      - NotReviewed
+                      - PeakChanged
+                      - ProjectionBlind
+                      - FloorTooLarge
+                      - ProjectionByReplicas
+                      - CoachNotReconciled
+                      type: string
+                    id:
+                      description: |-
+                        <check>/<namespace>/<kind>/<name>[/<container>], stable across
+                        reviews; past 253 characters, <check>/<hash>.
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^NUT-[0-9]{2}(/[A-Za-z0-9._-]+){1,4}$
+                      type: string
+                    object:
+                      description: ObjectReference names a Kubernetes object.
+                      properties:
+                        group:
+                          maxLength: 253
+                          type: string
+                        kind:
+                          maxLength: 63
+                          type: string
+                        name:
+                          maxLength: 253
+                          type: string
+                        namespace:
+                          maxLength: 63
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    peakWindow:
+                      description: |-
+                        True inside the window of a peak the Coach prepares: no reduction
+                        then.
+                      type: boolean
+                    reason:
+                      description: CostFindingReason is a check's fixed key.
+                      enum:
+                      - CPURequestAboveUsage
+                      - MemoryRequestAboveUsage
+                      - Idle
+                      - NeverAvailable
+                      - NotMounted
+                      - FixedReplicasAboveNeed
+                      type: string
+                    recommended:
+                      description: |-
+                        Unset when there is none: a workload idle or never available, a
+                        claim never mounted, the Coach's floor not known, or a peak on.
+                      properties:
+                        cpu:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        memory:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        replicas:
+                          format: int32
+                          minimum: 0
+                          type: integer
+                      type: object
+                    replicas:
+                      description: The window's mean, rounded up.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    requested:
+                      description: Per replica, or the claim's size.
+                      properties:
+                        cpu:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        memory:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        storage:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      type: object
+                    saving:
+                      description: CostSaving is what a finding wins back, and its
+                        price.
+                      properties:
+                        currency:
+                          description: CostCurrency is an ISO 4217 code.
+                          maxLength: 3
+                          pattern: ^[A-Z]{3}$
+                          type: string
+                        monthly:
+                          description: Only when priced, as the currency.
+                          maxLength: 32
+                          pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                          type: string
+                        quantity:
+                          description: |-
+                            CostWonBack is what a finding wins back, all replicas together: cores,
+                            GiB and GiB.
+                          properties:
+                            cpu:
+                              description: |-
+                                CostFigure is a figure the operator computed, written as a decimal
+                                string, with at most six decimals.
+                              maxLength: 32
+                              pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                              type: string
+                            memory:
+                              description: |-
+                                CostFigure is a figure the operator computed, written as a decimal
+                                string, with at most six decimals.
+                              maxLength: 32
+                              pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                              type: string
+                            storage:
+                              description: |-
+                                CostFigure is a figure the operator computed, written as a decimal
+                                string, with at most six decimals.
+                              maxLength: 32
+                              pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                              type: string
+                          type: object
+                      required:
+                      - quantity
+                      type: object
+                    text:
+                      description: The agent's explanation.
+                      maxLength: 512
+                      type: string
+                    unitPrice:
+                      description: Only when priced.
+                      properties:
+                        cpuCoreHour:
+                          description: |-
+                            CostFigure is a figure the operator computed, written as a decimal
+                            string, with at most six decimals.
+                          maxLength: 32
+                          pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                          type: string
+                        memoryGiBHour:
+                          description: |-
+                            CostFigure is a figure the operator computed, written as a decimal
+                            string, with at most six decimals.
+                          maxLength: 32
+                          pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                          type: string
+                      type: object
+                    used:
+                      description: |-
+                        Per replica, of the busiest one; for NUT-08, of all the replicas
+                        together.
+                      properties:
+                        cpu:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        memory:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        storage:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      type: object
+                  required:
+                  - check
+                  - id
+                  - object
+                  - reason
+                  type: object
+                maxItems: 100
+                type: array
+                x-kubernetes-list-type: atomic
+              findingsOmitted:
+                description: The findings past the first 100.
+                format: int32
+                minimum: 0
+                type: integer
+              findingsTotal:
+                description: 'Every finding, those omitted included: the FINDINGS
+                  column.'
+                format: int32
+                minimum: 0
+                type: integer
+              ignored:
+                description: 'The objects left out by the label takecare.agaetis.fr/nutri:
+                  ignore.'
+                format: int32
+                minimum: 0
+                type: integer
+              metricsRoute:
+                description: |-
+                  What the review's canaries found on the argument rule of its Nutri's
+                  metrics route, written before any query. Unset when the review sent
+                  no canary there.
+                properties:
+                  checkedAt:
+                    description: When the last canary was answered.
+                    format: date-time
+                    type: string
+                  connector:
+                    description: The metrics connector the route leads to.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  ruleDigest:
+                    description: |-
+                      The digest of the rule the canaries met: its policy's UID and
+                      generation, and its expression.
+                    maxLength: 71
+                    pattern: ^sha256:[a-f0-9]{64}$
+                    type: string
+                  verdict:
+                    description: MetricsRouteVerdict is what the gateway did with
+                      the canaries of a review.
+                    enum:
+                    - Proven
+                    - LetThrough
+                    - ToolListRefused
+                    - NotChecked
+                    type: string
+                required:
+                - checkedAt
+                - connector
+                - ruleDigest
+                - verdict
+                type: object
+              monthlyCost:
+                description: The totals' sum, in the Nutri's currency. Only when priced.
+                maxLength: 32
+                pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                description: |-
+                  RunPhase is where a run of an agent role stands. The shared phases are
+                  below; each record kind validates its own set, which may add phases.
+                type: string
+              pricing:
+                description: CostPricing says whether a review carries money (spec
+                  20 §4).
+                enum:
+                - Priced
+                - NoCostSource
+                - PricesUnavailable
+                type: string
+              published:
+                description: |-
+                  The publication through the Nutri's report connector: unset while
+                  the operator still has to publish, or says why nothing is published.
+                properties:
+                  connector:
+                    type: string
+                  destination:
+                    type: string
+                  ok:
+                    type: boolean
+                  reason:
+                    type: string
+                required:
+                - ok
+                type: object
+              ration:
+                description: Absent without a Ration.
+                properties:
+                  label:
+                    description: |-
+                      The RATION column: the line with the highest percent, the lines
+                      over, or unknown.
+                    maxLength: 63
+                    type: string
+                  lines:
+                    description: One per stated line, in the order cpu, memory, storage,
+                      monthly.
+                    items:
+                      description: CostRationLine compares one stated line of the
+                        Ration with its total.
+                      properties:
+                        incomplete:
+                          description: 'The total is not known: a partial one would
+                            look like room left.'
+                          type: boolean
+                        line:
+                          description: CostLine is a line of a review's totals or
+                            of its Ration.
+                          enum:
+                          - cpu
+                          - memory
+                          - storage
+                          - monthly
+                          maxLength: 16
+                          type: string
+                        ration:
+                          description: The Ration's line, in cores, GiB or the currency.
+                          maxLength: 32
+                          pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                          type: string
+                        total:
+                          description: In the same unit.
+                          maxLength: 32
+                          pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                          type: string
+                        used:
+                          description: The total over the Ration, in percent, rounded
+                            down.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                      required:
+                      - line
+                      - ration
+                      type: object
+                      x-kubernetes-validations:
+                      - message: a line carries its total and its used percent, or
+                          is incomplete
+                        rule: 'has(self.incomplete) && self.incomplete ? !has(self.total)
+                          && !has(self.used) : has(self.total) && has(self.used)'
+                    maxItems: 4
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - line
+                    x-kubernetes-list-type: map
+                required:
+                - label
+                - lines
+                type: object
+              reason:
+                description: |-
+                  Why the run is in its phase: for Failed, TimedOut and Dropped, why it
+                  ended; for Queued, why it waits (DocNotRunnable, WaitingForSlot).
+                type: string
+              savings:
+                description: |-
+                  CostSavings sums what the findings win back, each object and resource
+                  once.
+                properties:
+                  currency:
+                    description: CostCurrency is an ISO 4217 code.
+                    maxLength: 3
+                    pattern: ^[A-Z]{3}$
+                    type: string
+                  label:
+                    description: 'The SAVINGS column: the money when priced, else
+                      the quantities.'
+                    maxLength: 253
+                    type: string
+                  monthly:
+                    description: Only when priced, as the two fields below.
+                    maxLength: 32
+                    pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                    type: string
+                  monthlyIncomplete:
+                    description: |-
+                      True when a part of the scope has no price: it stands for
+                      status.monthlyCost too.
+                    type: boolean
+                  resources:
+                    description: |-
+                      CostQuantities are resources won back: cores, GiB and GiB. A zero is
+                      written, never left out.
+                    properties:
+                      cpu:
+                        description: |-
+                          CostFigure is a figure the operator computed, written as a decimal
+                          string, with at most six decimals.
+                        maxLength: 32
+                        pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                        type: string
+                      memory:
+                        description: |-
+                          CostFigure is a figure the operator computed, written as a decimal
+                          string, with at most six decimals.
+                        maxLength: 32
+                        pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                        type: string
+                      storage:
+                        description: |-
+                          CostFigure is a figure the operator computed, written as a decimal
+                          string, with at most six decimals.
+                        maxLength: 32
+                        pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                        type: string
+                    required:
+                    - cpu
+                    - memory
+                    - storage
+                    type: object
+                  resourcesIncomplete:
+                    description: |-
+                      True when some of the scope could not be read: these quantities, and
+                      the requests in status.totals, are then the least there is.
+                    type: boolean
+                required:
+                - label
+                - resources
+                - resourcesIncomplete
+                type: object
+              sendContextID:
+                description: |-
+                  The context ID of the review's last send to the engine, written
+                  before the send: after an operator restart, the task that send may
+                  have opened is looked up by it before any new send.
+                maxLength: 64
+                pattern: ^[A-Za-z0-9-]+$
+                type: string
+              startedAt:
+                format: date-time
+                type: string
+              summary:
+                description: The agent's text.
+                maxLength: 2048
+                type: string
+              top:
+                description: |-
+                  The findings the report shows, by id, in the agent's order. Unset:
+                  the first ten of findings.
+                items:
+                  maxLength: 253
+                  type: string
+                maxItems: 10
+                type: array
+                x-kubernetes-list-type: atomic
+              totals:
+                description: What the scope reserves and uses, and its cost a month
+                  when priced.
+                items:
+                  description: CostTotal is what the scope reserves and uses of one
+                    resource.
+                  properties:
+                    monthlyCost:
+                      description: |-
+                        Only when priced. On the line other, it may be below zero: OpenCost's
+                        total carries adjustments its lines do not.
+                      maxLength: 32
+                      pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                      type: string
+                    requested:
+                      description: |-
+                        CostFigure is a figure the operator computed, written as a decimal
+                        string, with at most six decimals.
+                      maxLength: 32
+                      pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                      type: string
+                    resource:
+                      description: CostLine is a line of a review's totals or of its
+                        Ration.
+                      enum:
+                      - cpu
+                      - memory
+                      - storage
+                      - other
+                      maxLength: 16
+                      type: string
+                    unit:
+                      enum:
+                      - cores
+                      - GiB
+                      type: string
+                    used:
+                      description: The 95th percentile for the CPU, the maximum for
+                        the memory.
+                      maxLength: 32
+                      pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+                      type: string
+                  required:
+                  - resource
+                  type: object
+                maxItems: 4
+                type: array
+                x-kubernetes-list-map-keys:
+                - resource
+                x-kubernetes-list-type: map
+              traceID:
+                type: string
+              usage:
+                description: Usage is the model usage of one run.
+                properties:
+                  approximate:
+                    description: |-
+                      True when the usage could not be attributed to this run alone: runs
+                      overlapped, or another role shares the model (spec 02 §5).
+                    type: boolean
+                  cachedInputTokens:
+                    format: int64
+                    type: integer
+                  estimatedCost:
+                    description: Estimated cost with its currency, for example "0.0093
+                      USD".
+                    type: string
+                  inputTokens:
+                    format: int64
+                    type: integer
+                  modelCalls:
+                    format: int64
+                    type: integer
+                  outputTokens:
+                    format: int64
+                    type: integer
+                required:
+                - inputTokens
+                - modelCalls
+                - outputTokens
+                type: object
+              window:
+                description: CostReviewWindow is the time a review read.
+                properties:
+                  covered:
+                    description: |-
+                      How much of it the metrics cover, in percent. Unset when it could
+                      not be measured.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
+                  end:
+                    format: date-time
+                    type: string
+                  start:
+                    format: date-time
+                    type: string
+                required:
+                - end
+                - start
+                type: object
+            type: object
+            x-kubernetes-validations:
+            - message: phase must be Queued, Running, Completed, Failed or Dropped
+              rule: '!has(self.phase) || self.phase in [''Queued'', ''Running'', ''Completed'',
+                ''Failed'', ''Dropped'']'
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: a cost review's name is at most 63 characters
+          optionalOldSelf: true
+          rule: oldSelf.hasValue() || size(self.metadata.name) <= 63
+    served: true
+    storage: true
+    subresources:
+      status: {}

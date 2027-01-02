@@ -68,6 +68,8 @@ const (
 	wantKind            = "kind"
 	caseUnknownRoleKind = "unknown role kind"
 	colTrigger          = "Trigger"
+	colLastReview       = "Last review"
+	colFindings         = "Findings"
 )
 
 var (
@@ -164,16 +166,18 @@ func TestCRDsExposeTheStaff(t *testing.T) {
 		{"takecarerangers.takecare.agaetis.fr", "tcranger", apiextensionsv1.ClusterScoped, []string{colLevel, colNickname, "Enforcing", colReady, colAge}},
 		{"takecareintendants.takecare.agaetis.fr", "tcintendant", apiextensionsv1.NamespaceScoped, []string{colLevel, colNickname, colReady, "Last survey", colAge}},
 		{"takecaresurveys.takecare.agaetis.fr", "tcsurvey", apiextensionsv1.NamespaceScoped, []string{"Intendant", colTrigger, colPhase, "Revision", "Proposals", colPublished, colAge}},
-		{"takecarekines.takecare.agaetis.fr", "tckine", apiextensionsv1.NamespaceScoped, []string{colLevel, colNickname, colReady, "Last review", colAge}},
+		{"takecarekines.takecare.agaetis.fr", "tckine", apiextensionsv1.NamespaceScoped, []string{colLevel, colNickname, colReady, colLastReview, colAge}},
 		{"takecarereviews.takecare.agaetis.fr", "tcreview", apiextensionsv1.NamespaceScoped, []string{colPhase, colTrigger, "Incident", "Actions", "Open", colPublished, colAge}},
 		{"takecaremecanos.takecare.agaetis.fr", "tcmecano", apiextensionsv1.NamespaceScoped, []string{colLevel, colNickname, colReady, "Last maintenance", colAge}},
-		{"takecaremaintenances.takecare.agaetis.fr", "", apiextensionsv1.NamespaceScoped, []string{colPhase, colTrigger, "Findings", "Now", "PR", colPublished, colAge}},
+		{"takecaremaintenances.takecare.agaetis.fr", "", apiextensionsv1.NamespaceScoped, []string{colPhase, colTrigger, colFindings, "Now", "PR", colPublished, colAge}},
 		{"takecareverdicts.takecare.agaetis.fr", "tcverdict", apiextensionsv1.NamespaceScoped, []string{"Target", "Value", "Actor", "Recorded", colAge}},
 		{"takecareapprovedlists.takecare.agaetis.fr", "tcapprovedlist", apiextensionsv1.ClusterScoped, []string{"Issuers", "Callers", colReady, colAge}},
 		{"takecareguides.takecare.agaetis.fr", "tcguide", apiextensionsv1.NamespaceScoped, []string{colLevel, colNickname, colReady, "Rope", colAge}},
 		{"takecareconversations.takecare.agaetis.fr", "tcconversation", apiextensionsv1.NamespaceScoped, []string{"Guide", "Mode", "Channel", "Caller", "Turns", "Outcome", colAge}},
-		{"takecarecoaches.takecare.agaetis.fr", "tccoach", apiextensionsv1.NamespaceScoped, []string{colLevel, colNickname, colReady, "Last review", colAge}},
-		{"takecarepeakreviews.takecare.agaetis.fr", "", apiextensionsv1.NamespaceScoped, []string{colPhase, colTrigger, "Peak", "Verdict", "Findings", "Gives", colPublished, colAge}},
+		{"takecarecoaches.takecare.agaetis.fr", "tccoach", apiextensionsv1.NamespaceScoped, []string{colLevel, colNickname, colReady, colLastReview, colAge}},
+		{"takecarepeakreviews.takecare.agaetis.fr", "", apiextensionsv1.NamespaceScoped, []string{colPhase, colTrigger, "Peak", "Verdict", colFindings, "Gives", colPublished, colAge}},
+		{"takecarenutris.takecare.agaetis.fr", "tcnutri", apiextensionsv1.NamespaceScoped, []string{colLevel, colNickname, colReady, colLastReview, colAge}},
+		{"takecarecostreviews.takecare.agaetis.fr", "", apiextensionsv1.NamespaceScoped, []string{colPhase, colTrigger, colFindings, "Savings", "Ration", colPublished, colAge}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.crd, func(t *testing.T) {

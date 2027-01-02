@@ -809,6 +809,21 @@ addons:
     egress:
       excludedCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
       proxy: null
+  # -- A connector to your OpenCost, for the Nutri (spec 20 §6.1): what
+  # namespaces and workloads cost. It deploys nothing: OpenCost is yours, as
+  # Prometheus is. Its two cost tools, get_allocation_costs and
+  # get_asset_costs, are declared read; its others are never given below
+  # Expert. Read by the Nutri's collector, never by an agent. The Nutri's
+  # controller comes next: until then, nothing reads this connector.
+  # @default -- see the keys below
+  opencost:
+    # -- Create the connector opencost, of type cost.
+    enabled: false
+    # -- REQUIRED when enabled: the URL of OpenCost's MCP server, port 8081
+    # in its chart, for example `http://opencost.opencost.svc:8081`. No user,
+    # password, query or fragment: an OpenCost behind a token needs a
+    # TakeCareConnector of your own, with an https URL and headersFrom.
+    url: ""
 
 # ---------------------------------------------------------------------------
 # Subcharts. Keys below are the upstream charts' own values.
