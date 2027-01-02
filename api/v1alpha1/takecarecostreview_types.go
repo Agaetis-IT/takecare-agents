@@ -376,8 +376,8 @@ type CostFinding struct {
 	// together.
 	// +optional
 	Used *CostAmounts `json:"used,omitempty"`
-	// Unset when there is none: a claim never mounted, the Coach's floor
-	// not known, or a peak on.
+	// Unset when there is none: a workload idle or never available, a
+	// claim never mounted, the Coach's floor not known, or a peak on.
 	// +optional
 	Recommended *CostRecommendation `json:"recommended,omitempty"`
 	// Only when priced.
