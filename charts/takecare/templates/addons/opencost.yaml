@@ -1,0 +1,25 @@
+{{- $a := .Values.addons.opencost }}
+{{- if $a.enabled }}
+{{- $ctx := dict "root" . "name" "opencost" }}
+# Add-on opencost: a connector to an OpenCost that already runs (spec 20
+# §6.1). It deploys nothing. OpenCost is not TakeCare's and annotates none
+# of its tools, so the two the Nutri's collector calls are declared read
+# here; its other tools stay act (spec 05).
+apiVersion: takecare.agaetis.fr/v1alpha1
+kind: TakeCareConnector
+metadata:
+  name: opencost
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takecare.addon.labels" $ctx | nindent 4 }}
+spec:
+  types: [cost]
+  description: "What namespaces and workloads cost, from OpenCost, read by the Nutri's collector (read-only)"
+  mcp:
+    url: {{ $a.url | quote }}
+  tools:
+    - name: get_allocation_costs
+      class: read
+    - name: get_asset_costs
+      class: read
+{{- end }}

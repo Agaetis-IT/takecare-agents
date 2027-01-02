@@ -31,7 +31,7 @@ A protection that is on by default goes only with a value written for it.
   "addons.kubernetes.enabled" "addons.kubernetes.readNodes" "addons.kubernetes.readNodePools" "addons.kubernetes.readRBAC"
   "addons.prometheus.enabled" "addons.reportSlack.enabled" "addons.reportLog.enabled" "addons.demoCorpus.enabled"
   "addons.map.enabled" "addons.map.demo" "addons.history.enabled" "addons.code.enabled" "addons.codePropose.enabled"
-  "addons.releases.enabled" "rope.enabled" "demo.mecano.enabled"
+  "addons.releases.enabled" "addons.opencost.enabled" "rope.enabled" "demo.mecano.enabled"
   "kagent.controller.substrate.enabled" "kagent.database.postgres.bundled.enabled")) }}
 {{- if and .Values.kagent.enabled (ne .Values.platform.engine.namespace .Values.kagent.namespaceOverride) }}
 {{- fail (printf "platform.engine.namespace (%q) must equal kagent.namespaceOverride (%q): the operator writes the engine's objects where the platform says, and its Roles are rendered where kagent runs" .Values.platform.engine.namespace .Values.kagent.namespaceOverride) }}
@@ -278,6 +278,16 @@ it may hold a password.
 {{- if and .egressCIDRs .egress.proxy }}
 {{- fail "addons.releases.egressCIDRs and addons.releases.egress.proxy are exclusive: one way out" }}
 {{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.addons.opencost.enabled }}
+{{- $url := toString (.Values.addons.opencost.url | default "") }}
+{{- if not $url }}
+{{- fail "addons.opencost.url is REQUIRED: the MCP server of your OpenCost, port 8081 in its chart" }}
+{{- end }}
+{{- /* Never printed: it may hold a password. */}}
+{{- if or (not (regexMatch `^https?://([A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?(/[^?#@\s]*)?$` $url)) (gt (len $url) 2048) }}
+{{- fail "addons.opencost.url (not shown here) must be http:// or https://, a host, and optionally a port and a path: no user or password, no query, no fragment" }}
 {{- end }}
 {{- end }}
 {{- if and .Values.addons.reportSlack.enabled .Values.addons.reportLog.enabled }}

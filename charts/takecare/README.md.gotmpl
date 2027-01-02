@@ -127,6 +127,14 @@ These are requirements, not recommendations ([ADR 0007](../../docs/adr/0007-agen
 - **Tokens.** Public sources need none. A private one names a Secret in `tokenSecretRef` (`name`, `key`, default `token`), mounted on the releases server's pod only; the connector shows the Secret's name, never its content. With `username` (a Harbor or Artifactory robot account, `oci` and `helm` only), the token is sent as basic credentials; otherwise as a Bearer token, or `PRIVATE-TOKEN` on GitLab. A Bearer token goes to the registry only, never to a token realm: an `oci` source whose registry answers with a token realm (Docker Hub) needs `username` for its token to be used there. Give it read access to the tags, index or releases, nothing more.
 - **Components.** A `github`, `gitlab` or `endoflife` source serves only the names its `components` list, each `{match, name}`: `match` is a Map key, an image repository or a chart name of your inventory, `name` the project or product on that source.
 
+## The opencost add-on: what the workloads cost
+
+`addons.opencost` (off by default) declares a connector to an [OpenCost](https://opencost.io) you already run, for the Nutri ([spec 20 §6](../../docs/specs/20-nutri.md)). It deploys nothing and renders one `TakeCareConnector`, `opencost`, of type `cost`. The Nutri's controller comes next: until then, the connector is discovered and nothing reads it.
+
+- **Your OpenCost.** `addons.opencost.url` is its MCP server, built into OpenCost and on by default in its chart, on port 8081: `http://opencost.opencost.svc:8081` for a release `opencost` in the namespace `opencost`. If your NetworkPolicies close that namespace, let in the operator's pods and the gateway's.
+- **Two tools, declared read.** OpenCost says of none of its tools whether it only reads. The connector declares `get_allocation_costs` and `get_asset_costs` read; `get_cloud_costs` and `get_efficiency` stay `act`, refused below `Expert`.
+- **Several, or one behind a token.** The preset is one OpenCost without a token. For another, write a `TakeCareConnector` of type `cost` yourself, with its tools declared as above and its token in `headersFrom`.
+
 ## The Rope: the Guide's endpoint outside the cluster
 
 `rope.enabled` (off by default) creates the Rope's Gateway ([spec 16 §5](../../docs/specs/16-guide.md), [ADR 0027](../../docs/adr/0027-rope-external-tls-listener.md)): TakeCare's only endpoint reachable from outside the administration cluster, through which the teams' assistants call the Guide and the people it names converse with it with `takecare guide` ([talking with it yourself](../../docs/how-to/guide.md#talking-with-it-yourself)). Off, nothing of it is rendered and nothing is exposed. On, it needs `networkPolicies.enabled` (the chart refuses to render otherwise) and the bundled agentgateway (`agentgateway.enabled`). How the teams use the Guide, and its bench: [docs/how-to/guide.md](../../docs/how-to/guide.md).
