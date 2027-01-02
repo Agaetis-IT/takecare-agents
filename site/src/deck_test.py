@@ -9,6 +9,7 @@ card that exists.
 """
 import json, pathlib, re, unittest
 
+import build
 from kind_cards import cards
 
 SRC = pathlib.Path(__file__).resolve().parent
@@ -17,19 +18,24 @@ IMG = SRC.parent / 'assets' / 'img'
 # The product's cards, in deck order. The deck holds these and nothing else:
 # any other key, in the cards or in a relation between them, fails below.
 PRODUCT = '''
-fam-agent intendant coach nutri guide doc kine mecano
+fam-agent doc kine mecano coach nutri guide intendant
 fam-guard ranger psy pisteur
-fam-outil jumelles dossard journal barometre dynamite chrono balance boussole
-corde bip moniteur table catalogues
-fam-rapport releve trace observation bulletin score pesee itineraire
-ordonnance bilan visite
-fam-consigne carte registre balises therapie permis programme ration topo
-trousse reeduc planning
+fam-outil bip moniteur table catalogues chrono balance boussole corde
+jumelles dossard journal barometre dynamite
+fam-rapport ordonnance bilan visite score pesee itineraire releve trace
+observation bulletin
+fam-consigne trousse reeduc planning programme ration topo carte registre
+balises therapie permis
 fam-lieu campdebase terrain archives reserve sac
 fam-ground kubernetes azure aws gcp vsphere
 fam-exo relais bootcamp stresstest
 fam-hum plateforme equipes talkie
 '''.split()
+
+# The roles in the order every list of the site follows, decided by the product
+# owner: the agents by pillar (Heal, Prepare, Govern), then the guardrails.
+AGENTS = ['doc', 'kine', 'mecano', 'coach', 'nutri', 'guide', 'intendant']
+GUARDS = ['ranger', 'psy', 'pisteur']
 
 
 def js_object(name, text):
@@ -56,6 +62,41 @@ class Deck(unittest.TestCase):
         for k in self.fr:
             for field in ('fam', 'of', 'owner', 'members', 'avec', 'outils', 'rapport', 'consignes'):
                 self.assertEqual(self.fr[k].get(field), self.en[k].get(field), f'{k}.{field}')
+
+    def test_the_roles_keep_one_order_in_both_languages(self):
+        for lang, deck in (('fr', self.fr), ('en', self.en)):
+            self.assertEqual(rows(lang), {'agent': AGENTS, 'guard': GUARDS}, lang)
+            self.assertEqual([k for k, c in deck.items() if c['fam'] in ('agent', 'guard')], AGENTS + GUARDS, lang)
+            # the tools, reports and instructions follow their agent, the guardrails' after the agents'
+            for fam in ('outil', 'rapport', 'consigne'):
+                owners = [(AGENTS + GUARDS).index(c['owner']) for c in deck.values() if c['fam'] == fam]
+                self.assertEqual(len(set(owners)), 10, f'{lang}: {fam}')
+                self.assertEqual(owners, sorted(owners), f'{lang}: {fam}')
+            # and so do the tools a ground's card shows
+            tools = deck['fam-outil']['members']
+            for k in deck['fam-ground']['members']:
+                self.assertEqual(deck[k]['avec'], [x for x in tools if x in deck[k]['avec']], f'{lang}: {k}')
+
+    def test_the_pages_list_the_roles_in_that_order(self):
+        names = ['Doc', 'Kiné', 'Mécano', 'Coach', 'Nutri', 'Guide', 'Intendant', 'Ranger', 'Psy', 'Pisteur']
+        for lang, page in (('fr', self.template), ('en', build.english(self.template))):
+            lists = {
+                'badge': r'<b class="m">v[^<]* · ([^<]*)</b>',
+                'staff': r'(?:Le staff|The staff)</p>.*?<p class="lead">[^.]*\.([^;]*);',
+                'agents': r'(?:Disponibles :|Available:) (le Doc|the Doc)(.*?)</p>',
+                'chart': r'<b>(?:Disponible :|Available:)</b>(.*?)(?:Dossard|Bib)',
+                'models': r'^  const mb = (.*)$',
+                'benches': r'(?s)(make demo-bench N=5.*?)make demo-reset',
+            }
+            for where, pattern in lists.items():
+                m = re.search(pattern, page, re.M)
+                self.assertIsNotNone(m, f'{lang}: {where}')
+                said = re.findall('|'.join(names), ''.join(m.groups()))
+                got = [names.index(n) for n in dict.fromkeys(said)]
+                self.assertGreater(len(got), 2, f'{lang}: {where}')
+                self.assertEqual(got, sorted(got), f'{lang}: {where} says {said}')
+            self.assertIn('${["doc","kine","mecano","coach","nutri","guide"].map(pk)', page, lang)
+            self.assertIn('${who(["doc","kine","mecano","coach","nutri","guide","intendant"])}', page, lang)
 
     def test_every_relation_names_a_product_card(self):
         for lang, deck in (('fr', self.fr), ('en', self.en)):

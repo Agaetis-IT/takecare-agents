@@ -719,7 +719,7 @@ function oldHome(){
       <p class="lead">TakeCare Agents fait tourner un staff d'exploitation en agents IA dans votre cluster : dix rôles, chacun son métier. Chaque agent commence Apprenti, en lecture seule, et gagne son autonomie palier par palier. Et tous vos agents passent par les mêmes règles, ceux des éditeurs compris.</p>
       <div class="acts"><a class="btn pri" href="${REPO}" target="_blank" rel="noopener">Voir le dépôt GitHub ↗</a><a class="btn" href="#deck">Ouvrir le deck</a></div>
       <div class="badges">
-        <span class="badge"><span>version</span><b class="m">v0.10.0 · le Doc, le Ranger, l'Intendant, le Kiné, le Mécano, le Guide, le Pisteur et le Coach</b></span>
+        <span class="badge"><span>version</span><b class="m">v0.10.0 · le Doc, le Kiné, le Mécano, le Coach, le Guide, l'Intendant, le Ranger et le Pisteur</b></span>
         <span class="badge"><span>moteur</span><b class="o">kagent</b></span>
         <span class="badge"><span>passerelle</span><b class="o">agentgateway</b></span>
         <span class="badge"><span>licence</span><b class="y">Apache-2.0</b></span>
@@ -740,7 +740,7 @@ function oldHome(){
   </div></section>
 
   <section style="padding-top:1rem"><div class="wrap">
-    <div class="sec-head"><p class="eyebrow">Le staff</p><h2>Dix rôles. Trois piliers. Un deck.</h2><p class="lead">Sept agents IA et trois garde-fous, chacun avec son nom métier, son surnom et son matériel. Le Doc, le Ranger, l'Intendant, le Kiné, le Mécano, le Guide, le Pisteur et le Coach fonctionnent déjà ; les deux autres rôles ne sont pas encore codés.</p></div>
+    <div class="sec-head"><p class="eyebrow">Le staff</p><h2>Dix rôles. Trois piliers. Un deck.</h2><p class="lead">Sept agents IA et trois garde-fous, chacun avec son nom métier, son surnom et son matériel. Le Doc, le Kiné, le Mécano, le Coach, le Guide, l'Intendant, le Ranger et le Pisteur fonctionnent déjà ; les deux autres rôles ne sont pas encore codés.</p></div>
     <div class="pill-row">${roleCols}</div>
     
   </div></section>
@@ -884,7 +884,7 @@ function carte(k){
 
 function archi(){
   const tools = [["kubernetes","kubernetes"],["prometheus","prometheus"],[null,"map"],[null,"runbooks"],[null,"post-mortems"],[null,"history"],[null,"code"],[null,"propose"],[null,"Slack (publication)"]];
-  const mb = [["Doc · Kiné",["doc","kine"],"Un modèle puissant","Une enquête longue, beaucoup d'outils à interroger, un raisonnement à tenir."],["Guide",["guide"],"Un modèle rapide","Des réponses tirées de vos procédures, éventuellement sur un modèle hébergé chez vous."],["Coach · Nutri",["coach","nutri"],"Un modèle économe","Des analyses régulières de chiffres, où le coût compte plus que la finesse."],["Psy",["psy"],"Un autre modèle","Celui qui juge les réponses ne doit pas être celui qui les a écrites."]];
+  const mb = [["Doc · Kiné",["doc","kine"],"Un modèle puissant","Une enquête longue, beaucoup d'outils à interroger, un raisonnement à tenir."],["Coach · Nutri",["coach","nutri"],"Un modèle économe","Des analyses régulières de chiffres, où le coût compte plus que la finesse."],["Guide",["guide"],"Un modèle rapide","Des réponses tirées de vos procédures, éventuellement sur un modèle hébergé chez vous."],["Psy",["psy"],"Un autre modèle","Celui qui juge les réponses ne doit pas être celui qui les a écrites."]];
   const br = (l,t) => `<span class="brick">${l?`<img src="${lg(l)}" alt="">`:""}${t}</span>`;
   // the "under the hood" diagram: the cards' badges (img/pt) perched on its boxes, named by the deck's cards
   const pt = k => `${ASSETS}img/pt/${k}.webp`, nk = k => esc(byK[k].nick);
@@ -908,7 +908,7 @@ function archi(){
               <p>Dans votre Git : le Registre et la Carte, validés par vos collègues</p></div>
             <div class="r2 c1"><div class="va up left" aria-hidden="true"><span></span><small>traces</small></div></div>
             <div class="r2 c3"><div class="va lab-l" aria-hidden="true"><span></span><small>Dossards et Balises</small></div></div>
-            <div class="cbox cagents r3 c1"><div class="perch">${["coach","nutri","guide","doc","kine","mecano"].map(pk).join("")}</div><span class="lbl">Les agents</span>
+            <div class="cbox cagents r3 c1"><div class="perch">${["doc","kine","mecano","coach","nutri","guide"].map(pk).join("")}</div><span class="lbl">Les agents</span>
               <div class="tiles">${tile(" big","kagent","kagent")}</div>
               <p>kagent les fait tourner, chacun avec son Sac</p></div>
             <div class="r3 c2"><div class="ha" aria-hidden="true"><span></span></div></div>
@@ -934,7 +934,7 @@ function archi(){
     </figure>
     <div class="arch">
       <div class="layer"><div><b>takecare-operator</b><span>Go, kubebuilder</span></div><div class="cont">${br("kubernetes","opérateur")}<p>Traduit les ressources TakeCare en configuration des briques et en RBAC, déclenche le travail des agents et publie leurs résultats. Il n'installe rien et ne raisonne pas. Un cluster d'administration supervise plusieurs clusters de charge, chacun derrière son front mTLS. Des alertes d'autres outils lui parviendront par le Bip (prévu).</p></div></div>
-      <div class="layer"><div><b>Les agents</b><span>kagent, en A2A</span></div><div class="cont">${br("kagent","kagent")}${who(["doc","kine","mecano","coach","nutri","guide","intendant"])}<p>kagent fait tourner les sept agents, et ils se parlent en A2A : le Kiné part des enquêtes du Doc, par exemple. Chacun a sa ressource, son niveau et son modèle. Disponibles : le Doc, l'Intendant (son inventaire, ses propositions et leur résumé), le Kiné (ses revues après chaque incident), le Mécano (ses maintenances et ses pull requests brouillons), le Coach (ses revues avant et après vos pics) et le Guide, qui répond par la Corde aux assistants IA de vos équipes et, dans leur terminal, aux personnes que vous nommez.</p></div></div>
+      <div class="layer"><div><b>Les agents</b><span>kagent, en A2A</span></div><div class="cont">${br("kagent","kagent")}${who(["doc","kine","mecano","coach","nutri","guide","intendant"])}<p>kagent fait tourner les sept agents, et ils se parlent en A2A : le Kiné part des enquêtes du Doc, par exemple. Chacun a sa ressource, son niveau et son modèle. Disponibles : le Doc, le Kiné (ses revues après chaque incident), le Mécano (ses maintenances et ses pull requests brouillons), le Coach (ses revues avant et après vos pics), le Guide, qui répond par la Corde aux assistants IA de vos équipes et, dans leur terminal, aux personnes que vous nommez, et l'Intendant (son inventaire, ses propositions et leur résumé).</p></div></div>
       <div class="layer hl"><div><b>agentgateway</b><span>le seul point de contrôle</span></div><div class="cont">${br("agentgateway","agentgateway")}${who(["ranger","pisteur"])}<p>Chaque appel de modèle (la clé du fournisseur n'est jamais exposée, le coût est mesuré), chaque appel d'outil (autorisé outil par outil), chaque appel entre agents. Le Ranger y pose les Balises : les mêmes règles pour tous les agents. Le Pisteur vérifie, sans modèle, que rien ne la contourne et que rien n'est trop ouvert. Y faire passer aussi les agents de vos éditeurs est à venir.</p></div></div>
       <div class="side">
         <div class="layer" style="grid-template-columns:1fr"><div><b>Le modèle</b><span>compatible OpenAI, au choix</span></div><div class="cont">${[["mistral","Mistral"],["claude","Claude"],["openai","OpenAI"],["gemini","Gemini"],["vllm","vLLM"]].map(([l,t])=>br(l,t)).join("")}<p>Tout fournisseur compatible OpenAI, ou votre vLLM, déclaré dans TakeCarePlatform. À ce jour, un seul modèle a été mesuré au banc : <code>gemini-3.7-flash</code>.</p></div></div>
@@ -943,7 +943,7 @@ function archi(){
       <div class="layer"><div><b>Le matériel validé et la Carte</b><span>dans votre Git</span></div><div class="cont">${br("git","Git")}${who(["intendant"])}<p>L'Intendant recense les agents et les connecteurs en circulation, propose chaque entrée, que vos équipes transforment en pull request dans leur Git, et tient la Carte de l'infra. La liste du matériel épingle les serveurs MCP et les instructions validés : en Audit, par défaut, elle signale le reste ; en Enforce, rien d'autre n'équipe un agent.</p></div></div>
       <div class="layer"><div><b>La télémétrie</b><span>OpenTelemetry, dès le premier jour</span></div><div class="cont">${br(null,"OTLP")}${br(null,"Jaeger (démo)")}${br(null,"Grafana")}${who(["psy"])}<p>Une trace par action, selon les conventions GenAI. Le Psy les relira avec un modèle juge, jamais celui qu'il juge (prévu). En option, six tableaux de bord Grafana suivent le staff : son état, les enquêtes, les revues, les maintenances, les coûts et les garde-fous.</p></div></div>
     </div>
-    <p class="note">Le chart <code>takecare</code> installe l'opérateur, ses CRD et les briques tierces, avec un profil <code>prod</code> ou <code>demo</code>. <b>Disponible :</b> l'opérateur, le Doc, le Ranger, l'Intendant, le Kiné, le Mécano, le Coach, le Guide et sa Corde, le Pisteur, le Dossard des agents de TakeCare, la Carte, la liste du matériel, la passerelle, les connecteurs, la télémétrie, les tableaux de bord et la console takecare. Le reste est prévu. Les choix et leurs raisons sont dans les <a href="${REPO}/tree/main/docs/adr" target="_blank" rel="noopener">ADR du dépôt</a>.</p>
+    <p class="note">Le chart <code>takecare</code> installe l'opérateur, ses CRD et les briques tierces, avec un profil <code>prod</code> ou <code>demo</code>. <b>Disponible :</b> l'opérateur, le Doc, le Kiné, le Mécano, le Coach, le Guide et sa Corde, l'Intendant, le Ranger, le Pisteur, le Dossard des agents de TakeCare, la Carte, la liste du matériel, la passerelle, les connecteurs, la télémétrie, les tableaux de bord et la console takecare. Le reste est prévu. Les choix et leurs raisons sont dans les <a href="${REPO}/tree/main/docs/adr" target="_blank" rel="noopener">ADR du dépôt</a>.</p>
 
     <div class="sec-head" style="margin-top:4rem"><p class="eyebrow">Un modèle par rôle</p><h2>Chaque rôle a son travail, donc son modèle.</h2><p class="lead">Le modèle se choisit rôle par rôle (ADR 0004), et la passerelle mesure le coût de chaque appel. Les profils ci-dessous sont une illustration, <b>à mesurer</b> : seule la règle du Psy est écrite dans les specs.</p></div>
     <div class="models">${mb.map(([n,ks,t,d])=>`<div class="mb"><span class="avs">${ks.map(k=>`<a href="#carte-${k}"><img src="${av(k)}" alt="${esc(byK[k].nick)}"></a>`).join("")}</span><span class="n">${n}</span><b>${t}</b><p>${d}</p></div>`).join("")}</div>
@@ -1028,10 +1028,10 @@ function demarrer(){
 <span class="p">$</span> make demo-maintenance             <span class="c"># une maintenance du Mécano, avec son score</span>
 <span class="p">$</span> make demo-screens                 <span class="c"># Prometheus, Alertmanager, Jaeger, Grafana</span>
 <span class="p">$</span> make demo-bench N=5               <span class="c"># le banc de précision, sur l'incident en cours</span>
-<span class="p">$</span> make demo-bench-intendant N=5     <span class="c"># le banc de l'Intendant, sur la démo</span>
 <span class="p">$</span> make demo-bench-kine N=5          <span class="c"># le banc du Kiné, sur un diagnostic enregistré</span>
 <span class="p">$</span> make demo-bench-mecano N=5        <span class="c"># le banc du Mécano, sur le dépôt en retard</span>
 <span class="p">$</span> make demo-bench-coach N=5         <span class="c"># le banc du Coach, sur un pic joué</span>
+<span class="p">$</span> make demo-bench-intendant N=5     <span class="c"># le banc de l'Intendant, sur la démo</span>
 <span class="p">$</span> make demo-scenario SCENARIO=peak-ceiling   <span class="c"># le décor du Coach ; make demo-incident joue le pic</span>
 <span class="p">$</span> make demo-reset                   <span class="c"># le décor remis en état</span>
 <span class="p">$</span> make demo-down                    <span class="c"># on range tout</span></pre></div>
