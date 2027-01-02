@@ -172,6 +172,11 @@ spec:
                 maxItems: 100
                 type: array
                 x-kubernetes-list-type: atomic
+              agentsOmitted:
+                description: The agents past the first 100.
+                format: int32
+                minimum: 0
+                type: integer
               attempts:
                 description: |-
                   How many times the run was started: a task lost to a restart is
@@ -226,6 +231,11 @@ spec:
                 maxItems: 1000
                 type: array
                 x-kubernetes-list-type: atomic
+              blindSpotsOmitted:
+                description: The blind spots past the first 1,000.
+                format: int32
+                minimum: 0
+                type: integer
               completedAt:
                 format: date-time
                 type: string
@@ -287,6 +297,53 @@ spec:
                 type: array
                 x-kubernetes-list-map-keys:
                 - type
+                x-kubernetes-list-type: map
+              costRoutes:
+                description: |-
+                  What the review's canaries found on the argument rule of each of its
+                  Nutri's cost routes, by connector, written before any price is read.
+                  A route the review sent no canary to has no entry.
+                items:
+                  description: |-
+                    CostRouteProof is what a review's canaries found on the argument rule of
+                    one cost route (spec 20 §6.4). It holds for the rule of that digest on
+                    that connector, and for no other.
+                  properties:
+                    checkedAt:
+                      description: When the last canary was answered.
+                      format: date-time
+                      type: string
+                    connector:
+                      description: The cost connector the route leads to.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    ruleDigest:
+                      description: |-
+                        The digest of the rule the canaries met: its policy's UID and
+                        generation, and its expression.
+                      maxLength: 71
+                      pattern: ^sha256:[a-f0-9]{64}$
+                      type: string
+                    verdict:
+                      description: MetricsRouteVerdict is what the gateway did with
+                        the canaries of a review.
+                      enum:
+                      - Proven
+                      - LetThrough
+                      - ToolListRefused
+                      - NotChecked
+                      type: string
+                  required:
+                  - checkedAt
+                  - connector
+                  - ruleDigest
+                  - verdict
+                  type: object
+                maxItems: 4
+                type: array
+                x-kubernetes-list-map-keys:
+                - connector
                 x-kubernetes-list-type: map
               costSources:
                 description: |-
@@ -398,6 +455,19 @@ spec:
                       - Coach
                       - Minimum
                       type: string
+                    floorReason:
+                      description: |-
+                        Why nothing is recommended when the Coach's floor is not known: the
+                        Coach's own reason, or CoachNotReconciled when its status is behind
+                        its spec.
+                      enum:
+                      - NotReviewed
+                      - PeakChanged
+                      - ProjectionBlind
+                      - FloorTooLarge
+                      - ProjectionByReplicas
+                      - CoachNotReconciled
+                      type: string
                     id:
                       description: |-
                         <check>/<namespace>/<kind>/<name>[/<container>], stable across
@@ -442,8 +512,8 @@ spec:
                       type: string
                     recommended:
                       description: |-
-                        Unset when nothing may be recommended: the Coach's floor is not
-                        known, or a peak is on.
+                        Unset when there is none: a claim never mounted, the Coach's floor
+                        not known, or a peak on.
                       properties:
                         cpu:
                           anyOf:
@@ -556,7 +626,9 @@ spec:
                           type: string
                       type: object
                     used:
-                      description: Per replica, of the busiest one.
+                      description: |-
+                        Per replica, of the busiest one; for NUT-08, of all the replicas
+                        together.
                       properties:
                         cpu:
                           anyOf:
@@ -603,6 +675,43 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              metricsRoute:
+                description: |-
+                  What the review's canaries found on the argument rule of its Nutri's
+                  metrics route, written before any query. Unset when the review sent
+                  no canary there.
+                properties:
+                  checkedAt:
+                    description: When the last canary was answered.
+                    format: date-time
+                    type: string
+                  connector:
+                    description: The metrics connector the route leads to.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  ruleDigest:
+                    description: |-
+                      The digest of the rule the canaries met: its policy's UID and
+                      generation, and its expression.
+                    maxLength: 71
+                    pattern: ^sha256:[a-f0-9]{64}$
+                    type: string
+                  verdict:
+                    description: MetricsRouteVerdict is what the gateway did with
+                      the canaries of a review.
+                    enum:
+                    - Proven
+                    - LetThrough
+                    - ToolListRefused
+                    - NotChecked
+                    type: string
+                required:
+                - checkedAt
+                - connector
+                - ruleDigest
+                - verdict
+                type: object
               monthlyCost:
                 description: The totals' sum, in the Nutri's currency. Only when priced.
                 maxLength: 32
@@ -767,14 +876,22 @@ spec:
                     type: object
                   resourcesIncomplete:
                     description: |-
-                      True when some of the scope could not be read: the quantities are
-                      then the least there is to win back.
+                      True when some of the scope could not be read: these quantities, and
+                      the requests in status.totals, are then the least there is.
                     type: boolean
                 required:
                 - label
                 - resources
                 - resourcesIncomplete
                 type: object
+              sendContextID:
+                description: |-
+                  The context ID of the review's last send to the engine, written
+                  before the send: after an operator restart, the task that send may
+                  have opened is looked up by it before any new send.
+                maxLength: 64
+                pattern: ^[A-Za-z0-9-]+$
+                type: string
               startedAt:
                 format: date-time
                 type: string
@@ -782,6 +899,16 @@ spec:
                 description: The agent's text.
                 maxLength: 2048
                 type: string
+              top:
+                description: |-
+                  The findings the report shows, by id, in the agent's order. Unset:
+                  the first ten of findings.
+                items:
+                  maxLength: 253
+                  type: string
+                maxItems: 10
+                type: array
+                x-kubernetes-list-type: atomic
               totals:
                 description: What the scope reserves and uses, and its cost a month
                   when priced.
@@ -867,7 +994,9 @@ spec:
                 description: CostReviewWindow is the time a review read.
                 properties:
                   covered:
-                    description: How much of it the metrics cover, in percent.
+                    description: |-
+                      How much of it the metrics cover, in percent. Unset when it could
+                      not be measured.
                     format: int32
                     maximum: 100
                     minimum: 0
@@ -879,7 +1008,6 @@ spec:
                     format: date-time
                     type: string
                 required:
-                - covered
                 - end
                 - start
                 type: object

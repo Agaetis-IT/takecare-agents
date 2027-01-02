@@ -133,7 +133,7 @@ These are requirements, not recommendations ([ADR 0007](../../docs/adr/0007-agen
 
 - **Your OpenCost.** `addons.opencost.url` is its MCP server, built into OpenCost and on by default in its chart, on port 8081: `http://opencost.opencost.svc:8081` for a release `opencost` in the namespace `opencost`. If your NetworkPolicies close that namespace, let in the operator's pods and the gateway's.
 - **Two tools, declared read.** OpenCost says of none of its tools whether it only reads. The connector declares `get_allocation_costs` and `get_asset_costs` read; `get_cloud_costs` and `get_efficiency` stay `act`, refused below `Expert`.
-- **Several, or one behind a token.** The preset is one OpenCost without a token. For another, write a `TakeCareConnector` of type `cost` yourself, with its tools declared as above and its token in `headersFrom`.
+- **Several, or one behind a token.** The preset is one OpenCost without a token. For another, write a `TakeCareConnector` of type `cost` yourself, with its tools declared as above, an `https://` URL and its token in `headersFrom` (refused over http).
 
 ## The Rope: the Guide's endpoint outside the cluster
 
@@ -217,7 +217,7 @@ Mirroring every image and installing without Internet access is tracked in issue
 | addons.map.resources | object | `{"limits":{"memory":"128Mi"},"requests":{"cpu":"10m","memory":"32Mi"}}` | Requests and limits of the Map server container. Between polls it keeps the Map's own history (the files of map/ at every revision and a few dozen bytes per commit), never the rest of the repository. When the branch's head moves it clones the branch again, with all its history, reads it and drops it: for that moment it needs about twice the size of the repository's history (all files of all revisions, uncompressed). The default 128Mi holds a history of about 45Mi; raise limits.memory for a larger repository, or the pod is killed out of memory when the head moves. |
 | addons.opencost | object | see the keys below | A connector to your OpenCost, for the Nutri (spec 20 §6.1): what namespaces and workloads cost. It deploys nothing: OpenCost is yours, as Prometheus is. Its two cost tools, get_allocation_costs and get_asset_costs, are declared read; its others are never given below Expert. Read by the Nutri's collector, never by an agent. The Nutri's controller comes next: until then, nothing reads this connector. |
 | addons.opencost.enabled | bool | `false` | Create the connector opencost, of type cost. |
-| addons.opencost.url | string | `""` | REQUIRED when enabled: the URL of OpenCost's MCP server, port 8081 in its chart, for example `http://opencost.opencost.svc:8081`. No user, password, query or fragment: an OpenCost behind a token needs a TakeCareConnector of your own, with headersFrom. |
+| addons.opencost.url | string | `""` | REQUIRED when enabled: the URL of OpenCost's MCP server, port 8081 in its chart, for example `http://opencost.opencost.svc:8081`. No user, password, query or fragment: an OpenCost behind a token needs a TakeCareConnector of your own, with an https URL and headersFrom. |
 | addons.prometheus | object | see the keys below | giantswarm/mcp-prometheus, read-only by design. |
 | addons.prometheus.contentTools | list | `[]` | Tools whose result carries payload (ADR 0014): none, metric values are state. |
 | addons.prometheus.egress | object | `{"namespace":"","otlp":null,"podSelector":{},"port":9090}` | Its egress, limited to that Prometheus (every tool accepts a caller's prometheus_url: the limit keeps a model from reaching anything else). |

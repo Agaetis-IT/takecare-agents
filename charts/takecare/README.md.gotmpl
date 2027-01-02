@@ -133,7 +133,7 @@ These are requirements, not recommendations ([ADR 0007](../../docs/adr/0007-agen
 
 - **Your OpenCost.** `addons.opencost.url` is its MCP server, built into OpenCost and on by default in its chart, on port 8081: `http://opencost.opencost.svc:8081` for a release `opencost` in the namespace `opencost`. If your NetworkPolicies close that namespace, let in the operator's pods and the gateway's.
 - **Two tools, declared read.** OpenCost says of none of its tools whether it only reads. The connector declares `get_allocation_costs` and `get_asset_costs` read; `get_cloud_costs` and `get_efficiency` stay `act`, refused below `Expert`.
-- **Several, or one behind a token.** The preset is one OpenCost without a token. For another, write a `TakeCareConnector` of type `cost` yourself, with its tools declared as above and its token in `headersFrom`.
+- **Several, or one behind a token.** The preset is one OpenCost without a token. For another, write a `TakeCareConnector` of type `cost` yourself, with its tools declared as above, an `https://` URL and its token in `headersFrom` (refused over http).
 
 ## The Rope: the Guide's endpoint outside the cluster
 

@@ -155,8 +155,12 @@ Status, besides `RunStatus`:
 ```yaml
 status:
   phase: Completed
+  sendContextID: 5b0c...                                  # the last send to the engine, written before it (§10)
+  metricsRoute: { connector: prometheus, ruleDigest: "sha256:...", verdict: Proven, checkedAt: "..." }   # the canaries' proof (§5.6)
+  costRoutes:                                             # the same for each cost route, by connector (§6.4)
+    - { connector: opencost, ruleDigest: "sha256:...", verdict: Proven, checkedAt: "..." }
   evaluatedAt: "2026-12-07T06:00:12Z"
-  window: { start: "...", end: "...", covered: 98 }      # percent of the window the metrics cover (§5.7)
+  window: { start: "...", end: "...", covered: 98 }      # percent of the window the metrics cover (§5.7); absent when not measured
   pricing: Priced                                         # Priced, NoCostSource or PricesUnavailable (below)
   costSources:                                            # which source priced which namespaces (§6.3); empty without a cost source
     - { connector: opencost, clusterId: default-cluster, namespaces: [shop, shop-staging], ignored: [] }
@@ -181,16 +185,21 @@ status:
     label: "96% cpu"                                      # the RATION column (below)
   agents:                                                 # TakeCare's own agents over the window (§9)
     - { role: TakeCareDoc, name: ops, tokens: 1840000, cost: "4.12", currency: USD }
+  agentsOmitted: 0                                        # the agents past the first 100
   findings: [ ... ]                                       # §5.1, the first 100 by saving
   findingsTotal: 3                                        # every finding, those omitted included: the FINDINGS column
   findingsOmitted: 0
+  top: [NUT-01/shop/Deployment/cart/app]                  # the report's findings, by id, in the agent's order, at most ten (§10, §11)
   ignored: 2                                              # objects with the opt-out label (§5.5)
   summary: "..."                                          # the agent's text, at most 2,048 characters (§10)
-  blindSpots: [ ... ]                                     # §5.7
+  blindSpots: [ ... ]                                     # §5.7, the first 1,000
+  blindSpotsOmitted: 0                                    # the blind spots past them
   published: { ... }                                      # as the investigation's (spec 02)
 ```
 
 Figures are decimal strings of at most six decimals, computed by the operator, never by the model. The `other` line may be below zero: OpenCost's `totalCost` carries adjustments its CPU, memory and volume costs do not (`core/pkg/opencost/allocation.go` at v1.121.5). A month is 730 hours; a cost read over the window is projected to a month by `× 730 / the window's hours`. `used` is the window's 95th percentile for CPU and its maximum for memory (§5.2).
+
+**What a restart must not lose.** Three kinds of facts are in the record because the operator cannot find them again: `metricsRoute` and `costRoutes`, what the review's canaries found on each route (§5.6, §6.4), `verdict` being `Proven`, `LetThrough`, `ToolListRefused` or `NotChecked` as on the Coach's review (spec 19 §11); `sendContextID`, by which the task of a send is looked up before any new send (§10); and `top`, the agent's order of the report's findings (§10). `agentsOmitted`, `findingsOmitted` and `blindSpotsOmitted` say what each bounded list leaves out: a cut list never reads as a complete one.
 
 **Quantities always, money when priced.** A review is **priced** when at least one namespace of its scope got a price from a bound source. `status.pricing` says which of three states the review is in, and each state fixes what the record, the column, the metric and the report hold:
 
@@ -238,11 +247,12 @@ Each check is deterministic: the same metrics, objects and costs give the same f
       container: app
       replicas: 4                              # the window's mean, rounded up
       requested: { cpu: "2" }                  # per replica
-      used: { cpu: "0.21" }                    # the window's 95th percentile, per replica (§5.2)
+      used: { cpu: "0.21" }                    # the window's 95th percentile, per replica (§5.2); of all the replicas together for NUT-08 (§5.5)
       recommended: { cpu: "300m" }             # used × (1 + headroom), above every floor (§5.2, §8); `replicas` for NUT-08
       unitPrice: { cpuCoreHour: "0.0316" }     # and memoryGiBHour: from OpenCost, for this workload (§6.2); priced only
       saving: { quantity: { cpu: "6.8" }, monthly: "155.24", currency: USD }   # quantity always; monthly and currency priced only
       floor: none                              # none, Coach or Minimum: what set the recommendation (§8)
+      # floorReason: NotReviewed               # only when the Coach's floor is not known: why (§8)
       firstSeen: "..."
       text: "..."                              # the agent's explanation, at most 512 characters (§10)
 ```
@@ -312,7 +322,7 @@ The collector calls one tool of the metrics connector, `execute_query` (mcp-prom
 - **Load.** A week's 95th percentile of CPU is a subquery over the window; one review asks about eight queries per namespace. Each query carries a `timeout` of 30 seconds, the most the rule admits; a timeout is `AnswerCut`. The bench and the demo measure a review's queries' duration. Recording rules: none in 1.0, as ADR 0031 decides for both roles (it amends ADR 0017 §5); ADR 0032 refers to it (open question 3).
 - **The agent gets no metrics tool.** The metrics route serves the collector's query tool only, and the agent's tool list does not name it (spec 10 §8 does the same for `get_rules`, spec 19 §9 for the Coach).
 - **One mechanism with the Coach and the Intendant.** The route rule, its client check, its canaries and its blind spot are one shared package, `internal/callrule`, extracted from the Intendant's call rule (`internal/controller/intendant/callrule.go`) by whichever of the Coach's lot CO2 and the Nutri's lot NU1b1 lands first; the other reuses it. The package takes, **per catalogue**, the tools it uses and **that catalogue's own closed key set**: there is no key set shared across roles, and no union of them, so one role's keys never loosen another's rule. Per route it renders:
-  - the route's MCP authorization, naming the catalogue's tools only, and **fail-closed** as the Intendant's (spec 10 §8): the route stops admitting the tools by name while the gateway's status refuses the rule, and from a review whose canary was let through until a later review's canaries are refused again;
+  - the route's MCP authorization, naming the catalogue's tools only, and **fail-closed** as the Intendant's (spec 10 §8): the route stops admitting the tools by name while the gateway's status refuses the rule, and from a review whose canary was let through until a later review's canaries are refused again. The review writes what its canaries found in `status.metricsRoute`, before any query, so that the route stays closed across an operator restart;
   - a route-level authorization (`traffic.authorization`, action `Require`, a policy `<route>-calls`) that admits, for the Nutri's metrics route, `execute_query` with the closed keys **`query` and `timeout`** only. Never `execute_range_query`, never `start`, `end` or `step` (neither the Coach nor the Nutri calls the range tool), never `time`, `limit`, `prometheus_url`, `org_id`, `unlimited`, `stats` or `lookback_delta`. `timeout` is bounded from `1s` to `30s` by an anchored pattern. The package bounds `limit` from 1 to 2,000 for a catalogue that admits it (the Coach's); the Nutri's does not. A `query` must match one of the catalogue's shapes, each compiled from `queries.yaml` into an anchored RE2 pattern in which the window has its own pattern and the namespace is the **alternation of the scope's namespaces, written literally** (`(shop|shop-staging)`, each name quoted for RE2), and nothing else is free. A change of the scope rewrites the rule and raises its generation; the next review proves it again before reading;
   - the same rule in the operator's client, checked before each call: two layers, as ADR 0008 asks. The client admits `execute_query` on a Coach's or a Nutri's metrics route only, each with its own key set, and refuses it everywhere else;
   - the proof: the rule counts as enforced only once the gateway has `Accepted` and `Attached` it at its current generation **and** the review has seen it refuse **three canaries**, each with the rule's 403 (not the tool list's refusal, a 400 or a JSON-RPC `-32602` on a closed route, which proves nothing about the arguments): an off-catalogue query (`up`) with the closed keys, which proves the query-shape clause; a catalogue query with one extra key, `takecare_canary`, which proves the closed-key clause; and a catalogue query sent to a tool that does not exist, `takecare_canary`, which proves that the 403 is the gateway's (spec 19 §11). One of the first two alone would leave the other clause unproven. Until then every check that needs the route is a blind spot **`MetricsRouteUnproven`**, the one name both specs use, and `ConnectorsReady` names it (reason `ConnectorsDegraded`) while the Nutri stays `Ready`. The canaries' answers are dropped unread;
@@ -328,7 +338,7 @@ The collector calls one tool of the metrics connector, `execute_query` (mcp-prom
 - the prices (§6.5), only when at least one cost source is bound: `CostRouteUnproven`, `CostSourceUnreachable`, `CostClusterUnknown`, `CostNoAllocation`, `CostAnswerTooLarge`, `CostWindowShort`, `CostNamespaceUnpriced` (a namespace no bound source prices, §6.3). A Nutri with no cost source has no price blind spot: not pricing is its stated choice (`Priced` False, `NoCostSource`), not a gap;
 - the agents' line: `UsageNotScraped` (§9).
 
-**Coverage of the window.** The collector measures what share of the window kube-state-metrics' scrape covers (the `up` series of its job). Under 90 %, the review is `PartialWindow`: NUT-03 to NUT-08, which say "over the whole window", report no finding and a blind spot instead; NUT-01 and NUT-02 still run on the window covered, which `status.window.covered` gives. On the demo, whose Prometheus keeps 12 hours (`retention: 12h`), a window of 7 days is always `PartialWindow`: the demo's Nutri uses a window under 12 hours.
+**Coverage of the window.** The collector measures what share of the window kube-state-metrics' scrape covers (the `up` series of its job). Under 90 %, the review is `PartialWindow`: NUT-03 to NUT-08, which say "over the whole window", report no finding and a blind spot instead; NUT-01 and NUT-02 still run on the window covered, which `status.window.covered` gives. A review that could not measure the coverage, its metrics route unproven for instance, leaves `covered` out: 0 would say that it was measured. On the demo, whose Prometheus keeps 12 hours (`retention: 12h`), a window of 7 days is always `PartialWindow`: the demo's Nutri uses a window under 12 hours.
 
 Absence is never a finding and never a pass: a namespace with no kube-state-metrics series is a blind spot, not an empty namespace, and a blind spot on a namespace makes the review's total incomplete (`RationRespected` `Unknown`, §3). Which lines it touches depends on its kind: a blind spot of the reads (above) touches every line, the resources and the money alike, since the requests themselves are not known (`savings.resourcesIncomplete` and, when priced, `savings.monthlyIncomplete`); a blind spot of the prices (§6.5) touches the money only (`monthlyCost`, `savings.monthly`, `ration.monthly`, `savings.monthlyIncomplete`), since the quantities came from the metrics. So a Ration in resources stays decidable when a cost source fails.
 
@@ -381,7 +391,7 @@ A Nutri lists zero to four OpenCost sources in `connectors.cost`, each with the 
 
 The cost route is rendered by the same shared package as the metrics route (§5.6), with its own catalogue, `internal/nutri/collect/costcalls.yaml`, for a Nutri with at least one cost source; a Nutri with none has no cost route, no cost rule and no cost canaries, and `ConnectorsReady` names nothing about cost:
 
-- the MCP authorization names `get_allocation_costs` and `get_asset_costs` only, fail-closed as above;
+- the MCP authorization names `get_allocation_costs` and `get_asset_costs` only, fail-closed as above, on the proof the review writes in `status.costRoutes`, one entry per cost connector;
 - the route-level rule admits, for `get_allocation_costs`, the keys `window`, `aggregate`, `filter` and `accumulate` only, `window` matching an RFC 3339 pair, `aggregate` one of the two values of §6.2, `filter` the pattern of §6.2 with the Nutri's `clusterId` written literally and the alternation of the scope's namespaces written literally (as §5.6), `accumulate` true; for `get_asset_costs`, the key `window` only;
 - the client checks the same rule (the client admits the two tools on a Nutri's cost route only);
 - the proof, as §5.6, with **four canaries**, one per clause, each of which must get the rule's 403:
@@ -447,7 +457,7 @@ In the contract, "a workload with no CPU request" is spec 19 §5's: a workload w
 **How the Nutri applies it**, for every workload of its scope, beyond what the contract says:
 
 1. **No Coach whose scope overlaps**, or an overlapping Coach with no future peak (neither `floor[]` nor `floorIncomplete[]`, and its generation observed): the recommendation stops at the usage with its headroom and at the minimum (§5.2), and the review says "no Coach floor on this scope" once.
-2. **Where the contract gives no recommendation** (a floor not known, a `floorIncomplete` entry in force, on its workload or, with no `workload`, on the whole scope the Nutri shares with that Coach): the findings are still listed, `floor: Coach`, recommendation empty, with "the Coach's floor is not known" and the entry's reason. Never a recommendation that may cross a floor. A `NotReviewed` or `PeakChanged` entry lasts one Coach review, the immediate one; the Nutri reads the status at each of its reviews, so its next review after the Coach's uses the new lines. The one silence that lasts is a scope-wide `FloorTooLarge` entry, which the Coach writes once its scope's workloads times its future peaks pass 1,000 floor lines (spec 19 §6.3): the Nutri then recommends nothing on the whole shared scope until that peak's window ends, and its review says so with that reason.
+2. **Where the contract gives no recommendation** (a floor not known, a `floorIncomplete` entry in force, on its workload or, with no `workload`, on the whole scope the Nutri shares with that Coach): the findings are still listed, `floor: Coach`, recommendation empty, with "the Coach's floor is not known" and the entry's reason, which the finding keeps in `floorReason`: one of the five of the contract, or `CoachNotReconciled` when the Coach's `status.observedGeneration` is below its `metadata.generation` or not set yet. Never a recommendation that may cross a floor. A `NotReviewed` or `PeakChanged` entry lasts one Coach review, the immediate one; the Nutri reads the status at each of its reviews, so its next review after the Coach's uses the new lines. The one silence that lasts is a scope-wide `FloorTooLarge` entry, which the Coach writes once its scope's workloads times its future peaks pass 1,000 floor lines (spec 19 §6.3): the Nutri then recommends nothing on the whole shared scope until that peak's window ends, and its review says so with that reason.
 3. **Lasting recommendations.** A line whose window has not ended binds every lasting recommendation, not only the window in progress: a request lowered today still holds at the next peak. The pod's CPU requests are counted with the recommended request where a finding gives one and the current one otherwise; when their sum would fall below the bound, each recommended container's CPU is raised in proportion to its usage until the sum reaches it. The HPA's current `maxReplicas` is read at each review, so that a maximum lowered since the Coach's review raises the bound and never lowers it. NUT-08's replica count is bounded by `minPods`. A recommendation a floor raises says `floor: Coach`.
 4. **Inside a line's window**: the workload's findings are listed, marked `peakWindow: true`, with no recommendation.
 
@@ -473,7 +483,9 @@ After the collector, the agent reads the review's facts (totals, findings, blind
 
 - `summary`: at most 2,048 characters, what matters this week and why;
 - each finding's `text`: at most 512 characters, why the waste is likely there and what to check before acting;
-- the order of the report's top ten findings, among the first 100 (§5.1).
+- the order of the report's top ten findings, among the first 100 (§5.1), kept in `status.top` by id. Unset, without an agent pass for instance, the report shows the first ten of `findings`.
+
+The operator writes `status.sendContextID` before each send to the engine: after a restart, it looks up the task that send may have opened before it sends again, as the Mécano's and the Coach's reviews do (spec 12 §9).
 
 It may read, for context, the Map (who answers for a workload, what depends on it) and the `knowledge` connectors (a runbook saying a staging namespace runs on weekends), and the `cluster` connectors' read tools that carry no content. It has **no metrics tool and no cost tool** (§5.6, §6.4) and no `propose` or `act` tool at `Apprentice`.
 
@@ -492,9 +504,9 @@ One message per review, headed "nickname · Nutri" (or the resource's name), in 
 1. the scope, the window and its coverage, the sources, and one fixed sentence, chosen by the review's `pricing` (§4), one of three: `Priced`, the sentence of §6.2 ("priced by OpenCost at the prices it is configured with: a model of what the scope reserves, not a bill"), followed by "the money total is incomplete" when `savings.monthlyIncomplete` is true; `NoCostSource`, "not priced: no cost source is bound; savings in reserved CPU, memory and disk"; `PricesUnavailable`, with at least one failing source, "not priced: no price from the cost sources (`<connector>`: `<reason>`); savings in reserved CPU, memory and disk", one `<connector>`: `<reason>` pair per failing source, comma-separated, the reason being the blind spot that kept it from pricing (§6.5), and with no failing source (every bound source covers no namespace of the scope), "not priced: no bound cost source prices a namespace of the scope (`CostNamespaceUnpriced`); savings in reserved CPU, memory and disk";
 2. the totals (reserved and used per resource, and their cost when priced), the savings (in quantities, and in money when priced) and the Ration's lines (used percent, over, under, or unknown with the blind spot that makes it so, per stated line, in the order of §7);
 3. the agent's summary;
-4. the top ten findings: check, object, requested → recommended, the saving (its quantities, and its monthly money when priced), the agent's text; then the count of the others. The order is by monthly saving when priced, else by the saving's CPU then memory then storage (§5.1 ranks `status.findings[]` the same way);
+4. the top ten findings: check, object, requested → recommended, the saving (its quantities, and its monthly money when priced), the agent's text; then the count of the others. The order is the agent's (`status.top`, §10); without it, by monthly saving when priced, else by the saving's CPU then memory then storage (§5.1 ranks `status.findings[]` the same way);
 5. the agents' cost line by role;
-6. the blind spots, grouped by reason.
+6. the blind spots, grouped by reason, with the count of those left out (`blindSpotsOmitted`), as the agents' line says `agentsOmitted`.
 
 A review with no finding, no Ration change and no blind spot publishes one line ("nothing to win back this week"), so a team sees the Nutri ran. A finding already published in the previous review is marked "seen before" rather than repeated in full.
 

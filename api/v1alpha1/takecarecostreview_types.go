@@ -93,10 +93,12 @@ type CostCurrency string
 type CostReviewWindow struct {
 	Start metav1.Time `json:"start"`
 	End   metav1.Time `json:"end"`
-	// How much of it the metrics cover, in percent.
+	// How much of it the metrics cover, in percent. Unset when it could
+	// not be measured.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=100
-	Covered int32 `json:"covered"`
+	// +optional
+	Covered *int32 `json:"covered,omitempty"`
 }
 
 // CostPricing says whether a review carries money (spec 20 §4).
@@ -176,8 +178,8 @@ type CostQuantities struct {
 // once.
 type CostSavings struct {
 	Resources CostQuantities `json:"resources"`
-	// True when some of the scope could not be read: the quantities are
-	// then the least there is to win back.
+	// True when some of the scope could not be read: these quantities, and
+	// the requests in status.totals, are then the least there is.
 	ResourcesIncomplete bool `json:"resourcesIncomplete"`
 	// Only when priced, as the two fields below.
 	// +optional
@@ -286,6 +288,15 @@ const (
 	CostFloorMinimum CostFloor = "Minimum"
 )
 
+// CostFloorReason says why the Coach's floor is not known: a reason of the
+// Coach's floorIncomplete, or CoachNotReconciled.
+// +kubebuilder:validation:Enum=NotReviewed;PeakChanged;ProjectionBlind;FloorTooLarge;ProjectionByReplicas;CoachNotReconciled
+type CostFloorReason string
+
+// CostFloorCoachNotReconciled says that the Coach's status is behind its
+// spec. The other reasons are the Coach's own, FloorIncompleteReason.
+const CostFloorCoachNotReconciled CostFloorReason = "CoachNotReconciled"
+
 // CostAmounts are Kubernetes quantities: of a replica, or of a claim.
 type CostAmounts struct {
 	// +optional
@@ -308,7 +319,8 @@ type CostRecommendation struct {
 	Replicas *int32 `json:"replicas,omitempty"`
 }
 
-// CostUnitPrice is what OpenCost charged a workload over the window.
+// CostUnitPrice is what OpenCost charged a workload for one core, and for
+// one GiB of memory, during one hour: its mean over the window.
 type CostUnitPrice struct {
 	// +optional
 	CPUCoreHour CostFigure `json:"cpuCoreHour,omitempty"`
@@ -360,11 +372,12 @@ type CostFinding struct {
 	// Per replica, or the claim's size.
 	// +optional
 	Requested *CostAmounts `json:"requested,omitempty"`
-	// Per replica, of the busiest one.
+	// Per replica, of the busiest one; for NUT-08, of all the replicas
+	// together.
 	// +optional
 	Used *CostAmounts `json:"used,omitempty"`
-	// Unset when nothing may be recommended: the Coach's floor is not
-	// known, or a peak is on.
+	// Unset when there is none: a claim never mounted, the Coach's floor
+	// not known, or a peak on.
 	// +optional
 	Recommended *CostRecommendation `json:"recommended,omitempty"`
 	// Only when priced.
@@ -374,6 +387,11 @@ type CostFinding struct {
 	Saving *CostSaving `json:"saving,omitempty"`
 	// +optional
 	Floor CostFloor `json:"floor,omitempty"`
+	// Why nothing is recommended when the Coach's floor is not known: the
+	// Coach's own reason, or CoachNotReconciled when its status is behind
+	// its spec.
+	// +optional
+	FloorReason CostFloorReason `json:"floorReason,omitempty"`
 	// True inside the window of a peak the Coach prepares: no reduction
 	// then.
 	// +optional
@@ -429,12 +447,53 @@ type CostBlindSpot struct {
 	Reason CostBlindSpotReason `json:"reason"`
 }
 
+// CostRouteProof is what a review's canaries found on the argument rule of
+// one cost route (spec 20 §6.4). It holds for the rule of that digest on
+// that connector, and for no other.
+type CostRouteProof struct {
+	// The cost connector the route leads to.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Connector string `json:"connector"`
+	// The digest of the rule the canaries met: its policy's UID and
+	// generation, and its expression.
+	// +kubebuilder:validation:MaxLength=71
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	RuleDigest string              `json:"ruleDigest"`
+	Verdict    MetricsRouteVerdict `json:"verdict"`
+	// When the last canary was answered.
+	CheckedAt metav1.Time `json:"checkedAt"`
+}
+
 // TakeCareCostReviewStatus is a review's run and what it weighed. Every
 // figure is the operator's, never the model's. A money field that is not
 // known is absent, never zero.
 // +kubebuilder:validation:XValidation:rule="!has(self.phase) || self.phase in ['Queued', 'Running', 'Completed', 'Failed', 'Dropped']",message="phase must be Queued, Running, Completed, Failed or Dropped"
 type TakeCareCostReviewStatus struct {
 	RunStatus `json:",inline"`
+
+	// The context ID of the review's last send to the engine, written
+	// before the send: after an operator restart, the task that send may
+	// have opened is looked up by it before any new send.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9-]+$`
+	// +optional
+	SendContextID string `json:"sendContextID,omitempty"`
+
+	// What the review's canaries found on the argument rule of its Nutri's
+	// metrics route, written before any query. Unset when the review sent
+	// no canary there.
+	// +optional
+	MetricsRoute *MetricsRouteProof `json:"metricsRoute,omitempty"`
+
+	// What the review's canaries found on the argument rule of each of its
+	// Nutri's cost routes, by connector, written before any price is read.
+	// A route the review sent no canary to has no entry.
+	// +kubebuilder:validation:MaxItems=4
+	// +listType=map
+	// +listMapKey=connector
+	// +optional
+	CostRoutes []CostRouteProof `json:"costRoutes,omitempty"`
 
 	// When the figures were read.
 	// +optional
@@ -478,6 +537,11 @@ type TakeCareCostReviewStatus struct {
 	// +optional
 	Agents []CostAgent `json:"agents,omitempty"`
 
+	// The agents past the first 100.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	AgentsOmitted int32 `json:"agentsOmitted,omitempty"`
+
 	// The first 100, the largest saving first.
 	// +kubebuilder:validation:MaxItems=100
 	// +listType=atomic
@@ -494,6 +558,14 @@ type TakeCareCostReviewStatus struct {
 	// +optional
 	FindingsOmitted int32 `json:"findingsOmitted,omitempty"`
 
+	// The findings the report shows, by id, in the agent's order. Unset:
+	// the first ten of findings.
+	// +kubebuilder:validation:MaxItems=10
+	// +kubebuilder:validation:items:MaxLength=253
+	// +listType=atomic
+	// +optional
+	Top []string `json:"top,omitempty"`
+
 	// The objects left out by the label takecare.agaetis.fr/nutri: ignore.
 	// +kubebuilder:validation:Minimum=0
 	// +optional
@@ -509,6 +581,11 @@ type TakeCareCostReviewStatus struct {
 	// +listType=atomic
 	// +optional
 	BlindSpots []CostBlindSpot `json:"blindSpots,omitempty"`
+
+	// The blind spots past the first 1,000.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	BlindSpotsOmitted int32 `json:"blindSpotsOmitted,omitempty"`
 
 	// The publication through the Nutri's report connector: unset while
 	// the operator still has to publish, or says why nothing is published.

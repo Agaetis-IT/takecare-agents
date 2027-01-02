@@ -158,7 +158,7 @@ type NutriCostSource struct {
 }
 
 // NutriReviewSettings sets the Nutri's reviews.
-// +kubebuilder:validation:XValidation:rule="!has(self.timeout) || (duration(self.timeout) > duration('0s') && duration(self.timeout) <= duration('2h'))",message="review.timeout is positive, at most 2h"
+// +kubebuilder:validation:XValidation:rule="!has(self.timeout) || (duration(self.timeout) > duration('0s') && duration(self.timeout) <= duration('2h'))",message="review.timeout is positive, at most 2h, in hours, minutes and seconds"
 type NutriReviewSettings struct {
 	// The time a review looks back over: the usage, the costs and the
 	// agents' cost. In hours, minutes and seconds: a week is 168h.
@@ -231,10 +231,11 @@ type RationResources struct {
 	// The CPU requests of the scope's containers.
 	// +optional
 	CPU RationQuantity `json:"cpu,omitempty"`
-	// Their memory requests.
+	// Their memory requests, with a unit (160Gi): a bare number is bytes.
 	// +optional
 	Memory RationQuantity `json:"memory,omitempty"`
-	// The sizes of the scope's volume claims.
+	// The sizes of the scope's volume claims, with a unit (1Ti): a bare
+	// number is bytes.
 	// +optional
 	Storage RationQuantity `json:"storage,omitempty"`
 }

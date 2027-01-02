@@ -259,7 +259,8 @@ spec:
                             zero
                           rule: isQuantity(self) && quantity(self).isGreaterThan(quantity('0'))
                       memory:
-                        description: Their memory requests.
+                        description: 'Their memory requests, with a unit (160Gi):
+                          a bare number is bytes.'
                         maxLength: 32
                         type: string
                         x-kubernetes-validations:
@@ -267,7 +268,9 @@ spec:
                             zero
                           rule: isQuantity(self) && quantity(self).isGreaterThan(quantity('0'))
                       storage:
-                        description: The sizes of the scope's volume claims.
+                        description: |-
+                          The sizes of the scope's volume claims, with a unit (1Ti): a bare
+                          number is bytes.
                         maxLength: 32
                         type: string
                         x-kubernetes-validations:
@@ -354,7 +357,8 @@ spec:
                         duration('30m') && duration(self) <= duration('720h')
                 type: object
                 x-kubernetes-validations:
-                - message: review.timeout is positive, at most 2h
+                - message: review.timeout is positive, at most 2h, in hours, minutes
+                    and seconds
                   rule: '!has(self.timeout) || (duration(self.timeout) > duration(''0s'')
                     && duration(self.timeout) <= duration(''2h''))'
               schedule:

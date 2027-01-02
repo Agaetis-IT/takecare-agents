@@ -32,10 +32,11 @@ const (
 	wantMonthlyZero  = "ration.monthly is above zero"
 	wantThreshold    = "a threshold is a Kubernetes quantity, zero or more"
 	wantWindow       = "a review's window is between 30m and 720h"
-	wantNutriTimeout = "review.timeout is positive, at most 2h"
+	wantNutriTimeout = "review.timeout is positive, at most 2h, in hours, minutes and seconds"
 	wantRationNext   = "a line carries its total and its used percent, or is incomplete"
 	nutriNamed       = "nutri"
 	keyClusterID     = "clusterId"
+	ruleDigest       = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	keyConnector     = "connector"
 	keyWindow        = "window"
 )
@@ -368,9 +369,12 @@ func pricedStatus() v1alpha1.TakeCareCostReviewStatus {
 	qty := func(s string) *resource.Quantity { q := resource.MustParse(s); return &q }
 	return v1alpha1.TakeCareCostReviewStatus{
 		Phase: v1alpha1.RunCompleted, EvaluatedAt: ptrAt("2026-12-07T06:00:12Z"),
-		Window:      &v1alpha1.CostReviewWindow{Start: at("2026-11-30T06:00:00Z"), End: at("2026-12-07T06:00:00Z"), Covered: 98},
-		Pricing:     v1alpha1.CostPriced,
-		CostSources: []v1alpha1.CostSourceUse{{Connector: connCost, ClusterID: clusterDefault, Namespaces: []v1alpha1.Namespace{nsShop}}},
+		Window:        &v1alpha1.CostReviewWindow{Start: at("2026-11-30T06:00:00Z"), End: at("2026-12-07T06:00:00Z"), Covered: new(int32(98))},
+		SendContextID: "5b0c1c5e-context",
+		MetricsRoute:  &v1alpha1.MetricsRouteProof{Connector: connPrometheus, RuleDigest: ruleDigest, Verdict: v1alpha1.MetricsRouteProven, CheckedAt: at("2026-12-07T06:00:02Z")},
+		CostRoutes:    []v1alpha1.CostRouteProof{{Connector: connCost, RuleDigest: ruleDigest, Verdict: v1alpha1.MetricsRouteLetThrough, CheckedAt: at("2026-12-07T06:00:03Z")}},
+		Pricing:       v1alpha1.CostPriced,
+		CostSources:   []v1alpha1.CostSourceUse{{Connector: connCost, ClusterID: clusterDefault, Namespaces: []v1alpha1.Namespace{nsShop}}},
 		Totals: []v1alpha1.CostTotal{
 			{Resource: v1alpha1.CostLineCPU, Requested: "38.5", Used: "9.1", Unit: "cores", MonthlyCost: "871.15"},
 			{Resource: v1alpha1.CostLineMemory, Requested: "142", Used: "61", Unit: "GiB", MonthlyCost: "414.64"},
@@ -396,9 +400,41 @@ func pricedStatus() v1alpha1.TakeCareCostReviewStatus {
 			Saving: &v1alpha1.CostSaving{Quantity: v1alpha1.CostWonBack{CPU: "6.8"}, Monthly: "155.24", Currency: currencyUSD},
 			Floor:  v1alpha1.CostFloorNone, FirstSeen: ptrAt("2026-12-07T06:00:12Z"), Text: "cart reserves ten times what it uses.",
 		}},
-		FindingsTotal: new(int32(1)), Ignored: 2, Summary: "One workload to resize.",
+		FindingsTotal: new(int32(1)), Top: []string{"NUT-01/shop/Deployment/cart/app"}, Ignored: 2, Summary: "One workload to resize.",
 		BlindSpots: []v1alpha1.CostBlindSpot{{Namespace: nsShop, Family: "requests", Reason: v1alpha1.CostBlindAnswerCut}},
 		Published:  &v1alpha1.Publication{Connector: connReport, Destination: destReview, OK: true},
+	}
+}
+
+// unpriced makes of the example the record of a Nutri with no cost source:
+// quantities, and no money field (spec 20 §4).
+func unpriced(s *v1alpha1.TakeCareCostReviewStatus) {
+	s.Pricing, s.CostSources, s.CostRoutes, s.MonthlyCost = v1alpha1.CostNoSource, nil, nil, ""
+	s.Totals = s.Totals[:3]
+	for i := range s.Totals {
+		s.Totals[i].MonthlyCost = ""
+	}
+	s.Savings.Monthly, s.Savings.Currency, s.Savings.MonthlyIncomplete, s.Savings.Label = "", "", nil, "12.4 CPU, 38Gi"
+	s.Ration.Lines = s.Ration.Lines[:1]
+	for i := range s.Findings {
+		s.Findings[i].UnitPrice, s.Findings[i].Saving.Monthly, s.Findings[i].Saving.Currency = nil, "", ""
+	}
+}
+
+// Every reason the Coach gives for a floor it does not know can be written
+// on a finding, and CoachNotReconciled beside them.
+func TestCostFloorReasonsTakeTheCoachs(t *testing.T) {
+	r := costReviewFixture()
+	if err := create(t, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, reason := range []v1alpha1.FloorIncompleteReason{v1alpha1.FloorNotReviewed, v1alpha1.FloorPeakChanged,
+		v1alpha1.FloorProjectionBlind, v1alpha1.FloorTooLarge, v1alpha1.FloorProjectionByReplicas} {
+		r.Status = pricedStatus()
+		r.Status.Findings[0].FloorReason = v1alpha1.CostFloorReason(reason)
+		if err := k8sClient.Status().Update(context.Background(), r); err != nil {
+			t.Errorf("%s: %v", reason, err)
+		}
 	}
 }
 
@@ -413,10 +449,12 @@ func TestCostReviewStatusValidation(t *testing.T) {
 		want   string
 	}{
 		{"the spec's example", func(status) {}, ""},
-		{"no cost source", func(s status) { s.Pricing, s.CostSources = v1alpha1.CostNoSource, nil }, ""},
+		{"no cost source", unpriced, ""},
+		{"a coverage not measured", func(s status) { s.Window.Covered = nil }, ""},
+		{"a coverage of zero", func(s status) { s.Window.Covered = new(int32(0)) }, ""},
 		{"a phase of another run", func(s status) { s.Phase = "Diagnosing" }, "phase"},
 		{"a pricing outside the list", func(s status) { s.Pricing = "Free" }, "pricing"},
-		{"a window covered past 100", func(s status) { s.Window.Covered = 101 }, "covered"},
+		{"a window covered past 100", func(s status) { s.Window.Covered = new(int32(101)) }, "covered"},
 		{"a figure with seven decimals", func(s status) { s.MonthlyCost = "1.0000001" }, wantPattern},
 		{"a figure with a unit", func(s status) { s.Totals[0].Requested = "38 cores" }, wantPattern},
 		{"a total twice", func(s status) { s.Totals[1].Resource = v1alpha1.CostLineCPU }, wantDuplicate},
@@ -431,6 +469,23 @@ func TestCostReviewStatusValidation(t *testing.T) {
 		{"a check kept for later", func(s status) { s.Findings[0].Check = "NUT-06" }, "check"},
 		{"a reason outside the list", func(s status) { s.Findings[0].Reason = "Big" }, "reason"},
 		{"a floor outside the list", func(s status) { s.Findings[0].Floor = "Nutri" }, "floor"},
+		{"the Coach's floor not known", func(s status) {
+			f := &s.Findings[0]
+			f.Recommended, f.Floor, f.FloorReason = nil, v1alpha1.CostFloorCoach, v1alpha1.CostFloorCoachNotReconciled
+		}, ""},
+		{"a floor's reason outside the list", func(s status) { s.Findings[0].FloorReason = "Coach" }, "floorReason"},
+		{"a proof without a digest", func(s status) { s.MetricsRoute.RuleDigest = "" }, wantPattern},
+		{"a cost route's proof of another digest", func(s status) { s.CostRoutes[0].RuleDigest = "sha256:abc" }, wantPattern},
+		{"a cost route's verdict outside the list", func(s status) { s.CostRoutes[0].Verdict = "Open" }, "verdict"},
+		{"a cost route twice", func(s status) { s.CostRoutes = repeated(s.CostRoutes[0], 2) }, wantDuplicate},
+		{"past the cost routes' bound", func(s status) {
+			s.CostRoutes = nil
+			for i := range v1alpha1.MaxCostSources + 1 {
+				s.CostRoutes = append(s.CostRoutes, v1alpha1.CostRouteProof{Connector: fmt.Sprintf("o%d", i), RuleDigest: ruleDigest, Verdict: v1alpha1.MetricsRouteProven, CheckedAt: at("2026-12-07T06:00:03Z")})
+			}
+		}, "status.costRoutes"},
+		{"a send's context with a space", func(s status) { s.SendContextID = "a context" }, wantPattern},
+		{"past the ten findings of the report", func(s status) { s.Top = repeated("NUT-01/a", 11) }, "status.top"},
 		{"a text past 512", func(s status) { s.Findings[0].Text = strings.Repeat("t", 513) }, wantTooLong},
 		{"a summary past 2048", func(s status) { s.Summary = strings.Repeat("s", 2049) }, wantTooLong},
 		{"a blind spot outside the list", func(s status) { s.BlindSpots[0].Reason = "Unknown" }, "reason"},
@@ -470,12 +525,16 @@ func TestCostReviewStatusSizeAtItsBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := pricedStatus()
-	st.CostSources = nil
+	st.SendContextID = strings.Repeat("c", 64)
+	proof := v1alpha1.MetricsRouteProof{Connector: name, RuleDigest: ruleDigest, Verdict: v1alpha1.MetricsRouteToolListRefused, CheckedAt: at("2026-12-07T06:00:02Z")}
+	st.MetricsRoute = &proof
+	st.CostSources, st.CostRoutes = nil, nil
 	for i := range v1alpha1.MaxCostSources {
 		st.CostSources = append(st.CostSources, v1alpha1.CostSourceUse{
 			Connector: padded(fmt.Sprintf("o%d", i), 253), ClusterID: v1alpha1.CostClusterID(strings.Repeat("c", 63)),
 			Namespaces: repeated(ns, v1alpha1.MaxNutriNamespaces), Ignored: repeated(ns, v1alpha1.MaxNutriNamespaces),
 		})
+		st.CostRoutes = append(st.CostRoutes, v1alpha1.CostRouteProof{Connector: padded(fmt.Sprintf("o%d", i), 253), RuleDigest: proof.RuleDigest, Verdict: proof.Verdict, CheckedAt: proof.CheckedAt})
 	}
 	st.Agents = repeated(v1alpha1.CostAgent{Role: "TakeCare" + strings.Repeat("R", 55), Name: name, Tokens: 1 << 62, Cost: figure, Currency: currencyUSD}, v1alpha1.MaxCostAgents)
 	st.Findings = repeated(v1alpha1.CostFinding{
@@ -485,9 +544,11 @@ func TestCostReviewStatusSizeAtItsBound(t *testing.T) {
 		Requested: amounts, Used: amounts, Recommended: &v1alpha1.CostRecommendation{CPU: &qty, Memory: &qty, Replicas: new(int32(1 << 30))},
 		UnitPrice: &v1alpha1.CostUnitPrice{CPUCoreHour: figure, MemoryGiBHour: figure},
 		Saving:    &v1alpha1.CostSaving{Quantity: v1alpha1.CostWonBack{CPU: figure, Memory: figure, Storage: figure}, Monthly: figure, Currency: currencyUSD},
-		Floor:     v1alpha1.CostFloorMinimum, PeakWindow: true, FirstSeen: ptrAt("2026-12-07T06:00:12Z"), Text: wide("", 512),
+		Floor:     v1alpha1.CostFloorMinimum, FloorReason: v1alpha1.CostFloorReason(v1alpha1.FloorProjectionByReplicas), PeakWindow: true, FirstSeen: ptrAt("2026-12-07T06:00:12Z"), Text: wide("", 512),
 	}, v1alpha1.MaxCostFindings)
 	st.BlindSpots = repeated(v1alpha1.CostBlindSpot{Namespace: ns, Family: strings.Repeat("f", 63), Reason: v1alpha1.CostBlindContainerMetricsMissing}, v1alpha1.MaxCostBlindSpots)
+	st.Top = repeated(wide("", 253), 10)
+	st.AgentsOmitted, st.FindingsOmitted, st.BlindSpotsOmitted = 1<<30, 1<<30, 1<<30
 	st.Summary = wide("", 2048)
 	st.Savings.Label = wide("", 253)
 	r.Status = st
