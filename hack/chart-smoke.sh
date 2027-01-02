@@ -73,8 +73,8 @@ up() {
   "${build[@]}" --build-arg GO_BUILD_IMAGE="$GO_BUILD_IMAGE" --build-arg RUNTIME_IMAGE="$RUNTIME_IMAGE" \
     --build-arg GO_LICENSES_VERSION="$GO_LICENSES_VERSION" --build-arg COMPONENT=fake-slack \
     --label org.agaetis.takecare.local=true --label org.agaetis.takecare.hash="${IMAGE_TAG}" -t "$FAKE_SLACK_IMAGE" . >/dev/null
-  # Direct mode, as hack/preload-images.sh import explains.
-  k3d image import --mode direct "$IMAGE" "$REPORT_IMAGE" "$CORPUS_IMAGE" "$MAP_IMAGE" "$DEMO_APP_IMAGE" "$FRONT_IMAGE" "$HISTORY_IMAGE" "$CODE_IMAGE" "$RELEASES_IMAGE" "$FAKE_SLACK_IMAGE" -c "$CLUSTER" >/dev/null
+  # Bounded and tried twice: direct mode can hang (hack/k3d-import.sh).
+  hack/k3d-import.sh -c "$CLUSTER" "$IMAGE" "$REPORT_IMAGE" "$CORPUS_IMAGE" "$MAP_IMAGE" "$DEMO_APP_IMAGE" "$FRONT_IMAGE" "$HISTORY_IMAGE" "$CODE_IMAGE" "$RELEASES_IMAGE" "$FAKE_SLACK_IMAGE" >/dev/null
   make chart-deps >/dev/null
   # The Docker Hub images, pulled once on the host (hack/preload-images.sh).
   hack/preload-images.sh pull

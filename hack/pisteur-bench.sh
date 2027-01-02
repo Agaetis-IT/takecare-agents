@@ -67,8 +67,8 @@ fake_image() {
     --build-arg GO_LICENSES_VERSION="$GO_LICENSES_VERSION" --build-arg COMPONENT=fake-slack \
     --label org.agaetis.takecare.local=true --label "org.agaetis.takecare.hash=${tag#local-}" -t "$ref" . >/dev/null \
     || die "building ${ref} failed"
-  # Direct mode, as hack/preload-images.sh import explains.
-  k3d image import --mode direct -c "$CLUSTER" "$ref" >/dev/null || die "k3d image import failed (${ref})"
+  # Bounded and tried twice: direct mode can hang (hack/k3d-import.sh).
+  hack/k3d-import.sh -c "$CLUSTER" "$ref" >/dev/null || die "k3d image import failed (${ref})"
   echo "$ref"
 }
 
@@ -129,7 +129,7 @@ default() {
     make docker-build VERSION="$tag" LOCAL_LABELS="--label org.agaetis.takecare.local=true --label org.agaetis.takecare.hash=${tag#local-}" >/dev/null \
       || die "make docker-build failed (${tag})"
   fi
-  k3d image import --mode direct -c "$CLUSTER" "${IMAGE_REGISTRY}/takecare-agents-operator:${tag}" >/dev/null || die "k3d image import failed (${tag})"
+  hack/k3d-import.sh -c "$CLUSTER" "${IMAGE_REGISTRY}/takecare-agents-operator:${tag}" >/dev/null || die "k3d image import failed (${tag})"
   make helm chart-deps >/dev/null
   log "installing takecare-crds and takecare (the chart's defaults, test/pisteur/values-default.yaml)"
   "$HELM" upgrade --install takecare-crds charts/takecare-crds -n "$NS" --create-namespace --set "image.tag=${tag}" --wait --timeout 5m >/dev/null
