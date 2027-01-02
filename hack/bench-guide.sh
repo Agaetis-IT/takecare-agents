@@ -164,8 +164,8 @@ docker build --build-arg GO_BUILD_IMAGE="$GO_BUILD_IMAGE" --build-arg RUNTIME_IM
   --build-arg GO_LICENSES_VERSION="$GO_LICENSES_VERSION" --build-arg COMPONENT=fake-slack \
   --label org.agaetis.takecare.local=true --label org.agaetis.takecare.hash=bench-guide -t "$IMAGE" . >/dev/null ||
   die "the fake Slack image did not build"
-# Direct mode, as hack/preload-images.sh import explains.
-k3d image import --mode direct -c "$CLUSTER" "$IMAGE" >/dev/null || die "k3d image import failed"
+# Bounded and tried twice: direct mode can hang (hack/k3d-import.sh).
+hack/k3d-import.sh -c "$CLUSTER" "$IMAGE" >/dev/null || die "k3d image import failed"
 
 dump_armed=true
 kubectl -n "$NS" create secret tls bench-guide-rope-tls --cert="${WORK}/${ROPE_HOST}.crt" --key="${WORK}/${ROPE_HOST}.key" >/dev/null
