@@ -134,8 +134,8 @@ images() {
   done
   if (( ${#missing[@]} > 0 )); then
     log "importing ${#missing[@]} image(s) the cluster's nodes do not hold (${tag})" >&2
-    # Direct mode, as hack/preload-images.sh import explains.
-    k3d image import --mode direct -c "$CLUSTER" "${missing[@]}" >/dev/null \
+    # Bounded and tried twice: direct mode can hang (hack/k3d-import.sh).
+    hack/k3d-import.sh -c "$CLUSTER" "${missing[@]}" >/dev/null \
       || die "k3d image import failed (${tag})"
   fi
   echo "$tag"
